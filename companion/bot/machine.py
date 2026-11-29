@@ -174,6 +174,12 @@ def owners_turn(task: Task) -> bool:
     return running(task) and turn(task).get('by') in ('owner', 't3') and bool(task.get('case'))
 
 
+def in_t3(task: Task) -> bool:
+    """The turn under way (or the last) was started by the owner typing in T3: it is answered there, and Slack shows
+    nothing of it (no progress, questions or final message), wherever the task came from."""
+    return turn(task).get('by') == 't3'
+
+
 def asking(task: Task) -> bool:
     """The agent waits on an answer to a question it asked (in T3's record)."""
     return bool(task.get('question'))

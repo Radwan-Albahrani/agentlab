@@ -172,13 +172,27 @@ def test_a_colleague_writing_while_the_owner_talks_waits_its_turn(case, fresh_bo
     assert t['turn']['by'] == 'colleague' and t['turn']['state'] == 'running'
 
 
-def test_a_turn_the_owner_starts_in_t3_answers_the_owner(case, fresh_bot, monkeypatch):
+@pytest.mark.parametrize('whose', ['colleague', 'own'])
+def test_a_turn_the_owner_starts_in_t3_stays_in_t3(case, fresh_bot, monkeypatch, whose):
     t, _ = case
+    if whose == 'own':  # the owner's own task in a channel thread: no case
+        message = {'ts': '70.1', 'user': OWNER, 'text': 'which species does STC have?'}
+        monkeypatch.setattr(slack, 'thread_messages', lambda ch, tts, trigger: [message])
+        tasks.start('C_GEN', '70.1', '70.1', 'which species does STC have?')
+        t = state.state['tasks'][state.key('C_GEN', '70.1')]
     finish(t, monkeypatch, 'Done.')
+    before = len(fresh_bot.messages), len(fresh_bot.updates)
     monkeypatch.setattr(t3, 'has_open_run', lambda tid: True)
-    monkeypatch.setattr(t3, 'snapshot', lambda tid, since: {**snapshot('completed', 'x')(tid, since), 'running': True})
+    asks = [('R1', 'user_input', {'questions': [{'question': 'Update them?'}]})]
+    running = {**snapshot('completed', 'x')(t['thread'], ''), 'running': True, 'workers': [('W1', 'Lane', True)]}
+    monkeypatch.setattr(t3, 'snapshot', lambda tid, since: {**running, 'requests': asks})
     tasks.tick(t)
-    assert t['turn']['by'] == 't3' and machine.owners_turn(t) and machine.final_goes_to(t) == 'case'
+    assert t['turn']['by'] == 't3' and machine.running(t)  # followed: a colleague's message waits for it
+    finish(t, monkeypatch, 'Neem, Poinciana, Glaucous Cassia, ...')
+    assert machine.outcome(t) == 'answered'
+    assert len(fresh_bot.messages) == before[0]  # nothing posted in Slack, anywhere
+    head = t.get('case') and (t['case']['ch'], t['case']['ts'])
+    assert all((u['channel'], u['ts']) == head for u in fresh_bot.updates[before[1] :])  # only its status card moves
 
 
 def test_approvals_go_in_the_case_and_a_newer_one_replaces_the_old(case, fresh_bot):

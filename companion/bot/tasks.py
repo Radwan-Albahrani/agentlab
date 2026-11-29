@@ -44,8 +44,9 @@ def set_line(task: Task, text: str, note: str) -> None:
 
 
 def quiet(task: Task) -> bool:
-    """A PR review: its progress shows on the batch card (reviews.py), so its thread gets only questions."""
-    return bool(review_of(task))
+    """No progress or final message in Slack: a PR review (its progress shows on the batch card, reviews.py, so its
+    thread gets only questions), or a turn the owner started in T3 (machine.in_t3: not even questions)."""
+    return bool(review_of(task)) or machine.in_t3(task)
 
 
 def history_with(uid: str, now: float | None = None) -> list[str]:
@@ -617,7 +618,7 @@ def resume_if_running(task: Task) -> bool:
     if time.time() - parse_iso(task.get('start')) > 3 * 86400 or not t3.has_open_run(task['thread']):
         return False
     now = now_iso()
-    machine.begin_turn(task, 't3', 'case' if task.get('case') else 'thread')  # the owner, in T3: privately
+    machine.begin_turn(task, 't3', 'case' if task.get('case') else 'thread')  # answered in T3 only (machine.in_t3)
     task.update(
         {
             'burst_start': now,
@@ -698,6 +699,8 @@ def _post_questions(task: Task, s: t3.Snapshot) -> None:
         if rid in task['asked']:
             continue
         task['asked'].append(rid)
+        if machine.in_t3(task):  # asked in T3, answered there
+            continue
         if kind == 'user_input':
             body, opts = question_text(item)
             task['options'] = opts
@@ -786,7 +789,8 @@ def _finish_turn(task: Task, s: t3.Snapshot) -> None:
         outcome = 'nothing_to_do'
         final = no_action.group(1).strip()[:200] or 'Nothing for me to do.'
         _close_line(task, f'nothing for me to do: {final}')
-        errands.close_head(task, ':white_check_mark: Nothing needed', 'white_check_mark')
+        if not machine.in_t3(task):
+            errands.close_head(task, ':white_check_mark: Nothing needed', 'white_check_mark')
         ledger.add(task, 'final', 'silent', to=machine.final_goes_to(task), text=final)
     elif no_reply:
         outcome = 'silent'
@@ -795,7 +799,8 @@ def _finish_turn(task: Task, s: t3.Snapshot) -> None:
         ledger.add(task, 'final', 'silent', to=machine.final_goes_to(task), text=final)
     elif s.get('asked'):
         outcome = 'asked'
-        _ask_by_message(task, final, s['asked'], foot)
+        if not machine.in_t3(task):
+            _ask_by_message(task, final, s['asked'], foot)
     else:
         outcome = 'answered'
         if not quiet(task):
