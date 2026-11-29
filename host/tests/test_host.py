@@ -814,6 +814,39 @@ class WorktreeNotice(unittest.TestCase):
         self.assertIn(f'saved as {ref}', out)
         self.assertEqual(self.git('show', f'{ref}:notes.txt').stdout, 'stale')
 
+    def test_a_worktree_its_repository_forgot_goes_after_the_notice_only_under_the_worktrees_folder(self):
+        tmp = tempfile.mkdtemp(dir=TMP)
+        self.old_date = f'{int(time.time())} +0000'
+        self.repo = f'{tmp}/repo'
+        subprocess.run(['git', 'init', '-q', self.repo], check=True)
+        self.git('commit', '-q', '--allow-empty', '-m', 'base')
+        trees = {name: f'{tmp}/wt/{name}' for name in ('old', 'fresh')}
+        for name, wt in trees.items():
+            self.git('worktree', 'add', '-q', '--detach', wt)
+            shutil.rmtree(f'{self.repo}/.git/worktrees/{name}')  # the repository forgets it
+            with open(f'{wt}/notes.txt', 'w') as f:
+                f.write(name)
+        old = time.time() - 5 * 86400
+        os.utime(f'{trees["old"]}/notes.txt', (old, old))
+
+        def run(**env):
+            return subprocess.run(
+                ['bash', REMOVE_WORKTREES],
+                input=''.join(f'{t}\n' for t in trees.values()),
+                env={**os.environ, 'NOTICE_DAYS': '3', 'DRY': '', **env},
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+
+        self.assertIn('broken, outside', run())  # never deletes outside the worktrees folder
+        self.assertTrue(os.path.exists(trees['old']))
+        out = run(WORKTREES=f'{tmp}/wt')
+        self.assertIn('old (broken: its repository forgot it)', out)
+        self.assertIn('fresh (broken: its repository forgot it; removed ', out)
+        self.assertFalse(os.path.exists(trees['old']))
+        self.assertTrue(os.path.exists(trees['fresh']))
+
     def test_discard_drops_a_worktree_at_once_and_keeps_nothing(self):
         tmp = tempfile.mkdtemp(dir=TMP)
         self.old_date = f'{int(time.time())} +0000'

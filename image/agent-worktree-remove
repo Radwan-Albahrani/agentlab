@@ -5,10 +5,22 @@
 # they only read the code). DRY=1 only lists. Used by the host's janitor and the companion bridge's release
 # (accounts/bridge.py).
 NOTICE_DAYS=${NOTICE_DAYS:-3}
+WORKTREES=${WORKTREES:-/workspace/worktrees}  # a broken worktree's folder is deleted only under here
 removed="" kept="" n=0 now=$(date +%s)
 while read -r wt; do
   [ -e "${wt}/.git" ] || continue
-  name=${wt#/workspace/worktrees/}
+  name=${wt#"${WORKTREES}"/}
+  if ! git -C "${wt}" rev-parse --git-dir >/dev/null 2>&1; then  # its repository forgot it: git can save nothing
+    case "${wt}" in "${WORKTREES}"/*) ;; *) kept+=" ${name} (broken, outside ${WORKTREES})"; continue ;; esac
+    last=$(find "${wt}" \( -name node_modules -o -name .git \) -prune -o -type f -printf '%T@\n' 2>/dev/null | sort -n | tail -1)
+    last=${last:-0}; due=$(( ${last%.*} + NOTICE_DAYS * 86400 ))
+    if [ -z "${DISCARD}" ] && [ "${now}" -lt "${due}" ]; then
+      kept+=" ${name} (broken: its repository forgot it; removed $(date -d "@${due}" +%b-%d) if untouched)"; continue
+    fi
+    if [ -n "${DRY}" ] || rm -rf "${wt}"; then removed+=" ${name} (broken: its repository forgot it)"; n=$((n + 1))
+    else kept+=" ${name} (could not delete it)"; fi
+    continue
+  fi
   main=$(dirname "$(git -C "${wt}" rev-parse --path-format=absolute --git-common-dir)")
   if [ -n "${DISCARD}" ]; then
     if [ -n "${DRY}" ] || git -C "${main}" worktree remove --force --force "${wt}" 2>/dev/null; then

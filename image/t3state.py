@@ -6,7 +6,7 @@ import json
 import os
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import TypedDict
@@ -64,11 +64,11 @@ class Limited(TypedDict):
 RECENT_S = 24 * 3600  # an older stop is left alone: someone has seen it by now
 
 
-def limited(session: Session, now: float) -> list[Limited]:
-    """Chats whose latest finished run a usage limit stopped (limits.from_run) within RECENT_S, with no run going
+def limited(session: Session, now: float, recent: float = RECENT_S) -> list[Limited]:
+    """Chats whose latest finished run a usage limit stopped (limits.from_run) within `recent`, with no run going
     since (a queued run that never started, which T3 keeps behind a paused turn, does not count), and not archived or
     deleted. Two queries: the runs, then their error items and words."""
-    since = datetime.fromtimestamp(now - RECENT_S, UTC).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+    since = datetime.fromtimestamp(now - recent, UTC).strftime('%Y-%m-%dT%H:%M:%S.000Z')
     rn = func.row_number().over(partition_by=Run.thread_id, order_by=Run.completed_at.desc()).label('rn')
     last = select(Run.run_id, Run.thread_id, Run.status, Run.completed_at, rn).where(Run.completed_at.is_not(None))
     ranked = last.subquery()
@@ -113,9 +113,13 @@ def limited(session: Session, now: float) -> list[Limited]:
     return out
 
 
-def worktrees(session: Session) -> dict[str, float | None]:
+PAUSED_S = 7 * 24 * 3600  # a chat a usage limit stopped this recently still has work to go back to (a weekly limit)
+
+
+def worktrees(session: Session, paused: Collection[str] = ()) -> dict[str, float | None]:
     """Per worktree path its chats use: when the last of them finished, or None while one is still live. A path
-    goes from finished (the latest end wins) to live and stays live: one live chat keeps the worktree."""
+    goes from finished (the latest end wins) to live and stays live: one live chat keeps the worktree. `paused`: chats
+    a usage limit stopped (limited), live too: their last run ended, but they go on after the reset."""
     turns = session.execute(
         select(Run.thread_id, func.max(Run.completed_at), func.count().filter(Run.completed_at.is_(None))).group_by(
             Run.thread_id
@@ -142,7 +146,7 @@ def worktrees(session: Session) -> dict[str, float | None]:
             or (_epoch(last_turn.get(thread_id) or d.get('updatedAt')) if not settled and not unsettled else 0)
         )
         before = done_since.get(wt, 0.0)
-        if thread_id in running or not ended:
+        if thread_id in running or thread_id in paused or not ended:
             done_since[wt] = None
         elif before is not None:
             done_since[wt] = max(before, ended)
@@ -159,7 +163,12 @@ def chat_worktrees(session: Session, thread: str) -> dict[str, float | None]:
         (p or {}).get('worktreePath')
         for p in session.scalars(select(Thread.payload).where(Thread.thread_id.in_(chats)))
     }
-    return {wt: since for wt, since in worktrees(session).items() if wt in paths}
+    return {wt: since for wt, since in worktrees(session, _paused(session)).items() if wt in paths}
+
+
+def _paused(session: Session) -> set[str]:
+    """The chats a usage limit stopped within PAUSED_S."""
+    return {x['thread'] for x in limited(session, time.time(), PAUSED_S)}
 
 
 def answer(question: str, path: str = DB, thread: str = '') -> Answer:
@@ -175,7 +184,7 @@ def answer(question: str, path: str = DB, thread: str = '') -> Answer:
             return limited(session, time.time())
         if question == 'worktrees-of':
             return chat_worktrees(session, thread)
-        return worktrees(session)
+        return worktrees(session, _paused(session))
 
 
 def main(argv: Sequence[str]) -> int:

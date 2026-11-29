@@ -39,7 +39,7 @@ true"""
 CLEAR_CACHES = """npm cache clean --force 2>/dev/null
 command -v pnpm >/dev/null && (cd /workspace && pnpm store prune >/dev/null 2>&1)
 command -v brew >/dev/null && brew cleanup -s >/dev/null 2>&1
-command -v pip >/dev/null && pip cache purge >/dev/null 2>&1
+rm -rf ~/.cache/pip  # downloads only; there may be no pip command to purge it
 command -v uv >/dev/null && uv cache clean >/dev/null 2>&1
 for b in ~/.cache/puppeteer/*/; do ls -dt "$b"*/ 2>/dev/null | tail -n +2 | xargs -r rm -rf; done
 rm -rf ~/.cache/node-gyp ~/.cache/go-build; true"""

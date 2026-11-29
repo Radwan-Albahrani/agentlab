@@ -166,6 +166,23 @@ def test_chats_a_usage_limit_stopped_with_their_reset_read_from_the_chats_words(
     assert len(queries) == 2
 
 
+def test_a_chat_paused_on_a_usage_limit_keeps_its_worktree_live_for_the_janitor(tmp_path):
+    stop = time.time() - 3 * 86400  # past the resumer's day, within the week a weekly limit can last
+    db = t3_db(
+        tmp_path / 's.db',
+        thread('paused', 'map', settledAt=None),
+        Run(run_id='p1', thread_id='paused', status='failed', completed_at=stamp(stop)),
+        item('paused', 'p1', 1, 'error', failure=NO_RESET),
+        thread('ended', 'old', settledAt=None),
+        Run(run_id='e1', thread_id='ended', status='completed', completed_at=stamp(stop)),
+        item('ended', 'e1', 1, 'assistant_message', text='Done: the map is merged.'),
+    )
+    assert t3state.answer('worktrees', db) == {'/w/map': None, '/w/old': t3state._epoch(stamp(stop))}
+    with t3state.reading(db) as s:
+        assert t3state.limited(s, time.time()) == []  # too old for the resumer to say continue
+    assert t3state.answer('worktrees-of', db, 'paused') == {'/w/map': None}
+
+
 def test_the_command_answers_in_json_and_no_database_means_no_chats(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(t3state, 'DB', str(tmp_path / 'missing.sqlite'))
     for question, want in (('busy', False), ('inflight', []), ('worktrees', None), ('limited', [])):
