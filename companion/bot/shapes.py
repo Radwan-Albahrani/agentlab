@@ -19,7 +19,7 @@ for _shape in (User, Label, OpenPull, Counts, Detail, ShownFinding, ShownQa):  #
 PartyKind = Literal['owner', 'colleague', 'errand']
 Head = Literal['own', 'card', 'errand']
 Mode = Literal['private', 'shared']
-Place = Literal['thread', 'case']
+Place = Literal['thread', 'case', 't3']  # where a turn's message was written (machine.py)
 TurnBy = Literal['owner', 'colleague', 'decision', 't3', 'system']
 Outcome = Literal['answered', 'asked', 'silent', 'nothing_to_do', 'failed', 'stopped']
 Phase = Literal[

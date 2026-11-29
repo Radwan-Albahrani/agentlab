@@ -15,6 +15,8 @@ turn   {n, by, place, state, outcome, at, ended}
          place    where the message the agent is answering was written, so where it is answered:
                     thread  the task's own thread (where the colleague, or the owner in public, wrote)
                     case    the owner's case thread (the owner, privately)
+                    t3      T3 itself (the owner typed in the chat): answered there and nowhere in Slack; a turn
+                            is by t3 exactly when it is at t3, and tasks.at refuses to name a Slack place for it
                   Its thinking line and side answers go there; so does its final message, except that a
                   colleague's turn in a private case ends with the owner (final_goes_to).
          state    running -> ended
@@ -102,7 +104,10 @@ def case_mode(task: Task) -> str:
 
 
 def final_goes_to(task: Task) -> Place:
-    """Where the agent's final message goes: 'case' (the owner, privately) or 'thread' (the task's own thread)."""
+    """Where the agent's final message goes: 'case' (the owner, privately), 'thread' (the task's own thread) or 't3'
+    (nowhere in Slack: the owner asked in T3 and reads the answer there)."""
+    if in_t3(task):
+        return 't3'
     c = task.get('case')
     if not c or c['head'] == 'errand':  # the owner's own thread (an errand's thread is in the owner's DM)
         return 'thread'
@@ -115,12 +120,19 @@ def turn(task: Task) -> Turn:
     return task.get('turn') or {}
 
 
-def begin_turn(task: Task, by: TurnBy, place: Place) -> None:
-    """A new turn: whoever's message (or decision) the agent is now answering, and where it was written."""
+def _check(task: Task, by: TurnBy, place: Place) -> None:
+    """A turn's who and where fit: a message written in T3 is answered in T3, and only such a message is."""
     if by not in TURN_BY or place not in PLACES:
         raise IllegalStateError(f'turn by {by!r} at {place!r}')
+    if (by == 't3') != (place == 't3'):
+        raise IllegalStateError(f'turn by {by!r} at {place!r}: a turn started in T3 is answered there, and only it')
     if place == 'case' and not task.get('case'):
         raise IllegalStateError('no case to answer in')
+
+
+def begin_turn(task: Task, by: TurnBy, place: Place) -> None:
+    """A new turn: whoever's message (or decision) the agent is now answering, and where it was written."""
+    _check(task, by, place)
     t = turn(task)
     if t.get('state') == 'running':
         raise IllegalStateError(f'turn {t["n"]} is still running')
@@ -137,14 +149,13 @@ def begin_turn(task: Task, by: TurnBy, place: Place) -> None:
 
 
 def place(task: Task) -> Place:
-    """Where the current (or last) turn is answered: 'thread' | 'case'."""
+    """Where the current (or last) turn is answered: 'thread' | 'case' | 't3'."""
     return turn(task).get('place') or 'thread'
 
 
 def retake_turn(task: Task, by: TurnBy, place: Place) -> None:
     """The running turn is taken over by a new message (`by`, written at `place`): it is answered there now."""
-    if by not in TURN_BY or place not in PLACES:
-        raise IllegalStateError(f'turn by {by!r} at {place!r}')
+    _check(task, by, place)
     if turn(task).get('state') != 'running':
         begin_turn(task, by, place)
         return
@@ -176,8 +187,10 @@ def owners_turn(task: Task) -> bool:
 
 def in_t3(task: Task) -> bool:
     """The turn under way (or the last) was started by the owner typing in T3: it is answered there, and Slack shows
-    nothing of it (no progress, questions or final message), wherever the task came from."""
-    return turn(task).get('by') == 't3'
+    nothing of it (no progress, questions or final message), wherever the task came from. tasks.at refuses its place,
+    so a post that slips past the checks raises instead of reaching Slack."""
+    t = turn(task)
+    return t.get('by') == 't3' or t.get('place') == 't3'
 
 
 def asking(task: Task) -> bool:

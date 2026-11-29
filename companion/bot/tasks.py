@@ -218,7 +218,7 @@ def side_reply(task: Task, question: str, ts: str, place: Place, lead: str = '')
 
 def where(task: Task) -> tuple[str, str]:
     """(channel, thread) the turn under way shows its progress in: where its message was written (machine.place)."""
-    return at(task, machine.place(task))
+    return at(task, 't3' if machine.in_t3(task) else machine.place(task))
 
 
 def _case(task: Task) -> tuple[str, str]:
@@ -228,13 +228,16 @@ def _case(task: Task) -> tuple[str, str]:
 
 
 def at(task: Task, place: Place) -> tuple[str, str]:
-    """(channel, thread) of a place ('thread' | 'case', machine.PLACES)."""
+    """(channel, thread) of a Slack place ('thread' | 'case'); 't3' has none: a turn the owner started in T3 is
+    answered there, and asking where to post it is a bug, refused rather than sent to the task's thread."""
+    if place == 't3':
+        raise machine.IllegalStateError('a turn started in T3 is answered in T3: nothing of it goes to Slack')
     return _case(task) if place == 'case' else (task['channel'], task['thread_ts'])
 
 
 def answer_place(task: Task) -> tuple[str, str]:
     """Where the turn's final message, and the agent's questions, go (machine.final_goes_to)."""
-    return _case(task) if machine.final_goes_to(task) == 'case' else (task['channel'], task['thread_ts'])
+    return at(task, machine.final_goes_to(task))
 
 
 def follow_up(
@@ -618,7 +621,7 @@ def resume_if_running(task: Task) -> bool:
     if time.time() - parse_iso(task.get('start')) > 3 * 86400 or not t3.has_open_run(task['thread']):
         return False
     now = now_iso()
-    machine.begin_turn(task, 't3', 'case' if task.get('case') else 'thread')  # answered in T3 only (machine.in_t3)
+    machine.begin_turn(task, 't3', 't3')  # answered in T3 only (machine.in_t3)
     task.update(
         {
             'burst_start': now,
@@ -637,7 +640,6 @@ def resume_if_running(task: Task) -> bool:
 def tick(task: Task) -> None:
     if not machine.running(task) and not resume_if_running(task):
         return
-    ch, tts = where(task)
     s = t3.snapshot(task['thread'], task['seen'])
     now = time.time()
     machine.set_asking(task, bool(s['requests'] or s.get('asked')))
@@ -655,7 +657,7 @@ def tick(task: Task) -> None:
         if quiet(task):
             return
         if not task.get('line'):
-            task['line'] = post_line(ch, tts, THINKING)
+            task['line'] = post_line(*where(task), THINKING)
         line = working_line(task, s, now)
         if line != task['last_status'] and now - task['last_status_at'] >= STATUS_EVERY:
             set_line(task, 'thinking…', line)
@@ -711,10 +713,10 @@ def _post_questions(task: Task, s: t3.Snapshot) -> None:
 
 def _post_milestones(task: Task, s: t3.Snapshot) -> None:
     """Post new workers and pull requests as short lines."""
-    ch, tts = where(task)
     if quiet(task):
         task['workers_said'] = len(s['workers'])
         return
+    ch, tts = where(task)
     if len(s['workers']) > task['workers_said']:
         new = [t or 'a worker' for _, t, _ in s['workers']][task['workers_said'] :]
         slack.note_only(ch, tts, f':jigsaw: Splitting this up: {", ".join(new[:6])}{"…" if len(new) > 6 else ""}')

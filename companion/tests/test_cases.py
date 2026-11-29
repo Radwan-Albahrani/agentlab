@@ -172,6 +172,22 @@ def test_a_colleague_writing_while_the_owner_talks_waits_its_turn(case, fresh_bo
     assert t['turn']['by'] == 'colleague' and t['turn']['state'] == 'running'
 
 
+def test_a_t3_turn_has_no_place_in_slack_and_nothing_else_is_at_t3(case, monkeypatch):
+    t, _ = case
+    finish(t, monkeypatch, 'Done.')
+    for by, place in (('t3', 'thread'), ('t3', 'case'), ('owner', 't3'), ('colleague', 't3')):
+        with pytest.raises(machine.IllegalStateError):
+            machine.begin_turn(t, by, place)
+    machine.begin_turn(t, 't3', 't3')
+    assert machine.final_goes_to(t) == 't3'
+    for lookup in (tasks.where, tasks.answer_place, lambda task: tasks.at(task, 't3')):
+        with pytest.raises(machine.IllegalStateError, match='nothing of it goes to Slack'):
+            lookup(t)
+    assert tasks.at(t, 'thread') == (t['channel'], t['thread_ts'])  # a Slack question meanwhile is answered in Slack
+    machine.retake_turn(t, 'owner', 'case')  # the owner writes in Slack: the turn is answered there now
+    assert not machine.in_t3(t) and tasks.where(t) == tasks.at(t, 'case')
+
+
 @pytest.mark.parametrize('whose', ['colleague', 'own'])
 def test_a_turn_the_owner_starts_in_t3_stays_in_t3(case, fresh_bot, monkeypatch, whose):
     t, _ = case
