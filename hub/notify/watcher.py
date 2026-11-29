@@ -9,7 +9,7 @@ from typing import Any, Literal, NamedTuple
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import bark
+from . import bark, limits
 from .settings import load
 from .t3 import (
     WorkerRun,
@@ -20,6 +20,7 @@ from .t3 import (
     last_texts,
     request_item,
     request_items,
+    run_errors,
     running_chats,
     thread_link,
     ts,
@@ -185,6 +186,8 @@ class Watcher(threading.Thread):
         )
         runs = [Finished(*row) for row in db.execute(query)]
         reads = Reads.of(db, jobs, [r for r in runs if not r.worker and r.status != 'cancelled'])
+        failed = [r for r in runs if not r.worker and r.status == 'failed']
+        errors = run_errors(db, {r.tid for r in failed}, {r.rid for r in failed})
         for r in runs:
             run_mark = max(run_mark, r.done or '')
             if r.worker:
@@ -201,7 +204,9 @@ class Watcher(threading.Thread):
                 r.proj,
                 r.proj_id,
             )
-            if r.status == 'failed':
+            if r.status == 'failed' and limits.from_run(errors.get(r.rid, ''), [reads.text(r.rid)], ts(r.done))[0]:
+                jobs.pop(r.tid)  # a usage limit: paused, not failed; the agent's resumer starts it again, no ping
+            elif r.status == 'failed':
                 events.append(self.outcome(reads, r.tid, jobs.pop(r.tid), 'failed'))
             elif ends_with_question(reads.text(r.rid)) and not reads.busy(r.tid, job):
                 events.append(self.outcome(reads, r.tid, jobs.pop(r.tid), 'reply'))

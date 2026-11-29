@@ -89,6 +89,19 @@ def last_texts(s: Session, run_ids: Collection[str]) -> dict[str, str]:
     return {rid: text or '' for rid, text in s.execute(select(ranked.c.run_id, ranked.c.text).where(ranked.c.n == 1))}
 
 
+def run_errors(s: Session, threads: Collection[str], run_ids: Collection[str]) -> dict[str, str]:
+    """{run: its error turn item as JSON}, for all of them in one query (limits.from_run reads it)."""
+    if not run_ids:
+        return {}
+    run_of = TurnItem.payload['runId'].as_string()
+    rows = s.execute(
+        select(run_of, TurnItem.payload)
+        .where(TurnItem.thread_id.in_(threads), TurnItem.type == 'error', run_of.in_(run_ids))
+        .order_by(TurnItem.ordinal)
+    )
+    return {rid: json.dumps(payload) for rid, payload in rows}
+
+
 def request_items(s: Session, thread_ids: Collection[str]) -> dict[str, list[Json]]:
     """{chat: its 20 newest request turn items, newest first}, for all of them in one query."""
     if not thread_ids:

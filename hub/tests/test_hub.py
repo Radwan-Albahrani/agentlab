@@ -716,6 +716,42 @@ class Pings(unittest.TestCase):
         pings = [(c.kwargs['kind'], c.args[1]) for c in send.call_args_list]
         self.assertEqual(pings, [('reply', 'Ship it?'), ('done', 'Done.'), ('question', 'Which region?\n1️⃣ eu')])
 
+    def test_a_usage_limit_stop_is_a_pause_not_a_failure_and_sends_nothing(self) -> None:
+        ago = fixtures._iso
+        pool = 'API Error: ... all 2 accounts are at their quota or rate limit. Quota resets in 2h 37m.'
+        limit = {'failure': {'class': 'usage_limit', 'message': 'Claude API rate limit reached.', 'resetAt': None}}
+        watcher = notify.Watcher(lambda: ['lab'])
+        with mock.patch.object(notify.bark, 'send') as send:
+            watcher.check('lab')
+            self.add(
+                Project(project_id='p', title='web'),
+                Thread(thread_id='paused', project_id='p', title='paused', payload={'creationSource': 'user'}),
+                Thread(thread_id='broke', project_id='p', title='broke', payload={'creationSource': 'user'}),
+                Run(run_id='r1', thread_id='paused', status='failed', requested_at=ago(20), completed_at=ago(10)),
+                Run(run_id='r2', thread_id='broke', status='failed', requested_at=ago(20), completed_at=ago(10)),
+                Message(
+                    message_id='m1',
+                    thread_id='paused',
+                    run_id='r1',
+                    role='assistant',
+                    created_at=ago(10),
+                    payload={'text': pool},
+                ),
+                TurnItem(
+                    turn_item_id='e1', thread_id='paused', ordinal=1, type='error', payload={'runId': 'r1', **limit}
+                ),
+                TurnItem(
+                    turn_item_id='e2',
+                    thread_id='broke',
+                    ordinal=1,
+                    type='error',
+                    payload={'runId': 'r2', 'failure': {'class': 'provider_error', 'message': 'boom'}},
+                ),
+            )
+            watcher.check('lab')
+        self.assertEqual([c.args[0] for c in send.call_args_list], ['❌ Failed · lab'])  # only the real failure
+        self.assertEqual(watcher.jobs['lab'], {})
+
 
 class Routes(unittest.TestCase):
     def test_unknown_agent_or_companion_is_404(self) -> None:

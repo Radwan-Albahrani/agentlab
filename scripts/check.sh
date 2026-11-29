@@ -30,7 +30,8 @@ part_lint() {  # per part: each folder is its own import root (first-party modul
 copies() {  # code each image needs, kept as exact copies of one source (each image builds from its own folder)
   local ok=0 pair
   for pair in image/t3schema.py:companion/t3schema.py image/t3schema.py:hub/notify/t3schema.py \
-    companion/tables.py:hub/store/companion_tables.py companion/bot/limits.py:image/limits.py; do
+    companion/tables.py:hub/store/companion_tables.py companion/bot/limits.py:image/limits.py \
+    companion/bot/limits.py:hub/notify/limits.py; do
     cmp -s "$REPO/${pair%%:*}" "$REPO/${pair##*:}" || { echo "${pair##*:} differs from ${pair%%:*}: copy it over"; ok=1; }
   done
   return $ok
