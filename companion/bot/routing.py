@@ -112,7 +112,10 @@ def route(ev: Json, mentioned: bool) -> None:
         elif mentioned or not thr:
             jobs.run_later(tasks.start, ch, tts, ts, ev.get('text', ''), None, user)
         return
-    case = in_dm and thr and key(ch, thr) not in state['tasks'] and cases.at(ch, thr)
+    found = cases.at(ch, thr) if in_dm and thr and key(ch, thr) not in state['tasks'] else None
+    case = found[0] if found else None
+    if found and found[1] == 'copy' and machine.split(found[0]):  # the copy stays a copy: taken as written in 🔒
+        cases.moved(found[0], ev.get('text', ''), ts)
     if case and not ev.get('files') and tasks.is_side_question(slack.ask(ev.get('text', '')).strip()):
         jobs.run_later(tasks.side_reply, case, slack.ask(ev.get('text', '')).strip(), ts, 'case')
         return

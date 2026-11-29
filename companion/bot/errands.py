@@ -87,7 +87,7 @@ def track(p: Request, dm: str, head: str, tid: str, title: str, folder: str, lin
         source_im=p['im'],
         source_thread=p['thread_ts'] or (None if p['im'] else p['ts']),
     )
-    machine.open_case(task, dm, head, 'errand')  # the errand's thread is the owner's: it is the case
+    machine.open_case(task, 'errand', private={'ch': dm, 'ts': head})  # the errand's thread is the owner's: no copy
     machine.begin_turn(task, 'colleague', 'thread')
     cases.heard(task, p['user'], '\n'.join(p['texts']), p.get('files'), first=True)
     log('errand started for', p['user'], tid)
@@ -142,7 +142,7 @@ def _approval_blocks(md: str, note: str, task_key: str = '', buttons: bool = Tru
 
 
 def approver(task: Task) -> tuple[str, str]:
-    """Where the owner decides: the case thread, else the task's own thread."""
+    """Where the owner decides: the case's private thread, else the task's own thread."""
     return cases.owner_place(task)
 
 

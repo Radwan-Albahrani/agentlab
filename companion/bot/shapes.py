@@ -49,12 +49,24 @@ class Party(TypedDict):
 
 
 @with_config(STRICT)
-class Case(TypedDict):
+class DmThread(TypedDict):
+    """A thread in the owner's DM: its head message (ch, ts), and the head's text when the companion keeps it up to
+    date (md)."""
+
     ch: str
     ts: str
+    md: NotRequired[str]
+
+
+@with_config(STRICT)
+class Case(TypedDict):
+    """Where the owner follows a party's conversation (machine.py): two threads in their DM, so who said what where
+    is never mixed up with what the companion says to the owner alone."""
+
     head: Head
     mode: Mode
-    md: NotRequired[str]
+    copy: DmThread | None  # the copy of the colleague's conversation (mirror.py); None for an errand
+    private: DmThread  # the owner and the companion: its word to them, cards, questions, the owner steering it
 
 
 @with_config(STRICT)
@@ -160,11 +172,11 @@ class Attachment(TypedDict):
 
 @with_config(STRICT)
 class Copy(TypedDict):
-    """One message of a colleague's thread, as copied into the owner's case thread (mirror.py, fsm.COPY)."""
+    """One message of a colleague's thread, as copied into the case's copy thread (mirror.py, fsm.COPY)."""
 
     ts: str  # the message, in the colleague's thread
     who: str  # who wrote it, by name
-    copy: str  # its copy in the case thread; '' when Slack never said where an upload landed
+    copy: str  # its copy in the copy thread; '' when Slack never said where an upload landed
     state: CopyState
     sig: str  # what the message said when last copied: a change is an edit
     files: list[Attachment]
@@ -173,7 +185,7 @@ class Copy(TypedDict):
 
 @with_config(STRICT)
 class Mirror(TypedDict):
-    """The case thread's copy of the colleague's thread (mirror.py)."""
+    """The case's copy of the colleague's thread (mirror.py)."""
 
     since: str  # messages up to this ts were there before the mirror began ('' for a case opened with it)
     latest: float  # the newest message's time, so the sweep knows a thread is still alive

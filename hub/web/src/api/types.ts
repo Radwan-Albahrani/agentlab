@@ -280,7 +280,7 @@ export interface Task {
   party: 'owner' | 'colleague' | 'errand';
   /** Where it stands (companion/bot/machine.py). */
   phase: Phase | '';
-  /** Your case thread in Slack ('' for your own tasks). */
+  /** Your private thread with the companion about this case in Slack ('' for your own tasks). */
   caseLink: string;
   /** The ledger: every message in and out and everything waiting on you, oldest first (companion/bot/ledger.py). */
   items: CaseItem[];

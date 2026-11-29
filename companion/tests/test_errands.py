@@ -31,7 +31,7 @@ def errand(monkeypatch):
         source_im=True,
         source_thread=None,
     )
-    machine.open_case(t, 'D_OWNER', '50.1', 'errand')
+    machine.open_case(t, 'errand', private={'ch': 'D_OWNER', 'ts': '50.1'})
     machine.begin_turn(t, 'colleague', 'thread')
     return t, box, followed
 

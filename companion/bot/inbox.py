@@ -82,7 +82,7 @@ def _show(a: Ask) -> None:
             'declined': ':no_entry_sign: Declined',
         }[ASK.of(a.get('status'))]
         tail = (
-            ' · reply here to talk to me about it; they see nothing of it'
+            ' · this thread is the copy of theirs; talk to me about it in 🔒 below, they see nothing of it'
             if ASK.is_(a.get('status'), 'approved')
             else ''
         )

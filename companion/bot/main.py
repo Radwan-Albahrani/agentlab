@@ -71,7 +71,7 @@ def watch_pulls() -> None:
 
 
 def watch_mirrors() -> None:
-    """Re-sync live case threads, for any change Slack's events missed (mirror.py)."""
+    """Re-sync live cases' copy threads, for any change Slack's events missed (mirror.py)."""
     while True:
         time.sleep(mirror.SWEEP_EVERY)
         _guarded('mirrors', mirror.sweep)

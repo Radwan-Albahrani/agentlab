@@ -4,17 +4,22 @@ what the hub shows (phase). Every change goes through the functions here; nothin
 party  {kind, user}     owner      the owner's own task: answered in its thread
                          colleague  someone the owner lets use the companion
                          errand     someone who asked the owner; the companion acts as the owner
-case   {ch, ts, head, mode}   where the owner follows a party's conversation (never for party owner)
+case   {head, mode, copy, private}   where the owner follows a party's conversation (never for party owner)
          head  own      a message the companion posted in the owner's DM for it
                card     the requests channel's approval card in the owner's DM
                errand   the errand's own thread in the owner's DM (the task's thread is the case)
          mode  private  the colleague hears only what the agent sends them; its final message is the owner's
                shared   the agent answers in the thread the colleague is in (a review they asked for), copied here
+         copy     {ch, ts, md} the thread under the head: the copy of the conversation, nothing else (mirror.py);
+                  None for an errand
+         private  {ch, ts, md} the thread where the owner and the companion talk about it: its word to them, cards,
+                  questions, the owner steering it (cases.py); a case opened before they were apart has one thread
+                  for both (split)
 turn   {n, by, place, state, outcome, at, ended}
          by       owner | colleague | decision | t3 (started in T3 directly) | system (a retry, a nudge)
          place    where the message the agent is answering was written, so where it is answered:
                     thread  the task's own thread (where the colleague, or the owner in public, wrote)
-                    case    the owner's case thread (the owner, privately)
+                    case    the case's private thread (the owner, privately)
                     t3      T3 itself (the owner typed in the chat): answered there and nowhere in Slack; a turn
                             is by t3 exactly when it is at t3, and tasks.at refuses to name a Slack place for it
                   Its thinking line and side answers go there; so does its final message, except that a
@@ -35,7 +40,7 @@ from . import ledger
 from .config import OWNER, log
 from .fsm import IllegalStateError
 from .shapes import (
-    Case,
+    DmThread,
     Head,
     Item,
     Mode,
@@ -85,17 +90,24 @@ def set_party(task: Task, kind: PartyKind, user: str) -> None:
     task['party'] = {'kind': kind, 'user': user}
 
 
-def open_case(task: Task, ch: str, ts: str, head: Head, mode: Mode = 'private', md: str | None = None) -> None:
+def open_case(task: Task, head: Head, private: DmThread, copy: DmThread | None = None, mode: Mode = 'private') -> None:
+    """The owner's case: `private`, the thread where they and the companion talk, and `copy`, the thread with the copy
+    of the conversation (every head but an errand's, whose thread is the owner's own and needs no copy)."""
     if head not in HEADS or mode not in MODES:
         raise IllegalStateError(f'case {head}/{mode}')
     if party(task)['kind'] == 'owner':
         raise IllegalStateError('the owner needs no case for their own task')
     if task.get('case'):
         raise IllegalStateError('the task has a case already')
-    case: Case = {'ch': ch, 'ts': ts, 'head': head, 'mode': mode}
-    if md:
-        case['md'] = md
-    task['case'] = case
+    if (head == 'errand') != (copy is None):
+        raise IllegalStateError(f'a {head} case {"has" if copy else "needs"} a copy thread')
+    task['case'] = {'head': head, 'mode': mode, 'copy': copy, 'private': private}
+
+
+def split(task: Task) -> bool:
+    """The case's copy and its private talk are two threads (a case opened before they were kept apart has one)."""
+    c = task.get('case')
+    return bool(c and c['copy'] and (c['copy']['ch'], c['copy']['ts']) != (c['private']['ch'], c['private']['ts']))
 
 
 def case_mode(task: Task) -> str:

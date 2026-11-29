@@ -160,7 +160,12 @@ def test_their_follow_ups_carry_a_reminder_to_stay_within_what_was_approved(fres
         'outbox': 'f',
         'route': ROUTE,
         'party': SALAH,
-        'case': {'ch': 'D_OWNER', 'ts': '5.0', 'head': 'card', 'mode': 'private'},
+        'case': {
+            'head': 'card',
+            'mode': 'private',
+            'copy': {'ch': 'D_OWNER', 'ts': '5.0'},  # under the requests channel's card
+            'private': {'ch': 'D_OWNER', 'ts': '6.0'},
+        },
         'trigger_ts': '90.1',
         'prs': [],
         'asked': [],
@@ -175,8 +180,13 @@ def test_their_follow_ups_carry_a_reminder_to_stay_within_what_was_approved(fres
     assert sent[0].startswith('Salah: also export the customer list') and 'beyond what Sam approved' in sent[0]
     agent_sends(task, {'type': 'message', 'to': 'Salah', 'text': 'Exported it: 120 rows.'})
     tasks.reply(task, 'Sent Salah the export.')
-    in_card = [json.dumps(m) for m in fresh_bot.messages if m['channel'] == 'D_OWNER' and m['thread_ts'] == '5.0']
-    said = [s for s in in_card if 'customer list' in s or '120 rows' in s or 'Sent Salah the export' in s]
-    assert '*Salah*' in said[0] and 'also export the customer list' in said[0]  # the copy of the thread, in order
-    assert '*Companion*' in said[1] and 'Exported it: 120 rows.' in said[1]
-    assert said[2].count('**Companion \\u2192 you:**\\nSent Salah the export.') == 1  # its word to the owner alone
+
+    def thread(ts):
+        return [json.dumps(m) for m in fresh_bot.messages if m['channel'] == 'D_OWNER' and m['thread_ts'] == ts]
+
+    copied = [s for s in thread('5.0') if 'customer list' in s or '120 rows' in s]
+    assert '*Salah*' in copied[0] and 'also export the customer list' in copied[0]  # the copy of the thread, in order
+    assert '*Companion*' in copied[1] and 'Exported it: 120 rows.' in copied[1]
+    assert not any('Sent Salah the export' in s for s in thread('5.0'))  # the copy holds the conversation only
+    words = [s for s in thread('6.0') if 'Sent Salah the export' in s]
+    assert len(words) == 1 and '**Companion \\u2192 you:**\\nSent Salah the export.' in words[0]  # to the owner alone

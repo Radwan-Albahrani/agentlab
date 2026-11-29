@@ -117,7 +117,7 @@ RETRY: Machine[RetryState] = Machine('retry', {'idle': ('waiting',), 'waiting': 
 # A poll (polls.py): open until it closes, by its time, the owner, or the hub.
 POLL: Machine[PollState] = Machine('poll', {'open': ('closed',), 'closed': ()})
 
-# One message of a colleague's thread, copied into the owner's case thread (mirror.py), task['mirror']['copies'].
+# One message of a colleague's thread, copied into the case's copy thread (mirror.py), task['mirror']['copies'].
 #   copied   the copy shows the message as it is
 #   edited   the message was edited since; the copy shows the edit
 #   deleted  the message was deleted; the copy says so

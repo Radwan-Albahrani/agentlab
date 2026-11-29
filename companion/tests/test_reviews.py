@@ -1063,7 +1063,7 @@ def test_a_task_agent_hands_pr_links_to_review(gh, told, fresh_bot):
         'D_SALAHBOT', '85.1', 'T_ASK', 'PRs', 'ask-box', '85.1', None, ROUTE, party=machine.party_of('U_SALAH')
     )
     t['audit'] = tasks.audit('U_SALAH', 'in a DM')
-    machine.open_case(t, 'D_OWNER', '900.1', 'own')
+    machine.open_case(t, 'own', private={'ch': 'D_OWNER', 'ts': '900.1'}, copy={'ch': 'D_OWNER', 'ts': '899.1'})
     machine.begin_turn(t, 'colleague', 'thread')
     links = [f'https://github.com/{REPO}/pull/5922', f'https://github.com/{REPO}/pull/5923']
     agent_sends(t, {'type': 'review', 'prs': [*links, 'https://github.com/other/repo/pull/1']})

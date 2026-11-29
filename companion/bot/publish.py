@@ -80,7 +80,7 @@ def card(k: str, t: Task) -> CardRow:
         'approved_by': slack.name(a['approved_by']) if a and a['approved_by'] else '',
         'party': p['kind'],
         'phase': phase,
-        'case_link': slack.link(c['ch'], c['ts']) if c else '',
+        'case_link': slack.link(c['private']['ch'], c['private']['ts']) if c else '',  # where the owner steers it
         'project': t['route']['project'],
         'route_by': t['route']['by'],
         'route_why': t['route']['why'],

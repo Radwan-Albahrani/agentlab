@@ -49,8 +49,14 @@ def text_of(msgs):
     return json.dumps(msgs, ensure_ascii=False)
 
 
-def in_case(bot, t):
-    return text_of(posted(bot, 'D_OWNER', t['case']['ts']))
+def in_copy(bot, t):
+    """The case's copy thread: the conversation as it is, nothing else."""
+    return text_of(posted(bot, 'D_OWNER', t['case']['copy']['ts']))
+
+
+def in_private(bot, t):
+    """The case's private thread: the owner and the companion."""
+    return text_of(posted(bot, 'D_OWNER', t['case']['private']['ts']))
 
 
 def kinds(t):
@@ -65,11 +71,14 @@ def finish(t, monkeypatch, answer, status='completed', **more):
 def test_a_colleagues_message_opens_a_case_with_every_state_named(case, fresh_bot):
     t, _ = case
     assert t['party'] == {'kind': 'colleague', 'user': 'U_SALAH'}
-    assert t['case']['head'] == 'own' and t['case']['mode'] == 'private' and t['case']['ch'] == 'D_OWNER'
+    c = t['case']
+    assert (c['head'], c['mode'], c['copy']['ch'], c['private']['ch']) == ('own', 'private', 'D_OWNER', 'D_OWNER')
+    assert machine.split(t) and c['copy']['ts'] != c['private']['ts']
     assert t['turn']['by'] == 'colleague' and t['turn']['state'] == 'running' and t['phase'] == 'working'
     assert kinds(t) == [('in', '', 'received')]
-    head = next(m for m in fresh_bot.messages if m.get('thread_ts') is None and m['channel'] == 'D_OWNER')
-    assert 'Salah' in text_of(head) and 'I fixed them' in text_of(head)
+    copy, private = (m for m in fresh_bot.messages if m.get('thread_ts') is None and m['channel'] == 'D_OWNER')
+    assert 'Salah ↔ Companion' in text_of(copy) and 'I fixed them' in text_of(copy) and 'live copy' in text_of(copy)
+    assert 'You ↔ Companion' in text_of(private) and 'steer' in text_of(private)  # the private thread, below it
     assert not any(k in t for k in ('guest', 'active', 'outcome', 'answer_to'))
 
 
@@ -81,10 +90,11 @@ def test_the_colleague_hears_only_what_the_agent_sends_and_its_final_message_is_
     finish(t, monkeypatch, 'Told Salah the stack is fine; #6257 still needs a test.')
     theirs = text_of(posted(fresh_bot, SALAH_DM, '60.1'))
     assert 'All 16 PRs' in theirs and 'needs a test' not in theirs
-    case_thread = in_case(fresh_bot, t)
-    assert '*Companion*  ·  ' in case_thread and 'All 16 PRs' in case_thread  # what went, copied
-    assert 'Companion → you' in case_thread and 'needs a test' in case_thread  # the agent's word to the owner
-    assert 'Nothing was sent' not in case_thread
+    copy, private = in_copy(fresh_bot, t), in_private(fresh_bot, t)
+    assert '*Companion*  ·  ' in copy and 'All 16 PRs' in copy  # what went, copied
+    assert 'Companion → you' in private and 'needs a test' in private  # the agent's word to the owner, apart
+    assert 'needs a test' not in copy and 'All 16 PRs' not in private  # neither thread holds the other's
+    assert 'Nothing was sent' not in private
     assert kinds(t) == [('in', '', 'received'), ('message', 'colleague', 'sent'), ('final', 'case', 'sent')]
     assert t['turn'] | {'at': 0, 'ended': 0} == {
         'n': 1, 'by': 'colleague', 'place': 'thread', 'state': 'ended', 'outcome': 'answered', 'at': 0, 'ended': 0
@@ -96,7 +106,7 @@ def test_a_turn_that_sent_the_colleague_nothing_says_so_in_the_case(case, fresh_
     t, _ = case
     finish(t, monkeypatch, 'Salah wants the logs; asking you first.')
     assert 'asking you first' not in text_of(posted(fresh_bot, SALAH_DM, '60.1'))
-    assert 'Nothing was sent to Salah this turn' in in_case(fresh_bot, t)
+    assert 'Nothing was sent to Salah this turn' in in_private(fresh_bot, t)
 
 
 def test_a_message_for_anyone_else_waits_for_the_owners_preview(case, fresh_bot):
@@ -108,7 +118,7 @@ def test_a_message_for_anyone_else_waits_for_the_owners_preview(case, fresh_bot)
     )
     assert 'On it.' in text_of(posted(fresh_bot, SALAH_DM, '60.1'))
     preview = next(m for m in fresh_bot.messages if m['text'] == 'Post this?')
-    assert (preview['channel'], preview['thread_ts']) == ('D_OWNER', t['case']['ts'])
+    assert (preview['channel'], preview['thread_ts']) == ('D_OWNER', t['case']['private']['ts'])
     assert not any(m['channel'] == 'C_RANDOM' for m in fresh_bot.messages)
     assert t['phase'] == 'waiting_owner'
     click(fresh_bot, 'post_skip')
@@ -124,7 +134,7 @@ def test_the_owner_talks_to_the_agent_privately_in_the_case(case, fresh_bot, mon
             'channel': 'D_OWNER',
             'channel_type': 'im',
             'ts': '90.1',
-            'thread_ts': t['case']['ts'],
+            'thread_ts': t['case']['private']['ts'],
             'user': OWNER,
             'text': 'is the engine real?',
         },
@@ -135,7 +145,7 @@ def test_the_owner_talks_to_the_agent_privately_in_the_case(case, fresh_bot, mon
     last = ledger.items(t)[-1]
     assert (last['kind'], last['private'], last['by']) == ('in', True, OWNER)
     finish(t, monkeypatch, 'No: the engine repo does not exist.')
-    assert 'engine repo' in in_case(fresh_bot, t)
+    assert 'engine repo' in in_private(fresh_bot, t)
     assert len(posted(fresh_bot, SALAH_DM)) == before  # nothing reached Salah, not even a thinking line
 
 
@@ -145,7 +155,7 @@ def test_on_the_owners_word_the_agent_sends_the_colleague_a_message(case, fresh_
         t, {'type': 'message', 'to': 'Salah', 'text': 'The stack is on hold until the engine is in a repo.'}
     )
     assert 'on hold' in text_of(posted(fresh_bot, SALAH_DM, '60.1'))
-    assert '*Companion*  ·  ' in in_case(fresh_bot, t) and 'on hold' in in_case(fresh_bot, t)
+    assert '*Companion*  ·  ' in in_copy(fresh_bot, t) and 'on hold' in in_copy(fresh_bot, t)
     assert not os.path.exists(os.path.join(box, 'send.json'))
     (r,) = receipts(box)
     assert r == {
@@ -158,7 +168,7 @@ def test_a_colleague_writing_while_the_owner_talks_waits_its_turn(case, fresh_bo
     t, sent = case
     finish(t, monkeypatch, 'Done.')
     routing.route(
-        {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '91.1', 'thread_ts': t['case']['ts'], 'user': OWNER,
+        {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '91.1', 'thread_ts': t['case']['private']['ts'], 'user': OWNER,
          'text': 'hold on'},
         False,
     )  # fmt: skip
@@ -166,7 +176,7 @@ def test_a_colleague_writing_while_the_owner_talks_waits_its_turn(case, fresh_bo
     mirror.noticed(fresh_bot.say(SALAH_DM, '60.1', '92.1', 'U_SALAH', 'the staging log is attached now'))
     tasks.follow_up(t, 'the staging log is attached now', None, '92.1', 'thread', 'U_SALAH')
     assert len(sent) == n and t['queue'][0]['text'] == 'the staging log is attached now'
-    assert 'the staging log is attached now' in in_case(fresh_bot, t)  # the owner sees it at once
+    assert 'the staging log is attached now' in in_copy(fresh_bot, t)  # the owner sees it at once
     finish(t, monkeypatch, 'Holding.')  # the owner's turn ends: Salah's message goes to the agent now, as his turn
     assert len(sent) == n + 1 and 'Salah' in sent[-1] and 'the staging log is attached now' in sent[-1]
     assert t['turn']['by'] == 'colleague' and t['turn']['state'] == 'running'
@@ -207,7 +217,7 @@ def test_a_turn_the_owner_starts_in_t3_stays_in_t3(case, fresh_bot, monkeypatch,
     finish(t, monkeypatch, 'Neem, Poinciana, Glaucous Cassia, ...')
     assert machine.outcome(t) == 'answered'
     assert len(fresh_bot.messages) == before[0]  # nothing posted in Slack, anywhere
-    head = t.get('case') and (t['case']['ch'], t['case']['ts'])
+    head = t.get('case') and (t['case']['copy']['ch'], t['case']['copy']['ts'])
     assert all((u['channel'], u['ts']) == head for u in fresh_bot.updates[before[1] :])  # only its status card moves
 
 
@@ -240,13 +250,13 @@ def test_the_agents_question_comes_to_the_owner_and_their_reply_answers_it(case,
     running = snapshot('running', '', requests=[('r1', 'user_input', ask)])
     monkeypatch.setattr(t3, 'snapshot', lambda tid, since: {**running(tid, since), 'running': True})
     tasks.tick(t)
-    assert 'Merge #6257 too?' in in_case(fresh_bot, t) and 'Merge #6257' not in text_of(posted(fresh_bot, SALAH_DM))
+    assert 'Merge #6257 too?' in in_private(fresh_bot, t) and 'Merge #6257' not in text_of(posted(fresh_bot, SALAH_DM))
     assert t['phase'] == 'waiting_answer'
     monkeypatch.setattr(t3, 'waiting_question', lambda tid: True)
     answered = []
     monkeypatch.setattr(t3, 'answer', lambda tid, msg: answered.append(msg) or {'ok': True})
     routing.route(
-        {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '93.1', 'thread_ts': t['case']['ts'], 'user': OWNER,
+        {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '93.1', 'thread_ts': t['case']['private']['ts'], 'user': OWNER,
          'text': '1'},
         False,
     )  # fmt: skip
@@ -264,10 +274,10 @@ def test_a_colleague_talking_in_a_review_they_asked_for_opens_a_shared_case(monk
     fresh_bot.say('C_TECH', '80.1', '81.1', 'U_SALAH', 'why did it fail the migration check?')
     tasks.follow_up(t, 'why did it fail the migration check?', None, '81.1', 'thread', 'U_SALAH')
     assert t['party'] == {'kind': 'colleague', 'user': 'U_SALAH'} and t['case']['mode'] == 'shared'
-    assert 'migration check' in in_case(fresh_bot, t)
+    assert 'migration check' in in_copy(fresh_bot, t)
     tasks.reply(t, 'The migration drops a column still read by the map.')
     assert 'drops a column' in text_of(posted(fresh_bot, 'C_TECH', '80.1'))  # answered where they asked
-    assert 'drops a column' in in_case(fresh_bot, t)  # and copied
+    assert 'drops a column' in in_copy(fresh_bot, t)  # and copied
 
 
 def test_the_owners_own_task_keeps_no_case(monkeypatch, t3_quiet, fresh_bot):
@@ -304,12 +314,12 @@ def test_the_owners_side_questions_are_answered_on_the_side_and_start_no_turn(ca
     finish(t, monkeypatch, 'Done.')
     n, turn = len(sent), dict(t['turn'])
     routing.route(
-        {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '95.1', 'thread_ts': t['case']['ts'], 'user': OWNER,
+        {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '95.1', 'thread_ts': t['case']['private']['ts'], 'user': OWNER,
          'text': 'status?'},
         False,
     )  # fmt: skip
     assert len(sent) == n and t['turn'] == turn and ledger.items(t)[-1]['to'] == 'owner'
-    assert 'It is checking the stack.' in in_case(fresh_bot, t)
+    assert 'It is checking the stack.' in in_private(fresh_bot, t)
     assert 'It is checking the stack.' not in text_of(posted(fresh_bot, SALAH_DM))
 
 
@@ -322,7 +332,50 @@ def test_moves_the_state_machine_does_not_allow_are_bugs_not_states(case):
     with pytest.raises(machine.IllegalStateError):
         machine.begin_turn(t, 'owner', 'thread')  # the colleague's turn is still running
     with pytest.raises(machine.IllegalStateError):
-        machine.open_case(t, 'D_OWNER', '1.0', 'own')  # it has one
+        machine.open_case(
+            t, 'own', private={'ch': 'D_OWNER', 'ts': '1.0'}, copy={'ch': 'D_OWNER', 'ts': '0.9'}
+        )  # has one
+
+
+@pytest.mark.parametrize(('head', 'copy'), [('own', None), ('card', None), ('errand', {'ch': 'D_OWNER', 'ts': '0.9'})])
+def test_a_case_has_a_copy_exactly_when_it_is_not_an_errand(head, copy):
+    t = state.new_task('D_X', '1.1', 'T', 'x', 'x-box', '1.1', None, ROUTE, party=machine.party_of('U_SALAH'))
+    with pytest.raises(machine.IllegalStateError, match='copy thread'):
+        machine.open_case(t, head, private={'ch': 'D_OWNER', 'ts': '1.0'}, copy=copy)
+    assert 'case' not in t
+
+
+def test_the_owner_writing_in_the_copy_is_moved_to_the_private_thread_and_steers_from_there(
+    case, fresh_bot, monkeypatch
+):
+    t, sent = case
+    finish(t, monkeypatch, 'Done.')
+    copy_before = len(posted(fresh_bot, 'D_OWNER', t['case']['copy']['ts']))
+    routing.route(
+        {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '97.1', 'thread_ts': t['case']['copy']['ts'],
+         'user': OWNER, 'text': "don't send him the full list, only the counts"},
+        False,
+    )  # fmt: skip
+    private = in_private(fresh_bot, t)
+    assert '**You** (written in the copy)' in private and 'only the counts' in private
+    added = posted(fresh_bot, 'D_OWNER', t['case']['copy']['ts'])[copy_before:]
+    assert len(added) == 1 and 'moved to' in text_of(added) and 'only the counts' not in text_of(added)  # a marker only
+    assert 'only the counts' in sent[-1] and (t['turn']['by'], t['turn']['place']) == ('owner', 'case')
+    finish(t, monkeypatch, 'Will send only the counts.')
+    assert 'only the counts' in in_private(fresh_bot, t) and 'Will send only' not in in_copy(fresh_bot, t)
+
+
+def test_a_case_opened_with_one_thread_takes_the_owners_words_there_as_before(case, fresh_bot, monkeypatch):
+    t, sent = case
+    finish(t, monkeypatch, 'Done.')
+    t['case']['copy'] = dict(t['case']['private'])  # as cases opened before the copy was kept apart
+    assert not machine.split(t)
+    routing.route(
+        {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '98.1', 'thread_ts': t['case']['private']['ts'],
+         'user': OWNER, 'text': 'is the engine real?'},
+        False,
+    )  # fmt: skip
+    assert 'is the engine real?' in sent[-1] and 'moved to' not in in_private(fresh_bot, t)
 
 
 def test_the_owner_asking_in_the_colleagues_thread_is_answered_in_that_thread(case, fresh_bot):
@@ -345,7 +398,9 @@ def test_the_owner_asking_in_the_colleagues_thread_is_answered_in_that_thread(ca
 def test_the_owner_asking_privately_is_answered_privately(case, fresh_bot):
     t, _ = case
     tasks.follow_up(t, 'status?', None, '61.5', 'case')
-    assert any('It is checking the stack.' in text_of(m) for m in posted(fresh_bot, 'D_OWNER', t['case']['ts']))
+    assert any(
+        'It is checking the stack.' in text_of(m) for m in posted(fresh_bot, 'D_OWNER', t['case']['private']['ts'])
+    )
     assert not any('It is checking the stack.' in text_of(m) for m in posted(fresh_bot, SALAH_DM))
 
 
@@ -400,7 +455,7 @@ def test_a_case_in_a_thread_syncs_the_whole_thread_and_an_ask_written_before_the
         ('Salah', 'compare it with the rust one\nits readme is too long, please read it all'),
     ]
     assert t['title'].startswith('compare it with the rust one')
-    case = in_case(fresh_bot, t)
+    case = in_copy(fresh_bot, t)
     assert case.index('Vercel Board looks neat') < case.index('compare it') < case.index('readme is too long')
 
     fresh_bot.messages.clear()
@@ -410,5 +465,5 @@ def test_a_case_in_a_thread_syncs_the_whole_thread_and_an_ask_written_before_the
     routing.route(dict(later), True)  # Slack sends a tag as app_mention and as message
     news = [(i['label'], i['text']) for i in ledger.items(t) if i['kind'] == 'in'][2:]
     assert news == [('Ali', 'nice'), ('Salah', '@BCOMPANION')]
-    case = in_case(fresh_bot, t)
+    case = in_copy(fresh_bot, t)
     assert 'nice' in case and '"text": "@BCOMPANION"' in case  # each once, as written

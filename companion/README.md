@@ -24,10 +24,12 @@ What it does:
   nowhere. Each route says why (`named`, `channel`, `thread`, `topic`, `default`; `repo` or `checkout` for reviews),
   and the hub's Cases tab shows it under each case.
 - **Cases.** Every conversation someone else has with it (a colleague's DM or tag, the requests channel, an errand,
-  a review they asked for once they talk in it) is a case you follow from one thread in your DM: what they wrote and
-  everything it sent them land there, full text. The agent talks to the two of you on purpose: they hear only the
-  messages it chooses to send them, and its final message every turn is yours (a turn that sent them nothing says so).
-  Your own messages in the case thread (or in the T3 chat directly) are private; theirs wait while you talk to it.
+  a review they asked for once they talk in it) is a case you follow from two threads in your DM. 📋 *the copy* is
+  their conversation exactly as it is (who said what, files, edits), and nothing else; 🔒 *You ↔ the companion* is
+  where it talks to you alone (its final word, cards, questions, warnings) and where you steer it. The agent talks to
+  the two of you on purpose: they hear only the messages it chooses to send them, and its final message every turn is
+  yours (a turn that sent them nothing says so). Your own messages in 🔒 (or in the T3 chat directly) are private;
+  theirs wait while you talk to it. Something you write in the copy is moved to 🔒 and taken as written there.
   What you write in their thread is public and answered there. Everything
   waiting on you (approvals, posts, replies, logins) has its own card, and a card that is no longer waiting decides
   nothing. The hub's Cases tab shows each case with every message's state, and what waits on you on top.
@@ -187,7 +189,7 @@ Where things are:
 | What the agent hands over (send.json: messages, polls, edits, approvals, logins) and its receipts | `bot/outbox.py` (intake), then `bot/posts.py`, `bot/polls.py`, `bot/errands.py`, `bot/cases.py` |
 | Every message in and out, and what waits on the owner: items and their state machine | `bot/ledger.py` |
 | Who a task is with, its case, its turn and phase | `bot/machine.py` |
-| A conversation followed from the owner's DM (cases): the case thread, rendered from the ledger | `bot/cases.py` |
+| A conversation followed from the owner's DM (cases): its copy and its private thread, rendered from the ledger | `bot/cases.py` |
 | Buttons | `slack.app.action('<id>')` handlers next to the feature (e.g. the end of `bot/errands.py`) |
 | Settings the owner sees on the hub | `SCHEMA` in `bot/config.py`, read with `COMP.setting('<key>')` |
 | Pull request review and QA | `bot/reviews.py` (Slack and hub side), `reviewer/` (GitHub side, the review brief in `reviewer/prompt.py`) |

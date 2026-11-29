@@ -1,4 +1,4 @@
-"""A case's mirror: the colleague's thread, copied message by message into the owner's case thread, so the owner
+"""A case's mirror: the colleague's thread, copied message by message into the case's copy thread, so the owner
 reads exactly what was said there, by whom, where and when: the colleague's words, the companion's replies, anyone
 else's, and their files. A copy is never a summary.
 
@@ -36,9 +36,9 @@ _guard = threading.Lock()
 
 
 def follows(task: Task) -> bool:
-    """Is the task's thread mirrored: a case the owner follows from a thread of their own (an errand's is theirs)."""
+    """Is the task's thread mirrored: a case with a copy thread elsewhere (an errand's thread is the owner's)."""
     c = task.get('case')
-    return c is not None and c['head'] != 'errand' and (c['ch'], c['ts']) != (task['channel'], task['thread_ts'])
+    return bool(c and c['copy'] and (c['copy']['ch'], c['copy']['ts']) != (task['channel'], task['thread_ts']))
 
 
 def begin(task: Task) -> None:
@@ -139,9 +139,10 @@ def _sync(task: Task) -> None:
 
 
 def _place(task: Task) -> tuple[str, str]:
+    """The case's copy thread: the mirror writes nowhere else."""
     c = task.get('case')
-    assert c, 'a mirror needs a case'
-    return c['ch'], c['ts']
+    assert c and c['copy'], 'a mirror needs a case with a copy'
+    return c['copy']['ch'], c['copy']['ts']
 
 
 def _where(task: Task) -> str:

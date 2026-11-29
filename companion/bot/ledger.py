@@ -1,6 +1,6 @@
 """The ledger: every message in and out of a task, and everything waiting on the owner, as items with explicit states.
 
-One list per task (task['items']). It is the only record of what was said, sent, refused or decided: the case thread in
+One list per task (task['items']). It is the only record of what was said, sent, refused or decided: the case threads in
 the owner's DM, the agent's receipts file and the hub's Cases tab are all views of it.
 
 Item: {id, kind, state, at, updated, history: [[state, at, note]], by, to, label, text, files, private, card, ref, note}
@@ -60,7 +60,7 @@ MOVES: dict[ItemState, set[ItemState]] = {
 }
 OPEN: tuple[ItemState, ...] = ('received', 'awaiting_owner', 'approved')  # not settled yet
 NEVER_WENT: tuple[ItemState, ...] = ('refused', 'rejected', 'replaced', 'withdrawn', 'failed', 'dry_run', 'lost')
-LABELS: dict[ItemState, str] = {  # how a state reads to people (receipts, case thread, hub)
+LABELS: dict[ItemState, str] = {  # how a state reads to people (receipts, the case's private thread, hub)
     'received': 'received',
     'awaiting_owner': 'waiting for the owner',
     'approved': 'approved',
@@ -82,7 +82,7 @@ class IllegalMoveError(ValueError):
 
 
 Listener = Callable[[Task, Item, str | None], object]
-_listeners: list[Listener] = []  # fn(task, item, old_state): the case thread renders from here (cases.py)
+_listeners: list[Listener] = []  # fn(task, item, old_state): the case's private thread renders from here (cases.py)
 _mute = threading.local()
 
 

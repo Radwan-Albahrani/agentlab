@@ -137,7 +137,7 @@ def side_answer(question: str, record: str) -> str:
 
 
 def owner_private(owner: str, guest: str, box: str, said: str, pending: str = '') -> str:
-    """The owner's message in a case thread, for the agent."""
+    """The owner's message in a case's private thread, for the agent."""
     hold = f' Your approval request ({pending}) still waits for their Approve or Reject: do not make that change.'
     return (
         f'{owner} (private, not {guest}): {said}\n\n---\nAnswer {owner} in your final message; {guest} sees none of'

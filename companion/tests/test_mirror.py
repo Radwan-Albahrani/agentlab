@@ -34,10 +34,10 @@ def case(monkeypatch, t3_quiet, fresh_bot, tmp_path):
 
 
 def copies(bot, t):
-    """The copies in the case thread, in order: (head line, body JSON), uploads included."""
+    """The copies in the case's copy thread, in order: (head line, body JSON), uploads included."""
     out = []
     for m in bot.sent:
-        if m.get('channel') != 'D_OWNER' or m.get('thread_ts') != t['case']['ts']:
+        if m.get('channel') != 'D_OWNER' or m.get('thread_ts') != t['case']['copy']['ts']:
             continue
         blocks = json.loads(m['blocks']) if isinstance(m.get('blocks'), str) else m.get('blocks') or []
         head = blocks[0]['elements'][-1]['text'] if blocks and blocks[0]['type'] == 'context' else ''
@@ -152,7 +152,9 @@ def test_a_case_from_before_the_mirror_copies_only_what_comes_next(case, fresh_b
 
 def test_an_errand_or_a_task_without_a_case_is_not_mirrored(case):
     assert mirror.follows(case)
-    errand = dict(case, case={'ch': 'D_OWNER', 'ts': '9.0', 'head': 'errand', 'mode': 'private'})
+    errand = dict(
+        case, case={'head': 'errand', 'mode': 'private', 'copy': None, 'private': {'ch': 'D_OWNER', 'ts': '9.0'}}
+    )
     assert not mirror.follows(errand) and not mirror.follows({**case, 'case': None})
     assert machine.is_colleague(case)
 

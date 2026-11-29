@@ -11,7 +11,7 @@ def task_in(channel='C_TECH', thread='300.1', guest=None):
         channel, thread, 'T1', 'logo', f'{channel}-{thread}', thread, None, ROUTE, party=machine.party_of(guest)
     )
     if guest:
-        machine.open_case(t, 'D_OWNER', '900.1', 'own')
+        machine.open_case(t, 'own', private={'ch': 'D_OWNER', 'ts': '900.1'}, copy={'ch': 'D_OWNER', 'ts': '899.1'})
     machine.begin_turn(t, 'colleague' if guest else 'owner', 'thread')
     os.makedirs(os.path.join(outbox.OUTBOX, t['outbox']), exist_ok=True)
     return t

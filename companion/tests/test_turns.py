@@ -100,7 +100,7 @@ def test_an_errand_that_needs_nothing_closes_quietly(monkeypatch, t3_quiet, fres
         who='U_SALAH',
         kind='errand',
         channel='D_OWNER',
-        case={'ch': 'D_OWNER', 'ts': '9.1', 'head': 'errand', 'mode': 'private'},
+        case={'head': 'errand', 'mode': 'private', 'copy': None, 'private': {'ch': 'D_OWNER', 'ts': '9.1'}},
     )
     tasks.tick(t)
     assert machine.outcome(t) == 'nothing_to_do' and t['phase'] == 'nothing_to_do'
@@ -241,13 +241,18 @@ def test_a_colleagues_status_ask_gets_the_record_only_in_a_shared_case(monkeypat
         'colleague',
         channel='D_U_SALAH',
         thread_ts='60.1',
-        case={'ch': 'D_OWNER', 'ts': '61.1', 'head': 'own', 'mode': mode},
+        case={
+            'head': 'own',
+            'mode': mode,
+            'copy': {'ch': 'D_OWNER', 'ts': '61.0'},
+            'private': {'ch': 'D_OWNER', 'ts': '61.1'},
+        },
     )
     mirror.begin(t)
     mirror.noticed(fresh_bot.say('D_U_SALAH', '60.1', '60.5', 'U_SALAH', 'any update?'))
     tasks.follow_up(t, 'any update?', None, '60.5', 'thread', 'U_SALAH')
-    in_case = [m for m in fresh_bot.messages if m['channel'] == 'D_OWNER' and m.get('thread_ts') == '61.1']
-    assert 'any update?' in str(in_case)
+    in_copy = [m for m in fresh_bot.messages if m['channel'] == 'D_OWNER' and m.get('thread_ts') == '61.0']
+    assert 'any update?' in str(in_copy)  # copied into the case's copy
     theirs = any(m['channel'] == 'D_U_SALAH' and 'Reviewing PR 6257.' in str(m) for m in fresh_bot.messages)
     assert theirs is (mode == 'shared')
 
