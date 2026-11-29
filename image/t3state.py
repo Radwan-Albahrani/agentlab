@@ -55,6 +55,7 @@ class Limited(TypedDict):
     """A chat a usage limit stopped, with nothing run in it since (limited)."""
 
     thread: str
+    title: str
     run: str  # the stopped run: one "continue" per stopped run
     stopped: float  # epoch
     resets_at: float | None  # epoch; None when nothing says
@@ -73,7 +74,7 @@ def limited(session: Session, now: float) -> list[Limited]:
     ranked = last.subquery()
     going = select(Run.thread_id).where(in_progress(), Run.status != 'queued')
     rows = session.execute(
-        select(ranked.c.run_id, ranked.c.thread_id, ranked.c.status, ranked.c.completed_at)
+        select(ranked.c.run_id, ranked.c.thread_id, ranked.c.status, ranked.c.completed_at, Thread.title)
         .join(Thread, Thread.thread_id == ranked.c.thread_id)
         .where(
             ranked.c.rn == 1,
@@ -86,14 +87,14 @@ def limited(session: Session, now: float) -> list[Limited]:
     ).all()
     if not rows:
         return []
-    runs = {run: (thread, status, done) for run, thread, status, done in rows}
+    runs = {run: (thread, status, done, title or '') for run, thread, status, done, title in rows}
     errors: dict[str, str] = {}
     said: dict[str, list[str]] = {run: [] for run in runs}
     run_of = TurnItem.payload['runId'].as_string()
     for run, typ, payload in session.execute(
         select(run_of, TurnItem.type, TurnItem.payload)
         .where(
-            TurnItem.thread_id.in_({thread for thread, _, _ in runs.values()}),
+            TurnItem.thread_id.in_({thread for thread, _, _, _ in runs.values()}),
             TurnItem.type.in_(('error', 'assistant_message')),
             run_of.in_(runs),
         )
@@ -104,11 +105,11 @@ def limited(session: Session, now: float) -> list[Limited]:
         else:
             said[run].append(str((payload or {}).get('text') or ''))
     out: list[Limited] = []
-    for run, (thread, status, done) in runs.items():
+    for run, (thread, status, done, title) in runs.items():
         stopped = _epoch(done)
         hit, resets = limits.from_run(errors.get(run, '') if status == 'failed' else '', said[run], stopped)
         if hit:
-            out.append({'thread': thread, 'run': run, 'stopped': stopped, 'resets_at': resets})
+            out.append({'thread': thread, 'title': title, 'run': run, 'stopped': stopped, 'resets_at': resets})
     return out
 
 

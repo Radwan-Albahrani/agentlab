@@ -7,6 +7,7 @@ from typing import Any
 import actions
 import cluster
 import display
+import notify
 import scope
 import screens
 import store
@@ -54,6 +55,15 @@ def _agent_post(
         return done or out
 
     return handler
+
+
+def _nudges(m: Groups, q: Json, host: str) -> Json:
+    """The agent's chats a usage limit stopped and the "continue" each gets (its resumer), each with a link to open
+    the chat in the T3 app."""
+    status, out = cluster.call(m[0], '/api/nudges')
+    if status != 200 or out is None:
+        raise ValueError(f'{m[0]} is not reachable right now.')
+    return {'nudges': [{**n, 'link': notify.t3.thread_link(m[0], n['thread'])} for n in out.get('nudges') or []]}
 
 
 def _agent_page(m: Groups, q: Json, host: str) -> Json:
@@ -106,6 +116,7 @@ GET: list[Route] = [
     (r'/api/agents/([\w-]+)/accounts/env-value', ('profile.{0}', 'agent.env'), _env_value),
     (r'/api/agents/([\w-]+)/onboarding', 'profile.{0}', _agent_get('/api/onboarding')),
     (r'/api/agents/([\w-]+)/devices', ('profile.{0}', 'agent.pairing'), _agent_get('/api/devices')),
+    (r'/api/agents/([\w-]+)/nudges', 'profile.{0}', _nudges),
     (r'/api/companions/([\w-]+)', 'companion.{0}', lambda m, q, host: screens.companion(m[0])),
     (r'/api/companions/([\w-]+)/secrets', 'companion.{0}', lambda m, q, host: screens.companion_secrets(m[0])),
     (r'/api/companions/([\w-]+)/secrets/value', 'companion.{0}', _companion_secret_value),
@@ -156,6 +167,7 @@ POST: list[Route] = [
     (r'/api/agents/([\w-]+)/accounts/env/(set|delete|import)', ('profile.{0}', 'agent.env'), _env),
     (r'/api/agents/([\w-]+)/onboarding/finish', 'profile.{0}', _agent_post('/api/onboarding/finish', (), 'All set.')),
     (r'/api/agents/([\w-]+)/pair', 'profile.{0}', _agent_post('/api/pair', ('kind', 'label'), extra=_page_host)),
+    (r'/api/agents/([\w-]+)/nudges/now', 'profile.{0}', _agent_post('/api/nudges/now', ('run',), 'Said continue.')),
     (
         r'/api/agents/([\w-]+)/devices/revoke',
         ('profile.{0}', 'agent.pairing'),

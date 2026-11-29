@@ -160,8 +160,8 @@ def test_chats_a_usage_limit_stopped_with_their_reset_read_from_the_chats_words(
         got = sorted(t3state.limited(s, now), key=lambda x: x['thread'])
     at = t3state._epoch(stamp(stop))
     assert got == [
-        {'thread': 'notice', 'run': 'n1', 'stopped': at, 'resets_at': at + 3900},
-        {'thread': 'pooled', 'run': 'p2', 'stopped': at, 'resets_at': at + 2 * 3600 + 37 * 60},
+        {'thread': 'notice', 'title': '', 'run': 'n1', 'stopped': at, 'resets_at': at + 3900},
+        {'thread': 'pooled', 'title': '', 'run': 'p2', 'stopped': at, 'resets_at': at + 2 * 3600 + 37 * 60},
     ]
     assert len(queries) == 2
 

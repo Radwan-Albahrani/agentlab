@@ -73,6 +73,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(onboarding.state())
         if url.path == '/api/devices':
             return self.json({'devices': pairing.devices()})
+        if url.path == '/api/nudges':
+            return self.json({'nudges': resumer.listing()})
         if url.path == '/api/state' and flow in signin.FLOWS:
             return self.json(signin.state(flow))
         if url.path == '/api/state' and flow.startswith('mcp-') and flow[4:] in connectors.load():
@@ -112,6 +114,9 @@ class Handler(BaseHTTPRequestHandler):
                 )
             except ValueError as e:
                 return self.json({'ok': False, 'error': str(e)}, 400)
+        if path == '/api/nudges/now':
+            ok, err = resumer.nudge_now(str(body.get('run', '')))
+            return self.json({'ok': ok, 'error': err or None}, 200 if ok else 409)
         if path == '/api/devices/revoke':
             err = pairing.revoke(str(body.get('id', '')))
             code = 404 if err == pairing.NO_DEVICE else 502 if err else 200

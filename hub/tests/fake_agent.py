@@ -47,6 +47,33 @@ DEVICES = {
 }
 
 
+def _nudge(run: str, title: str, state: str, stopped_ago: float, resets_in: float | None) -> Json:
+    now = time.time()
+    resets = now + resets_in if resets_in is not None else None
+    due = (resets or now - stopped_ago + 3600) + 60
+    return {
+        'run': run,
+        'thread': f'thread-{run}',
+        'title': title,
+        'stopped': now - stopped_ago,
+        'resets_at': resets,
+        'due': due,
+        'state': state,
+        'at': now - 30 if state != 'scheduled' else now - stopped_ago,
+        'tries': 0 if state == 'scheduled' else 1,
+        'note': '',
+        'by': 'schedule',
+    }
+
+
+NUDGES = {  # agent -> run -> nudge, as the agent's resumer keeps them (image/accounts/resumer.py)
+    'admin': {
+        'r1': _nudge('r1', 'Contractors self-serve: stage 1 orgs migration', 'scheduled', 1800, 3400),
+        'r2': _nudge('r2', 'Weekly digest', 'sent', 9000, -120),
+    },
+}
+
+
 def onboarding(agent: str) -> Json:
     signed = {'claude': True, 'codex': agent == 'admin'}
     ready = any(signed.values())
@@ -193,6 +220,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(onboarding(agent))
         if path == '/api/devices':
             return self.reply({'devices': DEVICES.get(agent, [])})
+        if path == '/api/nudges':
+            return self.reply({'nudges': list(NUDGES.get(agent, {}).values())})
         return self.reply({'error': 'not found'}, 404)
 
     def body(self) -> Json:
@@ -209,6 +238,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(pair(agent, body.get('kind')))
         if path == '/api/devices/revoke':
             DEVICES[agent] = [d for d in DEVICES.get(agent, []) if d['id'] != body.get('id')]
+            return self.reply({'ok': True, 'error': None})
+        if path == '/api/nudges/now':
+            n = NUDGES.get(agent, {}).get(str(body.get('run', '')))
+            if not n or n['state'] not in ('scheduled', 'failed'):
+                return self.reply({'ok': False, 'error': 'nothing is waiting to be nudged there'}, 409)
+            n.update({'state': 'sent', 'at': time.time(), 'by': 'hub', 'tries': n['tries'] + 1})
             return self.reply({'ok': True, 'error': None})
         if path.startswith('/api/env/'):
             return self.reply({'ok': True, 'errors': [], 'count': 1})

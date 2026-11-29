@@ -809,7 +809,7 @@ def _card(b: ReviewBatch) -> tuple[str, str, str]:
     if finished:
         note = f'Finished {say(form="day")}'
     elif n.get('paused'):
-        note = 'Paused for the usage limit · T3 picks the reviews up again when it resets'
+        note = 'Paused for the usage limit · the agent says "continue" to each a minute after it resets'
     else:
         note = f'Up to {review_slots()} run at a time · questions and results follow in the thread'
     return ' · '.join([head, *bits]), md, note

@@ -765,6 +765,16 @@ class Routes(unittest.TestCase):
         self.assertEqual(page['agent'], 'admin')
         self.assertTrue(page['browserUrl'].startswith('https://agents.example.com/_agentlab/view/admin'))
 
+    def test_an_agents_scheduled_nudges_and_nudge_now(self) -> None:
+        handler, groups = routes.resolve(routes.GET, '/api/agents/admin/nudges')
+        nudges = {n['run']: n for n in handler(groups, {}, '')['nudges']}
+        self.assertEqual({r: n['state'] for r, n in nudges.items()}, {'r1': 'scheduled', 'r2': 'sent'})
+        self.assertIn('link', nudges['r1'])
+        post, groups = routes.resolve(routes.POST, '/api/agents/admin/nudges/now')
+        self.assertEqual(post(groups, {'run': 'r1', 'other': 'x'}, ''), 'Said continue.')
+        with self.assertRaises(ValueError):
+            post(groups, {'run': 'r1'}, '')  # already sent
+
     def test_deploy_is_a_watcher_request(self) -> None:
         self.assertIn('Deploying', actions.config_deploy({'id': 'agentlab-agent-sara'}))
         self.assertTrue(os.path.exists(f'{ROOT}/watch/requests/deploy~agentlab-agent-sara'))

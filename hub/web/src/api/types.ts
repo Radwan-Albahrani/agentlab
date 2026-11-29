@@ -126,6 +126,23 @@ export interface AgentCard {
 export type PairLink =
   { available: true; kind: 'browser' | 'app'; url: string; expires: string; id: string } | { available: false; reason: string };
 
+// A chat a usage limit stopped and the "continue" its agent's resumer sends it (image/accounts/resumer.py)
+export type NudgeState = 'scheduled' | 'sent' | 'failed' | 'dropped' | 'gave_up';
+export interface Nudge {
+  run: string;
+  thread: string;
+  title: string;
+  stopped: number; // epoch
+  resets_at: number | null; // epoch; null when nothing said
+  due: number; // epoch: a minute after the reset
+  state: NudgeState;
+  at: number; // when it last moved
+  tries: number;
+  note: string;
+  by: 'schedule' | 'hub';
+  link: string; // opens the chat in the T3 app ('' when unknown)
+}
+
 export interface Device {
   id: string;
   label: string;

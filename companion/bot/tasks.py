@@ -555,9 +555,12 @@ def limit_hit(task: Task, s: t3.Snapshot) -> tuple[bool, float | None]:
     return limits.from_run(error, [task.get('latest') or ''], stopped)
 
 
+RESUMER_AFTER = 60  # the agent's resumer says "continue" this long after the reset (image/accounts/resumer.py)
+
+
 def paused_line(resumes_at: float | None) -> str:
-    when = f'at {say(resumes_at, "near")}' if resumes_at else 'when it resets'
-    return f':double_vertical_bar: Paused for the usage limit · T3 picks it up again {when}'
+    when = f'at {say(resumes_at + RESUMER_AFTER, "near")}' if resumes_at else 'an hour after it stopped'
+    return f':double_vertical_bar: Paused for the usage limit · the agent says "continue" {when}'
 
 
 def pause(task: Task, resumes_at: float | None, run: str | None, now: float) -> None:

@@ -11,6 +11,7 @@ import { STATE_PILL } from '../lib/companion';
 import { gb, pct, plural } from '../lib/format';
 import { media, space } from '../theme/tokens.stylex';
 import { Devices } from './accounts/Devices';
+import { Nudges } from './accounts/Nudges';
 import { LinkButton } from '../ui/Button';
 import { AgentLinkCard, Card, CardBody } from '../ui/Card';
 import { Grow, Split, Stack } from '../ui/layout';
@@ -77,6 +78,7 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
         </div>
       )}
       {d.agent.online && <Devices agent={name} />}
+      {d.agent.online && <Nudges agent={name} />}
       {d.agent.online && d.agent.onboarded === false && (
         <Card accent="info">
           <CardBody>

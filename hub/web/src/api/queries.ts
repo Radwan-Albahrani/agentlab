@@ -99,6 +99,8 @@ export const useAgent = (name: string) =>
 export const useCompanion = (name: string) =>
   useQuery({ queryKey: ['companion', name], queryFn: () => api.companion(name), refetchInterval: 5000 });
 export const useDevices = (name: string) => useQuery({ queryKey: ['devices', name], queryFn: () => api.devices(name) });
+export const useNudges = (name: string) =>
+  useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: 15000 });
 export const useCompanionSecrets = (name: string) =>
   useQuery({ queryKey: ['companion-secrets', name], queryFn: () => api.companionSecrets(name) });
 export const useCompanionLogs = (name: string) =>

@@ -55,6 +55,7 @@ export const api = {
   envValue: (name: string, key: string) =>
     get<{ value: string | null }>(`/api/agents/${name}/accounts/env-value?${q({ k: key })}`),
   devices: (name: string) => get<{ devices: T.Device[] }>(`/api/agents/${name}/devices`),
+  nudges: (name: string) => get<{ nudges: T.Nudge[] }>(`/api/agents/${name}/nudges`),
   pair: (name: string, kind: 'browser' | 'app', label = '') => postFor<T.PairLink>(`/api/agents/${name}/pair`, { kind, label }),
   companion: (name: string) => get<T.Companion>(`/api/companions/${name}`),
   companionSecrets: (name: string) => get<T.CompanionSecrets>(`/api/companions/${name}/secrets`),
