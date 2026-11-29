@@ -240,6 +240,65 @@ class Template(unittest.TestCase):
         self.assertIn('not a plain folder', r['detail'])
 
 
+class Reachable(unittest.TestCase):
+    """#43: people's folders sit under a root-only (700) data folder, so the checkout's owner can't walk to it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.calls: list[list[str]] = []
+        self.enterContext(mock.patch.object(template, 'VIEWS', f'{self.tmp.name}/views'))
+        self.enterContext(mock.patch.object(template, 'is_root', return_value=True))
+
+    def fake(self, reaches: bool):
+        def run(cmd, check=True, **kw):
+            self.calls.append(cmd)
+            if cmd[0] == 'setpriv':
+                return (0 if reaches else 1), ''
+            return 0, ''
+
+        return mock.patch.object(template, 'run', side_effect=run)
+
+    def test_an_owner_who_can_reach_the_checkout_uses_it_as_it_is(self):
+        with self.fake(reaches=True), template.reachable('/srv/x/checkout', 1000) as where:
+            self.assertEqual(where, '/srv/x/checkout')
+        self.assertEqual([c[0] for c in self.calls], ['setpriv'])
+        with template.reachable('/srv/x/checkout', 0) as where:  # root's own checkout: nothing to do
+            self.assertEqual(where, '/srv/x/checkout')
+
+    def test_an_owner_who_cannot_gets_a_bind_mount_for_the_update_and_it_goes_after(self):
+        checkout = '/srv/agentlab/people/p/a/workspace/companions/digest'
+        with self.fake(reaches=False), self.assertRaises(RuntimeError), template.reachable(checkout, 1000) as where:
+            self.assertTrue(where.startswith(f'{self.tmp.name}/views/checkout-'))
+            self.assertEqual(oct(os.stat(where).st_mode & 0o777), '0o755')
+            raise RuntimeError('the update failed')  # the view still goes
+        mount, umount = self.calls[1], self.calls[2]
+        self.assertEqual(mount, ['mount', '--bind', '/srv/agentlab/people/p/a/workspace/companions/digest', where])
+        self.assertEqual(umount, ['umount', '--lazy', where])
+        self.assertFalse(os.path.exists(where))
+
+    def test_the_update_runs_git_in_the_view(self):
+        seen = []
+
+        @contextlib.contextmanager
+        def view(path, uid):
+            seen.append((path, uid))
+            yield path
+
+        cfg = {'data': self.tmp.name}
+        comp = {'name': 'digest', 'display_name': 'Digest', 'agent': 'a', 'kind': 'slack'}
+        co = f'{self.tmp.name}/co'
+        os.makedirs(f'{co}/.git')
+        with (
+            mock.patch.object(template.render, 'companion_checkout', return_value=co),
+            mock.patch.object(template, 'reachable', side_effect=view),
+            mock.patch.object(template, '_update', return_value={'result': 'up-to-date'}) as update,
+        ):
+            self.assertEqual(template.update_one(cfg, comp), {'result': 'up-to-date'})
+        self.assertEqual(seen, [(co, os.lstat(co).st_uid)])
+        self.assertEqual(update.call_args.args[2].path, co)
+
+
 if __name__ == '__main__':
     unittest.main()
 

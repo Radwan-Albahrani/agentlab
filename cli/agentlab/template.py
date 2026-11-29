@@ -1,4 +1,5 @@
-"""Merge template changes into companion checkouts only when clean and conflict-free; git runs as the checkout's owner, never root."""
+"""Merge template changes into companion checkouts only when clean and conflict-free; git runs as the checkout's owner, never root
+(reaching a checkout under the root-only data folder through a bind mount, reachable)."""
 
 import contextlib
 import datetime
@@ -9,6 +10,7 @@ import stat
 import subprocess
 import tempfile
 import time
+from collections.abc import Iterator
 from typing import Literal, NotRequired, TypedDict
 
 from . import deploy, render
@@ -108,6 +110,36 @@ class Checkout:
         return self.rev('MERGE_HEAD') != ''
 
 
+VIEWS = '/run/agentlab-template'  # root's, world-traversable: where an owner reaches a checkout it can't walk to
+
+
+@contextlib.contextmanager
+def reachable(path: str, uid: int) -> Iterator[str]:
+    """`path`, or, when root runs git as an owner who can't walk to it (people's folders sit under the root-only
+    <data>, mode 700), a bind mount of it under VIEWS for as long as the update takes. git still runs as the owner,
+    never root (the checkout's git config and hooks are theirs), and no folder's permissions change."""
+    if not is_root() or uid == 0 or _reaches(path, uid):
+        yield path
+        return
+    os.makedirs(VIEWS, mode=0o755, exist_ok=True)
+    os.chmod(VIEWS, 0o755)
+    view = tempfile.mkdtemp(prefix='checkout-', dir=VIEWS)
+    os.chmod(view, 0o755)
+    run(['mount', '--bind', path, view])
+    try:
+        yield view
+    finally:
+        run(['umount', '--lazy', view], check=False)
+        with contextlib.suppress(OSError):
+            os.rmdir(view)
+
+
+def _reaches(path: str, uid: int) -> bool:
+    """The owner can open `path` (every folder above it lets them through)."""
+    owner = ['setpriv', f'--reuid={uid}', f'--regid={uid}', '--clear-groups', '--']
+    return run([*owner, 'test', '-x', path], check=False)[0] == 0
+
+
 def _chown_tree(path: str, uid: int) -> None:
     """Hand a temp folder root made to the checkout's owner, who runs git on it."""
     for root, dirs, files in os.walk(path):
@@ -169,15 +201,21 @@ def came_up(cfg: Cluster, comp: CompanionCfg, since: float) -> str:
 
 def update_one(cfg: Cluster, comp: CompanionCfg, dry: bool = False) -> Result:
     """-> {template_from, template_to, result, detail}; result: up-to-date, merged, conflict, skipped, reverted or would-update."""
-    name = comp['name']
     path = render.companion_checkout(cfg, comp)
     out: Result = {'template_from': '', 'template_to': '', 'result': 'skipped', 'detail': ''}
     try:
-        co = Checkout(path)
+        uid = Checkout(path).uid  # refuses a symlinked checkout before anything is mounted
     except FileNotFoundError:
         return out | {'detail': 'no checkout yet'}
     except ValueError as e:
         return out | {'detail': str(e)}
+    with reachable(path, uid) as where:
+        return _update(cfg, comp, Checkout(where), path, out, dry)
+
+
+def _update(cfg: Cluster, comp: CompanionCfg, co: Checkout, path: str, out: Result, dry: bool) -> Result:
+    """update_one in a checkout its owner can reach (co.path: `path` itself, or a view of it)."""
+    name = comp['name']
     source = SOURCE
     if dry:
         with tempfile.TemporaryDirectory(prefix='agentlab-objects-') as objects:
