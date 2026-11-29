@@ -39,6 +39,16 @@ MOVES = {
     'gave_up': (),
 }
 OPEN = ('scheduled', 'failed')
+# What a stopped chat is told: a bare "continue" let a lead read its helpers' limit errors as failures and redo their
+# work alone.
+NUDGE = (
+    'Continue: the usage limit that stopped this chat has reset (agentlab restarts chats a limit stopped). Nothing '
+    'failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) stopped only because '
+    'of the limit. Pick up exactly where you left off. Before anything else, check each helper you started: T3 child '
+    'threads are told to continue too, so wait for their reports as planned; start again, with the same brief, any '
+    "subagent whose run ended on the limit error. Do not take a helper's work over yourself or treat it as failed "
+    'because of that error.'
+)
 _lock = threading.Lock()  # the loop and the hub's "Nudge now" share the record
 
 
@@ -159,11 +169,12 @@ def _limited():
 
 
 def _continue(thread):
-    """`t3 thread send`: an idle chat starts at once (a queued run T3 keeps behind the paused turn does not block it)."""
+    """`t3 thread send` of NUDGE: an idle chat starts at once (a queued run T3 keeps behind the paused turn does not
+    block it)."""
     try:
         p = subprocess.run(
             [t3tools.binary(), 'thread', 'send', '--json', thread, '-'],
-            input='continue',
+            input=NUDGE,
             capture_output=True,
             text=True,
             timeout=90,

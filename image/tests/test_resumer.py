@@ -73,6 +73,20 @@ def test_nudge_now_from_the_hub_sends_a_scheduled_or_failed_one_at_once():
     assert resumer.nudge_now('nope', NOW + 9)[0] is False
 
 
+def test_the_nudge_says_the_limit_stopped_the_helpers_too_and_how_to_pick_them_up(monkeypatch):
+    sent = []
+    monkeypatch.setattr(resumer.t3tools, 'binary', lambda: 't3')
+    monkeypatch.setattr(
+        resumer.subprocess,
+        'run',
+        lambda cmd, input=None, **kw: sent.append((cmd, input)) or resumer.subprocess.CompletedProcess(cmd, 0, '', ''),
+    )
+    assert resumer._continue('T1') == (True, '')
+    ((cmd, text),) = sent
+    assert cmd == ['t3', 'thread', 'send', '--json', 'T1', '-'] and text.startswith('Continue: the usage limit')
+    assert 'Nothing failed' in text and 'check each helper' in text and 'Do not take a helper' in text
+
+
 def test_moves_outside_the_machine_are_refused_and_old_final_nudges_are_forgotten():
     resumer.tick(NOW, ask=lambda: [stopped('r1', NOW - 100)], send=lambda t: (True, ''))
     (n,) = resumer.listing(NOW)
