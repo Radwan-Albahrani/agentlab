@@ -16,8 +16,8 @@ SETTLED_HOURS = 6
 ORPHAN_DAYS = 2
 CACHES_AT = 70
 NOTICE_DAYS = 3  # untouched this long, a worktree with unsaved work goes too (saved as a ref)
-SCRATCH_DAYS = 2  # untouched this long, a scratch project in the agent's home loses its rebuildable folders
-REBUILDABLE = ('node_modules', 'venv', '.venv')
+SCRATCH_DAYS = 7  # untouched this long, a scratch project in the agent's home loses its rebuildable folders
+SCRATCH_FULL_DAYS = 2  # the same while its storage fills up (CACHES_AT): a weekly project reinstalls them then
 DRY = bool(os.environ.get('DRY'))
 
 DOCKER_PRUNE = """docker info >/dev/null 2>&1 || exit 0
@@ -105,11 +105,18 @@ def idle_worktrees(
     return out
 
 
-def _newest(top: str, skip: tuple[str, ...] = REBUILDABLE) -> float:
+def rebuildable(parent: str, name: str) -> bool:
+    """A folder an install brings back: node_modules, or a Python environment by any name (its pyvenv.cfg says so:
+    .venv-kokoro as much as venv)."""
+    path = f'{parent}/{name}'
+    return not os.path.islink(path) and (name == 'node_modules' or os.path.isfile(f'{path}/pyvenv.cfg'))
+
+
+def _newest(top: str) -> float:
     """The newest modification time under `top`, not looking inside rebuildable folders."""
     newest = os.path.getmtime(top)
     for d, dirs, files in os.walk(top):
-        dirs[:] = [x for x in dirs if x not in skip and not os.path.islink(f'{d}/{x}')]
+        dirs[:] = [x for x in dirs if not rebuildable(d, x) and not os.path.islink(f'{d}/{x}')]
         for name in files:
             with contextlib.suppress(OSError):
                 newest = max(newest, os.lstat(f'{d}/{name}').st_mtime)
@@ -128,7 +135,8 @@ def _size(path: str) -> int:
 
 
 def stale_builds(root: str, now: float | None = None, days: float = SCRATCH_DAYS, depth: int = 4) -> list[str]:
-    """Rebuildable folders (node_modules, venv) in the agent's home scratch projects nobody touched for `days`."""
+    """Rebuildable folders (node_modules, Python environments) in the agent's home scratch projects nobody touched for
+    `days`."""
     now = now or time.time()
     home, out = f'{root}/home', []
     for name in sorted(os.listdir(home)) if os.path.isdir(home) else []:
@@ -140,16 +148,16 @@ def stale_builds(root: str, now: float | None = None, days: float = SCRATCH_DAYS
             if d[len(top) :].count('/') >= depth:
                 dirs[:] = []
                 continue
-            found += [f'{d}/{x}' for x in dirs if x in REBUILDABLE and not os.path.islink(f'{d}/{x}')]
-            dirs[:] = [x for x in dirs if x not in REBUILDABLE and x != '.git']
+            found += [f'{d}/{x}' for x in dirs if rebuildable(d, x)]
+            dirs[:] = [x for x in dirs if not rebuildable(d, x) and x != '.git']
         if found and now - _newest(top) > days * 86400:
             out += found
     return out
 
 
-def clear_builds(root: str) -> tuple[list[str], int]:
+def clear_builds(root: str, days: float = SCRATCH_DAYS) -> tuple[list[str], int]:
     """(removed, bytes) for stale_builds; DRY only counts."""
-    paths, freed = stale_builds(root), 0
+    paths, freed = stale_builds(root, days=days), 0
     for p in paths:
         freed += _size(p)
         if not DRY:
@@ -206,12 +214,13 @@ def tidy(data: str, agent: cluster.Agent) -> tuple[list[str], int]:
     dry, notice = f'DRY={"1" if DRY else ""}', f'NOTICE_DAYS={NOTICE_DAYS}'
     out = _run(['docker', 'exec', '-i', '-e', dry, '-e', notice, '-u', 'agent', cid, 'agent-worktree-remove'], trees)
     lines.append(f'{agent_id}: {out.splitlines()[-1] if out else "no worktrees"}')
-    gone, freed = clear_builds(root)
+    days = SCRATCH_FULL_DAYS if full else SCRATCH_DAYS
+    gone, freed = clear_builds(root, days)
     if gone:
         folders = sorted({os.path.relpath(g, f'{root}/home').split('/')[0] for g in gone})
         lines.append(
-            f'{agent_id}: {"would remove" if DRY else "removed"} {len(gone)} node_modules/venv folders'
-            f' ({freed / 1e9:.1f} GB) in scratch folders untouched {SCRATCH_DAYS} days: {", ".join(folders)}'
+            f'{agent_id}: {"would remove" if DRY else "removed"} {len(gone)} node_modules/Python environment folders'
+            f' ({freed / 1e9:.1f} GB) in scratch folders untouched {days} days: {", ".join(folders)}'
         )
     n, saved = dedupe(f'{root}/workspace', dry=DRY)
     if n:

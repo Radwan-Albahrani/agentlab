@@ -699,31 +699,39 @@ class Trim(unittest.TestCase):
 
 
 class ScratchBuilds(unittest.TestCase):
-    def test_only_projects_left_alone_for_a_week_lose_their_rebuildable_folders(self):
+    def test_only_projects_left_alone_lose_their_rebuildable_folders(self):
         root = tempfile.mkdtemp(dir=TMP)
-        old = time.time() - 10 * 86400
-        for project, when in (('old-work', old), ('new-work', time.time())):
-            for sub in ('app/node_modules/x', 'venv/lib', 'src'):
+        now = time.time()
+        for project, when in (('old-work', now - 10 * 86400), ('weekly', now - 3 * 86400), ('new-work', now)):
+            for sub in ('app/node_modules/x', 'venv/lib', '.venv-kokoro/lib', 'src', 'notes/venv'):
                 os.makedirs(f'{root}/home/{project}/{sub}')
             _write(f'{root}/home/{project}/app/node_modules/x/big.js', 'x' * 5000)
+            for env in ('venv', '.venv-kokoro'):  # a Python environment by any name: pyvenv.cfg says so
+                _write(f'{root}/home/{project}/{env}/pyvenv.cfg', 'home = /usr/bin')
+            _write(f'{root}/home/{project}/notes/venv/how-we-set-it-up.md', 'x')  # just a folder named venv
             _write(f'{root}/home/{project}/src/main.py', 'print(1)')
             for d, dirs, files in os.walk(f'{root}/home/{project}'):
                 for n in dirs + files:
                     os.utime(f'{d}/{n}', (when, when))
             os.utime(f'{root}/home/{project}', (when, when))
         os.makedirs(f'{root}/home/.cache/node_modules')  # tool folders are not scratch projects
+        built = ['app/node_modules', 'venv', '.venv-kokoro']
         with mock.patch.object(janitor, 'DRY', True):
             dry, size = janitor.clear_builds(root)
-        self.assertEqual(
-            sorted(os.path.relpath(p, root) for p in dry),
-            ['home/old-work/app/node_modules', 'home/old-work/venv'],
+            full, _ = janitor.clear_builds(root, janitor.SCRATCH_FULL_DAYS)
+        self.assertEqual(sorted(os.path.relpath(p, root) for p in dry), sorted(f'home/old-work/{b}' for b in built))
+        self.assertEqual(  # storage filling up: the weekly project's go too
+            sorted(os.path.relpath(p, root) for p in full),
+            sorted(f'home/{p}/{b}' for p in ('old-work', 'weekly') for b in built),
         )
         self.assertGreater(size, 0)
         self.assertTrue(os.path.exists(f'{root}/home/old-work/venv'))
         with mock.patch.object(janitor, 'DRY', False):
             janitor.clear_builds(root)
-        self.assertFalse(os.path.exists(f'{root}/home/old-work/venv'))
+        self.assertFalse(os.path.exists(f'{root}/home/old-work/.venv-kokoro'))
+        self.assertTrue(os.path.exists(f'{root}/home/old-work/notes/venv/how-we-set-it-up.md'))
         self.assertTrue(os.path.exists(f'{root}/home/old-work/src/main.py'))
+        self.assertTrue(os.path.exists(f'{root}/home/weekly/.venv-kokoro'))
         self.assertTrue(os.path.exists(f'{root}/home/new-work/venv'))
 
     def test_old_unused_docker_volumes_go_but_new_and_unreadable_ones_stay(self):
