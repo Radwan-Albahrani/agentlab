@@ -123,16 +123,47 @@ def test_a_usage_limit_pauses_until_t3_resumes_then_finishes_without_a_failure(m
     assert not machine.running(t) and machine.outcome(t) == 'answered' and not limited
 
 
-def test_if_t3_does_not_resume_it_says_continue_once_after_the_reset(monkeypatch, limited):
+def test_leafy_only_waits_and_ends_the_turn_if_nothing_starts_the_chat_again(monkeypatch, limited):
     t = task()
     tasks.tick(t)
     t['paused']['resumes_at'] = state.parse_iso(state.now_iso()) - 14 * 60
     tasks.tick(t)
-    assert not limited  # within the 15 minutes T3 gets
+    assert machine.running(t)  # within the 15 minutes the agent's resumer gets
     t['paused']['resumes_at'] -= 2 * 60
     tasks.tick(t)
+    assert not limited and not machine.running(t)  # the resumer says "continue", never Leafy
+
+
+POOL = (
+    'API Error: Server is temporarily limiting requests (not your usage limit) · No account can serve this request for '
+    'claude-opus-5-5: all 2 accounts are at their quota or rate limit. Quota resets in 2h 37m.'
+)
+NO_RESET = json.dumps(
+    {'type': 'error', 'failure': {'class': 'usage_limit', 'message': 'Claude API rate limit reached. Try again later.'}}
+)
+
+
+def test_an_account_pools_reset_time_is_read_from_the_chats_words_when_t3s_error_lacks_it():
+    assert limits.from_error(NO_RESET, NOW) == (True, None)
+    assert limits.from_run(NO_RESET, ['Working on it…', POOL], NOW) == (True, NOW + 2 * 3600 + 37 * 60)
+    assert limits.from_run(NO_RESET, [], NOW) == (True, None)
+    reset = datetime(2026, 11, 16, 22, 50, tzinfo=UTC).timestamp()
+    assert limits.from_run(t3_error(reset), [POOL], NOW) == (True, reset)  # T3's own reset time comes first
+
+
+def test_a_normal_ending_counts_only_if_its_last_words_are_a_short_limit_notice():
+    assert limits.from_run('', ["You've hit your 5-hour limit · resets 1am (UTC)"], NOW)[0]
+    assert limits.from_run('', ['Done. ' + 'The usage limit page now shows resets in 1h. ' * 10], NOW) == (False, None)
+    passing = json.dumps({'failure': {'class': 'provider_error', 'message': 'overloaded'}})
+    assert limits.from_run(passing, ['x' * 300], NOW) == (False, None)
+
+
+def test_a_pool_limit_pauses_until_its_reset(monkeypatch, limited):
+    monkeypatch.setattr(t3, 'run_error', lambda tid: NO_RESET)
+    t = task(latest=POOL)
     tasks.tick(t)
-    assert limited == ['continue'] and machine.running(t) and t['paused']['nudged']
+    stopped = state.parse_iso('2026-11-16T20:00:00.000Z')
+    assert machine.running(t) and t['paused']['resumes_at'] == stopped + 2 * 3600 + 37 * 60
 
 
 def test_a_limit_notice_as_the_answer_pauses_too(monkeypatch, limited):

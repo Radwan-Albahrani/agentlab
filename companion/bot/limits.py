@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -45,6 +46,22 @@ def from_error(payload: str, now: float | None = None) -> tuple[bool, float | No
     return parse(
         ' · '.join(str(x) for x in (item.get('title'), (failure or {}).get('message'), item.get('message')) if x), now
     )
+
+
+NOTICE = 200  # a longer answer is real work that mentions limits, not the notice itself
+
+
+def from_run(error: str, said: Iterable[str], at: float) -> tuple[bool, float | None]:
+    """A run that stopped at `at` (epoch): (True, reset epoch or None) when a usage limit stopped it, read from its
+    error item (T3's JSON, '' if none) and what it said, newest last. An account pool's limit (TeamClaude: "API Error:
+    ... all 2 accounts are at their quota or rate limit. Quota resets in 2h 37m.") reaches T3 as the chat's text, while
+    its error item has no reset time; a run that ended normally counts only if its last words are a short notice."""
+    texts = [str(t or '') for t in said]
+    hit, reset = from_error(error, at) if error else (False, None)
+    if not hit:
+        last = texts[-1] if texts else ''
+        return parse(last, at) if len(last) <= NOTICE else (False, None)
+    return True, reset or next((r for t in reversed(texts) if (r := resets_at(t, at)) is not None), None)
 
 
 def resets_at(text: object, now: float | None = None) -> float | None:

@@ -5,7 +5,7 @@ import pytest
 import t3state
 from conftest import load_script, t3_db
 from sqlalchemy import Engine, event
-from t3schema import Run, Thread
+from t3schema import Run, Thread, TurnItem
 
 agent_t3 = load_script('agent-t3')
 
@@ -116,9 +116,59 @@ def test_a_chats_worktrees_include_its_workers_and_wait_for_every_chat_on_them(t
         assert t3state.chat_worktrees(s, 'nobody') == {}
 
 
+POOL = (
+    'API Error: Server is temporarily limiting requests (not your usage limit) · No account can serve this request for '
+    'claude-opus-5-5: all 2 accounts are at their quota or rate limit. Quota resets in 2h 37m.'
+)
+NO_RESET = {'class': 'usage_limit', 'message': 'Claude API rate limit reached. Try again later.', 'resetAt': None}
+
+
+def item(tid, run, n, typ, **payload):
+    return TurnItem(turn_item_id=f'{run}-{n}', thread_id=tid, ordinal=n, type=typ, payload={'runId': run, **payload})
+
+
+def test_chats_a_usage_limit_stopped_with_their_reset_read_from_the_chats_words(tmp_path, queries):
+    now = time.time()
+    stop, old = now - 600, now - 2 * 86400
+    db = t3_db(
+        tmp_path / 's.db',
+        thread('pooled', 'a'),
+        Run(run_id='p1', thread_id='pooled', status='completed', completed_at=stamp(stop - 60)),
+        Run(run_id='p2', thread_id='pooled', status='failed', completed_at=stamp(stop)),
+        Run(run_id='p3', thread_id='pooled', status='queued'),  # a worker's report T3 holds behind the paused turn
+        item('pooled', 'p2', 1, 'assistant_message', text=POOL),
+        item('pooled', 'p2', 2, 'error', failure=NO_RESET),
+        thread('notice', 'b'),
+        Run(run_id='n1', thread_id='notice', status='completed', completed_at=stamp(stop)),
+        item('notice', 'n1', 1, 'assistant_message', text="You've hit your 5-hour limit · resets in 1h 5m"),
+        thread('going', 'c'),  # stopped, but someone already started it again
+        Run(run_id='g1', thread_id='going', status='failed', completed_at=stamp(stop)),
+        Run(run_id='g2', thread_id='going', status='running'),
+        item('going', 'g1', 1, 'error', failure=NO_RESET),
+        thread('crashed', 'd'),  # failed on something else
+        Run(run_id='c1', thread_id='crashed', status='failed', completed_at=stamp(stop)),
+        item('crashed', 'c1', 1, 'error', failure={'class': 'provider_error', 'message': 'overloaded'}),
+        thread('stale', 'e'),
+        Run(run_id='s1', thread_id='stale', status='failed', completed_at=stamp(old)),
+        item('stale', 's1', 1, 'error', failure=NO_RESET),
+        thread('archived', 'f', archivedAt=stamp(stop)),
+        Run(run_id='a1', thread_id='archived', status='failed', completed_at=stamp(stop)),
+        item('archived', 'a1', 1, 'error', failure=NO_RESET),
+    )
+    queries.clear()
+    with t3state.reading(db) as s:
+        got = sorted(t3state.limited(s, now), key=lambda x: x['thread'])
+    at = t3state._epoch(stamp(stop))
+    assert got == [
+        {'thread': 'notice', 'run': 'n1', 'stopped': at, 'resets_at': at + 3900},
+        {'thread': 'pooled', 'run': 'p2', 'stopped': at, 'resets_at': at + 2 * 3600 + 37 * 60},
+    ]
+    assert len(queries) == 2
+
+
 def test_the_command_answers_in_json_and_no_database_means_no_chats(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(t3state, 'DB', str(tmp_path / 'missing.sqlite'))
-    for question, want in (('busy', False), ('inflight', []), ('worktrees', None)):
+    for question, want in (('busy', False), ('inflight', []), ('worktrees', None), ('limited', [])):
         assert agent_t3.main([question]) == 0
         assert json.loads(capsys.readouterr().out) == want
     monkeypatch.setattr(t3state, 'DB', t3_db(tmp_path / 's.db', Run(run_id='r1', thread_id='t1', status='running')))

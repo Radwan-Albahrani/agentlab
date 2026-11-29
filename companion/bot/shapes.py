@@ -96,7 +96,6 @@ class Pause(TypedDict):
     at: float
     resumes_at: float | None
     run: str | None
-    nudged: float
 
 
 @with_config(STRICT)

@@ -541,23 +541,18 @@ def retry_transient(task: Task, s: t3.Snapshot, now: float) -> bool:
     return True
 
 
-LIMIT_GRACE = 15 * 60  # after the reset, T3's own resume gets this long before Leafy says "continue"
+LIMIT_GRACE = 15 * 60  # after the reset, the agent's resumer (image/accounts/resumer.py) gets this long to start it
 LIMIT_UNKNOWN = 5 * 3600  # no reset time given: the 5-hour window at most
-LIMIT_NOTICE = 200  # longer answers are real work that mentions limits, not the notice itself
-
-
-def _notice(task: Task, now: float | None = None) -> tuple[bool, float | None]:
-    """The chat's last answer, when all it says is the limit notice ("You've hit your 5-hour limit · resets …")."""
-    latest = task.get('latest') or ''
-    return limits.parse(latest, now) if len(latest) <= LIMIT_NOTICE else (False, None)
 
 
 def limit_hit(task: Task, s: t3.Snapshot) -> tuple[bool, float | None]:
-    """(True, reset epoch or None) when the chat's last run stopped on a usage limit."""
-    if s['last_status'] == 'failed':
-        hit, at = limits.from_error(t3.run_error(task['thread']))
-        return (hit, at) if hit else _notice(task)
-    return _notice(task) if s['last_status'] == 'completed' else (False, None)
+    """(True, reset epoch or None) when the chat's last run stopped on a usage limit (limits.from_run: T3's error
+    item, else the chat's last words, which carry an account pool's reset time)."""
+    if s['last_status'] not in ('failed', 'completed'):
+        return False, None
+    error = t3.run_error(task['thread']) if s['last_status'] == 'failed' else ''
+    stopped = parse_iso(s['last_done']) if s['last_done'] else time.time()
+    return limits.from_run(error, [task.get('latest') or ''], stopped)
 
 
 def paused_line(resumes_at: float | None) -> str:
@@ -593,19 +588,13 @@ def unpause(task: Task) -> None:
 
 
 def hold_for_limit(task: Task, s: t3.Snapshot, now: float) -> bool:
-    """True while a usage-limited chat waits for T3 to resume it (or once that wait has been closed)."""
+    """True while a usage-limited chat waits for the agent to start it again after the reset (its resumer says
+    "continue"; Leafy only waits), or once that wait has been closed."""
     p = machine.paused(task)
     if p and p['run'] == s['last_done']:  # nothing ran since the pause
-        due = (p['resumes_at'] or p['at'] + LIMIT_UNKNOWN) + LIMIT_GRACE
-        if now < due:
+        if now < (p['resumes_at'] or p['at'] + LIMIT_UNKNOWN) + LIMIT_GRACE:
             return True
-        if not p['nudged'] and t3.send(task['thread'], 'continue').get('ok'):
-            p['nudged'] = now
-            COMP.event('retry', 'The usage limit reset but T3 did not resume: said "continue"', task=key_of(task))
-            return True
-        if p['nudged'] and now - p['nudged'] < LIMIT_GRACE:
-            return True
-        machine.unpause(task)  # T3 never resumed it: the turn ends as it stands
+        machine.unpause(task)  # it was never started again: the turn ends as it stands
         _finish_turn(task, s)
         return True
     hit, resumes_at = limit_hit(task, s)

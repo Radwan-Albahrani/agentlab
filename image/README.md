@@ -33,6 +33,12 @@ host's watcher answers through `~/.agentlab/requests/` and `~/.agentlab/results/
 whether a turn is in progress, the runs not yet finished (`[[run id, thread id]]`), and per worktree when its last
 chat finished (`null` while one is live), for every worktree or only those of one chat and its workers.
 
+`agent-t3 limited` lists the chats a usage limit stopped (nothing run in them since), with when the limit resets,
+read from T3's error item or, for an account pool such as TeamClaude ("Quota resets in 2h 37m"), from the chat's own
+words (`limits.py`, a checked copy of the companion's). The Accounts app's resumer (`accounts/resumer.py`) asks it
+every minute and says "continue" to each such chat 90 s after its reset (hourly when nothing says), once per stopped
+run, for every chat on the agent; T3 resumes a paused turn by itself only when the provider names the reset time.
+
 `agent-worktree-remove` removes the worktrees named on stdin, keeping unsaved work as `refs/agentlab/removed/<name>`
 first (after `NOTICE_DAYS` untouched; 0 = at once), or nothing with `DISCARD=1`. The host's janitor runs it for idle
 worktrees; the companion bridge's `/api/t3/release` runs it with `DISCARD=1` on a finished PR review's chat and its

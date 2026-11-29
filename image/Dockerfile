@@ -65,7 +65,7 @@ RUN python3 -m venv /opt/agent-t3 \
  && echo /usr/local/lib/agent-t3 \
       > "$(/opt/agent-t3/bin/python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/agent-t3.pth"
 
-COPY t3schema.py t3state.py /usr/local/lib/agent-t3/
+COPY t3schema.py t3state.py limits.py /usr/local/lib/agent-t3/
 COPY --chmod=755 entrypoint.sh /usr/local/bin/agent-entrypoint
 COPY --chmod=755 agent-config agent-terminal agent-janitor browser-idle-reaper browser-mcp-lazy chrome-on-demand \
      docker-on-demand agent-dockerd android-emulator adb companion agent-updater agent-teamclaude agent-t3 \

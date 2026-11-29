@@ -1,25 +1,28 @@
-"""What the host, the updater and the companion bridge ask about this agent's T3 chats, read from its database with the
-typed models in t3schema.py. `agent-t3 busy | inflight | worktrees | worktrees-of <thread>` prints the answer as JSON
-(the host asks through docker exec)."""
+"""What the host, the updater, the companion bridge and the limit resumer ask about this agent's T3 chats, read from its
+database with the typed models in t3schema.py. `agent-t3 busy | inflight | worktrees | worktrees-of <thread> | limited`
+prints the answer as JSON (the host asks through docker exec)."""
 
 import json
 import os
 import sys
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import TypedDict
 
+import limits
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from t3schema import SETTLED, Run, Thread, in_progress, open_db, parent_of
+from t3schema import SETTLED, Run, Thread, TurnItem, in_progress, open_db, parent_of
 
 DB = os.path.join(os.path.expanduser('~'), '.t3', 'userdata', 'statev2.sqlite')
-USAGE = 'usage: agent-t3 busy | inflight | worktrees | worktrees-of <thread id>'
+USAGE = 'usage: agent-t3 busy | inflight | worktrees | worktrees-of <thread id> | limited'
 
 # JSON answers: busy -> bool; inflight -> [[run id, thread id]];
-# worktrees, worktrees-of -> {path: finished at (epoch) | null}
-Answer = bool | list[tuple[str, str]] | dict[str, float | None] | None
+# worktrees, worktrees-of -> {path: finished at (epoch) | null}; limited -> [Limited]
+Answer = bool | list[tuple[str, str]] | dict[str, float | None] | list['Limited'] | None
 
 
 @contextmanager
@@ -46,6 +49,67 @@ def inflight(session: Session) -> list[tuple[str, str]]:
 
 def _epoch(iso: object) -> float:
     return datetime.fromisoformat(iso.replace('Z', '+00:00')).timestamp() if isinstance(iso, str) and iso else 0
+
+
+class Limited(TypedDict):
+    """A chat a usage limit stopped, with nothing run in it since (limited)."""
+
+    thread: str
+    run: str  # the stopped run: one "continue" per stopped run
+    stopped: float  # epoch
+    resets_at: float | None  # epoch; None when nothing says
+
+
+RECENT_S = 24 * 3600  # an older stop is left alone: someone has seen it by now
+
+
+def limited(session: Session, now: float) -> list[Limited]:
+    """Chats whose latest finished run a usage limit stopped (limits.from_run) within RECENT_S, with no run going
+    since (a queued run that never started, which T3 keeps behind a paused turn, does not count), and not archived or
+    deleted. Two queries: the runs, then their error items and words."""
+    since = datetime.fromtimestamp(now - RECENT_S, UTC).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+    rn = func.row_number().over(partition_by=Run.thread_id, order_by=Run.completed_at.desc()).label('rn')
+    last = select(Run.run_id, Run.thread_id, Run.status, Run.completed_at, rn).where(Run.completed_at.is_not(None))
+    ranked = last.subquery()
+    going = select(Run.thread_id).where(in_progress(), Run.status != 'queued')
+    rows = session.execute(
+        select(ranked.c.run_id, ranked.c.thread_id, ranked.c.status, ranked.c.completed_at)
+        .join(Thread, Thread.thread_id == ranked.c.thread_id)
+        .where(
+            ranked.c.rn == 1,
+            ranked.c.status.in_(('failed', 'completed')),
+            ranked.c.completed_at >= since,
+            ranked.c.thread_id.not_in(going),
+            Thread.deleted_at.is_(None),
+            Thread.payload['archivedAt'].as_string().is_(None),
+        )
+    ).all()
+    if not rows:
+        return []
+    runs = {run: (thread, status, done) for run, thread, status, done in rows}
+    errors: dict[str, str] = {}
+    said: dict[str, list[str]] = {run: [] for run in runs}
+    run_of = TurnItem.payload['runId'].as_string()
+    for run, typ, payload in session.execute(
+        select(run_of, TurnItem.type, TurnItem.payload)
+        .where(
+            TurnItem.thread_id.in_({thread for thread, _, _ in runs.values()}),
+            TurnItem.type.in_(('error', 'assistant_message')),
+            run_of.in_(runs),
+        )
+        .order_by(TurnItem.ordinal)
+    ):
+        if typ == 'error':
+            errors[run] = json.dumps(payload)
+        else:
+            said[run].append(str((payload or {}).get('text') or ''))
+    out: list[Limited] = []
+    for run, (thread, status, done) in runs.items():
+        stopped = _epoch(done)
+        hit, resets = limits.from_run(errors.get(run, '') if status == 'failed' else '', said[run], stopped)
+        if hit:
+            out.append({'thread': thread, 'run': run, 'stopped': stopped, 'resets_at': resets})
+    return out
 
 
 def worktrees(session: Session) -> dict[str, float | None]:
@@ -100,12 +164,14 @@ def chat_worktrees(session: Session, thread: str) -> dict[str, float | None]:
 def answer(question: str, path: str = DB, thread: str = '') -> Answer:
     """The answer to one question; no database yet means no chats (worktrees: None, nothing known)."""
     if not os.path.exists(path):
-        return False if question == 'busy' else [] if question == 'inflight' else None
+        return False if question == 'busy' else [] if question in ('inflight', 'limited') else None
     with reading(path) as session:
         if question == 'busy':
             return busy(session)
         if question == 'inflight':
             return inflight(session)
+        if question == 'limited':
+            return limited(session, time.time())
         if question == 'worktrees-of':
             return chat_worktrees(session, thread)
         return worktrees(session)
@@ -113,7 +179,8 @@ def answer(question: str, path: str = DB, thread: str = '') -> Answer:
 
 def main(argv: Sequence[str]) -> int:
     question, *rest = argv or ['']
-    if question not in ('busy', 'inflight', 'worktrees', 'worktrees-of') or len(rest) != (question == 'worktrees-of'):
+    known = ('busy', 'inflight', 'worktrees', 'worktrees-of', 'limited')
+    if question not in known or len(rest) != (question == 'worktrees-of'):
         print(USAGE, file=sys.stderr)
         return 2
     try:

@@ -23,7 +23,7 @@ turn   {n, by, place, state, outcome, at, ended}
          outcome  answered | asked | silent | nothing_to_do | failed | stopped (set when it ends)
          A task is running exactly while its turn is; nothing else says so.
 question  bool: the agent waits on an answer to its question (asking / set_asking)
-paused  {at, resumes_at, run, nudged} while a running turn waits out a usage limit (pause / unpause)
+paused  {at, resumes_at, run} while a running turn waits out a usage limit (pause / unpause)
 phase  derived from the three above plus the ledger and a usage-limit pause, stored for the hub:
          working | waiting_owner | waiting_answer | paused | answered | nothing_to_do | stopped | failed"""
 
@@ -206,7 +206,7 @@ def set_asking(task: Task, asked: bool) -> None:
 
 
 def paused(task: Task) -> Pause | None:
-    """The usage-limit pause of the running turn, {at, resumes_at, run, nudged}, or None."""
+    """The usage-limit pause of the running turn, {at, resumes_at, run}, or None."""
     return task.get('paused')
 
 
@@ -214,7 +214,7 @@ def pause(task: Task, at: float, resumes_at: float | None, run: str | None) -> N
     """The turn waits for T3 to resume the chat at the usage limit's reset (resumes_at: epoch, or None if unknown)."""
     if not running(task):
         raise IllegalStateError('only a running turn can pause')
-    task['paused'] = {'at': at, 'resumes_at': resumes_at, 'run': run, 'nudged': 0}
+    task['paused'] = {'at': at, 'resumes_at': resumes_at, 'run': run}
     settle(task)
 
 
