@@ -124,6 +124,43 @@ class DoctorCheck(unittest.TestCase):
         self.assertTrue(self.checks({'sara': ('healthy', ''), 'omar': ('healthy', '')})['agent-health-sara']['ok'])
 
 
+class DoctorStacks(unittest.TestCase):
+    def test_a_companion_waiting_for_its_owner_to_set_it_up_is_a_warning_not_a_failure(self):
+        from agentlab import doctor, template  # noqa: PLC0415
+
+        cfg = resolve()
+        aid = cfg['agents'][0]['id']
+        cfg['companions'] = [
+            {'name': n, 'display_name': n.title(), 'agent': aid, 'kind': 'slack'} for n in ('digest', 'sherlock')
+        ]
+        status = {
+            'digest': {
+                'state': 'not configured',
+                'error': 'not configured: missing owner.txt, bot-token.txt (add them on the hub, then restart)',
+            },
+            'sherlock': {'state': 'failed', 'error': 'boom'},
+        }
+        c = doctor.Checks()
+        with (
+            mock.patch.object(render, 'stacks', return_value=[f'agentlab-companion-{n}' for n in status]),
+            mock.patch.object(
+                deploy, 'containers', side_effect=lambda _c, s, all_states=False: ['c1'] if all_states else []
+            ),
+            mock.patch.object(doctor, 'run', return_value=(0, '/x')),
+            mock.patch.object(template, 'status', side_effect=lambda _c, comp: status[comp['name']]),
+        ):
+            doctor.stacks(cfg, c)
+        items = {i['id']: i for i in c.items}
+        digest, sherlock = items['stack-agentlab-companion-digest'], items['stack-agentlab-companion-sherlock']
+        owner = cfg['agents'][0]['owner']
+        self.assertEqual(digest['severity'], 'warning')
+        self.assertEqual(
+            digest['message'], f'digest companion ({owner}) is not configured: missing owner.txt, bot-token.txt'
+        )
+        self.assertEqual(digest['fix'], f'{owner} adds them on the hub (Companions → Digest), then restarts it')
+        self.assertEqual((sherlock['severity'], sherlock['fix']), ('error', 'agentctl apply'))  # really down
+
+
 class CoreChecks(unittest.TestCase):
     def checks(self, states):
         from agentlab import doctor  # noqa: PLC0415

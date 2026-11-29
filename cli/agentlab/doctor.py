@@ -11,8 +11,8 @@ import urllib.request
 from collections.abc import Callable
 from typing import Literal, TypedDict
 
-from . import cloudflare, config, coolify, deploy, disks, health, preflight, render, wslhost
-from .config import Cluster
+from . import cloudflare, config, coolify, deploy, disks, health, preflight, render, template, wslhost
+from .config import Cluster, CompanionCfg
 from .util import LOCK, is_root, lock_holder, run, size_bytes
 
 LOCK_HOURS = 6
@@ -567,15 +567,41 @@ def cluster(cfg: Cluster, c: Checks) -> None:
             f'network {name}',
             'agentctl apply',
         )
+    stacks(cfg, c)
+
+
+def stacks(cfg: Cluster, c: Checks) -> None:
+    """Every stack up, each of its containers running; a companion stopped until its owner sets it up is a warning."""
+    companions = {f'agentlab-companion-{comp["name"]}': comp for comp in cfg['companions']}
     for stack in render.stacks(cfg):
         up = set(deploy.containers(cfg, stack))
         down = [cid for cid in deploy.containers(cfg, stack, all_states=True) if cid not in up]
         names = [run(['docker', 'inspect', '-f', '{{.Name}}', cid], check=False)[1].strip().lstrip('/') for cid in down]
-        if not up:
+        unset = not up and stack in companions and unconfigured(cfg, companions[stack])
+        if unset:  # stopped by design until its owner adds its Slack secrets: theirs to do, not the admin's
+            comp = companions[stack]
+            owner = render.agent_of(cfg, comp)['owner']
+            c.add(
+                f'stack-{stack}',
+                False,
+                f'{comp["name"]} companion ({owner}) is not configured: missing {unset}',
+                f'{owner} adds them on the hub (Companions → {comp["display_name"]}), then restarts it',
+                'warning',
+            )
+        elif not up:
             c.add(f'stack-{stack}', False, f'{stack} not running', 'agentctl apply')
         else:  # one stopped container (the hub after a disk shrink) takes a site down while the rest runs
             msg = f'{stack} running' if not down else f'{stack}: {", ".join(names)} stopped'
             c.add(f'stack-{stack}', not down, msg, f'docker start {" ".join(names)}' if down else 'agentctl apply')
+
+
+def unconfigured(cfg: Cluster, comp: CompanionCfg) -> str:
+    """What a companion that stopped as "not configured" misses ("owner.txt, bot-token.txt"), from its status.json
+    (companion/base/run.py); '' when it is not in that state."""
+    s = template.status(cfg, comp) or {}
+    if s.get('state') != 'not configured':
+        return ''
+    return str(s.get('error') or '').partition('missing ')[2].split(' (')[0] or 'its Slack secrets'
 
 
 def prerequisites(cfg: Cluster, c: Checks) -> None:
