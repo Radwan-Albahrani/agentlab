@@ -514,6 +514,39 @@ def _owned_dir(path: str) -> None:
     os.chown(path, AGENT_UID, AGENT_UID)
 
 
+# An agent's busy databases (T3's SQLite, its Docker's volumes): copy-on-write would fragment them with every write.
+# Files made in these folders after the flag is set skip it (and compression); existing ones keep theirs.
+NOCOW = ('home/.t3/userdata', 'home/.local/share/docker')
+
+
+def _filesystem(path: str) -> str:
+    while not os.path.exists(path):
+        path = os.path.dirname(path)
+    return run(['stat', '-f', '-c', '%T', path], check=False)[1].strip()
+
+
+def wants_nocow(folder: str) -> bool:
+    """On btrfs, without the no-copy-on-write flag yet (a missing folder is made with it)."""
+    if _filesystem(folder) != 'btrfs':
+        return False
+    if not os.path.isdir(folder):
+        return True
+    rc, out = run(['lsattr', '-d', folder], check=False)
+    return not rc and 'C' not in out.split(' ', 1)[0]
+
+
+def nocow(folder: str) -> None:
+    missing = []
+    path = folder
+    while not os.path.exists(path):
+        missing.append(path)
+        path = os.path.dirname(path)
+    for p in reversed(missing):  # owned by the agent, as Docker would otherwise make them root's
+        os.mkdir(p, 0o755)
+        os.chown(p, AGENT_UID, AGENT_UID)
+    run(['chattr', '+C', folder])
+
+
 def usage(path: str) -> Usage | None:
     """{size, used, avail} bytes of the filesystem holding path (None when the path is missing)."""
     if not os.path.exists(path):

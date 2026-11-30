@@ -11,8 +11,6 @@ from typing import Any
 from .settings import Settings, load, lock, path, random_text
 
 BARK = os.environ.get('BARK_URL', '')  # empty: phone pushes are off
-# Pushing needs the server's password (agentlab's own Bark server sets one); registering a phone doesn't.
-AUTH_FILE = os.environ.get('BARK_PASSWORD_FILE', '')
 recent: dict[str, list[dict[str, Any]]] = {}  # person -> their pushes, newest first
 
 
@@ -24,15 +22,6 @@ def history(person: str) -> list[dict[str, Any]]:
         except (OSError, ValueError):
             recent[person] = []
     return recent[person]
-
-
-def _auth() -> dict[str, str]:
-    try:
-        with open(AUTH_FILE) as f:
-            password = f.read().strip()
-    except OSError:
-        return {}
-    return {'Authorization': 'Basic ' + base64.b64encode(f'hub:{password}'.encode()).decode()} if password else {}
 
 
 def send(
@@ -121,7 +110,7 @@ def post(payload: dict[str, Any]) -> tuple[bool, str]:
         BARK + '/push',
         data=json.dumps(payload).encode(),
         method='POST',
-        headers={'Content-Type': 'application/json; charset=utf-8', **_auth()},
+        headers={'Content-Type': 'application/json; charset=utf-8'},
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as r:

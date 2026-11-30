@@ -276,8 +276,6 @@ def core(cfg: Cluster) -> Doc:
     if cfg['bark']['url']:
         services['hub']['environment']['BARK_URL'] = cfg['bark']['url']
         services['hub']['environment']['BARK_PUBLIC'] = cfg['bark']['public'] or cfg['bark']['url']
-    if cfg['bark']['port']:  # agentlab's own Bark server: pushing takes its password (in /secrets, mounted above)
-        services['hub']['environment']['BARK_PASSWORD_FILE'] = '/secrets/bark-password'
     extra = cfg['hub']['extra_secrets']
     if extra['folder']:
         hub = services['hub']
@@ -417,31 +415,17 @@ def files_config(cfg: Cluster) -> str:
     )
 
 
-def bark_password(cfg: Cluster) -> str:
-    return f'{cfg["data"]}/secrets/bark-password'
-
-
 def bark(cfg: Cluster) -> Doc:
     """The Bark push server the hub sends phone notifications through. Its port is on every interface: phones reach
-    it directly (over Tailscale or the LAN) to register, which needs no password; pushing does, and only the hub has it
-    (read from the secret file at start, so it never sits in the compose file). The device keys live in <data>/bark."""
+    it directly (over Tailscale or the LAN). No password: a device key is the secret, so the Bark app's own test and a
+    person's own Bark links work too. The device keys live in <data>/bark."""
     return {
         'services': {
             'bark': {
                 'image': BARK,
                 'restart': 'unless-stopped',
-                'entrypoint': [
-                    'sh',
-                    '-c',
-                    'BARK_SERVER_BASIC_AUTH_USER=hub BARK_SERVER_BASIC_AUTH_PASSWORD="$$(cat /run/bark-password)" '
-                    'exec /entrypoint.sh bark-server',
-                ],
                 'ports': [f'{cfg["bark"]["port"]}:8080'],
-                'volumes': [
-                    f'{cfg["data"]}/bark:/data',
-                    f'{bark_password(cfg)}:/run/bark-password:ro',
-                    '/etc/ssl/certs:/etc/ssl/certs:ro',
-                ],
+                'volumes': [f'{cfg["data"]}/bark:/data', '/etc/ssl/certs:/etc/ssl/certs:ro'],
                 'environment': {'TZ': cfg['timezone']},
                 'mem_limit': '64m',
                 'healthcheck': {

@@ -449,11 +449,7 @@ class Migration(unittest.TestCase):
         bark = render.bark(cfg)['services']['bark']
         self.assertEqual(bark['ports'], ['7192:8080'])  # every interface: the phone registers with it directly
         self.assertIn('/srv/agentlab/bark:/data', bark['volumes'])
-        self.assertIn('/srv/agentlab/secrets/bark-password:/run/bark-password:ro', bark['volumes'])
-        self.assertIn('$$(cat /run/bark-password)', bark['entrypoint'][2])  # read at start: never in the compose file
-        self.assertEqual(
-            render.core(cfg)['services']['hub']['environment']['BARK_PASSWORD_FILE'], '/secrets/bark-password'
-        )
+        self.assertNotIn('entrypoint', bark)  # no password: the Bark app's own test pushes work too
         hub = render.core(cfg)['services']['hub']
         self.assertEqual(hub['environment']['BARK_URL'], 'http://host.docker.internal:7192')  # the hub finds it
         self.assertIn('compose/agentlab-bark/docker-compose.yml', render.all_files(cfg))
@@ -1804,7 +1800,9 @@ class DiskSizes(unittest.TestCase):
 
     def test_the_job_copies_while_the_agents_work_and_stops_them_only_for_the_last_changes(self):
         got = self.job()
-        self.assertEqual(got['calls'], ['mkfs', 'modprobe', 'mount', 'rsync', 'rsync', *self.SWITCH])
+        self.assertEqual(
+            got['calls'], ['mkfs', 'modprobe', 'mount', 'chattr', 'chattr', 'rsync', 'rsync', *self.SWITCH]
+        )
         self.assertEqual((got['fs'], got['staged'], got['warned'], got['state']), ('btrfs', False, [], 'done'))
         self.assertEqual(
             [title.split(' (')[0].split(';')[0] for title, _ in got['feed']],
@@ -1814,13 +1812,17 @@ class DiskSizes(unittest.TestCase):
 
     def test_busy_agents_are_waited_for_with_catch_up_passes_and_never_stopped_mid_turn(self):
         got = self.job(busy=(True, True, True))  # busy for two polls: a catch-up pass, then idle
-        self.assertEqual(got['calls'], ['mkfs', 'modprobe', 'mount', 'rsync', 'rsync', 'rsync', *self.SWITCH])
+        self.assertEqual(
+            got['calls'], ['mkfs', 'modprobe', 'mount', 'chattr', 'chattr', 'rsync', 'rsync', 'rsync', *self.SWITCH]
+        )
         self.assertEqual(got['state'], 'done')
 
     def test_a_turn_or_another_change_starting_before_the_switch_sends_it_back_to_waiting(self):
         got = self.job(busy=(False, True), locked=1)  # a turn began after the last pass; then an apply held the lock
         self.assertEqual(got['calls'].count('stop'), 1)  # nobody stopped until the third try
-        self.assertEqual(got['calls'][:7], ['mkfs', 'modprobe', 'mount', 'rsync', 'rsync', 'rsync', 'rsync'])
+        self.assertEqual(
+            got['calls'][:9], ['mkfs', 'modprobe', 'mount', 'chattr', 'chattr', 'rsync', 'rsync', 'rsync', 'rsync']
+        )
         self.assertEqual(got['state'], 'done')
 
     def test_a_failed_last_copy_brings_the_agents_back_on_ext4_and_keeps_the_copy_for_next_time(self):
@@ -1848,7 +1850,9 @@ class DiskSizes(unittest.TestCase):
 
     def test_a_job_that_comes_back_to_its_copy_only_catches_up(self):
         got = self.job(state='paused', staged=True)  # paused (a reboot): its copy so far is kept
-        self.assertEqual(got['calls'], ['modprobe', 'mount', 'rsync', 'rsync', *self.SWITCH])  # no new image made
+        self.assertEqual(
+            got['calls'], ['modprobe', 'mount', 'chattr', 'chattr', 'rsync', 'rsync', *self.SWITCH]
+        )  # no new image
         self.assertEqual(got['state'], 'done')
 
     def test_copies_of_the_mount_in_other_namespaces_are_found_one_process_each(self):
@@ -1884,6 +1888,26 @@ class DiskSizes(unittest.TestCase):
         self.assertEqual(self.unmount(False), ['umount /opt/agents', 'nsenter -t 30 -m umount /opt/agents'])
         with self.assertRaisesRegex(util.Failed, 'still in use after unmounting it: /opt/agents \\(pid 30\\)'):
             self.unmount(True)  # a copy that would not go: nothing works on the disk
+
+    def test_busy_database_folders_lose_copy_on_write_on_btrfs_only(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        calls = []
+
+        def run(cmd, check=True, **_):
+            calls.append(' '.join(cmd))
+            if cmd[0] == 'stat':
+                return 0, 'btrfs' if fs[0] == 'btrfs' else 'ext2/ext3'
+            return 0, '---------------------- x' if cmd[0] == 'lsattr' else ''
+
+        fs = ['btrfs']
+        folder = f'{tmp}/agent/home/.t3/userdata'
+        with mock.patch.object(disks, 'run', side_effect=run), mock.patch.object(disks.os, 'chown'):
+            self.assertTrue(disks.wants_nocow(folder))  # missing: made with the flag
+            disks.nocow(folder)
+            self.assertTrue(os.path.isdir(folder))
+            self.assertIn(f'chattr +C {folder}', calls)
+            fs[0] = 'ext4'
+            self.assertFalse(disks.wants_nocow(folder))  # ext4 has no copy-on-write to turn off
 
     def test_a_converted_image_mounted_from_fstab_boots_as_btrfs(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())

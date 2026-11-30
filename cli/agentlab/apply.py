@@ -93,6 +93,9 @@ def agent_files(cfg: Cluster, a: AgentCfg, plan: Plan) -> None:
     userdata = f'{a["path"]}/home/.t3/userdata'  # must exist before deploy, or Docker creates it as root
     if not os.path.isdir(userdata):
         plan.do(f'create {userdata}', fn=lambda: _owned(userdata))
+    for folder in [f'{a["path"]}/{sub}' for sub in disks.NOCOW]:
+        if disks.wants_nocow(folder):
+            plan.do(f'turn off copy-on-write for {folder} (busy databases)', fn=functools.partial(disks.nocow, folder))
     folder, text = render.files_data(cfg, a), render.files_config(cfg)
     if differs(f'{folder}/config.yaml', text):
         plan.do(f'write the file manager config for {a["id"]}', fn=lambda: _files_config(folder, text))
@@ -108,9 +111,6 @@ def core_files(cfg: Cluster, plan: Plan) -> None:
         path = f'{cfg["data"]}/secrets/tinyauth-secret.txt'
         if not os.path.exists(path):
             plan.do('create the tinyauth session secret', fn=lambda: _secret_file(path, secrets.token_hex(16)))
-    bark = render.bark_password(cfg)
-    if cfg['bark']['port'] and not os.path.exists(bark):  # only the hub may push; phones register without it
-        plan.do("create the Bark server's push password", fn=lambda: _secret_file(bark, secrets.token_hex(24)))
     if config.private_network(cfg):
         tunnel_token_copy(cfg, plan)
     if config.private_https(cfg) and not cloudflare.gate_secret(cfg, 'key'):

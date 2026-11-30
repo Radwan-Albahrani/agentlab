@@ -157,6 +157,10 @@ def job(cfg: Cluster, disk: str, sleep: Callable[[float], None] = time.sleep) ->
             floor = _room(cfg, u)  # before the new image takes any space
             p['data'] = (disks.usage(u['mount']) or {'used': 0})['used']
             s.ready()
+            for a in cfg['agents']:  # flagged before the copy writes them: the databases arrive without copy-on-write
+                if f'agentlab-agent-{a["id"]}' in u['stacks']:
+                    for sub in disks.NOCOW:
+                        disks.nocow(f'{s.mount}/{os.path.relpath(a["path"], u["mount"])}/{sub}')
             s.copy(False, floor, sleep)
             move(cfg, disk, p, 'waiting', f'{p["data"] / 2**30:.0f} GiB copied')
         s.ready()  # mounted again if the job came back to a copy made before
