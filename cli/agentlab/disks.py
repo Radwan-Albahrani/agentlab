@@ -3,6 +3,7 @@ config asks for. Its filesystem ([storage] filesystem) is btrfs, compressed (zst
 still on ext4 grows live but shrinks offline (its agents stop for the minute it takes), and is converted to btrfs once
 (its agents stop for that too). btrfs lets the agents clone a worktree in place of checking one out (image/agent-git)."""
 
+import contextlib
 import functools
 import os
 import re
@@ -266,38 +267,72 @@ def _shrink_live(u: Unit, want: int) -> None:
     run(['losetup', '-c', dev])
 
 
+COPY = ['rsync', '-aHAXS', '--numeric-ids']  # everything: hardlinks, ACLs, extended attributes, sparse files
+COPY_FOR_S = 6 * 3600
+
+
 def _convert(cfg: Cluster, u: Unit, sleep: Callable[[float], None] = time.sleep) -> None:
-    """ext4 -> btrfs in place (btrfs-convert), with what uses the disk stopped: e2fsck first, then the conversion,
-    whose saved copy of the ext4 layout goes at once (no way back, by choice), then everything is brought back and the
-    data already there is compressed while it runs. A failed conversion leaves the ext4 filesystem as it was."""
+    """ext4 -> btrfs by copying into a new btrfs image (compressed as it is written): a first copy while everything
+    runs, then, with what uses the disk stopped, only what changed since; the new image then takes the old one's place
+    (no way back, by choice). Any failure before that leaves the ext4 disk as it was and drops the new image. Copying
+    works on any ext4 disk; converting one in place needs contiguous free space a long-used disk may lack."""
     img, mnt, quiet = u['image'], u['mount'], Plan(False)
+    new, staging = f'{img}.btrfs', f'{mnt}.btrfs'
+    use, host = usage(mnt), usage(os.path.dirname(img))
+    if not use or not host or host['avail'] < use['used'] * HEADROOM:
+        data = f'{use["used"] / 2**30:.0f} GiB' if use else 'data'
+        warn(f'{u["name"]} disk was not converted: the host needs room for a copy of its {data}')
+        return
+    _drop(new, staging)
+    try:
+        _create(new, os.path.getsize(img), u['name'], 'btrfs')
+        os.makedirs(staging, exist_ok=True)
+        run(['modprobe', 'btrfs'], check=False)
+        run(['mount', '-o', MOUNT_OPTIONS['btrfs'], new, staging])
+        _copy(mnt, staging, delete=False)  # the bulk, while everything runs
+    except Failed as e:
+        _drop(new, staging)
+        warn(f'{u["name"]} disk was not converted; it stays ext4 with its data as it was: {e}')
+        return
     running = [s for s in u['stacks'] if any(c['state'] == 'running' for c in deploy.stack_containers(cfg, s))]
-    was_mounted = os.path.ismount(mnt)
     held: list[str] = []
+    swapped = False
     try:
         for s in running:
             deploy.stop(cfg, s, quiet)
         _wait_stopped(cfg, running, sleep)
-        if was_mounted:
-            held = _holders(mnt)
-            if held:
-                run(['docker', 'stop', *held])
-            _unmount(mnt, img, sleep)
-        rc, out = run(['e2fsck', '-f', '-p', img], check=False)
-        if rc >= 4:
-            raise Failed(f'{img} needs a manual e2fsck: {out[-300:]}')
-        rc, out = run(['btrfs-convert', '-L', img], check=False, timeout=6 * 3600)
-        if rc or fs_type(img) != 'btrfs':
-            raise Failed(f'btrfs-convert did not finish: {out[-300:]}')
+        held = _holders(mnt)
+        if held:
+            run(['docker', 'stop', *held])
+        _copy(mnt, staging, delete=True)  # what changed during the first copy
+        run(['umount', staging])
+        _unmount(mnt, img, sleep)
+        os.replace(new, img)  # the btrfs image takes the ext4 one's place
+        swapped = True
+        fstab_btrfs(img)
     except Failed as e:
         warn(f'{u["name"]} disk was not converted; it stays ext4 with its data as it was: {e}')
     finally:
-        _bring_back(cfg, u, running, held, True, was_mounted, quiet)
-    if fs_type(img) == 'btrfs':
-        fstab_btrfs(img)
-    if fs_type(img) == 'btrfs' and os.path.ismount(mnt):
-        run(['btrfs', 'subvolume', 'delete', f'{mnt}/ext2_saved'], check=False)  # the ext4 layout kept for a roll back
-        run(['btrfs', 'filesystem', 'defragment', '-r', '-czstd', mnt], check=False, timeout=6 * 3600)  # compressed
+        if not swapped:
+            _drop(new, staging)
+        _bring_back(cfg, u, running, held, True, True, quiet)
+        with contextlib.suppress(OSError):
+            os.rmdir(staging)
+
+
+def _copy(src: str, dst: str, delete: bool) -> None:
+    """src's files into dst, exactly; rsync's 24 (a file vanished while it copied) is fine on a live first pass."""
+    rc, out = run([*COPY, *(['--delete'] if delete else []), f'{src}/', f'{dst}/'], check=False, timeout=COPY_FOR_S)
+    if rc and not (rc == 24 and not delete):
+        raise Failed(f'copying {src} failed ({rc}): {out[-300:]}')
+
+
+def _drop(img: str, mnt: str) -> None:
+    """A half-made new image, gone: unmounted, deleted."""
+    if os.path.ismount(mnt):
+        run(['umount', '--lazy', mnt], check=False)
+    with contextlib.suppress(OSError):
+        os.remove(img)
 
 
 def fstab_btrfs(img: str, path: str = '/etc/fstab') -> None:

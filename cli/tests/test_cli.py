@@ -1650,55 +1650,78 @@ class DiskSizes(unittest.TestCase):
         self.assertTrue(mount.startswith('mount the sara disk at '))
         self.assertNotIn('convert', ' '.join(self.ensure('ext4', filesystem='ext4')))  # ext4 asked for: left as it is
 
-    def convert(self, convert_rc=0):
+    def convert(self, rsync_rcs=(0, 0), avail=100 << 30):
+        """The image files are real (their content names their filesystem); mounts, rsync and Docker are not."""
         tmp = self.enterContext(tempfile.TemporaryDirectory())
-        img = f'{tmp}/sara.img'
-        open(img, 'w').close()
-        u = {'name': 'sara', 'image': img, 'mount': f'{tmp}/mnt', 'size': '1g', 'stacks': ['agentlab-agent-sara']}
-        mounted, calls, fs = [True], [], ['ext4']
+        img, mnt = f'{tmp}/sara.img', f'{tmp}/mnt'
+        with open(img, 'w') as f:
+            f.write('ext4')
+        u = {'name': 'sara', 'image': img, 'mount': mnt, 'size': '1g', 'stacks': ['agentlab-agent-sara']}
+        mounted, calls, rcs = {mnt}, [], iter(rsync_rcs)
         states = iter(['running', 'running', 'exited'])
 
         def run(cmd, check=True, **_):
-            name = ' '.join(cmd[:2]) if cmd[0] in ('docker', 'btrfs') else cmd[0]
+            name = ' '.join(cmd[:2]) if cmd[0] == 'docker' else cmd[0]
             calls.append(name)
-            if name == 'btrfs-convert' and not convert_rc:
-                fs[0] = 'btrfs'
-            if name in ('umount', 'mount'):
-                mounted[0] = name == 'mount'
-            return (convert_rc if name == 'btrfs-convert' else 0), ''
+            if name == 'mount':
+                mounted.add(cmd[-1])
+            if name == 'umount':
+                mounted.discard(cmd[-1])
+            return (next(rcs, 0) if name == 'rsync' else 0), ''
+
+        def create(path, size, name, filesystem):
+            with open(path, 'w') as f:
+                f.write(filesystem)
+
+        def fs_of(path):
+            with open(path) as f:
+                return f.read()
 
         with (
             mock.patch.object(disks, 'run', side_effect=run),
-            mock.patch.object(disks, 'fs_type', side_effect=lambda _img: fs[0]),
-            mock.patch.object(disks.os.path, 'ismount', side_effect=lambda p: mounted[0]),
+            mock.patch.object(disks, '_create', side_effect=create),
+            mock.patch.object(disks, 'fs_type', side_effect=fs_of),
+            mock.patch.object(disks, 'usage', return_value={'size': 0, 'used': 10 << 30, 'avail': avail}),
+            mock.patch.object(disks.os.path, 'ismount', side_effect=lambda p: p in mounted),
             mock.patch.object(
                 disks.deploy, 'stack_containers', side_effect=lambda *a: [{'state': next(states, 'exited')}]
             ),
             mock.patch.object(disks.deploy, 'stop', side_effect=lambda *a: calls.append('stop')),
             mock.patch.object(disks.deploy, 'start', side_effect=lambda *a: calls.append('start')),
-            mock.patch.object(disks, 'fstab_btrfs'),
+            mock.patch.object(disks, 'fstab_btrfs', side_effect=lambda i: calls.append('fstab')),
             mock.patch.object(disks, 'device', return_value='7:0'),
             mock.patch.object(disks, 'mounted_elsewhere', return_value=[]),
             mock.patch.object(disks, 'loop_device', return_value=None),
             mock.patch.object(disks, 'warn') as warned,
         ):
             disks._convert(self.per_person(), u, sleep=lambda s: None)
-        return calls, fs[0], [w.args[0] for w in warned.call_args_list]
+        return calls, fs_of(img), os.path.exists(f'{img}.btrfs'), [w.args[0] for w in warned.call_args_list]
 
-    def test_conversion_stops_converts_drops_the_ext4_copy_and_compresses_after_the_restart(self):
-        calls, fs, warned = self.convert()
+    def test_conversion_copies_while_running_stops_only_for_the_changes_and_swaps_the_image(self):
+        calls, fs, left, warned = self.convert()
         self.assertEqual(
             calls,
-            ['stop', 'docker ps', 'umount', 'e2fsck', 'btrfs-convert', 'mount', 'start',
-             'btrfs subvolume', 'btrfs filesystem'],
-        )  # fmt: skip
-        self.assertEqual((fs, warned), ('btrfs', []))
+            ['modprobe', 'mount', 'rsync', 'stop', 'docker ps', 'rsync', 'umount', 'umount', 'fstab', 'mount', 'start'],
+        )
+        self.assertEqual((fs, left, warned), ('btrfs', False, []))
 
-    def test_a_failed_conversion_leaves_ext4_mounted_and_running(self):
-        calls, fs, warned = self.convert(convert_rc=1)
-        self.assertEqual(calls[-2:], ['mount', 'start'])
-        self.assertEqual(fs, 'ext4')
+    def test_a_failed_final_copy_leaves_ext4_running_and_drops_the_new_image(self):
+        calls, fs, left, warned = self.convert(rsync_rcs=(0, 23))
+        self.assertEqual(calls[-2:], ['umount', 'start'])  # the half-made image unmounted; the ext4 disk never was
+        self.assertEqual((fs, left), ('ext4', False))
         self.assertIn('stays ext4', warned[0])
+
+    def test_a_failed_first_copy_stops_nobody(self):
+        calls, fs, left, warned = self.convert(rsync_rcs=(23,))
+        self.assertNotIn('stop', calls)
+        self.assertEqual((fs, left), ('ext4', False))
+        self.assertIn('stays ext4', warned[0])
+        self.assertEqual(self.convert(rsync_rcs=(24, 0))[1], 'btrfs')  # a file gone mid first copy is fine
+
+    def test_no_room_on_the_host_for_the_copy_changes_nothing(self):
+        calls, fs, _, warned = self.convert(avail=1 << 30)
+        self.assertEqual((calls, fs), ([], 'ext4'))
+        self.assertIn('needs room for a copy', warned[0])
 
     def test_copies_of_the_mount_in_other_namespaces_are_found_one_process_each(self):
         proc = self.enterContext(tempfile.TemporaryDirectory())
