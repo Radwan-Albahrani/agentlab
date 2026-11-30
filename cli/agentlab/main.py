@@ -16,6 +16,7 @@ from . import (
     cloudflare,
     companions,
     config,
+    convert,
     doctor,
     images,
     init,
@@ -107,6 +108,10 @@ def parser() -> argparse.ArgumentParser:
     ss.add_argument('--person-size')
     ss.add_argument('--host-reserve')
     ss.add_argument('--dry-run', action='store_true')
+    sc = sg.add_parser(
+        'convert', help='move an ext4 disk to btrfs (the background job apply starts; no need to run it)'
+    )
+    sc.add_argument('disk')
     ad = ag.add_parser('adopt', help='mark an agent that already has AI sign-ins as onboarded')
     ad.add_argument('id')
     cf = sub.add_parser('cloudflare', help='Cloudflare tunnel, DNS and Access').add_subparsers(
@@ -158,7 +163,11 @@ def one_at_a_time(
 ) -> IO[str] | None:
     """Changes wait for each other (the hub, the nightly update and a person can all start one); reads never wait.
     A change that waits past wait_s fails, naming the holder, instead of queueing behind a stuck one forever."""
-    if args.cmd not in CHANGES or getattr(args, 'dry_run', False) or getattr(args, 'action', '') in ('list', 'adopt'):
+    if (
+        args.cmd not in CHANGES
+        or getattr(args, 'dry_run', False)
+        or getattr(args, 'action', '') in ('list', 'adopt', 'convert')
+    ):
         return None
     try:
         f = open(LOCK, 'a+')  # noqa: SIM115 - held until the process exits (an exec closes it, the new code retakes it)
@@ -194,6 +203,9 @@ def dispatch(args: argparse.Namespace) -> Result | None:
         return agents.add(args.config, args.id, args.email, args.dry_run, args.memory, args.cpus)
     if args.cmd == 'agent' and args.action == 'set':
         return agents.set_limits(args.config, args.id, args.memory, args.cpus, args.dry_run)
+    if args.cmd == 'storage' and args.action == 'convert':
+        convert.job(config.load(args.config), args.disk)
+        return None
     if args.cmd == 'storage':
         return sizing.set_sizes(args.config, args.person_size, args.host_reserve, args.dry_run)
     if args.cmd == 'agent' and args.action == 'remove':

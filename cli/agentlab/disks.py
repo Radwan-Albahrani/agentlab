@@ -1,19 +1,18 @@
 """Agent storage ([storage] mode): a shared folder or pool image, or one sparse image per person, kept at the size the
 config asks for. Its filesystem ([storage] filesystem) is btrfs, compressed (zstd) and grown or shrunk live; an image
-still on ext4 grows live but shrinks offline (its agents stop for the minute it takes), and is converted to btrfs once
-(its agents stop for that too). btrfs lets the agents clone a worktree in place of checking one out (image/agent-git)."""
+still on ext4 grows live but shrinks offline (its agents stop for the minute it takes), and moves to btrfs by itself
+(convert.py: a background copy, switched over while its agents are idle). btrfs lets the agents clone a worktree in
+place of checking one out (image/agent-git)."""
 
-import contextlib
 import functools
 import os
 import re
 import shutil
-import subprocess
 import time
 from collections.abc import Callable, Collection, Iterable
 from typing import TypedDict
 
-from . import deploy
+from . import convert, deploy
 from .config import AgentCfg, Cluster, Filesystem, person
 from .util import AGENT_UID, Failed, Plan, run, size_bytes, warn
 
@@ -145,9 +144,10 @@ def ensure_unit(cfg: Cluster, u: Unit, plan: Plan) -> None:
         fs = cfg['storage']['filesystem']
         plan.do(f'create the {u["size"]} {u["name"]} disk ({img}, {fs})', fn=lambda: _create(img, want, u['name'], fs))
     elif fs_type(img) == 'ext4' and cfg['storage']['filesystem'] == 'btrfs' and not os.path.exists(undo_file(img)):
-        stops = f' (stops {", ".join(u["stacks"])} while it converts)' if u['stacks'] else ''
-        plan.do(f'convert the {u["name"]} disk to btrfs{stops}', fn=lambda: _convert(cfg, u))
-        return  # resized, if asked, on the next apply: on btrfs, live
+        if not os.path.ismount(mnt):
+            plan.do(f'mount the {u["name"]} disk at {mnt}', fn=lambda: _mount(img, mnt))
+        convert.start(cfg, u, plan)  # in the background: it stops nothing until its agents are idle
+        return  # resized, if asked, once it is btrfs: live
     elif os.path.exists(undo_file(img)):
         if os.path.ismount(mnt):
             warn(f'{undo_file(img)} is left from a shrink, but {mnt} is mounted; leaving both alone')
@@ -266,105 +266,6 @@ def _shrink_live(u: Unit, want: int) -> None:
     with open(img, 'r+b') as f:
         f.truncate(want)  # the filesystem ends here now
     run(['losetup', '-c', dev])
-
-
-COPY = ['rsync', '-aHAXS', '--numeric-ids']  # everything: hardlinks, ACLs, extended attributes, sparse files
-COPY_FOR_S = 6 * 3600
-WATCH_S = 5  # how often a copy checks the host's free space against its reserve
-
-
-def _convert(cfg: Cluster, u: Unit, sleep: Callable[[float], None] = time.sleep) -> None:
-    """ext4 -> btrfs by copying into a new btrfs image (compressed as it is written): a first copy while everything
-    runs, then, with what uses the disk stopped, only what changed since; the new image then takes the old one's place
-    (no way back, by choice). Any failure before that leaves the ext4 disk as it was and drops the new image. Copying
-    works on any ext4 disk; converting one in place needs contiguous free space a long-used disk may lack.
-    The host keeps its reserve ([storage] host_reserve) throughout: the copy must fit above it to start, and is stopped
-    (and its image dropped, giving the space straight back) the moment the host's free space, which every other agent
-    on it writes into too, falls to it. Such a disk stays ext4 until an apply finds the room."""
-    img, mnt, quiet = u['image'], u['mount'], Plan(False)
-    new, staging, host_dir = f'{img}.btrfs', f'{mnt}.btrfs', os.path.dirname(img)
-    use, host = usage(mnt), usage(host_dir)
-    floor = reserve_bytes(cfg, host['size']) if host else 0
-    if not use or not host or host['avail'] - use['used'] * HEADROOM < floor:
-        data = f'{use["used"] / 2**30:.0f} GiB' if use else 'data'
-        warn(
-            f'{u["name"]} disk was not converted: the host needs room for a copy of its {data} and still its reserve'
-            f' ({floor / 2**30:.0f} GiB); it converts on an apply once it has that'
-        )
-        return
-    copy = functools.partial(_copy, watch=host_dir, floor=floor, sleep=sleep)
-    _drop(new, staging)
-    try:
-        _create(new, os.path.getsize(img), u['name'], 'btrfs')
-        os.makedirs(staging, exist_ok=True)
-        run(['modprobe', 'btrfs'], check=False)
-        run(['mount', '-o', MOUNT_OPTIONS['btrfs'], new, staging])
-        copy(mnt, staging, delete=False)  # the bulk, while everything runs
-    except Failed as e:
-        _drop(new, staging)
-        warn(f'{u["name"]} disk was not converted; it stays ext4 with its data as it was: {e}')
-        return
-    running = [s for s in u['stacks'] if any(c['state'] == 'running' for c in deploy.stack_containers(cfg, s))]
-    held: list[str] = []
-    swapped = False
-    try:
-        for s in running:
-            deploy.stop(cfg, s, quiet)
-        _wait_stopped(cfg, running, sleep)
-        held = _holders(mnt)
-        if held:
-            run(['docker', 'stop', *held])
-        copy(mnt, staging, delete=True)  # what changed during the first copy
-        run(['umount', staging])
-        _unmount(mnt, img, sleep)
-        os.replace(new, img)  # the btrfs image takes the ext4 one's place
-        swapped = True
-        fstab_btrfs(img)
-    except Failed as e:
-        warn(f'{u["name"]} disk was not converted; it stays ext4 with its data as it was: {e}')
-    finally:
-        if not swapped:
-            _drop(new, staging)
-        _bring_back(cfg, u, running, held, True, True, quiet)
-        with contextlib.suppress(OSError):
-            os.rmdir(staging)
-
-
-def _copy(
-    src: str, dst: str, delete: bool, watch: str, floor: int, sleep: Callable[[float], None] = time.sleep
-) -> None:
-    """src's files into dst, exactly, stopped the moment `watch`'s filesystem (the host's) has `floor` bytes or less
-    free; rsync's 24 (a file vanished while it copied) is fine on a live first pass."""
-    proc = _start([*COPY, *(['--delete'] if delete else []), f'{src}/', f'{dst}/'])
-    waited = 0.0
-    while proc.poll() is None:
-        host = usage(watch)
-        if host is None or host['avail'] <= floor or waited > COPY_FOR_S:
-            proc.kill()
-            proc.wait()
-            why = (
-                'it ran too long'
-                if waited > COPY_FOR_S
-                else f'the host came down to its reserve ({floor / 2**30:.0f} GiB free)'
-            )
-            raise Failed(f'copying {src} was stopped: {why}')
-        sleep(WATCH_S)
-        waited += WATCH_S
-    rc = proc.returncode
-    if rc and not (rc == 24 and not delete):
-        raise Failed(f'copying {src} failed ({rc}): {(proc.stderr.read() if proc.stderr else "")[-300:]}')
-
-
-def _start(cmd: list[str]) -> subprocess.Popen[str]:
-    return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-
-
-def _drop(img: str, mnt: str) -> None:
-    """A half-made new image, gone: unmounted, deleted."""
-    if os.path.ismount(mnt):
-        run(['umount', '--lazy', mnt], check=False)
-    with contextlib.suppress(OSError):
-        os.remove(img)
 
 
 def fstab_btrfs(img: str, path: str = '/etc/fstab') -> None:

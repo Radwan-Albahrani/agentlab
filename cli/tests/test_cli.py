@@ -22,6 +22,7 @@ from agentlab import (
     apply,
     cloudflare,
     config,
+    convert,
     deploy,
     disks,
     doctor,
@@ -1628,27 +1629,52 @@ class DiskSizes(unittest.TestCase):
         with self.assertRaisesRegex(util.Failed, 'not shrunk .*no space left'):
             self.live(resize_rc=1)
 
-    def ensure(self, fs, filesystem='btrfs'):
+    def ensure(self, fs, filesystem='btrfs', converting=False):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         img = f'{tmp}/sara.img'
         with open(img, 'wb') as f:
             f.truncate(1 << 30)
         u = {'name': 'sara', 'image': img, 'mount': f'{tmp}/mnt', 'size': '1g', 'stacks': ['agentlab-agent-sara']}
         plan = mock.Mock()
+        cfg = {**self.per_person(filesystem=filesystem), 'data': tmp}
         with (
             mock.patch.object(disks.os.path, 'ismount', return_value=False),
             mock.patch.object(disks, 'fs_type', return_value=fs),
+            mock.patch.object(convert, 'run', return_value=(0, 'active' if converting else 'inactive')),
         ):
-            disks.ensure_unit(self.per_person(filesystem=filesystem), u, plan)
+            disks.ensure_unit(cfg, u, plan)
         return [c.args[0] for c in plan.do.call_args_list]
 
-    def test_an_ext4_disk_is_converted_to_btrfs_once_and_only_when_asked(self):
+    def test_an_ext4_disk_starts_its_background_conversion_once_and_only_when_asked(self):
+        mount, background = self.ensure('ext4')
+        self.assertTrue(mount.startswith('mount the sara disk at '))  # the agents run on ext4 meanwhile
         self.assertEqual(
-            self.ensure('ext4'), ['convert the sara disk to btrfs (stops agentlab-agent-sara while it converts)']
+            background, 'convert the sara disk to btrfs in the background (no stop until its agents are idle)'
         )
+        self.assertEqual(len(self.ensure('ext4', converting=True)), 1)  # its job runs already: only the mount
         (mount,) = self.ensure('btrfs')  # already btrfs: only mounted
         self.assertTrue(mount.startswith('mount the sara disk at '))
         self.assertNotIn('convert', ' '.join(self.ensure('ext4', filesystem='ext4')))  # ext4 asked for: left as it is
+
+    def test_the_job_starts_at_idle_priority_and_a_job_a_reboot_killed_resumes(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        cfg, calls = {**self.per_person(), 'data': tmp}, []
+        convert._save(cfg, 'sara', {'state': 'waiting', 'at': 0, 'why': '', 'data': 0, 'started': 0})
+        plan = mock.Mock()
+        with mock.patch.object(convert, 'run', side_effect=lambda cmd, **_: calls.append(cmd) or (3, 'inactive')):
+            convert.start(cfg, {'name': 'sara'}, plan)
+            plan.do.call_args.kwargs['fn']()
+        self.assertEqual(convert.progress(cfg, 'sara')['state'], 'paused')  # the job takes it from there
+        launch = calls[-1]
+        self.assertEqual(launch[:3], ['systemd-run', '--unit', 'agentlab-convert-sara'])
+        self.assertIn('IOSchedulingClass=idle', launch)
+        self.assertIn('MemoryHigh=2G', launch)  # its cache capped: no writeback bursts that stall the agents
+        self.assertEqual(launch[-3:], ['storage', 'convert', 'sara'])
+
+    def test_the_conversion_moves_only_along_its_machine(self):
+        p = {'state': 'done', 'at': 0, 'why': '', 'data': 0, 'started': 0}
+        with self.assertRaises(fsm.IllegalStateError):
+            convert.move({'data': self.enterContext(tempfile.TemporaryDirectory())}, 'sara', p, 'copying')
 
     class Copy:
         """A stand-in for a running rsync: done after `rounds` polls with `rc`."""
@@ -1672,17 +1698,26 @@ class DiskSizes(unittest.TestCase):
         def wait(self):
             return self.returncode
 
-    def convert(self, rsync_rcs=(0, 0), avail=100 << 30, host_frees=None):
-        """The image files are real (their content names their filesystem); mounts, rsync and Docker are not.
-        `host_frees`: the host's free bytes at each check while a copy runs (it keeps running while there are any)."""
+    def job(self, rsync_rcs=(), avail=100 << 30, host_frees=None, busy=(), locked=0, state=None, staged=False):
+        """The background job against real image files (their content names their filesystem) and a real state file;
+        mounts, rsync, Docker and the agents' turns are not. `host_frees`: the host's free bytes at each check while
+        the first copy runs; `busy`: each is-an-agent-busy answer (then idle); `locked`: how many switches find another
+        agentctl change running; `state`/`staged`: a job that comes back to its progress and its copy so far."""
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         img, mnt = f'{tmp}/sara.img', f'{tmp}/mnt'
         with open(img, 'w') as f:
             f.write('ext4')
+        if staged:
+            with open(f'{img}.btrfs', 'w') as f:
+                f.write('btrfs')
         u = {'name': 'sara', 'image': img, 'mount': mnt, 'size': '1g', 'stacks': ['agentlab-agent-sara']}
+        cfg = {**self.per_person(), 'data': tmp}
+        if state:
+            convert._save(cfg, 'sara', {'state': state, 'at': 0, 'why': '', 'data': 0, 'started': 0})
         mounted, calls, rcs = {mnt}, [], iter(rsync_rcs)
         states = iter(['running', 'running', 'exited'])
         frees = list(host_frees or [])
+        answers, locks = iter(busy), iter([False] * locked)
 
         def run(cmd, check=True, **_):
             name = ' '.join(cmd[:2]) if cmd[0] == 'docker' else cmd[0]
@@ -1694,7 +1729,7 @@ class DiskSizes(unittest.TestCase):
             return 0, ''
 
         def start(cmd):
-            calls.append('rsync')
+            calls.append('rsync --delete' if '--delete' in cmd else 'rsync')
             return self.Copy(next(rcs, 0), rounds=len(frees))
 
         checks = [0]
@@ -1705,6 +1740,7 @@ class DiskSizes(unittest.TestCase):
             return {'size': 200 << 30, 'used': 10 << 30, 'avail': free}
 
         def create(path, size, name, filesystem):
+            calls.append('mkfs')
             with open(path, 'w') as f:
                 f.write(filesystem)
 
@@ -1714,56 +1750,87 @@ class DiskSizes(unittest.TestCase):
 
         with (
             mock.patch.object(disks, 'run', side_effect=run),
+            mock.patch.object(convert, 'run', side_effect=run),
+            mock.patch.object(disks, 'units', return_value=[u]),
             mock.patch.object(disks, 'usage', side_effect=usage),
-            mock.patch.object(disks, '_start', side_effect=start),
+            mock.patch.object(convert, '_start', side_effect=start),
             mock.patch.object(disks, '_create', side_effect=create),
             mock.patch.object(disks, 'fs_type', side_effect=fs_of),
             mock.patch.object(disks.os.path, 'ismount', side_effect=lambda p: p in mounted),
-            mock.patch.object(
-                disks.deploy, 'stack_containers', side_effect=lambda *a: [{'state': next(states, 'exited')}]
-            ),
-            mock.patch.object(disks.deploy, 'stop', side_effect=lambda *a: calls.append('stop')),
-            mock.patch.object(disks.deploy, 'start', side_effect=lambda *a: calls.append('start')),
+            mock.patch.object(deploy, 'stack_containers', side_effect=lambda *a: [{'state': next(states, 'exited')}]),
+            mock.patch.object(deploy, 'stop', side_effect=lambda *a: calls.append('stop')),
+            mock.patch.object(deploy, 'start', side_effect=lambda *a: calls.append('start')),
             mock.patch.object(disks, 'fstab_btrfs', side_effect=lambda i: calls.append('fstab')),
             mock.patch.object(disks, 'device', return_value='7:0'),
             mock.patch.object(disks, 'mounted_elsewhere', return_value=[]),
             mock.patch.object(disks, 'loop_device', return_value=None),
-            mock.patch.object(disks, 'warn') as warned,
+            mock.patch.object(convert, '_busy', side_effect=lambda *a: next(answers, False)),
+            mock.patch.object(convert, '_lock', side_effect=lambda: contextlib.nullcontext(next(locks, True))),
+            mock.patch.object(convert, 'CATCH_UP_S', 120),
+            mock.patch.object(convert, 'warn') as warned,
         ):
-            disks._convert(self.per_person(), u, sleep=lambda s: None)
-        return calls, fs_of(img), os.path.exists(f'{img}.btrfs'), [w.args[0] for w in warned.call_args_list]
+            convert.job(cfg, 'sara', sleep=lambda s: None)
+        with open(f'{tmp}/hub/watch/events.jsonl') as f:
+            feed = [(e['title'].removeprefix('sara disk'), e['detail']) for e in map(json.loads, f)]
+        return {
+            'calls': calls,
+            'fs': fs_of(img),
+            'staged': os.path.exists(f'{img}.btrfs'),
+            'warned': [w.args[0] for w in warned.call_args_list],
+            'state': convert.progress(cfg, 'sara')['state'],
+            'feed': feed,
+        }
 
-    def test_conversion_copies_while_running_stops_only_for_the_changes_and_swaps_the_image(self):
-        calls, fs, left, warned = self.convert()
+    SWITCH = ('stop', 'docker ps', 'systemctl', 'rsync --delete', 'umount', 'umount', 'fstab', 'mount', 'start')
+
+    def test_the_job_copies_while_the_agents_work_and_stops_them_only_for_the_last_changes(self):
+        got = self.job()
+        self.assertEqual(got['calls'], ['mkfs', 'modprobe', 'mount', 'rsync', 'rsync', *self.SWITCH])
+        self.assertEqual((got['fs'], got['staged'], got['warned'], got['state']), ('btrfs', False, [], 'done'))
         self.assertEqual(
-            calls,
-            ['modprobe', 'mount', 'rsync', 'stop', 'docker ps', 'rsync', 'umount', 'umount', 'fstab', 'mount', 'start'],
+            [title.split(' (')[0].split(';')[0] for title, _ in got['feed']],
+            [': copying to btrfs', ': copied', ': switching to btrfs', ' is btrfs now'],  # each a line on the hub
         )
-        self.assertEqual((fs, left, warned), ('btrfs', False, []))
+        self.assertEqual(got['feed'][-1][1], '10 GiB on ext4, 10 GiB on btrfs (compressed)')
 
-    def test_a_failed_final_copy_leaves_ext4_running_and_drops_the_new_image(self):
-        calls, fs, left, warned = self.convert(rsync_rcs=(0, 23))
-        self.assertEqual(calls[-2:], ['umount', 'start'])  # the half-made image unmounted; the ext4 disk never was
-        self.assertEqual((fs, left), ('ext4', False))
-        self.assertIn('stays ext4', warned[0])
+    def test_busy_agents_are_waited_for_with_catch_up_passes_and_never_stopped_mid_turn(self):
+        got = self.job(busy=(True, True, True))  # busy for two polls: a catch-up pass, then idle
+        self.assertEqual(got['calls'], ['mkfs', 'modprobe', 'mount', 'rsync', 'rsync', 'rsync', *self.SWITCH])
+        self.assertEqual(got['state'], 'done')
+
+    def test_a_turn_or_another_change_starting_before_the_switch_sends_it_back_to_waiting(self):
+        got = self.job(busy=(False, True), locked=1)  # a turn began after the last pass; then an apply held the lock
+        self.assertEqual(got['calls'].count('stop'), 1)  # nobody stopped until the third try
+        self.assertEqual(got['calls'][:7], ['mkfs', 'modprobe', 'mount', 'rsync', 'rsync', 'rsync', 'rsync'])
+        self.assertEqual(got['state'], 'done')
+
+    def test_a_failed_last_copy_brings_the_agents_back_on_ext4_and_keeps_the_copy_for_next_time(self):
+        got = self.job(rsync_rcs=(0, 0, 23))
+        self.assertEqual(got['calls'][-2:], ['rsync --delete', 'start'])  # the ext4 disk was never unmounted
+        self.assertEqual((got['fs'], got['staged'], got['state']), ('ext4', True, 'paused'))
+        self.assertIn('conversion paused: copying', got['warned'][0])
 
     def test_a_failed_first_copy_stops_nobody(self):
-        calls, fs, left, warned = self.convert(rsync_rcs=(23,))
-        self.assertNotIn('stop', calls)
-        self.assertEqual((fs, left), ('ext4', False))
-        self.assertIn('stays ext4', warned[0])
-        self.assertEqual(self.convert(rsync_rcs=(24, 0))[1], 'btrfs')  # a file gone mid first copy is fine
+        got = self.job(rsync_rcs=(23,))
+        self.assertNotIn('stop', got['calls'])
+        self.assertEqual((got['fs'], got['state']), ('ext4', 'paused'))
+        self.assertEqual(self.job(rsync_rcs=(24,))['fs'], 'btrfs')  # a file gone mid live copy is fine
 
     def test_no_room_on_the_host_for_the_copy_changes_nothing(self):
-        calls, fs, _, warned = self.convert(avail=35 << 30)  # 11 GiB to copy would leave 24: under the 30 GiB reserve
-        self.assertEqual((calls, fs), ([], 'ext4'))
-        self.assertIn('needs room for a copy of its 10 GiB and still its reserve (30 GiB)', warned[0])
+        got = self.job(avail=35 << 30)  # 11 GiB to copy would leave 24: under the 30 GiB reserve
+        self.assertEqual((got['calls'], got['fs'], got['state']), ([], 'ext4', 'paused'))
+        self.assertIn('needs room for a copy of 10 GiB and still its reserve (30 GiB)', got['warned'][0])
 
     def test_a_host_filling_up_mid_copy_stops_it_at_the_reserve_and_gives_the_space_back(self):
-        calls, fs, left, warned = self.convert(host_frees=[80 << 30, 40 << 30, 30 << 30])  # other agents write too
-        self.assertEqual((fs, left), ('ext4', False))  # the new image dropped at once
-        self.assertNotIn('stop', calls)  # the first copy: nobody was stopped
-        self.assertIn('the host came down to its reserve (30 GiB free)', warned[0])
+        got = self.job(host_frees=[80 << 30, 40 << 30, 30 << 30])  # other agents write too
+        self.assertEqual((got['fs'], got['staged'], got['state']), ('ext4', False, 'paused'))  # dropped at once
+        self.assertNotIn('stop', got['calls'])
+        self.assertIn('the host came down to its reserve (30 GiB free)', got['warned'][0])
+
+    def test_a_job_that_comes_back_to_its_copy_only_catches_up(self):
+        got = self.job(state='paused', staged=True)  # paused (a reboot): its copy so far is kept
+        self.assertEqual(got['calls'], ['modprobe', 'mount', 'rsync', 'rsync', *self.SWITCH])  # no new image made
+        self.assertEqual(got['state'], 'done')
 
     def test_copies_of_the_mount_in_other_namespaces_are_found_one_process_each(self):
         proc = self.enterContext(tempfile.TemporaryDirectory())

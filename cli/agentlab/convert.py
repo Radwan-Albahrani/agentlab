@@ -1,0 +1,318 @@
+"""Hands-off ext4 -> btrfs conversion of an agent disk (disks.py): `apply` starts it as a background job and goes on,
+and nobody has to do anything else. The job (`agentctl storage convert <disk>`, run as the transient unit
+agentlab-convert-<disk> at idle disk and CPU priority, so the agents on the host don't feel it) copies the disk into a
+new btrfs image (compressed as it is written) while everything runs, and swaps the images only while the disk's
+agents are idle, stopping them just for the seconds the last changes and the remount take: no T3 turn is cut off.
+
+Its state (<data>/state/convert-<disk>.json) moves along CONVERT; each move is an event on the hub's feed:
+  copying    -> waiting    the bulk is copied; the agents are waited for
+             -> paused     no room above the host's reserve, or the copy failed: why is kept
+  waiting    -> switching  every agent on the disk idle: the last changes, then the swap
+             -> copying    still busy after CATCH_UP_S: another pass keeps the last changes small
+             -> paused
+  switching  -> done       the btrfs image took the ext4 one's place
+             -> paused     anything before the swap leaves the ext4 disk as it was
+  paused     -> copying    the next apply starts the job again; the copy so far is kept and resumed
+  done        final
+The host keeps its reserve ([storage] host_reserve) throughout: a copy that would bring the host to it does not start,
+and one that the other agents bring the host down to stops at once, its image dropped to give the space back."""
+
+from __future__ import annotations  # disks imports this module: its Unit is only named in annotations here
+
+import contextlib
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from typing import Literal, TypedDict
+
+from . import deploy, disks
+from .config import Cluster
+from .fsm import IllegalStateError, Machine
+from .util import LOCK, REPO, Failed, Plan, run, warn
+
+State = Literal['copying', 'waiting', 'switching', 'paused', 'done']
+CONVERT: Machine[State] = Machine(
+    'conversion',
+    {
+        'copying': ('waiting', 'paused'),
+        'waiting': ('switching', 'copying', 'paused'),
+        'switching': ('done', 'paused'),
+        'paused': ('copying',),
+        'done': (),
+    },
+)
+COPY = ['rsync', '-aHAXS', '--numeric-ids']  # everything: hardlinks, ACLs, extended attributes, sparse files
+# The idle I/O class needs the BFQ scheduler, which WSL's disks don't use; these keep a live pass gentle anyway: the
+# job's page cache (and so its dirty pages) capped, written back steadily instead of in VM-stalling bursts, and its
+# rate capped. The last pass, with the agents stopped, runs uncapped.
+CACHE = '2G'
+LIVE_RATE = ['--bwlimit=100m']
+COPY_FOR_S = 12 * 3600
+WATCH_S = 5  # how often a copy checks the host's free space against its reserve
+IDLE_POLL_S = 60
+CATCH_UP_S = 3600  # agents busy this long: another live pass, so the stopped one stays short
+WAIT_FOR_S = 7 * 86400  # agents never idle for a week: paused, tried again on a later apply
+
+
+class Progress(TypedDict):
+    state: State
+    at: float
+    why: str
+    data: int  # bytes on the ext4 disk when the copy began
+    started: float
+
+
+def unit_name(disk: str) -> str:
+    return f'agentlab-convert-{disk}'
+
+
+def _path(cfg: Cluster, disk: str) -> str:
+    return f'{cfg["data"]}/state/convert-{disk}.json'
+
+
+def progress(cfg: Cluster, disk: str) -> Progress | None:
+    try:
+        with open(_path(cfg, disk)) as f:
+            got: Progress = json.load(f)
+        return got
+    except (OSError, ValueError):
+        return None
+
+
+def _save(cfg: Cluster, disk: str, p: Progress) -> None:
+    os.makedirs(os.path.dirname(_path(cfg, disk)), exist_ok=True)
+    tmp = _path(cfg, disk) + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(p, f)
+    os.replace(tmp, _path(cfg, disk))
+
+
+def move(cfg: Cluster, disk: str, p: Progress, state: State, why: str = '') -> None:
+    """Along CONVERT, saved, and told on the hub's feed; anything else raises."""
+    p.update({'state': CONVERT.to(p['state'], state), 'at': time.time(), 'why': why})
+    _save(cfg, disk, p)
+    titles = {
+        'copying': f'{disk} disk: copying to btrfs (in the background, nothing stops)',
+        'waiting': f'{disk} disk: copied; switches to btrfs the next time its agents are idle',
+        'switching': f'{disk} disk: switching to btrfs (its agents are idle; back in seconds)',
+        'paused': f'{disk} disk: btrfs conversion paused',
+        'done': f'{disk} disk is btrfs now',
+    }
+    event(cfg, titles[state], why, ok=state != 'paused')
+
+
+def event(cfg: Cluster, title: str, detail: str = '', ok: bool = True) -> None:
+    """A line on the hub's event feed (the host watcher's file)."""
+    folder = f'{cfg["data"]}/hub/watch'
+    with contextlib.suppress(OSError):
+        os.makedirs(folder, exist_ok=True)
+        with open(f'{folder}/events.jsonl', 'a') as f:
+            f.write(
+                json.dumps({'at': time.time(), 'kind': 'storage', 'title': title, 'detail': detail, 'ok': ok}) + '\n'
+            )
+
+
+def start(cfg: Cluster, u: disks.Unit, plan: Plan) -> None:
+    """From apply: the background job for an ext4 disk the config wants on btrfs, unless one already runs."""
+    if run(['systemctl', 'is-active', unit_name(u['name'])], check=False)[1].strip() in ('active', 'activating'):
+        return
+    p = progress(cfg, u['name'])
+    if p and p['state'] in ('copying', 'waiting', 'switching'):  # a job that died with it (a reboot): resumed
+        move(cfg, u['name'], p, 'paused', 'interrupted (the host restarted?)')
+    plan.do(f'convert the {u["name"]} disk to btrfs in the background (no stop until its agents are idle)',
+            fn=lambda: _launch(u['name']))  # fmt: skip
+
+
+def _launch(disk: str) -> None:
+    run(['systemctl', 'reset-failed', unit_name(disk)], check=False)
+    run(
+        [
+            'systemd-run', '--unit', unit_name(disk), '--collect',
+            '-p', 'IOSchedulingClass=idle', '-p', 'Nice=19', '-p', f'MemoryHigh={CACHE}',
+            f'--setenv=AGENTLAB_CONFIG={os.environ.get("AGENTLAB_CONFIG", "/etc/agentlab/cluster.toml")}',
+            sys.executable, f'{REPO}/cli/agentctl', 'storage', 'convert', disk,
+        ]
+    )  # fmt: skip
+
+
+def job(cfg: Cluster, disk: str, sleep: Callable[[float], None] = time.sleep) -> None:
+    """The background job: copying -> waiting -> switching -> done, or paused with why."""
+    u = next((x for x in disks.units(cfg) if x['name'] == disk), None)
+    if u is None:
+        raise Failed(f'no disk {disk}')
+    if disks.fs_type(u['image']) == 'btrfs':
+        return
+    p = progress(cfg, disk)
+    if p is None or p['state'] == 'done':
+        p = {'state': 'paused', 'at': time.time(), 'why': '', 'data': 0, 'started': time.time()}
+    s = Staged(u)
+    try:
+        if p['state'] == 'paused':
+            move(cfg, disk, p, 'copying')
+        if p['state'] == 'copying':
+            floor = _room(cfg, u)  # before the new image takes any space
+            p['data'] = (disks.usage(u['mount']) or {'used': 0})['used']
+            s.ready()
+            s.copy(False, floor, sleep)
+            move(cfg, disk, p, 'waiting', f'{p["data"] / 2**30:.0f} GiB copied')
+        s.ready()  # mounted again if the job came back to a copy made before
+        while True:  # a turn that starts just before the switch sends it back to waiting, nothing stopped
+            _wait_idle(cfg, u, s, p, sleep)
+            if _switch(cfg, u, s, p, sleep):
+                return
+    except (Failed, IllegalStateError) as e:
+        if p['state'] != 'paused':
+            move(cfg, disk, p, 'paused', str(e)[:300])
+        warn(f'{disk} disk: conversion paused: {e}')
+
+
+def _room(cfg: Cluster, u: disks.Unit) -> int:
+    """The host's reserve in bytes, once it is sure a copy of the disk fits above it."""
+    use, host = disks.usage(u['mount']), disks.usage(os.path.dirname(u['image']))
+    floor = disks.reserve_bytes(cfg, host['size']) if host else 0
+    if not use or not host or host['avail'] - use['used'] * disks.HEADROOM < floor:
+        data = f'{use["used"] / 2**30:.0f} GiB' if use else 'its data'
+        raise Failed(f'the host needs room for a copy of {data} and still its reserve ({floor / 2**30:.0f} GiB)')
+    return floor
+
+
+class Staged:
+    """The new btrfs image (<image>.btrfs), mounted beside the disk (<mount>.btrfs) while it is filled: made the first
+    time, the same one (its copy so far) after an interruption."""
+
+    def __init__(self, u: disks.Unit) -> None:
+        self.name, self.old, self.src = u['name'], u['image'], u['mount']
+        self.image, self.mount, self.host = f'{u["image"]}.btrfs', f'{u["mount"]}.btrfs', os.path.dirname(u['image'])
+
+    def ready(self) -> None:
+        if not os.path.exists(self.image) or disks.fs_type(self.image) != 'btrfs':
+            with contextlib.suppress(OSError):
+                os.remove(self.image)
+            disks._create(self.image, os.path.getsize(self.old), self.name, 'btrfs')
+        if not os.path.ismount(self.mount):
+            os.makedirs(self.mount, exist_ok=True)
+            run(['modprobe', 'btrfs'], check=False)
+            run(['mount', '-o', disks.MOUNT_OPTIONS['btrfs'], self.image, self.mount])
+
+    def copy(self, delete: bool, floor: int, sleep: Callable[[float], None]) -> None:
+        """The disk's files into the new image, exactly, stopped the moment the host has `floor` bytes or less free
+        (0: no watch), and then the image is dropped to give its space back; rsync's 24 (a file vanished while it
+        copied) is fine on a live pass."""
+        if not os.path.ismount(self.mount):  # never into the bare folder: that is the host's own disk
+            raise Failed(f'{self.image} is not mounted at {self.mount}')
+        proc = _start([*COPY, *(['--delete'] if delete else LIVE_RATE), f'{self.src}/', f'{self.mount}/'])
+        waited = 0.0
+        while proc.poll() is None:
+            host = disks.usage(self.host)
+            if floor and (host is None or host['avail'] <= floor):
+                proc.kill()
+                proc.wait()
+                self.drop()
+                raise Failed(f'the host came down to its reserve ({floor / 2**30:.0f} GiB free): the copy was dropped')
+            if waited > COPY_FOR_S:
+                proc.kill()
+                proc.wait()
+                raise Failed('the copy ran too long')
+            sleep(WATCH_S)
+            waited += WATCH_S
+        rc = proc.returncode
+        if rc and not (rc == 24 and not delete):
+            raise Failed(f'copying {self.src} failed ({rc}): {(proc.stderr.read() if proc.stderr else "")[-300:]}')
+
+    def drop(self) -> None:
+        """Gone: unmounted and deleted, its space back to the host."""
+        if os.path.ismount(self.mount):
+            run(['umount', '--lazy', self.mount], check=False)
+        with contextlib.suppress(OSError):
+            os.remove(self.image)
+        with contextlib.suppress(OSError):
+            os.rmdir(self.mount)
+
+
+def _start(cmd: list[str]) -> subprocess.Popen[str]:
+    return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+
+def _busy(cfg: Cluster, u: disks.Unit) -> bool:
+    return any(deploy.agent_busy(cfg, a) for a in cfg['agents'] if f'agentlab-agent-{a["id"]}' in u['stacks'])
+
+
+def _wait_idle(cfg: Cluster, u: disks.Unit, s: Staged, p: Progress, sleep: Callable[[float], None]) -> None:
+    """Until every agent on the disk is idle; another live pass every CATCH_UP_S keeps the last changes small, and
+    one more right before the switch."""
+    waited = since_pass = 0.0
+    while _busy(cfg, u):
+        if waited > WAIT_FOR_S:
+            raise Failed('its agents were not idle once in a week')
+        if since_pass >= CATCH_UP_S:
+            move(cfg, u['name'], p, 'copying', 'a catch-up pass while its agents work')
+            s.copy(False, _room(cfg, u), sleep)
+            move(cfg, u['name'], p, 'waiting')
+            since_pass = 0.0
+        sleep(IDLE_POLL_S)
+        waited += IDLE_POLL_S
+        since_pass += IDLE_POLL_S
+    s.copy(False, _room(cfg, u), sleep)
+
+
+def _switch(cfg: Cluster, u: disks.Unit, s: Staged, p: Progress, sleep: Callable[[float], None]) -> bool:
+    """With the disk's stacks stopped (seconds: only what changed since the last pass is left), the last copy, then
+    the btrfs image takes the ext4 one's place -> True; False, with nothing stopped, if a turn started meanwhile or
+    another agentctl change runs (the job holds agentctl's lock only for these seconds, never while it copies)."""
+    if _busy(cfg, u):
+        return False
+    with _lock() as got:
+        if not got:
+            return False
+        return _swap(cfg, u, s, p, sleep)
+
+
+@contextlib.contextmanager
+def _lock() -> Iterator[bool]:
+    try:
+        f = open(LOCK, 'a+')  # noqa: SIM115 - closed below
+    except OSError:
+        yield True  # no lock file to share (tests, not root): nothing else to wait for
+        return
+    with f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        f.seek(0)
+        f.truncate()
+        f.write(f'{os.getpid()} storage convert (switching)\n')
+        f.flush()
+        yield True
+
+
+def _swap(cfg: Cluster, u: disks.Unit, s: Staged, p: Progress, sleep: Callable[[float], None]) -> bool:
+    move(cfg, u['name'], p, 'switching')
+    img, mnt, quiet = u['image'], u['mount'], Plan(False)
+    running = [st for st in u['stacks'] if any(c['state'] == 'running' for c in deploy.stack_containers(cfg, st))]
+    held: list[str] = []
+    try:  # a failure before the swap leaves the ext4 disk as it was, and the copy so far for the next attempt
+        for st in running:
+            deploy.stop(cfg, st, quiet)
+        disks._wait_stopped(cfg, running, sleep)
+        held = disks._holders(mnt)
+        if held:
+            run(['docker', 'stop', *held])
+        run(['systemctl', 'set-property', '--runtime', unit_name(u['name']), 'MemoryHigh=infinity'], check=False)
+        s.copy(True, 0, sleep)  # nothing writes now
+        run(['umount', s.mount])
+        disks._unmount(mnt, img, sleep)
+        os.replace(s.image, img)
+        disks.fstab_btrfs(img)
+    finally:
+        disks._bring_back(cfg, u, running, held, True, True, quiet)
+        with contextlib.suppress(OSError):
+            os.rmdir(s.mount)
+    now = (disks.usage(mnt) or {'used': 0})['used']
+    move(cfg, u['name'], p, 'done', f'{p["data"] / 2**30:.0f} GiB on ext4, {now / 2**30:.0f} GiB on btrfs (compressed)')
+    return True
