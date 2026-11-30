@@ -47,7 +47,8 @@ def companion(name: str, what: str, b: Json) -> str:
         return f'Saved; {cluster.display_name(name)} restarts with it.' if changed else 'No change.'
     if what == 'ask':
         store.companions.ask(name, str(b.get('text') or ''), str(b.get('channel') or ''), bool(b.get('review', True)))
-        return f'Sent. {cluster.display_name(name)} is on it; follow along in your Slack DM.'
+        where = 'Slack DM' if cluster.app(name) == 'slack' else 'Telegram chat with it'
+        return f'Sent. {cluster.display_name(name)} is on it; follow along in your {where}.'
     f = store.companions.set_setting(name, b.get('key', ''), b.get('value'))
     return f'{f["label"]} saved. {cluster.display_name(name)} picks it up within seconds.'
 

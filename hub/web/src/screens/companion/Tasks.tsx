@@ -31,6 +31,7 @@ import { Count, Pill } from '../../ui/status';
 import { Table, Td, Th, Tr } from '../../ui/Table';
 import { When } from '../../ui/When';
 import { Select } from '../../ui/Select';
+import { useChatApp } from './chatApp';
 import { Blink, LiveLine, Mono, SlackText } from './parts';
 
 const PAGE = 12;
@@ -128,12 +129,13 @@ const styles = stylex.create({
 const KIND_ICON: Record<string, string> = { errand: 'send', task: 'chat', review: 'pr' };
 
 function TaskLinks({ t, primary = false, compact = false }: { t: Task; primary?: boolean; compact?: boolean }) {
+  const app = useChatApp();
   return (
     <>
       {t.slack && (
         <LinkButton
-          label={compact ? 'Open in Slack' : 'Slack'}
-          icon="slack"
+          label={compact ? `Open in ${app.name}` : app.name}
+          icon={app.icon}
           variant={primary ? 'primary' : compact ? 'quiet' : 'default'}
           small
           iconOnly={compact}
@@ -150,6 +152,7 @@ function TaskLinks({ t, primary = false, compact = false }: { t: Task; primary?:
 /** Status first: each task that needs a decision, with the button that takes you there. */
 export function WaitingTasks({ tasks }: { tasks: Task[] }) {
   const now = useNow(15_000);
+  const app = useChatApp();
   const waiting = tasks.filter((t) => t.status === 'waiting');
   if (!waiting.length) return null;
   return (
@@ -157,7 +160,7 @@ export function WaitingTasks({ tasks }: { tasks: Task[] }) {
       <div {...stylex.props(styles.attentionHead)}>
         <Count n={waiting.length} />
         {waiting.length === 1 ? 'One task waits on you' : `${waiting.length} tasks wait on you`}
-        <span {...stylex.props(styles.hint)}>Decide in Slack; this page updates by itself.</span>
+        <span {...stylex.props(styles.hint)}>Decide in {app.name}; this page updates by itself.</span>
       </div>
       <List>
         {waiting.map((t, i) => (
@@ -180,6 +183,7 @@ export function WaitingTasks({ tasks }: { tasks: Task[] }) {
  * they resume. */
 export function WorkingTasks({ tasks, name }: { tasks: Task[]; name: string }) {
   const now = useNow(1000);
+  const app = useChatApp();
   const working = tasks.filter((t) => t.status === 'working' || t.status === 'paused');
   const paused = working.filter((t) => t.status === 'paused').length;
   const running = working.length - paused;
@@ -226,7 +230,7 @@ export function WorkingTasks({ tasks, name }: { tasks: Task[]; name: string }) {
           <Empty
             icon="bot"
             title="Nothing running right now"
-            text={`Tag @${name} in Slack to hand it a task; it shows up here live.`}
+            text={`Tag @${name} in ${app.name} to hand it a task; it shows up here live.`}
           />
         )}
       </Card>
@@ -235,6 +239,7 @@ export function WorkingTasks({ tasks, name }: { tasks: Task[]; name: string }) {
 }
 
 export function TaskTable({ tasks, now }: { tasks: Task[]; now: number }) {
+  const app = useChatApp();
   const [filter, setFilter] = useState<TaskFilter>('all');
   const [who, setWho] = useState('*');
   const mine = askedBy(tasks, who);
@@ -274,7 +279,7 @@ export function TaskTable({ tasks, now }: { tasks: Task[]; now: number }) {
     >
       <Card>
         {tasks.length === 0 ? (
-          <Empty title="No tasks yet" text="Tag the companion in Slack to give it one." icon="bot" />
+          <Empty title="No tasks yet" text={`Tag the companion in ${app.name} to give it one.`} icon="bot" />
         ) : pages.shown.length === 0 ? (
           <Empty title="Nothing here" text="No task matches this filter." icon="filter" />
         ) : (

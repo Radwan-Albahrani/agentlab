@@ -578,7 +578,7 @@ def stacks(cfg: Cluster, c: Checks) -> None:
         down = [cid for cid in deploy.containers(cfg, stack, all_states=True) if cid not in up]
         names = [run(['docker', 'inspect', '-f', '{{.Name}}', cid], check=False)[1].strip().lstrip('/') for cid in down]
         unset = not up and stack in companions and unconfigured(cfg, companions[stack])
-        if unset:  # stopped by design until its owner adds its Slack secrets: theirs to do, not the admin's
+        if unset:  # stopped by design until its owner adds its chat-app secrets: theirs to do, not the admin's
             comp = companions[stack]
             owner = render.agent_of(cfg, comp)['owner']
             c.add(
@@ -601,7 +601,7 @@ def unconfigured(cfg: Cluster, comp: CompanionCfg) -> str:
     s = template.status(cfg, comp) or {}
     if s.get('state') != 'not configured':
         return ''
-    return str(s.get('error') or '').partition('missing ')[2].split(' (')[0] or 'its Slack secrets'
+    return str(s.get('error') or '').partition('missing ')[2].split(' (')[0] or 'its secrets'
 
 
 def prerequisites(cfg: Cluster, c: Checks) -> None:

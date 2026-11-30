@@ -128,9 +128,9 @@ project = "agentlab"
 # Optional: seed a companion under an agent on the first apply (afterwards it is that agent's to change or remove).
 # [[companions]]
 # name = "helper"
-# display_name = "Helper"           # what the bot calls itself in Slack
+# display_name = "Helper"           # what the bot calls itself in its chat app
 # agent = "admin"
-# kind = "slack"
+# app = "slack"                     # or "telegram": the chat app it lives in (fixed once created; `kind` is the old name)
 
 [companion_policy]                 # each agent creates and controls its own companions
 self_service = true

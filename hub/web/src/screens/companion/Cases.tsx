@@ -26,6 +26,7 @@ import { Empty, Section } from '../../ui/page';
 import { Pager } from '../../ui/Pager';
 import { Badge, Pill } from '../../ui/status';
 import { When } from '../../ui/When';
+import { useChatApp } from './chatApp';
 import { SlackText } from './parts';
 
 const PAGE = 10;
@@ -39,7 +40,7 @@ const styles = stylex.create({
   side: { display: 'grid', justifyItems: 'end', gap: space.xxs, color: colors.faint, fontSize: text.sm },
   pills: { display: 'flex', gap: space.xs, flexWrap: 'wrap', justifyContent: 'flex-end' },
   body: { display: 'grid', gap: space.lg },
-  // what waits on the owner, on top: decided in Slack, where the cards are
+  // what waits on the owner, on top: decided in its chat app, where the cards are
   waiting: {
     display: 'grid',
     gap: space.sm,
@@ -192,6 +193,7 @@ function filesLine(it: CaseItem): string {
 }
 
 function Waiting({ t }: { t: Task }) {
+  const app = useChatApp();
   const items = waitingOnYou(t);
   if (!items.length) return null;
   return (
@@ -201,7 +203,7 @@ function Waiting({ t }: { t: Task }) {
           <Icon name="alert" size={16} />
           {plural(items.length, 'thing')} waiting on you
         </span>
-        {t.caseLink && <LinkButton label="Decide in Slack" icon="slack" to={t.caseLink} small />}
+        {t.caseLink && <LinkButton label={`Decide in ${app.name}`} icon={app.icon} to={t.caseLink} small />}
       </div>
       <ul {...stylex.props(styles.waitingList)}>
         {items.map((it) => (
@@ -213,6 +215,7 @@ function Waiting({ t }: { t: Task }) {
 }
 
 function Case({ t, me }: { t: Task; me: string }) {
+  const app = useChatApp();
   const [label, tone] = t.phase ? PHASE_PILL[t.phase] : ['Unknown', 'idle' as const];
   const who = t.requester || 'Someone';
   const waiting = waitingOnYou(t).length;
@@ -255,9 +258,9 @@ function Case({ t, me }: { t: Task; me: string }) {
             </span>
           )}
           <div {...stylex.props(styles.links)}>
-            {t.caseLink && <LinkButton label="Case in Slack" icon="slack" to={t.caseLink} small />}
+            {t.caseLink && <LinkButton label={`Case in ${app.name}`} icon={app.icon} to={t.caseLink} small />}
             {t.slack && (
-              <LinkButton label={t.party === 'errand' ? 'Your thread' : 'Their thread'} icon="slack" to={t.slack} small />
+              <LinkButton label={t.party === 'errand' ? 'Your thread' : 'Their thread'} icon={app.icon} to={t.slack} small />
             )}
             {t.t3 && <LinkButton label="Open in T3" icon="chat" to={t.t3} small />}
           </div>

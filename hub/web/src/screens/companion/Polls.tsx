@@ -16,6 +16,7 @@ import { Section } from '../../ui/page';
 import { IconBox } from '../../ui/Row';
 import { Pill, Tag } from '../../ui/status';
 import { Faces } from './parts';
+import { useChatApp } from './chatApp';
 
 const styles = stylex.create({
   list: { display: 'grid', gap: space.lg },
@@ -123,13 +124,14 @@ const CHOICES: { value: Choice; label: string; icon: string }[] = [
 ];
 
 export function Polls({ name, polls }: { name: string; polls: Poll[] }) {
+  const app = useChatApp();
   if (!polls.length) return null;
   const open = polls.filter((p) => p.open).length;
   return (
     <Section
       title="Polls"
       icon="poll"
-      sub="Live results; changes reach Slack within seconds."
+      sub={`Live results; changes reach ${app.name} within seconds.`}
       id="polls"
       right={
         <Pill tone={open ? 'info' : 'idle'} dot={open > 0}>
@@ -149,6 +151,7 @@ export function Polls({ name, polls }: { name: string; polls: Poll[] }) {
 }
 
 function PollCard({ name, p }: { name: string; p: Poll }) {
+  const app = useChatApp();
   return (
     <article {...stylex.props(styles.card, p.open && styles.cardOpen)}>
       <div {...stylex.props(styles.head)}>
@@ -156,7 +159,11 @@ function PollCard({ name, p }: { name: string; p: Poll }) {
         <div {...stylex.props(styles.headText)}>
           <h3 {...stylex.props(styles.question)}>{p.question}</h3>
           <p {...stylex.props(styles.summary)}>
-            <span {...stylex.props(styles.channel)}>#{p.channel}</span> · {pollSummary(p)}
+            <span {...stylex.props(styles.channel)}>
+              {app.id === 'slack' ? '#' : ''}
+              {p.channel}
+            </span>{' '}
+            · {pollSummary(p)}
           </p>
         </div>
         <div {...stylex.props(styles.aside)}>
@@ -176,13 +183,13 @@ function PollCard({ name, p }: { name: string; p: Poll }) {
               </div>
             </Disclosure>
           </div>
-          {p.link && <LinkButton label="Open in Slack" icon="slack" small variant="quiet" to={p.link} />}
+          {p.link && <LinkButton label={`Open in ${app.name}`} icon={app.icon} small variant="quiet" to={p.link} />}
         </div>
       ) : (
         p.link && (
           <div {...stylex.props(styles.foot)}>
             <Spacer />
-            <LinkButton label="Open in Slack" icon="slack" small variant="quiet" to={p.link} />
+            <LinkButton label={`Open in ${app.name}`} icon={app.icon} small variant="quiet" to={p.link} />
           </div>
         )
       )}

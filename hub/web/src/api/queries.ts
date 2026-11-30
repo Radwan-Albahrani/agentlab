@@ -26,7 +26,7 @@ export function useCompanionPoll(name: string, on: boolean, giveUp: () => void) 
   }, [on, qc, name]);
 }
 
-/** Asks a companion to re-read its Slack channels (at most every 15 s), then polls until the list changes (max 30 s). */
+/** Asks a companion to re-read its chat channels (at most every 15 s), then polls until the list changes (max 30 s). */
 export function useChannelsRefresh(name: string, channels: { id: string }[]): [boolean, () => void] {
   const ids = channels.map((c) => c.id).join(',');
   const [waiting, setWaiting] = useState<string | null>(null);

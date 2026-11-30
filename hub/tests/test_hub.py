@@ -1,6 +1,7 @@
 """Hub backend tests; run from hub/: python3 -m unittest discover -s tests"""
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -13,6 +14,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -386,9 +388,17 @@ class Scope(unittest.TestCase):
             with self.subTest(path):
                 handler, groups = routes.resolve(routes.GET, path)
                 json.dumps(handler(groups, {}, ''))
-        files = {s['file']: s['set'] for s in screens.companion_secrets('helper')['items']}
-        self.assertTrue(files['owner.txt'])
-        self.assertFalse(files['bot-token.txt'])
+        items = {s['file']: s for s in screens.companion_secrets('helper')['items']}
+        self.assertTrue(items['owner.txt']['set'])
+        self.assertFalse(items['bot-token.txt']['set'])
+        # helper is a Telegram companion: no Slack app or user token, and Telegram's own wording
+        self.assertNotIn('app-token.txt', items)
+        self.assertNotIn('user-token.txt', items)
+        self.assertEqual(items['bot-token.txt']['label'], 'Helper · Telegram bot token')
+        self.assertIn('@BotFather', items['bot-token.txt']['how'])
+        self.assertEqual(items['owner.txt']['label'], "Helper · owner's Telegram user id")
+        with self.assertRaises(ValueError):
+            actions.companion('helper', 'secret', {'file': 'app-token.txt', 'value': 'xapp-example'})
 
     def test_onboarding_and_pairing(self) -> None:
         as_person('sara@example.com')
@@ -576,6 +586,7 @@ class Screens(unittest.TestCase):
         token = items['companions/scout/bot-token.txt']
         self.assertEqual(token['label'], 'Scout · Slack bot token')
         self.assertEqual(token['effect'], 'On change: restarts companion-scout.')
+        self.assertEqual(items['companions/helper/owner.txt']['label'], "Helper · owner's Telegram user id")
         self.assertEqual(items['unmapped-note.txt']['kinds'], ['unmapped'])
 
     def test_secret_names_stay_in_their_folders(self) -> None:
@@ -600,8 +611,177 @@ class Screens(unittest.TestCase):
     def test_companion_not_set_up(self) -> None:
         c = screens.companion('helper')
         self.assertEqual(c['state'], 'unconfigured')
-        needs = {n['title']: n['tone'] for n in screens.overview()['needs']}
-        self.assertEqual(needs['Helper is not set up yet'], 'info')
+        needs = {n['title']: n for n in screens.overview()['needs']}
+        self.assertEqual(needs['Helper is not set up yet']['tone'], 'info')
+        self.assertIn('Its Telegram bot or secrets are missing', needs['Helper is not set up yet']['detail'])
+
+    def test_the_chat_app_comes_from_the_heartbeat_else_the_config(self) -> None:
+        self.assertEqual((screens.companion('scout')['app'], screens.companion('helper')['app']), ('slack', 'telegram'))
+        self.assertEqual(
+            (store.companions.app_name('scout'), store.companions.app_name('helper')), ('Slack', 'Telegram')
+        )
+        self.assertEqual(screens.overview()['tiles']['companions']['apps'], ['Slack', 'Telegram'])
+        hb = f'{ROOT}/companions/helper/heartbeat.json'
+        with open(hb) as f:
+            saved = f.read()
+        try:
+            with open(hb, 'w') as f:
+                json.dump({**json.loads(saved), 'app': 'slack'}, f)
+            self.assertEqual(store.companions.app('helper'), 'slack')
+            with open(hb, 'w') as f:
+                json.dump({**json.loads(saved), 'app': None}, f)
+            self.assertEqual(store.companions.app('helper'), 'telegram')  # cluster.json says so
+            # a bot from before the rename says only "kind"
+            with open(hb, 'w') as f:
+                json.dump({k: v for k, v in json.loads(saved).items() if k != 'app'} | {'kind': 'slack'}, f)
+            self.assertEqual(store.companions.app('helper'), 'slack')
+            self.assertEqual(store.companions.app_name('helper'), 'Slack')
+        finally:
+            with open(hb, 'w') as f:
+                f.write(saved)
+        for name in ('helper', 'scout'):
+            os.makedirs(f'{ROOT}/companions/{name}/asks', exist_ok=True)  # the bot makes it
+        self.assertIn('your Telegram chat with it', actions.companion('helper', 'ask', {'text': 'hi'}))
+        self.assertIn('your Slack DM', actions.companion('scout', 'ask', {'text': 'hi'}))
+
+    def test_an_older_cluster_json_says_kind(self) -> None:
+        with self.both_on_admin(key='kind'):
+            self.assertEqual((cluster.app('scout'), cluster.app('helper')), ('slack', 'telegram'))
+            self.assertEqual(store.companions.app('helper'), 'telegram')
+
+    @contextlib.contextmanager
+    def both_on_admin(self, key: str = 'app') -> Iterator[None]:
+        """cluster.json with the Slack companion scout and the Telegram companion helper on one agent, admin."""
+        path = f'{ROOT}/cluster.json'
+        saved = Path(path).read_text()
+        conf = json.loads(saved)
+        conf['companions'] = [
+            {'name': c['name'], 'display_name': c['display_name'], 'agent': 'admin', key: c.get('app') or c.get('kind')}
+            for c in conf['companions']
+        ]
+        Path(path).write_text(json.dumps(conf))
+        os.utime(path, (time.time() + 5, time.time() + 5))
+        cluster.load()
+        try:
+            yield
+        finally:
+            Path(path).write_text(saved)
+            os.utime(path, (time.time() + 6, time.time() + 6))
+            cluster.load()
+
+    def test_a_slack_and_a_telegram_companion_on_one_agent_side_by_side(self) -> None:
+        schemas = {n: f'{ROOT}/companions/{n}/settings-schema.json' for n in ('scout', 'helper')}
+        fields = [
+            {
+                'key': 'mode',
+                'label': 'Mode',
+                'type': 'choice',
+                'options': [
+                    {'value': 'tag', 'label': 'Restricted'},
+                    {'value': 'auto', 'label': 'Send on its own'},
+                    {'value': 'owner', 'label': 'Dry run'},
+                ],
+                'default': 'tag',
+            }
+        ]
+        saved = {n: Path(p).read_text() if os.path.exists(p) else None for n, p in schemas.items()}
+        for p in schemas.values():
+            Path(p).write_text(json.dumps(fields))
+        try:
+            with self.both_on_admin():
+                page = screens.agent('', 'admin')
+                self.assertEqual(
+                    sorted((c['name'], c['app']) for c in page['companions']),
+                    [('helper', 'telegram'), ('scout', 'slack')],
+                )
+                card = next(a for a in screens.agents('')['agents'] if a['name'] == 'admin')
+                self.assertEqual(
+                    sorted((c['name'], c['app']) for c in card['companions']),
+                    [('helper', 'telegram'), ('scout', 'slack')],
+                )
+                tile = screens.overview()['tiles']['companions']
+                self.assertEqual((tile['total'], tile['apps']), (2, ['Slack', 'Telegram']))
+                # each one's own wording and settings choices
+                self.assertEqual(screens.companion('scout')['app'], 'slack')
+                self.assertEqual(screens.companion('helper')['app'], 'telegram')
+                self.assertEqual(
+                    [o['value'] for o in store.companions.settings('scout')[0][0]['options']], ['tag', 'auto', 'owner']
+                )
+                self.assertEqual(
+                    [o['value'] for o in store.companions.settings('helper')[0][0]['options']], ['tag', 'auto']
+                )
+                s_items = {s['file']: s for s in screens.companion_secrets('scout')['items']}
+                t_items = {s['file']: s for s in screens.companion_secrets('helper')['items']}
+                self.assertIn('app-token.txt', s_items)
+                self.assertNotIn('app-token.txt', t_items)
+                self.assertEqual(s_items['bot-token.txt']['label'], 'Scout · Slack bot token')
+                self.assertEqual(t_items['bot-token.txt']['label'], 'Helper · Telegram bot token')
+                for name, where in (('scout', 'your Slack DM'), ('helper', 'your Telegram chat with it')):
+                    os.makedirs(f'{ROOT}/companions/{name}/asks', exist_ok=True)
+                    self.assertIn(where, actions.companion(name, 'ask', {'text': 'hi'}))
+                with self.assertRaises(ValueError):
+                    actions.companion('helper', 'secret', {'file': 'app-token.txt', 'value': 'xapp-example'})
+        finally:
+            for n, p in schemas.items():
+                text = saved[n]
+                if text is None:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(p)
+                else:
+                    Path(p).write_text(text)
+
+    def test_telegram_drops_slack_only_modes_and_takes_numeric_people(self) -> None:
+        from store import companions  # noqa: PLC0415
+
+        schema = f'{ROOT}/companions/helper/settings-schema.json'
+        modes = [
+            {'value': 'tag', 'label': 'Restricted'},
+            {'value': 'team', 'label': 'Team'},
+            {'value': 'owner', 'label': 'Dry run'},
+        ]
+        fields: list[dict[str, Any]] = [
+            {'key': 'mode', 'label': 'Mode', 'type': 'choice', 'options': modes, 'default': 'tag'},
+            {'key': 'access', 'label': 'People', 'type': 'people', 'default': []},
+            {
+                'key': 'review_requests',
+                'label': 'Who can ask',
+                'type': 'choice',
+                'options': [
+                    {'value': 'team', 'label': 'Everyone'},
+                    {'value': 'access', 'label': 'Listed'},
+                    {'value': 'off', 'label': 'Only you'},
+                ],
+                'default': 'team',
+            },
+            {'key': 'github_people', 'label': 'GitHub people', 'type': 'links', 'default': []},
+        ]
+        with open(schema, 'w') as f:
+            json.dump(fields, f)
+        try:
+            self.assertEqual(
+                [f['key'] for f, _ in companions.settings('helper')], ['access', 'review_requests', 'github_people']
+            )
+            asks = companions.settings('helper')[1][0]
+            self.assertEqual(([o['value'] for o in asks['options']], asks['default']), (['access', 'off'], 'access'))
+            with self.assertRaisesRegex(ValueError, 'Not one of the options'):
+                companions.set_setting('helper', 'review_requests', 'team')
+            with self.assertRaisesRegex(ValueError, 'Unknown setting'):
+                companions.set_setting('helper', 'mode', 'team')
+            companions.set_setting('helper', 'access', ['123456789'])
+            pairs = [{'github': 'octo', 'slack': '123456789'}]
+            self.assertEqual(companions.set_setting('helper', 'github_people', pairs)['key'], 'github_people')
+            with self.assertRaisesRegex(ValueError, 'a Telegram person'):
+                companions.set_setting('helper', 'github_people', [{'github': 'octo', 'slack': '12 34'}])
+            fields[0]['options'].append({'value': 'auto', 'label': 'Send on its own'})
+            with open(schema, 'w') as f:
+                json.dump(fields, f)
+            mode = companions.settings('helper')[0][0]
+            self.assertEqual([o['value'] for o in mode['options']], ['tag', 'auto'])
+        finally:
+            with open(schema, 'w') as f:
+                json.dump([], f)
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(f'{ROOT}/companions/helper/settings.json')
 
     def test_template_update_state_comes_from_agentctl(self) -> None:
         t = screens.companion('scout')['templateUpdate']

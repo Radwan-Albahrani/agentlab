@@ -50,13 +50,14 @@ def _item(
 
 def _companions(comps: list[Companion]) -> Iterator[Need]:
     for c in comps:
-        nice, about = c['display'], f'companion.{c["name"]}'
+        nice, about, app = c['display'], f'companion.{c["name"]}', c['app_name']
         if c['state'] == 'unconfigured':
-            why = 'Its Slack app or secrets are missing. Your agent can set it up: ask it in T3.'
+            made = 'app' if c['app'] == 'slack' else 'bot'
+            why = f'Its {app} {made} or secrets are missing. Your agent can set it up: ask it in T3.'
             settings = link('Secrets', f'{c["url"]}#secrets', 'key')
             yield _item(about, 'info', 'bot', f'{nice} is not set up yet', why, [settings])
         elif c['state'] != 'live':
-            where = 'offline' if c['state'] == 'offline' else 'disconnected from Slack'
+            where = 'offline' if c['state'] == 'offline' else f'disconnected from {app}'
             restart = post('Restart', f'/api/companions/{c["name"]}/restart', 'power')
             yield _item(
                 about,
@@ -73,7 +74,7 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
             by = 'for' if t.get('kind') == 'errand' else 'started by'
             who = f' · {by} {t["requester"]}' if t.get('requester') else ''
             title = f'{WAITING_LABEL.get(t["waiting"], "Needs you")}: {t["title"]}'
-            open_slack = [link('Open in Slack', t['slack'], 'slack', True)] if t.get('slack') else []
+            open_slack = [link(f'Open in {app}', t['slack'], c['app'], True)] if t.get('slack') else []
             yield _item(
                 about,
                 'warn',

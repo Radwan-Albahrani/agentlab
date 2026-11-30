@@ -19,7 +19,7 @@
 - 🔑 **Your own AI accounts.** Sign in with your Claude or Codex subscription; connect GitHub, Linear, Notion…
 - 🛠️ **A real workshop.** A browser you can watch, Docker, a terminal, a file manager and an Android emulator.
 - 🗂️ **As many agents as you want.** Work, side projects, experiments: each with its own files and logins.
-- 🌱 **A Slack companion.** A bot that works with your agent, and that your agent can change on request.
+- 🌱 **A Slack or Telegram companion.** A bot that works with your agent, and that your agent can change on request.
 - 📊 **One dashboard.** Usage, devices and bots; heavy jobs queue up and old work gets cleaned for you.
 - 🔄 **Keeps itself up to date.** T3, Claude and Codex update inside each agent; agentlab updates itself nightly,
   never mid-task.

@@ -23,9 +23,31 @@ ROOT = os.environ.get('COMPANIONS_DIR', '/companions')
 LOG_TAIL = 200_000  # bytes
 LIVE_WITHIN = 45  # s
 TASKS_SHOWN, EVENTS_SHOWN, POLLS_SHOWN = 300, 600, 20
+APPS = {'slack': 'Slack', 'telegram': 'Telegram'}
+# Choices that act as the owner (their Slack user token) or need Slack's workspace: errands and team mode
+# (mode), dry run, and "everyone on the team" review requests. Telegram has neither.
+SLACK_ONLY_CHOICES = {'mode': {'team', 'owner'}, 'review_requests': {'team'}}
+# A person's id in the chat app: Slack U.., Telegram a number (a group chat's id may be negative).
+PERSON_ID = re.compile(r'^-?[A-Za-z0-9]{1,40}$')
 
 State = Literal['live', 'disconnected', 'offline', 'unconfigured']
 Json = dict[str, Any]
+
+
+def app(name: str, heartbeat: Json | None = None) -> str:
+    """'slack' or 'telegram': what the bot says it runs as (heartbeat `app`; an older bot said `kind`), else what
+    agentctl configured."""
+    if heartbeat is None:
+        heartbeat = read_json(os.path.join(_folder(name), 'heartbeat.json'), {})
+    said = heartbeat.get('app') or heartbeat.get('kind')
+    return said if said in APPS else cluster.app(name)
+
+
+def app_name(name: str, heartbeat: Json | None = None) -> str:
+    """The app as people read it: 'Slack' or 'Telegram'."""
+    return APPS[app(name, heartbeat)]
+
+
 Record = dict[str, Any]  # a row's columns over its JSON `data` (keys the bot decides: ledger items, polls, pulls)
 
 
@@ -83,6 +105,8 @@ TemplateUpdate = TypedDict(
 
 class Companion(TypedDict):
     name: str
+    app: str  # 'slack' or 'telegram'
+    app_name: str  # 'Slack' or 'Telegram'
     profile: str
     display: str
     url: str
@@ -235,6 +259,8 @@ def companion(name: str) -> Companion:
     owners = cluster.companions()
     return {
         'name': name,
+        'app': app(name, heartbeat),
+        'app_name': app_name(name, heartbeat),
         'profile': owners[name] if name in owners else str(heartbeat.get('agent', '')),
         'display': cluster.display_name(name),
         'url': url(name),
@@ -258,13 +284,25 @@ def url(name: str) -> str:
 
 
 def settings(name: str) -> list[tuple[Json, Any]]:
-    """[(field, current value)] from settings-schema.json and settings.json."""
+    """[(field, current value)] from settings-schema.json and settings.json, without what its chat app can't do."""
     schema: list[Json] = read_json(os.path.join(_folder(name), 'settings-schema.json'), [])
     current: Json = read_json(os.path.join(_folder(name), 'settings.json'), {})
+    if app(name) != 'slack':
+        schema = [_without_slack_modes(f) for f in schema]
+        schema = [f for f in schema if not (f['key'] in SLACK_ONLY_CHOICES and len(f.get('options') or []) < 2)]
     return [(f, current.get(f['key'], f.get('default'))) for f in schema]
 
 
-def _checked(field: Json, value: Any) -> Any:
+def _without_slack_modes(field: Json) -> Json:
+    drop = SLACK_ONLY_CHOICES.get(field.get('key', ''))
+    if not drop or field.get('type') != 'choice':
+        return field
+    options = [o for o in field.get('options') or [] if o.get('value') not in drop]
+    default = field.get('default')
+    return dict(field, options=options, default=options[0]['value'] if default in drop and options else default)
+
+
+def _checked(field: Json, value: Any, app: str = 'Slack') -> Any:
     if field['type'] == 'choice' and value not in [o['value'] for o in field.get('options', [])]:
         raise ValueError('Not one of the options.')
     if field['type'] == 'bool':
@@ -272,26 +310,27 @@ def _checked(field: Json, value: Any) -> Any:
     if field['type'] == 'text':
         return str(value)[:500]
     if field['type'] == 'people':
-        if not isinstance(value, list) or not all(isinstance(u, str) and u.isalnum() for u in value):
+        if not isinstance(value, list) or not all(isinstance(u, str) and PERSON_ID.match(u) for u in value):
             raise ValueError('Expected a list of people.')
         return list(dict.fromkeys(value))[:100]
     if field['type'] == 'links':
-        return _links(value)
+        return _links(value, app)
     return value
 
 
 GITHUB_LOGIN = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$')
 
 
-def _links(value: Any) -> list[dict[str, str]]:
-    """[{github, slack}]: a GitHub login paired with a Slack user id, one pair per login."""
+def _links(value: Any, app: str = 'Slack') -> list[dict[str, str]]:
+    """[{github, slack}]: a GitHub login paired with the chat app's user id (Slack or Telegram; the key stays
+    `slack` so settings saved before Telegram still read), one pair per login."""
     if not isinstance(value, list):
-        raise ValueError('Expected a list of GitHub and Slack pairs.')
+        raise ValueError(f'Expected a list of GitHub and {app} pairs.')
     out: dict[str, dict[str, str]] = {}
     for pair in value:
         gh, slack = (pair or {}).get('github', ''), (pair or {}).get('slack', '')
-        if not (isinstance(gh, str) and GITHUB_LOGIN.match(gh) and isinstance(slack, str) and slack.isalnum()):
-            raise ValueError('Each pair needs a GitHub username and a Slack person.')
+        if not (isinstance(gh, str) and GITHUB_LOGIN.match(gh) and isinstance(slack, str) and PERSON_ID.match(slack)):
+            raise ValueError(f'Each pair needs a GitHub username and a {app} person.')
         out[gh.lower()] = {'github': gh, 'slack': slack}
     return list(out.values())[:200]
 
@@ -305,7 +344,7 @@ def set_setting(name: str, key: str, value: Any) -> Json:
         raise ValueError('Unknown setting.')
     path = os.path.join(_folder(name), 'settings.json')
     current: Json = read_json(path, {})
-    current[key] = _checked(field, value)
+    current[key] = _checked(field, value, app_name(name))
     write_json(path, current)
     return field
 

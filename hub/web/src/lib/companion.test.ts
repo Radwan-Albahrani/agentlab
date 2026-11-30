@@ -3,6 +3,7 @@ import {
   askedBy,
   askers,
   casesOf,
+  chatApp,
   dayLabel,
   filterCases,
   ITEM_PILL,
@@ -11,6 +12,7 @@ import {
   waitingOnYou,
   delivery,
   sentTo,
+  statePill,
   filterTasks,
   pollSummary,
   resumesLabel,
@@ -213,6 +215,28 @@ describe('slack text and who asked', () => {
     expect(slackPlain('see <https://x.io>')).toBe('see https://x.io');
   });
 
+  it('turns Markdown links into parts and labels', () => {
+    const s = 'Review posted on [o/r#5](https://github.com/o/r/pull/5) · [open](https://x.io/a_(b))';
+    expect(slackParts(s)).toEqual([
+      'Review posted on ',
+      { url: 'https://github.com/o/r/pull/5', label: 'o/r#5' },
+      ' · ',
+      { url: 'https://x.io/a_(b', label: 'open' },
+      ')',
+    ]);
+    expect(slackPlain('Closed · [open](https://x.io)')).toBe('Closed · open');
+  });
+
+  it('handles both link forms in one text and leaves other schemes as text', () => {
+    const s = '<https://a.io|A> and [B](https://b.io) and [c](javascript:alert(1)) and [d](ftp://x)';
+    expect(slackParts(s)).toEqual([
+      { url: 'https://a.io', label: 'A' },
+      ' and ',
+      { url: 'https://b.io', label: 'B' },
+      ' and [c](javascript:alert(1)) and [d](ftp://x)',
+    ]);
+  });
+
   it('offers anyone, you, then each person, and filters by them', () => {
     const t = (requester: string) => ({ requester }) as Task;
     const tasks = [t(''), t('Sara'), t('Ali'), t('Sara')];
@@ -263,5 +287,19 @@ describe('deliveries', () => {
     expect(dayLabel(noon - 3600, noon)).toBe('Today');
     expect(dayLabel(noon - 86400, noon)).toBe('Yesterday');
     expect(dayLabel(noon - 4 * 86400, noon)).not.toMatch(/Today|Yesterday/);
+  });
+});
+
+describe('the chat app a companion lives in', () => {
+  it('is Slack unless it says Telegram', () => {
+    expect(chatApp(undefined).name).toBe('Slack');
+    expect(chatApp('slack').icon).toBe('slack');
+    expect(chatApp('telegram')).toMatchObject({ name: 'Telegram', icon: 'telegram', made: 'bot' });
+  });
+  it('names its app when disconnected', () => {
+    expect(statePill('disconnected', 'telegram')).toEqual(['Telegram disconnected', 'warn']);
+    expect(statePill('disconnected')).toEqual(['Slack disconnected', 'warn']);
+    expect(statePill('live', 'telegram')).toEqual(['Live', 'ok']);
+    expect(statePill('weird')).toEqual(['Unknown', 'bad']);
   });
 });

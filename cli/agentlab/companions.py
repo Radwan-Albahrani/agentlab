@@ -27,12 +27,12 @@ def persist_seeds(cfg: Cluster) -> None:
     state = config.load_state(cfg['data'])
     for c in cfg['companions']:
         if c['name'] in cfg['seed']:
-            state['companions'].append({**c, 'created_at': _now()})
+            state['companions'].append({**c, 'kind': c['app'], 'created_at': _now()})  # kind: see create
     state['seeded'] = sorted(set(state['seeded']) | set(cfg['seed']))
     save_state(cfg['data'], state)
 
 
-def create(config_path: str, agent_id: str, name: str, display_name: str = '', kind: str = 'slack') -> dict[str, str]:
+def create(config_path: str, agent_id: str, name: str, display_name: str = '', app: str = 'slack') -> dict[str, str]:
     need_root('agentctl companion create')
     cfg = config.load(config_path)
     config.agent(cfg, agent_id)
@@ -43,8 +43,8 @@ def create(config_path: str, agent_id: str, name: str, display_name: str = '', k
         raise Failed(f'{name!r}: a companion name is 2-30 lowercase letters, digits and dashes')
     if any(c['name'] == name for c in cfg['companions']):
         raise Failed(f'the name {name} is taken; pick another')
-    if kind not in config.COMPANION_KINDS:
-        raise Failed(f'kind must be one of {", ".join(sorted(config.COMPANION_KINDS))}')
+    if app not in config.COMPANION_APPS:
+        raise Failed(f'app must be one of {", ".join(sorted(config.COMPANION_APPS))}')
     mine = [c for c in cfg['companions'] if c['agent'] == agent_id]
     if policy['max_per_agent'] and len(mine) >= policy['max_per_agent']:
         raise Failed(
@@ -56,7 +56,8 @@ def create(config_path: str, agent_id: str, name: str, display_name: str = '', k
         {
             'name': name,
             'display_name': (display_name or name)[:60],
-            'kind': kind,
+            'app': app,
+            'kind': app,  # the old name, so an older agentctl after a rollback still reads the app
             'agent': agent_id,
             'created_at': _now(),
         }

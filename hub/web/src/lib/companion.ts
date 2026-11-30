@@ -1,4 +1,4 @@
-import type { CaseItem, Event, ItemState, Phase, Poll, Route, RouteBy, Task } from '../api/types';
+import type { CaseItem, ChatAppId, Event, ItemState, Phase, Poll, Route, RouteBy, Task } from '../api/types';
 import { clock, duration, plural } from './format';
 
 type Tone = 'info' | 'warn' | 'ok' | 'bad' | 'idle';
@@ -164,14 +164,14 @@ export function dayLabel(t: number, now = Date.now() / 1000): string {
   return new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
-/** Slack text in pieces: plain strings and {url, label} for its <url|label> and <url> links. */
+/** Companion text in pieces: plain strings and {url, label} for [label](url), <url|label> and <url> links (http(s) only). */
 export function slackParts(s: string): (string | { url: string; label: string })[] {
   const out: (string | { url: string; label: string })[] = [];
   let at = 0;
-  for (const m of s.matchAll(/<(https?:\/\/[^|>\s]+)(?:\|([^>]*))?>/g)) {
+  for (const m of s.matchAll(/<(https?:\/\/[^|>\s]+)(?:\|([^>]*))?>|\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) {
     if (m.index > at) out.push(s.slice(at, m.index));
-    const url = m[1] ?? '';
-    out.push({ url, label: m[2] || url });
+    const url = m[1] ?? m[4] ?? '';
+    out.push({ url, label: m[2] || m[3] || url });
     at = m.index + m[0].length;
   }
   if (at < s.length) out.push(s.slice(at));
@@ -255,12 +255,50 @@ export function resumesLabel(at: number | null | undefined, now = Date.now() / 1
   return `resumes ${Math.abs(at - now) > 86400 ? clock(at) : time}`;
 }
 
-export const STATE_PILL: Record<string, [string, 'ok' | 'warn' | 'bad']> = {
+/** The chat app a companion lives in, as the hub names and draws it. */
+export interface ChatApp {
+  id: ChatAppId;
+  name: string;
+  icon: string;
+  /** What the person creates for it: Slack's app (manifest and tokens), Telegram's bot (@BotFather). */
+  made: string;
+  /** Where its owner talks to it one to one. */
+  dm: string;
+  /** The people picker before the bot has listed anyone (Telegram only knows who has written to it). */
+  noPeople: string;
+}
+
+const CHAT_APPS: Record<ChatAppId, ChatApp> = {
+  slack: {
+    id: 'slack',
+    name: 'Slack',
+    icon: 'slack',
+    made: 'app',
+    dm: 'your Slack DM',
+    noPeople: 'Waiting for the Slack member list…',
+  },
+  telegram: {
+    id: 'telegram',
+    name: 'Telegram',
+    icon: 'telegram',
+    made: 'bot',
+    dm: 'your Telegram chat with it',
+    noPeople: 'People show up once they write in a group you added the bot to, or once you give them access…',
+  },
+};
+
+export const chatApp = (app?: string): ChatApp => CHAT_APPS[app === 'telegram' ? 'telegram' : 'slack'];
+
+const STATE_PILL: Record<string, [string, 'ok' | 'warn' | 'bad']> = {
   live: ['Live', 'ok'],
-  disconnected: ['Slack disconnected', 'warn'],
   offline: ['Offline', 'bad'],
   unconfigured: ['Not set up', 'warn'],
 };
+
+export function statePill(state: string, app?: string): [string, 'ok' | 'warn' | 'bad'] {
+  if (state === 'disconnected') return [`${chatApp(app).name} disconnected`, 'warn'];
+  return STATE_PILL[state] ?? ['Unknown', 'bad'];
+}
 
 const voterCount = (p: Poll) => new Set(p.options.flatMap((o) => o.voters.map((v) => v.name))).size;
 

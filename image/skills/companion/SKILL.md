@@ -1,15 +1,16 @@
 ---
 name: companion
-description: Create, set up, change, test, restart, debug and remove your companion bots (Slack bots that run next to you; their code lives in /workspace/companions). Use whenever the person mentions a companion, their Slack bot or "the bot", asks to set up a companion or a Slack bot, to add, change or remove a feature or behaviour of the bot, change its persona, fix it, read its logs or restart it.
+description: Create, set up, change, test, restart, debug and remove your companion bots (Slack or Telegram bots that run next to you; their code lives in /workspace/companions). Use whenever the person mentions a companion, their Slack or Telegram bot or "the bot", asks to set up a companion, a Slack bot or a Telegram bot, to add, change or remove a feature or behaviour of the bot, change its persona, fix it, read its logs or restart it.
 ---
 
 # Your companion bots
 
-A companion is your partner in Slack: a bot that runs in its own container next to you, on behalf of the person you
-both work for. It's your front-end there. People talk to it, it hands real work to you (it starts and follows chats
-in your T3 through the companion bridge), and it brings your answers back to Slack. You create it, its code is a git
-repo in your workspace, and you control it with the `companion` command. You have no network path to the host or to
-the companion's container; the command works through request files the host answers.
+A companion is your partner in a chat app, Slack or Telegram (its *app*): a bot that runs in its own container next
+to you, on behalf of the person you both work for. It's your front-end there. People talk to it, it hands real work to
+you (it starts and follows chats in your T3 through the companion bridge), and it brings your answers back to the
+chat. You create it, its code is a git repo in your workspace, and you control it with the `companion` command. You
+have no network path to the host or to the companion's container; the command works through request files the host
+answers.
 
 ## Find out what you have
 
@@ -29,6 +30,13 @@ companion status <name>        # heartbeat, version, last error
 | its log | `/workspace/.companion/<name>/logs/companion.log` (`companion logs <name>`, `-f` to follow) |
 | its status | `/workspace/.companion/<name>/status.json` (`companion status <name>`) |
 | template updates | the `template` branch (merged in for you; see below) |
+
+## Which app
+
+Ask the person where they want it, if they haven't said: **Slack** (a workspace's channels and DMs; can also act for
+them with their own user token: errands, team mode) or **Telegram** (a bot in their private chat with it, each task a
+topic, plus any groups they add it to; no errands or team mode). The app is fixed at creation; to switch, create a new
+companion.
 
 ## Setting up a new Slack companion, end to end
 
@@ -61,6 +69,31 @@ Optional secrets, only when the person wants the feature: `user-token.txt` (the 
 `xoxp-`, from "OAuth & Permissions" → User OAuth Token, so it can see their DMs and threads), `github-app-id.txt` and
 `github-app-key.pem` (a GitHub App, for pull request reviews), `work-tools.md` (notes about their tools). Settings:
 `companion settings helper '{"key": "value"}'` (or `@file.json`); the README lists them.
+
+## Setting up a new Telegram companion, end to end
+
+Telegram bots are made by talking to @BotFather, so steps 2-4 are the person's, in their Telegram app.
+
+1. **Create it.** Pick a short name with the person (e.g. `helper`) and a display name:
+   `companion create helper --display-name "Helper" --app telegram`. It prints the checkout path and these steps.
+2. **The bot.** They open @BotFather, send `/newbot`, give it a name (the display name) and a username that ends in
+   `bot`. BotFather answers with the **bot token** (it looks like `123456789:ABC-...`); ask them to paste it to you.
+3. **Topics.** In @BotFather: `/mybots` → the bot → Bot Settings → turn on topics (threaded mode) for private chats.
+   The companion opens a topic per task in the person's chat with it; without topics, everything lands in one chat.
+4. **Their user id.** Their numeric Telegram user id (not the @username): they can get it from @userinfobot. It looks
+   like `123456789`.
+5. **Store them**, one at a time, never repeated back, written to files or committed:
+   ```
+   printf '%s' '123456789:ABC-...' | companion secret helper bot-token.txt
+   printf '%s' '123456789' | companion secret helper owner.txt
+   ```
+6. **Start it**: `companion restart helper`, then `companion status helper` and `companion logs helper`. When it's up,
+   ask the person to open the bot and send it `/start` (a bot can't message anyone first), and to add it to any group
+   it should post in. Group privacy mode can stay on: it sees messages that mention it or reply to it.
+
+Telegram has no `app-token.txt` or `user-token.txt` (`companion secret` refuses them), so no errands or team mode; the
+`mode` setting's team and dry-run choices do nothing there. Optional secrets are the same as Slack's GitHub App and
+`work-tools.md`.
 
 ## Changing it
 
@@ -100,4 +133,5 @@ with a clear error when it's missing, then set it or tell the person what to set
 
 `companion remove <name>` stops it and removes it from the cluster (its data is kept aside by the host). Its code
 stays in `/workspace/companions/<name>`; delete that folder only if the person asks. Also tell them to delete the
-Slack app (api.slack.com → the app → "Delete App") if they won't use it again.
+Slack app (api.slack.com → the app → "Delete App") or the Telegram bot (@BotFather → `/deletebot`) if they won't use
+it again.

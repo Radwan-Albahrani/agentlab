@@ -32,6 +32,8 @@ COMPANION_KEYS = (
     'github-app-key.pem',
     'work-tools.md',
 )
+# Slack-only: Socket Mode's app token and the owner's user token (errands, team mode). Telegram needs neither.
+SLACK_ONLY = ('app-token.txt', 'user-token.txt')
 COMPANION = re.compile(r'^companion/([a-z0-9][a-z0-9-]{0,28}[a-z0-9])/([a-z0-9.-]+)$')
 
 
@@ -52,12 +54,16 @@ def known(cfg: Cluster) -> dict[str, tuple[str, str]]:
         ),
     }
     for c in cfg['companions']:
-        for key in COMPANION_KEYS:
+        for key in companion_keys(c['app']):
             out[f'companion/{c["name"]}/{key}'] = (
                 f"{c['display_name']}'s {key}",
                 f'{data}/secrets/companions/{c["name"]}/{key}',
             )
     return out
+
+
+def companion_keys(app: str) -> tuple[str, ...]:
+    return COMPANION_KEYS if app == 'slack' else tuple(k for k in COMPANION_KEYS if k not in SLACK_ONLY)
 
 
 def listing(cfg: Cluster) -> list[SecretRow]:
@@ -83,10 +89,12 @@ def set_secret(
     secrets = known(cfg)
     if name not in secrets:
         m = COMPANION.match(name)
+        comp = next((c for c in cfg['companions'] if m and c['name'] == m.group(1)), None)
+        app = comp['app'] if comp else 'slack'
         hint = (
-            f'{m.group(2)} is not a companion secret ({", ".join(COMPANION_KEYS)})'
-            if m and m.group(2) not in COMPANION_KEYS
-            else f'no companion {m.group(1)!r}'
+            f'no companion {m.group(1)!r}'
+            if m and not comp
+            else f'{m.group(2)} is not a {app} companion secret ({", ".join(companion_keys(app))})'
             if m
             else 'known: '
             + ', '.join(n for n in secrets if not n.startswith('companion/'))

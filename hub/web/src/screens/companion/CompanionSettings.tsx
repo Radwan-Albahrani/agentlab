@@ -12,6 +12,7 @@ import { Empty } from '../../ui/page';
 import { Picker } from '../../ui/Picker';
 import { Setting, Settings } from '../../ui/Settings';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
+import { useChatApp } from './chatApp';
 import { Avatar } from './parts';
 
 const styles = stylex.create({
@@ -182,6 +183,7 @@ function Control({
 }
 
 function People({ field: f, onChange }: { field: SettingField; onChange: (v: unknown) => unknown }) {
+  const app = useChatApp();
   const [round, setRound] = useState(0); // remounts the picker so it clears after each add
   const picked = Array.isArray(f.value) ? (f.value as string[]) : [];
   const options = f.options ?? [];
@@ -195,7 +197,7 @@ function People({ field: f, onChange }: { field: SettingField; onChange: (v: unk
           items={items}
           value=""
           label="Add a person"
-          placeholder={options.length ? 'Search people to add…' : 'Waiting for the Slack member list…'}
+          placeholder={options.length ? 'Search people to add…' : app.noPeople}
           empty="Nobody else matches"
           onChange={(id) => {
             if (!id) return;
@@ -237,7 +239,7 @@ function People({ field: f, onChange }: { field: SettingField; onChange: (v: unk
 
 interface Link {
   github: string;
-  slack: string;
+  slack: string; // the person's id in the companion's chat app (Slack or Telegram); the key predates Telegram
 }
 
 export interface Author {
@@ -248,7 +250,7 @@ export interface Author {
 
 const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** The Slack person whose name best matches a GitHub login, or '' when nothing is close. */
+/** The chat app person (Slack or Telegram) whose name best matches a GitHub login, or '' when nothing is close. */
 export function guessSlack(login: string, people: { value: string; label: string }[]): string {
   const l = norm(login);
   if (l.length < 3) return '';
@@ -273,7 +275,7 @@ export function guessSlack(login: string, people: { value: string; label: string
   return best;
 }
 
-/** GitHub people linked to Slack: the authors of open pull requests come listed, each with a suggested Slack match. */
+/** GitHub people linked to the chat app: the authors of open pull requests come listed, each with a suggested match. */
 function Links({
   field: f,
   onChange,
@@ -285,6 +287,7 @@ function Links({
   authors: Author[];
   github: GithubPerson[];
 }) {
+  const app = useChatApp();
   const pairs = Array.isArray(f.value) ? (f.value as Link[]) : [];
   const options = f.options ?? [];
   const byId = Object.fromEntries(options.map((o) => [o.value, o]));
@@ -331,8 +334,8 @@ function Links({
                   <Picker
                     items={options.map((o) => ({ value: o.value, label: o.label }))}
                     value={current}
-                    label={`Slack person for ${a.login}`}
-                    placeholder={options.length ? 'Pick their Slack account…' : 'Waiting for the Slack member list…'}
+                    label={`${app.name} person for ${a.login}`}
+                    placeholder={options.length ? `Pick their ${app.name} account…` : app.noPeople}
                     empty="Nobody matches"
                     onChange={(slack) => {
                       link(a.login, slack);
@@ -373,6 +376,7 @@ function Other({
   options: { value: string; label: string }[];
   github: GithubPerson[];
 }) {
+  const app = useChatApp();
   const [login, setLogin] = useState('');
   const [person, setPerson] = useState('');
   const [round, setRound] = useState(0);
@@ -407,8 +411,8 @@ function Other({
             key={round}
             items={options}
             value={person}
-            label="Their Slack account"
-            placeholder="Their Slack account…"
+            label={`Their ${app.name} account`}
+            placeholder={`Their ${app.name} account…`}
             empty="Nobody matches"
             onChange={setPerson}
           />

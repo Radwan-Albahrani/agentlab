@@ -5,7 +5,7 @@ import json
 import os
 import re
 import tomllib
-from typing import Any, Literal, TypedDict, get_args
+from typing import Any, Literal, TypedDict, cast, get_args
 
 from .util import Failed, gb, load_json, size_bytes, warn
 
@@ -16,7 +16,7 @@ Deploy = Literal['coolify', 'compose']
 Isolation = Literal['sysbox', 'unconfined']
 StorageMode = Literal['shared', 'per-person']
 Filesystem = Literal['btrfs', 'ext4']  # an agent disk image's (disks.py): btrfs clones worktrees and resizes live
-CompanionKind = Literal['slack']
+CompanionApp = Literal['slack', 'telegram']
 
 
 class AgentCfg(TypedDict):
@@ -39,7 +39,7 @@ class CompanionCfg(TypedDict):
     name: str
     display_name: str
     agent: str
-    kind: CompanionKind
+    app: CompanionApp
 
 
 class CompanionState(TypedDict):
@@ -300,8 +300,8 @@ AGENT_KEYS = {'id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', '
 # Must match hub/web/src/theme/hues.ts.
 COLORS = ('green', 'pink', 'violet', 'amber', 'sky', 'red', 'teal', 'indigo')
 PUBLISHABLE = ('t3', 'accounts', 'browser', 'terminal', 'files')
-COMPANION_KEYS = {'name', 'agent', 'kind', 'display_name'}
-COMPANION_KINDS = {'slack'}
+COMPANION_KEYS = {'name', 'agent', 'app', 'kind', 'display_name'}  # `kind` is the old name of `app`
+COMPANION_APPS = {'slack', 'telegram'}  # the chat app; the container gets it as COMPANION_APP
 AGENT_COMPANION = re.compile(r'^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$')
 PROJECT = re.compile(r'^[a-z0-9][a-z0-9_-]*$')  # what Docker Compose accepts as a project name
 PRIVATE = ('cloudflare', 'coolify', 'images', 'tinyauth', 'person_sizes', 'seed', 'bark')
@@ -496,6 +496,22 @@ def _publish(value: object, where: str, problems: list[str]) -> dict[str, int]:
     return {k: _port(v, f'{where}.{k}', problems) for k, v in value.items() if k in PUBLISHABLE}
 
 
+def companion_app(entry: Json) -> str:
+    """The chat app of a companion entry: `app`, else the old name `kind`, else slack. Raises ValueError when both
+    are set and differ."""
+    app, kind = entry.get('app'), entry.get('kind')
+    if app is not None and kind is not None and app != kind:
+        raise ValueError(f'app = {app!r} and kind = {kind!r} disagree; kind is the old name of app, keep only app')
+    return str(app if app is not None else kind if kind is not None else 'slack')
+
+
+def _app_ok(e: Json) -> bool:
+    try:
+        return companion_app(e) in COMPANION_APPS
+    except ValueError:
+        return False
+
+
 def from_state(entries: list[Json], agent_ids: list[str]) -> list[CompanionCfg]:
     """Valid companions from the state file; broken ones are skipped with a warning, never an error."""
     out: list[CompanionCfg] = []
@@ -507,7 +523,7 @@ def from_state(entries: list[Json], agent_ids: list[str]) -> list[CompanionCfg]:
             and name not in RESERVED
             and name not in taken
             and e.get('agent') in agent_ids
-            and e.get('kind', 'slack') in COMPANION_KINDS
+            and _app_ok(e)
         )
         if not ok:
             warn(f'companion {name or e!r} in the state file skipped (invalid, a duplicate, or its agent is gone)')
@@ -518,7 +534,7 @@ def from_state(entries: list[Json], agent_ids: list[str]) -> list[CompanionCfg]:
                 'name': name,
                 'display_name': str(e.get('display_name') or name)[:60],
                 'agent': e['agent'],
-                'kind': e.get('kind', 'slack'),
+                'app': cast(CompanionApp, companion_app(e)),  # checked above
             }
         )
     return out
@@ -787,14 +803,19 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
             problems.append(f'{where}: name {name!r} must be 2-30 lowercase letters, digits and dashes')
         if comp.get('agent') not in seen:
             problems.append(f'{where} ({name}): agent {comp.get("agent")!r} is not an agent id')
-        if comp.get('kind', 'slack') not in COMPANION_KINDS:
-            problems.append(f'{where} ({name}): kind must be one of {sorted(COMPANION_KINDS)}')
+        try:
+            app = companion_app(comp)
+        except ValueError as e:
+            problems.append(f'{where} ({name}): {e}')
+            app = 'slack'
+        if app not in COMPANION_APPS:
+            problems.append(f'{where} ({name}): app must be one of {sorted(COMPANION_APPS)}')
         companions.append(
             {
                 'name': name,
                 'display_name': str(comp.get('display_name') or name),
                 'agent': comp.get('agent', ''),  # a missing agent is a problem above, so never returned
-                'kind': comp.get('kind', 'slack'),
+                'app': cast(CompanionApp, app),  # a wrong one is a problem above, so never used
             }
         )
     names = [x['name'] for x in companions]

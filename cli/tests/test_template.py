@@ -286,7 +286,7 @@ class Reachable(unittest.TestCase):
             yield path
 
         cfg = {'data': self.tmp.name}
-        comp = {'name': 'digest', 'display_name': 'Digest', 'agent': 'a', 'kind': 'slack'}
+        comp = {'name': 'digest', 'display_name': 'Digest', 'agent': 'a', 'app': 'slack'}
         co = f'{self.tmp.name}/co'
         os.makedirs(f'{co}/.git')
         with (

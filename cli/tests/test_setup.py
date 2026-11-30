@@ -233,6 +233,10 @@ owner = "b@example.com"
 [[companions]]
 name = "helper"
 agent = "b"
+[[companions]]
+name = "tg"
+agent = "b"
+app = "telegram"
 """
         self.cfg = config.resolve(tomllib.loads(text))
         self.enterContext(mock.patch.object(secret, 'need_root'))
@@ -254,8 +258,14 @@ agent = "b"
     def test_companion_secrets_and_unknown_names(self):
         path = self.put('companion/helper/bot-token.txt', 'xoxb-example')['path']
         self.assertEqual(path, f'{self.tmp.name}/secrets/companions/helper/bot-token.txt')
-        with self.assertRaisesRegex(util.Failed, 'not a companion secret'):
+        with self.assertRaisesRegex(util.Failed, 'not a slack companion secret'):
             self.put('companion/helper/password.txt', 'x')
+        self.put('companion/helper/app-token.txt', 'xapp-example')
+        # Telegram has no Socket Mode app token and no owner's user token
+        self.put('companion/tg/bot-token.txt', '123456:ABC-example')
+        with self.assertRaisesRegex(util.Failed, 'not a telegram companion secret'):
+            self.put('companion/tg/app-token.txt', 'x')
+        self.assertNotIn('companion/tg/user-token.txt', {r['name'] for r in secret.listing(self.cfg)})
         with self.assertRaisesRegex(util.Failed, "no companion 'other'"):
             self.put('companion/other/bot-token.txt', 'x')
         with self.assertRaisesRegex(util.Failed, 'unknown secret'):

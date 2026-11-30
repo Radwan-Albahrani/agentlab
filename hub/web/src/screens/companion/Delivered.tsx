@@ -10,10 +10,11 @@ import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
 import { Empty, Section } from '../../ui/page';
 import { Pager } from '../../ui/Pager';
+import { useChatApp } from './chatApp';
 
 const PAGE = 15;
 
-const ICON = { person: 'chat', channel: 'slack', github: 'github' } as const;
+const ICON = { person: 'chat', github: 'github' } as const; // a channel shows its chat app's icon
 
 const styles = stylex.create({
   day: {
@@ -119,11 +120,12 @@ function Item({ e }: { e: Event }) {
 
 function Row({ e }: { e: Event }) {
   const d = delivery(e);
+  const app = useChatApp();
   const failed = e.ok === false;
   return (
     <div {...stylex.props(styles.row)} title={[d.to, d.what, d.note].filter(Boolean).join(' · ')}>
       <span {...stylex.props(styles.icon, failed && styles.bad)}>
-        <Icon name={failed ? 'alert' : ICON[d.where]} size={16} />
+        <Icon name={failed ? 'alert' : d.where === 'channel' ? app.icon : ICON[d.where]} size={16} />
       </span>
       {d.link ? (
         <a href={d.link} target="_blank" rel="noopener" {...stylex.props(styles.to, styles.toLink)}>

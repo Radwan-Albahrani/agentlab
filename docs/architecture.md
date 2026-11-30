@@ -34,7 +34,7 @@ This page is the contract every part of the repo follows. Change it first, then 
 | agent image | `image/` | One image for every agent: T3, Claude Code, Codex, gh, Chrome + noVNC, ttyd terminal, its own Docker on demand, Android emulator on demand, the Accounts page, throttle shims. |
 | gate | `gate/` | Traefik forwardAuth service: who the person is (per access mode), which agent they get, onboarding redirects. Also serves the `/_agentlab/` menu and picker. |
 | hub | `hub/` | Dashboard (Python backend + React web), scoped per person; admins also get the cluster screens. |
-| companion | `companion/` | Slack companion template + base image; each companion runs its agent's own checkout. |
+| companion | `companion/` | Companion template (a Slack or Telegram bot) + base image; each companion runs its agent's own checkout. |
 | host | `host/` | Host-side services: throttle broker, watcher (hub requests), pool janitor, backups, systemd units, install steps. |
 | skill | `skills/agentlab/` | Instructions for an AI agent that installs and operates a cluster over SSH. |
 
@@ -229,7 +229,12 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   root, and a checkout or `.git` that is a symlink is skipped. Results: `<data>/state/companions-template.json`,
   `<data>/companions/<name>/template.json` (the hub's `templateUpdate`), `update.json`, `agentctl status`.
 - **The companion runs that code.** `agentlab/companion` is a base image (Python + the template's dependencies); the
-  container mounts the checkout read-only at `/app` and runs it. If the checkout has `requirements.txt` changes, they
+  container mounts the checkout read-only at `/app` and runs it. Its `app` (`slack`, the default, or `telegram`; `kind` is the
+  old name, still read) is the chat app it lives in, passed as `COMPANION_APP`: the same code with another transport, both outbound only
+  (Slack Socket Mode, Telegram long polling). The launcher's required secrets and the hub's wording, secrets and
+  Slack-only settings (errands, team mode, dry run: they need the owner's Slack user token) follow it; the bot's
+  `heartbeat.json` says `app` too. One agent can have a Slack and a Telegram companion side by side: each has its own
+  container, secrets folder and state. If the checkout has `requirements.txt` changes, they
   are installed into a venv at `/data/venv` on start. A checkout that fails to start leaves the companion down and the
   error in its logs; it never affects other companions or agents.
 - **The agent controls it without network access to shared services**, through files on its own disk (the host
@@ -248,14 +253,14 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   sees it (removed later by its agent → not recreated). Admins can do the same from the hub. Optional admin policy:
   `[companion_policy] self_service = false` turns agent actions off, `max_per_agent` (default 0 = no cap). Actions go
   through the same request files (created 0600 and renamed into place), payload in the file as JSON:
-  - `create~companion~<name>` `{display_name, kind}`: the watcher checks the name is free cluster-wide and the cap,
+  - `create~companion~<name>` `{display_name, app}`: the watcher checks the name is free cluster-wide and the cap,
     records it in `<data>/state/companions.json`, seeds the checkout, renders and deploys only that companion's stack.
     `cluster.json` lists every companion from the state file; the agent's live list is `~/.agentlab/companions.json`.
   - `remove~companion~<name>`: stops and removes its stack, moves its data dir to
     `<data>/companions/.removed/<name>-<date>`; the checkout in the workspace stays (it's the person's code).
   - `secret~companion~<name>` `{key, value}` with key in the companion's known secret names (`owner.txt`,
     `bot-token.txt`, `app-token.txt`, `user-token.txt`, `github-app-id.txt`, `github-app-key.pem`,
-    `work-tools.md`): writes it 0600 into that companion's secrets dir. The request file is deleted right after
+    `work-tools.md`; Telegram companions have no `app-token.txt` or `user-token.txt`): writes it 0600 into that companion's secrets dir. The request file is deleted right after
     reading, and the value never appears in results or logs. Secrets can't be read back, only replaced.
   - `settings~companion~<name>`: the payload is the settings object, merged into its settings.json (the same
     settings the hub edits).
@@ -263,7 +268,9 @@ customize its companions: add a feature, change the persona, remove a behaviour.
 - **Slack app creation needs the person** (Slack has no API for it without an existing app token): `companion create`
   prints a prefilled "create app from manifest" link (manifest from the checkout's `slack-manifest.yml` with the display
   name), and the agent walks the person through installing it and pasting the two tokens to it, then sets them with
-  `companion secret`.
+  `companion secret`. A Telegram bot is the person's too: `companion create --app telegram` prints the @BotFather
+  steps (create the bot, turn on topics for private chats, find their numeric user id, `/start` the bot), and the
+  agent sets the bot token and that id the same way.
 - **Settings and secrets** can also be edited by the owner in their hub.
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.
@@ -304,7 +311,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
   "limits": {"total_memory": "96g", "throttle": {"agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25}},
   "android": {"enabled": true, "system_image": "system-images;android-35;google_apis;x86_64"},
   "backups": {"enabled": true, "keep_days": 14, "time": "03:30"},
-  "companions": [{"name": "helper", "display_name": "Helper", "agent": "sara", "kind": "slack"}],
+  "companions": [{"name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack"}],
   "companion_policy": {"self_service": true, "max_per_agent": 0}
 }
 ```

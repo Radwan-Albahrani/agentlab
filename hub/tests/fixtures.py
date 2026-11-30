@@ -17,7 +17,7 @@ from store.companion_tables import Base, Event, Item, Poll, Pull, TaskCard
 
 AGENTS = ('admin', 'sara', 'lab')
 OWNER = {'admin': 'admin@example.com', 'sara': 'sara@example.com', 'lab': 'sara@example.com'}
-COMPANION = 'scout'  # admin's; OTHER is sara's
+COMPANION = 'scout'  # admin's, on Slack; OTHER is sara's, on Telegram
 OTHER = 'helper'
 GB = 2**30
 NOW = time.time()
@@ -60,8 +60,8 @@ def cluster(root: str) -> dict[str, Any]:
         'storage': {'mode': 'per-person', 'pool_size': '', 'person_size': '60G'},
         'hub': {'extra_stacks': ['media']},
         'companions': [
-            {'name': COMPANION, 'display_name': 'Scout', 'agent': 'admin', 'kind': 'slack'},
-            {'name': OTHER, 'display_name': 'Helper', 'agent': 'sara', 'kind': 'slack'},
+            {'name': COMPANION, 'display_name': 'Scout', 'agent': 'admin', 'app': 'slack'},
+            {'name': OTHER, 'display_name': 'Helper', 'agent': 'sara', 'app': 'telegram'},
         ],
     }
 
@@ -149,7 +149,7 @@ def secrets(root: str) -> None:
         'cloudflare-api.token': 'example-token\n',
         f'companions/{COMPANION}/bot-token.txt': 'xoxb-example\n',
         f'companions/{COMPANION}/owner.txt': 'U0EXAMPLE\n',
-        f'companions/{OTHER}/owner.txt': 'U0SARA\n',
+        f'companions/{OTHER}/owner.txt': '123456789\n',
         f'companions/{COMPANION}/github-app-key.pem': '-----BEGIN RSA PRIVATE KEY-----\nexample\n',
         'unmapped-note.txt': 'something\n',
     }.items():
@@ -425,7 +425,10 @@ def companion_db(path: str) -> None:
 def companion(root: str) -> None:
     helper = f'{root}/companions/{OTHER}'
     os.makedirs(helper, exist_ok=True)
-    dump(f'{helper}/heartbeat.json', {'name': OTHER, 'agent': 'sara', 'at': time.time() + 10**6, 'connected': True})
+    dump(
+        f'{helper}/heartbeat.json',
+        {'name': OTHER, 'agent': 'sara', 'app': 'telegram', 'at': time.time() + 10**6, 'connected': True},
+    )
     dump(f'{helper}/settings-schema.json', [])
     dump(f'{root}/agents/sara/workspace/.companion/{OTHER}/status.json', {'state': 'not configured', 'error': ''})
     log = f'{root}/agents/admin/workspace/.companion/{COMPANION}/logs/companion.log'
