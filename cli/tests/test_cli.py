@@ -23,6 +23,7 @@ from agentlab import (
     cloudflare,
     config,
     convert,
+    coolify,
     deploy,
     disks,
     doctor,
@@ -439,6 +440,19 @@ class Migration(unittest.TestCase):
         self.assertIn('host.docker.internal:host-gateway', hub['extra_hosts'])
         self.assertNotIn('bark', json.loads(config.to_json(cfg)))
         self.assertIn('bark_url', problems(self.ONE, hub__bark_url='host:7192'))
+        self.assertNotIn('agentlab-bark', render.stacks(cfg))  # a Bark server elsewhere: none of agentlab's own
+
+    def test_agentlab_can_run_the_bark_server_itself_in_a_stack_of_its_own(self):
+        cfg = resolve(self.ONE, hub__bark_port=7192, hub__bark_public='http://phone:7192')
+        self.assertEqual(list(render.stacks(cfg))[:2], ['agentlab-core', 'agentlab-bark'])
+        self.assertEqual(coolify.environment_of('bark', None, cfg), 'core')
+        bark = render.bark(cfg)['services']['bark']
+        self.assertEqual(bark['ports'], ['7192:8080'])  # every interface: the phone registers with it directly
+        self.assertIn('/srv/agentlab/bark:/data', bark['volumes'])
+        hub = render.core(cfg)['services']['hub']
+        self.assertEqual(hub['environment']['BARK_URL'], 'http://host.docker.internal:7192')  # the hub finds it
+        self.assertIn('compose/agentlab-bark/docker-compose.yml', render.all_files(cfg))
+        self.assertIn('[hub] bark_port: 70000 is not a port number', problems(self.ONE, hub__bark_port=70000))
 
     def test_the_hub_mounts_the_storage_root_not_each_agent(self):
         hub = render.core(resolve(self.ONE))['services']['hub']

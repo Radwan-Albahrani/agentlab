@@ -86,6 +86,7 @@ class HubCfg(TypedDict):
 class BarkCfg(TypedDict):
     url: str
     public: str
+    port: int  # agentlab runs its own Bark server on this host port; 0: none (url points at one elsewhere)
 
 
 class DefaultsCfg(TypedDict):
@@ -238,6 +239,7 @@ SCHEMA: dict[str, dict[str, Any]] = {  # section -> {key: default}; None = requi
     'hub': {
         'publish': 0,
         'extra_stacks': [],
+        'bark_port': 0,
         'bark_url': '',
         'bark_public': '',
         'extra_secrets': '',
@@ -618,6 +620,8 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
             problems.append(f'[hub] {key} must be an absolute path on this host')
     if hub['extra_secrets_map'] and not hub['extra_secrets']:
         problems.append('[hub] extra_secrets_map needs extra_secrets (the folder it describes)')
+    if hub['bark_port']:
+        hub['bark_port'] = _port(hub['bark_port'], '[hub] bark_port', problems)
     for key in ('bark_url', 'bark_public'):
         if hub[key] and not re.match(r'^https?://[^\s/]+', str(hub[key])):
             problems.append(f'[hub] {key} must be an http(s) address, e.g. "http://host.docker.internal:7192"')
@@ -821,6 +825,7 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
     if problems:
         raise Failed('cluster.toml has problems:\n  ' + '\n  '.join(problems))
 
+    bark_port = int(hub['bark_port'])
     return {
         'name': c['name'],
         'domain': c['domain'],
@@ -855,7 +860,13 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
                 'label': str(hub['extra_secrets_label']) or 'Other secrets',
             },
         },
-        'bark': {'url': str(hub['bark_url']).rstrip('/'), 'public': str(hub['bark_public']).rstrip('/')},
+        'bark': {
+            'url': str(hub['bark_url'] or (f'http://host.docker.internal:{bark_port}' if bark_port else '')).rstrip(
+                '/'
+            ),
+            'public': str(hub['bark_public']).rstrip('/'),
+            'port': bark_port,
+        },
         'coolify_domain': c['coolify_domain'],
         'pair_domain': c['pair_domain'],
         'agents': agents,

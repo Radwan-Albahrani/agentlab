@@ -13,7 +13,7 @@ from .config import Cluster
 from .util import Failed
 
 Json = Any  # Coolify's answers: parsed JSON, or the raw text when it isn't JSON
-StackKind = Literal['core', 'agent', 'companion']
+StackKind = Literal['core', 'bark', 'agent', 'companion']
 Status = Literal['finished', 'failed', 'cancelled', 'cancelled-by-user']
 
 
@@ -80,7 +80,7 @@ class Api:
 
 
 def environment_of(kind: StackKind, key: str | None, cfg: Cluster) -> str:
-    if kind == 'core':
+    if kind in ('core', 'bark'):
         return 'core'
     if kind == 'agent' and key is not None:
         return key

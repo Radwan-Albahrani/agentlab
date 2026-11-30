@@ -348,7 +348,8 @@ Agent links are always `https://<domain>/...`; to open a specific agent, `https:
 Ports inside an agent: 3773 T3, 8790 Accounts, 6080 noVNC, 7681 terminal; the files sidecar listens on 80.
 
 Stacks (one Compose project / Coolify service each, so deploying one never restarts another): `agentlab-core`
-(edge, gate, hub, tinyauth when used), `agentlab-agent-<id>`, `agentlab-companion-<name>`.
+(edge, gate, hub, tinyauth when used), `agentlab-bark` (with `[hub] bark_port`: the Bark push server, data in
+`<data>/bark`, in Coolify's core environment), `agentlab-agent-<id>`, `agentlab-companion-<name>`.
 
 ## Host services (systemd)
 
