@@ -168,7 +168,8 @@ def test_a_new_message_gets_only_recent_context_and_is_not_called_a_thread(monke
         return {'messages': [{'ts': '1000.0', 'text': 'hello'}]}
 
     monkeypatch.setattr(fresh_bot, 'conversations_history', history)
-    assert slack.thread_messages('C1', '1000.0', '1000.0') == [{'ts': '1000.0', 'text': 'hello'}]
+    [m] = slack.thread_messages('C1', '1000.0', '1000.0')
+    assert (m['ts'], m['text'], m['native']) == ('1000.0', 'hello', {'ts': '1000.0', 'text': 'hello'})
     assert float(seen['oldest']) == 1000.0 - 15 * 60
     p = prompts.task('hello', 'Radwan', 'Slack channel C1', ['hello'], [], 'f', 'C1', [], '', 'Salah', True)
     assert 'new message' in p and 'whole thread' not in p

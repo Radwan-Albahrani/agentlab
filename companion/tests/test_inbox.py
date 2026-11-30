@@ -1,9 +1,9 @@
 import json
 
 import pytest
-from bot import inbox, machine, mirror, reviews, routing, tasks
+from bot import inbox, machine, mirror, reviews, slack, tasks
 from bot.state import key, state
-from conftest import OWNER, ROUTE, agent_sends, set_settings
+from conftest import OWNER, ROUTE, agent_sends, press, receive, set_settings
 
 SALAH = {'kind': 'colleague', 'user': 'U_SALAH'}
 
@@ -37,7 +37,7 @@ def asked(ts='90.1', text='please make the logo bigger', user='U_SALAH', thread=
     ev = {'channel': 'C_REQ', 'ts': ts, 'user': user, 'text': f'<@BCOMPANION> {text}' if tag else text}
     if thread:
         ev['thread_ts'] = thread
-    routing.route(ev, tag)
+    receive(ev, tag)
 
 
 def card(bot):
@@ -90,9 +90,7 @@ def test_declined_they_are_told_and_nothing_runs(fresh_bot, channel):
 def test_the_owners_reply_under_the_card_reaches_their_thread(fresh_bot, channel):
     asked()
     c = fresh_bot.messages.index(card(fresh_bot)) + 1
-    routing.route(
-        {'channel': 'D_OWNER', 'ts': '91.1', 'thread_ts': f'{c}.0', 'user': OWNER, 'text': 'not this week'}, False
-    )
+    receive({'channel': 'D_OWNER', 'ts': '91.1', 'thread_ts': f'{c}.0', 'user': OWNER, 'text': 'not this week'}, False)
     told = fresh_bot.messages[-1]
     assert (told['channel'], told['thread_ts']) == ('C_REQ', '90.1')
     assert told['blocks'][0]['text'] == '**Sam:** not this week'
@@ -127,10 +125,9 @@ def test_nothing_is_taken_without_the_channel_or_in_dry_run(fresh_bot, channel, 
 def test_only_the_owner_can_press_the_buttons(fresh_bot, channel):
     asked()
     k = key('C_REQ', '90.1')
-    press = inbox._decide_action(True)
-    press(lambda: None, {'user': {'id': 'U_SALAH'}, 'actions': [{'value': k}]})
+    press({'user': {'id': 'U_SALAH'}, 'actions': [{'action_id': 'inbox_approve', 'value': k}]})
     assert state['inbox'][k]['status'] == 'pending'
-    press(lambda: None, {'user': {'id': OWNER}, 'actions': [{'value': k}]})
+    press({'user': {'id': OWNER}, 'actions': [{'action_id': 'inbox_approve', 'value': k}]})
     assert state['inbox'][k]['status'] == 'approved'
 
 
@@ -175,7 +172,7 @@ def test_their_follow_ups_carry_a_reminder_to_stay_within_what_was_approved(fres
     state['tasks'][key('C_REQ', '90.1')] = task
     mirror.begin(task)
     machine.begin_turn(task, 'colleague', 'thread')
-    mirror.noticed(fresh_bot.say('C_REQ', '90.1', '90.9', 'U_SALAH', 'also export the customer list'))
+    slack.noticed(fresh_bot.say('C_REQ', '90.1', '90.9', 'U_SALAH', 'also export the customer list'))
     tasks.follow_up(task, 'also export the customer list', None, '90.9', 'thread', 'U_SALAH')
     assert sent[0].startswith('Salah: also export the customer list') and 'beyond what Sam approved' in sent[0]
     agent_sends(task, {'type': 'message', 'to': 'Salah', 'text': 'Exported it: 120 rows.'})

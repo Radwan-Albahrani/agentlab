@@ -1,10 +1,10 @@
-"""Tasks: a Slack thread kept in sync with a T3 chat (start, follow_up, tick)."""
+"""Tasks: a chat thread kept in sync with a T3 chat (start, follow_up, tick)."""
 
 import re
 import time
 from typing import Literal
 
-from . import cases, errands, jobs, ledger, limits, machine, polls, posts, projects, prompts, slack, t3
+from . import cases, chat, errands, jobs, ledger, limits, machine, polls, posts, projects, prompts, t3
 from .config import (
     AGENT,
     AGENT_DOWN_LIMIT,
@@ -20,7 +20,7 @@ from .config import (
     slack_for_github,
 )
 from .fsm import RETRY
-from .shapes import Audit, Json, Line, Outcome, Place, Retry, Task, TurnBy
+from .shapes import Audit, Json, Line, Outcome, Place, Retry, Task, ThreadMessage, TurnBy
 from .state import key, key_of, lock, new_task, now_iso, parse_iso, review_of, save, state
 from .text import first_sentence, mins, no_emoji
 from .when import say
@@ -29,9 +29,9 @@ THINKING = ':seedling: thinking…'
 
 
 def post_line(ch: str, tts: str, note: str) -> Line | None:
-    """A new thinking line: {ch, ts, since}, or None when Slack refused it. It is always edited where it was posted,
+    """A new thinking line: {ch, ts, since}, or None when the app refused it. It is always edited where it was posted,
     whoever's turn it is now."""
-    ts = slack.note_only(ch, tts, note)
+    ts = chat.note_only(ch, tts, note)
     if not ts:
         return None
     return {'ch': ch, 'ts': ts, 'since': time.time()}
@@ -40,11 +40,11 @@ def post_line(ch: str, tts: str, note: str) -> Line | None:
 def set_line(task: Task, text: str, note: str) -> None:
     line = task['line']
     assert line, 'set_line needs a thinking line'
-    slack.update(line['ch'], line['ts'], text, note=note)
+    chat.update(line['ch'], line['ts'], text, note=note)
 
 
 def quiet(task: Task) -> bool:
-    """No progress or final message in Slack: a PR review (its progress shows on the batch card, reviews.py, so its
+    """No progress or final message in the chat app: a PR review (its progress shows on the batch card, reviews.py, so its
     thread gets only questions), or a turn the owner started in T3 (machine.in_t3: not even questions)."""
     return bool(review_of(task)) or machine.in_t3(task)
 
@@ -75,7 +75,7 @@ def start(
     thread_ts: str,
     trigger_ts: str,
     text: str,
-    elsewhere: tuple[str, list[Json]] | None = None,
+    elsewhere: tuple[str, list[ThreadMessage]] | None = None,
     guest: str | None = None,
     approved: str | Literal[False] = False,
     via: str | None = None,
@@ -83,31 +83,34 @@ def start(
     """elsewhere: (where, messages) of a conversation the bot can't post in; guest: who asked, if not the owner;
     approved: the ts of the owner's approval card for the guest's ask (requests channel): the thread is mirrored
     under it, and follow-ups that leave the ask come back to the owner; via: how it came, for the audit."""
-    k = key(channel, thread_ts)
-    slack.react(channel, trigger_ts, 'eyes')
+    fresh = not elsewhere and thread_ts == trigger_ts
+    chat.react(channel, trigger_ts, 'eyes')
     folder = f'{channel}-{thread_ts.replace(".", "")}'
-    msgs = elsewhere[1] if elsewhere else slack.thread_messages(channel, thread_ts, trigger_ts)
-    lines, files = slack.transcript(msgs, folder)
-    lead = [] if elsewhere else slack.lead_up(msgs, guest or OWNER, trigger_ts)
-    parts = (slack.ask(t).strip() for t in [*(m.get('text') or '' for m in lead), text])
+    msgs = elsewhere[1] if elsewhere else chat.thread_messages(channel, thread_ts, trigger_ts)
+    lines, files = chat.transcript(msgs, folder)
+    lead = [] if elsewhere else chat.lead_up(msgs, guest or OWNER, trigger_ts)
+    parts = (chat.ask(t).strip() for t in [*(m['raw_text'] for m in lead), text])
     ask = '\n'.join(p for p in parts if p) or 'Look at this thread and handle it.'
-    if elsewhere:
-        where = elsewhere[0]
-    else:
-        where = 'a DM with you' if channel.startswith('D') else f'Slack channel {channel}, thread {thread_ts}'
-    chan = slack.channel_name(channel)
+    dm = chat.is_dm(channel)
+    chan = chat.channel_name(channel)
     where_to = projects.route('task', ask, '\n'.join(lines), chan)
     log('route', where_to)
     title = first_sentence(ask, 70).rstrip('.')
-    here = '' if channel.startswith('D') else channel
-    member = [c for c in slack.channels() if c['member']]
+    if fresh:  # a new top-level message: the app may open a thread (a topic) for it
+        thread_ts = chat.thread_for(channel, trigger_ts, title)
+    k = key(channel, thread_ts)
+    if elsewhere:
+        where = elsewhere[0]
+    else:
+        where = 'a DM with you' if dm else f'{chat.APP} channel {channel}, thread {thread_ts}'
+    here = '' if dm else channel
+    member = [c for c in chat.channels() if c['member']]
     open_polls = polls.for_prompt(channel, thread_ts)
-    asker = slack.name(guest or OWNER)
-    fresh = not elsewhere and thread_ts == trigger_ts
+    asker = chat.name(guest or OWNER)
     history = history_with(guest or OWNER) if fresh else []
     prompt = prompts.task(
         ask,
-        slack.name(OWNER),
+        chat.name(OWNER),
         where,
         lines,
         files,
@@ -122,8 +125,8 @@ def start(
     )
     tid, err = t3.start_thread(where_to['project'], title, prompt)
     if not tid:
-        slack.post(channel, thread_ts, f":warning: I couldn't start the chat in {AGENT}: {err}")
-        slack.react(channel, trigger_ts, 'eyes', remove=True)
+        chat.post(channel, thread_ts, f":warning: I couldn't start the chat in {AGENT}: {err}")
+        chat.react(channel, trigger_ts, 'eyes', remove=True)
         COMP.event('failed', f'Could not start: {title}', task=k, detail=err, ok=False)
         return
     status = post_line(channel, thread_ts, THINKING)
@@ -131,7 +134,7 @@ def start(
         via = via or f'in {elsewhere[0]}'
     how = audit(
         guest or OWNER,
-        via or ('in a DM' if channel.startswith('D') else f'in #{chan}' if chan else 'in a channel'),
+        via or ('in a DM' if dm else f'in #{chan}' if chan else 'in a channel'),
         OWNER if approved else None,
     )
     task = new_task(
@@ -141,9 +144,9 @@ def start(
     if machine.is_colleague(task):
         threaded = not elsewhere and thread_ts != trigger_ts
         before = [m for m in msgs if float(m['ts']) < float(trigger_ts) and m not in lead] if threaded else []
-        trigger = next((m for m in msgs if m.get('ts') == trigger_ts), {})
+        trigger = next((m for m in msgs if m['ts'] == trigger_ts), None)
         where_from = f'in {elsewhere[0]}' if elsewhere else how['via']
-        cases.open_case(task, ask, where_from, approved or None, before, trigger.get('files') or ())
+        cases.open_case(task, ask, where_from, approved or None, before, trigger['files'] if trigger else ())
     save()
     log('started', k, tid, 'for', guest or 'owner')
     COMP.event('started', title, task=k, detail=f'task from {asker} in ' + (f'#{chan}' if chan else 'a DM'))
@@ -206,7 +209,7 @@ def side_reply(task: Task, question: str, ts: str, place: Place, lead: str = '')
         status_reply(task, ts, place)
         return
     text = f'{lead} Right now: {text}' if lead and text else lead or text
-    slack.post(ch, tts, first_sentence(no_emoji(text), 150), md=text, note="Side answer · the agent wasn't interrupted")
+    chat.post(ch, tts, first_sentence(no_emoji(text), 150), md=text, note="Side answer · the agent wasn't interrupted")
     if task.get('case'):  # recorded for the case; it went where it was asked, not through the outbox
         to = 'colleague' if place == 'thread' and machine.is_colleague(task) else 'owner'
         ledger.add(
@@ -228,10 +231,10 @@ def _case(task: Task) -> tuple[str, str]:
 
 
 def at(task: Task, place: Place) -> tuple[str, str]:
-    """(channel, thread) of a Slack place ('thread' | 'case'); 't3' has none: a turn the owner started in T3 is
+    """(channel, thread) of a chat place ('thread' | 'case'); 't3' has none: a turn the owner started in T3 is
     answered there, and asking where to post it is a bug, refused rather than sent to the task's thread."""
     if place == 't3':
-        raise machine.IllegalStateError('a turn started in T3 is answered in T3: nothing of it goes to Slack')
+        raise machine.IllegalStateError(f'a turn started in T3 is answered in T3: nothing of it goes to {chat.APP}')
     return _case(task) if place == 'case' else (task['channel'], task['thread_ts'])
 
 
@@ -253,7 +256,7 @@ def follow_up(
     (None: the owner); decision: the owner's Approve / Reject passed on to the agent, not a message anyone typed.
     Side questions are answered on the side, where they were asked, and start no turn."""
     ch = task['channel']
-    msg = slack.ask(text).strip()
+    msg = chat.ask(text).strip()
     m = re.fullmatch(r'\s*([1-9])\s*[.)]?\s*', msg)
     picked = m is not None and m.group(1) in task.get('options', {})
     if picked and m:  # "1" picks option 1 of the last question
@@ -276,29 +279,29 @@ def follow_up(
         cases.queue(task, {'by': by, 'text': text, 'files': files, 'ts': ts})
         return
     if machine.party(task)['kind'] != 'owner' or other:
-        msg = f'{slack.name(by)}: {msg}'
+        msg = f'{chat.name(by)}: {msg}'
     case = task.get('case')
     if colleague and case and case.get('head') == 'card':  # an ask the owner approved: stay within it
-        msg += prompts.follow_up_reminder(slack.name(OWNER))
+        msg += prompts.follow_up_reminder(chat.name(OWNER))
     if colleague and machine.case_mode(task) == 'private':
-        msg += prompts.colleague_turn(slack.name(by), slack.name(OWNER))
+        msg += prompts.colleague_turn(chat.name(by), chat.name(OWNER))
     if not other and not decision and place == 'thread' and machine.case_mode(task) == 'private':
-        msg += prompts.owner_in_thread(slack.name(OWNER), cases.who(task))
+        msg += prompts.owner_in_thread(chat.name(OWNER), cases.who(task))
     folder = f'{ch}-{task["thread_ts"].replace(".", "")}'
-    paths = slack.download(files, folder)
+    paths = chat.download(files, folder)
     between, more = ([], []) if quiet(task) else since_last(task, ts, folder)  # a batch thread mixes reviews
     if between:
-        msg = 'Meanwhile in the Slack thread:\n' + '\n'.join(between) + '\n\nMy message now:\n' + msg
+        msg = f'Meanwhile in the {chat.APP} thread:\n' + '\n'.join(between) + '\n\nMy message now:\n' + msg
         paths += more
     if paths:
         msg += '\n\nFiles (saved for you):\n' + '\n'.join(f'- {p}' for p in paths)
     sent = posts.sent_list(task)
     if sent:
-        msg += '\n\n---' + prompts.editing(slack.name(OWNER), sent)
+        msg += '\n\n---' + prompts.editing(chat.name(OWNER), sent)
     open_polls = polls.for_prompt(ch, task['thread_ts'])
     if open_polls and POLL_WORDS.search(msg):
-        msg += '\n\n---' + prompts.poll_changes(slack.name(OWNER), open_polls)
-    slack.react(ch, ts, 'eyes')
+        msg += '\n\n---' + prompts.poll_changes(chat.name(OWNER), open_polls)
+    chat.react(ch, ts, 'eyes')
     res: t3.Reply = {}
     if t3.waiting_question(task['thread']):
         res = t3.answer(task['thread'], msg)
@@ -307,14 +310,14 @@ def follow_up(
     if not res.get('ok'):
         res = t3.send(task['thread'], msg)
     if not res.get('ok'):
-        slack.react(ch, ts, 'eyes', remove=True)
-        slack.post(ch, task['thread_ts'], f":warning: I couldn't pass that on: {t3.error_text(res)}")
+        chat.react(ch, ts, 'eyes', remove=True)
+        chat.post(ch, task['thread_ts'], f":warning: I couldn't pass that on: {t3.error_text(res)}")
         return
     queued = (res.get('result') or {}).get('delivery') == 'queued'  # T3 can't steer for us: say so
     if queued and decision:
-        slack.note_only(*errands.approver(task), ':inbox_tray: The agent gets your decision when its current step ends')
+        chat.note_only(*errands.approver(task), ':inbox_tray: The agent gets your decision when its current step ends')
     elif queued and private:  # a plain receipt: what the agent is doing stays with the owner
-        slack.note_only(*at(task, place), ":inbox_tray: Got it. I'll read this as soon as I finish the step I'm on.")
+        chat.note_only(*at(task, place), ":inbox_tray: Got it. I'll read this as soon as I finish the step I'm on.")
     elif queued:
         lead = ':inbox_tray: Queued: the agent reads this when its current step ends.'
         jobs.run_later(side_reply, task, 'What is it doing right now?', ts, place, lead)
@@ -345,14 +348,8 @@ def follow_up(
 def since_last(task: Task, ts: str, folder: str) -> tuple[list[str], list[str]]:
     """Transcript of thread messages since the last one acted on, up to `ts`."""
     seen = task.get('seen_ts') or task['trigger_ts']
-    try:
-        msgs = slack.app.client.conversations_replies(
-            channel=task['channel'], ts=task['thread_ts'], oldest=seen, limit=200
-        )['messages']
-    except Exception as e:
-        log('since_last failed:', e)
-        return [], []
-    return slack.transcript([m for m in msgs if seen < m['ts'] < ts], folder)
+    msgs = chat.thread_messages(task['channel'], task['thread_ts'], ts, since=seen)  # from `seen`: a long thread's tail
+    return chat.transcript([m for m in msgs if float(seen) < float(m['ts']) < float(ts)], folder)
 
 
 def status_reply(task: Task, ts: str, place: Place) -> None:
@@ -369,10 +366,10 @@ def status_reply(task: Task, ts: str, place: Place) -> None:
     done = [t for _, t, r in s['workers'] if not r]
     if running:
         out.append(f':jigsaw: Workers running: {", ".join(running[:6])}' + (f' ({len(done)} finished)' if done else ''))
-    out += [f':link: <{pr["url"]}|PR #{pr.get("number", "")}>' for pr in s['prs'] if pr.get('url')]
+    out += [f':link: [PR #{pr.get("number", "")}]({pr["url"]})' for pr in s['prs'] if pr.get('url')]
     if s['requests']:
         out.append(":question: It's waiting on your answer to a question above.")
-    slack.post(
+    chat.post(
         *at(task, place),
         f'Still working{since}',
         md='\n\n'.join(out),
@@ -433,8 +430,8 @@ def _sent_to_colleague(task: Task) -> bool:
 
 
 def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered below') -> None:
-    """The agent's final message (or question) of the turn, where machine.final_goes_to says, as a new message (Slack
-    notifies on new messages, not edits), recorded in the ledger."""
+    """The agent's final message (or question) of the turn, where machine.final_goes_to says, as a new message (chat
+    apps notify on new messages, not edits), recorded in the ledger."""
     dest = machine.final_goes_to(task)
     if dest == 'case' and not machine.owners_turn(task):  # a colleague's turn: they have what the agent sent them
         told = _sent_to_colleague(task)
@@ -442,11 +439,11 @@ def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered
             task, 'replied ↓' if told else {'failed': "that didn't work", 'stopped': 'stopped'}.get(outcome, 'done')
         )
         if not told and outcome == 'failed':
-            slack.post(
+            chat.post(
                 task['channel'],
                 task['thread_ts'],
                 "That didn't work",
-                md=f":x: That didn't work. {slack.name(OWNER)} has the details.",
+                md=f":x: That didn't work. {chat.name(OWNER)} has the details.",
             )
         nothing = (
             ''
@@ -457,9 +454,9 @@ def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered
     else:
         r = review_of(task)
         if r:  # reviews of a batch share its thread
-            md = f':mag: **<{r["url"]}|{r["id"]}>**\n{md}'
+            md = f':mag: **[{r["id"]}]({r["url"]})**\n{md}'
         _close_line(task, f'{outcome} ↓')
-        slack.post(*answer_place(task), first_sentence(no_emoji(md), 300) or 'Reply', md=md, note=note)
+        chat.post(*answer_place(task), first_sentence(no_emoji(md), 300) or 'Reply', md=md, note=note)
     ledger.add(
         task,
         'final',
@@ -625,7 +622,7 @@ def resume_if_running(task: Task) -> bool:
             'ended': '',
         }
     )
-    log('following a turn started outside Slack', task['thread'])
+    log(f'following a turn started outside {chat.APP}', task['thread'])
     return True
 
 
@@ -667,7 +664,7 @@ def tick(task: Task) -> None:
 
 
 def how_to_answer(task: Task, opts: dict[str, str]) -> str:
-    dm = task['channel'].startswith('D')
+    dm = chat.is_dm(task['channel'])
     if opts:
         how = 'Reply with a number or in your own words.' if dm else 'Tag me with a number or your own words.'
     else:
@@ -711,7 +708,7 @@ def _post_milestones(task: Task, s: t3.Snapshot) -> None:
     ch, tts = where(task)
     if len(s['workers']) > task['workers_said']:
         new = [t or 'a worker' for _, t, _ in s['workers']][task['workers_said'] :]
-        slack.note_only(ch, tts, f':jigsaw: Splitting this up: {", ".join(new[:6])}{"…" if len(new) > 6 else ""}')
+        chat.note_only(ch, tts, f':jigsaw: Splitting this up: {", ".join(new[:6])}{"…" if len(new) > 6 else ""}')
         task['workers_said'] = len(s['workers'])
     for pr in s['prs']:
         url = pr.get('url')
@@ -719,10 +716,10 @@ def _post_milestones(task: Task, s: t3.Snapshot) -> None:
             task['prs'].append(url)
             snap = pr.get('snapshot') or {}
             draft = ' (draft)' if snap.get('isDraft') else ''
-            slack.note_only(
+            chat.note_only(
                 ch,
                 tts,
-                f':link: Opened <{url}|PR #{pr.get("number", "")}>{draft}'
+                f':link: Opened [PR #{pr.get("number", "")}]({url}){draft}'
                 + (f': {snap["title"]}' if snap.get('title') else ''),
             )
 
@@ -800,7 +797,7 @@ def _finish_turn(task: Task, s: t3.Snapshot) -> None:
         if not quiet(task):
             reply(task, final or '_(no reply)_', foot)
     errands.after_turn(task, completed=status == 'completed')
-    slack.react(task['channel'], task['trigger_ts'], 'eyes', remove=True)
+    chat.react(task['channel'], task['trigger_ts'], 'eyes', remove=True)
     COMP.event(
         'failed' if outcome == 'failed' else 'finished',
         f'{task.get("title", "")[:80]}: {outcome.replace("_", " ")}',

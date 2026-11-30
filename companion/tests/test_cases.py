@@ -5,8 +5,8 @@ import json
 import os
 
 import pytest
-from bot import jobs, ledger, machine, mirror, routing, slack, state, t3, tasks
-from conftest import OWNER, ROUTE, agent_sends, click, receipts, set_settings
+from bot import jobs, ledger, machine, slack, state, t3, tasks
+from conftest import OWNER, ROUTE, agent_sends, click, receipts, receive, set_settings
 
 SALAH_DM = 'D_U_SALAH'  # Salah's DM with the bot
 
@@ -35,7 +35,7 @@ def case(monkeypatch, t3_quiet, fresh_bot):
     monkeypatch.setattr(tasks, 'history_with', lambda uid, now=None: [])
     message = {'ts': '60.1', 'user': 'U_SALAH', 'text': 'I fixed them'}
     fresh_bot.threads[(SALAH_DM, '60.1')] = [message]
-    monkeypatch.setattr(slack, 'thread_messages', lambda ch, tts, trigger: [message])
+    monkeypatch.setattr(slack, 'thread_messages', lambda ch, tts, trigger, since=None: [slack.thread_message(message)])
     tasks.start(SALAH_DM, '60.1', '60.1', 'I fixed them', guest='U_SALAH')
     t = state.state['tasks'][state.key(SALAH_DM, '60.1')]
     return t, sent
@@ -129,7 +129,7 @@ def test_the_owner_talks_to_the_agent_privately_in_the_case(case, fresh_bot, mon
     t, sent = case
     finish(t, monkeypatch, 'Done.')
     before = len(posted(fresh_bot, SALAH_DM))
-    routing.route(
+    receive(
         {
             'channel': 'D_OWNER',
             'channel_type': 'im',
@@ -167,13 +167,13 @@ def test_on_the_owners_word_the_agent_sends_the_colleague_a_message(case, fresh_
 def test_a_colleague_writing_while_the_owner_talks_waits_its_turn(case, fresh_bot, monkeypatch):
     t, sent = case
     finish(t, monkeypatch, 'Done.')
-    routing.route(
+    receive(
         {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '91.1', 'thread_ts': t['case']['private']['ts'], 'user': OWNER,
          'text': 'hold on'},
         False,
     )  # fmt: skip
     n = len(sent)
-    mirror.noticed(fresh_bot.say(SALAH_DM, '60.1', '92.1', 'U_SALAH', 'the staging log is attached now'))
+    slack.noticed(fresh_bot.say(SALAH_DM, '60.1', '92.1', 'U_SALAH', 'the staging log is attached now'))
     tasks.follow_up(t, 'the staging log is attached now', None, '92.1', 'thread', 'U_SALAH')
     assert len(sent) == n and t['queue'][0]['text'] == 'the staging log is attached now'
     assert 'the staging log is attached now' in in_copy(fresh_bot, t)  # the owner sees it at once
@@ -203,7 +203,9 @@ def test_a_turn_the_owner_starts_in_t3_stays_in_t3(case, fresh_bot, monkeypatch,
     t, _ = case
     if whose == 'own':  # the owner's own task in a channel thread: no case
         message = {'ts': '70.1', 'user': OWNER, 'text': 'which species does STC have?'}
-        monkeypatch.setattr(slack, 'thread_messages', lambda ch, tts, trigger: [message])
+        monkeypatch.setattr(
+            slack, 'thread_messages', lambda ch, tts, trigger, since=None: [slack.thread_message(message)]
+        )
         tasks.start('C_GEN', '70.1', '70.1', 'which species does STC have?')
         t = state.state['tasks'][state.key('C_GEN', '70.1')]
     finish(t, monkeypatch, 'Done.')
@@ -255,7 +257,7 @@ def test_the_agents_question_comes_to_the_owner_and_their_reply_answers_it(case,
     monkeypatch.setattr(t3, 'waiting_question', lambda tid: True)
     answered = []
     monkeypatch.setattr(t3, 'answer', lambda tid, msg: answered.append(msg) or {'ok': True})
-    routing.route(
+    receive(
         {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '93.1', 'thread_ts': t['case']['private']['ts'], 'user': OWNER,
          'text': '1'},
         False,
@@ -313,7 +315,7 @@ def test_the_owners_side_questions_are_answered_on_the_side_and_start_no_turn(ca
     t, sent = case
     finish(t, monkeypatch, 'Done.')
     n, turn = len(sent), dict(t['turn'])
-    routing.route(
+    receive(
         {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '95.1', 'thread_ts': t['case']['private']['ts'], 'user': OWNER,
          'text': 'status?'},
         False,
@@ -351,7 +353,7 @@ def test_the_owner_writing_in_the_copy_is_moved_to_the_private_thread_and_steers
     t, sent = case
     finish(t, monkeypatch, 'Done.')
     copy_before = len(posted(fresh_bot, 'D_OWNER', t['case']['copy']['ts']))
-    routing.route(
+    receive(
         {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '97.1', 'thread_ts': t['case']['copy']['ts'],
          'user': OWNER, 'text': "don't send him the full list, only the counts"},
         False,
@@ -370,7 +372,7 @@ def test_a_case_opened_with_one_thread_takes_the_owners_words_there_as_before(ca
     finish(t, monkeypatch, 'Done.')
     t['case']['copy'] = dict(t['case']['private'])  # as cases opened before the copy was kept apart
     assert not machine.split(t)
-    routing.route(
+    receive(
         {'channel': 'D_OWNER', 'channel_type': 'im', 'ts': '98.1', 'thread_ts': t['case']['private']['ts'],
          'user': OWNER, 'text': 'is the engine real?'},
         False,
@@ -424,13 +426,11 @@ def test_an_edit_that_adds_the_tag_is_a_message_to_the_companion(monkeypatch):
     monkeypatch.setattr(tasks, 'follow_up', lambda task, text, files, ts, place, by=None: calls.append((ts, by)))
     msg = {'ts': '60.7', 'thread_ts': '60.1', 'user': 'U_SALAH'}
     edit = {'channel': SALAH_DM, 'subtype': 'message_changed', 'channel_type': 'im'}
-    routing.route(
-        dict(edit, message=dict(msg, text='updates? (typo fixed)'), previous_message=dict(msg, text='x')), False
-    )
+    receive(dict(edit, message=dict(msg, text='updates? (typo fixed)'), previous_message=dict(msg, text='x')), False)
     assert calls == []  # an edit without a new tag changes nothing
     tagged = dict(edit, message=dict(msg, text='<@BCOMPANION> updates?'), previous_message=dict(msg, text='updates?'))
-    routing.route(tagged, False)
-    routing.route(tagged, False)  # Slack may send it twice
+    receive(tagged, False)
+    receive(tagged, False)  # Slack may send it twice
     assert calls == [('60.7', 'U_SALAH')]
 
 
@@ -445,7 +445,9 @@ def test_a_case_in_a_thread_syncs_the_whole_thread_and_an_ask_written_before_the
         {'ts': '70.3', 'user': 'U_SALAH', 'text': 'its readme is too long, please read it all'},
         {'ts': '70.4', 'user': 'U_SALAH', 'text': '<@BCOMPANION>'},
     ]
-    monkeypatch.setattr(slack, 'thread_messages', lambda ch, tts, trigger: thread)
+    monkeypatch.setattr(
+        slack, 'thread_messages', lambda ch, tts, trigger, since=None: [slack.thread_message(m) for m in thread]
+    )
     fresh_bot.threads[('C_TECH', '70.1')] = list(thread)
     tasks.start('C_TECH', '70.1', '70.4', '<@BCOMPANION>', guest='U_SALAH')
     t = state.state['tasks'][state.key('C_TECH', '70.1')]
@@ -459,10 +461,10 @@ def test_a_case_in_a_thread_syncs_the_whole_thread_and_an_ask_written_before_the
     assert case.index('Vercel Board looks neat') < case.index('compare it') < case.index('readme is too long')
 
     fresh_bot.messages.clear()
-    routing.route(fresh_bot.say('C_TECH', '70.1', '70.6', 'U_ALI', 'nice'), False)
+    receive(fresh_bot.say('C_TECH', '70.1', '70.6', 'U_ALI', 'nice'), False)
     later = fresh_bot.say('C_TECH', '70.1', '70.7', 'U_SALAH', '<@BCOMPANION>')
-    routing.route(later, True)
-    routing.route(dict(later), True)  # Slack sends a tag as app_mention and as message
+    receive(later, True)
+    receive(dict(later), True)  # Slack sends a tag as app_mention and as message
     news = [(i['label'], i['text']) for i in ledger.items(t) if i['kind'] == 'in'][2:]
     assert news == [('Ali', 'nice'), ('Salah', '@BCOMPANION')]
     case = in_copy(fresh_bot, t)

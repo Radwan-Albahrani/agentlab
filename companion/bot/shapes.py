@@ -519,3 +519,62 @@ class State(TypedDict, total=False):
     evidence_pruned: float
     _invite_check: float
     _drafts_retry: float
+
+
+# --- the chat seam (bot/chat.py): what the transports hand the core, not kept in State ---------------------------
+
+Button = tuple[str, str, str, str | None]  # (action, label, value, style: None | 'primary' | 'danger')
+
+
+class Channel(TypedDict):
+    """A channel (Slack) or group (Telegram) the hub can pick and the agent can name (chat.channels)."""
+
+    id: str
+    name: str
+    member: bool  # the bot is in it, so it can post
+
+
+class Message(TypedDict):
+    """A message someone sent, as the transport hands it to chat.on_message handlers."""
+
+    channel: str
+    ts: str
+    thread: str | None  # None: a top-level message
+    user: str | None
+    text: str  # readable, without the mention that addressed the bot (chat.ask(raw_text))
+    raw_text: str  # as the app sent it (Slack markup); chat.ask / chat.readable make it readable
+    files: list[Json]  # the transport's file descriptors, for chat.download / chat.fetch
+    mentioned: bool  # addressed the bot
+    dm: bool  # a private chat with the bot (chat.is_dm)
+    bot: bool  # sent by a bot or app
+    native: Json | None  # the transport's own event, read only by Slack-only code
+
+
+class Action(TypedDict):
+    """A button press, as the transport hands it to chat.on_action handlers."""
+
+    action: str
+    value: str
+    user: str
+    channel: str
+    ts: str  # the message holding the button
+    thread: str | None
+
+
+class ThreadMessage(TypedDict):
+    """A message read back from the app (chat.replies, chat.thread_messages), anyone's, the bot's own too."""
+
+    ts: str
+    user: str  # '' when no person wrote it (an app)
+    name: str  # who wrote it, for people
+    text: str  # readable, without the mention that addressed the bot
+    raw_text: str  # as the app has it (Slack markup)
+    files: list[Json]
+    bot: bool  # a bot or app wrote it (the companion's own posts too)
+    me: bool  # the companion wrote it
+    mentioned: bool  # it addresses the companion
+    edited: bool  # a person edited it
+    deleted: bool  # gone, its replies kept
+    notice: bool  # the app's notice (someone joined or left), nobody's words
+    native: Json | None  # the transport's raw message, read only by Slack-only code
+    at: NotRequired[float]  # when it was sent, if the transport kept it (see chat.sent_at)

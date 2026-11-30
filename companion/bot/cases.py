@@ -17,10 +17,10 @@ import time
 from collections.abc import Iterable
 from typing import Literal
 
-from . import attachments, ledger, machine, mirror, prompts, slack, t3
+from . import attachments, chat, ledger, machine, mirror, prompts, t3
 from .config import COMP, NAME, OWNER, log
 from .fsm import ATTACHMENT
-from .shapes import DmThread, Item, ItemFields, Json, Queued, Task
+from .shapes import DmThread, Item, ItemFields, Json, Message, Queued, Task, ThreadMessage
 from .state import key_of, lock, now_iso, save, state
 from .text import first_sentence, no_emoji, quote
 from .when import say
@@ -42,41 +42,44 @@ def owner_place(task: Task) -> tuple[str, str]:
 
 
 def who(task: Task) -> str:
-    return slack.name(machine.party(task)['user'])
+    return chat.name(machine.party(task)['user'])
 
 
 def _copy_md(task: Task, ask: str, where: str) -> str:
-    link = slack.permalink(task['channel'], task['thread_ts'])
+    link = chat.permalink(task['channel'], task['thread_ts'])
     return (
         f':clipboard: **{who(task)} ↔ {NAME}** {where} · live copy below'
-        + (f' · <{link}|open the original>' if link else '')
+        + (f' · [open the original]({link})' if link else '')
         + '\n'
         + quote(first_sentence(ask, 600))
     )
 
 
 def _private_md(task: Task, ask: str, copy: tuple[str, str]) -> str:
-    link = slack.permalink(*copy)
+    link = chat.permalink(*copy)
     about = f'{who(task)}\'s request: "{first_sentence(ask, 140)}"'
-    return f':lock: **You ↔ {NAME}** · about {about}' + (f' · <{link}|the copy>' if link else '')
+    return f':lock: **You ↔ {NAME}** · about {about}' + (f' · [the copy]({link})' if link else '')
 
 
 def _open_threads(task: Task, ask: str, where: str, card: str | None) -> tuple[DmThread, DmThread] | None:
     """(copy, private) heads in the owner's DM: the copy under the requests channel's card or a head of its own, then
-    the private thread's head below it; None when Slack refused either head (the case does not open)."""
-    dm = slack.dm_owner()
+    the private thread's head below it; None when the app refused either head (the case does not open). Each head
+    starts a thread of its own in the owner's DM (chat.start_thread)."""
+    dm = chat.dm_owner()
     if card:
         copy: DmThread = {'ch': dm, 'ts': card}
     else:
         md = _copy_md(task, ask, where)
-        ts = slack.post(dm, None, f'{who(task)} messaged {NAME}: {first_sentence(ask, 120)}', md=md)
+        ts, _ = chat.start_thread(
+            dm, f'📋 {who(task)}', f'{who(task)} messaged {NAME}: {first_sentence(ask, 120)}', md=md
+        )
         if not ts:
             log('case copy head not posted', key_of(task))
             return None
         copy = {'ch': dm, 'ts': ts, 'md': md}
     md = _private_md(task, ask, (copy['ch'], copy['ts']))
     note = f'Reply here to steer {NAME}; {who(task)} sees nothing of it'
-    ts = slack.post(dm, None, f"You and {NAME} about {who(task)}'s request", md=md, note=note)
+    ts, _ = chat.start_thread(dm, f'🔒 {who(task)}', f"You and {NAME} about {who(task)}'s request", md=md, note=note)
     if not ts:
         log('case private head not posted', key_of(task))
         return None
@@ -88,7 +91,7 @@ def open_case(
     ask: str,
     where: str,
     card: str | None = None,
-    earlier: Iterable[Json] = (),
+    earlier: Iterable[ThreadMessage] = (),
     files: Iterable[Json] = (),
 ) -> None:
     """The owner's case for a colleague's new task: its copy (under a head of its own, or the requests channel's card)
@@ -106,26 +109,25 @@ def open_case(
     mirror.sync(task)
 
 
-def _earlier(task: Task, msgs: Iterable[Json]) -> None:
+def _earlier(task: Task, msgs: Iterable[ThreadMessage]) -> None:
     """The thread before the case opened, into the ledger (its copy is the mirror's)."""
-    me = slack.bot_user()
     with ledger.muted():
         for m in msgs:
-            if m.get('user') in (None, me) or m.get('bot_id') or m['ts'] == task['trigger_ts']:
+            if not m['user'] or m['me'] or m['bot'] or m['ts'] == task['trigger_ts']:
                 continue
-            heard(task, m['user'], m.get('text') or '', m.get('files') or (), ts=m['ts'])
+            heard(task, m['user'], m['raw_text'], m['files'], ts=m['ts'])
 
 
-def in_thread(task: Task, ev: Json) -> None:
+def in_thread(task: Task, msg: Message) -> None:
     """Anyone's message in a case's thread, tagged or not: the case follows the whole thread."""
-    if task.get('case') and ev.get('user') and ev.get('user') != slack.bot_user():
-        heard(task, ev['user'], ev.get('text') or '', ev.get('files') or (), ts=ev['ts'])
+    if task.get('case') and msg['user'] and msg['user'] != chat.bot_user():
+        heard(task, msg['user'], msg['raw_text'], msg['files'], ts=msg['ts'])
         save()
 
 
 def open_late(task: Task, by: str, text: str) -> None:
     """A colleague talks in a task started without a case (a review they asked for): a shared case, from now on."""
-    chan = slack.channel_name(task['channel'])
+    chan = chat.channel_name(task['channel'])
     machine.set_party(task, 'colleague', by)
     threads = _open_threads(task, text, f'in #{chan}' if chan else 'in a DM', None)
     if threads:
@@ -156,12 +158,12 @@ def status(task: Task) -> None:
     if not c or c['head'] != 'own' or not c['copy']:
         return
     phase, n = task.get('phase') or 'working', len(ledger.pending(task))
-    link = slack.permalink(c['private']['ch'], c['private']['ts']) if machine.split(task) else ''
-    talk = f'<{link}|🔒 You ↔ {NAME}>' if link else 'the thread'
+    link = chat.permalink(c['private']['ch'], c['private']['ts']) if machine.split(task) else ''
+    talk = f'[🔒 You ↔ {NAME}]({link})' if link else 'the thread'
     line = _NOTES[phase].format(me=NAME, t=say(), n=f'{n} item{"s" if n != 1 else ""}', talk=talk)
     if link and '{talk}' not in _NOTES[phase]:  # every line says where to talk to the companion
         line += f' · talk to {NAME} in {talk}'
-    slack.update(c['copy']['ch'], c['copy']['ts'], 'case', md=c['copy'].get('md'), note=line)
+    chat.update(c['copy']['ch'], c['copy']['ts'], 'case', md=c['copy'].get('md'), note=line)
 
 
 machine.on_phase(status)
@@ -169,7 +171,7 @@ machine.on_phase(status)
 
 def note(task: Task, md: str, text: str | None = None) -> None:
     """Post `md` where the owner follows the task."""
-    slack.post(*owner_place(task), text or first_sentence(no_emoji(md), 150) or 'Update', md=md)
+    chat.post(*owner_place(task), text or first_sentence(no_emoji(md), 150) or 'Update', md=md)
 
 
 def at(ch: str, thread_ts: str) -> tuple[Task, Thread] | None:
@@ -195,12 +197,12 @@ def moved(task: Task, text: str, ts: str) -> None:
     c = task['case']
     copy, private = c['copy'], c['private']
     assert copy, 'only a case with a copy has one to write in'
-    shown = quote(slack.readable(text).strip()[:2900]) or '_(files only)_'
-    slack.post(private['ch'], private['ts'], 'You wrote in the copy', md=f'**You** (written in the copy):\n{shown}')
-    link = slack.permalink(private['ch'], private['ts'])
-    marker = f'↪ moved to <{link}|🔒 You ↔ {NAME}>' if link else f'↪ moved to 🔒 You ↔ {NAME}'
-    slack.note_only(copy['ch'], copy['ts'], marker)
-    slack.react(copy['ch'], ts, 'leftwards_arrow_with_hook')
+    shown = quote(chat.readable(text).strip()[:2900]) or '_(files only)_'
+    chat.post(private['ch'], private['ts'], 'You wrote in the copy', md=f'**You** (written in the copy):\n{shown}')
+    link = chat.permalink(private['ch'], private['ts'])
+    marker = f'↪ moved to [🔒 You ↔ {NAME}]({link})' if link else f'↪ moved to 🔒 You ↔ {NAME}'
+    chat.note_only(copy['ch'], copy['ts'], marker)
+    chat.react(copy['ch'], ts, 'leftwards_arrow_with_hook')
 
 
 def heard(
@@ -213,13 +215,13 @@ def heard(
     ts: str | None = None,
 ) -> Item | None:
     """A message in the task's thread or to the companion, into the ledger (its copy in the case is the mirror's).
-    ts: its Slack ts, so each message is recorded once however it arrives (live, tagged, or with the thread so far)."""
+    ts: its ts in the chat app, so each message is recorded once however it arrives (live, tagged, or with the thread so far)."""
     if ts and any(i['kind'] == 'in' and i.get('ts') == ts for i in ledger.items(task)):
         return None
-    said = slack.readable(text).strip()  # as they wrote it
+    said = chat.readable(text).strip()  # as they wrote it
     fields: ItemFields = {
         'by': by,
-        'label': slack.name(by),
+        'label': chat.name(by),
         'text': said,
         'files': [os.path.basename(str(f.get('name') if isinstance(f, dict) else f)) for f in files or ()],
     }
@@ -231,7 +233,7 @@ def heard(
         fields['ts'] = ts
     it = ledger.add(task, 'in', **fields)
     if not private:
-        COMP.event('received', f'{slack.name(by)} wrote', task=key_of(task), detail=said)
+        COMP.event('received', f'{chat.name(by)} wrote', task=key_of(task), detail=said)
     return it
 
 
@@ -258,28 +260,28 @@ def ask(task: Task, text: str, files: list[Json] | None, ts: str) -> None:
         return
     if machine.running(task):
         queue(task, {'by': OWNER, 'text': text, 'files': files, 'ts': ts})
-        slack.post(
+        chat.post(
             *c, 'Queued', md=f':hourglass_flowing_sand: {NAME} is still answering {who(task)}; it reads this next.'
         )
         return
     waiting = ledger.pending(task, 'approval')
     msg = prompts.owner_private(
-        slack.name(OWNER),
+        chat.name(OWNER),
         who(task),
         prompts.outbox(task['outbox']),
-        slack.ask(text).strip(),
+        chat.ask(text).strip(),
         waiting[-1].get('action', '') if waiting else '',
     )
-    paths = slack.download(files, f'{task["channel"]}-{task["thread_ts"].replace(".", "")}')
+    paths = chat.download(files, f'{task["channel"]}-{task["thread_ts"].replace(".", "")}')
     if paths:
         msg += '\n\nFiles (saved for you):\n' + '\n'.join(f'- {p}' for p in paths)
     res = t3.send(task['thread'], msg)
     if not res.get('ok'):
-        slack.post(*c, 'Could not ask', md=f":warning: I couldn't pass that on: {t3.error_text(res)}")
+        chat.post(*c, 'Could not ask', md=f":warning: I couldn't pass that on: {t3.error_text(res)}")
         return
-    slack.react(c[0], ts, 'eyes')
+    chat.react(c[0], ts, 'eyes')
     heard(task, OWNER, text, files, private=True)
-    COMP.event('private', f'You asked {NAME}', task=key_of(task), detail=slack.ask(text).strip())
+    COMP.event('private', f'You asked {NAME}', task=key_of(task), detail=chat.ask(text).strip())
     with lock:
         now = now_iso()
         machine.set_asking(task, False)
@@ -297,7 +299,7 @@ def ask(task: Task, text: str, files: list[Json] | None, ts: str) -> None:
                 'last_status_at': 0,
             }
         )
-        ts_line = slack.note_only(*c, THINKING)
+        ts_line = chat.note_only(*c, THINKING)
         task['line'] = {'ch': c[0], 'ts': ts_line, 'since': time.time()} if ts_line else None
     save()
 
@@ -315,10 +317,10 @@ def next_in_line(task: Task) -> Queued | None:
 
 def deliver(task: Task, it: Item) -> None:
     """A ledger message for the colleague: into their thread at once, with its ready files (attachments.py)."""
-    if it['text'] and not slack.post(
+    if it['text'] and not chat.post(
         task['channel'], task['thread_ts'], first_sentence(no_emoji(it['text']), 200), md=it['text']
     ):
-        ledger.move(task, it, 'failed', note='Slack did not take the message')
+        ledger.move(task, it, 'failed', note=f'{chat.APP} did not take the message')
         return
     if attachments.ready(it):
         attachments.upload(it, [(task['channel'], task['thread_ts'])])

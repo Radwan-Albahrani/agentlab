@@ -1,9 +1,9 @@
 """Every task says who started it, how, and who approved it: the hub's audit (publish.card)."""
 
 import pytest
-from bot import errands, inbox, projects, publish, routing, slack, state, t3, tasks
+from bot import errands, inbox, projects, publish, slack, state, t3, tasks
 from bot.state import key
-from conftest import OWNER, ROUTE, set_settings
+from conftest import OWNER, ROUTE, receive, set_settings
 from sqlalchemy import Column, Float, MetaData, Table, Text
 from tables import TaskCard
 
@@ -13,7 +13,7 @@ from companion import Companion, engine_for
 @pytest.fixture
 def chats(t3_quiet, monkeypatch):
     monkeypatch.setattr(projects, '_profiles', dict)
-    monkeypatch.setattr(slack, 'thread_messages', lambda ch, tts, ts: [])
+    monkeypatch.setattr(slack, 'thread_messages', lambda ch, tts, ts, since=None: [])
     return t3_quiet
 
 
@@ -32,9 +32,7 @@ def test_the_owners_own_tasks_are_theirs(chats):
 
 def test_a_colleague_with_access_is_named(chats):
     set_settings({'access': ['U_SALAH']})
-    routing.route(
-        {'channel': 'C1', 'ts': '12.1', 'user': 'U_SALAH', 'text': '<@BCOMPANION> make the logo bigger'}, True
-    )
+    receive({'channel': 'C1', 'ts': '12.1', 'user': 'U_SALAH', 'text': '<@BCOMPANION> make the logo bigger'}, True)
     assert audit_of('C1', '12.1') == ('Salah', 'in #general', '')
     assert publish.card(key('C1', '12.1'), state.state['tasks'][key('C1', '12.1')])['requester'] == 'Salah'
 
@@ -42,9 +40,7 @@ def test_a_colleague_with_access_is_named(chats):
 def test_an_approved_request_names_who_asked_where_and_who_approved(chats):
     set_settings({'requests_channel': 'C_REQ'})
     state.state.pop('inbox', None)
-    routing.route(
-        {'channel': 'C_REQ', 'ts': '13.1', 'user': 'U_SALAH', 'text': '<@BCOMPANION> rename the report'}, True
-    )
+    receive({'channel': 'C_REQ', 'ts': '13.1', 'user': 'U_SALAH', 'text': '<@BCOMPANION> rename the report'}, True)
     inbox.decide(key('C_REQ', '13.1'), True)
     assert audit_of('C_REQ', '13.1') == ('Salah', 'in the requests channel #general', 'Sam')
 

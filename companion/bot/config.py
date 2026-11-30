@@ -23,7 +23,7 @@ def optional_secret(name: str) -> str:
 
 NAME = os.environ.get('COMPANION_NAME', 'Companion')
 ID = os.environ.get('COMPANION_ID', NAME.lower())
-OWNER = secret('owner.txt')  # Slack user id of the only person it works for
+OWNER = secret('owner.txt')  # the owner's user id in the chat app: the only person it works for
 AGENT = os.environ.get('COMPANION_AGENT', 'agent')
 BRIDGE = os.environ.get('COMPANION_BRIDGE', f'http://agent-{AGENT}:8790')  # the agent's Accounts bridge
 T3 = os.environ.get('COMPANION_T3', '/t3')  # the agent's ~/.t3/userdata (read-only)
@@ -31,6 +31,9 @@ T3 = os.environ.get('COMPANION_T3', '/t3')  # the agent's ~/.t3/userdata (read-o
 FILES = os.path.join(os.environ.get('COMPANION_FILES', '/files'), ID)
 AGENT_FILES = f'/workspace/.companion/{ID}'
 DATA = os.environ.get('COMPANION_DATA', '/data')
+# The chat app ('slack', the default, or 'telegram'), read once; bot/chat.py checks it and picks the transport.
+# COMPANION_KIND is the old name of COMPANION_APP (a container rendered by an older agentctl).
+APP_ID = (os.environ.get('COMPANION_APP') or os.environ.get('COMPANION_KIND') or 'slack').strip().lower() or 'slack'
 
 # Seconds.
 POLL = 3
@@ -45,11 +48,15 @@ RECENT_DM = 3 * 86400  # ...and in a DM, one conversation with one person (up to
 DM_LINES = 20
 HISTORY_DAYS = 3  # what the companion did with the asker lately, from its own records
 
-MODES: list[Choice] = [
+# Team and dry-run modes, and errands, read the owner's own conversations: only Slack's user token can (chat.ACTS_AS_OWNER;
+# chat imports this module, so the app's kind decides here).
+OWNER_MODES = APP_ID == 'slack'
+ALL_MODES: list[Choice] = [
     {
         'value': 'tag',
         'label': 'Restricted',
-        'help': f"Acts only when you tag @{NAME}. A bare tag on someone's message runs it as an errand for them.",
+        'help': f'Acts only when you tag @{NAME}.'
+        + (" A bare tag on someone's message runs it as an errand for them." if OWNER_MODES else ''),
     },
     {
         'value': 'team',
@@ -63,6 +70,12 @@ MODES: list[Choice] = [
         'help': 'Practice: messages you send yourself play the colleague, and nothing is ever sent to anyone else.',
     },
 ]
+MODES = ALL_MODES if OWNER_MODES else ALL_MODES[:1]
+REVIEW_CHOICES: list[Choice] = [  # 'team' reads the workspace's members: Slack only
+    {'value': 'team', 'label': 'Everyone', 'help': 'Anyone on the team (not guests or other workspaces).'},
+    {'value': 'access', 'label': 'People who can tag it', 'help': 'Only the people listed above.'},
+    {'value': 'off', 'label': 'Only you', 'help': 'Colleagues can not ask for reviews.'},
+]
 SCHEMA: list[Field] = [
     {
         'key': 'mode',
@@ -70,7 +83,7 @@ SCHEMA: list[Field] = [
         'type': 'choice',
         'options': MODES,
         'help': f'When {NAME} takes work on its own.',
-        'default': os.environ.get('COMPANION_MODE', 'tag'),
+        'default': os.environ.get('COMPANION_MODE', 'tag') if OWNER_MODES else 'tag',
     },
     {
         'key': 'access',
@@ -133,13 +146,9 @@ SCHEMA: list[Field] = [
         'key': 'review_requests',
         'label': 'Who can ask for reviews',
         'type': 'choice',
-        'options': [
-            {'value': 'team', 'label': 'Everyone', 'help': 'Anyone on the team (not guests or other workspaces).'},
-            {'value': 'access', 'label': 'People who can tag it', 'help': 'Only the people listed above.'},
-            {'value': 'off', 'label': 'Only you', 'help': 'Colleagues can not ask for reviews.'},
-        ],
+        'options': [o for o in REVIEW_CHOICES if OWNER_MODES or o['value'] != 'team'],
         'when': {'mode': ['tag', 'team']},
-        'default': 'team',
+        'default': 'team' if OWNER_MODES else 'access',
         'help': f'A colleague DMs or tags @{NAME} with a pull request link; the review joins your batch, its questions '
         'come to you, and they get the result in their thread.',
     },
@@ -194,6 +203,14 @@ def org() -> str:
 
 def default_project() -> str:
     return (COMP.setting('default_project') or '').strip() or '/workspace'
+
+
+def replace_channel(old: str, new: str) -> list[str]:
+    """Rewrite the channel settings that hold `old` to `new` (a Telegram group that became a supergroup got a new id);
+    returns their keys."""
+    keys = [f['key'] for f in SCHEMA if f.get('source') == 'channels' and COMP.setting(f['key']) == old]
+    COMP.set_settings(dict.fromkeys(keys, new))
+    return keys
 
 
 def requests_channel() -> str:

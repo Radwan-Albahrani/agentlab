@@ -4,25 +4,25 @@ Outgoing: check() runs the agent's files through the gate once: ready or held. W
 ready files sent or failed (sent / failed below) before moving it to sent, and ledger.move withholds them when the
 message never goes, so no message is ever recorded as sent while its files stayed behind.
 
-Incoming: fetched() downloads the files on a message in a colleague's thread: ready, or held when Slack wouldn't give
+Incoming: fetched() downloads the files on a message in a colleague's thread: ready, or held when the app wouldn't give
 them; the case's copy of the message (mirror.py) then carries them to the owner: sent or failed."""
 
 import os
 from collections.abc import Iterable
 from typing import Literal
 
-from . import gate, slack
+from . import chat, gate
 from .config import log
 from .fsm import ATTACHMENT
 from .shapes import Attachment, Item, Json
 
 
 def fetched(files: Iterable[Json | str], folder: str) -> list[Attachment]:
-    """Slack files someone sent, downloaded into <folder>: ready to pass on, or held with why."""
+    """Files someone sent (a message's 'files'), downloaded into <folder>: ready to pass on, or held with why."""
     out: list[Attachment] = []
     for f in files:
         name = os.path.basename(str(f.get('name') or f.get('id') or 'file') if isinstance(f, dict) else f)
-        path, why = slack.fetch(f, folder) if isinstance(f, dict) else ('', 'only its name came')
+        path, why = chat.fetch(f, folder) if isinstance(f, dict) else ('', 'only its name came')
         out.append({'name': name, 'path': path, 'state': ATTACHMENT.first('ready' if path else 'held'), 'note': why})
     return out
 
@@ -62,14 +62,14 @@ def settle(it: Item, state: Literal['sent', 'failed', 'withheld'], note: str = '
 
 
 def upload(it: Item, places: list[tuple[str, str | None]], comment: str | None = None) -> None:
-    """Upload the message's ready files to each (channel, thread) its message went to: sent, or failed with Slack's
+    """Upload the message's ready files to each (channel, thread) its message went to: sent, or failed with the app's
     reason."""
     try:
         for channel, thread_ts in places:
-            slack.upload(channel, thread_ts, ready(it), comment)
+            chat.upload(channel, thread_ts, ready(it), comment)
     except Exception as e:
         log('upload failed:', e)
-        settle(it, 'failed', f"Slack didn't take it: {str(e)[:150]}")
+        settle(it, 'failed', f"{chat.APP} didn't take it: {str(e)[:150]}")
         return
     settle(it, 'sent')
 

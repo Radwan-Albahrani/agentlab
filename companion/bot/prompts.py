@@ -3,9 +3,9 @@
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 
-from . import gate, when
+from . import chat, gate, when
 from .config import AGENT_FILES, NAME, RECENT, RECENT_DM, org, work_tools
-from .slack import Channel
+from .shapes import Channel
 
 Channels = Sequence[Channel]
 
@@ -29,7 +29,7 @@ def task(
     approved: bool = False,
     history: Sequence[str] = (),
 ) -> str:
-    """A task given in Slack by the owner, or by a `guest` they gave access (channel: '' for a DM).
+    """A task given in the chat app by the owner, or by a `guest` they gave access (channel: '' for a DM).
     fresh: asked in a new message, not in a thread, so `lines` are only what came just before it.
     approved: the owner approved this one ask (the requests channel), so follow-ups stay within it.
     history: what the companion did with this person lately (its own records), for a message that refers back."""
@@ -42,7 +42,15 @@ def task(
             ' the request points to them):\n'
         )
     else:
-        p = ask + f'\n\n---\n{who} asked in {where}. The whole thread (use your Slack tools only if you need more):\n'
+        p = (
+            ask
+            + f'\n\n---\n{who} asked in {where}. '
+            + (
+                f'The whole thread (use your {chat.APP} tools only if you need more):\n'
+                if chat.HISTORY  # read from the app; elsewhere only what the bot has seen
+                else 'The thread as far as I have seen it (in a group I only see the messages addressed to me):\n'
+            )
+        )
     p += '\n'.join(lines[-60:]) or '(no other messages)'
     if history:
         p += (
@@ -244,7 +252,7 @@ def ask(text: str, owner: str, channel: str, channels: Channels, folder: str, re
     )
     return (
         f'{owner} asked from the dashboard:\n\n{text}\n\n---\n'
-        f"This is for Slack: {NAME} ({owner}'s Slack assistant) posts as itself; your job is to prepare it. {picked}"
+        f"This is for {chat.APP}: {NAME} ({owner}'s {chat.APP} assistant) posts as itself; your job is to prepare it. {picked}"
         ' If it needs facts (issue tracker, GitHub, the code, email), gather them first.'
         + sending(outbox(folder), owner, elsewhere(owner, channels, rule), polls_and_edits(owner, open_polls))
     )
@@ -338,7 +346,7 @@ def revise_draft(folder: str, key: str, owner: str, feedback: str, next_revision
             'Keep everything else as it is. The attachments (screenshots or video) are attached as files, so never '
             'reference them inside update.md (no ![...](...) lines or links to them). Rewrite update.md (standard '
             'markdown) and any attachments you change (you may replace or re-render the video), then rewrite '
-            f'ready.json LAST with "revision": {next_revision}. Do not post anything to Slack; the new draft is '
+            f'ready.json LAST with "revision": {next_revision}. Do not post anything to {chat.APP}; the new draft is '
             'previewed for approval automatically.'
         )
     return (
@@ -347,5 +355,5 @@ def revise_draft(folder: str, key: str, owner: str, feedback: str, next_revision
         'Keep everything else as it is. The screenshots are attached as files, so never reference them inside '
         'update.md (no ![...](...) lines). Rewrite update.md (standard markdown) and any screenshots you '
         f'change, then rewrite ready.json LAST with "revision": {next_revision}. Do not post anything '
-        'to Slack; the new draft is previewed for approval automatically.'
+        f'to {chat.APP}; the new draft is previewed for approval automatically.'
     )

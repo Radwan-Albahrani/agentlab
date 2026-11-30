@@ -1,15 +1,20 @@
-"""The owner's tags on others' messages, and (team / dry-run modes) colleagues asking the owner, via their user token."""
+"""The owner's tags on others' messages, and (team / dry-run modes) colleagues asking the owner, via their user token.
+
+Slack-only (chat.ACTS_AS_OWNER): its callers in shared code reach it only on Slack; it reads the Slack transport
+through chat.slack_module(), so it imports, unused, on other apps."""
 
 import json
 import re
 import time
+from typing import Any
 
-from . import errands, jobs, prompts, reviews, slack, t3, tasks
+from . import chat, errands, jobs, prompts, reviews, t3, tasks
 from .config import COMP, OWNER, REQ_SETTLE, log, mode
-from .shapes import Request
-from .slack import Json
+from .shapes import Json, Request
 from .state import lock, save, state
 from .text import first_sentence, quote
+
+slack: Any = chat.slack_module()  # the Slack transport; None on other apps, where nothing here runs
 
 _pending: dict[tuple[str, str], Request] = {}  # conversation -> request being collected
 _known: dict[str, bool] = {}  # cached lookups: channel kinds, members
@@ -106,7 +111,7 @@ def tagged_in_dm(ev: Json) -> None:
     )
     if head:
         log('tag with instructions in a DM', ev['channel'], '-> task')
-        tasks.start(dm, head, head, ev.get('text', ''), elsewhere=(f'their Slack DM with {who}', msgs))
+        tasks.start(dm, head, head, ev.get('text', ''), elsewhere=(f'their Slack DM with {who}', _read(msgs)))
 
 
 def _conversation(ev: Json) -> tuple[list[Json], Json]:
@@ -128,6 +133,11 @@ def _conversation(ev: Json) -> tuple[list[Json], Json]:
         return [], {}
 
 
+def _read(msgs: list[Json]) -> list[Any]:
+    """Slack messages read with the owner's token -> chat ThreadMessages, for tasks.start."""
+    return [slack.thread_message(m) for m in msgs]
+
+
 def guest_tagged(ev: Json) -> None:
     """Someone with access tagged @companion where it can't read or post (their DM with the owner, a channel it
     isn't in): the task runs in their DM with the companion."""
@@ -140,7 +150,7 @@ def guest_tagged(ev: Json) -> None:
     else:
         where = f'#{c.get("name")}'
     ask = slack.ask(ev.get('text')).strip()
-    dm = slack.app.client.conversations_open(users=user)['channel']['id']
+    dm = slack.open_dm(user)
     head = slack.post(
         dm,
         None,
@@ -150,7 +160,7 @@ def guest_tagged(ev: Json) -> None:
     )
     if head:
         log('guest tag where the bot is not', ev['channel'], '->', dm)
-        tasks.start(dm, head, head, ev.get('text', ''), (f"{slack.name(user)}'s Slack {where}", msgs), user)
+        tasks.start(dm, head, head, ev.get('text', ''), (f"{slack.name(user)}'s Slack {where}", _read(msgs)), user)
 
 
 def owner_tagged(ev: Json) -> None:
@@ -220,7 +230,7 @@ def invite_tick() -> None:
     for ts, w in list(waiting.items()):
         if time.time() - w['at'] > 86400:
             waiting.pop(ts, None)
-        elif slack.bot_in(w['ch']):
+        elif chat.bot_in(w['ch']):
             waiting.pop(ts, None)
             log('invited to', w['ch'], ': starting the waiting tag')
             jobs.run_later(tasks.start, w['ch'], w['thread_ts'] or ts, ts, w['text'])
