@@ -1514,6 +1514,9 @@ class DiskSizes(unittest.TestCase):
             mock.patch.object(disks.os.path, 'ismount', side_effect=lambda p: mounted[0]),
             mock.patch.object(disks, 'fs_bytes', return_value=4 << 20),
             mock.patch.object(disks, 'fs_type', return_value='ext4'),
+            mock.patch.object(disks, 'device', return_value='7:0'),
+            mock.patch.object(disks, 'mounted_elsewhere', return_value=[]),
+            mock.patch.object(disks, 'loop_device', return_value=None),
             mock.patch.object(
                 disks.deploy, 'stack_containers', side_effect=lambda *a: [{'state': next(states, 'exited')}]
             ),
@@ -1674,6 +1677,9 @@ class DiskSizes(unittest.TestCase):
             mock.patch.object(disks.deploy, 'stop', side_effect=lambda *a: calls.append('stop')),
             mock.patch.object(disks.deploy, 'start', side_effect=lambda *a: calls.append('start')),
             mock.patch.object(disks, 'fstab_btrfs'),
+            mock.patch.object(disks, 'device', return_value='7:0'),
+            mock.patch.object(disks, 'mounted_elsewhere', return_value=[]),
+            mock.patch.object(disks, 'loop_device', return_value=None),
             mock.patch.object(disks, 'warn') as warned,
         ):
             disks._convert(self.per_person(), u, sleep=lambda s: None)
@@ -1693,6 +1699,40 @@ class DiskSizes(unittest.TestCase):
         self.assertEqual(calls[-2:], ['mount', 'start'])
         self.assertEqual(fs, 'ext4')
         self.assertIn('stays ext4', warned[0])
+
+    def test_copies_of_the_mount_in_other_namespaces_are_found_one_process_each(self):
+        proc = self.enterContext(tempfile.TemporaryDirectory())
+        mounts = {
+            '1': ('mnt:[1]', ['36 1 8:1 / / rw', '40 36 7:0 / /opt/agents rw']),  # the host's
+            '2': ('mnt:[1]', ['40 36 7:0 / /opt/agents rw']),  # the same namespace again
+            '30': ('mnt:[9]', ['1 0 7:0 / /opt/agents rw', '2 1 7:0 /people/x /opt/agents/people/x rw']),  # resolved's
+            '41': ('mnt:[5]', ['1 0 8:1 / / rw']),  # another disk only
+        }
+        for pid, (ns, lines) in mounts.items():
+            os.makedirs(f'{proc}/{pid}/ns')
+            os.symlink(ns, f'{proc}/{pid}/ns/mnt')
+            with open(f'{proc}/{pid}/mountinfo', 'w') as f:
+                f.write('\n'.join(lines) + '\n')
+        self.assertEqual(
+            disks.mounted_elsewhere('7:0', proc),
+            [('1', '/opt/agents'), ('30', '/opt/agents/people/x'), ('30', '/opt/agents')],
+        )
+
+    def unmount(self, attached):
+        calls = []
+        with (
+            mock.patch.object(disks, 'device', return_value='7:0'),
+            mock.patch.object(disks, 'mounted_elsewhere', return_value=[('30', '/opt/agents')]),
+            mock.patch.object(disks, 'loop_device', side_effect=lambda img: '/dev/loop0' if attached else None),
+            mock.patch.object(disks, 'run', side_effect=lambda cmd, **_: calls.append(' '.join(cmd)) or (0, '')),
+        ):
+            disks._unmount('/opt/agents', '/opt/pool.img', sleep=lambda s: None)
+        return calls
+
+    def test_the_disk_is_unmounted_in_every_namespace_before_anything_works_on_it(self):
+        self.assertEqual(self.unmount(False), ['umount /opt/agents', 'nsenter -t 30 -m umount /opt/agents'])
+        with self.assertRaisesRegex(util.Failed, 'still in use after unmounting it: /opt/agents \\(pid 30\\)'):
+            self.unmount(True)  # a copy that would not go: nothing works on the disk
 
     def test_a_converted_image_mounted_from_fstab_boots_as_btrfs(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())

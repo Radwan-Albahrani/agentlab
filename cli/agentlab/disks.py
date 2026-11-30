@@ -282,7 +282,7 @@ def _convert(cfg: Cluster, u: Unit, sleep: Callable[[float], None] = time.sleep)
             held = _holders(mnt)
             if held:
                 run(['docker', 'stop', *held])
-            _unmount(mnt)
+            _unmount(mnt, img, sleep)
         rc, out = run(['e2fsck', '-f', '-p', img], check=False)
         if rc >= 4:
             raise Failed(f'{img} needs a manual e2fsck: {out[-300:]}')
@@ -348,10 +348,49 @@ def _holders(mnt: str) -> list[str]:
     return held
 
 
-def _unmount(mnt: str) -> None:
+def _unmount(mnt: str, img: str, sleep: Callable[[float], None] = time.sleep) -> None:
+    """The disk unmounted everywhere, and proven so before anything works on it offline. Services in mount
+    namespaces of their own (systemd's resolved, logind, udev...) keep a copy of a mount made before they started,
+    which an unmount here does not reach; the filesystem stays live under them. So each copy is unmounted in its
+    namespace too, and the loop device, which detaches with the last mount, must be gone."""
+    majmin = device(mnt)
     rc, out = run(['umount', mnt], check=False)
     if rc:
         raise Failed(f'umount {mnt} failed ({rc}): {out[-200:]}; {_who_holds(mnt)}')
+    for pid, target in mounted_elsewhere(majmin):
+        run(['nsenter', '-t', pid, '-m', 'umount', target], check=False)
+    for _ in range(20):
+        if not loop_device(img):
+            return
+        sleep(0.5)
+    left = ', '.join(f'{t} (pid {p})' for p, t in mounted_elsewhere(majmin))
+    raise Failed(f'{img} is still in use after unmounting it: {left or "its loop device stays attached"}')
+
+
+def device(path: str) -> str:
+    """'major:minor' of the filesystem holding `path`, as /proc/<pid>/mountinfo names it."""
+    dev = os.stat(path).st_dev
+    return f'{os.major(dev)}:{os.minor(dev)}'
+
+
+def mounted_elsewhere(majmin: str, proc: str = '/proc') -> list[tuple[str, str]]:
+    """(pid, mount point) of each mount of the device `majmin` in another mount namespace, one process per namespace,
+    deepest mount points first (bind mounts of folders on it too)."""
+    seen: set[str] = set()
+    out: list[tuple[str, str]] = []
+    for pid in sorted((p for p in os.listdir(proc) if p.isdigit()), key=int):
+        try:
+            ns = os.readlink(f'{proc}/{pid}/ns/mnt')
+            with open(f'{proc}/{pid}/mountinfo') as f:
+                info = f.read().splitlines()
+        except OSError:
+            continue
+        if ns in seen:
+            continue
+        seen.add(ns)
+        targets = [cols[4] for cols in (line.split() for line in info) if len(cols) > 4 and cols[2] == majmin]
+        out += [(pid, t) for t in sorted(targets, key=lambda t: -t.count('/'))]
+    return out
 
 
 def _who_holds(mnt: str) -> str:
@@ -403,7 +442,7 @@ def _shrink(cfg: Cluster, u: Unit, want: int, sleep: Callable[[float], None] = t
             held = _holders(mnt)  # just those containers (the hub), not their whole stack: the edge and gate stay up
             if held:
                 run(['docker', 'stop', *held])
-            _unmount(mnt)  # fails while anything still holds a file there, before anything changed
+            _unmount(mnt, img, sleep)  # fails while anything still holds a file there, before anything changed
         rc, out = run(['e2fsck', '-f', '-p', img], check=False)
         if rc >= 4:
             raise Failed(f'{img} needs a manual e2fsck: {out[-300:]}')
