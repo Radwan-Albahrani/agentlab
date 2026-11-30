@@ -19,6 +19,16 @@ def units(cfg: Json) -> list[tuple[str, str]]:
     return [(f'{data}/disks/{os.path.basename(m)}.img', m) for m in mounts]
 
 
+def options(image: str) -> str:
+    """Mount options as cli/agentlab/disks.py's MOUNT_OPTIONS: btrfs compressed (its module loaded first: WSL's
+    kernel has it as a module)."""
+    p = subprocess.run(['blkid', '-o', 'value', '-s', 'TYPE', image], capture_output=True, text=True, check=False)
+    if p.stdout.strip() == 'btrfs':
+        subprocess.run(['modprobe', 'btrfs'], capture_output=True, check=False)
+        return 'loop,noatime,compress=zstd:1'
+    return 'loop,noatime'
+
+
 def main() -> int:
     try:
         with open(PATH) as f:
@@ -39,7 +49,7 @@ def main() -> int:
             failed += 1
             continue
         os.makedirs(mount, exist_ok=True)
-        p = subprocess.run(['mount', '-o', 'loop,noatime', image, mount], capture_output=True, text=True, check=False)
+        p = subprocess.run(['mount', '-o', options(image), image, mount], capture_output=True, text=True, check=False)
         print(f'mounted {image} at {mount}' if p.returncode == 0 else f'{image}: {p.stderr.strip()}')
         failed += p.returncode != 0
     return 1 if failed else 0

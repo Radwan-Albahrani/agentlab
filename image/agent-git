@@ -1,0 +1,10 @@
+#!/bin/bash
+# The git shim (/usr/local/lib/agent-shims/git): `git [-C <dir>] worktree add ...` goes to agent-git-worktree, which
+# clones the worktree on a disk that can; every other git command is the real git, untouched.
+clone=${AGENT_GIT_WORKTREE:-/usr/local/bin/agent-git-worktree} real=${AGENT_REAL_GIT:-/usr/local/bin/git}
+args=("$@") dir=''
+if [ "${1:-}" = -C ] && [ $# -ge 2 ]; then dir=$2; args=("${@:3}"); fi
+if [ "${args[0]:-}" = worktree ] && [ "${args[1]:-}" = add ]; then
+  cd "${dir:-.}" && exec "${clone}" add "${args[@]:2}"
+fi
+exec "${real}" "$@"

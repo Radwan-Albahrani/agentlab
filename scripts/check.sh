@@ -52,8 +52,8 @@ part_companion() {  # mypy first: every function in the bot is typed (companion/
   py companion 'cd companion && pip install -q -r tests/requirements.txt && mypy --cache-dir /tmp/mypy  # the repo is read-only here
     python -m pytest -q -p no:cacheprovider tests 2>&1 | tail -3'
 }
-part_image() {  # gcc for the emulator's non-dumpable preload; mypy for the T3 database readers (image/mypy.ini)
-  py image 'apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends gcc libc6-dev >/dev/null
+part_image() {  # gcc for the emulator's non-dumpable preload; git for cloned worktrees; mypy for the T3 database readers
+  py image 'apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends gcc libc6-dev git >/dev/null
     pip install -q pytest==8.3.4 SQLAlchemy==2.1.9 '"$MYPY"'
     (cd image && mypy --cache-dir /tmp/mypy && mypy --cache-dir /tmp/mypy agent-t3)
     python -m pytest -q -p no:cacheprovider image/tests 2>&1 | tail -3'
@@ -62,6 +62,7 @@ part_shell() {
   docker run --rm -v "$REPO:/repo:ro" -w /repo "$SHELLCHECK" sh -c \
     'shellcheck -x -P SCRIPTDIR host/install/*.sh scripts/check.sh hub/test.sh image/build.sh image/entrypoint.sh image/tools.sh image/adb \
        image/agent-terminal image/agent-dockerd image/agent-dockerd-root image/android-emulator image/browser-idle-reaper image/chrome-on-demand image/agent-teamclaude image/throttle/shim \
+       image/agent-worktree-remove image/agent-git \
      && echo "shellcheck ok"' || failed+=(shell)
 }
 part_hub() { "$REPO/hub/test.sh" check || failed+=(hub); }

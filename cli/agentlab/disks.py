@@ -1,5 +1,7 @@
-"""Agent storage ([storage] mode): a shared folder or pool image, or one sparse ext4 image per person, grown live or
-shrunk offline (its agents stop for the minute it takes) to the size the config asks for."""
+"""Agent storage ([storage] mode): a shared folder or pool image, or one sparse image per person, kept at the size the
+config asks for. Its filesystem ([storage] filesystem) is btrfs, compressed (zstd) and grown or shrunk live; an image
+still on ext4 grows live but shrinks offline (its agents stop for the minute it takes), and is converted to btrfs once
+(its agents stop for that too). btrfs lets the agents clone a worktree in place of checking one out (image/agent-git)."""
 
 import functools
 import os
@@ -10,12 +12,13 @@ from collections.abc import Callable, Collection, Iterable
 from typing import TypedDict
 
 from . import deploy
-from .config import AgentCfg, Cluster, person
+from .config import AgentCfg, Cluster, Filesystem, person
 from .util import AGENT_UID, Failed, Plan, run, size_bytes, warn
 
 SUBDIRS = ('home', 'workspace', 'linuxbrew')
 HEADROOM = 1.1  # a disk shrinks only to where its data leaves this much room
 STOP_WAIT_S = 180  # Coolify stops a service asynchronously
+MOUNT_OPTIONS: dict[str, str] = {'ext4': 'loop,noatime', 'btrfs': 'loop,noatime,compress=zstd:1'}
 
 
 class Unit(TypedDict):
@@ -104,7 +107,7 @@ def _stacks(cfg: Cluster, agents: Iterable[AgentCfg]) -> list[str]:
 
 
 def label(name: str) -> str:
-    return f'al-{name}'[:16]  # ext4 labels hold 16 bytes
+    return f'al-{name}'[:16]  # ext4 labels hold 16 bytes (btrfs more: the same label either way)
 
 
 def loop_device(img: str) -> str | None:
@@ -112,9 +115,18 @@ def loop_device(img: str) -> str | None:
     return out.split(':', 1)[0] if out else None
 
 
-def has_filesystem(img: str) -> bool:
+def fs_type(img: str) -> str:
+    """The image's filesystem: 'btrfs', 'ext4', or '' for none."""
     rc, out = run(['blkid', '-o', 'value', '-s', 'TYPE', img], check=False)
-    return rc == 0 and bool(out.strip())
+    return out.strip() if rc == 0 else ''
+
+
+def has_filesystem(img: str) -> bool:
+    return bool(fs_type(img))
+
+
+def mount_options(img: str) -> str:
+    return MOUNT_OPTIONS.get(fs_type(img), MOUNT_OPTIONS['ext4'])
 
 
 def mounted_from(mnt: str) -> str:
@@ -128,7 +140,12 @@ def ensure_unit(cfg: Cluster, u: Unit, plan: Plan) -> None:
         if os.path.ismount(mnt):
             warn(f'{mnt} is already a mount but {img} does not exist; leaving it alone')
             return
-        plan.do(f'create the {u["size"]} {u["name"]} disk ({img})', fn=lambda: _create(img, want, u['name']))
+        fs = cfg['storage']['filesystem']
+        plan.do(f'create the {u["size"]} {u["name"]} disk ({img}, {fs})', fn=lambda: _create(img, want, u['name'], fs))
+    elif fs_type(img) == 'ext4' and cfg['storage']['filesystem'] == 'btrfs' and not os.path.exists(undo_file(img)):
+        stops = f' (stops {", ".join(u["stacks"])} while it converts)' if u['stacks'] else ''
+        plan.do(f'convert the {u["name"]} disk to btrfs{stops}', fn=lambda: _convert(cfg, u))
+        return  # resized, if asked, on the next apply: on btrfs, live
     elif os.path.exists(undo_file(img)):
         if os.path.ismount(mnt):
             warn(f'{undo_file(img)} is left from a shrink, but {mnt} is mounted; leaving both alone')
@@ -160,23 +177,28 @@ def ensure(cfg: Cluster, plan: Plan) -> None:
                 plan.do(f'create {path}', fn=functools.partial(_owned_dir, path))
 
 
-def _create(img: str, size: int, name: str) -> None:
+def _create(img: str, size: int, name: str, filesystem: Filesystem) -> None:
     os.makedirs(os.path.dirname(img), exist_ok=True)
     if os.path.exists(img) and has_filesystem(img):
         raise Failed(f'{img} already holds a filesystem; refusing to format it')
     with open(img, 'wb') as f:
         f.truncate(size)
-    run(['mkfs.ext4', '-q', '-m', '0', '-L', label(name), img])
+    if filesystem == 'btrfs':
+        run(['mkfs.btrfs', '-q', '-L', label(name), img])
+    else:
+        run(['mkfs.ext4', '-q', '-m', '0', '-L', label(name), img])
 
 
 def _grow(img: str, mnt: str, size: int) -> None:
+    """A larger image, its filesystem grown into it: live when mounted (a btrfs image not mounted grows when it is)."""
+    btrfs = fs_type(img) == 'btrfs'
     with open(img, 'r+b') as f:
         f.truncate(size)
     dev = loop_device(img) if os.path.ismount(mnt) else None
     if dev:
         run(['losetup', '-c', dev])
-        run(['resize2fs', dev])
-    else:
+        run(['btrfs', 'filesystem', 'resize', 'max', mnt] if btrfs else ['resize2fs', dev])
+    elif not btrfs:
         run(['e2fsck', '-f', '-p', img], check=False)
         run(['resize2fs', img])
 
@@ -195,6 +217,16 @@ def shrink(cfg: Cluster, u: Unit, have: int, want: int, plan: Plan) -> None:
             warn(
                 f'{u["name"]} disk holds {use["used"] / 2**30:.0f} GiB, so it stays {have // 2**30} GiB, not {u["size"]}'
             )
+        return
+    if fs_type(u['image']) == 'btrfs':  # live: nobody stops, and a shrink that won't fit changes nothing
+        if target > want:
+            warn(
+                f'{u["name"]} disk holds {use["used"] / 2**30:.0f} GiB, so it shrinks to {target // 2**30} GiB, not {u["size"]}'
+            )
+        plan.do(
+            f'shrink the {u["name"]} disk {have // 2**30} -> {target // 2**30} GiB (live)',
+            fn=lambda: _shrink_live(u, target),
+        )
         return
     busy = [a['id'] for a in cfg['agents'] if f'agentlab-agent-{a["id"]}' in u['stacks'] and deploy.agent_busy(cfg, a)]
     if busy:
@@ -217,6 +249,78 @@ def shrink(cfg: Cluster, u: Unit, have: int, want: int, plan: Plan) -> None:
         f'shrink the {u["name"]} disk {have // 2**30} -> {target // 2**30} GiB{stops}',
         fn=lambda: _shrink(cfg, u, target),
     )
+
+
+def _shrink_live(u: Unit, want: int) -> None:
+    """A btrfs disk shrunk while mounted and in use: btrfs moves the data out of the cut-off end (refusing, with
+    nothing changed, when it won't fit), then the image is cut to match."""
+    img, mnt = u['image'], u['mount']
+    dev = loop_device(img)
+    if not dev or not os.path.ismount(mnt):
+        raise Failed(f'{u["name"]} disk is not mounted; it shrinks live on an apply once it is')
+    rc, out = run(['btrfs', 'filesystem', 'resize', str(want), mnt], check=False)
+    if rc:
+        raise Failed(f'{u["name"]} disk was not shrunk (its data is as it was): {out[-300:]}')
+    with open(img, 'r+b') as f:
+        f.truncate(want)  # the filesystem ends here now
+    run(['losetup', '-c', dev])
+
+
+def _convert(cfg: Cluster, u: Unit, sleep: Callable[[float], None] = time.sleep) -> None:
+    """ext4 -> btrfs in place (btrfs-convert), with what uses the disk stopped: e2fsck first, then the conversion,
+    whose saved copy of the ext4 layout goes at once (no way back, by choice), then everything is brought back and the
+    data already there is compressed while it runs. A failed conversion leaves the ext4 filesystem as it was."""
+    img, mnt, quiet = u['image'], u['mount'], Plan(False)
+    running = [s for s in u['stacks'] if any(c['state'] == 'running' for c in deploy.stack_containers(cfg, s))]
+    was_mounted = os.path.ismount(mnt)
+    held: list[str] = []
+    try:
+        for s in running:
+            deploy.stop(cfg, s, quiet)
+        _wait_stopped(cfg, running, sleep)
+        if was_mounted:
+            held = _holders(mnt)
+            if held:
+                run(['docker', 'stop', *held])
+            _unmount(mnt)
+        rc, out = run(['e2fsck', '-f', '-p', img], check=False)
+        if rc >= 4:
+            raise Failed(f'{img} needs a manual e2fsck: {out[-300:]}')
+        rc, out = run(['btrfs-convert', '-L', img], check=False, timeout=6 * 3600)
+        if rc or fs_type(img) != 'btrfs':
+            raise Failed(f'btrfs-convert did not finish: {out[-300:]}')
+    except Failed as e:
+        warn(f'{u["name"]} disk was not converted; it stays ext4 with its data as it was: {e}')
+    finally:
+        _bring_back(cfg, u, running, held, True, was_mounted, quiet)
+    if fs_type(img) == 'btrfs':
+        fstab_btrfs(img)
+    if fs_type(img) == 'btrfs' and os.path.ismount(mnt):
+        run(['btrfs', 'subvolume', 'delete', f'{mnt}/ext2_saved'], check=False)  # the ext4 layout kept for a roll back
+        run(['btrfs', 'filesystem', 'defragment', '-r', '-czstd', mnt], check=False, timeout=6 * 3600)  # compressed
+
+
+def fstab_btrfs(img: str, path: str = '/etc/fstab') -> None:
+    """A host that mounts the image from fstab (agentlab's own boot mount does not need it) mounts it as btrfs now,
+    compressed, with no boot-time fsck (btrfs checks itself); the next reboot would fail on its ext4 line."""
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines(keepends=True)
+    except OSError:
+        return
+    out = []
+    for line in lines:
+        cols = line.split()
+        if len(cols) >= 4 and not line.lstrip().startswith('#') and cols[0] == img and cols[2] == 'ext4':
+            opts = [o for o in cols[3].split(',') if not o.startswith('compress')] + ['compress=zstd:1']
+            out.append(f'{cols[0]}  {cols[1]}  btrfs  {",".join(opts)}  0  0\n')
+        else:
+            out.append(line)
+    if out != lines:
+        tmp = f'{path}.agentlab-tmp'
+        with open(tmp, 'w') as fh:
+            fh.writelines(out)
+        os.replace(tmp, path)
 
 
 def _wait_stopped(cfg: Cluster, stacks: list[str], sleep: Callable[[float], None] = time.sleep) -> None:
@@ -343,7 +447,7 @@ def _bring_back(
     not at all after a failed roll back (that disk waits for a person)."""
     img, mnt = u['image'], u['mount']
     if intact and was_mounted and not os.path.ismount(mnt):
-        rc, out = run(['mount', '-o', 'loop,noatime', img, mnt], check=False)
+        rc, out = run(['mount', '-o', mount_options(img), img, mnt], check=False)
         if rc:
             warn(f'{u["name"]} disk could not be mounted again: {out[-300:]}')
     if held:
@@ -391,7 +495,11 @@ def _mount(img: str, mnt: str) -> None:
     os.makedirs(mnt, exist_ok=True)
     if os.listdir(mnt):
         raise Failed(f'{mnt} is not empty but its disk is not mounted there; move its contents aside first')
-    run(['mount', '-o', 'loop,noatime', img, mnt])
+    if fs_type(img) == 'btrfs':
+        run(['modprobe', 'btrfs'], check=False)  # a module in WSL's kernel, loaded on first use
+    run(['mount', '-o', mount_options(img), img, mnt])
+    if fs_type(img) == 'btrfs':
+        run(['btrfs', 'filesystem', 'resize', 'max', mnt])  # takes up an image grown while it was not mounted
 
 
 def _owned_dir(path: str) -> None:

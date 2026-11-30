@@ -279,8 +279,8 @@ def tidy(data: str, agent: cluster.Agent) -> tuple[list[str], int]:
     verb = 'would remove' if DRY else 'removed'
     turbo, freed = _clear(turbo_entries(root, days=0 if full else TURBO_DAYS))
     if turbo:
-        age = 'all of them while storage fills' if full else f'{TURBO_DAYS} days old or more'
-        lines.append(f'{agent_id}: {verb} {len(turbo)} Turborepo cache entries ({freed / 1e9:.1f} GB, {age})')
+        kept = 'all of them while storage fills' if full else f'{TURBO_DAYS} days old or more'
+        lines.append(f'{agent_id}: {verb} {len(turbo)} Turborepo cache entries ({freed / 1e9:.1f} GB, {kept})')
     days = TRANSCRIPT_FULL_DAYS if full else TRANSCRIPT_DAYS
     talk, freed = _clear(old_transcripts(root, days=days))
     if talk:

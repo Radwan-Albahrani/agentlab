@@ -5,7 +5,7 @@ import json
 import os
 import re
 import tomllib
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict, get_args
 
 from .util import Failed, gb, load_json, size_bytes, warn
 
@@ -15,6 +15,7 @@ Ingress = Literal['cloudflared', 'tailscale', 'public', 'loopback']
 Deploy = Literal['coolify', 'compose']
 Isolation = Literal['sysbox', 'unconfined']
 StorageMode = Literal['shared', 'per-person']
+Filesystem = Literal['btrfs', 'ext4']  # an agent disk image's (disks.py): btrfs clones worktrees and resizes live
 CompanionKind = Literal['slack']
 
 
@@ -98,6 +99,7 @@ class StorageCfg(TypedDict):
     pool_image: str
     person_size: str
     host_reserve: str
+    filesystem: Filesystem
 
 
 class Throttle(TypedDict):
@@ -274,6 +276,7 @@ SCHEMA: dict[str, dict[str, Any]] = {  # section -> {key: default}; None = requi
         'person_size': '80G',
         'person_sizes': {},
         'host_reserve': '15%',
+        'filesystem': 'btrfs',
     },
     'limits': {'total_memory': '96g', 'host_reserve': '15%', 'throttle_io_psi_max': 25},
     'android': {'enabled': False, 'system_image': 'system-images;android-35;google_apis;x86_64'},
@@ -454,6 +457,9 @@ def _storage(raw: Json, problems: list[str]) -> Json:
     if s['mode'] not in ('shared', 'per-person'):
         problems.append('[storage] mode must be "shared" or "per-person"')
         s['mode'] = 'shared'
+    if s['filesystem'] not in get_args(Filesystem):
+        problems.append('[storage] filesystem must be "btrfs" or "ext4"')
+        s['filesystem'] = 'btrfs'
     if s['pool_size']:
         s['pool_size'] = _size(s['pool_size'], '[storage] pool_size', problems)
     if str(s['person_size']).lower() == 'auto':
@@ -860,6 +866,7 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
             'pool_image': storage['pool_image'] or f'{c["data"]}/disks/pool.img',
             'person_size': storage['person_size'],
             'host_reserve': str(storage['host_reserve']),
+            'filesystem': storage['filesystem'],
         },
         'limits': {
             'total_memory': total,

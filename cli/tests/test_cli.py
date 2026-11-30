@@ -1444,7 +1444,7 @@ class DiskSizes(unittest.TestCase):
         self.assertIn('host_reserve', problems(storage__host_reserve='120%'))
         self.assertIn('host_reserve', problems(storage__host_reserve='lots'))
 
-    def plan_shrink(self, used_gib, have_gib, want_gib, busy=False, free_gib=500, mounted=True):
+    def plan_shrink(self, used_gib, have_gib, want_gib, busy=False, free_gib=500, mounted=True, fs='ext4'):
         cfg = self.per_person()
         u = disks.units(cfg)[0]
         plan = mock.Mock()
@@ -1452,6 +1452,7 @@ class DiskSizes(unittest.TestCase):
             mock.patch.object(disks.os.path, 'ismount', return_value=mounted),
             mock.patch.object(disks, 'usage', return_value={'used': used_gib * self.GIB, 'avail': free_gib * self.GIB}),
             mock.patch.object(disks.deploy, 'agent_busy', return_value=busy),
+            mock.patch.object(disks, 'fs_type', return_value=fs),
             mock.patch.object(disks, 'warn') as warned,
         ):
             disks.shrink(cfg, u, have_gib * self.GIB, want_gib * self.GIB, plan)
@@ -1512,6 +1513,7 @@ class DiskSizes(unittest.TestCase):
             mock.patch.object(disks, 'run', side_effect=run),
             mock.patch.object(disks.os.path, 'ismount', side_effect=lambda p: mounted[0]),
             mock.patch.object(disks, 'fs_bytes', return_value=4 << 20),
+            mock.patch.object(disks, 'fs_type', return_value='ext4'),
             mock.patch.object(
                 disks.deploy, 'stack_containers', side_effect=lambda *a: [{'state': next(states, 'exited')}]
             ),
@@ -1581,12 +1583,141 @@ class DiskSizes(unittest.TestCase):
             open(path, 'w').close()
         u = {'name': 'sara', 'image': img, 'mount': f'{tmp}/mnt', 'size': '1g', 'stacks': []}
         plan = mock.Mock()
-        with mock.patch.object(disks.os.path, 'ismount', return_value=False):
+        with (
+            mock.patch.object(disks.os.path, 'ismount', return_value=False),
+            mock.patch.object(disks, 'fs_type', return_value=''),
+        ):
             disks.ensure_unit(self.per_person(), u, plan)
         self.assertEqual(
             [c.args[0] for c in plan.do.call_args_list],
             ['roll back the interrupted shrink of the sara disk', 'mount the sara disk at ' + f'{tmp}/mnt'],
         )
+
+    def test_a_btrfs_disk_shrinks_live_with_nobody_stopped(self):
+        done, _ = self.plan_shrink(50, 110, 88, fs='btrfs', busy=True, free_gib=1)  # mid-turn, little host room: fine
+        self.assertEqual(done, ['shrink the sara-example-com disk 110 -> 88 GiB (live)'])
+        self.assertEqual(
+            self.plan_shrink(90, 110, 88, fs='btrfs')[0], ['shrink the sara-example-com disk 110 -> 99 GiB (live)']
+        )
+
+    def live(self, resize_rc=0):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        img = f'{tmp}/sara.img'
+        with open(img, 'wb') as f:
+            f.truncate(8 << 20)
+        calls = []
+
+        def run(cmd, check=True, **_):
+            calls.append(' '.join(cmd[:3]))
+            return (resize_rc if cmd[0] == 'btrfs' else 0), 'no space left' if resize_rc else ''
+
+        u = {'name': 'sara', 'image': img, 'mount': f'{tmp}/mnt', 'size': '4m', 'stacks': ['agentlab-agent-sara']}
+        with (
+            mock.patch.object(disks, 'run', side_effect=run),
+            mock.patch.object(disks, 'loop_device', return_value='/dev/loop9'),
+            mock.patch.object(disks.os.path, 'ismount', return_value=True),
+        ):
+            disks._shrink_live(u, 4 << 20)
+        return calls, os.path.getsize(img)
+
+    def test_a_live_shrink_cuts_the_image_only_after_btrfs_moved_the_data(self):
+        self.assertEqual(self.live(), (['btrfs filesystem resize', 'losetup -c /dev/loop9'], 4 << 20))
+        with self.assertRaisesRegex(util.Failed, 'not shrunk .*no space left'):
+            self.live(resize_rc=1)
+
+    def ensure(self, fs, filesystem='btrfs'):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        img = f'{tmp}/sara.img'
+        with open(img, 'wb') as f:
+            f.truncate(1 << 30)
+        u = {'name': 'sara', 'image': img, 'mount': f'{tmp}/mnt', 'size': '1g', 'stacks': ['agentlab-agent-sara']}
+        plan = mock.Mock()
+        with (
+            mock.patch.object(disks.os.path, 'ismount', return_value=False),
+            mock.patch.object(disks, 'fs_type', return_value=fs),
+        ):
+            disks.ensure_unit(self.per_person(filesystem=filesystem), u, plan)
+        return [c.args[0] for c in plan.do.call_args_list]
+
+    def test_an_ext4_disk_is_converted_to_btrfs_once_and_only_when_asked(self):
+        self.assertEqual(
+            self.ensure('ext4'), ['convert the sara disk to btrfs (stops agentlab-agent-sara while it converts)']
+        )
+        (mount,) = self.ensure('btrfs')  # already btrfs: only mounted
+        self.assertTrue(mount.startswith('mount the sara disk at '))
+        self.assertNotIn('convert', ' '.join(self.ensure('ext4', filesystem='ext4')))  # ext4 asked for: left as it is
+
+    def convert(self, convert_rc=0):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        img = f'{tmp}/sara.img'
+        open(img, 'w').close()
+        u = {'name': 'sara', 'image': img, 'mount': f'{tmp}/mnt', 'size': '1g', 'stacks': ['agentlab-agent-sara']}
+        mounted, calls, fs = [True], [], ['ext4']
+        states = iter(['running', 'running', 'exited'])
+
+        def run(cmd, check=True, **_):
+            name = ' '.join(cmd[:2]) if cmd[0] in ('docker', 'btrfs') else cmd[0]
+            calls.append(name)
+            if name == 'btrfs-convert' and not convert_rc:
+                fs[0] = 'btrfs'
+            if name in ('umount', 'mount'):
+                mounted[0] = name == 'mount'
+            return (convert_rc if name == 'btrfs-convert' else 0), ''
+
+        with (
+            mock.patch.object(disks, 'run', side_effect=run),
+            mock.patch.object(disks, 'fs_type', side_effect=lambda _img: fs[0]),
+            mock.patch.object(disks.os.path, 'ismount', side_effect=lambda p: mounted[0]),
+            mock.patch.object(
+                disks.deploy, 'stack_containers', side_effect=lambda *a: [{'state': next(states, 'exited')}]
+            ),
+            mock.patch.object(disks.deploy, 'stop', side_effect=lambda *a: calls.append('stop')),
+            mock.patch.object(disks.deploy, 'start', side_effect=lambda *a: calls.append('start')),
+            mock.patch.object(disks, 'fstab_btrfs'),
+            mock.patch.object(disks, 'warn') as warned,
+        ):
+            disks._convert(self.per_person(), u, sleep=lambda s: None)
+        return calls, fs[0], [w.args[0] for w in warned.call_args_list]
+
+    def test_conversion_stops_converts_drops_the_ext4_copy_and_compresses_after_the_restart(self):
+        calls, fs, warned = self.convert()
+        self.assertEqual(
+            calls,
+            ['stop', 'docker ps', 'umount', 'e2fsck', 'btrfs-convert', 'mount', 'start',
+             'btrfs subvolume', 'btrfs filesystem'],
+        )  # fmt: skip
+        self.assertEqual((fs, warned), ('btrfs', []))
+
+    def test_a_failed_conversion_leaves_ext4_mounted_and_running(self):
+        calls, fs, warned = self.convert(convert_rc=1)
+        self.assertEqual(calls[-2:], ['mount', 'start'])
+        self.assertEqual(fs, 'ext4')
+        self.assertIn('stays ext4', warned[0])
+
+    def test_a_converted_image_mounted_from_fstab_boots_as_btrfs(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        with open(f'{tmp}/fstab', 'w') as f:
+            f.write('# /opt/homelab/agents-pool.img x ext4\nUUID=1 / ext4 defaults 0 1\n')
+            f.write('/opt/homelab/agents-pool.img  /opt/homelab/agents  ext4  loop,noatime,nofail  0  2\n')
+        disks.fstab_btrfs('/opt/homelab/agents-pool.img', f'{tmp}/fstab')
+        with open(f'{tmp}/fstab') as f:
+            lines = f.read().splitlines()
+        self.assertEqual(
+            lines[:2], ['# /opt/homelab/agents-pool.img x ext4', 'UUID=1 / ext4 defaults 0 1']
+        )  # untouched
+        self.assertEqual(
+            lines[2],
+            '/opt/homelab/agents-pool.img  /opt/homelab/agents  btrfs  loop,noatime,nofail,compress=zstd:1  0  0',
+        )
+
+    def test_new_disks_are_btrfs_and_the_filesystem_is_checked(self):
+        calls = []
+        with mock.patch.object(disks, 'run', side_effect=lambda cmd, **_: calls.append(cmd[0]) or (1, '')):
+            tmp = self.enterContext(tempfile.TemporaryDirectory())
+            disks._create(f'{tmp}/new.img', 1 << 20, 'sara', 'btrfs')
+        self.assertEqual(calls, ['mkfs.btrfs'])  # a new image: nothing to check before formatting
+        self.assertEqual(resolve()['storage']['filesystem'], 'btrfs')
+        self.assertIn('[storage] filesystem', problems(storage__filesystem='zfs'))
 
 
 class Privileges(unittest.TestCase):

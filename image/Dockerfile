@@ -1,3 +1,12 @@
+# A current git, built here: Debian ships 2.39 and the git project publishes source only. 2.48+ links worktrees by
+# relative paths, so git run on a repository from another path (the host's) never takes its worktrees for gone.
+FROM node:26.13.1-bookworm AS git
+ARG GIT_VERSION=2.50.1
+RUN apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev \
+ && curl -fsSL "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" | tar -xJ -C /tmp \
+ && make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 \
+      DESTDIR=/out install >/dev/null
+
 # Node >= 24.22.1 carries the CA list without the distrusted emSign root (see the CA step below).
 FROM node:26.13.1-bookworm
 
@@ -73,6 +82,12 @@ COPY --chmod=755 agent-config agent-terminal agent-janitor browser-idle-reaper b
 COPY --chmod=755 agent-dockerd-root /usr/local/sbin/
 # T3 chats delegate to T3 child threads (tracked and shown in T3), not built-in subagents
 COPY --chmod=755 use-t3-threads /usr/local/bin/
+# The current git (built above) ahead of Debian's, linking worktrees by relative paths; its shim, first on PATH, sends
+# `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).
+COPY --from=git /out/usr/local/ /usr/local/
+RUN git config --system worktree.useRelativePaths true && git --version
+COPY --chmod=755 agent-git-worktree /usr/local/bin/
+COPY --chmod=755 agent-git /usr/local/lib/agent-shims/git
 COPY --chmod=644 claude-managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chmod=644 profile.sh /etc/profile.d/zz-agent.sh
 COPY --chmod=644 playwright-mcp.json agent-instructions.md load-env.sh tools.sh /etc/agent/

@@ -7,6 +7,7 @@ import re
 import time
 
 SHIMS = '/usr/local/lib/agent-shims'
+OWN = {'git'}  # shims of other parts of the image (agent-git, for cloned worktrees): never strays
 SHIM = '/usr/local/lib/agent-throttle/shim'
 HOME = os.path.expanduser('~')
 TOOL_DIRS = [
@@ -46,7 +47,7 @@ def sync(tools):
                 os.symlink('../agent-throttle/shim', link)
         elif os.path.lexists(link):
             os.remove(link)
-    for stray in set(os.listdir(SHIMS)) - tools:
+    for stray in set(os.listdir(SHIMS)) - tools - OWN:
         os.remove(os.path.join(SHIMS, stray))
 
 
