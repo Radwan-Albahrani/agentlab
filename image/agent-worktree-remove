@@ -1,23 +1,35 @@
 #!/bin/bash
 # Removes the worktrees named on stdin (agent-side paths), as the agent. Unsaved work (uncommitted changes, commits on
 # no remote) is kept as refs/agentlab/removed/<name> in the main repository first, once untouched NOTICE_DAYS (0: at
-# once); a worktree without a commit has nothing to keep. DISCARD=1 keeps nothing (a finished PR review's checkouts:
-# they only read the code). DRY=1 only lists. Used by the host's janitor and the companion bridge's release
-# (accounts/bridge.py).
+# once); a worktree without a commit has nothing to keep; one its repository forgot (a lost .git/worktrees entry) has
+# its files saved there as a commit, then goes. DISCARD=1 keeps nothing (a finished PR review's checkouts: they only
+# read the code). DRY=1 only lists. Used by the host's janitor and the companion bridge's release (accounts/bridge.py).
 NOTICE_DAYS=${NOTICE_DAYS:-3}
 WORKTREES=${WORKTREES:-/workspace/worktrees}  # a broken worktree's folder is deleted only under here
 removed="" kept="" n=0 now=$(date +%s)
 while read -r wt; do
   [ -e "${wt}/.git" ] || continue
   name=${wt#"${WORKTREES}"/}
-  if ! git -C "${wt}" rev-parse --git-dir >/dev/null 2>&1; then  # its repository forgot it: git can save nothing
+  if ! git -C "${wt}" rev-parse --git-dir >/dev/null 2>&1; then  # its repository forgot it (its .git/worktrees entry)
     case "${wt}" in "${WORKTREES}"/*) ;; *) kept+=" ${name} (broken, outside ${WORKTREES})"; continue ;; esac
-    last=$(find "${wt}" \( -name node_modules -o -name .git \) -prune -o -type f -printf '%T@\n' 2>/dev/null | sort -n | tail -1)
-    last=${last:-0}; due=$(( ${last%.*} + NOTICE_DAYS * 86400 ))
-    if [ -z "${DISCARD}" ] && [ "${now}" -lt "${due}" ]; then
-      kept+=" ${name} (broken: its repository forgot it; removed $(date -d "@${due}" +%b-%d) if untouched)"; continue
+    if [ -n "${DRY}" ]; then removed+=" ${name} (broken: would save its files first)"; n=$((n + 1)); continue; fi
+    gitdir=$(sed -n 's/^gitdir: //p' "${wt}/.git")
+    common=${gitdir%/worktrees/*}  # the repository's .git, which still has every object
+    ref="refs/agentlab/removed/${name//\//-}"
+    if [ -z "${DISCARD}" ]; then  # its files, as they are, as a commit: nothing it held is lost
+      scratch=$(mktemp -d) index=${scratch}/index  # git makes the index itself (an empty file is no index)
+      snap=$(GIT_INDEX_FILE=${index} git -C "${wt}" --git-dir="${common}" --work-tree=. add -A -- . ':!node_modules' 2>/dev/null \
+        && tree=$(GIT_INDEX_FILE=${index} git --git-dir="${common}" write-tree) \
+        && git --git-dir="${common}" -c user.name=agentlab -c user.email=agentlab@localhost \
+             commit-tree "${tree}" -m "agentlab: the files of ${name}, whose worktree entry was lost")
+      rm -rf "${scratch}"
+      if [ -z "${snap}" ] || ! git --git-dir="${common}" update-ref "${ref}" "${snap}"; then
+        kept+=" ${name} (broken, and its files could not be saved)"; continue
+      fi
     fi
-    if [ -n "${DRY}" ] || rm -rf "${wt}"; then removed+=" ${name} (broken: its repository forgot it)"; n=$((n + 1))
+    saved=": its files saved as ${ref}"
+    [ -n "${DISCARD}" ] && saved=""
+    if rm -rf "${wt}"; then removed+=" ${name} (broken${saved})"; n=$((n + 1))
     else kept+=" ${name} (could not delete it)"; fi
     continue
   fi

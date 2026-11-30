@@ -3,6 +3,7 @@
 export NPM_CONFIG_PREFIX=${HOME}/.npm-global
 export BUN_INSTALL_CACHE_DIR=/workspace/.cache/bun-install NPM_CONFIG_STORE_DIR=/workspace/.cache/pnpm-store
 export BUN_INSTALL=${HOME}/.bun
+export PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu UV_TORCH_BACKEND=cpu  # no GPU: PyTorch's CPU build
 export PATH="${HOME}/.local/bin:${HOME}/.bun/bin:${HOME}/.npm-global/bin:${PATH}"
 export DISPLAY=:99
 export XDG_RUNTIME_DIR=/run/user/1000

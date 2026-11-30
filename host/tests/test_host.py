@@ -502,11 +502,11 @@ class Dedupe(unittest.TestCase):
         b = self.put('worktrees/app/t3-2/node_modules/react/index.js', big)
         c = self.put('app/packages/ui/node_modules/react/index.js', big)
         other = self.put('worktrees/app/t3-2/node_modules/vue/index.js', b'y' * 8192)
-        linked, freed = dedupe(self.ws)
+        linked, freed = dedupe([self.ws])
         self.assertEqual((linked, freed), (2, 2 * 8192))
         self.assertEqual(len({os.stat(p).st_ino for p in (a, b, c)}), 1)
         self.assertNotEqual(os.stat(other).st_ino, os.stat(a).st_ino)
-        self.assertEqual(dedupe(self.ws), (0, 0))
+        self.assertEqual(dedupe([self.ws]), (0, 0))
 
     def test_source_files_fresh_installs_and_dry_runs_are_left_alone(self):
         big = b'z' * 8192
@@ -516,10 +516,58 @@ class Dedupe(unittest.TestCase):
             self.put('worktrees/app/t3-2/node_modules/x/a.js', big, age=10),
         ]
         old = [self.put('a/node_modules/y/b.js', big + b'1'), self.put('b/node_modules/y/b.js', big + b'1')]
-        self.assertEqual(dedupe(self.ws, dry=True), (1, 8193))
+        self.assertEqual(dedupe([self.ws], dry=True), (1, 8193))
         for pair in (src, new):
             self.assertNotEqual(os.stat(pair[0]).st_ino, os.stat(pair[1]).st_ino)
         self.assertNotEqual(os.stat(old[0]).st_ino, os.stat(old[1]).st_ino)
+
+    def test_copies_in_home_and_bun_s_own_cache_share_with_the_workspace(self):
+        big = b'w' * 8192
+        ws = self.put('workspace/app/node_modules/next/dist/server.js', big)
+        copy = self.put('home/r3/w1/node_modules/next/dist/server.js', big)  # a chat's full copy of the repo
+        cache = self.put('home/.bun/install/cache/next@15.0.0/dist/server.js', big)
+        skipped = self.put('home/.claude/projects/x/node_modules/a.js', big)  # transcripts are never walked
+        linked, _ = dedupe([f'{self.ws}/workspace', f'{self.ws}/home'])
+        self.assertEqual(linked, 2)
+        self.assertEqual(len({os.stat(p).st_ino for p in (ws, copy, cache)}), 1)
+        self.assertNotEqual(os.stat(skipped).st_ino, os.stat(ws).st_ino)
+
+
+class BuildCachesAndTranscripts(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(dir=TMP)
+        self.now = time.time()
+
+    def put(self, rel, days):
+        p = f'{self.root}/{rel}'
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        _write(p, 'x' * 4096)
+        t = self.now - days * 86400
+        os.utime(p, (t, t))
+        return p
+
+    def test_old_turborepo_cache_entries_go_wherever_the_repo_is(self):
+        old = self.put('workspace/platform/.turbo/cache/abc.tar.zst', 5)
+        fresh = self.put('workspace/platform/.turbo/cache/def.tar.zst', 1)
+        copy = self.put('home/r3/w1/.turbo/cache/ghi.tar.zst', 4)
+        self.put('workspace/platform/node_modules/pkg/.turbo/cache/zzz.tar.zst', 9)  # a package's own: not ours
+        self.put('workspace/platform/.turbo/daemon/log.txt', 9)  # only the cache
+        self.assertEqual(sorted(janitor.turbo_entries(self.root, self.now)), sorted([old, copy]))
+        self.assertIn(fresh, janitor.turbo_entries(self.root, self.now, days=0))  # storage filling: every entry
+        with mock.patch.object(janitor, 'DRY', False):
+            gone, freed = janitor._clear(janitor.turbo_entries(self.root, self.now))
+        self.assertEqual(len(gone), 2)
+        self.assertGreater(freed, 0)
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(fresh))
+
+    def test_old_claude_and_codex_sessions_go_and_nothing_else_there(self):
+        claude = self.put('home/.claude/projects/-workspace/old.jsonl', 40)
+        codex = self.put('home/.codex/sessions/2026/10/01/rollout.jsonl', 40)
+        recent = self.put('home/.claude/projects/-workspace/new.jsonl', 3)
+        self.put('home/.claude/settings.json', 90)  # not a session
+        self.assertEqual(sorted(janitor.old_transcripts(self.root, self.now)), sorted([claude, codex]))
+        self.assertNotIn(recent, janitor.old_transcripts(self.root, self.now, days=janitor.TRANSCRIPT_FULL_DAYS))
 
 
 class Janitor(unittest.TestCase):
@@ -822,38 +870,41 @@ class WorktreeNotice(unittest.TestCase):
         self.assertIn(f'saved as {ref}', out)
         self.assertEqual(self.git('show', f'{ref}:notes.txt').stdout, 'stale')
 
-    def test_a_worktree_its_repository_forgot_goes_after_the_notice_only_under_the_worktrees_folder(self):
+    def test_a_worktree_its_repository_forgot_has_its_files_saved_then_goes_only_under_the_worktrees_folder(self):
         tmp = tempfile.mkdtemp(dir=TMP)
         self.old_date = f'{int(time.time())} +0000'
         self.repo = f'{tmp}/repo'
         subprocess.run(['git', 'init', '-q', self.repo], check=True)
-        self.git('commit', '-q', '--allow-empty', '-m', 'base')
-        trees = {name: f'{tmp}/wt/{name}' for name in ('old', 'fresh')}
-        for name, wt in trees.items():
-            self.git('worktree', 'add', '-q', '--detach', wt)
-            shutil.rmtree(f'{self.repo}/.git/worktrees/{name}')  # the repository forgets it
-            with open(f'{wt}/notes.txt', 'w') as f:
-                f.write(name)
-        old = time.time() - 5 * 86400
-        os.utime(f'{trees["old"]}/notes.txt', (old, old))
+        _write(f'{self.repo}/.gitignore', 'build/\n')
+        self.git('add', '.gitignore')
+        self.git('commit', '-q', '-m', 'base')
+        wt = f'{tmp}/wt/lost'
+        self.git('worktree', 'add', '-q', '--detach', wt)
+        shutil.rmtree(f'{self.repo}/.git/worktrees/lost')  # the repository forgets it (a prune from another path)
+        _write(f'{wt}/notes.txt', 'unsaved work')
+        os.makedirs(f'{wt}/build')
+        _write(f'{wt}/build/out.bin', 'rebuildable')
+        os.makedirs(f'{wt}/node_modules/x')
+        _write(f'{wt}/node_modules/x/i.js', 'dependency')
 
         def run(**env):
             return subprocess.run(
                 ['bash', REMOVE_WORKTREES],
-                input=''.join(f'{t}\n' for t in trees.values()),
-                env={**os.environ, 'NOTICE_DAYS': '3', 'DRY': '', **env},
+                input=f'{wt}\n',
+                env={**os.environ, 'DRY': '', **env},
                 capture_output=True,
                 text=True,
                 check=True,
             ).stdout
 
         self.assertIn('broken, outside', run())  # never deletes outside the worktrees folder
-        self.assertTrue(os.path.exists(trees['old']))
+        self.assertTrue(os.path.exists(wt))
         out = run(WORKTREES=f'{tmp}/wt')
-        self.assertIn('old (broken: its repository forgot it)', out)
-        self.assertIn('fresh (broken: its repository forgot it; removed ', out)
-        self.assertFalse(os.path.exists(trees['old']))
-        self.assertTrue(os.path.exists(trees['fresh']))
+        self.assertIn('lost (broken: its files saved as refs/agentlab/removed/lost)', out)
+        self.assertFalse(os.path.exists(wt))
+        saved = self.git('ls-tree', '-r', '--name-only', 'refs/agentlab/removed/lost').stdout.split()
+        self.assertEqual(sorted(saved), ['.gitignore', 'notes.txt'])  # not what .gitignore or node_modules hold
+        self.assertEqual(self.git('show', 'refs/agentlab/removed/lost:notes.txt').stdout, 'unsaved work')
 
     def test_discard_drops_a_worktree_at_once_and_keeps_nothing(self):
         tmp = tempfile.mkdtemp(dir=TMP)

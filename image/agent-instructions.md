@@ -60,6 +60,14 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
 - Other services (Linear, Sentry, PostHog, Notion, ...) are available as MCP tools once your owner
   connects them on the Accounts page. If a tool you need is missing, tell them which connector to add.
 
+### Disk space (one disk for all your work: keep it lean)
+- For parallel work on a repository, use worktrees (`git worktree add /workspace/worktrees/<repo>/<name> <branch>` from
+  the repository), never full copies or fresh clones: a copy brings its own `node_modules` and build caches (gigabytes
+  each). Remove the worktrees you made yourself when you are done (`git worktree remove`).
+- Run `git worktree prune` only from inside this container, never with the repository opened from another path.
+- This machine has no GPU: install PyTorch's CPU build (the default here; never `--index-url` a CUDA wheel index).
+- Delete what you no longer need from scratch folders in your home (renders, downloads, clones) when a task ends.
+
 ### Worktrees
 - A PR review's checkouts (its own and its workers') are deleted, with anything in them, the moment the review is done.
 - Any other finished chat's worktree is removed after a while. One with uncommitted changes or unpushed commits is kept

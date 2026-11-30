@@ -104,6 +104,9 @@ ENV HOME=/home/agent \
     # on the projects' own mount, so installs hardlink from the cache instead of copying into every worktree
     BUN_INSTALL_CACHE_DIR=/workspace/.cache/bun-install \
     NPM_CONFIG_STORE_DIR=/workspace/.cache/pnpm-store \
+    # no GPU here: PyTorch's CPU build (~0.2 GB) instead of the CUDA one (~5 GB with its nvidia and triton wheels)
+    PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu \
+    UV_TORCH_BACKEND=cpu \
     ANDROID_SDK_ROOT=/opt/android-sdk \
     ANDROID_HOME=/opt/android-sdk \
     ANDROID_AVD_HOME=/home/agent/.android/avd \

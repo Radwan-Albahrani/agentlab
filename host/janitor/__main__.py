@@ -1,5 +1,6 @@
 """Per-agent tidy: Docker leftovers (old unused volumes too), idle worktrees, rebuildable folders in scratch projects
-left alone for a week, shared package files, and caches when storage is full; DRY=1 only lists."""
+left alone for a week, old Turborepo cache entries, old agent transcripts, shared package files, and caches when
+storage is full; DRY=1 only lists."""
 
 import contextlib
 import json
@@ -18,6 +19,10 @@ CACHES_AT = 70
 NOTICE_DAYS = 3  # untouched this long, a worktree with unsaved work goes too (saved as a ref)
 SCRATCH_DAYS = 7  # untouched this long, a scratch project in the agent's home loses its rebuildable folders
 SCRATCH_FULL_DAYS = 2  # the same while its storage fills up (CACHES_AT): a weekly project reinstalls them then
+TURBO_DAYS = 3  # a Turborepo cache entry (.turbo/cache) this old goes; every entry while storage fills
+TRANSCRIPT_DAYS = 30  # Claude's and Codex's own session files this old go (T3 keeps each chat's record itself)
+TRANSCRIPT_FULL_DAYS = 14  # the same while storage fills
+TRANSCRIPTS = ('home/.claude/projects', 'home/.codex/sessions')  # under the agent's folder
 DRY = bool(os.environ.get('DRY'))
 
 DOCKER_PRUNE = """docker info >/dev/null 2>&1 || exit 0
@@ -157,8 +162,57 @@ def stale_builds(root: str, now: float | None = None, days: float = SCRATCH_DAYS
 
 def clear_builds(root: str, days: float = SCRATCH_DAYS) -> tuple[list[str], int]:
     """(removed, bytes) for stale_builds; DRY only counts."""
-    paths, freed = stale_builds(root, days=days), 0
+    return _clear(stale_builds(root, days=days))
+
+
+def turbo_entries(root: str, now: float | None = None, days: float = TURBO_DAYS, depth: int = 6) -> list[str]:
+    """Turborepo cache entries (.turbo/cache) written `days` ago or more, in the agent's repos, worktrees and copies
+    (workspace and home): Turborepo never prunes its own cache."""
+    now = now or time.time()
+    out = []
+    for top in (f'{root}/workspace', f'{root}/home'):
+        for d, dirs, _ in os.walk(top):
+            if d[len(top) :].count('/') >= depth:
+                dirs[:] = []
+                continue
+            cache = f'{d}/.turbo/cache'
+            if '.turbo' in dirs and os.path.isdir(cache) and not os.path.islink(f'{d}/.turbo'):
+                out += [f'{cache}/{n}' for n in sorted(os.listdir(cache)) if _older(f'{cache}/{n}', now, days)]
+            dirs[:] = [
+                x for x in dirs if x not in ('node_modules', '.git', '.turbo') and not os.path.islink(f'{d}/{x}')
+            ]
+    return out
+
+
+def old_transcripts(root: str, now: float | None = None, days: float = TRANSCRIPT_DAYS) -> list[str]:
+    """Claude's and Codex's session files not written for `days` (TRANSCRIPTS)."""
+    now = now or time.time()
+    out = []
+    for sub in TRANSCRIPTS:
+        for d, dirs, files in os.walk(f'{root}/{sub}'):
+            dirs[:] = [x for x in dirs if not os.path.islink(f'{d}/{x}')]
+            out += [f'{d}/{f}' for f in files if _older(f'{d}/{f}', now, days)]
+    return out
+
+
+def _older(path: str, now: float, days: float) -> bool:
+    try:
+        return now - os.lstat(path).st_mtime >= days * 86400
+    except OSError:
+        return False
+
+
+def _clear(paths: list[str]) -> tuple[list[str], int]:
+    """(paths, bytes freed) removing each (a folder with what is in it); DRY only counts."""
+    freed = 0
     for p in paths:
+        if os.path.islink(p) or not os.path.isdir(p):
+            with contextlib.suppress(OSError):
+                st = os.lstat(p)
+                freed += st.st_blocks * 512 if st.st_nlink == 1 else 0
+                if not DRY:
+                    os.remove(p)
+            continue
         freed += _size(p)
         if not DRY:
             shutil.rmtree(p, ignore_errors=True)
@@ -222,7 +276,18 @@ def tidy(data: str, agent: cluster.Agent) -> tuple[list[str], int]:
             f'{agent_id}: {"would remove" if DRY else "removed"} {len(gone)} node_modules/Python environment folders'
             f' ({freed / 1e9:.1f} GB) in scratch folders untouched {days} days: {", ".join(folders)}'
         )
-    n, saved = dedupe(f'{root}/workspace', dry=DRY)
+    verb = 'would remove' if DRY else 'removed'
+    turbo, freed = _clear(turbo_entries(root, days=0 if full else TURBO_DAYS))
+    if turbo:
+        age = 'all of them while storage fills' if full else f'{TURBO_DAYS} days old or more'
+        lines.append(f'{agent_id}: {verb} {len(turbo)} Turborepo cache entries ({freed / 1e9:.1f} GB, {age})')
+    days = TRANSCRIPT_FULL_DAYS if full else TRANSCRIPT_DAYS
+    talk, freed = _clear(old_transcripts(root, days=days))
+    if talk:
+        lines.append(
+            f'{agent_id}: {verb} {len(talk)} Claude/Codex session files untouched {days} days ({freed / 1e9:.1f} GB)'
+        )
+    n, saved = dedupe([f'{root}/workspace', f'{root}/home'], dry=DRY)
     if n:
         lines.append(
             f'{agent_id}: {"would share" if DRY else "shared"} {n} identical package files ({saved / 1e9:.1f} GB)'
