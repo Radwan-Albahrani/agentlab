@@ -108,6 +108,9 @@ def core_files(cfg: Cluster, plan: Plan) -> None:
         path = f'{cfg["data"]}/secrets/tinyauth-secret.txt'
         if not os.path.exists(path):
             plan.do('create the tinyauth session secret', fn=lambda: _secret_file(path, secrets.token_hex(16)))
+    bark = render.bark_password(cfg)
+    if cfg['bark']['port'] and not os.path.exists(bark):  # only the hub may push; phones register without it
+        plan.do("create the Bark server's push password", fn=lambda: _secret_file(bark, secrets.token_hex(24)))
     if config.private_network(cfg):
         tunnel_token_copy(cfg, plan)
     if config.private_https(cfg) and not cloudflare.gate_secret(cfg, 'key'):

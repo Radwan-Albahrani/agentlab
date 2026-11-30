@@ -106,6 +106,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     if notify.enabled():
-        notify.watcher = notify.Watcher(cluster.ids)
+        notify.watcher = notify.Watcher(cluster.ids, cluster.owner)
         notify.watcher.start()
     ThreadingHTTPServer(('0.0.0.0', PORT), Handler).serve_forever()

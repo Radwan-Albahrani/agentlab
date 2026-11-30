@@ -186,7 +186,7 @@ POST: list[Route] = [
     (r'/api/storage/(rescan|cleanup)', ('page.storage', 'storage.manage'), lambda m, b, host: actions.storage(m[0])),
     (r'/api/secrets/(save|create|delete|restore)', 'page.secrets', lambda m, b, host: actions.secret(m[0], b)),
     (
-        r'/api/notify/(test|mute|encrypt|minutes|enckey|key)',
+        r'/api/notify/(test|mute|encrypt|minutes|enckey|key|unlink)',
         'page.notifications',
         lambda m, b, host: actions.notification(m[0], b),
     ),

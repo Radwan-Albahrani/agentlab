@@ -267,12 +267,39 @@ class Scope(unittest.TestCase):
     def tearDown(self) -> None:
         scope.use(scope.ADMIN)
 
+    def test_everyone_links_their_own_iphone_and_sees_only_their_own_pushes(self) -> None:
+        notify.update('admin@example.com', device_key='adminkey')
+        as_person('sara@example.com')
+        page = screens.notifications()
+        self.assertEqual((page['person'], page['settings']['deviceKey'], page['agents']), ('sara@example.com', '', 2))
+        link, groups = routes.resolve(routes.POST, '/api/notify/key')
+        with (
+            mock.patch.object(notify, 'registered', return_value=False),
+            self.assertRaisesRegex(ValueError, "doesn't know that key"),
+        ):
+            link(groups, {'deviceKey': 'made-up'}, '')
+        with (
+            mock.patch.object(notify, 'registered', return_value=True),
+            mock.patch.object(notify.bark, 'BARK', 'http://bark:8080'),
+            mock.patch.object(notify.bark, 'post', return_value=(True, '')) as post,
+        ):
+            said = link(groups, {'deviceKey': 'https://bark.example.com/SaraKey/'}, '')  # a pasted Bark URL works
+        self.assertEqual(said, 'iPhone linked. A test push is on its way.')
+        self.assertEqual(post.call_args.args[0]['device_key'], 'SaraKey')  # the test went to her phone
+        self.assertEqual(notify.load('sara@example.com')['device_key'], 'SaraKey')
+        self.assertEqual(notify.load('admin@example.com')['device_key'], 'adminkey')  # others' untouched
+        self.assertEqual([r['title'] for r in screens.notifications()['recent']], ['Agents · Test · Sent from the hub'])
+        unlink, groups = routes.resolve(routes.POST, '/api/notify/unlink')
+        unlink(groups, {}, '')
+        self.assertEqual(notify.load('sara@example.com')['device_key'], '')
+        notify.update('admin@example.com', device_key='')
+
     def test_screens_leave_others_out(self) -> None:
         as_person('sara@example.com')
         nav = screens.nav()
         self.assertEqual([a['name'] for a in nav['agents']], ['sara', 'lab'])
         self.assertEqual([c['name'] for c in nav['agents'][0]['companions']], ['helper'])
-        self.assertEqual([s['key'] for s in nav['system']], ['storage'])
+        self.assertEqual([s['key'] for s in nav['system']], ['storage', 'notifications'])  # her own phone
         self.assertEqual(nav['colors'], {'sara': 'green'})
         self.assertEqual([a['name'] for a in screens.agents('')['agents']], ['sara', 'lab'])
         seen = json.dumps([screens.overview(), screens.storage(), nav])
@@ -300,7 +327,6 @@ class Scope(unittest.TestCase):
             (routes.GET, '/api/secrets'),
             (routes.GET, '/api/secrets/value'),
             (routes.GET, '/api/configs'),
-            (routes.GET, '/api/notifications'),
             (routes.GET, '/api/display'),
             (routes.POST, '/api/agents/admin/accounts/act'),
             (routes.POST, '/api/agents/admin/pair'),
@@ -660,10 +686,32 @@ class Pings(unittest.TestCase):
         self.engine = create_engine(f'sqlite:///{self.path}')
         Message.metadata.create_all(self.engine)
         T3Base.metadata.create_all(self.engine)
+        notify.update('sara@example.com', device_key='sarakey')  # lab's owner linked her iPhone
 
     def tearDown(self) -> None:
         self.engine.dispose()
         os.remove(self.path)
+        notify.update('sara@example.com', device_key='')
+
+    def test_pings_go_to_the_agents_owner_only_and_nowhere_without_a_linked_phone(self) -> None:
+        ago = fixtures._iso
+        rows = (
+            Project(project_id='p', title='web'),
+            Thread(thread_id='t', project_id='p', title='t', payload={'creationSource': 'user'}),
+            Run(run_id='r', thread_id='t', status='completed', requested_at=ago(1200), completed_at=ago(600)),
+        )
+        watcher = notify.Watcher(lambda: ['lab'], lambda p: 'sara@example.com')
+        with mock.patch.object(notify.bark, 'send') as send:
+            watcher.check('lab')
+            self.add(*rows)
+            watcher.check('lab')
+        self.assertEqual([c.args[0] for c in send.call_args_list], ['sara@example.com'])  # hers, nobody else's
+        notify.update('sara@example.com', device_key='')
+        with mock.patch.object(notify.bark, 'send') as send:
+            watcher.check('lab')
+            self.add(Run(run_id='r2', thread_id='t', status='completed', requested_at=ago(900), completed_at=ago(1)))
+            watcher.check('lab')
+        send.assert_not_called()  # no phone linked: nothing sent
 
     def add(self, *rows: object) -> None:
         with Session(self.engine) as s:
@@ -673,7 +721,7 @@ class Pings(unittest.TestCase):
     def test_finished_chats_and_new_requests_ping_once(self) -> None:
         ago = fixtures._iso
         question = {'requestId': 'q1', 'questions': [{'question': 'Which region?', 'options': [{'label': 'eu'}]}]}
-        watcher = notify.Watcher(lambda: ['lab'])
+        watcher = notify.Watcher(lambda: ['lab'], lambda p: 'sara@example.com')
         with mock.patch.object(notify.bark, 'send') as send:
             watcher.check('lab')  # starts from now: no backlog
             self.add(
@@ -713,14 +761,14 @@ class Pings(unittest.TestCase):
             )
             watcher.check('lab')
             watcher.check('lab')  # nothing new since
-        pings = [(c.kwargs['kind'], c.args[1]) for c in send.call_args_list]
+        pings = [(c.kwargs['kind'], c.args[2]) for c in send.call_args_list]
         self.assertEqual(pings, [('reply', 'Ship it?'), ('done', 'Done.'), ('question', 'Which region?\n1️⃣ eu')])
 
     def test_a_usage_limit_stop_is_a_pause_not_a_failure_and_sends_nothing(self) -> None:
         ago = fixtures._iso
         pool = 'API Error: ... all 2 accounts are at their quota or rate limit. Quota resets in 2h 37m.'
         limit = {'failure': {'class': 'usage_limit', 'message': 'Claude API rate limit reached.', 'resetAt': None}}
-        watcher = notify.Watcher(lambda: ['lab'])
+        watcher = notify.Watcher(lambda: ['lab'], lambda p: 'sara@example.com')
         with mock.patch.object(notify.bark, 'send') as send:
             watcher.check('lab')
             self.add(
@@ -749,7 +797,7 @@ class Pings(unittest.TestCase):
                 ),
             )
             watcher.check('lab')
-        self.assertEqual([c.args[0] for c in send.call_args_list], ['❌ Failed · lab'])  # only the real failure
+        self.assertEqual([c.args[1] for c in send.call_args_list], ['❌ Failed · lab'])  # only the real failure
         self.assertEqual(watcher.jobs['lab'], {})
 
 

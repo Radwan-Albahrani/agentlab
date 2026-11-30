@@ -126,17 +126,17 @@ class Reads:
 
 
 class Watcher(threading.Thread):
-    def __init__(self, profiles: Callable[[], list[str]]) -> None:
+    def __init__(self, profiles: Callable[[], list[str]], owner: Callable[[str], str]) -> None:
         super().__init__(daemon=True)
         self.profiles = profiles  # the current agent ids
+        self.owner = owner  # an agent's owner: their phone alone hears about it
         self.mark: dict[str, tuple[str, str]] = {}  # agent -> (runs watermark, requests watermark)
         self.status: dict[str, str] = {}
         self.jobs: dict[str, dict[str, Job]] = {}  # agent -> {thread: job running or settling}
         self.sent_at: dict[str, float] = {}
-        self.hour: list[float] = []
+        self.hour: dict[str, list[float]] = {}  # person -> their pushes in the last hour
 
     def run(self) -> None:
-        bark.load_recent()
         while True:
             for p in self.profiles():
                 try:
@@ -154,7 +154,7 @@ class Watcher(threading.Thread):
                     db.scalar(select(func.coalesce(func.max(Request.created_at), ''))) or '',
                 )
                 return
-            s = load()
+            s = load(self.owner(p))
             run_events, run_mark = self.finished_runs(db, p, s)
             req_events, req_mark = self.new_requests(db, p)
             self.mark[p] = (run_mark, req_mark)  # only once both read cleanly: a failed poll is redone
@@ -262,18 +262,21 @@ class Watcher(threading.Thread):
         return Ping(tid, kind, job.title, job.proj, '', plain(text) or fallback)
 
     def emit(self, p: str, ping: Ping, s: dict[str, Any]) -> None:
-        if s['muted']:
+        person = self.owner(p)
+        if s['muted'] or not s['device_key'] or not person:  # no phone linked: nothing to send, nothing logged
             return
         now = time.time()
-        self.hour[:] = [t for t in self.hour if now - t < 3600]
-        if len(self.hour) >= HOURLY_CAP:
+        hour = self.hour.setdefault(person, [])
+        hour[:] = [t for t in hour if now - t < 3600]
+        if len(hour) >= HOURLY_CAP:
             return
         if ping.kind in ('done', 'stopped') and now - self.sent_at.get(ping.tid, 0) < PER_THREAD_GAP:
             return
         self.sent_at[ping.tid] = now
-        self.hour.append(now)
+        hour.append(now)
         icon, action, level = KINDS[ping.kind]
         bark.send(
+            person,
             f'{icon} {action} · {p}',
             ping.head or first_sentence(ping.detail),
             short(ping.title or '', 42),

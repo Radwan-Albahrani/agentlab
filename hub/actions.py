@@ -171,54 +171,73 @@ def secret(what: str, b: Json) -> str:
     return f'{name} restored; it applies within 30 s.'
 
 
-def _toggle(setting: str) -> bool:
-    notify.update(**{setting: not notify.load()[setting]})
-    return notify.load()[setting]
+def _toggle(person: str, setting: str) -> bool:
+    return bool(notify.update(person, **{setting: not notify.load(person)[setting]})[setting])
 
 
-def _device_key(b: Json) -> str:
+def _device_key(person: str, b: Json) -> str:
+    """Links the person's iPhone: the key must be one this Bark server gave out, and a test push follows at once."""
     key = re.sub(r'^https?://[^/]+/', '', b.get('deviceKey', '').strip()).split('/')[0]  # accepts a pasted Bark URL
+    if not key:
+        raise ValueError('Paste the key the Bark app shows under this server.')
     if re.fullmatch(r'[0-9a-f]{64}', key):
         raise ValueError("That is the phone's Apple push token. Paste the short key shown under the server in Bark.")
-    notify.update(device_key=key)
-    return 'Device key saved.'
+    if not notify.registered(key):
+        raise ValueError("This server doesn't know that key. Add the server in Bark first (step 2), then copy its key.")
+    notify.update(person, device_key=key)
+    ok, detail = _send_test(person)
+    return 'iPhone linked. A test push is on its way.' if ok else f'iPhone linked, but the test push failed: {detail}'
 
 
-def _encryption_key(b: Json) -> str:
+def _unlink(person: str, _b: Json) -> str:
+    notify.update(person, device_key='')
+    return 'iPhone unlinked: nothing is sent until you link one again.'
+
+
+def _encryption_key(person: str, b: Json) -> str:
     key = b.get('key', '').strip()
     if len(key) != 16:
         raise ValueError('The key is 16 characters.')
-    notify.update(enc_key=key)
+    notify.update(person, enc_key=key)
     return 'Key saved.'
 
 
-def _test_push(_b: Json) -> str:
+def _send_test(person: str) -> tuple[bool, str]:
     body = 'If you can read this, agent notifications work.'
-    first = next(iter(cluster.ids()), '')
+    first = next(iter(scope.current().agents), '')
     url = notify.newest_chat_link(first) if first else ''
-    notify.send('Agents · Test', body, 'Sent from the hub', 'timeSensitive', group='test', kind='test', url=url)
-    return 'Test sent.'
+    return notify.send(person, 'Agents · Test', body, 'Sent from the hub', 'timeSensitive', group='test', url=url)
 
 
-def _minutes(b: Json) -> str:
-    notify.update(min_minutes=max(0, min(240, int(b.get('minutes') or 3))))
+def _test_push(person: str, _b: Json) -> str:
+    ok, detail = _send_test(person)
+    return 'Test sent.' if ok else f'Not sent: {detail}'
+
+
+def _minutes(person: str, b: Json) -> str:
+    notify.update(person, min_minutes=max(0, min(240, int(b.get('minutes') or 3))))
     return 'Saved.'
 
 
-NOTIFICATION_ACTIONS: dict[str, Callable[[Json], str]] = {
+NOTIFICATION_ACTIONS: dict[str, Callable[[str, Json], str]] = {
     'test': _test_push,
-    'mute': lambda _b: 'Muted.' if _toggle('muted') else 'Unmuted.',
-    'encrypt': lambda _b: 'Encryption on.' if _toggle('encrypt') else 'Encryption off.',
+    'mute': lambda person, _b: 'Muted.' if _toggle(person, 'muted') else 'Unmuted.',
+    'encrypt': lambda person, _b: 'Encryption on.' if _toggle(person, 'encrypt') else 'Encryption off.',
     'minutes': _minutes,
     'enckey': _encryption_key,
     'key': _device_key,
+    'unlink': _unlink,
 }
 
 
 def notification(act: str, b: Json) -> str:
+    """The signed-in person's own notification settings."""
     if act not in NOTIFICATION_ACTIONS:
         raise ValueError('Unknown action.')
-    return NOTIFICATION_ACTIONS[act](b)
+    person = scope.person()
+    if not person:
+        raise ValueError('Sign in to set up notifications: they go to the phone of the person signed in.')
+    return NOTIFICATION_ACTIONS[act](person, b)
 
 
 def display_mode(b: Json) -> str:

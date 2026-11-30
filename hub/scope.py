@@ -10,7 +10,6 @@ ADMIN_ONLY = {
     'page.services',
     'page.config',
     'page.secrets',
-    'page.notifications',
     'storage.manage',
     'display',
 }
@@ -69,3 +68,13 @@ def use(viewer: Viewer) -> None:
 
 def current() -> Viewer:
     return _current.get()
+
+
+def person() -> str:
+    """Whose notification settings this request is about: the signed-in email; without a sign-in (auth.mode "none"),
+    the cluster's one owner, or nobody."""
+    email = current().email
+    if '@' in email:
+        return email
+    owners = {(a.get('owner') or '').lower() for a in cluster.agents().values()} - {''}
+    return owners.pop() if len(owners) == 1 else ''

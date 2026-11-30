@@ -572,7 +572,8 @@ export interface Notifications {
   configured: boolean; // BARK_URL is set
   barkUp: boolean;
   barkPublic: string;
-  agents: number;
+  person: string; // whose phone this page sets up: the signed-in person
+  agents: number; // their own agents: an agent's pings go to its owner only
   watching: number;
   settings: { deviceKey: string; minMinutes: number; muted: boolean; encrypt: boolean; encKey: string };
   recent: Event[];

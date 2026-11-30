@@ -449,6 +449,11 @@ class Migration(unittest.TestCase):
         bark = render.bark(cfg)['services']['bark']
         self.assertEqual(bark['ports'], ['7192:8080'])  # every interface: the phone registers with it directly
         self.assertIn('/srv/agentlab/bark:/data', bark['volumes'])
+        self.assertIn('/srv/agentlab/secrets/bark-password:/run/bark-password:ro', bark['volumes'])
+        self.assertIn('$$(cat /run/bark-password)', bark['entrypoint'][2])  # read at start: never in the compose file
+        self.assertEqual(
+            render.core(cfg)['services']['hub']['environment']['BARK_PASSWORD_FILE'], '/secrets/bark-password'
+        )
         hub = render.core(cfg)['services']['hub']
         self.assertEqual(hub['environment']['BARK_URL'], 'http://host.docker.internal:7192')  # the hub finds it
         self.assertIn('compose/agentlab-bark/docker-compose.yml', render.all_files(cfg))

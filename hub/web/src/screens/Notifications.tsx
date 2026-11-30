@@ -5,8 +5,10 @@ import type { Notifications as Data } from '../api/types';
 import { Screen } from '../app/Screen';
 import { plural } from '../lib/format';
 import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
-import { ActButton } from '../ui/actions';
+import { ActButton, CopyButton } from '../ui/actions';
+import { LinkButton } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { Qr } from '../ui/Qr';
 import { Switch } from '../ui/controls';
 import { useAct } from '../ui/feedback';
 import { FeedSection } from '../ui/Feed';
@@ -14,7 +16,7 @@ import { Icon } from '../ui/Icon';
 import { SubmitField } from '../ui/inputs';
 import { EmptyCard, PageHead, Section } from '../ui/page';
 import { Setting, Settings } from '../ui/Settings';
-import { KeyValues, Mono, Text } from '../ui/text';
+import { KeyValues, Mono, Note, Text } from '../ui/text';
 
 const styles = stylex.create({
   top: {
@@ -128,7 +130,7 @@ const styles = stylex.create({
   inline: { display: 'flex', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
   stack: { display: 'grid', gap: space.lg, minWidth: 0 },
   steps: { display: 'grid', gap: space.lg, margin: 0, padding: 0, listStyle: 'none' },
-  step: { display: 'flex', alignItems: 'baseline', gap: space.lg, color: colors.muted, fontSize: text.base },
+  step: { display: 'flex', alignItems: 'start', gap: space.lg, fontSize: text.base },
   num: {
     width: 22,
     height: 22,
@@ -169,12 +171,13 @@ function NotificationsView({ d }: { d: Data }) {
         />
         <EmptyCard
           title="Phone pushes are off"
-          text="They go through a Bark server (an iPhone app with a small push server). Run one and give the hub its address in BARK_URL (and BARK_PUBLIC for the phone) to turn them on."
+          text="An admin turns them on with [hub] bark_port in cluster.toml: agentlab then runs a Bark push server, and everyone links their own iPhone here."
           icon="bell"
         />
       </>
     );
   const s = d.settings;
+  if (!s.deviceKey) return <Onboarding d={d} />;
   return (
     <>
       <PageHead
@@ -228,15 +231,18 @@ function NotificationsView({ d }: { d: Data }) {
       <Section title="Settings" icon="sliders">
         <Card>
           <Settings>
-            <Setting label="iPhone" help="The device key the Bark app shows. One phone per hub.">
-              <SubmitField
-                initial={s.deviceKey}
-                placeholder="Bark device key"
-                button="Save"
-                keep
-                primary={false}
-                onSubmit={(deviceKey) => act('/api/notify/key', { deviceKey })}
-              />
+            <Setting label="iPhone" help={`Linked for ${d.person}: pings about your agents go to this phone only.`}>
+              <div {...stylex.props(styles.inline)}>
+                <Mono>{s.deviceKey}</Mono>
+                <ActButton
+                  label="Unlink"
+                  icon="x"
+                  small
+                  variant="quiet"
+                  url="/api/notify/unlink"
+                  confirm="Unlink this iPhone? Nothing is sent until you link one again."
+                />
+              </div>
             </Setting>
             <Setting label='"Done" ping' help="When a chat you started finishes after a longer run.">
               <div {...stylex.props(styles.inline)}>
@@ -281,32 +287,91 @@ function NotificationsView({ d }: { d: Data }) {
           </Settings>
         </Card>
       </Section>
-      <Section title="Set up the iPhone" icon="phone" sub="Three steps, once.">
-        <Card>
-          <div {...stylex.props(styles.stepsBody)}>
-            <ol {...stylex.props(styles.steps)}>
-              <Step n={1}>
-                Install <b>Bark</b> from the App Store.
-              </Step>
-              <Step n={2}>
-                Servers → + → <Mono>{d.barkPublic || 'your Bark server address'}</Mono>.
-              </Step>
-              <Step n={3}>Copy the device key it shows, paste it under Settings, then Send test.</Step>
-            </ol>
-          </div>
-        </Card>
-      </Section>
       <FeedSection title="Recent pushes" events={d.recent} />
     </>
   );
 }
 
-const Step = ({ n, children }: { n: number; children: ReactNode }) => (
-  <li {...stylex.props(styles.step)}>
-    <span {...stylex.props(styles.num)}>{n}</span>
-    <span>{children}</span>
-  </li>
-);
+const APP_STORE = 'https://apps.apple.com/app/bark-customed-notifications/id1403753865';
+
+/** Linking the signed-in person's iPhone, once: install Bark, add this server, paste the key it gives. */
+function Onboarding({ d }: { d: Data }) {
+  const act = useAct();
+  const here = typeof window === 'undefined' ? '' : window.location.href;
+  return (
+    <>
+      <PageHead
+        eyebrow={`bark · ${d.barkUp ? 'up' : 'down'} · no iPhone yet`}
+        title="Notifications"
+        sub={`Link your iPhone and it pings you when one of your ${plural(d.agents, 'agent')} asks you something, waits for approval, or finishes a longer chat. Only your agents, only your phone.`}
+      />
+      {!d.barkUp && (
+        <EmptyCard
+          title="The Bark server isn't answering"
+          text="Linking needs it running. Ask an admin to check agentlab-bark."
+          icon="alert"
+        />
+      )}
+      <div {...stylex.props(styles.top)}>
+        <Card>
+          <div {...stylex.props(styles.stepsBody)}>
+            <ol {...stylex.props(styles.steps)}>
+              <Step n={1} title="Install Bark on your iPhone" sub="A free app: the hub's pings arrive through it.">
+                <LinkButton label="App Store" icon="ext" small to={APP_STORE} />
+              </Step>
+              <Step n={2} title="Add this hub's server" sub="In Bark: Servers (top right) → + → paste this address → Save.">
+                <div {...stylex.props(styles.inline)}>
+                  <Mono>{d.barkPublic}</Mono>
+                  <CopyButton text={d.barkPublic} label="Copy address" />
+                </div>
+              </Step>
+              <Step
+                n={3}
+                title="Paste the key Bark gives you"
+                sub="Bark lists the new server with a short key under it: tap it, Copy key, paste it here."
+              >
+                <SubmitField
+                  placeholder="Key from Bark (or the whole address it shows)"
+                  button="Link iPhone"
+                  onSubmit={(deviceKey) => act('/api/notify/key', { deviceKey })}
+                />
+              </Step>
+            </ol>
+          </div>
+        </Card>
+        <Card>
+          <div {...stylex.props(styles.stepsBody, styles.stack)}>
+            <Text weight="semibold">On a computer?</Text>
+            <Text tone="muted">
+              Scan this with your iPhone's camera to open this page there, and copy and paste on the phone.
+            </Text>
+            {here && <Qr text={here} size={160} label="This page, for your iPhone" />}
+            <Note>
+              After linking, a test push arrives right away. Encryption (so Apple only sees scrambled text) is one more switch on
+              the next screen.
+            </Note>
+          </div>
+        </Card>
+      </div>
+      <FeedSection title="Recent pushes" events={d.recent} />
+    </>
+  );
+}
+
+function Step({ n, title, sub, children }: { n: number; title: string; sub: string; children: ReactNode }) {
+  return (
+    <li {...stylex.props(styles.step)}>
+      <span {...stylex.props(styles.num)}>{n}</span>
+      <div {...stylex.props(styles.stack)}>
+        <div>
+          <div {...stylex.props(styles.checkTitle)}>{title}</div>
+          <div {...stylex.props(styles.checkSub)}>{sub}</div>
+        </div>
+        {children}
+      </div>
+    </li>
+  );
+}
 
 function Check({ tone, title, sub }: { tone: 'ok' | 'warn' | 'bad'; title: string; sub: string }) {
   return (

@@ -642,8 +642,10 @@ def secrets() -> Json:
 
 
 def notifications() -> Json:
-    s = notify.load()
-    shown = shown_profiles()
+    """The signed-in person's own phone: its settings, their agents being watched, and their own recent pushes."""
+    person = scope.person()
+    s = notify.load(person) if person else dict(notify.DEFAULTS)
+    shown = [p for p in shown_profiles() if cluster.owner(p) == person]  # pings go to an agent's owner only
     watch = notify.watcher.status if notify.watcher else {}
     recent = [
         {
@@ -653,13 +655,13 @@ def notifications() -> Json:
             'title': r['title'] + (f' · {r["subtitle"]}' if r.get('subtitle') else ''),
             'detail': r['body'] if r['ok'] else f'not sent: {r["detail"]}',
         }
-        for r in notify.recent
-        if r.get('profile') not in cluster.agents() or r['profile'] in shown
+        for r in (notify.history(person) if person else [])
     ][:15]
     return {
         'configured': bool(notify.BARK),
         'barkUp': notify.server_up(),
         'barkPublic': BARK_PUBLIC,
+        'person': person,
         'agents': len(shown),
         'watching': sum(1 for n in shown if watch.get(n) == 'watching'),
         'settings': {

@@ -1,8 +1,9 @@
-"""Optional phone pushes through a Bark server (BARK_URL), driven by each agent's T3 database (read-only)."""
+"""Optional phone pushes through a Bark server (BARK_URL), driven by each agent's T3 database (read-only); each person
+links their own iPhone and hears about their own agents only."""
 
 import os
 
-from .bark import BARK, recent, send, server_up
+from .bark import BARK, history, registered, send, server_up
 from .settings import DEFAULTS, load, save, update
 from .t3 import T3, live, newest_chat_link, thread_link
 from .watcher import Watcher
@@ -20,10 +21,11 @@ __all__ = [
     'T3',
     'Watcher',
     'enabled',
+    'history',
     'live',
     'load',
     'newest_chat_link',
-    'recent',
+    'registered',
     'save',
     'send',
     'server_up',

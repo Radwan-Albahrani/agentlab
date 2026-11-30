@@ -4,25 +4,39 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
-from .settings import DATA, Settings, load, lock, random_text
+from .settings import Settings, load, lock, path, random_text
 
 BARK = os.environ.get('BARK_URL', '')  # empty: phone pushes are off
-LOG = os.path.join(DATA, 'notify-log.json')
-recent: list[dict[str, Any]] = []  # newest first; mutated in place
+# Pushing needs the server's password (agentlab's own Bark server sets one); registering a phone doesn't.
+AUTH_FILE = os.environ.get('BARK_PASSWORD_FILE', '')
+recent: dict[str, list[dict[str, Any]]] = {}  # person -> their pushes, newest first
 
 
-def load_recent() -> None:
+def history(person: str) -> list[dict[str, Any]]:
+    if person not in recent:
+        try:
+            with open(path(person, 'log.json')) as f:
+                recent[person] = json.load(f)
+        except (OSError, ValueError):
+            recent[person] = []
+    return recent[person]
+
+
+def _auth() -> dict[str, str]:
     try:
-        with open(LOG) as f:
-            recent[:] = json.load(f)
-    except (OSError, ValueError):
-        pass
+        with open(AUTH_FILE) as f:
+            password = f.read().strip()
+    except OSError:
+        return {}
+    return {'Authorization': 'Basic ' + base64.b64encode(f'hub:{password}'.encode()).decode()} if password else {}
 
 
 def send(
+    person: str,
     title: str,
     body: str,
     subtitle: str = '',
@@ -33,8 +47,8 @@ def send(
     profile: str = '',
     url: str = '',
 ) -> tuple[bool, str]:
-    """Push one notification. Returns (ok, detail)."""
-    s = s or load()
+    """Push one notification to the person's phone. Returns (ok, detail)."""
+    s = s or load(person)
     if not BARK:
         return False, 'no Bark server configured (BARK_URL)'
     if not s['device_key']:
@@ -70,7 +84,8 @@ def send(
         payload = {'device_key': s['device_key'], **msg}
     ok, detail = post({k: v for k, v in payload.items() if v})
     with lock:
-        recent.insert(
+        mine = history(person)
+        mine.insert(
             0,
             {
                 'at': time.time(),
@@ -83,13 +98,22 @@ def send(
                 'detail': '' if ok else detail,
             },
         )
-        del recent[30:]
+        del mine[30:]
         try:
-            with open(LOG, 'w') as f:
-                json.dump(recent, f)
+            with open(path(person, 'log.json'), 'w') as f:
+                json.dump(mine, f)
         except OSError:
             pass
     return ok, detail
+
+
+def registered(key: str) -> bool:
+    """Whether the Bark server knows this device key (the phone added this server and got it from there)."""
+    try:
+        with urllib.request.urlopen(f'{BARK}/register/{urllib.parse.quote(key, safe="")}', timeout=5) as r:
+            return json.loads(r.read() or b'{}').get('code') == 200
+    except (urllib.error.URLError, ValueError, OSError):
+        return False
 
 
 def post(payload: dict[str, Any]) -> tuple[bool, str]:
@@ -97,7 +121,7 @@ def post(payload: dict[str, Any]) -> tuple[bool, str]:
         BARK + '/push',
         data=json.dumps(payload).encode(),
         method='POST',
-        headers={'Content-Type': 'application/json; charset=utf-8'},
+        headers={'Content-Type': 'application/json; charset=utf-8', **_auth()},
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
