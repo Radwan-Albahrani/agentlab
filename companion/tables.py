@@ -1,6 +1,6 @@
 """companion.db as typed SQLAlchemy models: the tables companion.py's docstring describes (the hub reads them)."""
 
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 from sqlalchemy import JSON, Boolean, Float, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -227,6 +227,7 @@ class ShownFinding(TypedDict):
     start_line: int | None
     body: str
     link: str
+    excerpt: NotRequired[str]  # the diff lines it sits on (report.excerpt); reviews before it have none
 
 
 class ShownQa(TypedDict):

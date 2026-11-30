@@ -84,6 +84,9 @@ class FakeGitHub:
             if int(m.group(1)) not in self.stacks:
                 raise GitHubError(404, 'Not Found')
             return {'pull_requests': [{'number': n, 'state': s} for n, s in self.stacks[int(m.group(1))]]}
+        if '/files?' in path:  # the diff, read at publish for the commented files only
+            first = path.endswith('page=1')
+            return [{'filename': 'api/f.py', 'patch': PATCH}, {'filename': 'other.py', 'patch': '@@ -1 +1 @@'}] * first
         if path.endswith('/contents/README.md'):
             self.evidence = 'commit0'
             return {'commit': {'sha': 'commit0'}}
@@ -114,7 +117,11 @@ class FakeGitHub:
                     'pullRequest': {
                         'reviewThreads': {
                             'nodes': [_thread('T_MINE', 'example-companion', self.mine), _thread('T_HUMAN', 'Ali')],
-                        }
+                        },
+                        'changedFiles': 1,
+                        'files': {
+                            'nodes': [{'path': 'api/f.py', 'additions': 3, 'deletions': 0, 'changeType': 'MODIFIED'}]
+                        },
                     }
                 }
             }
@@ -533,6 +540,21 @@ def test_comments_sit_only_on_pr_side_lines_of_one_hunk():
     assert not report.placeable(files, 'b.py', 12)
 
 
+def test_the_hub_gets_the_few_diff_lines_a_comment_sits_on_not_the_diff():
+    assert report.excerpt(PATCH, 12, around=1) == '+b\n+c\n+d'  # line 12 is "+c": one line either side
+    assert report.excerpt(PATCH, 15, 14, around=0) == ' e\n f'  # a range: its own lines
+    assert report.excerpt('', 12) == '' and report.excerpt(PATCH, None) == ''
+
+
+def test_a_review_starts_without_the_diff_and_publish_reads_only_the_commented_files(gh):
+    f = reviews.pulls.facts(gh, REPO, 5922)
+    assert f['files'] == [{'path': 'api/f.py', 'status': 'modified', 'additions': 3, 'deletions': 0}]
+    assert f['changed'] == 1
+    assert not [c for c in gh.calls if '/files' in c[1]]  # nothing of the diff to start
+    target = {'repo': REPO, 'number': 5922, 'installation': 7, 'url': ''}
+    assert reviews.pulls.patches(gh, target, {'api/f.py'}) == {'api/f.py': PATCH}  # other.py's not kept
+
+
 def test_a_lead_chat_that_stops_before_the_review_is_nudged_twice_at_most(gh, told, monkeypatch):
     sent = []
     monkeypatch.setattr(t3, 'send', lambda thread, msg: sent.append(msg) or {'ok': True})
@@ -773,8 +795,10 @@ def test_the_hub_gets_a_short_review_once_it_is_done(gh, told, monkeypatch):
         'start_line': 11,
         'body': 'When the call times out the retry charges again.',
         'link': f'https://github.com/{REPO}/blob/{"a" * 40}/api/f.py#L11-L12',
+        'excerpt': ' a\n+b\n+c\n+d\n e\n f',  # the lines it sits on, three either side: not the diff
     }
     assert nit['severity'] == 'non-blocking' and nit['link'].endswith('/api/g.py#L3')
+    assert nit['excerpt'] == ''  # api/g.py: not in the diff read, so no lines to show
     assert detail['qa']['verdict'] == 'pass' and detail['qa']['url'] == 'https://github.com/qa/900'
     assert detail['qa']['text'].startswith('Mobile: _(screenshot not attached: home-320.png)_')
     assert detail['review_url'] == 'https://github.com/review/1'

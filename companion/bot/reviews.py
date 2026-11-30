@@ -996,7 +996,6 @@ def start(item: ReviewQueued, e: ReviewEntry) -> None:
     os.makedirs(box, exist_ok=True)
     _write(box, 'pr.md', brief.pr_md(f))
     _write(box, 'threads.json', json.dumps(f['threads'], indent=1, ensure_ascii=False))
-    _write(box, '.files.json', json.dumps([{'path': x['path'], 'patch': x['patch']} for x in f['files']]))
     _write(box, '.token', a.token(f['installation']), private=True)
     where_to = projects.route('review', repo=f['repo'])
     in_project = where_to['by'] == 'repo'
@@ -1082,7 +1081,6 @@ def publish(task: Task, box: str, data: Json) -> None:
     findings = report.clean(data.get('findings'))
     raw_qa = data.get('qa')
     qa: Json = raw_qa if isinstance(raw_qa, dict) else {}
-    files = _read_json(box, '.files.json')
     mine: dict[str, Thread] = {
         th['id']: th for th in _read_json(box, 'threads.json') if th.get('mine') and not th.get('resolved')
     }
@@ -1102,6 +1100,13 @@ def publish(task: Task, box: str, data: Json) -> None:
     limitation = str(data.get('limitation') or '').strip()[:500]
     extra = report.closing(findings, limitation, qa.get('verdict'), qa_url)
     url = ''
+    files: list[dict[str, str]] = []  # the commented files' diffs only: where comments can sit, and the excerpts
+    commented = {x['path'] for x in findings if x['path']}
+    try:
+        if commented:
+            files = [{'path': p, 'patch': d} for p, d in pulls.patches(a, f, commented).items()]
+    except GitHubError as err:  # the findings still post, in the review's body
+        problems.append(f'reading the commented files: {err}')
     try:
         if findings or limitation:
             body, inline = report.build(findings, files, r['repo'], head, extra)
@@ -1122,7 +1127,7 @@ def publish(task: Task, box: str, data: Json) -> None:
         'open_blocking': held,
         'qa': qa.get('verdict', ''),
     }
-    detail = _detail(r['repo'], head, findings, qa, qa_text, qa_url, url)
+    detail = _detail(r['repo'], head, findings, files, qa, qa_text, qa_url, url)
     r.update({'published': head, 'summary': summary, 'url': link, 'counts': counts, 'detail': detail})
     task['closed'] = note
     blocked = counts['blocking'] or held or counts['qa'] == 'fail'
@@ -1178,12 +1183,14 @@ def _detail(
     repo: str,
     head: str,
     findings: list[Finding],
+    files: list[dict[str, str]],
     qa: Json,
     qa_text: str,
     qa_url: str,
     review_url: str,
 ) -> Detail:
-    """The short review the hub shows when a PR is opened."""
+    """The short review the hub shows when a PR is opened: each finding with the few diff lines it sits on."""
+    diff = {x['path']: x['patch'] for x in files}
     return {
         'findings': [
             {
@@ -1195,6 +1202,7 @@ def _detail(
                 'start_line': x['start_line'],
                 'body': _trim(x['body'], 500),
                 'link': report.permalink(repo, head, x) if x['path'] else '',
+                'excerpt': report.excerpt(diff.get(x['path'], ''), x['line'], x['start_line']),
             }
             for x in findings[:MAX_SHOWN]
         ],

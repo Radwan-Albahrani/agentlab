@@ -459,6 +459,7 @@ export interface ReviewDetail {
     start_line: number | null;
     body: string;
     link: string;
+    excerpt?: string; // the diff lines it sits on; reviews from before have none
   }[];
   qa: { verdict: string; text: string; url: string };
   review_url: string;

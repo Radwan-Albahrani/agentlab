@@ -39,6 +39,25 @@ def hunks(patch: str | None) -> list[tuple[int, int]]:
     return [(int(s), int(s) + int(n if n is not None else 1) - 1) for s, n in HUNK.findall(patch or '')]
 
 
+def excerpt(patch: str, line: int | None, start: int | None = None, around: int = 3, most: int = 16) -> str:
+    """The diff lines a comment sits on, with `around` lines either side (the PR side's numbering), for the hub."""
+    if not patch or not line:
+        return ''
+    lo, hi, new, out = (start or line) - around, line + around, 0, []
+    for row in patch.splitlines():
+        if m := HUNK.match(row):
+            new = int(m[1])
+            continue
+        if row.startswith('-'):
+            if lo <= new <= hi:
+                out.append(row)
+            continue
+        if lo <= new <= hi:
+            out.append(row)
+        new += 1
+    return '\n'.join(out[:most])
+
+
 def placeable(files: Iterable[Mapping[str, str]], path: str, line: int, start: int | None = None) -> bool:
     ranges = hunks(next((f['patch'] for f in files if f['path'] == path), ''))
     lo = start or line

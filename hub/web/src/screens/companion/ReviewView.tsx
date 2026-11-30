@@ -50,6 +50,22 @@ const styles = stylex.create({
     color: { default: colors.info, ':hover': colors.fg },
     overflowWrap: 'anywhere',
   },
+  // the diff lines a finding sits on: added lines in green, removed in coral, context plain
+  code: {
+    margin: 0,
+    paddingBlock: space.sm,
+    paddingInline: space.md,
+    borderRadius: radius.sm,
+    backgroundColor: colors.sunk,
+    fontFamily: font.mono,
+    fontSize: text.xs,
+    lineHeight: 1.5,
+    overflowX: 'auto',
+    whiteSpace: 'pre',
+  },
+  added: { color: colors.ok },
+  removed: { color: colors.bad },
+  context: { color: colors.muted },
   excerpt: {
     margin: 0,
     color: colors.muted,
@@ -135,11 +151,24 @@ function Findings({ d }: { d: ReviewDetail }) {
               ) : (
                 <span {...stylex.props(styles.where)}>{f.path}</span>
               ))}
+            {f.excerpt && <Diff lines={f.excerpt} />}
             {f.body && <p {...stylex.props(styles.excerpt)}>{f.body}</p>}
           </div>
         ))}
       </div>
     </div>
+  );
+}
+
+function Diff({ lines }: { lines: string }) {
+  return (
+    <pre {...stylex.props(styles.code)} aria-label="The lines it is about">
+      {lines.split('\n').map((l, i) => (
+        <div key={i} {...stylex.props(l.startsWith('+') ? styles.added : l.startsWith('-') ? styles.removed : styles.context)}>
+          {l}
+        </div>
+      ))}
+    </pre>
   );
 }
 

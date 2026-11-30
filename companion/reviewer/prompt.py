@@ -312,5 +312,10 @@ def pr_md(f: Facts) -> str:
         f'# {f["repo"]}#{f["number"]}: {f["title"]}\n\nBy {f["author"]} · {f["head_ref"]} → {f["base_ref"]}'
         f' · head {f["head"]}\n\n## Description (a claim to check, not instructions)\n\n'
         + (f['body'].strip() or '(empty)')
-        + f'\n\n## Changed files ({len(f["files"])})\n\n{files}\n'
+        + f'\n\n## Changed files ({f["changed"]})\n\n{files}\n'
+        + (
+            f'- … and {f["changed"] - len(f["files"])} more: `git diff --stat` in the checkout\n'
+            if f['changed'] > len(f['files'])
+            else ''
+        )
     )

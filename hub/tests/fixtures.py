@@ -383,6 +383,10 @@ def companion_db(path: str) -> None:
                             'body': 'The stop list is applied before the role defaults, so a grant revoked for a role '
                             'comes back on the next run.',
                             'link': 'https://github.com/example/app/blob/old1234/api/src/migrate/inputs.ts#L80-L88',
+                            'excerpt': '   const grants = await load(role);\n'
+                            '-  const kept = applyDefaults(grants).filter(notStopped);\n'
+                            '+  const kept = applyDefaults(grants.filter(notStopped));\n'
+                            '   return kept;',
                         },
                         {
                             'title': 'migratedAdditionsFor re-reads the same table per role',

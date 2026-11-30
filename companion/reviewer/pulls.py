@@ -18,7 +18,9 @@ LIST = """query($q: String!) { search(query: $q, type: ISSUE, first: 100) { node
 THREADS = """query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $number) { reviewThreads(first: 100) { nodes { id isResolved isOutdated path line
     comments(first: 30) { nodes { id author { login } body createdAt
-      reactionGroups { content reactors { totalCount } } } } } } } } }"""
+      reactionGroups { content reactors { totalCount } } } } } }
+    changedFiles files(first: 100) { nodes { path additions deletions changeType } } } } }"""
+CHANGE = {'ADDED': 'added', 'DELETED': 'removed', 'RENAMED': 'renamed', 'COPIED': 'copied'}  # else: modified
 
 CI = {'SUCCESS': 'passing', 'FAILURE': 'failing', 'ERROR': 'failing', 'PENDING': 'running', 'EXPECTED': 'running'}
 
@@ -33,11 +35,12 @@ class Target(TypedDict):
 
 
 class File(TypedDict):
+    """A changed file as the review starts from it: no diff (the agent reads that from its own checkout)."""
+
     path: str
     status: str
     additions: int
     deletions: int
-    patch: str
 
 
 class Comment(TypedDict):
@@ -76,7 +79,8 @@ class Facts(TypedDict):
     base: str
     repo_id: int
     base_ref: str
-    files: list[File]
+    files: list[File]  # the first 100
+    changed: int  # every changed file
     threads: list[Thread]
     bot: str
 
@@ -146,12 +150,12 @@ def stack(app: App, repo: str, number: int) -> list[StackPull]:
 
 
 def facts(app: App, repo: str, number: int) -> Facts:
-    """What a review starts from: the PR, its changed files with patches, and its review threads."""
+    """What a review starts from: the PR, a summary of its changed files, and its review threads. Two small reads:
+    never the whole diff (one PR's can be megabytes), which the agent reads from its own checkout."""
     inst = app.installation_for(repo)
     if inst is None:
         raise GitHubError(404, f'the App is not installed on {repo.split("/", maxsplit=1)[0]}')
     pr = app.call('GET', f'/repos/{repo}/pulls/{number}', installation=inst)
-    files = app.pages(f'/repos/{repo}/pulls/{number}/files', inst)
     owner, name = repo.split('/', 1)
     threads = app.graphql(THREADS, inst, owner=owner, name=name, number=int(number))['repository']['pullRequest']
     bot = app.slug()
@@ -173,17 +177,35 @@ def facts(app: App, repo: str, number: int) -> Facts:
         'base_ref': pr['base']['ref'],
         'files': [
             {
-                'path': f['filename'],
-                'status': f['status'],
+                'path': f['path'],
+                'status': CHANGE.get(f['changeType'], 'modified'),
                 'additions': f['additions'],
                 'deletions': f['deletions'],
-                'patch': f.get('patch') or '',
             }
-            for f in files
+            for f in threads['files']['nodes']
         ],
+        'changed': threads['changedFiles'],
         'threads': [_thread(t, bot) for t in threads['reviewThreads']['nodes']],
         'bot': bot,
     }
+
+
+def patches(app: App, f: Target, paths: set[str]) -> dict[str, str]:
+    """{path: diff} of just the commented files (where comments can sit, and the hub's excerpts); a page at a time,
+    stopping once all are found, and the rest of the diff isn't kept."""
+    out: dict[str, str] = {}
+    page = 1
+    while paths - out.keys():
+        got = app.call(
+            'GET',
+            f'/repos/{f["repo"]}/pulls/{f["number"]}/files?per_page=100&page={page}',
+            installation=f['installation'],
+        )
+        if not got:
+            break
+        out.update({x['filename']: x.get('patch') or '' for x in got if x['filename'] in paths})
+        page += 1
+    return out
 
 
 def _thread(t: Any, bot: str) -> Thread:
