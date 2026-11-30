@@ -211,34 +211,44 @@ test('pull requests: mine first, searchable, and Review sends the agent (interce
     asked.push(route.request().postDataJSON() as Record<string, unknown>);
     return route.fulfill({ json: { ok: true, message: '(test) not sent' } });
   });
-  await withPulls(page, { ready: true, bot: 'scout-example', accounts: ['example'], at: Date.now() / 1000, error: '' }, [
+  await withPulls(
+    page,
     {
-      ...PULL,
-      id: 'example/app#5922',
-      number: 5922,
-      title: 'test(api): remove duplicate cases',
-      author: 'example-admin',
-      labels: [{ name: 'lane:green', color: '0e8a16' }],
-      updated: '2026-11-02T10:00:00Z',
+      ready: true,
+      bot: 'scout-example',
+      accounts: ['example'],
+      at: Date.now() / 1000 - 600,
+      error: '' /* stale: the page refreshes it */,
     },
-    {
-      ...PULL,
-      id: 'example/app#5026',
-      number: 5026,
-      title: 'feat(tree-wallet-mobile): read HealthKit',
-      author: 'example-dev',
-      labels: [],
-      updated: '2026-11-01T10:00:00Z',
-      review: {
-        status: 'done',
-        outcome: '2 findings (1 blocking) · QA found problems',
-        task: 't',
-        head: 'old',
-        at: '',
-        counts: { findings: 2, blocking: 1, open: 0, open_blocking: 0, qa: 'fail' },
+    [
+      {
+        ...PULL,
+        id: 'example/app#5922',
+        number: 5922,
+        title: 'test(api): remove duplicate cases',
+        author: 'example-admin',
+        labels: [{ name: 'lane:green', color: '0e8a16' }],
+        updated: '2026-11-02T10:00:00Z',
       },
-    },
-  ]);
+      {
+        ...PULL,
+        id: 'example/app#5026',
+        number: 5026,
+        title: 'feat(tree-wallet-mobile): read HealthKit',
+        author: 'example-dev',
+        labels: [],
+        updated: '2026-11-01T10:00:00Z',
+        review: {
+          status: 'done',
+          outcome: '2 findings (1 blocking) · QA found problems',
+          task: 't',
+          head: 'old',
+          at: '',
+          counts: { findings: 2, blocking: 1, open: 0, open_blocking: 0, qa: 'fail' },
+        },
+      },
+    ],
+  );
   await page.goto('/agents/admin/scout#pulls');
   await settled(page);
   const section = page.locator('#pulls');
