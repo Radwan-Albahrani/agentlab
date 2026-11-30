@@ -1650,8 +1650,31 @@ class DiskSizes(unittest.TestCase):
         self.assertTrue(mount.startswith('mount the sara disk at '))
         self.assertNotIn('convert', ' '.join(self.ensure('ext4', filesystem='ext4')))  # ext4 asked for: left as it is
 
-    def convert(self, rsync_rcs=(0, 0), avail=100 << 30):
-        """The image files are real (their content names their filesystem); mounts, rsync and Docker are not."""
+    class Copy:
+        """A stand-in for a running rsync: done after `rounds` polls with `rc`."""
+
+        def __init__(self, rc, rounds=0):
+            self.rc, self.rounds, self.killed, self.stderr = rc, rounds, False, None
+
+        def poll(self):
+            if self.killed or self.rounds <= 0:
+                return self.returncode
+            self.rounds -= 1
+            return None
+
+        @property
+        def returncode(self):
+            return -9 if self.killed else self.rc
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self):
+            return self.returncode
+
+    def convert(self, rsync_rcs=(0, 0), avail=100 << 30, host_frees=None):
+        """The image files are real (their content names their filesystem); mounts, rsync and Docker are not.
+        `host_frees`: the host's free bytes at each check while a copy runs (it keeps running while there are any)."""
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         img, mnt = f'{tmp}/sara.img', f'{tmp}/mnt'
         with open(img, 'w') as f:
@@ -1659,6 +1682,7 @@ class DiskSizes(unittest.TestCase):
         u = {'name': 'sara', 'image': img, 'mount': mnt, 'size': '1g', 'stacks': ['agentlab-agent-sara']}
         mounted, calls, rcs = {mnt}, [], iter(rsync_rcs)
         states = iter(['running', 'running', 'exited'])
+        frees = list(host_frees or [])
 
         def run(cmd, check=True, **_):
             name = ' '.join(cmd[:2]) if cmd[0] == 'docker' else cmd[0]
@@ -1667,7 +1691,18 @@ class DiskSizes(unittest.TestCase):
                 mounted.add(cmd[-1])
             if name == 'umount':
                 mounted.discard(cmd[-1])
-            return (next(rcs, 0) if name == 'rsync' else 0), ''
+            return 0, ''
+
+        def start(cmd):
+            calls.append('rsync')
+            return self.Copy(next(rcs, 0), rounds=len(frees))
+
+        checks = [0]
+
+        def usage(path):  # the host (tmp): 200 GiB, so a 30 GiB reserve; the agent disk holds 10 GiB
+            checks[0] += path == tmp
+            free = frees.pop(0) if path == tmp and checks[0] > 1 and frees else avail  # the first: before copying
+            return {'size': 200 << 30, 'used': 10 << 30, 'avail': free}
 
         def create(path, size, name, filesystem):
             with open(path, 'w') as f:
@@ -1679,9 +1714,10 @@ class DiskSizes(unittest.TestCase):
 
         with (
             mock.patch.object(disks, 'run', side_effect=run),
+            mock.patch.object(disks, 'usage', side_effect=usage),
+            mock.patch.object(disks, '_start', side_effect=start),
             mock.patch.object(disks, '_create', side_effect=create),
             mock.patch.object(disks, 'fs_type', side_effect=fs_of),
-            mock.patch.object(disks, 'usage', return_value={'size': 0, 'used': 10 << 30, 'avail': avail}),
             mock.patch.object(disks.os.path, 'ismount', side_effect=lambda p: p in mounted),
             mock.patch.object(
                 disks.deploy, 'stack_containers', side_effect=lambda *a: [{'state': next(states, 'exited')}]
@@ -1719,9 +1755,15 @@ class DiskSizes(unittest.TestCase):
         self.assertEqual(self.convert(rsync_rcs=(24, 0))[1], 'btrfs')  # a file gone mid first copy is fine
 
     def test_no_room_on_the_host_for_the_copy_changes_nothing(self):
-        calls, fs, _, warned = self.convert(avail=1 << 30)
+        calls, fs, _, warned = self.convert(avail=35 << 30)  # 11 GiB to copy would leave 24: under the 30 GiB reserve
         self.assertEqual((calls, fs), ([], 'ext4'))
-        self.assertIn('needs room for a copy', warned[0])
+        self.assertIn('needs room for a copy of its 10 GiB and still its reserve (30 GiB)', warned[0])
+
+    def test_a_host_filling_up_mid_copy_stops_it_at_the_reserve_and_gives_the_space_back(self):
+        calls, fs, left, warned = self.convert(host_frees=[80 << 30, 40 << 30, 30 << 30])  # other agents write too
+        self.assertEqual((fs, left), ('ext4', False))  # the new image dropped at once
+        self.assertNotIn('stop', calls)  # the first copy: nobody was stopped
+        self.assertIn('the host came down to its reserve (30 GiB free)', warned[0])
 
     def test_copies_of_the_mount_in_other_namespaces_are_found_one_process_each(self):
         proc = self.enterContext(tempfile.TemporaryDirectory())

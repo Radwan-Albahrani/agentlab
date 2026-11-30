@@ -8,6 +8,7 @@ import functools
 import os
 import re
 import shutil
+import subprocess
 import time
 from collections.abc import Callable, Collection, Iterable
 from typing import TypedDict
@@ -269,27 +270,36 @@ def _shrink_live(u: Unit, want: int) -> None:
 
 COPY = ['rsync', '-aHAXS', '--numeric-ids']  # everything: hardlinks, ACLs, extended attributes, sparse files
 COPY_FOR_S = 6 * 3600
+WATCH_S = 5  # how often a copy checks the host's free space against its reserve
 
 
 def _convert(cfg: Cluster, u: Unit, sleep: Callable[[float], None] = time.sleep) -> None:
     """ext4 -> btrfs by copying into a new btrfs image (compressed as it is written): a first copy while everything
     runs, then, with what uses the disk stopped, only what changed since; the new image then takes the old one's place
     (no way back, by choice). Any failure before that leaves the ext4 disk as it was and drops the new image. Copying
-    works on any ext4 disk; converting one in place needs contiguous free space a long-used disk may lack."""
+    works on any ext4 disk; converting one in place needs contiguous free space a long-used disk may lack.
+    The host keeps its reserve ([storage] host_reserve) throughout: the copy must fit above it to start, and is stopped
+    (and its image dropped, giving the space straight back) the moment the host's free space, which every other agent
+    on it writes into too, falls to it. Such a disk stays ext4 until an apply finds the room."""
     img, mnt, quiet = u['image'], u['mount'], Plan(False)
-    new, staging = f'{img}.btrfs', f'{mnt}.btrfs'
-    use, host = usage(mnt), usage(os.path.dirname(img))
-    if not use or not host or host['avail'] < use['used'] * HEADROOM:
+    new, staging, host_dir = f'{img}.btrfs', f'{mnt}.btrfs', os.path.dirname(img)
+    use, host = usage(mnt), usage(host_dir)
+    floor = reserve_bytes(cfg, host['size']) if host else 0
+    if not use or not host or host['avail'] - use['used'] * HEADROOM < floor:
         data = f'{use["used"] / 2**30:.0f} GiB' if use else 'data'
-        warn(f'{u["name"]} disk was not converted: the host needs room for a copy of its {data}')
+        warn(
+            f'{u["name"]} disk was not converted: the host needs room for a copy of its {data} and still its reserve'
+            f' ({floor / 2**30:.0f} GiB); it converts on an apply once it has that'
+        )
         return
+    copy = functools.partial(_copy, watch=host_dir, floor=floor, sleep=sleep)
     _drop(new, staging)
     try:
         _create(new, os.path.getsize(img), u['name'], 'btrfs')
         os.makedirs(staging, exist_ok=True)
         run(['modprobe', 'btrfs'], check=False)
         run(['mount', '-o', MOUNT_OPTIONS['btrfs'], new, staging])
-        _copy(mnt, staging, delete=False)  # the bulk, while everything runs
+        copy(mnt, staging, delete=False)  # the bulk, while everything runs
     except Failed as e:
         _drop(new, staging)
         warn(f'{u["name"]} disk was not converted; it stays ext4 with its data as it was: {e}')
@@ -304,7 +314,7 @@ def _convert(cfg: Cluster, u: Unit, sleep: Callable[[float], None] = time.sleep)
         held = _holders(mnt)
         if held:
             run(['docker', 'stop', *held])
-        _copy(mnt, staging, delete=True)  # what changed during the first copy
+        copy(mnt, staging, delete=True)  # what changed during the first copy
         run(['umount', staging])
         _unmount(mnt, img, sleep)
         os.replace(new, img)  # the btrfs image takes the ext4 one's place
@@ -320,11 +330,33 @@ def _convert(cfg: Cluster, u: Unit, sleep: Callable[[float], None] = time.sleep)
             os.rmdir(staging)
 
 
-def _copy(src: str, dst: str, delete: bool) -> None:
-    """src's files into dst, exactly; rsync's 24 (a file vanished while it copied) is fine on a live first pass."""
-    rc, out = run([*COPY, *(['--delete'] if delete else []), f'{src}/', f'{dst}/'], check=False, timeout=COPY_FOR_S)
+def _copy(
+    src: str, dst: str, delete: bool, watch: str, floor: int, sleep: Callable[[float], None] = time.sleep
+) -> None:
+    """src's files into dst, exactly, stopped the moment `watch`'s filesystem (the host's) has `floor` bytes or less
+    free; rsync's 24 (a file vanished while it copied) is fine on a live first pass."""
+    proc = _start([*COPY, *(['--delete'] if delete else []), f'{src}/', f'{dst}/'])
+    waited = 0.0
+    while proc.poll() is None:
+        host = usage(watch)
+        if host is None or host['avail'] <= floor or waited > COPY_FOR_S:
+            proc.kill()
+            proc.wait()
+            why = (
+                'it ran too long'
+                if waited > COPY_FOR_S
+                else f'the host came down to its reserve ({floor / 2**30:.0f} GiB free)'
+            )
+            raise Failed(f'copying {src} was stopped: {why}')
+        sleep(WATCH_S)
+        waited += WATCH_S
+    rc = proc.returncode
     if rc and not (rc == 24 and not delete):
-        raise Failed(f'copying {src} failed ({rc}): {out[-300:]}')
+        raise Failed(f'copying {src} failed ({rc}): {(proc.stderr.read() if proc.stderr else "")[-300:]}')
+
+
+def _start(cmd: list[str]) -> subprocess.Popen[str]:
+    return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
 
 def _drop(img: str, mnt: str) -> None:
