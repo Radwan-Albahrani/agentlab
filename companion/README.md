@@ -177,6 +177,41 @@ update **needs merging**, the host starts a chat asking you to merge it: run `gi
 conflicts keeping your behaviour and the template's fixes (take the template's version where both fix the same thing),
 test, commit and restart. A bug you fix in the template's own code belongs in agentlab too: tell the person.
 
+### Chat transport (since the Telegram companion app)
+
+If you customised `bot/` and are merging this update, the code that talked to Slack now talks to `bot/chat.py`, which
+picks `bot/slack.py` (or `bot/telegram.py`) from `COMPANION_APP` (`config.APP_ID`; `COMPANION_KIND` is its old name). Slack behaves as before. Port your changes like this:
+
+- `slack.post / update / note_only / react / upload / download / fetch / replies / transcript / name / ...` become the
+  same call on `chat`. `md`, `note`, `buttons`, `broadcast` (and the new `note_below`, `previews`, `find`) are
+  keyword-only: `chat.post(ch, thread, text, md=...)`. State keys and stored fields (`thread_ts`, `ts`...) keep their
+  names.
+- Block Kit is gone from shared code: `md` is plain Markdown (mention with `chat.mention(uid)`, link with
+  `[label](url)`, a channel with `chat.channel_ref(channel)`), `note` is the small grey line, and buttons are tuples
+  `(action, label, value, style)` passed as `buttons=[...]` instead of `slack.buttons(...)` blocks.
+  `note_below=True` puts the note under the buttons; `previews=True` lets media links unfurl (cards always did).
+- Button handlers: `chat.on_action('<id>', handler)` with one Action dict (`action`, `value`, `user`, `channel`, `ts`,
+  `thread`) instead of `slack.app.action('<id>')(lambda ack, body: ...)`; the press is acknowledged for you.
+  `errands.owner_action` wraps an Action handler the same way as before.
+- `routing.route(msg)` takes the chat's Message dict (`shapes.Message`), not a raw Slack event: hand
+  `msg['raw_text']` around where you handed `ev['text']`, and read the Slack event only in Slack-only code
+  (`msg['native']`). The transport drops bots, edits and duplicates (`routing._seen`, `IGNORED` and
+  `routing.tagged_by_edit` moved to `bot/slack.py`). `routing.replay` calls `chat.replay`.
+- Messages read back (`chat.replies`, `chat.thread_messages`, and what `chat.transcript` and `chat.lead_up` take) are
+  `shapes.ThreadMessage` dicts (`ts`, `user`, `name`, `text`, `raw_text`, `files`, `bot`, `me`, `mentioned`,
+  `edited`, `deleted`, `notice`, `native`), not raw Slack messages; `slack.thread_message(m)` converts one.
+- The mirror listens with `@chat.on_change` (every message event and every post, edit and upload);
+  `mirror.noticed(ev)` is gone. Its Slack layout (the message's own blocks under a head line) moved to
+  `bot/slack_mirror.py`; elsewhere a copy is Markdown.
+- `publish.handler`, `slack.WORKSPACE` and `main._check_scopes` moved to `chat.serve()`, `chat.connect()` /
+  `chat.workspace()` and `chat.check_setup()`; the heartbeat also says `app`.
+- Uploads: `chat.upload(...)` (the comment is Markdown) returns the ts of its message where known, `find=True` waits
+  for a top-level video's; `drafts._uploader`, `_shared_ts` and `SHARE_TRIES` moved to `bot/slack.py`,
+  `chat.find_upload(channel, since)` is one history look, and caption edits go through `chat.update_caption`.
+- `slack.Channel` and `slack.Json` moved to `bot/shapes.py`. Slack-only features (errands, team and dry-run modes,
+  tags on others' messages, team review requests) use `chat.slack_module()` and check `chat.ACTS_AS_OWNER`; wording
+  that names the app uses `chat.APP`, `chat.HISTORY` says whether a thread can be read back in full, and `chat.KNOWS_DELETIONS` whether the app reports deleted messages (the mirror marks a copy deleted only then).
+
 Where things are:
 
 | What | Where |
@@ -184,21 +219,23 @@ Where things are:
 | Persona, wording of everything it tells you (the agent) | `bot/prompts.py` |
 | Its name | `COMPANION_NAME` (set by the cluster config; ask the owner) |
 | The company name, the default project | settings `org` and `default_project`: `companion settings <name> '{"org": "..."}'` or the hub |
-| Which Slack message goes where (tags, DMs, threads) | `bot/routing.py`, then `bot/requests.py` for the owner's tags on other people's messages |
-| A task: Slack thread <-> T3 chat, progress lines, retries | `bot/tasks.py` (T3 access in `bot/t3.py`) |
+| The chat app itself (Slack; Telegram): one interface, ids, buttons, what comes in | `bot/chat.py` (the contract), `bot/slack.py` |
+| Which message goes where (tags, DMs, threads) | `bot/routing.py`, then `bot/requests.py` for the owner's tags on other people's messages (Slack) |
+| A task: chat thread <-> T3 chat, progress lines, retries | `bot/tasks.py` (T3 access in `bot/t3.py`) |
 | What the agent hands over (send.json: messages, polls, edits, approvals, logins) and its receipts | `bot/outbox.py` (intake), then `bot/posts.py`, `bot/polls.py`, `bot/errands.py`, `bot/cases.py` |
 | Every message in and out, and what waits on the owner: items and their state machine | `bot/ledger.py` |
 | Who a task is with, its case, its turn and phase | `bot/machine.py` |
-| A conversation followed from the owner's DM (cases): its copy and its private thread, rendered from the ledger | `bot/cases.py` |
-| Buttons | `slack.app.action('<id>')` handlers next to the feature (e.g. the end of `bot/errands.py`) |
+| A conversation followed from the owner's DM (cases): its copy and its private thread, rendered from the ledger | `bot/cases.py`, the copy in `bot/mirror.py` (Slack layout: `bot/slack_mirror.py`) |
+| Buttons | `chat.on_action('<id>', handler)` next to the feature (e.g. the end of `bot/errands.py`) |
 | Settings the owner sees on the hub | `SCHEMA` in `bot/config.py`, read with `COMP.setting('<key>')` |
 | Pull request review and QA | `bot/reviews.py` (Slack and hub side), `reviewer/` (GitHub side, the review brief in `reviewer/prompt.py`) |
 | The poll loop (anything periodic) | `bot/main.py` |
 
 How to add something:
 
-- **A new command or behaviour in Slack**: add a branch in `routing.route` (or a word check in `tasks`), do the work
-  in a module of its own, and run slow parts with `jobs.run_later` so Slack's handler returns at once.
+- **A new command or behaviour in the chat app**: add a branch in `routing.route` (or a word check in `tasks`), do the
+  work in a module of its own through `bot/chat.py`, and run slow parts with `jobs.run_later` so the app's handler
+  returns at once.
 - **Something periodic**: a `tick()` in your module, called from `main.poll` inside `_guarded`.
 - **A new setting**: add it to `SCHEMA`; the hub shows it, and `COMP.setting` re-reads it live.
 - **A dependency**: add it to `requirements.txt`; the next restart installs it.
