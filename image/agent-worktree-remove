@@ -18,7 +18,9 @@ while read -r wt; do
     ref="refs/agentlab/removed/${name//\//-}"
     if [ -z "${DISCARD}" ]; then  # its files, as they are, as a commit: nothing it held is lost
       scratch=$(mktemp -d) index=${scratch}/index  # git makes the index itself (an empty file is no index)
-      snap=$(GIT_INDEX_FILE=${index} git -C "${wt}" --git-dir="${common}" --work-tree=. add -A -- . ':!node_modules' 2>/dev/null \
+      echo 'node_modules/' > "${scratch}/exclude"  # as an ignore, not a pathspec: git fails on a pathspec it ignores
+      snap=$(GIT_INDEX_FILE=${index} git -C "${wt}" --git-dir="${common}" --work-tree=. \
+             -c core.excludesFile="${scratch}/exclude" add -A -- . 2>/dev/null \
         && tree=$(GIT_INDEX_FILE=${index} git --git-dir="${common}" write-tree) \
         && git --git-dir="${common}" -c user.name=agentlab -c user.email=agentlab@localhost \
              commit-tree "${tree}" -m "agentlab: the files of ${name}, whose worktree entry was lost")

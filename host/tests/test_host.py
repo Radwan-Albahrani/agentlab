@@ -875,7 +875,7 @@ class WorktreeNotice(unittest.TestCase):
         self.old_date = f'{int(time.time())} +0000'
         self.repo = f'{tmp}/repo'
         subprocess.run(['git', 'init', '-q', self.repo], check=True)
-        _write(f'{self.repo}/.gitignore', 'build/\n')
+        _write(f'{self.repo}/.gitignore', 'build/\nnode_modules/\n')  # as real repositories do
         self.git('add', '.gitignore')
         self.git('commit', '-q', '-m', 'base')
         wt = f'{tmp}/wt/lost'
