@@ -1,3 +1,5 @@
+import http.client
+import io
 import json
 import os
 import re
@@ -8,7 +10,7 @@ import pytest
 from bot import asks, config, machine, outbox, projects, prompts, publish, reviews, routing, state, t3, tasks
 from bot.when import say
 from conftest import OWNER, ROUTE, agent_sends, ended, set_settings
-from reviewer import report
+from reviewer import github, report
 from reviewer.github import GitHubError
 from sqlalchemy import select
 from tables import Event, Pull
@@ -1242,3 +1244,31 @@ def test_a_review_waits_in_the_queue_while_the_agent_restarts(gh, told, fresh_bo
     reviews.tick()
     assert [q['number'] for q in state.state['review_queue']] == [5922]
     assert not any(machine.outcome(t) == 'failed' for t in state.state['tasks'].values())
+
+
+def test_a_github_read_cut_short_is_asked_again_but_a_write_never_twice(monkeypatch):
+
+    answers: list[object] = []
+
+    class Answer(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def urlopen(req, timeout=0):
+        got = answers.pop(0)
+        if isinstance(got, Exception):
+            raise got
+        return Answer(got)
+
+    monkeypatch.setattr(github.urllib.request, 'urlopen', urlopen)
+    monkeypatch.setattr(github.time, 'sleep', lambda s: None)
+    app = github.App('1', 'key')
+    answers[:] = [http.client.IncompleteRead(b'x' * 10, 34402), b'{"ok": true}']
+    assert app.call('GET', '/repos/o/r/pulls/1', auth='token t') == {'ok': True}  # the diff, on the second try
+    answers[:] = [http.client.IncompleteRead(b'', 5), b'{"ok": true}']
+    with pytest.raises(http.client.IncompleteRead):
+        app.call('POST', '/repos/o/r/issues/1/comments', {'body': 'x'}, auth='token t')  # might have landed
+    assert answers == [b'{"ok": true}']

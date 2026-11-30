@@ -1,5 +1,6 @@
 """GitHub App client: JWT from id + key, cached installation tokens, REST calls."""
 
+import http.client
 import json
 import time
 import urllib.error
@@ -10,6 +11,7 @@ from typing import Any, TypedDict
 import jwt
 
 API = 'https://api.github.com'
+READ_TRIES = 3  # a GET whose connection drops mid-answer is asked again
 
 
 class Installation(TypedDict):
@@ -91,15 +93,22 @@ class App:
                 **({'Content-Type': 'application/json'} if body is not None else {}),
             },
         )
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                raw = r.read()
-        except urllib.error.HTTPError as e:
+        tries = READ_TRIES if method == 'GET' else 1  # a write is never sent twice
+        for attempt in range(1, tries + 1):
             try:
-                msg = json.loads(e.read()).get('message', '')
-            except ValueError:
-                msg = e.reason
-            raise GitHubError(e.code, msg) from None
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    raw = r.read()
+                break
+            except urllib.error.HTTPError as e:
+                try:
+                    msg = json.loads(e.read()).get('message', '')
+                except ValueError:
+                    msg = e.reason
+                raise GitHubError(e.code, msg) from None
+            except (http.client.IncompleteRead, urllib.error.URLError, ConnectionError, TimeoutError):
+                if attempt == tries:  # the connection dropped (or cut a big diff short) every time
+                    raise
+                time.sleep(attempt * 2)
         return json.loads(raw) if raw else {}
 
     def pages(self, path: str, installation: int | None, limit: int = 3000) -> list[Any]:
