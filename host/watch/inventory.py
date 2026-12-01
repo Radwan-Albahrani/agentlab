@@ -13,6 +13,7 @@ from .settings import COMPOSE_DIR
 
 PROJECT, SERVICE = 'com.docker.compose.project', 'com.docker.compose.service'
 COOLIFY_PROJECT = 'coolify.projectName'  # Coolify's Compose project is the uuid; this label holds the name
+CHECK = 'agentlab.check'  # on the short-lived containers of scripts/check.sh and hub/test.sh: never a stack's
 
 
 class Stack(TypedDict):
@@ -52,6 +53,8 @@ def tag(ps_lines: list[str], stack_list: list[Stack], extra: Sequence[str] = ())
         except ValueError:
             continue
         name, lab = c.get('Names', ''), labels(c.get('Labels'))
+        if CHECK in lab:
+            continue
         stack = by_project.get(lab.get(PROJECT, ''), '')
         if not stack and lab.get(COOLIFY_PROJECT) in extra:
             stack = lab[COOLIFY_PROJECT]

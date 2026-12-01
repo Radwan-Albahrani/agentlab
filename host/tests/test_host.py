@@ -346,6 +346,13 @@ class Watch(unittest.TestCase):
         self.assertTrue(page_requests.allowed('restart', 'sonarr-x', rows))
         self.assertFalse(page_requests.allowed('restart', 'secret-x', rows))
 
+    def test_check_containers_are_left_out(self):
+        lines = [
+            json.dumps({'Names': 'busy_snyder', 'Labels': 'agentlab.check=1', 'State': 'dead'}),
+            json.dumps({'Names': 'stray', 'Labels': '', 'State': 'running'}),
+        ]
+        self.assertEqual([r['name'] for r in inventory.tag(lines, [])], ['stray'])
+
     def test_agents_are_kept_off_networks_coolify_adds(self):
         joined = {'agentlab-sara': {}, 'u1': {}, 'agentlab-omar': {}}
         self.assertEqual(inventory.extra_networks(joined, 'sara'), ['agentlab-omar', 'u1'])
@@ -791,6 +798,32 @@ class JobMachine(unittest.TestCase):
     def test_a_machine_names_every_state_it_moves_to(self):
         with self.assertRaises(fsm.IllegalStateError):
             fsm.Machine('x', {'a': ('b',)})
+
+
+# The Machine behaviour table, the same in host, cli and companion tests and hub/web lib/machine.test.ts:
+# (state, new, what to() returns, or the IllegalStateError it raises; '' for any message)
+TABLE_MOVES = {'idle': ('running',), 'running': ('done', 'idle'), 'done': ()}
+TABLE = (
+    ('idle', 'running', 'running', None),
+    ('running', 'idle', 'idle', None),
+    ('idle', 'done', None, 'job: idle -> done'),
+    ('done', 'running', None, 'job: done -> running'),
+    ('lost', 'idle', None, ''),
+)
+
+
+class MachineTable(unittest.TestCase):
+    def test_the_machine_behaviour_table(self):
+        machine = fsm.Machine('job', TABLE_MOVES)
+        for state, new, returns, error in TABLE:
+            with self.subTest(state=state, new=new):
+                if error is None:
+                    self.assertEqual(machine.to(state, new), returns)
+                else:
+                    with self.assertRaises(fsm.IllegalStateError) as raised:
+                        machine.to(state, new)
+                    if error:
+                        self.assertEqual(str(raised.exception), error)
 
 
 class Trim(unittest.TestCase):

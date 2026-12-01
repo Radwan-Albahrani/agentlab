@@ -1,78 +1,87 @@
 #!/bin/bash
 # Lint and test every part of the repo in pinned containers, so only Docker is needed and every machine (and CI)
 # checks with the same tools. Usage: scripts/check.sh [part ...]   parts: lint cli host gate companion image shell hub
-# FIX=1 lets ruff fix and format first. The hub's own script also builds its web app (hub/test.sh check).
+# FIX=1 lets ruff fix and format first, and copies each source over its copy (scripts/archcheck.py). The hub's own
+# script also builds its web app (hub/test.sh check).
 # Parts run side by side (lint first: with FIX it rewrites files); each prints its output when done, in order.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-PY=python:3.12.8  # the full image: git and gcc are in it, so no part installs system packages
-RUFF=ruff==0.15.22
-MYPY=mypy==2.4.1
+HOST_PY=python:3.12.8  # agentctl and the host programs run on the host's own python3 (Ubuntu 24.04), not in an image
+AGENT_PY=python:3.11.18-bookworm  # the agent image's Debian bookworm python3 is 3.11 (it has no venv module to test in)
 SHELLCHECK=koalaman/shellcheck-alpine:v0.10.0
 
-py() {  # py <name> <pip deps> <commands>: run in the Python image with the repo at /repo (writable only with FIX)
-  # A part's tools live in a virtualenv volume named after exactly what it installs (and the requirement files it
-  # names): installed once, reused until those change. mypy keeps its cache there too.
-  local mode=ro deps=$2 key f
-  [ -n "${FIX:-}" ] && [ "$1" = lint ] && mode=rw
-  key=$( { echo "$PY $deps"; for f in $deps; do [ -f "$REPO/$f" ] && cat "$REPO/$f"; done; } | sha256sum | cut -c1-12)
-  docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -e PIP_DISABLE_PIP_VERSION_CHECK=1 -e PIP_ROOT_USER_ACTION=ignore \
-    -e RUFF_CACHE_DIR=/env/ruff-cache -e MYPY_CACHE_DIR=/env/mypy-cache \
-    -v "agentlab-check-$1-$key:/env" -v "$REPO:/repo:$mode" -w /repo "$PY" bash -c "set -eo pipefail
-      [ -f /env/ready ] || { python -m venv /env/venv && /env/venv/bin/pip install -q $deps && touch /env/ready; }
-      export PATH=/env/venv/bin:\$PATH
-      $3"
+img() {  # img <dir>: the Python image <dir>/Dockerfile runs, as its full variant (git and gcc are in it)
+  sed -n 's/^FROM \(python:[0-9.]*\).*/\1/p' "$REPO/$1/Dockerfile" | head -1
 }
 
-part_lint() {  # per part: each folder is its own import root (first-party modules differ)
-  local fix=''
-  [ -n "${FIX:-}" ] && fix='ruff check --fix -q . ; ruff format -q . ;'
-  py lint "$RUFF" "
-    for d in cli host gate companion image hub; do
-      (cd \$d && $fix ruff check --output-format concise . && ruff format --check -q .) || exit 1
-    done
-    echo 'ruff ok'" || return 1
-  copies
+py() {  # py <name> <image> <pip deps> <commands>: run with the repo at /repo (writable only for lint with FIX)
+  # A part's tools live in a virtualenv volume named after exactly what it installs (requirements-dev.txt and the
+  # requirement files it names): installed once, reused until those change. mypy keeps its cache there too.
+  # The copies are checked first: every part tests the code its image ships.
+  local mode=ro fix='' deps="-r requirements-dev.txt $3" key f
+  [ -n "${FIX:-}" ] && [ "$1" = lint ] && mode=rw fix=--fix
+  key=$( { echo "$2 $deps"; for f in $deps; do [ -f "$REPO/$f" ] && cat "$REPO/$f"; done; } | sha256sum | cut -c1-12)
+  docker run --label agentlab.check=1 --rm -e PYTHONDONTWRITEBYTECODE=1 -e PIP_DISABLE_PIP_VERSION_CHECK=1 -e PIP_ROOT_USER_ACTION=ignore \
+    -e RUFF_CACHE_DIR=/env/ruff-cache -e MYPY_CACHE_DIR=/env/mypy-cache \
+    -v "agentlab-check-$1-$key:/env" -v "$REPO:/repo:$mode" -w /repo "$2" bash -c "set -eo pipefail
+      [ -f /env/ready ] || { python -m venv /env/venv && /env/venv/bin/pip install -q $deps && touch /env/ready; }
+      export PATH=/env/venv/bin:\$PATH
+      python scripts/archcheck.py copies $fix
+      $4"
 }
-copies() {  # code each image needs, kept as exact copies of one source (each image builds from its own folder)
-  local ok=0 pair
-  for pair in image/t3schema.py:companion/t3schema.py image/t3schema.py:hub/notify/t3schema.py \
-    companion/tables.py:hub/store/companion_tables.py companion/bot/limits.py:image/limits.py \
-    companion/bot/limits.py:hub/notify/limits.py; do
-    cmp -s "$REPO/${pair%%:*}" "$REPO/${pair##*:}" || { echo "${pair##*:} differs from ${pair%%:*}: copy it over"; ok=1; }
-  done
-  return $ok
+
+part_lint() {  # per part: each folder is its own import root (first-party modules differ); then the scripts without .py
+  # On the newest Python the images run: archcheck parses every part's syntax.
+  local fix=''
+  # shellcheck disable=SC2016  # $files expands in the container
+  [ -n "${FIX:-}" ] && fix='ruff check --fix -q $files; ruff format -q $files;'
+  py lint "$(img hub)" '' "
+    for d in cli host gate companion image hub scripts; do
+      (cd \$d && files=. && $fix ruff check --output-format concise . && ruff format --check -q .) || exit 1
+    done
+    files=\$(python scripts/archcheck.py scripts)
+    $fix ruff check --output-format concise \$files && ruff format --check -q \$files
+    echo 'ruff ok'
+    python scripts/archcheck.py
+    python -m unittest discover -q -s scripts"
 }
 part_cli() {  # git (in the image) for the companion template tests, which work on real repos; SQLAlchemy builds test dbs
-  py cli "SQLAlchemy==2.1.9 $MYPY" '
+  py cli "$HOST_PY" '' '
     (cd cli && mypy)  # every function typed (cli/mypy.ini)
-    cd cli && python -m unittest discover -s tests 2>&1 | tail -3'
+    cd cli && python -m unittest discover -q -s tests'
 }
 part_host() {  # git (in the image) for the janitor's worktree tests
-  py host "$MYPY" '
+  py host "$HOST_PY" '' '
     cd host && mypy && mypy --scripts-are-modules bin/agentlab-mount-storage
-    python -m unittest discover -s tests 2>&1 | tail -3'
+    python -m unittest discover -q -s tests'
 }
-part_gate() { py gate '-r gate/requirements.txt' 'cd gate && python -m unittest discover -s tests -t . 2>&1 | tail -3'; }
+part_gate() { py gate "$(img gate)" '-r gate/requirements.txt' 'cd gate && python -m unittest discover -q -s tests -t .'; }
 part_companion() {  # mypy first: every function in the bot is typed (companion/mypy.ini)
-  py companion '-r companion/tests/requirements.txt' '
+  py companion "$(img companion)" '-r companion/requirements.txt' '
     cd companion && mypy
-    python -m pytest -q -p no:cacheprovider tests 2>&1 | tail -3
+    python -m pytest -q -rfE -p no:cacheprovider tests
     # the apps (COMPANION_APPS) are fixed at import: Telegram alone, and Slack with Telegram, each run in their own pytest
-    COMPANION_APPS=telegram python -m pytest -q -p no:cacheprovider tests_telegram 2>&1 | tail -3
-    COMPANION_APPS=slack,telegram python -m pytest -q -p no:cacheprovider tests_apps 2>&1 | tail -3'
+    COMPANION_APPS=telegram python -m pytest -q -rfE -p no:cacheprovider tests_telegram
+    COMPANION_APPS=slack,telegram python -m pytest -q -rfE -p no:cacheprovider tests_apps'
 }
 part_image() {  # gcc (in the image) for the emulator's non-dumpable preload; git for cloned worktrees; mypy for T3 readers
-  py image "pytest==8.3.4 SQLAlchemy==2.1.9 $MYPY" '
+  py image "$AGENT_PY" '' '
     (cd image && mypy && mypy agent-t3)
-    python -m pytest -q -p no:cacheprovider image/tests 2>&1 | tail -3'
+    python -m pytest -q -rfE -p no:cacheprovider image/tests'
+}
+shell_scripts() {  # every shell script: a sh or bash shebang, or a `# shellcheck shell=` line (files that are sourced)
+  local f
+  (cd "$REPO" && find . \( -name .git -o -name node_modules -o -path ./hub/web \) -prune -o -type f -print) |
+    sort | while read -r f; do
+      { head -n1 "$REPO/$f" | grep -qE '^#!.*[/ ](ba)?sh( |$)' || grep -q '^# shellcheck shell=' "$REPO/$f"; } &&
+        echo "${f#./}"
+    done
 }
 part_shell() {
-  docker run --rm -v "$REPO:/repo:ro" -w /repo "$SHELLCHECK" sh -c \
-    'shellcheck -x -P SCRIPTDIR host/install/*.sh scripts/check.sh hub/test.sh image/build.sh image/entrypoint.sh image/tools.sh image/adb \
-       image/agent-terminal image/agent-dockerd image/agent-dockerd-root image/android-emulator image/browser-idle-reaper image/chrome-on-demand image/agent-teamclaude image/throttle/shim \
-       image/agent-worktree-remove image/agent-git \
-     && echo "shellcheck ok"'
+  local files
+  mapfile -t files < <(shell_scripts)
+  docker run --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -w /repo "$SHELLCHECK" sh -c \
+    'shellcheck -x -P SCRIPTDIR "$@" && echo "shellcheck ok ($# scripts)"' _ "${files[@]}"
 }
 part_hub() { "$REPO/hub/test.sh" check; }
 
