@@ -433,20 +433,28 @@ class AgentRequests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_create_goes_through_agentctl_as_this_agent(self):
-        result = self.request('sara', 'create~companion~new-bot', {'display_name': 'New', 'app': 'telegram'})
+        result = self.request(
+            'sara', 'create~companion~new-bot', {'display_name': 'New', 'apps': ['telegram', 'slack']}
+        )
         self.assertTrue(result['ok'], result)
         cmd = self.calls[-1]
         self.assertEqual(cmd[cmd.index('create') : cmd.index('create') + 3], ['create', 'sara', 'new-bot'])
-        self.assertEqual(cmd[cmd.index('--app') + 1], 'telegram')
-        self.assertNotIn('--kind', cmd)
-
-    def test_create_from_an_older_agent_image_says_kind(self):
-        result = self.request('sara', 'create~companion~old-bot', {'display_name': 'Old', 'kind': 'telegram'})
-        self.assertTrue(result['ok'], result)
-        cmd = self.calls[-1]
-        self.assertEqual(cmd[cmd.index('--app') + 1], 'telegram')
+        self.assertEqual(cmd[cmd.index('--app') :], ['--app', 'telegram', '--app', 'slack'])
         self.assertTrue(self.request('sara', 'create~companion~def-bot', {'display_name': 'D'})['ok'])
-        self.assertEqual(self.calls[-1][self.calls[-1].index('--app') + 1], 'slack')
+        self.assertEqual(self.calls[-1][self.calls[-1].index('--app') :], ['--app', 'slack'])
+        for bad in ({'apps': ['irc']}, {'apps': 'slack'}, {'apps': ['slack', 'slack']}, {'apps': []}):
+            self.assertFalse(self.request('sara', 'create~companion~bad-bot', bad)['ok'], bad)
+
+    def test_connect_and_disconnect_go_through_agentctl_for_own_companions_only(self):
+        self.assertTrue(self.request('sara', 'connect~companion~helper', {'app': 'telegram'})['ok'])
+        cmd = self.calls[-1]
+        self.assertEqual(cmd[cmd.index('connect') :], ['connect', 'sara', 'helper', 'telegram'])
+        self.assertTrue(self.request('sara', 'disconnect~companion~helper', {'app': 'slack'})['ok'])
+        self.assertEqual(self.calls[-1][-4:], ['disconnect', 'sara', 'helper', 'slack'])
+        calls = len(self.calls)
+        self.assertFalse(self.request('sara', 'connect~companion~helper', {'app': 'irc'})['ok'])
+        self.assertFalse(self.request('sara', 'connect~companion~boss-bot', {'app': 'slack'})['ok'])
+        self.assertEqual(len(self.calls), calls)
 
     def test_create_needs_a_json_object(self):
         folder = f'{TMP}/agents/sara/home/.agentlab/requests'
@@ -473,34 +481,29 @@ class AgentRequests(unittest.TestCase):
         big = {'key': 'owner.txt', 'value': 'x' * (agent_requests.MAX_PAYLOAD + 10)}
         self.assertIn('larger than', self.request('sara', 'secret~companion~helper', big)['message'])
 
-    def test_secret_names_follow_the_companion_app(self):
+    def test_secret_names_follow_the_companions_apps(self):
         def secret(key):
             return self.request('sara', 'secret~companion~helper', {'key': key, 'value': 'v'})
 
-        # no app in the cluster means slack
+        # no apps in the cluster means slack
         self.assertTrue(secret('app-token.txt')['ok'])
+        self.assertFalse(secret('telegram-bot-token.txt')['ok'])
         self.assertFalse(secret('agent-key.txt')['ok'])
-        write_cluster(companions=[{'name': 'helper', 'agent': 'sara', 'app': 'telegram'}])
+        write_cluster(companions=[{'name': 'helper', 'agent': 'sara', 'apps': ['telegram']}])
         self.addCleanup(write_cluster)
         self.assertFalse(secret('agent-key.txt')['ok'])  # made by apply, never by the agent
-        self.assertTrue(secret('owner.txt')['ok'])
-        for key in ('app-token.txt', 'user-token.txt'):
+        self.assertTrue(secret('telegram-owner.txt')['ok'])
+        self.assertTrue(secret('work-tools.md')['ok'])
+        for key in ('app-token.txt', 'user-token.txt', 'owner.txt'):
             result = secret(key)
             self.assertFalse(result['ok'])
             self.assertIn('telegram', result['message'])
 
-    def test_an_older_cluster_json_says_kind(self):
-        write_cluster(companions=[{'name': 'helper', 'agent': 'sara', 'kind': 'telegram'}])
-        self.addCleanup(write_cluster)
-        result = self.request('sara', 'secret~companion~helper', {'key': 'app-token.txt', 'value': 'v'})
-        self.assertFalse(result['ok'])
-        self.assertIn('telegram', result['message'])
-
-    def test_a_slack_and_a_telegram_companion_of_one_agent_each_follow_their_own_app(self):
+    def test_a_companion_on_both_apps_takes_both_apps_secrets_into_its_own_folder(self):
         write_cluster(
             companions=[
-                {'name': 'helper', 'agent': 'sara', 'app': 'slack'},
-                {'name': 'gram', 'agent': 'sara', 'app': 'telegram'},
+                {'name': 'helper', 'agent': 'sara', 'apps': ['slack', 'telegram']},
+                {'name': 'gram', 'agent': 'sara', 'apps': ['telegram']},
             ]
         )
         self.addCleanup(write_cluster)
@@ -508,19 +511,16 @@ class AgentRequests(unittest.TestCase):
         def secret(name, key):
             return self.request('sara', f'secret~companion~{name}', {'key': key, 'value': 'v'})
 
-        self.assertTrue(secret('helper', 'app-token.txt')['ok'])
-        self.assertTrue(secret('helper', 'user-token.txt')['ok'])
-        self.assertTrue(secret('gram', 'bot-token.txt')['ok'])
+        for key in ('app-token.txt', 'user-token.txt', 'bot-token.txt', 'telegram-bot-token.txt', 'telegram-owner.txt'):
+            self.assertTrue(secret('helper', key)['ok'], key)
+        self.assertTrue(secret('gram', 'telegram-bot-token.txt')['ok'])
         refused = secret('gram', 'app-token.txt')
         self.assertFalse(refused['ok'])
         self.assertIn('telegram', refused['message'])
-        self.assertFalse(secret('gram', 'user-token.txt')['ok'])
-        self.assertTrue(secret('helper', 'bot-token.txt')['ok'])
         # each wrote only to its own secrets folder
-        self.assertTrue(os.path.exists(f'{TMP}/secrets/companions/helper/app-token.txt'))
-        self.assertTrue(os.path.exists(f'{TMP}/secrets/companions/gram/bot-token.txt'))
+        self.assertTrue(os.path.exists(f'{TMP}/secrets/companions/helper/telegram-bot-token.txt'))
+        self.assertTrue(os.path.exists(f'{TMP}/secrets/companions/gram/telegram-bot-token.txt'))
         self.assertFalse(os.path.exists(f'{TMP}/secrets/companions/gram/app-token.txt'))
-        self.assertFalse(os.path.exists(f'{TMP}/secrets/companions/helper/gram'))
 
     def test_settings_merge(self):
         os.makedirs(f'{TMP}/companions/helper', exist_ok=True)

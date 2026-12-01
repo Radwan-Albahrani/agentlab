@@ -119,7 +119,7 @@ export interface AgentCard {
   accounts?: Account[];
   connectors?: { key: string; name: string; added: boolean; signedIn: boolean }[];
   links?: { chat: string; terminal: string; files: string; browser: string | null };
-  companions?: { name: string; display: string; app?: ChatAppId; live: boolean }[];
+  companions?: { name: string; display: string; app?: ChatAppId; apps: ChatAppId[]; live: boolean }[];
   resources?: { usedMB: number; limitMB: number | null; running: string[]; waiting: string[]; paused: number };
 }
 
@@ -172,6 +172,7 @@ export interface AgentPage {
     name: string;
     display: string;
     app?: ChatAppId;
+    apps: CompanionApp[];
     state: CompanionState;
     tasks: number;
     working: number;
@@ -417,9 +418,17 @@ export interface CompanionHealth {
   agentUp?: boolean | null; // null: a companion too old to say
 }
 
+/** A chat app a companion runs on; connected is null until the bot says. */
+export interface CompanionApp {
+  id: ChatAppId;
+  name: string;
+  connected: boolean | null;
+}
+
 export interface Companion {
   name: string;
-  app?: ChatAppId;
+  app?: ChatAppId; // its home app
+  apps: CompanionApp[];
   display: string;
   problem: string;
   profile: string;
@@ -519,7 +528,7 @@ export interface CompanionSecrets {
     how: string;
     set: boolean;
     modified: number | null;
-    group: 'chat' | 'github' | 'notes'; // what it connects the companion to
+    group: ChatAppId | 'github' | 'notes'; // what it connects the companion to: a chat app, GitHub, notes
   }[];
 }
 

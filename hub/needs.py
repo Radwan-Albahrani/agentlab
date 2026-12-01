@@ -58,7 +58,8 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
             settings = link('Secrets', f'{c["url"]}#secrets', 'key')
             yield _item(about, 'info', 'bot', f'{nice} is not set up yet', why, [settings])
         elif c['state'] != 'live':
-            where = 'offline' if c['state'] == 'offline' else f'disconnected from {app}'
+            down = ' and '.join(a['name'] for a in c['apps'] if a['connected'] is False) or app
+            where = 'offline' if c['state'] == 'offline' else f'disconnected from {down}'
             restart = post('Restart', f'/api/companions/{c["name"]}/restart', 'power')
             yield _item(
                 about,

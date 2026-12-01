@@ -131,7 +131,7 @@ class DoctorStacks(unittest.TestCase):
         cfg = resolve()
         aid = cfg['agents'][0]['id']
         cfg['companions'] = [
-            {'name': n, 'display_name': n.title(), 'agent': aid, 'app': 'slack'} for n in ('digest', 'sherlock')
+            {'name': n, 'display_name': n.title(), 'agent': aid, 'apps': ['slack']} for n in ('digest', 'sherlock')
         ]
         status = {
             'digest': {

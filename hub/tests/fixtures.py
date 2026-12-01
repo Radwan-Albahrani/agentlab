@@ -60,8 +60,8 @@ def cluster(root: str) -> dict[str, Any]:
         'storage': {'mode': 'per-person', 'pool_size': '', 'person_size': '60G'},
         'hub': {'extra_stacks': ['media']},
         'companions': [
-            {'name': COMPANION, 'display_name': 'Scout', 'agent': 'admin', 'app': 'slack'},
-            {'name': OTHER, 'display_name': 'Helper', 'agent': 'sara', 'app': 'telegram'},
+            {'name': COMPANION, 'display_name': 'Scout', 'agent': 'admin', 'apps': ['slack']},
+            {'name': OTHER, 'display_name': 'Helper', 'agent': 'sara', 'apps': ['telegram']},
         ],
     }
 
@@ -149,7 +149,7 @@ def secrets(root: str) -> None:
         'cloudflare-api.token': 'example-token\n',
         f'companions/{COMPANION}/bot-token.txt': 'xoxb-example\n',
         f'companions/{COMPANION}/owner.txt': 'U0EXAMPLE\n',
-        f'companions/{OTHER}/owner.txt': '123456789\n',
+        f'companions/{OTHER}/telegram-owner.txt': '123456789\n',
         f'companions/{COMPANION}/github-app-key.pem': '-----BEGIN RSA PRIVATE KEY-----\nexample\n',
         'unmapped-note.txt': 'something\n',
     }.items():
@@ -474,7 +474,15 @@ def companion(root: str) -> None:
     os.makedirs(helper, exist_ok=True)
     dump(
         f'{helper}/heartbeat.json',
-        {'name': OTHER, 'agent': 'sara', 'app': 'telegram', 'at': time.time() + 10**6, 'connected': True},
+        {
+            'name': OTHER,
+            'agent': 'sara',
+            'app': 'telegram',
+            'apps': ['telegram'],
+            'connections': {'telegram': True},
+            'at': time.time() + 10**6,
+            'connected': True,
+        },
     )
     dump(f'{helper}/settings-schema.json', [])
     dump(f'{root}/agents/sara/workspace/.companion/{OTHER}/status.json', {'state': 'not configured', 'error': ''})
@@ -501,6 +509,9 @@ def companion(root: str) -> None:
             'at': time.time() + 10**6,  # stays "live" while the throwaway instance runs
             'since': NOW - 86400,
             'connected': True,
+            'app': 'slack',
+            'apps': ['slack'],
+            'connections': {'slack': True},
             'mode': 'review',
             'workspace': 'example',
             'channels': [

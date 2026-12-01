@@ -6,8 +6,8 @@ import os
 import pytest
 from bot import config, outbox, reviews, state, t3
 from conftest import GROUP, OWNER, body, everything, feed, join_group, say, sent, set_settings, topic_of
+from fake_github import REPO, FakeGitHub
 from fake_telegram import api_error, message, private
-from test_reviews import REPO, FakeGitHub
 
 BOT = '@companion_bot'
 LINK = f'https://github.com/{REPO}/pull/5922'

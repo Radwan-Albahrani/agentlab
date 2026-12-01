@@ -37,13 +37,13 @@ def test_shared_modules_never_touch_slack_itself():
 
 def test_slack_implements_everything_chat_calls():
     with open(f'{BOT}/chat.py') as f:
-        called = set(re.findall(r'\b_t\.(\w+)', f.read()))
+        called = set(re.findall(r'\b(?:_t|t|_on\([^()]*\))\.(\w+)', f.read()))
     called |= {'channel_ref', 'last_error', 'permalink', 'check_setup', 'replay'}  # optional ones (getattr)
     assert {'post', 'upload', 'replies', 'on_change', 'thread_messages'} <= called
     for name in called - {'APP', 'ACTS_AS_OWNER', 'HISTORY', 'KNOWS_DELETIONS'}:
         assert callable(getattr(slack, name)), name
     assert (slack.APP, slack.HISTORY, slack.ACTS_AS_OWNER, slack.KNOWS_DELETIONS) == ('Slack', True, True, True)
-    assert chat.APP_ID == config.APP_ID == 'slack' and chat.APP == 'Slack' and chat.slack_module() is slack
+    assert chat.APP_IDS == config.APP_IDS == ('slack',) and chat.APP == 'Slack' and chat.slack_module() is slack
 
 
 def test_slack_transport_methods_take_their_options_by_keyword():
@@ -334,10 +334,9 @@ def test_channels_are_clickable_references_on_slack(fresh_bot):
 
 def test_other_transports_name_channels_in_plain_text(monkeypatch):
     other = type('T', (), {'channel_name': staticmethod(lambda c: 'Team chat' if c == '-1' else '')})
-    monkeypatch.setattr(chat, '_t', other)
+    monkeypatch.setitem(chat._transports, 'telegram', other)
     assert chat.channel_ref('-1') == '#Team chat' and chat.channel_ref('-2') == '#-2'
-    monkeypatch.setattr(chat, 'APP_ID', 'telegram')
-    assert chat.slack_module() is None
+    assert chat.slack_module('-1') is None and chat.slack_module('C1') is slack
     monkeypatch.setattr(chat, 'channels', lambda: [{'id': '-1', 'name': 'Team', 'member': False}])
     _, problem = posts.parse({'channel': '-1', 'text': 'x'})
     assert problem.startswith('I am not in #Team chat. Add me to that group') and '/invite' not in problem
@@ -361,7 +360,6 @@ def test_draft_messages_link_the_channel_and_keep_the_hint_under_the_buttons(fre
 def test_the_agent_is_told_the_whole_thread_only_where_the_app_gives_it(monkeypatch):
     slack_text = prompts.task('x', 'Sam', 'a channel', ['l'], [], 'f', 'C1', [], '')
     assert 'The whole thread (use your Slack tools only if you need more)' in slack_text
-    monkeypatch.setattr(chat, 'HISTORY', False)
-    monkeypatch.setattr(chat, 'APP', 'Telegram')
-    got = prompts.task('x', 'Sam', 'a group', ['l'], [], 'f', '-1', [], '')
+    monkeypatch.setitem(chat._transports, 'telegram', type('T', (), {'HISTORY': False, 'APP': 'Telegram'}))
+    got = prompts.task('x', 'Sam', 'a group', ['l'], [], 'f', '-1', [], '', conversation='-1')
     assert 'as far as I have seen it' in got and 'whole thread' not in got and 'Slack' not in got

@@ -19,6 +19,19 @@ const styles = stylex.create({
   section: { display: 'grid', gap: space.md, minWidth: 0 },
   head: { display: 'flex', alignItems: 'center', gap: space.md, flexWrap: 'wrap', fontWeight: 600 },
   hint: { fontWeight: 400, fontSize: text.xs, color: colors.muted },
+  empty: {
+    display: 'flex',
+    alignItems: 'baseline',
+    gap: space.sm,
+    paddingBlock: space.md,
+    paddingInline: space.lg,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.line2,
+    fontSize: text.md,
+    color: colors.muted,
+  },
   list: { display: 'grid', gap: space.md },
   card: {
     display: 'grid',
@@ -112,14 +125,22 @@ export function Approvals({ name, display, decisions }: { name: string; display:
   const app = useChatApp();
   const open = decisions.filter((d) => d.state === 'waiting' || d.state === 'deciding');
   const settled = decisions.filter((d) => d.state !== 'waiting' && d.state !== 'deciding').reverse();
-  if (!decisions.length) return null;
   return (
     <section {...stylex.props(styles.section)} aria-label="Approvals">
-      {open.length > 0 && (
+      {open.length > 0 ? (
         <div {...stylex.props(styles.head)}>
           <Count n={open.length} />
           {open.length === 1 ? 'One thing waits on your OK' : `${open.length} things wait on your OK`}
           <span {...stylex.props(styles.hint)}>Decide here or in {app.name}; either updates the other.</span>
+        </div>
+      ) : (
+        // always there, so it's clear where approvals land once there are some
+        <div {...stylex.props(styles.empty)}>
+          <Icon name="check" size={14} />
+          <span>
+            <b>Approvals:</b> nothing waits on your OK. When {display} needs your yes to send, post or change something, it shows
+            up here and in {app.name}.
+          </span>
         </div>
       )}
       <div {...stylex.props(styles.list)}>

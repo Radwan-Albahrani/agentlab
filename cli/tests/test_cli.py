@@ -799,54 +799,53 @@ google_client_secret_file = "/s/secret"
         self.assertIn('/srv/agentlab/agents/sara/workspace/companions/helper:/app:ro', svc['volumes'])
         self.assertEqual(svc['restart'], 'on-failure')
         self.assertEqual(svc['user'], '1000:1000')
-        self.assertEqual(svc['environment']['COMPANION_APP'], 'slack')
+        self.assertEqual(svc['environment']['COMPANION_APPS'], 'slack')
         self.assertEqual(
             apply.companion_list(cfg, cfg['agents'][0]),
-            [{'name': 'helper', 'display_name': 'helper', 'app': 'slack'}],
+            [{'name': 'helper', 'display_name': 'helper', 'apps': ['slack']}],
         )
 
-    def test_a_telegram_companion_tells_its_container_and_other_kinds_are_refused(self):
-        cfg = resolve(BASE + '\n[[companions]]\nname = "tg"\nagent = "sara"\napp = "telegram"\n')
+    def test_a_companion_on_several_apps_tells_its_container_home_first_and_bad_lists_are_refused(self):
+        cfg = resolve(BASE + '\n[[companions]]\nname = "both"\nagent = "sara"\napps = ["telegram", "slack"]\n')
         svc = render.companion(cfg, cfg['companions'][0])['services']['companion']
-        self.assertEqual(svc['environment']['COMPANION_APP'], 'telegram')
-        self.assertEqual(apply.companion_list(cfg, cfg['agents'][0])[0]['app'], 'telegram')
-        self.assertIn(
-            'app must be one of', problems(BASE + '\n[[companions]]\nname = "irc"\nagent = "sara"\napp = "irc"\n')
-        )
+        self.assertEqual(svc['environment']['COMPANION_APPS'], 'telegram,slack')
+        self.assertNotIn('COMPANION_APP', svc['environment'])
+        self.assertEqual(apply.companion_list(cfg, cfg['agents'][0])[0]['apps'], ['telegram', 'slack'])
+        for bad, why in (
+            ('apps = ["irc"]', 'not one of'),
+            ('apps = []', 'non-empty list'),
+            ('apps = "slack"', 'non-empty list'),
+            ('apps = ["slack", "slack"]', 'twice'),
+            ('app = "telegram"', "unknown key 'app'"),
+            ('kind = "telegram"', "unknown key 'kind'"),
+        ):
+            self.assertIn(why, problems(BASE + f'\n[[companions]]\nname = "x"\nagent = "sara"\n{bad}\n'), bad)
 
-    def test_the_old_kind_key_still_works_and_cannot_disagree_with_app(self):
-        cfg = resolve(BASE + '\n[[companions]]\nname = "tg"\nagent = "sara"\nkind = "telegram"\n')
-        self.assertEqual(cfg['companions'][0]['app'], 'telegram')
-        self.assertNotIn('kind', cfg['companions'][0])
-        svc = render.companion(cfg, cfg['companions'][0])['services']['companion']
-        self.assertEqual(svc['environment']['COMPANION_APP'], 'telegram')
-        same = resolve(BASE + '\n[[companions]]\nname = "tg"\nagent = "sara"\napp = "slack"\nkind = "slack"\n')
-        self.assertEqual(same['companions'][0]['app'], 'slack')
-        self.assertRegex(
-            problems(BASE + '\n[[companions]]\nname = "tg"\nagent = "sara"\napp = "slack"\nkind = "telegram"\n'),
-            r'app = .slack. and kind = .telegram. disagree',
-        )
-
-    def test_the_old_kind_key_in_the_state_file_still_works(self):
+    def test_the_state_file_from_before_apps_is_migrated(self):
         entries = [
             {'name': 'old', 'agent': 'sara', 'display_name': 'Old', 'kind': 'telegram'},
             {'name': 'older', 'agent': 'sara', 'display_name': 'Older'},
-            {'name': 'both', 'agent': 'sara', 'app': 'slack', 'kind': 'telegram'},
+            {'name': 'leafy', 'agent': 'sara', 'app': 'slack', 'kind': 'slack'},
+            {'name': 'new', 'agent': 'sara', 'apps': ['slack', 'telegram']},
+            {'name': 'broken', 'agent': 'sara', 'apps': ['irc']},
         ]
         got = config.from_state(entries, ['sara'])
-        self.assertEqual([(c['name'], c['app']) for c in got], [('old', 'telegram'), ('older', 'slack')])
+        self.assertEqual(
+            [(c['name'], c['apps']) for c in got],
+            [('old', ['telegram']), ('older', ['slack']), ('leafy', ['slack']), ('new', ['slack', 'telegram'])],
+        )
 
     def test_one_agent_runs_a_slack_and_a_telegram_companion_side_by_side(self):
         cfg = resolve(
             BASE
-            + '\n[[companions]]\nname = "slacker"\nagent = "sara"\napp = "slack"\n'
-            + '\n[[companions]]\nname = "gram"\nagent = "sara"\napp = "telegram"\n'
+            + '\n[[companions]]\nname = "slacker"\nagent = "sara"\napps = ["slack"]\n'
+            + '\n[[companions]]\nname = "gram"\nagent = "sara"\napps = ["telegram"]\n'
         )
         slack, tg = cfg['companions']
         svcs = {c['name']: render.companion(cfg, c) for c in (slack, tg)}
         self.assertNotEqual(svcs['slacker'], svcs['gram'])
         envs = {n: s['services']['companion']['environment'] for n, s in svcs.items()}
-        self.assertEqual((envs['slacker']['COMPANION_APP'], envs['gram']['COMPANION_APP']), ('slack', 'telegram'))
+        self.assertEqual((envs['slacker']['COMPANION_APPS'], envs['gram']['COMPANION_APPS']), ('slack', 'telegram'))
         self.assertEqual((envs['slacker']['COMPANION_ID'], envs['gram']['COMPANION_ID']), ('slacker', 'gram'))
         self.assertEqual({e['COMPANION_AGENT'] for e in envs.values()}, {'sara'})
         vols = {n: s['services']['companion']['volumes'] for n, s in svcs.items()}
@@ -857,8 +856,8 @@ google_client_secret_file = "/s/secret"
         self.assertEqual(
             apply.companion_list(cfg, cfg['agents'][0]),
             [
-                {'name': 'slacker', 'display_name': 'slacker', 'app': 'slack'},
-                {'name': 'gram', 'display_name': 'gram', 'app': 'telegram'},
+                {'name': 'slacker', 'display_name': 'slacker', 'apps': ['slack']},
+                {'name': 'gram', 'display_name': 'gram', 'apps': ['telegram']},
             ],
         )
         stacks = render.stacks(cfg)
@@ -1350,12 +1349,38 @@ class AgentCompanions(unittest.TestCase):
         self.assertEqual(self.applied[-1]['only'], {'agentlab-companion-helper'})
         self.assertNotIn('created_by', json.loads(config.to_json(cfg))['companions'][0])
 
-    def test_create_a_telegram_companion(self):
-        self.companions.create(self.path, 'sara', 'tg', 'Tg', 'telegram')
-        tg = next(c for c in config.load(self.path)['companions'] if c['name'] == 'tg')
-        self.assertEqual(tg['app'], 'telegram')
-        with self.assertRaisesRegex(util.Failed, 'app must be one of slack, telegram'):
-            self.companions.create(self.path, 'sara', 'irc', 'Irc', 'irc')
+    def test_create_on_several_apps_then_connect_and_disconnect(self):
+        self.companions.create(self.path, 'sara', 'tg', 'Tg', ['telegram'])
+        self.assertEqual(self.apps('tg'), ['telegram'])
+        with self.assertRaisesRegex(util.Failed, 'not one of slack, telegram'):
+            self.companions.create(self.path, 'sara', 'irc', 'Irc', ['irc'])
+        with self.assertRaisesRegex(util.Failed, 'twice'):
+            self.companions.create(self.path, 'sara', 'irc', 'Irc', ['slack', 'slack'])
+        self.companions.connect(self.path, 'sara', 'tg', 'slack')
+        self.assertEqual(self.apps('tg'), ['telegram', 'slack'])
+        self.assertEqual(self.applied[-1]['only'], {'agentlab-companion-tg'})
+        with self.assertRaisesRegex(util.Failed, 'already on slack'):
+            self.companions.connect(self.path, 'sara', 'tg', 'slack')
+        with self.assertRaisesRegex(util.Failed, 'has no companion'):
+            self.companions.connect(self.path, 'omar', 'tg', 'slack')
+        self.companions.disconnect(self.path, 'sara', 'tg', 'telegram')
+        self.assertEqual(self.apps('tg'), ['slack'])
+        with self.assertRaisesRegex(util.Failed, 'only app'):
+            self.companions.disconnect(self.path, 'sara', 'tg', 'slack')
+        with self.assertRaisesRegex(util.Failed, 'not on telegram'):
+            self.companions.disconnect(self.path, 'sara', 'tg', 'telegram')
+
+    def test_connecting_a_companion_from_before_apps_rewrites_its_entry(self):
+        os.makedirs(os.path.dirname(config.state_file(self.tmp.name)), exist_ok=True)
+        with open(config.state_file(self.tmp.name), 'w') as f:
+            json.dump({'companions': [{'name': 'leafy', 'agent': 'sara', 'app': 'slack', 'kind': 'slack'}]}, f)
+        self.companions.connect(self.path, 'sara', 'leafy', 'telegram')
+        with open(config.state_file(self.tmp.name)) as f:
+            entry = next(e for e in json.load(f)['companions'] if e['name'] == 'leafy')
+        self.assertEqual((entry['apps'], 'app' in entry, 'kind' in entry), (['slack', 'telegram'], False, False))
+
+    def apps(self, name):
+        return next(c['apps'] for c in config.load(self.path)['companions'] if c['name'] == name)
 
     def test_names_cap_and_policy(self):
         with self.assertRaisesRegex(util.Failed, 'taken'):
@@ -2039,10 +2064,16 @@ class Privileges(unittest.TestCase):
     def args(self, *argv):
         return main.parser().parse_args(main.global_first(['--config', self.path, *argv]))
 
-    def test_companion_create_takes_app_and_still_the_old_kind(self):
-        self.assertEqual(self.args('companion', 'create', 'sara', 'h').app, 'slack')
-        self.assertEqual(self.args('companion', 'create', 'sara', 'h', '--app', 'telegram').app, 'telegram')
-        self.assertEqual(self.args('companion', 'create', 'sara', 'h', '--kind', 'telegram').app, 'telegram')
+    def test_companion_create_takes_its_apps_and_connect_takes_one(self):
+        self.assertIsNone(self.args('companion', 'create', 'sara', 'h').app)
+        got = self.args('companion', 'create', 'sara', 'h', '--app', 'telegram', '--app', 'slack').app
+        self.assertEqual(got, ['telegram', 'slack'])
+        self.assertEqual(self.args('companion', 'connect', 'sara', 'h', 'telegram').app, 'telegram')
+        self.assertEqual(self.args('companion', 'disconnect', 'sara', 'h', 'slack').action, 'disconnect')
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.args('companion', 'create', 'sara', 'h', '--kind', 'telegram')
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.args('companion', 'connect', 'sara', 'h', 'irc')
         with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
             main.parser().parse_args(['companion', 'create', '--help'])
         self.assertIn('--app', out.getvalue())
@@ -2061,6 +2092,8 @@ class Privileges(unittest.TestCase):
             ['agent', 'adopt', 'sara'],
             ['companion', 'create', 'sara', 'helper'],
             ['companion', 'remove', 'sara', 'helper'],
+            ['companion', 'connect', 'sara', 'helper', 'telegram'],
+            ['companion', 'disconnect', 'sara', 'helper', 'slack'],
         ]
         plain = [
             ['doctor'],

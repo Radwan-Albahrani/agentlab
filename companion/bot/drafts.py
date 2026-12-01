@@ -8,7 +8,7 @@ import time
 from collections.abc import Iterable
 
 from . import chat, projects, prompts, t3
-from .config import AGENT_FILES, COMP, FILES, NAME, OWNER, log, publish_channel
+from .config import AGENT_FILES, COMP, FILES, NAME, OWNER, is_owner, log, publish_channel
 from .fsm import DRAFT
 from .shapes import Action, Button, Draft, Json, Posted
 from .state import lock, save, state
@@ -137,7 +137,7 @@ def tick() -> None:
         if st and rev <= st['revision']:
             rev = st['revision'] + 1
         text_md, images = _files(d, meta)
-        dm = chat.dm_owner()
+        dm = chat.dm_owner(publish_channel() or None)  # in the app it posts to
         if problem := _too_big(images):
             if _refused.get(key) != mtime:
                 _refused[key] = mtime
@@ -228,7 +228,7 @@ def revise(key: str, st: Draft, text: str, ts: str) -> None:
 
 
 def _finish(a: Action, posting: bool) -> None:
-    if a['user'] == OWNER:
+    if is_owner(a['user']):
         finish(a['value'], posting)
 
 

@@ -384,7 +384,7 @@ def test_owner_acting_paths_never_run(api, agent):
     # a bare mention from the owner on someone else's message is just a task, never an errand
     say(f'{BOT} take a look', chat=GROUP, frm=user(1001))
     assert all(not t.get('requester') for t in state.state['tasks'].values())
-    assert not chat.ACTS_AS_OWNER and not chat.HISTORY
+    assert not chat.ACTS_AS_OWNER and not chat.history()
 
 
 def test_the_hub_heartbeat_names_the_telegram_app(api, agent):

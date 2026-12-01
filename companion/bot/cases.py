@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from typing import Literal
 
 from . import attachments, chat, ledger, machine, mirror, prompts, t3
-from .config import COMP, NAME, OWNER, log
+from .config import COMP, NAME, log
 from .fsm import ATTACHMENT
 from .shapes import DmThread, Item, ItemFields, Json, Message, Queued, Task, ThreadMessage
 from .state import key_of, lock, now_iso, save, state
@@ -65,7 +65,7 @@ def _open_threads(task: Task, ask: str, where: str, card: str | None) -> tuple[D
     """(copy, private) heads in the owner's DM: the copy under the requests channel's card or a head of its own, then
     the private thread's head below it; None when the app refused either head (the case does not open). Each head
     starts a thread of its own in the owner's DM (chat.start_thread)."""
-    dm = chat.dm_owner()
+    dm = chat.dm_owner(task['channel'])
     if card:
         copy: DmThread = {'ch': dm, 'ts': card}
     else:
@@ -259,14 +259,14 @@ def ask(task: Task, text: str, files: list[Json] | None, ts: str) -> None:
     if not c:
         return
     if machine.running(task):
-        queue(task, {'by': OWNER, 'text': text, 'files': files, 'ts': ts})
+        queue(task, {'by': chat.owner(task['channel']), 'text': text, 'files': files, 'ts': ts})
         chat.post(
             *c, 'Queued', md=f':hourglass_flowing_sand: {NAME} is still answering {who(task)}; it reads this next.'
         )
         return
     waiting = ledger.pending(task, 'approval')
     msg = prompts.owner_private(
-        chat.name(OWNER),
+        chat.name(chat.owner(task['channel'])),
         who(task),
         prompts.outbox(task['outbox']),
         chat.ask(text).strip(),
@@ -280,7 +280,7 @@ def ask(task: Task, text: str, files: list[Json] | None, ts: str) -> None:
         chat.post(*c, 'Could not ask', md=f":warning: I couldn't pass that on: {t3.error_text(res)}")
         return
     chat.react(c[0], ts, 'eyes')
-    heard(task, OWNER, text, files, private=True)
+    heard(task, chat.owner(task['channel']), text, files, private=True)
     COMP.event('private', f'You asked {NAME}', task=key_of(task), detail=chat.ask(text).strip())
     with lock:
         now = now_iso()

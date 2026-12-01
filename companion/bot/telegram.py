@@ -27,9 +27,11 @@ from typing import Any
 
 from . import config
 from . import telegram_format as fmt
-from .config import AGENT_FILES, COMP, DM_LINES, FILES, NAME, OWNER, RECENT, RECENT_DM, log, secret
+from .config import AGENT_FILES, COMP, DM_LINES, FILES, NAME, OWNERS, RECENT, RECENT_DM, TOKEN_FILES, log, secret
 from .shapes import Action, Button, Channel, Json, Message, ThreadMessage
 from .when import say
+
+OWNER = OWNERS.get('telegram', '')  # the owner as Telegram knows them (the companion may run other apps too)
 
 APP = 'Telegram'
 ACTS_AS_OWNER = False
@@ -121,7 +123,7 @@ class TelegramError(Exception):
 
 def _token() -> str:
     if not _TOKEN:
-        _TOKEN.append(secret('bot-token.txt'))
+        _TOKEN.append(secret(TOKEN_FILES['telegram']))
     return _TOKEN[0]
 
 

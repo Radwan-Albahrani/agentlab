@@ -15,7 +15,7 @@ import { Button, LinkButton, Pressable } from '../../ui/Button';
 import { Disclosure } from '../../ui/controls';
 import { FeedSection } from '../../ui/Feed';
 import { Num } from '../../ui/motion';
-import { Crumb } from '../../ui/page';
+import { AgentNav } from '../../app/AgentNav';
 import { CompanionAvatar, Pill } from '../../ui/status';
 import { type TabItem, Tabs } from '../../ui/Tabs';
 import { Approvals } from './Approvals';
@@ -189,7 +189,7 @@ function CompanionView({ d }: { d: Data }) {
   const has = (value: string) => tabs.some((t) => t.value === value);
   return (
     <>
-      <Crumb profile={d.profile} here="Companion" />
+      <AgentNav profile={d.profile} />
       {d.state === 'unconfigured' && (
         <Notice
           tone="warn"

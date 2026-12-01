@@ -14,7 +14,7 @@ import { Appear } from '../../ui/motion';
 import { Pill } from '../../ui/status';
 import { Note } from '../../ui/text';
 import { When } from '../../ui/When';
-import { useChatApp } from './chatApp';
+import { chatApp } from '../../lib/companion';
 import { LiveLine, Mono } from './parts';
 
 const styles = stylex.create({
@@ -70,38 +70,55 @@ type Secret = Data['items'][number];
  * all set. Values are never shown: Replace sets a new one, and the companion restarts with it. */
 export function CompanionSecrets({ name, display }: { name: string; display: string }) {
   const query = useCompanionSecrets(name);
-  const app = useChatApp();
   if (!query.data) return <Empty title="Loading…" icon="clock" />;
   const titles: Record<Secret['group'], string> = {
-    chat: app.name,
+    slack: chatApp('slack').name,
+    telegram: chatApp('telegram').name,
     github: 'GitHub · pull request reviews',
     notes: 'Notes for the agent',
   };
-  const groups = (['chat', 'github', 'notes'] as const)
+  const groups = (['slack', 'telegram', 'github', 'notes'] as const)
     .map((g) => ({ key: g, title: titles[g], items: query.data.items.filter((s) => s.group === g) }))
     .filter((g) => g.items.length);
   if (!groups.length) return <Empty title="No secrets" text="This companion signs in with nothing of its own." icon="key" />;
   return (
     <div {...stylex.props(styles.groups)}>
-      {groups.map((g) => {
-        const missing = g.items.filter((s) => !s.set).length;
-        return (
-          <Section
-            key={g.key}
-            title={g.title}
-            right={
-              <Pill tone={missing ? 'warn' : 'ok'} dot={!missing}>
-                {missing ? `${missing} missing` : 'All set'}
-              </Pill>
-            }
-          >
-            <Card>
-              <SecretList name={name} display={display} items={g.items} />
-            </Card>
-          </Section>
-        );
-      })}
+      {groups.map((g) => (
+        <SecretGroup key={g.key} title={g.title} items={g.items} name={name} display={display} />
+      ))}
     </div>
+  );
+}
+
+/** One connection's secrets: folded while all are set (nothing to do), open while one is missing. */
+function SecretGroup({ title, items, name, display }: { title: string; items: Secret[]; name: string; display: string }) {
+  const missing = items.filter((s) => !s.set).length;
+  const [open, setOpen] = useState(missing > 0);
+  return (
+    <Section
+      title={title}
+      right={
+        <>
+          <Pill tone={missing ? 'warn' : 'ok'} dot={!missing}>
+            {missing ? `${missing} missing` : 'All set'}
+          </Pill>
+          <Button
+            label={open ? 'Hide' : `Show ${items.length}`}
+            variant="quiet"
+            small
+            onClick={() => {
+              setOpen((o) => !o);
+            }}
+          />
+        </>
+      }
+    >
+      {open && (
+        <Card>
+          <SecretList name={name} display={display} items={items} />
+        </Card>
+      )}
+    </Section>
   );
 }
 

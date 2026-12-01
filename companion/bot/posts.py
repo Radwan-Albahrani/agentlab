@@ -69,7 +69,7 @@ def _to_channel(
     if not ch:
         return None, 'it names no channel'
     if ch not in {c['id'] for c in known if c['member']}:
-        how = f'Invite me there with `/invite @{NAME}`' if chat.slack_module() else 'Add me to that group'
+        how = f'Invite me there with `/invite @{NAME}`' if chat.slack_module(ch) else 'Add me to that group'
         return None, f'I am not in {chat.channel_ref(ch)}. {how}, then reply here to try again'
     post: Post = {'channel': ch, 'text': text.strip()[:3000]}
     if raw_poll and files:
@@ -258,7 +258,7 @@ def send(task: Task, it: Item) -> None:
     line = f':white_check_mark: {what} {sent}' + (f' · [open]({link})' if link else '')
     if post.get('poll'):
         line += f' · closes {say(post["poll"]["closes"], "day")}'
-        dm, dm_thread = (chat.dm_owner(), None) if in_channel(task) else cases.owner_place(task)
+        dm, dm_thread = (chat.dm_owner(task['channel']), None) if in_channel(task) else cases.owner_place(task)
         chat.post(  # the close button: the owner's only
             dm,
             dm_thread,

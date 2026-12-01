@@ -1,12 +1,12 @@
-"""The chat app the companion lives in: one interface, a transport per app (bot/slack.py; bot/telegram.py).
+"""The chat apps the companion lives in: one interface, a transport per app (bot/slack.py; bot/telegram.py).
 
-COMPANION_APP (config.APP_ID, read once; COMPANION_KIND is its old name) picks the transport at start: 'slack', the default, or 'telegram'. Everything
-outside the transport modules talks to the chat app only through this module: no Slack SDK calls, Block Kit, `<@U..>`
+COMPANION_APPS (config.APP_IDS, read once) lists the apps it runs, its home app first; each id routes to its own app's
+transport (see "the apps" below). Everything outside the transport modules talks to the chat apps only through this module: no Slack SDK calls, Block Kit, `<@U..>`
 or `<#C..>` markup, Slack id shapes (a DM is not "starts with D") or Telegram Bot API calls anywhere else. Slack-only
 features reach the Slack transport through slack_module() (None on other apps); requests.py and errands.py are the
 Slack-only modules, and slack_mirror.py renders the mirror's copies on Slack.
 
-A transport is a module providing every function this module calls on `_t`, with the same signatures, plus the
+A transport is a module providing every function this module calls on a transport, with the same signatures, plus the
 constants APP ('Slack' | 'Telegram': the app's name in messages and prompts), ACTS_AS_OWNER, HISTORY and
 KNOWS_DELETIONS. Optional ones (getattr below) fall back as documented. It must not raise from a send (post, update, note_only, react): it logs,
 returns None/False, and keeps the app's reason for last_error(); upload and update_caption raise instead.
@@ -56,9 +56,10 @@ Optional functions (getattr below): keep(channel, thread), sent_at(msg), channel
 """
 
 import re
+import threading
 from collections.abc import Callable, Iterable
 from types import ModuleType
-from typing import TYPE_CHECKING, overload
+from typing import TYPE_CHECKING, Literal, cast, overload
 
 from . import config
 from .shapes import Action, Button, Channel, Json, Message, ThreadMessage
@@ -66,59 +67,131 @@ from .shapes import Action, Button, Channel, Json, Message, ThreadMessage
 Problem = tuple[str, str]  # (what is wrong, how to fix it), shown on the hub
 OnAction = Callable[[Action], None]
 
-APP_ID = config.APP_ID
+# --- the apps ------------------------------------------------------------------------------------------------------
+# A companion runs every app it has a connection for (config.APP_IDS, its home app first), each through its transport.
+# Routing is explicit: a call about a conversation, a message or a person goes to that id's app (app_of: Slack ids are
+# letters and digits, Telegram's are numbers), so an answer goes back only where its message came in, never to the
+# other apps. A call about none (the owner's DM with no task behind it, the bot's own name) takes `app`, else the home
+# app.
+
+AppId = Literal['slack', 'telegram']
+APP_IDS = cast(tuple[AppId, ...], config.APP_IDS)  # each checked below
+HOME: AppId = APP_IDS[0]
+_transports: dict[str, ModuleType] = {}
 if TYPE_CHECKING:  # the types are Slack's; Telegram's transport provides the same functions (tests/test_telegram.py)
     from . import slack as _t
-elif APP_ID == 'telegram':
-    from . import telegram as _t
-elif APP_ID == 'slack':
-    from . import slack as _t
 else:
-    raise SystemExit(f'COMPANION_APP must be slack or telegram, not {APP_ID!r}')
+    for _app in APP_IDS:
+        if _app == 'slack':
+            from . import slack as _slack
 
-APP: str = _t.APP  # 'Slack' | 'Telegram': the app's name in messages and prompts
-ACTS_AS_OWNER: bool = _t.ACTS_AS_OWNER
-HISTORY: bool = _t.HISTORY
-KNOWS_DELETIONS: bool = _t.KNOWS_DELETIONS
+            _transports['slack'] = _slack
+        elif _app == 'telegram':
+            from . import telegram as _telegram
+
+            _transports['telegram'] = _telegram
+        else:
+            raise SystemExit(f'COMPANION_APPS: {_app!r} is not slack or telegram')
+    _t = _transports[HOME]
 
 
-def slack_module() -> ModuleType | None:
-    """The Slack transport for the Slack-only features (owner token: errands, team mode; Block Kit layouts), or None
-    on other apps."""
-    return _t if APP_ID == 'slack' else None
+def app_of(ident: str | None) -> AppId:
+    """The app a channel, message thread or person id belongs to: Telegram's are numbers (a group's negative), Slack's
+    letters and digits (C.., D.., U..); none at all means the home app."""
+    if not ident:
+        return HOME
+    return 'telegram' if ident.lstrip('-').isdigit() else 'slack'
+
+
+def _on(ident: str | None = None, app: str | None = None) -> ModuleType:
+    """The transport of `ident`'s app (or of `app`); one not connected is an error, not a silent other app."""
+    which = app or app_of(ident)
+    t = _transports.get(which)
+    if t is None:
+        raise ValueError(f'{which} is not connected to this companion (it has {", ".join(APP_IDS)})')
+    return t
+
+
+APP: str = _t.APP  # the home app's name; app_name(where) names the app a conversation is in
+# reading as the owner (errands, team mode) needs Slack's user token
+ACTS_AS_OWNER: bool = bool(getattr(_transports.get('slack'), 'ACTS_AS_OWNER', False))
+
+
+def acts_as_owner(where: str) -> bool:
+    """Can it read this conversation as the owner (a Slack one, with the owner's token)?"""
+    return ACTS_AS_OWNER and app_of(where) == 'slack'
+
+
+def app_name(where: str | None = None) -> str:
+    """'Slack' | 'Telegram': the name of the app a conversation (or person) is in, for messages and prompts."""
+    return str(_on(where).APP)
+
+
+def history(where: str | None = None) -> bool:
+    """Can the app fetch this conversation's earlier messages (Slack); else only what the bot saw itself (Telegram)."""
+    return bool(_on(where).HISTORY)
+
+
+def knows_deletions(where: str) -> bool:
+    """Does the app report deleted messages in this conversation (Slack)?"""
+    return bool(_on(where).KNOWS_DELETIONS)
+
+
+def slack_module(where: str | None = None) -> ModuleType | None:
+    """The Slack transport for the Slack-only features (owner token: errands, team mode; Block Kit layouts): for a
+    conversation, only when it is a Slack one; without one, whenever Slack is connected. None otherwise."""
+    if where is not None and app_of(where) != 'slack':
+        return None
+    return _transports.get('slack')
 
 
 # --- connection ---------------------------------------------------------------------------------------------------
 
 
 def connect() -> str:
-    """Verify the bot token and learn who the bot is; returns the workspace/bot URL shown on the hub ('' if none)."""
-    return _t.connect()
+    """Verify each app's bot token and learn who the bot is; returns the home app's workspace/bot URL ('' if none)."""
+    out = ''
+    for app, t in _transports.items():
+        url = t.connect()
+        out = url if app == HOME else out
+    return out
 
 
-def workspace() -> str:
-    """The URL connect() learned ('' before it, or when the app has none)."""
-    return _t.workspace()
+def workspace(app: str | None = None) -> str:
+    """The URL connect() learned for an app (the home app's by default; '' before it, or when the app has none)."""
+    return str(_on(app=app or HOME).workspace())
 
 
 def check_setup() -> list[Problem]:
-    """What the app's setup lacks (Slack: scopes its manifest asks for), each shown on the hub; [] when all is well."""
-    return _t.check_setup()
+    """What each app's setup lacks (Slack: scopes its manifest asks for), each shown on the hub; [] when all is well."""
+    return [p for t in _transports.values() for p in t.check_setup()]
 
 
 def serve() -> None:
-    """Receive events until the process ends (Slack Socket Mode / Telegram long polling). Blocks."""
+    """Receive every app's events until the process ends (Slack Socket Mode, Telegram long polling), each app on a
+    thread of its own; the home app's on this one. Blocks."""
+    for app, t in _transports.items():
+        if app != HOME:
+            threading.Thread(target=t.serve, name=f'serve-{app}', daemon=True).start()
     _t.serve()
 
 
-def connected() -> bool:
-    """Is the event connection up right now (heartbeat 'connected')?"""
-    return _t.connected()
+def connected(app: str | None = None) -> bool:
+    """Is an app's event connection up right now (without `app`: every app's)?"""
+    if app:
+        return bool(_on(app=app).connected())
+    return all(t.connected() for t in _transports.values())
+
+
+def connections() -> dict[str, bool]:
+    """{app: connected} for the heartbeat: the hub shows each app's connection."""
+    return {app: bool(t.connected()) for app, t in _transports.items()}
 
 
 def on_message(handler: Callable[[Message], None]) -> Callable[[Message], None]:
-    """Register the handler of every incoming message (routing.route)."""
-    _t.on_message(handler)
+    """Register the handler of every incoming message, whichever app it came in on (routing.route)."""
+    for t in _transports.values():
+        t.on_message(handler)
     return handler
 
 
@@ -133,113 +206,131 @@ def on_action(
     if handler is None:
 
         def register(h: OnAction) -> OnAction:
-            _t.on_action(action, h)
+            for t in _transports.values():
+                t.on_action(action, h)
             return h
 
         return register
-    _t.on_action(action, handler)
+    for t in _transports.values():
+        t.on_action(action, handler)
     return handler
 
 
 def on_change[F: Callable[[str, str], None]](fn: F) -> F:
-    """fn(channel, ts) whenever a message changes (see the module docstring); usable as a decorator."""
-    _t.on_change(fn)
+    """fn(channel, ts) whenever a message changes, in any app (see the module docstring); usable as a decorator."""
+    for t in _transports.values():
+        t.on_change(fn)
     return fn
 
 
 def replay(channel: str) -> None:
     """Hand on_message the private chat's messages the bot missed since its last reply (Slack: a DM it couldn't see
     until it could); a no-op where nothing is ever missed."""
-    _t.replay(channel)
+    _on(channel).replay(channel)
 
 
 # --- people and places --------------------------------------------------------------------------------------------
 
 
-def bot_user() -> str:
-    return _t.bot_user()
+def owner(where: str | None = None, app: str | None = None) -> str:
+    """The owner's user id in the app of `where` (a conversation or person; or `app`; else the home app)."""
+    return config.OWNERS[app or app_of(where)]
+
+
+def is_owner(uid: str | None) -> bool:
+    """Is this person the owner, in whichever app they wrote from?"""
+    return bool(uid) and config.OWNERS.get(app_of(uid)) == uid
+
+
+def bot_user(app: str | None = None) -> str:
+    return str(_on(app=app or HOME).bot_user())
 
 
 def name(uid: str) -> str:
-    return _t.name(uid)
+    return str(_on(uid).name(uid))
 
 
 def avatar(uid: str) -> str:
     """Small profile picture URL, or ''."""
-    return _t.avatar(uid)
+    return str(_on(uid).avatar(uid))
 
 
 def mention(uid: str) -> str:
     """Markdown that mentions (and notifies, where the app does) this person."""
-    return _t.mention(uid)
+    return str(_on(uid).mention(uid))
 
 
-def find_user(text: str) -> tuple[str | None, str]:
-    """(uid, '') for a name, @mention or id; (None, why) when no one or several match."""
-    return _t.find_user(text)
+def find_user(text: str, where: str | None = None) -> tuple[str | None, str]:
+    """(uid, '') for a name, @mention or id in the app of `where` (the home app by default); (None, why) when no one or
+    several match."""
+    found: tuple[str | None, str] = _on(where).find_user(text)
+    return found
 
 
 def colleagues() -> list[dict[str, str]]:
-    """[{id, name, avatar}] the owner can pick on the hub (no bots, not the owner), sorted by name."""
-    return _t.colleagues()
+    """[{id, name, avatar}] the owner can pick on the hub (no bots, not the owner), every app's, sorted by name."""
+    return sorted((p for t in _transports.values() for p in t.colleagues()), key=lambda p: p['name'].lower())
 
 
-def dm_owner() -> str:
-    """The owner's private channel with the bot."""
-    return _t.dm_owner()
+def dm_owner(where: str | None = None, app: str | None = None) -> str:
+    """The owner's private channel with the bot, in the app of `where` (the conversation it is about), or `app`, else
+    the home app: what concerns a Telegram conversation reaches the owner on Telegram, never on Slack."""
+    return str(_on(where, app).dm_owner())
 
 
 def open_dm(uid: str) -> str:
-    """A person's private channel with the bot (Telegram: only once they have started the bot); raises when the app
-    refuses."""
-    return _t.open_dm(uid)
+    """A person's private channel with the bot, in their app (Telegram: only once they have started the bot); raises
+    when the app refuses."""
+    return str(_on(uid).open_dm(uid))
 
 
 def is_dm(channel: str) -> bool:
     """A private chat with one person (never a group)."""
-    return _t.is_dm(channel)
+    return bool(_on(channel).is_dm(channel))
 
 
 def channels() -> list[Channel]:
-    """[{id, name, member}] channels/groups the hub may offer (member: the bot can post there), cached."""
-    return _t.channels()
+    """[{id, name, member}] channels/groups the hub may offer (member: the bot can post there), every app's, cached."""
+    return [c for t in _transports.values() for c in t.channels()]
 
 
 def forget_channels() -> None:
-    """Drop the cached channels(), so the next call reads them again."""
-    _t.forget_channels()
+    """Drop the cached channels() of every app, so the next call reads them again."""
+    for t in _transports.values():
+        t.forget_channels()
 
 
 def channel_name(channel: str) -> str:
     """A channel's name; '' for private chats or when unknown."""
-    return _t.channel_name(channel)
+    return str(_on(channel).channel_name(channel))
 
 
 def channel_ref(channel: str) -> str:
     """A channel as it reads in a message: Slack a clickable `<#C123>`; elsewhere '#name' (or the id)."""
-    ref = getattr(_t, 'channel_ref', None)
-    return ref(channel) if ref else '#' + (_t.channel_name(channel) or str(channel))
+    t = _on(channel)
+    ref = getattr(t, 'channel_ref', None)
+    return str(ref(channel)) if ref else '#' + (t.channel_name(channel) or str(channel))
 
 
 def bot_in(channel: str) -> bool:
     """Can the bot read and post in this channel/group?"""
-    return _t.bot_in(channel)
+    return bool(_on(channel).bot_in(channel))
 
 
 def link(channel: str, ts: str) -> str:
     """A URL that opens this message (or thread), built without a network call; '' when there is none."""
-    return _t.link(channel, ts)
+    return str(_on(channel).link(channel, ts))
 
 
 def permalink(channel: str, ts: str) -> str:
     """A URL that opens this message, asked of the app where it has to be ('' when there is none)."""
-    return _t.permalink(channel, ts)
+    return str(_on(channel).permalink(channel, ts))
 
 
 def thread_for(channel: str, ts: str, title: str) -> str:
     """The thread for a task started by the top-level message `ts` (Slack: ts itself; Telegram private chat: a new topic
     named `title`, returned as its message_thread_id; Telegram group: ts, the root of a reply chain)."""
-    return _t.thread_for(channel, ts, title)
+    return str(_on(channel).thread_for(channel, ts, title))
 
 
 def start_thread(
@@ -254,10 +345,17 @@ def start_thread(
     """Start a conversation the bot opens itself (case threads, hub asks, drafts in the owner's DM): posts a head message
     and returns (thread, ts), (None, None) when refused. Slack: a top-level message, thread = its ts. Telegram private
     chat: a new topic named `title` holding the message."""
-    return _t.start_thread(channel, title, text, md=md, note=note, buttons=buttons)
+    return _sent(_on(channel), _on(channel).start_thread(channel, title, text, md=md, note=note, buttons=buttons))
 
 
 # --- messages -----------------------------------------------------------------------------------------------------
+
+_last = threading.local()  # the transport this thread of work last sent through, for last_error()
+
+
+def _sent[R](t: ModuleType, result: R) -> R:
+    _last.t = t
+    return result
 
 
 def post(
@@ -272,26 +370,30 @@ def post(
     note_below: bool = False,
     previews: bool = False,
 ) -> str | None:
-    """Send a message; returns its ts or None (why: last_error()). Without md or note the message shows `text`, which
-    may then hold mention() markup (routing's refusal). broadcast: a thread reply also shown in the channel.
-    note_below: the note under the buttons instead of above them (Slack; ignored elsewhere). previews: let the app show
-    previews of media links (Slack: unfurl_media); text links never unfurl."""
-    return _t.post(
-        channel,
-        thread,
-        text,
-        md=md,
-        note=note,
-        buttons=buttons,
-        broadcast=broadcast,
-        note_below=note_below,
-        previews=previews,
+    """Send a message to `channel`, in its own app; returns its ts or None (why: last_error()). Without md or note the
+    message shows `text`, which may then hold mention() markup (routing's refusal). broadcast: a thread reply also shown
+    in the channel. note_below: the note under the buttons instead of above them (Slack; ignored elsewhere). previews:
+    let the app show previews of media links (Slack: unfurl_media); text links never unfurl."""
+    t = _on(channel)
+    return _sent(
+        t,
+        t.post(
+            channel,
+            thread,
+            text,
+            md=md,
+            note=note,
+            buttons=buttons,
+            broadcast=broadcast,
+            note_below=note_below,
+            previews=previews,
+        ),
     )
 
 
 def last_error() -> str:
-    """Why the last post() on this thread of work failed ('' when unknown): the app's own reason where it gives one."""
-    return _t.last_error()
+    """Why the last send on this thread of work failed ('' when unknown): the app's own reason where it gives one."""
+    return str(getattr(_last, 't', _t).last_error())
 
 
 def update(
@@ -304,17 +406,19 @@ def update(
     buttons: list[Button] | None = None,
 ) -> bool:
     """Replace a message the bot sent (buttons=None removes its buttons); False when refused."""
-    return _t.update(channel, ts, text, md=md, note=note, buttons=buttons)
+    t = _on(channel)
+    return bool(_sent(t, t.update(channel, ts, text, md=md, note=note, buttons=buttons)))
 
 
 def note_only(channel: str, thread: str | None, line: str) -> str | None:
     """Post one small grey line; returns its ts or None."""
-    return _t.note_only(channel, thread, line)
+    t = _on(channel)
+    return _sent(t, t.note_only(channel, thread, line))
 
 
 def react(channel: str, ts: str, emoji: str, remove: bool = False) -> None:
     """Add or remove a reaction (Slack shortcode name, e.g. 'eyes'); never raises."""
-    _t.react(channel, ts, emoji, remove=remove)
+    _on(channel).react(channel, ts, emoji, remove=remove)
 
 
 def upload(
@@ -323,58 +427,75 @@ def upload(
     """Send files (images inline where the app can) with an optional Markdown comment. Returns the ts of the message
     that carries them where the app gives it at once; find: wait for it where the app takes a while (Slack: a video at
     top level, up to a minute). None when it isn't known (find_upload() looks again). Raises when refused."""
-    return _t.upload(channel, thread, list(paths), comment=comment, find=find)
+    t = _on(channel)
+    return _sent(t, t.upload(channel, thread, list(paths), comment=comment, find=find))
 
 
 def update_caption(channel: str, ts: str, md: str) -> None:
     """Replace the comment (caption) of a message that carries uploaded files, keeping the files. Raises when the app
     refuses."""
-    _t.update_caption(channel, ts, md)
+    _on(channel).update_caption(channel, ts, md)
 
 
 def find_upload(channel: str, since: str | float) -> str | None:
     """The ts of the bot's newest message with files sent after `since` (a ts, or an epoch time), or None; one look."""
-    return _t.find_upload(channel, since)
+    found: str | None = _on(channel).find_upload(channel, since)
+    return found
+
+
+def _file_app(file: Json) -> str:
+    """The app a message's file came from: Telegram's carry a file_id, Slack's a private URL."""
+    return 'telegram' if file.get('file_id') else 'slack'
 
 
 def fetch(file: Json, folder: str) -> tuple[str, str]:
     """(path here, '') of one file of a message (a Message's or ThreadMessage's 'files' entry) saved under
     FILES/<folder>, else ('', why not)."""
-    return _t.fetch(file, folder)
+    got: tuple[str, str] = _on(app=_file_app(file)).fetch(file, folder)
+    return got
 
 
 def download(files: Iterable[Json] | None, folder: str) -> list[str]:
     """Save a message's files under FILES/<folder>; returns the paths as the agent sees them."""
-    return _t.download(files, folder)
+    files = list(files or [])
+    if not files:
+        return []
+    return list(_on(app=_file_app(files[0])).download(files, folder))  # one message's files: one app's
 
 
 def replies(channel: str, thread: str) -> list[ThreadMessage] | None:
     """Every message of the thread (its root first), the bot's own too; None when it can't be read."""
-    return _t.replies(channel, thread)
+    got: list[ThreadMessage] | None = _on(channel).replies(channel, thread)
+    return got
 
 
 def keep(channel: str, thread: str) -> None:
     """Keep what replies(channel, thread) returns from being forgotten (a transport with a capped log pins it)."""
-    pin = getattr(_t, 'keep', None)
+    pin = getattr(_on(channel), 'keep', None)
     if pin:
         pin(channel, thread)
 
 
 def sent_at(msg: ThreadMessage) -> float:
     """When the message was sent (epoch seconds): a Slack ts is that already; elsewhere the transport knows."""
-    when = getattr(_t, 'sent_at', None)
+    when = getattr(_on(msg['user'] or None), 'sent_at', None)
     return float(when(msg)) if when else float(msg['ts'])
 
 
 def thread_messages(channel: str, thread: str, trigger_ts: str, since: str | None = None) -> list[ThreadMessage]:
     """The thread so far (or, for a new top-level message, the few just before it), oldest first. since: a ts; where
     the app can fetch from there (Slack), only messages from it on, so a long thread's newest replies aren't cut off."""
-    return _t.thread_messages(channel, thread, trigger_ts, since=since)
+    got: list[ThreadMessage] = _on(channel).thread_messages(channel, thread, trigger_ts, since=since)
+    return got
 
 
 def transcript(msgs: Iterable[ThreadMessage], folder: str | None = None) -> tuple[list[str], list[str]]:
-    """Messages -> (['[Oct 28 12:30] Name: text' lines], downloaded file paths), skipping the bot's own."""
-    return _t.transcript(msgs, folder)
+    """Messages (one conversation's) -> (['[Oct 28 12:30] Name: text' lines], downloaded file paths), skipping the
+    bot's own; read by the app the people in it are in."""
+    msgs = list(msgs)
+    who = next((m['user'] for m in msgs if m['user']), None)
+    got: tuple[list[str], list[str]] = _on(who).transcript(msgs, folder)
+    return got
 
 
 def lead_up(msgs: Iterable[ThreadMessage], user: str, before: str) -> list[ThreadMessage]:
@@ -388,11 +509,12 @@ def lead_up(msgs: Iterable[ThreadMessage], user: str, before: str) -> list[Threa
     return run
 
 
-def ask(text: str | None) -> str:
-    """The person's words, readable: without the mention that addressed the companion (its bot, or its owner's tag)."""
-    return _t.ask(text)
+def ask(text: str | None, where: str | None = None) -> str:
+    """The person's words, readable: without the mention that addressed the companion (its bot, or its owner's tag);
+    `where` (the conversation, else the home app) says whose markup it is."""
+    return str(_on(where).ask(text))
 
 
-def readable(text: str | None) -> str:
-    """App markup -> plain text for people and the agent, mentions as @Name."""
-    return _t.readable(text)
+def readable(text: str | None, where: str | None = None) -> str:
+    """App markup -> plain text for people and the agent, mentions as @Name; `where` as for ask()."""
+    return str(_on(where).readable(text))

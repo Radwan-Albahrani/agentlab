@@ -4,7 +4,7 @@ import getpass
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TextIO, TypedDict
 
 from .config import Cluster
@@ -22,18 +22,13 @@ class SavedSecret(TypedDict):
     path: str
 
 
-# Must match host/watch/agent_requests.py SECRET_KEYS.
-COMPANION_KEYS = (
-    'owner.txt',
-    'bot-token.txt',
-    'app-token.txt',
-    'user-token.txt',
-    'github-app-id.txt',
-    'github-app-key.pem',
-    'work-tools.md',
-)
-# Slack-only: Socket Mode's app token and the owner's user token (errands, team mode). Telegram needs neither.
-SLACK_ONLY = ('app-token.txt', 'user-token.txt')
+# Must match host/watch/agent_requests.py APP_SECRETS and SHARED_SECRETS.
+# Each chat app's own; Slack's kept their first names, other apps' start with the app's.
+APP_SECRETS: dict[str, tuple[str, ...]] = {
+    'slack': ('owner.txt', 'bot-token.txt', 'app-token.txt', 'user-token.txt'),
+    'telegram': ('telegram-owner.txt', 'telegram-bot-token.txt'),
+}
+SHARED_SECRETS = ('github-app-id.txt', 'github-app-key.pem', 'work-tools.md')  # whatever the apps
 COMPANION = re.compile(r'^companion/([a-z0-9][a-z0-9-]{0,28}[a-z0-9])/([a-z0-9.-]+)$')
 
 
@@ -54,7 +49,7 @@ def known(cfg: Cluster) -> dict[str, tuple[str, str]]:
         ),
     }
     for c in cfg['companions']:
-        for key in companion_keys(c['app']):
+        for key in companion_keys(c['apps']):
             out[f'companion/{c["name"]}/{key}'] = (
                 f"{c['display_name']}'s {key}",
                 f'{data}/secrets/companions/{c["name"]}/{key}',
@@ -62,8 +57,9 @@ def known(cfg: Cluster) -> dict[str, tuple[str, str]]:
     return out
 
 
-def companion_keys(app: str) -> tuple[str, ...]:
-    return COMPANION_KEYS if app == 'slack' else tuple(k for k in COMPANION_KEYS if k not in SLACK_ONLY)
+def companion_keys(apps: Sequence[str]) -> tuple[str, ...]:
+    """The secret files of a companion running these apps."""
+    return tuple(k for app in apps for k in APP_SECRETS.get(app, ())) + SHARED_SECRETS
 
 
 def listing(cfg: Cluster) -> list[SecretRow]:
@@ -90,11 +86,11 @@ def set_secret(
     if name not in secrets:
         m = COMPANION.match(name)
         comp = next((c for c in cfg['companions'] if m and c['name'] == m.group(1)), None)
-        app = comp['app'] if comp else 'slack'
+        apps = comp['apps'] if comp else ['slack']
         hint = (
             f'no companion {m.group(1)!r}'
             if m and not comp
-            else f'{m.group(2)} is not a {app} companion secret ({", ".join(companion_keys(app))})'
+            else f'{m.group(2)} is not a secret of this {"+".join(apps)} companion ({", ".join(companion_keys(apps))})'
             if m
             else 'known: '
             + ', '.join(n for n in secrets if not n.startswith('companion/'))

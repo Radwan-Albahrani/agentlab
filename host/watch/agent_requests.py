@@ -13,22 +13,23 @@ from safe import Folder
 from . import host, store
 from .settings import AGENTCTL, DATA
 
-Action = Literal['create', 'remove', 'secret', 'settings', 'restart', 'stop', 'start']
+Action = Literal['create', 'remove', 'connect', 'disconnect', 'secret', 'settings', 'restart', 'stop', 'start']
 Payload = dict[str, object]  # the request file's JSON object, from the agent
 Result = tuple[bool, str]  # (ok, message for the agent)
-NAME = re.compile(r'^(create|remove|secret|settings|restart|stop|start)~companion~([a-z0-9][a-z0-9-]{0,28}[a-z0-9])$')
+NAME = re.compile(
+    r'^(create|remove|connect|disconnect|secret|settings|restart|stop|start)~companion~'
+    r'([a-z0-9][a-z0-9-]{0,28}[a-z0-9])$'
+)
 MAX_PAYLOAD = 64 * 1024
 MAX_PER_TICK = 20  # an agent flooding its folder can't keep the watcher busy
-SECRET_KEYS = {  # keep in step with cli/agentlab/secret.py COMPANION_KEYS
-    'owner.txt',
-    'bot-token.txt',
-    'app-token.txt',
-    'user-token.txt',
-    'github-app-id.txt',
-    'github-app-key.pem',
-    'work-tools.md',
+# Keep in step with cli/agentlab/secret.py APP_SECRETS and SHARED_SECRETS.
+APP_SECRETS: dict[str, tuple[str, ...]] = {
+    'slack': ('owner.txt', 'bot-token.txt', 'app-token.txt', 'user-token.txt'),
+    'telegram': ('telegram-owner.txt', 'telegram-bot-token.txt'),
 }
-SLACK_ONLY = {'app-token.txt', 'user-token.txt'}  # Socket Mode and the owner's user token
+SHARED_SECRETS = ('github-app-id.txt', 'github-app-key.pem', 'work-tools.md')  # whatever the apps
+APPS = tuple(APP_SECRETS)
+Mine = dict[str, list[str]]  # the agent's companions: {name: its apps}
 
 
 def parse(filename: str) -> tuple[Action, str] | None:
@@ -69,21 +70,39 @@ def _agentctl(*args: str) -> Result:
     return reply.get('ok', False), reply.get('error') or '; '.join(reply.get('messages') or []) or 'done'
 
 
+def _app_list(value: object) -> list[str] | None:
+    """The agent's list of chat apps, if it is one: known apps, each once."""
+    if not isinstance(value, list) or not value or not all(isinstance(a, str) and a in APPS for a in value):
+        return None
+    return list(value) if len(set(value)) == len(value) else None
+
+
 def _create(_action: Action, name: str, agent: str, payload: Payload) -> Result:
     display = str(payload.get('display_name') or name)[:60]
-    app = str(payload.get('app') or payload.get('kind') or 'slack')  # `kind`: from an older agent image
-    return _agentctl('companion', 'create', agent, name, '--display-name', display, '--app', app)
+    apps = _app_list(payload.get('apps', ['slack']))
+    if apps is None:
+        return False, f'apps must be a list of {", ".join(APPS)}, each once (the first is its home app)'
+    flags = [arg for app in apps for arg in ('--app', app)]
+    return _agentctl('companion', 'create', agent, name, '--display-name', display, *flags)
 
 
 def _remove(_action: Action, name: str, agent: str, _payload: Payload) -> Result:
     return _agentctl('companion', 'remove', agent, name)
 
 
-def _secret(_action: Action, name: str, _agent: str, payload: Payload, app: str = 'slack') -> Result:
+def _apps(action: Action, name: str, agent: str, payload: Payload) -> Result:
+    """connect | disconnect: a chat app on or off one of the agent's companions."""
+    app = payload.get('app')
+    if not isinstance(app, str) or app not in APPS:
+        return False, f'app must be one of {", ".join(APPS)}'
+    return _agentctl('companion', action, agent, name, app)
+
+
+def _secret(_action: Action, name: str, _agent: str, payload: Payload, apps: list[str]) -> Result:
     key, value = payload.get('key'), payload.get('value')
-    known = SECRET_KEYS if app == 'slack' else SECRET_KEYS - SLACK_ONLY
+    known = [k for app in apps for k in APP_SECRETS.get(app, ())] + list(SHARED_SECRETS)
     if not isinstance(key, str) or key not in known:
-        return False, f'unknown secret {key!r} for a {app} companion; known: {", ".join(sorted(known))}'
+        return False, f'unknown secret {key!r} for a {"+".join(apps)} companion; known: {", ".join(known)}'
     if not isinstance(value, str) or not value.strip():
         return False, 'the secret value must be a non-empty string'
     os.makedirs(f'{DATA}/secrets/companions', mode=0o700, exist_ok=True)
@@ -104,7 +123,8 @@ def _settings(_action: Action, name: str, _agent: str, payload: Payload) -> Resu
 HANDLERS: dict[Action, Callable[[Action, str, str, Payload], Result]] = {
     'create': _create,
     'remove': _remove,
-    'secret': _secret,
+    'connect': _apps,
+    'disconnect': _apps,
     'settings': _settings,
     'restart': _docker,
     'stop': _docker,
@@ -112,14 +132,14 @@ HANDLERS: dict[Action, Callable[[Action, str, str, Payload], Result]] = {
 }
 
 
-def decide(action: Action, name: str, agent: str, mine: dict[str, str], payload: object) -> Result:
+def decide(action: Action, name: str, agent: str, mine: Mine, payload: object) -> Result:
     if action != 'create' and name not in mine:
         return False, f'{name} is not one of your companions'
-    if action in ('create', 'secret', 'settings') and not isinstance(payload, dict):
+    if action in ('create', 'connect', 'disconnect', 'secret', 'settings') and not isinstance(payload, dict):
         return False, 'this request needs a JSON object in the file'
     body = payload if isinstance(payload, dict) else {}  # others ignore it
     if action == 'secret':
-        return _secret(action, name, agent, body, mine.get(name, 'slack'))
+        return _secret(action, name, agent, body, mine[name])
     return HANDLERS[action](action, name, agent, body)
 
 
@@ -132,7 +152,7 @@ def _payload(text: str | None) -> object:
         return None
 
 
-def handle(agent: cluster.Agent, mine: dict[str, str]) -> None:
+def handle(agent: cluster.Agent, mine: Mine) -> None:
     home = os.path.join(agent['path'], 'home')
     if not os.path.isdir(home):
         return
@@ -169,9 +189,9 @@ def handle(agent: cluster.Agent, mine: dict[str, str]) -> None:
 
 def handle_all() -> None:
     cfg = cluster.load()
-    owned: dict[str, dict[str, str]] = {}  # agent id -> {companion name: app}
+    owned: dict[str, Mine] = {}  # agent id -> its companions
     for c in cfg.get('companions') or []:
-        owned.setdefault(c.get('agent'), {})[c.get('name')] = str(c.get('app') or c.get('kind') or 'slack')
+        owned.setdefault(c.get('agent'), {})[c.get('name')] = list(c.get('apps') or ['slack'])
     for a in cfg.get('agents') or []:
         if a.get('id') and a.get('path'):
             handle(a, owned.get(a['id'], {}))

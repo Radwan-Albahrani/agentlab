@@ -3,7 +3,7 @@
 from companion import HubAsk
 
 from . import chat, decisions, jobs, machine, polls, projects, prompts, publish, reviews, routing, t3, tasks
-from .config import COMP, OWNER, log
+from .config import COMP, log
 from .state import key, lock, new_task
 from .text import first_sentence, quote
 
@@ -58,7 +58,8 @@ def start(ask: HubAsk) -> None:
     channel = str(ask.get('channel') or '')
     review = ask.get('review') is not False
     where = chat.channel_ref(channel) if channel else 'a channel the agent picks'
-    dm = chat.dm_owner()
+    dm = chat.dm_owner(channel or None)  # in the app it posts to
+    owner = chat.owner(dm)
     head, _ = chat.start_thread(
         dm,
         f'From the hub: {first_sentence(text, 60)}',
@@ -69,13 +70,16 @@ def start(ask: HubAsk) -> None:
     )
     if not head:
         COMP.event(
-            'failed', f'Could not take: {first_sentence(text, 80)}', detail=f'{chat.APP} refused the DM', ok=False
+            'failed',
+            f'Could not take: {first_sentence(text, 80)}',
+            detail=f'{chat.app_name(dm)} refused the DM',
+            ok=False,
         )
         return
     title = first_sentence(text, 70).rstrip('.')
     folder = f'ask-{head.replace(".", "")}'
     member = [c for c in chat.channels() if c['member']]
-    prompt = prompts.ask(text, chat.name(OWNER), channel, member, folder, review, polls.for_prompt())
+    prompt = prompts.ask(text, chat.name(owner), channel, member, folder, review, polls.for_prompt())
     where_to = projects.route('ask', text, '', chat.channel_name(channel) if channel else '')
     tid, err = t3.start_thread(where_to['project'], title, prompt)
     if not tid:
@@ -92,8 +96,8 @@ def start(ask: HubAsk) -> None:
         tasks.post_line(dm, head, tasks.THINKING),
         where_to,
         preview=review,
-        audit=tasks.audit(OWNER, 'from the hub'),
-        party=machine.party_of(),
+        audit=tasks.audit(owner, 'from the hub'),
+        party=machine.party_of(owner=owner),
     )
     machine.begin_turn(t, 'owner', 'thread')
     log('ask started', tid)

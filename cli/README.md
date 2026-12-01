@@ -15,7 +15,8 @@ agentctl doctor                         every check, each with its fix (root-onl
 agentctl install [--only STEP ...]      host setup: host/install/NN-*.sh, then the images
 agentctl apply [--dry-run] [--stack S] [--build]
 agentctl agent add <id> <email> | remove <id> [--keep-data] [--yes] | list
-agentctl companion create <agent> <name> [--display-name X] | remove <agent|-> <name>
+agentctl companion create <agent> <name> [--display-name X] [--app slack|telegram]... | remove <agent|-> <name>
+agentctl companion connect|disconnect <agent> <name> <slack|telegram>
 agentctl cloudflare setup [--dry-run]
 agentctl backup run | list | restore <date> <agent> [--yes]
 agentctl images build [NAME ...] | pull [NAME ...]

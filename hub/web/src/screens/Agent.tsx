@@ -3,6 +3,7 @@ import { useParams } from 'react-router';
 import { useAgent, useNowBoard } from '../api/queries';
 import type { AgentPage, ChatAppId } from '../api/types';
 import { AgentCard, Launch } from '../app/AgentCard';
+import { AgentNav } from '../app/AgentNav';
 import { NowBoard } from '../app/NowBoard';
 import { Screen } from '../app/Screen';
 import { StackBlock } from '../app/stacks';
@@ -54,6 +55,7 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
   const r = d.agent.resources;
   return (
     <>
+      <AgentNav profile={name} />
       <Hero
         profile={name}
         avatar={<Badge name={name} size="xl" />}
@@ -133,12 +135,17 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
           <Section title="Channels" sub="Where people reach this agent">
             <Stack>
               {CHANNELS.map((app) => {
-                const mine = d.companions.filter((c) => (c.app ?? 'slack') === app.id);
+                const mine = d.companions.filter((c) => c.apps.some((a) => a.id === app.id));
+                // a companion can be on more than one app: each says whether it's connected there
+                const [only, ...more] = d.companions;
+                const add = only && !more.length ? only.display : 'your companion';
                 return mine.length ? (
                   mine.map((c) => {
-                    const [label, tone] = statePill(c.state, c.app);
+                    const here = c.apps.find((a) => a.id === app.id);
+                    const state = c.state === 'live' && here?.connected === false ? 'disconnected' : c.state;
+                    const [label, tone] = statePill(state, app.id);
                     return (
-                      <AgentLinkCard key={c.name} profile={name} to={`/agents/${name}/${c.name}`}>
+                      <AgentLinkCard key={`${app.id}-${c.name}`} profile={name} to={`/agents/${name}/${c.name}`}>
                         <CompanionAvatar profile={name} />
                         <Grow>
                           <Text weight="semibold">{c.display}</Text>
@@ -162,7 +169,10 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
                           <Text weight="semibold">{app.name}</Text> <Tag>{app.soon ? 'coming' : 'not set up'}</Tag>
                           <Text block tone="muted" size="md">
                             {app.about}
-                            {!app.soon && ' Type /companion in the agent’s chat and it sets one up with you.'}
+                            {!app.soon &&
+                              (d.companions.length
+                                ? ` To reach ${add} here too, type /companion in the agent’s chat and ask to add ${app.name}.`
+                                : ' Type /companion in the agent’s chat and it sets one up with you.')}
                           </Text>
                         </Grow>
                         {!app.soon && d.agent.links?.chat && (

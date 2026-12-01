@@ -34,18 +34,28 @@ State = Literal['live', 'disconnected', 'offline', 'unconfigured']
 Json = dict[str, Any]
 
 
-def app(name: str, heartbeat: Json | None = None) -> str:
-    """'slack' or 'telegram': what the bot says it runs as (heartbeat `app`; an older bot said `kind`), else what
-    agentctl configured."""
-    if heartbeat is None:
-        heartbeat = read_json(os.path.join(_folder(name), 'heartbeat.json'), {})
-    said = heartbeat.get('app') or heartbeat.get('kind')
-    return said if said in APPS else cluster.app(name)
+class AppLink(TypedDict):
+    """One chat app a companion runs on, and whether it is connected there now (None: the bot has not said)."""
+
+    id: str
+    name: str
+    connected: bool | None
 
 
-def app_name(name: str, heartbeat: Json | None = None) -> str:
-    """The app as people read it: 'Slack' or 'Telegram'."""
-    return APPS[app(name, heartbeat)]
+def app(name: str) -> str:
+    """'slack' or 'telegram': the companion's home app (agentctl's config)."""
+    return cluster.app(name)
+
+
+def app_name(name: str) -> str:
+    """The home app as people read it: 'Slack' or 'Telegram'."""
+    return APPS[app(name)]
+
+
+def apps(name: str, heartbeat: Json) -> list[AppLink]:
+    """Every app it runs on (home first), each with its connection from the bot's heartbeat."""
+    conns: Json = heartbeat.get('connections') or {}
+    return [{'id': a, 'name': APPS[a], 'connected': conns.get(a)} for a in cluster.apps(name)]
 
 
 Record = dict[str, Any]  # a row's columns over its JSON `data` (keys the bot decides: ledger items, polls, pulls)
@@ -105,8 +115,9 @@ TemplateUpdate = TypedDict(
 
 class Companion(TypedDict):
     name: str
-    app: str  # 'slack' or 'telegram'
+    app: str  # its home app: 'slack' or 'telegram'
     app_name: str  # 'Slack' or 'Telegram'
+    apps: list[AppLink]
     profile: str
     display: str
     url: str
@@ -300,8 +311,9 @@ def companion(name: str) -> Companion:
     owners = cluster.companions()
     return {
         'name': name,
-        'app': app(name, heartbeat),
-        'app_name': app_name(name, heartbeat),
+        'app': app(name),
+        'app_name': app_name(name),
+        'apps': apps(name, heartbeat),
         'profile': owners[name] if name in owners else str(heartbeat.get('agent', '')),
         'display': cluster.display_name(name),
         'url': url(name),
@@ -328,7 +340,7 @@ def settings(name: str) -> list[tuple[Json, Any]]:
     """[(field, current value)] from settings-schema.json and settings.json, without what its chat app can't do."""
     schema: list[Json] = read_json(os.path.join(_folder(name), 'settings-schema.json'), [])
     current: Json = read_json(os.path.join(_folder(name), 'settings.json'), {})
-    if app(name) != 'slack':
+    if 'slack' not in cluster.apps(name):  # with Slack among its apps, its owner-acting modes work there
         schema = [_without_slack_modes(f) for f in schema]
         schema = [f for f in schema if not (f['key'] in SLACK_ONLY_CHOICES and len(f.get('options') or []) < 2)]
     return [(f, current.get(f['key'], f.get('default'))) for f in schema]

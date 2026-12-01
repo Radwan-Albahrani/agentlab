@@ -18,7 +18,7 @@ def launcher(tmp_path, monkeypatch):
     monkeypatch.setattr(run, 'OWN', str(tmp_path / 'files' / 'helper'))
     monkeypatch.setattr(run, 'VENV', str(tmp_path / 'data' / 'venv'))
     monkeypatch.setattr(run.log, 'handlers', [])
-    monkeypatch.setattr(run, 'APP_ID', 'slack')
+    monkeypatch.setattr(run, 'APP_IDS', ['slack'])
     return tmp_path
 
 
@@ -34,9 +34,9 @@ def test_without_slack_secrets_it_says_not_configured_and_exits_cleanly(launcher
 
 
 def test_telegram_needs_no_app_token(launcher, monkeypatch):
-    monkeypatch.setattr(run, 'APP_ID', 'telegram')
-    (launcher / 'secrets' / 'owner.txt').write_text('123456789')
-    (launcher / 'secrets' / 'bot-token.txt').write_text('123456:ABC-example')
+    monkeypatch.setattr(run, 'APP_IDS', ['telegram'])
+    (launcher / 'secrets' / 'telegram-owner.txt').write_text('123456789')
+    (launcher / 'secrets' / 'telegram-bot-token.txt').write_text('123456:ABC-example')
     assert run.missing_secrets() == ['agent-key.txt']
     assert run.main() == 0
     status = json.loads((launcher / 'files' / 'helper' / 'status.json').read_text())
@@ -45,8 +45,8 @@ def test_telegram_needs_no_app_token(launcher, monkeypatch):
     )
     (launcher / 'secrets' / 'agent-key.txt').write_text('k')
     assert run.missing_secrets() == []
-    monkeypatch.setattr(run, 'APP_ID', 'slack')
-    assert run.missing_secrets() == ['app-token.txt']
+    monkeypatch.setattr(run, 'APP_IDS', ['telegram', 'slack'])  # each app's own secrets
+    assert run.missing_secrets() == ['owner.txt', 'bot-token.txt', 'app-token.txt']
 
 
 def test_version_is_the_checkouts_commit(launcher):

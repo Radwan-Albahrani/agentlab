@@ -1,12 +1,13 @@
 import * as stylex from '@stylexjs/stylex';
+import { useState } from 'react';
 import { useNudges } from '../../api/queries';
 import type { Nudge, NudgeState } from '../../api/types';
 import { clock } from '../../lib/format';
 import { colors, font, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
-import { Card, CardBody } from '../../ui/Card';
+import { Card } from '../../ui/Card';
 import { useAct } from '../../ui/feedback';
-import { Empty, Section } from '../../ui/page';
+import { Section } from '../../ui/page';
 import { IconBox, List, Row } from '../../ui/Row';
 import type { Tone } from '../../ui/status';
 import { Pill } from '../../ui/status';
@@ -39,20 +40,36 @@ function when(n: Nudge): string {
 export function Nudges({ agent }: { agent: string }) {
   const { data } = useNudges(agent);
   const act = useAct();
-  const nudges = data?.nudges ?? [];
-  const waiting = nudges.filter((n) => OPEN.includes(n.state)).length;
+  const all = data?.nudges ?? [];
+  const open = all.filter((n) => OPEN.includes(n.state));
+  const past = all.filter((n) => !OPEN.includes(n.state));
+  const [showPast, setShowPast] = useState(false);
+  // what still waits is shown; ones that already restarted fold away, since they need nothing
+  const nudges = showPast ? [...open, ...past] : open;
   return (
     <Section
       title="Usage-limit restarts"
       icon="clock"
       sub={
-        waiting
-          ? `${waiting} paused · each gets "continue" a minute after its limit resets`
-          : 'Chats a usage limit stops get "continue" a minute after it resets'
+        open.length
+          ? `${open.length} paused · each gets "continue" a minute after its limit resets`
+          : 'Nothing paused now. A chat a usage limit stops gets "continue" a minute after it resets.'
+      }
+      right={
+        past.length > 0 && (
+          <Button
+            label={showPast ? 'Hide past' : `Show past ${past.length}`}
+            variant="quiet"
+            small
+            onClick={() => {
+              setShowPast((s) => !s);
+            }}
+          />
+        )
       }
     >
-      <Card>
-        {nudges.length ? (
+      {nudges.length > 0 && (
+        <Card>
           <List>
             {nudges.map((n) => {
               const [icon, tone, label] = LOOK[n.state];
@@ -102,12 +119,8 @@ export function Nudges({ agent }: { agent: string }) {
               );
             })}
           </List>
-        ) : (
-          <CardBody>
-            <Empty title="Nothing paused" text="No chat on this agent is waiting out a usage limit." icon="check" />
-          </CardBody>
-        )}
-      </Card>
+        </Card>
+      )}
     </Section>
   );
 }

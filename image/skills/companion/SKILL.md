@@ -1,11 +1,11 @@
 ---
 name: companion
-description: Run with /companion to set up a companion end to end in the chat. Create, set up, change, test, restart, debug and remove your companion bots (Slack or Telegram bots that run next to you; their code lives in /workspace/companions). Use whenever the person mentions a companion, their Slack or Telegram bot or "the bot", asks to set up a companion, a Slack bot or a Telegram bot, to add, change or remove a feature or behaviour of the bot, change its persona, fix it, read its logs or restart it.
+description: Run with /companion to set up a companion end to end in the chat, or to put an existing one on another app (Slack or Telegram). Create, set up, change, test, restart, debug and remove your companion bots (Slack or Telegram bots that run next to you; their code lives in /workspace/companions). Use whenever the person mentions a companion, their Slack or Telegram bot or "the bot", asks to set up a companion, a Slack bot or a Telegram bot, to add, change or remove a feature or behaviour of the bot, change its persona, fix it, read its logs or restart it.
 ---
 
 # Your companion bots
 
-A companion is your partner in a chat app, Slack or Telegram (its *app*): a bot that runs in its own container next
+A companion is your partner in chat apps, Slack, Telegram or both (its *apps*): a bot that runs in its own container next
 to you, on behalf of the person you both work for. It's your front-end there. People talk to it, it hands real work to
 you (it starts and follows chats in your T3 through the companion bridge), and it brings your answers back to the
 chat. You create it, its code is a git repo in your workspace, and you control it with the `companion` command. You
@@ -51,14 +51,16 @@ any, and say before each one what it's for and roughly how long it takes.
 **The flow** (Slack or Telegram; the app's own steps follow):
 1. **Their spec, in one card.** Ask everything up front in a single question card (up to four questions), so the rest
    runs without interruptions: the app (Slack: a workspace's channels and DMs, can act for them with their own read-only
-   token; Telegram: their private chat with it, a topic per task, plus groups; the app is fixed once made), its name
+   token; Telegram: their private chat with it, a topic per task, plus groups; or both, one companion answering each
+   message in the app it came from; another app can be added later), its name
    (the display name people tag; derive the short lowercase name yourself), what it should do for them (free text:
    who talks to it, what kinds of work, tone), and the optional features (multi-select: pull request reviews (a GitHub
    App); Slack only: seeing their own DMs and threads (their read-only user token)). If what they want is clear from
    their message, don't ask it again.
-2. **Create it**: `companion create <name> --display-name "<Name>" [--app telegram]`. If the host refuses (the name is
+2. **Create it**: `companion create <name> --display-name "<Name>" --app slack [--app telegram]` (the first is its home
+   app: where what belongs to no conversation, like hub asks, reaches them). If the host refuses (the name is
    taken elsewhere on the cluster), pick another yourself and tell them.
-3. **The app's steps** (below): the bot itself, its tokens, and who the owner is.
+3. **Each app's steps** (below): the bot itself, its tokens, and who the owner is.
 4. **Shape it to their spec** while they're busy in Slack or Telegram: settings (`companion settings <name> '<json>'`;
    the README lists them, choose from what they said), `work-tools.md` written from what they told you, and, only if
    their spec needs behaviour the template doesn't have, a change as in "Changing it" (tests, commit). Tell them in one
@@ -75,18 +77,18 @@ again with a new card.
 ```
 # Slack bot token (xoxb-): the workspace and bot name it shows go back to them; a private copy (B) for the later
 # setup calls, because the card's file is only readable in this one command
-B=~/.cache/companion-setup/<name>.bot; mkdir -p -m 700 "${B%/*}"
+B=~/.cache/companion-setup/<name>.slack; mkdir -p -m 700 "${B%/*}"
 curl -s -H "Authorization: Bearer $(cat "$f")" https://slack.com/api/auth.test | tee /dev/stderr | grep -q '"ok":true' \
   && companion secret <name> bot-token.txt < "$f" && install -m 600 "$f" "$B"
 # Slack app-level token (xapp-)
 curl -s -X POST -H "Authorization: Bearer $(cat "$f")" https://slack.com/api/apps.connections.open | grep -q '"ok":true' \
   && companion secret <name> app-token.txt < "$f"
 # Telegram bot token: its @username goes back to them; the same private copy (B) for the later setup calls
-B=~/.cache/companion-setup/<name>.bot; mkdir -p -m 700 "${B%/*}"
+B=~/.cache/companion-setup/<name>.telegram; mkdir -p -m 700 "${B%/*}"
 curl -s "https://api.telegram.org/bot$(cat "$f")/getMe" | tee /dev/stderr | grep -q '"ok":true' \
-  && companion secret <name> bot-token.txt < "$f" && install -m 600 "$f" "$B"
+  && companion secret <name> telegram-bot-token.txt < "$f" && install -m 600 "$f" "$B"
 ```
-The later calls read the copy, `$(cat ~/.cache/companion-setup/<name>.bot)`, never print it, and the flow's last step
+The later calls read the copy, `$(cat ~/.cache/companion-setup/<name>.<app>)`, never print it, and the flow's last step
 removes it: `rm -rf ~/.cache/companion-setup` (also when setup is abandoned).
 Slack's read-only user token (`xoxp-`) checks with `auth.test` like the bot token and goes to `user-token.txt`. A
 GitHub App's id is a plain answer (`github-app-id.txt`); its private key is a secret, but it spans many lines, so ask
@@ -105,7 +107,7 @@ for it as a `.pem` file attachment in the chat instead, store it with
 3. **The app-level token.** Basic Information → App-Level Tokens → Generate Token and Scopes, any name, scope
    `connections:write` → Generate → copy → into your secret card. Check and store it.
 4. **The owner.** Their member ID (their profile → ⋯ → Copy member ID, like `U01ABCDEF`) in a question card (it isn't a
-   secret). Look it up with the bot token, `curl -s -H "Authorization: Bearer $(cat ~/.cache/companion-setup/<name>.bot)"
+   secret). Look it up with the bot token, `curl -s -H "Authorization: Bearer $(cat ~/.cache/companion-setup/<name>.slack)"
    "https://slack.com/api/users.info?user=<id>"`, confirm the name with them, and store it:
    `printf '%s' '<id>' | companion secret <name> owner.txt`.
 5. **Their read-only user token**, only if they picked it: OAuth & Permissions → User OAuth Token (`xoxp-`) → into a
@@ -124,12 +126,27 @@ for it as a `.pem` file attachment in the chat instead, store it with
    what to send it. Show the wording in your next card.
 3. **The owner, without asking.** Ask them to open `https://t.me/<username>` and press Start. The companion isn't
    running yet, so read it yourself with the setup copy of the token:
-   `curl -s "https://api.telegram.org/bot$(cat ~/.cache/companion-setup/<name>.bot)/getUpdates"` shows `from.id` and
-   their name; confirm the name in a card and store the id as `owner.txt`. Don't call `getUpdates` once the companion runs: only one reader can poll a bot. Their /start was read
-   by you, so in the flow's last step they send it a new message.
+   `curl -s "https://api.telegram.org/bot$(cat ~/.cache/companion-setup/<name>.telegram)/getUpdates"` shows `from.id`
+   and their name; confirm the name in a card and store the id as `telegram-owner.txt`. Don't call `getUpdates` once
+   the companion runs: only one reader can poll a bot. Their /start was read by you, so in the flow's last step they
+   send it a new message.
 
-Telegram has no `app-token.txt` or `user-token.txt` (`companion secret` refuses them), so no errands or team mode; the
-`mode` setting's team and dry-run choices do nothing there.
+Telegram has no app-level or user token, so errands and team mode need Slack among its apps; on a Telegram-only
+companion the `mode` setting's team and dry-run choices do nothing.
+
+## Add a channel to a companion it already has
+
+When the person wants their companion reachable in another app too (e.g. "put Leafy on Telegram"), it stays one
+companion with one memory: `companion list`, pick it (ask in a card only if there are several), then
+1. `companion connect <name> <slack|telegram>`: the host adds the app and prints its setup.
+2. That app's steps above, with that app's secrets only (Slack: `bot-token.txt`, `app-token.txt`, `owner.txt`;
+   Telegram: `telegram-bot-token.txt`, `telegram-owner.txt`), each through a `request_secret` card and checked as you
+   store it. Nothing of the other app is asked again.
+3. `companion restart <name>`, then a real message in the new app, watched in `companion logs <name>` as in the flow.
+   Tell them: it answers each message in the app it came from and never echoes it to the other one; what concerns
+   a conversation reaches them in that conversation's app.
+
+`companion disconnect <name> <app>` takes an app off again (never its last; `companion remove` removes the companion).
 
 ## Changing it
 

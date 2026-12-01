@@ -2,7 +2,7 @@
 owner and people they gave access give work, anyone else gets one refusal."""
 
 from . import cases, chat, drafts, inbox, jobs, machine, requests, reviews, tasks
-from .config import COMP, OWNER, has_access, mode, requests_channel
+from .config import COMP, has_access, is_owner, mode, requests_channel
 from .shapes import Message
 from .state import key, save, state
 
@@ -10,7 +10,7 @@ from .state import key, save, state
 def _refuse(channel: str, thread_ts: str, user: str | None) -> None:
     # Telegram: once per person, wherever they write, and no name of the owner (anyone can find a bot and write to it);
     # Slack: once per thread, naming the owner (a colleague in the workspace)
-    telegram = chat.APP == 'Telegram'
+    telegram = chat.app_of(channel) == 'telegram'
     k = f'user:{user}' if telegram else key(channel, thread_ts)
     if k in state['refused']:
         return
@@ -21,28 +21,32 @@ def _refuse(channel: str, thread_ts: str, user: str | None) -> None:
         chat.post(channel, thread_ts, f"Hi, I'm a private assistant and only take tasks from my owner{can}.")
     else:
         chat.post(
-            channel, thread_ts, f'Hi {chat.mention(str(user))}, I only take tasks from {chat.mention(OWNER)}{can}.'
+            channel,
+            thread_ts,
+            f'Hi {chat.mention(str(user))}, I only take tasks from {chat.mention(chat.owner(channel))}{can}.',
         )
 
 
 def _reviews_from(user: str | None) -> bool:
     """Can this colleague ask for pull request reviews (the hub's setting; never in dry run)?"""
     who = COMP.setting('review_requests')
-    if user == OWNER or mode() == 'owner' or who == 'off':
+    if is_owner(user) or mode() == 'owner' or who == 'off':
         return False
-    team = who == 'team' and chat.slack_module() is not None  # who is a member: Slack's workspace says
-    return has_access(user) or (team and user is not None and requests.team_member(user))
+    team = (
+        who == 'team' and user is not None and chat.slack_module(user) is not None
+    )  # who is a member: Slack's workspace says
+    return has_access(user) or (team and requests.team_member(str(user)))
 
 
-def _topic_dm(in_dm: bool, thr: str | None) -> bool:
+def _topic_dm(ch: str, in_dm: bool, thr: str | None) -> bool:
     """Telegram: a private-chat topic is the task's thread, so a message in one that has no task (finished or pruned, or
     a topic the person made) starts one there. (On Slack a DM thread without a task is left alone.)"""
-    return chat.APP == 'Telegram' and in_dm and bool(thr)
+    return in_dm and bool(thr) and chat.app_of(ch) == 'telegram'
 
 
 def _own_dm(ch: str) -> bool:
     """The bot's own private chat, not one only the owner's token sees (Slack: the owner's DMs with others)."""
-    return requests.own_dm(ch) if chat.slack_module() else True
+    return requests.own_dm(ch) if chat.slack_module(ch) else True
 
 
 def _bot_reads(msg: Message) -> bool:
@@ -63,7 +67,7 @@ def route(msg: Message) -> None:
         cases.in_thread(followed, msg)
     if ch == requests_channel() and inbox.route(msg):
         return
-    owner_tag = mentioned and user == OWNER and chat.ACTS_AS_OWNER
+    owner_tag = mentioned and is_owner(user) and chat.acts_as_owner(ch)
     if owner_tag and ev.get('channel_type') in ('im', 'mpim') and not requests.own_dm(ch):
         jobs.run_later(requests.tagged_in_dm, ev)
         return
@@ -73,16 +77,16 @@ def route(msg: Message) -> None:
         and not in_dm
         and key(ch, thr) not in state['tasks']
         and not reviews.in_thread(ch, thr)
-        and requests.thread_root_user(ch, thr) not in (OWNER, None)
+        and requests.thread_root_user(ch, thr) not in (chat.owner(ch), None)
     ):
         jobs.run_later(requests.tagged_in_thread, ev)
         return
     if not (mentioned or (in_dm and _own_dm(ch))):
-        if chat.ACTS_AS_OWNER:
+        if chat.acts_as_owner(ch):
             requests.notice(ev)
         return
     if (
-        user != OWNER
+        not is_owner(user)
         and key(ch, tts) not in state['tasks']
         and _reviews_from(user)
         and _bot_reads(msg)
@@ -93,14 +97,14 @@ def route(msg: Message) -> None:
         if not in_dm or _own_dm(ch):
             _refuse(ch, tts, user)
         return
-    if user != OWNER:
+    if not is_owner(user):
         task = state['tasks'].get(key(ch, tts))
-        if not task and mentioned and chat.ACTS_AS_OWNER and not _bot_reads(msg):
+        if not task and mentioned and chat.acts_as_owner(ch) and not _bot_reads(msg):
             jobs.run_later(requests.guest_tagged, ev)
             return
         if task:
             jobs.run_later(tasks.follow_up, task, text, files, ts, 'thread', user)
-        elif mentioned or not thr or _topic_dm(in_dm, thr):
+        elif mentioned or not thr or _topic_dm(ch, in_dm, thr):
             jobs.run_later(tasks.start, ch, tts, ts, text, None, user)
         return
     found = cases.at(ch, thr) if in_dm and thr and key(ch, thr) not in state['tasks'] else None
@@ -111,7 +115,7 @@ def route(msg: Message) -> None:
         jobs.run_later(tasks.side_reply, case, chat.ask(text).strip(), ts, 'case')
         return
     if case and machine.running(case) and machine.asking(case):  # the agent asked the owner there: the answer
-        cases.heard(case, OWNER, text, files, private=True)
+        cases.heard(case, str(user), text, files, private=True)
         jobs.run_later(tasks.follow_up, case, text, files, ts, 'case')
         return
     if case:  # the owner talking to the companion about a colleague's conversation: private
@@ -135,7 +139,7 @@ def route(msg: Message) -> None:
         jobs.run_later(tasks.follow_up, task, text, files, ts, 'thread')
     elif mentioned and not in_dm and not chat.bot_in(ch):
         requests.await_invite({'channel': ch, 'ts': ts, 'thread_ts': thr, 'text': text})
-    elif (mentioned or (in_dm and not thr) or _topic_dm(in_dm, thr)) and not reviews.from_slack(ch, tts, ts, text):
+    elif (mentioned or (in_dm and not thr) or _topic_dm(ch, in_dm, thr)) and not reviews.from_slack(ch, tts, ts, text):
         jobs.run_later(tasks.start, ch, tts, ts, text)
 
 

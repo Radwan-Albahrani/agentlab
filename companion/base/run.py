@@ -19,12 +19,12 @@ ID = os.environ.get('COMPANION_ID', os.environ.get('COMPANION_NAME', 'Companion'
 OWN = os.path.join(os.environ.get('COMPANION_FILES', '/files'), ID)
 BASE_HASH = '/etc/companion/requirements.sha256'  # written at image build
 VENV = os.path.join(DATA, 'venv')
-# COMPANION_KIND is the old name of COMPANION_APP (a container rendered by an older agentctl)
-APP_ID = (os.environ.get('COMPANION_APP') or os.environ.get('COMPANION_KIND') or 'slack').strip().lower() or 'slack'
-# What the bot can't start without, per chat app (COMPANION_APP); bot/chat.py picks the transport.
+# The chat apps it runs (COMPANION_APPS, comma-separated, as bot/config.py reads it).
+APP_IDS = [a.strip().lower() for a in os.environ.get('COMPANION_APPS', 'slack').split(',') if a.strip()] or ['slack']
+# What the bot can't start without, per chat app; Slack's secrets kept their first names, other apps' carry theirs.
 REQUIRED_BY_APP = {
-    'slack': ('owner.txt', 'bot-token.txt', 'app-token.txt', 'agent-key.txt'),
-    'telegram': ('owner.txt', 'bot-token.txt', 'agent-key.txt'),
+    'slack': ('owner.txt', 'bot-token.txt', 'app-token.txt'),
+    'telegram': ('telegram-owner.txt', 'telegram-bot-token.txt'),
 }
 ERROR_WORDS = ('failed', 'error', 'traceback', 'exception')
 
@@ -90,7 +90,7 @@ def version() -> str:
 
 def required() -> list[str]:
     # an unknown app fails in the bot, with its reason
-    return list(REQUIRED_BY_APP.get(APP_ID, REQUIRED_BY_APP['slack']))
+    return [name for app in APP_IDS for name in REQUIRED_BY_APP.get(app, ())] + ['agent-key.txt']
 
 
 def missing_secrets() -> list[str]:

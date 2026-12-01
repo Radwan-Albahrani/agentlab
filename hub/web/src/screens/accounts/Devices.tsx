@@ -124,6 +124,7 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     gap: space.sm,
+    justifyContent: 'space-between',
     paddingTop: space.lg,
     paddingBottom: space.xxs,
     paddingInline: space.xxl,
@@ -241,21 +242,55 @@ function NewLink({ link, onDone }: { link: PairLink; onDone: () => void }) {
   );
 }
 
+/** "T3 app", "T3 desktop", "Chrome"…: what a device is, from its long user-agent string. */
+export function deviceKind(ua: string): string {
+  if (ua.includes('T3Code/')) return 'T3 app';
+  if (/Electron|T3CodeBeta/.test(ua)) return 'T3 desktop';
+  const browser = ua.includes('Edg/')
+    ? 'Edge'
+    : ua.includes('Firefox/')
+      ? 'Firefox'
+      : ua.includes('Chrome/')
+        ? 'Chrome'
+        : ua.includes('Safari/')
+          ? 'Safari'
+          : '';
+  const where = /iPhone|iPad|Android/.test(ua) ? 'phone' : /Mac OS X|Windows|Linux/.test(ua) ? 'computer' : '';
+  return [browser, where && `on a ${where}`].filter(Boolean).join(' ') || 'A browser';
+}
+
 function DeviceList({ agent, devices }: { agent: string; devices: Device[] }) {
   const act = useAct();
+  const [all, setAll] = useState(false);
   if (!devices.length)
     return (
       <CardBody divided>
         <Empty title="No devices yet" text="Pair the T3 app above, or open the chat once in a browser." icon="phone" />
       </CardBody>
     );
+  // connected ones (else the latest) show; the rest fold away until asked for
+  const now = devices.filter((d) => d.connected);
+  const shown = all ? devices : now.length ? now : devices.slice(0, 1);
   return (
     <>
       <div {...stylex.props(styles.listHead)}>
-        <Eyebrow>Signed in</Eyebrow>
+        <Eyebrow>
+          Signed in · {devices.length}
+          {now.length ? ` · ${now.length} connected now` : ''}
+        </Eyebrow>
+        {shown.length < devices.length || all ? (
+          <Button
+            label={all ? 'Show fewer' : `Show all ${devices.length}`}
+            variant="quiet"
+            small
+            onClick={() => {
+              setAll((a) => !a);
+            }}
+          />
+        ) : null}
       </div>
       <List>
-        {devices.map((d) => (
+        {shown.map((d) => (
           <Row
             key={d.id}
             lead={
@@ -274,7 +309,7 @@ function DeviceList({ agent, devices }: { agent: string; devices: Device[] }) {
                 )}
               </span>
             }
-            detail={<span {...stylex.props(styles.mono)}>{[d.userAgent, d.ip].filter(Boolean).join(' · ')}</span>}
+            detail={[deviceKind(d.userAgent || ''), d.ip].filter(Boolean).join(' · ')}
             meta={
               <span {...stylex.props(styles.mono)}>
                 <When t={seconds(d.lastSeen) ?? seconds(d.created)} />

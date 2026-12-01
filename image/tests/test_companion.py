@@ -78,51 +78,58 @@ def test_secret_comes_from_stdin_in_a_private_file_and_is_dropped_if_unanswered(
         companion.cmd_secret('helper', '../../etc/passwd')
 
 
-def test_secrets_are_checked_against_the_companions_app(home, monkeypatch):
+def test_secrets_are_checked_against_the_companions_apps(home, monkeypatch):
     (home / 'companions.json').write_text(
-        json.dumps([{'name': 'helper', 'app': 'slack'}, {'name': 'tg', 'app': 'telegram'}])
+        json.dumps(
+            [
+                {'name': 'helper', 'apps': ['slack']},
+                {'name': 'tg', 'apps': ['telegram']},
+                {'name': 'both', 'apps': ['telegram', 'slack']},
+                {'name': 'bare'},
+            ]
+        )
     )
-    assert companion.app_of('tg') == 'telegram' and companion.app_of('helper') == 'slack'
+    assert [companion.apps_of(n) for n in ('helper', 'tg', 'both', 'bare')] == [
+        ['slack'],
+        ['telegram'],
+        ['telegram', 'slack'],
+        ['slack'],
+    ]
     seen = {}
     monkeypatch.setattr('sys.stdin', io.StringIO('123456:ABC-example\n'))
     watcher(home, 'secret~companion~tg', {'ok': True}, seen)
-    companion.cmd_secret('tg', 'bot-token.txt')
-    assert seen['payload'] == {'key': 'bot-token.txt', 'value': '123456:ABC-example'}
-    for key in ('app-token.txt', 'user-token.txt'):
+    companion.cmd_secret('tg', 'telegram-bot-token.txt')
+    assert seen['payload'] == {'key': 'telegram-bot-token.txt', 'value': '123456:ABC-example'}
+    for key in ('app-token.txt', 'user-token.txt', 'bot-token.txt'):
         monkeypatch.setattr('sys.stdin', io.StringIO('x'))
-        with pytest.raises(SystemExit, match='not a telegram companion secret'):
+        with pytest.raises(SystemExit, match='not a secret of tg on telegram'):
             companion.cmd_secret('tg', key)
     assert not (home / 'requests' / 'secret~companion~tg').exists()
-
-
-def test_a_list_written_by_an_older_agentctl_says_kind(home):
-    (home / 'companions.json').write_text(
-        json.dumps([{'name': 'helper', 'kind': 'slack'}, {'name': 'tg', 'kind': 'telegram'}, {'name': 'bare'}])
-    )
-    assert [companion.app_of(n) for n in ('helper', 'tg', 'bare')] == ['slack', 'telegram', 'slack']
+    # on both apps: each app's own secrets
+    assert companion.secrets_of(['telegram', 'slack'])[:2] == ['telegram-owner.txt', 'telegram-bot-token.txt']
+    assert {'app-token.txt', 'work-tools.md'} <= set(companion.secrets_of(['telegram', 'slack']))
 
 
 def test_a_slack_and_a_telegram_companion_side_by_side(home, monkeypatch, capsys):
     (home / 'companions.json').write_text(
-        json.dumps([{'name': 'helper', 'app': 'slack'}, {'name': 'tg', 'app': 'telegram'}])
+        json.dumps([{'name': 'helper', 'apps': ['slack']}, {'name': 'tg', 'apps': ['telegram']}])
     )
     companion.main(['list'])
     listed = capsys.readouterr().out
     assert 'helper' in listed and 'tg' in listed
-    # each one's secrets are checked against its own app, and go to its own request
+    # each one's secrets are checked against its own apps, and go to its own request
     seen_tg, seen_slack = {}, {}
     watcher(home, 'secret~companion~tg', {'ok': True}, seen_tg)
     watcher(home, 'secret~companion~helper', {'ok': True}, seen_slack)
     monkeypatch.setattr('sys.stdin', io.StringIO('123456:ABC-example\n'))
-    companion.main(['secret', 'tg', 'bot-token.txt'])
+    companion.main(['secret', 'tg', 'telegram-bot-token.txt'])
     monkeypatch.setattr('sys.stdin', io.StringIO('xapp-1\n'))
     companion.main(['secret', 'helper', 'app-token.txt'])
-    assert seen_tg['payload'] == {'key': 'bot-token.txt', 'value': '123456:ABC-example'}
+    assert seen_tg['payload'] == {'key': 'telegram-bot-token.txt', 'value': '123456:ABC-example'}
     assert seen_slack['payload'] == {'key': 'app-token.txt', 'value': 'xapp-1'}
     monkeypatch.setattr('sys.stdin', io.StringIO('x'))
-    with pytest.raises(SystemExit, match='not a telegram companion secret'):
+    with pytest.raises(SystemExit, match='not a secret of tg'):
         companion.main(['secret', 'tg', 'app-token.txt'])
-    assert 'user-token.txt' in companion.SECRETS['slack'] and 'user-token.txt' not in companion.SECRETS['telegram']
 
 
 def test_settings_are_sent_as_the_object_itself(home, tmp_path):
@@ -144,8 +151,8 @@ def test_create_prints_checkout_and_a_renamed_slack_manifest_link(home, capsys):
     )
     seen = {}
     watcher(home, 'create~companion~scout', {'ok': True}, seen)
-    companion.cmd_create('scout', 'Scout Bot', 'slack')
-    assert seen['payload'] == {'display_name': 'Scout Bot', 'app': 'slack'}
+    companion.cmd_create('scout', 'Scout Bot', ['slack'])
+    assert seen['payload'] == {'display_name': 'Scout Bot', 'apps': ['slack']}
     out = capsys.readouterr().out
     link = next(line for line in out.splitlines() if line.startswith(companion.SLACK_NEW_APP))
     manifest = urllib.parse.unquote(link[len(companion.SLACK_NEW_APP) :])
@@ -161,33 +168,55 @@ def test_the_manifest_command_gives_the_link_and_the_yaml_to_paste(home, capsys)
     out = capsys.readouterr().out
     assert any(line.startswith(companion.SLACK_NEW_APP) for line in out.splitlines())  # one click
     assert out.endswith('display_information:\n  name: "Helper Bot"\n')  # or paste this
-    (home / 'companions.json').write_text('[{"name": "helper", "app": "telegram"}]')
-    with pytest.raises(SystemExit, match='telegram companion'):
+    (home / 'companions.json').write_text('[{"name": "helper", "apps": ["telegram"]}]')
+    with pytest.raises(SystemExit, match='not on Slack'):
         companion.main(['manifest', 'helper'])
 
 
-def test_create_a_telegram_companion_prints_the_botfather_steps(home, capsys):
+def test_create_on_both_apps_prints_each_apps_steps(home, capsys):
+    (home / 'code' / 'tg').mkdir(parents=True)
+    (home / 'code' / 'tg' / 'slack-manifest.yml').write_text('display_information:\n  name: Companion\n')
     seen = {}
     watcher(home, 'create~companion~tg', {'ok': True}, seen)
-    companion.cmd_create('tg', 'Tg Bot', 'telegram')
-    assert seen['payload'] == {'display_name': 'Tg Bot', 'app': 'telegram'}
+    companion.cmd_create('tg', 'Tg Bot', ['telegram', 'slack'])
+    assert seen['payload'] == {'display_name': 'Tg Bot', 'apps': ['telegram', 'slack']}
     out = capsys.readouterr().out
     assert '@BotFather' in out and '/newbot' in out and '"Tg Bot"' in out and '/start' in out
-    assert companion.SLACK_NEW_APP not in out
+    assert 'telegram-bot-token.txt' in out and companion.SLACK_NEW_APP in out
 
 
-def test_create_refuses_bad_or_taken_names(home):
-    for name, app in (('Bad Name', 'slack'), ('helper', 'slack'), ('fresh', 'irc')):
+def test_create_refuses_bad_or_taken_names_and_app_lists(home):
+    for name, apps in (('Bad Name', ['slack']), ('helper', ['slack']), ('fresh', ['irc']), ('fresh', ['slack'] * 2)):
         with pytest.raises(SystemExit):
-            companion.cmd_create(name, '', app)
+            companion.cmd_create(name, '', apps)
 
 
-def test_create_takes_app_and_still_the_old_kind_flag():
-    assert companion.create_args([]) == ('', 'slack')
-    assert companion.create_args(['--app', 'telegram', '--display-name', 'T']) == ('T', 'telegram')
-    assert companion.create_args(['--kind', 'telegram']) == ('', 'telegram')
-    with pytest.raises(SystemExit):
-        companion.create_args(['--chat', 'telegram'])
+def test_connect_adds_an_app_and_prints_its_steps_and_disconnect_keeps_the_last(home, capsys):
+    (home / 'companions.json').write_text('[{"name": "helper", "apps": ["slack"]}]')
+    seen = {}
+    watcher(home, 'connect~companion~helper', {'ok': True}, seen)
+    companion.main(['connect', 'helper', 'telegram'])
+    assert seen['payload'] == {'app': 'telegram'}
+    out = capsys.readouterr().out
+    assert '@BotFather' in out and 'telegram-owner.txt' in out and 'the app it came from' in out
+    for argv in (['connect', 'helper', 'slack'], ['connect', 'helper', 'irc'], ['disconnect', 'helper', 'slack']):
+        with pytest.raises(SystemExit):
+            companion.main(argv)
+    assert not (home / 'requests' / 'disconnect~companion~helper').exists()
+    (home / 'companions.json').write_text('[{"name": "helper", "apps": ["slack", "telegram"]}]')
+    seen = {}
+    watcher(home, 'disconnect~companion~helper', {'ok': True}, seen)
+    companion.main(['disconnect', 'helper', 'slack'])
+    assert seen['payload'] == {'app': 'slack'}
+
+
+def test_create_takes_one_app_flag_per_app():
+    assert companion.create_args([]) == ('', ['slack'])
+    got = companion.create_args(['--app', 'telegram', '--display-name', 'T', '--app', 'slack'])
+    assert got == ('T', ['telegram', 'slack'])
+    for argv in (['--kind', 'telegram'], ['--chat', 'telegram'], ['--app']):
+        with pytest.raises(SystemExit):
+            companion.create_args(argv)
 
 
 def test_status_line(home):

@@ -141,7 +141,7 @@ def test_a_busy_group_does_not_push_a_live_cases_root_out_of_the_log_nor_make_it
     other = user(4004, 'Omar')
     for i in range(tg.LOG_PER_THREAD + 50):  # unrelated chatter in the same group's top-level log
         feed(message(f'lunch {i}?', chat=GROUP, frm=other, mid=1000 + i))
-    assert not chat.KNOWS_DELETIONS
+    assert not chat.knows_deletions(str(GROUP['id']))
     mirror.sync(task)
     assert task['mirror']['copies'][str(mid)]['state'] == 'copied'
     assert str(mid) in {m['ts'] for m in tg.replies(str(GROUP['id']), str(mid)) or []}  # the root was never evicted

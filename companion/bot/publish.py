@@ -8,7 +8,7 @@ from collections.abc import Callable
 from tables import CardRow, DecisionRow, TaskStatus
 
 from . import chat, ledger, machine, polls, reviews, t3
-from .config import COMP, MODES, OWNER, mode
+from .config import COMP, MODES, is_owner, mode
 from .fsm import POLL
 from .shapes import Phase, Task
 from .state import lock, review_of, state
@@ -82,7 +82,7 @@ def card(k: str, t: Task) -> CardRow:
         'slack': chat.link(t.get('channel') or '', t.get('thread_ts') or ''),  # the hub's name, whatever the app
         'source': t.get('source') or '',
         'resumes_at': (pause.get('resumes_at') if pause else None) or '' if phase == 'paused' else '',
-        'started_by': chat.name(by) if by and by != OWNER else '',
+        'started_by': chat.name(by) if by and not is_owner(by) else '',
         'via': a['via'] if a else '',
         'approved_by': chat.name(a['approved_by']) if a and a['approved_by'] else '',
         'party': p['kind'],
@@ -120,7 +120,9 @@ def _publish() -> None:
     _mode = m
     COMP.heartbeat(
         connected=chat.connected(),
-        app=chat.APP_ID,
+        app=chat.HOME,
+        apps=list(chat.APP_IDS),
+        connections=chat.connections(),
         mode=m,
         workspace=chat.workspace(),
         channels=chat.channels(),

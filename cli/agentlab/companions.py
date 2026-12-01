@@ -4,6 +4,7 @@ import datetime
 import json
 import os
 import shutil
+from collections.abc import Sequence
 
 from . import apply, config, deploy, render
 from .config import Cluster, CompanionState
@@ -27,12 +28,14 @@ def persist_seeds(cfg: Cluster) -> None:
     state = config.load_state(cfg['data'])
     for c in cfg['companions']:
         if c['name'] in cfg['seed']:
-            state['companions'].append({**c, 'kind': c['app'], 'created_at': _now()})  # kind: see create
+            state['companions'].append({**c, 'created_at': _now()})
     state['seeded'] = sorted(set(state['seeded']) | set(cfg['seed']))
     save_state(cfg['data'], state)
 
 
-def create(config_path: str, agent_id: str, name: str, display_name: str = '', app: str = 'slack') -> dict[str, str]:
+def create(
+    config_path: str, agent_id: str, name: str, display_name: str = '', apps: Sequence[str] = ('slack',)
+) -> dict[str, str]:
     need_root('agentctl companion create')
     cfg = config.load(config_path)
     config.agent(cfg, agent_id)
@@ -43,8 +46,10 @@ def create(config_path: str, agent_id: str, name: str, display_name: str = '', a
         raise Failed(f'{name!r}: a companion name is 2-30 lowercase letters, digits and dashes')
     if any(c['name'] == name for c in cfg['companions']):
         raise Failed(f'the name {name} is taken; pick another')
-    if app not in config.COMPANION_APPS:
-        raise Failed(f'app must be one of {", ".join(sorted(config.COMPANION_APPS))}')
+    try:
+        checked = config.companion_apps(list(apps))
+    except ValueError as e:
+        raise Failed(str(e)) from None
     mine = [c for c in cfg['companions'] if c['agent'] == agent_id]
     if policy['max_per_agent'] and len(mine) >= policy['max_per_agent']:
         raise Failed(
@@ -56,16 +61,55 @@ def create(config_path: str, agent_id: str, name: str, display_name: str = '', a
         {
             'name': name,
             'display_name': (display_name or name)[:60],
-            'app': app,
-            'kind': app,  # the old name, so an older agentctl after a rollback still reads the app
+            'apps': checked,
             'agent': agent_id,
             'created_at': _now(),
         }
     )
     save_state(cfg['data'], state)
     apply.apply(config.load(config_path), config_path, only={f'agentlab-companion-{name}'})
-    say(f'companion {name} created for {agent_id}')
+    say(f'companion {name} created for {agent_id} on {", ".join(checked)}')
     return {'companion': name, 'agent': agent_id}
+
+
+def connect(config_path: str, agent_id: str, name: str, app: str) -> dict[str, str]:
+    """Adds a chat app to one of the agent's companions (one companion, reachable on several apps)."""
+    return _change_apps(config_path, agent_id, name, app, add=True)
+
+
+def disconnect(config_path: str, agent_id: str, name: str, app: str) -> dict[str, str]:
+    """Removes a chat app from one of the agent's companions; its last app stays (remove the companion instead)."""
+    return _change_apps(config_path, agent_id, name, app, add=False)
+
+
+def _change_apps(config_path: str, agent_id: str, name: str, app: str, add: bool) -> dict[str, str]:
+    need_root(f'agentctl companion {"connect" if add else "disconnect"}')
+    cfg = config.load(config_path)
+    comp = next((c for c in cfg['companions'] if c['name'] == name), None)
+    if not comp or comp['agent'] != agent_id:
+        raise Failed(f'{agent_id} has no companion {name}')
+    have = comp['apps']
+    if add and app in have:
+        raise Failed(f'{name} is already on {app}')
+    if not add and app not in have:
+        raise Failed(f'{name} is not on {app} (it runs {", ".join(have)})')
+    if not add and len(have) == 1:
+        raise Failed(f'{app} is the only app of {name}; remove the companion instead')
+    try:
+        apps = config.companion_apps([*have, app] if add else [a for a in have if a != app])
+    except ValueError as e:
+        raise Failed(str(e)) from None
+    persist_seeds(cfg)
+    state = config.load_state(cfg['data'])
+    for entry in state['companions']:
+        if entry.get('name') == name:
+            entry['apps'] = apps
+            entry.pop('app', None)
+            entry.pop('kind', None)
+    save_state(cfg['data'], state)
+    apply.apply(config.load(config_path), config_path, only={f'agentlab-companion-{name}'})
+    say(f'companion {name} now runs on {", ".join(apps)}')
+    return {'companion': name, 'agent': agent_id, 'apps': ','.join(apps)}
 
 
 def remove(config_path: str, agent_id: str, name: str) -> dict[str, str]:

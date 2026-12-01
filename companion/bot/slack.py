@@ -17,10 +17,12 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 from slack_sdk import WebClient
 from slack_sdk.web import SlackResponse
 
-from .config import AGENT_FILES, DM_LINES, FILES, OWNER, RECENT, RECENT_DM, log, secret
+from .config import AGENT_FILES, DM_LINES, FILES, OWNERS, RECENT, RECENT_DM, log, secret
 from .shapes import Action, Button, Channel, Json, Message, ThreadMessage  # Json: a Slack API record from outside
 from .text import to_slack, without_mention
 from .when import say
+
+OWNER = OWNERS.get('slack', '')  # the owner as Slack knows them (the companion may run other apps too)
 
 APP = 'Slack'
 HISTORY = True

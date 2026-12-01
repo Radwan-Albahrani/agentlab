@@ -9,12 +9,13 @@ import time
 from typing import Any
 
 from . import chat, errands, jobs, prompts, reviews, t3, tasks
-from .config import COMP, OWNER, REQ_SETTLE, log, mode
+from .config import COMP, OWNERS, REQ_SETTLE, log, mode
 from .shapes import Json, Request
 from .state import lock, save, state
 from .text import first_sentence, quote
 
 slack: Any = chat.slack_module()  # the Slack transport; None on other apps, where nothing here runs
+OWNER = OWNERS.get('slack', '')  # the owner as Slack knows them: nothing here runs on other apps
 
 _pending: dict[tuple[str, str], Request] = {}  # conversation -> request being collected
 _known: dict[str, bool] = {}  # cached lookups: channel kinds, members

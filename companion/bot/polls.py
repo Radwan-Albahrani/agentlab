@@ -10,7 +10,7 @@ from typing import Any
 from tables import PollRow
 
 from . import chat
-from .config import COMP, OWNER, log
+from .config import COMP, is_owner, log
 from .fsm import POLL
 from .shapes import Action, Button, Json, Poll, PollSpec, Post, Task
 from .state import lock, save, state
@@ -92,7 +92,7 @@ def _parts(poll: Poll) -> tuple[str, list[Row], str, list[Button]]:
 
 def _blocks(poll: Poll) -> list[Json] | None:
     """The poll as Slack shows it (each option's voters with their pictures), or None on other apps."""
-    sm = chat.slack_module()
+    sm = chat.slack_module(poll['channel'])
     return sm.poll_blocks(*_parts(poll)) if sm else None
 
 
@@ -104,7 +104,7 @@ def _md(poll: Poll) -> str:
 
 def _show(poll: Poll) -> str | None:
     """Post the poll (no ts yet) or bring its message up to date; its ts."""
-    sm, blocks = chat.slack_module(), _blocks(poll)
+    sm, blocks = chat.slack_module(poll['channel']), _blocks(poll)
     if sm and blocks is not None:
         if poll.get('ts'):
             sm.update_blocks(poll['channel'], poll['ts'], poll['question'], blocks)
@@ -180,7 +180,7 @@ def for_prompt(channel: str = '', thread_ts: str = '') -> str:
 def _thread_for(poll: Poll) -> tuple[str, str | None]:
     """The poll's task thread, else the owner's DM."""
     task = state['tasks'].get(poll['task'])
-    return (task['channel'], task['thread_ts']) if task else (chat.dm_owner(), None)
+    return (task['channel'], task['thread_ts']) if task else (chat.dm_owner(poll['channel']), None)
 
 
 def change(c: Mapping[str, Any], task: Task | None = None) -> str:
@@ -191,7 +191,7 @@ def change(c: Mapping[str, Any], task: Task | None = None) -> str:
         return f'there is no poll {c.get("poll")!r}'
     ch, tts = (task['channel'], task['thread_ts']) if task else _thread_for(poll)
     if c.get('close') and POLL.is_(poll.get('state'), 'open'):
-        close(poll, by=OWNER)
+        close(poll, by=chat.owner(poll['channel']))
         return ''
     if not POLL.is_(poll.get('state'), 'open'):
         chat.post(ch, tts, 'Poll not changed', md=':warning: That poll is already closed.')
@@ -270,7 +270,7 @@ def _vote_for(poll: Poll, v: Json) -> tuple[str, bool]:
     if not picks or (len(picks) > 1 and not poll.get('multiple')):
         return 'Name one option (this poll is single choice).' if picks else 'Name the option to vote for.', False
     poll['votes'][uid] = picks
-    poll.setdefault('added_by', {})[uid] = OWNER
+    poll.setdefault('added_by', {})[uid] = chat.owner(poll['channel'])
     return f"added {who_}'s vote for {', '.join(poll['options'][i] for i in picks)}", True
 
 
@@ -363,10 +363,10 @@ def on_vote(a: Action) -> None:
 
 @chat.on_action('poll_close')
 def on_close(a: Action) -> None:
-    if a['user'] != OWNER:
+    if not is_owner(a['user']):
         return
     with lock:
         poll = state['polls'].get(a['value'])
         if poll and POLL.is_(poll.get('state'), 'open'):
-            close(poll, by=OWNER)
+            close(poll, by=a['user'])
             chat.update(a['channel'], a['ts'], 'Poll closed', note='Poll closed.')

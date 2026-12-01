@@ -122,7 +122,7 @@ def _sync(task: Task) -> None:
     chat.keep(task['channel'], task['thread_ts'])  # a capped log must not forget what the copy is compared with
     for ts, c in list(m['copies'].items()):
         # only an app that reports deletions can tell "deleted" from "no longer in what we kept" (Telegram's capped log)
-        if chat.KNOWS_DELETIONS and ts not in present and not COPY.is_(c['state'], 'deleted'):
+        if chat.knows_deletions(task['channel']) and ts not in present and not COPY.is_(c['state'], 'deleted'):
             _deleted(here, c)
     save()
 

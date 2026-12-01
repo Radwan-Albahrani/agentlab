@@ -15,7 +15,19 @@ from reviewer.report import Finding
 from tables import CardRow, Counts, Detail, PullReview, PullRow, RunPos
 
 from . import chat, machine, projects, prompts, t3, tasks
-from .config import COMP, FILES, NAME, OWNER, evidence_repo, log, mode, optional_secret, review_slots, slack_for_github
+from .config import (
+    COMP,
+    FILES,
+    NAME,
+    OWNER,
+    evidence_repo,
+    is_owner,
+    log,
+    mode,
+    optional_secret,
+    review_slots,
+    slack_for_github,
+)
 from .fsm import REVIEW, REVIEW_ENDS, STACK
 from .shapes import (
     Asker,
@@ -707,7 +719,11 @@ def _join(item: ReviewQueued) -> ReviewEntry:
     by = origin.get('by') if origin else None
     b = _batch()
     if not b:
-        ch, thread = (origin['channel'], origin['thread_ts']) if origin and not by else (chat.dm_owner(), None)
+        ch, thread = (
+            (origin['channel'], origin['thread_ts'])
+            if origin and not by
+            else (chat.dm_owner(origin['channel'] if origin else None), None)
+        )
         b = state['review_batch'] = {'channel': ch, 'thread': thread, 'card': None, 'prs': []}
     e: ReviewEntry = {
         'id': item['id'],
@@ -1020,7 +1036,7 @@ def start(item: ReviewQueued, e: ReviewEntry) -> None:
         raise GitHubError(0, f"T3 didn't start the chat: {err}")
     origin = item['origin']
     how = (
-        tasks.audit(origin.get('by', OWNER), origin['via'], origin.get('approved_by'))
+        tasks.audit(origin.get('by') or chat.owner(origin['channel']), origin['via'], origin.get('approved_by'))
         if origin
         else tasks.audit(OWNER, 'from the hub')
     )
@@ -1160,7 +1176,7 @@ def _tell_author(r: Review, verdict: str, link: str, askers: Collection[str] = (
     who = slack_for_github(author)
     told = state.setdefault('authors_told', {})
     mine = author.casefold() == (COMP.setting('github_user') or '').strip().casefold()
-    if not who or who == OWNER or who in askers or mine or mode() == 'owner' or told.get(r['id']) == r['head']:
+    if not who or is_owner(who) or who in askers or mine or mode() == 'owner' or told.get(r['id']) == r['head']:
         return
     told[r['id']] = r['head']
     save()

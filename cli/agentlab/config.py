@@ -39,7 +39,7 @@ class CompanionCfg(TypedDict):
     name: str
     display_name: str
     agent: str
-    app: CompanionApp
+    apps: list[CompanionApp]  # its home app first
 
 
 class CompanionState(TypedDict):
@@ -300,8 +300,8 @@ AGENT_KEYS = {'id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', '
 # Must match hub/web/src/theme/hues.ts.
 COLORS = ('green', 'pink', 'violet', 'amber', 'sky', 'red', 'teal', 'indigo')
 PUBLISHABLE = ('t3', 'accounts', 'browser', 'terminal', 'files')
-COMPANION_KEYS = {'name', 'agent', 'app', 'kind', 'display_name'}  # `kind` is the old name of `app`
-COMPANION_APPS = {'slack', 'telegram'}  # the chat app; the container gets it as COMPANION_APP
+COMPANION_KEYS = {'name', 'agent', 'apps', 'display_name'}
+COMPANION_APPS: tuple[CompanionApp, ...] = ('slack', 'telegram')  # the container gets its list as COMPANION_APPS
 AGENT_COMPANION = re.compile(r'^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$')
 PROJECT = re.compile(r'^[a-z0-9][a-z0-9_-]*$')  # what Docker Compose accepts as a project name
 PRIVATE = ('cloudflare', 'coolify', 'images', 'tinyauth', 'person_sizes', 'seed', 'bark')
@@ -496,20 +496,25 @@ def _publish(value: object, where: str, problems: list[str]) -> dict[str, int]:
     return {k: _port(v, f'{where}.{k}', problems) for k, v in value.items() if k in PUBLISHABLE}
 
 
-def companion_app(entry: Json) -> str:
-    """The chat app of a companion entry: `app`, else the old name `kind`, else slack. Raises ValueError when both
-    are set and differ."""
-    app, kind = entry.get('app'), entry.get('kind')
-    if app is not None and kind is not None and app != kind:
-        raise ValueError(f'app = {app!r} and kind = {kind!r} disagree; kind is the old name of app, keep only app')
-    return str(app if app is not None else kind if kind is not None else 'slack')
+def companion_apps(value: object) -> list[CompanionApp]:
+    """A companion's chat apps (home app first); raises ValueError unless a non-empty list of distinct known apps."""
+    if not isinstance(value, list) or not value:
+        raise ValueError(f'apps must be a non-empty list of {", ".join(COMPANION_APPS)}')
+    bad = [a for a in value if a not in COMPANION_APPS]
+    if bad:
+        raise ValueError(f'apps: {", ".join(map(repr, bad))} not one of {", ".join(COMPANION_APPS)}')
+    if len(set(value)) != len(value):
+        raise ValueError('apps lists an app twice')
+    return [cast(CompanionApp, a) for a in value]
 
 
-def _app_ok(e: Json) -> bool:
+def _state_apps(e: Json) -> list[CompanionApp] | None:
+    """The entry's apps; a state file written before apps existed has one `app` (or `kind`): migrated to [app]."""
+    raw = e['apps'] if 'apps' in e else [e.get('app') or e.get('kind') or 'slack']
     try:
-        return companion_app(e) in COMPANION_APPS
+        return companion_apps(raw)
     except ValueError:
-        return False
+        return None
 
 
 def from_state(entries: list[Json], agent_ids: list[str]) -> list[CompanionCfg]:
@@ -518,14 +523,15 @@ def from_state(entries: list[Json], agent_ids: list[str]) -> list[CompanionCfg]:
     taken: set[str] = set()
     for e in entries:
         name = str(e.get('name', '')) if isinstance(e, dict) else ''
+        apps = _state_apps(e) if isinstance(e, dict) else None
         ok = (
             AGENT_COMPANION.match(name)
             and name not in RESERVED
             and name not in taken
             and e.get('agent') in agent_ids
-            and _app_ok(e)
+            and apps
         )
-        if not ok:
+        if not ok or not apps:
             warn(f'companion {name or e!r} in the state file skipped (invalid, a duplicate, or its agent is gone)')
             continue
         taken.add(name)
@@ -534,7 +540,7 @@ def from_state(entries: list[Json], agent_ids: list[str]) -> list[CompanionCfg]:
                 'name': name,
                 'display_name': str(e.get('display_name') or name)[:60],
                 'agent': e['agent'],
-                'app': cast(CompanionApp, companion_app(e)),  # checked above
+                'apps': apps,
             }
         )
     return out
@@ -803,19 +809,17 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
             problems.append(f'{where}: name {name!r} must be 2-30 lowercase letters, digits and dashes')
         if comp.get('agent') not in seen:
             problems.append(f'{where} ({name}): agent {comp.get("agent")!r} is not an agent id')
+        apps: list[CompanionApp] = ['slack']  # a wrong one is a problem below, so never used
         try:
-            app = companion_app(comp)
+            apps = companion_apps(comp.get('apps', ['slack']))
         except ValueError as e:
             problems.append(f'{where} ({name}): {e}')
-            app = 'slack'
-        if app not in COMPANION_APPS:
-            problems.append(f'{where} ({name}): app must be one of {sorted(COMPANION_APPS)}')
         companions.append(
             {
                 'name': name,
                 'display_name': str(comp.get('display_name') or name),
                 'agent': comp.get('agent', ''),  # a missing agent is a problem above, so never returned
-                'app': cast(CompanionApp, app),  # a wrong one is a problem above, so never used
+                'apps': apps,
             }
         )
     names = [x['name'] for x in companions]

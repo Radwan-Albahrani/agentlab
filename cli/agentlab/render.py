@@ -462,7 +462,7 @@ def companion(cfg: Cluster, comp: CompanionCfg) -> Doc:
                     'COMPANION_NAME': comp['display_name'],
                     'COMPANION_ID': name,
                     'COMPANION_AGENT': aid,
-                    'COMPANION_APP': comp['app'],
+                    'COMPANION_APPS': ','.join(comp['apps']),
                     'TZ': cfg['timezone'],
                 },
                 'volumes': [

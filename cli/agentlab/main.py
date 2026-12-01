@@ -138,8 +138,20 @@ def parser() -> argparse.ArgumentParser:
     cc.add_argument('agent')
     cc.add_argument('name')
     cc.add_argument('--display-name', default='')
-    cc.add_argument('--app', default='slack', help='the chat app it lives in: slack or telegram')
-    cc.add_argument('--kind', dest='app', help=argparse.SUPPRESS)  # the old name of --app
+    cc.add_argument(
+        '--app',
+        action='append',
+        choices=config.COMPANION_APPS,
+        help='a chat app it lives in, repeatable (the first is its home app; default: slack)',
+    )
+    for action, about in (
+        ('connect', 'add a chat app to a companion'),
+        ('disconnect', 'take a chat app off a companion'),
+    ):
+        cn = cos.add_parser(action, help=about)
+        cn.add_argument('agent')
+        cn.add_argument('name')
+        cn.add_argument('app', choices=config.COMPANION_APPS)
     cr = cos.add_parser('remove', help='remove an agent-created companion (its data is archived)')
     cr.add_argument('agent', help="the companion's agent ('-': whichever agent it belongs to)")
     cr.add_argument('name')
@@ -212,7 +224,10 @@ def dispatch(args: argparse.Namespace) -> Result | None:
     if args.cmd == 'agent' and args.action == 'remove':
         return agents.remove(args.config, args.id, args.keep_data, args.yes, args.dry_run)
     if args.cmd == 'companion' and args.action == 'create':
-        return companions.create(args.config, args.agent, args.name, args.display_name, args.app)
+        return companions.create(args.config, args.agent, args.name, args.display_name, args.app or ['slack'])
+    if args.cmd == 'companion' and args.action in ('connect', 'disconnect'):
+        change = companions.connect if args.action == 'connect' else companions.disconnect
+        return change(args.config, args.agent, args.name, args.app)
     if args.cmd == 'companion' and args.agent == '-':  # the hub's remove: the companion's own agent
         return companions.remove(args.config, companions.owner_of(config.load(args.config), args.name), args.name)
     if args.cmd == 'companion':

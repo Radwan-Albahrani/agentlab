@@ -409,6 +409,21 @@ test('tasks: filter by who asked, and Slack links read as links', async ({ page 
   await expect(tasks).not.toContainText('Review example/app#12');
 });
 
+test('one bar moves between an agent and its companions, and marks where you are', async ({ page }) => {
+  await guard(page);
+  await page.goto('/agents/admin');
+  await settled(page);
+  const bar = page.getByRole('navigation', { name: 'admin and its companions' });
+  const here = bar.locator('[aria-current="page"]'); // where you are is marked, not a link to itself
+  await expect(here).toContainText('admin');
+  await expect(bar.getByRole('link', { name: /^admin/ })).toHaveCount(0);
+  await bar.getByRole('link', { name: /^Scout/ }).click();
+  await expect(page).toHaveURL(/\/agents\/admin\/scout$/);
+  await expect(here).toContainText('Scout');
+  await bar.getByRole('link', { name: /^admin/ }).click();
+  await expect(page).toHaveURL(/\/agents\/admin$/);
+});
+
 test('approvals: decide here instead of in Slack, and the card follows the companion', async ({ page }) => {
   await guard(page);
   const asked: Record<string, unknown>[] = [];
@@ -813,6 +828,12 @@ test('a person sees only their own agents and companions', async ({ browser, req
   await page.goto('/agents/sara/helper');
   await settled(page);
   await expect(page.getByText('Helper is not set up yet.')).toBeVisible();
+  // the agent page lists every app: Helper is on Telegram, and Slack offers to add it there too
+  await page.goto('/agents/sara');
+  await settled(page);
+  await expect(
+    page.getByText('To reach Helper here too, type /companion in the agent’s chat and ask to add Slack.'),
+  ).toBeVisible();
   await context.close();
 });
 

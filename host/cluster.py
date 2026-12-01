@@ -19,7 +19,7 @@ class Companion(TypedDict):
     name: str
     display_name: str
     agent: str
-    app: str  # an older cluster.json says `kind`
+    apps: list[str]  # its chat apps, home app first
 
 
 class ExtraSecrets(TypedDict, total=False):

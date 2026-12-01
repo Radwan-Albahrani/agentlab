@@ -229,11 +229,11 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   root, and a checkout or `.git` that is a symlink is skipped. Results: `<data>/state/companions-template.json`,
   `<data>/companions/<name>/template.json` (the hub's `templateUpdate`), `update.json`, `agentctl status`.
 - **The companion runs that code.** `agentlab/companion` is a base image (Python + the template's dependencies); the
-  container mounts the checkout read-only at `/app` and runs it. Its `app` (`slack`, the default, or `telegram`; `kind` is the
-  old name, still read) is the chat app it lives in, passed as `COMPANION_APP`: the same code with another transport, both outbound only
+  container mounts the checkout read-only at `/app` and runs it. Its `apps` (`slack`, the default, `telegram`, or both; the
+  first is its home app) are the chat apps it lives in, passed as `COMPANION_APPS`: one bot, a transport per app, each outbound only
   (Slack Socket Mode, Telegram long polling). The launcher's required secrets and the hub's wording, secrets and
   Slack-only settings (errands, team mode, dry run: they need the owner's Slack user token) follow it; the bot's
-  `heartbeat.json` says `app` too. One agent can have a Slack and a Telegram companion side by side: each has its own
+  `heartbeat.json` says `apps` too. One agent can have a Slack and a Telegram companion side by side: each has its own
   container, secrets folder and state. If the checkout has `requirements.txt` changes, they
   are installed into a venv at `/data/venv` on start. A checkout that fails to start leaves the companion down and the
   error in its logs; it never affects other companions or agents.
@@ -268,7 +268,8 @@ customize its companions: add a feature, change the persona, remove a behaviour.
 - **Slack app creation needs the person** (Slack has no API for it without an existing app token): `companion create`
   prints a prefilled "create app from manifest" link (manifest from the checkout's `slack-manifest.yml` with the display
   name), and the agent walks the person through installing it and pasting the two tokens to it, then sets them with
-  `companion secret`. A Telegram bot is the person's too: `companion create --app telegram` prints the @BotFather
+  `companion secret`. A Telegram bot is the person's too: `companion create --app telegram` (or `companion connect <name>
+  telegram` for one it already has) prints the @BotFather
   steps (create the bot, turn on topics for private chats, find their numeric user id, `/start` the bot), and the
   agent sets the bot token and that id the same way.
 - **Settings and secrets** can also be edited by the owner in their hub.
@@ -376,7 +377,7 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 
 See [`cli/README.md`](../cli/README.md) for the full list (`agentctl --help`). In short: `setup` (the guided way:
 questions or flags, cluster.toml, then everything below in order), `secret set|list`, `init`, `doctor`, `install`,
-`apply [--dry-run] [--stack S]`, `agent add|remove|list|adopt`, `companion create|remove`, `cloudflare setup`,
+`apply [--dry-run] [--stack S]`, `agent add|remove|list|adopt`, `companion create|connect|disconnect|remove`, `cloudflare setup`,
 `backup run|list|restore`, `images build|pull`, `status`, `config [edit]`.
 
 Privileges: commands that change the host re-run themselves through sudo (`sudo -n` without a terminal or with

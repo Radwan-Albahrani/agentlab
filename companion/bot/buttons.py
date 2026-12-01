@@ -3,7 +3,7 @@ imports back, because posts.py and errands.py register their buttons with it whi
 
 from collections.abc import Callable
 
-from .config import OWNER
+from .config import is_owner
 from .shapes import Action
 from .state import key, lock, state
 
@@ -13,7 +13,7 @@ def owner_action(handler: Callable[..., None], locked: bool = True, card: bool =
     pressed message's ts."""
 
     def run(a: Action) -> None:
-        if a['user'] != OWNER:
+        if not is_owner(a['user']):
             return
         k = a['value']
         if k not in state['tasks']:

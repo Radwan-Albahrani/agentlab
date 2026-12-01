@@ -236,7 +236,11 @@ agent = "b"
 [[companions]]
 name = "tg"
 agent = "b"
-app = "telegram"
+apps = ["telegram"]
+[[companions]]
+name = "both"
+agent = "b"
+apps = ["slack", "telegram"]
 """
         self.cfg = config.resolve(tomllib.loads(text))
         self.enterContext(mock.patch.object(secret, 'need_root'))
@@ -258,14 +262,18 @@ app = "telegram"
     def test_companion_secrets_and_unknown_names(self):
         path = self.put('companion/helper/bot-token.txt', 'xoxb-example')['path']
         self.assertEqual(path, f'{self.tmp.name}/secrets/companions/helper/bot-token.txt')
-        with self.assertRaisesRegex(util.Failed, 'not a slack companion secret'):
+        with self.assertRaisesRegex(util.Failed, 'not a secret of this slack companion'):
             self.put('companion/helper/password.txt', 'x')
         self.put('companion/helper/app-token.txt', 'xapp-example')
-        # Telegram has no Socket Mode app token and no owner's user token
-        self.put('companion/tg/bot-token.txt', '123456:ABC-example')
-        with self.assertRaisesRegex(util.Failed, 'not a telegram companion secret'):
+        # Telegram's carry its name, and it has no Socket Mode app token and no owner's user token
+        self.put('companion/tg/telegram-bot-token.txt', '123456:ABC-example')
+        with self.assertRaisesRegex(util.Failed, 'not a secret of this telegram companion'):
             self.put('companion/tg/app-token.txt', 'x')
         self.assertNotIn('companion/tg/user-token.txt', {r['name'] for r in secret.listing(self.cfg)})
+        # on both apps: both apps' secrets, in its own folder
+        self.put('companion/both/telegram-owner.txt', '1001')
+        self.put('companion/both/user-token.txt', 'xoxp-example')
+        self.assertIn('companion/both/work-tools.md', {r['name'] for r in secret.listing(self.cfg)})
         with self.assertRaisesRegex(util.Failed, "no companion 'other'"):
             self.put('companion/other/bot-token.txt', 'x')
         with self.assertRaisesRegex(util.Failed, 'unknown secret'):
@@ -281,8 +289,12 @@ app = "telegram"
 
     def test_companion_keys_match_the_watcher(self):
         with open(os.path.join(REPO, 'host', 'watch', 'agent_requests.py')) as f:
-            block = re.search(r'SECRET_KEYS = \{(.*?)\}', f.read(), re.S).group(1)
-        self.assertEqual(set(re.findall(r"'([^']+)'", block)), set(secret.COMPANION_KEYS))
+            text = f.read()
+        apps = re.search(r'^APP_SECRETS: .*? = \{(.*?)^\}', text, re.S | re.M).group(1)
+        got = dict(re.findall(r"'([a-z]+)': \(([^)]*)\)", apps))
+        self.assertEqual({app: tuple(re.findall(r"'([^']+)'", keys)) for app, keys in got.items()}, secret.APP_SECRETS)
+        shared = re.search(r'^SHARED_SECRETS = \(([^)]*)\)', text, re.M).group(1)
+        self.assertEqual(tuple(re.findall(r"'([^']+)'", shared)), secret.SHARED_SECRETS)
 
 
 class FakeAccount:

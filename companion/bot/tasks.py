@@ -11,11 +11,11 @@ from .config import (
     COMP,
     HISTORY_DAYS,
     NAME,
-    OWNER,
     RESUME_GRACE,
     SETTLE,
     STATUS_EVERY,
     auto_retry,
+    is_owner,
     log,
     slack_for_github,
 )
@@ -88,8 +88,8 @@ def start(
     folder = f'{channel}-{thread_ts.replace(".", "")}'
     msgs = elsewhere[1] if elsewhere else chat.thread_messages(channel, thread_ts, trigger_ts)
     lines, files = chat.transcript(msgs, folder)
-    lead = [] if elsewhere else chat.lead_up(msgs, guest or OWNER, trigger_ts)
-    parts = (chat.ask(t).strip() for t in [*(m['raw_text'] for m in lead), text])
+    lead = [] if elsewhere else chat.lead_up(msgs, guest or chat.owner(channel), trigger_ts)
+    parts = (chat.ask(t, channel).strip() for t in [*(m['raw_text'] for m in lead), text])
     ask = '\n'.join(p for p in parts if p) or 'Look at this thread and handle it.'
     dm = chat.is_dm(channel)
     chan = chat.channel_name(channel)
@@ -102,15 +102,17 @@ def start(
     if elsewhere:
         where = elsewhere[0]
     else:
-        where = 'a DM with you' if dm else f'{chat.APP} channel {channel}, thread {thread_ts}'
+        where = 'a DM with you' if dm else f'{chat.app_name(channel)} channel {channel}, thread {thread_ts}'
     here = '' if dm else channel
-    member = [c for c in chat.channels() if c['member']]
+    # the channels it may post in: this conversation's app only (an answer goes back where it was asked)
+    member = [c for c in chat.channels() if c['member'] and chat.app_of(c['id']) == chat.app_of(channel)]
     open_polls = polls.for_prompt(channel, thread_ts)
-    asker = chat.name(guest or OWNER)
-    history = history_with(guest or OWNER) if fresh else []
+    owner = chat.owner(channel)  # the owner as this conversation's app knows them
+    asker = chat.name(guest or owner)
+    history = history_with(guest or owner) if fresh else []
     prompt = prompts.task(
         ask,
-        chat.name(OWNER),
+        chat.name(owner),
         where,
         lines,
         files,
@@ -122,6 +124,7 @@ def start(
         fresh,
         bool(approved),
         history,
+        conversation=channel,
     )
     tid, err = t3.start_thread(where_to['project'], title, prompt)
     if not tid:
@@ -133,12 +136,21 @@ def start(
     if elsewhere:
         via = via or f'in {elsewhere[0]}'
     how = audit(
-        guest or OWNER,
+        guest or owner,
         via or ('in a DM' if dm else f'in #{chan}' if chan else 'in a channel'),
-        OWNER if approved else None,
+        owner if approved else None,
     )
     task = new_task(
-        channel, thread_ts, tid, title, folder, trigger_ts, status, where_to, audit=how, party=machine.party_of(guest)
+        channel,
+        thread_ts,
+        tid,
+        title,
+        folder,
+        trigger_ts,
+        status,
+        where_to,
+        audit=how,
+        party=machine.party_of(guest, owner=owner),
     )
     machine.begin_turn(task, 'colleague' if machine.is_colleague(task) else 'owner', 'thread')
     if machine.is_colleague(task):
@@ -194,7 +206,7 @@ def is_side_question(msg: str) -> bool:
 def keeps_private(task: Task, by: str) -> bool:
     """In a private case, anyone but the owner hears only what the agent chooses to send them: never a summary the
     companion makes from the chat's record, which is the agent's work for the owner."""
-    return by != OWNER and machine.case_mode(task) == 'private'
+    return not is_owner(by) and machine.case_mode(task) == 'private'
 
 
 def side_reply(task: Task, question: str, ts: str, place: Place, lead: str = '') -> None:
@@ -261,12 +273,14 @@ def follow_up(
     picked = m is not None and m.group(1) in task.get('options', {})
     if picked and m:  # "1" picks option 1 of the last question
         msg = task['options'][m.group(1)]
-    by = by or OWNER
-    other = by != OWNER
+    by = by or chat.owner(ch)
+    other = not is_owner(by)
     if other and not task.get('case') and machine.party(task)['kind'] == 'owner':
         how = task.get('audit')
         started_by = how.get('by') if how else None
-        if started_by and started_by != OWNER:  # e.g. a review a colleague asked for: they talk to the companion now
+        if started_by and not is_owner(
+            started_by
+        ):  # e.g. a review a colleague asked for: they talk to the companion now
             cases.open_late(task, by, text)
     if task.get('case') and place == 'thread' and not decision:  # everyone's words in the thread, the owner's too
         cases.heard(task, by, text, files or (), ts=ts)
@@ -282,25 +296,25 @@ def follow_up(
         msg = f'{chat.name(by)}: {msg}'
     case = task.get('case')
     if colleague and case and case.get('head') == 'card':  # an ask the owner approved: stay within it
-        msg += prompts.follow_up_reminder(chat.name(OWNER))
+        msg += prompts.follow_up_reminder(chat.name(chat.owner(ch)))
     if colleague and machine.case_mode(task) == 'private':
-        msg += prompts.colleague_turn(chat.name(by), chat.name(OWNER))
+        msg += prompts.colleague_turn(chat.name(by), chat.name(chat.owner(ch)))
     if not other and not decision and place == 'thread' and machine.case_mode(task) == 'private':
-        msg += prompts.owner_in_thread(chat.name(OWNER), cases.who(task))
+        msg += prompts.owner_in_thread(chat.name(chat.owner(ch)), cases.who(task))
     folder = f'{ch}-{task["thread_ts"].replace(".", "")}'
     paths = chat.download(files, folder)
     between, more = ([], []) if quiet(task) else since_last(task, ts, folder)  # a batch thread mixes reviews
     if between:
-        msg = f'Meanwhile in the {chat.APP} thread:\n' + '\n'.join(between) + '\n\nMy message now:\n' + msg
+        msg = f'Meanwhile in the {chat.app_name(ch)} thread:\n' + '\n'.join(between) + '\n\nMy message now:\n' + msg
         paths += more
     if paths:
         msg += '\n\nFiles (saved for you):\n' + '\n'.join(f'- {p}' for p in paths)
     sent = posts.sent_list(task)
     if sent:
-        msg += '\n\n---' + prompts.editing(chat.name(OWNER), sent)
+        msg += '\n\n---' + prompts.editing(chat.name(chat.owner(ch)), sent)
     open_polls = polls.for_prompt(ch, task['thread_ts'])
     if open_polls and POLL_WORDS.search(msg):
-        msg += '\n\n---' + prompts.poll_changes(chat.name(OWNER), open_polls)
+        msg += '\n\n---' + prompts.poll_changes(chat.name(chat.owner(ch)), open_polls)
     chat.react(ch, ts, 'eyes')
     res: t3.Reply = {}
     if t3.waiting_question(task['thread']):
@@ -443,7 +457,7 @@ def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered
                 task['channel'],
                 task['thread_ts'],
                 "That didn't work",
-                md=f":x: That didn't work. {chat.name(OWNER)} has the details.",
+                md=f":x: That didn't work. {chat.name(chat.owner(task['channel']))} has the details.",
             )
         nothing = (
             ''
@@ -808,7 +822,7 @@ def _finish_turn(task: Task, s: t3.Snapshot) -> None:
     task.update({'quiet_since': 0, 'last_status': '', 'last_status_at': 0, 'ended': now_iso()})
     machine.end_turn(task, outcome)
     waiting = cases.next_in_line(task)
-    if waiting and waiting['by'] == OWNER:
+    if waiting and is_owner(waiting['by']):
         jobs.run_later(cases.ask, task, waiting['text'], waiting['files'], waiting['ts'])
     elif waiting:
         jobs.run_later(follow_up, task, waiting['text'], waiting['files'], waiting['ts'], 'thread', waiting['by'])

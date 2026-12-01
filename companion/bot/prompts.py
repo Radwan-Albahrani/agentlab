@@ -28,11 +28,13 @@ def task(
     fresh: bool = False,
     approved: bool = False,
     history: Sequence[str] = (),
+    conversation: str | None = None,
 ) -> str:
     """A task given in the chat app by the owner, or by a `guest` they gave access (channel: '' for a DM).
     fresh: asked in a new message, not in a thread, so `lines` are only what came just before it.
     approved: the owner approved this one ask (the requests channel), so follow-ups stay within it.
-    history: what the companion did with this person lately (its own records), for a message that refers back."""
+    history: what the companion did with this person lately (its own records), for a message that refers back.
+    conversation: where it was asked (a DM too), which names the app."""
     who = guest or owner
     if fresh:
         span = f'{RECENT_DM // 86400} days' if not channel else f'{RECENT // 60} minutes'
@@ -46,8 +48,8 @@ def task(
             ask
             + f'\n\n---\n{who} asked in {where}. '
             + (
-                f'The whole thread (use your {chat.APP} tools only if you need more):\n'
-                if chat.HISTORY  # read from the app; elsewhere only what the bot has seen
+                f'The whole thread (use your {chat.app_name(conversation)} tools only if you need more):\n'
+                if chat.history(conversation)  # read from the app; elsewhere only what the bot has seen
                 else 'The thread as far as I have seen it (in a group I only see the messages addressed to me):\n'
             )
         )

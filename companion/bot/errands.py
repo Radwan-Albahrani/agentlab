@@ -7,13 +7,14 @@ credentials) serve every task with a colleague, on any chat app, through chat.""
 from typing import Any
 
 from . import attachments, buttons, cases, chat, gate, jobs, ledger, machine, projects, prompts, t3, tasks
-from .config import COMP, NAME, OWNER, log, mode
+from .config import COMP, NAME, OWNERS, log, mode
 from .shapes import Button, Item, Json, Request, Route, Task
 from .state import key, key_of, new_task, save
 from .text import first_sentence, quote
 from .when import say
 
 slack: Any = chat.slack_module()  # the Slack transport (errands only); None on other apps, where none start
+OWNER = OWNERS.get('slack', '')  # the owner as Slack knows them: nothing here runs on other apps
 
 
 def _card(ch: str, thread: str | None, text: str, md: str, note: str, buttons: list[Button]) -> str:

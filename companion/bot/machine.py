@@ -36,8 +36,8 @@ import time
 from collections.abc import Callable, Iterable
 from typing import Literal, get_args
 
-from . import ledger
-from .config import OWNER, log
+from . import chat, ledger
+from .config import OWNER, is_owner, log
 from .fsm import IllegalStateError
 from .shapes import (
     DmThread,
@@ -65,16 +65,17 @@ OUTCOMES: tuple[Outcome, ...] = get_args(Outcome)
 PHASES: tuple[Phase, ...] = get_args(Phase)
 
 
-def party_of(guest: str | None = None, requester: str | None = None) -> Party:
+def party_of(guest: str | None = None, requester: str | None = None, owner: str = OWNER) -> Party:
+    """owner: the owner as the conversation's app knows them (the home app's for work from the hub)."""
     if requester:
         return {'kind': 'errand', 'user': requester}
-    if guest and guest != OWNER:
+    if guest and not is_owner(guest):
         return {'kind': 'colleague', 'user': guest}
-    return {'kind': 'owner', 'user': OWNER}
+    return {'kind': 'owner', 'user': owner}
 
 
 def party(task: Task) -> Party:
-    return task.get('party') or {'kind': 'owner', 'user': OWNER}
+    return task.get('party') or {'kind': 'owner', 'user': chat.owner(task['channel'])}
 
 
 def is_colleague(task: Task) -> bool:

@@ -23,7 +23,24 @@ def optional_secret(name: str) -> str:
 
 NAME = os.environ.get('COMPANION_NAME', 'Companion')
 ID = os.environ.get('COMPANION_ID', NAME.lower())
-OWNER = secret('owner.txt')  # the owner's user id in the chat app: the only person it works for
+# The chat apps it runs (COMPANION_APPS, comma-separated; its home app first: where what belongs to no conversation
+# goes), each with its own secrets.
+APP_IDS: tuple[str, ...] = tuple(  # chat.AppId values, checked there
+    a.strip().lower() for a in (os.environ.get('COMPANION_APPS') or 'slack').split(',') if a.strip()
+) or ('slack',)
+# Each app's secrets, by file: Slack's kept their first names; every other app's start with its own.
+OWNER_FILES = {'slack': 'owner.txt', 'telegram': 'telegram-owner.txt'}
+TOKEN_FILES = {'slack': 'bot-token.txt', 'telegram': 'telegram-bot-token.txt'}
+# The owner's user id in each app it runs: the only person it works for, whichever app they write from.
+OWNERS: dict[str, str] = {app: secret(OWNER_FILES[app]) for app in APP_IDS}
+OWNER = OWNERS[APP_IDS[0]]  # in the home app
+
+
+def is_owner(uid: str | None) -> bool:
+    """The owner, whichever app they write from (each app's ids are its own, so they never collide)."""
+    return bool(uid) and uid in OWNERS.values()
+
+
 AGENT = os.environ.get('COMPANION_AGENT', 'agent')
 BRIDGE = os.environ.get('COMPANION_BRIDGE', f'http://agent-{AGENT}:8790')  # the agent's Accounts bridge
 T3 = os.environ.get('COMPANION_T3', '/t3')  # the agent's ~/.t3/userdata (read-only)
@@ -31,10 +48,6 @@ T3 = os.environ.get('COMPANION_T3', '/t3')  # the agent's ~/.t3/userdata (read-o
 FILES = os.path.join(os.environ.get('COMPANION_FILES', '/files'), ID)
 AGENT_FILES = f'/workspace/.companion/{ID}'
 DATA = os.environ.get('COMPANION_DATA', '/data')
-# The chat app ('slack', the default, or 'telegram'), read once; bot/chat.py checks it and picks the transport.
-# COMPANION_KIND is the old name of COMPANION_APP (a container rendered by an older agentctl).
-APP_ID = (os.environ.get('COMPANION_APP') or os.environ.get('COMPANION_KIND') or 'slack').strip().lower() or 'slack'
-
 # Seconds.
 POLL = 3
 ASKS_POLL = 0.5
@@ -49,8 +62,8 @@ DM_LINES = 20
 HISTORY_DAYS = 3  # what the companion did with the asker lately, from its own records
 
 # Team and dry-run modes, and errands, read the owner's own conversations: only Slack's user token can (chat.ACTS_AS_OWNER;
-# chat imports this module, so the app's kind decides here).
-OWNER_MODES = APP_ID == 'slack'
+# chat imports this module, so whether Slack is one of its apps decides here).
+OWNER_MODES = 'slack' in APP_IDS
 ALL_MODES: list[Choice] = [
     {
         'value': 'tag',
@@ -194,7 +207,7 @@ def mode() -> str:
 
 def has_access(user: str | None) -> bool:
     """The owner, or someone they gave access to (not in dry run)."""
-    return user == OWNER or (mode() != 'owner' and user in (COMP.setting('access') or []))
+    return is_owner(user) or (mode() != 'owner' and user in (COMP.setting('access') or []))
 
 
 def auto_retry() -> bool:

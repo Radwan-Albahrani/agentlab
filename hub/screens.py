@@ -95,7 +95,7 @@ def overview() -> Json:
                 'total': len(comps),
                 'waiting': sum(1 for c in comps for t in c['tasks'] if t['status'] == 'waiting'),
                 'link': store.companions.url(comps[0]['name']),
-                'apps': sorted({c['app_name'] for c in comps}),
+                'apps': sorted({a['name'] for c in comps for a in c['apps']}),
             }
         disk, label = my_disk()
         if label:
@@ -207,7 +207,13 @@ def agent_card(n: str, s: Json | None) -> Json:
             'browser': links['browser'] if s.get('browserUp') else None,
         },
         'companions': [
-            {'name': c['name'], 'display': c['display'], 'app': c['app'], 'live': c['state'] == 'live'}
+            {
+                'name': c['name'],
+                'display': c['display'],
+                'app': c['app'],
+                'apps': [a['id'] for a in c['apps']],
+                'live': c['state'] == 'live',
+            }
             for c in shown_companions(n)
         ],
     }
@@ -247,6 +253,7 @@ def agent(host: str, prof: str) -> Json:
                 'name': c['name'],
                 'display': c['display'],
                 'app': c['app'],
+                'apps': c['apps'],
                 'state': c['state'],
                 'tasks': len(c['tasks']),
                 'working': sum(1 for t in c['tasks'] if t['status'] == 'working'),
@@ -319,6 +326,7 @@ def companion(name: str) -> Json:
     out: Json = {
         'name': name,
         'app': c['app'],
+        'apps': c['apps'],
         'display': c['display'],
         'problem': c['problem'],
         'profile': c['profile'],
@@ -367,11 +375,13 @@ def companion(name: str) -> Json:
 
 # A companion's secrets by what they connect it to; one in no group (the agent bridge key, which agentctl makes and
 # nobody sets) isn't shown on its page: admins still find it under Secrets.
-SECRET_GROUPS = {
-    'bot-token.txt': 'chat',
-    'app-token.txt': 'chat',
-    'user-token.txt': 'chat',
-    'owner.txt': 'chat',
+SECRET_GROUPS = {  # a chat app's own group is named after the app (store.companions.APPS)
+    'bot-token.txt': 'slack',
+    'app-token.txt': 'slack',
+    'user-token.txt': 'slack',
+    'owner.txt': 'slack',
+    'telegram-bot-token.txt': 'telegram',
+    'telegram-owner.txt': 'telegram',
     'github-app-id.txt': 'github',
     'github-app-key.pem': 'github',
     'work-tools.md': 'notes',

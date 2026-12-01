@@ -53,8 +53,11 @@ def companion(name: str, what: str, b: Json) -> str:
         row = store.companions.decide(name, str(b.get('id') or ''), b['approve'])
         return f'{row["yes"] if b["approve"] else row["no"]}: {cluster.display_name(name)} is on it.'
     if what == 'ask':
-        store.companions.ask(name, str(b.get('text') or ''), str(b.get('channel') or ''), bool(b.get('review', True)))
-        where = 'Slack DM' if cluster.app(name) == 'slack' else 'Telegram chat with it'
+        channel = str(b.get('channel') or '')
+        store.companions.ask(name, str(b.get('text') or ''), channel, bool(b.get('review', True)))
+        # it works in your DM in the app it posts to (Telegram ids are numbers), else its home app
+        app = ('telegram' if channel.lstrip('-').isdigit() else 'slack') if channel else cluster.app(name)
+        where = 'Slack DM' if app == 'slack' else 'Telegram chat with it'
         return f'Sent. {cluster.display_name(name)} is on it; follow along in your {where}.'
     f = store.companions.set_setting(name, b.get('key', ''), b.get('value'))
     return f'{f["label"]} saved. {cluster.display_name(name)} picks it up within seconds.'

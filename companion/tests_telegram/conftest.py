@@ -1,7 +1,7 @@
-"""The shared companion code running with the Telegram transport (COMPANION_APP=telegram).
+"""The shared companion code running with the Telegram transport alone (COMPANION_APPS=telegram).
 
-chat.APP_ID (COMPANION_APP) is fixed when bot.chat is first imported, and tests/conftest.py imports the Slack kind, so this package is
-its own pytest invocation:  cd companion && COMPANION_APP=telegram python -m pytest -q tests_telegram
+The apps (COMPANION_APPS) are fixed when bot.chat is first imported, and tests/conftest.py imports Slack, so this package is
+its own pytest invocation:  cd companion && COMPANION_APPS=telegram python -m pytest -q tests_telegram
 
 Updates go through bot.telegram.handle_update (the poll loop's code path) into routing and the real shared modules;
 only the Bot API (tests/fake_telegram.py), T3 and GitHub are faked. Every Bot API call is recorded.
@@ -16,13 +16,17 @@ import time
 
 import pytest
 
-os.environ['COMPANION_APP'] = 'telegram'
+os.environ['COMPANION_APPS'] = 'telegram'
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'tests'))  # fake_telegram, FakeStore, FakeGitHub
 
 ROOT = tempfile.mkdtemp(prefix='companion-tg-test-')
 for sub in ('secrets', 'data', 'files', 't3'):
     os.makedirs(os.path.join(ROOT, sub))
-for name, value in {'owner.txt': '1001', 'bot-token.txt': '123:TEST-TOKEN', 'agent-key.txt': 'key'}.items():
+for name, value in {
+    'telegram-owner.txt': '1001',
+    'telegram-bot-token.txt': '123:TEST-TOKEN',
+    'agent-key.txt': 'key',
+}.items():
     with open(os.path.join(ROOT, 'secrets', name), 'w') as f:
         f.write(value)
 os.environ.update(
@@ -58,7 +62,7 @@ from bot import telegram as tg  # noqa: E402
 from fake_telegram import FakeTelegram, group, message  # noqa: E402
 from test_telegram import FakeStore  # noqa: E402
 
-assert chat.APP_ID == 'telegram' and not chat.ACTS_AS_OWNER
+assert chat.APP_IDS == ('telegram',) and not chat.ACTS_AS_OWNER
 
 OWNER = '1001'
 ROUTE = {'project': '/workspace/platform', 'by': 'default', 'why': 'nothing named a project'}  # bot/projects.py
