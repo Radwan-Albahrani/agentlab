@@ -213,6 +213,9 @@ def clear(task: Task) -> None:
             with lock:
                 c['done'] += 1
                 c['heads'] = c['heads'][1:]
+                case = task.get('case')
+                if case and case['private']['ts'] == head and case['copy']:  # an old one-thread case: copy is both now
+                    case['private'] = {**case['private'], 'ts': case['copy']['ts']}
             save()
             log('old copy thread deleted:', c['ch'], head)
         with lock:
@@ -231,14 +234,19 @@ def _publish(task: Task, msgs: list[ThreadMessage], there: str) -> list[LineRow]
     talk = (chat.replies(*private) or []) if private else []
     mine = [_line(task, private[0], f'You ↔ {NAME}', m, 'private') for m in talk if private and not _skipped(m)]
     COMP.lines(lines + mine)
+    if not private:  # no private thread of its own (one-thread case): nothing private is kept for it
+        COMP.drop_lines(key_of(task), 'private')
     return lines
 
 
 def _private_thread(task: Task) -> tuple[str, str] | None:
     """The owner's private thread with the companion, only where it is a thread of its own (machine.split): an older
     case's one thread mixes the copies with private talk, and copying that in would repeat the conversation."""
-    c = task.get('case')
-    return (c['private']['ch'], c['private']['ts']) if c and machine.split(task) else None
+    c, m = task.get('case'), task.get('mirror')
+    clearing = m.get('clearing') if m else None
+    if not c or not machine.split(task) or (clearing and c['private']['ts'] in clearing['heads']):
+        return None  # one thread, or an old one-thread case's thread now being deleted: never private talk
+    return c['private']['ch'], c['private']['ts']
 
 
 def _line(task: Task, ch: str, there: str, msg: ThreadMessage, side: LineSide = 'thread') -> LineRow:

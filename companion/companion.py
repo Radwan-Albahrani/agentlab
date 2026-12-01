@@ -275,6 +275,17 @@ class Companion:
             _upsert(s, ThreadLine, [{**r, 'updated': now} for r in changed])
         self._remember('line:', changed)
 
+    def drop_lines(self, task: str, side: str) -> None:
+        """Forget a case's stored messages of one side (its private ones, once it has no private thread of its own)."""
+        with self.session() as s:
+            gone = s.scalars(
+                select(ThreadLine.id).where(ThreadLine.task == task, ThreadLine.data['side'].as_string() == side)
+            ).all()
+            if gone:
+                s.execute(delete(ThreadLine).where(ThreadLine.id.in_(gone)))
+        for i in gone:
+            self._cards.pop('line:' + i, None)
+
     def polls(self, polls: Sequence[PollRow]) -> None:
         """Upsert changed poll cards: id, task, open and closes as columns, the rest as data."""
         changed = self._changed('poll:', polls)

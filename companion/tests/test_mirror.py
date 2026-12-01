@@ -348,3 +348,11 @@ def test_your_private_thread_is_kept_in_the_case_and_an_old_one_thread_case_is_n
     # a case from before the two threads: its one DM thread mixes copies and private talk, so none of it is copied in
     case['case']['private'] = dict(case['case']['copy'])
     assert mirror._private_thread(case) is None
+
+
+def test_copying_an_old_one_thread_case_again_keeps_it_one_thread_and_keeps_nothing_private(case, fresh_bot):
+    case['case']['private'] = dict(case['case']['copy'])  # from before the two threads: one thread for both
+    mirror.sync(case)
+    assert cases.rebuild_copy(case)
+    assert case['case']['private']['ts'] == case['case']['copy']['ts']  # still one thread, the new one
+    assert not [r for r in hub_lines(case) if r['data']['side'] == 'private']

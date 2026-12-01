@@ -93,7 +93,7 @@ def rebuild_copy(task: Task, older: Sequence[str] = ()) -> bool:
     c = task.get('case')
     if not c or not c['copy'] or 'md' not in c['copy']:
         return False
-    md, old = c['copy']['md'], (c['copy']['ch'], c['copy']['ts'])
+    md, old, one = c['copy']['md'], (c['copy']['ch'], c['copy']['ts']), not machine.split(task)
     ts, _ = chat.start_thread(
         c['copy']['ch'],
         f'📋 {who(task)}',
@@ -105,6 +105,8 @@ def rebuild_copy(task: Task, older: Sequence[str] = ()) -> bool:
         return False
     with lock:
         c['copy'] = {'ch': c['copy']['ch'], 'ts': ts, 'md': md}
+        if one:  # an older case: its one thread was the copy and the private talk; the new head is both, as before
+            c['private'] = {**c['private'], 'ts': ts}
         mirror.begin(task)
     status(task)
     save()
