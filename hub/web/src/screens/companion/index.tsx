@@ -358,23 +358,32 @@ function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => voi
 /** What it can do: on, or off with what turning it on takes. */
 function Features({ features, go }: { features: CompanionFeature[]; go: (tab: string) => void }) {
   const on = features.filter((f) => f.on).length;
+  const list = (
+    <div {...stylex.props(styles.features)}>
+      {features.map((f) => (
+        <div key={f.key} {...stylex.props(styles.feature)}>
+          <span {...stylex.props(f.on ? styles.featureOn : styles.featureOff)}>
+            <Icon name={f.on ? 'check' : 'plus'} size={14} />
+          </span>
+          <span>
+            <span {...stylex.props(f.on ? styles.featureLabel : styles.featureOffLabel)}>{f.label}</span>
+            <span {...stylex.props(styles.featureSub)}>{f.on ? f.detail : f.how}</span>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
   return (
     <section {...stylex.props(styles.card)} aria-label="What it can do">
       <h2 {...stylex.props(styles.h2)}>
         What it can do · {on} of {features.length}
       </h2>
-      <div {...stylex.props(styles.features)}>
-        {features.map((f) => (
-          <div key={f.key} {...stylex.props(styles.feature)}>
-            <span {...stylex.props(f.on ? styles.featureOn : styles.featureOff)}>
-              <Icon name={f.on ? 'check' : 'plus'} size={14} />
-            </span>
-            <span>
-              <span {...stylex.props(f.on ? styles.featureLabel : styles.featureOffLabel)}>{f.label}</span>
-              <span {...stylex.props(styles.featureSub)}>{f.on ? f.detail : f.how}</span>
-            </span>
-          </div>
-        ))}
+      {/* a phone shows the count and folds the list, so the work comes first */}
+      <div {...stylex.props(styles.rowsWide)}>{list}</div>
+      <div {...stylex.props(styles.phoneOnly)}>
+        <Disclosure label={on === features.length ? 'All on' : `${features.length - on} off: what turning them on takes`}>
+          {list}
+        </Disclosure>
       </div>
       <Button
         label="Settings"
