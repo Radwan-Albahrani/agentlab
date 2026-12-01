@@ -64,7 +64,19 @@ export const waitingOnYou = (t: Task) => t.items.filter((i) => i.state === 'awai
 export const needsYou = (t: Task) => t.phase === 'waiting_owner' || t.phase === 'waiting_answer' || waitingOnYou(t).length > 0;
 
 const OPEN: Phase[] = ['working', 'waiting_owner', 'waiting_answer', 'paused'];
-export const isOpen = (t: Task) => (t.phase ? OPEN.includes(t.phase) : false) || needsYou(t);
+export const isOpen = (t: Task) => (t.phase ? OPEN.includes(t.phase) : false) || needsYou(t) || copyBusy(t);
+
+/** '81/144' -> [81, 144]; '' -> [0, 0]. */
+export const fraction = (s: string): [number, number] => {
+  const [done = 0, total = 0] = s.split('/').map(Number);
+  return [done, total];
+};
+
+/** The case's DM copy is still being made, or an old one is still being deleted. */
+export const copyBusy = (t: Task) => {
+  const [copied, total] = fraction(t.copied);
+  return total > copied || fraction(t.clearing)[1] > 0;
+};
 
 export type CaseFilter = 'you' | 'open' | 'all';
 export function filterCases(cases: Task[], f: CaseFilter): Task[] {

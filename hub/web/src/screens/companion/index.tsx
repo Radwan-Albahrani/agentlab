@@ -72,8 +72,17 @@ const styles = stylex.create({
   // on a phone the rows fold behind "Details"; the summary line says what matters
   rowsWide: { display: { default: 'grid', [media.phone]: 'none' }, gap: space.md },
   phoneOnly: { display: { default: 'none', [media.phone]: 'block' } },
-  row: { display: 'flex', justifyContent: 'space-between', gap: space.lg, fontSize: text.md, minWidth: 0 },
-  rowValue: { textAlign: 'end', color: colors.muted, overflowWrap: 'anywhere' },
+  row: {
+    display: 'grid',
+    gridTemplateColumns: 'max-content minmax(0, 1fr)',
+    alignItems: 'baseline',
+    gap: space.lg,
+    fontSize: text.md,
+  },
+  rowLabel: { color: colors.muted, whiteSpace: 'nowrap' },
+  rowValue: { textAlign: 'end', color: colors.fg, overflowWrap: 'anywhere' },
+  // one line, its time first: an old error stays readable without shouting
+  errLine: { color: colors.faint, fontSize: text.sm, lineHeight: 1.45, overflowWrap: 'anywhere' },
   good: { color: colors.ok, fontWeight: 600 },
   warn: { color: colors.warn, fontWeight: 600 },
   bad: { color: colors.bad, fontWeight: 600 },
@@ -277,14 +286,11 @@ function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => voi
   const app = chatApp(d.app).name;
   const h = d.health;
   const t = d.templateUpdate;
+  const host = h.workspace.replace(/^https?:\/\//, '').replace(/\/$/, '');
   const rows: [string, string, Tone][] = [
     [
-      `${app} connection`,
-      h.connected === undefined
-        ? 'Unknown'
-        : h.connected
-          ? `Connected${h.workspace ? ` · ${h.workspace}` : ''}`
-          : 'Not connected',
+      app,
+      h.connected === undefined ? 'Unknown' : h.connected ? `Connected${host ? ` · ${host}` : ''}` : 'Not connected',
       h.connected ? 'good' : h.connected === false ? 'bad' : 'plain',
     ],
     ['Heartbeat', d.seen ? ago(d.seen, now) : 'none yet', d.state === 'offline' ? 'bad' : 'plain'],
@@ -304,18 +310,25 @@ function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => voi
             : 'Update waiting',
       t?.state === 'conflict' || t?.state === 'reverted' ? 'warn' : 'plain',
     ],
-    ['Last error', d.problem || 'None', d.problem ? 'bad' : 'plain'],
   ];
+  // the headline is how it is now; a past error (it is live again) is a quiet line below, never the headline
   const worst = rows.find((r) => r[2] === 'bad') ?? rows.find((r) => r[2] === 'warn');
-  const summary = worst ? `${worst[0]}: ${worst[1]}` : `${app} connected · reaching the agent`;
+  const live = d.state === 'live';
+  const summary = worst ? `${worst[0]}: ${worst[1]}` : live ? 'All good' : `Not running (${d.state})`;
   const list = (
     <>
       {rows.map(([k, v, tone]) => (
         <div key={k} {...stylex.props(styles.row)}>
-          <span>{k}</span>
+          <span {...stylex.props(styles.rowLabel)}>{k}</span>
           <span {...stylex.props(styles.rowValue, toneStyle(tone))}>{v}</span>
         </div>
       ))}
+      {d.problem && (
+        <span {...stylex.props(styles.errLine, !live && styles.bad)}>
+          {live ? 'Last error, since recovered: ' : 'Error: '}
+          {d.problem.length > 160 ? `${d.problem.slice(0, 160)}…` : d.problem}
+        </span>
+      )}
     </>
   );
   return (

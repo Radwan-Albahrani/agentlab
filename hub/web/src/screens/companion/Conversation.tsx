@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import { useParams } from 'react-router';
 import type { ConversationLine, Task } from '../../api/types';
-import { chatApp, dayLabel } from '../../lib/companion';
+import { chatApp, dayLabel, fraction } from '../../lib/companion';
 import { plural } from '../../lib/format';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { ActButton } from '../../ui/actions';
@@ -199,11 +199,6 @@ export function Conversation({ t }: { t: Task }) {
     </section>
   );
 }
-
-const fraction = (s: string): [number, number] => {
-  const [done = 0, total = 0] = s.split('/').map(Number);
-  return [done, total];
-};
 
 /** How your DM copy is doing: being copied, an old copy being removed, or up to date (nothing shown). */
 function CopyState({ t, app }: { t: Task; app: string }) {

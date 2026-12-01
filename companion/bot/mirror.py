@@ -32,7 +32,7 @@ ALIVE = 24 * 3600  # a thread quiet this long is no longer swept; its next messa
 # (the sweep brings the last version over)
 EDIT_SETTLE = 20
 # At most this many new copies per case in RUNAWAY_WINDOW seconds; past it the case's copying is held, never a flood
-RUNAWAY_POSTS, RUNAWAY_WINDOW = 40, 600
+RUNAWAY_POSTS, RUNAWAY_WINDOW = 150, 600
 # The app's errors that mean the copy itself is gone (so it is posted again); any other refusal is retried in place
 _COPY_GONE = ('message_not_found', 'cant_update_message', 'edit_window_closed', 'message to edit not found')
 
@@ -72,11 +72,13 @@ def _ours(channel: str, ts: str) -> None:
 
 
 def sweep() -> None:
-    """Sync every live mirrored thread: a running turn, or a message within ALIVE."""
+    """Sync every live mirrored thread (a running turn, a message within ALIVE, or a copy not finished yet), and resume
+    the deletion of old copies a restart stopped."""
     now = time.time()
     for t in list(state['tasks'].values()):
         m = t.get('mirror')
-        if follows(t) and m is not None and (machine.running(t) or now - m['latest'] < ALIVE):
+        behind = m is not None and progress(t)[0] < progress(t)[1]  # a copy still filling (held, or copied again)
+        if follows(t) and m is not None and (machine.running(t) or behind or now - m['latest'] < ALIVE):
             sync(t)
         if m is not None and 'clearing' in m and key_of(t) not in _clearing:  # a restart stopped it midway
             jobs.run_later(clear, t)

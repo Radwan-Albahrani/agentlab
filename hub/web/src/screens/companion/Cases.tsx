@@ -4,6 +4,8 @@ import type { CaseItem, Task } from '../../api/types';
 import {
   type CaseFilter,
   casesOf,
+  copyBusy,
+  fraction,
   filterCases,
   ITEM_PILL,
   itemHistory,
@@ -270,6 +272,11 @@ function Case({ t, me }: { t: Task; me: string }) {
           <div {...stylex.props(styles.side)}>
             <div {...stylex.props(styles.pills)}>
               {waiting > 0 && t.phase !== 'waiting_owner' && <Pill tone="warn">{waiting} for you</Pill>}
+              {copyBusy(t) && (
+                <Pill tone="info" dot>
+                  {copyLabel(t)}
+                </Pill>
+              )}
               <Pill tone={tone} dot={isOpen(t)}>
                 {label}
               </Pill>
@@ -363,4 +370,11 @@ export function Cases({ tasks, me }: { tasks: Task[]; me: string }) {
       )}
     </Section>
   );
+}
+
+/** 'Copying 40/144' while the DM copy fills, else 'Clearing 149/6710' while an old copy is deleted. */
+function copyLabel(t: Task): string {
+  const [copied, total] = fraction(t.copied);
+  const [cleared, old] = fraction(t.clearing);
+  return total > copied ? `Copying ${copied}/${total}` : `Clearing old copy ${cleared}/${old}`;
 }
