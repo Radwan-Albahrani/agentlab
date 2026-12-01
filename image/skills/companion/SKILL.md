@@ -74,8 +74,12 @@ Steps 2-4 need the person because Slack has no way to create an app without a hu
    `companion create helper --display-name "Helper"`.
    It prints the checkout path and a long `https://api.slack.com/apps?new_app=1&manifest_yaml=...` link. If the host
    refuses (for example the name is taken elsewhere on the cluster), tell the person what it said and pick another.
-2. **The Slack app.** Give the person the link. They open it, pick their Slack workspace, check the summary and click
-   Create. (The link already contains the right scopes, events and Socket Mode.)
+2. **The Slack app.** The link already holds the whole app (name, scopes, events, Socket Mode), so creating it is three
+   clicks. Give it as a Markdown link, `[Create the Slack app](<link>)`, and tell them what they'll see: pick the
+   workspace → Next → a summary of what the bot can read and do → Create. Some chat views break a link this long: if
+   it doesn't open Slack's form filled in, run `companion manifest helper --display-name "Helper"` and give them its
+   YAML in a code block with the steps it prints (api.slack.com/apps → Create New App → From a manifest → the
+   workspace → YAML → paste → Next → Create). Ask them to say when it's created (a yes/no question).
 3. **Install it.** In the new app's settings: "Install App" → "Install to <workspace>" → Allow. Then ask for the
    **Bot User OAuth Token** (starts with `xoxb-`) from "OAuth & Permissions". Check it with `auth.test`, then store it:
    ```
@@ -103,10 +107,18 @@ Telegram bots are made by talking to @BotFather, so step 2 is the person's, in t
 
 1. **Create it.** Ask for a short name (e.g. `helper`) and a display name:
    `companion create helper --display-name "Helper" --app telegram`. It prints the checkout path and these steps.
-2. **The bot.** They open @BotFather (https://t.me/BotFather), send `/newbot`, give it a name (the display name) and a
-   username that ends in `bot`, then turn on topics: `/mybots` → the bot → Bot Settings → topics (threaded mode) for
-   private chats, so each task gets a topic of its own. Ask for the **bot token** BotFather answered with (it looks
-   like `123456789:ABC-...`). Check it with `getMe`, tell them the @username, store it as `bot-token.txt`.
+2. **The bot.** Give them the exact messages to send, so they only copy and paste:
+   - open [@BotFather](https://t.me/BotFather) and send `/newbot`
+   - when it asks for a name, send the display name (e.g. `Helper`)
+   - when it asks for a username, send one ending in `bot`; suggest a free-looking one (e.g. `<their-name>_helper_bot`)
+     and have a second ready, since taken names are refused
+   - BotFather answers with the **bot token** (it looks like `123456789:ABC-...`): ask for it (one free-text question).
+   Check it with `getMe`, tell them the @username, and store it as `bot-token.txt`. Then **topics**, so each task gets
+   a topic of its own: in BotFather, `/mybots` → the bot → Bot Settings → topics (threaded mode) for private chats →
+   turn on. Check it took: `getMe` answers `"has_topics_enabled":true`; if not, walk them through it again.
+   You set the rest yourself with the token, so they don't have to in BotFather: a description people see before
+   pressing Start (`setMyDescription`) and a one-line about (`setMyShortDescription`), saying whose companion it is
+   and what to send it; show them the wording first.
 3. **Their user id, without asking for it.** The companion isn't running yet, so you can read the bot's updates
    yourself: ask them to open `https://t.me/<username>` and press Start, then
    `curl -s "https://api.telegram.org/bot$T/getUpdates"` shows their message with `from.id` and their name. Confirm

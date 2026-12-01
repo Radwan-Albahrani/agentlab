@@ -9,6 +9,7 @@
   companion create <name> [--display-name X] [--app slack|telegram]
                                                   a new companion; prints its checkout and how to set up its bot
                                                   (Slack: the app link; Telegram: the @BotFather steps)
+  companion manifest <name> [--display-name X]    a Slack companion's app: the one-click link and the YAML to paste
   companion remove <name>                         stop it and remove it from the cluster (its checkout stays)
   companion secret <name> <key>                   set a secret; the value is read from stdin, never the command line
   companion settings <name> <json | @file>        merge into its settings
@@ -185,8 +186,8 @@ def cmd_action(action, name):
         print(f'check it came up: companion status {name}; companion logs {name}')
 
 
-def slack_link(name, display_name):
-    """'Create app from manifest' link with the checkout's manifest, renamed to the display name ('' if none)."""
+def slack_manifest(name, display_name):
+    """The checkout's Slack app manifest, renamed to the display name, comments dropped ('' if none)."""
     try:
         with open(os.path.join(CODE, name, 'slack-manifest.yml')) as f:
             manifest = f.read()
@@ -196,7 +197,28 @@ def slack_link(name, display_name):
     quoted = json.dumps(display_name)  # a JSON string is a valid YAML scalar
     for key in ('name', 'display_name'):  # the first of each: display_information.name, bot_user.display_name
         manifest = re.sub(rf'^(\s*{key}:).*$', lambda m: f'{m.group(1)} {quoted}', manifest, count=1, flags=re.M)
-    return SLACK_NEW_APP + urllib.parse.quote(manifest + '\n', safe='')
+    return manifest + '\n'
+
+
+def slack_link(name, display_name):
+    """'Create app from manifest' link with slack_manifest ('' if none)."""
+    manifest = slack_manifest(name, display_name)
+    return SLACK_NEW_APP + urllib.parse.quote(manifest, safe='') if manifest else ''
+
+
+def cmd_manifest(name, display_name):
+    """The Slack app's one-click link, and the same manifest as YAML for "Create New App → From a manifest" when a
+    chat mangles the long link."""
+    if app_of(name) != 'slack':
+        sys.exit(f'companion: {name} is a {app_of(name)} companion; only Slack apps have a manifest')
+    display_name = display_name or name.replace('-', ' ').title()
+    manifest = slack_manifest(name, display_name)
+    if not manifest:
+        sys.exit(f'companion: {CODE}/{name}/slack-manifest.yml is missing')
+    print('One click (opens Slack with everything filled in):')
+    print(slack_link(name, display_name))
+    print('\nOr: https://api.slack.com/apps → Create New App → From a manifest → the workspace → YAML → paste:\n')
+    print(manifest, end='')
 
 
 def cmd_create(name, display_name, app):
@@ -302,6 +324,8 @@ def main(argv):
             cmd_create(name, *create_args(rest))
         case ['remove', name]:
             cmd_remove(known(name))
+        case ['manifest', name, *rest]:
+            cmd_manifest(known(name), create_args(rest)[0])
         case ['secret', name, key]:
             cmd_secret(known(name), key)
         case ['settings', name, spec]:

@@ -153,6 +153,19 @@ def test_create_prints_checkout_and_a_renamed_slack_manifest_link(home, capsys):
     assert '# comment' not in manifest and '- chat:write' in manifest
 
 
+def test_the_manifest_command_gives_the_link_and_the_yaml_to_paste(home, capsys):
+    code = home / 'code' / 'helper'
+    code.mkdir(parents=True)
+    (code / 'slack-manifest.yml').write_text('display_information:\n  name: Companion\n')
+    companion.main(['manifest', 'helper', '--display-name', 'Helper Bot'])
+    out = capsys.readouterr().out
+    assert any(line.startswith(companion.SLACK_NEW_APP) for line in out.splitlines())  # one click
+    assert out.endswith('display_information:\n  name: "Helper Bot"\n')  # or paste this
+    (home / 'companions.json').write_text('[{"name": "helper", "app": "telegram"}]')
+    with pytest.raises(SystemExit, match='telegram companion'):
+        companion.main(['manifest', 'helper'])
+
+
 def test_create_a_telegram_companion_prints_the_botfather_steps(home, capsys):
     seen = {}
     watcher(home, 'create~companion~tg', {'ok': True}, seen)
