@@ -14,10 +14,12 @@ import { Appear } from '../../ui/motion';
 import { Pill } from '../../ui/status';
 import { Note } from '../../ui/text';
 import { When } from '../../ui/When';
+import { useChatApp } from './chatApp';
 import { LiveLine, Mono } from './parts';
 
 const styles = stylex.create({
   open: { backgroundColor: colors.raised },
+  groups: { display: 'grid', gap: space.lg },
   console: {
     overflow: 'hidden',
     borderRadius: radius.xl,
@@ -62,33 +64,57 @@ const styles = stylex.create({
   warn: { color: colors.warn },
 });
 
+type Secret = Data['items'][number];
+
+/** What the companion connects with, one card per connection (its chat app, GitHub, notes); each says whether it's
+ * all set. Values are never shown: Replace sets a new one, and the companion restarts with it. */
 export function CompanionSecrets({ name, display }: { name: string; display: string }) {
   const query = useCompanionSecrets(name);
-  const missing = query.data?.items.filter((s) => !s.set).length ?? 0;
+  const app = useChatApp();
+  if (!query.data) return <Empty title="Loading…" icon="clock" />;
+  const titles: Record<Secret['group'], string> = {
+    chat: app.name,
+    github: 'GitHub · pull request reviews',
+    notes: 'Notes for the agent',
+  };
+  const groups = (['chat', 'github', 'notes'] as const)
+    .map((g) => ({ key: g, title: titles[g], items: query.data.items.filter((s) => s.group === g) }))
+    .filter((g) => g.items.length);
+  if (!groups.length) return <Empty title="No secrets" text="This companion signs in with nothing of its own." icon="key" />;
   return (
-    <Section
-      title="Secrets"
-      icon="key"
-      sub={`What ${display} signs in with. Saving one restarts it with the new value; they are never shown again here.`}
-      right={
-        query.data && (
-          <Pill tone={missing ? 'warn' : 'ok'} dot={!missing}>
-            {missing ? `${missing} missing` : 'All set'}
-          </Pill>
-        )
-      }
-    >
-      <Card>{query.data ? <SecretList name={name} d={query.data} /> : <Empty title="Loading…" icon="clock" />}</Card>
-    </Section>
+    <div {...stylex.props(styles.groups)}>
+      {groups.map((g) => {
+        const missing = g.items.filter((s) => !s.set).length;
+        return (
+          <Section
+            key={g.key}
+            title={g.title}
+            right={
+              <Pill tone={missing ? 'warn' : 'ok'} dot={!missing}>
+                {missing ? `${missing} missing` : 'All set'}
+              </Pill>
+            }
+          >
+            <Card>
+              <SecretList name={name} display={display} items={g.items} />
+            </Card>
+          </Section>
+        );
+      })}
+    </div>
   );
 }
 
-function SecretList({ name, d }: { name: string; d: Data }) {
+function SecretList({ name, display, items: given }: { name: string; display: string; items: Secret[] }) {
   const act = useAct();
   const [open, setOpen] = useState<string | null>(null);
   // the missing ones first: they are what stops the companion
-  const items = [...d.items].sort((a, b) => Number(a.set) - Number(b.set));
-  if (!items.length) return <Empty title="No secrets" text="This companion signs in with nothing of its own." icon="key" />;
+  const items = [...given].sort((a, b) => Number(a.set) - Number(b.set));
+  // its group says what it's for: "Leafy · Slack bot token" reads "Slack bot token"
+  const short = (label: string) => {
+    const prefix = [`${display} · `, 'Companion · '].find((p) => label.startsWith(p));
+    return prefix ? label.slice(prefix.length) : label;
+  };
   return (
     <List>
       {items.map((s, i) => (
@@ -97,7 +123,7 @@ function SecretList({ name, d }: { name: string; d: Data }) {
             <Row
               accent={s.set ? undefined : 'warn'}
               lead={<IconBox icon={s.set ? 'key' : 'alert'} tone={s.set ? 'idle' : 'warn'} />}
-              title={s.label || s.file}
+              title={short(s.label) || s.file}
               detail={s.about}
               meta={
                 s.set ? (

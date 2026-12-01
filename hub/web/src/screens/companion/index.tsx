@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useCompanion } from '../../api/queries';
-import type { Companion as Data, CompanionFeature } from '../../api/types';
+import type { Companion as Data } from '../../api/types';
 import { NotFound, Screen } from '../../app/Screen';
 import { casesOf, chatApp, needsYou, statePill, weekStats } from '../../lib/companion';
 import { ago, capitalize, duration } from '../../lib/format';
@@ -14,7 +14,6 @@ import { ActButton } from '../../ui/actions';
 import { Button, LinkButton, Pressable } from '../../ui/Button';
 import { Disclosure } from '../../ui/controls';
 import { FeedSection } from '../../ui/Feed';
-import { Icon } from '../../ui/Icon';
 import { Num } from '../../ui/motion';
 import { Crumb } from '../../ui/page';
 import { CompanionAvatar, Pill } from '../../ui/status';
@@ -79,13 +78,6 @@ const styles = stylex.create({
   good: { color: colors.ok, fontWeight: 600 },
   warn: { color: colors.warn, fontWeight: 600 },
   bad: { color: colors.bad, fontWeight: 600 },
-  features: { display: 'grid', gap: space.sm },
-  feature: { display: 'grid', gridTemplateColumns: '18px minmax(0, 1fr)', gap: space.sm, alignItems: 'start' },
-  featureOn: { color: colors.ok, paddingTop: 2 },
-  featureOff: { color: colors.faint, paddingTop: 2 },
-  featureLabel: { fontSize: text.md, fontWeight: 500 },
-  featureOffLabel: { fontSize: text.md, color: colors.muted },
-  featureSub: { display: 'block', fontSize: text.xs, color: colors.muted },
   // the numbers that matter, each opening its view
   strip: {
     display: 'grid',
@@ -224,7 +216,6 @@ function CompanionView({ d }: { d: Data }) {
         <aside {...stylex.props(styles.rail)} aria-label={`${d.display} status`}>
           <Identity d={d} now={now} />
           <Health d={d} now={now} go={setTab} />
-          {d.features && <Features features={d.features} go={setTab} />}
         </aside>
         <div {...stylex.props(styles.main)}>
           <Numbers d={d} now={now} go={setTab} />
@@ -351,48 +342,6 @@ function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => voi
           }}
         />
       )}
-    </section>
-  );
-}
-
-/** What it can do: on, or off with what turning it on takes. */
-function Features({ features, go }: { features: CompanionFeature[]; go: (tab: string) => void }) {
-  const on = features.filter((f) => f.on).length;
-  const list = (
-    <div {...stylex.props(styles.features)}>
-      {features.map((f) => (
-        <div key={f.key} {...stylex.props(styles.feature)}>
-          <span {...stylex.props(f.on ? styles.featureOn : styles.featureOff)}>
-            <Icon name={f.on ? 'check' : 'plus'} size={14} />
-          </span>
-          <span>
-            <span {...stylex.props(f.on ? styles.featureLabel : styles.featureOffLabel)}>{f.label}</span>
-            <span {...stylex.props(styles.featureSub)}>{f.on ? f.detail : f.how}</span>
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-  return (
-    <section {...stylex.props(styles.card)} aria-label="What it can do">
-      <h2 {...stylex.props(styles.h2)}>
-        What it can do · {on} of {features.length}
-      </h2>
-      {/* a phone shows the count and folds the list, so the work comes first */}
-      <div {...stylex.props(styles.rowsWide)}>{list}</div>
-      <div {...stylex.props(styles.phoneOnly)}>
-        <Disclosure label={on === features.length ? 'All on' : `${features.length - on} off: what turning them on takes`}>
-          {list}
-        </Disclosure>
-      </div>
-      <Button
-        label="Settings"
-        icon="sliders"
-        small
-        onClick={() => {
-          go('settings');
-        }}
-      />
     </section>
   );
 }

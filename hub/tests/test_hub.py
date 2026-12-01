@@ -422,6 +422,13 @@ class Scope(unittest.TestCase):
         self.assertEqual(items['bot-token.txt']['label'], 'Helper · Telegram bot token')
         self.assertIn('@BotFather', items['bot-token.txt']['how'])
         self.assertEqual(items['owner.txt']['label'], "Helper · owner's Telegram user id")
+        # grouped by what they connect it to; the bridge key agentctl makes isn't the owner's to set, so not listed
+        self.assertEqual(
+            {s['file']: s['group'] for s in items.values() if s['group'] == 'chat'}.keys(),
+            {'owner.txt', 'bot-token.txt'},
+        )
+        self.assertEqual(items['github-app-key.pem']['group'], 'github')
+        self.assertNotIn('agent-key.txt', items)
         with self.assertRaises(ValueError):
             actions.companion('helper', 'secret', {'file': 'app-token.txt', 'value': 'xapp-example'})
 

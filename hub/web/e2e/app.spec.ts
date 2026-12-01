@@ -825,7 +825,7 @@ test('companion secrets can be set, never read back; logs show (intercepted)', a
   });
   await page.goto('/agents/admin/scout#secrets');
   await settled(page);
-  const secrets = page.locator('section', { hasText: 'What Scout signs in with' });
+  const secrets = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Slack' }) }); // its Slack group
   await expect(secrets.getByText('Set', { exact: true }).first()).toBeVisible();
   await secrets.getByRole('button', { name: 'Set', exact: true }).first().click();
   await secrets.locator('input[type="password"]').fill('xapp-example');

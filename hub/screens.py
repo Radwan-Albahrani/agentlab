@@ -362,87 +362,43 @@ def companion(name: str) -> Json:
         out['settings'] = [
             dict(f, value=v, **({'options': people} if f['type'] in ('people', 'links') else {})) for f, v in settings
         ]
-        out['features'] = _features(c['app'], hb, {f['key']: v for f, v in settings}, _secrets_set(name))
     return out
 
 
-def _secrets_set(name: str) -> set[str]:
-    prefix = f'companions/{name}/'
-    return {s['name'][len(prefix) :] for s in store.secrets.all_secrets() if s['name'].startswith(prefix)}
-
-
-def _features(app: str, hb: Json, values: Json, secrets: set[str]) -> list[Json]:
-    """What the companion can do: each on or off, and for an off one what turning it on takes (no values shown)."""
-    github = hb.get('github') or {}
-    access, slack = values.get('access') or [], app == 'slack'
-    n = len(hb.get('channels') or [])
-    out: list[Json] = [
-        {
-            'key': 'tasks',
-            'label': 'Tasks from DMs and mentions' if slack else 'Tasks from your chat and groups',
-            'on': bool(hb.get('connected')),
-            'detail': f'In {n} channel{"" if n == 1 else "s"}' if slack else 'A topic per task',
-            'how': 'Starts once it connects',
-        },
-        {
-            'key': 'reviews',
-            'label': 'Pull request reviews',
-            'on': bool(github.get('ready')),
-            'detail': ', '.join(github.get('accounts') or []) or 'GitHub App set',
-            'how': 'Ask the agent to add a GitHub App',
-        },
-        {
-            'key': 'people',
-            'label': 'Colleagues can give it work',
-            'on': bool(access),
-            'detail': f'{len(access)} {"person" if len(access) == 1 else "people"}',
-            'how': 'Add people under Settings',
-        },
-    ]
-    if slack:
-        out += [
-            {
-                'key': 'dms',
-                'label': 'Sees your DMs and threads',
-                'on': 'user-token.txt' in secrets,
-                'detail': 'Your read-only token',
-                'how': 'Ask the agent to add your read-only token',
-            },
-            {
-                'key': 'errands',
-                'label': 'Errands people send you',
-                'on': values.get('mode') == 'team',
-                'detail': 'Team mode',
-                'how': 'Switch to Team under Settings',
-            },
-        ]
-    out.append(
-        {
-            'key': 'tools',
-            'label': 'Notes about your tools',
-            'on': 'work-tools.md' in secrets,
-            'detail': 'The agent reads them for every task',
-            'how': 'Ask the agent to write them with you',
-        }
-    )
-    return out
+# A companion's secrets by what they connect it to; one in no group (the agent bridge key, which agentctl makes and
+# nobody sets) isn't shown on its page: admins still find it under Secrets.
+SECRET_GROUPS = {
+    'bot-token.txt': 'chat',
+    'app-token.txt': 'chat',
+    'user-token.txt': 'chat',
+    'owner.txt': 'chat',
+    'github-app-id.txt': 'github',
+    'github-app-key.pem': 'github',
+    'work-tools.md': 'notes',
+}
 
 
 def companion_secrets(name: str) -> Json:
-    """The companion's own secrets: what each is, never the values."""
+    """The companion's own secrets that its owner sets, by group: what each is, never the values."""
     prefix = f'companions/{name}/'
-    items = [s for s in store.secrets.all_secrets() if s['name'].startswith(prefix)]
+    items = [
+        s
+        for s in store.secrets.all_secrets()
+        if s['name'].startswith(prefix) and s['name'][len(prefix) :] in SECRET_GROUPS
+    ]
     present = {s['name'] for s in items}
     missing = [
         {'name': n, 'label': info.get('label', ''), 'about': info.get('about', ''), 'how': info.get('how', '')}
         for n, info in store.secrets.secrets_map().items()
-        if n.startswith(prefix) and n not in present
+        if n.startswith(prefix) and n not in present and n[len(prefix) :] in SECRET_GROUPS
     ]
     shown = ('name', 'label', 'about', 'how', 'modified')
-    return {
-        'items': [{k: s[k] for k in shown} | {'file': s['name'][len(prefix) :], 'set': True} for s in items]
-        + [m | {'file': m['name'][len(prefix) :], 'set': False, 'modified': None} for m in missing],
-    }
+
+    def item(s: Json, is_set: bool) -> Json:
+        file = s['name'][len(prefix) :]
+        return {k: s.get(k) for k in shown} | {'file': file, 'set': is_set, 'group': SECRET_GROUPS[file]}
+
+    return {'items': [item(s, True) for s in items] + [item(m, False) for m in missing]}
 
 
 def companion_logs(name: str) -> Json:

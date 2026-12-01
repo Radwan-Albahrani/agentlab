@@ -417,15 +417,6 @@ export interface CompanionHealth {
   agentUp?: boolean | null; // null: a companion too old to say
 }
 
-/** Something it can do: on, or off with what turning it on takes. */
-export interface CompanionFeature {
-  key: string;
-  label: string;
-  on: boolean;
-  detail: string;
-  how: string;
-}
-
 export interface Companion {
   name: string;
   app?: ChatAppId;
@@ -442,7 +433,6 @@ export interface Companion {
   delivered?: Event[];
   settings?: SettingField[];
   health: CompanionHealth;
-  features?: CompanionFeature[]; // with settings: for its owner and admins
   decisions?: Decision[]; // its owner only: what waits on their yes or no
   // the last template update agentctl applied: up-to-date, merged, conflict, reverted, would-update, skipped
   templateUpdate?: { state?: string; detail?: string; from?: string; to?: string; at?: string };
@@ -521,7 +511,16 @@ export interface ReviewDetail {
 }
 
 export interface CompanionSecrets {
-  items: { file: string; name: string; label: string; about: string; how: string; set: boolean; modified: number | null }[];
+  items: {
+    file: string;
+    name: string;
+    label: string;
+    about: string;
+    how: string;
+    set: boolean;
+    modified: number | null;
+    group: 'chat' | 'github' | 'notes'; // what it connects the companion to
+  }[];
 }
 
 export interface Channel {
