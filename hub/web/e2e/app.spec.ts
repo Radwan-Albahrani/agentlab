@@ -122,7 +122,8 @@ test('cases: every message with its state, your private exchange, and what waits
   // it opens on what needs you: both of Sara's cases wait on an approval
   const show = cases.getByRole('group', { name: 'Show' });
   await expect(show.getByRole('button', { name: /Needs you/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(cases.getByText('Can you summarise the incident thread for the postmortem?')).toBeVisible();
+  // each case reads by what it is about, with who asked under it
+  await expect(cases.getByText('Summarise the incident thread', { exact: true })).toBeVisible();
   await expect(cases.getByText('Book a room', { exact: false })).toHaveCount(0);
   await cases.locator('[aria-expanded="false"]').first().click();
   await expect(cases.getByText('1 thing waiting on you')).toBeVisible();

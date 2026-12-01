@@ -70,7 +70,7 @@ def card(k: str, t: Task) -> CardRow:
     pause = machine.paused(t)
     return {
         'id': k,
-        'title': t.get('title') or '',
+        'title': t.get('headline') or t.get('title') or '',  # a case's own title once written, else the ask's start
         'kind': 'errand' if p['kind'] == 'errand' else 'review' if review_of(t) else 'task',
         'requester': requester,
         'status': status,

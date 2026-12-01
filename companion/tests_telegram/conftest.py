@@ -112,6 +112,7 @@ def api(monkeypatch, tmp_path):
     fake, store = FakeTelegram(), FakeStore()
     fake.store = store
     monkeypatch.setattr(tg, 'call', fake)
+    monkeypatch.setattr(t3, 'triage', lambda prompt: {'ok': False, 'error': 'no quick model in tests'})
     monkeypatch.setattr(tg, 'COMP', store)
     monkeypatch.setattr(tg, 'OWNER', OWNER)
     monkeypatch.setattr(tg, '_TOKEN', ['123:TEST-TOKEN'])

@@ -336,6 +336,7 @@ class Task(TypedDict, total=False):
     source_thread: str | None
     mirror: Mirror  # a case's copy of the colleague's thread
     summary: CaseSummary  # a long case, summarized (summary.py)
+    headline: str  # what a case is about, in a few words (summary.py); its title, where the ask's first words were
 
 
 @with_config(STRICT)

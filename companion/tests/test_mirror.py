@@ -312,7 +312,8 @@ def test_a_long_case_gets_a_summary_on_its_head_and_card(case, fresh_bot, monkey
     assert 'So far' in json.dumps(head) and 'Nothing waits on you' in json.dumps(head)
     assert publish.card(state.key_of(case), case)['summary'].startswith('- Salah asked')
     mirror.sync(case)
-    assert len(asked) == 1  # written again only after SUMMARY_EVERY new messages
+    assert len(asked) == 2  # the summary and the title; written again only after SUMMARY_EVERY new messages
+    assert case['headline']  # the case's own title, from its opening
 
 
 def test_copying_again_deletes_the_old_copy_thread_and_reports_progress(case, fresh_bot):

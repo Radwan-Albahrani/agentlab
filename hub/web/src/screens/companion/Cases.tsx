@@ -28,6 +28,7 @@ import { Badge, Pill } from '../../ui/status';
 import { When } from '../../ui/When';
 import { useChatApp } from './chatApp';
 import { CaseSummary, Conversation, privateTalk, theirs } from './Conversation';
+import { Avatar } from './parts';
 import { Markdown } from '../../ui/Markdown';
 
 const PAGE = 25; // cases shown at first, and per "Show more"
@@ -36,8 +37,18 @@ const styles = stylex.create({
   list: { display: 'grid', gap: space.md },
   summary: { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto', alignItems: 'center', gap: space.lg },
   who: { display: 'grid', gap: space.xxxs, minWidth: 0 },
-  name: { fontWeight: 600, display: 'flex', alignItems: 'center', gap: space.sm },
-  ask: { color: colors.muted, fontSize: text.md, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  // what the case is about, one line; who and where under it
+  title: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  ask: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.sm,
+    color: colors.muted,
+    fontSize: text.md,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
   side: { display: 'grid', justifyItems: 'end', gap: space.xxs, color: colors.faint, fontSize: text.sm },
   pills: { display: 'flex', gap: space.xs, flexWrap: 'wrap', justifyContent: 'flex-end' },
   body: { display: 'grid', gap: space.lg },
@@ -253,17 +264,21 @@ function Case({ t, me }: { t: Task; me: string }) {
   const who = t.requester || 'Someone';
   const waiting = waitingOnYou(t).length;
   const ledger = ledgerLines(t, who, me, app.id);
+  // their picture and where it happened, from the saved thread when there is one
+  const theirLine = theirs(t).find((l) => l.who === who && l.avatar);
+  const where = theirs(t)[0]?.where;
   return (
     <Expandable
       summary={
         <div {...stylex.props(styles.summary)}>
-          <Badge name={who} size="sm" />
+          {theirLine ? <Avatar name={who} src={theirLine.avatar} size={32} /> : <Badge name={who} size="sm" />}
           <div {...stylex.props(styles.who)}>
-            <span {...stylex.props(styles.name)}>
+            <span {...stylex.props(styles.title)}>{t.title || firstAsk(t).split('\n')[0]}</span>
+            <span {...stylex.props(styles.ask)}>
               {who}
+              {where ? ` · ${where}` : ''}
               {t.party === 'errand' && <span {...stylex.props(styles.tag)}>errand</span>}
             </span>
-            <span {...stylex.props(styles.ask)}>{firstAsk(t).split('\n')[0]}</span>
           </div>
           <div {...stylex.props(styles.side)}>
             <div {...stylex.props(styles.pills)}>

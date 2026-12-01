@@ -135,6 +135,15 @@ def owner_in_thread(owner: str, guest: str) -> str:
     )
 
 
+def case_title(where: str, lines: Sequence[str]) -> str:
+    """For the quick model: a case's title, what the conversation is about."""
+    return (
+        f'Below is the start of a conversation in {where} between colleagues and an AI assistant. Write its title: what'
+        ' is being asked or worked on, in 3 to 8 words, sentence case, no quotes, no trailing period, no greeting, no'
+        ' names of the assistant. Answer with the title only.\n\n' + '\n'.join(lines)
+    )
+
+
 def case_summary(owner: str, companion: str, where: str, lines: Sequence[str]) -> str:
     """For the quick model: a long conversation the owner's assistant had for them, summarized for the owner."""
     return (

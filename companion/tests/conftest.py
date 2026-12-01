@@ -73,6 +73,7 @@ def fresh_bot(monkeypatch):
     monkeypatch.setattr(slack, '_people', {'at': 0.0, 'list': [], 'by_id': {}})
     monkeypatch.setattr(jobs, 'run_later', lambda fn, *args: fn(*args))
     monkeypatch.setattr(t3, 'agent_up', lambda: True)
+    monkeypatch.setattr(t3, 'triage', lambda prompt: {'ok': False, 'error': 'no quick model in tests'})
     monkeypatch.setattr(mirror, 'EDIT_SETTLE', 0)  # edits copied at once; test_mirror tests the wait
     bot.released = []  # chats whose worktrees the agent was told to remove
     monkeypatch.setattr(t3, 'release', lambda tid: bot.released.append(tid) or {'ok': True})

@@ -55,6 +55,7 @@ def apps(monkeypatch, tmp_path):
     """Both apps faked and clean; -> (the fake Slack bot client, the fake Bot API)."""
     bot, fake = FakeSlack(), FakeTelegram()
     monkeypatch.setattr(slack.app, '_client', bot)
+    monkeypatch.setattr(t3, 'triage', lambda prompt: {'ok': False, 'error': 'no quick model in tests'})
     monkeypatch.setattr(slack, 'USER', FakeUserClient())
     monkeypatch.setattr(slack, '_others', {})
     monkeypatch.setattr(slack, '_bot', [])
