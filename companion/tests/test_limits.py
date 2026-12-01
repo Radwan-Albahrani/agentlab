@@ -3,8 +3,9 @@ import time
 from datetime import UTC, datetime
 
 import pytest
-from bot import limits, machine, publish, state, t3, tasks
 from test_turns import task
+
+from bot import limits, machine, publish, state, t3, tasks
 
 NOW = datetime(2026, 11, 16, 20, 0, tzinfo=UTC).timestamp()  # 23:00 in Riyadh (UTC+3)
 IN_AN_HOUR = time.time() + 3600

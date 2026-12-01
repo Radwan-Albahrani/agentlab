@@ -80,7 +80,7 @@ def _draft_row(key: str) -> DecisionRow | None:
         with open(os.path.join(d, 'ready.json')) as f:
             meta = json.load(f)
         text, _ = drafts._files(d, meta)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         meta, text = {}, ''
     editing = DRAFT.is_(st.get('status'), 'editing')
     return _row(

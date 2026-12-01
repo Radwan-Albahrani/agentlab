@@ -38,7 +38,7 @@ def load(person: str) -> Settings:
     try:
         with open(path(person)) as f:
             s = {**DEFAULTS, **json.load(f)}
-    except (OSError, ValueError):
+    except OSError, ValueError:
         s = dict(DEFAULTS)
     if not s['enc_key']:  # generated once; typed into Bark to turn on encryption
         s['enc_key'], s['enc_iv'] = random_text(), random_text()

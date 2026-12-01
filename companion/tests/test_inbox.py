@@ -1,9 +1,10 @@
 import json
 
 import pytest
+from conftest import OWNER, ROUTE, agent_sends, press, receive, set_settings
+
 from bot import inbox, machine, mirror, reviews, slack, tasks
 from bot.state import key, state
-from conftest import OWNER, ROUTE, agent_sends, press, receive, set_settings
 
 SALAH = {'kind': 'colleague', 'user': 'U_SALAH'}
 

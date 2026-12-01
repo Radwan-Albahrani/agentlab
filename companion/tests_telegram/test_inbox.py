@@ -2,11 +2,12 @@
 it can tag the bot with an ask; each ask comes to the owner as a card (a topic of their own chat) to approve or decline."""
 
 import pytest
+from conftest import GROUP, OWNER, body, feed, join_group, say, sent, set_settings
+from fake_telegram import callback, private, user
+
 from bot import inbox, state
 from bot import telegram as tg
 from bot.shapes import Message
-from conftest import GROUP, OWNER, body, feed, join_group, say, sent, set_settings
-from fake_telegram import callback, private, user
 
 SALAH = user(3003, 'Salah')
 BOT = '@companion_bot'

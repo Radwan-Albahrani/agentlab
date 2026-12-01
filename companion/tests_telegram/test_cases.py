@@ -3,10 +3,11 @@ follows it in two topics of their own chat (the copy of the colleague's conversa
 kept in line with what was said there (bot/mirror.py reads the thread back through chat.replies)."""
 
 import pytest
-from bot import chat, ledger, machine, mirror, state, t3
-from bot import telegram as tg
 from conftest import GROUP, OWNER, agent_sends, body, feed, join_group, say, sent, set_settings
 from fake_telegram import message, private, user
+
+from bot import chat, ledger, machine, mirror, state, t3
+from bot import telegram as tg
 
 SALAH = user(3003, 'Salah')
 BOT = '@companion_bot'

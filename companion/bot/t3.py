@@ -260,7 +260,7 @@ def _local(iso: str | None) -> str:
     """An ISO time from T3 (UTC) as local time, e.g. 1:34 PM."""
     try:
         return say(parse_iso(iso))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return str(iso or '')
 
 

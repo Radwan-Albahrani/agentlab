@@ -35,6 +35,8 @@ os.environ.update(
     COMPANION_PUBLISH_CHANNEL='C_UPDATES',
 )
 
+from fake_slack import FakeSlack, FakeUserClient  # noqa: E402
+
 from bot import (  # noqa: E402
     asks,
     cases,
@@ -58,7 +60,6 @@ from bot import (  # noqa: E402
     t3db,
     tasks,
 )
-from fake_slack import FakeSlack, FakeUserClient  # noqa: E402
 
 COMPANION_DIR = os.path.join(ROOT, 'data')
 

@@ -1,5 +1,6 @@
-from bot import config, slack
 from conftest import set_settings
+
+from bot import config, slack
 
 
 def test_defaults():

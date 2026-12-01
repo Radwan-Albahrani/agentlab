@@ -8,6 +8,7 @@ retries)."""
 from typing import Any, Literal, NotRequired, TypedDict
 
 from pydantic import ConfigDict, with_config
+
 from reviewer.github import User
 from tables import Counts, Detail, Label, OpenPull, ShownFinding, ShownQa
 

@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agentlab import template, util
+from agentlab import apply, template, util
 
 GIT = shutil.which('git')
 ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false']
@@ -317,3 +317,18 @@ class AskAgentTest(unittest.TestCase):
         self.assertEqual(add[-5:], ['project', 'add', '--title', 'leafy companion', '/workspace/companions/leafy'])
         self.assertEqual(start[-2:], ['/workspace/companions/leafy', '-'])
         self.assertIn('thread', start)
+
+
+class SeedTest(unittest.TestCase):
+    def test_a_seeded_checkout_gets_what_the_template_update_gets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            co = f'{tmp}/co'
+            with (
+                mock.patch.object(apply.render, 'companion_checkout', return_value=co),
+                mock.patch.object(apply, 'run', return_value=(0, '')),
+                mock.patch.object(apply.subprocess, 'run'),
+            ):
+                apply.seed_companion({}, {'name': 'helper'})
+            self.assertTrue(os.path.isfile(f'{co}/requirements.txt'))
+            self.assertTrue(os.path.isfile(f'{template.SOURCE}/ruff.toml'))
+            self.assertFalse(os.path.exists(f'{co}/ruff.toml'))

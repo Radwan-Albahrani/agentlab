@@ -3,8 +3,6 @@
 import json
 import os
 
-from bot import chat, config, machine, outbox, publish, requests, state, t3, tasks
-from bot import telegram as tg
 from conftest import (
     COMPANION_DIR,
     GROUP,
@@ -21,6 +19,9 @@ from conftest import (
     topic_of,
 )
 from fake_telegram import api_error, group, message, private, user
+
+from bot import chat, config, machine, outbox, publish, requests, state, t3, tasks
+from bot import telegram as tg
 
 STRANGER = user(2002, 'Mallory')
 FRIEND = user(3003, 'Salah')

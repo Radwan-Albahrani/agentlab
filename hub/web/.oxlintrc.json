@@ -234,12 +234,13 @@
       {
         "patterns": [
           {
-            "group": ["@ui-sdk/react", "@ui-sdk/react/*"],
+            "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
             "message": "Use the wrapper in src/ui/."
           }
         ]
       }
     ],
+    "import/no-cycle": "error",
     "eslint/no-self-assign": [
       "error",
       {
@@ -323,7 +324,37 @@
     {
       "files": ["src/ui/**"],
       "rules": {
-        "eslint/no-restricted-imports": "off"
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/app", "**/app/*", "**/screens", "**/screens/**"],
+                "message": "src/ui/ wraps the UI SDK for the screens: it never imports them or the app shell."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/lib/**", "src/api/**", "src/theme/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
+                "message": "Use the wrapper in src/ui/."
+              },
+              {
+                "group": ["**/ui", "**/ui/*", "**/app", "**/app/*", "**/screens", "**/screens/**"],
+                "message": "lib, api and theme sit below the UI: they import none of ui, app or screens."
+              }
+            ]
+          }
+        ]
       }
     },
     {

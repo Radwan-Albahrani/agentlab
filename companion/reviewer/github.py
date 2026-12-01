@@ -105,7 +105,7 @@ class App:
                 except ValueError:
                     msg = e.reason
                 raise GitHubError(e.code, msg) from None
-            except (http.client.IncompleteRead, urllib.error.URLError, ConnectionError, TimeoutError):
+            except http.client.IncompleteRead, urllib.error.URLError, ConnectionError, TimeoutError:
                 if attempt == tries:  # the connection dropped (or cut a big diff short) every time
                     raise
                 time.sleep(attempt * 2)

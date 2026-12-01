@@ -1025,7 +1025,7 @@ def open_dm(uid: str) -> str:
         return uid
     try:
         call('getChat', chat_id=int(uid))
-    except (TelegramError, ValueError):
+    except TelegramError, ValueError:
         raise RuntimeError(f"{name(uid)} hasn't started the bot in Telegram yet, so it can't message them") from None
     return uid
 

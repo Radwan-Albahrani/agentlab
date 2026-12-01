@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 
 import pytest
+
 from bot import prompts, when
 
 BOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bot')

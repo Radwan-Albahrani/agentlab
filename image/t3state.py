@@ -11,10 +11,11 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import TypedDict
 
-import limits
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+
+import limits
 from t3schema import SETTLED, Run, Thread, TurnItem, in_progress, open_db, parent_of
 
 DB = os.path.join(os.path.expanduser('~'), '.t3', 'userdata', 'statev2.sqlite')

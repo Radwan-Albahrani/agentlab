@@ -38,6 +38,9 @@ os.environ.update(
     COMPANION_PUBLISH_CHANNEL='-100555',
 )
 
+from fake_telegram import FakeTelegram, group, message  # noqa: E402
+from test_telegram import FakeStore  # noqa: E402
+
 from bot import (  # noqa: E402
     asks,
     chat,
@@ -60,8 +63,6 @@ from bot import (  # noqa: E402
     tasks,
 )
 from bot import telegram as tg  # noqa: E402
-from fake_telegram import FakeTelegram, group, message  # noqa: E402
-from test_telegram import FakeStore  # noqa: E402
 
 assert chat.APP_IDS == ('telegram',) and not chat.ACTS_AS_OWNER
 

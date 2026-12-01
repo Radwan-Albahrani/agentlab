@@ -57,7 +57,7 @@ def load() -> dict[str, Any]:
     try:
         with open(FILE) as f:
             s = json.load(f)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         s = {}
     return {'presenting': bool(s.get('presenting')), 'items': s.get('items') or {}}
 

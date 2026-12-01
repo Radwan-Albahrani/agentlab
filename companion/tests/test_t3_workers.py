@@ -1,7 +1,8 @@
 import pytest
+from sqlalchemy import event
+
 from bot import t3, t3db
 from bot.t3db import Message, Request, Run, Thread, TurnItem
-from sqlalchemy import event
 
 LEAD = 'mcp:lead'
 QA = 'thread:provider:claudeAgent:native-thread:provider-thread%3Apending%253Aordinal%253A1%3Aadd228bb765d441b2'

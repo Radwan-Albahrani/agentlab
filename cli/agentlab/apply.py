@@ -161,11 +161,7 @@ def version() -> str:
 def seed_companion(cfg: Cluster, comp: CompanionCfg) -> None:
     """Seed the agent's companion checkout from companion/ once; later template changes arrive via template.py."""
     dst = render.companion_checkout(cfg, comp)
-    shutil.copytree(
-        os.path.join(REPO, 'companion'),
-        dst,
-        ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '.pytest_cache', 'node_modules'),
-    )
+    shutil.copytree(template.SOURCE, dst, ignore=template.IGNORE)
     git = ['git', '-C', dst, '-c', 'user.name=agentlab', '-c', 'user.email=agentlab@localhost']
     for cmd in (
         ['init', '-q', '-b', 'main'],

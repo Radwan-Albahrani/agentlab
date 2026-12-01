@@ -92,7 +92,7 @@ class Reads:
     workers: list[WorkerRun]  # worker runs in the jobs' projects since the oldest job began
 
     @classmethod
-    def of(cls, db: Session, jobs: dict[str, Job], runs: Collection[Finished]) -> 'Reads':
+    def of(cls, db: Session, jobs: dict[str, Job], runs: Collection[Finished]) -> Reads:
         """For the jobs so far ({chat: job}) and the runs that finished since (they start or update jobs)."""
         spans = [(j.proj_id, j.start) for j in jobs.values()] + [(r.proj_id, r.started) for r in runs]
         known = [(p, start) for p, start in spans if p is not None and start is not None]

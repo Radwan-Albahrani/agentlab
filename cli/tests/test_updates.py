@@ -322,6 +322,32 @@ class Waiting(Stack):
             fsm.Machine('x', {'a': ('b',)})
 
 
+# The Machine behaviour table, the same in host, cli and companion tests and hub/web lib/machine.test.ts:
+# (state, new, what to() returns, or the IllegalStateError it raises; '' for any message)
+TABLE_MOVES = {'idle': ('running',), 'running': ('done', 'idle'), 'done': ()}
+TABLE = (
+    ('idle', 'running', 'running', None),
+    ('running', 'idle', 'idle', None),
+    ('idle', 'done', None, 'job: idle -> done'),
+    ('done', 'running', None, 'job: done -> running'),
+    ('lost', 'idle', None, ''),
+)
+
+
+class MachineTable(unittest.TestCase):
+    def test_the_machine_behaviour_table(self):
+        machine = fsm.Machine('job', TABLE_MOVES)
+        for state, new, returns, error in TABLE:
+            with self.subTest(state=state, new=new):
+                if error is None:
+                    self.assertEqual(machine.to(state, new), returns)
+                else:
+                    with self.assertRaises(fsm.IllegalStateError) as raised:
+                        machine.to(state, new)
+                    if error:
+                        self.assertEqual(str(raised.exception), error)
+
+
 class HostServices(unittest.TestCase):
     def restarts(self, changed):
         calls = []

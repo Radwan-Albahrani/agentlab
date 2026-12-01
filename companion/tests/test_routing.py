@@ -1,8 +1,9 @@
 import pytest
+from conftest import OWNER, receive, set_settings
+
 from bot import requests, slack, tasks
 from bot.state import state
 from bot.text import without_mention
-from conftest import OWNER, receive, set_settings
 
 
 @pytest.fixture

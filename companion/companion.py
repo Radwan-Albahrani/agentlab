@@ -57,6 +57,7 @@ from pydantic import ConfigDict, TypeAdapter, with_config
 from sqlalchemy import Column, Engine, create_engine, delete, event, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session, sessionmaker
+
 from tables import (
     Base,
     CardRow,
@@ -184,7 +185,7 @@ class Companion:
             if m != self._mtime:
                 with open(p) as f:
                     self._settings, self._mtime = json.load(f), m
-        except (OSError, ValueError):
+        except OSError, ValueError:
             self._settings, self._mtime = {}, None
         field = next((f for f in self.schema if f['key'] == key), None)
         if field is None:
@@ -213,7 +214,7 @@ class Companion:
         try:
             with open(p) as f:
                 current = json.load(f)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             current = {}
         self._write('settings.json', {**current, **values})
         self._mtime = None

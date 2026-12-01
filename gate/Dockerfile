@@ -1,4 +1,4 @@
-FROM python:3.15-alpine
+FROM python:3.15.2-alpine
 
 RUN adduser -D -H -u 10001 gate
 COPY requirements.txt /app/requirements.txt

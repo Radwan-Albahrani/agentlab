@@ -1,9 +1,12 @@
-"""Explicit state machines for the host programs (the same small Machine as companion/bot/fsm.py and cli/agentlab/fsm.py;
-the three packages never import each other).
+"""Explicit state machines: the same small Machine as companion/bot/fsm.py and hub/web/src/lib/machine.ts.
+
+This file is host/fsm.py, kept byte for byte as cli/agentlab/fsm.py (scripts/archcheck.py checks it): the host
+programs and agentctl ship apart and never import each other.
 
 A Machine names its states (S, a Literal) and the moves between them. A state changes only as
-`rec['state'] = MACHINE.to(rec['state'], new)`: to() refuses any move not listed with IllegalStateError, a bug, never
-something to work around. watch/jobs.py (the hub's agent management jobs) uses it."""
+`state = MACHINE.to(state, new)`: to() refuses any move not listed with IllegalStateError, a bug, never something to
+work around. Host: watch/jobs.py (the hub's agent management jobs). agentctl: update.STEP (an agent's step in a
+nightly update), cloudflare.HTTPS (the private HTTPS rollout) and convert.py."""
 
 from collections.abc import Mapping
 

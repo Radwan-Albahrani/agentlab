@@ -27,6 +27,15 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - run: scripts/check.sh ${{ matrix.part }}
 
+  # The hub built as its image and clicked through in a browser (Playwright) over the example data.
+  e2e:
+    name: hub e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: hub/test.sh all
+
   # Base image bumps (Dependabot's docker updates) only show their breakage when the images are built.
   images:
     name: build (${{ matrix.image }})

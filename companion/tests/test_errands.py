@@ -2,8 +2,9 @@ import json
 import os
 import secrets
 
-from bot import chat, errands, gate, ledger, publish
 from conftest import OWNER, agent_sends, click, receipts, to_salah
+
+from bot import chat, errands, gate, ledger, publish
 
 
 def test_an_approval_request_shows_the_files_and_waits(errand, fresh_bot):

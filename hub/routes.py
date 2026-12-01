@@ -90,7 +90,7 @@ def _config(m: Groups, q: Json, host: str) -> Json:
 def _secret_value(m: Groups, q: Json, host: str) -> Json:
     try:
         return {'value': store.secrets.value(q.get('name', ''))}
-    except (OSError, ValueError):
+    except OSError, ValueError:
         raise NotFoundError from None
 
 
@@ -106,7 +106,7 @@ def _companion_cases(m: Groups, q: Json, host: str) -> Json:
 def _companion_secret_value(m: Groups, q: Json, host: str) -> Json:
     try:
         return {'value': store.secrets.value(f'companions/{m[0]}/{q.get("file", "")}')}
-    except (OSError, ValueError):
+    except OSError, ValueError:
         raise NotFoundError from None
 
 

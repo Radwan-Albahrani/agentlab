@@ -4,9 +4,10 @@ with who wrote it, where and when; edits and deletions follow; each copy in an e
 import json
 
 import pytest
-from bot import cases, config, machine, mirror, publish, slack, state, summary, t3, tasks
 from conftest import agent_sends, receive, set_settings
 from sqlalchemy import select
+
+from bot import cases, config, machine, mirror, publish, slack, state, summary, t3, tasks
 from tables import ThreadLine
 
 SALAH_DM = 'D_U_SALAH'

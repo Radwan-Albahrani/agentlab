@@ -1,11 +1,12 @@
 """Where a new chat starts: work projects only, every route saying why (bot/projects.py)."""
 
 import pytest
+from conftest import set_settings
+from sqlalchemy.exc import OperationalError
+
 from bot import projects
 from bot import t3db as t3db_module
 from bot.t3db import Project, Thread
-from conftest import set_settings
-from sqlalchemy.exc import OperationalError
 
 PROJECTS = [
     ('p1', 'Netzero Platform', '/workspace/netzero-platform'),

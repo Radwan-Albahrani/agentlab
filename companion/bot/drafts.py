@@ -121,7 +121,7 @@ def tick() -> None:
             with open(ready) as f:
                 meta = json.load(f)
             mtime = os.path.getmtime(ready)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             continue
         rev = int(meta.get('revision', 1))
         st = state['drafts'].get(key)
@@ -200,7 +200,7 @@ def _draft_has_video(key: str) -> bool:
     try:
         with open(os.path.join(d, 'ready.json')) as f:
             return has_video(_files(d, json.load(f))[1])
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return False
 
 

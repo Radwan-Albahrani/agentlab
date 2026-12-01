@@ -1,6 +1,6 @@
-/** Explicit state machines for the hub's own lifecycles, the same small Machine as the backend's (agentctl's fsm.py,
- * the companion's bot/fsm.py): a state changes only as `MACHINE.to(state, next)`, and a move not listed throws, a
- * bug, never something to work around. */
+/** Explicit state machines for the hub's own lifecycles. It mirrors host/fsm.py (copied as agentctl's fsm.py; the
+ * companion's bot/fsm.py is the same Machine), and machine.test.ts runs their shared behaviour table: a state changes
+ * only as `MACHINE.to(state, next)`, and a move not listed throws, a bug, never something to work around. */
 
 export class IllegalStateError extends Error {}
 

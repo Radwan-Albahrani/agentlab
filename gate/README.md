@@ -74,6 +74,5 @@ Reached only through the edge, with pass 1's headers; a request without `X-Agent
 ## Tests
 
 ```
-docker run --rm -v "$PWD:/repo:ro" -w /repo/gate python:3.12-alpine sh -c \
-  'pip install -q -r requirements.txt && python -m unittest discover -s tests -t .'
+scripts/check.sh gate   # from the repo root: on the gate image's Python
 ```

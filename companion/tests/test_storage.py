@@ -2,9 +2,10 @@ import json
 import os
 import time
 
-from bot import config, ledger, machine, projects, prompts, publish, state
 from conftest import COMPANION_DIR, ROUTE, set_settings
 from sqlalchemy import func, select
+
+from bot import config, ledger, machine, projects, prompts, publish, state
 from tables import Event, Item, Stored, TaskCard
 
 

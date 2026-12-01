@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 
 import jwt
+
 from gate.oidc import PENDING, SESSION, Provider, SignIn
 
 from .test_gate import DOMAIN, HUB, JWK1, KEY1, KEY2, TEAM, Base, NoRedirect, cluster, token

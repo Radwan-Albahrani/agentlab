@@ -1,7 +1,14 @@
-# Python standard for the whole repo (hub/ruff.toml extends this). Run: scripts/check.sh
+# Python standard for the whole repo (each part's ruff.toml extends this). Run: scripts/check.sh
+# cli and host run on the host's own python3 (Ubuntu 24.04); the other parts set their image's Python.
 target-version = "py312"
 line-length = 120
 extend-exclude = ["hub/web"]
+
+# Files on another Python than their folder's. A copy keeps its source's target, so a fix never rewrites one of
+# them alone (scripts/archcheck.py checks it).
+[per-file-target-version]
+"cli/agentlab/fsm.py" = "py312"  # host/fsm.py
+"scripts/*.py" = "py311"  # archcheck runs in every part's image, the agent's 3.11 the oldest
 
 [lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "C4", "PIE", "RET", "PL"]

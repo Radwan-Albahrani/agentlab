@@ -34,7 +34,8 @@ class Result(TypedDict):
 
 BRANCH = 'template'
 SOURCE = os.path.join(REPO, 'companion')
-IGNORE = shutil.ignore_patterns('__pycache__', '*.pyc', '.pytest_cache', 'node_modules', '.git')
+# What of companion/ a checkout gets, at seed and on update; ruff.toml extends ../ruff.toml, which a checkout lacks
+IGNORE = shutil.ignore_patterns('__pycache__', '*.pyc', '.pytest_cache', 'node_modules', '.git', 'ruff.toml')
 START_TIMEOUT_S = 300  # a changed requirements.txt means a venv install before the bot starts
 SETTLE_S = 20  # running this long after the restart without failing counts as started
 POLL_S = 3

@@ -6,6 +6,7 @@ from functools import cache
 
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
+
 from t3schema import (
     Base,
     Message,

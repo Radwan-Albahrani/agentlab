@@ -19,7 +19,7 @@ def history(person: str) -> list[dict[str, Any]]:
         try:
             with open(path(person, 'log.json')) as f:
                 recent[person] = json.load(f)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             recent[person] = []
     return recent[person]
 
@@ -101,7 +101,7 @@ def registered(key: str) -> bool:
     try:
         with urllib.request.urlopen(f'{BARK}/register/{urllib.parse.quote(key, safe="")}', timeout=5) as r:
             return json.loads(r.read() or b'{}').get('code') == 200
-    except (urllib.error.URLError, ValueError, OSError):
+    except urllib.error.URLError, ValueError, OSError:
         return False
 
 

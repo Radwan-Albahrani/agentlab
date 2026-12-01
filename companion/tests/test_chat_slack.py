@@ -7,9 +7,10 @@ import os
 import re
 
 import pytest
-from bot import asks, chat, config, drafts, posts, prompts, publish, requests, routing, slack, t3, tasks
 from conftest import COMPANION_DIR, OWNER, receive
 from test_settings import Granted
+
+from bot import asks, chat, config, drafts, posts, prompts, publish, requests, routing, slack, t3, tasks
 
 BOT = os.path.dirname(os.path.dirname(__file__)) + '/bot'
 SLACK_ONLY = {'slack.py', 'slack_mirror.py', 'requests.py', 'errands.py', 'chat.py'}

@@ -1,6 +1,7 @@
 import pytest
-from bot import ledger, machine, mirror, slack, state, t3, tasks
 from conftest import OWNER, ROUTE, set_settings
+
+from bot import ledger, machine, mirror, slack, state, t3, tasks
 
 
 def task(running=True, who=None, kind='owner', case=None, outcome='answered', **extra):

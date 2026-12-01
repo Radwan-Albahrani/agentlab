@@ -258,7 +258,7 @@ Settings and secrets (tokens, the GitHub App) are the owner's: they change them 
 From the checkout root:
 
 ```
-pip install -r tests/requirements.txt
+pip install -r requirements.txt pytest
 python -m pytest -q
 docker build -t agentlab/companion .   # the base image (agentlab repo only)
 ```

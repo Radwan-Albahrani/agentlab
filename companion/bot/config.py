@@ -246,7 +246,7 @@ def review_slots() -> int:
     """How many reviews run at once (hub setting, applies live)."""
     try:
         return max(1, int(COMP.setting('review_slots')))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 4
 
 

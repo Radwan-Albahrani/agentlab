@@ -61,7 +61,7 @@ def write_status(**changes: object) -> None:
     try:
         with open(os.path.join(DATA, 'heartbeat.json')) as f:
             status['heartbeat'] = json.load(f).get('at')
-    except (OSError, ValueError):
+    except OSError, ValueError:
         pass
     tmp = os.path.join(OWN, 'status.json.tmp')
     with open(tmp, 'w') as f:

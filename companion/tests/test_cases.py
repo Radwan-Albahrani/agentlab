@@ -5,8 +5,9 @@ import json
 import os
 
 import pytest
-from bot import jobs, ledger, machine, slack, state, t3, tasks
 from conftest import OWNER, ROUTE, agent_sends, click, receipts, receive, set_settings
+
+from bot import jobs, ledger, machine, slack, state, t3, tasks
 
 SALAH_DM = 'D_U_SALAH'  # Salah's DM with the bot
 

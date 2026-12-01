@@ -6,13 +6,14 @@ import stat
 import time
 
 import pytest
-from bot import asks, config, machine, outbox, projects, prompts, publish, reviews, routing, slack, state, t3, tasks
-from bot.when import say
 from conftest import OWNER, ROUTE, agent_sends, ended, receive, set_settings
 from fake_github import PATCH, REPO, FakeGitHub
+from sqlalchemy import select
+
+from bot import asks, config, machine, outbox, projects, prompts, publish, reviews, routing, slack, state, t3, tasks
+from bot.when import say
 from reviewer import github, report
 from reviewer.github import GitHubError
-from sqlalchemy import select
 from tables import Event, Pull
 
 RUNNING = {'n': 1, 'by': 'system', 'state': 'running', 'outcome': '', 'at': 0, 'ended': 0}

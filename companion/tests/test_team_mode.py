@@ -1,8 +1,9 @@
 import json
 
 import pytest
-from bot import errands, requests, t3
 from conftest import OWNER, receive, set_settings
+
+from bot import errands, requests, t3
 
 
 @pytest.fixture

@@ -1,9 +1,10 @@
 import threading
 
 import pytest
+from conftest import agent_sends, click, to_salah
+
 from bot import decisions, ledger, state
 from bot.fsm import DECISION, IllegalStateError
-from conftest import agent_sends, click, to_salah
 
 APPROVAL = {'type': 'approval', 'action': 'Give Salah access', 'details': 'To the invoices folder.', 'reply': 'Done'}
 

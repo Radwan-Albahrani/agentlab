@@ -1,0 +1,3 @@
+# The repo standard (../ruff.toml) on the gate image's Python (gate/Dockerfile).
+extend = "../ruff.toml"
+target-version = "py315"

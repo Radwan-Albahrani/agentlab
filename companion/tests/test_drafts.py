@@ -4,9 +4,10 @@ import shutil
 import time
 
 import pytest
-from bot import drafts, prompts, slack, state, t3
 from conftest import OWNER, receive
 from conftest import press as tap
+
+from bot import drafts, prompts, slack, state, t3
 
 KEY = '2026-11-01'
 POSTED_TS = f'{time.time() + 50:.6f}'  # after the uploads below, before any ready.json is stamped

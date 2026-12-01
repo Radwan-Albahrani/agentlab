@@ -4,9 +4,10 @@ import time
 from datetime import datetime, timedelta
 
 import pytest
+from conftest import OWNER, agent_sends, click, ended, press, receipts
+
 from bot import asks, config, ledger, machine, outbox, polls, posts, projects, publish, state, t3, tasks
 from bot.when import say
-from conftest import OWNER, agent_sends, click, ended, press, receipts
 from tables import Poll
 
 IN_AN_HOUR = (datetime.now().astimezone() + timedelta(hours=1)).isoformat()

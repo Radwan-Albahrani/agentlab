@@ -47,7 +47,7 @@ APP_SECRETS = {
     'telegram': ('telegram-owner.txt', 'telegram-bot-token.txt'),
 }
 SHARED_SECRETS = ('github-app-id.txt', 'github-app-key.pem', 'work-tools.md')
-TELEGRAM_SETUP = '''Telegram bot: the person does this in Telegram (their phone or desktop app):
+TELEGRAM_SETUP = """Telegram bot: the person does this in Telegram (their phone or desktop app):
   1. Open @BotFather, send /newbot, pick a name ("{display_name}") and a username ending in "bot".
      BotFather answers with the bot token (123456:ABC...): telegram-bot-token.txt.
   2. In @BotFather: /mybots -> the bot -> Bot Settings -> turn on topics for private chats (threaded mode),
@@ -55,7 +55,7 @@ TELEGRAM_SETUP = '''Telegram bot: the person does this in Telegram (their phone 
   3. They open the bot and press Start (/start): before the companion runs, its getUpdates shows their numeric
      user id (from.id), so you don't ask for it: telegram-owner.txt (the companion skill has the exact steps).
   4. Once it runs, they message it again, and add it to any group it should post in (privacy mode can
-     stay on: it sees messages that mention it or reply to it).'''
+     stay on: it sees messages that mention it or reply to it)."""
 SLACK_NEW_APP = 'https://api.slack.com/apps?new_app=1&manifest_yaml='
 
 
@@ -95,7 +95,9 @@ def setup_steps(name, display_name, app):
     if app == 'telegram':
         return '\n' + TELEGRAM_SETUP.format(display_name=display_name)
     link = slack_link(name, display_name)
-    return f'\nSlack app: the person opens this link, picks their workspace and creates the app:\n{link}' if link else ''
+    return (
+        f'\nSlack app: the person opens this link, picks their workspace and creates the app:\n{link}' if link else ''
+    )
 
 
 def known(name):
@@ -220,7 +222,9 @@ def cmd_manifest(name, display_name):
     """The Slack app's one-click link, and the same manifest as YAML for "Create New App → From a manifest" when a
     chat mangles the long link."""
     if 'slack' not in apps_of(name):
-        sys.exit(f'companion: {name} is not on Slack (`companion connect {name} slack` adds it); only Slack has a manifest')
+        sys.exit(
+            f'companion: {name} is not on Slack (`companion connect {name} slack` adds it); only Slack has a manifest'
+        )
     display_name = display_name or name.replace('-', ' ').title()
     manifest = slack_manifest(name, display_name)
     if not manifest:

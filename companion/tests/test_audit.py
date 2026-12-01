@@ -1,13 +1,13 @@
 """Every task says who started it, how, and who approved it: the hub's audit (publish.card)."""
 
 import pytest
-from bot import errands, inbox, projects, publish, slack, state, t3, tasks
-from bot.state import key
 from conftest import OWNER, ROUTE, receive, set_settings
 from sqlalchemy import Column, Float, MetaData, Table, Text
-from tables import TaskCard
 
+from bot import errands, inbox, projects, publish, slack, state, t3, tasks
+from bot.state import key
 from companion import Companion, engine_for
+from tables import TaskCard
 
 
 @pytest.fixture

@@ -244,7 +244,7 @@ class SignIn:
             return None
         try:
             data = json.loads(self._fernet(label).decrypt(value.encode(), ttl=ttl))
-        except (InvalidToken, ValueError, TypeError):
+        except InvalidToken, ValueError, TypeError:
             return None
         return data if isinstance(data, dict) else None
 

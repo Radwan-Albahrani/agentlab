@@ -2,9 +2,10 @@ import json
 import time
 
 import pytest
-import t3state
 from conftest import load_script, t3_db
 from sqlalchemy import Engine, event
+
+import t3state
 from t3schema import Run, Thread, TurnItem
 
 agent_t3 = load_script('agent-t3')

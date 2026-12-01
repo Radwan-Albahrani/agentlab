@@ -40,10 +40,11 @@ os.environ.update(
     COMPANION_MODE='tag',
 )
 
-from bot import config, jobs, main, publish, routing, slack, state, t3  # noqa: E402, F401  (main: every handler)
-from bot import telegram as tg  # noqa: E402
 from fake_telegram import OWNER_ID, FakeTelegram, message  # noqa: E402
 from test_telegram import FakeStore  # noqa: E402
+
+from bot import config, jobs, main, publish, routing, slack, state, t3  # noqa: E402, F401  (main: every handler)
+from bot import telegram as tg  # noqa: E402
 
 assert str(OWNER_ID) == TG_OWNER
 

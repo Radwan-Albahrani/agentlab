@@ -1,19 +1,28 @@
 import { expect, test } from 'vitest';
-import { CARD } from '../screens/companion/Approvals';
 import { IllegalStateError, Machine } from './machine';
 
-test('a machine moves only along its moves', () => {
-  const m = new Machine<'a' | 'b' | 'c'>('test', { a: ['b'], b: ['c'], c: [] });
-  expect(m.to('a', 'b')).toBe('b');
-  expect(m.can('a', 'c')).toBe(false);
-  expect(() => m.to('a', 'c')).toThrow(IllegalStateError);
-});
+type Job = 'idle' | 'running' | 'done';
 
-test('an approval card is answered once: never done without being handed to the companion first', () => {
-  expect(CARD.to('ready', 'sending')).toBe('sending');
-  expect(CARD.to('sending', 'handed')).toBe('handed');
-  expect(CARD.to('handed', 'done')).toBe('done');
-  expect(CARD.can('ready', 'done')).toBe(false);
-  expect(CARD.can('done', 'sending')).toBe(false); // a decided card has no buttons
-  expect(CARD.to('failed', 'sending')).toBe('sending'); // a failed one can be tried again
+// The Machine behaviour table, the same in host, cli and companion tests (test_host.py, test_updates.py,
+// test_fsm.py): [state, next, what to() returns or throws]. An unknown state throws too, though not an
+// IllegalStateError: the types keep one out.
+const TABLE: [string, Job, string][] = [
+  ['idle', 'running', 'running'],
+  ['running', 'idle', 'idle'],
+  ['idle', 'done', 'IllegalStateError: job: idle -> done'],
+  ['done', 'running', 'IllegalStateError: job: done -> running'],
+  ['lost', 'idle', 'throws'],
+];
+
+function outcome(state: string, next: Job): string {
+  const m = new Machine<Job>('job', { idle: ['running'], running: ['done', 'idle'], done: [] });
+  try {
+    return m.to(state as Job, next);
+  } catch (e) {
+    return e instanceof IllegalStateError ? `IllegalStateError: ${e.message}` : 'throws';
+  }
+}
+
+test.each(TABLE)('the machine behaviour table: %s -> %s', (state, next, expected) => {
+  expect(outcome(state, next)).toBe(expected);
 });

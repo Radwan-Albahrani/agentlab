@@ -3,9 +3,10 @@
 import json
 import os
 
-from bot import asks, chat, config, publish, state
 from conftest import COMPANION_DIR, SLACK_OWNER, TG_OWNER, join_group, on_slack, on_telegram
 from fake_telegram import group, user
+
+from bot import asks, chat, config, publish, state
 
 
 def telegram_sends(fake):

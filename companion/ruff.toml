@@ -1,0 +1,8 @@
+# The repo standard (../ruff.toml) on the companion image's Python (companion/Dockerfile).
+extend = "../ruff.toml"
+target-version = "py315"
+
+# A copy keeps its source's target, the oldest Python that runs it (scripts/archcheck.py checks it).
+[per-file-target-version]
+"t3schema.py" = "py311"  # image/t3schema.py: the agent's Debian python3
+"bot/limits.py" = "py311"  # the source of image/limits.py

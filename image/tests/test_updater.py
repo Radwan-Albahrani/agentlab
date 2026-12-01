@@ -6,6 +6,7 @@ import time
 import pytest
 from conftest import load_script, t3_db, t3_write
 from sqlalchemy import update
+
 from t3schema import Run
 
 updater = load_script('agent-updater')

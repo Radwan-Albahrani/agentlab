@@ -9,9 +9,6 @@ import urllib.error
 from typing import ClassVar
 
 import pytest
-from bot import config
-from bot import telegram as tg
-from bot import telegram_format as fmt
 from fake_telegram import (
     BOT_ID,
     BOT_NAME,
@@ -24,6 +21,10 @@ from fake_telegram import (
     private,
     user,
 )
+
+from bot import config
+from bot import telegram as tg
+from bot import telegram_format as fmt
 
 OWNER = str(OWNER_ID)
 

@@ -95,7 +95,7 @@ def clean(raw: Any) -> list[Finding]:
 def _int(v: Any) -> int | None:
     try:
         return int(v) if v not in (None, '') and int(v) > 0 else None
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 

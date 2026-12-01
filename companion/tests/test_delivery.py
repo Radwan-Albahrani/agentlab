@@ -2,8 +2,9 @@ import json
 import os
 
 import pytest
-from bot import attachments, ledger, machine, outbox, posts, prompts, slack, state
 from conftest import ROUTE, agent_sends, click, receipts
+
+from bot import attachments, ledger, machine, outbox, posts, prompts, slack, state
 
 
 def task_in(channel='C_TECH', thread='300.1', guest=None):

@@ -31,7 +31,7 @@ def load() -> dict[str, Any]:
         try:
             with open(CONFIG, encoding='utf-8') as f:
                 _cache.update(mtime=mtime, data=json.load(f))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return _cache['data']
     return _cache['data']
 

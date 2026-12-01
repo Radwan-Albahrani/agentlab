@@ -18,13 +18,13 @@ from unittest import mock
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+
+from gate import __main__ as gate_main
+from gate import onboarding
 from gate.app import safe_next, serve
 from gate.config import Config, host_of, port_of
 from gate.onboarding import Onboarding
 from gate.tokens import Keys
-
-from gate import __main__ as gate_main
-from gate import onboarding
 
 TEAM, AUD = 'example', 'aud-tag-123'
 ISS = f'https://{TEAM}.cloudflareaccess.com'

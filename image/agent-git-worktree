@@ -64,7 +64,9 @@ def add(args: list[str]) -> int:
     repo = os.getcwd()
     before = worktrees(repo)
     plain = '--no-checkout' not in args
-    made = subprocess.run([GIT, 'worktree', 'add', '--no-checkout', *[a for a in args if a != '--no-checkout']])
+    made = subprocess.run(
+        [GIT, 'worktree', 'add', '--no-checkout', *[a for a in args if a != '--no-checkout']], check=False
+    )
     if made.returncode:
         return made.returncode
     new = sorted(worktrees(repo) - before)
@@ -79,7 +81,7 @@ def add(args: list[str]) -> int:
         except RuntimeError as e:
             print(f'agent-git-worktree: a plain checkout instead of a clone ({e})', file=sys.stderr)
     if plain or cloned:
-        return subprocess.run([GIT, '-C', path, 'reset', '-q', '--hard', 'HEAD']).returncode
+        return subprocess.run([GIT, '-C', path, 'reset', '-q', '--hard', 'HEAD'], check=False).returncode
     return 0
 
 

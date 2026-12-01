@@ -1077,7 +1077,7 @@ def _read_json(box: str, name: str) -> Any:
     try:
         with open(os.path.join(box, name), encoding='utf-8') as fh:
             return json.load(fh)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return []
 
 
