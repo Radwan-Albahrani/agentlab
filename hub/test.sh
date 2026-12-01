@@ -3,11 +3,12 @@
 # Usage: hub/test.sh <command>
 #   check            backend: ruff, mypy, unit tests; web app: types, lint, format, unit tests, production build
 #                    (FIX=1: autofix first)
-#   build [tag]      check, then build agentlab/hub:<tag> (default: test)
+#   build [tag]      build agentlab/hub:<tag> (default: test); check it first with `check`
 #   instance start|stop   a throwaway hub on 127.0.0.1:7189 over the example data (tests/fixtures.py), with fake
 #                    agents, sign-in off (auth.mode "none" + HUB_ALLOW_NONE) and no phone pushes
 #   e2e [url]        Playwright click-through (default: the throwaway hub; SHOTS=<dir> saves screenshots)
-#   all              build, start the throwaway hub, e2e, stop it
+#   browser          build, start the throwaway hub, e2e, stop it (when `check` already ran, e.g. in scripts/check.sh)
+#   all              check, then browser
 set -uo pipefail
 HUB=$(cd "$(dirname "$0")" && pwd)
 TAG=agentlab/hub
@@ -24,13 +25,18 @@ PLAYWRIGHT=mcr.microsoft.com/playwright:v1.64.1-noble
 die() { echo "error: $*" >&2; exit 1; }
 
 cmd_check() {
-  docker run --rm -e FIX="${FIX:-}" -v "${HUB}/..:/repo:ro" -v "${HUB}:/repo/hub" -w /repo/hub "${PY}" sh -c "
+  # the backend's tools live in a virtualenv volume named after exactly what it installs: installed once, reused
+  local key
+  key=$( { echo "${PY} ${RUFF} ${MYPY}"; cat "${HUB}/requirements.txt"; } | sha256sum | cut -c1-12)
+  docker run --rm -e FIX="${FIX:-}" -e MYPY_CACHE_DIR=/env/mypy-cache -e RUFF_CACHE_DIR=/env/ruff-cache \
+    -v "agentlab-check-hub-${key}:/env" -v "${HUB}/..:/repo:ro" -v "${HUB}:/repo/hub" -w /repo/hub "${PY}" sh -c "
     set -eo pipefail
-    pip install --quiet --disable-pip-version-check --root-user-action=ignore --only-binary=:all: \
-      ${RUFF} ${MYPY} -r requirements.txt >/dev/null
+    [ -f /env/ready ] || { python -m venv /env/venv && /env/venv/bin/pip install --quiet --disable-pip-version-check \
+      --only-binary=:all: ${RUFF} ${MYPY} -r requirements.txt >/dev/null && touch /env/ready; }
+    export PATH=/env/venv/bin:\$PATH
     if [ -n \"\$FIX\" ]; then ruff check --fix -q . ; ruff format -q . ; fi
     ruff check --output-format concise . && ruff format --check -q . && echo 'backend: ruff ok'
-    mypy --cache-dir /tmp/mypy
+    mypy
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests 2>&1 | tail -3" || return 1
   # Bun installs (always from the frozen bun.lock: FIX fixes code, never moves dependencies) and runs every tool.
   docker run --rm -e FIX="${FIX:-}" -v "${HUB}/web:/web" -v agentlab-hub-web-modules:/web/node_modules -w /web "${BUN}" sh -c '
@@ -49,7 +55,6 @@ cmd_check() {
 
 # shellcheck disable=SC2120  # the tag is optional: `all` builds the default one
 cmd_build() {
-  cmd_check || return 1
   docker build -q -t "${TAG}:${1:-test}" "${HUB}" >/dev/null || return 1
   docker images "${TAG}:${1:-test}" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
 }
@@ -101,13 +106,18 @@ cmd_e2e() {
   return "${rc}"
 }
 
-cmd_all() {
+cmd_browser() {
   local rc
   cmd_build || die "build failed"
   cmd_instance start || die "the throwaway hub did not start"
   cmd_e2e; rc=$?
   cmd_instance stop >/dev/null
   return "${rc}"
+}
+
+cmd_all() {
+  cmd_check || die "check failed"
+  cmd_browser
 }
 
 cmd=${1:-}; shift || true

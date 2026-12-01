@@ -265,26 +265,22 @@ class Companion:
             _upsert(s, Item, [{**r, 'updated': now} for r in changed])
         self._remember('item:', changed)
 
-    def lines(self, rows: Sequence[LineRow]) -> None:
-        """Upsert changed thread messages of the cases (bot/mirror.py)."""
+    def lines(self, rows: Sequence[LineRow], whole: str | None = None) -> None:
+        """Upsert changed thread messages of the cases (bot/mirror.py). `whole`: these rows are that case's whole
+        conversation (the app gave all of it), so its other stored rows are gone and removed."""
         changed = self._changed('line:', rows)
-        if not changed:
-            return
         now = time.time()
         with self.session() as s:
-            _upsert(s, ThreadLine, [{**r, 'updated': now} for r in changed])
+            if changed:
+                _upsert(s, ThreadLine, [{**r, 'updated': now} for r in changed])
+            if whole is not None:
+                keep = {r['id'] for r in rows}
+                stale = [i for i in s.scalars(select(ThreadLine.id).where(ThreadLine.task == whole)) if i not in keep]
+                if stale:
+                    s.execute(delete(ThreadLine).where(ThreadLine.id.in_(stale)))
+                for i in stale:
+                    self._cards.pop('line:' + i, None)
         self._remember('line:', changed)
-
-    def drop_lines(self, task: str, side: str) -> None:
-        """Forget a case's stored messages of one side (its private ones, once it has no private thread of its own)."""
-        with self.session() as s:
-            gone = s.scalars(
-                select(ThreadLine.id).where(ThreadLine.task == task, ThreadLine.data['side'].as_string() == side)
-            ).all()
-            if gone:
-                s.execute(delete(ThreadLine).where(ThreadLine.id.in_(gone)))
-        for i in gone:
-            self._cards.pop('line:' + i, None)
 
     def polls(self, polls: Sequence[PollRow]) -> None:
         """Upsert changed poll cards: id, task, open and closes as columns, the rest as data."""

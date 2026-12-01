@@ -113,12 +113,78 @@ def body(msg: Json) -> list[Json]:
     return quiet[: MAX_BLOCKS - 2]
 
 
+def _styled(text: str, style: Json) -> str:
+    """One run of rich text with its style as Markdown; spaces stay outside the markers (Markdown needs that)."""
+    if not text.strip():
+        return text
+    lead, core, trail = text[: len(text) - len(text.lstrip())], text.strip(), text[len(text.rstrip()) :]
+    if style.get('code'):
+        return f'{lead}`{core}`{trail}'
+    for key, mark in (('bold', '**'), ('italic', '_'), ('strike', '~~')):
+        if style.get(key):
+            core = f'{mark}{core}{mark}'
+    return lead + core + trail
+
+
+def _inline(elements: list[Json]) -> str:
+    """A rich text section's runs as Markdown: text, links, mentions, channels, emoji."""
+    out = []
+    for e in elements:
+        kind, style = e.get('type'), e.get('style') or {}
+        if kind == 'text':
+            out.append(_styled(e.get('text') or '', style))
+        elif kind == 'link':
+            url = e.get('url') or ''
+            out.append(f'[{_styled(e["text"], style)}]({url})' if e.get('text') else url)
+        elif kind == 'user':
+            out.append('@' + slack.name(e.get('user_id') or ''))
+        elif kind == 'channel':
+            out.append('#' + (slack.channel_name(e.get('channel_id') or '') or e.get('channel_id') or ''))
+        elif kind == 'emoji':
+            out.append(f':{e.get("name")}:')
+        elif kind == 'broadcast':
+            out.append('@' + str(e.get('range') or 'here'))
+        elif kind in ('date', 'usergroup'):
+            out.append(str(e.get('fallback') or e.get('usergroup_id') or ''))
+    return ''.join(out)
+
+
+def rich_markdown(block: Json) -> str:
+    """A rich_text block (how Slack stores what people and apps write: paragraphs, lists, quotes, code) as Markdown."""
+    parts = []
+    for el in block.get('elements') or []:
+        kind = el.get('type')
+        if kind == 'rich_text_section':
+            parts.append(_inline(el.get('elements') or []).strip('\n'))
+        elif kind == 'rich_text_list':
+            pad, start = '  ' * int(el.get('indent') or 0), int(el.get('offset') or 0)
+            items = [
+                pad
+                + ('- ' if el.get('style') != 'ordered' else f'{start + i + 1}. ')
+                + _inline(item.get('elements') or [])
+                for i, item in enumerate(el.get('elements') or [])
+            ]
+            parts.append('\n'.join(items))
+        elif kind == 'rich_text_preformatted':
+            parts.append(
+                '```\n' + ''.join(e.get('text') or e.get('url') or '' for e in el.get('elements') or []) + '\n```'
+            )
+        elif kind == 'rich_text_quote':
+            parts.append('\n'.join('> ' + line for line in _inline(el.get('elements') or []).split('\n')))
+    return '\n\n'.join(p for p in parts if p)
+
+
 def content(msg: Json) -> tuple[str, Literal['markdown', 'slack']]:
     """The message's whole text for the hub, in the markup it was written in: an app's Markdown blocks as Markdown;
     section text, a person's message and grey notes in Slack's markup. Its `text` field is only the notification
-    preview of a long message, so the blocks come first. Mentions read as @Name; links keep their markup."""
+    preview of a long message, so the blocks come first (rich text, how Slack stores what people and apps write, as
+    Markdown). Mentions read as @Name; links keep their markup."""
     blocks = [b for b in msg.get('blocks') or [] if b.get('type') not in ACTING]
-    md = [b.get('text') or '' for b in blocks if b.get('type') == 'markdown']
+    md = [
+        b.get('text') or '' if b.get('type') == 'markdown' else rich_markdown(b)
+        for b in blocks
+        if b.get('type') in ('markdown', 'rich_text')
+    ]
     sections = [(b.get('text') or {}).get('text') or '' for b in blocks if b.get('type') == 'section']
     notes = [
         e.get('text') or ''

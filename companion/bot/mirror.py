@@ -232,11 +232,12 @@ def _publish(task: Task, msgs: list[ThreadMessage], there: str) -> list[LineRow]
     thread with the companion; returns the colleague's thread."""
     lines = [_line(task, task['channel'], there, msg) for msg in msgs if not _skipped(msg)]
     private = _private_thread(task)
-    talk = (chat.replies(*private) or []) if private else []
+    # its replies, not its head (the "You ↔ Leafy about …" header the copy thread already explains)
+    talk = [m for m in chat.replies(*private) or [] if m['ts'] != private[1]] if private else []
     mine = [_line(task, private[0], f'You ↔ {NAME}', m, 'private') for m in talk if private and not _skipped(m)]
-    COMP.lines(lines + mine)
-    if not private:  # no private thread of its own (one-thread case): nothing private is kept for it
-        COMP.drop_lines(key_of(task), 'private')
+    # an app that gives a thread's whole history (Slack) makes these the case's whole conversation, so rows that no
+    # longer belong (an old copy's private rows, a head) go; Telegram's log is capped, so its older rows stay
+    COMP.lines(lines + mine, whole=key_of(task) if chat.knows_deletions(task['channel']) else None)
     return lines
 
 

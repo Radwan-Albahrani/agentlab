@@ -356,3 +356,28 @@ def test_copying_an_old_one_thread_case_again_keeps_it_one_thread_and_keeps_noth
     assert cases.rebuild_copy(case)
     assert case['case']['private']['ts'] == case['case']['copy']['ts']  # still one thread, the new one
     assert not [r for r in hub_lines(case) if r['data']['side'] == 'private']
+
+
+def test_slack_rich_text_reads_as_markdown_whole_not_its_preview(fresh_bot):
+    from bot import slack_mirror  # noqa: PLC0415  (Slack-only module)
+
+    block = {'type': 'rich_text', 'elements': [
+        {'type': 'rich_text_section', 'elements': [
+            {'type': 'text', 'text': "QA is done on Client Pulse. Here's where it stands:"}, {'type': 'text', 'text': '\n\n'},
+            {'type': 'text', 'text': "What's already good", 'style': {'italic': True}}]},
+        {'type': 'rich_text_list', 'style': 'bullet', 'elements': [
+            {'type': 'rich_text_section', 'elements': [{'type': 'text', 'text': 'Brand '},
+                                                       {'type': 'text', 'text': 'colors ', 'style': {'bold': True}},
+                                                       {'type': 'emoji', 'name': 'white_check_mark'}]}]},
+        {'type': 'rich_text_list', 'style': 'ordered', 'elements': [
+            {'type': 'rich_text_section', 'elements': [{'type': 'link', 'url': 'https://p.io', 'text': 'pulse'},
+                                                       {'type': 'text', 'text': ' for '},
+                                                       {'type': 'user', 'user_id': 'U_SALAH'}]}]},
+        {'type': 'rich_text_preformatted', 'elements': [{'type': 'text', 'text': 'x = 1'}]},
+    ]}  # fmt: skip
+    text, markup = slack_mirror.content({'text': 'QA is done on Client Pulse.', 'blocks': [block]})
+    assert markup == 'markdown'
+    assert text == (
+        "QA is done on Client Pulse. Here's where it stands:\n\n_What's already good_\n\n"
+        '- Brand **colors** :white_check_mark:\n\n1. [pulse](https://p.io) for @Salah\n\n```\nx = 1\n```'
+    )

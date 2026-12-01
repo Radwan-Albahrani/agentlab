@@ -34,10 +34,11 @@ Everything runs in pinned containers; only Docker is needed.
 
 ```
 hub/test.sh check            backend ruff, mypy, unit tests; web types, lint, format, unit tests, build (FIX=1 autofixes)
-hub/test.sh build [tag]      check, then build agentlab/hub:<tag> (default: test)
+hub/test.sh build [tag]      build agentlab/hub:<tag> (default: test)
 hub/test.sh instance start   a throwaway hub on 127.0.0.1:7189 over example data (tests/fixtures.py) and fake agents
 hub/test.sh e2e [url] [args] Playwright click-through (SHOTS=<dir> saves screenshots; extra args go to playwright)
-hub/test.sh all              build, start the throwaway hub, e2e, stop it
+hub/test.sh browser          build, start the throwaway hub, e2e, stop it
+hub/test.sh all              check, then browser
 ```
 
 The web app's tooling is native: `bun check` type-checks (TypeScript 7 semantics, every core), `oxlint --type-aware`
