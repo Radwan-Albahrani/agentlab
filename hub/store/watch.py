@@ -20,13 +20,6 @@ def containers() -> dict[str, Any]:
     return read_json(os.path.join(WATCH, 'containers.json'), {})
 
 
-def container_names() -> set[str]:
-    """Containers the page may restart or read logs of (domains.known)."""
-    import domains  # noqa: PLC0415 - domains reads this module
-
-    return {r['name'] for r in containers().get('items') or [] if domains.known(r.get('stack') or 'other')}
-
-
 def events(kinds: Collection[str] | None = None, limit: int = 200) -> list[dict[str, Any]]:
     ev = read_jsonl(os.path.join(WATCH, 'events.jsonl'), 1000)
     return [e for e in ev if not kinds or e.get('kind') in kinds][:limit]

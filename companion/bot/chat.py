@@ -78,7 +78,7 @@ AppId = Literal['slack', 'telegram']
 APP_IDS = cast(tuple[AppId, ...], config.APP_IDS)  # each checked below
 HOME: AppId = APP_IDS[0]
 _transports: dict[str, ModuleType] = {}
-if TYPE_CHECKING:  # the types are Slack's; Telegram's transport provides the same functions (tests/test_telegram.py)
+if TYPE_CHECKING:  # the types are Slack's; Telegram's transport provides the same functions (tests/test_chat_slack.py)
     from . import slack as _t
 else:
     for _app in APP_IDS:

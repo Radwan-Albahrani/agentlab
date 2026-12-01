@@ -1,21 +1,47 @@
-"""Agent readiness: each container's own health check, not just "running"."""
+"""Agent readiness: each container's own health check, not just "running"; and the checks doctor reports (Checks)."""
 
 import json
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal
+from typing import Literal, TypedDict
 
-from . import deploy
+from . import deploy, render
 from .config import AgentCfg, Cluster
 from .util import Failed, run, say
-
-if TYPE_CHECKING:
-    from .doctor import Checks  # doctor imports this module
 
 READY_S = 20 * 60
 MISSING_GRACE_S = 120  # a Coolify rollout removes the old container before it creates the new one
 
 AgentState = Literal['healthy', 'starting', 'unhealthy', 'exited', 'missing']
+Severity = Literal['ok', 'info', 'warning', 'error']  # 'ok' only on a passed check
+
+
+class Check(TypedDict):
+    id: str
+    ok: bool
+    severity: Severity
+    message: str
+    fix: str
+
+
+class Checks:
+    def __init__(self) -> None:
+        self.items: list[Check] = []
+
+    def add(self, cid: str, ok: object, message: str, fix: str = '', severity: Severity = 'error') -> None:
+        self.items.append(
+            {
+                'id': cid,
+                'ok': bool(ok),
+                'severity': 'ok' if ok else severity,
+                'message': message,
+                'fix': '' if ok else fix,
+            }
+        )
+
+    def sudo(self, cid: str, what: str) -> None:
+        """A check this user may not see (root-only files, nft, the Docker socket): a warning, not a failure."""
+        self.add(cid, False, f'not checked without root: {what}', 'run `sudo agentctl doctor` to include it', 'warning')
 
 
 def state(cfg: Cluster, agent: AgentCfg) -> tuple[AgentState, str]:
@@ -88,9 +114,7 @@ def core_state(cfg: Cluster, service: str) -> tuple[str, str]:
     return health or 'running', ''
 
 
-def core_checks(cfg: Cluster, c: 'Checks') -> None:
-    from . import render  # noqa: PLC0415 - render imports this module's neighbours
-
+def core_checks(cfg: Cluster, c: Checks) -> None:
     for service in render.core(cfg)['services']:
         s, detail = core_state(cfg, service)
         ok = s in ('running', 'healthy')
@@ -103,7 +127,7 @@ def core_checks(cfg: Cluster, c: 'Checks') -> None:
         )
 
 
-def checks(cfg: Cluster, c: 'Checks') -> None:
+def checks(cfg: Cluster, c: Checks) -> None:
     for a in cfg['agents']:
         s, detail = state(cfg, a)
         if s == 'healthy':

@@ -9,7 +9,7 @@ import tomllib
 from collections.abc import Callable
 from typing import Literal, TypedDict
 
-from . import apply, cloudflare, config, doctor, init, install, secret
+from . import apply, cloudflare, config, doctor, init, install, secret, wslhost
 from .config import Cluster
 from .util import OUT, Failed, Needs, Plan, run, say, write_if_changed
 
@@ -117,7 +117,7 @@ def facts() -> Facts:
         'name': machine_name(),
         'tailnet': tailnet_name(),
         'kvm': os.path.exists('/dev/kvm'),
-        'wsl': doctor._wsl(),
+        'wsl': wslhost.is_wsl(),
     }
 
 

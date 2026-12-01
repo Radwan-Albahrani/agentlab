@@ -1,11 +1,13 @@
-"""The owner's decision buttons on a task's cards, wrapped for chat.on_action. Its own module, importing nothing that
-imports back, because posts.py and errands.py register their buttons with it while they load."""
+"""The owner's decision buttons on a task's cards: wrapped for chat.on_action, and taken off once decided. Its own
+module, importing nothing that imports back, because posts.py and errands.py register their buttons with it while they
+load."""
 
 from collections.abc import Callable
 
-from .config import is_owner
-from .shapes import Action
-from .state import key, lock, state
+from . import cases, chat
+from .config import is_owner, log
+from .shapes import Action, Item, Task
+from .state import key, key_of, lock, state
 
 
 def owner_action(handler: Callable[..., None], locked: bool = True, card: bool = False) -> Callable[[Action], None]:
@@ -29,3 +31,16 @@ def owner_action(handler: Callable[..., None], locked: bool = True, card: bool =
             handler(*args)
 
     return run
+
+
+def update_card(task: Task, it: Item, card: str, text: str, line: str) -> bool:
+    """Rewrite the owner's card without its buttons. chat.update returns False when the app refuses (it doesn't raise):
+    then the card still shows its buttons, so log it and tell the owner where they decide."""
+    if chat.update(it['card']['ch'], card, text, md=it['md'], note=line):
+        return True
+    log('could not update the card', key_of(task), it['id'], chat.last_error() or '')
+    chat.note_only(
+        *cases.owner_place(task),
+        f":warning: Couldn't update the card above, so its buttons are still there. {line}"[:300],
+    )
+    return False

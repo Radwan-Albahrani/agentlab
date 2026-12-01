@@ -812,6 +812,75 @@ class Setup:
             if r.get('comment') == self.name:
                 self.write(f'remove the private route for {r["hostname"]}', 'DELETE', f'{path}/{r["id"]}')
 
+    def gateway_rules(self) -> gateway.Seen:
+        """Make agentlab's Gateway rules match gateway.wanted, ahead of every other rule."""
+        path = f'/accounts/{self.account}/gateway/rules'
+        try:
+            rules = self.api.call('GET', path) or []
+        except ApiError as e:
+            if e.status not in (401, 403):
+                raise
+            raise Needs(f'the token may not read Gateway rules: add "{PERMISSIONS["devices"]}"') from None
+        ours = {r.get('name'): r for r in rules if self.is_ours(r)}
+        theirs = [r for r in rules if r.get('name') not in ours]
+        specs = gateway.wanted(self.cfg)
+        slots, moves = gateway.places(theirs, len(specs))
+        for r, to in moves:
+            self.write(
+                f'move your network rule "{r.get("name")}" from precedence {r["precedence"]} to {to}, so agentlab\'s '
+                'rules can go first (its order among your rules and everything else about it stay the same)',
+                'PUT',
+                f'{path}/{r["id"]}',
+                {**{k: r[k] for k in gateway.RULE_FIELDS if k in r and r[k] is not None}, 'precedence': to},
+            )
+        keep: set[str] = set()
+        bodies: list[tuple[gateway.Rule, str]] = []
+        for n, (suffix, filters, action, traffic, identity) in enumerate(specs):
+            name = self.named(suffix)
+            keep.add(name)
+            spec: gateway.RuleSpec = {'filters': filters, 'action': action, 'traffic': traffic, 'identity': identity}
+            body: gateway.Rule = {
+                'name': name,
+                'description': f'made by agentlab ({gateway.stamp(spec)}); agentctl cloudflare setup keeps it in step',
+                'enabled': True,
+                'precedence': slots[n],
+                **spec,
+            }
+            bodies.append((body, "agentlab's people reach agentlab, ahead of the account's own rules"))
+        stale = [r for r in ours.values() if r.get('name') not in keep]
+        # A precedence is held by one rule at a time: a rule that moves is removed first and added back in order;
+        # one that only changes what it matches is updated in place, so it never lapses.
+        moved = [b for b, _ in bodies if b['name'] in ours and ours[b['name']].get('precedence') != b['precedence']]
+        for r in stale + [ours[b['name']] for b in moved]:
+            self.write(f'remove the Gateway rule "{r["name"]}"', 'DELETE', f'{path}/{r["id"]}')
+        for body, what in bodies:
+            have = None if body in moved else ours.get(body['name'])
+            stamped = have is not None and gateway.stamp(gateway.spec_of(body)) in str(have.get('description', ''))
+            try:
+                if have is None:
+                    self.write(f'add the Gateway rule "{body["name"]}": {what}', 'POST', path, body)
+                elif not stamped or not have.get('enabled'):
+                    self.write(f'update the Gateway rule "{body["name"]}": {what}', 'PUT', f'{path}/{have["id"]}', body)
+            except Failed as e:
+                warn(f'Cloudflare refused the Gateway rule "{body["name"]}" ({e}); run setup again, or report it')
+        return {'rules': len(theirs)}
+
+    def is_ours(self, rule: Json) -> bool:
+        """A Gateway rule agentlab made for this cluster (by its name)."""
+        name = str(rule.get('name', ''))
+        return name == self.name or name.startswith(self.name + ' ')
+
+    def drop_gateway_rules(self) -> None:
+        """No client in front any more: agentlab's Gateway rules go; nobody else's are touched."""
+        path = f'/accounts/{self.account}/gateway/rules'
+        try:
+            rules = self.api.call('GET', path) or []
+        except Failed:
+            return
+        for r in rules:
+            if self.is_ours(r):
+                self.write(f'remove the Gateway rule "{r["name"]}"', 'DELETE', f'{path}/{r["id"]}')
+
     def current_ingress(self, tunnel: str) -> IngressState:
         """'private' (404-only, warp-routing on), 'public' (hostnames on the tunnel), or '' (no tunnel/config yet)."""
         if tunnel.startswith('<'):
@@ -1066,10 +1135,10 @@ def setup(cfg: Cluster, plan: Plan, config_path: str, opener: Opener | None = No
         auth['audience'], port_443 = people_app.aud or auth['audience'], people_app.port_443
         if private:
             s.enrollment(s.people_policy())
-            seen = gateway.ensure(s)
+            seen = s.gateway_rules()
             say(f"  Gateway: agentlab's rule sits ahead of the account's {seen['rules']} own")
         else:
-            gateway.drop(s)
+            s.drop_gateway_rules()
         found[('auth.cloudflare', 'team')] = auth['team']
         found[('auth.cloudflare', 'audience')] = auth['audience']
     if tunneled:
@@ -1165,7 +1234,7 @@ def sync_people(cfg: Cluster, plan: Plan, opener: Opener | None = None) -> None:
         s.people_policy()
         if config.private_network(cfg):
             try:
-                gateway.ensure(s)
+                s.gateway_rules()
             except Failed as e:  # an apply or update never stops here; `cloudflare setup` shows the details
                 warn(f'Gateway rules not updated: {e}')
 

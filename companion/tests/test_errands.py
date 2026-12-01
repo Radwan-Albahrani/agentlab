@@ -3,8 +3,10 @@ import os
 import secrets
 
 from conftest import OWNER, agent_sends, click, receipts, to_salah
+from sqlalchemy import select
 
-from bot import chat, errands, gate, ledger, publish
+from bot import chat, config, errands, gate, ledger, publish, state
+from tables import Decision
 
 
 def test_an_approval_request_shows_the_files_and_waits(errand, fresh_bot):
@@ -131,3 +133,13 @@ def test_a_card_that_keeps_its_buttons_is_not_silent(errand, fresh_bot, monkeypa
     click(fresh_bot, 'errand_approve')
     assert followed  # the decision itself still goes through
     assert any("Couldn't update the card" in json.dumps(m) and m['channel'] == 'D_OWNER' for m in fresh_bot.messages)
+
+
+def test_the_beat_publishes_what_waits_on_the_owner_for_the_hub(errand):
+    t, _, _ = errand
+    agent_sends(t, {'type': 'approval', 'action': 'Give Salah access', 'details': 'x', 'reply': 'Done'})
+    publish._last = 0.0
+    publish.tick()
+    with config.COMP.session() as s:
+        rows = s.scalars(select(Decision)).all()
+    assert [(r.kind, r.state, r.data['task']) for r in rows] == [('approval', 'waiting', state.key_of(t))]

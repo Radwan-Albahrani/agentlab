@@ -9,7 +9,7 @@ import subprocess
 from collections.abc import Collection
 from typing import TypedDict
 
-from . import cloudflare, config, deploy, disks, health, hostsfile, images, install, render, template, wslhost
+from . import cloudflare, config, convert, deploy, disks, health, hostsfile, images, install, render, template, wslhost
 from .config import AgentCfg, Cluster, CompanionCfg
 from .util import (
     AGENT_UID,
@@ -360,10 +360,9 @@ def apply(
     existing = [a for a in cfg['agents'] if os.path.isdir(f'{a["path"]}/home')] if first else []
     folders(cfg, plan)
     if not dry and cfg.get('seed'):
-        from .companions import persist_seeds  # noqa: PLC0415 - companions imports this module
-
-        persist_seeds(cfg)
-    disks.ensure(cfg, plan)
+        config.persist_seeds(cfg)
+    for u in disks.ensure(cfg, plan):
+        convert.start(cfg, u, plan)  # in the background: it stops nothing until its agents are idle
     for a in cfg['agents']:
         agent_files(cfg, a, plan)
     core_files(cfg, plan)

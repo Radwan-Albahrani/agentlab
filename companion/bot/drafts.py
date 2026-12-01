@@ -23,15 +23,20 @@ VIDEOS = ('.mp4', '.mov', '.webm')
 MAX_MB = 200  # Slack takes up to 1 GB; a weekly update's video is 20-50 MB, so anything near this is a mistake
 
 
+def text_of(d: str) -> str:
+    """The draft folder `d`'s update.md without its image lines."""
+    with open(os.path.join(d, 'update.md'), encoding='utf-8') as f:
+        text = f.read()
+    return re.sub(r'\n{3,}', '\n\n', IMAGE_REF.sub('', text)).strip()
+
+
 def _files(d: str, meta: Json) -> tuple[str, list[str]]:
-    """update.md without image lines, and the attachments: ready.json's "images" as given, else any videos then images."""
+    """text_of(d), and the attachments: ready.json's "images" as given, else any videos then images."""
     videos = sorted(f for f in os.listdir(d) if f.lower().endswith(VIDEOS))
     imgs = meta.get('images') or videos + sorted(
         f for f in os.listdir(d) if f.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.webp'))
     )
-    with open(os.path.join(d, 'update.md'), encoding='utf-8') as f:
-        text = f.read()
-    text = re.sub(r'\n{3,}', '\n\n', IMAGE_REF.sub('', text)).strip()
+    text = text_of(d)
     return text, [os.path.join(d, f) for f in imgs if os.path.isfile(os.path.join(d, f))]
 
 
@@ -294,7 +299,7 @@ def _finish_edit(st: Draft, key: str, btn: str, updating: bool) -> None:
         chat.update(st['dm'], btn, 'Kept', note=f':no_entry_sign: Kept the post as it was (revision {st["revision"]}).')
         save()
         return
-    text_md, _ = _files(os.path.join(DRAFTS, key), {'images': []})
+    text_md = text_of(os.path.join(DRAFTS, key))
     try:
         channel = _edit(st, text_md)
     except Exception as e:  # still editing: the owner can tap again

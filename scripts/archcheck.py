@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Every repo-level rule about the Python sources, in one table (RULES), checked over each part's import graph.
 
-A new rule is a row here, with its reason; nothing else checks the sources' structure. Stdlib only.
+A new rule is a row here, with its reason; nothing else checks the sources' structure. One rule has no row, as it has
+no exceptions: no module uses another first-party module's private (_underscored) names; a name another module needs is
+public. Stdlib only.
 Usage: archcheck.py                 check every rule (scripts/check.sh lint)
        archcheck.py copies [--fix]  only the copies; --fix copies each source over its copy (FIX=1 scripts/check.sh)
        archcheck.py scripts         the Python scripts without .py (found by their shebang), for ruff"""
@@ -48,6 +50,16 @@ class Cycle(NamedTuple):
     why: str
 
 
+class Late(NamedTuple):
+    """`src` imports `dst` inside a function; any other first-party import in a function fails, and so does this row
+    once the import is gone."""
+
+    part: str
+    src: str
+    dst: str
+    why: str
+
+
 class Forbid(NamedTuple):
     """Modules matching `src` import no first-party module matching `dst` (fnmatch patterns on module names)."""
 
@@ -63,6 +75,15 @@ class Only(NamedTuple):
     part: str
     src: tuple[str, ...]
     allowed: tuple[str, ...]
+    why: str
+
+
+class OnlyFrom(NamedTuple):
+    """No first-party module imports `dst` but those matching `src`."""
+
+    part: str
+    dst: str
+    src: tuple[str, ...]
     why: str
 
 
@@ -82,7 +103,7 @@ class OnlyIn(NamedTuple):
     why: str
 
 
-Rule = Copy | Cycle | Forbid | Only | StdlibOnly | OnlyIn
+Rule = Copy | Cycle | Late | Forbid | Only | OnlyFrom | StdlibOnly | OnlyIn
 
 T3SCHEMA = ('image/t3schema.py', 'companion/t3schema.py', 'hub/notify/t3schema.py')
 LIMITS = ('companion/bot/limits.py', 'image/limits.py', 'hub/notify/limits.py')
@@ -94,19 +115,38 @@ RULES: tuple[Rule, ...] = (
     Copy('companion/bot/limits.py', 'image/limits.py', 'the agent reads the usage limits the companion reads'),
     Copy('companion/bot/limits.py', 'hub/notify/limits.py', 'the hub reads the usage limits the companion reads'),
     Copy('host/fsm.py', 'cli/agentlab/fsm.py', 'the same Machine; the host programs and agentctl ship apart'),
-    Cycle('companion', frozenset({'bot.errands', 'bot.tasks', 'bot.posts'}), 'errands start tasks that post'),
-    Cycle('cli', frozenset({'agentlab.convert', 'agentlab.disks'}), 'a disk conversion and its disk checks'),
-    Cycle('cli', frozenset({'agentlab.cloudflare', 'agentlab.gateway'}), 'the gateway and its Cloudflare tunnel'),
-    Cycle(
-        'cli',
-        frozenset({'agentlab.apply', 'agentlab.companions', 'agentlab.doctor', 'agentlab.health', 'agentlab.update'}),
-        'apply, update and doctor share their health checks',
+    # No Cycle rows: every part's imports are acyclic, and a new cycle fails.
+    Late('companion', 'bot.mirror', 'bot.slack_mirror', 'Slack only: it imports the Slack transport'),
+    Only(
+        'companion',
+        ('bot.chat', 'bot.slack', 'bot.telegram'),
+        (
+            'bot.chat',
+            'bot.slack',
+            'bot.telegram',
+            'bot.telegram_format',
+            'bot.config',
+            'bot.shapes',
+            'bot.text',
+            'bot.when',
+        ),
+        'the chat apps carry messages for the services above them and know none of them',
     ),
-    Cycle(
-        'hub',
-        frozenset({'domains', 'store', 'store.companions', 'store.jobs', 'store.secrets', 'store.watch'}),
-        "store.watch reads the agents' domains, which import the store package, whose __init__ imports every store",
+    Forbid(
+        'companion',
+        ('bot.tasks',),
+        ('bot.errands', 'bot.requests', 'bot.inbox', 'bot.routing', 'bot.asks', 'bot.decisions', 'bot.publish'),
+        'a task runs a turn; what starts tasks or hangs on their end (errands: tasks.on_turn_end) sits above it',
     ),
+    OnlyFrom(
+        'companion',
+        'bot.publish',
+        ('bot.asks', 'bot.main'),
+        'publish reads every service for the hub, so only the start-up and the hub asks it serves import it',
+    ),
+    Forbid('hub', ('actions',), ('screens',), "the page's actions don't read its screens: rules live below both"),
+    Forbid('cli', ('agentlab.gateway',), ('agentlab.cloudflare',), 'gateway plans the rules; cloudflare writes them'),
+    Forbid('cli', ('agentlab.disks',), ('agentlab.convert',), 'apply starts the conversions disks.ensure names'),
     Forbid(
         'companion',
         ('tables', 't3schema', 'companion', 'reviewer', 'reviewer.*'),
@@ -233,21 +273,45 @@ def modules(repo: Path, part: str) -> list[Module]:
     return list(found.values())
 
 
-def imports(mod: Module, names: dict[Path, set[str]]) -> tuple[set[str], set[str]]:
-    """(first-party modules, other top-level names) `mod` imports, anywhere in it (functions, TYPE_CHECKING)."""
+class Imports(NamedTuple):
+    first: set[str]  # first-party modules imported anywhere (functions, TYPE_CHECKING)
+    other: set[str]  # top-level names of everything else imported
+    late: set[str]  # first-party modules imported inside a function
+    private: set[str]  # 'module._name' of another first-party module used here
+
+
+def is_private(name: str) -> bool:
+    return name.startswith('_') and not name.startswith('__')
+
+
+def imports(mod: Module, names: dict[Path, set[str]]) -> Imports:
+    """What `mod` imports, and the private names of other first-party modules it reaches into."""
     tree = ast.parse(mod.path.read_bytes(), str(mod.path))
     own = names[mod.root]
     others = [n for r, n in names.items() if r != mod.root]
-    first: set[str] = set()
-    third: set[str] = set()
+    known = own.union(*others)
+    found = Imports(set(), set(), set(), set())
+    in_function = {
+        id(n)
+        for f in ast.walk(tree)
+        if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef)
+        for n in ast.walk(f)
+        if isinstance(n, ast.Import | ast.ImportFrom)
+    }
+    bound: dict[str, str] = {}  # a local name -> the first-party module it is
 
     def resolve(dotted: str) -> str | None:  # the longest first-party module `dotted` names
-        for known in (own, *others):
+        for group in (own, *others):
             parts = dotted.split('.')
             for i in range(len(parts), 0, -1):
-                if '.'.join(parts[:i]) in known:
+                if '.'.join(parts[:i]) in group:
                     return '.'.join(parts[:i])
         return None
+
+    def add(node: ast.Import | ast.ImportFrom, target: str) -> None:
+        found.first.add(target)
+        if id(node) in in_function:
+            found.late.add(target)
 
     is_package = mod.path.name == '__init__.py'
     for node in ast.walk(tree):
@@ -255,9 +319,12 @@ def imports(mod: Module, names: dict[Path, set[str]]) -> tuple[set[str], set[str
             for alias in node.names:
                 target = resolve(alias.name)
                 if target:
-                    first.add(target)
+                    add(node, target)
+                    module = alias.name if alias.asname else alias.name.split('.')[0]
+                    if module in known:
+                        bound[alias.asname or module] = module
                 else:
-                    third.add(alias.name.split('.')[0])
+                    found.other.add(alias.name.split('.')[0])
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 base = mod.name.split('.') if is_package else mod.name.split('.')[:-1]
@@ -266,27 +333,33 @@ def imports(mod: Module, names: dict[Path, set[str]]) -> tuple[set[str], set[str
             else:
                 full = node.module or ''
             for alias in node.names:
-                target = resolve(f'{full}.{alias.name}') if full else resolve(alias.name)
-                target = target or resolve(full)
+                dotted = f'{full}.{alias.name}' if full else alias.name
+                target = resolve(dotted) or resolve(full)
                 if target:
-                    first.add(target)
+                    add(node, target)
+                    if dotted in known:
+                        bound[alias.asname or alias.name] = dotted
+                    elif is_private(alias.name) and target != mod.name:
+                        found.private.add(f'{target}.{alias.name}')
                 elif not node.level:
-                    third.add(full.split('.')[0])
-    first.discard(mod.name)
-    return first, third
+                    found.other.add(full.split('.')[0])
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and is_private(node.attr):
+            target = bound.get(node.value.id)
+            if target and target != mod.name:
+                found.private.add(f'{target}.{node.attr}')
+    found.first.discard(mod.name)
+    found.late.discard(mod.name)
+    return found
 
 
-def graph(repo: Path, part: str) -> tuple[list[Module], dict[str, set[str]], dict[str, set[str]]]:
-    """A part's modules, their first-party imports and their other imports (top-level names)."""
+def graph(repo: Path, part: str) -> tuple[list[Module], dict[str, Imports]]:
+    """A part's modules and what each imports."""
     mods = modules(repo, part)
     names: dict[Path, set[str]] = {repo / r: set() for r in PARTS[part]}
     for m in mods:
         names[m.root].add(m.name)
-    edges: dict[str, set[str]] = {}
-    other: dict[str, set[str]] = {}
-    for m in mods:
-        edges[m.name], other[m.name] = imports(m, names)
-    return mods, edges, other
+    return mods, {m.name: imports(m, names) for m in mods}
 
 
 def cycles(edges: dict[str, set[str]]) -> list[frozenset[str]]:
@@ -364,15 +437,22 @@ def check_copies(repo: Path, fix: bool = False) -> list[str]:
 def check(repo: Path) -> list[str]:
     problems = check_copies(repo)
     graphs = {part: graph(repo, part) for part in PARTS}
-    for part, (mods, edges, other) in graphs.items():
+    for part, (mods, found) in graphs.items():
+        edges = {name: f.first for name, f in found.items()}
         allowed = {r.modules for r in RULES if isinstance(r, Cycle) and r.part == part}
-        found = set(cycles(edges))
-        problems += [f'{part}: new import cycle {sorted(c)}' for c in found - allowed]
-        problems += [f'{part}: listed cycle {sorted(c)} no longer exists: remove its row' for c in allowed - found]
+        groups = set(cycles(edges))
+        problems += [f'{part}: new import cycle {sorted(c)}' for c in groups - allowed]
+        problems += [f'{part}: listed cycle {sorted(c)} no longer exists: remove its row' for c in allowed - groups]
+        problems += late_imports(part, found)
+        for name, f in found.items():
+            problems += [f"{part}: {name} uses {p}, another module's private name" for p in sorted(f.private)]
         for rule in RULES:
             if isinstance(rule, Forbid | Only | StdlibOnly) and rule.part == part:
-                problems += broken(rule, mods, edges, other)
-    texts = {m.path: m.path.read_text() for _, (mods, _, _) in graphs.items() for m in mods}
+                problems += broken(rule, mods, found)
+            elif isinstance(rule, OnlyFrom) and rule.part == part:
+                users = sorted(n for n, f in found.items() if rule.dst in f.first and not matches(n, rule.src))
+                problems += [f'{part}: {n} imports {rule.dst} ({rule.why})' for n in users]
+    texts = {m.path: m.path.read_text() for _, (mods, _) in graphs.items() for m in mods}
     for rule in RULES:
         if isinstance(rule, OnlyIn):
             for path, text in texts.items():
@@ -382,19 +462,35 @@ def check(repo: Path) -> list[str]:
     return problems
 
 
-def broken(
-    rule: Forbid | Only | StdlibOnly, mods: list[Module], edges: dict[str, set[str]], other: dict[str, set[str]]
-) -> list[str]:
+def late_imports(part: str, found: dict[str, Imports]) -> list[str]:
+    """Every first-party import inside a function has a Late row, and every Late row is still needed."""
+    rows = [r for r in RULES if isinstance(r, Late) and r.part == part]
+    used: set[Late] = set()
+    problems = []
+    for name, f in found.items():
+        for target in sorted(f.late):
+            row = next((r for r in rows if r.src == name and r.dst == target), None)
+            if row:
+                used.add(row)
+            else:
+                problems.append(f'{part}: {name} imports {target} inside a function: import it at the top')
+    problems += [
+        f'{part}: late import {r.src} -> {r.dst} no longer exists: remove its row' for r in rows if r not in used
+    ]
+    return problems
+
+
+def broken(rule: Forbid | Only | StdlibOnly, mods: list[Module], found: dict[str, Imports]) -> list[str]:
     problems = []
     for m in mods:
         if not matches(m.name, rule.src):
             continue
         if isinstance(rule, Forbid):
-            bad = sorted(t for t in edges[m.name] if matches(t, rule.dst))
+            bad = sorted(t for t in found[m.name].first if matches(t, rule.dst))
         elif isinstance(rule, Only):
-            bad = sorted(t for t in edges[m.name] if not matches(t, rule.allowed))
+            bad = sorted(t for t in found[m.name].first if not matches(t, rule.allowed))
         else:
-            bad = sorted(t for t in other[m.name] if t not in sys.stdlib_module_names)
+            bad = sorted(t for t in found[m.name].other if t not in sys.stdlib_module_names)
         if bad:
             problems.append(f'{rule.part}: {m.name} imports {", ".join(bad)} ({rule.why})')
     return problems

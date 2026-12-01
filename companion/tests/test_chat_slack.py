@@ -11,6 +11,7 @@ from conftest import COMPANION_DIR, OWNER, receive
 from test_settings import Granted
 
 from bot import asks, chat, config, drafts, posts, prompts, publish, requests, routing, slack, t3, tasks
+from bot import telegram as tg
 
 BOT = os.path.dirname(os.path.dirname(__file__)) + '/bot'
 SLACK_ONLY = {'slack.py', 'slack_mirror.py', 'requests.py', 'errands.py', 'chat.py'}
@@ -36,15 +37,52 @@ def test_shared_modules_never_touch_slack_itself():
         assert not BLOCK_KIT.search(src), name
 
 
-def test_slack_implements_everything_chat_calls():
+def called_by_chat() -> set[str]:
+    """The transport functions chat.py calls."""
     with open(f'{BOT}/chat.py') as f:
         called = set(re.findall(r'\b(?:_t|t|_on\([^()]*\))\.(\w+)', f.read()))
-    called |= {'channel_ref', 'last_error', 'permalink', 'check_setup', 'replay'}  # optional ones (getattr)
+    return called - {'APP', 'ACTS_AS_OWNER', 'HISTORY', 'KNOWS_DELETIONS'}
+
+
+def test_slack_implements_everything_chat_calls():
+    called = called_by_chat() | {
+        'channel_ref',
+        'last_error',
+        'permalink',
+        'check_setup',
+        'replay',
+    }  # optional (getattr)
     assert {'post', 'upload', 'replies', 'on_change', 'thread_messages'} <= called
-    for name in called - {'APP', 'ACTS_AS_OWNER', 'HISTORY', 'KNOWS_DELETIONS'}:
+    for name in called:
         assert callable(getattr(slack, name)), name
     assert (slack.APP, slack.HISTORY, slack.ACTS_AS_OWNER, slack.KNOWS_DELETIONS) == ('Slack', True, True, True)
     assert chat.APP_IDS == config.APP_IDS == ('slack',) and chat.APP == 'Slack' and chat.slack_module() is slack
+
+
+def shape(fn) -> list[tuple[str, inspect._ParameterKind, bool]]:
+    """What a caller relies on: each parameter's kind and whether it has a default, and the names of those chat may
+    pass by keyword (keyword-only or optional; required positional ones go by position)."""
+    return [
+        (p.name if p.kind is p.KEYWORD_ONLY or p.default is not p.empty else '', p.kind, p.default is not p.empty)
+        for p in inspect.signature(fn).parameters.values()
+    ]
+
+
+def test_telegram_implements_what_chat_calls_with_slacks_parameters():
+    called = called_by_chat()
+    assert {'post', 'upload', 'replies', 'on_change', 'thread_messages'} <= called
+    differ = []
+    for name in sorted(called):
+        theirs, ours = getattr(slack, name, None), getattr(tg, name, None)
+        assert callable(ours), name
+        if not callable(theirs):
+            continue
+        got, want = shape(ours), shape(theirs)
+        extra = want[len(got) :]  # Slack's own optional extras, for Slack-only code (permalink's client)
+        if got != want[: len(got)] or not all(has_default for _, _, has_default in extra):
+            differ.append((name, got, want))
+    assert not differ
+    assert chat.APP_IDS == ('slack',)  # the Telegram transport is imported here, not run
 
 
 def test_slack_transport_methods_take_their_options_by_keyword():

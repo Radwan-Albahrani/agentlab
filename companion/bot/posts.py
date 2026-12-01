@@ -3,7 +3,7 @@ owner unless they go to the task's own channel or review is off. Each preview ca
 
 from datetime import datetime
 
-from . import attachments, buttons, cases, chat, errands, ledger, machine, polls
+from . import attachments, buttons, cases, chat, ledger, machine, polls
 from .config import COMP, NAME, log
 from .shapes import Item, Json, PollSpec, Post, Task
 from .state import key_of
@@ -207,7 +207,7 @@ def decide(task: Task, k: str, send_it: bool, card: str) -> None:
         if post.get('edit')
         else (':white_check_mark: Posting' if send_it else ':no_entry_sign: Not posted')
     ) + f' at {say()}'
-    errands.update_card(task, it, card, line, line)
+    buttons.update_card(task, it, card, line, line)
     if send_it:
         ledger.move(task, it, 'approved')
         send(task, it)

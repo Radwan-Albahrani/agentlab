@@ -1,32 +1,13 @@
 """Companions: <data>/state/companions.json is the source of truth; cluster.toml [[companions]] only seeds it once."""
 
 import datetime
-import json
 import os
 import shutil
 from collections.abc import Sequence
 
 from . import apply, config, deploy, render
-from .config import Cluster, CompanionState
-from .util import Failed, Needs, Plan, need_root, say, stamp, write_if_changed
-
-
-def save_state(data: str, state: CompanionState) -> None:
-    path = config.state_file(data)
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    write_if_changed(path, json.dumps(state, indent=1) + '\n', mode=0o600)
-
-
-def persist_seeds(cfg: Cluster) -> None:
-    """Record the cluster.toml companions this apply takes over (call only when really applying)."""
-    if not cfg.get('seed'):
-        return
-    state = config.load_state(cfg['data'])
-    for c in cfg['companions']:
-        if c['name'] in cfg['seed']:
-            state['companions'].append({**c, 'created_at': stamp(utc=True)})
-    state['seeded'] = sorted(set(state['seeded']) | set(cfg['seed']))
-    save_state(cfg['data'], state)
+from .config import Cluster
+from .util import Failed, Needs, Plan, need_root, say, stamp
 
 
 def create(
@@ -51,7 +32,7 @@ def create(
         raise Failed(
             f'{agent_id} already has {len(mine)} companions (the limit is {policy["max_per_agent"]}); remove one first'
         )
-    persist_seeds(cfg)
+    config.persist_seeds(cfg)
     state = config.load_state(cfg['data'])
     state['companions'].append(
         {
@@ -62,7 +43,7 @@ def create(
             'created_at': stamp(utc=True),
         }
     )
-    save_state(cfg['data'], state)
+    config.save_state(cfg['data'], state)
     apply.apply(config.load(config_path), config_path, only={f'agentlab-companion-{name}'})
     say(f'companion {name} created for {agent_id} on {", ".join(checked)}')
     return {'companion': name, 'agent': agent_id}
@@ -95,14 +76,14 @@ def _change_apps(config_path: str, agent_id: str, name: str, app: str, add: bool
         apps = config.companion_apps([*have, app] if add else [a for a in have if a != app])
     except ValueError as e:
         raise Failed(str(e)) from None
-    persist_seeds(cfg)
+    config.persist_seeds(cfg)
     state = config.load_state(cfg['data'])
     for entry in state['companions']:
         if entry.get('name') == name:
             entry['apps'] = apps
             entry.pop('app', None)
             entry.pop('kind', None)
-    save_state(cfg['data'], state)
+    config.save_state(cfg['data'], state)
     apply.apply(config.load(config_path), config_path, only={f'agentlab-companion-{name}'})
     say(f'companion {name} now runs on {", ".join(apps)}')
     return {'companion': name, 'agent': agent_id, 'apps': ','.join(apps)}
@@ -115,12 +96,12 @@ def remove(config_path: str, agent_id: str, name: str) -> dict[str, str]:
     comp = next((c for c in cfg['companions'] if c['name'] == name), None)
     if not comp or comp['agent'] != agent_id:
         raise Failed(f'{agent_id} has no companion {name}')
-    persist_seeds(cfg)
+    config.persist_seeds(cfg)
     plan = Plan(False)
     deploy.remove(cfg, f'agentlab-companion-{name}', plan)
     state = config.load_state(cfg['data'])
     state['companions'] = [e for e in state['companions'] if e.get('name') != name]
-    save_state(cfg['data'], state)
+    config.save_state(cfg['data'], state)
     src = f'{cfg["data"]}/companions/{name}'
     if os.path.isdir(src):
         base = f'{cfg["data"]}/companions/.removed/{name}-{datetime.date.today().isoformat()}'

@@ -582,8 +582,8 @@ class Screens(unittest.TestCase):
         services = screens.services()
         self.assertEqual([d['profile'] for d in services['domains']], ['admin', 'sara', 'lab'])
         self.assertEqual([s['id'] for s in services['other']], ['agentlab-core', 'media'])
-        self.assertIn('media-jellyfin-1', store.watch.container_names())
-        self.assertNotIn('stray-1', store.watch.container_names())
+        self.assertIn('media-jellyfin-1', domains.container_names())
+        self.assertNotIn('stray-1', domains.container_names())
         self.assertNotIn('media', [s['id'] for s in store.stacks.stacks()])
 
     def test_storage_per_person_disk(self) -> None:

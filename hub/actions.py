@@ -5,9 +5,9 @@ from collections.abc import Callable
 
 import cluster
 import display
+import domains
 import notify
 import scope
-import screens
 import store
 from shapes import Json
 
@@ -78,7 +78,7 @@ def companion(name: str, what: str, b: Json) -> str:
 
 
 def service(what: str, b: Json) -> str:
-    if b.get('name') not in store.watch.container_names():
+    if b.get('name') not in domains.container_names():
         raise ValueError('Unknown container.')
     store.watch.request(f'{what}~{b["name"]}')
     return 'Restarting.' if what == 'restart' else 'Fetching logs…'
@@ -124,7 +124,7 @@ def manage(what: str, b: Json) -> str:
     aid = str(b.get('id') or '').strip().lower()
     if what == 'add':
         email = str(b.get('email') or '').strip().lower()
-        fixed = screens.access_setup(cluster.load())['fixedOwner']
+        fixed = cluster.fixed_owner(cluster.load())
         if fixed and email and email != fixed:
             raise ValueError(
                 f'This setup is for one person ({fixed}): its agents are published straight on the network.'

@@ -108,9 +108,7 @@ class WaitReady(unittest.TestCase):
 
 class DoctorCheck(unittest.TestCase):
     def checks(self, states):
-        from agentlab import doctor  # noqa: PLC0415
-
-        c = doctor.Checks()
+        c = health.Checks()
         with mock.patch.object(health, 'state', side_effect=lambda _cfg, a: states[a['id']]):
             health.checks(resolve(), c)
         return {i['id']: i for i in c.items}
@@ -140,7 +138,7 @@ class DoctorStacks(unittest.TestCase):
             },
             'sherlock': {'state': 'failed', 'error': 'boom'},
         }
-        c = doctor.Checks()
+        c = health.Checks()
         with (
             mock.patch.object(render, 'stacks', return_value=[f'agentlab-companion-{n}' for n in status]),
             mock.patch.object(
@@ -163,9 +161,7 @@ class DoctorStacks(unittest.TestCase):
 
 class CoreChecks(unittest.TestCase):
     def checks(self, states):
-        from agentlab import doctor  # noqa: PLC0415
-
-        c = doctor.Checks()
+        c = health.Checks()
         with mock.patch.object(health, 'core_state', side_effect=lambda _cfg, s: states.get(s, ('running', ''))):
             health.core_checks(resolve(), c)
         return {i['id']: i for i in c.items}

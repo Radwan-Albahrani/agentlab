@@ -115,6 +115,18 @@ def owners() -> dict[str, list[str]]:
     return out
 
 
+def any_published(cfg: dict[str, Any]) -> bool:
+    """Does an agent or the hub publish ports on the network (which skip the gate)?"""
+    return any(a.get('publish') for a in cfg.get('agents') or []) or bool((cfg.get('hub') or {}).get('publish'))
+
+
+def fixed_owner(cfg: dict[str, Any]) -> str:
+    """The one person a setup with published ports is for, else '': published ports skip the gate, so such a setup is
+    one person's (agentctl enforces it)."""
+    owners = sorted({a.get('owner', '') for a in cfg.get('agents') or [] if a.get('owner')})
+    return owners[0] if any_published(cfg) and len(owners) == 1 else ''
+
+
 def storage_mode() -> str:
     """'shared' (one pool for every agent) or 'per-person' (each owner's agents share a disk of their own)."""
     return (load().get('storage') or {}).get('mode') or 'shared'

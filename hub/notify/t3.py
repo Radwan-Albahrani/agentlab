@@ -13,6 +13,7 @@ from sqlalchemy import Engine, distinct, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+import cluster
 from shapes import Json
 
 from .t3schema import (
@@ -37,8 +38,6 @@ T3 = os.environ.get('NOTIFY_T3', '')  # tests: '<folder>/{id}/...'; otherwise un
 def userdata(profile: str) -> str:
     if T3:
         return T3.format(id=profile)
-    import cluster  # noqa: PLC0415 - the hub's module; notify also runs in tests without it
-
     return f'{cluster.agent_dir(profile)}/home/.t3/userdata'
 
 

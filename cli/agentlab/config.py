@@ -7,7 +7,7 @@ import re
 import tomllib
 from typing import Any, Literal, TypedDict, cast, get_args
 
-from .util import Failed, gb, load_json, size_bytes, warn
+from .util import Failed, gb, load_json, size_bytes, stamp, warn, write_if_changed
 
 Json = dict[str, Any]  # parsed TOML/JSON before validation
 AuthMode = Literal['cloudflare-access', 'tailscale', 'tinyauth', 'none']
@@ -362,6 +362,24 @@ def load_state(data: str) -> CompanionState:
 
 def state_file(data: str) -> str:
     return os.path.join(data, 'state', 'companions.json')
+
+
+def save_state(data: str, state: CompanionState) -> None:
+    path = state_file(data)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    write_if_changed(path, json.dumps(state, indent=1) + '\n', mode=0o600)
+
+
+def persist_seeds(cfg: Cluster) -> None:
+    """Record the cluster.toml companions this apply takes over (call only when really applying)."""
+    if not cfg.get('seed'):
+        return
+    state = load_state(cfg['data'])
+    for c in cfg['companions']:
+        if c['name'] in cfg['seed']:
+            state['companions'].append({**c, 'created_at': stamp(utc=True)})
+    state['seeded'] = sorted(set(state['seeded']) | set(cfg['seed']))
+    save_state(cfg['data'], state)
 
 
 def previous_subnets(cluster_json: Json) -> dict[str, int]:

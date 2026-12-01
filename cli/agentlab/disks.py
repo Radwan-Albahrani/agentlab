@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable, Collection, Iterable
 from typing import TypedDict
 
-from . import convert, deploy
+from . import deploy
 from .config import AgentCfg, Cluster, Filesystem, person
 from .util import AGENT_UID, Failed, Plan, run, size_bytes, warn, write_atomic
 
@@ -135,23 +135,23 @@ def mounted_from(mnt: str) -> str:
     return out.strip()
 
 
-def ensure_unit(cfg: Cluster, u: Unit, plan: Plan) -> None:
+def ensure_unit(cfg: Cluster, u: Unit, plan: Plan) -> bool:
+    """Plan what the disk needs; True when it is ext4 and the config wants btrfs: it is to be converted (convert.py)."""
     img, mnt, want = u['image'], u['mount'], size_bytes(u['size'])
     if not os.path.exists(img):
         if os.path.ismount(mnt):
             warn(f'{mnt} is already a mount but {img} does not exist; leaving it alone')
-            return
+            return False
         fs = cfg['storage']['filesystem']
-        plan.do(f'create the {u["size"]} {u["name"]} disk ({img}, {fs})', fn=lambda: _create(img, want, u['name'], fs))
+        plan.do(f'create the {u["size"]} {u["name"]} disk ({img}, {fs})', fn=lambda: create(img, want, u['name'], fs))
     elif fs_type(img) == 'ext4' and cfg['storage']['filesystem'] == 'btrfs' and not os.path.exists(undo_file(img)):
         if not os.path.ismount(mnt):
             plan.do(f'mount the {u["name"]} disk at {mnt}', fn=lambda: _mount(img, mnt))
-        convert.start(cfg, u, plan)  # in the background: it stops nothing until its agents are idle
-        return  # resized, if asked, once it is btrfs: live
+        return True  # resized, if asked, once it is btrfs: live
     elif os.path.exists(undo_file(img)):
         if os.path.ismount(mnt):
             warn(f'{undo_file(img)} is left from a shrink, but {mnt} is mounted; leaving both alone')
-            return
+            return False
         plan.do(f'roll back the interrupted shrink of the {u["name"]} disk', fn=lambda: _roll_back(img))
     else:
         have = os.path.getsize(img)
@@ -165,21 +165,23 @@ def ensure_unit(cfg: Cluster, u: Unit, plan: Plan) -> None:
         dev = loop_device(img) if os.path.exists(img) else None
         if dev is None or mounted_from(mnt) != dev:
             warn(f'{mnt} is mounted from {mounted_from(mnt) or "something else"}, not {img}; leaving it alone')
-        return
+        return False
     plan.do(f'mount the {u["name"]} disk at {mnt}', fn=lambda: _mount(img, mnt))
+    return False
 
 
-def ensure(cfg: Cluster, plan: Plan) -> None:
-    for u in units(cfg):
-        ensure_unit(cfg, u, plan)
+def ensure(cfg: Cluster, plan: Plan) -> list[Unit]:
+    """Plan the disks and the agents' folders; the disks to convert to btrfs (apply starts convert.py on each)."""
+    to_convert = [u for u in units(cfg) if ensure_unit(cfg, u, plan)]
     for a in cfg['agents']:
         for sub in ('', *SUBDIRS):
             path = os.path.join(a['path'], sub) if sub else a['path']
             if not os.path.isdir(path):
                 plan.do(f'create {path}', fn=functools.partial(_owned_dir, path))
+    return to_convert
 
 
-def _create(img: str, size: int, name: str, filesystem: Filesystem) -> None:
+def create(img: str, size: int, name: str, filesystem: Filesystem) -> None:
     os.makedirs(os.path.dirname(img), exist_ok=True)
     if os.path.exists(img) and has_filesystem(img):
         raise Failed(f'{img} already holds a filesystem; refusing to format it')
@@ -288,7 +290,7 @@ def fstab_btrfs(img: str, path: str = '/etc/fstab') -> None:
         write_atomic(path, ''.join(out), suffix='.agentlab-tmp')  # /etc is shared: a name no other tool uses
 
 
-def _wait_stopped(cfg: Cluster, stacks: list[str], sleep: Callable[[float], None] = time.sleep) -> None:
+def wait_stopped(cfg: Cluster, stacks: list[str], sleep: Callable[[float], None] = time.sleep) -> None:
     for _ in range(STOP_WAIT_S // 3):
         if not any(c['state'] == 'running' for s in stacks for c in deploy.stack_containers(cfg, s)):
             return
@@ -296,7 +298,7 @@ def _wait_stopped(cfg: Cluster, stacks: list[str], sleep: Callable[[float], None
     raise Failed(f'{", ".join(stacks)} did not stop within {STOP_WAIT_S} s')
 
 
-def _holders(mnt: str) -> list[str]:
+def holders(mnt: str) -> list[str]:
     """Running containers that mount the disk (or a folder on it) besides the stacks a shrink stops: the hub mounts
     every person's disk, so while it runs the disk can't be unmounted."""
     rc, ids = run(['docker', 'ps', '-q'], check=False)
@@ -313,7 +315,7 @@ def _holders(mnt: str) -> list[str]:
     return held
 
 
-def _unmount(mnt: str, img: str, sleep: Callable[[float], None] = time.sleep) -> None:
+def unmount(mnt: str, img: str, sleep: Callable[[float], None] = time.sleep) -> None:
     """The disk unmounted everywhere, and proven so before anything works on it offline. Services in mount
     namespaces of their own (systemd's resolved, logind, udev...) keep a copy of a mount made before they started,
     which an unmount here does not reach; the filesystem stays live under them. So each copy is unmounted in its
@@ -402,12 +404,12 @@ def _shrink(cfg: Cluster, u: Unit, want: int, sleep: Callable[[float], None] = t
     try:
         for s in running:
             deploy.stop(cfg, s, quiet)
-        _wait_stopped(cfg, running, sleep)
+        wait_stopped(cfg, running, sleep)
         if was_mounted:
-            held = _holders(mnt)  # just those containers (the hub), not their whole stack: the edge and gate stay up
+            held = holders(mnt)  # just those containers (the hub), not their whole stack: the edge and gate stay up
             if held:
                 run(['docker', 'stop', *held])
-            _unmount(mnt, img, sleep)  # fails while anything still holds a file there, before anything changed
+            unmount(mnt, img, sleep)  # fails while anything still holds a file there, before anything changed
         rc, out = run(['e2fsck', '-f', '-p', img], check=False)
         if rc >= 4:
             raise Failed(f'{img} needs a manual e2fsck: {out[-300:]}')
@@ -440,10 +442,10 @@ def _shrink(cfg: Cluster, u: Unit, want: int, sleep: Callable[[float], None] = t
         if not intact:
             warn(f'{img} could not be rolled back: it stays unmounted with {undo}; run e2undo {undo} {img} by hand')
     finally:
-        _bring_back(cfg, u, running, held, intact, was_mounted, quiet)
+        bring_back(cfg, u, running, held, intact, was_mounted, quiet)
 
 
-def _bring_back(
+def bring_back(
     cfg: Cluster, u: Unit, running: list[str], held: list[str], intact: bool, was_mounted: bool, quiet: Plan
 ) -> None:
     """Undo the stops, each step on its own so one failure skips none of the others: the containers that only held

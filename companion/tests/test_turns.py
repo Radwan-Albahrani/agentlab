@@ -1,7 +1,7 @@
 import pytest
 from conftest import OWNER, ROUTE, set_settings
 
-from bot import ledger, machine, mirror, slack, state, t3, t3db, tasks
+from bot import errands, ledger, machine, mirror, slack, state, t3, t3db, tasks
 
 
 def task(running=True, who=None, kind='owner', case=None, outcome='answered', **extra):
@@ -108,6 +108,54 @@ def test_an_errand_that_needs_nothing_closes_quietly(monkeypatch, t3_quiet, fres
     assert t['closed'].endswith('Nothing needed')
     assert not fresh_bot.messages
     assert ledger.items(t)[-1]['state'] == 'silent' and ledger.items(t)[-1]['text'] == 'only Sam can decide this'
+
+
+def errand_turn(monkeypatch, answer):
+    """An errand whose turn ends with `answer`; -> (task, what the errand saw of its turn's end, in order)."""
+    monkeypatch.setattr(t3, 'snapshot', snapshot('completed', answer))
+    seen = []
+    close_head, after_turn = errands.close_head, errands.after_turn
+
+    def closing(t, line, emoji):
+        seen.append(('head', line, machine.running(t)))
+        close_head(t, line, emoji)
+
+    def after(t, completed):
+        seen.append(('after_turn', completed, machine.running(t)))
+        after_turn(t, completed)
+
+    monkeypatch.setattr(errands, 'close_head', closing)
+    monkeypatch.setattr(errands, 'after_turn', after)
+    t = task(
+        who='U_SALAH',
+        kind='errand',
+        channel='D_OWNER',
+        case={'head': 'errand', 'mode': 'private', 'copy': None, 'private': {'ch': 'D_OWNER', 'ts': '9.1'}},
+    )
+    tasks.tick(t)
+    return t, seen
+
+
+def test_an_errand_needing_nothing_closes_its_head_then_sends_what_waited_while_its_turn_still_runs(
+    monkeypatch, t3_quiet
+):
+    t, seen = errand_turn(monkeypatch, 'NO_ACTION: only Sam can decide this')
+    assert seen == [('head', ':white_check_mark: Nothing needed', True), ('after_turn', True, True)]
+    assert machine.outcome(t) == 'nothing_to_do' and t['closed'].endswith('Nothing needed')
+
+
+def test_any_other_errand_turn_leaves_the_head_and_sends_what_waited(monkeypatch, t3_quiet):
+    t, seen = errand_turn(monkeypatch, 'Done: Salah has access now.')
+    assert seen == [('after_turn', True, True)] and machine.outcome(t) == 'answered'
+
+
+def test_a_failure_at_the_turns_end_stops_it_there(monkeypatch, t3_quiet):
+    monkeypatch.setattr(t3, 'snapshot', snapshot('completed', 'Done.'))
+    monkeypatch.setattr(errands, 'after_turn', lambda t, completed: 1 / 0)
+    t = task(who='U_SALAH', kind='errand', channel='D_OWNER')
+    with pytest.raises(ZeroDivisionError):
+        tasks.tick(t)
+    assert machine.running(t)
 
 
 def test_a_turn_with_nothing_new_posts_nothing(monkeypatch, t3_quiet, fresh_bot):

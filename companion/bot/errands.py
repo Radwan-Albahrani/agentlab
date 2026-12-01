@@ -8,7 +8,7 @@ from typing import Any
 
 from . import attachments, buttons, cases, chat, gate, jobs, ledger, machine, projects, prompts, t3, tasks
 from .config import COMP, NAME, OWNERS, log, mode
-from .shapes import Button, Item, Json, Request, Route, Task
+from .shapes import Button, Item, Json, Outcome, Request, Route, Task
 from .state import key, key_of, new_task, save
 from .text import first_sentence, quote
 from .when import say
@@ -146,27 +146,9 @@ def _approval_buttons(task_key: str) -> list[Button]:
     return [('errand_approve', 'Approve', task_key, 'primary'), ('errand_reject', 'Reject', task_key, None)]
 
 
-def approver(task: Task) -> tuple[str, str]:
-    """Where the owner decides: the case's private thread, else the task's own thread."""
-    return cases.owner_place(task)
-
-
-def update_card(task: Task, it: Item, card: str, text: str, line: str) -> bool:
-    """Rewrite the owner's card without its buttons. chat.update returns False when the app refuses (it doesn't raise):
-    then the card still shows its buttons, so log it and tell the owner where they decide."""
-    if chat.update(it['card']['ch'], card, text, md=it['md'], note=line):
-        return True
-    log('could not update the card', key_of(task), it['id'], chat.last_error() or '')
-    chat.note_only(
-        *cases.owner_place(task),
-        f":warning: Couldn't update the card above, so its buttons are still there. {line}"[:300],
-    )
-    return False
-
-
 def _close_card(task: Task, it: Item, line: str) -> None:
     """Take the buttons off a card, with `line` saying why."""
-    update_card(task, it, it['card']['ts'], line, line)
+    buttons.update_card(task, it, it['card']['ts'], line, line)
 
 
 def ask_approval(task: Task, it: Item, box: str | None = None) -> None:
@@ -183,7 +165,7 @@ def ask_approval(task: Task, it: Item, box: str | None = None) -> None:
         + (f'\n\n**Then reply to {who}:**\n' + quote(it['reply']) if it.get('reply') else '')
         + (f"\n\n[Open {who}'s thread]({link})" if link else '')
     )
-    ch, tts = approver(task)
+    ch, tts = cases.owner_place(task)
     ts = _card(
         ch,
         tts,
@@ -225,7 +207,7 @@ def decide(task: Task, k: str, approved: bool, card: str) -> None:
     if not it or it['kind'] != 'approval' or it['state'] != 'awaiting_owner':
         return
     when = say()
-    update_card(
+    buttons.update_card(
         task,
         it,
         card,
@@ -255,6 +237,13 @@ def after_turn(task: Task, completed: bool) -> None:
                 send_to_requester(task, it)
             else:
                 ledger.move(task, it, 'failed', note='the turn did not complete')
+
+
+@tasks.on_turn_end
+def _turn_ended(task: Task, outcome: Outcome, completed: bool) -> None:
+    if outcome == 'nothing_to_do' and not machine.in_t3(task):
+        close_head(task, ':white_check_mark: Nothing needed', 'white_check_mark')
+    after_turn(task, completed)
 
 
 def stop(task: Task, k: str) -> None:
@@ -365,7 +354,7 @@ def decide_reply(task: Task, k: str, send: bool, card: str) -> None:
     if not it or it['state'] != 'awaiting_owner':
         return
     who = cases.who(task)
-    update_card(
+    buttons.update_card(
         task,
         it,
         card,
@@ -460,7 +449,7 @@ def decide_credential(task: Task, k: str, send: bool, card: str) -> None:
         except Exception as e:
             line = f":warning: Couldn't DM {who}: {e}"[:200]
             ledger.move(task, it, 'failed', note=str(e)[:200])
-    update_card(task, it, card, line, line)
+    buttons.update_card(task, it, card, line, line)
 
 
 chat.on_action('errand_approve', buttons.owner_action(lambda t, k, ts: decide(t, k, True, ts), card=True))

@@ -1,5 +1,6 @@
 """`agentctl doctor`: every check the cluster depends on, each with its fix."""
 
+import fcntl
 import json
 import os
 import platform
@@ -9,45 +10,15 @@ import socket
 import time
 import urllib.request
 from collections.abc import Callable
-from typing import Literal, TypedDict
 
-from . import cloudflare, config, coolify, deploy, disks, health, preflight, render, template, wslhost
+from . import cloudflare, config, coolify, deploy, disks, health, preflight, render, template, update, wslhost
 from .config import Cluster, CompanionCfg
+from .health import Check, Checks
 from .util import LOCK, is_root, lock_holder, run, size_bytes
 
 LOCK_HOURS = 6
 PF_EXITING = 0x4
 DUMPING = ('do_coredump', 'coredump_wait', 'wait_task_inactive')
-
-Severity = Literal['ok', 'info', 'warning', 'error']  # 'ok' only on a passed check
-
-
-class Check(TypedDict):
-    id: str
-    ok: bool
-    severity: Severity
-    message: str
-    fix: str
-
-
-class Checks:
-    def __init__(self) -> None:
-        self.items: list[Check] = []
-
-    def add(self, cid: str, ok: object, message: str, fix: str = '', severity: Severity = 'error') -> None:
-        self.items.append(
-            {
-                'id': cid,
-                'ok': bool(ok),
-                'severity': 'ok' if ok else severity,
-                'message': message,
-                'fix': '' if ok else fix,
-            }
-        )
-
-    def sudo(self, cid: str, what: str) -> None:
-        """A check this user may not see (root-only files, nft, the Docker socket): a warning, not a failure."""
-        self.add(cid, False, f'not checked without root: {what}', 'run `sudo agentctl doctor` to include it', 'warning')
 
 
 def _private(path: str) -> bool | None:
@@ -65,14 +36,6 @@ OLD_SYSBOX_DROPIN = '/etc/systemd/system/sysbox-mgr.service.d/agentlab.conf'  # 
 def _kernel() -> tuple[int, int]:
     m = re.match(r'(\d+)\.(\d+)', platform.release())
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
-
-
-def _wsl() -> bool:
-    try:
-        with open('/proc/version') as f:
-            return 'microsoft' in f.read().lower()
-    except OSError:
-        return False
 
 
 def _os_name() -> tuple[str, str, str]:
@@ -124,14 +87,14 @@ def host(cfg: Cluster, c: Checks) -> None:
         else 'Sysbox needs Linux 5.12+ (ID-mapped mounts): upgrade the kernel',
         'warning' if kernel >= (5, 12) else 'error',
     )
-    if cfg['isolation'] == 'sysbox' and _wsl():
+    if cfg['isolation'] == 'sysbox' and wslhost.is_wsl():
         c.add(
             'wsl-sysbox',
             False,
             'isolation = "sysbox" on WSL',
             'Sysbox cannot run on WSL: set isolation = "unconfined" (one person only) or use a Linux server',
         )
-    if _wsl() and cfg['wsl_autostart']:
+    if wslhost.is_wsl() and cfg['wsl_autostart']:
         _wsl_autostart(c)
     owners = {a['owner'] for a in cfg['agents']}
     c.add(
@@ -419,7 +382,7 @@ def tailscale_cli() -> str | None:
     """The tailscale command: Linux's own, or on WSL the Windows one."""
     if shutil.which('tailscale'):
         return 'tailscale'
-    if _wsl() and os.access(WINDOWS_TAILSCALE, os.X_OK):
+    if wslhost.is_wsl() and os.access(WINDOWS_TAILSCALE, os.X_OK):
         return WINDOWS_TAILSCALE
     return None
 
@@ -627,8 +590,6 @@ def run_all(cfg: Cluster) -> list[Check]:
 
 
 def updates(cfg: Cluster, c: Checks) -> None:
-    from . import update  # noqa: PLC0415 - update imports apply, which doctor doesn't otherwise need
-
     if cfg['updates']['agentlab'] != 'daily':
         c.add(
             'updates', True, 'nightly self-update is off ([updates] agentlab = "off"); `agentctl update` works by hand'
@@ -658,8 +619,6 @@ def updates(cfg: Cluster, c: Checks) -> None:
 
 def lock(c: Checks, path: str = LOCK, hours: float = LOCK_HOURS) -> None:
     """A change holding agentctl's lock for hours is likely stuck, and every other change waits behind it."""
-    import fcntl  # noqa: PLC0415
-
     try:
         f = open(path)  # noqa: SIM115
     except OSError:

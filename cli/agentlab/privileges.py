@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 
+from . import backup, config
 from .util import REPO, Needs, is_root
 
 SCRIPT = os.path.join(REPO, 'cli', 'agentctl')
@@ -36,8 +37,6 @@ def readable(path: str) -> bool:
 
 def dry_run_needs_root(args: argparse.Namespace) -> bool:
     """Whether a dry run needs root: only when the caller can't read the config, Docker or the Cloudflare token."""
-    from . import config  # noqa: PLC0415 - config imports util only; kept lazy so --help stays instant
-
     if not readable(args.config):
         return True
     try:
@@ -54,8 +53,6 @@ def dry_run_needs_root(args: argparse.Namespace) -> bool:
 
 
 def _backups_readable(args: argparse.Namespace) -> bool:
-    from . import backup, config  # noqa: PLC0415 - see dry_run_needs_root
-
     try:
         folder = backup.root(config.load(args.config))
     except PermissionError:

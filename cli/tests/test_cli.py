@@ -28,6 +28,7 @@ from agentlab import (
     disks,
     doctor,
     fsm,
+    health,
     hostsfile,
     init,
     install,
@@ -290,11 +291,11 @@ google_client_secret_file = "/s/secret"
 class DoctorHost(unittest.TestCase):
     def host(self, os_name, kernel, isolation='sysbox'):
         cfg = resolve(cluster__isolation=isolation)
-        checks = doctor.Checks()
+        checks = health.Checks()
         with (
             mock.patch.object(doctor, '_os_name', return_value=os_name),
             mock.patch.object(doctor, '_kernel', return_value=kernel),
-            mock.patch.object(doctor, '_wsl', return_value=False),
+            mock.patch.object(wslhost, 'is_wsl', return_value=False),
             mock.patch.object(doctor, '_mem_total', return_value=256 * 2**30),
             mock.patch.object(doctor, 'storage'),
         ):
@@ -315,7 +316,7 @@ class DoctorHost(unittest.TestCase):
             dropin = os.path.join(d, 'agentlab.conf')
             with open(dropin, 'w') as f:
                 f.write('ExecStart=/usr/bin/sysbox-mgr --subid-range-size 262144\n')
-            checks = doctor.Checks()
+            checks = health.Checks()
             with (
                 mock.patch.object(doctor, 'OLD_SYSBOX_DROPIN', dropin),
                 mock.patch.object(doctor, 'run', return_value=(0, '{"sysbox-runc":{}}')),
@@ -350,7 +351,7 @@ class DoctorHost(unittest.TestCase):
                 with open(f'{proc}/200/task/200/stat', 'w') as f:
                     f.write('200 (qemu-system-x86) R 1 1 1 0 -1 4 0 0\n')
 
-            checks = doctor.Checks()
+            checks = health.Checks()
             with mock.patch.object(doctor, 'run', return_value=(0, f'{cid} agent-netzero\n')):
                 doctor.stuck(checks, proc, sleep=recover)
         (got,) = checks.items
@@ -362,7 +363,7 @@ class DoctorHost(unittest.TestCase):
 
     def test_no_stuck_tasks_no_check(self):
         with tempfile.TemporaryDirectory() as proc:
-            checks = doctor.Checks()
+            checks = health.Checks()
             doctor.stuck(checks, proc, sleep=self.fail)
         self.assertEqual(checks.items, [])
 
@@ -394,7 +395,7 @@ class Migration(unittest.TestCase):
         env = render.agent(cfg, cfg['agents'][0])['services']['agent']['environment']
         self.assertEqual(env['AGENTLAB_PUBLISHED'], 't3=7101')
         self.assertEqual(env['AGENTLAB_PUBLISHED_HUB'], '7190')
-        checks = doctor.Checks()
+        checks = health.Checks()
         with mock.patch.object(doctor, 'tailscale_cli', return_value=None):
             doctor._tailscale(cfg, checks)
         ids = {c['id'] for c in checks.items}
@@ -1305,13 +1306,13 @@ class Cloudflare(unittest.TestCase):
     def test_refused_token_is_one_clear_problem(self):
         self.fake.token = 'bad'
         self.assertIsNone(self.probe())
-        checks = doctor.Checks()
+        checks = health.Checks()
         cfg = config.load(self.config_path)
         with mock.patch.object(cloudflare, 'api_for', return_value=self.fake):
             doctor._cloudflare_token(cfg, checks)
         self.assertEqual([(c['id'], c['ok']) for c in checks.items], [('cloudflare-token', False)])
         self.fake.token, self.fake.denied = 'user', {'/identity_providers'}
-        checks = doctor.Checks()
+        checks = health.Checks()
         with mock.patch.object(cloudflare, 'api_for', return_value=self.fake):
             doctor._cloudflare_token(cfg, checks)
         failed = [c for c in checks.items if not c['ok']]
@@ -1434,7 +1435,7 @@ class AgentCompanions(unittest.TestCase):
     def test_seeding_happens_once(self):
         cfg = config.load(self.path)
         self.assertEqual(cfg['seed'], ['seeded-bot'])
-        self.companions.persist_seeds(cfg)
+        config.persist_seeds(cfg)
         again = config.load(self.path)
         self.assertEqual(again['seed'], [])
         self.assertEqual([c['name'] for c in again['companions']], ['seeded-bot'])
@@ -1503,6 +1504,26 @@ class AgentNative(unittest.TestCase):
         self.assertTrue(any('deploy agentlab-core' in c for c in changes))
         self.assertFalse(all(c['done'] for c in data['changes']))
         self.assertEqual(os.listdir(self.tmp.name), ['cluster.toml'])
+
+    def test_dry_run_apply_lists_an_ext4_disks_conversion_once_after_mounting_it(self):
+        img = f'{self.tmp.name}/sara.img'
+        open(img, 'w').close()
+        u = {'name': 'sara', 'image': img, 'mount': f'{self.tmp.name}/mnt', 'size': '1g', 'stacks': []}
+        with (
+            mock.patch('agentlab.deploy.run', return_value=(1, '')),
+            mock.patch('agentlab.images.present', return_value=True),
+            mock.patch('agentlab.disks.run', return_value=(1, '')),
+            mock.patch('agentlab.disks.units', return_value=[u]),
+            mock.patch('agentlab.disks.fs_type', return_value='ext4'),
+            mock.patch('agentlab.convert.run', return_value=(3, 'inactive')),
+        ):
+            code, out = self.run_cli('--json', 'apply', '--dry-run')
+        data = json.loads(out)
+        self.assertEqual(code, 0, data['error'])
+        changes = [c['change'] for c in data['changes']]
+        converts = [i for i, c in enumerate(changes) if c.startswith('convert the sara disk to btrfs')]
+        self.assertEqual(len(converts), 1, changes)
+        self.assertLess(changes.index(f'mount the sara disk at {self.tmp.name}/mnt'), converts[0])
 
 
 class Revive(unittest.TestCase):
@@ -1790,7 +1811,8 @@ class DiskSizes(unittest.TestCase):
             mock.patch.object(disks, 'fs_type', return_value=fs),
             mock.patch.object(convert, 'run', return_value=(0, 'active' if converting else 'inactive')),
         ):
-            disks.ensure_unit(cfg, u, plan)
+            if disks.ensure_unit(cfg, u, plan):  # as apply does
+                convert.start(cfg, u, plan)
         return [c.args[0] for c in plan.do.call_args_list]
 
     def test_an_ext4_disk_starts_its_background_conversion_once_and_only_when_asked(self):
@@ -1902,7 +1924,7 @@ class DiskSizes(unittest.TestCase):
             mock.patch.object(disks, 'units', return_value=[u]),
             mock.patch.object(disks, 'usage', side_effect=usage),
             mock.patch.object(convert, '_start', side_effect=start),
-            mock.patch.object(disks, '_create', side_effect=create),
+            mock.patch.object(disks, 'create', side_effect=create),
             mock.patch.object(disks, 'fs_type', side_effect=fs_of),
             mock.patch.object(disks.os.path, 'ismount', side_effect=lambda p: p in mounted),
             mock.patch.object(deploy, 'stack_containers', side_effect=lambda *a: [{'state': next(states, 'exited')}]),
@@ -2014,7 +2036,7 @@ class DiskSizes(unittest.TestCase):
             mock.patch.object(disks, 'loop_device', side_effect=lambda img: '/dev/loop0' if attached else None),
             mock.patch.object(disks, 'run', side_effect=lambda cmd, **_: calls.append(' '.join(cmd)) or (0, '')),
         ):
-            disks._unmount('/opt/agents', '/opt/pool.img', sleep=lambda s: None)
+            disks.unmount('/opt/agents', '/opt/pool.img', sleep=lambda s: None)
         return calls
 
     def test_the_disk_is_unmounted_in_every_namespace_before_anything_works_on_it(self):
@@ -2062,7 +2084,7 @@ class DiskSizes(unittest.TestCase):
         calls = []
         with mock.patch.object(disks, 'run', side_effect=lambda cmd, **_: calls.append(cmd[0]) or (1, '')):
             tmp = self.enterContext(tempfile.TemporaryDirectory())
-            disks._create(f'{tmp}/new.img', 1 << 20, 'sara', 'btrfs')
+            disks.create(f'{tmp}/new.img', 1 << 20, 'sara', 'btrfs')
         self.assertEqual(calls, ['mkfs.btrfs'])  # a new image: nothing to check before formatting
         self.assertEqual(resolve()['storage']['filesystem'], 'btrfs')
         self.assertIn('[storage] filesystem', problems(storage__filesystem='zfs'))
@@ -2982,7 +3004,7 @@ class EnrollmentExposure(unittest.TestCase):
 
 class HostTunnelCheck(unittest.TestCase):
     def checks(self, text):
-        c = doctor.Checks()
+        c = health.Checks()
         with mock.patch.object(doctor, '_active', return_value=False), mock.patch.object(doctor, '_domain_levels'):
             doctor._cloudflared(config.resolve(tomllib.loads(text)), c)
         return [i['id'] for i in c.items]

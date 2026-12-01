@@ -2,9 +2,10 @@
 
 import re
 import time
+from collections.abc import Callable
 from typing import Literal
 
-from . import cases, chat, errands, jobs, ledger, limits, machine, polls, posts, projects, prompts, t3
+from . import cases, chat, jobs, ledger, limits, machine, polls, posts, projects, prompts, t3
 from .config import (
     AGENT,
     AGENT_DOWN_LIMIT,
@@ -330,7 +331,7 @@ def follow_up(
         return
     queued = (res.get('result') or {}).get('delivery') == 'queued'  # T3 can't steer for us: say so
     if queued and decision:
-        chat.note_only(*errands.approver(task), ':inbox_tray: The agent gets your decision when its current step ends')
+        chat.note_only(*cases.owner_place(task), ':inbox_tray: The agent gets your decision when its current step ends')
     elif queued and private:  # a plain receipt: what the agent is doing stays with the owner
         chat.note_only(*at(task, place), ":inbox_tray: Got it. I'll read this as soon as I finish the step I'm on.")
     elif queued:
@@ -761,6 +762,14 @@ def restarting(task: Task, s: t3.Snapshot, now: float) -> bool:
 NO_ACTION = re.compile(r'\s*`?NO_ACTION:?\s*(.*?)`?\s*$', re.S)  # an errand that needs nothing from the companion
 NO_REPLY = re.compile(r'\s*`?NO_REPLY:?\s*(.*?)`?\s*$', re.S)  # nothing new to say this turn
 
+TurnEndListener = Callable[[Task, Outcome, bool], object]
+_turn_end_listeners: list[TurnEndListener] = []  # fn(task, outcome, completed) as a turn ends: errands' (errands.py)
+
+
+def on_turn_end[F: TurnEndListener](fn: F) -> F:
+    _turn_end_listeners.append(fn)
+    return fn
+
 
 def _finish_turn(task: Task, s: t3.Snapshot) -> None:
     """The turn is over: its final message goes out (reply), the turn ends with an explicit outcome, and whatever
@@ -795,8 +804,6 @@ def _finish_turn(task: Task, s: t3.Snapshot) -> None:
         outcome = 'nothing_to_do'
         final = no_action.group(1).strip()[:200] or 'Nothing for me to do.'
         _close_line(task, f'nothing for me to do: {final}')
-        if not machine.in_t3(task):
-            errands.close_head(task, ':white_check_mark: Nothing needed', 'white_check_mark')
         ledger.add(task, 'final', 'silent', to=machine.final_goes_to(task), text=final)
     elif no_reply:
         outcome = 'silent'
@@ -811,7 +818,8 @@ def _finish_turn(task: Task, s: t3.Snapshot) -> None:
         outcome = 'answered'
         if not quiet(task):
             reply(task, final or '_(no reply)_', foot)
-    errands.after_turn(task, completed=status == 'completed')
+    for fn in _turn_end_listeners:  # unguarded: a listener's failure stops the turn's end here
+        fn(task, outcome, status == 'completed')
     chat.react(task['channel'], task['trigger_ts'], 'eyes', remove=True)
     COMP.event(
         'failed' if outcome == 'failed' else 'finished',

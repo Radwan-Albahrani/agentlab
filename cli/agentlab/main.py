@@ -29,7 +29,7 @@ from . import (
     update,
 )
 from .config import Cluster
-from .doctor import Check
+from .health import Check
 from .util import LOCK, NEEDS, OK, OUT, Failed, Plan, lock_holder, say, warn
 
 Result = Mapping[str, Any]  # a command's --json result

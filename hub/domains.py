@@ -42,6 +42,11 @@ def healthy(r: dict[str, Any]) -> bool:
     return r['state'] == 'running' and 'unhealthy' not in (r.get('status') or '')
 
 
+def container_names() -> set[str]:
+    """Containers the page may restart or read logs of: those of known stacks."""
+    return {r['name'] for r in store.watch.containers().get('items') or [] if known(r.get('stack') or 'other')}
+
+
 def by_stack() -> dict[str, list[dict[str, Any]]]:
     groups: dict[str, list[dict[str, Any]]] = {}
     for r in store.watch.containers().get('items') or []:

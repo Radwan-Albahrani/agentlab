@@ -15,7 +15,7 @@ import time
 
 from tables import DecisionKind, DecisionRow, DecisionState
 
-from . import cases, drafts, errands, inbox, ledger, posts, publish
+from . import cases, drafts, errands, inbox, ledger, posts
 from .config import log
 from .fsm import ASK, DECISION, DRAFT
 from .shapes import Item, Task
@@ -79,7 +79,7 @@ def _draft_row(key: str) -> DecisionRow | None:
     try:
         with open(os.path.join(d, 'ready.json')) as f:
             meta = json.load(f)
-        text, _ = drafts._files(d, meta)
+        text = drafts.text_of(d)
     except OSError, ValueError:
         meta, text = {}, ''
     editing = DRAFT.is_(st.get('status'), 'editing')
@@ -105,7 +105,7 @@ def waiting() -> list[DecisionRow]:
         for it in ledger.pending(task):
             if 'card' in it and (row := _item_row(k, task, it)):
                 out.append(row)
-    for k, a in list(inbox._asks().items()):
+    for k, a in list(inbox.asks().items()):
         if ASK.is_(a.get('status'), 'pending') and a.get('card'):
             title = f'{a["name"]} asks'
             out.append(
@@ -184,7 +184,7 @@ def _run(id_: str, approve: bool) -> bool:
     if where == 'ask':
         inbox.decide(rest, approve)  # takes the lock itself
         with lock:
-            a = inbox._asks().get(rest)
+            a = inbox.asks().get(rest)
             return a is not None and not ASK.is_(a.get('status'), 'pending')
     if where == 'draft':
         drafts.finish(rest, approve)  # takes the lock itself
@@ -207,6 +207,3 @@ def _run(id_: str, approve: bool) -> bool:
         else:
             errands.decide_reply(task, k, approve, card)
         return it['state'] != 'awaiting_owner'
-
-
-publish.decisions_from(rows)

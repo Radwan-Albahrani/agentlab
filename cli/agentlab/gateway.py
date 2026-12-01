@@ -2,19 +2,18 @@
 
 One promise, whatever the account's own rules say: agentlab's people reach agentlab's names, an Allow ahead of every
 other rule (Gateway stops at the first match). What else they reach is the account's own rules' call, as for anyone
-else in it; agentlab never changes those rules, it only moves them down when there's no room ahead of them."""
+else in it; agentlab never changes those rules, it only moves them down when there's no room ahead of them.
+
+This module plans the rules; cloudflare.Setup reads and writes them (gateway_rules, drop_gateway_rules)."""
 
 import hashlib
 import json
 from collections.abc import Collection, Iterable
-from typing import TYPE_CHECKING, NamedTuple, TypedDict
+from typing import NamedTuple, TypedDict
 
 from . import config, render
 from .config import Cluster
-from .util import Failed, Json, Needs, warn
-
-if TYPE_CHECKING:
-    from .cloudflare import Setup  # cloudflare imports this module
+from .util import Json
 
 
 class Wanted(NamedTuple):
@@ -73,63 +72,9 @@ def cfg_people(cfg: Cluster) -> list[str]:
     return render.people(cfg)
 
 
-def _stamp(spec: RuleSpec) -> str:
+def stamp(spec: RuleSpec) -> str:
+    """The rule spec's hash, stamped into its description: a rule whose stamp differs is updated."""
     return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:12]
-
-
-def ensure(s: 'Setup') -> Seen:
-    """Make agentlab's rules match `wanted`, ahead of every other rule; `s` is a cloudflare.Setup."""
-    from .cloudflare import PERMISSIONS, ApiError  # noqa: PLC0415 - cloudflare imports this module
-
-    path = f'/accounts/{s.account}/gateway/rules'
-    try:
-        rules = s.api.call('GET', path) or []
-    except ApiError as e:
-        if e.status not in (401, 403):
-            raise
-        raise Needs(f'the token may not read Gateway rules: add "{PERMISSIONS["devices"]}"') from None
-    ours = {r.get('name'): r for r in rules if mine(s, r)}
-    theirs = [r for r in rules if r.get('name') not in ours]
-    specs = wanted(s.cfg)
-    slots, moves = places(theirs, len(specs))
-    for r, to in moves:
-        s.write(
-            f'move your network rule "{r.get("name")}" from precedence {r["precedence"]} to {to}, so agentlab\'s rules '
-            'can go first (its order among your rules and everything else about it stay the same)',
-            'PUT',
-            f'{path}/{r["id"]}',
-            {**{k: r[k] for k in RULE_FIELDS if k in r and r[k] is not None}, 'precedence': to},
-        )
-    keep: set[str] = set()
-    bodies: list[tuple[Rule, str]] = []
-    for n, (suffix, filters, action, traffic, identity) in enumerate(specs):
-        name = s.named(suffix)
-        keep.add(name)
-        spec: RuleSpec = {'filters': filters, 'action': action, 'traffic': traffic, 'identity': identity}
-        body: Rule = {
-            'name': name,
-            'description': f'made by agentlab ({_stamp(spec)}); agentctl cloudflare setup keeps it in step',
-            'enabled': True,
-            'precedence': slots[n],
-            **spec,
-        }
-        bodies.append((body, "agentlab's people reach agentlab, ahead of the account's own rules"))
-    stale = [r for r in ours.values() if r.get('name') not in keep]
-    # A precedence is held by one rule at a time: a rule that moves is removed first and added back in order;
-    # one that only changes what it matches is updated in place, so it never lapses.
-    moved = [b for b, _ in bodies if b['name'] in ours and ours[b['name']].get('precedence') != b['precedence']]
-    for r in stale + [ours[b['name']] for b in moved]:
-        s.write(f'remove the Gateway rule "{r["name"]}"', 'DELETE', f'{path}/{r["id"]}')
-    for body, what in bodies:
-        have = None if body in moved else ours.get(body['name'])
-        try:
-            if have is None:
-                s.write(f'add the Gateway rule "{body["name"]}": {what}', 'POST', path, body)
-            elif _stamp(_spec(body)) not in str(have.get('description', '')) or not have.get('enabled'):
-                s.write(f'update the Gateway rule "{body["name"]}": {what}', 'PUT', f'{path}/{have["id"]}', body)
-        except Failed as e:
-            warn(f'Cloudflare refused the Gateway rule "{body["name"]}" ({e}); run setup again, or report it')
-    return {'rules': len(theirs)}
 
 
 # What a rule PUT carries; everything else Cloudflare returns (id, timestamps, version...) is its own bookkeeping.
@@ -182,27 +127,10 @@ def places(theirs: list[Json], n: int) -> tuple[list[int], list[tuple[Json, int]
     return slots, moves[::-1]
 
 
-def _spec(body: Rule) -> RuleSpec:
+def spec_of(body: Rule) -> RuleSpec:
     return {
         'filters': body['filters'],
         'action': body['action'],
         'traffic': body['traffic'],
         'identity': body['identity'],
     }
-
-
-def mine(s: 'Setup', rule: Json) -> bool:
-    name = str(rule.get('name', ''))
-    return name == s.name or name.startswith(s.name + ' ')
-
-
-def drop(s: 'Setup') -> None:
-    """No client in front any more: agentlab's Gateway rules go; nobody else's are touched."""
-    path = f'/accounts/{s.account}/gateway/rules'
-    try:
-        rules = s.api.call('GET', path) or []
-    except Failed:
-        return
-    for r in rules:
-        if mine(s, r):
-            s.write(f'remove the Gateway rule "{r["name"]}"', 'DELETE', f'{path}/{r["id"]}')

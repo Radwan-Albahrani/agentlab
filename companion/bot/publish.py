@@ -3,11 +3,10 @@
 import re
 import threading
 import time
-from collections.abc import Callable
 
-from tables import CardRow, DecisionRow, TaskStatus
+from tables import CardRow, TaskStatus
 
-from . import chat, ledger, machine, mirror, polls, reviews, t3
+from . import chat, decisions, ledger, machine, mirror, polls, reviews, t3
 from .config import COMP, MODES, is_owner, mode
 from .fsm import POLL
 from .shapes import Phase, Task
@@ -16,15 +15,6 @@ from .state import lock, review_of, state
 _last = 0.0
 _writing = threading.Lock()
 _mode: str | None = None
-# decisions.py lists what waits on the owner; it registers here because it imports the modules whose buttons it runs,
-# which import this one
-_decisions: Callable[[], list[DecisionRow]] = list
-
-
-def decisions_from(source: Callable[[], list[DecisionRow]]) -> None:
-    global _decisions
-    _decisions = source
-
 
 STATUS: dict[Phase, TaskStatus] = {  # the hub's coarse status of each phase (machine.PHASES)
     'working': 'working',
@@ -138,7 +128,7 @@ def _publish() -> None:
     shown = {c['id'] for c in cards[:300]}
     ledger.publish([t for k, t in state['tasks'].items() if k in shown])
     COMP.polls([polls.card(p) for p in state['polls'].values()])
-    COMP.decisions(_decisions())
+    COMP.decisions(decisions.rows())
     COMP.pulls(reviews.rows(card))
 
 

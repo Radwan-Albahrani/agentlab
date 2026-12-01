@@ -17,8 +17,6 @@ Its state (<data>/state/convert-<disk>.json) moves along CONVERT; each move is a
 The host keeps its reserve ([storage] host_reserve) throughout: a copy that would bring the host to it does not start,
 and one that the other agents bring the host down to stops at once, its image dropped to give the space back."""
 
-from __future__ import annotations  # disks imports this module: its Unit is only named in annotations here
-
 import contextlib
 import fcntl
 import json
@@ -192,7 +190,7 @@ class Staged:
         if not os.path.exists(self.image) or disks.fs_type(self.image) != 'btrfs':
             with contextlib.suppress(OSError):
                 os.remove(self.image)
-            disks._create(self.image, os.path.getsize(self.old), self.name, 'btrfs')
+            disks.create(self.image, os.path.getsize(self.old), self.name, 'btrfs')
         if not os.path.ismount(self.mount):
             os.makedirs(self.mount, exist_ok=True)
             run(['modprobe', 'btrfs'], check=False)
@@ -299,18 +297,18 @@ def _swap(cfg: Cluster, u: disks.Unit, s: Staged, p: Progress, sleep: Callable[[
     try:  # a failure before the swap leaves the ext4 disk as it was, and the copy so far for the next attempt
         for st in running:
             deploy.stop(cfg, st, quiet)
-        disks._wait_stopped(cfg, running, sleep)
-        held = disks._holders(mnt)
+        disks.wait_stopped(cfg, running, sleep)
+        held = disks.holders(mnt)
         if held:
             run(['docker', 'stop', *held])
         run(['systemctl', 'set-property', '--runtime', unit_name(u['name']), 'MemoryHigh=infinity'], check=False)
         s.copy(True, 0, sleep)  # nothing writes now
         run(['umount', s.mount])
-        disks._unmount(mnt, img, sleep)
+        disks.unmount(mnt, img, sleep)
         os.replace(s.image, img)
         disks.fstab_btrfs(img)
     finally:
-        disks._bring_back(cfg, u, running, held, True, True, quiet)
+        disks.bring_back(cfg, u, running, held, True, True, quiet)
         with contextlib.suppress(OSError):
             os.rmdir(s.mount)
     now = (disks.usage(mnt) or {'used': 0})['used']

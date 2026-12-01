@@ -57,6 +57,23 @@ class ArchCheck(unittest.TestCase):
         self.append('companion/tables.py', '\nfrom bot import state  # noqa\n')
         self.fails(r'companion: tables imports bot.state')
 
+    def test_an_import_inside_a_function_fails_unless_listed(self):
+        self.append('hub/display.py', '\n\ndef late():\n    import cluster  # noqa\n')
+        self.fails(r'hub: display imports cluster inside a function')
+        gone = archcheck.Late('hub', 'display', 'scope', 'test')
+        with mock.patch.object(archcheck, 'RULES', (*archcheck.RULES, gone)):
+            self.fails(r'hub: late import display -> scope no longer exists')
+
+    def test_another_modules_private_name_fails(self):
+        self.append('companion/bot/text.py', '\nfrom .config import _x  # noqa\n')
+        self.append('cli/agentlab/backup.py', '\n\ndef peek():\n    return config._load()\n')
+        self.fails(r"companion: bot.text uses bot.config._x, another module's private name")
+        self.fails(r"cli: agentlab.backup uses agentlab.config._load, another module's private name")
+
+    def test_a_module_imported_from_outside_its_users_fails(self):
+        self.append('companion/bot/polls.py', '\nfrom . import publish  # noqa\n')
+        self.fails(r'companion: bot.polls imports bot.publish')
+
     def test_an_installed_package_in_a_stdlib_only_part_fails(self):
         self.append('host/safe.py', '\nimport requests  # noqa\n')
         self.fails(r'host: safe imports requests')

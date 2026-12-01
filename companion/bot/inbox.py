@@ -14,7 +14,7 @@ from .state import key, lock, save, state
 from .text import first_sentence, quote
 
 
-def _asks() -> dict[str, Ask]:
+def asks() -> dict[str, Ask]:
     return state.setdefault('inbox', {})
 
 
@@ -41,7 +41,7 @@ def route(msg: Message) -> bool:
     if task and machine.is_colleague(task) and machine.party(task)['user'] == user:
         jobs.run_later(tasks.follow_up, task, msg['raw_text'], msg['files'] or None, ts, 'thread', user)
         return True
-    a = _asks().get(key(ch, thr))
+    a = asks().get(key(ch, thr))
     if a and a['user'] == user and ASK.is_(a.get('status'), 'pending'):
         jobs.run_later(_added, a, msg['raw_text'])
         return True
@@ -68,7 +68,7 @@ def ask(msg: Message) -> None:
     a: Ask = {'ch': ch, 'ts': ts, 'user': user, 'name': who, 'text': text, 'card': card}
     a['status'] = ASK.first('pending')
     with lock:
-        _asks()[key(ch, ts)] = a
+        asks()[key(ch, ts)] = a
         _show(a)
     chat.react(ch, ts, 'hourglass_flowing_sand')
     a['ack'] = chat.note_only(ch, ts, f':hourglass_flowing_sand: Sent to {owner} for approval. I will reply here.')
@@ -117,7 +117,7 @@ def _added(a: Ask, text: str) -> None:
 
 def decide(k: str, approve: bool) -> None:
     with lock:
-        a = _asks().get(k)
+        a = asks().get(k)
         if not a or not ASK.is_(a.get('status'), 'pending'):
             return
         a['status'] = ASK.to(a.get('status'), 'approved' if approve else 'declined')
@@ -141,7 +141,7 @@ def card_of(channel: str, thread_ts: str) -> Ask | None:
     """The ask whose card is this message in the owner's DM, or None."""
     if channel != chat.dm_owner(channel):
         return None
-    return next((a for a in _asks().values() if a['card'] == thread_ts), None)
+    return next((a for a in asks().values() if a['card'] == thread_ts), None)
 
 
 def relay(a: Ask, text: str, ts: str) -> None:
