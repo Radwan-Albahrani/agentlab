@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the hub's modules
 from notify.t3schema import Base as T3Base
 from notify.t3schema import Project, Request, Run, Thread
-from store.companion_tables import Base, Event, Item, Poll, Pull, TaskCard
+from store.companion_tables import Base, Decision, Event, Item, Poll, Pull, TaskCard
 
 AGENTS = ('admin', 'sara', 'lab')
 OWNER = {'admin': 'admin@example.com', 'sara': 'sara@example.com', 'lab': 'sara@example.com'}
@@ -279,6 +279,48 @@ def task_cards(slack: str) -> list[TaskCard]:
     ]
 
 
+def decisions() -> list[Decision]:
+    """What waits on the owner (companion/bot/decisions.py): a post for Sara's case, a request, and one the hub answered."""
+
+    def one(id_: str, kind: str, state: str, at: float, **data: str) -> Decision:
+        base = {'title': '', 'body': '', 'who': '', 'task': '', 'yes': 'Approve', 'no': 'Decline', 'result': ''}
+        return Decision(id=id_, kind=kind, state=state, at=at, data=base | data)
+
+    return [
+        one(
+            'item|t2|4',
+            'post',
+            'waiting',
+            NOW - 100,
+            title='Post this?',
+            body='**To #incidents:**\n> Postmortem summary: alerts at 09:12, on-call step at 09:31, fixed at 09:40.',
+            who='Sara',
+            task='t2',
+            yes='Post it',
+            no="Don't post",
+        ),
+        one(
+            'ask|C0REQ:7.1',
+            'request',
+            'waiting',
+            NOW - 60,
+            title='Omar asks',
+            body='Can someone rotate the staging database password before Friday?',
+            who='Omar',
+        ),
+        one(
+            'item|t3|2',
+            'reply',
+            'approved',
+            NOW - 900,
+            title='Send to Admin?',
+            who='Admin',
+            task='t3',
+            result='Send: done.',
+        ),
+    ]
+
+
 def companion_db(path: str) -> None:
     slack = 'https://example.slack.com/archives/C0EXAMPLE/p1'
     events = [
@@ -418,6 +460,7 @@ def companion_db(path: str) -> None:
             p.update(additions=3684, deletions=67853, head='new5678')
         p['updated'] = iso(NOW - hours * 3600)
         rows.append(Pull(id=f'example/app#{number}', repo='example/app', number=number, updated=p['updated'], data=p))
+    rows += decisions()
     engine = create_engine(f'sqlite:///{path}')
     Base.metadata.create_all(engine)
     with Session(engine) as s:
@@ -487,15 +530,38 @@ def companion(root: str) -> None:
                     {'value': 'auto', 'label': 'Send on its own'},
                 ],
                 'default': 'review',
+                'group': 'who',
             },
-            {'key': 'github_user', 'label': 'Your GitHub username', 'type': 'text', 'default': 'example-admin'},
-            {'key': 'access', 'label': 'People', 'type': 'people', 'when': {'mode': ['review']}, 'default': []},
+            {
+                'key': 'access',
+                'label': 'People',
+                'type': 'people',
+                'when': {'mode': ['review']},
+                'default': [],
+                'group': 'who',
+            },
+            {
+                'key': 'review_slots',
+                'label': 'Reviews at a time',
+                'type': 'choice',
+                'options': [{'value': str(n), 'label': str(n)} for n in range(1, 7)],
+                'default': '4',
+                'group': 'reviews',
+            },
+            {
+                'key': 'github_user',
+                'label': 'Your GitHub username',
+                'type': 'text',
+                'default': 'example-admin',
+                'group': 'reviews',
+            },
             {
                 'key': 'qa_evidence_repo',
                 'label': 'QA screenshots repository',
                 'type': 'text',
                 'default': '',
                 'source': 'github_repos',
+                'group': 'reviews',
             },
         ],
     )

@@ -57,7 +57,21 @@ from pydantic import ConfigDict, TypeAdapter, with_config
 from sqlalchemy import Column, Engine, create_engine, delete, event, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session, sessionmaker
-from tables import Base, CardRow, Event, Item, ItemRow, Poll, PollRow, Pull, PullRow, Stored, TaskCard
+from tables import (
+    Base,
+    CardRow,
+    Decision,
+    DecisionRow,
+    Event,
+    Item,
+    ItemRow,
+    Poll,
+    PollRow,
+    Pull,
+    PullRow,
+    Stored,
+    TaskCard,
+)
 
 
 class Choice(TypedDict):
@@ -77,13 +91,15 @@ class Field(TypedDict):
     options: NotRequired[list[Choice]]
     when: NotRequired[dict[str, list[str]]]
     source: NotRequired[Literal['channels', 'github_people', 'github_repos']]
+    # the hub's settings groups: who can use it, pull request reviews, where it posts; anything else is "advanced"
+    group: NotRequired[Literal['who', 'reviews', 'posts', 'advanced']]
 
 
 @with_config(ConfigDict(extra='forbid'))
 class HubAsk(TypedDict, total=False):
     """An asks/<id>.json the hub wrote; no type: a task to start (see the module docstring)."""
 
-    type: Literal['poll', 'pulls', 'channels', 'review', 'replay']
+    type: Literal['poll', 'pulls', 'channels', 'review', 'replay', 'decide']
     text: str
     channel: str
     review: bool
@@ -94,6 +110,8 @@ class HubAsk(TypedDict, total=False):
     close: bool
     repo: str
     number: int
+    decision: str  # decide: a DecisionRow id
+    approve: bool  # decide: the owner's yes or no
 
 
 HUB_ASK: TypeAdapter[HubAsk] = TypeAdapter(HubAsk)
@@ -270,6 +288,25 @@ class Companion:
         with self.session() as s:
             _upsert(s, Poll, rows)
         self._remember('poll:', changed)
+
+    def decisions(self, rows: Sequence[DecisionRow]) -> None:
+        """Replace what waits for the owner (and how the hub's answers turned out) if anything changed."""
+        if self._cards.get('decisions') == rows:
+            return
+        own = ('id', 'kind', 'state', 'at')
+        with self.session() as s:
+            s.execute(delete(Decision))
+            s.add_all(
+                Decision(
+                    id=r['id'],
+                    kind=r['kind'],
+                    state=r['state'],
+                    at=r['at'],
+                    data={k: v for k, v in r.items() if k not in own},
+                )
+                for r in rows
+            )
+        self._cards['decisions'] = list(rows)
 
     def pulls(self, pulls: Sequence[PullRow]) -> None:
         """Replace the pull request list if anything changed: id, repo, number, updated as columns, the rest as data."""

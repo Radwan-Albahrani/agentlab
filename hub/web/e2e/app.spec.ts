@@ -283,7 +283,7 @@ test('companion tabs: switching tabs leaves the page where it is', async ({ page
   await page.goto('/agents/admin/scout');
   await settled(page);
   const before = await page.evaluate(() => window.scrollY);
-  for (const name of [/Tasks/, /Pull requests/, /Logs/]) {
+  for (const name of [/History/, /Pull requests/, /Logs/]) {
     await page.getByRole('tab', { name }).click();
     await page.waitForTimeout(400);
     expect(await page.evaluate(() => window.scrollY)).toBe(before);
@@ -295,12 +295,12 @@ test('companion tabs: each view has its own URL and Back returns', async ({ page
   await page.goto('/agents/admin/scout');
   await settled(page);
   const tabs = page.getByRole('tablist', { name: 'Scout views' });
-  await expect(tabs.getByRole('tab', { name: /Overview/, selected: true })).toBeVisible();
-  await tabs.getByRole('tab', { name: /Tasks/ }).click();
-  await expect(page).toHaveURL(/#tasks$/);
+  await expect(tabs.getByRole('tab', { name: /Work/, selected: true })).toBeVisible();
+  await tabs.getByRole('tab', { name: /History/ }).click();
+  await expect(page).toHaveURL(/#history$/);
   await expect(page.getByRole('group', { name: 'Filter tasks' })).toBeVisible();
   await page.goBack();
-  await expect(tabs.getByRole('tab', { name: /Overview/, selected: true })).toBeVisible();
+  await expect(tabs.getByRole('tab', { name: /Work/, selected: true })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Filter tasks' })).toHaveCount(0);
 });
 
@@ -384,6 +384,10 @@ test('companion settings: the QA repository is picked from the private repos the
   });
   await page.goto('/agents/admin/scout#settings');
   await settled(page);
+  // each group shows its values in one line and opens when edited
+  const group = page.getByRole('region', { name: 'Pull request reviews' });
+  await expect(group).toContainText('4 at a time');
+  await group.getByRole('button', { name: 'Edit' }).click();
   const picker = page.getByRole('combobox', { name: 'QA screenshots repository' });
   await picker.fill('qa');
   await expect(page.getByRole('option')).toHaveCount(1);
@@ -395,7 +399,7 @@ test('tasks: filter by who asked, and Slack links read as links', async ({ page 
   await guard(page);
   await page.goto('/agents/admin/scout#tasks');
   await settled(page);
-  const tasks = page.getByRole('tabpanel');
+  const tasks = page.getByRole('tabpanel', { name: 'Tasks' }); // History's own, inside the page's tab
   await expect(tasks.getByRole('link', { name: 'example/app#12' })).toHaveAttribute('href', /pull\/12/);
   await expect(tasks).not.toContainText('<https://');
   await page.getByRole('combobox', { name: 'Asked by' }).click();
@@ -405,12 +409,33 @@ test('tasks: filter by who asked, and Slack links read as links', async ({ page 
   await expect(tasks).not.toContainText('Review example/app#12');
 });
 
-test('sent: the header card opens its own tab, and DMs to people filter out', async ({ page }, info) => {
+test('approvals: decide here instead of in Slack, and the card follows the companion', async ({ page }) => {
   await guard(page);
+  const asked: Record<string, unknown>[] = [];
+  await page.route(/\/api\/companions\/scout\/decide$/, (route) => {
+    asked.push(route.request().postDataJSON() as Record<string, unknown>);
+    return route.fulfill({ json: { ok: true, message: '(test) Post it: Scout is on it.' } });
+  });
   await page.goto('/agents/admin/scout');
   await settled(page);
-  await page.getByRole('button', { name: /Sent this week/ }).click();
-  await expect(page).toHaveURL(/#sent$/);
+  const approvals = page.getByRole('region', { name: 'Approvals' });
+  await expect(approvals).toContainText('2 things wait on your OK');
+  const post = approvals.getByRole('article', { name: 'Post this?' });
+  await expect(post).toContainText('Postmortem summary');
+  await expect(post).toContainText('for Sara');
+  await expect(approvals.getByRole('article', { name: 'Omar asks' })).toContainText('rotate the staging database');
+  await expect(approvals.getByRole('article', { name: 'Send to Admin?' })).toContainText('Send: done.'); // the hub's last
+  await post.getByRole('button', { name: 'Post it' }).click();
+  await expect.poll(() => asked).toEqual([{ id: 'item|t2|4', approve: true }]);
+  await expect(post.getByRole('status')).toContainText('Scout is on it');
+  await expect(post.getByRole('button', { name: 'Post it' })).toHaveCount(0); // never twice
+});
+
+test('sent: an old #sent link opens it under History, and DMs to people filter out', async ({ page }, info) => {
+  await guard(page);
+  await page.goto('/agents/admin/scout#sent');
+  await settled(page);
+  await expect(page.getByRole('tab', { name: /History/, selected: true })).toBeVisible();
   const sent = page.getByRole('tabpanel', { name: 'Sent' });
   await expect(sent).toContainText('Booked the meeting room');
   const review = sent.getByRole('link', { name: 'app#12' });

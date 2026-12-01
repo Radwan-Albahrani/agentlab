@@ -76,6 +76,42 @@ class Item(Base):
     updated: Mapped[float | None] = mapped_column(Float)
 
 
+class Decision(Base):
+    """Something waiting for the owner's yes or no, or how one the hub answered turned out (bot/decisions.py)."""
+
+    __tablename__ = 'decisions'
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text)
+    at: Mapped[float] = mapped_column(Float)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+# What the owner decides: an errand's change, a reply to the person it's for, a post or an edit of one, a login to
+# send, an ask from the requests channel, a product update draft.
+DecisionKind = Literal['approval', 'reply', 'post', 'edit', 'login', 'request', 'draft']
+# waiting: on the owner; deciding: the hub answered and the companion is acting on it; approved, declined: done;
+# stale: it was no longer waiting (decided in the chat app, replaced, withdrawn); failed: acting on it failed
+DecisionState = Literal['waiting', 'deciding', 'approved', 'declined', 'stale', 'failed']
+
+
+class DecisionRow(TypedDict):
+    """A decision as the hub shows it; `id` is what the hub answers with."""
+
+    id: str
+    kind: DecisionKind
+    state: DecisionState
+    at: float  # when it was asked
+    title: str
+    body: str  # Markdown: what would go out, or what would change
+    who: str  # who it is for or from ('' when it's the owner's own)
+    task: str  # its task's key ('' for an ask or a draft)
+    yes: str  # the buttons' words, as in the chat app
+    no: str
+    result: str  # how a hub answer turned out
+
+
 class Poll(Base):
     """A poll the companion runs (bot/polls.py card)."""
 

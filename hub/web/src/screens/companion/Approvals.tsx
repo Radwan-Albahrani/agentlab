@@ -1,0 +1,261 @@
+import * as stylex from '@stylexjs/stylex';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useReducer, useState } from 'react';
+import { post } from '../../api/client';
+import type { Decision } from '../../api/types';
+import { ago } from '../../lib/format';
+import { Machine } from '../../lib/machine';
+import { useNow } from '../../lib/useNow';
+import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
+import { Button } from '../../ui/Button';
+import { useFeedback } from '../../ui/feedback';
+import { Icon } from '../../ui/Icon';
+import { Appear } from '../../ui/motion';
+import { Count } from '../../ui/status';
+import { useChatApp } from './chatApp';
+import { Blink, SlackText } from './parts';
+
+const styles = stylex.create({
+  section: { display: 'grid', gap: space.md, minWidth: 0 },
+  head: { display: 'flex', alignItems: 'center', gap: space.md, flexWrap: 'wrap', fontWeight: 600 },
+  hint: { fontWeight: 400, fontSize: text.xs, color: colors.muted },
+  list: { display: 'grid', gap: space.md },
+  card: {
+    display: 'grid',
+    gap: space.md,
+    paddingBlock: space.xl,
+    paddingInline: { default: space.xxl, [media.phone]: space.xl },
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: `color-mix(in srgb, ${colors.warn} 45%, ${colors.line})`,
+    backgroundColor: colors.panel,
+    minWidth: 0,
+  },
+  settled: { borderColor: colors.line },
+  top: { display: 'flex', alignItems: 'center', gap: space.sm, flexWrap: 'wrap', fontSize: text.xs, color: colors.muted },
+  kind: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.xs,
+    paddingBlock: space.xxxs,
+    paddingInline: space.sm,
+    borderRadius: radius.sm,
+    fontWeight: 600,
+    color: colors.warn,
+    backgroundColor: colors.warnSoft,
+  },
+  title: { margin: 0, fontSize: text.body, fontWeight: 600, overflowWrap: 'anywhere' },
+  body: {
+    margin: 0,
+    paddingBlock: space.md,
+    paddingInline: space.lg,
+    borderRadius: radius.md,
+    backgroundColor: colors.sunk,
+    fontSize: text.md,
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'anywhere',
+    minWidth: 0,
+  },
+  // long ones show their first lines until opened
+  clamp: { display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical', overflow: 'hidden' },
+  actions: { display: 'flex', gap: space.sm, flexWrap: 'wrap', alignItems: 'center' },
+  // on a phone the two answers fill the row, big enough for a thumb
+  answer: { flexGrow: { default: 0, [media.phone]: 1 }, display: 'flex' },
+  status: { display: 'flex', alignItems: 'center', gap: space.sm, fontSize: text.md, overflowWrap: 'anywhere' },
+  ok: { color: colors.ok },
+  bad: { color: colors.bad },
+  quiet: { color: colors.muted },
+});
+
+const KIND: Record<Decision['kind'], [string, string]> = {
+  approval: ['Change', 'alert'],
+  reply: ['Reply', 'send'],
+  post: ['Post', 'send'],
+  edit: ['Edit', 'edit'],
+  login: ['Login', 'key'],
+  request: ['Request', 'chat'],
+  draft: ['Product update', 'send'],
+};
+
+// One card's answer from this browser: ready to answer; sending it to the hub; handed to the companion, which acts
+// like its chat card's button; then done, stale (decided in the chat app first) or failed (try again).
+type Phase = 'ready' | 'sending' | 'handed' | 'done' | 'stale' | 'failed';
+export const CARD = new Machine<Phase>('approval card', {
+  ready: ['sending'],
+  sending: ['handed', 'failed'],
+  handed: ['done', 'stale', 'failed'],
+  done: [],
+  stale: [],
+  failed: ['sending'],
+});
+
+/** Where a card stands when the page sees the companion's own record of it (another tab, or after a reload). */
+const fromServer = (s: Decision['state']): Phase =>
+  s === 'waiting' ? 'ready' : s === 'deciding' ? 'handed' : s === 'approved' || s === 'declined' ? 'done' : s;
+
+type Event = { type: 'move'; to: Phase } | { type: 'server'; state: Decision['state'] };
+
+const PICKUP_MS = 60_000; // a companion that hasn't taken the answer by then is stuck or down: say so, offer a retry
+
+function reduce(phase: Phase, e: Event): Phase {
+  if (e.type === 'move') return CARD.to(phase, e.to);
+  const seen = fromServer(e.state);
+  // still waiting while ours is on its way (sending) or not yet taken (handed): the companion hasn't caught up
+  if (seen === phase || (seen === 'ready' && (phase === 'sending' || phase === 'handed'))) return phase;
+  if (CARD.can(phase, seen)) return CARD.to(phase, seen);
+  return seen; // decided elsewhere (another tab, the chat app): the companion's record wins over this tab's view
+}
+
+/** What waits on the owner's yes or no, answered here instead of in the chat app (the chat card updates too). */
+export function Approvals({ name, display, decisions }: { name: string; display: string; decisions: Decision[] }) {
+  const app = useChatApp();
+  const open = decisions.filter((d) => d.state === 'waiting' || d.state === 'deciding');
+  const settled = decisions.filter((d) => d.state !== 'waiting' && d.state !== 'deciding').reverse();
+  if (!decisions.length) return null;
+  return (
+    <section {...stylex.props(styles.section)} aria-label="Approvals">
+      {open.length > 0 && (
+        <div {...stylex.props(styles.head)}>
+          <Count n={open.length} />
+          {open.length === 1 ? 'One thing waits on your OK' : `${open.length} things wait on your OK`}
+          <span {...stylex.props(styles.hint)}>Decide here or in {app.name}; either updates the other.</span>
+        </div>
+      )}
+      <div {...stylex.props(styles.list)}>
+        {[...open, ...settled.slice(0, 3)].map((d, i) => (
+          <Appear key={d.id} i={i}>
+            <DecisionCard name={name} display={display} d={d} />
+          </Appear>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function DecisionCard({ name, display, d }: { name: string; display: string; d: Decision }) {
+  const now = useNow(15_000);
+  const app = useChatApp();
+  const qc = useQueryClient();
+  const { toast, confirm } = useFeedback();
+  const [phase, dispatch] = useReducer(reduce, d.state, fromServer);
+  const [full, setFull] = useState(false);
+  const [said, setSaid] = useState<boolean | null>(null);
+  const [problem, setProblem] = useState('');
+  useEffect(() => {
+    dispatch({ type: 'server', state: d.state });
+  }, [d.state]);
+  useEffect(() => {
+    if (phase !== 'handed' || d.state !== 'waiting') return;
+    const timer = setTimeout(() => {
+      setProblem(`${display} hasn't picked it up. Check it's running, then try again.`);
+      dispatch({ type: 'move', to: 'failed' });
+    }, PICKUP_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [phase, d.state, display]);
+  const answer = async (approve: boolean) => {
+    if (approve && d.kind === 'login' && !(await confirm(`Send ${d.who || 'them'} their login in a private DM?`))) return;
+    setSaid(approve);
+    setProblem('');
+    dispatch({ type: 'move', to: 'sending' });
+    try {
+      await post(`/api/companions/${name}/decide`, { id: d.id, approve });
+      dispatch({ type: 'move', to: 'handed' });
+      await qc.invalidateQueries({ queryKey: ['companion', name] });
+    } catch (e) {
+      dispatch({ type: 'move', to: 'failed' });
+      setProblem((e as Error).message);
+      toast((e as Error).message, true);
+    }
+  };
+  const [kindLabel, kindIcon] = KIND[d.kind];
+  const long = d.body.length > 360 || d.body.split('\n').length > 6;
+  const open = phase === 'ready' || phase === 'sending' || phase === 'failed';
+  return (
+    <article {...stylex.props(styles.card, !open && phase !== 'handed' && styles.settled)} aria-label={d.title}>
+      <div {...stylex.props(styles.top)}>
+        <span {...stylex.props(styles.kind)}>
+          <Icon name={kindIcon} size={12} />
+          {kindLabel}
+        </span>
+        {d.who && <span>{d.kind === 'request' ? `from ${d.who}` : `for ${d.who}`}</span>}
+        {d.at > 0 && <span>· {ago(d.at, now)}</span>}
+      </div>
+      <h3 {...stylex.props(styles.title)}>{d.title}</h3>
+      {d.body && (
+        <>
+          <div {...stylex.props(styles.body, long && !full && styles.clamp)}>
+            <SlackText text={d.body} />
+          </div>
+          {long && (
+            <span>
+              <Button
+                label={full ? 'Show less' : 'Show all'}
+                variant="quiet"
+                small
+                onClick={() => {
+                  setFull((f) => !f);
+                }}
+              />
+            </span>
+          )}
+        </>
+      )}
+      {open ? (
+        <div {...stylex.props(styles.actions)}>
+          <span {...stylex.props(styles.answer)}>
+            <Button
+              label={d.yes || 'Approve'}
+              icon="check"
+              variant="primary"
+              busy={phase === 'sending' && said === true}
+              disabled={phase === 'sending'}
+              onClick={() => answer(true)}
+            />
+          </span>
+          <span {...stylex.props(styles.answer)}>
+            <Button
+              label={d.no || 'Decline'}
+              icon="x"
+              busy={phase === 'sending' && said === false}
+              disabled={phase === 'sending'}
+              onClick={() => answer(false)}
+            />
+          </span>
+          {(phase === 'failed' || (phase === 'ready' && d.result)) && (
+            <span {...stylex.props(styles.status, styles.bad)} role="alert">
+              {problem || d.result || `Not sent. It still waits here and in ${app.name}.`}
+            </span>
+          )}
+        </div>
+      ) : (
+        <Outcome phase={phase} d={d} display={display} app={app.name} />
+      )}
+    </article>
+  );
+}
+
+function Outcome({ phase, d, display, app }: { phase: Phase; d: Decision; display: string; app: string }) {
+  if (phase === 'handed')
+    return (
+      <output {...stylex.props(styles.status, styles.quiet)}>
+        <Blink />
+        {display} is on it…
+      </output>
+    );
+  if (phase === 'done')
+    return (
+      <output {...stylex.props(styles.status, styles.ok)}>
+        <Icon name="check" size={14} />
+        {d.result || 'Done.'}
+      </output>
+    );
+  return (
+    <output {...stylex.props(styles.status, styles.quiet)}>
+      <Icon name="history" size={14} />
+      {d.result || `Already decided in ${app}.`}
+    </output>
+  );
+}

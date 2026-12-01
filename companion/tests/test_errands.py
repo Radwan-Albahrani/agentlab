@@ -2,42 +2,8 @@ import json
 import os
 import secrets
 
-import pytest
-from bot import chat, errands, gate, ledger, machine, outbox, publish, state, tasks
-from conftest import OWNER, ROUTE, agent_sends, click, receipts
-
-
-@pytest.fixture
-def errand(monkeypatch):
-    box = os.path.join(outbox.OUTBOX, 'req-1')
-    os.makedirs(box, exist_ok=True)
-    for name in os.listdir(box):
-        os.remove(os.path.join(box, name))
-    with open(os.path.join(box, 'inv.pdf'), 'wb') as f:
-        f.write(b'%PDF-1.4')
-    followed = []
-    monkeypatch.setattr(tasks, 'follow_up', lambda task, msg, files, ts, *rest: followed.append(msg))
-    t = state.new_task(
-        'D_OWNER',
-        '50.1',
-        'T1',
-        'Salah: invoices',
-        'req-1',
-        '50.1',
-        None,
-        ROUTE,
-        party=machine.party_of(requester='U_SALAH'),
-        source_ch='D_SAM',
-        source_im=True,
-        source_thread=None,
-    )
-    machine.open_case(t, 'errand', private={'ch': 'D_OWNER', 'ts': '50.1'})
-    machine.begin_turn(t, 'colleague', 'thread')
-    return t, box, followed
-
-
-def to_salah(text, **more):
-    return {'type': 'message', 'to': 'Salah', 'text': text, **more}
+from bot import chat, errands, gate, ledger, publish
+from conftest import OWNER, agent_sends, click, receipts, to_salah
 
 
 def test_an_approval_request_shows_the_files_and_waits(errand, fresh_bot):

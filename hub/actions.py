@@ -45,6 +45,13 @@ def companion(name: str, what: str, b: Json) -> str:
     if what == 'secret':
         changed = store.companions.save_secret(name, str(b.get('file', '')), str(b.get('value', '')))
         return f'Saved; {cluster.display_name(name)} restarts with it.' if changed else 'No change.'
+    if what == 'decide':  # the agent's owner only: these are their decisions, not an admin's
+        if not scope.current().owns(cluster.companions().get(name, '')):
+            raise ValueError('Only the person this companion works for decides for it.')
+        if not isinstance(b.get('approve'), bool):
+            raise ValueError('Say yes or no.')
+        row = store.companions.decide(name, str(b.get('id') or ''), b['approve'])
+        return f'{row["yes"] if b["approve"] else row["no"]}: {cluster.display_name(name)} is on it.'
     if what == 'ask':
         store.companions.ask(name, str(b.get('text') or ''), str(b.get('channel') or ''), bool(b.get('review', True)))
         where = 'Slack DM' if cluster.app(name) == 'slack' else 'Telegram chat with it'

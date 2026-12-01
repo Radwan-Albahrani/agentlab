@@ -3,10 +3,11 @@
 import re
 import threading
 import time
+from collections.abc import Callable
 
-from tables import CardRow, TaskStatus
+from tables import CardRow, DecisionRow, TaskStatus
 
-from . import chat, ledger, machine, polls, reviews
+from . import chat, ledger, machine, polls, reviews, t3
 from .config import COMP, MODES, OWNER, mode
 from .fsm import POLL
 from .shapes import Phase, Task
@@ -15,6 +16,14 @@ from .state import lock, review_of, state
 _last = 0.0
 _writing = threading.Lock()
 _mode: str | None = None
+# decisions.py lists what waits on the owner; it registers here because it imports the modules whose buttons it runs,
+# which import this one
+_decisions: Callable[[], list[DecisionRow]] = list
+
+
+def decisions_from(source: Callable[[], list[DecisionRow]]) -> None:
+    global _decisions
+    _decisions = source
 
 
 STATUS: dict[Phase, TaskStatus] = {  # the hub's coarse status of each phase (machine.PHASES)
@@ -117,10 +126,12 @@ def _publish() -> None:
         channels=chat.channels(),
         people=chat.colleagues(),
         github=reviews.heartbeat(),
+        agent_up=t3.agent_up(),  # the hub shows whether it reaches the agent's T3 ('agent' is its name)
     )
     cards = sorted((card(k, t) for k, t in state['tasks'].items()), key=lambda c: c['started'], reverse=True)
     COMP.tasks(cards[:300])
     shown = {c['id'] for c in cards[:300]}
     ledger.publish([t for k, t in state['tasks'].items() if k in shown])
     COMP.polls([polls.card(p) for p in state['polls'].values()])
+    COMP.decisions(_decisions())
     COMP.pulls(reviews.rows(card))

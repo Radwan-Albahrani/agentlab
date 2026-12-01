@@ -32,19 +32,19 @@ def test_the_page_gets_a_heartbeat_settings_schema_and_task_cards():
         schema = json.load(f)
     assert heartbeat['name'] == 'companion' and heartbeat['agent'] == 'agent' and heartbeat['mode'] == 'tag'
     assert [p['name'] for p in heartbeat['people']] == ['Ali', 'Ali Khan']
-    assert [field['key'] for field in schema] == [
-        'mode',
-        'access',
-        'auto_retry',
-        'org',
-        'default_project',
-        'github_user',
-        'qa_evidence_repo',
-        'review_slots',
-        'review_requests',
-        'github_people',
-        'publish_channel',
-        'requests_channel',
+    assert [(field['group'], field['key']) for field in schema] == [  # in the hub's order, each in its group
+        ('who', 'mode'),
+        ('who', 'access'),
+        ('who', 'requests_channel'),
+        ('reviews', 'review_requests'),
+        ('reviews', 'review_slots'),
+        ('reviews', 'github_user'),
+        ('reviews', 'github_people'),
+        ('reviews', 'qa_evidence_repo'),
+        ('posts', 'publish_channel'),
+        ('advanced', 'org'),
+        ('advanced', 'default_project'),
+        ('advanced', 'auto_retry'),
     ]
     with config.COMP.session() as s:
         row = s.get_one(TaskCard, 'C1:3.1')

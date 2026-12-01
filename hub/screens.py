@@ -345,14 +345,86 @@ def companion(name: str) -> Json:
                 p['review'].update(t3=reviewed['t3'], slack=reviewed['slack'])
         me = next((v for f, v in settings if f['key'] == 'github_user'), '') or ''
         out['pulls'] = {'github': hb['github'], 'me': me, 'items': c['pulls']}
+    if see('companion.approvals') and scope.current().owns(c['profile']):  # theirs to decide; never an admin's view
+        out['decisions'] = store.companions.decisions(name)
     channels = store.companions.channels(name)
     if see('companion.ask') and channels is not None:
         out['channels'] = channels
+    out['health'] = {
+        'connected': hb.get('connected'),  # to its chat app
+        'workspace': hb.get('workspace') or '',
+        'channels': len(hb.get('channels') or []),
+        'people': len(hb.get('people') or []),
+        'agentUp': hb.get('agent_up'),  # reaches the agent's T3 (None: a companion too old to say)
+    }
     if see('companion.settings'):
         people = [{'value': p['id'], 'label': p['name'], 'avatar': p.get('avatar', '')} for p in hb.get('people') or []]
         out['settings'] = [
             dict(f, value=v, **({'options': people} if f['type'] in ('people', 'links') else {})) for f, v in settings
         ]
+        out['features'] = _features(c['app'], hb, {f['key']: v for f, v in settings}, _secrets_set(name))
+    return out
+
+
+def _secrets_set(name: str) -> set[str]:
+    prefix = f'companions/{name}/'
+    return {s['name'][len(prefix) :] for s in store.secrets.all_secrets() if s['name'].startswith(prefix)}
+
+
+def _features(app: str, hb: Json, values: Json, secrets: set[str]) -> list[Json]:
+    """What the companion can do: each on or off, and for an off one what turning it on takes (no values shown)."""
+    github = hb.get('github') or {}
+    access, slack = values.get('access') or [], app == 'slack'
+    n = len(hb.get('channels') or [])
+    out: list[Json] = [
+        {
+            'key': 'tasks',
+            'label': 'Tasks from DMs and mentions' if slack else 'Tasks from your chat and groups',
+            'on': bool(hb.get('connected')),
+            'detail': f'In {n} channel{"" if n == 1 else "s"}' if slack else 'A topic per task',
+            'how': 'Starts once it connects',
+        },
+        {
+            'key': 'reviews',
+            'label': 'Pull request reviews',
+            'on': bool(github.get('ready')),
+            'detail': ', '.join(github.get('accounts') or []) or 'GitHub App set',
+            'how': 'Ask the agent to add a GitHub App',
+        },
+        {
+            'key': 'people',
+            'label': 'Colleagues can give it work',
+            'on': bool(access),
+            'detail': f'{len(access)} {"person" if len(access) == 1 else "people"}',
+            'how': 'Add people under Settings',
+        },
+    ]
+    if slack:
+        out += [
+            {
+                'key': 'dms',
+                'label': 'Sees your DMs and threads',
+                'on': 'user-token.txt' in secrets,
+                'detail': 'Your read-only token',
+                'how': 'Ask the agent to add your read-only token',
+            },
+            {
+                'key': 'errands',
+                'label': 'Errands people send you',
+                'on': values.get('mode') == 'team',
+                'detail': 'Team mode',
+                'how': 'Switch to Team under Settings',
+            },
+        ]
+    out.append(
+        {
+            'key': 'tools',
+            'label': 'Notes about your tools',
+            'on': 'work-tools.md' in secrets,
+            'detail': 'The agent reads them for every task',
+            'how': 'Ask the agent to write them with you',
+        }
+    )
     return out
 
 

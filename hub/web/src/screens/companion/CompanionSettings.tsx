@@ -1,9 +1,11 @@
 import * as stylex from '@stylexjs/stylex';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useChannelsRefresh } from '../../api/queries';
-import type { Channel, GithubPerson, SettingField } from '../../api/types';
+import { useRawHash } from '../../lib/useHashTab';
+import type { Channel, GithubPerson, SettingField, SettingGroup } from '../../api/types';
+import { ActButton } from '../../ui/actions';
 import { Select } from '../../ui/Select';
-import { Disclosure, Switch } from '../../ui/controls';
+import { Disclosure, RadioCards, Switch } from '../../ui/controls';
 import { useAct } from '../../ui/feedback';
 import { Icon } from '../../ui/Icon';
 import { SubmitField, TextInput } from '../../ui/inputs';
@@ -14,8 +16,39 @@ import { Setting, Settings } from '../../ui/Settings';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { useChatApp } from './chatApp';
 import { Avatar } from './parts';
+import { CompanionSecrets } from './Upkeep';
 
 const styles = stylex.create({
+  groups: { display: 'grid', gap: space.lg, maxWidth: 860, minWidth: 0 },
+  lead: { margin: 0, fontSize: text.md, color: colors.muted },
+  group: {
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    backgroundColor: colors.panel,
+    minWidth: 0,
+    overflow: 'hidden',
+  },
+  groupHead: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.lg,
+    paddingBlock: space.xl,
+    paddingInline: space.xxl,
+    minWidth: 0,
+  },
+  groupText: { flexGrow: 1, minWidth: 0, display: 'grid', gap: space.xxxs },
+  groupTitle: { margin: 0, fontSize: text.body, fontWeight: 600 },
+  groupSummary: { fontSize: text.md, color: colors.muted, overflowWrap: 'anywhere' },
+  groupBody: {
+    borderTopWidth: 1,
+    borderTopStyle: 'solid',
+    borderTopColor: colors.line,
+    paddingBlock: space.lg,
+    paddingInline: space.xl,
+  },
+  danger: { display: 'flex', justifyContent: 'flex-end' },
   people: { display: 'grid', gap: space.md, minWidth: 0 },
   search: { display: 'flex', minWidth: 0 },
   list: { display: 'flex', flexWrap: 'wrap', gap: space.sm },
@@ -86,6 +119,14 @@ const styles = stylex.create({
   },
 });
 
+// Grouped by the question a person comes with; a companion older than groups puts every setting under Advanced.
+const GROUPS: { key: SettingGroup; title: string }[] = [
+  { key: 'who', title: 'Who can use it' },
+  { key: 'reviews', title: 'Pull request reviews' },
+  { key: 'posts', title: 'Where it posts' },
+  { key: 'advanced', title: 'Advanced' },
+];
+
 export function CompanionSettings({
   name,
   display,
@@ -105,27 +146,126 @@ export function CompanionSettings({
 }) {
   const act = useAct();
   const set = (key: string, value: unknown) => act(`/api/companions/${name}/settings`, { key, value });
-  if (!fields.length)
-    return <Empty title="No settings published" text={`${display} shares its settings when it starts.`} icon="bot" />;
+  const [open, setOpen] = useState<string | null>(useRawHash() === 'secrets' ? 'connection' : null);
   const values = Object.fromEntries(fields.map((f) => [f.key, String(f.value)]));
   const shown = fields.filter((f) => Object.entries(f.when ?? {}).every(([k, ok]) => ok.includes(values[k] ?? '')));
-  return (
-    <Settings>
-      {shown.map((f) => (
-        <Setting key={f.key} label={f.label} help={f.help}>
-          <Control
-            name={name}
-            field={f}
-            onChange={(v) => set(f.key, v)}
-            authors={authors}
-            github={github}
-            repos={repos}
-            channels={channels}
-          />
-        </Setting>
-      ))}
-    </Settings>
+  const groups = GROUPS.map((g) => ({ ...g, fields: shown.filter((f) => (f.group ?? 'advanced') === g.key) })).filter(
+    (g) => g.fields.length,
   );
+  const toggle = (key: string) => {
+    setOpen((o) => (o === key ? null : key));
+  };
+  return (
+    <div {...stylex.props(styles.groups)}>
+      <p {...stylex.props(styles.lead)}>
+        Changes save as you make them, with no restart. Or just tell the agent in T3, like &quot;let Ali give {display}{' '}
+        work&quot;.
+      </p>
+      {!fields.length && (
+        <Empty title="No settings published" text={`${display} shares its settings when it starts.`} icon="bot" />
+      )}
+      {groups.map((g) => (
+        <Group
+          key={g.key}
+          title={g.title}
+          summary={g.fields
+            .map((f) => summaryOf(f, channels))
+            .filter(Boolean)
+            .join(' · ')}
+          open={open === g.key}
+          onToggle={() => {
+            toggle(g.key);
+          }}
+        >
+          <Settings>
+            {g.fields.map((f) => (
+              <Setting key={f.key} label={f.label} help={f.help || undefined}>
+                <Control
+                  name={name}
+                  field={f}
+                  onChange={(v) => set(f.key, v)}
+                  authors={authors}
+                  github={github}
+                  repos={repos}
+                  channels={channels}
+                />
+              </Setting>
+            ))}
+          </Settings>
+        </Group>
+      ))}
+      <Group
+        title="Connection"
+        summary="Its tokens and keys: set or missing, never shown"
+        open={open === 'connection'}
+        onToggle={() => {
+          toggle('connection');
+        }}
+      >
+        <CompanionSecrets name={name} display={display} />
+      </Group>
+      <div {...stylex.props(styles.danger)}>
+        <ActButton
+          label={`Remove ${display}`}
+          icon="trash"
+          variant="danger"
+          small
+          url={`/api/companions/${name}/remove`}
+          confirm={`Remove ${display}? The bot stops and its data (tasks, settings, secrets) is archived. Its code stays in the agent's workspace, so it can be set up again.`}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** One group: its title and current values on one line; its settings once opened. */
+function Group({
+  title,
+  summary,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  summary: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section {...stylex.props(styles.group)} aria-label={title}>
+      <div {...stylex.props(styles.groupHead)}>
+        <div {...stylex.props(styles.groupText)}>
+          <h3 {...stylex.props(styles.groupTitle)}>{title}</h3>
+          {summary && <span {...stylex.props(styles.groupSummary)}>{summary}</span>}
+        </div>
+        <Button label={open ? 'Done' : 'Edit'} small variant={open ? 'primary' : undefined} onClick={onToggle} />
+      </div>
+      {open && <div {...stylex.props(styles.groupBody)}>{children}</div>}
+    </section>
+  );
+}
+
+/** A setting's current value in a few words, for its group's one line ('' when there is nothing to say). */
+export function summaryOf(f: SettingField, channels: Channel[]): string {
+  const v = f.value;
+  if (f.type === 'choice') {
+    const label = f.options?.find((o) => o.value === String(v))?.label ?? String(v);
+    return f.key === 'review_slots' ? `${label} at a time` : label;
+  }
+  if (f.type === 'bool') return v ? f.label : '';
+  if (f.type === 'people') {
+    const n = Array.isArray(v) ? v.length : 0;
+    return n ? `you + ${n} ${n === 1 ? 'person' : 'people'}` : 'only you';
+  }
+  if (f.type === 'links') {
+    const n = Array.isArray(v) ? v.length : 0;
+    return n ? `${n} paired` : '';
+  }
+  const s = typeof v === 'string' ? v : '';
+  if (!s) return '';
+  if (f.source === 'channels') return `${f.label.replace(/ channel$/i, '')}: #${channels.find((c) => c.id === s)?.name ?? s}`;
+  return f.key === 'github_user' ? `you are ${s}` : s;
 }
 
 const SEARCH = {
@@ -152,6 +292,15 @@ function Control({
   channels: Channel[];
 }) {
   const [looking, lookAgain] = useChannelsRefresh(name, channels);
+  if (f.type === 'choice' && f.options && f.options.length <= 3 && f.options.some((o) => o.help))
+    return (
+      <RadioCards
+        label={f.label}
+        value={String(f.value)}
+        options={f.options.map((o) => ({ value: o.value, title: o.label, help: o.help }))}
+        onChange={onChange}
+      />
+    );
   if (f.type === 'choice')
     return <Select label={f.label} value={String(f.value)} options={f.options ?? []} onChange={onChange} />;
   const source =

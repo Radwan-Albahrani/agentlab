@@ -39,6 +39,7 @@ from bot import (  # noqa: E402
     asks,
     cases,
     config,
+    decisions,
     drafts,
     errands,
     jobs,
@@ -54,6 +55,7 @@ from bot import (  # noqa: E402
     state,
     t3,
     t3db,
+    tasks,
 )
 
 COMPANION_DIR = os.path.join(ROOT, 'data')
@@ -196,6 +198,7 @@ def fresh_bot(monkeypatch):
     state.state.pop('awaiting_invite', None)
     state.state.pop('inbox', None)
     requests._pending.clear()
+    decisions._answers.clear()
     requests._known.clear()
     slack._seen.clear()
     publish._last = 0.0
@@ -291,3 +294,37 @@ def t3_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(t3db, 'engine', lambda: engine)
     with Session(engine) as s:
         yield s
+
+
+@pytest.fixture
+def errand(monkeypatch):
+    """An errand for Salah waiting on the agent's turn: (task, its outbox, the follow-ups the owner's answers sent)."""
+    box = os.path.join(outbox.OUTBOX, 'req-1')
+    os.makedirs(box, exist_ok=True)
+    for name in os.listdir(box):
+        os.remove(os.path.join(box, name))
+    with open(os.path.join(box, 'inv.pdf'), 'wb') as f:
+        f.write(b'%PDF-1.4')
+    followed = []
+    monkeypatch.setattr(tasks, 'follow_up', lambda task, msg, files, ts, *rest: followed.append(msg))
+    t = state.new_task(
+        'D_OWNER',
+        '50.1',
+        'T1',
+        'Salah: invoices',
+        'req-1',
+        '50.1',
+        None,
+        ROUTE,
+        party=machine.party_of(requester='U_SALAH'),
+        source_ch='D_SAM',
+        source_im=True,
+        source_thread=None,
+    )
+    machine.open_case(t, 'errand', private={'ch': 'D_OWNER', 'ts': '50.1'})
+    machine.begin_turn(t, 'colleague', 'thread')
+    return t, box, followed
+
+
+def to_salah(text, **more):
+    return {'type': 'message', 'to': 'Salah', 'text': text, **more}

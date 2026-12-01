@@ -385,6 +385,45 @@ export interface SettingField {
   when?: Record<string, string[]>;
   default?: unknown;
   value: unknown;
+  /** Its settings group; a companion older than groups sends none (shown under Advanced). */
+  group?: SettingGroup;
+}
+
+export type SettingGroup = 'who' | 'reviews' | 'posts' | 'advanced';
+
+/** Something waiting for the owner's yes or no (companion/bot/decisions.py), or how a hub answer turned out. */
+export interface Decision {
+  id: string;
+  kind: 'approval' | 'reply' | 'post' | 'edit' | 'login' | 'request' | 'draft';
+  // waiting on the owner; deciding: the hub answered and the companion is acting; approved, declined: done;
+  // stale: decided in the chat app, replaced or withdrawn first; failed: acting on it failed (it still waits there)
+  state: 'waiting' | 'deciding' | 'approved' | 'declined' | 'stale' | 'failed';
+  at: number;
+  title: string;
+  body: string; // Markdown
+  who: string;
+  task: string; // its task's id ('' for a request or a draft)
+  yes: string;
+  no: string;
+  result: string;
+}
+
+/** Whether the companion is reaching its chat app and the agent. */
+export interface CompanionHealth {
+  connected?: boolean;
+  workspace: string;
+  channels: number;
+  people: number;
+  agentUp?: boolean | null; // null: a companion too old to say
+}
+
+/** Something it can do: on, or off with what turning it on takes. */
+export interface CompanionFeature {
+  key: string;
+  label: string;
+  on: boolean;
+  detail: string;
+  how: string;
 }
 
 export interface Companion {
@@ -402,6 +441,11 @@ export interface Companion {
   sentThisWeek: Event[];
   delivered?: Event[];
   settings?: SettingField[];
+  health: CompanionHealth;
+  features?: CompanionFeature[]; // with settings: for its owner and admins
+  decisions?: Decision[]; // its owner only: what waits on their yes or no
+  // the last template update agentctl applied: up-to-date, merged, conflict, reverted, would-update, skipped
+  templateUpdate?: { state?: string; detail?: string; from?: string; to?: string; at?: string };
   channels?: Channel[]; // only when the companion takes asks
   polls?: Poll[];
   pulls?: Pulls; // only when the companion has a GitHub App slot

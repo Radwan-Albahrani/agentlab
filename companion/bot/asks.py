@@ -2,7 +2,7 @@
 
 from companion import HubAsk
 
-from . import chat, jobs, machine, polls, projects, prompts, publish, reviews, routing, t3, tasks
+from . import chat, decisions, jobs, machine, polls, projects, prompts, publish, reviews, routing, t3, tasks
 from .config import COMP, OWNER, log
 from .state import key, lock, new_task
 from .text import first_sentence, quote
@@ -19,6 +19,8 @@ def tick() -> None:
             jobs.run_later(refresh_pulls)
         elif ask.get('type') == 'channels':
             jobs.run_later(refresh_channels)
+        elif ask.get('type') == 'decide':
+            jobs.run_later(decide, str(ask.get('decision') or ''), ask.get('approve') is True)
         elif ask.get('type') == 'review':
             with lock:
                 problem = reviews.request(str(ask.get('repo') or ''), int(ask.get('number') or 0))
@@ -34,6 +36,13 @@ def refresh_pulls() -> None:
     """Re-read open pull requests and publish them at once."""
     reviews.refresh()
     publish.now()
+
+
+def decide(decision: str, approve: bool) -> None:
+    """The owner's yes or no from the hub, run like the chat app's button, then shown at once."""
+    if decision:
+        decisions.answer(decision, approve)
+        publish.now()
 
 
 def refresh_channels() -> None:

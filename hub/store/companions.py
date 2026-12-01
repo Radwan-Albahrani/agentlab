@@ -16,7 +16,7 @@ from sqlalchemy.pool import NullPool
 import cluster
 
 from . import secrets as store_secrets
-from .companion_tables import CARD, Event, Item, Poll, Pull, TaskCard
+from .companion_tables import CARD, Decision, DecisionRow, Event, Item, Poll, Pull, TaskCard
 from .files import read_json, write_json
 
 ROOT = os.environ.get('COMPANIONS_DIR', '/companions')
@@ -208,6 +208,47 @@ def _pulls(s: Session) -> list[Record]:
     """Open pull requests, newest activity first."""
     rows = s.scalars(select(Pull).order_by(Pull.updated.desc()))
     return [{**p.data, 'id': p.id, 'repo': p.repo, 'number': p.number, 'updated': p.updated} for p in rows]
+
+
+def decisions(name: str) -> list[DecisionRow]:
+    """What waits for the owner's yes or no (and how the hub's answers turned out), oldest first; a bot older than
+    the table has none."""
+    path = os.path.join(_folder(name), 'companion.db')
+    if not os.path.isfile(path):
+        return []
+    try:
+        with Session(_engine(path)) as s:
+            if 'decisions' not in inspect(s.connection()).get_table_names():
+                return []
+            rows = s.scalars(select(Decision).order_by(Decision.at))
+            out: list[DecisionRow] = [
+                {
+                    'id': r.id,
+                    'kind': r.kind,  # type: ignore[typeddict-item]  # the bot's DecisionKind, as text
+                    'state': r.state,  # type: ignore[typeddict-item]
+                    'at': r.at,
+                    'title': str(r.data.get('title', '')),
+                    'body': str(r.data.get('body', '')),
+                    'who': str(r.data.get('who', '')),
+                    'task': str(r.data.get('task', '')),
+                    'yes': str(r.data.get('yes', '')),
+                    'no': str(r.data.get('no', '')),
+                    'result': str(r.data.get('result', '')),
+                }
+                for r in rows
+            ]
+            return out
+    except SQLAlchemyError:
+        return []
+
+
+def decide(name: str, decision: str, approve: bool) -> DecisionRow:
+    """The owner's yes or no on a decision still waiting: the bot runs it like its card's button."""
+    row = next((d for d in decisions(name) if d['id'] == decision), None)
+    if row is None or row['state'] != 'waiting':
+        raise ValueError('That is not waiting any more: it was decided, replaced or withdrawn.')
+    _drop(name, {'type': 'decide', 'decision': decision, 'approve': bool(approve), 'at': time.time()})
+    return row
 
 
 def _read_db(name: str) -> Board:

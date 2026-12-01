@@ -269,6 +269,31 @@ class Scope(unittest.TestCase):
     def tearDown(self) -> None:
         scope.use(scope.ADMIN)
 
+    def test_the_owner_answers_their_companions_approvals_and_nobody_elses(self) -> None:
+        as_person('admin@example.com')  # scout works for the admin agent
+        page = screens.companion(fixtures.COMPANION)
+        waiting = [(d['id'], d['state']) for d in page['decisions']]
+        self.assertIn(('item|t2|4', 'waiting'), waiting)
+        decide, groups = routes.resolve(routes.POST, f'/api/companions/{fixtures.COMPANION}/decide')
+        self.assertTrue(decide(groups, {'id': 'item|t2|4', 'approve': True}, '').startswith('Post it'))
+        folder = os.path.join(store.companions._folder(fixtures.COMPANION), 'asks')
+        asked = [json.loads(Path(folder, f).read_text()) for f in os.listdir(folder)]
+        self.assertIn(
+            {'type': 'decide', 'decision': 'item|t2|4', 'approve': True},
+            [{k: a[k] for k in ('type', 'decision', 'approve')} for a in asked if a.get('type') == 'decide'],
+        )
+        for f in os.listdir(folder):
+            os.remove(os.path.join(folder, f))
+        with self.assertRaisesRegex(ValueError, 'not waiting any more'):
+            decide(groups, {'id': 'item|t3|2', 'approve': True}, '')  # the hub answered that one already
+        with self.assertRaisesRegex(ValueError, 'yes or no'):
+            decide(groups, {'id': 'item|t2|4', 'approve': 'yes'}, '')
+        # an admin sees sara's companion, but its approvals are sara's to decide: not listed, not answerable
+        self.assertNotIn('decisions', screens.companion(fixtures.OTHER))
+        decide, groups = routes.resolve(routes.POST, f'/api/companions/{fixtures.OTHER}/decide')
+        with self.assertRaisesRegex(ValueError, 'Only the person'):
+            decide(groups, {'id': 'item|t2|4', 'approve': True}, '')
+
     def test_everyone_links_their_own_iphone_and_sees_only_their_own_pushes(self) -> None:
         notify.update('admin@example.com', device_key='adminkey')
         as_person('sara@example.com')
@@ -821,7 +846,8 @@ class Screens(unittest.TestCase):
         self.assertEqual(field['options'][0], {'value': 'U0ALI', 'label': 'Ali', 'avatar': ''})
         self.assertEqual(field['when'], {'mode': ['review']})
         store.companions.set_setting('scout', 'access', ['U0ALI', 'U0ALI'])
-        self.assertEqual(store.companions.settings('scout')[2][1], ['U0ALI'])
+        saved = {f['key']: v for f, v in store.companions.settings('scout')}
+        self.assertEqual(saved['access'], ['U0ALI'])  # the same person twice is kept once
         with self.assertRaises(ValueError):
             store.companions.set_setting('scout', 'access', 'U0ALI')
         store.companions.set_setting('scout', 'access', [])

@@ -4,13 +4,12 @@ Errands themselves are Slack-only (chat.ACTS_AS_OWNER: the owner's user token fi
 send_to_requester use the Slack transport, chat.slack_module()). The owner's cards here (approvals, replies,
 credentials) serve every task with a colleague, on any chat app, through chat."""
 
-from collections.abc import Callable
 from typing import Any
 
-from . import attachments, cases, chat, gate, jobs, ledger, machine, projects, prompts, t3, tasks
+from . import attachments, buttons, cases, chat, gate, jobs, ledger, machine, projects, prompts, t3, tasks
 from .config import COMP, NAME, OWNER, log, mode
-from .shapes import Action, Button, Item, Json, Request, Route, Task
-from .state import key, key_of, lock, new_task, save, state
+from .shapes import Button, Item, Json, Request, Route, Task
+from .state import key, key_of, new_task, save
 from .text import first_sentence, quote
 from .when import say
 
@@ -463,33 +462,10 @@ def decide_credential(task: Task, k: str, send: bool, card: str) -> None:
     update_card(task, it, card, line, line)
 
 
-def owner_action(handler: Callable[..., None], locked: bool = True, card: bool = False) -> Callable[[Action], None]:
-    """Wrap a button handler: owner only, resolve the task, run under the state lock if `locked`; `card`: also pass the
-    pressed message's ts."""
-
-    def run(a: Action) -> None:
-        if a['user'] != OWNER:
-            return
-        k = a['value']
-        if k not in state['tasks']:
-            k = key(a['channel'], a['ts'])
-        task = state['tasks'].get(k)
-        if not task:
-            return
-        args = (task, k, a['ts']) if card else (task, k)
-        if locked:
-            with lock:
-                handler(*args)
-        else:
-            handler(*args)
-
-    return run
-
-
-chat.on_action('errand_approve', owner_action(lambda t, k, ts: decide(t, k, True, ts), card=True))
-chat.on_action('errand_reject', owner_action(lambda t, k, ts: decide(t, k, False, ts), card=True))
-chat.on_action('errand_stop', owner_action(stop, locked=False))
-chat.on_action('reply_send', owner_action(lambda t, k, ts: decide_reply(t, k, True, ts), card=True))
-chat.on_action('reply_skip', owner_action(lambda t, k, ts: decide_reply(t, k, False, ts), card=True))
-chat.on_action('cred_send', owner_action(lambda t, k, ts: decide_credential(t, k, True, ts), card=True))
-chat.on_action('cred_skip', owner_action(lambda t, k, ts: decide_credential(t, k, False, ts), card=True))
+chat.on_action('errand_approve', buttons.owner_action(lambda t, k, ts: decide(t, k, True, ts), card=True))
+chat.on_action('errand_reject', buttons.owner_action(lambda t, k, ts: decide(t, k, False, ts), card=True))
+chat.on_action('errand_stop', buttons.owner_action(stop, locked=False))
+chat.on_action('reply_send', buttons.owner_action(lambda t, k, ts: decide_reply(t, k, True, ts), card=True))
+chat.on_action('reply_skip', buttons.owner_action(lambda t, k, ts: decide_reply(t, k, False, ts), card=True))
+chat.on_action('cred_send', buttons.owner_action(lambda t, k, ts: decide_credential(t, k, True, ts), card=True))
+chat.on_action('cred_skip', buttons.owner_action(lambda t, k, ts: decide_credential(t, k, False, ts), card=True))

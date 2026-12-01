@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useParams } from 'react-router';
 import { useAgent, useNowBoard } from '../api/queries';
-import type { AgentPage } from '../api/types';
+import type { AgentPage, ChatAppId } from '../api/types';
 import { AgentCard, Launch } from '../app/AgentCard';
 import { NowBoard } from '../app/NowBoard';
 import { Screen } from '../app/Screen';
@@ -19,6 +19,13 @@ import { Empty, Hero, Section } from '../ui/page';
 import { Ring } from '../ui/Ring';
 import { Badge, CompanionAvatar, Pill, Tag } from '../ui/status';
 import { Text } from '../ui/text';
+
+// every chat app a companion can live in, set up or not, so the agent page says what's there and what isn't
+const CHANNELS: { id: ChatAppId | 'whatsapp'; name: string; about: string; soon?: boolean }[] = [
+  { id: 'slack', name: 'Slack', about: "A bot in your workspace's channels and DMs." },
+  { id: 'telegram', name: 'Telegram', about: 'A bot in your private chat, a topic per task, plus any groups.' },
+  { id: 'whatsapp', name: 'WhatsApp', about: 'Your own account, answering only to /leafy.', soon: true },
+];
 
 const styles = stylex.create({
   grid: {
@@ -123,33 +130,50 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
               </Stack>
             </Section>
           )}
-          <Section title="Companions">
-            {d.companions.length ? (
-              <Stack>
-                {d.companions.map((c) => {
-                  const [label, tone] = statePill(c.state, c.app);
-                  return (
-                    <AgentLinkCard key={c.name} profile={name} to={`/agents/${name}/${c.name}`}>
-                      <CompanionAvatar profile={name} />
-                      <Grow>
-                        <Text weight="semibold">{c.display}</Text>
-                        <Tag>companion</Tag>
-                        <Text block tone="muted" size="md">
-                          {c.working} working · {c.waiting} waiting on you · {plural(c.tasks, 'task')}
-                        </Text>
-                      </Grow>
-                      <Pill tone={tone} dot>
-                        {label}
-                      </Pill>
-                    </AgentLinkCard>
-                  );
-                })}
-              </Stack>
-            ) : (
-              <Card>
-                <Empty title="No companions" text="Bots that work in this agent's name show up here." icon="bot" />
-              </Card>
-            )}
+          <Section title="Channels" sub="Where people reach this agent">
+            <Stack>
+              {CHANNELS.map((app) => {
+                const mine = d.companions.filter((c) => (c.app ?? 'slack') === app.id);
+                return mine.length ? (
+                  mine.map((c) => {
+                    const [label, tone] = statePill(c.state, c.app);
+                    return (
+                      <AgentLinkCard key={c.name} profile={name} to={`/agents/${name}/${c.name}`}>
+                        <CompanionAvatar profile={name} />
+                        <Grow>
+                          <Text weight="semibold">{c.display}</Text>
+                          <Tag>{app.name}</Tag>
+                          <Text block tone="muted" size="md">
+                            {c.waiting ? `${c.waiting} need you · ` : ''}
+                            {c.working} working · {plural(c.tasks, 'task')}
+                          </Text>
+                        </Grow>
+                        <Pill tone={tone} dot>
+                          {label}
+                        </Pill>
+                      </AgentLinkCard>
+                    );
+                  })
+                ) : (
+                  <Card key={app.id}>
+                    <CardBody>
+                      <Split>
+                        <Grow>
+                          <Text weight="semibold">{app.name}</Text> <Tag>{app.soon ? 'coming' : 'not set up'}</Tag>
+                          <Text block tone="muted" size="md">
+                            {app.about}
+                            {!app.soon && ' Type /companion in the agent’s chat and it sets one up with you.'}
+                          </Text>
+                        </Grow>
+                        {!app.soon && d.agent.links?.chat && (
+                          <LinkButton label="Open the chat" icon="chat" small to={d.agent.links.chat} />
+                        )}
+                      </Split>
+                    </CardBody>
+                  </Card>
+                );
+              })}
+            </Stack>
           </Section>
         </div>
       </div>

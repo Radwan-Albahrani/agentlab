@@ -3,7 +3,7 @@ owner unless they go to the task's own channel or review is off. Each preview ca
 
 from datetime import datetime
 
-from . import attachments, cases, chat, errands, ledger, machine, polls
+from . import attachments, buttons, cases, chat, errands, ledger, machine, polls
 from .config import COMP, NAME, log
 from .shapes import Item, Json, PollSpec, Post, Task
 from .state import key_of
@@ -298,5 +298,5 @@ def _apply_edit(task: Task, it: Item, post: Post) -> None:
     COMP.event('sent', f'Message edited {post["where"]}', task=key_of(task), to=post['where'], detail=post['text'])
 
 
-chat.on_action('post_send', errands.owner_action(lambda t, k, ts: decide(t, k, True, ts), card=True))
-chat.on_action('post_skip', errands.owner_action(lambda t, k, ts: decide(t, k, False, ts), card=True))
+chat.on_action('post_send', buttons.owner_action(lambda t, k, ts: decide(t, k, True, ts), card=True))
+chat.on_action('post_skip', buttons.owner_action(lambda t, k, ts: decide(t, k, False, ts), card=True))

@@ -175,6 +175,7 @@ POST: list[Route] = [
     ),
     (r'/api/companions/([\w-]+)/(restart|remove|settings)', 'companion.{0}', _companion),
     (r'/api/companions/([\w-]+)/(ask)', ('companion.{0}', 'companion.ask'), _companion),
+    (r'/api/companions/([\w-]+)/(decide)', ('companion.{0}', 'companion.approvals'), _companion),
     (r'/api/companions/([\w-]+)/(poll)', ('companion.{0}', 'companion.polls'), _companion),
     (r'/api/companions/([\w-]+)/(pulls|review)', ('companion.{0}', 'companion.pulls'), _companion),
     (r'/api/companions/([\w-]+)/(secret)', ('companion.{0}', 'companion.settings'), _companion),

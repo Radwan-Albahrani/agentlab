@@ -150,10 +150,11 @@ function TaskLinks({ t, primary = false, compact = false }: { t: Task; primary?:
 }
 
 /** Status first: each task that needs a decision, with the button that takes you there. */
-export function WaitingTasks({ tasks }: { tasks: Task[] }) {
+/** Tasks waiting on the owner; `shown`: the tasks whose decision is already a card above (Approvals). */
+export function WaitingTasks({ tasks, shown }: { tasks: Task[]; shown?: Set<string> }) {
   const now = useNow(15_000);
   const app = useChatApp();
-  const waiting = tasks.filter((t) => t.status === 'waiting');
+  const waiting = tasks.filter((t) => t.status === 'waiting' && !shown?.has(t.id));
   if (!waiting.length) return null;
   return (
     <section {...stylex.props(styles.attention)} aria-label="Waiting on you">

@@ -26,6 +26,7 @@ WAITING_LABEL = {
     'answer': 'Answer a question',
 }
 WAITING_ICON = {'approval': 'alert', 'send': 'send', 'login': 'key', 'answer': 'chat'}
+DECIDED_HERE = {'approval', 'send', 'login'}  # the companion page's Approvals take these (companion/bot/decisions.py)
 
 
 def _item(
@@ -75,13 +76,15 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
             who = f' · {by} {t["requester"]}' if t.get('requester') else ''
             title = f'{WAITING_LABEL.get(t["waiting"], "Needs you")}: {t["title"]}'
             open_slack = [link(f'Open in {app}', t['slack'], c['app'], True)] if t.get('slack') else []
+            # approvals, replies and logins are decided on the companion's page; a question still needs the chat
+            here = [link('Decide here', f'{c["url"]}#work', 'check')] if t['waiting'] in DECIDED_HERE else []
             yield _item(
                 about,
                 'warn',
                 WAITING_ICON.get(t['waiting'], 'alert'),
                 title,
                 f'{nice}{who}',
-                open_slack,
+                [*here, *open_slack],
                 epoch(t['started']),
             )
 

@@ -55,118 +55,45 @@ ALL_MODES: list[Choice] = [
     {
         'value': 'tag',
         'label': 'Restricted',
-        'help': f'Acts only when you tag @{NAME}.'
-        + (" A bare tag on someone's message runs it as an errand for them." if OWNER_MODES else ''),
+        'help': 'Only when someone tags it.'
+        + (" A tag on someone's message runs it as an errand for them." if OWNER_MODES else ''),
     },
     {
         'value': 'team',
         'label': 'Team',
-        'help': 'Also notices when a colleague tags or DMs you: clear small errands start on their own (replies still '
-        'wait for your Send), bigger asks get a heads-up in your DM, the rest is ignored.',
+        'help': 'Also picks up small errands people send you; replies still wait for your Send.',
     },
     {
         'value': 'owner',
         'label': 'Dry run',
-        'help': 'Practice: messages you send yourself play the colleague, and nothing is ever sent to anyone else.',
+        'help': 'Practice: you play the colleague, and nothing is ever sent to anyone else.',
     },
 ]
 MODES = ALL_MODES if OWNER_MODES else ALL_MODES[:1]
 REVIEW_CHOICES: list[Choice] = [  # 'team' reads the workspace's members: Slack only
-    {'value': 'team', 'label': 'Everyone', 'help': 'Anyone on the team (not guests or other workspaces).'},
-    {'value': 'access', 'label': 'People who can tag it', 'help': 'Only the people listed above.'},
-    {'value': 'off', 'label': 'Only you', 'help': 'Colleagues can not ask for reviews.'},
+    {'value': 'team', 'label': 'Everyone on the team', 'help': 'Not guests or other workspaces.'},
+    {'value': 'access', 'label': 'People who can give it work'},
+    {'value': 'off', 'label': 'Only you'},
 ]
+# Grouped by the question a person comes to settings with (the hub shows one group at a time); help is one line.
 SCHEMA: list[Field] = [
     {
         'key': 'mode',
-        'label': 'Mode',
+        'label': 'When it takes work',
         'type': 'choice',
         'options': MODES,
-        'help': f'When {NAME} takes work on its own.',
+        'help': '',
         'default': os.environ.get('COMPANION_MODE', 'tag') if OWNER_MODES else 'tag',
+        'group': 'who',
     },
     {
         'key': 'access',
-        'label': 'People who can tag it',
+        'label': 'People who can give it work',
         'type': 'people',
         'when': {'mode': ['tag', 'team']},
         'default': [],
-        'help': f'Besides you, these people can tag or DM @{NAME} with work. It works for them with your tools; '
-        'anything sensitive (access, money, deleting, live data, sharing, posting elsewhere) waits for your '
-        'approval in your DM.',
-    },
-    {
-        'key': 'auto_retry',
-        'label': 'Retry when the model is busy',
-        'type': 'bool',
-        'default': True,
-        'help': 'When a run fails on capacity, rate limits or a server error, say "continue" after 30 s, 90 s and 3 min.',
-    },
-    {
-        'key': 'org',
-        'label': 'Where you work',
-        'type': 'text',
-        'default': os.environ.get('COMPANION_ORG', 'the company'),
-        'help': "Used in the agent's prompts: what counts as going outside, who colleagues are.",
-    },
-    {
-        'key': 'default_project',
-        'label': 'Default project',
-        'type': 'text',
-        'default': os.environ.get('COMPANION_DEFAULT_PROJECT', '/workspace'),
-        'help': "The T3 project (a folder in the agent's /workspace) for tasks that name no known project.",
-    },
-    {
-        'key': 'github_user',
-        'label': 'Your GitHub username',
-        'type': 'text',
-        'source': 'github_people',  # the hub offers a picker of the people the GitHub App sees
-        'default': os.environ.get('COMPANION_GITHUB_USER', ''),
-        'help': 'Pull requests you opened are listed first, under "Authored".',
-    },
-    {
-        'key': 'qa_evidence_repo',
-        'label': 'QA screenshots repository',
-        'type': 'text',
-        'default': os.environ.get('COMPANION_QA_EVIDENCE', ''),
-        'source': 'github_repos',  # the hub offers a picker of the private repos the GitHub App is installed on
-        'help': 'A private owner/repo the GitHub App is installed on. QA screenshots are kept there, never in the '
-        'reviewed repository, and anything older than 60 days is pruned monthly. Empty: QA reports list their '
-        'screenshots as not attached.',
-    },
-    {
-        'key': 'review_slots',
-        'label': 'Reviews at a time',
-        'type': 'choice',
-        'options': [{'value': str(n), 'label': str(n)} for n in range(1, 7)],
-        'default': '4',
-        'help': 'How many pull request reviews run at once. More finishes a batch sooner and uses more memory.',
-    },
-    {
-        'key': 'review_requests',
-        'label': 'Who can ask for reviews',
-        'type': 'choice',
-        'options': [o for o in REVIEW_CHOICES if OWNER_MODES or o['value'] != 'team'],
-        'when': {'mode': ['tag', 'team']},
-        'default': 'team' if OWNER_MODES else 'access',
-        'help': f'A colleague DMs or tags @{NAME} with a pull request link; the review joins your batch, its questions '
-        'come to you, and they get the result in their thread.',
-    },
-    {
-        'key': 'github_people',
-        'label': 'GitHub people',
-        'type': 'links',
-        'default': [],
-        'help': f'Pair a GitHub username with a Slack person; when a review of their pull request finishes, {NAME} DMs '
-        'them the result.',
-    },
-    {
-        'key': 'publish_channel',
-        'label': 'Product updates channel',
-        'type': 'text',
-        'source': 'channels',  # the hub offers a picker of the channels the bot can see
-        'default': os.environ.get('COMPANION_PUBLISH_CHANNEL', ''),
-        'help': 'Slack channel id that approved product-update drafts are posted to.',
+        'help': f'Besides you, they can tag or DM @{NAME}. Anything sensitive they ask for waits for your OK.',
+        'group': 'who',
     },
     {
         'key': 'requests_channel',
@@ -175,9 +102,86 @@ SCHEMA: list[Field] = [
         'source': 'channels',
         'default': '',
         'when': {'mode': ['tag', 'team']},
-        'help': f'Anyone on the team can tag @{NAME} with an ask in this channel (invite it first); untagged messages '
-        'are left alone. Each ask comes to your DM to approve or decline; an approved one runs for them in its thread '
-        '(tag it there to follow up), a declined one is told so.',
+        'help': f'Anyone can tag @{NAME} there (invite it first); you approve each ask, and it answers in the thread.',
+        'group': 'who',
+    },
+    {
+        'key': 'review_requests',
+        'label': 'Who can ask for reviews',
+        'type': 'choice',
+        'options': [o for o in REVIEW_CHOICES if OWNER_MODES or o['value'] != 'team'],
+        'when': {'mode': ['tag', 'team']},
+        'default': 'team' if OWNER_MODES else 'access',
+        'help': 'They send it a pull request link; the review joins your batch and they get the result.',
+        'group': 'reviews',
+    },
+    {
+        'key': 'review_slots',
+        'label': 'Reviews at a time',
+        'type': 'choice',
+        'options': [{'value': str(n), 'label': str(n)} for n in range(1, 7)],
+        'default': '4',
+        'help': 'More finishes a batch sooner and uses more memory.',
+        'group': 'reviews',
+    },
+    {
+        'key': 'github_user',
+        'label': 'Your GitHub username',
+        'type': 'text',
+        'source': 'github_people',  # the hub offers a picker of the people the GitHub App sees
+        'default': os.environ.get('COMPANION_GITHUB_USER', ''),
+        'help': 'Your own pull requests are listed first.',
+        'group': 'reviews',
+    },
+    {
+        'key': 'github_people',
+        'label': 'GitHub people',
+        'type': 'links',
+        'default': [],
+        'help': 'Pair someone with their GitHub name and they get their review results.',
+        'group': 'reviews',
+    },
+    {
+        'key': 'qa_evidence_repo',
+        'label': 'QA screenshots repository',
+        'type': 'text',
+        'default': os.environ.get('COMPANION_QA_EVIDENCE', ''),
+        'source': 'github_repos',  # the hub offers a picker of the private repos the GitHub App is installed on
+        'help': 'A private repository for QA screenshots, never the reviewed one; pruned after 60 days.',
+        'group': 'reviews',
+    },
+    {
+        'key': 'publish_channel',
+        'label': 'Product updates channel',
+        'type': 'text',
+        'source': 'channels',  # the hub offers a picker of the channels the bot can see
+        'default': os.environ.get('COMPANION_PUBLISH_CHANNEL', ''),
+        'help': 'Where approved product-update drafts are posted.',
+        'group': 'posts',
+    },
+    {
+        'key': 'org',
+        'label': 'Where you work',
+        'type': 'text',
+        'default': os.environ.get('COMPANION_ORG', 'the company'),
+        'help': 'Tells the agent who counts as a colleague and what is outside.',
+        'group': 'advanced',
+    },
+    {
+        'key': 'default_project',
+        'label': 'Default project',
+        'type': 'text',
+        'default': os.environ.get('COMPANION_DEFAULT_PROJECT', '/workspace'),
+        'help': "The folder in the agent's /workspace for tasks that name no project.",
+        'group': 'advanced',
+    },
+    {
+        'key': 'auto_retry',
+        'label': 'Retry when the model is busy',
+        'type': 'bool',
+        'default': True,
+        'help': 'Says "continue" after 30 s, 90 s and 3 min when a run fails on capacity or rate limits.',
+        'group': 'advanced',
     },
 ]
 

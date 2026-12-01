@@ -32,6 +32,7 @@ def items() -> list[tuple[str, str, str, str]]:
         for n, p in cluster.companions().items()
     ]
     out += [
+        ('Companions', 'companion.approvals', 'Approvals waiting on you', 'show'),
         ('Companions', 'companion.ask', 'Ask box (post or poll in a channel)', 'show'),
         ('Companions', 'companion.polls', 'Polls and who voted', 'show'),
         ('Companions', 'companion.pulls', 'Pull requests and reviews', 'show'),

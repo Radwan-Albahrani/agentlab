@@ -7,6 +7,8 @@ the companion's lifecycle state."""
 
 from collections.abc import Mapping
 
+from tables import DecisionState
+
 from .shapes import AskState, CopyState, DraftState, FileState, PollState, RetryState, ReviewState, StackState
 
 
@@ -63,6 +65,24 @@ DRAFT: Machine[DraftState] = Machine(
         'revising': ('editing',),
         'editing': ('posted',),
         'discarded': (),
+    },
+)
+
+# A decision the hub answered (decisions.py). Waiting ones come from where they live (the ledger, the requests
+# inbox, the drafts); only the hub's answer is a record here:
+#   deciding  the hub said yes or no; the same handler as the chat app's button is running
+#   approved / declined  it ran and the decision took
+#   stale     it was no longer waiting (decided in the chat app, replaced, withdrawn): nothing was done
+#   failed    the handler raised; the decision still waits in the chat app
+DECISION: Machine[DecisionState] = Machine(
+    'decision',
+    {
+        'waiting': ('deciding',),
+        'deciding': ('approved', 'declined', 'stale', 'failed'),
+        'approved': (),
+        'declined': (),
+        'stale': (),
+        'failed': (),
     },
 )
 

@@ -228,14 +228,18 @@ def revise(key: str, st: Draft, text: str, ts: str) -> None:
 
 
 def _finish(a: Action, posting: bool) -> None:
-    if a['user'] != OWNER:
-        return
-    key = a['value']
+    if a['user'] == OWNER:
+        finish(a['value'], posting)
+
+
+def finish(key: str, posting: bool) -> None:
+    """The owner's Post / Discard (or Update / Keep) on draft `key`, from its buttons or the hub; a draft no longer
+    waiting decides nothing."""
     with lock:
         st = state['drafts'].get(key)
-        if not st or not DRAFT.is_(st.get('status'), 'pending', 'editing'):
+        if not st or not st.get('buttons') or not DRAFT.is_(st.get('status'), 'pending', 'editing'):
             return
-        btn = a['ts']
+        btn = str(st['buttons'])
         channel = publish_channel()
         if DRAFT.is_(st.get('status'), 'editing'):
             _finish_edit(st, key, btn, posting)

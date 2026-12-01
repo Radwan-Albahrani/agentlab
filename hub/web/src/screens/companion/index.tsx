@@ -1,23 +1,25 @@
 import * as stylex from '@stylexjs/stylex';
+import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useCompanion } from '../../api/queries';
-import type { Companion as Data } from '../../api/types';
+import type { Companion as Data, CompanionFeature } from '../../api/types';
 import { NotFound, Screen } from '../../app/Screen';
-import { casesOf, chatApp, needsYou, sentTo, statePill, weekStats } from '../../lib/companion';
+import { casesOf, chatApp, needsYou, statePill, weekStats } from '../../lib/companion';
 import { ago, capitalize, duration } from '../../lib/format';
-import { useHashTab } from '../../lib/useHashTab';
+import { useHashTab, useRawHash } from '../../lib/useHashTab';
 import { useNow } from '../../lib/useNow';
 import { hueTheme } from '../../theme/hues';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { ActButton } from '../../ui/actions';
 import { Button, LinkButton, Pressable } from '../../ui/Button';
-import { Card } from '../../ui/Card';
+import { Disclosure } from '../../ui/controls';
 import { FeedSection } from '../../ui/Feed';
-import { StatGrid } from '../../ui/layout';
+import { Icon } from '../../ui/Icon';
 import { Num } from '../../ui/motion';
-import { Crumb, Section, Stat } from '../../ui/page';
+import { Crumb } from '../../ui/page';
 import { CompanionAvatar, Pill } from '../../ui/status';
 import { type TabItem, Tabs } from '../../ui/Tabs';
+import { Approvals } from './Approvals';
 import { AskBox } from './AskBox';
 import { Cases } from './Cases';
 import { ChatAppContext } from './chatApp';
@@ -27,88 +29,87 @@ import { Blink, Notice } from './parts';
 import { Polls } from './Polls';
 import { PullRequests } from './PullRequests';
 import { TaskTable, WaitingTasks, WorkingTasks } from './Tasks';
-import { CompanionLogs, CompanionSecrets } from './Upkeep';
+import { CompanionLogs } from './Upkeep';
 
 const styles = stylex.create({
-  // whose page this is as one square agent-colour edge on top; the numbers sit in a hairline strip below
-  hero: {
+  // the health rail beside the work; on a phone it stacks above it, its details folded away
+  layout: { display: 'flex', flexWrap: 'wrap', gap: space.huge, alignItems: 'flex-start' },
+  rail: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: '300px',
+    maxWidth: { default: 360, [media.narrow]: 'none' },
     display: 'grid',
-    overflow: 'hidden',
+    gap: space.xl,
+    minWidth: 0,
+  },
+  main: { flexGrow: 999, flexShrink: 1, flexBasis: '560px', minWidth: 0, display: 'grid', gap: space.xl },
+  card: {
+    display: 'grid',
+    gap: space.lg,
+    paddingBlock: space.xxl,
+    paddingInline: space.xxl,
     borderRadius: radius.xl,
     borderWidth: 1,
     borderStyle: 'solid',
     borderColor: colors.line,
     backgroundColor: colors.panel,
+    minWidth: 0,
   },
-  top: {
-    display: 'grid',
-    gridTemplateColumns: { default: 'minmax(0, 1fr) auto', [media.narrow]: '1fr' },
-    gap: space.xxl,
-    alignItems: 'center',
-    paddingBlock: space.xxxl,
-    paddingInline: { default: space.huge, [media.phone]: space.xxl },
-  },
-  identity: { display: 'flex', alignItems: 'center', gap: space.xxl, minWidth: 0 },
-  kicker: {
-    fontSize: text.xs,
-    color: colors.faint,
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.sm,
-    flexWrap: 'wrap',
-  },
-  title: {
-    marginBlock: space.xxs,
-    marginInline: 0,
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.md,
-    flexWrap: 'wrap',
+  identity: { display: 'flex', alignItems: 'center', gap: space.lg, minWidth: 0 },
+  name: {
+    margin: 0,
     fontFamily: font.display,
-    fontSize: { default: text.display, [media.phone]: text.xxl },
+    fontSize: text.xxl,
     fontWeight: 600,
-    letterSpacing: '-.01em',
-    lineHeight: 1.1,
+    lineHeight: 1.15,
+    overflowWrap: 'anywhere',
   },
-  sub: { margin: 0, color: colors.muted, fontSize: text.body },
-  strong: { color: colors.fg, fontWeight: 600 },
-  mono: { fontFamily: font.mono, fontSize: text.md, color: colors.fg },
-  actions: {
-    display: 'flex',
-    gap: space.sm,
-    flexWrap: 'wrap',
-    justifyContent: { default: 'flex-end', [media.narrow]: 'flex-start' },
-  },
+  kicker: { fontSize: text.xs, color: colors.muted },
+  stateLine: { display: 'flex', alignItems: 'center', gap: space.sm, flexWrap: 'wrap', fontSize: text.md },
+  faint: { color: colors.muted },
+  actions: { display: 'flex', gap: space.sm, flexWrap: 'wrap' },
+  h2: { margin: 0, fontSize: text.md, fontWeight: 600 },
+  rows: { display: 'grid', gap: space.md },
+  // on a phone the rows fold behind "Details"; the summary line says what matters
+  rowsWide: { display: { default: 'grid', [media.phone]: 'none' }, gap: space.md },
+  phoneOnly: { display: { default: 'none', [media.phone]: 'block' } },
+  row: { display: 'flex', justifyContent: 'space-between', gap: space.lg, fontSize: text.md, minWidth: 0 },
+  rowValue: { textAlign: 'end', color: colors.muted, overflowWrap: 'anywhere' },
+  good: { color: colors.ok, fontWeight: 600 },
+  warn: { color: colors.warn, fontWeight: 600 },
+  bad: { color: colors.bad, fontWeight: 600 },
+  features: { display: 'grid', gap: space.sm },
+  feature: { display: 'grid', gridTemplateColumns: '18px minmax(0, 1fr)', gap: space.sm, alignItems: 'start' },
+  featureOn: { color: colors.ok, paddingTop: 2 },
+  featureOff: { color: colors.faint, paddingTop: 2 },
+  featureLabel: { fontSize: text.md, fontWeight: 500 },
+  featureOffLabel: { fontSize: text.md, color: colors.muted },
+  featureSub: { display: 'block', fontSize: text.xs, color: colors.muted },
+  // the numbers that matter, each opening its view
   strip: {
     display: 'grid',
-    gridTemplateColumns: { default: 'repeat(auto-fit, minmax(150px, 1fr))', [media.phone]: 'repeat(2, minmax(0, 1fr))' },
-    gap: 1,
-    backgroundColor: colors.line,
-    borderTopWidth: 1,
-    borderTopStyle: 'solid',
-    borderTopColor: colors.line,
+    gridTemplateColumns: { default: 'repeat(4, minmax(0, 1fr))', [media.phone]: 'repeat(2, minmax(0, 1fr))' },
+    gap: space.md,
   },
   metric: {
     appearance: 'none',
-    borderWidth: 0,
-    borderRadius: 0,
-    paddingBlock: space.lg,
-    paddingInline: { default: space.huge, [media.phone]: space.xxl },
     font: 'inherit',
     textAlign: 'start',
     cursor: 'pointer',
     display: 'grid',
     gap: space.xxxs,
+    paddingBlock: space.lg,
+    paddingInline: space.xl,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
     color: colors.fg,
     backgroundColor: { default: colors.panel, ':hover': colors.hover },
-    transitionProperty: 'background-color',
-    transitionDuration: '140ms',
-    opacity: { default: 1, ':active': 0.85 },
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: -2,
   },
-  // phones lay the cards out two by two; an odd last one takes the whole row
-  lastAlone: { gridColumn: { default: 'auto', [media.phone]: '1 / -1' } },
+  metricWarn: { borderColor: `color-mix(in srgb, ${colors.warn} 35%, ${colors.line})`, backgroundColor: colors.warnSoft },
   metricValue: {
     display: 'flex',
     alignItems: 'center',
@@ -116,22 +117,17 @@ const styles = stylex.create({
     fontFamily: font.mono,
     fontSize: text.xxl,
     fontWeight: 500,
-    letterSpacing: '-.03em',
     lineHeight: 1.1,
     fontVariantNumeric: 'tabular-nums',
   },
-  metricLabel: {
-    fontSize: text.xxs,
-    color: colors.muted,
-  },
+  metricLabel: { fontSize: text.xs, color: colors.muted },
   quiet: { color: colors.faint },
-  warn: { color: colors.warn },
   live: { color: colors.info },
-  plain: { color: colors.fg },
+  warnValue: { color: colors.warn },
   split: {
     display: 'grid',
     gridTemplateColumns: { default: 'minmax(0, 1.3fr) minmax(0, 1fr)', [media.narrow]: '1fr' },
-    gap: space.huge,
+    gap: space.xl,
     alignItems: 'start',
   },
 });
@@ -156,30 +152,15 @@ export function Companion() {
 
 function CompanionView({ d }: { d: Data }) {
   const now = useNow(5000);
-  const waiting = d.tasks.filter((t) => t.status === 'waiting').length;
-  const working = <WorkingTasks tasks={d.tasks} name={d.name} />;
+  const waiting = waitingOnYou(d);
   const tabs: TabItem[] = [
     {
-      value: 'overview',
-      label: 'Overview',
+      value: 'work',
+      label: 'Work',
       icon: 'home',
       count: waiting,
       alert: true,
-      content: (
-        <>
-          <WaitingTasks tasks={d.tasks} />
-          {d.channels ? (
-            <div {...stylex.props(styles.split)}>
-              <AskBox name={d.name} display={d.display} channels={d.channels} />
-              {working}
-            </div>
-          ) : (
-            working
-          )}
-          <WeekStats d={d} now={now} />
-          <FeedSection title="Recent activity" events={d.events} />
-        </>
-      ),
+      content: <Work d={d} />,
     },
   ];
   if (d.pulls)
@@ -190,115 +171,220 @@ function CompanionView({ d }: { d: Data }) {
       count: d.pulls.items.length,
       content: <PullRequests name={d.name} pulls={d.pulls} />,
     });
-  const cases = casesOf(d.tasks);
-  if (cases.length)
-    tabs.push({
-      value: 'cases',
-      label: 'Cases',
-      icon: 'chat',
-      count: cases.filter(needsYou).length,
-      content: <Cases tasks={d.tasks} me={d.display} />,
-    });
-  tabs.push({
-    value: 'tasks',
-    label: 'Tasks',
-    icon: 'log',
-    count: d.tasks.length,
-    content: <TaskTable tasks={d.tasks} now={now} />,
-  });
-  if (d.delivered)
-    tabs.push({
-      value: 'sent',
-      label: 'Sent',
-      icon: 'send',
-      count: d.delivered.length,
-      content: <Delivered events={d.delivered} />,
-    });
-  if (d.polls?.length)
-    tabs.push({
-      value: 'polls',
-      label: 'Polls',
-      icon: 'poll',
-      count: d.polls.filter((p) => p.open).length,
-      content: <Polls name={d.name} polls={d.polls} />,
-    });
+  tabs.push({ value: 'history', label: 'History', icon: 'history', content: <History d={d} now={now} /> });
   if (d.settings)
     tabs.push({
       value: 'settings',
       label: 'Settings',
       icon: 'sliders',
       content: (
-        <Section title="Settings" icon="sliders" sub="Changes apply within seconds; no restart." id="settings">
-          <Card>
-            <CompanionSettings
-              name={d.name}
-              display={d.display}
-              fields={d.settings}
-              authors={authorsOf(d)}
-              github={d.pulls?.github.people ?? []}
-              repos={d.pulls?.github.repos ?? []}
-              channels={d.channels ?? []}
-            />
-          </Card>
-        </Section>
+        <CompanionSettings
+          name={d.name}
+          display={d.display}
+          fields={d.settings}
+          authors={authorsOf(d)}
+          github={d.pulls?.github.people ?? []}
+          repos={d.pulls?.github.repos ?? []}
+          channels={d.channels ?? []}
+        />
       ),
     });
-  if (d.settings)
-    tabs.push({
-      value: 'secrets',
-      label: 'Secrets',
-      icon: 'key',
-      content: <CompanionSecrets name={d.name} display={d.display} />,
-    });
   tabs.push({ value: 'logs', label: 'Logs', icon: 'log', content: <CompanionLogs name={d.name} /> });
-  const [tab, setTab] = useHashTab(tabs.map((t) => t.value));
+  const [tab, setTab] = useHashTab(
+    tabs.map((t) => t.value),
+    OLD_TABS,
+  );
   const has = (value: string) => tabs.some((t) => t.value === value);
   return (
     <>
       <Crumb profile={d.profile} here="Companion" />
-      <Header d={d} now={now} go={setTab} />
       {d.state === 'unconfigured' && (
         <Notice
           tone="warn"
           icon="key"
           action={
-            has('secrets') ? (
+            has('settings') ? (
               <Button
-                label="Add secrets"
+                label="See what's missing"
                 icon="key"
                 small
                 variant="primary"
                 onClick={() => {
-                  setTab('secrets');
+                  setTab('settings');
                 }}
               />
             ) : undefined
           }
         >
-          <b>{d.display} is not set up yet.</b> Its {chatApp(d.app).name} {chatApp(d.app).made} or secrets are missing: add them
-          under Secrets, or ask your agent in T3 to set it up.
+          <b>{d.display} is not set up yet.</b> Its {chatApp(d.app).name} {chatApp(d.app).made} or tokens are missing: type{' '}
+          <b>/companion</b> in the agent&apos;s T3 and it sets everything up with you.
         </Notice>
       )}
-      {d.problem && d.state !== 'live' && (
-        <Notice
-          tone="bad"
-          icon="alert"
-          action={
-            <Button
-              label="Open the logs"
-              icon="log"
-              small
-              onClick={() => {
-                setTab('logs');
-              }}
-            />
-          }
-        >
-          <b>Last error:</b> {d.problem}
-        </Notice>
-      )}
-      <Tabs items={tabs} value={tab} onChange={setTab} label={`${d.display} views`} />
+      <div {...stylex.props(styles.layout)}>
+        <aside {...stylex.props(styles.rail)} aria-label={`${d.display} status`}>
+          <Identity d={d} now={now} />
+          <Health d={d} now={now} go={setTab} />
+          {d.features && <Features features={d.features} go={setTab} />}
+        </aside>
+        <div {...stylex.props(styles.main)}>
+          <Numbers d={d} now={now} go={setTab} />
+          <Tabs items={tabs} value={tab} onChange={setTab} label={`${d.display} views`} />
+        </div>
+      </div>
     </>
+  );
+}
+
+/** Who it is and whether it's up, with the one action people reach for. */
+function Identity({ d, now }: { d: Data; now: number }) {
+  const [label, tone] = statePill(d.state, d.app);
+  return (
+    <section {...stylex.props(hueTheme(d.profile), styles.card)}>
+      <div {...stylex.props(styles.identity)}>
+        <CompanionAvatar profile={d.profile} size="lg" />
+        <div>
+          <h1 {...stylex.props(styles.name)}>{d.display}</h1>
+          <div {...stylex.props(styles.kicker)}>
+            {chatApp(d.app).name} companion of the {d.profile} agent
+          </div>
+        </div>
+      </div>
+      <div {...stylex.props(styles.stateLine)}>
+        <Pill tone={tone} dot>
+          {label}
+        </Pill>
+        {d.state !== 'offline' && d.since ? <span {...stylex.props(styles.faint)}>up {duration(now - d.since)}</span> : null}
+        {d.state === 'offline' && d.seen ? <span {...stylex.props(styles.faint)}>last seen {ago(d.seen, now)}</span> : null}
+      </div>
+      <div {...stylex.props(styles.actions)}>
+        <ActButton
+          label="Restart"
+          icon="power"
+          small
+          url={`/api/companions/${d.name}/restart`}
+          confirm={`Restart ${d.display}? Running tasks continue in T3 and are picked up again.`}
+        />
+        <LinkButton label={`${d.profile} agent`} icon="arrow" small to={`/agents/${d.profile}`} />
+      </div>
+    </section>
+  );
+}
+
+// the page's tabs before the redesign, so links and bookmarks to them still land in the right place
+const OLD_TABS: Record<string, string> = {
+  overview: 'work',
+  tasks: 'history',
+  cases: 'history',
+  sent: 'history',
+  polls: 'history',
+  secrets: 'settings',
+};
+
+type Tone = 'good' | 'warn' | 'bad' | 'plain';
+const toneStyle = (t: Tone) => (t === 'plain' ? null : styles[t]);
+
+/** Whether it's connected, reaching the agent and current: one line on a phone, the rows on wider screens. */
+function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => void }) {
+  const app = chatApp(d.app).name;
+  const h = d.health;
+  const t = d.templateUpdate;
+  const rows: [string, string, Tone][] = [
+    [
+      `${app} connection`,
+      h.connected === undefined
+        ? 'Unknown'
+        : h.connected
+          ? `Connected${h.workspace ? ` · ${h.workspace}` : ''}`
+          : 'Not connected',
+      h.connected ? 'good' : h.connected === false ? 'bad' : 'plain',
+    ],
+    ['Heartbeat', d.seen ? ago(d.seen, now) : 'none yet', d.state === 'offline' ? 'bad' : 'plain'],
+    [
+      'Agent (T3)',
+      h.agentUp == null ? 'Unknown' : h.agentUp ? 'Reaching it' : 'Not reaching it',
+      h.agentUp ? 'good' : h.agentUp === false ? 'bad' : 'plain',
+    ],
+    [
+      'Template',
+      !t?.state || t.state === 'up-to-date' || t.state === 'merged'
+        ? 'Up to date'
+        : t.state === 'conflict'
+          ? 'Update needs merging'
+          : t.state === 'reverted'
+            ? 'Last update reverted'
+            : 'Update waiting',
+      t?.state === 'conflict' || t?.state === 'reverted' ? 'warn' : 'plain',
+    ],
+    ['Last error', d.problem || 'None', d.problem ? 'bad' : 'plain'],
+  ];
+  const worst = rows.find((r) => r[2] === 'bad') ?? rows.find((r) => r[2] === 'warn');
+  const summary = worst ? `${worst[0]}: ${worst[1]}` : `${app} connected · reaching the agent`;
+  const list = (
+    <>
+      {rows.map(([k, v, tone]) => (
+        <div key={k} {...stylex.props(styles.row)}>
+          <span>{k}</span>
+          <span {...stylex.props(styles.rowValue, toneStyle(tone))}>{v}</span>
+        </div>
+      ))}
+    </>
+  );
+  return (
+    <section {...stylex.props(styles.card)} aria-label="Health">
+      <h2 {...stylex.props(styles.h2)}>Health</h2>
+      <div {...stylex.props(styles.row)}>
+        <span {...stylex.props(worst ? toneStyle(worst[2]) : styles.good)}>{summary}</span>
+      </div>
+      <div {...stylex.props(styles.rowsWide)}>{list}</div>
+      <div {...stylex.props(styles.phoneOnly)}>
+        <Disclosure label="Details">
+          <div {...stylex.props(styles.rows)}>{list}</div>
+        </Disclosure>
+      </div>
+      {d.problem && (
+        <Button
+          label="Open the logs"
+          icon="log"
+          small
+          onClick={() => {
+            go('logs');
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+/** What it can do: on, or off with what turning it on takes. */
+function Features({ features, go }: { features: CompanionFeature[]; go: (tab: string) => void }) {
+  const on = features.filter((f) => f.on).length;
+  return (
+    <section {...stylex.props(styles.card)} aria-label="What it can do">
+      <h2 {...stylex.props(styles.h2)}>
+        What it can do · {on} of {features.length}
+      </h2>
+      <div {...stylex.props(styles.features)}>
+        {features.map((f) => (
+          <div key={f.key} {...stylex.props(styles.feature)}>
+            <span {...stylex.props(f.on ? styles.featureOn : styles.featureOff)}>
+              <Icon name={f.on ? 'check' : 'plus'} size={14} />
+            </span>
+            <span>
+              <span {...stylex.props(f.on ? styles.featureLabel : styles.featureOffLabel)}>{f.label}</span>
+              <span {...stylex.props(styles.featureSub)}>{f.on ? f.detail : f.how}</span>
+            </span>
+          </div>
+        ))}
+      </div>
+      <Button
+        label="Settings"
+        icon="sliders"
+        small
+        onClick={() => {
+          go('settings');
+        }}
+      />
+    </section>
   );
 }
 
@@ -308,17 +394,17 @@ function Metric({
   tone,
   live,
   onClick,
-  alone,
+  alarm,
 }: {
   value: number;
   label: string;
   tone?: stylex.StyleXStyles;
   live?: boolean;
   onClick: () => void;
-  alone?: boolean;
+  alarm?: boolean;
 }) {
   return (
-    <Pressable look={[styles.metric, alone && styles.lastAlone]} onClick={onClick}>
+    <Pressable look={[styles.metric, alarm && styles.metricWarn]} onClick={onClick}>
       <span {...stylex.props(styles.metricValue, tone ?? styles.quiet)}>
         <Num value={value} />
         {live && <Blink />}
@@ -328,141 +414,109 @@ function Metric({
   );
 }
 
-/** Who it is, whether it's up, and the numbers that matter; each number opens its tab. */
-function Header({ d, now, go }: { d: Data; now: number; go: (tab: string) => void }) {
-  const [label, tone] = statePill(d.state, d.app);
-  const nice = d.display;
-  const waiting = d.tasks.filter((t) => t.status === 'waiting').length;
+/** The four numbers that matter, each opening its view. */
+function Numbers({ d, now, go }: { d: Data; now: number; go: (tab: string) => void }) {
+  const waiting = waitingOnYou(d);
   const working = d.tasks.filter((t) => t.status === 'working').length;
-  const reviewing = d.pulls?.items.filter(
-    (p) => p.review && ['queued', 'working', 'waiting', 'paused'].includes(p.review.status),
-  ).length;
-  const openPolls = d.polls?.filter((p) => p.open).length ?? 0;
-  const people = d.sentThisWeek.filter((e) => sentTo(e) === 'person').length;
+  const s = weekStats(d.tasks, d.sentThisWeek, now);
+  const reviewing =
+    d.pulls?.items.filter((p) => p.review && ['queued', 'working', 'waiting', 'paused'].includes(p.review.status)).length ?? 0;
   return (
-    <header {...stylex.props(hueTheme(d.profile), styles.hero)}>
-      <div {...stylex.props(styles.top)}>
-        <div {...stylex.props(styles.identity)}>
-          <CompanionAvatar profile={d.profile} size="lg" />
-          <div>
-            <div {...stylex.props(styles.kicker)}>
-              <span>
-                {chatApp(d.app).name} companion · @{d.name}
-              </span>
-              {d.state !== 'offline' && d.since ? <span>· up {duration(now - d.since)}</span> : null}
-              {d.state === 'offline' && d.seen ? <span>· last seen {ago(d.seen, now)}</span> : null}
-            </div>
-            <h1 {...stylex.props(styles.title)}>
-              {nice}
-              <Pill tone={tone} dot>
-                {label}
-              </Pill>
-            </h1>
-            <p {...stylex.props(styles.sub)}>
-              Companion of the <b {...stylex.props(styles.strong)}>{d.profile}</b> agent
-              {d.mode && (
-                <>
-                  {' '}
-                  · mode <code {...stylex.props(styles.mono)}>{d.mode}</code>
-                </>
-              )}
-            </p>
-          </div>
-        </div>
-        <div {...stylex.props(styles.actions)}>
-          <ActButton
-            label="Restart"
-            icon="power"
-            url={`/api/companions/${d.name}/restart`}
-            confirm={`Restart ${nice}? Running tasks continue in T3 and are picked up again.`}
-          />
-          <ActButton
-            label="Remove"
-            icon="trash"
-            variant="danger"
-            url={`/api/companions/${d.name}/remove`}
-            confirm={`Remove ${nice}? The bot stops and its data (tasks, settings, secrets) is archived. Its code stays in the agent's workspace, so it can be set up again.`}
-          />
-          <LinkButton label={`${d.profile} agent`} icon="arrow" to={`/agents/${d.profile}`} />
-        </div>
-      </div>
-      <div {...stylex.props(styles.strip)}>
+    <div {...stylex.props(styles.strip)}>
+      <Metric
+        value={waiting}
+        label="Needs you"
+        tone={waiting ? styles.warnValue : undefined}
+        alarm={waiting > 0}
+        onClick={() => {
+          go('work');
+        }}
+      />
+      <Metric
+        value={working}
+        label="Working now"
+        tone={working ? styles.live : undefined}
+        live={working > 0}
+        onClick={() => {
+          go('work');
+        }}
+      />
+      {d.pulls ? (
         <Metric
-          value={waiting}
-          label="Waiting on you"
-          tone={waiting ? styles.warn : undefined}
+          value={d.pulls.items.length}
+          label={reviewing ? `Open PRs · ${reviewing} in review` : 'Open PRs'}
+          tone={reviewing ? styles.live : undefined}
+          live={reviewing > 0}
           onClick={() => {
-            go('overview');
+            go('pulls');
           }}
         />
+      ) : (
         <Metric
-          value={working}
-          label="Working now"
-          tone={working ? styles.live : undefined}
-          live={working > 0}
+          value={s.sent}
+          label="Sent this week"
           onClick={() => {
-            go('overview');
+            go('history');
           }}
         />
-        {d.pulls && (
-          <Metric
-            value={d.pulls.items.length}
-            label={reviewing ? `Pull requests · ${reviewing} in review` : 'Open pull requests'}
-            tone={reviewing ? styles.live : styles.plain}
-            live={!!reviewing}
-            onClick={() => {
-              go('pulls');
-            }}
-          />
-        )}
-        {d.delivered && (
-          <Metric
-            alone={!d.polls?.length && !d.pulls}
-            value={d.sentThisWeek.length}
-            label={people ? `Sent this week · ${people} to people` : 'Sent this week'}
-            tone={d.sentThisWeek.length ? styles.plain : undefined}
-            onClick={() => {
-              go('sent');
-            }}
-          />
-        )}
-        {!!d.polls?.length && (
-          <Metric
-            alone={(2 + Number(!!d.pulls) + Number(!!d.delivered)) % 2 === 0}
-            value={openPolls}
-            label="Open polls"
-            tone={openPolls ? styles.plain : undefined}
-            onClick={() => {
-              go('polls');
-            }}
-          />
-        )}
-      </div>
-    </header>
+      )}
+      <Metric
+        value={s.done}
+        label="Done this week"
+        onClick={() => {
+          go('history');
+        }}
+      />
+    </div>
   );
 }
 
-function WeekStats({ d, now }: { d: Data; now: number }) {
-  const s = weekStats(d.tasks, d.sentThisWeek, now);
+/** What needs you, what's running, and a box to ask it something. */
+function Work({ d }: { d: Data }) {
+  const working = <WorkingTasks tasks={d.tasks} name={d.name} />;
+  const open = (d.decisions ?? []).filter((x) => x.state === 'waiting' || x.state === 'deciding');
   return (
-    <Section title="Last 7 days" icon="history">
-      <StatGrid>
-        <Stat
-          label="Taken on"
-          value={s.taken}
-          sub={`${s.errands} errands · ${s.plainTasks} tasks`}
-          tone={s.taken ? 'info' : 'idle'}
-        />
-        <Stat
-          label="Completed"
-          value={s.done}
-          sub={s.failed ? `${s.failed} failed` : 'none failed'}
-          tone={s.failed ? 'bad' : s.done ? 'ok' : 'idle'}
-        />
-        <Stat label="Messages sent" value={s.sent} sub={`to ${s.people} ${s.people === 1 ? 'person' : 'people'}`} />
-      </StatGrid>
-    </Section>
+    <>
+      {d.decisions && <Approvals name={d.name} display={d.display} decisions={d.decisions} />}
+      <WaitingTasks tasks={d.tasks} shown={new Set(open.map((x) => x.task).filter(Boolean))} />
+      {d.channels ? (
+        <div {...stylex.props(styles.split)}>
+          <AskBox name={d.name} display={d.display} channels={d.channels} />
+          {working}
+        </div>
+      ) : (
+        working
+      )}
+      <FeedSection title="Recent activity" events={d.events.slice(0, 12)} />
+    </>
   );
+}
+
+/** Everything it did, one kind at a time: tasks, cases, what it sent, polls. */
+function History({ d, now }: { d: Data; now: number }) {
+  const cases = casesOf(d.tasks);
+  const kinds: TabItem[] = [
+    { value: 'tasks', label: 'Tasks', count: d.tasks.length, content: <TaskTable tasks={d.tasks} now={now} /> },
+  ];
+  if (cases.length)
+    kinds.push({
+      value: 'cases',
+      label: 'Cases',
+      count: cases.filter(needsYou).length,
+      content: <Cases tasks={d.tasks} me={d.display} />,
+    });
+  if (d.delivered)
+    kinds.push({ value: 'sent', label: 'Sent', count: d.delivered.length, content: <Delivered events={d.delivered} /> });
+  if (d.polls?.length)
+    kinds.push({
+      value: 'polls',
+      label: 'Polls',
+      count: d.polls.filter((p) => p.open).length,
+      content: <Polls name={d.name} polls={d.polls} />,
+    });
+  const hash = useRawHash();
+  const [kind, setKind] = useState(kinds.some((k) => k.value === hash) ? hash : 'tasks');
+  return <Tabs items={kinds} value={kind} onChange={setKind} label="History by kind" />;
 }
 
 /** Who opened the pull requests the companion sees, most pull requests first. */
@@ -474,4 +528,10 @@ function authorsOf(d: Data) {
     by.set(p.author, a);
   }
   return [...by.values()].filter((a) => a.login !== d.pulls?.me).sort((a, b) => b.prs - a.prs);
+}
+
+/** What waits on the owner: tasks waiting on them, plus requests and drafts (decisions with no task of their own). */
+function waitingOnYou(d: Data) {
+  const loose = (d.decisions ?? []).filter((x) => !x.task && (x.state === 'waiting' || x.state === 'deciding'));
+  return d.tasks.filter((t) => t.status === 'waiting').length + loose.length;
 }
