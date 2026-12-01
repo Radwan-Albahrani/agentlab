@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import { useCompanionCases } from '../../api/queries';
-import type { CaseCounts, CaseItem, Task } from '../../api/types';
+import type { CaseCounts, CaseItem, ItemState, Task } from '../../api/types';
 import {
   type CaseFilter,
   copyBusy,
@@ -112,17 +112,50 @@ const lastAt = (t: Task) => t.items.at(-1)?.at ?? t.startedAt;
 
 const firstAsk = (t: Task) => t.items.find((i) => i.kind === 'in' && !i.private)?.text ?? t.title;
 
-/** The item's state, with how it got there on hover; nothing for a message that simply went out. */
-function State({ it }: { it: CaseItem }) {
+/** The item's state, with how it got there on hover; nothing for a message that simply went out. `asked`: the row for
+ * the moment it was asked, before it was decided (the decision has its own row, at its own time). */
+function State({ it, asked }: { it: CaseItem; asked?: boolean }) {
   if ((it.kind === 'message' || it.kind === 'final') && it.state === 'sent') return null;
   if (it.kind === 'in') return null;
-  const [label, tone] = ITEM_PILL[it.state];
+  const [label, tone] = asked ? (['Asked you', 'idle'] as const) : ITEM_PILL[it.state];
   return (
     <span title={itemHistory(it)}>
-      <Pill tone={tone} dot={it.state === 'awaiting_owner'}>
+      <Pill tone={tone} dot={!asked && it.state === 'awaiting_owner'}>
         {label}
       </Pill>
     </span>
+  );
+}
+
+// states that are an answer to what was asked (an approval's yes or no, a send that went out or was refused...)
+const DECIDED: ItemState[] = ['approved', 'rejected', 'sent', 'applied', 'refused', 'replaced', 'withdrawn', 'failed', 'lost'];
+
+/** When the item was decided, if it was after it was asked: the time of its last state change. */
+export function decidedAt(it: CaseItem): number | null {
+  const last = it.history.at(-1);
+  return last && DECIDED.includes(it.state) && last[1] > it.at + 1 ? last[1] : null;
+}
+
+/** The decision itself, at the time it was made: "Approved: Deploy Client Pulse…". */
+function Decided({ it }: { it: CaseItem }) {
+  const d = DECISION[it.kind] ?? { icon: 'check', what: () => it.text || '' };
+  const [label, tone] = ITEM_PILL[it.state];
+  const at = decidedAt(it) ?? it.at;
+  return (
+    <div {...stylex.props(styles.event)} aria-label={`Decision: ${d.what(it).replace(/^Approval: /, '')}`}>
+      <span {...stylex.props(styles.eventIcon)}>
+        <Icon name={tone === 'ok' ? 'check' : 'x'} size={14} />
+      </span>
+      <div {...stylex.props(styles.eventText)}>
+        <span>{d.what(it).replace(/^Approval: /, '')}</span>
+      </div>
+      <div {...stylex.props(styles.eventState)}>
+        <Inline gap="sm">
+          <Pill tone={tone}>{label}</Pill>
+          <When t={at} />
+        </Inline>
+      </div>
+    </div>
   );
 }
 
@@ -134,7 +167,7 @@ const DECISION: Record<string, { icon: string; what: (it: CaseItem) => string }>
   review: { icon: 'eye', what: (it) => `Sent to PR review: ${it.text || ''}` },
 };
 
-function Item({ it, who, me }: { it: CaseItem; who: string; me: string }) {
+function Item({ it, who, me, asked }: { it: CaseItem; who: string; me: string; asked?: boolean }) {
   const line = lineOf(it, who, me);
   if (!line || it.state === 'silent') {
     const d = DECISION[it.kind] ?? { icon: 'check', what: () => `Nothing to say: ${it.text || ''}` };
@@ -150,7 +183,7 @@ function Item({ it, who, me }: { it: CaseItem; who: string; me: string }) {
         </div>
         <div {...stylex.props(styles.eventState)}>
           <Inline gap="sm">
-            <State it={it} />
+            <State it={it} asked={asked} />
             <When t={it.at} />
           </Inline>
         </div>
@@ -256,11 +289,12 @@ function Case({ t, me }: { t: Task; me: string }) {
           t={t}
           lines={theirs(t).length ? theirs(t) : ledger.filter((l) => l.side === 'thread')}
           talk={privateTalk(t).length ? privateTalk(t) : ledger.filter((l) => l.side === 'private')}
-          events={ledgerEvents(t, who, me).map((it) => ({
-            key: String(it.seq),
-            at: it.at,
-            node: <Item it={it} who={who} me={me} />,
-          }))}
+          events={ledgerEvents(t, who, me).flatMap((it) => {
+            // asked, then decided, each at its own time: a decision never shows before its question
+            const decided = decidedAt(it);
+            const asked = { key: String(it.seq), at: it.at, node: <Item it={it} who={who} me={me} asked={decided !== null} /> };
+            return decided === null ? [asked] : [asked, { key: `${String(it.seq)}d`, at: decided, node: <Decided it={it} /> }];
+          })}
           me={me}
         />
         <div {...stylex.props(styles.foot)}>

@@ -10,6 +10,7 @@ import { Button, LinkButton } from '../../ui/Button';
 import { FoldRow } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
 import { Meter } from '../../ui/status';
+import { emojify } from 'node-emoji';
 import { Markdown } from '../../ui/Markdown';
 import { Avatar } from './parts';
 
@@ -284,11 +285,12 @@ function Timeline({
  * the time; a tap shows it whole. The colleague never sees it. */
 function PrivateLine({ l, me }: { l: ConversationLine; me: string }) {
   const fromYou = l.kind === 'owner';
+  // its first real words: emoji drawn, Markdown marks dropped, a bare "Leafy → you:" label line skipped
   const first =
-    l.text
-      .replace(/[*_`>#~]/g, '')
+    emojify(l.text)
       .split('\n')
-      .find((s) => s.trim()) ?? '';
+      .map((s) => s.replace(/\*\*|__|`|^[>#\s]+|~~/g, '').trim())
+      .find((s) => s && !/^\S+ → \S+:$/.test(s)) ?? '';
   return (
     <div {...stylex.props(styles.private)}>
       <FoldRow

@@ -142,7 +142,9 @@ test('cases: every message with its state, your private exchange, and what waits
   const refused = cases.getByRole('article', { name: 'Scout to nobody named' });
   await expect(refused).toContainText('Refused');
   await expect(refused).toContainText('"to" is required');
-  await expect(cases.getByLabel('Approval: Post the summary in #general')).toContainText('Replaced');
+  // asked, then decided, each at its own time
+  await expect(cases.getByLabel('Approval: Post the summary in #general')).toContainText('Asked you');
+  await expect(cases.getByLabel('Decision: Post the summary in #general')).toContainText('Replaced');
   await expect(cases.getByLabel('Approval: Post the summary in #incidents')).toContainText('Waiting for you');
   if (shots) {
     await cases.screenshot({ path: `${shots}/${info.project.name}_case_open.png` });
