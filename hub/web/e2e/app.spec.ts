@@ -135,13 +135,10 @@ test('cases: every message with its state, your private exchange, and what waits
       .filter({ hasText: '09:12 alerts fired' })
       .first(),
   ).toBeVisible();
-  await expect(cases.getByRole('article', { name: /^You at/ }).first()).toBeVisible();
-  await expect(
-    cases
-      .getByRole('article', { name: /^Scout at/ })
-      .filter({ hasText: '09:31' })
-      .first(),
-  ).toBeVisible();
+  // your private exchange sits in the timeline where it happened, folded
+  await expect(cases.getByText('You → Scout').first()).toBeVisible();
+  await cases.getByText('Scout → you').last().click(); // a tap opens it whole
+  await expect(cases.getByText(/09:31/).first()).toBeVisible();
   const refused = cases.getByRole('article', { name: 'Scout to nobody named' });
   await expect(refused).toContainText('Refused');
   await expect(refused).toContainText('"to" is required');
@@ -163,8 +160,9 @@ test('cases: the thread as it stands in Slack, people and apps, edits and deleti
   await settled(page);
   const cases = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Cases' }) });
   await cases.getByRole('group', { name: 'Show' }).getByRole('button', { name: /^All/ }).click();
-  const closed = cases.locator('[aria-expanded="false"]');
-  for (let n = await closed.count(); n > 0; n--) await closed.first().click();
+  // open each case (its row names who asked); the folded private rows inside stay folded
+  const closed = cases.locator('[aria-expanded="false"]').filter({ hasText: /Sara|Admin/ });
+  while ((await closed.count()) > 0) await closed.first().click();
   const summary = cases.getByRole('region', { name: 'Summary so far' });
   await expect(summary).toContainText('postmortem summary of the incident thread');
   const thread = cases.getByRole('region', { name: 'The conversation in #incidents' });
@@ -172,10 +170,14 @@ test('cases: the thread as it stands in Slack, people and apps, edits and deleti
   await expect(thread.getByRole('link', { name: 'Open in Slack' })).toBeVisible();
   await expect(thread.getByRole('article', { name: /^Sara at/ }).first()).toContainText('summarise the incident thread');
   await expect(thread.getByRole('article', { name: /^Floos at/ }).first()).toContainText('APP');
-  await expect(thread).toContainText('Include the timeline too (edited)');
+  // an edit is marked beside the time, as in Slack
+  const edited = thread.getByRole('article', { name: /^Sara at/ }).filter({ hasText: 'Include the timeline too' });
+  await expect(edited).toContainText('edited');
+  // your private message sits in the timeline where it happened, folded to its first words
+  await expect(thread).toContainText('You → ScoutKeep it under a page, please');
   await expect(thread).toContainText('timeline.png');
   await expect(thread).toContainText('This message was deleted.');
-  await expect(cases.getByText(/You ↔ Scout/).first()).toBeVisible();
+  await expect(cases.getByText('You → Scout').first()).toBeVisible();
   // your DM copy's progress, and a way to make it again
   await expect(thread.getByRole('status')).toContainText('Copying into your Slack DM · 3 of 5');
   await expect(thread.getByRole('button', { name: 'Copy again' })).toBeVisible();
@@ -460,6 +462,29 @@ test('a sticky tab bar covers only its own column, never the card beside it', as
     [box.x - 6, box.y + box.height / 2],
   );
   expect(beside).toBe(false);
+});
+
+test('channels: each app says where it stands, and one not added yet can be added from here (intercepted)', async ({ page }) => {
+  await guard(page);
+  const asked: unknown[] = [];
+  await page.route('**/api/companions/scout/connect', async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: { message: 'Adding Telegram to Scout; it restarts with it in about a minute.' } });
+  });
+  await page.goto('/agents/admin/scout#channels');
+  await settled(page);
+  const slack = page.getByRole('region', { name: 'Slack' });
+  await expect(slack).toBeVisible();
+  const telegram = page.getByRole('region', { name: 'Telegram' });
+  await expect(telegram).toContainText('Not added');
+  await expect(page.getByRole('region', { name: 'WhatsApp' })).toContainText('Coming');
+  await telegram.getByRole('button', { name: 'Add Telegram' }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: /OK|Yes|Confirm|Continue/ })
+    .click();
+  await expect(telegram).toContainText('Adding…');
+  expect(asked).toEqual([{ app: 'telegram' }]);
 });
 
 test('one bar moves between an agent and its companions, and marks where you are', async ({ page }) => {
@@ -889,9 +914,7 @@ test('a person sees only their own agents and companions', async ({ browser, req
   // the agent page lists every app: Helper is on Telegram, and Slack offers to add it there too
   await page.goto('/agents/sara');
   await settled(page);
-  await expect(
-    page.getByText('To reach Helper here too, type /companion in the agent’s chat and ask to add Slack.'),
-  ).toBeVisible();
+  await expect(page.getByText('Add it to Helper and set it up right here.')).toBeVisible();
   await context.close();
 });
 

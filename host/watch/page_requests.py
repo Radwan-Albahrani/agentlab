@@ -10,10 +10,11 @@ import cluster
 from . import host, storage, store
 from .settings import AGENTCTL, LOG_TAIL_LINES
 
-Action = Literal['rescan', 'cleanup', 'restart', 'logs', 'deploy', 'remove']
+Action = Literal['rescan', 'cleanup', 'restart', 'logs', 'deploy', 'remove', 'connect', 'disconnect']
 ACTIONS: tuple[Action, ...] = get_args(Action)
 COMPANION = re.compile(r'^companion~([a-z0-9][a-z0-9-]{0,28}[a-z0-9])$')
 STACK = re.compile(r'^agentlab-[a-z0-9-]+$')
+CHANNEL = re.compile(r'^companion~([a-z0-9][a-z0-9-]{0,28}[a-z0-9])~(slack|telegram)$')  # connect/disconnect: an app
 
 
 def _is_action(name: str) -> TypeGuard[Action]:
@@ -35,6 +36,9 @@ def allowed(action: Action, target: str, containers: dict[str, store.Container])
         return bool(STACK.match(target))
     if action == 'remove':
         m = COMPANION.match(target)
+        return m is not None and any(c.get('name') == m.group(1) for c in cluster.load().get('companions') or [])
+    if action in ('connect', 'disconnect'):
+        m = CHANNEL.match(target)
         return m is not None and any(c.get('name') == m.group(1) for c in cluster.load().get('companions') or [])
     return True
 
@@ -75,6 +79,23 @@ def _remove(target: str, _container: store.Container | None) -> None:
     )
 
 
+def _channel(action: Literal['connect', 'disconnect'], target: str) -> None:
+    """Add a chat app to a companion, or take one off: agentctl edits its config and redeploys only that companion."""
+    _, name, app = target.split('~')
+    agent = next((c.get('agent', '') for c in cluster.load().get('companions') or [] if c.get('name') == name), '')
+    rc, out = host.run(['python3', AGENTCTL, 'companion', action, agent, name, app], timeout=900)
+    done = f'{app.capitalize()} {"added to" if action == "connect" else "taken off"} {name}'
+    store.event('companion', done if rc == 0 else f'{done}: failed', out[-400:], ok=rc == 0)
+
+
+def _connect(target: str, _container: store.Container | None) -> None:
+    _channel('connect', target)
+
+
+def _disconnect(target: str, _container: store.Container | None) -> None:
+    _channel('disconnect', target)
+
+
 HANDLERS: dict[Action, Callable[[str, store.Container | None], None]] = {
     'rescan': _rescan,
     'cleanup': _cleanup,
@@ -82,6 +103,8 @@ HANDLERS: dict[Action, Callable[[str, store.Container | None], None]] = {
     'logs': _logs,
     'deploy': _deploy,
     'remove': _remove,
+    'connect': _connect,
+    'disconnect': _disconnect,
 }
 
 

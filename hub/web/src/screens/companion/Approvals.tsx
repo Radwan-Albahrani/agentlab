@@ -67,7 +67,6 @@ const styles = stylex.create({
     borderRadius: radius.md,
     backgroundColor: colors.sunk,
     fontSize: text.md,
-    whiteSpace: 'pre-wrap',
     overflowWrap: 'anywhere',
     minWidth: 0,
   },

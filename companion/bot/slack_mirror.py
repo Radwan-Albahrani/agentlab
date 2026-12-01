@@ -6,6 +6,7 @@ with the author's picture, where it was said (a link to it) and when. Everything
 import hashlib
 import json
 import re
+from typing import Literal, cast
 
 from . import slack
 from .config import NAME, log
@@ -110,6 +111,34 @@ def body(msg: Json) -> list[Json]:
     quiet = _quiet(out)
     assert isinstance(quiet, list)
     return quiet[: MAX_BLOCKS - 2]
+
+
+def content(msg: Json) -> tuple[str, Literal['markdown', 'slack']]:
+    """The message's whole text for the hub, in the markup it was written in: an app's Markdown blocks as Markdown;
+    section text, a person's message and grey notes in Slack's markup. Its `text` field is only the notification
+    preview of a long message, so the blocks come first. Mentions read as @Name; links keep their markup."""
+    blocks = [b for b in msg.get('blocks') or [] if b.get('type') not in ACTING]
+    md = [b.get('text') or '' for b in blocks if b.get('type') == 'markdown']
+    sections = [(b.get('text') or {}).get('text') or '' for b in blocks if b.get('type') == 'section']
+    notes = [
+        e.get('text') or ''
+        for b in blocks
+        if b.get('type') == 'context'
+        for e in b.get('elements') or []
+        if e.get('type') in ('mrkdwn', 'plain_text')
+    ]
+    if md:
+        text, markup = '\n\n'.join(md), 'markdown'
+    else:
+        text, markup = '\n\n'.join(sections) or msg.get('text') or '', 'slack'
+    if notes:
+        text += '\n\n' + ' · '.join(f'_{n}_' for n in notes)
+    for a in msg.get('attachments') or []:
+        said = '' if a.get('from_url') else a.get('text') or a.get('fallback') or ''
+        if said:
+            text += '\n\n' + '\n'.join(f'> {line}' for line in said.splitlines())
+    text = re.sub(r'<@([A-Z0-9]+)>', lambda m: '@' + slack.name(m.group(1)), text)
+    return text.strip(), cast(Literal['markdown', 'slack'], markup)
 
 
 def plain_body(msg: Json) -> list[Json]:

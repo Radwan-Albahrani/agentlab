@@ -183,7 +183,7 @@ POST: list[Route] = [
         ('profile.{0}', 'agent.pairing'),
         _agent_post('/api/devices/revoke', ('id',), 'Signed out.'),
     ),
-    (r'/api/companions/([\w-]+)/(restart|remove|settings|remirror)', 'companion.{0}', _companion),
+    (r'/api/companions/([\w-]+)/(restart|remove|settings|remirror|connect|disconnect)', 'companion.{0}', _companion),
     (r'/api/companions/([\w-]+)/(ask)', ('companion.{0}', 'companion.ask'), _companion),
     (r'/api/companions/([\w-]+)/(decide)', ('companion.{0}', 'companion.approvals'), _companion),
     (r'/api/companions/([\w-]+)/(poll)', ('companion.{0}', 'companion.polls'), _companion),

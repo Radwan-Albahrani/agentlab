@@ -20,6 +20,7 @@ import { type TabItem, Tabs } from '../../ui/Tabs';
 import { Approvals } from './Approvals';
 import { AskBox } from './AskBox';
 import { Cases } from './Cases';
+import { Channels } from './Channels';
 import { ChatAppContext } from './chatApp';
 import { CompanionSettings } from './CompanionSettings';
 import { Delivered } from './Delivered';
@@ -161,6 +162,13 @@ function CompanionView({ d }: { d: Data }) {
       count: waiting,
       alert: true,
       content: <Work d={d} />,
+    },
+    {
+      value: 'channels',
+      label: 'Channels',
+      icon: 'chat',
+      count: d.apps.length,
+      content: <Channels d={d} />,
     },
   ];
   if (d.pulls)

@@ -64,7 +64,7 @@ const styles = stylex.create({
   warn: { color: colors.warn },
 });
 
-type Secret = Data['items'][number];
+export type Secret = Data['items'][number];
 
 /** What the companion connects with, one card per connection (its chat app, GitHub, notes); each says whether it's
  * all set. Values are never shown: Replace sets a new one, and the companion restarts with it. */
@@ -122,7 +122,7 @@ function SecretGroup({ title, items, name, display }: { title: string; items: Se
   );
 }
 
-function SecretList({ name, display, items: given }: { name: string; display: string; items: Secret[] }) {
+export function SecretList({ name, display, items: given }: { name: string; display: string; items: Secret[] }) {
   const act = useAct();
   const [open, setOpen] = useState<string | null>(null);
   // the missing ones first: they are what stops the companion

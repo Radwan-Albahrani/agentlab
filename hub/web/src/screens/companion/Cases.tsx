@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import { useCompanionCases } from '../../api/queries';
-import type { CaseCounts, CaseItem, ConversationLine, Task } from '../../api/types';
+import type { CaseCounts, CaseItem, Task } from '../../api/types';
 import {
   type CaseFilter,
   copyBusy,
@@ -27,7 +27,7 @@ import { Empty, Loading, Section } from '../../ui/page';
 import { Badge, Pill } from '../../ui/status';
 import { When } from '../../ui/When';
 import { useChatApp } from './chatApp';
-import { CaseSummary, Conversation, Messages, privateTalk, theirs } from './Conversation';
+import { CaseSummary, Conversation, privateTalk, theirs } from './Conversation';
 import { Markdown } from '../../ui/Markdown';
 
 const PAGE = 25; // cases shown at first, and per "Show more"
@@ -55,7 +55,6 @@ const styles = stylex.create({
   waitingHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: space.md, flexWrap: 'wrap' },
   waitingTitle: { fontWeight: 600, display: 'flex', alignItems: 'center', gap: space.sm },
   waitingList: { margin: 0, paddingInlineStart: space.xl, display: 'grid', gap: space.xxs, fontSize: text.md },
-  convo: { display: 'grid', gap: space.md },
   msg: {
     display: 'grid',
     gap: space.xxs,
@@ -74,7 +73,7 @@ const styles = stylex.create({
   private: { justifySelf: 'end', backgroundColor: colors.sunk, borderStyle: 'dashed', borderColor: colors.line2 },
   head: { display: 'flex', alignItems: 'center', gap: space.sm, flexWrap: 'wrap', fontSize: text.sm, color: colors.muted },
   from: { fontWeight: 600, color: colors.fg },
-  text: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.5, fontSize: text.md },
+  text: { overflowWrap: 'anywhere', fontSize: text.md },
   note: { fontSize: text.sm, color: colors.muted, overflowWrap: 'anywhere' },
   // a decision or a change (approval, login, edit, poll change): a line across, its state on the right
   event: {
@@ -107,7 +106,6 @@ const styles = stylex.create({
   foot: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
   route: { display: 'flex', alignItems: 'center', gap: space.xs, color: colors.faint, fontSize: text.sm, minWidth: 0 },
   links: { display: 'flex', justifyContent: 'flex-end', gap: space.sm, flexWrap: 'wrap', marginInlineStart: 'auto' },
-  privateHead: { display: 'flex', alignItems: 'center', gap: space.sm, flexWrap: 'wrap', fontWeight: 600 },
 });
 
 const lastAt = (t: Task) => t.items.at(-1)?.at ?? t.startedAt;
@@ -216,45 +214,6 @@ function Waiting({ t }: { t: Task }) {
   );
 }
 
-/** What the thread doesn't show: your private exchange with the companion about the case, and its decisions (approvals,
- * edits, logins). Folded under the conversation; open while something waits on you. */
-function Private({ t, who, me, ledger }: { t: Task; who: string; me: string; ledger: ConversationLine[] }) {
-  // a two-thread case keeps your private thread whole in its database; an older one-thread case mixed it with the
-  // copies, so there the ledger's private messages stand in for it, shown the same way
-  const saved = privateTalk(t);
-  const talk = saved.length ? saved : ledger.filter((l) => l.side === 'private');
-  const mine = ledgerEvents(t, who, me);
-  if (!mine.length && !talk.length) return null;
-  const head = (
-    <span {...stylex.props(styles.privateHead)}>
-      <Icon name="key" size={14} />
-      You ↔ {me}
-      <span {...stylex.props(styles.note)}>
-        {[talk.length ? plural(talk.length, 'message') : '', mine.length ? plural(mine.length, 'decision') : '']
-          .filter(Boolean)
-          .join(' · ')}{' '}
-        · {who} sees none of it
-      </span>
-    </span>
-  );
-  const list = (
-    <div {...stylex.props(styles.convo)}>
-      {talk.length > 0 && <Messages lines={talk} />}
-      {mine.map((it) => (
-        <Item key={it.seq} it={it} who={who} me={me} />
-      ))}
-    </div>
-  );
-  return waitingOnYou(t).length ? (
-    <div {...stylex.props(styles.body)}>
-      {head}
-      {list}
-    </div>
-  ) : (
-    <Expandable summary={head}>{list}</Expandable>
-  );
-}
-
 function Case({ t, me }: { t: Task; me: string }) {
   const app = useChatApp();
   const [label, tone] = t.phase ? PHASE_PILL[t.phase] : ['Unknown', 'idle' as const];
@@ -293,8 +252,17 @@ function Case({ t, me }: { t: Task; me: string }) {
       <div {...stylex.props(styles.body)}>
         <CaseSummary t={t} me={me} />
         <Waiting t={t} />
-        <Conversation t={t} lines={theirs(t).length ? theirs(t) : ledger.filter((l) => l.side === 'thread')} me={me} />
-        <Private t={t} who={who} me={me} ledger={ledger} />
+        <Conversation
+          t={t}
+          lines={theirs(t).length ? theirs(t) : ledger.filter((l) => l.side === 'thread')}
+          talk={privateTalk(t).length ? privateTalk(t) : ledger.filter((l) => l.side === 'private')}
+          events={ledgerEvents(t, who, me).map((it) => ({
+            key: String(it.seq),
+            at: it.at,
+            node: <Item it={it} who={who} me={me} />,
+          }))}
+          me={me}
+        />
         <div {...stylex.props(styles.foot)}>
           {t.route && (
             <span {...stylex.props(styles.route)} title={t.route.why}>

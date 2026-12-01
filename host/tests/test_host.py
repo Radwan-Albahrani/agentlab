@@ -309,6 +309,13 @@ class Watch(unittest.TestCase):
         self.assertFalse(page_requests.allowed('restart', 'coolify-db', known))
         self.assertFalse(page_requests.allowed('deploy', '../../etc', known))
         self.assertTrue(page_requests.allowed('deploy', 'agentlab-core', known))
+        # adding or taking off a chat app: only a known companion, only an app agentlab runs
+        self.assertEqual(
+            page_requests.parse('connect~companion~leafy~telegram'), ('connect', 'companion~leafy~telegram')
+        )
+        self.assertFalse(page_requests.allowed('connect', 'companion~nobody~telegram', known))
+        self.assertFalse(page_requests.allowed('connect', 'companion~leafy~irc', known))
+        self.assertFalse(page_requests.allowed('disconnect', 'companion~leafy;rm~slack', known))
 
     def test_extra_stacks_are_shown_and_only_known_stacks_are_touched(self):
         lines = [

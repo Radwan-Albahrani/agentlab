@@ -222,6 +222,7 @@ class LineData(TypedDict):
     # the colleague's thread, or the owner's private thread with the companion (two-thread cases only: an older case's
     # one thread mixes copies with private talk, so its private side is the ledger's private items)
     side: LineSide
+    markup: Literal['markdown', 'slack']  # how the text is written: Markdown, or Slack's own mrkdwn
 
 
 class LineRow(TypedDict):

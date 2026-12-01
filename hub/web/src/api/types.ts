@@ -321,6 +321,8 @@ export interface ConversationLine {
   link: string;
   /** The colleague's thread, or your private thread with the companion; missing on lines saved before there was one. */
   side?: 'thread' | 'private';
+  /** How the text is written: Markdown, or Slack's own markup; missing on lines saved before. */
+  markup?: 'markdown' | 'slack';
   at: number;
 }
 

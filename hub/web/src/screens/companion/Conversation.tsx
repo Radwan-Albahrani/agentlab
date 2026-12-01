@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useParams } from 'react-router';
 import type { ConversationLine, Task } from '../../api/types';
 import { chatApp, dayLabel, fraction } from '../../lib/companion';
@@ -7,6 +7,7 @@ import { plural } from '../../lib/format';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { ActButton } from '../../ui/actions';
 import { Button, LinkButton } from '../../ui/Button';
+import { FoldRow } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
 import { Meter } from '../../ui/status';
 import { Markdown } from '../../ui/Markdown';
@@ -28,7 +29,7 @@ const styles = stylex.create({
     backgroundColor: colors.sunk,
   },
   summaryHead: { display: 'flex', alignItems: 'center', gap: space.sm, fontWeight: 600 },
-  summaryText: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.55, fontSize: text.md },
+  summaryText: { overflowWrap: 'anywhere', fontSize: text.md },
   faint: { color: colors.faint, fontSize: text.sm, fontWeight: 400 },
   box: { display: 'grid', borderRadius: radius.sm, borderWidth: 1, borderStyle: 'solid', borderColor: colors.line },
   // the app and the place, like the header of a Slack thread
@@ -87,7 +88,8 @@ const styles = stylex.create({
     fontFamily: font.mono,
     fontSize: text.xxs,
     color: colors.faint,
-    paddingTop: 3,
+    paddingTop: 4,
+    whiteSpace: 'nowrap',
   },
   head: { display: 'flex', alignItems: 'baseline', gap: space.sm, flexWrap: 'wrap' },
   name: { fontWeight: 700 },
@@ -100,7 +102,8 @@ const styles = stylex.create({
     backgroundColor: colors.raised,
   },
   time: { fontSize: text.xs, color: colors.faint },
-  text: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.5, fontSize: text.md },
+  text: { overflowWrap: 'anywhere', fontSize: text.md },
+  content: { display: 'grid', gap: space.xxs, minWidth: 0 },
   gone: { fontStyle: 'italic', color: colors.faint, fontSize: text.md },
   edited: { fontSize: text.xs, color: colors.faint },
   files: { display: 'flex', flexWrap: 'wrap', gap: space.xs, paddingTop: space.xxs },
@@ -118,6 +121,24 @@ const styles = stylex.create({
     color: colors.muted,
   },
   more: { paddingInline: space.lg, paddingBlock: space.xs },
+  // a decision between the messages, indented under the avatars' column
+  event: { paddingBlock: space.xs, paddingInline: space.lg },
+  // your private exchange with the companion: a quiet dashed rail, folded
+  private: {
+    marginInline: space.lg,
+    marginBlock: space.xxs,
+    paddingBlock: space.xs,
+    paddingInline: space.md,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.line2,
+    backgroundColor: colors.sunk,
+  },
+  privateRow: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0, flexGrow: 1 },
+  privateWho: { fontWeight: 600, color: colors.fg, whiteSpace: 'nowrap' },
+  privateFirst: { flexGrow: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  privateBody: { paddingTop: space.sm, fontSize: text.md },
 });
 
 const time = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -143,13 +164,26 @@ export function CaseSummary({ t, me }: { t: Task; me: string }) {
 
 /** The case's thread as it stands in its chat app, read like the app itself: avatars, names, the app's mark on bots,
  * one block per run of messages, days apart, edits and deletions shown. The same conversation your copy thread has. */
-export function Conversation({ t, lines, me }: { t: Task; lines: ConversationLine[]; me: string }) {
+export function Conversation({
+  t,
+  lines,
+  talk,
+  events,
+  me,
+}: {
+  t: Task;
+  lines: ConversationLine[];
+  talk: ConversationLine[];
+  events: TimelineEvent[];
+  me: string;
+}) {
   const { name = '' } = useParams();
-  const [head] = lines;
-  if (!head) return null;
-  const app = chatApp(head.app);
-  const saved = head.link !== '' || head.where !== ''; // read from the app; else from the companion's ledger (older)
-  const where = saved ? head.where : `${me}'s records`;
+  const [head] = [...lines, ...talk];
+  if (!head && !events.length) return null;
+  const app = chatApp(head?.app);
+  // read from the app (a saved thread), else from the companion's ledger (a case from before the thread was saved)
+  const saved = lines.some((l) => l.link !== '' || l.where !== '');
+  const where = saved && head ? head.where : `${me}'s records`;
   return (
     <section {...stylex.props(styles.box)} aria-label={`The conversation in ${where}`}>
       <div {...stylex.props(styles.bar)}>
@@ -172,29 +206,51 @@ export function Conversation({ t, lines, me }: { t: Task; lines: ConversationLin
         </span>
       </div>
       {saved && <CopyState t={t} app={app.name} />}
-      <Messages lines={lines} />
+      <Timeline lines={lines} talk={talk} events={events} me={me} />
     </section>
   );
 }
 
-/** The colleague's thread (lines saved before there was a side are the thread's). */
-export const theirs = (t: Task) => t.conversation.filter((l) => l.side !== 'private');
+/** A decision or a change in the case (an approval, a refusal, an edit), placed in the timeline at its time. */
+export interface TimelineEvent {
+  key: string;
+  at: number;
+  node: ReactNode;
+}
 
-/** Your private thread with the companion about the case, kept in its database (two-thread cases only). */
-export const privateTalk = (t: Task) => t.conversation.filter((l) => l.side === 'private');
+type Entry =
+  | { kind: 'said'; at: number; key: string; line: ConversationLine }
+  | { kind: 'private'; at: number; key: string; line: ConversationLine }
+  | { kind: 'event'; at: number; key: string; node: ReactNode };
 
-/** Messages read like the chat app: one block per run of one person's messages, days apart, the newest SHOWN first
- * with the rest a tap away. */
-export function Messages({ lines }: { lines: ConversationLine[] }) {
+/** The whole case in time order: the colleague's thread as the app shows it, your private exchange with the companion
+ * folded where it happened, and the decisions between them. Days apart, one block per run of one person's messages,
+ * the newest SHOWN first with the rest a tap away. */
+function Timeline({
+  lines,
+  talk,
+  events,
+  me,
+}: {
+  lines: ConversationLine[];
+  talk: ConversationLine[];
+  events: TimelineEvent[];
+  me: string;
+}) {
   const [all, setAll] = useState(false);
-  const shown = all ? lines : lines.slice(-SHOWN);
-  const hidden = lines.length - shown.length;
+  const entries: Entry[] = [
+    ...lines.map((l): Entry => ({ kind: 'said', at: l.at, key: `t${l.ts}`, line: l })),
+    ...talk.map((l): Entry => ({ kind: 'private', at: l.at, key: `p${l.ts}`, line: l })),
+    ...events.map((e): Entry => ({ kind: 'event', at: e.at, key: `e${e.key}`, node: e.node })),
+  ].sort((a, b) => a.at - b.at);
+  const shown = all ? entries : entries.slice(-SHOWN);
+  const hidden = entries.length - shown.length;
   return (
     <div {...stylex.props(styles.list)}>
       {hidden > 0 && (
         <div {...stylex.props(styles.more)}>
           <Button
-            label={`Show ${plural(hidden, 'earlier message')}`}
+            label={`Show ${plural(hidden, 'earlier entry', 'earlier entries')}`}
             icon="history"
             small
             onClick={() => {
@@ -203,20 +259,61 @@ export function Messages({ lines }: { lines: ConversationLine[] }) {
           />
         </div>
       )}
-      {shown.map((l, i) => {
+      {shown.map((e, i) => {
         const prev = shown[i - 1];
-        const newDay = !prev || dayLabel(prev.at) !== dayLabel(l.at);
-        const run = !newDay && prev.who === l.who && l.at - prev.at < RUN;
+        const newDay = !prev || dayLabel(prev.at) !== dayLabel(e.at);
+        const run = e.kind === 'said' && prev?.kind === 'said' && !newDay && prev.line.who === e.line.who && e.at - prev.at < RUN;
         return (
-          <div key={l.ts}>
-            {newDay && <div {...stylex.props(styles.day)}>{dayLabel(l.at)}</div>}
-            <Message l={l} run={run} />
+          <div key={e.key}>
+            {newDay && <div {...stylex.props(styles.day)}>{dayLabel(e.at)}</div>}
+            {e.kind === 'said' ? (
+              <Message l={e.line} run={run} />
+            ) : e.kind === 'private' ? (
+              <PrivateLine l={e.line} me={me} />
+            ) : (
+              <div {...stylex.props(styles.event)}>{e.node}</div>
+            )}
           </div>
         );
       })}
     </div>
   );
 }
+
+/** One message of your private exchange with the companion, folded where it happened: who to whom, its first words,
+ * the time; a tap shows it whole. The colleague never sees it. */
+function PrivateLine({ l, me }: { l: ConversationLine; me: string }) {
+  const fromYou = l.kind === 'owner';
+  const first =
+    l.text
+      .replace(/[*_`>#~]/g, '')
+      .split('\n')
+      .find((s) => s.trim()) ?? '';
+  return (
+    <div {...stylex.props(styles.private)}>
+      <FoldRow
+        summary={
+          <span {...stylex.props(styles.privateRow)}>
+            <Icon name="key" size={12} />
+            <span {...stylex.props(styles.privateWho)}>{fromYou ? `You → ${me}` : `${me} → you`}</span>
+            <span {...stylex.props(styles.privateFirst)}>{first}</span>
+            <span {...stylex.props(styles.time)}>{time(l.at)}</span>
+          </span>
+        }
+      >
+        <div {...stylex.props(styles.privateBody)}>
+          <Markdown text={l.text} slack={l.app === 'slack' && l.link !== ''} />
+        </div>
+      </FoldRow>
+    </div>
+  );
+}
+
+/** The colleague's thread (lines saved before there was a side are the thread's). */
+export const theirs = (t: Task) => t.conversation.filter((l) => l.side !== 'private');
+
+/** Your private thread with the companion about the case, kept in its database (two-thread cases only). */
+export const privateTalk = (t: Task) => t.conversation.filter((l) => l.side === 'private');
 
 /** How your DM copy is doing: being copied, an old copy being removed, or up to date (nothing shown). */
 function CopyState({ t, app }: { t: Task; app: string }) {
@@ -246,9 +343,13 @@ function Message({ l, run }: { l: ConversationLine; run: boolean }) {
       aria-label={`${l.who} at ${time(l.at)}`}
     >
       <div {...stylex.props(styles.gutter)}>
-        {run ? <span {...stylex.props(styles.stamp)}>{time(l.at)}</span> : <Avatar name={l.who} src={l.avatar} size={36} />}
+        {run ? (
+          <span {...stylex.props(styles.stamp)}>{time(l.at).replace(/\s?[AP]M$/i, '')}</span>
+        ) : (
+          <Avatar name={l.who} src={l.avatar} size={36} />
+        )}
       </div>
-      <div>
+      <div {...stylex.props(styles.content)}>
         {!run && (
           <div {...stylex.props(styles.head)}>
             <span {...stylex.props(styles.name)}>{l.who}</span>
@@ -260,14 +361,16 @@ function Message({ l, run }: { l: ConversationLine; run: boolean }) {
             ) : (
               <span {...stylex.props(styles.time)}>{time(l.at)}</span>
             )}
+            {l.state === 'edited' && <span {...stylex.props(styles.edited)}>edited</span>}
           </div>
         )}
         {l.state === 'deleted' ? (
           <span {...stylex.props(styles.gone)}>This message was deleted.</span>
         ) : (
           <div {...stylex.props(styles.text)}>
-            <Markdown text={l.text} slack={l.app === 'slack'} />
-            {l.state === 'edited' && <span {...stylex.props(styles.edited)}> (edited)</span>}
+            {/* lines saved before they said their markup: Slack's own when read from Slack */}
+            <Markdown text={l.text} slack={(l.markup ?? (l.app === 'slack' ? 'slack' : 'markdown')) === 'slack'} />
+            {run && l.state === 'edited' && <span {...stylex.props(styles.edited)}>edited</span>}
           </div>
         )}
         {l.files.length > 0 && (

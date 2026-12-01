@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from types import ModuleType
+from typing import Literal
 
 from tables import LineData, LineKind, LineRow, LineSide, LineState
 
@@ -258,6 +259,12 @@ def _line(task: Task, ch: str, there: str, msg: ThreadMessage, side: LineSide = 
         'companion' if msg['me'] else 'app' if msg['bot'] else 'owner' if chat.is_owner(msg['user']) else 'person'
     )
     state: LineState = 'deleted' if msg['deleted'] else 'edited' if msg['edited'] else 'said'
+    # the whole message in its own markup (Slack: from its blocks, not the preview text); elsewhere Markdown
+    markup: Literal['markdown', 'slack'] = 'markdown'
+    if sm:
+        text, markup = sm.content(_native(msg))
+    else:
+        text = chat.readable(msg['raw_text'], ch).strip()
     data: LineData = {
         'ts': msg['ts'],
         'who': name,
@@ -265,7 +272,8 @@ def _line(task: Task, ch: str, there: str, msg: ThreadMessage, side: LineSide = 
         'avatar': avatar,
         'app': chat.app_of(ch),
         'where': there,
-        'text': '' if msg['deleted'] else chat.readable(msg['raw_text'], ch).strip(),
+        'text': '' if msg['deleted'] else text,
+        'markup': markup,
         'files': [str(f.get('name') or 'file') for f in msg['files']],
         'state': state,
         'link': chat.link(ch, msg['ts']),

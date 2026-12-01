@@ -33,6 +33,19 @@ def companion(name: str, what: str, b: Json) -> str:
             if b.get('close')
             else f'Saved. {cluster.display_name(name)} updates the poll within seconds.'
         )
+    if what in ('connect', 'disconnect'):
+        app = str(b.get('app') or '')
+        if app not in ('slack', 'telegram'):
+            raise ValueError('Pick Slack or Telegram.')
+        has = cluster.apps(name)
+        if what == 'connect' and app in has:
+            raise ValueError(f'{cluster.display_name(name)} is on {app.capitalize()} already.')
+        if what == 'disconnect' and (app not in has or len(has) == 1):
+            raise ValueError(f'{cluster.display_name(name)} needs at least one app.')
+        store.watch.request(f'{what}~companion~{name}~{app}')
+        if what == 'connect':
+            return f'Adding {app.capitalize()} to {cluster.display_name(name)}; it restarts with it in about a minute.'
+        return f'Taking {app.capitalize()} off {cluster.display_name(name)}; it restarts without it in about a minute.'
     if what == 'remirror':
         store.companions.remirror(name, str(b.get('task') or ''))
         return f'Copying the conversation again. {cluster.display_name(name)} removes the old copy as it goes.'

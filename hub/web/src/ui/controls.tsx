@@ -160,6 +160,22 @@ const styles = stylex.create({
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: 2,
   },
+  // a whole-width row that opens what it folds away
+  fold: {
+    cursor: 'pointer',
+    width: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.sm,
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: { default: colors.muted, ':hover': colors.fg },
+    fontSize: text.md,
+    textAlign: 'start',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: 2,
+  },
   count: {
     marginInlineStart: space.xs,
     fontFamily: font.mono,
@@ -396,6 +412,23 @@ export function Disclosure({ label, children }: { label: string; children: React
           <>
             <span {...stylex.props(styles.caret, s.open && styles.caretOpen)}>▶</span>
             {label}
+          </>
+        )}
+      </CollapsibleTrigger>
+      <CollapsiblePanel {...stylex.props(styles.panel)}>{children}</CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
+/** A row that folds its content away: `summary` is the row, a tap opens what is under it. */
+export function FoldRow({ summary, children, defaultOpen }: { summary: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
+  return (
+    <Collapsible defaultOpen={defaultOpen}>
+      <CollapsibleTrigger {...stylex.props(styles.fold)}>
+        {(s) => (
+          <>
+            <span {...stylex.props(styles.caret, s.open && styles.caretOpen)}>▶</span>
+            {summary}
           </>
         )}
       </CollapsibleTrigger>

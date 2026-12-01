@@ -168,13 +168,16 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
                           <Text block tone="muted" size="md">
                             {app.about}
                             {!app.soon &&
-                              (d.companions.length
-                                ? ` To reach ${add} here too, type /companion in the agent’s chat and ask to add ${app.name}.`
+                              (only
+                                ? ` Add it to ${add} and set it up right here.`
                                 : ' Type /companion in the agent’s chat and it sets one up with you.')}
                           </Text>
                         </Grow>
-                        {!app.soon && d.agent.links?.chat && (
-                          <LinkButton label="Open the chat" icon="chat" small to={d.agent.links.chat} />
+                        {!app.soon && only ? (
+                          <LinkButton label={`Add to ${add}`} icon="plus" small to={`/agents/${name}/${only.name}#channels`} />
+                        ) : (
+                          !app.soon &&
+                          d.agent.links?.chat && <LinkButton label="Open the chat" icon="chat" small to={d.agent.links.chat} />
                         )}
                       </Split>
                     </CardBody>
