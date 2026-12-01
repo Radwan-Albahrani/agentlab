@@ -86,6 +86,31 @@ def _open_threads(task: Task, ask: str, where: str, card: str | None) -> tuple[D
     return copy, {'ch': dm, 'ts': ts, 'md': md}
 
 
+def rebuild_copy(task: Task) -> bool:
+    """A new copy thread for the case, under a fresh head, with the whole colleague's thread copied in again (the old
+    copy thread is the caller's to delete). False when the case has no head of its own or the app refused it."""
+    c = task.get('case')
+    if not c or not c['copy'] or 'md' not in c['copy']:
+        return False
+    md = c['copy']['md']
+    ts, _ = chat.start_thread(
+        c['copy']['ch'],
+        f'📋 {who(task)}',
+        f'{who(task)} messaged {NAME}: {first_sentence(task.get("title") or "", 120)}',
+        md=md,
+    )
+    if not ts:
+        log('case copy head not posted again', key_of(task))
+        return False
+    with lock:
+        c['copy'] = {'ch': c['copy']['ch'], 'ts': ts, 'md': md}
+        mirror.begin(task)
+    status(task)
+    save()
+    mirror.sync(task)
+    return True
+
+
 def open_case(
     task: Task,
     ask: str,

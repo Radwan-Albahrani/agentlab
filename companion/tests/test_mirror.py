@@ -4,7 +4,7 @@ with who wrote it, where and when; edits and deletions follow; each copy in an e
 import json
 
 import pytest
-from bot import machine, mirror, slack, state, t3, tasks
+from bot import cases, machine, mirror, slack, state, t3, tasks
 from conftest import agent_sends, receive, set_settings
 
 SALAH_DM = 'D_U_SALAH'
@@ -252,3 +252,16 @@ def test_a_runaway_thread_is_held_instead_of_flooding_the_owner(case, fresh_bot,
     assert len(fresh_bot.messages) - posted <= 3
     held = [c for c in case['mirror']['copies'].values() if c['state'] == 'failed']
     assert held and 'held' in held[0]['note']
+
+
+def test_a_case_can_be_copied_again_under_a_new_head_from_the_first_message(case, fresh_bot):
+    say(fresh_bot, case, '60.5', 'U_SALAH', 'its 1 MW')
+    old = case['case']['copy']['ts']
+    before = len(fresh_bot.messages)
+    assert cases.rebuild_copy(case)
+    new = case['case']['copy']
+    assert new['ts'] != old and new['md'] and fresh_bot.messages[before]['channel'] == new['ch']
+    copied = [m for m in fresh_bot.messages[before + 1 :] if m.get('thread_ts') == new['ts']]
+    said = json.dumps(copied)
+    assert 'trees offset' in said and 'its 1 MW' in said  # the whole thread again, in order, into the new thread
+    assert set(case['mirror']['copies']) >= {'60.1', '60.5'}

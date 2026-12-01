@@ -2,9 +2,9 @@
 
 from companion import HubAsk
 
-from . import chat, decisions, jobs, machine, polls, projects, prompts, publish, reviews, routing, t3, tasks
+from . import cases, chat, decisions, jobs, machine, polls, projects, prompts, publish, reviews, routing, t3, tasks
 from .config import COMP, log
-from .state import key, lock, new_task
+from .state import key, lock, new_task, state
 from .text import first_sentence, quote
 
 
@@ -19,6 +19,8 @@ def tick() -> None:
             jobs.run_later(refresh_pulls)
         elif ask.get('type') == 'channels':
             jobs.run_later(refresh_channels)
+        elif ask.get('type') == 'remirror':
+            jobs.run_later(remirror, str(ask.get('task') or ''))
         elif ask.get('type') == 'decide':
             jobs.run_later(decide, str(ask.get('decision') or ''), ask.get('approve') is True)
         elif ask.get('type') == 'review':
@@ -30,6 +32,13 @@ def tick() -> None:
                 )
         else:
             jobs.run_later(start, ask)
+
+
+def remirror(k: str) -> None:
+    """Copy a case's thread again under a new head (the old copy thread is deleted separately)."""
+    task = state['tasks'].get(k)
+    done = cases.rebuild_copy(task) if task else False
+    COMP.event('settings', 'Case copied again' if done else 'Case not copied again', detail=k, ok=done)
 
 
 def refresh_pulls() -> None:

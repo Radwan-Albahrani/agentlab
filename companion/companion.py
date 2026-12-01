@@ -99,7 +99,7 @@ class Field(TypedDict):
 class HubAsk(TypedDict, total=False):
     """An asks/<id>.json the hub wrote; no type: a task to start (see the module docstring)."""
 
-    type: Literal['poll', 'pulls', 'channels', 'review', 'replay', 'decide']
+    type: Literal['poll', 'pulls', 'channels', 'review', 'replay', 'decide', 'remirror']
     text: str
     channel: str
     review: bool
@@ -112,6 +112,7 @@ class HubAsk(TypedDict, total=False):
     number: int
     decision: str  # decide: a DecisionRow id
     approve: bool  # decide: the owner's yes or no
+    task: str  # remirror: the case's task key
 
 
 HUB_ASK: TypeAdapter[HubAsk] = TypeAdapter(HubAsk)
