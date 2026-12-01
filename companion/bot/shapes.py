@@ -181,6 +181,8 @@ class Copy(TypedDict):
     sig: str  # what the message said when last copied: a change is an edit
     files: list[Attachment]
     note: str  # why the last copy failed
+    seen: NotRequired[str]  # the newest version seen, waiting to settle before the copy follows it
+    seen_at: NotRequired[float]  # when that version was first seen
 
 
 @with_config(STRICT)
@@ -190,6 +192,7 @@ class Mirror(TypedDict):
     since: str  # messages up to this ts were there before the mirror began ('' for a case opened with it)
     latest: float  # the newest message's time, so the sweep knows a thread is still alive
     copies: dict[str, Copy]  # by the message's ts
+    posted: NotRequired[list[float]]  # when the latest copies were posted: a runaway thread is held
 
 
 @with_config(STRICT)

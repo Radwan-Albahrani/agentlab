@@ -47,6 +47,7 @@ from bot import (  # noqa: E402
     jobs,
     machine,
     main,  # noqa: F401  (imports every module that registers a handler)
+    mirror,
     outbox,
     polls,
     posts,
@@ -143,6 +144,7 @@ def api(monkeypatch, tmp_path):
     monkeypatch.setattr(tg, '_loaded', [True])
     monkeypatch.setattr(tg, '_fetch', lambda path: fake.files[os.path.basename(path).rsplit('.', 1)[0]])
     monkeypatch.setattr(jobs, 'run_later', lambda fn, *args: fn(*args))
+    monkeypatch.setattr(mirror, 'EDIT_SETTLE', 0)  # edits copied at once
     monkeypatch.setattr(config, 'log', lambda *a: None)
     monkeypatch.setattr(tg, 'log', lambda *a: None)
     for module in (errands, outbox, requests, routing, publish, drafts, asks, posts, polls, tasks, reviews):

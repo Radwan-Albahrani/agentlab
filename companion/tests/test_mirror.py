@@ -181,3 +181,74 @@ def test_a_link_preview_slack_adds_later_is_not_an_edit(case, fresh_bot):
     n = len(fresh_bot.updates)
     mirror.sync(case)
     assert len(fresh_bot.updates) == n and case['mirror']['copies']['60.5']['state'] == 'copied'
+
+
+def _stream(fresh_bot, ts, text):
+    """Another app edits its message (an answer streamed word by word): the thread changes, the mirror hears of it."""
+    msg = next(m for m in fresh_bot.threads[(SALAH_DM, '60.1')] if m['ts'] == ts)
+    msg.update(text=text)
+    receive({'channel': SALAH_DM, 'subtype': 'message_changed', 'message': dict(msg)}, False)
+
+
+def test_a_streamed_answer_is_copied_once_whole_not_at_every_word(case, fresh_bot, monkeypatch):
+    monkeypatch.setattr(mirror, 'EDIT_SETTLE', 20)
+    clock = [1000.0]
+    monkeypatch.setattr(mirror.time, 'time', lambda: clock[0])
+    say(fresh_bot, case, '60.5', 'U_SALAH', 'The')
+    copy_ts = case['mirror']['copies']['60.5']['copy']
+    posted, updated = len(fresh_bot.messages), len(fresh_bot.updates)
+    for i, words in enumerate(('The letter', 'The letter reads', 'The letter reads well.')):
+        clock[0] += 2 + i
+        _stream(fresh_bot, '60.5', words)
+    assert (len(fresh_bot.messages), len(fresh_bot.updates)) == (posted, updated)  # still changing: nothing yet
+    clock[0] += 21
+    mirror.sweep()
+    edits = [u for u in fresh_bot.updates if u['ts'] == copy_ts]
+    assert len(edits) == 1 and 'reads well' in json.dumps(edits[0]) and len(fresh_bot.messages) == posted
+
+
+def test_an_edit_slack_refuses_is_retried_in_place_never_posted_again(case, fresh_bot, monkeypatch):
+    say(fresh_bot, case, '60.5', 'U_SALAH', 'its 1 MW')
+    copy_ts = case['mirror']['copies']['60.5']['copy']
+    posted = len(fresh_bot.messages)
+
+    real, limited = fresh_bot.chat_update, [True]
+
+    def busy(**kw):
+        if limited[0]:
+            raise RuntimeError("The request to the Slack API failed. {'ok': False, 'error': 'ratelimited'}")
+        return real(**kw)
+
+    monkeypatch.setattr(fresh_bot, 'chat_update', busy)
+    for n in range(5):
+        _stream(fresh_bot, '60.5', f'its {n + 2} MW')
+    assert len(fresh_bot.messages) == posted  # five refused edits, not five new copies
+    limited[0] = False
+    mirror.sync(case)
+    assert 'its 6 MW' in json.dumps([u for u in fresh_bot.updates if u['ts'] == copy_ts][-1])
+    assert len(fresh_bot.messages) == posted
+
+
+def test_a_copy_that_is_gone_is_posted_again_once(case, fresh_bot, monkeypatch):
+    say(fresh_bot, case, '60.5', 'U_SALAH', 'its 1 MW')
+    posted = len(fresh_bot.messages)
+
+    def gone(**kw):
+        raise RuntimeError("{'ok': False, 'error': 'message_not_found'}")
+
+    monkeypatch.setattr(fresh_bot, 'chat_update', gone)
+    _stream(fresh_bot, '60.5', 'its 2 MW')
+    mirror.sync(case)
+    assert len(fresh_bot.messages) == posted + 1 and 'its 2 MW' in json.dumps(fresh_bot.messages[-1])
+
+
+def test_a_runaway_thread_is_held_instead_of_flooding_the_owner(case, fresh_bot, monkeypatch):
+    monkeypatch.setattr(mirror, 'RUNAWAY_POSTS', 3)
+    posted = len(fresh_bot.messages)
+    for n in range(6):
+        fresh_bot.threads[(SALAH_DM, '60.1')].append({'ts': f'70.{n + 1}', 'user': 'U_SALAH', 'text': f'msg {n}'})
+    mirror.sync(case)
+    mirror.sync(case)
+    assert len(fresh_bot.messages) - posted <= 3
+    held = [c for c in case['mirror']['copies'].values() if c['state'] == 'failed']
+    assert held and 'held' in held[0]['note']

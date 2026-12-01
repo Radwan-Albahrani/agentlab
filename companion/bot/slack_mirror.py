@@ -181,9 +181,19 @@ def post(here: tuple[str, str], text: str, blocks: list[Json], plain: list[Json]
     raise RuntimeError(str(error)[:200])
 
 
-def update(here: tuple[str, str], ts: str, text: str, blocks: list[Json]) -> None:
-    """Change a copy in place (raises when Slack refuses)."""
-    slack.app.client.chat_update(channel=here[0], ts=ts, text=text[:3000], blocks=blocks)
+def update(here: tuple[str, str], ts: str, text: str, blocks: list[Json], plain: list[Json]) -> None:
+    """Change a copy in place: its blocks, else (Slack refuses them, e.g. too long) its head and plain words, as post
+    falls back. Raises with the last refusal."""
+    error: Exception | None = None
+    for b in (blocks, plain):
+        try:
+            slack.app.client.chat_update(channel=here[0], ts=ts, text=text[:3000], blocks=b)
+            return
+        except Exception as e:
+            error = e
+            if 'ratelimited' in str(e) or any(g in str(e) for g in ('message_not_found', 'cant_update_message')):
+                break  # the plain words won't fare better
+    raise RuntimeError(str(error)[:200])
 
 
 def gone(here: tuple[str, str], copy: str, who_: str) -> None:

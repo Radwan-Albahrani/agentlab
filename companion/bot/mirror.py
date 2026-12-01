@@ -26,6 +26,13 @@ from .when import say
 
 SWEEP_EVERY = 60
 ALIVE = 24 * 3600  # a thread quiet this long is no longer swept; its next message syncs it again
+# Apps stream an answer by editing one message many times: a copy follows an edit once it has held this long
+# (the sweep brings the last version over)
+EDIT_SETTLE = 20
+# At most this many new copies per case in RUNAWAY_WINDOW seconds; past it the case's copying is held, never a flood
+RUNAWAY_POSTS, RUNAWAY_WINDOW = 40, 600
+# The app's errors that mean the copy itself is gone (so it is posted again); any other refusal is retried in place
+_COPY_GONE = ('message_not_found', 'cant_update_message', 'edit_window_closed', 'message to edit not found')
 
 _busy: dict[str, bool] = {}  # task key -> another sync was asked for while one ran
 _guard = threading.Lock()
@@ -117,7 +124,7 @@ def _sync(task: Task) -> None:
         elif c is None or COPY.is_(c['state'], 'failed'):
             if not _copy(task, m, here, there, msg, c):
                 break  # the app refuses: the rest wait for the next sync, so the copies keep the thread's order
-        elif not COPY.is_(c['state'], 'deleted') and _sig(msg) != c['sig']:
+        elif not COPY.is_(c['state'], 'deleted') and _settled(c, _sig(msg)):
             _edited(task, here, there, msg, c)
     chat.keep(task['channel'], task['thread_ts'])  # a capped log must not forget what the copy is compared with
     for ts, c in list(m['copies'].items()):
@@ -125,6 +132,31 @@ def _sync(task: Task) -> None:
         if chat.knows_deletions(task['channel']) and ts not in present and not COPY.is_(c['state'], 'deleted'):
             _deleted(here, c)
     save()
+
+
+def _settled(c: Copy, sig: str) -> bool:
+    """Is the message changed from its copy and done changing (unchanged for EDIT_SETTLE)? A newer version restarts
+    the wait, so a streamed answer is copied once it is whole, not at every word."""
+    if sig == c['sig']:
+        return False
+    now = time.time()
+    with lock:
+        if c.get('seen') != sig:
+            c['seen'], c['seen_at'] = sig, now
+    return now - c.get('seen_at', now) >= EDIT_SETTLE
+
+
+def _may_post(task: Task) -> bool:
+    """Room for one more new copy in this case (RUNAWAY_POSTS per RUNAWAY_WINDOW); records it when there is."""
+    m = task['mirror']
+    now = time.time()
+    with lock:
+        recent = [t for t in m.get('posted', []) if now - t < RUNAWAY_WINDOW]
+        if len(recent) >= RUNAWAY_POSTS:
+            m['posted'] = recent
+            return False
+        m['posted'] = [*recent, now]
+    return True
 
 
 def _place(task: Task) -> tuple[str, str]:
@@ -206,7 +238,11 @@ def _summary(name: str, msg: ThreadMessage) -> str:
 def _post(
     task: Task, here: tuple[str, str], there: str, msg: ThreadMessage, files: list[Attachment], mark: str = ''
 ) -> str:
-    """Post a copy, files and all: its ts ('' when the app doesn't say where an upload landed). Raises when refused."""
+    """Post a copy, files and all: its ts ('' when the app doesn't say where an upload landed). Raises when refused,
+    or when the case already posted RUNAWAY_POSTS copies lately (held: the next sweep goes on)."""
+    if not _may_post(task):
+        log('mirror held: too many copies lately in', key_of(task))
+        raise RuntimeError(f'held: over {RUNAWAY_POSTS} copies in {RUNAWAY_WINDOW // 60} min')
     name = _who(msg)
     sm = _slack()
     if sm:
@@ -264,8 +300,10 @@ def _copy(task: Task, m: Mirror, here: tuple[str, str], there: str, msg: ThreadM
 
 
 def _edited(task: Task, here: tuple[str, str], there: str, msg: ThreadMessage, c: Copy) -> None:
-    """The message changed: its copy shows it as it is now (marked edited when the app marks it: a person's edit, not
-    an app's update); a copy the app won't change is posted again."""
+    """The message changed: its copy is changed in place to show it as it is now (marked edited when the app marks
+    it: a person's edit, not an app's update). It is posted again only when it can't be changed: its files changed,
+    Slack never said where it landed, or the app says the copy is gone. Any other refusal (rate limits, a busy app)
+    leaves the signature old, so a later sync tries in place again: an edit never becomes a second copy."""
     name = _who(msg)
     mark = 'edited' if msg['edited'] else ''
     same_files = [f.get('name') for f in msg['files']] == [a['name'] for a in c['files']]
@@ -276,13 +314,17 @@ def _edited(task: Task, here: tuple[str, str], there: str, msg: ThreadMessage, c
             sm = _slack()
             if sm:
                 native = _native(msg)
-                sm.update(here, ts, _summary(name, msg), [sm.head(task, there, native, mark), *sm.body(native)])
+                head = sm.head(task, there, native, mark)
+                sm.update(here, ts, _summary(name, msg), [head, *sm.body(native)], [head, *sm.plain_body(native)])
             elif c['files']:
                 chat.update_caption(here[0], ts, _md(task, there, msg, mark))
             elif not chat.update(here[0], ts, _summary(name, msg)[:3000], md=_md(task, there, msg, mark)):
                 raise RuntimeError(chat.last_error() or 'refused')
         except Exception as e:
-            log('mirror edit refused, copying again:', e)
+            if not any(g in str(e) for g in _COPY_GONE):
+                log('mirror edit refused, trying again later:', str(e)[:160])
+                return  # the signature stays old: the next sync tries in place again
+            log('mirror copy gone, copying again:', str(e)[:160])
             ts = ''
     if not ts:
         try:
