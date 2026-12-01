@@ -19,7 +19,7 @@ Result = tuple[bool, str]  # (ok, message for the agent)
 NAME = re.compile(r'^(create|remove|secret|settings|restart|stop|start)~companion~([a-z0-9][a-z0-9-]{0,28}[a-z0-9])$')
 MAX_PAYLOAD = 64 * 1024
 MAX_PER_TICK = 20  # an agent flooding its folder can't keep the watcher busy
-SECRET_KEYS = {
+SECRET_KEYS = {  # keep in step with cli/agentlab/secret.py COMPANION_KEYS
     'owner.txt',
     'bot-token.txt',
     'app-token.txt',
@@ -28,6 +28,7 @@ SECRET_KEYS = {
     'github-app-key.pem',
     'work-tools.md',
 }
+SLACK_ONLY = {'app-token.txt', 'user-token.txt'}  # Socket Mode and the owner's user token
 
 
 def parse(filename: str) -> tuple[Action, str] | None:
@@ -70,18 +71,19 @@ def _agentctl(*args: str) -> Result:
 
 def _create(_action: Action, name: str, agent: str, payload: Payload) -> Result:
     display = str(payload.get('display_name') or name)[:60]
-    kind = str(payload.get('kind') or 'slack')
-    return _agentctl('companion', 'create', agent, name, '--display-name', display, '--kind', kind)
+    app = str(payload.get('app') or payload.get('kind') or 'slack')  # `kind`: from an older agent image
+    return _agentctl('companion', 'create', agent, name, '--display-name', display, '--app', app)
 
 
 def _remove(_action: Action, name: str, agent: str, _payload: Payload) -> Result:
     return _agentctl('companion', 'remove', agent, name)
 
 
-def _secret(_action: Action, name: str, _agent: str, payload: Payload) -> Result:
+def _secret(_action: Action, name: str, _agent: str, payload: Payload, app: str = 'slack') -> Result:
     key, value = payload.get('key'), payload.get('value')
-    if not isinstance(key, str) or key not in SECRET_KEYS:
-        return False, f'unknown secret {key!r}; known: {", ".join(sorted(SECRET_KEYS))}'
+    known = SECRET_KEYS if app == 'slack' else SECRET_KEYS - SLACK_ONLY
+    if not isinstance(key, str) or key not in known:
+        return False, f'unknown secret {key!r} for a {app} companion; known: {", ".join(sorted(known))}'
     if not isinstance(value, str) or not value.strip():
         return False, 'the secret value must be a non-empty string'
     os.makedirs(f'{DATA}/secrets/companions', mode=0o700, exist_ok=True)
@@ -110,12 +112,15 @@ HANDLERS: dict[Action, Callable[[Action, str, str, Payload], Result]] = {
 }
 
 
-def decide(action: Action, name: str, agent: str, mine: set[str], payload: object) -> Result:
+def decide(action: Action, name: str, agent: str, mine: dict[str, str], payload: object) -> Result:
     if action != 'create' and name not in mine:
         return False, f'{name} is not one of your companions'
     if action in ('create', 'secret', 'settings') and not isinstance(payload, dict):
         return False, 'this request needs a JSON object in the file'
-    return HANDLERS[action](action, name, agent, payload if isinstance(payload, dict) else {})  # others ignore it
+    body = payload if isinstance(payload, dict) else {}  # others ignore it
+    if action == 'secret':
+        return _secret(action, name, agent, body, mine.get(name, 'slack'))
+    return HANDLERS[action](action, name, agent, body)
 
 
 def _payload(text: str | None) -> object:
@@ -127,7 +132,7 @@ def _payload(text: str | None) -> object:
         return None
 
 
-def handle(agent: cluster.Agent, mine: set[str]) -> None:
+def handle(agent: cluster.Agent, mine: dict[str, str]) -> None:
     home = os.path.join(agent['path'], 'home')
     if not os.path.isdir(home):
         return
@@ -164,9 +169,9 @@ def handle(agent: cluster.Agent, mine: set[str]) -> None:
 
 def handle_all() -> None:
     cfg = cluster.load()
-    owned: dict[str, set[str]] = {}
+    owned: dict[str, dict[str, str]] = {}  # agent id -> {companion name: app}
     for c in cfg.get('companions') or []:
-        owned.setdefault(c.get('agent'), set()).add(c.get('name'))
+        owned.setdefault(c.get('agent'), {})[c.get('name')] = str(c.get('app') or c.get('kind') or 'slack')
     for a in cfg.get('agents') or []:
         if a.get('id') and a.get('path'):
-            handle(a, owned.get(a['id'], set()))
+            handle(a, owned.get(a['id'], {}))

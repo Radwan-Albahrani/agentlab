@@ -249,7 +249,7 @@ def test_a_colleagues_status_ask_gets_the_record_only_in_a_shared_case(monkeypat
         },
     )
     mirror.begin(t)
-    mirror.noticed(fresh_bot.say('D_U_SALAH', '60.1', '60.5', 'U_SALAH', 'any update?'))
+    slack.noticed(fresh_bot.say('D_U_SALAH', '60.1', '60.5', 'U_SALAH', 'any update?'))
     tasks.follow_up(t, 'any update?', None, '60.5', 'thread', 'U_SALAH')
     in_copy = [m for m in fresh_bot.messages if m['channel'] == 'D_OWNER' and m.get('thread_ts') == '61.0']
     assert 'any update?' in str(in_copy)  # copied into the case's copy

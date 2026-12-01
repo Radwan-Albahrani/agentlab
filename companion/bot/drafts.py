@@ -1,23 +1,18 @@
 """Product-update drafts (product-updates/<id>/: update.md, images or a video, ready.json written last), previewed to
 the owner."""
 
-import copy
 import json
 import os
 import re
 import time
 from collections.abc import Iterable
 
-from slack_bolt import Ack
-from slack_sdk import WebClient
-
-from . import projects, prompts, slack, t3
+from . import chat, projects, prompts, t3
 from .config import AGENT_FILES, COMP, FILES, NAME, OWNER, log, publish_channel
 from .fsm import DRAFT
-from .shapes import Draft, Posted
-from .slack import Json
+from .shapes import Action, Button, Draft, Json, Posted
 from .state import lock, save, state
-from .text import first_sentence, to_slack
+from .text import first_sentence
 
 DRAFTS = os.path.join(FILES, 'product-updates')
 AGENT_DRAFTS = f'{AGENT_FILES}/product-updates'
@@ -26,8 +21,6 @@ IMAGE_REF = re.compile(r'^[ \t]*!\[[^\]]*\]\([^)]*\)[ \t]*\n?', re.M)
 
 VIDEOS = ('.mp4', '.mov', '.webm')
 MAX_MB = 200  # Slack takes up to 1 GB; a weekly update's video is 20-50 MB, so anything near this is a mistake
-UPLOAD_TIMEOUT = 300  # seconds per upload call when a video is attached
-SHARE_TRIES, SHARE_EVERY = 30, 2  # files.info polls for a video post's message, ~60 s: Slack processes videos first
 
 
 def _files(d: str, meta: Json) -> tuple[str, list[str]]:
@@ -55,66 +48,27 @@ def _too_big(paths: Iterable[str]) -> str:
     return ''
 
 
-def _uploader() -> WebClient:
-    """The bot client with a long timeout, for uploads that carry a video."""
-    c = copy.copy(slack.app.client)
-    c.timeout = UPLOAD_TIMEOUT
-    return c
-
-
 def _send(channel: str, text_md: str, images: list[str], thread_ts: str | None = None) -> Posted:
     """Post text plus screenshots (or a video) as one message; returns where it landed."""
     if images:
         if problem := _too_big(images):
             raise ValueError(problem)
-        video = has_video(images)
         since = time.time() - 5
-        r = (_uploader() if video else slack.app.client).files_upload_v2(
-            channel=channel,
-            thread_ts=thread_ts,
-            initial_comment=to_slack(text_md, 3900),
-            file_uploads=[{'file': p, 'filename': os.path.basename(p)} for p in images],
-        )
-        ts: str | None
-        if thread_ts:
-            ts = None
-        elif video:  # a video's message shows up only once Slack has processed it
-            ids = [f['id'] for f in ((r.get('files') if r else None) or []) if f.get('id')]
-            ts = _shared_ts(channel, ids) or _find_upload(channel, since)
-        else:
-            ts = _find_upload(channel, since)
+        landed = chat.upload(channel, thread_ts, images, comment=text_md, find=not thread_ts)  # a video: processed
+        ts = None if thread_ts else landed or _find_upload(channel, since)
         return {'channel': channel, 'ts': ts, 'files': True}
-    return {'channel': channel, 'ts': slack.post(channel, thread_ts, first_sentence(text_md, 300), md=text_md)}
-
-
-def _shared_ts(channel: str, file_ids: list[str], tries: int = SHARE_TRIES) -> str | None:
-    """The ts of the message an upload became, from files.info `shares`, filled in once Slack has the file ready."""
-    for i in range(tries if file_ids else 0):
-        for fid in file_ids:
-            try:
-                shares = slack.app.client.files_info(file=fid)['file'].get('shares') or {}
-            except Exception as e:
-                log('files.info failed:', fid, e)
-                continue
-            for kind in ('public', 'private'):
-                for s in (shares.get(kind) or {}).get(channel) or []:
-                    if s.get('ts'):
-                        return s['ts']
-        if i < tries - 1:
-            time.sleep(SHARE_EVERY)
-    return None
+    return {'channel': channel, 'ts': chat.post(channel, thread_ts, first_sentence(text_md, 300), md=text_md)}
 
 
 _refused: dict[str, float] = {}  # draft key -> the ready.json mtime already reported as too big to preview
 
 
 def _find_upload(channel: str, since: float, tries: int = 5) -> str | None:
-    """The ts of the bot's newest message with files since `since` (uploads don't return it)."""
+    """The ts of the bot's newest message with files since `since`, when the upload didn't say."""
     for i in range(tries):
-        msgs = slack.app.client.conversations_history(channel=channel, oldest=f'{since:.6f}', limit=50)['messages']
-        for m in msgs:
-            if m.get('files') and m.get('user') == slack.bot_user():
-                return m['ts']
+        ts = chat.find_upload(channel, since)
+        if ts:
+            return ts
         if i < tries - 1:
             time.sleep(1)  # the message appears shortly after the upload returns
     return None
@@ -127,29 +81,34 @@ def _edit(st: Draft, text_md: str) -> str:
         thread = st['thread']
         p['ts'] = _find_upload(p['channel'], float(thread), tries=1) if thread else None
         if not p['ts']:
-            raise RuntimeError(f"couldn't find the posted message in <#{p['channel']}>")
+            raise RuntimeError(f"couldn't find the posted message in {chat.channel_ref(p['channel'])}")
         st['posted'] = p
     if p.get('files'):
-        slack.app.client.chat_update(channel=p['channel'], ts=p['ts'], text=to_slack(text_md, 3900))
+        chat.update_caption(p['channel'], p['ts'], text_md)
     else:
-        slack.update(p['channel'], p['ts'], first_sentence(text_md, 300), md=text_md)
+        chat.update(p['channel'], p['ts'], first_sentence(text_md, 300), md=text_md)
     return p['channel']
 
 
-def _buttons(key: str, rev: int, st: Draft, video: bool = False) -> list[Json]:
+def _buttons(key: str, rev: int, st: Draft, video: bool = False) -> tuple[str, str, list[Button]]:
+    """(head, foot, buttons) of the message that posts or discards the draft; the foot goes under the buttons."""
     if DRAFT.is_(st.get('status'), 'editing'):
         ch = st['posted']['channel'] if 'posted' in st else publish_channel()
-        head, go, stop = f'*Edit of the post in <#{ch}>* · revision {rev}', 'Update the post', 'Keep it as it is'
+        head, go, stop = (
+            f'**Edit of the post in {chat.channel_ref(ch)}** · revision {rev}',
+            'Update the post',
+            'Keep it as it is',
+        )
         kept = 'the attachments (screenshots or video) stay' if video else 'the screenshots stay'
         foot = f'Updates the text in place; {kept} as posted. Reply here to change something.'
     else:
-        head, go, stop = f'*Draft for <#{publish_channel()}>* · revision {rev}', 'Post to the channel', 'Discard'
+        head, go, stop = (
+            f'**Draft for {chat.channel_ref(publish_channel())}** · revision {rev}',
+            'Post to the channel',
+            'Discard',
+        )
         foot = 'Reply in this thread to change something.'
-    return [
-        {'type': 'section', 'text': {'type': 'mrkdwn', 'text': head}},
-        slack.buttons(('draft_post', go, key, 'primary'), ('draft_discard', stop, key, None)),
-        {'type': 'context', 'elements': [{'type': 'mrkdwn', 'text': foot}]},
-    ]
+    return head, foot, [('draft_post', go, key, 'primary'), ('draft_discard', stop, key, None)]
 
 
 def tick() -> None:
@@ -178,11 +137,11 @@ def tick() -> None:
         if st and rev <= st['revision']:
             rev = st['revision'] + 1
         text_md, images = _files(d, meta)
-        dm = slack.dm_owner()
+        dm = chat.dm_owner()
         if problem := _too_big(images):
             if _refused.get(key) != mtime:
                 _refused[key] = mtime
-                slack.post(
+                chat.post(
                     dm,
                     st['thread'] if st else None,
                     f'Product update draft {key} not previewed',
@@ -191,9 +150,9 @@ def tick() -> None:
                 log('draft refused', key, problem)
             continue
         if not st:
-            head = slack.post(
+            head, _ = chat.start_thread(
                 dm,
-                None,
+                f'Product update: {meta.get("title", key)}',
                 f'Product update draft: {meta.get("title", key)}',
                 md=f'**:newspaper: Product update draft ready:** {meta.get("title", key)}',
                 note='The preview below is exactly what will be posted.',
@@ -201,23 +160,30 @@ def tick() -> None:
             st = state['drafts'][key] = {'revision': 0, 'dm': dm, 'thread': head, 'buttons': None}
             st['status'] = DRAFT.first('pending')
         else:
-            slack.post(dm, st['thread'], 'Revised draft', note=f':pencil2: Revision {rev}')
+            chat.post(dm, st['thread'], 'Revised draft', note=f':pencil2: Revision {rev}')
         _send(dm, text_md, images, st['thread'])
         if old := st.get('buttons'):
-            slack.update(
+            chat.update(
                 dm,
                 old,
                 'Replaced by a newer revision',
                 note=f'Revision {st["revision"]}: replaced by revision {rev}.',
             )
-        r = slack.app.client.chat_postMessage(
-            channel=dm,
-            thread_ts=st['thread'],
-            text='Post or discard this draft',
-            blocks=_buttons(key, rev, st, has_video(images)),
-            reply_broadcast=bool(st['revision']),
+        head_md, foot, buttons = _buttons(key, rev, st, has_video(images))
+        ts = chat.post(
+            dm,
+            st['thread'],
+            'Post or discard this draft',
+            md=head_md,
+            note=foot,
+            buttons=buttons,
+            broadcast=bool(st['revision']),
+            note_below=True,
+            previews=True,
         )
-        st.update({'revision': rev, 'buttons': r['ts'], 'mtime': mtime})
+        if not ts:
+            raise RuntimeError(chat.last_error() or f'{chat.APP} refused the draft buttons')
+        st.update({'revision': rev, 'buttons': ts, 'mtime': mtime})
         log('draft preview', key, 'revision', rev)
         save()
 
@@ -241,42 +207,41 @@ def _draft_has_video(key: str) -> bool:
 def revise(key: str, st: Draft, text: str, ts: str) -> None:
     """Owner feedback on a draft -> a T3 chat that rewrites the draft files."""
     if DRAFT.is_(st.get('status'), 'discarded'):
-        slack.post(st['dm'], st['thread'], 'Discarded', note='This draft was discarded, so there is nothing to change.')
+        chat.post(st['dm'], st['thread'], 'Discarded', note='This draft was discarded, so there is nothing to change.')
         return
-    slack.react(st['dm'], ts, 'eyes')
+    chat.react(st['dm'], ts, 'eyes')
     tid, err = t3.start_thread(
         projects.route('draft')['project'],
         f'Revise product update {key}',
         prompts.revise_draft(
-            AGENT_DRAFTS, key, slack.name(OWNER), slack.readable(text), st['revision'] + 1, _draft_has_video(key)
+            AGENT_DRAFTS, key, chat.name(OWNER), chat.readable(text), st['revision'] + 1, _draft_has_video(key)
         ),
     )
-    slack.react(st['dm'], ts, 'eyes', remove=True)
+    chat.react(st['dm'], ts, 'eyes', remove=True)
     if tid:
-        slack.react(st['dm'], ts, 'pencil2')
+        chat.react(st['dm'], ts, 'pencil2')
         if DRAFT.is_(st.get('status'), 'posted'):  # a pending or previewed draft just gets its next revision
             st['status'] = DRAFT.to(st.get('status'), 'revising')
         save()
     else:
-        slack.post(st['dm'], st['thread'], f":warning: Couldn't start the revision: {err}")
+        chat.post(st['dm'], st['thread'], f":warning: Couldn't start the revision: {err}")
 
 
-def _finish(ack: Ack, body: Json, posting: bool) -> None:
-    ack()
-    if body['user']['id'] != OWNER:
+def _finish(a: Action, posting: bool) -> None:
+    if a['user'] != OWNER:
         return
-    key = body['actions'][0]['value']
+    key = a['value']
     with lock:
         st = state['drafts'].get(key)
         if not st or not DRAFT.is_(st.get('status'), 'pending', 'editing'):
             return
-        btn = body['container']['message_ts']
+        btn = a['ts']
         channel = publish_channel()
         if DRAFT.is_(st.get('status'), 'editing'):
             _finish_edit(st, key, btn, posting)
             return
         if posting and not channel:
-            slack.post(
+            chat.post(
                 st['dm'], st['thread'], ':warning: No product updates channel yet: set one on the hub, then tap again.'
             )
             return
@@ -287,24 +252,29 @@ def _finish(ack: Ack, body: Json, posting: bool) -> None:
             try:
                 st['posted'] = _send(channel, text_md, images)
             except Exception as e:
-                slack.post(
-                    st['dm'], st['thread'], f':warning: Posting failed: {str(e)[:300]}. Is {NAME} in <#{channel}>?'
+                chat.post(
+                    st['dm'],
+                    st['thread'],
+                    f':warning: Posting failed: {str(e)[:300]}. Is {NAME} in {chat.channel_ref(channel)}?',
                 )
                 return
             st['status'] = DRAFT.to(st.get('status'), 'posted')
-            slack.update(
-                st['dm'], btn, 'Posted', note=f':white_check_mark: Posted to <#{channel}> (revision {st["revision"]}).'
+            chat.update(
+                st['dm'],
+                btn,
+                'Posted',
+                note=f':white_check_mark: Posted to {chat.channel_ref(channel)} (revision {st["revision"]}).',
             )
         else:
             st['status'] = DRAFT.to(st.get('status'), 'discarded')
-            slack.update(
+            chat.update(
                 st['dm'],
                 btn,
                 'Discarded',
                 note=f':wastebasket: Discarded (revision {st["revision"]}). Nothing was posted.',
             )
         log('draft', key, st['status'])
-        where = '#' + (slack.channel_name(channel) or channel)
+        where = '#' + (chat.channel_name(channel) or channel)
         COMP.event(
             'sent' if posting else 'skipped',
             'Product update ' + (f'posted to {where}' if posting else 'discarded'),
@@ -317,26 +287,27 @@ def _finish(ack: Ack, body: Json, posting: bool) -> None:
 def _finish_edit(st: Draft, key: str, btn: str, updating: bool) -> None:
     if not updating:
         st['status'] = DRAFT.to(st.get('status'), 'posted')
-        slack.update(
-            st['dm'], btn, 'Kept', note=f':no_entry_sign: Kept the post as it was (revision {st["revision"]}).'
-        )
+        chat.update(st['dm'], btn, 'Kept', note=f':no_entry_sign: Kept the post as it was (revision {st["revision"]}).')
         save()
         return
     text_md, _ = _files(os.path.join(DRAFTS, key), {'images': []})
     try:
         channel = _edit(st, text_md)
     except Exception as e:  # still editing: the owner can tap again
-        slack.post(st['dm'], st['thread'], 'Edit failed', note=f':warning: Updating the post failed: {str(e)[:300]}')
+        chat.post(st['dm'], st['thread'], 'Edit failed', note=f':warning: Updating the post failed: {str(e)[:300]}')
         return
     st['status'] = DRAFT.to(st.get('status'), 'posted')
-    slack.update(
-        st['dm'], btn, 'Updated', note=f':pencil2: Updated the post in <#{channel}> (revision {st["revision"]}).'
+    chat.update(
+        st['dm'],
+        btn,
+        'Updated',
+        note=f':pencil2: Updated the post in {chat.channel_ref(channel)} (revision {st["revision"]}).',
     )
     log('draft', key, 'edited')
-    where = '#' + (slack.channel_name(channel) or channel)
+    where = '#' + (chat.channel_name(channel) or channel)
     COMP.event('sent', f'Product update edited in {where}', to=where, detail=f'revision {st["revision"]}')
     save()
 
 
-slack.app.action('draft_post')(lambda ack, body: _finish(ack, body, True))
-slack.app.action('draft_discard')(lambda ack, body: _finish(ack, body, False))
+chat.on_action('draft_post', lambda a: _finish(a, True))
+chat.on_action('draft_discard', lambda a: _finish(a, False))

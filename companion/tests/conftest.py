@@ -1,4 +1,7 @@
-"""Fake secrets and data folder (set before importing bot: config reads at import), recording Slack, inline jobs."""
+"""Fake secrets and data folder (set before importing bot: config reads at import), recording Slack, inline jobs.
+
+The bot runs on its Slack transport (bot/slack.py behind bot/chat.py): receive() and click() go in as Slack's events
+and button presses do, through the transport."""
 
 import json
 import os
@@ -194,7 +197,7 @@ def fresh_bot(monkeypatch):
     state.state.pop('inbox', None)
     requests._pending.clear()
     requests._known.clear()
-    routing._seen.clear()
+    slack._seen.clear()
     publish._last = 0.0
     set_settings({})
     yield bot
@@ -216,16 +219,20 @@ def receipts(box):
         return json.load(f)
 
 
-HANDLERS = {  # the buttons, wired as slack.app.action wires them (errands.py, posts.py)
-    'errand_approve': errands.owner_action(lambda t, k, ts: errands.decide(t, k, True, ts), card=True),
-    'errand_reject': errands.owner_action(lambda t, k, ts: errands.decide(t, k, False, ts), card=True),
-    'post_send': errands.owner_action(lambda t, k, ts: posts.decide(t, k, True, ts), card=True),
-    'post_skip': errands.owner_action(lambda t, k, ts: posts.decide(t, k, False, ts), card=True),
-    'reply_send': errands.owner_action(lambda t, k, ts: errands.decide_reply(t, k, True, ts), card=True),
-    'reply_skip': errands.owner_action(lambda t, k, ts: errands.decide_reply(t, k, False, ts), card=True),
-    'cred_send': errands.owner_action(lambda t, k, ts: errands.decide_credential(t, k, True, ts), card=True),
-    'cred_skip': errands.owner_action(lambda t, k, ts: errands.decide_credential(t, k, False, ts), card=True),
-}
+def receive(event, mentioned=False):
+    """A Slack message event as the bot receives it: noticed (on_change), dropped, de-duplicated and normalised by the
+    transport, then routed."""
+    slack._incoming(routing.route, event, mentioned)
+
+
+def press(body):
+    """A Slack button press (a block_actions payload) through the handler chat.on_action registered for it."""
+    name = body['actions'][0]['action_id']
+    for matcher, handler in slack._actions:
+        if matcher == name or (not isinstance(matcher, str) and matcher.fullmatch(name)):
+            handler(slack.action(body))
+            return
+    raise KeyError(name)
 
 
 def click(bot, action_id, user=OWNER, nth=-1):
@@ -242,11 +249,11 @@ def click(bot, action_id, user=OWNER, nth=-1):
     ts = f'{i + 1}.0'  # FakeSlack's ts for message i
     body = {
         'user': {'id': user},
-        'actions': [{'value': e.get('value') or ''}],
+        'actions': [{'action_id': action_id, 'value': e.get('value') or ''}],
         'channel': {'id': bot.messages[i]['channel']},
         'message': {'ts': ts},
     }
-    HANDLERS[action_id](lambda: None, body)
+    press(body)
     return ts
 
 

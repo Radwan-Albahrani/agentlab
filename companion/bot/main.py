@@ -1,15 +1,13 @@
-"""Start-up: Slack Socket Mode, the main poller and the faster asks poller."""
+"""Start-up: the chat app's connection (Slack Socket Mode), the main poller and the faster asks poller."""
 
 import os
 import threading
 import time
 from collections.abc import Callable
 
-from slack_bolt.adapter.socket_mode import SocketModeHandler
-from slack_sdk.web import SlackResponse
-
 from . import (  # noqa: F401  (routing registers the handlers)
     asks,
+    chat,
     drafts,
     machine,
     mirror,
@@ -19,10 +17,9 @@ from . import (  # noqa: F401  (routing registers the handlers)
     requests,
     reviews,
     routing,
-    slack,
     tasks,
 )
-from .config import AGENT, ASKS_POLL, BRIDGE, COMP, DATA, FILES, NAME, OWNER, POLL, log, mode, secret
+from .config import AGENT, ASKS_POLL, BRIDGE, COMP, DATA, FILES, NAME, OWNER, POLL, log, mode
 from .state import lock, save, state
 
 
@@ -71,31 +68,16 @@ def watch_pulls() -> None:
 
 
 def watch_mirrors() -> None:
-    """Re-sync live cases' copy threads, for any change Slack's events missed (mirror.py)."""
+    """Re-sync live cases' copy threads, for any change the chat app's events missed (mirror.py)."""
     while True:
         time.sleep(mirror.SWEEP_EVERY)
         _guarded('mirrors', mirror.sweep)
 
 
-def _check_scopes(me: SlackResponse) -> None:
-    """Say on the hub when the Slack app lacks scopes its manifest asks for: without them messages go unseen."""
-    tokens = [('bot', me)]
-    if slack.USER:
-        try:
-            tokens.append(('user', slack.USER.auth_test()))
-        except Exception as e:
-            log('user token check failed:', e)
-    for kind, r in tokens:
-        missing = slack.missing_scopes(r, kind)
-        if missing:
-            log(f'Slack {kind} token is missing scopes:', ', '.join(missing))
-            COMP.event(
-                'failed',
-                f'The Slack app is missing {kind} scopes: {", ".join(missing)}',
-                detail=f'Add them under OAuth & Permissions ({kind} token scopes), then reinstall the app. Until then '
-                'some messages are never seen.',
-                ok=False,
-            )
+def _check_setup() -> None:
+    """Say on the hub what the chat app's setup lacks (Slack: scopes its manifest asks for): messages go unseen."""
+    for problem, fix in chat.check_setup():
+        COMP.event('failed', problem, detail=fix, ok=False)
 
 
 def run() -> None:
@@ -103,13 +85,11 @@ def run() -> None:
         os.makedirs(d, exist_ok=True)
     machine.prepare_all(list(state['tasks'].values()))
     log(f'{NAME} for {AGENT}: owner {OWNER}, bridge {BRIDGE}, {len(state["tasks"])} known threads, mode {mode()}')
-    me = slack.app.client.auth_test()  # also verifies the bot token
-    slack.WORKSPACE = me['url']
+    chat.connect()  # verifies the bot token
     COMP.event('live', f'{NAME} started', detail=f'mode: {mode()}')
-    _check_scopes(me)
+    _check_setup()
     threading.Thread(target=poll, daemon=True).start()
     threading.Thread(target=watch_asks, daemon=True).start()
     threading.Thread(target=watch_pulls, daemon=True).start()
     threading.Thread(target=watch_mirrors, daemon=True).start()
-    handler = publish.handler = SocketModeHandler(slack.app, secret('app-token.txt'))
-    handler.start()
+    chat.serve()

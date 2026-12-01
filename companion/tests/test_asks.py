@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import pytest
 from bot import asks, config, ledger, machine, outbox, polls, posts, projects, publish, state, t3, tasks
 from bot.when import say
-from conftest import OWNER, agent_sends, click, ended, receipts
+from conftest import OWNER, agent_sends, click, ended, press, receipts
 from tables import Poll
 
 IN_AN_HOUR = (datetime.now().astimezone() + timedelta(hours=1)).isoformat()
@@ -147,7 +147,7 @@ def poll(started, fresh_bot):
 
 def vote(p, user, option):
     i = p['options'].index(option)
-    polls.on_vote(lambda: None, {'actions': [{'value': f'{p["id"]}:{i}'}], 'user': {'id': user}})
+    press({'actions': [{'action_id': f'poll_vote_{i}', 'value': f'{p["id"]}:{i}'}], 'user': {'id': user}})
 
 
 def test_anyone_can_vote_once_and_take_it_back(poll, fresh_bot):
@@ -192,10 +192,14 @@ def test_a_tie_and_an_empty_poll_say_so(poll):
 
 def test_only_the_owner_can_close_a_poll_early(poll):
     _, p = poll
-    body = {'actions': [{'value': p['id']}], 'channel': {'id': 'D_OWNER'}, 'container': {'message_ts': '1.0'}}
-    polls.on_close(lambda: None, {**body, 'user': {'id': 'U_SALAH'}})
+    body = {
+        'actions': [{'action_id': 'poll_close', 'value': p['id']}],
+        'channel': {'id': 'D_OWNER'},
+        'container': {'message_ts': '1.0'},
+    }
+    press({**body, 'user': {'id': 'U_SALAH'}})
     assert p['state'] == 'open'
-    polls.on_close(lambda: None, {**body, 'user': {'id': OWNER}})
+    press({**body, 'user': {'id': OWNER}})
     assert p['state'] == 'closed'
 
 

@@ -56,6 +56,19 @@ def _expand(value: Any, name: str) -> Any:
     return value
 
 
+def _apps(info: dict[str, Any]) -> list[str]:
+    """The companions a {companion} entry applies to: all, or those of its "companion_apps" (e.g. Slack's app token)."""
+    only = info.get('companion_apps')
+    return [n for n in cluster.companions() if only is None or cluster.app(n) in only]
+
+
+def _for_app(info: dict[str, Any], name: str) -> dict[str, Any]:
+    """The entry as this companion's chat app words it ("telegram": its own label, about and how)."""
+    app = cluster.app(name)
+    base = {k: v for k, v in info.items() if k not in ('companion_apps', 'telegram')}
+    return base | info.get(app, {}) if app != 'slack' else base
+
+
 def secrets_map() -> dict[str, Any]:
     """{file name: what it is}, with {companion} entries expanded per companion."""
     out: dict[str, Any] = {}
@@ -63,7 +76,7 @@ def secrets_map() -> dict[str, Any]:
         if key == '_about':
             continue
         if '{companion}' in key:
-            out |= {key.replace('{companion}', n): _expand(info, n) for n in cluster.companions()}
+            out |= {key.replace('{companion}', n): _expand(_for_app(info, n), n) for n in _apps(info)}
         else:
             out[key] = info
     if EXTRA and EXTRA_MAP:

@@ -29,7 +29,7 @@ class CompanionEntry(TypedDict):
 
     name: str
     display_name: str
-    kind: config.CompanionKind
+    app: config.CompanionApp
 
 
 def folders(cfg: Cluster, plan: Plan) -> None:
@@ -212,7 +212,7 @@ def companion_files(cfg: Cluster, comp: CompanionCfg, plan: Plan) -> None:
 
 def companion_list(cfg: Cluster, a: AgentCfg) -> list[CompanionEntry]:
     return [
-        CompanionEntry(name=c['name'], display_name=c['display_name'], kind=c['kind'])
+        CompanionEntry(name=c['name'], display_name=c['display_name'], app=c['app'])
         for c in cfg['companions']
         if c['agent'] == a['id']
     ]

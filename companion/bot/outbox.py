@@ -20,7 +20,7 @@ import re
 import time
 from typing import Any
 
-from . import attachments, cases, errands, ledger, machine, polls, posts, reviews, slack
+from . import attachments, cases, chat, errands, ledger, machine, polls, posts, reviews
 from .config import FILES, OWNER, log
 from .shapes import Item, ItemFields, Task
 from .state import review_of
@@ -72,18 +72,18 @@ def resolve(task: Task, to: object) -> tuple[str, str, str]:
     if not t:
         return '', '', '"to" is required: the person, "owner", "thread", or "#channel"'
     low = t.lstrip('@').lower()
-    if low == 'owner' or low == slack.name(OWNER).lower():
-        return 'owner', slack.name(OWNER), ''
-    if p['kind'] == 'colleague' and low in ('colleague', slack.name(p['user']).lower()):
-        return 'colleague', slack.name(p['user']), ''
-    if p['kind'] == 'errand' and low in ('requester', slack.name(p['user']).lower()):
-        return 'requester', slack.name(p['user']), ''
+    if low == 'owner' or low == chat.name(OWNER).lower():
+        return 'owner', chat.name(OWNER), ''
+    if p['kind'] == 'colleague' and low in ('colleague', chat.name(p['user']).lower()):
+        return 'colleague', chat.name(p['user']), ''
+    if p['kind'] == 'errand' and low in ('requester', chat.name(p['user']).lower()):
+        return 'requester', chat.name(p['user']), ''
     if low in ('thread', 'here'):
         if p['kind'] == 'colleague' and machine.case_mode(task) == 'private':
-            return '', '', f'"thread" is {slack.name(p["user"])}\'s thread here: write their name as "to"'
+            return '', '', f'"thread" is {chat.name(p["user"])}\'s thread here: write their name as "to"'
         return 'thread', 'this thread', ''
-    if t.startswith('#') or CHANNEL_ID.fullmatch(t) or t in {c['id'] for c in slack.channels()}:
-        return 'channel', t if t.startswith('#') else f'<#{t}>', ''
+    if t.startswith('#') or CHANNEL_ID.fullmatch(t) or t in {c['id'] for c in chat.channels()}:
+        return 'channel', t if t.startswith('#') else chat.channel_ref(t), ''
     return 'people', t, ''
 
 
@@ -165,7 +165,7 @@ def _message(task: Task, box: str, it: Item) -> None:
         if ok:
             attachments.upload(it, [(ch, tts)], md or None)
         elif md:
-            slack.post(ch, tts, it['text'][:150] or 'Files', md=md)
+            chat.post(ch, tts, it['text'][:150] or 'Files', md=md)
         ledger.move(task, it, 'sent')
     elif to == 'requester':
         errands.offer_reply(task, it)

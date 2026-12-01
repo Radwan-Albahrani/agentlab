@@ -67,7 +67,7 @@ export interface NeedItem {
 export interface Overview {
   tiles?: {
     agents: { online: number; total: number; link: boolean };
-    companions?: { live: number; total: number; waiting: number; link: string };
+    companions?: { live: number; total: number; waiting: number; link: string; apps?: string[] };
     disk?: Pool | null;
     diskLabel?: string;
     memory?: { usedMB: number; poolMB: number };
@@ -119,7 +119,7 @@ export interface AgentCard {
   accounts?: Account[];
   connectors?: { key: string; name: string; added: boolean; signedIn: boolean }[];
   links?: { chat: string; terminal: string; files: string; browser: string | null };
-  companions?: { name: string; display: string; live: boolean }[];
+  companions?: { name: string; display: string; app?: ChatAppId; live: boolean }[];
   resources?: { usedMB: number; limitMB: number | null; running: string[]; waiting: string[]; paused: number };
 }
 
@@ -168,7 +168,15 @@ export interface Agents {
 export interface AgentPage {
   agent: AgentCard;
   up: boolean;
-  companions: { name: string; display: string; state: CompanionState; tasks: number; working: number; waiting: number }[];
+  companions: {
+    name: string;
+    display: string;
+    app?: ChatAppId;
+    state: CompanionState;
+    tasks: number;
+    working: number;
+    waiting: number;
+  }[];
   containers?: Stack[];
   disk?: Pool | null;
   owner: string;
@@ -255,6 +263,8 @@ export interface AccountsPage {
 }
 
 export type CompanionState = 'live' | 'disconnected' | 'offline' | 'unconfigured';
+/** The chat app a companion lives in (absent from older hubs: Slack). */
+export type ChatAppId = 'slack' | 'telegram';
 // paused: stopped by a usage limit; T3 resumes it when the limit resets
 export type TaskStatus = 'working' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped';
 
@@ -273,14 +283,14 @@ export interface Task {
   startedAt: number;
   endedAt: number | null;
   resumesAt?: number | null; // epoch, while paused
-  slack: string;
+  slack: string; // the message link in its chat app (Slack or t.me), whatever the app
   t3: string;
   poll: string | null;
   /** Who the conversation is with: you, a colleague you let use the companion, or someone you ran an errand for. */
   party: 'owner' | 'colleague' | 'errand';
   /** Where it stands (companion/bot/machine.py). */
   phase: Phase | '';
-  /** Your private thread with the companion about this case in Slack ('' for your own tasks). */
+  /** Your private thread with the companion about this case in its chat app ('' for your own tasks). */
   caseLink: string;
   /** The ledger: every message in and out and everything waiting on you, oldest first (companion/bot/ledger.py). */
   items: CaseItem[];
@@ -379,6 +389,7 @@ export interface SettingField {
 
 export interface Companion {
   name: string;
+  app?: ChatAppId;
   display: string;
   problem: string;
   profile: string;

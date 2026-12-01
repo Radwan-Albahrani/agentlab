@@ -6,8 +6,9 @@
   companion logs <name> [-f]                      its log (-f follows it)
   companion test <name>                           run the checkout's tests here, in a venv (before every restart)
   companion restart|stop|start <name>             restart also picks up code and dependency changes
-  companion create <name> [--display-name X] [--kind slack]
-                                                  a new companion; prints its checkout and the Slack app link
+  companion create <name> [--display-name X] [--app slack|telegram]
+                                                  a new companion; prints its checkout and how to set up its bot
+                                                  (Slack: the app link; Telegram: the @BotFather steps)
   companion remove <name>                         stop it and remove it from the cluster (its checkout stays)
   companion secret <name> <key>                   set a secret; the value is read from stdin, never the command line
   companion settings <name> <json | @file>        merge into its settings
@@ -34,16 +35,27 @@ WAIT_S = 60
 CREATE_WAIT_S = 300
 NAME_RE = re.compile(r'^[a-z][a-z0-9-]{0,40}$')
 ACTIONS = ('restart', 'stop', 'start')
-KINDS = ('slack',)
-SECRETS = (
-    'owner.txt',
-    'bot-token.txt',
-    'app-token.txt',
-    'user-token.txt',
-    'github-app-id.txt',
-    'github-app-key.pem',
-    'work-tools.md',
-)
+APPS = ('slack', 'telegram')
+SECRETS = {  # per chat app; Telegram has no Socket Mode app token and no owner's user token (errands, team mode)
+    'slack': (
+        'owner.txt',
+        'bot-token.txt',
+        'app-token.txt',
+        'user-token.txt',
+        'github-app-id.txt',
+        'github-app-key.pem',
+        'work-tools.md',
+    ),
+    'telegram': ('owner.txt', 'bot-token.txt', 'github-app-id.txt', 'github-app-key.pem', 'work-tools.md'),
+}
+TELEGRAM_SETUP = '''Telegram bot: the person does this in Telegram (their phone or desktop app):
+  1. Open @BotFather, send /newbot, pick a name ("{display_name}") and a username ending in "bot".
+     BotFather answers with the bot token (123456:ABC...): bot-token.txt.
+  2. In @BotFather: /mybots -> the bot -> Bot Settings -> turn on topics for private chats (threaded mode),
+     so each task gets its own topic in the chat with the bot.
+  3. Their numeric Telegram user id (e.g. from @userinfobot): owner.txt.
+  4. Open the bot and send it /start; add it to any group it should post in (privacy mode can stay on:
+     it sees messages that mention it or reply to it).'''
 SLACK_NEW_APP = 'https://api.slack.com/apps?new_app=1&manifest_yaml='
 
 
@@ -58,6 +70,20 @@ def names():
         live = live.get('companions', live)
     items = [x.get('name', '') if isinstance(x, dict) else str(x) for x in live]
     return [n for n in (x.strip() for x in items) if NAME_RE.match(n)]
+
+
+def app_of(name):
+    """The companion's chat app from the watcher's live list ('slack' when it doesn't say)."""
+    try:
+        with open(LIVE) as f:
+            live = json.load(f)
+    except (OSError, ValueError):
+        return 'slack'
+    if isinstance(live, dict):
+        live = live.get('companions', live)
+    entry = next((x for x in live if isinstance(x, dict) and x.get('name') == name), {})
+    app = entry.get('app') or entry.get('kind')  # `kind`: a list written by an older agentctl
+    return app if app in APPS else 'slack'
 
 
 def known(name):
@@ -172,19 +198,21 @@ def slack_link(name, display_name):
     return SLACK_NEW_APP + urllib.parse.quote(manifest + '\n', safe='')
 
 
-def cmd_create(name, display_name, kind):
+def cmd_create(name, display_name, app):
     if not NAME_RE.match(name):
         sys.exit('companion: names are lowercase letters, digits and dashes, starting with a letter (max 41)')
     if name in names():
         sys.exit(f'companion: "{name}" already exists here')
-    if kind not in KINDS:
-        sys.exit(f'companion: kind must be one of {", ".join(KINDS)}')
+    if app not in APPS:
+        sys.exit(f'companion: app must be one of {", ".join(APPS)}')
     display_name = display_name or name.replace('-', ' ').title()
-    request('create', name, {'display_name': display_name, 'kind': kind}, wait_s=CREATE_WAIT_S)
+    request('create', name, {'display_name': display_name, 'app': app}, wait_s=CREATE_WAIT_S)
     print(f'\ncheckout: {CODE}/{name} (a git repo; read its README, "Changing your companion")')
-    if kind == 'slack' and (link := slack_link(name, display_name)):
+    if app == 'slack' and (link := slack_link(name, display_name)):
         print('\nSlack app: the person opens this link, picks their workspace and creates the app:')
         print(link)
+    elif app == 'telegram':
+        print('\n' + TELEGRAM_SETUP.format(display_name=display_name))
     print(f'\nNext: set its secrets with `companion secret {name} <key>` (see the companion skill), then restart it.')
 
 
@@ -194,8 +222,9 @@ def cmd_remove(name):
 
 
 def cmd_secret(name, key):
-    if key not in SECRETS:
-        sys.exit(f'companion: unknown secret "{key}" (known: {", ".join(SECRETS)})')
+    app = app_of(name)
+    if key not in SECRETS[app]:
+        sys.exit(f'companion: "{key}" is not a {app} companion secret (known: {", ".join(SECRETS[app])})')
     if sys.stdin.isatty():
         print(f'paste the value for {key}, then press Ctrl-D:', file=sys.stderr)
     value = sys.stdin.read()
@@ -237,20 +266,23 @@ def cmd_test(name):
     if subprocess.run(install, check=False).returncode:
         sys.exit('companion: installing the test dependencies failed')
     env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
-    code = subprocess.run(
-        [py, '-m', 'pytest', '-q', '-p', 'no:cacheprovider'], cwd=src, env=env, check=False
-    ).returncode
+    pytest = [py, '-m', 'pytest', '-q', '-p', 'no:cacheprovider']
+    code = subprocess.run(pytest, cwd=src, env=env, check=False).returncode
+    if os.path.isdir(os.path.join(src, 'tests_telegram')):  # the Telegram transport: its own run, the app is fixed at import
+        tg_env = {**env, 'COMPANION_APP': 'telegram'}
+        code = subprocess.run([*pytest, 'tests_telegram'], cwd=src, env=tg_env, check=False).returncode or code
     sys.exit(code)
 
 
 def create_args(rest):
-    opts = {'--display-name': '', '--kind': 'slack'}
+    opts = {'--display-name': '', '--app': 'slack'}
     while rest:
         flag, *rest = rest
+        flag = '--app' if flag == '--kind' else flag  # the old name
         if flag not in opts or not rest:
             sys.exit(__doc__)
         opts[flag], *rest = rest
-    return opts['--display-name'], opts['--kind']
+    return opts['--display-name'], opts['--app']
 
 
 def main(argv):

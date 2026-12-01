@@ -4,8 +4,9 @@ import shutil
 import time
 
 import pytest
-from bot import drafts, prompts, routing, slack, state, t3
-from conftest import OWNER
+from bot import drafts, prompts, slack, state, t3
+from conftest import OWNER, receive
+from conftest import press as tap
 
 KEY = '2026-11-01'
 POSTED_TS = f'{time.time() + 50:.6f}'  # after the uploads below, before any ready.json is stamped
@@ -40,11 +41,7 @@ def write(d, text, revision):
 
 
 def press(action, msg_ts='9.0'):
-    drafts._finish(
-        lambda: None,
-        {'user': {'id': OWNER}, 'actions': [{'value': KEY}], 'container': {'message_ts': msg_ts}},
-        action == 'draft_post',
-    )
+    tap({'user': {'id': OWNER}, 'actions': [{'action_id': action, 'value': KEY}], 'container': {'message_ts': msg_ts}})
 
 
 def test_image_references_are_dropped(draft, fresh_bot):
@@ -63,7 +60,7 @@ def test_a_reply_after_posting_edits_the_post(draft, fresh_bot):
     assert st['status'] == 'posted'
     assert st['posted'] == {'channel': st['posted']['channel'], 'ts': POSTED_TS, 'files': True}
 
-    routing.route({'channel': st['dm'], 'ts': '20.0', 'thread_ts': st['thread'], 'user': OWNER, 'text': 'fix'}, False)
+    receive({'channel': st['dm'], 'ts': '20.0', 'thread_ts': st['thread'], 'user': OWNER, 'text': 'fix'}, False)
     assert st['status'] == 'revising'
     write(draft, 'Second version', 2)
     drafts.tick()
@@ -108,7 +105,7 @@ def test_a_discarded_draft_says_so(draft, fresh_bot):
     drafts.tick()
     press('draft_discard')
     st = state.state['drafts'][KEY]
-    routing.route({'channel': st['dm'], 'ts': '21.0', 'thread_ts': st['thread'], 'user': OWNER, 'text': 'x'}, False)
+    receive({'channel': st['dm'], 'ts': '21.0', 'thread_ts': st['thread'], 'user': OWNER, 'text': 'x'}, False)
     assert 'discarded' in slack.app.client.text()
     assert st['status'] == 'discarded'
 
@@ -183,13 +180,13 @@ def test_a_video_post_finds_its_message_through_files_info(draft, fresh_bot):
 
 def test_a_video_post_falls_back_to_the_history_scan_after_the_timeout(draft, fresh_bot):
     st, calls = video_post(draft, fresh_bot, shares_after=None)
-    assert len(calls) == drafts.SHARE_TRIES
+    assert len(calls) == slack.SHARE_TRIES
     assert st['posted']['ts'] == POSTED_TS
 
 
 def test_a_video_upload_uses_a_long_timeout_client(draft, fresh_bot, monkeypatch):
     seen = []
-    monkeypatch.setattr(drafts, '_uploader', lambda: seen.append(1) or fresh_bot)
+    monkeypatch.setattr(slack, '_uploader', lambda: seen.append(1) or fresh_bot)
     write_files(draft, ['update.mp4'])
     drafts.tick()
     assert seen and fresh_bot.uploads

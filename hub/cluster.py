@@ -125,6 +125,13 @@ def companions() -> dict[str, str]:
     return {c['name']: c.get('agent', '') for c in load().get('companions') or [] if c.get('name')}
 
 
+def app(name: str) -> str:
+    """The chat app a companion lives in: 'slack' (also for configs from before there were apps) or 'telegram'. An
+    older cluster.json called it `kind`."""
+    c: dict[str, Any] = next((c for c in load().get('companions') or [] if c.get('name') == name), {})
+    return 'telegram' if (c.get('app') or c.get('kind')) == 'telegram' else 'slack'
+
+
 def display_name(name: str) -> str:
     c: dict[str, Any] = next((c for c in load().get('companions') or [] if c.get('name') == name), {})
     return c.get('display_name') or name.capitalize()

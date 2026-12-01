@@ -19,7 +19,13 @@ ID = os.environ.get('COMPANION_ID', os.environ.get('COMPANION_NAME', 'Companion'
 OWN = os.path.join(os.environ.get('COMPANION_FILES', '/files'), ID)
 BASE_HASH = '/etc/companion/requirements.sha256'  # written at image build
 VENV = os.path.join(DATA, 'venv')
-REQUIRED = ('owner.txt', 'bot-token.txt', 'app-token.txt', 'agent-key.txt')
+# COMPANION_KIND is the old name of COMPANION_APP (a container rendered by an older agentctl)
+APP_ID = (os.environ.get('COMPANION_APP') or os.environ.get('COMPANION_KIND') or 'slack').strip().lower() or 'slack'
+# What the bot can't start without, per chat app (COMPANION_APP); bot/chat.py picks the transport.
+REQUIRED_BY_APP = {
+    'slack': ('owner.txt', 'bot-token.txt', 'app-token.txt', 'agent-key.txt'),
+    'telegram': ('owner.txt', 'bot-token.txt', 'agent-key.txt'),
+}
 ERROR_WORDS = ('failed', 'error', 'traceback', 'exception')
 
 status: dict[str, Any] = {
@@ -82,9 +88,14 @@ def version() -> str:
         return ''
 
 
+def required() -> list[str]:
+    # an unknown app fails in the bot, with its reason
+    return list(REQUIRED_BY_APP.get(APP_ID, REQUIRED_BY_APP['slack']))
+
+
 def missing_secrets() -> list[str]:
     out = []
-    for name in REQUIRED:
+    for name in required():
         try:
             with open(os.path.join(SECRETS, name)) as f:
                 if not f.read().strip():

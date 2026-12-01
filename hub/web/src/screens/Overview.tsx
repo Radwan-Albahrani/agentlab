@@ -155,7 +155,11 @@ function Strip({ t, agents, waiting }: { t: NonNullable<Data['tiles']>; agents?:
           label="Companions"
           value={t.companions.live}
           of={`/${t.companions.total}`}
-          sub={t.companions.live === t.companions.total ? 'live in Slack' : 'some offline'}
+          sub={
+            t.companions.live === t.companions.total
+              ? `live in ${(t.companions.apps ?? ['Slack']).join(' and ')}`
+              : 'some offline'
+          }
           tone={t.companions.live === t.companions.total ? 'ok' : 'bad'}
           to={t.companions.link}
         />

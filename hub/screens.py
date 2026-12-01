@@ -95,6 +95,7 @@ def overview() -> Json:
                 'total': len(comps),
                 'waiting': sum(1 for c in comps for t in c['tasks'] if t['status'] == 'waiting'),
                 'link': store.companions.url(comps[0]['name']),
+                'apps': sorted({c['app_name'] for c in comps}),
             }
         disk, label = my_disk()
         if label:
@@ -206,7 +207,8 @@ def agent_card(n: str, s: Json | None) -> Json:
             'browser': links['browser'] if s.get('browserUp') else None,
         },
         'companions': [
-            {'name': c['name'], 'display': c['display'], 'live': c['state'] == 'live'} for c in shown_companions(n)
+            {'name': c['name'], 'display': c['display'], 'app': c['app'], 'live': c['state'] == 'live'}
+            for c in shown_companions(n)
         ],
     }
     if see('agent.resources') and r.get('usedMB') is not None:
@@ -244,6 +246,7 @@ def agent(host: str, prof: str) -> Json:
             {
                 'name': c['name'],
                 'display': c['display'],
+                'app': c['app'],
                 'state': c['state'],
                 'tasks': len(c['tasks']),
                 'working': sum(1 for t in c['tasks'] if t['status'] == 'working'),
@@ -315,6 +318,7 @@ def companion(name: str) -> Json:
     )
     out: Json = {
         'name': name,
+        'app': c['app'],
         'display': c['display'],
         'problem': c['problem'],
         'profile': c['profile'],

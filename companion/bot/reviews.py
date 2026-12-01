@@ -14,7 +14,7 @@ from reviewer.pulls import Target, Thread
 from reviewer.report import Finding
 from tables import CardRow, Counts, Detail, PullReview, PullRow, RunPos
 
-from . import machine, projects, prompts, slack, t3, tasks
+from . import chat, machine, projects, prompts, t3, tasks
 from .config import COMP, FILES, NAME, OWNER, evidence_repo, log, mode, optional_secret, review_slots, slack_for_github
 from .fsm import REVIEW, REVIEW_ENDS, STACK
 from .shapes import (
@@ -228,18 +228,21 @@ def from_slack(
     r = read(text, any_words)
     prs, stacks = r['prs'], r['stacks']
     if r['kind'] == 'review' and not prs and not stacks and thread_ts != trigger_ts:  # "review this" under links
-        root = slack.thread_messages(channel, thread_ts, trigger_ts)[:1]
-        said = slack.readable(root[0].get('text', '')) if root else ''
+        root = chat.thread_messages(channel, thread_ts, trigger_ts)[:1]
+        said = chat.readable(root[0]['raw_text']) if root else ''
         prs, stacks = _links(said), _stack_links(said)
     if r['kind'] == 'review' and not prs and not stacks:  # "review #5922": the one open PR with that number
-        n = re.search(r'#(\d+)\b', _rest(slack.ask(text)))
+        n = re.search(r'#(\d+)\b', _rest(chat.ask(text)))
         hits = [(p['repo'], p['number']) for p in state.get('pulls') or [] if n and p['number'] == int(n.group(1))]
         prs = hits if len(hits) == 1 else []
     wanted = r['kind'] == 'review' and bool(prs or stacks)
     log(f'{channel} {trigger_ts}:', 'review' if wanted else 'task', '-', r['why'])
     if not wanted:
         return False
-    via = via or ('in a DM' if channel.startswith('D') else f'in #{slack.channel_name(channel)}')
+    via = via or ('in a DM' if chat.is_dm(channel) else f'in #{chat.channel_name(channel)}')
+    if thread_ts == trigger_ts:  # a new top-level message: the app may open a thread for it (Telegram: a topic)
+        title = f'Review {_short(f"{prs[0][0]}#{prs[0][1]}")}' if prs else f'Review stack {stacks[0][0]}#{stacks[0][1]}'
+        thread_ts = chat.thread_for(channel, trigger_ts, title)
     origin: Origin = {'channel': channel, 'thread_ts': thread_ts, 'trigger_ts': trigger_ts, 'via': via}
     if by:
         origin['by'] = by
@@ -249,15 +252,15 @@ def from_slack(
         asked = _ask_all(prs, stacks, origin, by)
     refused = [(label, p) for label, p in asked if p]
     if len(refused) == 1 and len(asked) == 1:
-        slack.post(channel, thread_ts, refused[0][1], md=f':warning: Not reviewing: {refused[0][1]}.')
+        chat.post(channel, thread_ts, refused[0][1], md=f':warning: Not reviewing: {refused[0][1]}.')
     elif refused:
         why: dict[str, list[str]] = {}
         for label, p in refused:
             why.setdefault(p, []).append(label)
         lines = '\n'.join(f'- {", ".join(names)}: {p}' for p, names in why.items())
-        slack.post(channel, thread_ts, f'Not reviewing {len(refused)} of them', md=f':warning: Not reviewing:\n{lines}')
+        chat.post(channel, thread_ts, f'Not reviewing {len(refused)} of them', md=f':warning: Not reviewing:\n{lines}')
     if len(refused) < len(asked):
-        slack.react(channel, trigger_ts, 'eyes')
+        chat.react(channel, trigger_ts, 'eyes')
     return True
 
 
@@ -292,7 +295,7 @@ def _rest(msg: str) -> str:
 def read(text: str, any_words: bool = False) -> Reading:
     """Decide what a Slack message asks for. A review: PR or stack links and nothing else, or words that start with
     review/qa/test/check (any_words: links with any words, or "review" anywhere). Anything else is a task."""
-    msg = slack.ask(text).strip()
+    msg = chat.ask(text).strip()
     prs, stacks, rest = _links(msg), _stack_links(msg), _rest(msg)
     linked = f'{_plural(len(prs), "PR link")} and {_plural(len(stacks), "stack link")}'
     if ASKED.search(rest) or (any_words and re.search(r'\breview', rest, re.I)):
@@ -365,7 +368,7 @@ def _ask_stack(repo: str, number: int, origin: Origin, by: str | None) -> tuple[
     }
     state.setdefault('review_stacks', []).append(s)
     label = _stack_label(repo, number)
-    slack.note_only(
+    chat.note_only(
         origin['channel'],
         origin['thread_ts'],
         f':books: {label}: {_plural(still, "open pull request")}, reviewed one at a time from the bottom.',
@@ -448,7 +451,7 @@ def _end_stack(s: ReviewStack) -> None:
     else:
         md = f':checkered_flag: {label}: every open pull request reviewed.'
     if o:
-        slack.note_only(o['channel'], o['thread_ts'], md)
+        chat.note_only(o['channel'], o['thread_ts'], md)
     log(f'{s["id"]}: {s["state"]}')
 
 
@@ -483,18 +486,18 @@ def _follow(e: ReviewEntry, origin: Origin, by: str, new: bool = True) -> None:
     """Keep a colleague posted on a review: an "On it" message whose status line follows it, then the result."""
     ch, thr = origin['channel'], origin['thread_ts']
     short, line = _short(e['id']), _progress(e)
-    pr = f'<{e["url"]}|{short}>'
+    pr = f'[{short}]({e["url"]})'
     if any(a['user'] == by for a in _askers(e)):
-        slack.post(ch, thr, f'Reviewing {short}', md=f':mag: Still on it: {pr}. Updates are in your first thread.')
+        chat.post(ch, thr, f'Reviewing {short}', md=f':mag: Still on it: {pr}. Updates are in your first thread.')
         return
     head = f':mag: On it: reviewing {pr}.' if new else f':mag: Already on it: {pr} was asked for before you.'
     md = head + " I'll keep this updated and reply here when it's done."
-    ts = slack.post(ch, thr, f'Reviewing {short}', md=md, note=line)
+    ts = chat.post(ch, thr, f'Reviewing {short}', md=md, note=line)
     asker: Asker = {
         'channel': ch,
         'thread': thr,
         'user': by,
-        'name': slack.name(by),
+        'name': chat.name(by),
         'ts': origin['trigger_ts'],
         'msg': ts,
         'md': md,
@@ -520,7 +523,7 @@ def _progress(e: ReviewEntry) -> str:
             bits.append(f'{_plural(n, "reviewer")} on it')
         return ':arrows_counterclockwise: ' + ' · '.join(bits)
     if st == 'waiting':
-        return f':raised_hand: Waiting for {slack.name(OWNER)} to answer a question from the review'
+        return f':raised_hand: Waiting for {chat.name(OWNER)} to answer a question from the review'
     if st == 'paused':
         when = f'resumes at {say(e["paused"], "near")}' if e.get('paused') else 'resumes when it resets'
         return f':double_vertical_bar: Paused for the usage limit · {when}'
@@ -534,7 +537,7 @@ def _status(e: ReviewEntry, a: Asker) -> bool:
     if not msg or line == a['shown']:
         return False
     a['shown'] = line
-    slack.update(a['channel'], msg, f'Reviewing {_short(e["id"])}', md=a['md'], note=line)
+    chat.update(a['channel'], msg, f'Reviewing {_short(e["id"])}', md=a['md'], note=line)
     return True
 
 
@@ -583,7 +586,7 @@ def for_reply(channel: str, thread_ts: str, text: str, others: bool = False) -> 
     here = _here(channel, thread_ts)
     if not here:
         return None
-    numbers = {int(a or b) for a, b in PR_REF.findall(slack.ask(text))}
+    numbers = {int(a or b) for a, b in PR_REF.findall(chat.ask(text))}
     if numbers:
         named = [t for t in here.values() if review_of(t)['number'] in numbers]
         return named[0] if len(named) == 1 else None
@@ -602,7 +605,7 @@ def for_reply(channel: str, thread_ts: str, text: str, others: bool = False) -> 
 
 def answer(task: Task, text: str, files: list[Json] | None, ts: str) -> None:
     """Pass a reply on to its review, without the leading PR reference that picked it."""
-    msg = LEADING_REF.sub('', slack.ask(text), count=1).strip()
+    msg = LEADING_REF.sub('', chat.ask(text), count=1).strip()
     tasks.follow_up(task, msg or text, files, ts, 'thread')
 
 
@@ -612,7 +615,7 @@ def which(channel: str, thread_ts: str) -> None:
     if not busy:
         return
     names = ', '.join(f'#{review_of(t)["number"]}' for t in busy)
-    slack.post(
+    chat.post(
         channel,
         thread_ts,
         'Which review is that for?',
@@ -704,7 +707,7 @@ def _join(item: ReviewQueued) -> ReviewEntry:
     by = origin.get('by') if origin else None
     b = _batch()
     if not b:
-        ch, thread = (origin['channel'], origin['thread_ts']) if origin and not by else (slack.dm_owner(), None)
+        ch, thread = (origin['channel'], origin['thread_ts']) if origin and not by else (chat.dm_owner(), None)
         b = state['review_batch'] = {'channel': ch, 'thread': thread, 'card': None, 'prs': []}
     e: ReviewEntry = {
         'id': item['id'],
@@ -719,9 +722,9 @@ def _join(item: ReviewQueued) -> ReviewEntry:
         _follow(e, origin, by)
     _show()
     if origin and not by and (origin['channel'], origin['thread_ts']) != (b['channel'], b['thread']) and b.get('card'):
-        link = slack.link(b['channel'], b['card'] or '')
-        where = f'<{link}|the review batch>' if link else 'the review batch'
-        slack.note_only(origin['channel'], origin['thread_ts'], f':mag: Added {_short(e["id"])} to {where}')
+        link = chat.link(b['channel'], b['card'] or '')
+        where = f'[the review batch]({link})' if link else 'the review batch'
+        chat.note_only(origin['channel'], origin['thread_ts'], f':mag: Added {_short(e["id"])} to {where}')
     return e
 
 
@@ -773,7 +776,7 @@ def _line(e: ReviewEntry) -> str:
         label += f' · {c["blocking"] + c["open_blocking"]} blocking'
     elif st == 'approved' and c['findings'] + c['open']:
         label += f' · {_plural(c["findings"] + c["open"], "finding")}'
-    pr = f'<{e.get("link") or e["url"]}|#{e["id"].rsplit("#", 1)[-1]}>'
+    pr = f'[#{e["id"].rsplit("#", 1)[-1]}]({e.get("link") or e["url"]})'
     names = ', '.join(a['name'] for a in _askers(e))
     asker = f' · for {names}' if names else ''
     return f'{icon} {pr}' + (f' {_clip(e["title"], 40)}' if e.get('title') else '') + f' · {label}{asker}'
@@ -823,9 +826,9 @@ def _show() -> None:
     text, md, note = _card(b)
     card = b.get('card')
     if card:
-        slack.update(b['channel'], card, text, md=md, note=note)
+        chat.update(b['channel'], card, text, md=md, note=note)
     else:
-        b['card'] = slack.post(b['channel'], b.get('thread'), text, md=md, note=note)
+        b['card'] = chat.post(b['channel'], b.get('thread'), text, md=md, note=note)
 
 
 def _tidy() -> None:
@@ -838,7 +841,7 @@ def _tidy() -> None:
 def _done_md(e: ReviewEntry) -> str:
     icon, label = VERDICTS[e['state']]
     title = f': {e["title"]}' if e.get('title') else ''
-    return f'{icon} **{label}** · <{e["link"]}|{e["id"]}>{title}' + (f'\n{e["detail"]}' if e.get('detail') else '')
+    return f'{icon} **{label}** · [{e["id"]}]({e["link"]}){title}' + (f'\n{e["detail"]}' if e.get('detail') else '')
 
 
 def _finish(
@@ -858,12 +861,12 @@ def _finish(
             log('worktree release failed:', e['id'], t3.error_text(res))
     asked = e.pop('asked', None)
     if asked:
-        slack.react(asked['channel'], asked['ts'], 'eyes', remove=True)
+        chat.react(asked['channel'], asked['ts'], 'eyes', remove=True)
     for a in _askers(e):
         _status(e, a)
         if verdict != 'asked' and a.get('told') != verdict:  # a question to the owner isn't an end
             a['told'] = verdict
-            slack.react(a['channel'], a.get('ts', ''), 'eyes', remove=True)
+            chat.react(a['channel'], a.get('ts', ''), 'eyes', remove=True)
             _tell_asker(e, a)
     b = _batch()
     if thread is None and b:
@@ -871,7 +874,7 @@ def _finish(
         thread = (b['channel'], _thread(b)) if len(b['prs']) > 1 else None
     if thread and verdict != 'asked':  # a question is its own message
         n, of = sum(1 for x in _run() if verdict_of(x)), len(_run())
-        slack.post(
+        chat.post(
             *thread,
             f'{e["id"]}: {VERDICTS[verdict][1].lower()}',
             md=_done_md(e),
@@ -887,14 +890,12 @@ def _tell_asker(e: ReviewEntry, asker: Asker) -> None:
         md, plain = _done_md(e), f'{VERDICTS[verdict][1]} · {e.get("detail") or ""}'.rstrip(' ·')
     else:
         md = (
-            f'{VERDICTS[verdict][0]} The review of <{e["url"]}|{short}> {verdict}; {slack.name(OWNER)} has the details.'
+            f'{VERDICTS[verdict][0]} The review of [{short}]({e["url"]}) {verdict}; {chat.name(OWNER)} has the details.'
         )
         plain = VERDICTS[verdict][1]
-    ok = bool(
-        slack.post(asker['channel'], asker['thread'], f'Review of {short}: {VERDICTS[verdict][1].lower()}', md=md)
-    )
+    ok = bool(chat.post(asker['channel'], asker['thread'], f'Review of {short}: {VERDICTS[verdict][1].lower()}', md=md))
     COMP.event(
-        'sent', f'Review result for {short}', to=asker['name'], detail=plain if ok else 'Slack refused it', ok=ok
+        'sent', f'Review result for {short}', to=asker['name'], detail=plain if ok else f'{chat.APP} refused it', ok=ok
     )
 
 
@@ -946,7 +947,7 @@ def _settle(queue: list[ReviewQueued]) -> None:
         b['limit_told'] = True
         reset = _reset(b['prs'])
         when = f'at {say(reset, "near")}' if reset else 'when the limit resets'
-        slack.post(
+        chat.post(
             b['channel'],
             _thread(b),
             'Paused for the usage limit',
@@ -964,16 +965,18 @@ def _wrap_up(b: ReviewBatch) -> None:
     prs = b['prs']
     if len(prs) == 1:
         e = prs[0]
-        slack.post(
+        chat.post(
             b['channel'], b.get('thread'), f'Review of {e["id"]}: {VERDICTS[e["state"]][1].lower()}', md=_done_md(e)
         )
         return
     lines = []
     for e in prs:
         icon, label = VERDICTS[e['state']]
-        lines.append(f'{icon} <{e["link"]}|{e["id"]}> · {label.lower()}' + (f' · {e["detail"]}' if e['detail'] else ''))
+        lines.append(
+            f'{icon} [{e["id"]}]({e["link"]}) · {label.lower()}' + (f' · {e["detail"]}' if e['detail'] else '')
+        )
     md = f':checkered_flag: **All {len(prs)} reviews done**\n' + '\n'.join(lines)
-    slack.post(b['channel'], b.get('thread'), f'All {len(prs)} reviews done', md=md)
+    chat.post(b['channel'], b.get('thread'), f'All {len(prs)} reviews done', md=md)
 
 
 def start(item: ReviewQueued, e: ReviewEntry) -> None:
@@ -988,7 +991,7 @@ def start(item: ReviewQueued, e: ReviewEntry) -> None:
     b = _batch()
     card = b.get('card') if b else None
     if not b or not card:
-        raise RuntimeError("Slack refused the batch's message")
+        raise RuntimeError(f"{chat.APP} refused the batch's message")
     _, before = latest(f'{f["repo"]}#{f["number"]}')
     rereview = review_of(before or {}).get('published', '')
     folder = f'review-{f["repo"].replace("/", "-")}-{f["number"]}-{int(time.time())}'
@@ -1002,7 +1005,7 @@ def start(item: ReviewQueued, e: ReviewEntry) -> None:
     agent_box = prompts.outbox(folder)
     message = brief.lead(
         f,
-        owner=slack.name(OWNER),
+        owner=chat.name(OWNER),
         box=agent_box,
         workdir='' if in_project else f'{agent_box}/code',
         project=where_to['project'] if in_project else '',
@@ -1074,7 +1077,7 @@ def publish(task: Task, box: str, data: Json) -> None:
     r, ch, tts = review_of(task), task['channel'], task['thread_ts']
     a = app()
     if not a:
-        slack.post(ch, tts, 'Not posted', md=':warning: The review is ready, but the GitHub App is not set up.')
+        chat.post(ch, tts, 'Not posted', md=':warning: The review is ready, but the GitHub App is not set up.')
         return
     head = r['head']  # the reviewed commit, not the PR's current head
     f: Target = {'repo': r['repo'], 'number': r['number'], 'installation': r['installation'], 'url': r['url']}
@@ -1117,9 +1120,9 @@ def publish(task: Task, box: str, data: Json) -> None:
         problems.append(f'the review itself: {err}')
     summary = report.summary(findings, qa, standing)
     link = url or qa_url or r['url']
-    note = f':white_check_mark: Review posted on <{link}|{r["id"]}> · {summary}'
+    note = f':white_check_mark: Review posted on [{r["id"]}]({link}) · {summary}'
     if problems:
-        note = f':warning: Review of <{r["url"]}|{r["id"]}> · {summary} · trouble with ' + '; '.join(problems)
+        note = f':warning: Review of [{r["id"]}]({r["url"]}) · {summary} · trouble with ' + '; '.join(problems)
     counts: Counts = {
         'findings': len(findings),
         'blocking': sum(x['severity'] == 'blocking' for x in findings),
@@ -1162,18 +1165,18 @@ def _tell_author(r: Review, verdict: str, link: str, askers: Collection[str] = (
     told[r['id']] = r['head']
     save()
     url = f'https://github.com/{r["repo"]}/pull/{r["number"]}'  # r['url'] is the review's by now
-    md = f':mag: {NAME} reviewed your pull request <{url}|{_short(r["id"])}>: {VERDICTS[verdict][1].lower()}'
-    md += f' · {r["summary"]}' + (f' — <{link}|see the review>' if link != url else '')
-    name, title = slack.name(who), f'Review result for {_short(r["id"])}'
+    md = f':mag: {NAME} reviewed your pull request [{_short(r["id"])}]({url}): {VERDICTS[verdict][1].lower()}'
+    md += f' · {r["summary"]}' + (f' — [see the review]({link})' if link != url else '')
+    name, title = chat.name(who), f'Review result for {_short(r["id"])}'
     try:
-        dm = slack.app.client.conversations_open(users=who)['channel']['id']
+        dm = chat.open_dm(who)
     except Exception as e:
         log('author DM failed:', who, e)
-        COMP.event('sent', title, to=name, detail=f'Slack refused the DM: {e}', ok=False)
+        COMP.event('sent', title, to=name, detail=f'{chat.APP} refused the DM: {e}', ok=False)
         return
-    ok = bool(slack.post(dm, None, f'{NAME} reviewed your pull request {_short(r["id"])}', md=md))
+    ok = bool(chat.post(dm, None, f'{NAME} reviewed your pull request {_short(r["id"])}', md=md))
     plain = f'{VERDICTS[verdict][1]} · {r["summary"]}'
-    COMP.event('sent', title, to=name, detail=plain if ok else 'Slack did not take the message', ok=ok)
+    COMP.event('sent', title, to=name, detail=plain if ok else f'{chat.APP} did not take the message', ok=ok)
 
 
 MAX_SHOWN = 20  # findings in the hub's short review; GitHub has them all

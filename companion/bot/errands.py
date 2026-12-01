@@ -1,16 +1,28 @@
-"""Errands: work done as the owner for someone who asked them, run from a thread in the owner's DM; owner-only buttons."""
+"""Errands: work done as the owner for someone who asked them, run from a thread in the owner's DM; owner-only buttons.
+
+Errands themselves are Slack-only (chat.ACTS_AS_OWNER: the owner's user token finds them; start, close_head and
+send_to_requester use the Slack transport, chat.slack_module()). The owner's cards here (approvals, replies,
+credentials) serve every task with a colleague, on any chat app, through chat."""
 
 from collections.abc import Callable
+from typing import Any
 
-from slack_bolt import Ack
-
-from . import attachments, cases, gate, jobs, ledger, machine, projects, prompts, slack, t3, tasks
+from . import attachments, cases, chat, gate, jobs, ledger, machine, projects, prompts, t3, tasks
 from .config import COMP, NAME, OWNER, log, mode
-from .shapes import Item, Request, Route, Task
-from .slack import Json
+from .shapes import Action, Button, Item, Json, Request, Route, Task
 from .state import key, key_of, lock, new_task, save, state
 from .text import first_sentence, quote
 from .when import say
+
+slack: Any = chat.slack_module()  # the Slack transport (errands only); None on other apps, where none start
+
+
+def _card(ch: str, thread: str | None, text: str, md: str, note: str, buttons: list[Button]) -> str:
+    """Post a card for the owner; its ts. Raises when the app refuses it."""
+    ts = chat.post(ch, thread, text, md=md, note=note, buttons=buttons, previews=True)
+    if not ts:
+        raise RuntimeError(chat.last_error() or f'{chat.APP} refused the card')
+    return ts
 
 
 def start(p: Request, what: str = '') -> None:
@@ -50,7 +62,7 @@ def start(p: Request, what: str = '') -> None:
     except Exception as e:
         log('request context failed:', e)
         msgs = []
-    lines, _ = slack.transcript(msgs)
+    lines, _ = slack.transcript([slack.thread_message(m) for m in msgs])
     files = slack.download(p['files'], folder)
     owner = slack.name(OWNER)
     title = f'{who}: {first_sentence(asked, 60)}'
@@ -91,7 +103,7 @@ def track(p: Request, dm: str, head: str, tid: str, title: str, folder: str, lin
     machine.begin_turn(task, 'colleague', 'thread')
     cases.heard(task, p['user'], '\n'.join(p['texts']), p.get('files'), first=True)
     log('errand started for', p['user'], tid)
-    COMP.event('started', title, task=key(dm, head), detail=f'errand for {slack.name(p["user"])}')
+    COMP.event('started', title, task=key(dm, head), detail=f'errand for {chat.name(p["user"])}')
 
 
 def close_head(task: Task, line: str, emoji: str) -> None:
@@ -130,15 +142,8 @@ def close_head(task: Task, line: str, emoji: str) -> None:
         log('close head failed:', e)
 
 
-def _approval_blocks(md: str, note: str, task_key: str = '', buttons: bool = True) -> list[Json]:
-    b = slack.blocks(md, note) or []
-    if buttons:
-        b.append(
-            slack.buttons(
-                ('errand_approve', 'Approve', task_key, 'primary'), ('errand_reject', 'Reject', task_key, None)
-            )
-        )
-    return b
+def _approval_buttons(task_key: str) -> list[Button]:
+    return [('errand_approve', 'Approve', task_key, 'primary'), ('errand_reject', 'Reject', task_key, None)]
 
 
 def approver(task: Task) -> tuple[str, str]:
@@ -146,11 +151,22 @@ def approver(task: Task) -> tuple[str, str]:
     return cases.owner_place(task)
 
 
-def _close_card(it: Item, line: str) -> None:
-    """Take the buttons off a card, with `line` saying why."""
-    slack.app.client.chat_update(
-        channel=it['card']['ch'], ts=it['card']['ts'], text=line, blocks=_approval_blocks(it['md'], line, buttons=False)
+def update_card(task: Task, it: Item, card: str, text: str, line: str) -> bool:
+    """Rewrite the owner's card without its buttons. chat.update returns False when the app refuses (it doesn't raise):
+    then the card still shows its buttons, so log it and tell the owner where they decide."""
+    if chat.update(it['card']['ch'], card, text, md=it['md'], note=line):
+        return True
+    log('could not update the card', key_of(task), it['id'], chat.last_error() or '')
+    chat.note_only(
+        *cases.owner_place(task),
+        f":warning: Couldn't update the card above, so its buttons are still there. {line}"[:300],
     )
+    return False
+
+
+def _close_card(task: Task, it: Item, line: str) -> None:
+    """Take the buttons off a card, with `line` saying why."""
+    update_card(task, it, it['card']['ts'], line, line)
 
 
 def ask_approval(task: Task, it: Item, box: str | None = None) -> None:
@@ -159,26 +175,28 @@ def ask_approval(task: Task, it: Item, box: str | None = None) -> None:
     who = cases.who(task)
     k = key_of(task)
     for old in ledger.pending(task, 'approval'):
-        _close_card(old, ':arrows_counterclockwise: Replaced by a newer request below')
+        _close_card(task, old, ':arrows_counterclockwise: Replaced by a newer request below')
         ledger.move(task, old, 'replaced', note=f'replaced by a newer request: {it["action"]}'[:300])
-    link = slack.permalink(task['channel'], task['thread_ts']) if machine.is_colleague(task) else ''
+    link = chat.permalink(task['channel'], task['thread_ts']) if machine.is_colleague(task) else ''
     md = (
         f':raised_hand: **Approve?** {it["action"]}\n\n{it.get("details", "")}'
         + (f'\n\n**Then reply to {who}:**\n' + quote(it['reply']) if it.get('reply') else '')
-        + (f"\n\n<{link}|Open {who}'s thread>" if link else '')
+        + (f"\n\n[Open {who}'s thread]({link})" if link else '')
     )
     ch, tts = approver(task)
-    ts = slack.app.client.chat_postMessage(
-        channel=ch,
-        thread_ts=tts,
-        text=f'Approve? {first_sentence(str(it["action"]), 150)}',
-        blocks=_approval_blocks(md, f'Asked by {who}. Nothing has changed yet.', k),
-    )['ts']
+    ts = _card(
+        ch,
+        tts,
+        f'Approve? {first_sentence(str(it["action"]), 150)}',
+        md,
+        f'Asked by {who}. Nothing has changed yet.',
+        _approval_buttons(k),
+    )
     ledger.move(task, it, 'awaiting_owner', card={'ch': ch, 'ts': ts}, md=md)
     if box and it.get('files'):
         ok, refused = gate.files(box, it['files'])
         if ok:
-            slack.upload(
+            chat.upload(
                 ch,
                 tts,
                 ok,
@@ -195,7 +213,7 @@ def withdraw(task: Task, why: str) -> None:
         log('withdraw: no approval is waiting', key_of(task))
         return
     it = waiting[-1]
-    _close_card(it, f':leftwards_arrow_with_hook: Withdrawn by {NAME}: {why or "no reason given"}')
+    _close_card(task, it, f':leftwards_arrow_with_hook: Withdrawn by {NAME}: {why or "no reason given"}')
     ledger.move(task, it, 'withdrawn', note=why)
     COMP.event('withdrawn', f'Withdrew the approval request: {it["action"]}'[:200], task=key_of(task), detail=why)
 
@@ -207,18 +225,15 @@ def decide(task: Task, k: str, approved: bool, card: str) -> None:
     if not it or it['kind'] != 'approval' or it['state'] != 'awaiting_owner':
         return
     when = say()
-    slack.app.client.chat_update(
-        channel=it['card']['ch'],
-        ts=card,
-        text='approved' if approved else 'rejected',
-        blocks=_approval_blocks(
-            it['md'],
-            (':white_check_mark: Approved' if approved else ':x: Rejected') + f' by you at {when}',
-            buttons=False,
-        ),
+    update_card(
+        task,
+        it,
+        card,
+        'approved' if approved else 'rejected',
+        (':white_check_mark: Approved' if approved else ':x: Rejected') + f' by you at {when}',
     )
     ledger.move(task, it, 'approved' if approved else 'rejected')
-    who, owner = cases.who(task), slack.name(OWNER)
+    who, owner = cases.who(task), chat.name(OWNER)
     if approved:
         if it.get('reply') and machine.party(task)['kind'] == 'errand':  # sent once the agent has made the change
             r = ledger.add(task, 'message', to='requester', label=who, text=it['reply'], after='turn', ref=it['id'])
@@ -248,14 +263,14 @@ def stop(task: Task, k: str) -> None:
     COMP.event('stopped', f'You stopped: {task.get("title", "")}', task=k, ok=bool(res.get('ok')))
     if res.get('ok'):
         close_head(task, ':black_square_for_stop: Stopped by you', 'black_square_for_stop')
-        slack.post(
+        chat.post(
             task['channel'],
             task['thread_ts'],
             'Stopped',
             md=':black_square_for_stop: Stopped. Nothing more will be done or sent.',
         )
     else:
-        slack.post(
+        chat.post(
             task['channel'], task['thread_ts'], 'Stopped', md=f":warning: Couldn't stop it: {t3.error_text(res)[:200]}"
         )
 
@@ -266,7 +281,7 @@ def offer_reply(task: Task, it: Item) -> None:
     who = cases.who(task)
     ok = attachments.ready(it)
     if mode() == 'owner':
-        slack.post(
+        chat.post(
             task['channel'],
             task['thread_ts'],
             f'Would send to {who}',
@@ -289,19 +304,15 @@ def offer_reply(task: Task, it: Item) -> None:
         + (f'\n:no_entry: Held back: {held}' if held else '')
     )
     if ok:
-        slack.upload(task['channel'], task['thread_ts'], ok, f':mag: The file(s) that would go to {who}')
-    ts = slack.app.client.chat_postMessage(
-        channel=task['channel'],
-        thread_ts=task['thread_ts'],
-        text=f'Send to {who}?',
-        blocks=[
-            *(slack.blocks(md, 'Nothing has been sent yet.') or []),
-            slack.buttons(
-                ('reply_send', f'Send to {who}', key_of(task), 'primary'),
-                ('reply_skip', "Don't send", key_of(task), None),
-            ),
-        ],
-    )['ts']
+        chat.upload(task['channel'], task['thread_ts'], ok, f':mag: The file(s) that would go to {who}')
+    ts = _card(
+        task['channel'],
+        task['thread_ts'],
+        f'Send to {who}?',
+        md,
+        'Nothing has been sent yet.',
+        [('reply_send', f'Send to {who}', key_of(task), 'primary'), ('reply_skip', "Don't send", key_of(task), None)],
+    )
     ledger.move(task, it, 'awaiting_owner', card={'ch': task['channel'], 'ts': ts}, md=md)
 
 
@@ -331,7 +342,7 @@ def send_to_requester(task: Task, it: Item) -> None:
         return
     if files:  # where the message went, so a failed upload never sends the message twice
         attachments.upload(it, [(ch, tts)])
-    slack.post(
+    chat.post(
         task['channel'],
         task['thread_ts'],
         f'Sent to {who}',
@@ -354,14 +365,12 @@ def decide_reply(task: Task, k: str, send: bool, card: str) -> None:
     if not it or it['state'] != 'awaiting_owner':
         return
     who = cases.who(task)
-    slack.app.client.chat_update(
-        channel=it['card']['ch'],
-        ts=card,
-        text='sent' if send else 'not sent',
-        blocks=slack.blocks(
-            it['md'],
-            (f':white_check_mark: Sent to {who}' if send else ':no_entry_sign: Not sent') + f' at {say()}',
-        ),
+    update_card(
+        task,
+        it,
+        card,
+        'sent' if send else 'not sent',
+        (f':white_check_mark: Sent to {who}' if send else ':no_entry_sign: Not sent') + f' at {say()}',
     )
     if send:
         ledger.move(task, it, 'approved')
@@ -380,7 +389,7 @@ def ask_credential(task: Task, raw: Json) -> None:
     """Ask the owner whether to DM a temporary password to the person the task is for (never into a thread)."""
     p = machine.party(task)
     c = {f: str(raw.get(f) or '')[:300] for f in ('service', 'url', 'username', 'password', 'note')}
-    who = slack.name(p['user'])
+    who = chat.name(p['user'])
     it = ledger.add(
         task, 'credential', to='person', label=who, text=f'{c["service"] or "New"} login for {c["username"] or "?"}'
     )
@@ -396,15 +405,14 @@ def ask_credential(task: Task, raw: Json) -> None:
         + (f'\n_{c["note"]}_' if c['note'] else '')
     )
     ch, tts = cases.owner_place(task)
-    ts = slack.app.client.chat_postMessage(
-        channel=ch,
-        thread_ts=tts,
-        text=f'Send {who} their login?',
-        blocks=[
-            *(slack.blocks(md, f'Goes to {who} in a private DM.') or []),
-            slack.buttons(('cred_send', f'Send login to {who}', k, 'primary'), ('cred_skip', "Don't send", k, None)),
-        ],
-    )['ts']
+    ts = _card(
+        ch,
+        tts,
+        f'Send {who} their login?',
+        md,
+        f'Goes to {who} in a private DM.',
+        [('cred_send', f'Send login to {who}', k, 'primary'), ('cred_skip', "Don't send", k, None)],
+    )
     ledger.move(task, it, 'awaiting_owner', card={'ch': ch, 'ts': ts}, md=md)
     COMP.event('approval', f'Asked you to send {who} their {c["service"] or "new"} login', task=k, to=who)
 
@@ -414,7 +422,7 @@ def decide_credential(task: Task, k: str, send: bool, card: str) -> None:
     if not it or it['state'] != 'awaiting_owner':
         return
     c, p = _creds.pop((k, it['id']), None), machine.party(task)
-    who = slack.name(p['user'])
+    who = chat.name(p['user'])
     when = say()
     if not send:
         line = f':no_entry_sign: Not sent at {when}'
@@ -424,17 +432,21 @@ def decide_credential(task: Task, k: str, send: bool, card: str) -> None:
         ledger.move(task, it, 'lost', note='the companion restarted, so the password is gone')
     else:
         try:
-            dm = slack.app.client.conversations_open(users=p['user'])['channel']['id']
+            dm = chat.open_dm(p['user'])
             text = (
                 f'Your {c["service"] or "new"} login' + (f' for {c["url"]}' if c['url'] else '') + ':\n'
                 f'Username: `{c["username"]}`\nTemporary password: `{c["password"]}`'
                 + (f'\n{c["note"]}' if c['note'] else '')
             )
-            slack.app.client.chat_postMessage(
-                channel=dm,
-                text=f'Your {c["service"] or "new"} login',
-                blocks=slack.blocks(text, f"From {slack.name(OWNER)}'s assistant"),
-            )
+            if not chat.post(
+                dm,
+                None,
+                f'Your {c["service"] or "new"} login',
+                md=text,
+                note=f"From {chat.name(OWNER)}'s assistant",
+                previews=True,
+            ):
+                raise RuntimeError(chat.last_error() or f'{chat.APP} refused it')
             line = f':white_check_mark: Sent to {who} in a private DM at {when}'
             ledger.move(task, it, 'sent')
             log('credential sent to', p['user'])
@@ -448,24 +460,23 @@ def decide_credential(task: Task, k: str, send: bool, card: str) -> None:
         except Exception as e:
             line = f":warning: Couldn't DM {who}: {e}"[:200]
             ledger.move(task, it, 'failed', note=str(e)[:200])
-    slack.app.client.chat_update(channel=it['card']['ch'], ts=card, text=line, blocks=slack.blocks(it['md'], line))
+    update_card(task, it, card, line, line)
 
 
-def owner_action(handler: Callable[..., None], locked: bool = True, card: bool = False) -> Callable[[Ack, Json], None]:
-    """Wrap a button handler: ack, owner only, resolve the task, run under the state lock if `locked`; `card`: also
-    pass the pressed message's ts."""
+def owner_action(handler: Callable[..., None], locked: bool = True, card: bool = False) -> Callable[[Action], None]:
+    """Wrap a button handler: owner only, resolve the task, run under the state lock if `locked`; `card`: also pass the
+    pressed message's ts."""
 
-    def run(ack: Ack, body: Json) -> None:
-        ack()
-        if body['user']['id'] != OWNER:
+    def run(a: Action) -> None:
+        if a['user'] != OWNER:
             return
-        k = body['actions'][0].get('value') or ''
+        k = a['value']
         if k not in state['tasks']:
-            k = key(body['channel']['id'], body['message']['ts'])
+            k = key(a['channel'], a['ts'])
         task = state['tasks'].get(k)
         if not task:
             return
-        args = (task, k, body['message']['ts']) if card else (task, k)
+        args = (task, k, a['ts']) if card else (task, k)
         if locked:
             with lock:
                 handler(*args)
@@ -475,10 +486,10 @@ def owner_action(handler: Callable[..., None], locked: bool = True, card: bool =
     return run
 
 
-slack.app.action('errand_approve')(owner_action(lambda t, k, ts: decide(t, k, True, ts), card=True))
-slack.app.action('errand_reject')(owner_action(lambda t, k, ts: decide(t, k, False, ts), card=True))
-slack.app.action('errand_stop')(owner_action(stop, locked=False))
-slack.app.action('reply_send')(owner_action(lambda t, k, ts: decide_reply(t, k, True, ts), card=True))
-slack.app.action('reply_skip')(owner_action(lambda t, k, ts: decide_reply(t, k, False, ts), card=True))
-slack.app.action('cred_send')(owner_action(lambda t, k, ts: decide_credential(t, k, True, ts), card=True))
-slack.app.action('cred_skip')(owner_action(lambda t, k, ts: decide_credential(t, k, False, ts), card=True))
+chat.on_action('errand_approve', owner_action(lambda t, k, ts: decide(t, k, True, ts), card=True))
+chat.on_action('errand_reject', owner_action(lambda t, k, ts: decide(t, k, False, ts), card=True))
+chat.on_action('errand_stop', owner_action(stop, locked=False))
+chat.on_action('reply_send', owner_action(lambda t, k, ts: decide_reply(t, k, True, ts), card=True))
+chat.on_action('reply_skip', owner_action(lambda t, k, ts: decide_reply(t, k, False, ts), card=True))
+chat.on_action('cred_send', owner_action(lambda t, k, ts: decide_credential(t, k, True, ts), card=True))
+chat.on_action('cred_skip', owner_action(lambda t, k, ts: decide_credential(t, k, False, ts), card=True))

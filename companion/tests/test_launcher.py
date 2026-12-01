@@ -18,6 +18,7 @@ def launcher(tmp_path, monkeypatch):
     monkeypatch.setattr(run, 'OWN', str(tmp_path / 'files' / 'helper'))
     monkeypatch.setattr(run, 'VENV', str(tmp_path / 'data' / 'venv'))
     monkeypatch.setattr(run.log, 'handlers', [])
+    monkeypatch.setattr(run, 'APP_ID', 'slack')
     return tmp_path
 
 
@@ -30,6 +31,22 @@ def test_without_slack_secrets_it_says_not_configured_and_exits_cleanly(launcher
     assert 'bot-token.txt' in status['error'] and 'app-token.txt' in status['error']
     assert 'owner.txt' not in status['error']
     assert 'not configured' in (launcher / 'files' / 'helper' / 'logs' / 'companion.log').read_text()
+
+
+def test_telegram_needs_no_app_token(launcher, monkeypatch):
+    monkeypatch.setattr(run, 'APP_ID', 'telegram')
+    (launcher / 'secrets' / 'owner.txt').write_text('123456789')
+    (launcher / 'secrets' / 'bot-token.txt').write_text('123456:ABC-example')
+    assert run.missing_secrets() == ['agent-key.txt']
+    assert run.main() == 0
+    status = json.loads((launcher / 'files' / 'helper' / 'status.json').read_text())
+    assert status['state'] == 'not configured' and status['error'].endswith(
+        'missing agent-key.txt (add them on the hub, then restart)'
+    )
+    (launcher / 'secrets' / 'agent-key.txt').write_text('k')
+    assert run.missing_secrets() == []
+    monkeypatch.setattr(run, 'APP_ID', 'slack')
+    assert run.missing_secrets() == ['app-token.txt']
 
 
 def test_version_is_the_checkouts_commit(launcher):
@@ -57,7 +74,7 @@ def test_a_failed_install_is_an_error_not_a_hot_loop(launcher, monkeypatch):
     base = launcher / 'base.sha256'
     base.write_text('something else')
     monkeypatch.setattr(run, 'BASE_HASH', str(base))
-    for name in run.REQUIRED:
+    for name in run.required():
         (launcher / 'secrets' / name).write_text('x')
     monkeypatch.setattr(
         run.subprocess, 'run', lambda cmd, **kw: type('R', (), {'returncode': 1, 'stdout': '', 'stderr': 'nope'})

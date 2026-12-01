@@ -50,7 +50,9 @@ part_host() {  # git for the janitor's worktree tests
 part_gate() { py gate 'cd gate && pip install -q -r requirements.txt && python -m unittest discover -s tests -t . 2>&1 | tail -3'; }
 part_companion() {  # mypy first: every function in the bot is typed (companion/mypy.ini)
   py companion 'cd companion && pip install -q -r tests/requirements.txt && mypy --cache-dir /tmp/mypy  # the repo is read-only here
-    python -m pytest -q -p no:cacheprovider tests 2>&1 | tail -3'
+    python -m pytest -q -p no:cacheprovider tests 2>&1 | tail -3
+    # chat.APP is fixed at import, so the Telegram transport runs the shared code in its own pytest
+    if [ -d tests_telegram ]; then COMPANION_APP=telegram python -m pytest -q -p no:cacheprovider tests_telegram 2>&1 | tail -3; fi'
 }
 part_image() {  # gcc for the emulator's non-dumpable preload; git for cloned worktrees; mypy for the T3 database readers
   py image 'apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends gcc libc6-dev git >/dev/null

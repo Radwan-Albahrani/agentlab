@@ -3,7 +3,7 @@ import os
 import secrets
 
 import pytest
-from bot import errands, gate, ledger, machine, outbox, publish, state, tasks
+from bot import chat, errands, gate, ledger, machine, outbox, publish, state, tasks
 from conftest import OWNER, ROUTE, agent_sends, click, receipts
 
 
@@ -155,3 +155,12 @@ def test_in_dry_run_a_reply_is_shown_and_never_sent(errand, fresh_bot, monkeypat
     assert ledger.items(t)[-1]['state'] == 'dry_run' and 'Would send to' in fresh_bot.text()
     assert not any(m['channel'] == 'D_U_SALAH' for m in fresh_bot.messages)
     assert OWNER  # the owner's DM is where it was shown
+
+
+def test_a_card_that_keeps_its_buttons_is_not_silent(errand, fresh_bot, monkeypatch):
+    t, _, followed = errand
+    agent_sends(t, {'type': 'approval', 'action': 'Give Salah access', 'details': 'x', 'reply': 'Done'})
+    monkeypatch.setattr(chat, 'update', lambda *a, **k: False)  # the app refuses the edit: it returns False
+    click(fresh_bot, 'errand_approve')
+    assert followed  # the decision itself still goes through
+    assert any("Couldn't update the card" in json.dumps(m) and m['channel'] == 'D_OWNER' for m in fresh_bot.messages)

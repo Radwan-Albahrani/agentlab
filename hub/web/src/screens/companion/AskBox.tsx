@@ -8,6 +8,7 @@ import { useAct } from '../../ui/feedback';
 import { Section } from '../../ui/page';
 import { TextArea } from '../../ui/inputs';
 import { Picker, type PickItem } from '../../ui/Picker';
+import { useChatApp } from './chatApp';
 
 const styles = stylex.create({
   // one composer: the text, then a footer with where it goes and how
@@ -88,6 +89,7 @@ const pickItems = (channels: Channel[], name: string): PickItem[] =>
 
 export function AskBox({ name, display, channels }: { name: string; display: string; channels: Channel[] }) {
   const act = useAct();
+  const app = useChatApp();
   const [draft, setDraft] = useState('');
   const [channel, setChannel] = useState('');
   const [review, setReview] = useState(true);
@@ -144,7 +146,7 @@ export function AskBox({ name, display, channels }: { name: string; display: str
       </div>
       <p {...stylex.props(styles.hint)}>
         {review
-          ? `${nice} shows you the post in your Slack DM; it goes out when you tap Post it. `
+          ? `${nice} shows you the post in ${app.dm}; it goes out when you tap Post it. `
           : 'It goes out as soon as it is ready. '}
         <kbd {...stylex.props(styles.kbd)}>Ctrl</kbd> + <kbd {...stylex.props(styles.kbd)}>Enter</kbd> sends.
       </p>

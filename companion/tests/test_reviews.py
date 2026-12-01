@@ -7,9 +7,9 @@ import stat
 import time
 
 import pytest
-from bot import asks, config, machine, outbox, projects, prompts, publish, reviews, routing, state, t3, tasks
+from bot import asks, config, machine, outbox, projects, prompts, publish, reviews, routing, slack, state, t3, tasks
 from bot.when import say
-from conftest import OWNER, ROUTE, agent_sends, ended, set_settings
+from conftest import OWNER, ROUTE, agent_sends, ended, receive, set_settings
 from reviewer import github, report
 from reviewer.github import GitHubError
 from sqlalchemy import select
@@ -286,7 +286,7 @@ def test_forks_are_not_run(gh, told, monkeypatch):
 
 
 def test_asking_in_slack_reviews_in_that_thread(gh, told):
-    routing.route(
+    receive(
         {
             'channel': 'C1',
             'ts': '50.1',
@@ -307,7 +307,7 @@ def test_a_bare_pr_link_is_a_review(gh, told):
 
 def test_review_under_a_message_that_links_a_pr(gh, told, monkeypatch):
     root = {'ts': '53.0', 'user': 'U_ALI', 'text': f'ready for eyes: https://github.com/{REPO}/pull/5923'}
-    monkeypatch.setattr(reviews.slack, 'thread_messages', lambda ch, tts, ts: [root])
+    monkeypatch.setattr(slack, 'thread_messages', lambda ch, tts, ts, since=None: [slack.thread_message(root)])
     assert reviews.from_slack('C1', '53.0', '53.1', '<@BCOMPANION> review this please')
     assert state.state['review_queue'][0]['id'] == f'{REPO}#5923'
 
@@ -617,7 +617,7 @@ def test_a_hub_run_of_three_has_one_card_a_quiet_reply_per_review_and_one_done_m
     ts = state.state['review_batch']['card']
     assert (card['channel'], card['thread_ts'], ts) == ('D_OWNER', None, '1.0')
     assert card_now(fresh_bot, ts).startswith(':mag: **Reviewing 3 pull requests** · 3 queued\n')
-    assert f'<https://github.com/{REPO}/pull/5924|#5924> PR 5924 · queued' in card_now(fresh_bot, ts)
+    assert f'[#5924](https://github.com/{REPO}/pull/5924) PR 5924 · queued' in card_now(fresh_bot, ts)
 
     reviews.tick()
     assert len(fresh_bot.messages) == 1
@@ -744,14 +744,14 @@ def test_a_question_goes_to_the_batch_thread_and_the_answer_to_its_own_review(gh
     reviews.tick()
     [question] = fresh_bot.messages[1:]
     assert question['thread_ts'] == ts and not question.get('reply_broadcast')
-    assert question['blocks'][0]['text'].startswith(f':mag: **<https://github.com/{REPO}/pull/5922|{REPO}#5922>**\n')
+    assert question['blocks'][0]['text'].startswith(f':mag: **[{REPO}#5922](https://github.com/{REPO}/pull/5922)**\n')
     assert 'Which base branch?' in question['blocks'][0]['text']
     assert card_now(fresh_bot, ts).split('\n')[1].endswith('· waiting for you')
     assert card_now(fresh_bot, ts).split('\n')[2].endswith('· reviewing')
 
     def reply(at, text):
         dm = {'channel': 'D_OWNER', 'channel_type': 'im', 'thread_ts': ts, 'ts': at, 'user': OWNER, 'text': text}
-        routing.route(dm, False)
+        receive(dm, False)
 
     reply('90.1', '2')
     assert answered == [('T1', 'dev')] and not a['question'] and machine.running(b) and not b.get('question')
@@ -840,9 +840,9 @@ def test_a_linked_author_hears_the_result_once(gh, told, fresh_bot, linked, mode
     assert logged == [('Review result for app#5922', True)] * dms  # the hub's Delivered list shows each DM
     if dms:
         assert sent[0]['blocks'][0]['text'] == (
-            f':mag: Companion reviewed your pull request <https://github.com/{REPO}/pull/5922|app#5922>: '
+            f':mag: Companion reviewed your pull request [app#5922](https://github.com/{REPO}/pull/5922): '
             'changes requested · 2 new findings (1 blocking) · 1 earlier blocking finding still open'
-            ' — <https://github.com/review/1|see the review>'
+            ' — [see the review](https://github.com/review/1)'
         )
 
 
@@ -885,7 +885,7 @@ def test_reviews_stopped_by_the_usage_limit_pause_on_a_short_calm_card(gh, told,
     resumes = say(a['paused']['resumes_at'], 'near')
     assert head == f':mag: **Reviewing 3 pull requests** · 1 done · 2 paused until {resumes}'
     assert [line.split(' · ', 1)[1] for line in lines] == ['paused', 'paused', 'approved']
-    assert lines[0].startswith(':double_vertical_bar: <') and 'resets' not in md
+    assert lines[0].startswith(':double_vertical_bar: [#5922](') and 'resets' not in md
     told_once = [m for m in fresh_bot.messages if m['text'] == 'Paused for the usage limit']
     assert len(told_once) == 1 and told_once[0]['thread_ts'] == ts
     assert f'reviews resume at {resumes}' in told_once[0]['blocks'][0]['text']
@@ -898,7 +898,7 @@ def test_finished_lines_say_their_counts_and_wait_for_the_running_ones():
     e = {'id': f'{REPO}#6129', 'url': 'https://x/6129', 'title': 'A title that goes on for well over forty characters'}
     assert (
         reviews._line(dict(e, task='k', state='reviewing'))
-        == ':arrows_counterclockwise: <https://x/6129|#6129> A title that goes on for well over… · reviewing'
+        == ':arrows_counterclockwise: [#6129](https://x/6129) A title that goes on for well over… · reviewing'
     )
     approved = dict(e, state='approved', counts={'findings': 2, 'blocking': 0, 'open': 0, 'open_blocking': 0, 'qa': ''})
     assert reviews._line(approved).endswith('· approved · 2 findings')
@@ -957,7 +957,7 @@ def their_dm(monkeypatch):
 
 def test_a_colleague_dms_a_pr_link_and_hears_the_result_in_their_thread(gh, told, fresh_bot, their_dm):
     set_settings({'github_people': [{'github': 'sam-albahrani', 'slack': 'U_SALAH'}]})
-    routing.route(colleague_dm('70.1', f'hey can you look at this? https://github.com/{REPO}/pull/5922'), False)
+    receive(colleague_dm('70.1', f'hey can you look at this? https://github.com/{REPO}/pull/5922'), False)
     ack = next(m for m in fresh_bot.messages if m['channel'] == 'D_SALAHBOT')
     assert (ack['channel'], ack['thread_ts']) == ('D_SALAHBOT', '70.1')
     assert 'On it: reviewing' in ack['blocks'][0]['text']
@@ -986,7 +986,7 @@ def test_a_colleague_dms_a_pr_link_and_hears_the_result_in_their_thread(gh, told
 
 
 def test_a_colleagues_failed_review_says_so_without_the_details(gh, told, fresh_bot, their_dm):
-    routing.route(colleague_dm('71.1', f'https://github.com/{REPO}/pull/5922'), False)
+    receive(colleague_dm('71.1', f'https://github.com/{REPO}/pull/5922'), False)
     reviews.tick()
     review(5922)['latest'] = 'Internal: the token in /secrets broke'
     ended(review(5922), 'failed')
@@ -997,7 +997,7 @@ def test_a_colleagues_failed_review_says_so_without_the_details(gh, told, fresh_
 
 def test_a_colleague_can_queue_all_their_reviews(gh, told, fresh_bot, their_dm):
     for n in (5922, 5923, 5924, 5925):
-        routing.route(colleague_dm(f'72.{n}', f'review https://github.com/{REPO}/pull/{n}'), False)
+        receive(colleague_dm(f'72.{n}', f'review https://github.com/{REPO}/pull/{n}'), False)
     assert [q['number'] for q in state.state['review_queue']] == [5922, 5923, 5924, 5925]
     assert not [m for m in fresh_bot.messages if 'Not reviewing' in m['text']]
 
@@ -1005,13 +1005,13 @@ def test_a_colleague_can_queue_all_their_reviews(gh, told, fresh_bot, their_dm):
 @pytest.mark.parametrize('settings', [{'review_requests': 'off'}, {'review_requests': 'access'}, {'mode': 'owner'}])
 def test_who_can_ask_for_reviews_is_the_owners_choice(gh, told, fresh_bot, their_dm, settings):
     set_settings(settings)
-    routing.route(colleague_dm('73.1', f'https://github.com/{REPO}/pull/5922'), False)
+    receive(colleague_dm('73.1', f'https://github.com/{REPO}/pull/5922'), False)
     assert not state.state.get('review_queue')
     assert fresh_bot.messages[-1]['text'] == f'Hi <@U_SALAH>, I only take tasks from <@{OWNER}>.'
 
 
 def test_a_colleague_without_a_link_hears_they_can_ask_for_a_review(gh, told, fresh_bot, their_dm):
-    routing.route(colleague_dm('74.1', 'can you fix the login page?'), False)
+    receive(colleague_dm('74.1', 'can you fix the login page?'), False)
     assert 'but I can review a pull request: send me its GitHub link' in fresh_bot.messages[-1]['text']
     assert not state.state.get('review_queue')
 
@@ -1020,7 +1020,7 @@ def test_someone_with_access_still_gives_tasks_that_mention_a_pr(gh, told, fresh
     set_settings({'access': ['U_SALAH']})
     calls = []
     monkeypatch.setattr(tasks, 'start', lambda *a, **kw: calls.append(a))
-    routing.route(colleague_dm('75.1', f'fix the failing test in https://github.com/{REPO}/pull/5922'), False)
+    receive(colleague_dm('75.1', f'fix the failing test in https://github.com/{REPO}/pull/5922'), False)
     assert calls and not state.state.get('review_queue')
 
 
@@ -1033,20 +1033,20 @@ def test_someone_with_access_pasting_pr_links_gets_a_review_of_each(gh, told, fr
     set_settings({'access': ['U_SALAH']})
     calls = []
     monkeypatch.setattr(tasks, 'start', lambda *a, **kw: calls.append(a))
-    routing.route(colleague_dm('79.1', slack_links(5922, 5923, 5922)), False)
+    receive(colleague_dm('79.1', slack_links(5922, 5923, 5922)), False)
     assert not calls and [q['number'] for q in state.state['review_queue']] == [5922, 5923]
     ours = [m['text'] for m in fresh_bot.messages if m['channel'] == 'D_SALAHBOT']
     assert ours == ['Reviewing app#5922', 'Reviewing app#5923']
 
 
 def test_a_colleague_pasting_a_long_list_gets_every_pr_queued(gh, told, fresh_bot, their_dm):
-    routing.route(colleague_dm('79.2', slack_links(*range(5922, 5929))), False)
+    receive(colleague_dm('79.2', slack_links(*range(5922, 5929))), False)
     assert [q['number'] for q in state.state['review_queue']] == list(range(5922, 5929))
 
 
 def test_prs_in_a_list_that_cannot_be_reviewed_are_named_in_one_reply(gh, told, fresh_bot, their_dm):
     other = '\n<https://github.com/other/repo/pull/1|github.com/other/repo/pull/1>'
-    routing.route(colleague_dm('79.4', slack_links(5922) + other), False)
+    receive(colleague_dm('79.4', slack_links(5922) + other), False)
     assert [q['number'] for q in state.state['review_queue']] == [5922]
     said = fresh_bot.messages[-1]['blocks'][0]['text']
     assert said.startswith(":warning: Not reviewing:\n- repo#1: I can't see other/repo")
@@ -1058,7 +1058,7 @@ def test_a_list_sent_through_an_ai_app_is_still_a_review(gh, told, fresh_bot, th
     calls = []
     monkeypatch.setattr(tasks, 'start', lambda *a, **kw: calls.append(a))
     http = slack_links(5922, 5923).replace('<https://', '<http://')
-    routing.route(colleague_dm('79.5', slack_links(5922, 5923) + ' *Sent using* <@U0CLAUDE1>\n' + http), False)
+    receive(colleague_dm('79.5', slack_links(5922, 5923) + ' *Sent using* <@U0CLAUDE1>\n' + http), False)
     assert not calls and [q['number'] for q in state.state['review_queue']] == [5922, 5923]
 
 
@@ -1206,13 +1206,13 @@ def status_line(bot, msg):
 
 def test_a_colleague_asking_for_a_review_already_going_follows_it(gh, told, fresh_bot, their_dm):
     task = started(gh, told)
-    routing.route(colleague_dm('76.1', f'https://github.com/{REPO}/pull/5922'), False)
+    receive(colleague_dm('76.1', f'https://github.com/{REPO}/pull/5922'), False)
     ack = fresh_bot.messages[-1]
     assert 'Already on it' in ack['blocks'][0]['text'] and not state.state['review_queue']
     assert status_line(fresh_bot, ack).startswith(':arrows_counterclockwise: Reviewing')
     assert '· for Salah' in card_now(fresh_bot, state.state['review_batch']['card'])
-    routing.route(colleague_dm('76.2', f'https://github.com/{REPO}/pull/5922', user='U_ALI'), False)
-    routing.route(colleague_dm('76.3', f'https://github.com/{REPO}/pull/5922'), False)
+    receive(colleague_dm('76.2', f'https://github.com/{REPO}/pull/5922', user='U_ALI'), False)
+    receive(colleague_dm('76.3', f'https://github.com/{REPO}/pull/5922'), False)
     assert 'Still on it' in fresh_bot.messages[-1]['blocks'][0]['text']
     finish(task, CLEAN)
     results = [m['channel'] for m in fresh_bot.messages if m['text'] == 'Review of app#5922: approved']
@@ -1225,7 +1225,7 @@ def test_a_queued_colleague_sees_how_many_are_ahead(gh, told, fresh_bot, their_d
     for n in (5922, 5923):
         reviews.request(REPO, n)
     reviews.tick()
-    routing.route(colleague_dm('77.1', f'https://github.com/{REPO}/pull/5924'), False)
+    receive(colleague_dm('77.1', f'https://github.com/{REPO}/pull/5924'), False)
     ack = fresh_bot.messages[-1]
     assert status_line(fresh_bot, ack) == ':hourglass_flowing_sand: Queued · 1 ahead'
     finish(review(5922), CLEAN)
@@ -1250,12 +1250,12 @@ def test_a_dm_missed_while_it_could_not_see_it_is_replayed_once(gh, told, fresh_
 
 
 def test_the_hub_says_who_asked_for_a_review(gh, told, fresh_bot, their_dm):
-    routing.route(colleague_dm('78.1', f'https://github.com/{REPO}/pull/5922'), False)
+    receive(colleague_dm('78.1', f'https://github.com/{REPO}/pull/5922'), False)
     reviews.tick()
     task = review(5922)
     k = next(k for k, t in state.state['tasks'].items() if t is task)
     assert publish.card(k, task)['requester'] == 'Salah'
-    routing.route(colleague_dm('78.2', f'https://github.com/{REPO}/pull/5922', user='U_ALI'), False)
+    receive(colleague_dm('78.2', f'https://github.com/{REPO}/pull/5922', user='U_ALI'), False)
     assert publish.card(k, task)['requester'] == 'Salah, Ali'
     other = started(gh, told, 5923)
     k2 = next(k for k, t in state.state['tasks'].items() if t is other)
@@ -1263,7 +1263,7 @@ def test_the_hub_says_who_asked_for_a_review(gh, told, fresh_bot, their_dm):
 
 
 def test_a_review_waits_in_the_queue_while_the_agent_restarts(gh, told, fresh_bot, their_dm, monkeypatch):
-    routing.route(colleague_dm('76.1', f'review https://github.com/{REPO}/pull/5922'), False)
+    receive(colleague_dm('76.1', f'review https://github.com/{REPO}/pull/5922'), False)
     monkeypatch.setattr(t3, 'agent_up', lambda: False)
     reviews.tick()
     assert [q['number'] for q in state.state['review_queue']] == [5922]

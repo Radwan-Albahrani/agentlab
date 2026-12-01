@@ -1,8 +1,8 @@
 import json
 
 import pytest
-from bot import errands, requests, routing, t3
-from conftest import OWNER, set_settings
+from bot import errands, requests, t3
+from conftest import OWNER, receive, set_settings
 
 
 @pytest.fixture
@@ -15,7 +15,7 @@ def team(monkeypatch):
 
 def ask(monkeypatch, verdict, ts='200.1'):
     monkeypatch.setattr(t3, 'triage', lambda prompt: verdict)
-    routing.route({'channel': 'C2', 'ts': ts, 'user': 'U_SALAH', 'text': f'<@{OWNER}> can you help?'}, False)
+    receive({'channel': 'C2', 'ts': ts, 'user': 'U_SALAH', 'text': f'<@{OWNER}> can you help?'}, False)
     for p in requests._pending.values():
         p['last'] = 0  # skip REQ_SETTLE
     requests.pending_tick()
@@ -46,5 +46,5 @@ def test_broken_triage_tells_the_owner_instead_of_dropping_it(monkeypatch, team,
 def test_the_owners_own_bare_tag_still_runs_as_an_errand(monkeypatch, team):
     tagged = []
     monkeypatch.setattr(requests, 'owner_tagged', lambda ev: tagged.append(ev['ts']))
-    routing.route({'channel': 'C1', 'thread_ts': '100.1', 'ts': '300.1', 'user': OWNER, 'text': '<@BCOMPANION>'}, True)
+    receive({'channel': 'C1', 'thread_ts': '100.1', 'ts': '300.1', 'user': OWNER, 'text': '<@BCOMPANION>'}, True)
     assert tagged == ['300.1']

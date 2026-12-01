@@ -7,7 +7,7 @@ import { NowBoard } from '../app/NowBoard';
 import { Screen } from '../app/Screen';
 import { StackBlock } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
-import { STATE_PILL } from '../lib/companion';
+import { statePill } from '../lib/companion';
 import { gb, pct, plural } from '../lib/format';
 import { media, space } from '../theme/tokens.stylex';
 import { Devices } from './accounts/Devices';
@@ -127,7 +127,7 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
             {d.companions.length ? (
               <Stack>
                 {d.companions.map((c) => {
-                  const [label, tone] = STATE_PILL[c.state] ?? ['Unknown', 'bad'];
+                  const [label, tone] = statePill(c.state, c.app);
                   return (
                     <AgentLinkCard key={c.name} profile={name} to={`/agents/${name}/${c.name}`}>
                       <CompanionAvatar profile={name} />

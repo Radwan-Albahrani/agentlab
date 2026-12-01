@@ -7,19 +7,16 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from slack_bolt import Ack
 from tables import PollRow
 
-from . import slack
+from . import chat
 from .config import COMP, OWNER, log
 from .fsm import POLL
-from .shapes import Poll, PollSpec, Post, Task
-from .slack import Json
+from .shapes import Action, Button, Json, Poll, PollSpec, Post, Task
 from .state import lock, save, state
 from .when import say
 
 BAR = 10  # characters of the longest bar
-AVATARS = 9  # Slack context rows hold max 10 elements: pictures + one names element
 
 
 def describe(poll: PollSpec | Poll) -> str:
@@ -57,44 +54,70 @@ def who(poll: Poll, i: int) -> list[str]:
 def voter(poll: Poll, u: str) -> str:
     """A voter's name, marked when the owner added the vote."""
     by = poll.get('added_by', {}).get(u)
-    return slack.name(u) + (f' (added by {slack.name(by)})' if by else '')
+    return chat.name(u) + (f' (added by {chat.name(by)})' if by else '')
 
 
-def _voters_line(poll: Poll, people: list[str]) -> Json:
-    """Context row under an option: up to AVATARS pictures, then the names."""
-    pics = [
-        {'type': 'image', 'image_url': slack.avatar(u), 'alt_text': slack.name(u)} for u in people if slack.avatar(u)
-    ][:AVATARS]
-    names = ', '.join(voter(poll, u) for u in people)
-    return {'type': 'context', 'elements': [*pics, {'type': 'mrkdwn', 'text': names[:2900]}]}
+Row = tuple[str, list[tuple[str, str]], str]  # an option's line, its voters' (name, avatar URL), their names
 
 
-def _blocks(poll: Poll) -> list[Json]:
+def _parts(poll: Poll) -> tuple[str, list[Row], str, list[Button]]:
+    """The poll message: (intro, a row per option, the note, the vote buttons while open)."""
     n = counts(poll)
     top = max(n) or 1
     state_ = f'closes {say(poll["closes"], "day")}' if POLL.is_(poll.get('state'), 'open') else 'closed'
     intro = (poll['text'] + '\n\n' if poll['text'] else '') + f':bar_chart: **{poll["question"]}** · {state_}'
-    b = slack.blocks(intro) or []
+    rows: list[Row] = []
     for i, (o, c) in enumerate(zip(poll['options'], n, strict=True)):
-        b += slack.blocks(f'**{o}**  `{"█" * round(BAR * c / top) or "·"}` {c} vote{"s" if c != 1 else ""}') or []
-        if c:
-            b.append(_voters_line(poll, who(poll, i)))
+        people = who(poll, i) if c else []
+        rows.append(
+            (
+                f'**{o}**  `{"█" * round(BAR * c / top) or "·"}` {c} vote{"s" if c != 1 else ""}',
+                [(chat.name(u), chat.avatar(u)) for u in people],
+                ', '.join(voter(poll, u) for u in people),
+            )
+        )
     how = (
         'pick as many as you like, press one again to take it back'
         if poll.get('multiple')
         else 'press your choice again to take your vote back'
     )
-    b += (
-        slack.blocks(
-            None, f'{_people(voters(poll))} voted' + (f' · {how}' if POLL.is_(poll.get('state'), 'open') else '')
-        )
-        or []
+    note = f'{_people(voters(poll))} voted' + (f' · {how}' if POLL.is_(poll.get('state'), 'open') else '')
+    buttons: list[Button] = (
+        [(f'poll_vote_{i}', o, f'{poll["id"]}:{i}', None) for i, o in enumerate(poll['options'])]
+        if POLL.is_(poll.get('state'), 'open')
+        else []
     )
-    if POLL.is_(poll.get('state'), 'open'):
-        b.append(
-            slack.buttons(*((f'poll_vote_{i}', o, f'{poll["id"]}:{i}', None) for i, o in enumerate(poll['options'])))
-        )
-    return b
+    return intro, rows, note, buttons
+
+
+def _blocks(poll: Poll) -> list[Json] | None:
+    """The poll as Slack shows it (each option's voters with their pictures), or None on other apps."""
+    sm = chat.slack_module()
+    return sm.poll_blocks(*_parts(poll)) if sm else None
+
+
+def _md(poll: Poll) -> str:
+    """The poll as Markdown: the intro, then each option with its voters."""
+    intro, rows, _, _ = _parts(poll)
+    return '\n\n'.join([intro, *(line + (f'\n_{names}_' if names else '') for line, _, names in rows)])
+
+
+def _show(poll: Poll) -> str | None:
+    """Post the poll (no ts yet) or bring its message up to date; its ts."""
+    sm, blocks = chat.slack_module(), _blocks(poll)
+    if sm and blocks is not None:
+        if poll.get('ts'):
+            sm.update_blocks(poll['channel'], poll['ts'], poll['question'], blocks)
+            return poll['ts']
+        return str(sm.post_blocks(poll['channel'], poll['question'], blocks))
+    _, _, note, buttons = _parts(poll)
+    if poll.get('ts'):
+        chat.update(poll['channel'], poll['ts'], poll['question'], md=_md(poll), note=note, buttons=buttons or None)
+        return poll['ts']
+    ts = chat.post(poll['channel'], None, poll['question'], md=_md(poll), note=note, buttons=buttons or None)
+    if not ts:
+        raise RuntimeError(chat.last_error() or f'{chat.APP} refused the poll')
+    return ts
 
 
 def start(post: Post, task_key: str) -> Poll:
@@ -108,9 +131,7 @@ def start(post: Post, task_key: str) -> Poll:
         'state': 'open',
         'task': task_key,
     }
-    poll['ts'] = slack.app.client.chat_postMessage(
-        channel=poll['channel'], text=poll['question'], blocks=_blocks(poll), unfurl_links=False
-    )['ts']
+    poll['ts'] = _show(poll) or ''
     with lock:
         state['polls'][poll['id']] = poll
     save()
@@ -119,7 +140,7 @@ def start(post: Post, task_key: str) -> Poll:
 
 
 def _refresh(poll: Poll) -> None:
-    slack.app.client.chat_update(channel=poll['channel'], ts=poll['ts'], text=poll['question'], blocks=_blocks(poll))
+    _show(poll)
 
 
 def vote(poll: Poll, user: str, i: int) -> None:
@@ -159,7 +180,7 @@ def for_prompt(channel: str = '', thread_ts: str = '') -> str:
 def _thread_for(poll: Poll) -> tuple[str, str | None]:
     """The poll's task thread, else the owner's DM."""
     task = state['tasks'].get(poll['task'])
-    return (task['channel'], task['thread_ts']) if task else (slack.dm_owner(), None)
+    return (task['channel'], task['thread_ts']) if task else (chat.dm_owner(), None)
 
 
 def change(c: Mapping[str, Any], task: Task | None = None) -> str:
@@ -173,7 +194,7 @@ def change(c: Mapping[str, Any], task: Task | None = None) -> str:
         close(poll, by=OWNER)
         return ''
     if not POLL.is_(poll.get('state'), 'open'):
-        slack.post(ch, tts, 'Poll not changed', md=':warning: That poll is already closed.')
+        chat.post(ch, tts, 'Poll not changed', md=':warning: That poll is already closed.')
         return 'that poll is already closed'
     closes: float | None = None
     if c.get('closes'):
@@ -186,7 +207,7 @@ def change(c: Mapping[str, Any], task: Task | None = None) -> str:
         except ValueError:
             closes = 0
         if closes <= time.time():
-            slack.post(ch, tts, 'Poll not changed', md=':warning: The new closing time must be in the future.')
+            chat.post(ch, tts, 'Poll not changed', md=':warning: The new closing time must be in the future.')
             return 'the new closing time must be in the future'
     done: list[str] = []
     if 'multiple' in c and bool(c['multiple']) != bool(poll.get('multiple')):
@@ -209,17 +230,17 @@ def change(c: Mapping[str, Any], task: Task | None = None) -> str:
     if c.get('vote'):
         line, ok = _vote_for(poll, c['vote'])
         if not ok:
-            slack.post(ch, tts, 'Vote not added', md=f':warning: {line}')
+            chat.post(ch, tts, 'Vote not added', md=f':warning: {line}')
             return line
         done.append(line)
     if not done:
-        slack.note_only(ch, tts, f':bar_chart: "{poll["question"]}" already is like that; nothing changed.')
+        chat.note_only(ch, tts, f':bar_chart: "{poll["question"]}" already is like that; nothing changed.')
         return ''
     save()
     _refresh(poll)
-    where = '#' + (slack.channel_name(poll['channel']) or poll['channel'])
+    where = '#' + (chat.channel_name(poll['channel']) or poll['channel'])
     line = f':bar_chart: Poll in {where} updated: ' + '; '.join(done) + ('' if task else ' (from the hub)')
-    slack.note_only(ch, tts, line)
+    chat.note_only(ch, tts, line)
     COMP.event('settings', f'Poll changed: {" and ".join(done)}', task=poll['task'], to=where, detail=poll['question'])
     log('poll changed', poll['id'], done)
     return ''
@@ -227,10 +248,10 @@ def change(c: Mapping[str, Any], task: Task | None = None) -> str:
 
 def _vote_for(poll: Poll, v: Json) -> tuple[str, bool]:
     """Owner adds/removes someone's vote -> (line, ok); the person is looked up by name, never an agent-given id."""
-    uid, problem = slack.find_user(str(v.get('for') or ''))
+    uid, problem = chat.find_user(str(v.get('for') or ''))
     if not uid:
         return problem, False
-    who_ = slack.name(uid)
+    who_ = chat.name(uid)
     if v.get('remove'):
         poll['votes'].pop(uid, None)
         poll.get('added_by', {}).pop(uid, None)
@@ -281,18 +302,14 @@ def close(poll: Poll, by: str = '') -> None:
     save()
     _refresh(poll)
     text = result(poll)
-    slack.app.client.chat_postMessage(
-        channel=poll['channel'],
-        thread_ts=poll['ts'],
-        reply_broadcast=True,
-        text=re.sub(r'[*_:]', '', text.split('\n')[0]),
-        blocks=slack.blocks(text),
+    chat.post(
+        poll['channel'], poll['ts'], re.sub(r'[*_:]', '', text.split('\n')[0]), md=text, broadcast=True, previews=True
     )
-    where = '#' + (slack.channel_name(poll['channel']) or poll['channel'])
+    where = '#' + (chat.channel_name(poll['channel']) or poll['channel'])
     task = state['tasks'].get(poll['task'])
     line = f':bar_chart: Poll closed in {where}' + (' by you' if by else '') + ': ' + text.split('\n')[0]
     if task:
-        slack.note_only(task['channel'], task['thread_ts'], line)
+        chat.note_only(task['channel'], task['thread_ts'], line)
         task['closed'] = line
     COMP.event('sent', f'Poll result in {where}', task=poll['task'], to=where, detail=text)
     log('poll closed', poll['id'])
@@ -309,14 +326,14 @@ def card(poll: Poll) -> PollRow:
         'closes': poll['closes'],
         'closed': poll.get('closed'),
         'question': poll['question'],
-        'channel': '#' + (slack.channel_name(poll['channel']) or poll['channel']),
-        'link': slack.link(poll['channel'], poll['ts']),
+        'channel': '#' + (chat.channel_name(poll['channel']) or poll['channel']),
+        'link': chat.link(poll['channel'], poll['ts']),
         'multiple': bool(poll.get('multiple')),
         'options': [
             {
                 'label': o,
                 'votes': c,
-                'voters': [{'name': voter(poll, u), 'avatar': slack.avatar(u)} for u in who(poll, i)],
+                'voters': [{'name': voter(poll, u), 'avatar': chat.avatar(u)} for u in who(poll, i)],
             }
             for i, (o, c) in enumerate(zip(poll['options'], n, strict=True))
         ],
@@ -335,23 +352,21 @@ def tick() -> None:
             close(poll)
 
 
-@slack.app.action(re.compile(r'^poll_vote_\d+$'))
-def on_vote(ack: Ack, body: Json) -> None:
-    ack()
-    pid, _, i = body['actions'][0]['value'].rpartition(':')
+@chat.on_action(re.compile(r'^poll_vote_\d+$'))
+def on_vote(a: Action) -> None:
+    pid, _, i = a['value'].rpartition(':')
     with lock:
         poll = state['polls'].get(pid)
         if poll:
-            vote(poll, body['user']['id'], int(i))
+            vote(poll, a['user'], int(i))
 
 
-@slack.app.action('poll_close')
-def on_close(ack: Ack, body: Json) -> None:
-    ack()
-    if body['user']['id'] != OWNER:
+@chat.on_action('poll_close')
+def on_close(a: Action) -> None:
+    if a['user'] != OWNER:
         return
     with lock:
-        poll = state['polls'].get(body['actions'][0]['value'])
+        poll = state['polls'].get(a['value'])
         if poll and POLL.is_(poll.get('state'), 'open'):
             close(poll, by=OWNER)
-            slack.update(body['channel']['id'], body['container']['message_ts'], 'Poll closed', note='Poll closed.')
+            chat.update(a['channel'], a['ts'], 'Poll closed', note='Poll closed.')

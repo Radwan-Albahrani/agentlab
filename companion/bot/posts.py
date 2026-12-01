@@ -3,7 +3,7 @@ owner unless they go to the task's own channel or review is off. Each preview ca
 
 from datetime import datetime
 
-from . import attachments, cases, errands, ledger, machine, polls, slack
+from . import attachments, cases, chat, errands, ledger, machine, polls
 from .config import COMP, NAME, log
 from .shapes import Item, Json, PollSpec, Post, Task
 from .state import key_of
@@ -15,7 +15,7 @@ MAX_PEOPLE = 10
 
 
 def in_channel(task: Task) -> bool:
-    return not task['channel'].startswith('D')
+    return not chat.is_dm(task['channel'])
 
 
 def _direct(names: list[str], text: str, poll: Json | None, files: bool = False) -> tuple[Post | None, str]:
@@ -26,7 +26,7 @@ def _direct(names: list[str], text: str, poll: Json | None, files: bool = False)
         return None, f'that is more than {MAX_PEOPLE} people; post it in a channel instead'
     ids: list[str] = []
     for n in names:
-        uid, problem = slack.find_user(n)
+        uid, problem = chat.find_user(n)
         if problem or uid is None:
             return None, problem or f'no one is called {n}'
         ids.append(uid)
@@ -37,15 +37,15 @@ def _direct(names: list[str], text: str, poll: Json | None, files: bool = False)
 
 
 def where(post: Post, md: bool = False) -> str:
-    """'#general', or 'Ali by DM' ('<@U…> by DM' in markdown)."""
+    """'#general', or 'Ali by DM' (mentions and a channel link in markdown)."""
     if 'edit' in post:
         return post['where']
     if post.get('to'):
-        people = [f'<@{u}>' if md else slack.name(u) for u in post['to']]
+        people = [chat.mention(u) if md else chat.name(u) for u in post['to']]
         return ', '.join(people) + ' by DM'
     if post.get('thread'):
         return 'the thread'
-    return f'<#{post["channel"]}>' if md else '#' + (slack.channel_name(post['channel']) or post['channel'])
+    return chat.channel_ref(post['channel']) if md else '#' + (chat.channel_name(post['channel']) or post['channel'])
 
 
 def parse(p: Json, default: str = '') -> tuple[Post | None, str]:
@@ -62,14 +62,15 @@ def parse(p: Json, default: str = '') -> tuple[Post | None, str]:
 def _to_channel(
     channel: str, text: str, raw_poll: Json | None, default: str = '', files: bool = False
 ) -> tuple[Post | None, str]:
-    known = slack.channels()
+    known = chat.channels()
     names = {c['name']: c['id'] for c in known}
     ch = channel.strip().lstrip('#') or default
     ch = names.get(ch, ch)
     if not ch:
         return None, 'it names no channel'
     if ch not in {c['id'] for c in known if c['member']}:
-        return None, f'I am not in <#{ch}>. Invite me there with `/invite @{NAME}`, then reply here to try again'
+        how = f'Invite me there with `/invite @{NAME}`' if chat.slack_module() else 'Add me to that group'
+        return None, f'I am not in {chat.channel_ref(ch)}. {how}, then reply here to try again'
     post: Post = {'channel': ch, 'text': text.strip()[:3000]}
     if raw_poll and files:
         return None, "a poll can't carry files: send them in a message of their own"
@@ -163,31 +164,33 @@ def offer(task: Task, it: Item) -> None:
     if held := attachments.held(it):
         md += f'\n:no_entry: Held back: {held}'
     if machine.party(task)['kind'] != 'owner':
-        md += f'\n\nAsked by **{slack.name(machine.party(task)["user"])}**'
+        md += f'\n\nAsked by **{chat.name(machine.party(task)["user"])}**'
     at, at_thread = cases.owner_place(task)
     edit = bool(post.get('edit'))
-    ts = slack.app.client.chat_postMessage(
-        channel=at,
-        thread_ts=at_thread,
-        text='Edit this?' if edit else 'Post this?',
-        blocks=[
-            *(slack.blocks(md, 'Nothing has been changed yet.' if edit else 'Nothing has been posted yet.') or []),
-            slack.buttons(
-                (
-                    'post_send',
-                    'Edit it' if edit else 'Send it' if post.get('to') else 'Post it',
-                    key_of(task),
-                    'primary',
-                ),
-                (
-                    'post_skip',
-                    "Don't edit" if edit else "Don't send" if post.get('to') else "Don't post",
-                    key_of(task),
-                    None,
-                ),
+    ts = chat.post(
+        at,
+        at_thread,
+        'Edit this?' if edit else 'Post this?',
+        md=md,
+        note='Nothing has been changed yet.' if edit else 'Nothing has been posted yet.',
+        buttons=[
+            (
+                'post_send',
+                'Edit it' if edit else 'Send it' if post.get('to') else 'Post it',
+                key_of(task),
+                'primary',
+            ),
+            (
+                'post_skip',
+                "Don't edit" if edit else "Don't send" if post.get('to') else "Don't post",
+                key_of(task),
+                None,
             ),
         ],
-    )['ts']
+        previews=True,
+    )
+    if not ts:
+        raise RuntimeError(chat.last_error() or f'{chat.APP} refused the preview')
     ledger.move(task, it, 'awaiting_owner', card={'ch': at, 'ts': ts}, md=md)
     what = f'an edit of your message {post["where"]}' if edit else f'a message for {where(post)}'
     COMP.event('approval', f'Asked you to check {what}', task=key_of(task))
@@ -204,7 +207,7 @@ def decide(task: Task, k: str, send_it: bool, card: str) -> None:
         if post.get('edit')
         else (':white_check_mark: Posting' if send_it else ':no_entry_sign: Not posted')
     ) + f' at {say()}'
-    slack.app.client.chat_update(channel=it['card']['ch'], ts=card, text=line, blocks=slack.blocks(it['md'], line))
+    errands.update_card(task, it, card, line, line)
     if send_it:
         ledger.move(task, it, 'approved')
         send(task, it)
@@ -214,7 +217,7 @@ def decide(task: Task, k: str, send_it: bool, card: str) -> None:
 
 
 def send(task: Task, it: Item) -> None:
-    """An approved post or edit, out to Slack: sent or failed."""
+    """An approved post or edit, out to the chat app: sent or failed."""
     post = it['post']
     if post.get('edit'):
         _apply_edit(task, it, post)
@@ -231,15 +234,15 @@ def send(task: Task, it: Item) -> None:
             task['poll'], ts = poll['id'], poll['ts']
         else:
             for to in post.get('to') or [post['channel']]:
-                dest_id = slack.app.client.conversations_open(users=to)['channel']['id'] if post.get('to') else to
+                dest_id = chat.open_dm(to) if post.get('to') else to
                 places.append((dest_id, None))
                 if post['text']:
-                    ts = slack.app.client.chat_postMessage(
-                        channel=dest_id,
-                        text=first_sentence(post['text'], 200),
-                        blocks=slack.blocks(post['text']),
-                        unfurl_links=False,
-                    )['ts']
+                    sent_ts = chat.post(
+                        dest_id, None, first_sentence(post['text'], 200), md=post['text'], previews=True
+                    )
+                    if not sent_ts:
+                        raise RuntimeError(chat.last_error() or f'{chat.APP} refused the message')
+                    ts = sent_ts
                     at.append((dest_id, ts))
     except Exception as e:
         log('post failed:', e)
@@ -247,31 +250,24 @@ def send(task: Task, it: Item) -> None:
         return
     if files:
         attachments.upload(it, places)
-    link = slack.permalink(post['channel'], ts) if ts and not post.get('to') else None
+    link = chat.permalink(post['channel'], ts) if ts and not post.get('to') else None
     what = 'Poll' if post.get('poll') else 'Message'
     sent = f'sent to {dest}' if post.get('to') else f'posted in {dest}'
     if it.get('attachments'):
         sent += f' · files: {attachments.summary(it)}'
-    line = f':white_check_mark: {what} {sent}' + (f' · <{link}|open>' if link else '')
+    line = f':white_check_mark: {what} {sent}' + (f' · [open]({link})' if link else '')
     if post.get('poll'):
         line += f' · closes {say(post["poll"]["closes"], "day")}'
-        dm, dm_thread = (slack.dm_owner(), None) if in_channel(task) else cases.owner_place(task)
-        slack.app.client.chat_postMessage(  # the close button: the owner's only
-            channel=dm,
-            thread_ts=dm_thread,
-            text=f'Poll in {dest}',
-            blocks=[
-                *(
-                    slack.blocks(
-                        None,
-                        f':bar_chart: {post["poll"]["question"]} · in {dest}' + (f' · <{link}|open>' if link else ''),
-                    )
-                    or []
-                ),
-                slack.buttons(('poll_close', 'Close the poll now', task['poll'], None)),
-            ],
+        dm, dm_thread = (chat.dm_owner(), None) if in_channel(task) else cases.owner_place(task)
+        chat.post(  # the close button: the owner's only
+            dm,
+            dm_thread,
+            f'Poll in {dest}',
+            note=f':bar_chart: {post["poll"]["question"]} · in {dest}' + (f' · [open]({link})' if link else ''),
+            buttons=[('poll_close', 'Close the poll now', task['poll'], None)],
+            previews=True,
         )
-    slack.note_only(*cases.owner_place(task), line)
+    chat.note_only(*cases.owner_place(task), line)
     ledger.move(
         task, it, 'sent', where=f'to {dest}' if post.get('to') else f'in {dest}', msgs=at or None, note=f'{what} {sent}'
     )
@@ -284,9 +280,8 @@ def _apply_edit(task: Task, it: Item, post: Post) -> None:
     """Change a message this task sent, everywhere it went."""
     try:
         for at, ts in post['msgs']:
-            slack.app.client.chat_update(
-                channel=at, ts=ts, text=first_sentence(post['text'], 200), blocks=slack.blocks(post['text'])
-            )
+            if not chat.update(at, ts, first_sentence(post['text'], 200), md=post['text']):
+                raise RuntimeError(chat.last_error() or f'{chat.APP} refused the edit')
     except Exception as e:
         log('edit failed:', e)
         ledger.move(task, it, 'failed', note=f"couldn't edit the message {post['where']}: {str(e)[:200]}")
@@ -294,14 +289,14 @@ def _apply_edit(task: Task, it: Item, post: Post) -> None:
     if edited := ledger.get(task, post['edit']):  # _edit found it
         edited['text'] = post['text']
     at, ts = post['msgs'][0]
-    link = None if at.startswith('D') else slack.permalink(at, ts)
-    slack.note_only(
+    link = None if chat.is_dm(at) else chat.permalink(at, ts)
+    chat.note_only(
         *cases.owner_place(task),
-        f':pencil2: Edited the message {post["where"]}' + (f' · <{link}|open>' if link else ''),
+        f':pencil2: Edited the message {post["where"]}' + (f' · [open]({link})' if link else ''),
     )
     ledger.move(task, it, 'sent', where=post['where'])
     COMP.event('sent', f'Message edited {post["where"]}', task=key_of(task), to=post['where'], detail=post['text'])
 
 
-slack.app.action('post_send')(errands.owner_action(lambda t, k, ts: decide(t, k, True, ts), card=True))
-slack.app.action('post_skip')(errands.owner_action(lambda t, k, ts: decide(t, k, False, ts), card=True))
+chat.on_action('post_send', errands.owner_action(lambda t, k, ts: decide(t, k, True, ts), card=True))
+chat.on_action('post_skip', errands.owner_action(lambda t, k, ts: decide(t, k, False, ts), card=True))

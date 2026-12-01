@@ -23,13 +23,17 @@ companion.db  SQLite (WAL); bot writes, hub reads only; never trimmed. The table
   pulls(id, repo, number, updated, data)   replaced on each re-read;
     data JSON: title, url, author, avatar, labels, additions, deletions, ci, review (latest)
   store(key, value, updated)   bot's own state as JSON; hub ignores it
-heartbeat.json        {"name", "agent", "at", "since", "connected", "mode", "workspace", "channels", "people", "github"};
+heartbeat.json        {"name", "agent", "at", "since", "app", "connected", "mode", "workspace", "channels", "people",
+                      "github"}; app: the chat app, "slack" | "telegram" (older companions wrote it as "kind", none at all meant slack);
+                      workspace: the app's URL ('' if none);
                       channels: [{"id", "name", "member"}] (member: bot can post);
                       people: [{"id", "name", "avatar"}] the options of "people" settings;
                       github: {"ready", "bot", "accounts", "at", "error", "people": [{"login", "avatar"}]}
 settings-schema.json  [{"key", "label", "help", "type": "choice"|"bool"|"text"|"people"|"links",
                         "options": [{"value", "label", "help"}], "default", "when"?: {"<other key>": [values it shows for]}}];
                       people: a list of user ids; links: [{"github": login, "slack": user id}]
+                      All ids (channels, people) are strings in the chat app's own format (Slack C0123/U0123, Telegram
+                      numeric chat and user ids); the hub treats them as opaque.
                       text may name a "source" ("channels" | "github_people" | "github_repos"): the hub then offers a picker
 settings.json         written by the hub; re-read on every setting() call
 asks/<id>.json        written by the hub, removed by take_asks:
@@ -178,6 +182,19 @@ class Companion:
                 if isinstance(p, dict) and str(p.get('github') or '').strip() and str(p.get('slack') or '').strip()
             ]
         return value
+
+    def set_settings(self, values: Mapping[str, Any]) -> None:
+        """Write values into settings.json (the hub's file: read, merge, replace whole), keeping the others."""
+        if not values:
+            return
+        p = os.path.join(self.dir, 'settings.json')
+        try:
+            with open(p) as f:
+                current = json.load(f)
+        except (OSError, ValueError):
+            current = {}
+        self._write('settings.json', {**current, **values})
+        self._mtime = None
 
     def take_asks(self) -> list[HubAsk]:
         """The hub's asks, oldest first, checked; each file is removed as taken (one that doesn't parse too)."""

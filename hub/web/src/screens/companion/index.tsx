@@ -3,7 +3,7 @@ import { useParams } from 'react-router';
 import { useCompanion } from '../../api/queries';
 import type { Companion as Data } from '../../api/types';
 import { NotFound, Screen } from '../../app/Screen';
-import { casesOf, needsYou, STATE_PILL, sentTo, weekStats } from '../../lib/companion';
+import { casesOf, chatApp, needsYou, sentTo, statePill, weekStats } from '../../lib/companion';
 import { ago, capitalize, duration } from '../../lib/format';
 import { useHashTab } from '../../lib/useHashTab';
 import { useNow } from '../../lib/useNow';
@@ -20,6 +20,7 @@ import { CompanionAvatar, Pill } from '../../ui/status';
 import { type TabItem, Tabs } from '../../ui/Tabs';
 import { AskBox } from './AskBox';
 import { Cases } from './Cases';
+import { ChatAppContext } from './chatApp';
 import { CompanionSettings } from './CompanionSettings';
 import { Delivered } from './Delivered';
 import { Blink, Notice } from './parts';
@@ -140,7 +141,15 @@ export function Companion() {
   const query = useCompanion(name);
   return (
     <Screen title={capitalize(name)} query={query}>
-      {(d) => (d.profile === profile ? <CompanionView d={d} /> : <NotFound />)}
+      {(d) =>
+        d.profile === profile ? (
+          <ChatAppContext.Provider value={d.app}>
+            <CompanionView d={d} />
+          </ChatAppContext.Provider>
+        ) : (
+          <NotFound />
+        )
+      }
     </Screen>
   );
 }
@@ -266,8 +275,8 @@ function CompanionView({ d }: { d: Data }) {
             ) : undefined
           }
         >
-          <b>{d.display} is not set up yet.</b> Its Slack app or secrets are missing: add them under Secrets, or ask your agent in
-          T3 to set it up.
+          <b>{d.display} is not set up yet.</b> Its {chatApp(d.app).name} {chatApp(d.app).made} or secrets are missing: add them
+          under Secrets, or ask your agent in T3 to set it up.
         </Notice>
       )}
       {d.problem && d.state !== 'live' && (
@@ -321,7 +330,7 @@ function Metric({
 
 /** Who it is, whether it's up, and the numbers that matter; each number opens its tab. */
 function Header({ d, now, go }: { d: Data; now: number; go: (tab: string) => void }) {
-  const [label, tone] = STATE_PILL[d.state] ?? ['Unknown', 'bad'];
+  const [label, tone] = statePill(d.state, d.app);
   const nice = d.display;
   const waiting = d.tasks.filter((t) => t.status === 'waiting').length;
   const working = d.tasks.filter((t) => t.status === 'working').length;
@@ -337,7 +346,9 @@ function Header({ d, now, go }: { d: Data; now: number; go: (tab: string) => voi
           <CompanionAvatar profile={d.profile} size="lg" />
           <div>
             <div {...stylex.props(styles.kicker)}>
-              <span>Slack companion · @{d.name}</span>
+              <span>
+                {chatApp(d.app).name} companion · @{d.name}
+              </span>
               {d.state !== 'offline' && d.since ? <span>· up {duration(now - d.since)}</span> : null}
               {d.state === 'offline' && d.seen ? <span>· last seen {ago(d.seen, now)}</span> : null}
             </div>

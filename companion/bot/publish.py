@@ -4,10 +4,9 @@ import re
 import threading
 import time
 
-from slack_bolt.adapter.socket_mode import SocketModeHandler
 from tables import CardRow, TaskStatus
 
-from . import ledger, machine, polls, reviews, slack
+from . import chat, ledger, machine, polls, reviews
 from .config import COMP, MODES, OWNER, mode
 from .fsm import POLL
 from .shapes import Phase, Task
@@ -16,7 +15,6 @@ from .state import lock, review_of, state
 _last = 0.0
 _writing = threading.Lock()
 _mode: str | None = None
-handler: SocketModeHandler | None = None  # Socket Mode handler, set by main
 
 
 STATUS: dict[Phase, TaskStatus] = {  # the hub's coarse status of each phase (machine.PHASES)
@@ -56,9 +54,9 @@ def card(k: str, t: Task) -> CardRow:
     by = a['by'] if a else ''
     asked_by = review_of(t).get('asked_by') or []
     if asked_by:
-        requester = ', '.join(slack.name(u) for u in asked_by)
+        requester = ', '.join(chat.name(u) for u in asked_by)
     else:
-        requester = slack.name(p['user']) if p['kind'] != 'owner' else ''
+        requester = chat.name(p['user']) if p['kind'] != 'owner' else ''
     c = t.get('case')
     pause = machine.paused(t)
     return {
@@ -72,15 +70,15 @@ def card(k: str, t: Task) -> CardRow:
         'started': t.get('start') or '',
         'ended': t.get('ended') or '',
         'thread': t.get('thread') or '',
-        'slack': slack.link(t.get('channel') or '', t.get('thread_ts') or ''),
+        'slack': chat.link(t.get('channel') or '', t.get('thread_ts') or ''),  # the hub's name, whatever the app
         'source': t.get('source') or '',
         'resumes_at': (pause.get('resumes_at') if pause else None) or '' if phase == 'paused' else '',
-        'started_by': slack.name(by) if by and by != OWNER else '',
+        'started_by': chat.name(by) if by and by != OWNER else '',
         'via': a['via'] if a else '',
-        'approved_by': slack.name(a['approved_by']) if a and a['approved_by'] else '',
+        'approved_by': chat.name(a['approved_by']) if a and a['approved_by'] else '',
         'party': p['kind'],
         'phase': phase,
-        'case_link': slack.link(c['private']['ch'], c['private']['ts']) if c else '',  # where the owner steers it
+        'case_link': chat.link(c['private']['ch'], c['private']['ts']) if c else '',  # where the owner steers it
         'project': t['route']['project'],
         'route_by': t['route']['by'],
         'route_why': t['route']['why'],
@@ -105,10 +103,6 @@ def now() -> None:
 
 
 def _publish() -> None:
-    try:
-        connected = bool(handler and handler.client.is_connected())
-    except Exception:
-        connected = False
     global _mode
     m = mode()
     if _mode and m != _mode:
@@ -116,11 +110,12 @@ def _publish() -> None:
         COMP.event('settings', f'Mode is now {label}', detail=f'{_mode} -> {m}')
     _mode = m
     COMP.heartbeat(
-        connected=connected,
+        connected=chat.connected(),
+        app=chat.APP_ID,
         mode=m,
-        workspace=slack.WORKSPACE,
-        channels=slack.channels(),
-        people=slack.colleagues(),
+        workspace=chat.workspace(),
+        channels=chat.channels(),
+        people=chat.colleagues(),
         github=reviews.heartbeat(),
     )
     cards = sorted((card(k, t) for k, t in state['tasks'].items()), key=lambda c: c['started'], reverse=True)

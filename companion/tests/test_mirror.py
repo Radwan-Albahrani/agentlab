@@ -4,8 +4,8 @@ with who wrote it, where and when; edits and deletions follow; each copy in an e
 import json
 
 import pytest
-from bot import machine, mirror, routing, slack, state, t3, tasks
-from conftest import agent_sends, set_settings
+from bot import machine, mirror, slack, state, t3, tasks
+from conftest import agent_sends, receive, set_settings
 
 SALAH_DM = 'D_U_SALAH'
 
@@ -28,7 +28,7 @@ def case(monkeypatch, t3_quiet, fresh_bot, tmp_path):
     set_settings({'access': ['U_SALAH', 'U_ALI']})
     first = {'ts': '60.1', 'user': 'U_SALAH', 'text': 'Hi, how many trees offset 1 MW?'}
     fresh_bot.threads[(SALAH_DM, '60.1')] = [first]
-    monkeypatch.setattr(slack, 'thread_messages', lambda ch, tts, trigger: [first])
+    monkeypatch.setattr(slack, 'thread_messages', lambda ch, tts, trigger, since=None: [slack.thread_message(first)])
     tasks.start(SALAH_DM, '60.1', '60.1', first['text'], guest='U_SALAH')
     return state.state['tasks'][state.key(SALAH_DM, '60.1')]
 
@@ -47,7 +47,7 @@ def copies(bot, t):
 
 
 def say(bot, t, ts, user, text, files=None):
-    routing.route(bot.say(SALAH_DM, '60.1', ts, user, text, files), '<@BCOMPANION>' in text)
+    receive(bot.say(SALAH_DM, '60.1', ts, user, text, files), '<@BCOMPANION>' in text)
 
 
 def test_the_case_opens_with_a_copy_of_the_first_message_who_where_and_when(case, fresh_bot):
@@ -94,12 +94,12 @@ def test_an_edit_updates_the_copy_and_a_deletion_says_so(case, fresh_bot):
     copy_ts = case['mirror']['copies']['60.5']['copy']
     msg = next(m for m in fresh_bot.threads[(SALAH_DM, '60.1')] if m['ts'] == '60.5')
     msg.update(text='its 2 MW', edited={'user': 'U_SALAH', 'ts': '61.0'})
-    routing.route({'channel': SALAH_DM, 'subtype': 'message_changed', 'message': dict(msg)}, False)
+    receive({'channel': SALAH_DM, 'subtype': 'message_changed', 'message': dict(msg)}, False)
     edit = [u for u in fresh_bot.updates if u['ts'] == copy_ts][-1]
     assert edit['ts'] == copy_ts and 'its 2 MW' in json.dumps(edit) and '_edited_' in json.dumps(edit)
     assert case['mirror']['copies']['60.5']['state'] == 'edited'
     fresh_bot.threads[(SALAH_DM, '60.1')].remove(msg)
-    routing.route({'channel': SALAH_DM, 'subtype': 'message_deleted', 'deleted_ts': '60.5',
+    receive({'channel': SALAH_DM, 'subtype': 'message_deleted', 'deleted_ts': '60.5',
                    'previous_message': dict(msg)}, False)  # fmt: skip
     gone = [u for u in fresh_bot.updates if u['ts'] == copy_ts][-1]
     assert gone['ts'] == copy_ts and 'Salah* deleted this message' in json.dumps(gone)
