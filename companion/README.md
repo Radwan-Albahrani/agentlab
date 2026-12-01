@@ -90,7 +90,8 @@ the launcher:
   keeps `/files/<name>/status.json` current: `state` (starting, installing, running, not configured, failed,
   stopped), `heartbeat`, `version` (the checkout's commit) and `error`.
 
-`companion.py` is the contract with the hub (database tables, heartbeat, settings, asks). Any bot that writes that
+`tables.py` is the contract with the hub (database tables, heartbeat, settings, asks; `settings_rule.py` checks each
+setting) and `companion.py` the bot's side of it. Any bot that writes that
 folder shows up on the hub.
 
 ### Environment

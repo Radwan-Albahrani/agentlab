@@ -1,8 +1,10 @@
-"""Handles the hub's asks (see companion.py); an "ask" becomes a task in the owner's DM with the companion."""
+"""Handles the hub's asks (tables.HubAsk); an ask without a type becomes a task in the owner's DM with the companion."""
 
-from companion import HubAsk
+from typing import assert_never
 
-from . import cases, chat, decisions, jobs, machine, polls, projects, prompts, publish, reviews, routing, t3, tasks
+from tables import HubAsk
+
+from . import cases, chat, decisions, jobs, machine, polls, projects, prompts, publish, reviews, t3, tasks
 from .config import COMP, log
 from .state import key, lock, new_task, state
 from .text import first_sentence, quote
@@ -10,34 +12,36 @@ from .text import first_sentence, quote
 
 def tick() -> None:
     for ask in COMP.take_asks():
-        if ask.get('type') == 'poll':
-            with lock:
-                polls.change(ask)
-        elif ask.get('type') == 'replay':
-            jobs.run_later(routing.replay, str(ask.get('channel') or ''))
-        elif ask.get('type') == 'pulls':
-            jobs.run_later(refresh_pulls)
-        elif ask.get('type') == 'channels':
-            jobs.run_later(refresh_channels)
-        elif ask.get('type') == 'remirror':
-            jobs.run_later(remirror, str(ask.get('task') or ''), [str(t) for t in ask.get('older') or []])
-        elif ask.get('type') == 'decide':
-            jobs.run_later(decide, str(ask.get('decision') or ''), ask.get('approve') is True)
-        elif ask.get('type') == 'review':
-            with lock:
-                problem = reviews.request(str(ask.get('repo') or ''), int(ask.get('number') or 0))
-            if problem:
-                COMP.event(
-                    'failed', f'Could not review {ask.get("repo")}#{ask.get("number")}', detail=problem, ok=False
-                )
-        else:
-            jobs.run_later(start, ask)
+        kind = ask.get('type')
+        match kind:
+            case None:
+                jobs.run_later(start, ask)
+            case 'poll':
+                with lock:
+                    polls.change(ask)
+            case 'pulls':
+                jobs.run_later(refresh_pulls)
+            case 'channels':
+                jobs.run_later(refresh_channels)
+            case 'remirror':
+                jobs.run_later(remirror, str(ask.get('task') or ''))
+            case 'decide':
+                jobs.run_later(decide, str(ask.get('decision') or ''), ask.get('approve') is True)
+            case 'review':
+                with lock:
+                    problem = reviews.request(str(ask.get('repo') or ''), int(ask.get('number') or 0))
+                if problem:
+                    COMP.event(
+                        'failed', f'Could not review {ask.get("repo")}#{ask.get("number")}', detail=problem, ok=False
+                    )
+            case _:
+                assert_never(kind)
 
 
-def remirror(k: str, older: list[str]) -> None:
-    """Copy a case's thread again under a new head; its old copy threads (and `older` ones) are deleted as it goes."""
+def remirror(k: str) -> None:
+    """Copy a case's thread again under a new head; its old copy thread is deleted as it goes."""
     task = state['tasks'].get(k)
-    done = cases.rebuild_copy(task, older) if task else False
+    done = cases.rebuild_copy(task) if task else False
     COMP.event('settings', 'Case copied again' if done else 'Case not copied again', detail=k, ok=done)
 
 

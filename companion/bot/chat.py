@@ -63,8 +63,10 @@ from collections.abc import Callable, Iterable
 from types import ModuleType
 from typing import TYPE_CHECKING, Literal, cast, overload
 
+from tables import Channel
+
 from . import config
-from .shapes import Action, Button, Channel, Json, Message, ThreadMessage
+from .shapes import Action, Button, Json, Message, ThreadMessage
 
 Problem = tuple[str, str]  # (what is wrong, how to fix it), shown on the hub
 OnAction = Callable[[Action], None]

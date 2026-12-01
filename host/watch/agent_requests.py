@@ -12,6 +12,7 @@ from safe import Folder
 
 from . import host, store
 from .settings import AGENTCTL, DATA
+from .settings_rule import dumps, normalise
 
 Action = Literal['create', 'remove', 'connect', 'disconnect', 'secret', 'settings', 'restart', 'stop', 'start']
 Payload = dict[str, object]  # the request file's JSON object, from the agent
@@ -111,13 +112,29 @@ def _secret(_action: Action, name: str, _agent: str, payload: Payload, apps: lis
     return True, f'{key} saved for {name}; it restarts within a minute to pick it up'
 
 
-def _settings(_action: Action, name: str, _agent: str, payload: Payload) -> Result:
+def _settings(_action: Action, name: str, _agent: str, payload: Payload, apps: list[str]) -> Result:
+    """Each value checked by settings_rule; with the companion's settings-schema.json (written once it ran), only its
+    keys are taken. A key with anything refused is left as it was and named in the result."""
+    home_app = apps[0].title() if apps else 'Slack'  # 'slack' -> 'Slack', 'telegram' -> 'Telegram', as the hub names it
     os.makedirs(f'{DATA}/companions', exist_ok=True)
     with Folder(f'{DATA}/companions', name, create=True) as f:
+        schema = f.read_json('settings-schema.json')
+        fields = {d['key']: d for d in schema if isinstance(d, dict)} if isinstance(schema, list) else None
+        taken: dict[str, object] = {}
+        refused: list[str] = []
+        for key, value in payload.items():
+            if fields is not None and key not in fields:
+                refused.append(f'{key} (not one of its settings)')
+                continue
+            kept, why = normalise(fields[key] if fields is not None else {}, value, home_app)  # no schema: as it is
+            if why:
+                refused.append(f'{key} ({why[0]})')
+            else:
+                taken[key] = kept
         current = f.read_json('settings.json')
-        merged = {**(current if isinstance(current, dict) else {}), **payload}
-        f.write('settings.json', json.dumps(merged, indent=1) + '\n')
-    return True, f'settings of {name} updated: {", ".join(sorted(payload)) or "nothing"}'
+        f.write('settings.json', dumps({**(current if isinstance(current, dict) else {}), **taken}))
+    message = f'settings of {name} updated: {", ".join(sorted(taken)) or "nothing"}'
+    return not refused, message + (f'; refused: {", ".join(refused)}' if refused else '')
 
 
 HANDLERS: dict[Action, Callable[[Action, str, str, Payload], Result]] = {
@@ -125,7 +142,6 @@ HANDLERS: dict[Action, Callable[[Action, str, str, Payload], Result]] = {
     'remove': _remove,
     'connect': _apps,
     'disconnect': _apps,
-    'settings': _settings,
     'restart': _docker,
     'stop': _docker,
     'start': _docker,
@@ -140,6 +156,8 @@ def decide(action: Action, name: str, agent: str, mine: Mine, payload: object) -
     body = payload if isinstance(payload, dict) else {}  # others ignore it
     if action == 'secret':
         return _secret(action, name, agent, body, mine[name])
+    if action == 'settings':
+        return _settings(action, name, agent, body, mine[name])
     return HANDLERS[action](action, name, agent, body)
 
 

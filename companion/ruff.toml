@@ -6,3 +6,4 @@ target-version = "py315"
 [per-file-target-version]
 "t3schema.py" = "py311"  # image/t3schema.py: the agent's Debian python3
 "bot/limits.py" = "py311"  # the source of image/limits.py
+"settings_rule.py" = "py312"  # the source of host/watch/settings_rule.py: the host's python3

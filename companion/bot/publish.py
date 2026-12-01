@@ -1,4 +1,4 @@
-"""Writes what the hub shows (see companion.py): heartbeat, task cards, open pull requests."""
+"""Writes what the hub shows (tables.py): heartbeat, task cards, open pull requests."""
 
 import copy
 import re
@@ -133,16 +133,18 @@ def _heartbeat() -> None:
         COMP.event('settings', f'Mode is now {label}', detail=f'{_mode} -> {m}')
     _mode = m
     COMP.heartbeat(
-        connected=chat.connected(),
-        app=chat.HOME,
-        apps=list(chat.APP_IDS),
-        connections=chat.connections(),
-        mode=m,
-        workspace=chat.workspace(),
-        channels=chat.channels(),
-        people=chat.colleagues(),
-        github=reviews.heartbeat(),
-        agent_up=t3.agent_up(),  # the hub shows whether it reaches the agent's T3 ('agent' is its name)
+        {
+            'connected': chat.connected(),
+            'app': chat.HOME,
+            'apps': list(chat.APP_IDS),
+            'connections': chat.connections(),
+            'mode': m,
+            'workspace': chat.workspace(),
+            'channels': chat.channels(),
+            'people': chat.colleagues(),
+            'github': reviews.heartbeat(),
+            'agent_up': t3.agent_up(),  # the hub shows whether it reaches the agent's T3 ('agent' is its name)
+        }
     )
 
 

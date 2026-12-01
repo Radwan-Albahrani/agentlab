@@ -315,7 +315,7 @@ def close(poll: Poll, by: str = '') -> None:
 
 
 def card(poll: Poll) -> PollRow:
-    """The hub's poll card (see companion.py)."""
+    """The hub's poll card (tables.PollRow)."""
     n = counts(poll)
     return {
         'id': poll['id'],

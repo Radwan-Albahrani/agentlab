@@ -109,12 +109,15 @@ Rule = Copy | Cycle | Late | Forbid | Only | OnlyFrom | StdlibOnly | OnlyIn
 
 T3SCHEMA = ('image/t3schema.py', 'companion/t3schema.py', 'hub/notify/t3schema.py')
 LIMITS = ('companion/bot/limits.py', 'image/limits.py', 'hub/notify/limits.py')
+SETTINGS_RULE = ('companion/settings_rule.py', 'hub/store/settings_rule.py', 'host/watch/settings_rule.py')
 COMPANION_CONFIG = 'companion/bot/config.py'
 
 RULES: tuple[Rule, ...] = (
     Copy('image/t3schema.py', 'companion/t3schema.py', "the companion reads the agent's T3 database"),
     Copy('image/t3schema.py', 'hub/notify/t3schema.py', "the hub's notifier reads the agents' T3 databases"),
     Copy('companion/tables.py', 'hub/store/companion_tables.py', "the hub reads the companions' databases"),
+    Copy('companion/settings_rule.py', 'hub/store/settings_rule.py', 'the hub writes the settings the companion reads'),
+    Copy('companion/settings_rule.py', 'host/watch/settings_rule.py', "the host writes an agent's settings request"),
     Copy('companion/bot/limits.py', 'image/limits.py', 'the agent reads the usage limits the companion reads'),
     Copy('companion/bot/limits.py', 'hub/notify/limits.py', 'the hub reads the usage limits the companion reads'),
     Copy('host/fsm.py', 'cli/agentlab/fsm.py', 'the same Machine; the host programs and agentctl ship apart'),
@@ -133,6 +136,7 @@ RULES: tuple[Rule, ...] = (
             'bot.shapes',
             'bot.text',
             'bot.when',
+            'tables',  # the contract: a Channel is what the heartbeat lists
         ),
         'the chat apps carry messages for the services above them and know none of them',
     ),
@@ -159,9 +163,9 @@ RULES: tuple[Rule, ...] = (
     Forbid('cli', ('agentlab.disks',), ('agentlab.convert',), 'apply starts the conversions disks.ensure names'),
     Forbid(
         'companion',
-        ('tables', 't3schema', 'companion', 'reviewer', 'reviewer.*'),
+        ('tables', 'settings_rule', 't3schema', 'companion', 'reviewer', 'reviewer.*'),
         ('bot', 'bot.*'),
-        'the database contract, the T3 reader, the template tool and the reviewer stand without the bot',
+        'the contract, the settings rule, the T3 reader, the template tool and the reviewer stand without the bot',
     ),
     Forbid('companion', ('base.run',), ('*',), 'the launcher is baked into the image alone'),
     Forbid(
@@ -239,6 +243,11 @@ RULES: tuple[Rule, ...] = (
             'cli/agentlab/deploy.py',  # Docker's nanosecond times
         ),
         "T3's times are read with t3schema.epoch and written with t3schema.stamp",
+    ),
+    OnlyIn(
+        r'\b(PERSON_ID|GITHUB_LOGIN)\b',
+        SETTINGS_RULE,
+        "what a person's id or a GitHub login may be: settings_rule.normalise, for the bot, the hub and the host alike",
     ),
     OnlyIn(
         r'write_in_place',

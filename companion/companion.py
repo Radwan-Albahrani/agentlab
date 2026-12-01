@@ -1,46 +1,5 @@
-"""Bot <-> hub contract. Folder <data>/companions/<name>/ (COMPANION_DATA), mounted into the hub:
-
-companion.db  SQLite (WAL); bot writes, hub reads only; never trimmed. The tables as models: tables.py.
-  events(id, at, kind, title, task, "to", detail, ok)   append-only
-  tasks(id, title, kind, requester, status, waiting, outcome, started, ended, thread, slack, source, updated,
-        resumes_at, started_by, via, approved_by, party, phase, case_link, project, route_by, route_why) upserted,
-        never deleted. project: the T3 project its chat started in; route_by: why (bot/projects.py BY: repo | named |
-        channel | thread | topic | default | checkout | earlier); route_why: the evidence, for people.
-    kind: task | errand | review. party: owner | colleague | errand (who the conversation is with).
-    phase: the task's state machine (bot/machine.py): working | waiting_owner | waiting_answer | paused | answered |
-      nothing_to_do | stopped | failed. case_link: the owner's case thread in Slack ('' without a case).
-    The audit: started_by (a name; '' = the owner), via (how: "in #general", "in a DM", "from the hub", "in the
-      requests channel"...), approved_by (a name, when someone approved it before it started).
-    status: working | waiting ("waiting" says for what) | paused (usage limit; resumes_at: epoch or '') | done |
-      failed | stopped
-  items(id, task, seq, kind, state, at, data, updated)   upserted; the ledger (bot/ledger.py): every message in and
-    out of a task and everything waiting on the owner. kind: in | final | message | edit | approval | credential |
-    poll_change | review. state: that kind's state machine. data JSON (bot/ledger.py SHOWN): by, to, label, text, files,
-    private, note, ref, action, details, side, question, where, history [[state, at, note]], attachments [{name,
-    state: ready | held | sent | failed | withheld, note}] (an outgoing message's files, fsm.ATTACHMENT).
-  polls(id, task, open, closes, data, updated)   upserted; data JSON: question, channel,
-    link, multiple, closed, options [{label, votes, voters [{name, avatar}]}]
-  pulls(id, repo, number, updated, data)   replaced on each re-read;
-    data JSON: title, url, author, avatar, labels, additions, deletions, ci, review (latest)
-  store(key, value, updated)   bot's own state as JSON; hub ignores it
-heartbeat.json        {"name", "agent", "at", "since", "app", "connected", "mode", "workspace", "channels", "people",
-                      "github"}; app: the chat app, "slack" | "telegram" (older companions wrote it as "kind", none at all meant slack);
-                      workspace: the app's URL ('' if none);
-                      channels: [{"id", "name", "member"}] (member: bot can post);
-                      people: [{"id", "name", "avatar"}] the options of "people" settings;
-                      github: {"ready", "bot", "accounts", "at", "error", "people": [{"login", "avatar"}]}
-settings-schema.json  [{"key", "label", "help", "type": "choice"|"bool"|"text"|"people"|"links",
-                        "options": [{"value", "label", "help"}], "default", "when"?: {"<other key>": [values it shows for]}}];
-                      people: a list of user ids; links: [{"github": login, "slack": user id}]
-                      All ids (channels, people) are strings in the chat app's own format (Slack C0123/U0123, Telegram
-                      numeric chat and user ids); the hub treats them as opaque.
-                      text may name a "source" ("channels" | "github_people" | "github_repos"): the hub then offers a picker
-settings.json         written by the hub; re-read on every setting() call
-asks/<id>.json        written by the hub, removed by take_asks:
-                      {"type": "ask", "text", "channel" (an id or ""), "review" (bool), "at"}
-                      {"type": "poll", "poll", "multiple"?, "closes"? (epoch), "close"?}
-                      {"type": "pulls"}: re-read open pull requests
-                      {"type": "review", "repo", "number"}: review and QA that pull request"""
+"""The bot's side of the bot <-> hub contract (the files and their types: tables.py): writes companion.db and
+heartbeat.json, reads settings.json and the hub's asks."""
 
 import copy
 import json
@@ -49,7 +8,7 @@ import threading
 import time
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from typing import Any, Literal, NotRequired, TypedDict, TypeVar
+from typing import Any, TypeVar
 
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
@@ -59,12 +18,16 @@ from sqlalchemy import Column, Engine, create_engine, delete, event, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session, sessionmaker
 
+from settings_rule import dumps, normalise
 from tables import (
     Base,
     CardRow,
     Decision,
     DecisionRow,
     Event,
+    Field,
+    Heartbeat,
+    HubAsk,
     Item,
     ItemRow,
     LineRow,
@@ -77,49 +40,7 @@ from tables import (
     ThreadLine,
 )
 
-
-class Choice(TypedDict):
-    value: str
-    label: str
-    help: NotRequired[str]
-
-
-class Field(TypedDict):
-    """One setting in settings-schema.json (the hub renders it)."""
-
-    key: str
-    label: str
-    help: str
-    type: Literal['choice', 'bool', 'text', 'people', 'links']
-    default: Any
-    options: NotRequired[list[Choice]]
-    when: NotRequired[dict[str, list[str]]]
-    source: NotRequired[Literal['channels', 'github_people', 'github_repos']]
-    # the hub's settings groups: who can use it, pull request reviews, where it posts; anything else is "advanced"
-    group: NotRequired[Literal['who', 'reviews', 'posts', 'advanced']]
-
-
-@with_config(ConfigDict(extra='forbid'))
-class HubAsk(TypedDict, total=False):
-    """An asks/<id>.json the hub wrote; no type: a task to start (see the module docstring)."""
-
-    type: Literal['poll', 'pulls', 'channels', 'review', 'replay', 'decide', 'remirror']
-    text: str
-    channel: str
-    review: bool
-    at: float
-    poll: str
-    multiple: bool
-    closes: float
-    close: bool
-    repo: str
-    number: int
-    decision: str  # decide: a DecisionRow id
-    approve: bool  # decide: the owner's yes or no
-    task: str  # remirror: the case's task key
-    older: list[str]  # remirror: older copy threads' heads to delete too (same DM)
-
-
+with_config(ConfigDict(extra='forbid'))(HubAsk)  # an ask with a key it doesn't name is not taken
 HUB_ASK: TypeAdapter[HubAsk] = TypeAdapter(HubAsk)
 Row = TypeVar('Row', CardRow, ItemRow, PollRow, LineRow)
 
@@ -199,7 +120,7 @@ class Companion:
             yield s
 
     def setting(self, key: str) -> Any:
-        """settings.json value if valid, else the schema default."""
+        """settings.json's value, its refused entries left out (settings_rule), else the schema default."""
         p = os.path.join(self.dir, 'settings.json')
         try:
             m = os.path.getmtime(p)
@@ -211,20 +132,7 @@ class Companion:
         field = next((f for f in self.schema if f['key'] == key), None)
         if field is None:
             raise KeyError(key)
-        value = self._settings.get(key, field['default'])
-        if field['type'] == 'choice' and value not in [o['value'] for o in field.get('options', [])]:
-            return field['default']
-        if field['type'] == 'bool':
-            return bool(value)
-        if field['type'] == 'people':
-            return [str(u) for u in value] if isinstance(value, list) else []
-        if field['type'] == 'links':
-            pairs = value if isinstance(value, list) else []
-            return [
-                {'github': str(p['github']).strip(), 'slack': str(p['slack']).strip()}
-                for p in pairs
-                if isinstance(p, dict) and str(p.get('github') or '').strip() and str(p.get('slack') or '').strip()
-            ]
+        value, _refused = normalise(field, self._settings.get(key, field['default']))
         return value
 
     def set_settings(self, values: Mapping[str, Any]) -> None:
@@ -232,11 +140,11 @@ class Companion:
         if not values:
             return
         p = os.path.join(self.dir, 'settings.json')
-        write_json(p, {**read_json(p, {}), **values})
+        write_atomic(p, dumps({**read_json(p, {}), **values}))
         self._mtime = None
 
     def take_asks(self) -> list[HubAsk]:
-        """The hub's asks, oldest first, checked; each file is removed as taken (one that doesn't parse too)."""
+        """The hub's asks, oldest first, checked; each file is removed as taken (one it cannot read too, logged)."""
         out = []
         for name in sorted(os.listdir(self.asks_dir)):
             if not name.endswith('.json'):  # half-written .tmp
@@ -245,15 +153,15 @@ class Companion:
             try:
                 with open(path, 'rb') as f:
                     out.append(HUB_ASK.validate_json(f.read()))
-            except ValueError:  # not JSON, or not an ask (pydantic's ValidationError is a ValueError)
-                pass
+            except ValueError as e:  # not JSON, or not an ask (pydantic's ValidationError is a ValueError)
+                self.event('failed', f'Could not read the hub ask {name}', detail=e, ok=False)
             os.remove(path)
         return out
 
-    def heartbeat(self, **extra: object) -> None:
+    def heartbeat(self, beat: Heartbeat) -> None:
         write_json(
             os.path.join(self.dir, 'heartbeat.json'),
-            {'name': self.name, 'agent': self.agent, 'at': time.time(), 'since': self.since, **extra},
+            {'name': self.name, 'agent': self.agent, 'at': time.time(), 'since': self.since, **beat},
         )
 
     def _changed(self, prefix: str, rows: Sequence[Row]) -> list[Row]:

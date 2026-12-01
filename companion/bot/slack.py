@@ -18,9 +18,11 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web import SlackResponse
 
+from tables import Channel
+
 from . import jobs
 from .config import AGENT_FILES, DM_LINES, FILES, RECENT, RECENT_DM, log, owner_in, secret
-from .shapes import Action, Button, Channel, Json, Message, ThreadMessage  # Json: a Slack API record from outside
+from .shapes import Action, Button, Json, Message, ThreadMessage  # Json: a Slack API record from outside
 from .text import to_slack, without_mention
 from .when import say
 

@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import stat
 import sys
@@ -18,7 +19,7 @@ import urllib.request
 from collections.abc import Iterator
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, get_args
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -60,7 +61,12 @@ import screens  # noqa: E402
 import store  # noqa: E402
 from notify.t3schema import Base as T3Base  # noqa: E402
 from notify.t3schema import Message, Project, Request, Run, Thread, TurnItem, epoch  # noqa: E402
+from store import companion_tables as tables  # noqa: E402
 from store.companion_tables import CARD  # noqa: E402
+
+REPO = Path(HERE).parent.parent
+# settings_rule's one table: the bot and the host run it too
+SETTINGS_TABLE = json.loads((REPO / 'companion' / 'tests' / 'settings_table.json').read_text(encoding='utf-8'))
 
 
 def _prime(bits: int) -> int:
@@ -544,6 +550,30 @@ class Screens(unittest.TestCase):
             r['batch'], {'of': 3, 'done': 1, 'now': {'number': 13, 'title': 'Fix the date picker on Safari'}}
         )
 
+    def test_settings_rule_table_any_refused_entry_refuses_the_value(self) -> None:
+        fields = {f['key']: f for f in SETTINGS_TABLE['fields']}
+        for row in SETTINGS_TABLE['rows']:
+            with self.subTest(row=row):
+                if row['hub'] is None:
+                    with self.assertRaises(ValueError):
+                        store.companions._checked(fields[row['key']], row['value'])
+                else:
+                    self.assertEqual(store.companions._checked(fields[row['key']], row['value']), row['hub'])
+
+    def test_settings_json_has_the_bytes_the_host_and_the_bot_write(self) -> None:
+        folder = f'{ROOT}/companions/{fixtures.COMPANION}'
+        for name in ('settings-schema.json', 'settings.json'):  # put back as they were
+            path = Path(folder, name)
+            if path.exists():
+                self.addCleanup(path.write_bytes, path.read_bytes())
+            else:
+                self.addCleanup(path.unlink)
+        Path(folder, 'settings-schema.json').write_text(json.dumps(SETTINGS_TABLE['fields']))
+        Path(folder, 'settings.json').unlink(missing_ok=True)
+        for key, value in SETTINGS_TABLE['file']['values'].items():
+            store.companions.set_setting(fixtures.COMPANION, key, value)
+        self.assertEqual(Path(folder, 'settings.json').read_text(encoding='utf-8'), SETTINGS_TABLE['file']['text'])
+
     def test_github_people_are_checked_pairs_one_per_login(self) -> None:
         from store import companions  # noqa: PLC0415
 
@@ -899,6 +929,42 @@ class Screens(unittest.TestCase):
         store.companions.set_setting('scout', 'access', [])
 
 
+CONVERSATION = ['app', 'at', 'avatar', 'files', 'kind', 'link', 'side', 'state', 'text', 'ts', 'where', 'who']
+ITEM = ['action', 'at', 'details', 'history', 'kind', 'label', 'note', 'private', 'seq', 'state', 'text', 'to']
+TASK = [
+    'approvedBy', 'caseLink', 'clearing', 'conversation', 'copied', 'endedAt', 'id', 'items', 'kind', 'outcome', 'party',
+    'phase', 'poll', 'requester', 'resumesAt', 'route', 'route.by', 'route.project', 'route.why', 'slack', 'source',
+    'startedAt', 'startedBy', 'status', 'summary', 't3', 'thread', 'title', 'via', 'waiting',
+]  # fmt: skip
+POLL = ['channel', 'closed', 'closes', 'id', 'link', 'multiple', 'open', 'options', 'options.[].label']
+POLL += ['options.[].voters', 'options.[].voters.[].avatar', 'options.[].voters.[].name', 'options.[].votes']
+POLL += ['question', 'task']
+FINDING = ['body', 'excerpt', 'lane', 'line', 'link', 'path', 'severity', 'start_line', 'title']
+REVIEW = [
+    'at', 'counts', 'counts.blocking', 'counts.findings', 'counts.open', 'counts.open_blocking', 'counts.qa', 'detail',
+    'detail.findings', *(f'detail.findings.[].{k}' for k in FINDING), 'detail.qa', 'detail.qa.text', 'detail.qa.url',
+    'detail.qa.verdict', 'detail.review_url', 'head', 'outcome', 'run', 'run.done', 'run.n', 'run.of', 'slack',
+    'status', 't3', 'task',
+]  # fmt: skip
+PULL = [
+    'additions', 'author', 'avatar', 'ci', 'created', 'deletions', 'draft', 'head', 'id', 'labels', 'labels.[].color',
+    'labels.[].name', 'number', 'repo', 'review', *(f'review.{k}' for k in REVIEW), 'title', 'updated', 'url',
+]  # fmt: skip
+GITHUB = ['github', *(f'github.{k}' for k in ('accounts', 'at', 'bot', 'error', 'ready', 'repos'))]
+PAGE_SHAPE: dict[str, list[str]] = {  # the companion page's key paths (a list's items under '[]')
+    'tasks': sorted(
+        [*(f'[].{k}' for k in TASK), *(f'[].conversation.[].{k}' for k in CONVERSATION)]
+        + [f'[].items.[].{k}' for k in ITEM]
+    ),
+    'polls': [f'[].{k}' for k in POLL],
+    'pulls': sorted([*GITHUB, 'items', *(f'items.[].{k}' for k in PULL), 'me']),
+    'decisions': [
+        f'[].{k}' for k in ('at', 'body', 'id', 'kind', 'no', 'result', 'state', 'task', 'title', 'who', 'yes')
+    ],
+    'health': ['agentUp', 'channels', 'connected', 'people', 'workspace'],
+}
+
+
 class CompanionDb(unittest.TestCase):
     def test_cases_are_counted_in_the_database_and_paged(self) -> None:
         page = screens.companion_cases('scout', 'all', 2)
@@ -910,6 +976,53 @@ class CompanionDb(unittest.TestCase):
 
     def test_a_task_carries_every_card_column(self) -> None:
         self.assertEqual(set(store.companions.Task.__annotations__) - {'items', 'conversation'}, set(CARD))
+
+    def test_the_web_apps_unions_are_the_contracts_literals(self) -> None:
+        source = (REPO / 'hub' / 'web' / 'src' / 'api' / 'types.ts').read_text(encoding='utf-8')
+
+        def union(name: str, field: str = '') -> set[str]:  # `export type Name = ...;`, or a field of an interface
+            pattern = (
+                rf'interface {name} \{{[^}}]*?\n\s*{field}: ([^;]*);' if field else rf'export type {name} =([^;]*);'
+            )
+            found = re.search(pattern, source)
+            assert found, f'{name} {field} is not in types.ts'
+            return set(re.findall(r"'([^']*)'", found.group(1)))
+
+        for (name, field), literal in {
+            ('Phase', ''): tables.Phase,
+            ('ItemState', ''): tables.ItemState,
+            ('TaskStatus', ''): tables.TaskStatus,
+            ('RouteBy', ''): tables.RouteBy,
+            ('Ci', ''): tables.Ci,
+            ('Decision', 'kind'): tables.DecisionKind,
+            ('Decision', 'state'): tables.DecisionState,
+            ('CaseItem', 'kind'): tables.ItemKind,
+            ('Attachment', 'state'): tables.FileState,
+        }.items():
+            with self.subTest(name=name, field=field):
+                self.assertEqual(union(name, field), set(get_args(literal)))
+
+    def test_companion_page_shape(self) -> None:
+        def paths(value: object, at: str = '') -> set[str]:  # every key path, a list's items under '[]'
+            if isinstance(value, dict):
+                return {at + k for k in value} | {p for k, v in value.items() for p in paths(v, f'{at}{k}.')}
+            if isinstance(value, list):
+                return {p for v in value for p in paths(v, f'{at}[].')}
+            return set()
+
+        as_person('admin@example.com')  # scout's owner: its decisions are on the page
+        self.addCleanup(scope.use, scope.ADMIN)
+        page = screens.companion(fixtures.COMPANION)
+        shown = {k: sorted(paths(page[k])) for k in ('tasks', 'polls', 'pulls', 'decisions', 'health')}
+        self.assertEqual(shown, PAGE_SHAPE)
+
+    def test_an_older_heartbeat_reads_what_it_has(self) -> None:
+        page = screens.companion('helper')  # its heartbeat has no mode, channels, people, github or agent_up
+        self.assertEqual(
+            page['health'], {'connected': True, 'workspace': '', 'channels': 0, 'people': 0, 'agentUp': None}
+        )
+        self.assertNotIn('pulls', page)
+        self.assertIsNone(store.companions.channels('helper'))
 
     def test_an_older_bot_db_reads_what_it_has(self) -> None:
         folder = f'{ROOT}/companions/old'

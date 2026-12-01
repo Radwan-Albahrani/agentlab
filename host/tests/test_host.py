@@ -1,5 +1,6 @@
 """Host services: throttle, watcher, janitor and install-step helpers."""
 
+import contextlib
 import json
 import os
 import shutil
@@ -13,6 +14,8 @@ from unittest import mock
 HOST = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TMP = tempfile.mkdtemp(prefix='agentlab-host-test-')
 CLUSTER = os.path.join(TMP, 'rendered', 'cluster.json')
+with open(os.path.join(os.path.dirname(HOST), 'companion', 'tests', 'settings_table.json'), encoding='utf-8') as _f:
+    SETTINGS_TABLE = json.load(_f)  # settings_rule's one table: the bot and the hub run it too
 os.environ['AGENTLAB_CLUSTER'] = CLUSTER
 sys.path.insert(0, HOST)
 os.makedirs(os.path.dirname(CLUSTER), exist_ok=True)
@@ -546,6 +549,38 @@ class AgentRequests(unittest.TestCase):
         self.assertTrue(self.request('sara', 'settings~companion~helper', {'tone': 'brief'})['ok'])
         with open(f'{TMP}/companions/helper/settings.json') as f:
             self.assertEqual(json.load(f), {'tone': 'brief', 'keep': 1})
+
+    def test_settings_are_checked_by_the_companions_schema_and_refusals_named(self):
+        folder = f'{TMP}/companions/helper'
+        os.makedirs(folder, exist_ok=True)
+        with open(f'{folder}/settings-schema.json', 'w') as f:
+            json.dump(SETTINGS_TABLE['fields'], f)
+        self.addCleanup(os.remove, f'{folder}/settings-schema.json')
+        for row in SETTINGS_TABLE['rows']:
+            with self.subTest(row=row):
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(f'{folder}/settings.json')
+                result = self.request('sara', 'settings~companion~helper', {row['key']: row['value']})
+                with open(f'{folder}/settings.json') as f:
+                    stored = json.load(f)
+                self.assertEqual(result['ok'], row['host'] is not None, result)
+                if row['host'] is None:
+                    self.assertNotIn(row['key'], stored)
+                    self.assertIn(f'refused: {row["key"]} (', result['message'])
+                else:
+                    self.assertEqual(stored[row['key']], row['host'])
+        result = self.request('sara', 'settings~companion~helper', {'tone': 'brief', 'org': 'Acme'})
+        self.assertEqual(
+            (result['ok'], result['message']),
+            (False, 'settings of helper updated: org; refused: tone (not one of its settings)'),
+        )
+        write_cluster(companions=[{'name': 'helper', 'agent': 'sara', 'apps': ['telegram']}])
+        result = self.request('sara', 'settings~companion~helper', {'access': ['bad id']})
+        self.assertIn('Not a Telegram person', result['message'])  # the reason names the companion's home app
+        os.remove(f'{folder}/settings.json')
+        self.request('sara', 'settings~companion~helper', SETTINGS_TABLE['file']['values'])
+        with open(f'{folder}/settings.json', encoding='utf-8') as f:
+            self.assertEqual(f.read(), SETTINGS_TABLE['file']['text'])  # the hub's bytes for the same values
 
     def test_bad_names_and_symlinks_are_ignored(self):
         folder = f'{TMP}/agents/omar/home/.agentlab/requests'

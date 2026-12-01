@@ -8,6 +8,7 @@ extend-exclude = ["hub/web"]
 # them alone (scripts/archcheck.py checks it).
 [per-file-target-version]
 "cli/agentlab/fsm.py" = "py312"  # host/fsm.py
+"host/watch/settings_rule.py" = "py312"  # companion/settings_rule.py
 "scripts/*.py" = "py311"  # archcheck runs in every part's image, the agent's 3.11 the oldest
 
 [lint]

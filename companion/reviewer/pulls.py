@@ -4,9 +4,9 @@ import base64
 from collections.abc import Sequence
 from typing import Any, TypedDict
 
-from tables import OpenPull
+from tables import Ci, OpenPull, User
 
-from .github import App, GitHubError, User
+from .github import App, GitHubError
 from .report import Inline
 
 LIST = """query($q: String!) { search(query: $q, type: ISSUE, first: 100) { nodes { ... on PullRequest {
@@ -22,7 +22,13 @@ THREADS = """query($owner: String!, $name: String!, $number: Int!) { repository(
     changedFiles files(first: 100) { nodes { path additions deletions changeType } } } } }"""
 CHANGE = {'ADDED': 'added', 'DELETED': 'removed', 'RENAMED': 'renamed', 'COPIED': 'copied'}  # else: modified
 
-CI = {'SUCCESS': 'passing', 'FAILURE': 'failing', 'ERROR': 'failing', 'PENDING': 'running', 'EXPECTED': 'running'}
+CI: dict[str, Ci] = {
+    'SUCCESS': 'passing',
+    'FAILURE': 'failing',
+    'ERROR': 'failing',
+    'PENDING': 'running',
+    'EXPECTED': 'running',
+}
 
 
 class Target(TypedDict):

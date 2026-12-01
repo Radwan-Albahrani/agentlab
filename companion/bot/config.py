@@ -3,7 +3,8 @@
 import os
 import time
 
-from companion import Choice, Companion, Field
+from companion import Companion
+from tables import Choice, Field
 
 SECRETS = os.environ.get('COMPANION_SECRETS', '/secrets')
 

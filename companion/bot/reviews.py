@@ -9,10 +9,10 @@ from typing import Literal, TypedDict
 from companion import read_json, write_atomic, write_json
 from reviewer import prompt as brief
 from reviewer import pulls, report
-from reviewer.github import App, GitHubError, User
+from reviewer.github import App, GitHubError
 from reviewer.pulls import Target, Thread
 from reviewer.report import Finding
-from tables import CardRow, Counts, Detail, PullReview, PullRow, RunPos
+from tables import CardRow, Counts, Detail, GithubBeat, GithubStatus, PullReview, PullRow, RunPos
 
 from . import chat, machine, projects, prompts, t3, tasks
 from .config import (
@@ -75,21 +75,6 @@ class Reading(TypedDict):
 
 # The cached App and the secrets it was built with.
 _Cached = TypedDict('_Cached', {'with': tuple[str, str] | None, 'app': App | None})
-
-
-class GithubStatus(TypedDict):
-    """The GitHub App as the hub shows it (heartbeat.json github): ready once it listed the PRs."""
-
-    ready: bool
-    bot: str
-    accounts: list[str]
-    at: float
-    error: str
-
-
-class GithubBeat(GithubStatus):
-    people: list[User]
-    repos: list[str]
 
 
 status: GithubStatus = {'ready': False, 'bot': '', 'accounts': [], 'at': 0.0, 'error': ''}

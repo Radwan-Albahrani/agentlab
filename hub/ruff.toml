@@ -7,3 +7,4 @@ target-version = "py315"
 "notify/t3schema.py" = "py311"  # image/t3schema.py: the agent's Debian python3
 "notify/limits.py" = "py311"  # companion/bot/limits.py: also image/limits.py
 "store/companion_tables.py" = "py315"  # companion/tables.py
+"store/settings_rule.py" = "py312"  # companion/settings_rule.py: also host/watch/settings_rule.py

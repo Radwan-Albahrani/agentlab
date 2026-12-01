@@ -1,12 +1,11 @@
-"""What companion bots publish (contract: companion/companion.py), read-only except settings.json and asks/."""
+"""What companion bots publish (the contract: companion_tables.py), read-only except settings.json and asks/."""
 
 import os
-import re
 import time
 import uuid
 from collections.abc import Collection, Sequence
 from functools import cache
-from typing import Any, Literal, NamedTuple, TypedDict
+from typing import Any, Literal, NamedTuple, TypedDict, cast
 
 from sqlalchemy import ColumnElement, Engine, RowMapping, and_, create_engine, func, inspect, or_, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,8 +16,23 @@ import cluster
 from shapes import Json
 
 from . import secrets as store_secrets
-from .companion_tables import CARD, Decision, DecisionRow, Event, Item, Poll, Pull, TaskCard, ThreadLine
-from .files import read_json, write_json
+from .companion_tables import (
+    CARD,
+    Channel,
+    Decision,
+    DecisionRow,
+    Event,
+    Heartbeat,
+    HubAsk,
+    Item,
+    Poll,
+    Pull,
+    RunnerStatus,
+    TaskCard,
+    ThreadLine,
+)
+from .files import read_json, write_json, write_text
+from .settings_rule import dumps, normalise
 
 ROOT = os.environ.get('COMPANIONS_DIR', '/companions')
 LOG_TAIL = 200_000  # bytes
@@ -28,8 +42,6 @@ APPS = {'slack': 'Slack', 'telegram': 'Telegram'}
 # Choices that act as the owner (their Slack user token) or need Slack's workspace: errands and team mode
 # (mode), dry run, and "everyone on the team" review requests. Telegram has neither.
 SLACK_ONLY_CHOICES = {'mode': {'team', 'owner'}, 'review_requests': {'team'}}
-# A person's id in the chat app: Slack U.., Telegram a number (a group chat's id may be negative).
-PERSON_ID = re.compile(r'^-?[A-Za-z0-9]{1,40}$')
 
 State = Literal['live', 'disconnected', 'offline', 'unconfigured']
 
@@ -52,9 +64,9 @@ def app_name(name: str) -> str:
     return APPS[app(name)]
 
 
-def apps(name: str, heartbeat: Json) -> list[AppLink]:
+def apps(name: str, heartbeat: Heartbeat) -> list[AppLink]:
     """Every app it runs on (home first), each with its connection from the bot's heartbeat."""
-    conns: Json = heartbeat.get('connections') or {}
+    conns = heartbeat.get('connections') or {}
     return [{'id': a, 'name': APPS[a], 'connected': conns.get(a)} for a in cluster.apps(name)]
 
 
@@ -126,7 +138,7 @@ class Companion(TypedDict):
     display: str
     url: str
     problem: str
-    heartbeat: Json
+    heartbeat: Heartbeat
     state: State
     tasks: list[Task]
     events: list[EventRow]
@@ -139,7 +151,13 @@ def _folder(name: str) -> str:
     return os.path.join(ROOT, name)
 
 
-def _state(heartbeat: Json) -> State:
+def _heartbeat(name: str) -> Heartbeat:
+    """The bot's heartbeat.json, or {} before it ever wrote one."""
+    beat: Heartbeat = read_json(os.path.join(_folder(name), 'heartbeat.json'), {})
+    return beat
+
+
+def _state(heartbeat: Heartbeat) -> State:
     fresh = time.time() - heartbeat.get('at', 0) < LIVE_WITHIN
     if not fresh:
         return 'offline'
@@ -153,40 +171,10 @@ def _engine(path: str) -> Engine:
 
 
 def _task(row: RowMapping, items: list[Record], conversation: list[Record]) -> Task:
-    """A card from the columns the bot's database has: an older bot lacks the newer ones, which read as ''."""
-
-    def text(key: str) -> str:
-        return str(row.get(key) or '')
-
-    return Task(
-        id=text('id'),
-        title=text('title'),
-        kind=text('kind'),
-        requester=text('requester'),
-        status=text('status'),
-        waiting=text('waiting'),
-        outcome=text('outcome'),
-        started=text('started'),
-        ended=text('ended'),
-        thread=text('thread'),
-        slack=text('slack'),
-        source=text('source'),
-        resumes_at=text('resumes_at'),
-        started_by=text('started_by'),
-        via=text('via'),
-        approved_by=text('approved_by'),
-        party=text('party'),
-        phase=text('phase'),
-        case_link=text('case_link'),
-        project=text('project'),
-        route_by=text('route_by'),
-        route_why=text('route_why'),
-        summary=text('summary'),
-        copied=text('copied'),
-        clearing=text('clearing'),
-        items=items,
-        conversation=conversation,
-    )
+    """A card from the columns the bot's database has: an older bot lacks the newer ones, which read as ''. Task's
+    keys are CARD's (test_a_task_carries_every_card_column), all text."""
+    card = {key: str(row.get(key) or '') for key in CARD}
+    return cast(Task, {**card, 'items': items, 'conversation': conversation})
 
 
 def _tasks(
@@ -266,8 +254,8 @@ def decisions(name: str) -> list[DecisionRow]:
             out: list[DecisionRow] = [
                 {
                     'id': r.id,
-                    'kind': r.kind,  # type: ignore[typeddict-item]  # the bot's DecisionKind, as text
-                    'state': r.state,  # type: ignore[typeddict-item]
+                    'kind': r.kind,
+                    'state': r.state,
                     'at': r.at,
                     'title': str(r.data.get('title', '')),
                     'body': str(r.data.get('body', '')),
@@ -313,10 +301,12 @@ def _read_db(name: str) -> Board:
         return Board([], [], [], [])
 
 
-def status(name: str) -> Json:
+def status(name: str) -> RunnerStatus:
     """The companion runner's status.json (state, last error), or {}."""
     agent = cluster.companions().get(name, '')
-    out: Json = read_json(os.path.join(cluster.agent_dir(agent), 'workspace', '.companion', name, 'status.json'), {})
+    out: RunnerStatus = read_json(
+        os.path.join(cluster.agent_dir(agent), 'workspace', '.companion', name, 'status.json'), {}
+    )
     return out
 
 
@@ -335,7 +325,7 @@ def template_update(name: str) -> TemplateUpdate:
 
 
 def companion(name: str) -> Companion:
-    heartbeat: Json = read_json(os.path.join(_folder(name), 'heartbeat.json'), {})
+    heartbeat = _heartbeat(name)
     tasks, events, polls, pulls = _read_db(name)
     st = status(name)
     state: State = 'unconfigured' if st.get('state') == 'not configured' else _state(heartbeat)
@@ -387,36 +377,19 @@ def _without_slack_modes(field: Json) -> Json:
 
 
 def _checked(field: Json, value: Any, app: str = 'Slack') -> Any:
-    if field['type'] == 'choice' and value not in [o['value'] for o in field.get('options', [])]:
-        raise ValueError('Not one of the options.')
-    if field['type'] == 'bool':
-        return bool(value)
+    """The value as the companion will read it (settings_rule), refused whole if any of it was refused; then the hub's
+    own limits on what it writes: text cut to 500 characters, each person once (100 at most), one pair per GitHub
+    login, whatever its case (200 at most)."""
+    value, refused = normalise(field, value, app)
+    if refused:
+        raise ValueError(refused[0])
     if field['type'] == 'text':
         return str(value)[:500]
     if field['type'] == 'people':
-        if not isinstance(value, list) or not all(isinstance(u, str) and PERSON_ID.match(u) for u in value):
-            raise ValueError('Expected a list of people.')
         return list(dict.fromkeys(value))[:100]
     if field['type'] == 'links':
-        return _links(value, app)
+        return list({p['github'].lower(): p for p in value}.values())[:200]
     return value
-
-
-GITHUB_LOGIN = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$')
-
-
-def _links(value: Any, app: str = 'Slack') -> list[dict[str, str]]:
-    """[{github, slack}]: a GitHub login paired with the chat app's user id (Slack or Telegram; the key stays
-    `slack` so settings saved before Telegram still read), one pair per login."""
-    if not isinstance(value, list):
-        raise ValueError(f'Expected a list of GitHub and {app} pairs.')
-    out: dict[str, dict[str, str]] = {}
-    for pair in value:
-        gh, slack = (pair or {}).get('github', ''), (pair or {}).get('slack', '')
-        if not (isinstance(gh, str) and GITHUB_LOGIN.match(gh) and isinstance(slack, str) and PERSON_ID.match(slack)):
-            raise ValueError(f'Each pair needs a GitHub username and a {app} person.')
-        out[gh.lower()] = {'github': gh, 'slack': slack}
-    return list(out.values())[:200]
 
 
 def set_setting(name: str, key: str, value: Any) -> Json:
@@ -429,15 +402,13 @@ def set_setting(name: str, key: str, value: Any) -> Json:
     path = os.path.join(_folder(name), 'settings.json')
     current: Json = read_json(path, {})
     current[key] = _checked(field, value, app_name(name))
-    write_json(path, current)
+    write_text(path, dumps(current))
     return field
 
 
-def channels(name: str) -> list[Json] | None:
+def channels(name: str) -> list[Channel] | None:
     """[{id, name, member}] the bot offers for asks, or None when it takes no asks."""
-    heartbeat: Json = read_json(os.path.join(_folder(name), 'heartbeat.json'), {})
-    found: list[Json] | None = heartbeat.get('channels')
-    return found
+    return _heartbeat(name).get('channels')
 
 
 def ask(name: str, text: str, channel: str, review: bool) -> None:
@@ -454,8 +425,7 @@ def ask(name: str, text: str, channel: str, review: bool) -> None:
         raise ValueError(
             f'{cluster.display_name(name)} is not in #{known[channel]["name"]} yet: invite it there first.'
         )
-    path = os.path.join(_folder(name), 'asks', f'{time.time_ns()}-{uuid.uuid4().hex[:6]}.json')
-    write_json(path, {'text': text, 'channel': channel or '', 'review': bool(review), 'at': time.time()})
+    _drop(name, {'text': text, 'channel': channel or '', 'review': bool(review), 'at': time.time()})
 
 
 def log_tail(name: str) -> tuple[str, float]:
@@ -479,7 +449,8 @@ def save_secret(name: str, file: str, value: str) -> bool:
     return store_secrets.save(path, value, create=not exists)
 
 
-def _drop(name: str, ask: Json) -> None:
+def _drop(name: str, ask: HubAsk) -> None:
+    """The one writer of an asks/<id>.json for the bot (Companion.take_asks)."""
     folder = os.path.join(_folder(name), 'asks')
     os.makedirs(folder, exist_ok=True)  # a companion that never got an ask has no folder yet
     write_json(os.path.join(folder, f'{time.time_ns()}-{uuid.uuid4().hex[:6]}.json'), ask)
@@ -506,7 +477,7 @@ def poll_change(name: str, poll: str, b: Json) -> None:
     """Ask the bot to change an open poll: multiple choice, closing time (epoch), or close now."""
     if poll not in {p['id'] for p in companion(name)['polls'] if p['open']}:
         raise ValueError('That poll is not open.')
-    change: Json = {'type': 'poll', 'poll': poll}
+    change: HubAsk = {'type': 'poll', 'poll': poll}
     if 'multiple' in b:
         change['multiple'] = bool(b['multiple'])
     if b.get('closes'):

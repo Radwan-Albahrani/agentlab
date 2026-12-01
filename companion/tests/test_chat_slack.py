@@ -344,6 +344,17 @@ def test_the_heartbeat_names_the_chat_app(fresh_bot):
     assert beat['app'] == 'slack' and beat['connected'] is False
 
 
+def test_the_heartbeat_has_every_key_the_hub_reads(fresh_bot):
+    publish.now()
+    with open(os.path.join(COMPANION_DIR, 'heartbeat.json')) as f:
+        beat = json.load(f)
+    assert set(beat) == {
+        'name', 'agent', 'at', 'since', 'connected', 'app', 'apps', 'connections', 'mode', 'workspace', 'channels',
+        'people', 'github', 'agent_up',
+    }  # fmt: skip
+    assert set(beat['github']) == {'ready', 'bot', 'accounts', 'at', 'error', 'people', 'repos'}
+
+
 # --- capabilities, and Slack exactly as before the seam -----------------------------------------------------------
 
 

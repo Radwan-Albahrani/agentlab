@@ -25,10 +25,12 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from tables import Channel
+
 from . import config, jobs
 from . import telegram_format as fmt
 from .config import AGENT_FILES, COMP, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, owner_in, secret
-from .shapes import Action, Button, Channel, Json, Message, ThreadMessage
+from .shapes import Action, Button, Json, Message, ThreadMessage
 from .when import say
 
 APP = 'Telegram'

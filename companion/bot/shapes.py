@@ -9,12 +9,24 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 from pydantic import ConfigDict, with_config
 
-from reviewer.github import User
-from tables import Counts, Detail, Label, OpenPull, ShownFinding, ShownQa
+from tables import (
+    Counts,
+    Detail,
+    FileState,
+    ItemKind,
+    ItemState,
+    Label,
+    OpenPull,
+    Phase,
+    RouteBy,
+    ShownFinding,
+    ShownQa,
+    User,
+)
 
 Json = dict[str, Any]  # JSON from outside (Slack, GitHub, the agent's own files): no fixed shape
 STRICT = ConfigDict(extra='forbid')  # a key no shape names is a bug
-for _shape in (User, Label, OpenPull, Counts, Detail, ShownFinding, ShownQa):  # kept in State, defined where made
+for _shape in (User, Label, OpenPull, Counts, Detail, ShownFinding, ShownQa):  # kept in State, defined in tables.py
     with_config(STRICT)(_shape)
 
 PartyKind = Literal['owner', 'colleague', 'errand']
@@ -23,10 +35,6 @@ Mode = Literal['private', 'shared']
 Place = Literal['thread', 'case', 't3']  # where a turn's message was written (machine.py)
 TurnBy = Literal['owner', 'colleague', 'decision', 't3', 'system']
 Outcome = Literal['answered', 'asked', 'silent', 'nothing_to_do', 'failed', 'stopped']
-Phase = Literal[
-    'working', 'waiting_owner', 'waiting_answer', 'paused', 'answered', 'nothing_to_do', 'stopped', 'failed'
-]
-RouteBy = Literal['repo', 'named', 'channel', 'thread', 'topic', 'default', 'checkout', 'earlier']
 # the states of the fsm.py machines
 DraftState = Literal['pending', 'posted', 'revising', 'editing', 'discarded']
 AskState = Literal['pending', 'approved', 'declined']
@@ -34,13 +42,7 @@ PollState = Literal['open', 'closed']
 RetryState = Literal['idle', 'waiting', 'sent']
 ReviewState = Literal['queued', 'reviewing', 'waiting', 'paused', 'asked', 'approved', 'changes', 'failed', 'stopped']
 StackState = Literal['reviewing', 'done', 'stopped']
-FileState = Literal['ready', 'held', 'sent', 'failed', 'withheld']
 CopyState = Literal['copied', 'edited', 'deleted', 'failed']
-ItemKind = Literal['in', 'final', 'message', 'edit', 'approval', 'credential', 'poll_change', 'review']
-ItemState = Literal[
-    'received', 'awaiting_owner', 'approved', 'sent', 'silent', 'applied', 'refused', 'rejected', 'replaced', 'withdrawn',
-    'failed', 'dry_run', 'lost',
-]  # fmt: skip  # ledger.py: STATES per kind, MOVES between them
 
 
 @with_config(STRICT)
@@ -552,14 +554,6 @@ class State(TypedDict, total=False):
 # --- the chat seam (bot/chat.py): what the transports hand the core, not kept in State ---------------------------
 
 Button = tuple[str, str, str, str | None]  # (action, label, value, style: None | 'primary' | 'danger')
-
-
-class Channel(TypedDict):
-    """A channel (Slack) or group (Telegram) the hub can pick and the agent can name (chat.channels)."""
-
-    id: str
-    name: str
-    member: bool  # the bot is in it, so it can post
 
 
 class Message(TypedDict):

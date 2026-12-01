@@ -5,10 +5,11 @@ from datetime import datetime, timedelta
 
 import pytest
 from conftest import OWNER, agent_sends, click, ended, press, receipts
+from sqlalchemy import select
 
 from bot import asks, config, ledger, machine, outbox, polls, posts, projects, publish, state, t3, tasks
 from bot.when import say
-from tables import Poll
+from tables import Event, Poll
 
 IN_AN_HOUR = (datetime.now().astimezone() + timedelta(hours=1)).isoformat()
 
@@ -41,6 +42,34 @@ def channel_posts(bot, channel):
 
 def to_tech(text, **more):
     return {'type': 'message', 'to': '#ask-tech', 'text': text, **more}
+
+
+HUB_WRITES = [  # every ask hub/store/companions.py writes
+    {'text': 'Announce the freeze', 'channel': 'C_TECH', 'review': True, 'at': 1.0},
+    {'type': 'decide', 'decision': 'd1', 'approve': True, 'at': 1.0},
+    {'type': 'pulls', 'at': 1.0},
+    {'type': 'channels', 'at': 1.0},
+    {'type': 'review', 'repo': 'example/app', 'number': 12, 'at': 1.0},
+    {'type': 'poll', 'poll': 'p1', 'multiple': True, 'closes': 2.0, 'close': True},
+    {'type': 'remirror', 'task': 'D1:1.0', 'at': 1.0},
+]
+
+
+def test_every_ask_the_hub_writes_is_taken_as_written(fresh_bot):
+    for i, ask in enumerate(HUB_WRITES):
+        with open(os.path.join(config.COMP.asks_dir, f'{i:03}.json'), 'w') as f:
+            json.dump(ask, f)
+    assert config.COMP.take_asks() == HUB_WRITES
+    assert os.listdir(config.COMP.asks_dir) == []
+
+
+def test_an_ask_it_cannot_read_is_removed_and_logged(fresh_bot):
+    drop_ask(type='pulls', at=1.0, surprise=True)
+    assert config.COMP.take_asks() == []
+    assert os.listdir(config.COMP.asks_dir) == []
+    with config.COMP.session() as s:
+        failed = s.scalars(select(Event).where(Event.kind == 'failed', Event.ok.is_(False))).all()
+    assert any(e.title.startswith('Could not read the hub ask') and 'surprise' in (e.detail or '') for e in failed)
 
 
 def test_an_ask_is_taken_once_and_starts_the_agent_in_the_owners_dm(started, fresh_bot):

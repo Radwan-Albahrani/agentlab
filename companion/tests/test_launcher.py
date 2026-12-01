@@ -1,11 +1,14 @@
 import json
 import os
 import sys
+from typing import get_args
 
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'base'))
 import run
+
+from tables import RunnerStatus
 
 
 @pytest.fixture
@@ -82,3 +85,11 @@ def test_a_failed_install_is_an_error_not_a_hot_loop(launcher, monkeypatch):
     assert run.main() == 1
     status = json.loads((launcher / 'files' / 'helper' / 'status.json').read_text())
     assert status['state'] == 'failed' and 'requirements.txt' in status['error']
+
+
+def test_status_json_has_the_keys_the_contract_names(launcher):
+    (launcher / 'secrets' / 'owner.txt').write_text('U1')
+    run.main()
+    status = json.loads((launcher / 'files' / 'helper' / 'status.json').read_text())
+    assert set(status) == set(RunnerStatus.__annotations__)
+    assert status['state'] in get_args(RunnerStatus.__annotations__['state'])

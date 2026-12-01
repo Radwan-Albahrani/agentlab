@@ -14,7 +14,7 @@ owner's."""
 
 import os
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from typing import Literal
 
 from . import attachments, chat, ledger, machine, mirror, prompts, t3
@@ -87,10 +87,10 @@ def _open_threads(task: Task, ask: str, where: str, card: str | None) -> tuple[D
     return copy, {'ch': dm, 'ts': ts, 'md': md}
 
 
-def rebuild_copy(task: Task, older: Sequence[str] = ()) -> bool:
+def rebuild_copy(task: Task) -> bool:
     """A new copy thread for the case, under a fresh head, with the whole colleague's thread copied in again; the old
-    copy thread (and `older` ones in the same DM, left from before) is deleted in the background (mirror.clear). False
-    when the case has no head of its own or the app refused the new head (then nothing changed)."""
+    copy thread is deleted in the background (mirror.clear). False when the case has no head of its own or the app
+    refused the new head (then nothing changed)."""
     c = task.get('case')
     if not c or not c['copy'] or 'md' not in c['copy']:
         return False
@@ -111,7 +111,7 @@ def rebuild_copy(task: Task, older: Sequence[str] = ()) -> bool:
         mirror.begin(task)
     status(task)
     save()
-    mirror.start_clearing(task, old[0], [old[1], *older])
+    mirror.start_clearing(task, old[0], [old[1]])
     mirror.sync(task)
     return True
 

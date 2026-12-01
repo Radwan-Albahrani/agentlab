@@ -361,11 +361,12 @@ def test_heartbeat_refreshes_when_a_card_raises(monkeypatch):
 
 
 def test_settings_and_receipts_keep_their_bytes():
-    """settings.json as the companion merges it (compact) and receipts.json (indent 1), non-ASCII kept as it is."""
+    """settings.json as the companion merges it (settings_rule.dumps, as the hub and the host write it) and
+    receipts.json (indent 1, non-ASCII kept as it is)."""
     config.COMP.set_settings({'org': 'Café Ölmüller'})
     with open(os.path.join(COMPANION_DIR, 'settings.json'), encoding='utf-8') as f:
         raw = f.read()
-    assert raw == json.dumps({'org': 'Café Ölmüller'}, ensure_ascii=False)
+    assert raw == '{\n "org": "Caf\\u00e9 \\u00d6lm\\u00fcller"\n}\n'
     t = state.new_task('C1', '9.2', 'T9', 'x', 'f92', '9.2', None, ROUTE)
     machine.begin_turn(t, 'owner', 'thread')
     it = ledger.add(t, 'message', to='colleague', label='Salah', text='Merci, ça marche')

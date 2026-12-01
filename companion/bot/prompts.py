@@ -3,9 +3,10 @@
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 
+from tables import Channel
+
 from . import chat, gate, when
 from .config import AGENT_FILES, NAME, RECENT, RECENT_DM, org, work_tools
-from .shapes import Channel
 
 Channels = Sequence[Channel]
 

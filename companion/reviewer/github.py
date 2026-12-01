@@ -10,6 +10,8 @@ from typing import Any, TypedDict
 
 import jwt
 
+from tables import User
+
 API = 'https://api.github.com'
 READ_TRIES = 3  # a GET whose connection drops mid-answer is asked again
 
@@ -17,11 +19,6 @@ READ_TRIES = 3  # a GET whose connection drops mid-answer is asked again
 class Installation(TypedDict):
     id: int
     account: str
-
-
-class User(TypedDict):
-    login: str
-    avatar: str
 
 
 class Repo(TypedDict):

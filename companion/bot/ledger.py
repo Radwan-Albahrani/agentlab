@@ -228,7 +228,7 @@ def _shown(i: Item) -> Json:
 
 
 def rows(task: Task) -> list[ItemRow]:
-    """The items as the hub stores them (companion.py `items` table)."""
+    """The items as the hub stores them (tables.py `items` table)."""
     k = key_of(task)
     return [
         {

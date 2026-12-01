@@ -1,9 +1,50 @@
-"""companion.db as typed SQLAlchemy models: the tables companion.py's docstring describes (the hub reads them)."""
+"""Bot <-> hub contract: every file the bot (companion.py) and the hub (hub/store/companions.py) share, typed here.
+Folder <data>/companions/<name>/ (COMPANION_DATA), mounted into the hub:
+
+companion.db  SQLite (WAL); bot writes, hub reads only; never trimmed. Its tables are the models below.
+  events(id, at, kind, title, task, "to", detail, ok)   append-only
+  tasks: TaskCard's columns, upserted, never deleted (CardRow says what each holds)
+  items(id, task, seq, kind, state, at, data, updated)   upserted; the ledger (bot/ledger.py): every message in and
+    out of a task and everything waiting on the owner. kind: ItemKind; state: that kind's state machine (ItemState).
+    data JSON: only what may be shown (bot/ledger.py SHOWN): by, to, label, text, files, private, note, ref, action,
+    details, side, question, where, history [[state, at, note]], attachments [{name, state: FileState, note}].
+  thread(id, task, at, data, updated)   a case's thread as it stands in the chat app (LineData)
+  polls(id, task, open, closes, data, updated)   upserted; data: the rest of PollRow
+  pulls(id, repo, number, updated, data)   replaced on each re-read; data: the rest of PullRow
+  decisions(id, kind, state, at, data)   replaced when changed; data: the rest of DecisionRow
+  store(key, value, updated)   bot's own state as JSON; hub ignores it
+heartbeat.json        Heartbeat: written every few seconds (its mtime is the container's healthcheck)
+settings-schema.json  [Field]: the settings the hub renders. people: a list of user ids; links: [{"github": login,
+                      "slack": user id}]. All ids (channels, people) are strings in the chat app's own format (Slack
+                      C0123/U0123, Telegram numeric chat and user ids); the hub treats them as opaque.
+settings.json         {key: value}: written by the hub (and the host for an agent's request, the bot when a channel is
+                      renamed), all in settings_rule.dumps' format; each value checked by settings_rule.normalise
+asks/<id>.json        HubAsk: written by the hub, removed by Companion.take_asks
+The runner's status.json (<agent workspace>/.companion/<name>/, base/run.py) is RunnerStatus."""
 
 from typing import Any, Literal, NotRequired, TypedDict
 
 from sqlalchemy import JSON, Boolean, Float, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+# The task's state machine (bot/machine.py PHASES)
+Phase = Literal[
+    'working', 'waiting_owner', 'waiting_answer', 'paused', 'answered', 'nothing_to_do', 'stopped', 'failed'
+]  # fmt: skip
+# Why a task's chat started in its project (bot/projects.py BY)
+RouteBy = Literal['repo', 'named', 'channel', 'thread', 'topic', 'default', 'checkout', 'earlier']
+ItemKind = Literal['in', 'final', 'message', 'edit', 'approval', 'credential', 'poll_change', 'review']
+ItemState = Literal[
+    'received', 'awaiting_owner', 'approved', 'sent', 'silent', 'applied', 'refused', 'rejected', 'replaced', 'withdrawn',
+    'failed', 'dry_run', 'lost',
+]  # fmt: skip  # ledger.py: STATES per kind, MOVES between them
+FileState = Literal['ready', 'held', 'sent', 'failed', 'withheld']  # an attachment's (fsm.ATTACHMENT)
+# What the owner decides: an errand's change, a reply to the person it's for, a post or an edit of one, a login to
+# send, an ask from the requests channel, a product update draft.
+DecisionKind = Literal['approval', 'reply', 'post', 'edit', 'login', 'request', 'draft']
+# waiting: on the owner; deciding: the hub answered and the companion is acting on it; approved, declined: done;
+# stale: it was no longer waiting (decided in the chat app, replaced, withdrawn); failed: acting on it failed
+DecisionState = Literal['waiting', 'deciding', 'approved', 'declined', 'stale', 'failed']
 
 
 class Base(DeclarativeBase):
@@ -101,18 +142,10 @@ class Decision(Base):
     __tablename__ = 'decisions'
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
-    kind: Mapped[str] = mapped_column(Text)
-    state: Mapped[str] = mapped_column(Text)
+    kind: Mapped[DecisionKind] = mapped_column(Text)  # stored as text; only Companion.decisions writes it
+    state: Mapped[DecisionState] = mapped_column(Text)
     at: Mapped[float] = mapped_column(Float)
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
-
-
-# What the owner decides: an errand's change, a reply to the person it's for, a post or an edit of one, a login to
-# send, an ask from the requests channel, a product update draft.
-DecisionKind = Literal['approval', 'reply', 'post', 'edit', 'login', 'request', 'draft']
-# waiting: on the owner; deciding: the hub answered and the companion is acting on it; approved, declined: done;
-# stale: it was no longer waiting (decided in the chat app, replaced, withdrawn); failed: acting on it failed
-DecisionState = Literal['waiting', 'deciding', 'approved', 'declined', 'stale', 'failed']
 
 
 class DecisionRow(TypedDict):
@@ -178,7 +211,7 @@ class CardRow(TypedDict):
     title: str
     kind: Literal['task', 'errand', 'review']
     requester: str
-    status: TaskStatus
+    status: TaskStatus  # waiting: `waiting` says for what; paused: a usage limit
     waiting: str
     outcome: str
     started: str
@@ -187,15 +220,16 @@ class CardRow(TypedDict):
     slack: str
     source: str
     resumes_at: float | str  # epoch while paused with a known reset, else ''
+    # the audit: who started it (a name; '' = the owner), how ("in #general", "from the hub"...), who approved it first
     started_by: str
     via: str
     approved_by: str
-    party: str
-    phase: str
-    case_link: str
-    project: str
-    route_by: str
-    route_why: str
+    party: str  # who the conversation is with: owner | colleague | errand
+    phase: Phase
+    case_link: str  # the owner's case thread in the chat app ('' without a case)
+    project: str  # the T3 project its chat started in
+    route_by: RouteBy
+    route_why: str  # the evidence, for people
     summary: str
     copied: str  # '81/144': messages copied into the case's copy thread ('' outside cases)
     clearing: str  # '700/8685': an old copy thread being deleted ('' when none)
@@ -240,8 +274,8 @@ class ItemRow(TypedDict):
     id: str
     task: str
     seq: int
-    kind: str
-    state: str
+    kind: ItemKind
+    state: ItemState
     at: float
     data: dict[str, Any]
 
@@ -277,6 +311,9 @@ class Label(TypedDict):
     color: str
 
 
+Ci = Literal['passing', 'failing', 'running', '']  # a PR's checks ('' when it has none)
+
+
 class OpenPull(TypedDict):
     """An open pull request (reviewer/pulls.open_pulls), kept by the bot (State.pulls) and listed by the hub."""
 
@@ -294,7 +331,7 @@ class OpenPull(TypedDict):
     created: str
     updated: str
     head: str
-    ci: str
+    ci: Ci
 
 
 class Counts(TypedDict):
@@ -346,7 +383,7 @@ class RunPos(TypedDict):
 class PullReview(TypedDict, total=False):
     """A PR's latest review on the hub's list (bot/reviews.rows)."""
 
-    status: str
+    status: TaskStatus | Literal['queued']  # its review task's status, or queued for a free slot
     outcome: str
     task: str
     head: str
@@ -360,3 +397,112 @@ class PullReview(TypedDict, total=False):
 
 class PullRow(OpenPull):
     review: PullReview | None
+
+
+# The files beside companion.db.
+
+
+class Choice(TypedDict):
+    value: str
+    label: str
+    help: NotRequired[str]
+
+
+class Field(TypedDict):
+    """One setting in settings-schema.json (the hub renders it)."""
+
+    key: str
+    label: str
+    help: str
+    type: Literal['choice', 'bool', 'text', 'people', 'links']
+    default: Any
+    options: NotRequired[list[Choice]]
+    when: NotRequired[dict[str, list[str]]]  # {other key: the values it shows for}
+    source: NotRequired[Literal['channels', 'github_people', 'github_repos']]  # a text the hub offers a picker for
+    # the hub's settings groups: who can use it, pull request reviews, where it posts; anything else is "advanced"
+    group: NotRequired[Literal['who', 'reviews', 'posts', 'advanced']]
+
+
+# poll: change an open poll; pulls: re-read open pull requests; channels: re-read the chat app's channels; review:
+# review and QA a pull request; decide: the owner's yes or no on a DecisionRow; remirror: copy a case's thread again
+AskType = Literal['poll', 'pulls', 'channels', 'review', 'decide', 'remirror']
+
+
+class HubAsk(TypedDict, total=False):
+    """An asks/<id>.json the hub wrote; without a type: a task to start (text, channel, review, at)."""
+
+    type: AskType
+    text: str
+    channel: str  # an id, or '' for a channel the agent picks
+    review: bool  # the owner sees its posts before they go out
+    at: float
+    poll: str
+    multiple: bool
+    closes: float  # epoch
+    close: bool
+    repo: str
+    number: int
+    decision: str  # decide: a DecisionRow id
+    approve: bool  # decide: the owner's yes or no
+    task: str  # remirror: the case's task key
+
+
+class Channel(TypedDict):
+    """A channel (Slack) or group (Telegram) the hub can pick and the agent can name (bot/chat.channels)."""
+
+    id: str
+    name: str
+    member: bool  # the bot is in it, so it can post
+
+
+class User(TypedDict):
+    """A GitHub account."""
+
+    login: str
+    avatar: str
+
+
+class GithubStatus(TypedDict):
+    """The GitHub App as the hub shows it: ready once it listed the PRs."""
+
+    ready: bool
+    bot: str
+    accounts: list[str]
+    at: float
+    error: str
+
+
+class GithubBeat(GithubStatus):
+    people: list[User]  # who can work on the reviewed repos: the options of "links" settings
+    repos: list[str]
+
+
+class Heartbeat(TypedDict, total=False):
+    """heartbeat.json (bot/publish.py); a companion older than a key doesn't write it."""
+
+    name: str
+    agent: str  # the agent it works for
+    at: float
+    since: float  # when the bot started
+    connected: bool  # every chat app's connection is up
+    app: str  # its home chat app: 'slack' | 'telegram' (the hub reads the config's)
+    apps: list[str]  # every app it runs on
+    connections: dict[str, bool]  # {app: connected}
+    mode: str
+    workspace: str  # the home app's URL ('' if none)
+    channels: list[Channel]
+    people: list[dict[str, str]]  # [{id, name, avatar}]: the options of "people" settings
+    github: GithubBeat
+    agent_up: bool  # it reaches the agent's T3
+
+
+class RunnerStatus(TypedDict, total=False):
+    """The runner's status.json (base/run.py, which keeps its own literals: it imports nothing of ours)."""
+
+    name: str
+    state: Literal['installing', 'starting', 'not configured', 'running', 'failed', 'stopped']
+    since: float
+    heartbeat: float | None  # heartbeat.json's `at` when last written
+    version: str
+    error: str
+    updated: float
