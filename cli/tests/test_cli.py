@@ -1487,6 +1487,29 @@ class Revive(unittest.TestCase):
             [c.args for c in do.call_args_list], [('start hub-x (it was stopped)', ['docker', 'start', 'hub1'])]
         )
 
+    def test_a_container_replaced_mid_look_is_read_again_and_its_replacement_connected(self):
+        cfg = resolve()
+        listed = iter([['old-hub'], ['new-hub']])  # Coolify was still recreating the hub on the first listing
+
+        def containers(cfg, stack, service=None, all_states=False):
+            return next(listed) if service == 'hub' else []
+
+        def run(cmd, check=True, **_):
+            if cmd[-1] == 'old-hub':
+                return 1, 'Error: no such object: old-hub'
+            return 0, '{}'
+
+        plan = util.Plan(True)
+        with (
+            mock.patch.object(deploy, 'containers', side_effect=containers),
+            mock.patch.object(deploy, 'run', side_effect=run),
+            mock.patch.object(deploy, 'SETTLE_S', 0),
+            mock.patch.object(plan, 'do') as do,
+        ):
+            deploy.connect(cfg, plan)
+        hub = [c.args[1] for c in do.call_args_list if c.args[0].startswith('connect hub')]
+        self.assertTrue(hub and all(cmd[-1] == 'new-hub' for cmd in hub))  # never the one that went
+
     def test_a_stack_deployed_in_this_run_is_left_to_its_deploy(self):
         plan = util.Plan(True)
         with (

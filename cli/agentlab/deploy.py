@@ -406,11 +406,31 @@ def coolify_status(cfg: Cluster, stack: str) -> str:
     return f'; Coolify reports the service as {status}' if status else ''
 
 
+SETTLE_TRIES, SETTLE_S = 10, 3  # a stack Coolify is still recreating: its old containers go as they're listed
+
+
+def _networks(
+    cfg: Cluster, stack: str, service: str, sleep: Callable[[float], object] = time.sleep
+) -> list[tuple[str, dict[str, object]]]:
+    """[(container, its networks)] of a stack's service. A container that goes between the listing and the look (a
+    recreate still under way) means the list is stale, so it's read again: its replacement is the one to set up."""
+    for _ in range(SETTLE_TRIES):
+        out: list[tuple[str, dict[str, object]]] = []
+        for cid in containers(cfg, stack, service):
+            rc, text = run(['docker', 'inspect', '-f', '{{json .NetworkSettings.Networks}}', cid], check=False)
+            if rc:
+                break
+            out.append((cid, json.loads(text or '{}')))
+        else:
+            return out
+        sleep(SETTLE_S)
+    raise Failed(f'{stack} {service} kept changing under agentctl for {SETTLE_TRIES * SETTLE_S} s; run apply again')
+
+
 def connect(cfg: Cluster, plan: Plan) -> None:
     """Connect the edge, gate and hub to every agent network; recreates drop this, so it reruns every apply."""
     for service, alias in (('edge', None), ('gate', 'gate'), ('hub', 'hub')):
-        for cid in containers(cfg, 'agentlab-core', service):
-            joined = json.loads(run(['docker', 'inspect', '-f', '{{json .NetworkSettings.Networks}}', cid])[1] or '{}')
+        for cid, joined in _networks(cfg, 'agentlab-core', service):
             for a in cfg['agents']:
                 net = render.network(a['id'])
                 if net not in joined:
@@ -421,8 +441,7 @@ def connect(cfg: Cluster, plan: Plan) -> None:
 def isolate(cfg: Cluster, plan: Plan, agents: Iterable[AgentCfg] | None = None) -> None:
     """Keep each agent container on its own network only (Coolify adds one; the firewall knows only agentlab-<id>)."""
     for a in cfg['agents'] if agents is None else agents:
-        for cid in containers(cfg, f'agentlab-agent-{a["id"]}', 'agent'):
-            joined = json.loads(run(['docker', 'inspect', '-f', '{{json .NetworkSettings.Networks}}', cid])[1] or '{}')
+        for cid, joined in _networks(cfg, f'agentlab-agent-{a["id"]}', 'agent'):
             for net in sorted(n for n in joined if n != render.network(a['id'])):
                 plan.do(f'take agent {a["id"]} off {net}', ['docker', 'network', 'disconnect', net, cid])
 
