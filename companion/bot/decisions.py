@@ -97,40 +97,40 @@ def _draft_row(key: str) -> DecisionRow | None:
 
 
 def waiting() -> list[DecisionRow]:
-    """Every decision on the owner now, oldest first (the state lock is reentrant: callers may hold it)."""
+    """Every decision on the owner now, oldest first. It takes no lock: it runs inside publish.py's beat, which holds
+    its own writing lock and reads the state without the state lock (taking it here deadlocked against publish.now,
+    which takes the two the other way round); so it reads snapshots (list()) of what other threads change."""
     out: list[DecisionRow] = []
-    with lock:
-        for k, task in state['tasks'].items():
-            for it in ledger.pending(task):
-                if 'card' in it and (row := _item_row(k, task, it)):
-                    out.append(row)
-        for k, a in inbox._asks().items():
-            if ASK.is_(a.get('status'), 'pending') and a.get('card'):
-                title = f'{a["name"]} asks'
-                out.append(
-                    _row(f'ask|{k}', 'request', float(a['ts']), title, a['text'], a['name'], '', 'Approve', 'Decline')
-                )
-        out += [row for key in list(state['drafts']) if (row := _draft_row(key))]
+    for k, task in list(state['tasks'].items()):
+        for it in ledger.pending(task):
+            if 'card' in it and (row := _item_row(k, task, it)):
+                out.append(row)
+    for k, a in list(inbox._asks().items()):
+        if ASK.is_(a.get('status'), 'pending') and a.get('card'):
+            title = f'{a["name"]} asks'
+            out.append(
+                _row(f'ask|{k}', 'request', float(a['ts']), title, a['text'], a['name'], '', 'Approve', 'Decline')
+            )
+    out += [row for key in list(state['drafts']) if (row := _draft_row(key))]
     return sorted(out, key=lambda r: r['at'])
 
 
 def rows() -> list[DecisionRow]:
     """What the hub shows: the decisions waiting (one the hub is acting on as deciding), then the hub's answers of the
-    last day."""
+    last day. No lock, like waiting(); answers older than a day are dropped by answer()."""
+    answers = dict(_answers)  # a snapshot: answer() changes it from another thread
+    open_ = [_shown(r, answers) for r in waiting()]
+    shown = {r['id'] for r in open_}
     now = time.time()
-    with lock:
-        for id_ in [i for i, r in _answers.items() if r['state'] != 'deciding' and now - r['at'] > KEEP_S]:
-            _answers.pop(id_)
-        open_ = [_shown(r) for r in waiting()]
-        shown = {r['id'] for r in open_}
-        # copies: COMP.decisions compares with what it last wrote, and _answers' rows change in place
-        return [r.copy() for r in open_] + [r.copy() for i, r in _answers.items() if i not in shown]
+    recent = [r for i, r in answers.items() if i not in shown and (r['state'] == 'deciding' or now - r['at'] <= KEEP_S)]
+    # copies: COMP.decisions compares with what it last wrote, and _answers' rows change in place
+    return [r.copy() for r in open_] + [r.copy() for r in recent]
 
 
-def _shown(r: DecisionRow) -> DecisionRow:
+def _shown(r: DecisionRow, answers: dict[str, DecisionRow]) -> DecisionRow:
     """A waiting decision as the hub sees it: deciding while the hub's answer runs; after a failed answer it waits
     again (so the owner can answer again), saying what went wrong."""
-    a = _answers.get(r['id'])
+    a = answers.get(r['id'])
     if a is None:
         return r
     if a['state'] == 'failed':
@@ -150,6 +150,9 @@ def answer(id_: str, approve: bool) -> None:
         if id_ in _answers and _answers[id_]['state'] == 'deciding':
             return  # already being acted on: a double tap
         _answers.pop(id_, None)  # a failed answer before this one: this is the owner's retry
+        old = time.time() - KEEP_S
+        for done in [i for i, r in _answers.items() if r['state'] != 'deciding' and r['at'] < old]:
+            _answers.pop(done)
         row = next((r for r in waiting() if r['id'] == id_), None)
         if row is None:  # decided in the chat app, replaced or withdrawn since the hub showed it
             log('hub decision: not waiting', id_)

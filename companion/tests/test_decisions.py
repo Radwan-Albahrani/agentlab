@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 from bot import decisions, ledger, state
 from bot.fsm import DECISION, IllegalStateError
@@ -85,6 +87,20 @@ def test_an_answer_that_fails_waits_again_saying_why_and_can_be_retried(errand, 
     monkeypatch.setattr(decisions.errands, 'decide', real)
     decisions.answer(row['id'], True)
     assert only(t)['state'] == 'approved' and followed[0].startswith('APPROVED')
+
+
+def test_listing_decisions_never_waits_for_the_state_lock(errand):
+    """The publish beat lists them while holding its writing lock; publish.now() takes the state lock and then the
+    writing lock. Had rows() waited for the state lock, the two would wait on each other forever (it froze Leafy)."""
+    t, _, _ = errand
+    agent_sends(t, APPROVAL)
+    listed = []
+    with state.lock:  # another thread holds it, as publish.now() does
+        reader = threading.Thread(target=lambda: listed.append(decisions.rows()))
+        reader.start()
+        reader.join(timeout=5)
+    assert not reader.is_alive(), 'rows() blocked on the state lock'
+    assert [r['title'] for r in listed[0]] == ['Give Salah access']
 
 
 def test_a_decision_moves_only_along_its_machine():
