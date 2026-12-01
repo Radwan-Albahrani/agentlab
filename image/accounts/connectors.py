@@ -8,7 +8,18 @@ import pathlib
 import re
 from urllib.parse import urlparse
 
-from util import HOME, active, http, run, screen, sh_quote, start_session, stop_session
+from util import (
+    HOME,
+    active,
+    http,
+    read_json,
+    run,
+    screen,
+    sh_quote,
+    start_session,
+    stop_session,
+    write_atomic,
+)
 
 STORE = os.path.join(HOME, '.config', 'agent', 'mcp.json')
 MCP_REMOTE = os.path.join(HOME, '.bun', 'bin', 'mcp-remote')
@@ -35,18 +46,11 @@ LOCAL_CALLBACK_RE = re.compile(r'^(https?://)?(localhost|127\.0\.0\.1):\d+/\S+$'
 
 
 def load():
-    try:
-        with open(STORE) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+    return read_json(STORE, {})
 
 
 def save(d):
-    os.makedirs(os.path.dirname(STORE), exist_ok=True)
-    with open(STORE, 'w') as f:
-        json.dump(d, f, indent=1)
-    os.chmod(STORE, 0o600)
+    write_atomic(STORE, json.dumps(d, indent=1), 0o600)  # it holds the connectors' tokens
     write_codex_block(d)
 
 

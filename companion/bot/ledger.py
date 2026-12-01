@@ -19,13 +19,13 @@ Item: {id, kind, state, at, updated, history: [[state, at, note]], by, to, label
   attachments  an outgoing message's files, each in its own state (attachments.py, fsm.ATTACHMENT)."""
 
 import contextlib
-import json
 import os
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator
 from typing import Literal, Unpack, get_args
 
+from companion import write_json
 from tables import ItemRow
 
 from . import attachments
@@ -202,10 +202,7 @@ def receipts(task: Task) -> None:
     ]
     try:
         os.makedirs(box, exist_ok=True)
-        tmp = os.path.join(box, '.receipts.json')
-        with open(tmp, 'w') as f:
-            json.dump(rows, f, indent=1, ensure_ascii=False)
-        os.replace(tmp, os.path.join(box, 'receipts.json'))
+        write_json(os.path.join(box, 'receipts.json'), rows, indent=1)
     except OSError as e:
         log('receipts not written:', e)
 

@@ -78,6 +78,11 @@ class ArchCheck(unittest.TestCase):
             self.assertEqual(archcheck.check_copies(self.repo, fix=True), [])
         self.assertEqual((self.repo / 'cli/agentlab/fsm.py').read_bytes(), (self.repo / 'host/fsm.py').read_bytes())
 
+    def test_a_hand_rolled_atomic_write_fails(self):
+        self.append('hub/display.py', "\n\ndef late(f):\n    json.dump({}, f)\n    os.replace('a', 'b')\n")
+        self.fails(r'hub/display.py: json\\\.dump\\\( belongs only in')
+        self.fails(r'hub/display.py: os\\\.replace\\\( belongs only in')
+
 
 if __name__ == '__main__':
     unittest.main()

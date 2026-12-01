@@ -123,8 +123,7 @@ def rows() -> list[DecisionRow]:
     shown = {r['id'] for r in open_}
     now = time.time()
     recent = [r for i, r in answers.items() if i not in shown and (r['state'] == 'deciding' or now - r['at'] <= KEEP_S)]
-    # copies: COMP.decisions compares with what it last wrote, and _answers' rows change in place
-    return [r.copy() for r in open_] + [r.copy() for r in recent]
+    return open_ + recent
 
 
 def _shown(r: DecisionRow, answers: dict[str, DecisionRow]) -> DecisionRow:

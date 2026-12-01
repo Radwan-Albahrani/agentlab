@@ -26,12 +26,12 @@ SHAPE: TypeAdapter[State] = TypeAdapter(State)
 
 def _load() -> State:
     """The stored records, checked against shapes.State: one that doesn't fit stops the companion here."""
-    rows = COMP.store_all()
+    mine = {k: v for k, v in COMP.store_all().items() if not k.startswith('tg:')}  # Telegram owns tg:* rows
     raw: Json = {'refused': [], 'drafts': {}, 'polls': {}}
-    raw.update((k, v) for k, v in rows.items() if not k.startswith('task:'))
-    raw['tasks'] = {k[5:]: v for k, v in rows.items() if k.startswith('task:')}
+    raw.update((k, v) for k, v in mine.items() if not k.startswith('task:'))
+    raw['tasks'] = {k[5:]: v for k, v in mine.items() if k.startswith('task:')}
     s = SHAPE.validate_python(raw)
-    _written.update((k, json.dumps(v, sort_keys=True)) for k, v in rows.items())
+    _written.update((k, json.dumps(v, sort_keys=True)) for k, v in mine.items())
     return s
 
 

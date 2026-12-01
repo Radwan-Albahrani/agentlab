@@ -32,7 +32,7 @@ from typing import Literal, TypedDict
 from . import deploy, disks
 from .config import Cluster
 from .fsm import IllegalStateError, Machine
-from .util import LOCK, REPO, Failed, Plan, run, warn
+from .util import LOCK, REPO, Failed, Plan, run, warn, write_json
 
 State = Literal['copying', 'waiting', 'switching', 'paused', 'done']
 CONVERT: Machine[State] = Machine(
@@ -84,11 +84,7 @@ def progress(cfg: Cluster, disk: str) -> Progress | None:
 
 
 def _save(cfg: Cluster, disk: str, p: Progress) -> None:
-    os.makedirs(os.path.dirname(_path(cfg, disk)), exist_ok=True)
-    tmp = _path(cfg, disk) + '.tmp'
-    with open(tmp, 'w') as f:
-        json.dump(p, f)
-    os.replace(tmp, _path(cfg, disk))
+    write_json(_path(cfg, disk), p)
 
 
 def move(cfg: Cluster, disk: str, p: Progress, state: State, why: str = '') -> None:

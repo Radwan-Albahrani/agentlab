@@ -1,7 +1,5 @@
 """`agentctl update`: fast-forward pull, images, apply, then wait for busy agents ([updates] on_busy)."""
 
-import datetime
-import json
 import os
 import sys
 import time
@@ -12,7 +10,7 @@ from . import apply, deploy, images, render, template
 from .config import AgentCfg, Cluster
 from .coolify import StackKind
 from .fsm import Machine
-from .util import REPO, Failed, Plan, load_json, need_root, run, say
+from .util import REPO, Failed, Plan, load_json, need_root, run, say, stamp, write_json
 
 CHECK_EVERY_S = 300
 
@@ -61,12 +59,8 @@ def last(cfg: Cluster) -> Record:
 
 
 def record(cfg: Cluster, **result: Unpack[Record]) -> Record:
-    path = state_path(cfg)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    result['at'] = datetime.datetime.now().astimezone().isoformat(timespec='seconds')
-    with open(path + '.tmp', 'w') as f:
-        json.dump(result, f, indent=2)
-    os.replace(path + '.tmp', path)
+    result['at'] = stamp()
+    write_json(state_path(cfg), result, indent=2)
     return result
 
 

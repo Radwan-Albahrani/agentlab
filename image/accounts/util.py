@@ -1,6 +1,8 @@
-"""Shared helpers: shell commands, tmux sessions (sign-in flows), HTTP, the browser view, the one-line flash message."""
+"""Shared helpers: shell commands, tmux sessions (sign-in flows), HTTP, the browser view, the one-line flash message,
+JSON files and atomic writes."""
 
 import contextlib
+import json
 import os
 import signal
 import socket
@@ -144,6 +146,37 @@ def browser_up():
     except OSError:
         return False
     return True
+
+
+def read_json(path, default=None):
+    """The JSON in path; default when it is missing or unreadable."""
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_atomic(path, text, mode=None, suffix='.tmp'):
+    """text to path through path+suffix, so a reader never sees half a file. mode: set on the tmp before anything is
+    written, so a private file is never readable by others; None: a new file's usual mode."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + suffix
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666 if mode is None else mode)
+    with open(fd, 'w') as f:
+        if mode is not None:
+            os.fchmod(fd, mode)  # a leftover tmp keeps its old mode
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def agent_t3(*args):
+    """What `agent-t3 <args>` prints, parsed; None when it fails or prints no JSON (callers check the shape)."""
+    try:
+        p = subprocess.run(['agent-t3', *args], capture_output=True, text=True, timeout=120, check=False)
+        return json.loads(p.stdout) if p.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
 
 
 def flash(msg=None):

@@ -42,6 +42,7 @@ asks/<id>.json        written by the hub, removed by take_asks:
                       {"type": "pulls"}: re-read open pull requests
                       {"type": "review", "repo", "number"}: review and QA that pull request"""
 
+import copy
 import json
 import os
 import threading
@@ -123,6 +124,32 @@ HUB_ASK: TypeAdapter[HubAsk] = TypeAdapter(HubAsk)
 Row = TypeVar('Row', CardRow, ItemRow, PollRow, LineRow)
 
 
+def write_atomic(path: str, text: str, mode: int | None = None) -> None:
+    """text to path through path.tmp, so a reader never sees half a file. mode: set on the tmp before anything is
+    written, so a private file is never readable by others; None: a new file's usual mode."""
+    tmp = path + '.tmp'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666 if mode is None else mode)
+    with open(fd, 'w', encoding='utf-8') as f:
+        if mode is not None:
+            os.fchmod(fd, mode)  # a leftover tmp keeps its old mode
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def write_json(path: str, data: object, indent: int | None = None) -> None:
+    """data as JSON, non-ASCII kept as it is (people read these files)."""
+    write_atomic(path, json.dumps(data, indent=indent, ensure_ascii=False))
+
+
+def read_json(path: str, default: Any) -> Any:
+    """The JSON in path; default when it is missing or not JSON."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except OSError, ValueError:
+        return default
+
+
 def engine_for(path: str) -> Engine:
     """companion.db in WAL mode, shared by the bot's threads; JSON kept readable (no \\u escapes)."""
     engine = create_engine(
@@ -163,19 +190,13 @@ class Companion:
         self.engine = engine_for(os.path.join(folder, 'companion.db'))
         migrate(self.engine)
         self._sessions = sessionmaker(self.engine, expire_on_commit=False)
-        self._write('settings-schema.json', self.schema)
+        write_json(os.path.join(folder, 'settings-schema.json'), self.schema)
 
     @contextmanager
     def session(self) -> Iterator[Session]:
         """One transaction, committed on success (writes are serialised: SQLite has one writer)."""
         with self._lock, self._sessions.begin() as s:
             yield s
-
-    def _write(self, fname: str, data: object) -> None:
-        tmp = os.path.join(self.dir, fname + '.tmp')
-        with open(tmp, 'w') as f:
-            json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, os.path.join(self.dir, fname))
 
     def setting(self, key: str) -> Any:
         """settings.json value if valid, else the schema default."""
@@ -211,12 +232,7 @@ class Companion:
         if not values:
             return
         p = os.path.join(self.dir, 'settings.json')
-        try:
-            with open(p) as f:
-                current = json.load(f)
-        except OSError, ValueError:
-            current = {}
-        self._write('settings.json', {**current, **values})
+        write_json(p, {**read_json(p, {}), **values})
         self._mtime = None
 
     def take_asks(self) -> list[HubAsk]:
@@ -235,16 +251,19 @@ class Companion:
         return out
 
     def heartbeat(self, **extra: object) -> None:
-        self._write(
-            'heartbeat.json',
+        write_json(
+            os.path.join(self.dir, 'heartbeat.json'),
             {'name': self.name, 'agent': self.agent, 'at': time.time(), 'since': self.since, **extra},
         )
 
     def _changed(self, prefix: str, rows: Sequence[Row]) -> list[Row]:
-        return [r for r in rows if self._cards.get(prefix + r['id']) != r]
+        """Deep copies, taken before the write: the bot changes rows in place from other threads, so what is
+        written and what `_remember` keeps must be the same snapshot."""
+        return [copy.deepcopy(r) for r in rows if self._cards.get(prefix + r['id']) != r]
 
     def _remember(self, prefix: str, rows: Sequence[Row]) -> None:
-        self._cards.update({prefix + r['id']: r.copy() for r in rows})
+        """`rows` are `_changed`'s snapshots, kept as they are."""
+        self._cards.update({prefix + r['id']: r for r in rows})
 
     def tasks(self, cards: Sequence[CardRow]) -> None:
         """Upsert changed task cards (every value stored as text)."""
@@ -313,6 +332,7 @@ class Companion:
 
     def decisions(self, rows: Sequence[DecisionRow]) -> None:
         """Replace what waits for the owner (and how the hub's answers turned out) if anything changed."""
+        rows = copy.deepcopy(list(rows))  # snapshot before the write (see _changed)
         if self._cards.get('decisions') == rows:
             return
         own = ('id', 'kind', 'state', 'at')
@@ -328,10 +348,11 @@ class Companion:
                 )
                 for r in rows
             )
-        self._cards['decisions'] = list(rows)
+        self._cards['decisions'] = rows
 
     def pulls(self, pulls: Sequence[PullRow]) -> None:
         """Replace the pull request list if anything changed: id, repo, number, updated as columns, the rest as data."""
+        pulls = copy.deepcopy(list(pulls))  # snapshot before the write (see _changed)
         if self._cards.get('pulls') == pulls:
             return
         own = ('id', 'repo', 'number', 'updated')
@@ -347,7 +368,7 @@ class Companion:
                 )
                 for p in pulls
             )
-        self._cards['pulls'] = list(pulls)
+        self._cards['pulls'] = pulls
 
     def event(
         self,

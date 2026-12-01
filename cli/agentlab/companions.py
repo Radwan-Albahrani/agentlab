@@ -8,17 +8,13 @@ from collections.abc import Sequence
 
 from . import apply, config, deploy, render
 from .config import Cluster, CompanionState
-from .util import Failed, Needs, Plan, need_root, say, write_if_changed
+from .util import Failed, Needs, Plan, need_root, say, stamp, write_if_changed
 
 
 def save_state(data: str, state: CompanionState) -> None:
     path = config.state_file(data)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     write_if_changed(path, json.dumps(state, indent=1) + '\n', mode=0o600)
-
-
-def _now() -> str:
-    return datetime.datetime.now(datetime.UTC).isoformat(timespec='seconds')
 
 
 def persist_seeds(cfg: Cluster) -> None:
@@ -28,7 +24,7 @@ def persist_seeds(cfg: Cluster) -> None:
     state = config.load_state(cfg['data'])
     for c in cfg['companions']:
         if c['name'] in cfg['seed']:
-            state['companions'].append({**c, 'created_at': _now()})
+            state['companions'].append({**c, 'created_at': stamp(utc=True)})
     state['seeded'] = sorted(set(state['seeded']) | set(cfg['seed']))
     save_state(cfg['data'], state)
 
@@ -63,7 +59,7 @@ def create(
             'display_name': (display_name or name)[:60],
             'apps': checked,
             'agent': agent_id,
-            'created_at': _now(),
+            'created_at': stamp(utc=True),
         }
     )
     save_state(cfg['data'], state)

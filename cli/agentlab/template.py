@@ -2,7 +2,6 @@
 (reaching a checkout under the root-only data folder through a bind mount, reachable)."""
 
 import contextlib
-import datetime
 import json
 import os
 import shutil
@@ -15,7 +14,7 @@ from typing import Literal, NotRequired, TypedDict
 
 from . import deploy, render
 from .config import Cluster, CompanionCfg, Json
-from .util import AGENT_UID, REPO, Plan, agent_folder, is_root, load_json, run, say, warn
+from .util import AGENT_UID, REPO, Plan, agent_folder, is_root, load_json, run, say, stamp, warn, write_json
 
 Outcome = Literal['up-to-date', 'merged', 'conflict', 'skipped', 'reverted', 'would-update']
 
@@ -44,10 +43,6 @@ AUTHOR = ['-c', 'user.name=agentlab', '-c', 'user.email=agentlab@localhost', '-c
 
 def state_path(cfg: Cluster) -> str:
     return os.path.join(cfg['data'], 'state', 'companions-template.json')
-
-
-def _now() -> str:
-    return datetime.datetime.now().astimezone().isoformat(timespec='seconds')
 
 
 class Checkout:
@@ -377,7 +372,7 @@ def update_all(cfg: Cluster, plan: Plan) -> dict[str, Result]:
                 r['asked_agent'] = asked
                 r['detail'] += f'; its agent was asked to merge it ({render.agent_of(cfg, comp)["id"]})'
         r.pop('files', None)
-        r['at'] = _now()
+        r['at'] = stamp()
         if r['result'] not in ('up-to-date',):
             say(f'  {comp["name"]}: template {r["result"]}{": " + r["detail"] if r["detail"] else ""}')
     if not plan.dry:
@@ -386,21 +381,14 @@ def update_all(cfg: Cluster, plan: Plan) -> dict[str, Result]:
 
 
 def _save(cfg: Cluster, results: dict[str, Result]) -> None:
-    path = state_path(cfg)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + '.tmp', 'w') as f:
-        json.dump(results, f, indent=2)
-    os.replace(path + '.tmp', path)
+    write_json(state_path(cfg), results, indent=2)
+    companions = os.path.join(cfg['data'], 'companions')
     for name, r in results.items():
-        folder = os.path.join(cfg['data'], 'companions', name)
-        if not os.path.isdir(folder):
+        if not os.path.isdir(os.path.join(companions, name)):
             continue
-        with contextlib.suppress(OSError):
-            with open(os.path.join(folder, '.template.json.tmp'), 'w') as f:
-                json.dump(r, f, indent=2)
-            os.replace(os.path.join(folder, '.template.json.tmp'), os.path.join(folder, 'template.json'))
-            if is_root():
-                os.chown(os.path.join(folder, 'template.json'), AGENT_UID, AGENT_UID)
+        # the companion writes its own folder: open it without following a link planted there
+        with contextlib.suppress(OSError), agent_folder(companions, name, create=False) as f:
+            f.write('template.json', json.dumps(r, indent=2), uid=AGENT_UID if is_root() else os.getuid())
 
 
 def summary(cfg: Cluster) -> list[str]:

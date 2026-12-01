@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 import cluster
+from shapes import Json
 
 from . import secrets as store_secrets
 from .companion_tables import CARD, Decision, DecisionRow, Event, Item, Poll, Pull, TaskCard, ThreadLine
@@ -31,7 +32,6 @@ SLACK_ONLY_CHOICES = {'mode': {'team', 'owner'}, 'review_requests': {'team'}}
 PERSON_ID = re.compile(r'^-?[A-Za-z0-9]{1,40}$')
 
 State = Literal['live', 'disconnected', 'offline', 'unconfigured']
-Json = dict[str, Any]
 
 
 class AppLink(TypedDict):

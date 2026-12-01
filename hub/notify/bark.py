@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import ctypes
 import json
 import os
@@ -8,6 +9,8 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from store.files import read_json, write_json
+
 from .settings import Settings, load, lock, path, random_text
 
 BARK = os.environ.get('BARK_URL', '')  # empty: phone pushes are off
@@ -16,11 +19,7 @@ recent: dict[str, list[dict[str, Any]]] = {}  # person -> their pushes, newest f
 
 def history(person: str) -> list[dict[str, Any]]:
     if person not in recent:
-        try:
-            with open(path(person, 'log.json')) as f:
-                recent[person] = json.load(f)
-        except OSError, ValueError:
-            recent[person] = []
+        recent[person] = read_json(path(person, 'log.json'), [])
     return recent[person]
 
 
@@ -88,11 +87,8 @@ def send(
             },
         )
         del mine[30:]
-        try:
-            with open(path(person, 'log.json'), 'w') as f:
-                json.dump(mine, f)
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):
+            write_json(path(person, 'log.json'), mine, indent=None)
     return ok, detail
 
 

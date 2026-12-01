@@ -11,8 +11,8 @@ import notify
 import scope
 import screens
 import store
+from shapes import Json
 
-Json = dict[str, Any]  # query parameters or a request body
 Groups = tuple[str, ...]  # the path's groups
 Handler = Callable[[Groups, Json, str], Any]  # (groups, query or body, Host header) -> the JSON answer
 Route = tuple[str, str | tuple[str, ...] | None, Handler]  # (path pattern, display key(s) it needs, handler)

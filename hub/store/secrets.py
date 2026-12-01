@@ -18,6 +18,7 @@ EXTRA_MAP = os.environ.get('HUB_EXTRA_SECRETS_MAP', '')
 EXTRA_LABEL = os.environ.get('HUB_EXTRA_SECRETS_LABEL', '') or 'Other secrets'
 EXTRA_PREFIX = 'extra/'
 VERSIONS_KEPT = 5
+COMPANION_UID = 1000  # the companion containers' user (agentctl's render.py), who reads its secrets
 FILE_OK = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$')
 
 
@@ -40,10 +41,20 @@ def _path(name: str) -> str:
     return os.path.join(root, inner + file)
 
 
+def _versions_root(name: str) -> str:
+    return os.path.join(EXTRA if EXTRA and name.startswith(EXTRA_PREFIX) else SECRETS, '.versions')
+
+
 def _versions_folder(name: str) -> str:
     if EXTRA and name.startswith(EXTRA_PREFIX):
-        return os.path.join(EXTRA, '.versions', name[len(EXTRA_PREFIX) :])
-    return os.path.join(SECRETS, '.versions', name)
+        return os.path.join(_versions_root(name), name[len(EXTRA_PREFIX) :])
+    return os.path.join(_versions_root(name), name)
+
+
+def _keep_version(name: str) -> None:
+    """The current value kept as a version; .versions is created root's alone (0700), like the secrets."""
+    os.makedirs(_versions_root(name), mode=0o700, exist_ok=True)
+    keep_version(_path(name), _versions_folder(name), VERSIONS_KEPT)
 
 
 def _expand(value: Any, name: str) -> Any:
@@ -130,14 +141,26 @@ def save(name: str, text: str, create: bool = False) -> bool:
         json.loads(text)
     if exists and value(name) == text:
         return False
-    keep_version(path, _versions_folder(name), VERSIONS_KEPT)
+    _keep_version(name)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    write_in_place(path, text)
+    if exists:
+        write_in_place(path, text)  # same inode, owner and mode: containers bind-mount the file
+    else:
+        _create(path, text, COMPANION_UID if name.startswith('companions/') else None)
     return True
 
 
+def _create(path: str, text: str, owner: int | None) -> None:
+    """A new secret, private from the start: 0600, and the companion's own when it is a companion's."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with open(fd, 'w', encoding='utf-8', newline='') as f:
+        if owner is not None:
+            os.fchown(fd, owner, owner)
+        f.write(text)
+
+
 def delete(name: str) -> None:
-    keep_version(_path(name), _versions_folder(name), VERSIONS_KEPT)
+    _keep_version(name)
     os.remove(_path(name))
 
 

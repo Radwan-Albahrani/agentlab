@@ -229,7 +229,21 @@ class Template(unittest.TestCase):
             self.assertEqual(json.load(f)['helper']['result'], 'conflict')
         with open(f'{self.cfg["data"]}/companions/helper/template.json') as f:
             self.assertEqual(json.load(f)['result'], 'conflict')
+        for path in (template.state_path(self.cfg), f'{self.cfg["data"]}/companions/helper/template.json'):
+            with open(path) as f:
+                raw = f.read()
+            self.assertEqual(raw, json.dumps(json.loads(raw), indent=2))
+        if os.geteuid() == 0:
+            self.assertEqual(os.stat(f'{self.cfg["data"]}/companions/helper/template.json').st_uid, util.AGENT_UID)
         self.assertTrue(any(line.startswith('helper: template conflict') for line in template.summary(self.cfg)))
+
+    def test_template_json_is_never_written_through_a_symlink(self):
+        """The companion's data folder is the agent's to change: root never follows a link planted there."""
+        elsewhere = f'{self.tmp.name}/elsewhere'
+        shutil.move(f'{self.cfg["data"]}/companions/helper', elsewhere)
+        os.symlink(elsewhere, f'{self.cfg["data"]}/companions/helper')
+        self.run_update()
+        self.assertFalse(os.path.exists(f'{elsewhere}/template.json'))
 
     def test_a_symlinked_checkout_is_refused(self):
         real = f'{self.tmp.name}/elsewhere'

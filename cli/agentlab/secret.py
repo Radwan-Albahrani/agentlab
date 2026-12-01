@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from typing import TextIO, TypedDict
 
 from .config import Cluster
-from .util import AGENT_UID, OUT, Failed, need_root, say
+from .util import AGENT_UID, OUT, Failed, need_root, say, write_atomic
 
 
 class SecretRow(TypedDict):
@@ -104,10 +104,6 @@ def set_secret(
     if not os.path.isdir(folder):
         os.makedirs(folder, mode=0o700)
         os.chown(folder, owner, owner)
-    with open(path + '.tmp', 'w') as f:
-        f.write(value + '\n')
-    os.chmod(path + '.tmp', 0o600)
-    os.chown(path + '.tmp', owner, owner)
-    os.replace(path + '.tmp', path)
+    write_atomic(path, value + '\n', 0o600, (owner, owner))
     say(f'saved {about} to {path}')
     return {'name': name, 'path': path}

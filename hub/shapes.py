@@ -3,6 +3,8 @@
 from datetime import datetime
 from typing import Any
 
+Json = dict[str, Any]  # a JSON object of no fixed shape: a request body, query parameters, a stored row
+
 
 def link(label: str, href: str, icon: str | None = None, primary: bool = False) -> dict[str, Any]:
     return {'type': 'link', 'label': label, 'href': href, 'icon': icon, 'primary': primary}

@@ -9,10 +9,9 @@ import display
 import domains
 import scope
 import store
-from shapes import epoch, link, post
+from shapes import Json, epoch, link, post
 from store.companions import Companion
 
-Json = dict[str, Any]
 Need = tuple[str, Json]  # (the display key it is about, the item)
 
 DAY = 86400

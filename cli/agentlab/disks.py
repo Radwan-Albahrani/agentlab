@@ -14,7 +14,7 @@ from typing import TypedDict
 
 from . import convert, deploy
 from .config import AgentCfg, Cluster, Filesystem, person
-from .util import AGENT_UID, Failed, Plan, run, size_bytes, warn
+from .util import AGENT_UID, Failed, Plan, run, size_bytes, warn, write_atomic
 
 SUBDIRS = ('home', 'workspace', 'linuxbrew')
 HEADROOM = 1.1  # a disk shrinks only to where its data leaves this much room
@@ -285,10 +285,7 @@ def fstab_btrfs(img: str, path: str = '/etc/fstab') -> None:
         else:
             out.append(line)
     if out != lines:
-        tmp = f'{path}.agentlab-tmp'
-        with open(tmp, 'w') as fh:
-            fh.writelines(out)
-        os.replace(tmp, path)
+        write_atomic(path, ''.join(out), suffix='.agentlab-tmp')  # /etc is shared: a name no other tool uses
 
 
 def _wait_stopped(cfg: Cluster, stacks: list[str], sleep: Callable[[float], None] = time.sleep) -> None:

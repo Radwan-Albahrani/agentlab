@@ -1,12 +1,12 @@
 """The companion side of pull request review and QA (generic part in reviewer/): queue, run as tasks, publish."""
 
-import json
 import os
 import re
 import time
 from collections.abc import Callable, Collection
-from typing import Any, Literal, TypedDict
+from typing import Literal, TypedDict
 
+from companion import read_json, write_atomic, write_json
 from reviewer import prompt as brief
 from reviewer import pulls, report
 from reviewer.github import App, GitHubError, User
@@ -1013,9 +1013,9 @@ def start(item: ReviewQueued, e: ReviewEntry) -> None:
     folder = f'review-{f["repo"].replace("/", "-")}-{f["number"]}-{int(time.time())}'
     box = os.path.join(FILES, 'outbox', folder)
     os.makedirs(box, exist_ok=True)
-    _write(box, 'pr.md', brief.pr_md(f))
-    _write(box, 'threads.json', json.dumps(f['threads'], indent=1, ensure_ascii=False))
-    _write(box, '.token', a.token(f['installation']), private=True)
+    write_atomic(os.path.join(box, 'pr.md'), brief.pr_md(f), 0o644)
+    write_json(os.path.join(box, 'threads.json'), f['threads'], indent=1)
+    write_atomic(os.path.join(box, '.token'), a.token(f['installation']), 0o600)
     where_to = projects.route('review', repo=f['repo'])
     in_project = where_to['by'] == 'repo'
     agent_box = prompts.outbox(folder)
@@ -1073,21 +1073,6 @@ def start(item: ReviewQueued, e: ReviewEntry) -> None:
     COMP.event('started', title, task=k, detail=f'{pr_id} at {f["head"][:7]}')
 
 
-def _read_json(box: str, name: str) -> Any:
-    try:
-        with open(os.path.join(box, name), encoding='utf-8') as fh:
-            return json.load(fh)
-    except OSError, ValueError:
-        return []
-
-
-def _write(box: str, name: str, text: str, private: bool = False) -> None:
-    path = os.path.join(box, name)
-    with open(path, 'w', encoding='utf-8') as fh:
-        fh.write(text)
-    os.chmod(path, 0o600 if private else 0o644)
-
-
 def publish(task: Task, box: str, data: Json) -> None:
     """review.json -> GitHub as the App; failures are reported in the thread."""
     r, ch, tts = review_of(task), task['channel'], task['thread_ts']
@@ -1101,7 +1086,9 @@ def publish(task: Task, box: str, data: Json) -> None:
     raw_qa = data.get('qa')
     qa: Json = raw_qa if isinstance(raw_qa, dict) else {}
     mine: dict[str, Thread] = {
-        th['id']: th for th in _read_json(box, 'threads.json') if th.get('mine') and not th.get('resolved')
+        th['id']: th
+        for th in read_json(os.path.join(box, 'threads.json'), [])
+        if th.get('mine') and not th.get('resolved')
     }
     problems: list[str] = []
     qa_text, qa_url = '', ''

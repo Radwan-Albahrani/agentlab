@@ -2,7 +2,6 @@
 
 import re
 from collections.abc import Callable
-from typing import Any
 
 import cluster
 import display
@@ -10,8 +9,7 @@ import notify
 import scope
 import screens
 import store
-
-Json = dict[str, Any]  # a request body
+from shapes import Json
 
 
 def companion(name: str, what: str, b: Json) -> str:

@@ -593,6 +593,10 @@ class Record(unittest.TestCase):
             last = update.last(cfg)
             self.assertEqual((last['result'], last['agents_deferred']), ('deferred', ['omar']))
             self.assertIn('at', last)
+            with open(update.state_path(cfg)) as f:
+                raw = f.read()
+            self.assertEqual(raw, json.dumps(json.loads(raw), indent=2))
+            self.assertRegex(last['at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$')
 
 
 if __name__ == '__main__':

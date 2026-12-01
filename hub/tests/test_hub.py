@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import secrets
+import stat
 import sys
 import tempfile
 import threading
@@ -49,6 +50,7 @@ from sqlalchemy.orm import Session  # noqa: E402
 import access  # noqa: E402
 import actions  # noqa: E402
 import cluster  # noqa: E402
+import display  # noqa: E402
 import domains  # noqa: E402
 import hub  # noqa: E402
 import notify  # noqa: E402
@@ -1134,6 +1136,56 @@ class Routes(unittest.TestCase):
         self.assertEqual(store.stacks.stacks()[0]['id'], 'agentlab-agent-admin')
         with self.assertRaises(ValueError):
             store.stacks.read('../../cluster.json')
+
+
+class Files(unittest.TestCase):
+    """What the hub writes keeps its bytes, names and modes."""
+
+    def test_a_new_companion_secret_is_private_and_an_existing_one_keeps_its_file(self) -> None:
+        sec = store.secrets
+        name = 'companions/scout/user-token.txt'
+        path = sec._path(name)
+        self.addCleanup(os.remove, path)
+        sec.save(name, 'xoxp-1', create=True)
+        st = os.stat(path)
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o600)
+        if os.geteuid() == 0:
+            self.assertEqual(st.st_uid, 1000)  # the companion's user reads it
+        os.chmod(path, 0o640)
+        sec.save(name, 'xoxp-2')
+        again = os.stat(path)
+        self.assertEqual((again.st_ino, stat.S_IMODE(again.st_mode)), (st.st_ino, 0o640))
+        self.assertEqual(sec.value(name), 'xoxp-2')
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(sec.SECRETS, '.versions')).st_mode) & 0o077, 0)
+
+    def test_settings_display_and_push_log_keep_their_bytes(self) -> None:
+        person = 'bytes@example.com'
+        saved = notify.update(person, muted=True)
+        with open(notify.settings.path(person)) as f:
+            self.assertEqual(f.read(), json.dumps(saved, indent=1))
+        display.save({'presenting': True, 'items': {'page.secrets': 'hide'}})
+        with open(display.FILE) as f:
+            self.assertEqual(f.read(), json.dumps({'presenting': True, 'items': {'page.secrets': 'hide'}}, indent=1))
+        self.addCleanup(display.save, {'presenting': False, 'items': {}})
+        with (
+            mock.patch.object(notify.bark, 'BARK', 'http://bark:8080'),
+            mock.patch.object(notify.bark, 'post', return_value=(True, '')),
+        ):
+            notify.bark.send(person, 'Title', 'Body', s={**saved, 'device_key': 'k'})
+        with open(notify.settings.path(person, 'log.json')) as f:
+            self.assertEqual(f.read(), json.dumps(notify.bark.history(person)))
+        self.assertEqual([n for n in os.listdir(notify.settings.FOLDER) if n.endswith('.tmp')], [])
+
+    def test_a_queued_job_is_one_whole_file(self) -> None:
+        job_id = store.jobs.submit('agent.set', {'id': 'sara', 'memory': '8g'}, 'admin@example.com')
+        self.addCleanup(os.remove, store.jobs._dir('queue', f'{job_id}.json'))
+        names = os.listdir(store.jobs._dir('queue'))
+        self.assertIn(f'{job_id}.json', names)
+        self.assertEqual([n for n in names if not n.endswith('.json')], [])
+        with open(store.jobs._dir('queue', f'{job_id}.json')) as f:
+            job = json.load(f)
+        self.assertEqual(set(job), {'id', 'op', 'args', 'by', 'queued'})
+        self.assertEqual((job['id'], job['op'], job['by']), (job_id, 'agent.set', 'admin@example.com'))
 
 
 if __name__ == '__main__':

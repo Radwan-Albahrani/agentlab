@@ -2,7 +2,6 @@
 
 import os
 import time
-from typing import Any
 
 import cluster
 import display
@@ -11,10 +10,8 @@ import needs
 import notify
 import scope
 import store
-from shapes import epoch
+from shapes import Json, epoch
 from store.companions import Companion
-
-Json = dict[str, Any]
 
 BARK_PUBLIC = os.environ.get('BARK_PUBLIC', '')  # Bark server address for the phone app
 DAY = 86400

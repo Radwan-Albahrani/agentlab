@@ -1,10 +1,10 @@
 """What the page shows: each item is 'show', 'present' (hidden while presenting) or 'hide'; hidden things are never sent."""
 
-import json
 import os
 from typing import Any
 
 import cluster
+from store.files import read_json, write_json
 
 FILE = os.path.join(os.environ.get('NOTIFY_DATA', '/data'), 'display.json')
 INFRA = 'present'
@@ -54,18 +54,12 @@ def items() -> list[tuple[str, str, str, str]]:
 
 
 def load() -> dict[str, Any]:
-    try:
-        with open(FILE) as f:
-            s = json.load(f)
-    except OSError, ValueError:
-        s = {}
+    s = read_json(FILE, {})
     return {'presenting': bool(s.get('presenting')), 'items': s.get('items') or {}}
 
 
 def save(s: dict[str, Any]) -> None:
-    with open(FILE + '.tmp', 'w') as f:
-        json.dump(s, f, indent=1)
-    os.replace(FILE + '.tmp', FILE)
+    write_json(FILE, s)
 
 
 def mode(key: str, s: dict[str, Any] | None = None) -> str:

@@ -1,6 +1,5 @@
 """`agentctl apply`: idempotent; every step reads current state and changes only what differs."""
 
-import datetime
 import functools
 import json
 import os
@@ -12,7 +11,20 @@ from typing import TypedDict
 
 from . import cloudflare, config, deploy, disks, health, hostsfile, images, install, render, template, wslhost
 from .config import AgentCfg, Cluster, CompanionCfg
-from .util import AGENT_UID, REPO, Plan, agent_folder, differs, need_root, run, say, warn, write_if_changed
+from .util import (
+    AGENT_UID,
+    REPO,
+    Plan,
+    agent_folder,
+    differs,
+    need_root,
+    run,
+    say,
+    stamp,
+    warn,
+    write_atomic,
+    write_if_changed,
+)
 
 FIREWALL_UNIT = 'agentlab-firewall.service'
 
@@ -70,12 +82,7 @@ def _owned(path: str, mode: int = 0o755) -> None:
 
 
 def _secret_file(path: str, text: str, owner: int | None = None) -> None:
-    with open(path + '.tmp', 'w') as f:
-        f.write(text)
-    os.chmod(path + '.tmp', 0o600)
-    if owner is not None:
-        os.chown(path + '.tmp', owner, owner)
-    os.replace(path + '.tmp', path)
+    write_atomic(path, text, 0o600, None if owner is None else (owner, owner))
 
 
 def _read(path: str) -> str:
@@ -269,13 +276,7 @@ def adopt(a: AgentCfg, plan: Plan) -> bool:
 
     def write() -> None:
         with agent_folder(home, '.config/agent') as f:
-            f.write(
-                'onboarded',
-                json.dumps(
-                    {'at': datetime.datetime.now(datetime.UTC).isoformat(timespec='seconds'), 'by': 'agentctl adopt'}
-                )
-                + '\n',
-            )
+            f.write('onboarded', json.dumps({'at': stamp(utc=True), 'by': 'agentctl adopt'}) + '\n')
 
     plan.do(f'mark {a["id"]} onboarded (it already has AI sign-ins)', fn=write)
     return True

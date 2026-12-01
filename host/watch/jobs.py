@@ -233,6 +233,8 @@ def tick() -> None:
     if any(j.get('state') == 'running' for j in jobs()):
         return
     for name in sorted(os.listdir(queue)):
+        if not name.endswith('.json'):  # the hub's <id>.json.tmp, still being written
+            continue
         path = os.path.join(queue, name)
         try:
             with open(path) as f:

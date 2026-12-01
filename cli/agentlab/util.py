@@ -1,5 +1,7 @@
 """Shared helpers: output (--json for agents), running commands, dry runs, atomic writes; nothing prompts."""
 
+import contextlib
+import datetime
 import importlib
 import json
 import os
@@ -120,21 +122,44 @@ def gb(text: object) -> float:
     return round(size_bytes(text) / 2**30, 1)
 
 
-def write_if_changed(path: str, text: str, mode: int | None = None) -> bool:
-    """True when the file was (re)written. Atomic, so readers never see half a file."""
+def write_atomic(
+    path: str, text: str, mode: int = 0o644, owner: tuple[int, int] | None = None, suffix: str = '.tmp'
+) -> None:
+    """text to path through path+suffix, so readers never see half a file. The tmp gets its mode and owner (uid, gid)
+    before anything is written: a secret is never readable by others, not even for a moment."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + suffix
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(tmp)  # a leftover keeps its old mode and owner
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    with open(fd, 'w', newline='\n') as f:
+        os.fchmod(fd, mode)  # the umask aside
+        if owner is not None:
+            os.fchown(fd, *owner)
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def write_json(path: str, data: object, indent: int | None = None, mode: int = 0o644) -> None:
+    write_atomic(path, json.dumps(data, indent=indent), mode)
+
+
+def write_if_changed(path: str, text: str, mode: int = 0o644) -> bool:
+    """True when the file was (re)written (write_atomic)."""
     try:
         with open(path) as f:
             if f.read() == text:
                 return False
     except OSError:
         pass
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + '.tmp', 'w', newline='\n') as f:
-        f.write(text)
-    if mode is not None:
-        os.chmod(path + '.tmp', mode)
-    os.replace(path + '.tmp', path)
+    write_atomic(path, text, mode)
     return True
+
+
+def stamp(utc: bool = False) -> str:
+    """Now, to the second, for a 'written at' field: in UTC, or the host's local time with its offset."""
+    now = datetime.datetime.now(datetime.UTC) if utc else datetime.datetime.now().astimezone()
+    return now.isoformat(timespec='seconds')
 
 
 def differs(path: str, text: str) -> bool:

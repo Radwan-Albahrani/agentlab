@@ -56,12 +56,17 @@ def load(name: str, default: object) -> Json:
         return default
 
 
+def write_json(file: str, data: object, indent: int | None = None, sort_keys: bool = False) -> None:
+    """data to file through file.tmp, so a reader never sees half a file (the host's JSON files; root's writes
+    inside agent folders go through safe.py's Folder instead)."""
+    with open(file + '.tmp', 'w') as f:
+        json.dump(data, f, indent=indent, sort_keys=sort_keys)
+    os.replace(file + '.tmp', file)
+
+
 def dump(name: str, data: object) -> None:
     os.makedirs(path(), exist_ok=True)
-    tmp = path(name + '.tmp')
-    with open(tmp, 'w') as f:
-        json.dump(data, f)
-    os.replace(tmp, path(name))
+    write_json(path(name), data)
 
 
 def event(kind: str, title: str, detail: str = '', ok: bool = True) -> None:

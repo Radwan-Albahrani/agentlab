@@ -121,6 +121,9 @@ class Throttle(unittest.TestCase):
             peaks.record('x', 1000)
             peaks.record('x', 2000)
             self.assertEqual(Peaks().estimate_mb('x', 'npm'), round(2000 * PEAK_MARGIN))
+            with open(f'{d}/peaks.json') as f:
+                self.assertEqual(f.read(), '{\n "x": [\n  1000,\n  2000\n ]\n}')
+            self.assertEqual(os.listdir(d), ['peaks.json'])
 
     def test_spool_round_trip_from_cluster_json(self):
         homes = spool.agents()
@@ -770,6 +773,20 @@ class Jobs(unittest.TestCase):
             self.assertEqual((first['state'], first['message']), ('done', 'Cloudflare was not updated'))
             second = _read_json(f'{tmp}/jobs/1700000001-00000001.json')
             self.assertEqual((second['state'], second['message']), ('failed', 'nothing to change'))
+
+    def test_a_queue_file_still_being_written_is_left_alone(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        with (
+            mock.patch.object(jobs.store, 'path', side_effect=lambda *p: os.path.join(tmp, *p)),
+            mock.patch.object(jobs, 'start') as start,
+        ):
+            os.makedirs(f'{tmp}/jobs/queue')
+            half = f'{tmp}/jobs/queue/1700000000-00000000.json.tmp'  # the hub's write, not yet renamed
+            _write(half, '{"id": "1700000000-00000000", "op": "agent.se')
+            jobs.tick()
+            start.assert_not_called()
+            self.assertTrue(os.path.exists(half))
 
 
 class JobMachine(unittest.TestCase):

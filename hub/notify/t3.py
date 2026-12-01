@@ -6,18 +6,19 @@ import re
 from collections.abc import Collection
 from datetime import UTC, datetime
 from functools import cache
-from typing import Any, NamedTuple, TypedDict
+from typing import NamedTuple, TypedDict
 from urllib.parse import quote
 
 from sqlalchemy import ColumnElement, Engine, and_, distinct, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from shapes import Json
+
 from .t3schema import Message, Request, Run, Thread, TurnItem, open_db, text_of
 from .text import last_question, plain, short
 
 T3 = os.environ.get('NOTIFY_T3', '')  # tests: '<folder>/{id}/...'; otherwise under the agent's own path
-Json = dict[str, Any]
 
 
 def userdata(profile: str) -> str:

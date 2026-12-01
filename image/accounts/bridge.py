@@ -6,7 +6,7 @@ import subprocess
 import threading
 
 import t3tools
-from util import HOME
+from util import HOME, agent_t3
 
 KEY_FILE = os.path.join(HOME, '.config', 'agent', 'bridge-key')
 ROUTES = (
@@ -97,13 +97,7 @@ def _release(thread):
 
 def _worktrees_of(thread):
     """{worktree: finished at | None while a chat on it runs} for the chat and its workers; None if T3 can't say."""
-    try:
-        p = subprocess.run(
-            ['agent-t3', 'worktrees-of', thread], capture_output=True, text=True, timeout=120, check=False
-        )
-        got = json.loads(p.stdout) if p.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
+    got = agent_t3('worktrees-of', thread)
     return got if isinstance(got, dict) else None
 
 

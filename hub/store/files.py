@@ -31,10 +31,10 @@ def read_jsonl(path: str, limit: int) -> list[Any]:
     return out[::-1]
 
 
-def write_json(path: str, data: Any) -> None:
-    """Atomic write through a temp file."""
+def write_json(path: str, data: Any, indent: int | None = 1) -> None:
+    """Atomic write through <path>.tmp (readers skip names that don't end in .json)."""
     with open(f'{path}.tmp', 'w', encoding='utf-8') as f:
-        json.dump(data, f, indent=1)
+        json.dump(data, f, indent=indent)
     os.replace(f'{path}.tmp', path)
     os.chmod(path, 0o644)
 

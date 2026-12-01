@@ -22,7 +22,7 @@ import threading
 import time
 
 import t3tools
-from util import HOME
+from util import HOME, agent_t3, read_json, write_atomic
 
 CHECK_EVERY_S = 60
 AFTER_RESET_S = 60  # a minute's leeway: the pool's minutes are rounded
@@ -160,11 +160,7 @@ def _send_due(nudges, now, send):
 
 
 def _limited():
-    try:
-        p = subprocess.run(['agent-t3', 'limited'], capture_output=True, text=True, timeout=120, check=False)
-        got = json.loads(p.stdout) if p.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
+    got = agent_t3('limited')
     return got if isinstance(got, list) else None
 
 
@@ -188,19 +184,11 @@ def _continue(thread):
 
 def _load(now):
     """The record, without final nudges older than KEEP_S."""
-    try:
-        with open(NUDGES) as f:
-            got = json.load(f)
-    except (OSError, ValueError):
-        return {}
+    got = read_json(NUDGES)
     if not isinstance(got, dict):
         return {}
     return {run: n for run, n in got.items() if n['state'] in OPEN or now - n['at'] < KEEP_S}
 
 
 def _save(nudges):
-    os.makedirs(os.path.dirname(NUDGES), exist_ok=True)
-    tmp = NUDGES + '.tmp'
-    with open(tmp, 'w') as f:
-        json.dump(nudges, f)
-    os.replace(tmp, NUDGES)
+    write_atomic(NUDGES, json.dumps(nudges))

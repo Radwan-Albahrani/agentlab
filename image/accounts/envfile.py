@@ -3,7 +3,7 @@
 import os
 import re
 
-from util import HOME, sh_quote
+from util import HOME, sh_quote, write_atomic
 
 ENV_FILE = os.path.join(HOME, '.config', 'agent', 'env')
 KEY_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,127}$')
@@ -50,12 +50,9 @@ def load():
 
 
 def save(env):
-    os.makedirs(os.path.dirname(ENV_FILE), exist_ok=True)
-    tmp = ENV_FILE + '.tmp'
-    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
-        f.write('# Managed by the Accounts page. One variable per line; values are single-quoted.\n')
-        f.writelines(f'export {k}={sh_quote(env[k])}\n' for k in sorted(env))
-    os.replace(tmp, ENV_FILE)
+    lines = [f'export {k}={sh_quote(env[k])}\n' for k in sorted(env)]
+    head = '# Managed by the Accounts page. One variable per line; values are single-quoted.\n'
+    write_atomic(ENV_FILE, head + ''.join(lines), 0o600)
 
 
 def check(key):

@@ -10,9 +10,23 @@ import subprocess
 import threading
 import tomllib
 
-from util import active, http, run, screen, session, sh_quote, start_session, stop_session, tmux, type_into
+from util import (
+    active,
+    http,
+    read_json,
+    run,
+    screen,
+    session,
+    sh_quote,
+    start_session,
+    stop_session,
+    tmux,
+    type_into,
+    write_atomic,
+)
 
 HOME = os.path.expanduser('~')
+TMP = '.agentlab-tmp'  # our half-written files in the tools' own folders say whose they are
 CONFIG = os.path.join(HOME, '.config', 'teamclaude.json')
 CLAUDE_SETTINGS = os.path.join(HOME, '.claude', 'settings.json')
 CODEX_CONFIG = os.path.join(os.environ.get('CODEX_HOME') or os.path.join(HOME, '.codex'), 'config.toml')
@@ -51,30 +65,13 @@ URL_RE = re.compile(r'https://\S+')
 _sync_lock = threading.Lock()
 
 
-def _load(path):
-    """The JSON in path; None when missing or unreadable (callers leave an unreadable file alone)."""
-    try:
-        with open(path) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
-
-
 def _readable(path):
-    return not os.path.exists(path) or _load(path) is not None
-
-
-def _write(path, text):
-    """Atomic, so a reader never sees half a file."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f'{path}.agentlab-tmp'
-    with open(tmp, 'w') as f:
-        f.write(text)
-    os.replace(tmp, path)
+    """Missing, or JSON: callers leave an unreadable file alone."""
+    return not os.path.exists(path) or read_json(path) is not None
 
 
 def _write_json(path, data):
-    _write(path, json.dumps(data, indent=2) + '\n')
+    write_atomic(path, json.dumps(data, indent=2) + '\n', suffix=TMP)
 
 
 def provider(a):
@@ -84,7 +81,7 @@ def provider(a):
 
 def accounts(config=None):
     """The configured accounts: [{name, provider, disabled}]."""
-    config = _load(CONFIG) if config is None else config
+    config = read_json(CONFIG) if config is None else config
     return [
         {'name': a.get('name', ''), 'provider': provider(a), 'disabled': bool(a.get('disabled'))}
         for a in (config or {}).get('accounts') or []
@@ -188,13 +185,13 @@ def t3_settings(settings, on, key='', stored=''):
 def sync():
     """Bring the proxy and every client's config in line with the configured accounts."""
     with _sync_lock:
-        config, changed = seed_config(_load(CONFIG))
+        config, changed = seed_config(read_json(CONFIG))
         if changed:
             _write_json(CONFIG, config)
         accts = accounts(config)
         claude_on, codex_on = wanted(accts)
         _supervise(bool(accts))
-        if _readable(CLAUDE_SETTINGS) and (new := claude_settings(_load(CLAUDE_SETTINGS), claude_on)) is not None:
+        if _readable(CLAUDE_SETTINGS) and (new := claude_settings(read_json(CLAUDE_SETTINGS), claude_on)) is not None:
             _write_json(CLAUDE_SETTINGS, new)
         try:
             with open(CODEX_CONFIG) as f:
@@ -203,12 +200,12 @@ def sync():
             text = ''
         try:
             if (new := codex_config(text, codex_on)) is not None:
-                _write(CODEX_CONFIG, new)
+                write_atomic(CODEX_CONFIG, new, suffix=TMP)
         except tomllib.TOMLDecodeError:
             pass  # Codex's config is broken already; agent-config reports that at start
         if os.path.isdir(os.path.dirname(T3_SETTINGS)) and _readable(T3_SETTINGS):
             key = (config.get('proxy') or {}).get('apiKey', '')
-            if (new := t3_settings(_load(T3_SETTINGS), bool(accts), key, t3_stored_key())) is not None:
+            if (new := t3_settings(read_json(T3_SETTINGS), bool(accts), key, t3_stored_key())) is not None:
                 _write_json(T3_SETTINGS, new)
 
 

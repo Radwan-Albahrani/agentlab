@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agentlab import cloudflare, config, secret, setup, util
+from agentlab import apply, cloudflare, config, secret, setup, util
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MACHINE = {'name': 'box', 'tailnet': '', 'kvm': False, 'wsl': False}
@@ -280,6 +280,32 @@ apps = ["slack", "telegram"]
             self.put('github', 'x')
         with self.assertRaisesRegex(util.Failed, 'no value'):
             self.put('coolify', '\n')
+
+    def test_a_secret_is_never_readable_by_others_not_even_while_written(self):
+        modes = []  # the file's mode each time it is chmod-ed or renamed into place
+        real_chmod, real_replace = os.chmod, os.replace
+
+        def chmod(path, mode, **kw):
+            if isinstance(path, str) and os.path.isfile(path):
+                modes.append(stat.S_IMODE(os.stat(path).st_mode))
+            real_chmod(path, mode, **kw)
+
+        def replace(src, dst, **kw):
+            modes.append(stat.S_IMODE(os.stat(src).st_mode))
+            real_replace(src, dst, **kw)
+
+        with mock.patch('os.chmod', chmod), mock.patch('os.replace', replace):
+            saved = self.put('companion/helper/bot-token.txt', 'xoxb-example')['path']
+            made = f'{self.tmp.name}/secrets/tinyauth-session'
+            apply._secret_file(made, 'abc', util.AGENT_UID)
+        self.assertTrue(modes)
+        self.assertEqual([m for m in modes if m & 0o077], [])
+        for path in (saved, made):
+            st = os.stat(path)
+            self.assertEqual(stat.S_IMODE(st.st_mode), 0o600)
+            if os.geteuid() == 0:
+                self.assertEqual((st.st_uid, st.st_gid), (util.AGENT_UID, util.AGENT_UID))
+        self.assertEqual([n for n in os.listdir(os.path.dirname(made)) if n.endswith('.tmp')], [])
 
     def test_listing_says_what_is_saved(self):
         self.put('coolify', 'c')

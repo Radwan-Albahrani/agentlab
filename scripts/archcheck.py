@@ -126,6 +126,47 @@ RULES: tuple[Rule, ...] = (
         ('companion/bot/chat.py', 'hub/actions.py'),
         'which app a chat id belongs to: one place per part until they share it',
     ),
+    # One atomic writer per part: a file written in place can be read half-written, and a secret's tmp made before
+    # its chmod is readable for a moment. The parts' helpers first, then the reasoned exceptions.
+    OnlyIn(
+        r'json\.dump\(',
+        (
+            'host/watch/store.py',
+            'hub/store/files.py',
+            'companion/base/run.py',  # the launcher is baked into the image alone: it imports nothing of ours
+            'image/throttle/run.py',  # the throttle shim runs from its own folder, without the accounts helpers
+            'image/agent-updater',  # the image's standalone scripts (installed in /usr/local/bin) import nothing
+            'image/browser-mcp-lazy',  # of the accounts helpers
+            'image/companion',
+        ),
+        "JSON files are written through their part's helper (atomic; cli and the companion use json.dumps in theirs)",
+    ),
+    OnlyIn(
+        r'os\.replace\(',
+        (
+            'cli/agentlab/util.py',
+            'host/watch/store.py',
+            'hub/store/files.py',
+            'companion/companion.py',
+            'image/accounts/util.py',
+            'host/safe.py',  # root's dir-fd writes inside agent folders, never following a link
+            'host/janitor/dedupe.py',  # swaps a duplicate for a hard link
+            'host/watch/secrets.py',  # installs a secret copy for the agent, owned and 0600 before the rename
+            'cli/agentlab/backup.py',  # moves a finished SQLite backup copy into place
+            'cli/agentlab/convert.py',  # moves a converted disk image into place
+            'companion/bot/outbox.py',  # renames a taken hand-over aside, so it is taken once
+            'companion/base/run.py',  # baked into the image alone
+            'image/throttle/run.py',  # runs from its own folder
+            'image/browser-mcp-lazy',  # standalone scripts
+            'image/companion',
+        ),
+        "files are replaced through their part's atomic writer",
+    ),
+    OnlyIn(
+        r'write_in_place',
+        ('hub/store/files.py', 'hub/store/secrets.py'),
+        'only a bind-mounted secret is overwritten in place (same inode, owner and mode); everything else is atomic',
+    ),
 )
 
 

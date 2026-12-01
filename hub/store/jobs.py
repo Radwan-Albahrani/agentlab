@@ -1,13 +1,12 @@
 """Agent management jobs: the hub queues them for the host watcher (host/watch/jobs.py) and reads back their state
 and log."""
 
-import json
 import os
 import secrets
 import time
 from typing import Any
 
-from .files import read_json
+from .files import read_json, write_json
 from .watch import WATCH
 
 LOG_TAIL = 64 * 1024
@@ -21,10 +20,8 @@ def submit(op: str, args: dict[str, Any], by: str) -> str:
     """Queue a job; -> its id. The watcher validates it again before anything runs."""
     job_id = f'{int(time.time())}-{secrets.token_hex(4)}'
     os.makedirs(_dir('queue'), exist_ok=True)
-    tmp = _dir('queue', f'.{job_id}.tmp')
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump({'id': job_id, 'op': op, 'args': args, 'by': by, 'queued': time.time()}, f)
-    os.replace(tmp, _dir('queue', f'{job_id}.json'))
+    job = {'id': job_id, 'op': op, 'args': args, 'by': by, 'queued': time.time()}
+    write_json(_dir('queue', f'{job_id}.json'), job, indent=None)
     return job_id
 
 

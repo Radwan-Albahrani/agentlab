@@ -1,13 +1,12 @@
 """`agentctl init`: PATH, the `agentlab` group and a starter cluster.toml; never overwrites a config."""
 
 import os
-import shutil
 import sys
 from collections.abc import Callable
 from typing import Protocol, TypedDict
 
 from . import config
-from .util import REPO, Failed, Needs, Plan, run, say
+from .util import REPO, Failed, Needs, Plan, run, say, write_atomic
 
 GROUP = 'agentlab'
 
@@ -87,11 +86,9 @@ def config_file(plan: Plan, path: str, example: str, name: str, get: GetGroup = 
 
     def make() -> None:
         os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
-        shutil.copyfile(example, path + '.tmp')
-        os.chmod(path + '.tmp', 0o640)
         g = get(name)
-        os.chown(path + '.tmp', 0, g.gr_gid if g else 0)
-        os.replace(path + '.tmp', path)
+        with open(example) as f:
+            write_atomic(path, f.read(), 0o640, (0, g.gr_gid if g else 0))
 
     plan.do(f'create {path} from cluster.example.toml (root:{name} 0640)', fn=make)
 
