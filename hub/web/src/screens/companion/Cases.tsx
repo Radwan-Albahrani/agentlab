@@ -1,38 +1,36 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
-import type { CaseItem, Task } from '../../api/types';
+import { useCompanionCases } from '../../api/queries';
+import type { CaseCounts, CaseItem, ConversationLine, Task } from '../../api/types';
 import {
   type CaseFilter,
-  casesOf,
   copyBusy,
   fraction,
-  filterCases,
   ITEM_PILL,
   itemHistory,
+  ledgerEvents,
+  ledgerLines,
   lineOf,
-  needsYou,
   isOpen,
   PHASE_PILL,
   routeLine,
   waitingOnYou,
 } from '../../lib/companion';
 import { plural } from '../../lib/format';
-import { usePages } from '../../lib/usePages';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
-import { LinkButton } from '../../ui/Button';
+import { Button, LinkButton } from '../../ui/Button';
 import { Segments } from '../../ui/controls';
 import { Expandable } from '../../ui/Expandable';
 import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
-import { Empty, Section } from '../../ui/page';
-import { Pager } from '../../ui/Pager';
+import { Empty, Loading, Section } from '../../ui/page';
 import { Badge, Pill } from '../../ui/status';
 import { When } from '../../ui/When';
 import { useChatApp } from './chatApp';
-import { CaseSummary, Conversation } from './Conversation';
-import { SlackText } from './parts';
+import { CaseSummary, Conversation, Messages, privateTalk, theirs } from './Conversation';
+import { Markdown } from '../../ui/Markdown';
 
-const PAGE = 10;
+const PAGE = 25; // cases shown at first, and per "Show more"
 
 const styles = stylex.create({
   list: { display: 'grid', gap: space.md },
@@ -176,7 +174,7 @@ function Item({ it, who, me }: { it: CaseItem; who: string; me: string }) {
       </div>
       {it.text && (
         <div {...stylex.props(styles.text)}>
-          <SlackText text={it.text} />
+          <Markdown text={it.text} />
         </div>
       )}
       {filesLine(it) && <span {...stylex.props(styles.note)}>Files: {filesLine(it)}</span>}
@@ -220,23 +218,28 @@ function Waiting({ t }: { t: Task }) {
 
 /** What the thread doesn't show: your private exchange with the companion about the case, and its decisions (approvals,
  * edits, logins). Folded under the conversation; open while something waits on you. */
-function Private({ t, who, me }: { t: Task; who: string; me: string }) {
-  const mine = t.items.filter((it) => {
-    const line = lineOf(it, who, me);
-    return !line || line.side === 'private' || it.state === 'silent';
-  });
-  if (!mine.length) return null;
+function Private({ t, who, me, ledger }: { t: Task; who: string; me: string; ledger: ConversationLine[] }) {
+  // a two-thread case keeps your private thread whole in its database; an older one-thread case mixed it with the
+  // copies, so there the ledger's private messages stand in for it, shown the same way
+  const saved = privateTalk(t);
+  const talk = saved.length ? saved : ledger.filter((l) => l.side === 'private');
+  const mine = ledgerEvents(t, who, me);
+  if (!mine.length && !talk.length) return null;
   const head = (
     <span {...stylex.props(styles.privateHead)}>
       <Icon name="key" size={14} />
       You ↔ {me}
       <span {...stylex.props(styles.note)}>
-        {plural(mine.length, 'private message or decision', 'private messages and decisions')} · {who} sees none of it
+        {[talk.length ? plural(talk.length, 'message') : '', mine.length ? plural(mine.length, 'decision') : '']
+          .filter(Boolean)
+          .join(' · ')}{' '}
+        · {who} sees none of it
       </span>
     </span>
   );
   const list = (
     <div {...stylex.props(styles.convo)}>
+      {talk.length > 0 && <Messages lines={talk} />}
       {mine.map((it) => (
         <Item key={it.seq} it={it} who={who} me={me} />
       ))}
@@ -257,6 +260,7 @@ function Case({ t, me }: { t: Task; me: string }) {
   const [label, tone] = t.phase ? PHASE_PILL[t.phase] : ['Unknown', 'idle' as const];
   const who = t.requester || 'Someone';
   const waiting = waitingOnYou(t).length;
+  const ledger = ledgerLines(t, who, me, app.id);
   return (
     <Expandable
       summary={
@@ -289,18 +293,8 @@ function Case({ t, me }: { t: Task; me: string }) {
       <div {...stylex.props(styles.body)}>
         <CaseSummary t={t} me={me} />
         <Waiting t={t} />
-        {t.conversation.length ? (
-          <>
-            <Conversation t={t} />
-            <Private t={t} who={who} me={me} />
-          </>
-        ) : (
-          <div {...stylex.props(styles.convo)}>
-            {t.items.map((it) => (
-              <Item key={it.seq} it={it} who={who} me={me} />
-            ))}
-          </div>
-        )}
+        <Conversation t={t} lines={theirs(t).length ? theirs(t) : ledger.filter((l) => l.side === 'thread')} me={me} />
+        <Private t={t} who={who} me={me} ledger={ledger} />
         <div {...stylex.props(styles.foot)}>
           {t.route && (
             <span {...stylex.props(styles.route)} title={t.route.why}>
@@ -323,11 +317,16 @@ function Case({ t, me }: { t: Task; me: string }) {
 
 /** Every conversation someone else has with the companion: what came in, what went out (and what became of it), your
  *  private exchange with the companion, and what waits on you. */
-export function Cases({ tasks, me }: { tasks: Task[]; me: string }) {
-  const all = casesOf(tasks).sort((a, b) => lastAt(b) - lastAt(a));
-  const [filter, setFilter] = useState<CaseFilter>(all.some(needsYou) ? 'you' : 'all');
-  const cases = filterCases(all, filter);
-  const pages = usePages(cases, PAGE);
+export function Cases({ name, counts, me }: { name: string; counts: CaseCounts; me: string }) {
+  const [filter, setFilter] = useState<CaseFilter>(counts.you ? 'you' : 'all');
+  const [count, setCount] = useState(PAGE);
+  // the hub counts every filter in the database and sends one page: never every task
+  const query = useCompanionCases(name, filter, count);
+  const page = query.data;
+  const shown = page?.cases ?? [];
+  const n = page?.counts ?? counts;
+  const left = (page?.total ?? 0) - shown.length;
+  if (!page) return <Loading />;
   return (
     <Section
       title="Cases"
@@ -338,22 +337,33 @@ export function Cases({ tasks, me }: { tasks: Task[]; me: string }) {
           <Segments<CaseFilter>
             label="Show"
             value={filter}
-            onChange={setFilter}
+            onChange={(f) => {
+              setFilter(f);
+              setCount(PAGE);
+            }}
             options={[
-              { value: 'you', label: 'Needs you', count: filterCases(all, 'you').length },
-              { value: 'open', label: 'Open', count: filterCases(all, 'open').length },
-              { value: 'all', label: 'All', count: all.length },
+              { value: 'you', label: 'Needs you', count: n.you },
+              { value: 'open', label: 'Open', count: n.open },
+              { value: 'all', label: 'All', count: n.all },
             ]}
           />
-          <Pager {...pages} />
         </Inline>
       }
     >
-      {cases.length ? (
+      {shown.length ? (
         <div {...stylex.props(styles.list)}>
-          {pages.shown.map((t) => (
+          {shown.map((t) => (
             <Case key={t.id} t={t} me={me} />
           ))}
+          {left > 0 && (
+            <Button
+              label={`Show ${Math.min(left, PAGE)} more · ${left} older`}
+              icon="history"
+              onClick={() => {
+                setCount((n) => n + PAGE);
+              }}
+            />
+          )}
         </div>
       ) : (
         <Empty

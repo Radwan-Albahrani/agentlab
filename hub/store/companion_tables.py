@@ -203,6 +203,7 @@ class CardRow(TypedDict):
 
 LineKind = Literal['person', 'owner', 'companion', 'app']  # who wrote a thread message
 LineState = Literal['said', 'edited', 'deleted']
+LineSide = Literal['thread', 'private']  # the colleague's thread, or the owner's private one with the companion
 
 
 class LineData(TypedDict):
@@ -218,6 +219,9 @@ class LineData(TypedDict):
     files: list[str]  # file names
     state: LineState
     link: str  # opens the message in its app, or ''
+    # the colleague's thread, or the owner's private thread with the companion (two-thread cases only: an older case's
+    # one thread mixes copies with private talk, so its private side is the ledger's private items)
+    side: LineSide
 
 
 class LineRow(TypedDict):

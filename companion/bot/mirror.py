@@ -16,7 +16,7 @@ import threading
 import time
 from types import ModuleType
 
-from tables import LineData, LineKind, LineRow, LineState
+from tables import LineData, LineKind, LineRow, LineSide, LineState
 
 from . import attachments, chat, jobs, machine, summary
 from .config import COMP, NAME, log
@@ -52,12 +52,15 @@ def begin(task: Task) -> None:
 
 
 def _task_at(channel: str, ts: str) -> Task | None:
-    """The mirrored task whose thread is at `ts`, or holds the message `ts`."""
+    """The mirrored task whose thread is at `ts`, or holds the message `ts`, or whose private thread is at `ts` (kept
+    in the database too)."""
     for t in list(state['tasks'].values()):
-        if t.get('channel') != channel or not follows(t):
+        if not follows(t):
             continue
+        if _private_thread(t) == (channel, ts):
+            return t
         m = t.get('mirror')
-        if t['thread_ts'] == ts or (m is not None and ts in m['copies']):
+        if t.get('channel') == channel and (t['thread_ts'] == ts or (m is not None and ts in m['copies'])):
             return t
     return None
 
@@ -136,8 +139,7 @@ def _sync(task: Task) -> None:
         m['total'] = sum(
             1 for x in msgs if not (m['since'] and float(x['ts']) <= float(m['since'])) and not _skipped(x)
         )
-    lines = [_line(task, there, msg) for msg in msgs if not _skipped(msg)]
-    COMP.lines(lines)
+    lines = _publish(task, msgs, there)
     summary.maybe(task, lines, there)
     chat.keep(task['channel'], task['thread_ts'])  # a capped log must not forget what the copy is compared with
     for ts, c in list(m['copies'].items()):
@@ -145,6 +147,21 @@ def _sync(task: Task) -> None:
         if chat.knows_deletions(task['channel']) and ts not in present and not COPY.is_(c['state'], 'deleted'):
             _deleted(here, c)
     save()
+
+
+def backfill() -> None:
+    """Give the hub every case's conversation, old ones the sweep no longer visits too: read from the app and published
+    (with a summary when long); nothing is copied or posted. Paced, at start."""
+    for t in list(state['tasks'].values()):
+        if not t.get('case') or not t.get('channel') or not t.get('thread_ts'):
+            continue
+        msgs = chat.replies(t['channel'], t['thread_ts'])
+        if msgs:
+            there = _where(t)
+            lines = _publish(t, msgs, there)
+            summary.maybe(t, lines, there)
+        time.sleep(1)  # one thread a second: the app's read limits, and the agent's quick model, stay calm
+    log('case conversations published for the hub')
 
 
 def progress(task: Task) -> tuple[int, int]:
@@ -206,8 +223,27 @@ def clear(task: Task) -> None:
             _clearing.discard(k)
 
 
-def _line(task: Task, there: str, msg: ThreadMessage) -> LineRow:
-    """The message as the hub's case shows it: the same conversation as the copy thread, read from the app itself."""
+def _publish(task: Task, msgs: list[ThreadMessage], there: str) -> list[LineRow]:
+    """Keep the case in the database for the hub: the colleague's thread and, in a two-thread case, the owner's private
+    thread with the companion; returns the colleague's thread."""
+    lines = [_line(task, task['channel'], there, msg) for msg in msgs if not _skipped(msg)]
+    private = _private_thread(task)
+    talk = (chat.replies(*private) or []) if private else []
+    mine = [_line(task, private[0], f'You ↔ {NAME}', m, 'private') for m in talk if private and not _skipped(m)]
+    COMP.lines(lines + mine)
+    return lines
+
+
+def _private_thread(task: Task) -> tuple[str, str] | None:
+    """The owner's private thread with the companion, only where it is a thread of its own (machine.split): an older
+    case's one thread mixes the copies with private talk, and copying that in would repeat the conversation."""
+    c = task.get('case')
+    return (c['private']['ch'], c['private']['ts']) if c and machine.split(task) else None
+
+
+def _line(task: Task, ch: str, there: str, msg: ThreadMessage, side: LineSide = 'thread') -> LineRow:
+    """The message as the hub's case shows it, read from the app: the colleague's thread (the same conversation as the
+    copy thread), or the owner's private thread with the companion in `ch`."""
     sm = _slack()
     name, avatar = sm.who(_native(msg)) if sm else (_who(msg), chat.avatar(msg['user']) if msg['user'] else '')
     kind: LineKind = (
@@ -219,12 +255,13 @@ def _line(task: Task, there: str, msg: ThreadMessage) -> LineRow:
         'who': name,
         'kind': kind,
         'avatar': avatar,
-        'app': chat.app_of(task['channel']),
+        'app': chat.app_of(ch),
         'where': there,
-        'text': '' if msg['deleted'] else chat.readable(msg['raw_text'], task['channel']).strip(),
+        'text': '' if msg['deleted'] else chat.readable(msg['raw_text'], ch).strip(),
         'files': [str(f.get('name') or 'file') for f in msg['files']],
         'state': state,
-        'link': chat.link(task['channel'], msg['ts']),
+        'link': chat.link(ch, msg['ts']),
+        'side': side,
     }
     return {'id': f'{key_of(task)}|{msg["ts"]}', 'task': key_of(task), 'at': chat.sent_at(msg), 'data': data}
 

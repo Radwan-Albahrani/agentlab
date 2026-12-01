@@ -2,13 +2,13 @@ import type { CaseItem, Event, Poll, Task } from '../api/types';
 import {
   askedBy,
   askers,
-  casesOf,
   chatApp,
   dayLabel,
-  filterCases,
   ITEM_PILL,
+  isOpen,
   itemHistory,
   lineOf,
+  needsYou,
   waitingOnYou,
   delivery,
   sentTo,
@@ -61,16 +61,10 @@ describe('cases', () => {
     items: [item({ seq: 2, kind: 'approval', state: 'awaiting_owner', action: 'Merge' })],
   });
   const errand = task({ id: 'e', party: 'errand', phase: 'answered' });
-  const mine = task({ id: 'm', party: 'owner' });
 
-  it('are every conversation with someone else, errands included', () => {
-    expect(casesOf([sara, waiting, errand, mine]).map((t) => t.id)).toEqual(['s', 'w', 'e']);
-  });
-
-  it('need you while anything waits on you, whatever the phase says', () => {
-    const all = casesOf([sara, waiting, errand]);
-    expect(filterCases(all, 'you').map((t) => t.id)).toEqual(['w']);
-    expect(filterCases(all, 'open').map((t) => t.id)).toEqual(['s', 'w']);
+  it('need you while anything waits on you, whatever the phase says (the hub counts them; the pills read this)', () => {
+    expect([sara, waiting, errand].filter(needsYou).map((t) => t.id)).toEqual(['w']);
+    expect([sara, waiting, errand].filter(isOpen).map((t) => t.id)).toEqual(['s', 'w']);
     expect(waitingOnYou(waiting)).toHaveLength(1);
   });
 

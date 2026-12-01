@@ -4,7 +4,7 @@ import { useParams } from 'react-router';
 import { useCompanion } from '../../api/queries';
 import type { Companion as Data } from '../../api/types';
 import { NotFound, Screen } from '../../app/Screen';
-import { casesOf, chatApp, needsYou, statePill, weekStats } from '../../lib/companion';
+import { chatApp, statePill, weekStats } from '../../lib/companion';
 import { ago, capitalize, duration } from '../../lib/format';
 import { useHashTab, useRawHash } from '../../lib/useHashTab';
 import { useNow } from '../../lib/useNow';
@@ -463,16 +463,16 @@ function Work({ d }: { d: Data }) {
 
 /** Everything it did, one kind at a time: tasks, cases, what it sent, polls. */
 function History({ d, now }: { d: Data; now: number }) {
-  const cases = casesOf(d.tasks);
   const kinds: TabItem[] = [
     { value: 'tasks', label: 'Tasks', count: d.tasks.length, content: <TaskTable tasks={d.tasks} now={now} /> },
   ];
-  if (cases.length)
+  if (d.caseCounts.all)
     kinds.push({
       value: 'cases',
       label: 'Cases',
-      count: cases.filter(needsYou).length,
-      content: <Cases tasks={d.tasks} me={d.display} />,
+      count: d.caseCounts.you || d.caseCounts.all,
+      alert: d.caseCounts.you > 0,
+      content: <Cases name={d.name} counts={d.caseCounts} me={d.display} />,
     });
   if (d.delivered)
     kinds.push({ value: 'sent', label: 'Sent', count: d.delivered.length, content: <Delivered events={d.delivered} /> });

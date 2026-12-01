@@ -127,10 +127,21 @@ test('cases: every message with its state, your private exchange, and what waits
   await cases.locator('[aria-expanded="false"]').first().click();
   await expect(cases.getByText('1 thing waiting on you')).toBeVisible();
   await expect(cases.getByRole('listitem').filter({ hasText: 'Post the summary in #incidents' })).toBeVisible();
-  await expect(cases.getByRole('article', { name: 'Sara to Scout' })).toBeVisible();
-  await expect(cases.getByRole('article', { name: 'Scout to Sara' }).first()).toContainText('09:12 alerts fired');
-  await expect(cases.getByRole('article', { name: 'You to Scout' })).toContainText('private');
-  await expect(cases.getByRole('article', { name: 'Scout to you' }).last()).toContainText('09:31');
+  // the ledger reads like the chat: each message with who wrote it and when
+  await expect(cases.getByRole('article', { name: /^Sara at/ }).first()).toBeVisible();
+  await expect(
+    cases
+      .getByRole('article', { name: /^Scout at/ })
+      .filter({ hasText: '09:12 alerts fired' })
+      .first(),
+  ).toBeVisible();
+  await expect(cases.getByRole('article', { name: /^You at/ }).first()).toBeVisible();
+  await expect(
+    cases
+      .getByRole('article', { name: /^Scout at/ })
+      .filter({ hasText: '09:31' })
+      .first(),
+  ).toBeVisible();
   const refused = cases.getByRole('article', { name: 'Scout to nobody named' });
   await expect(refused).toContainText('Refused');
   await expect(refused).toContainText('"to" is required');

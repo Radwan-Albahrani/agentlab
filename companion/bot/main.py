@@ -68,7 +68,9 @@ def watch_pulls() -> None:
 
 
 def watch_mirrors() -> None:
-    """Re-sync live cases' copy threads, for any change the chat app's events missed (mirror.py)."""
+    """Publish every case's conversation for the hub once, then re-sync live cases' copy threads, for any change the
+    chat app's events missed (mirror.py)."""
+    _guarded('case conversations', mirror.backfill)
     while True:
         time.sleep(mirror.SWEEP_EVERY)
         _guarded('mirrors', mirror.sweep)

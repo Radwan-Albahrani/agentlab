@@ -7,7 +7,7 @@ import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { LinkButton } from '../../ui/Button';
 import { Dialog } from '../../ui/Dialog';
 import { Icon } from '../../ui/Icon';
-import { SlackText } from './parts';
+import { Markdown } from '../../ui/Markdown';
 
 const styles = stylex.create({
   body: { display: 'grid', gap: space.xxl, minWidth: 0 },
@@ -213,7 +213,7 @@ export function ReviewView({ p, onClose }: { p: Pull | null; onClose: () => void
           ) : (
             p.review?.status === 'done' && (
               <p {...stylex.props(styles.qa)}>
-                {p.review.outcome ? <SlackText text={p.review.outcome} /> : 'Reviewed.'} The full review is on GitHub.
+                {p.review.outcome ? <Markdown text={p.review.outcome} inline /> : 'Reviewed.'} The full review is on GitHub.
               </p>
             )
           )}

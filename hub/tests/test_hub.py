@@ -874,6 +874,14 @@ class Screens(unittest.TestCase):
 
 
 class CompanionDb(unittest.TestCase):
+    def test_cases_are_counted_in_the_database_and_paged(self) -> None:
+        page = screens.companion_cases('scout', 'all', 2)
+        self.assertEqual(page['counts'], {'you': 2, 'open': 2, 'all': 3})  # t1, t2 wait on you; t3 is a done errand
+        self.assertEqual((page['total'], len(page['cases'])), (3, 2))
+        self.assertTrue(all(c['party'] in ('colleague', 'errand') for c in page['cases']))
+        self.assertEqual([c['id'] for c in screens.companion_cases('scout', 'you', 25)['cases']], ['t2', 't1'])
+        self.assertEqual(screens.companion('scout')['caseCounts'], page['counts'])
+
     def test_a_task_carries_every_card_column(self) -> None:
         self.assertEqual(set(store.companions.Task.__annotations__) - {'items', 'conversation'}, set(CARD))
 

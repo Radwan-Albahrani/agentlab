@@ -8,7 +8,7 @@ from collections.abc import Collection, Sequence
 from functools import cache
 from typing import Any, Literal, NamedTuple, TypedDict
 
-from sqlalchemy import Engine, RowMapping, create_engine, inspect, select
+from sqlalchemy import ColumnElement, Engine, RowMapping, and_, create_engine, func, inspect, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
@@ -189,10 +189,19 @@ def _task(row: RowMapping, items: list[Record], conversation: list[Record]) -> T
     )
 
 
-def _tasks(s: Session, columns: Collection[str], ledger: bool, thread: bool) -> list[Task]:
-    """The newest cards, each with its ledger items and its case's conversation (one query each for all of them)."""
+def _tasks(
+    s: Session,
+    columns: Collection[str],
+    ledger: bool,
+    thread: bool,
+    where: ColumnElement[bool] | None = None,
+    limit: int = TASKS_SHOWN,
+) -> list[Task]:
+    """The newest cards (those `where` picks), each with its ledger items and its case's conversation (one query each
+    for all of them)."""
     shown = [c for key, c in TaskCard.__table__.c.items() if key in CARD and key in columns]
-    rows = s.execute(select(*shown).order_by(TaskCard.started.desc()).limit(TASKS_SHOWN)).mappings().all()
+    q = select(*shown).order_by(TaskCard.started.desc()).limit(limit)
+    rows = s.execute(q if where is None else q.where(where)).mappings().all()
     ids = [str(r['id']) for r in rows]
     items = _items(s, ids) if ledger else {}
     lines = _lines(s, ids) if thread else {}
@@ -517,3 +526,52 @@ def remirror(name: str, task: str) -> None:
     if not any(t['id'] == task and t['conversation'] for t in companion(name)['tasks']):
         raise ValueError('That case has no copy to make again.')
     _drop(name, {'type': 'remirror', 'task': task, 'at': time.time()})
+
+
+CaseShow = Literal['you', 'open', 'all']
+CASES = TaskCard.party.in_(('colleague', 'errand'))  # a case: someone else's conversation with the companion
+_ASKING = ('waiting_owner', 'waiting_answer')
+_OPEN = ('working', 'waiting_owner', 'waiting_answer', 'paused')
+
+
+def _case_where(show: CaseShow) -> ColumnElement[bool]:
+    """The cases a filter shows, as SQL: needs you (asking you, or an item waiting on you), open (also working, or its
+    DM copy still being made or cleared), or all."""
+    waiting = TaskCard.id.in_(select(Item.task).where(Item.state == 'awaiting_owner'))
+    if show == 'you':
+        return and_(CASES, or_(TaskCard.phase.in_(_ASKING), waiting))
+    if show == 'open':
+        slash = func.instr(TaskCard.copied, '/')  # copied is '81/144': still filling while the halves differ
+        filling = and_(slash > 0, func.substr(TaskCard.copied, 1, slash - 1) != func.substr(TaskCard.copied, slash + 1))
+        busy = or_(TaskCard.clearing != '', filling)
+        return and_(CASES, or_(TaskCard.phase.in_(_OPEN), waiting, busy))
+    return CASES
+
+
+class CasePage(TypedDict):
+    counts: dict[str, int]  # {'you', 'open', 'all'}: counted in the database
+    cases: list[Task]  # the newest `limit` of the filter
+    total: int  # how many the filter has
+
+
+def cases(name: str, show: CaseShow, limit: int) -> CasePage:
+    """A page of the companion's cases and the counts of every filter, read with COUNT queries (never every task)."""
+    empty: CasePage = {'counts': {'you': 0, 'open': 0, 'all': 0}, 'cases': [], 'total': 0}
+    path = os.path.join(_folder(name), 'companion.db')
+    if not os.path.isfile(path):
+        return empty
+    try:
+        with Session(_engine(path)) as s:
+            schema = inspect(s.connection())
+            tables = set(schema.get_table_names())
+            columns = {c['name'] for c in schema.get_columns('tasks')} if 'tasks' in tables else set()
+            if not {'party', 'phase', 'copied', 'clearing'} <= columns or 'items' not in tables:
+                return empty  # a companion too old to keep cases this way
+            counts = {
+                f: int(s.scalar(select(func.count()).select_from(TaskCard).where(_case_where(f))) or 0)
+                for f in ('you', 'open', 'all')
+            }
+            page = _tasks(s, columns, True, 'thread' in tables, _case_where(show), min(limit, 500)) if limit > 0 else []
+            return {'counts': counts, 'cases': page, 'total': counts[show]}
+    except SQLAlchemyError:
+        return empty

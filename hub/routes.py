@@ -94,6 +94,15 @@ def _secret_value(m: Groups, q: Json, host: str) -> Json:
         raise NotFoundError from None
 
 
+def _companion_cases(m: Groups, q: Json, host: str) -> Json:
+    """?show=you|open|all&limit=25: a page of the cases and every filter's count."""
+    try:
+        limit = int(q.get('limit') or 25)
+    except ValueError:
+        limit = 25
+    return screens.companion_cases(m[0], str(q.get('show') or 'all'), limit)
+
+
 def _companion_secret_value(m: Groups, q: Json, host: str) -> Json:
     try:
         return {'value': store.secrets.value(f'companions/{m[0]}/{q.get("file", "")}')}
@@ -119,6 +128,7 @@ GET: list[Route] = [
     (r'/api/agents/([\w-]+)/nudges', 'profile.{0}', _nudges),
     (r'/api/companions/([\w-]+)', 'companion.{0}', lambda m, q, host: screens.companion(m[0])),
     (r'/api/companions/([\w-]+)/secrets', 'companion.{0}', lambda m, q, host: screens.companion_secrets(m[0])),
+    (r'/api/companions/([\w-]+)/cases', 'companion.{0}', _companion_cases),
     (r'/api/companions/([\w-]+)/secrets/value', 'companion.{0}', _companion_secret_value),
     (r'/api/companions/([\w-]+)/logs', 'companion.{0}', lambda m, q, host: screens.companion_logs(m[0])),
     (r'/api/manage', 'page.manage', lambda m, q, host: screens.manage()),

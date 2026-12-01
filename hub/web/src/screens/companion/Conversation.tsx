@@ -9,7 +9,8 @@ import { ActButton } from '../../ui/actions';
 import { Button, LinkButton } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
 import { Meter } from '../../ui/status';
-import { Avatar, SlackText } from './parts';
+import { Markdown } from '../../ui/Markdown';
+import { Avatar } from './parts';
 
 const SHOWN = 40; // the newest messages first shown; older ones a tap away
 const RUN = 300; // seconds: one person's messages this close together read as one block, as in Slack
@@ -130,11 +131,11 @@ export function CaseSummary({ t, me }: { t: Task; me: string }) {
         <Icon name="bot" size={16} />
         So far
         <span {...stylex.props(styles.faint)}>
-          summarized by {me} · {plural(t.conversation.length, 'message')}
+          summarized by {me} · {plural(theirs(t).length, 'message')}
         </span>
       </span>
       <div {...stylex.props(styles.summaryText)}>
-        <SlackText text={t.summary} />
+        <Markdown text={t.summary} />
       </div>
     </section>
   );
@@ -142,61 +143,78 @@ export function CaseSummary({ t, me }: { t: Task; me: string }) {
 
 /** The case's thread as it stands in its chat app, read like the app itself: avatars, names, the app's mark on bots,
  * one block per run of messages, days apart, edits and deletions shown. The same conversation your copy thread has. */
-export function Conversation({ t }: { t: Task }) {
-  const [all, setAll] = useState(false);
+export function Conversation({ t, lines, me }: { t: Task; lines: ConversationLine[]; me: string }) {
   const { name = '' } = useParams();
-  const lines = t.conversation;
   const [head] = lines;
   if (!head) return null;
   const app = chatApp(head.app);
-  const shown = all ? lines : lines.slice(-SHOWN);
-  const hidden = lines.length - shown.length;
+  const saved = head.link !== '' || head.where !== ''; // read from the app; else from the companion's ledger (older)
+  const where = saved ? head.where : `${me}'s records`;
   return (
-    <section {...stylex.props(styles.box)} aria-label={`The conversation in ${head.where}`}>
+    <section {...stylex.props(styles.box)} aria-label={`The conversation in ${where}`}>
       <div {...stylex.props(styles.bar)}>
-        <Icon name={app.icon} size={14} />
-        <span {...stylex.props(styles.where)}>{head.where}</span>
+        <Icon name={saved ? app.icon : 'history'} size={14} />
+        <span {...stylex.props(styles.where)}>{where}</span>
         <span>· {plural(lines.length, 'message')}</span>
         <span {...stylex.props(styles.open)}>
-          <ActButton
-            label="Copy again"
-            icon="refresh"
-            small
-            variant="quiet"
-            url={`/api/companions/${name}/remirror`}
-            body={{ task: t.id }}
-            confirm={`Copy this conversation into your ${app.name} DM again, under a new head? The old copy is deleted as it goes.`}
-          />
+          {saved && (
+            <ActButton
+              label="Copy again"
+              icon="refresh"
+              small
+              variant="quiet"
+              url={`/api/companions/${name}/remirror`}
+              body={{ task: t.id }}
+              confirm={`Copy this conversation into your ${app.name} DM again, under a new head? The old copy is deleted as it goes.`}
+            />
+          )}
           {t.slack && <LinkButton label={`Open in ${app.name}`} icon={app.icon} to={t.slack} small />}
         </span>
       </div>
-      <CopyState t={t} app={app.name} />
-      <div {...stylex.props(styles.list)}>
-        {hidden > 0 && (
-          <div {...stylex.props(styles.more)}>
-            <Button
-              label={`Show ${plural(hidden, 'earlier message')}`}
-              icon="history"
-              small
-              onClick={() => {
-                setAll(true);
-              }}
-            />
-          </div>
-        )}
-        {shown.map((l, i) => {
-          const prev = shown[i - 1];
-          const newDay = !prev || dayLabel(prev.at) !== dayLabel(l.at);
-          const run = !newDay && prev.who === l.who && l.at - prev.at < RUN;
-          return (
-            <div key={l.ts}>
-              {newDay && <div {...stylex.props(styles.day)}>{dayLabel(l.at)}</div>}
-              <Message l={l} run={run} />
-            </div>
-          );
-        })}
-      </div>
+      {saved && <CopyState t={t} app={app.name} />}
+      <Messages lines={lines} />
     </section>
+  );
+}
+
+/** The colleague's thread (lines saved before there was a side are the thread's). */
+export const theirs = (t: Task) => t.conversation.filter((l) => l.side !== 'private');
+
+/** Your private thread with the companion about the case, kept in its database (two-thread cases only). */
+export const privateTalk = (t: Task) => t.conversation.filter((l) => l.side === 'private');
+
+/** Messages read like the chat app: one block per run of one person's messages, days apart, the newest SHOWN first
+ * with the rest a tap away. */
+export function Messages({ lines }: { lines: ConversationLine[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? lines : lines.slice(-SHOWN);
+  const hidden = lines.length - shown.length;
+  return (
+    <div {...stylex.props(styles.list)}>
+      {hidden > 0 && (
+        <div {...stylex.props(styles.more)}>
+          <Button
+            label={`Show ${plural(hidden, 'earlier message')}`}
+            icon="history"
+            small
+            onClick={() => {
+              setAll(true);
+            }}
+          />
+        </div>
+      )}
+      {shown.map((l, i) => {
+        const prev = shown[i - 1];
+        const newDay = !prev || dayLabel(prev.at) !== dayLabel(l.at);
+        const run = !newDay && prev.who === l.who && l.at - prev.at < RUN;
+        return (
+          <div key={l.ts}>
+            {newDay && <div {...stylex.props(styles.day)}>{dayLabel(l.at)}</div>}
+            <Message l={l} run={run} />
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -248,7 +266,7 @@ function Message({ l, run }: { l: ConversationLine; run: boolean }) {
           <span {...stylex.props(styles.gone)}>This message was deleted.</span>
         ) : (
           <div {...stylex.props(styles.text)}>
-            <SlackText text={l.text} />
+            <Markdown text={l.text} slack={l.app === 'slack'} />
             {l.state === 'edited' && <span {...stylex.props(styles.edited)}> (edited)</span>}
           </div>
         )}

@@ -336,3 +336,15 @@ def test_deleting_an_old_copy_resumes_after_a_restart_and_counts_as_it_goes(case
     mirror.sweep()
     assert left <= set(fresh_bot.deleted) and fresh_bot.deleted[-1] == head
     assert 'clearing' not in case['mirror']
+
+
+def test_your_private_thread_is_kept_in_the_case_and_an_old_one_thread_case_is_not_copied_in(case, fresh_bot):
+    ch, ts = case['case']['private']['ch'], case['case']['private']['ts']
+    fresh_bot.threads.setdefault((ch, ts), []).append({'ts': '90.1', 'user': 'U_OWNER', 'text': 'keep it short'})
+    mirror.sync(case)
+    private = [r for r in hub_lines(case) if r['data']['side'] == 'private']
+    assert [r['data']['text'] for r in private if r['data']['ts'] == '90.1'] == ['keep it short']
+    assert all(r['data']['side'] == 'thread' for r in hub_lines(case) if r['data']['ts'].startswith('60.'))
+    # a case from before the two threads: its one DM thread mixes copies and private talk, so none of it is copied in
+    case['case']['private'] = dict(case['case']['copy'])
+    assert mirror._private_thread(case) is None

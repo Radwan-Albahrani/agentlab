@@ -59,6 +59,8 @@ export const api = {
   pair: (name: string, kind: 'browser' | 'app', label = '') => postFor<T.PairLink>(`/api/agents/${name}/pair`, { kind, label }),
   companion: (name: string) => get<T.Companion>(`/api/companions/${name}`),
   companionSecrets: (name: string) => get<T.CompanionSecrets>(`/api/companions/${name}/secrets`),
+  companionCases: (name: string, show: string, limit: number) =>
+    get<T.CasePage>(`/api/companions/${name}/cases?show=${show}&limit=${limit}`),
   companionSecretValue: (name: string, file: string) =>
     get<{ value: string }>(`/api/companions/${name}/secrets/value?${q({ file })}`),
   companionLogs: (name: string) => get<{ text: string; at: number }>(`/api/companions/${name}/logs`),

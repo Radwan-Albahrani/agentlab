@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, post } from './client';
 import type * as T from './types';
@@ -101,6 +101,13 @@ export const useCompanion = (name: string) =>
 export const useDevices = (name: string) => useQuery({ queryKey: ['devices', name], queryFn: () => api.devices(name) });
 export const useNudges = (name: string) =>
   useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: 15000 });
+export const useCompanionCases = (name: string, show: string, limit: number) =>
+  useQuery({
+    queryKey: ['companion-cases', name, show, limit],
+    queryFn: () => api.companionCases(name, show, limit),
+    refetchInterval: 5000,
+    placeholderData: keepPreviousData,
+  });
 export const useCompanionSecrets = (name: string) =>
   useQuery({ queryKey: ['companion-secrets', name], queryFn: () => api.companionSecrets(name) });
 export const useCompanionLogs = (name: string) =>

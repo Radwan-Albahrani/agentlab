@@ -32,7 +32,8 @@ import { Table, Td, Th, Tr } from '../../ui/Table';
 import { When } from '../../ui/When';
 import { Select } from '../../ui/Select';
 import { useChatApp } from './chatApp';
-import { Blink, LiveLine, Mono, SlackText } from './parts';
+import { Markdown } from '../../ui/Markdown';
+import { Blink, LiveLine, Mono } from './parts';
 
 const PAGE = 12;
 
@@ -324,7 +325,7 @@ function TaskRow({ t, now }: { t: Task; now: number }) {
             {t.outcome && (
               <>
                 {' · '}
-                <SlackText text={t.outcome} />
+                <Markdown text={t.outcome} inline />
               </>
             )}
             {t.status === 'paused' ? ` · ${resumesLabel(t.resumesAt, now)}` : ''}

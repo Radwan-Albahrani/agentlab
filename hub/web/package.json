@@ -24,10 +24,14 @@
     "@tanstack/react-query": "5.108.4",
     "@ui-sdk/core": "0.1.0-beta.19",
     "@ui-sdk/react": "0.1.0-beta.19",
+    "node-emoji": "2.2.0",
     "qrcode": "1.5.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-router": "8.5.3"
+    "react-markdown": "10.1.0",
+    "react-router": "8.5.3",
+    "remark-breaks": "4.0.0",
+    "remark-gfm": "4.0.1"
   },
   "devDependencies": {
     "@stylexjs/eslint-plugin": "0.19.2",

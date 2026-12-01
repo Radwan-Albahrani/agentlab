@@ -319,6 +319,8 @@ export interface ConversationLine {
   files: string[];
   state: 'said' | 'edited' | 'deleted';
   link: string;
+  /** The colleague's thread, or your private thread with the companion; missing on lines saved before there was one. */
+  side?: 'thread' | 'private';
   at: number;
 }
 
@@ -452,6 +454,7 @@ export interface Companion {
   name: string;
   app?: ChatAppId; // its home app
   apps: CompanionApp[];
+  caseCounts: CaseCounts; // counted in its database
   display: string;
   problem: string;
   profile: string;
@@ -723,4 +726,18 @@ export interface Manage {
 export interface GithubPerson {
   login: string;
   avatar: string;
+}
+
+/** How many cases each filter has, counted by the hub in the companion's database. */
+export interface CaseCounts {
+  you: number;
+  open: number;
+  all: number;
+}
+
+/** A page of a companion's cases (GET /api/companions/:name/cases). */
+export interface CasePage {
+  counts: CaseCounts;
+  total: number;
+  cases: Task[];
 }

@@ -1,4 +1,4 @@
-import type { CaseItem, ChatAppId, Event, ItemState, Phase, Poll, Route, RouteBy, Task } from '../api/types';
+import type { CaseItem, ChatAppId, ConversationLine, Event, ItemState, Phase, Poll, Route, RouteBy, Task } from '../api/types';
 import { clock, duration, plural } from './format';
 
 type Tone = 'info' | 'warn' | 'ok' | 'bad' | 'idle';
@@ -57,7 +57,6 @@ export const itemHistory = (it: CaseItem) =>
     .join(' → ');
 
 /** A case: a conversation someone other than you has with the companion (a colleague, or an errand's requester). */
-export const casesOf = (tasks: Task[]) => tasks.filter((t) => t.party !== 'owner');
 
 export const waitingOnYou = (t: Task) => t.items.filter((i) => i.state === 'awaiting_owner');
 
@@ -79,9 +78,6 @@ export const copyBusy = (t: Task) => {
 };
 
 export type CaseFilter = 'you' | 'open' | 'all';
-export function filterCases(cases: Task[], f: CaseFilter): Task[] {
-  return f === 'you' ? cases.filter(needsYou) : f === 'open' ? cases.filter(isOpen) : cases;
-}
 
 /** How a message item reads: who to whom, and whether it is your private exchange with the companion. */
 export interface Line {
@@ -101,6 +97,38 @@ export function lineOf(it: CaseItem, who: string, me: string): Line | null {
   if (it.to === 'thread') return { from: me, to: 'the thread', side: 'ours' };
   return { from: me, to: it.label || it.to || 'nobody named', side: 'ours' };
 }
+
+// a message that simply went through: shown as a message; any other state (waiting, refused, failed...) is an event
+const PLAIN: ItemState[] = ['received', 'sent'];
+
+/** A case's ledger as conversation lines, for cases whose thread was never saved (from before it was): who said what
+ * and when, the public thread and your private exchange apart. Events (approvals, refusals...) stay items. */
+export function ledgerLines(t: Task, who: string, me: string, app: ChatAppId): ConversationLine[] {
+  return t.items.flatMap((it) => {
+    const line = lineOf(it, who, me);
+    if (!line || !PLAIN.includes(it.state) || it.side) return [];
+    return [
+      {
+        ts: `ledger-${String(it.seq)}`,
+        who: line.from,
+        kind: line.from === me ? 'companion' : line.from === 'You' ? 'owner' : 'person',
+        avatar: '',
+        app,
+        where: '',
+        text: it.text ?? '',
+        files: it.files ?? it.attachments?.map((a) => a.name) ?? [],
+        state: 'said',
+        link: '',
+        side: line.side === 'private' ? 'private' : 'thread',
+        at: it.at,
+      },
+    ];
+  });
+}
+
+/** The ledger items ledgerLines leaves out: the events (and side answers), shown as event rows. */
+export const ledgerEvents = (t: Task, who: string, me: string) =>
+  t.items.filter((it) => !lineOf(it, who, me) || !PLAIN.includes(it.state) || it.side);
 
 export type TaskFilter = 'all' | 'errand' | 'task' | 'review' | 'done' | 'failed';
 

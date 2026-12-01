@@ -20,6 +20,7 @@ MAX_CHARS = 24_000  # of transcript sent: the first message (the ask), then the 
 
 _writing: set[str] = set()
 _guard = threading.Lock()
+_one = threading.Semaphore(1)  # one summary at a time: a backfill of many long cases must not flood the agent
 
 
 def due(task: Task, count: int) -> bool:
@@ -64,7 +65,8 @@ def maybe(task: Task, lines: list[LineRow], where: str) -> None:
 def _write(task: Task, said: list[str], count: int, where: str) -> None:
 
     try:
-        res = t3.triage(prompts.case_summary(chat.name(chat.owner(task['channel'])), NAME, where, said))
+        with _one:
+            res = t3.triage(prompts.case_summary(chat.name(chat.owner(task['channel'])), NAME, where, said))
         text = str(res.get('result') or '').strip() if res.get('ok') else ''
         if not text:
             log('case summary not written', key_of(task), t3.error_text(res))

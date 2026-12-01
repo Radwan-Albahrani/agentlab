@@ -217,6 +217,7 @@ def thread_lines() -> list[ThreadLine]:
         ('1.3', 'Scout', 'companion', 'On it. I will post the summary here.', 'said', [], 260),
         ('1.4', 'Sara', 'person', 'Include the timeline too', 'edited', ['timeline.png'], 250),
         ('1.5', 'Floos', 'app', '', 'deleted', [], 240),
+        ('2.1', 'You', 'owner', 'Keep it under a page, please', 'said', [], 230),
     ]
     return [
         ThreadLine(
@@ -234,10 +235,13 @@ def thread_lines() -> list[ThreadLine]:
                 'files': files,
                 'state': state,
                 'link': f'https://example.slack.com/archives/C0INC/p{ts.replace(".", "")}',
+                'side': side,
             },
             updated=NOW,
         )
-        for ts, who, kind, text, state, files, ago in said
+        for ts, who, kind, text, state, files, ago, side in [
+            (*s, 'private' if s[0].startswith('2.') else 'thread') for s in said
+        ]
     ]
 
 

@@ -289,35 +289,50 @@ def _case_item(it: Json) -> Json:
     return out
 
 
+def _task_view(task: store.companions.Task, profile: str, poll_of: dict[str, str]) -> Json:
+    """A task card as the page shows it: times as epochs, its T3 link, who and where, its ledger and route."""
+    t: Json = {
+        **task,
+        'startedAt': epoch(task.get('started')),
+        'endedAt': epoch(task.get('ended')) or None,
+        'resumesAt': float(task['resumes_at']) if task.get('resumes_at') else None,
+        't3': notify.thread_link(profile, task['thread']) if task.get('thread') else '',
+    }
+    # who it is with and where it stands (companion/bot/machine.py), and its ledger: every message in and out
+    t['party'], t['phase'], t['caseLink'] = (
+        t.pop('party', None) or 'owner',
+        t.pop('phase', None) or '',
+        t.pop('case_link', None) or '',
+    )
+    t['items'] = [_case_item(it) for it in t.get('items') or []]
+    # where its T3 chat started and why (companion/bot/projects.py)
+    project, by, why = (t.pop(k, None) or '' for k in ('project', 'route_by', 'route_why'))
+    t['route'] = {'project': project, 'by': by, 'why': why} if project else None
+    t.pop('started', None), t.pop('ended', None), t.pop('resumes_at', None)
+    # the audit (from a companion new enough to record it): who started it, how, who approved it
+    t['startedBy'], t['via'], t['approvedBy'] = (t.pop(k, None) or '' for k in ('started_by', 'via', 'approved_by'))
+    t['poll'] = poll_of.get(t['id'])
+    return t
+
+
+def companion_cases(name: str, show: str, limit: int) -> Json:
+    """A page of the companion's cases (needs you, open or all, newest first) and every filter's count, counted in
+    its database."""
+    f: store.companions.CaseShow = 'you' if show == 'you' else 'open' if show == 'open' else 'all'
+    page = store.companions.cases(name, f, limit)
+    profile = cluster.companions().get(name, '')
+    return {
+        'counts': page['counts'],
+        'total': page['total'],
+        'cases': [_task_view(t, profile, {}) for t in page['cases']],
+    }
+
+
 def companion(name: str) -> Json:
     c = store.companions.companion(name)
     settings = store.companions.settings(name)
-    tasks: list[Json] = [
-        {
-            **t,
-            'startedAt': epoch(t.get('started')),
-            'endedAt': epoch(t.get('ended')) or None,
-            'resumesAt': float(t['resumes_at']) if t.get('resumes_at') else None,
-            't3': notify.thread_link(c['profile'], t['thread']) if t.get('thread') else '',
-        }
-        for t in c['tasks']
-    ]
     poll_of = {p['task']: p['id'] for p in c['polls']}
-    for t in tasks:
-        # who it is with and where it stands (companion/bot/machine.py), and its ledger: every message in and out
-        t['party'], t['phase'], t['caseLink'] = (
-            t.pop('party', None) or 'owner',
-            t.pop('phase', None) or '',
-            t.pop('case_link', None) or '',
-        )
-        t['items'] = [_case_item(it) for it in t.get('items') or []]
-        # where its T3 chat started and why (companion/bot/projects.py)
-        project, by, why = (t.pop(k, None) or '' for k in ('project', 'route_by', 'route_why'))
-        t['route'] = {'project': project, 'by': by, 'why': why} if project else None
-        t.pop('started', None), t.pop('ended', None), t.pop('resumes_at', None)
-        # the audit (from a companion new enough to record it): who started it, how, who approved it
-        t['startedBy'], t['via'], t['approvedBy'] = (t.pop(k, None) or '' for k in ('started_by', 'via', 'approved_by'))
-        t['poll'] = poll_of.get(t['id'])
+    tasks = [_task_view(t, c['profile'], poll_of) for t in c['tasks']]
     hb = c['heartbeat']
     mode = next(
         ({o['value']: o['label'] for o in f.get('options', [])}.get(v, v) for f, v in settings if f['key'] == 'mode'),
@@ -336,6 +351,7 @@ def companion(name: str) -> Json:
         'mode': mode,
         'templateUpdate': c['template_update'],
         'tasks': tasks,
+        'caseCounts': store.companions.cases(name, 'all', 0)['counts'],  # counted, not loaded
         'events': c['events'][:200],
         'sentThisWeek': [
             e for e in c['events'] if e.get('kind') in ('sent', 'files') and time.time() - e['at'] < 7 * DAY

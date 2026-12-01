@@ -13,7 +13,8 @@ import { Icon } from '../../ui/Icon';
 import { Appear } from '../../ui/motion';
 import { Count } from '../../ui/status';
 import { useChatApp } from './chatApp';
-import { Blink, SlackText } from './parts';
+import { Markdown } from '../../ui/Markdown';
+import { Blink } from './parts';
 
 const styles = stylex.create({
   section: { display: 'grid', gap: space.md, minWidth: 0 },
@@ -208,7 +209,7 @@ function DecisionCard({ name, display, d }: { name: string; display: string; d: 
       {d.body && (
         <>
           <div {...stylex.props(styles.body, long && !full && styles.clamp)}>
-            <SlackText text={d.body} />
+            <Markdown text={d.body} />
           </div>
           {long && (
             <span>
