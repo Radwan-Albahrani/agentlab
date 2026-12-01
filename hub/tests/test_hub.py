@@ -18,7 +18,7 @@ import urllib.request
 from collections.abc import Iterator
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,7 +59,7 @@ import scope  # noqa: E402
 import screens  # noqa: E402
 import store  # noqa: E402
 from notify.t3schema import Base as T3Base  # noqa: E402
-from notify.t3schema import Message, Project, Request, Run, Thread, TurnItem  # noqa: E402
+from notify.t3schema import Message, Project, Request, Run, Thread, TurnItem, epoch  # noqa: E402
 from store.companion_tables import CARD  # noqa: E402
 
 
@@ -1035,6 +1035,101 @@ class Pings(unittest.TestCase):
             watcher.check('lab')
         self.assertEqual([c.args[1] for c in send.call_args_list], ['❌ Failed · lab'])  # only the real failure
         self.assertEqual(watcher.jobs['lab'], {})
+
+
+class T3Reads(unittest.TestCase):
+    """What the hub makes of every way T3 leaves a run, on agent lab's own T3 database (golden: today's answers)."""
+
+    # chat -> (status, ended seconds ago or None) of its one run; each has a worker twin 'w-<chat>' with the same run
+    RUNS: ClassVar[dict[str, tuple[str | None, int | None]]] = {
+        'running': ('running', None),
+        'queued': ('queued', None),
+        'waiting': ('waiting', None),
+        'cancelled-open': ('cancelled', None),
+        'interrupted-open': ('interrupted', None),
+        'odd-open': ('some_new_status', None),
+        'null-open': (None, None),
+        'completed': ('completed', 600),
+        'completed-old': ('completed', 8 * 3600),
+        'failed': ('failed', 600),
+        'running-ended': ('running', 600),
+    }
+    OPEN: ClassVar[set[str]] = {
+        'running',
+        'queued',
+        'waiting',
+        'cancelled-open',
+        'interrupted-open',
+        'odd-open',
+        'null-open',
+    }
+
+    def setUp(self) -> None:
+        self.path = f'{notify.t3.userdata("lab")}/statev2.sqlite'
+        self.engine = create_engine(f'sqlite:///{self.path}')
+        T3Base.metadata.create_all(self.engine)
+        ago = fixtures._iso
+        rows: list[object] = [Project(project_id='p', title='web')]
+        for n, (chat, (status, ended)) in enumerate(self.RUNS.items()):
+            for tid, source in ((chat, 'user'), (f'w-{chat}', 'mcp')):
+                rows += [
+                    Thread(thread_id=tid, project_id='p', title=tid, payload={'creationSource': source}),
+                    Run(
+                        run_id=f'r-{tid}',
+                        thread_id=tid,
+                        status=status,
+                        requested_at=ago(9 * 3600 - n),
+                        completed_at=None if ended is None else ago(ended),
+                    ),
+                ]
+        subagent = {'creationSource': 'mcp', 'lineage': {'relationshipToParent': 'subagent', 'parentThreadId': 'x'}}
+        rows += [
+            Thread(thread_id='sub', project_id='p', title='sub', payload=subagent),
+            Run(run_id='r-sub', thread_id='sub', status='running', requested_at=ago(100)),
+            Thread(
+                thread_id='gone', project_id='p', title='gone', deleted_at=ago(50), payload={'creationSource': 'user'}
+            ),
+            Run(run_id='r-gone', thread_id='gone', status='running', requested_at=ago(100)),
+            Request(runtime_request_id='q1', thread_id='running', kind='user_input', status='pending', payload={}),
+            Request(
+                runtime_request_id='q2',
+                thread_id='queued',
+                kind='user_input',
+                status='pending',
+                payload={'responseCapability': {'type': 'message'}},  # T3 doesn't wait on it; counted all the same
+            ),
+            Request(runtime_request_id='q3', thread_id='waiting', kind='user_input', status='answered', payload={}),
+            Request(runtime_request_id='q4', thread_id='gone', kind='user_input', status='pending', payload={}),
+        ]
+        with Session(self.engine) as s:
+            s.add_all(rows)
+            s.commit()
+
+    def tearDown(self) -> None:
+        self.engine.dispose()
+        os.remove(self.path)
+
+    def test_golden_t3_times_read_as_epoch_seconds(self) -> None:
+        read = epoch
+        self.assertEqual(read('2026-11-15T22:54:00Z'), 1794783240.0)
+        self.assertEqual(read('2026-11-04T11:48:15.816Z'), 1793792895.816)
+        self.assertEqual(read('2026-11-04T11:48:15.816+00:00'), 1793792895.816)
+        self.assertEqual((read(''), read(None)), (0, 0))
+
+    def test_golden_live_counts(self) -> None:
+        counts = notify.live('lab', time.time())
+        self.assertEqual(counts, {'running': 3, 'background': 3, 'waiting': 2, 'done': 2, 'failed': 2})
+
+    def test_golden_running_chats_and_worker_runs(self) -> None:
+        chats = {*self.RUNS, *(f'w-{c}' for c in self.RUNS), 'sub', 'gone'}
+        asked = {fixtures._iso(9 * 3600 - n): chat for n, chat in enumerate(self.RUNS)}
+        with Session(notify.t3.engine('lab')) as s:
+            running = notify.t3.running_chats(s, chats)
+            runs = notify.t3.worker_runs(s, {'p'}, fixtures._iso(10 * 3600))
+        self.assertEqual(running, {*self.OPEN, *(f'w-{c}' for c in self.OPEN), 'sub', 'gone'})
+        going = {asked[r.requested_at]: r.going for r in runs if r.requested_at in asked}
+        self.assertEqual(going, {c: c in self.OPEN - {'cancelled-open', 'null-open'} for c in self.RUNS})
+        self.assertEqual(len(runs), len(self.RUNS) + 1)  # the workers' runs and the subagent's, not the owner's
 
 
 class Routes(unittest.TestCase):

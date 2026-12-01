@@ -21,7 +21,8 @@ from .config import (
 )
 from .fsm import RETRY
 from .shapes import Audit, Json, Line, Outcome, Place, Retry, Task, ThreadMessage, TurnBy
-from .state import key, key_of, lock, new_task, now_iso, parse_iso, review_of, save, state
+from .state import key, key_of, lock, new_task, review_of, save, state
+from .t3db import epoch, stamp
 from .text import first_sentence, mins, no_emoji
 from .when import say
 
@@ -55,7 +56,7 @@ def history_with(uid: str, now: float | None = None) -> list[str]:
     since = (now or time.time()) - HISTORY_DAYS * 86400
     rows = []
     for t in state['tasks'].values():
-        at = parse_iso(t.get('start'))
+        at = epoch(t.get('start'))
         if at < since:
             continue
         r = review_of(t)
@@ -337,7 +338,7 @@ def follow_up(
         jobs.run_later(side_reply, task, 'What is it doing right now?', ts, place, lead)
     turn_by: TurnBy = 'decision' if decision else 'colleague' if other else 'owner'
     turn_place = 'thread' if decision else place  # a decision is answered where the work is (or privately: machine)
-    now = now_iso()
+    now = stamp()
     with lock:
         machine.set_asking(task, False)  # this message answers any question it asked
         if machine.running(task):
@@ -371,7 +372,7 @@ def status_reply(task: Task, ts: str, place: Place) -> None:
     tid = task['thread']
     s = t3.snapshot(tid, task.get('burst_start') or '')
     run = t3.open_run_since(tid)
-    since = f' for {mins(time.time() - parse_iso(run))}' if run else ''
+    since = f' for {mins(time.time() - epoch(run))}' if run else ''
     out = [f':hourglass_flowing_sand: **Still working{since}.**']
     last = t3.last_answer(tid)
     if last:
@@ -410,7 +411,7 @@ def question_text(item: Json) -> tuple[str, dict[str, str]]:
 
 def working_line(task: Task, s: t3.Snapshot, now: float) -> str:
     """Text of the live 'thinking' line."""
-    elapsed = now - parse_iso(task['burst_start'])
+    elapsed = now - epoch(task['burst_start'])
     running = sum(1 for _, _, r in s['workers'] if r)
     bits = [mins(elapsed)] if elapsed >= 60 else []
     if running:
@@ -562,7 +563,7 @@ def limit_hit(task: Task, s: t3.Snapshot) -> tuple[bool, float | None]:
     if s['last_status'] not in ('failed', 'completed'):
         return False, None
     error = t3.run_error(task['thread']) if s['last_status'] == 'failed' else ''
-    stopped = parse_iso(s['last_done']) if s['last_done'] else time.time()
+    stopped = epoch(s['last_done']) if s['last_done'] else time.time()
     return limits.from_run(error, [task.get('latest') or ''], stopped)
 
 
@@ -621,9 +622,9 @@ def hold_for_limit(task: Task, s: t3.Snapshot, now: float) -> bool:
 
 def resume_if_running(task: Task) -> bool:
     """Reactivate a finished task (under 3 days old) whose chat is running again."""
-    if time.time() - parse_iso(task.get('start')) > 3 * 86400 or not t3.has_open_run(task['thread']):
+    if time.time() - epoch(task.get('start')) > 3 * 86400 or not t3.has_open_run(task['thread']):
         return False
-    now = now_iso()
+    now = stamp()
     machine.begin_turn(task, 't3', 't3')  # answered in T3 only (machine.in_t3)
     task.update(
         {
@@ -754,7 +755,7 @@ def restarting(task: Task, s: t3.Snapshot, now: float) -> bool:
     else:
         task.pop('down_since', None)
     cut = s.get('interrupted_at')
-    return bool(cut) and now - parse_iso(cut) < RESUME_GRACE
+    return bool(cut) and now - epoch(cut) < RESUME_GRACE
 
 
 NO_ACTION = re.compile(r'\s*`?NO_ACTION:?\s*(.*?)`?\s*$', re.S)  # an errand that needs nothing from the companion
@@ -775,7 +776,7 @@ def _finish_turn(task: Task, s: t3.Snapshot) -> None:
             return
     reset_retry(task)
     final = task.get('latest', '')
-    took = parse_iso(s['last_done']) - parse_iso(task['burst_start']) if s['last_done'] else 0
+    took = epoch(s['last_done']) - epoch(task['burst_start']) if s['last_done'] else 0
     took_line = mins(took) if took >= 60 else ''
     foot = ' · '.join(x for x in (AGENT, task['route']['project'].rsplit('/', 1)[-1], took_line) if x)
     status = s['last_status']
@@ -819,7 +820,7 @@ def _finish_turn(task: Task, s: t3.Snapshot) -> None:
         detail=first_sentence(no_emoji(final), 300),
         ok=outcome != 'failed',
     )
-    task.update({'quiet_since': 0, 'last_status': '', 'last_status_at': 0, 'ended': now_iso()})
+    task.update({'quiet_since': 0, 'last_status': '', 'last_status_at': 0, 'ended': stamp()})
     machine.end_turn(task, outcome)
     waiting = cases.next_in_line(task)
     if waiting and is_owner(waiting['by']):

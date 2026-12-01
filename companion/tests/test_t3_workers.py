@@ -1,3 +1,6 @@
+import re
+import time
+
 import pytest
 from sqlalchemy import event
 
@@ -16,7 +19,7 @@ def run(n, tid, status, requested, completed):
 
 @pytest.fixture
 def chat(t3_rows, monkeypatch):
-    now = t3.parse_iso('2026-11-15T22:54:00Z')
+    now = t3db.epoch('2026-11-15T22:54:00Z')
     monkeypatch.setattr(t3.time, 'time', lambda: now)
     t3_rows.add_all(
         [
@@ -53,7 +56,7 @@ def test_a_claude_subagent_works_until_its_report_reaches_the_lead(chat):
 
 
 def test_a_subagent_silent_for_twenty_minutes_counts_as_gone(chat, monkeypatch):
-    later = t3.parse_iso('2026-11-15T23:14:00Z')
+    later = t3db.epoch('2026-11-15T23:14:00Z')
     monkeypatch.setattr(t3.time, 'time', lambda: later)
     assert running()['QA'] is False
 
@@ -97,6 +100,63 @@ def test_open_questions_and_errors_are_read_from_their_rows(chat):
     chat.get(Request, 'q1').payload = {'responseCapability': {'type': 'message'}}  # answered by any message
     chat.commit()
     assert not t3.waiting_question(LEAD)
+
+
+ENDED = '2026-11-04T11:48:15.816Z'
+# chat -> (status, end time) of its one run: every way T3 leaves a run, read the same before and after a refactor
+RUNS = {
+    'running': ('running', None),
+    'queued': ('queued', None),
+    'waiting': ('waiting', None),
+    'cancelled-open': ('cancelled', None),
+    'interrupted-open': ('interrupted', None),
+    'odd-open': ('some_new_status', None),
+    'null-open': (None, None),
+    'completed': ('completed', ENDED),
+    'failed': ('failed', ENDED),
+    'running-ended': ('running', ENDED),
+}
+OPEN = {'running', 'queued', 'waiting', 'cancelled-open', 'interrupted-open', 'odd-open', 'null-open'}
+
+
+def test_golden_a_run_with_no_end_time_is_running_whatever_its_status(t3_rows):
+    t3_rows.add(Thread(thread_id='lead', title='lead', payload={}))
+    for c, (status, ended) in RUNS.items():
+        t3_rows.add_all(
+            [
+                Thread(thread_id=c, title=c, payload={'lineage': {'parentThreadId': 'lead'}}),
+                Run(run_id=f'r-{c}', thread_id=c, status=status, requested_at=f'{c} asked', completed_at=ended),
+            ]
+        )
+    # an open run comes first as the chat's latest, even before a later finished one
+    t3_rows.add_all(
+        [
+            Thread(thread_id='both', title='both', payload={}),
+            Run(run_id='b1', thread_id='both', status='cancelled', completed_at='2026-11-04T12:00:00.000Z'),
+            Run(run_id='b2', thread_id='both', status='queued'),
+        ]
+    )
+    t3_rows.commit()
+    assert {c for c in RUNS if t3.snapshot(c, '9999')['running']} == OPEN
+    assert {c for c in RUNS if t3.busy(c)} == OPEN
+    assert {c for c in RUNS if t3.has_open_run(c)} == OPEN
+    assert {c: t3.open_run_since(c) for c in RUNS} == {c: f'{c} asked' if c in OPEN else None for c in RUNS}
+    assert {w: r for w, _, r in t3.snapshot('lead', '9999')['workers']} == {c: c in OPEN for c in RUNS}
+    assert t3.has_open_run('lead')  # through its workers
+    last = t3.snapshot('both', '9999')
+    assert (last['last_status'], last['last_done']) == ('queued', None)
+    done = t3.snapshot('completed', '9999')
+    assert (done['running'], done['last_status'], done['last_done']) == (False, 'completed', ENDED)
+
+
+def test_golden_t3_times_read_as_epoch_seconds_and_now_is_written_in_t3s_format():
+    read = t3db.epoch
+    assert read('2026-11-15T22:54:00Z') == 1794783240.0
+    assert read(ENDED) == read('2026-11-04T11:48:15.816+00:00') == 1793792895.816
+    assert read('') == read(None) == 0
+    now = t3db.stamp()
+    assert re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z', now)
+    assert abs(read(now) - time.time()) < 2
 
 
 def test_reading_a_chat_costs_the_same_queries_however_many_workers_it_has(chat):

@@ -21,7 +21,8 @@ from . import attachments, chat, ledger, machine, mirror, prompts, t3
 from .config import COMP, NAME, log
 from .fsm import ATTACHMENT
 from .shapes import DmThread, Item, ItemFields, Json, Message, Queued, Task, ThreadMessage
-from .state import key_of, lock, now_iso, save, state
+from .state import key_of, lock, save, state
+from .t3db import stamp
 from .text import first_sentence, no_emoji, quote
 from .when import say
 
@@ -315,7 +316,7 @@ def ask(task: Task, text: str, files: list[Json] | None, ts: str) -> None:
     heard(task, chat.owner(task['channel']), text, files, private=True)
     COMP.event('private', f'You asked {NAME}', task=key_of(task), detail=chat.ask(text).strip())
     with lock:
-        now = now_iso()
+        now = stamp()
         machine.set_asking(task, False)
         machine.begin_turn(task, 'owner', 'case')
         task.update(

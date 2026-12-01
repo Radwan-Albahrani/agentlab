@@ -83,6 +83,13 @@ class ArchCheck(unittest.TestCase):
         self.fails(r'hub/display.py: json\\\.dump\\\( belongs only in')
         self.fails(r'hub/display.py: os\\\.replace\\\( belongs only in')
 
+    def test_reading_t3s_rows_or_times_outside_t3schema_fails(self):
+        self.append('hub/notify/t3.py', "\n\ndef late():\n    return Run.completed_at.is_(None), 'creationSource'\n")
+        self.append('companion/bot/t3.py', '\n\ndef late(iso):\n    return datetime.fromisoformat(iso)\n')
+        self.fails(r'hub/notify/t3.py: completed_at\\\.is_\\\(None\\\) belongs only in')
+        self.fails(r'hub/notify/t3.py: creationSource\|relationshipToParent belongs only in')
+        self.fails(r'companion/bot/t3.py: fromisoformat belongs only in')
+
 
 if __name__ == '__main__':
     unittest.main()

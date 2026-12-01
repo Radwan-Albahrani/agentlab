@@ -6,7 +6,8 @@ from conftest import load_script, t3_db
 from sqlalchemy import Engine, event
 
 import t3state
-from t3schema import Run, Thread, TurnItem
+from t3schema import Run, Thread, TurnItem, epoch
+from t3schema import stamp as t3_stamp
 
 agent_t3 = load_script('agent-t3')
 
@@ -56,6 +57,50 @@ def test_inflight_is_every_run_without_a_finished_status(tmp_path):
     )
     with t3state.reading(db) as s:
         assert sorted(t3state.inflight(s)) == [('r1', 't1'), ('r3', 't1')]
+
+
+ENDED = '2026-11-04T11:48:15.816Z'
+# chat -> (status, end time) of its one run: every way T3 leaves a run, read the same before and after a refactor
+RUNS = {
+    'running': ('running', None),
+    'queued': ('queued', None),
+    'waiting': ('waiting', None),
+    'cancelled-open': ('cancelled', None),
+    'interrupted-open': ('interrupted', None),
+    'odd-open': ('some_new_status', None),
+    'null-open': (None, None),
+    'completed': ('completed', ENDED),
+    'failed': ('failed', ENDED),
+    'running-ended': ('running', ENDED),
+}
+OPEN = {'running', 'queued', 'waiting', 'cancelled-open', 'interrupted-open', 'odd-open', 'null-open'}
+
+
+def runs_of(*chats):
+    return [Run(run_id=f'r-{c}', thread_id=c, status=RUNS[c][0], completed_at=RUNS[c][1]) for c in chats]
+
+
+def test_golden_every_question_on_every_run_state(tmp_path):
+    busy = set()
+    for chat in RUNS:
+        with t3state.reading(t3_db(tmp_path / f'{chat}.db', *runs_of(chat))) as s:
+            if t3state.busy(s):
+                busy.add(chat)
+    assert busy == {'running', 'queued', 'waiting', 'odd-open'}  # no end time and no finished status
+    db = t3_db(tmp_path / 'all.db', *runs_of(*RUNS), *(thread(c, c) for c in RUNS))
+    with t3state.reading(db) as s:
+        assert {t for _, t in t3state.inflight(s)} == {'running', 'queued', 'waiting', 'odd-open', 'running-ended'}
+        ended = t3state.worktrees(s)
+    assert ended == {f'/w/{c}': None if c in OPEN else 1793792895.816 for c in RUNS}  # no end time: still live
+
+
+def test_golden_t3_times_read_as_epoch_seconds_and_written_in_t3s_format():
+    assert epoch('2026-11-15T22:54:00Z') == 1794783240.0
+    assert epoch(ENDED) == epoch('2026-11-04T11:48:15.816+00:00') == 1793792895.816
+    assert epoch('') == epoch(None) == epoch(42) == 0
+    assert t3_stamp(1794783240.0) == '2026-11-15T22:54:00.000Z'
+    assert t3_stamp(1793792895.816) == ENDED
+    assert abs(epoch(t3_stamp()) - time.time()) < 2
 
 
 def test_worktrees_say_when_their_chats_finished_in_two_queries(tmp_path, queries):
@@ -159,7 +204,7 @@ def test_chats_a_usage_limit_stopped_with_their_reset_read_from_the_chats_words(
     queries.clear()
     with t3state.reading(db) as s:
         got = sorted(t3state.limited(s, now), key=lambda x: x['thread'])
-    at = t3state._epoch(stamp(stop))
+    at = epoch(stamp(stop))
     assert got == [
         {'thread': 'notice', 'title': '', 'run': 'n1', 'stopped': at, 'resets_at': at + 3900},
         {'thread': 'pooled', 'title': '', 'run': 'p2', 'stopped': at, 'resets_at': at + 2 * 3600 + 37 * 60},
@@ -178,7 +223,7 @@ def test_a_chat_paused_on_a_usage_limit_keeps_its_worktree_live_for_the_janitor(
         Run(run_id='e1', thread_id='ended', status='completed', completed_at=stamp(stop)),
         item('ended', 'e1', 1, 'assistant_message', text='Done: the map is merged.'),
     )
-    assert t3state.answer('worktrees', db) == {'/w/map': None, '/w/old': t3state._epoch(stamp(stop))}
+    assert t3state.answer('worktrees', db) == {'/w/map': None, '/w/old': epoch(stamp(stop))}
     with t3state.reading(db) as s:
         assert t3state.limited(s, time.time()) == []  # too old for the resumer to say continue
     assert t3state.answer('worktrees-of', db, 'paused') == {'/w/map': None}

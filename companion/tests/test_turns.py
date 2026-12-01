@@ -1,12 +1,12 @@
 import pytest
 from conftest import OWNER, ROUTE, set_settings
 
-from bot import ledger, machine, mirror, slack, state, t3, tasks
+from bot import ledger, machine, mirror, slack, state, t3, t3db, tasks
 
 
 def task(running=True, who=None, kind='owner', case=None, outcome='answered', **extra):
     """A task in the middle of a turn (`running`), or after one that ended with `outcome`."""
-    now = state.now_iso()
+    now = t3db.stamp()
     t = {
         'thread': 'T1',
         'title': 'Check the queue',
@@ -46,11 +46,11 @@ def task(running=True, who=None, kind='owner', case=None, outcome='answered', **
 
 
 def snapshot(status, answer=None):
-    messages = [('m1', state.now_iso(), answer)] if answer else []
+    messages = [('m1', t3db.stamp(), answer)] if answer else []
     return lambda tid, since: {
         'running': False,
         'last_status': status,
-        'last_done': state.now_iso(),
+        'last_done': t3db.stamp(),
         'messages': messages,
         'requests': [],
         'workers': [],
@@ -140,7 +140,7 @@ def test_status_questions_are_told_apart_from_instructions(message, is_status):
 
 def test_a_child_cut_off_by_a_restart_holds_the_turn_until_t3_resumes_it(monkeypatch, t3_quiet, fresh_bot):
     # the lead ended its turn waiting on QA; a restart interrupted QA's run: nothing is over yet
-    cut = state.now_iso()
+    cut = t3db.stamp()
     waiting = snapshot('completed', 'Waiting on the QA child thread.')
     monkeypatch.setattr(t3, 'snapshot', lambda tid, since: {**waiting(tid, since), 'interrupted_at': cut})
     t = task()
@@ -170,7 +170,7 @@ def test_nothing_is_concluded_while_the_agent_is_down(monkeypatch, t3_quiet):
 
 def test_history_lists_what_was_done_with_the_person_lately(monkeypatch):
     set_settings({'github_people': [{'github': 'salah-gh', 'slack': 'U_SALAH'}]})
-    now = state.parse_iso(state.now_iso())
+    now = t3db.epoch(t3db.stamp())
     review = {'id': 'org/platform#6257', 'title': 'group trees', 'author': 'Salah-GH', 'asked_by': []}
     task(False, channel='C1', thread_ts='1.1', thread='T_R', review=review)
     task(False, 'U_SALAH', 'colleague', channel='C1', thread_ts='2.1', thread='T_G', title='Fix the export')

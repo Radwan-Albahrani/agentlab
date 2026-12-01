@@ -16,8 +16,11 @@ from t3schema import (
     Thread,
     TurnItem,
     answered_by_message,
+    epoch,
+    is_open,
     open_db,
     parent_of,
+    stamp,
     text_of,
 )
 
@@ -33,8 +36,11 @@ __all__ = [
     'TurnItem',
     'answered_by_message',
     'engine',
+    'epoch',
+    'is_open',
     'parent_of',
     'session',
+    'stamp',
     'text_of',
 ]
 

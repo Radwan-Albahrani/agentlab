@@ -60,6 +60,7 @@ from bot import (  # noqa: E402
     routing,
     state,
     t3,
+    t3db,
     tasks,
 )
 from bot import telegram as tg  # noqa: E402
@@ -227,11 +228,11 @@ def agent(monkeypatch):
 
 def snapshot(status, answer=None, **extra):
     """t3.snapshot() for a chat whose last turn ended as `status`."""
-    msgs = [('m1', state.now_iso(), answer)] if answer else []
+    msgs = [('m1', t3db.stamp(), answer)] if answer else []
     base = {
         'running': False,
         'last_status': status,
-        'last_done': state.now_iso(),
+        'last_done': t3db.stamp(),
         'messages': msgs,
         'requests': [],
         'workers': [],

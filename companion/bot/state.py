@@ -2,13 +2,13 @@
 
 import json
 import threading
-from datetime import UTC, datetime
 from typing import Unpack
 
 from pydantic import TypeAdapter
 
 from .config import COMP
 from .shapes import Json, Line, Review, Route, State, Task
+from .t3db import stamp
 
 lock = threading.RLock()
 _written: dict[str, str] = {}  # store key -> JSON last written
@@ -74,15 +74,6 @@ def review_of(task: Task) -> Review:
     return task.get('review') or {}
 
 
-def now_iso() -> str:
-    """Now in T3's timestamp format; compared as strings with T3's, so keep the format exact."""
-    return datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z'
-
-
-def parse_iso(iso: str | None) -> float:
-    return datetime.fromisoformat(iso.replace('Z', '+00:00')).timestamp() if iso else 0.0
-
-
 def new_task(
     channel: str,
     thread_ts: str,
@@ -96,7 +87,7 @@ def new_task(
     **extra: Unpack[Task],
 ) -> Task:
     """line: its thinking line (tasks.post_line) or None; route: where its chat started and why (projects.route)."""
-    now = now_iso()
+    now = stamp()
     t: Task = {
         'thread': thread,
         'title': title,

@@ -20,7 +20,7 @@ from conftest import (
 )
 from fake_telegram import api_error, group, message, private, user
 
-from bot import chat, config, machine, outbox, publish, requests, state, t3, tasks
+from bot import chat, config, machine, outbox, publish, requests, state, t3, t3db, tasks
 from bot import telegram as tg
 
 STRANGER = user(2002, 'Mallory')
@@ -65,7 +65,7 @@ def test_progress_and_the_answer_are_posted_into_the_topic(api, agent, monkeypat
             **snapshot('')(tid_, since),
             'running': True,
             'workers': [('w1', 'Scan logs', True)],
-            'messages': [('m0', state.now_iso(), 'Reading the queue state.')],
+            'messages': [('m0', t3db.stamp(), 'Reading the queue state.')],
         },
     )
     monkeypatch.setattr(tasks, 'STATUS_EVERY', 0)

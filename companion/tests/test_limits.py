@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from test_turns import task
 
-from bot import limits, machine, publish, state, t3, tasks
+from bot import limits, machine, publish, t3, t3db, tasks
 
 NOW = datetime(2026, 11, 16, 20, 0, tzinfo=UTC).timestamp()  # 23:00 in Riyadh (UTC+3)
 IN_AN_HOUR = time.time() + 3600
@@ -127,7 +127,7 @@ def test_a_usage_limit_pauses_until_t3_resumes_then_finishes_without_a_failure(m
 def test_leafy_only_waits_and_ends_the_turn_if_nothing_starts_the_chat_again(monkeypatch, limited):
     t = task()
     tasks.tick(t)
-    t['paused']['resumes_at'] = state.parse_iso(state.now_iso()) - 14 * 60
+    t['paused']['resumes_at'] = t3db.epoch(t3db.stamp()) - 14 * 60
     tasks.tick(t)
     assert machine.running(t)  # within the 15 minutes the agent's resumer gets
     t['paused']['resumes_at'] -= 2 * 60
@@ -163,7 +163,7 @@ def test_a_pool_limit_pauses_until_its_reset(monkeypatch, limited):
     monkeypatch.setattr(t3, 'run_error', lambda tid: NO_RESET)
     t = task(latest=POOL)
     tasks.tick(t)
-    stopped = state.parse_iso('2026-11-16T20:00:00.000Z')
+    stopped = t3db.epoch('2026-11-16T20:00:00.000Z')
     assert machine.running(t) and t['paused']['resumes_at'] == stopped + 2 * 3600 + 37 * 60
 
 

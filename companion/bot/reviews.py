@@ -41,7 +41,8 @@ from .shapes import (
     ReviewState,
     Task,
 )
-from .state import key, key_of, lock, new_task, now_iso, review_of, save, state
+from .state import key, key_of, lock, new_task, review_of, save, state
+from .t3db import stamp
 from .text import first_sentence, no_emoji
 from .when import say
 
@@ -376,7 +377,7 @@ def _ask_stack(repo: str, number: int, origin: Origin, by: str | None) -> tuple[
         'current': None,
         'seen': [],
         'size': len(members),
-        'started': now_iso(),
+        'started': stamp(),
     }
     state.setdefault('review_stacks', []).append(s)
     label = _stack_label(repo, number)

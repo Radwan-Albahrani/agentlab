@@ -84,6 +84,9 @@ class OnlyIn(NamedTuple):
 
 Rule = Copy | Cycle | Forbid | Only | StdlibOnly | OnlyIn
 
+T3SCHEMA = ('image/t3schema.py', 'companion/t3schema.py', 'hub/notify/t3schema.py')
+LIMITS = ('companion/bot/limits.py', 'image/limits.py', 'hub/notify/limits.py')
+
 RULES: tuple[Rule, ...] = (
     Copy('image/t3schema.py', 'companion/t3schema.py', "the companion reads the agent's T3 database"),
     Copy('image/t3schema.py', 'hub/notify/t3schema.py', "the hub's notifier reads the agents' T3 databases"),
@@ -161,6 +164,31 @@ RULES: tuple[Rule, ...] = (
             'image/companion',
         ),
         "files are replaced through their part's atomic writer",
+    ),
+    # T3's database is read through t3schema.py's named reads: what its rows mean lives in one file (and its copies).
+    OnlyIn(
+        r'completed_at\.is_\(None\)',
+        T3SCHEMA,
+        "whether a run is open, in progress or active: t3schema's is_open, in_progress, is_active",
+    ),
+    OnlyIn(
+        r'creationSource|relationshipToParent',
+        T3SCHEMA,
+        "which chat is a worker or a subagent: t3schema's is_worker, is_subagent",
+    ),
+    OnlyIn(
+        r'fromisoformat',
+        (
+            *T3SCHEMA,
+            *LIMITS,  # copied into three images that import it differently: it cannot import t3schema
+            'hub/shapes.py',  # epoch: a number or an ISO time from the hub's own files, 0 when unreadable
+            'companion/bot/polls.py',  # a poll's closing time, local and without Z
+            'companion/bot/posts.py',
+            'companion/reviewer/github.py',  # GitHub's token expiry
+            'cli/agentlab/backup.py',  # a backup folder's date
+            'cli/agentlab/deploy.py',  # Docker's nanosecond times
+        ),
+        "T3's times are read with t3schema.epoch and written with t3schema.stamp",
     ),
     OnlyIn(
         r'write_in_place',

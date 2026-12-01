@@ -9,13 +9,26 @@ from functools import cache
 from typing import NamedTuple, TypedDict
 from urllib.parse import quote
 
-from sqlalchemy import ColumnElement, Engine, and_, distinct, func, select
+from sqlalchemy import Engine, distinct, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from shapes import Json
 
-from .t3schema import Message, Request, Run, Thread, TurnItem, open_db, text_of
+from .t3schema import (
+    Message,
+    Request,
+    Run,
+    Thread,
+    TurnItem,
+    is_active,
+    is_open,
+    is_subagent,
+    is_worker,
+    open_db,
+    stamp,
+    text_of,
+)
 from .text import last_question, plain, short
 
 T3 = os.environ.get('NOTIFY_T3', '')  # tests: '<folder>/{id}/...'; otherwise under the agent's own path
@@ -29,16 +42,6 @@ def userdata(profile: str) -> str:
     return f'{cluster.agent_dir(profile)}/home/.t3/userdata'
 
 
-def is_worker() -> ColumnElement[bool]:
-    """A chat started through T3's API (subagents, orchestrator workers, companion tasks), not by the owner."""
-    return Thread.payload['creationSource'].as_string().in_(('mcp', 'provider'))
-
-
-def is_subagent() -> ColumnElement[bool]:
-    """A subagent's chat: part of its lead's, never a chat of its own."""
-    return func.coalesce(Thread.payload[('lineage', 'relationshipToParent')].as_string(), '') == 'subagent'
-
-
 def engine(profile: str) -> Engine:
     return _engine(f'{userdata(profile)}/statev2.sqlite')
 
@@ -46,10 +49,6 @@ def engine(profile: str) -> Engine:
 @cache
 def _engine(path: str) -> Engine:
     return open_db(path, timeout=3)
-
-
-def ts(iso: str | None) -> float:
-    return datetime.fromisoformat(iso.replace('Z', '+00:00')).timestamp() if iso else 0.0
 
 
 def thread_link(profile: str, tid: str) -> str:
@@ -130,7 +129,7 @@ def running_chats(s: Session, thread_ids: Collection[str]) -> set[str]:
     """The chats among these with a run that has no end time yet."""
     if not thread_ids:
         return set()
-    return set(s.scalars(select(Run.thread_id).where(Run.thread_id.in_(thread_ids), Run.completed_at.is_(None))))
+    return set(s.scalars(select(Run.thread_id).where(Run.thread_id.in_(thread_ids), is_open())))
 
 
 class WorkerRun(NamedTuple):
@@ -143,7 +142,7 @@ def worker_runs(s: Session, project_ids: Collection[str], since: str) -> list[Wo
     """Runs of worker chats in these projects, requested at `since` or later."""
     if not project_ids:
         return []
-    going = and_(Run.completed_at.is_(None), Run.status.not_in(('cancelled',)))
+    going = is_open() & Run.status.not_in(('cancelled',))
     rows = s.execute(
         select(Thread.project_id, Run.requested_at, going)
         .select_from(Run)
@@ -201,7 +200,6 @@ def describe_approval(item: Json) -> tuple[str, str]:
     return '', plain(what) or 'The agent wants permission to continue.'
 
 
-ACTIVE = ('queued', 'preparing', 'starting', 'running', 'waiting')
 RECENT_S = 6 * 3600
 
 
@@ -219,7 +217,7 @@ def live(profile: str, now: float | None = None) -> Live:
     as chats of their own."""
     now = now or datetime.now(UTC).timestamp()
     out = Live(running=0, background=0, waiting=0, done=0, failed=0)
-    cutoff = datetime.fromtimestamp(now - RECENT_S, UTC).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+    cutoff = stamp(now - RECENT_S)
     chats = func.count(distinct(Thread.thread_id))
     worker = is_worker()
     try:
@@ -228,7 +226,7 @@ def live(profile: str, now: float | None = None) -> Live:
                 select(worker, chats)
                 .select_from(Run)
                 .join(Thread, Thread.thread_id == Run.thread_id)
-                .where(Run.completed_at.is_(None), Run.status.in_(ACTIVE), Thread.deleted_at.is_(None), ~is_subagent())
+                .where(is_active(), Thread.deleted_at.is_(None), ~is_subagent())
                 .group_by(worker)
             )
             for background, n in active:

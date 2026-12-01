@@ -16,17 +16,15 @@ from .t3 import (
     describe_approval,
     describe_question,
     engine,
-    is_worker,
     last_texts,
     request_item,
     request_items,
     run_errors,
     running_chats,
     thread_link,
-    ts,
     worker_runs,
 )
-from .t3schema import Project, Request, Run, Thread
+from .t3schema import Project, Request, Run, Thread, epoch, is_worker
 from .text import ends_with_question, first_sentence, last_question, plain, short
 
 POLL = 4
@@ -204,7 +202,7 @@ class Watcher(threading.Thread):
                 r.proj,
                 r.proj_id,
             )
-            if r.status == 'failed' and limits.from_run(errors.get(r.rid, ''), [reads.text(r.rid)], ts(r.done))[0]:
+            if r.status == 'failed' and limits.from_run(errors.get(r.rid, ''), [reads.text(r.rid)], epoch(r.done))[0]:
                 jobs.pop(r.tid)  # a usage limit: paused, not failed; the agent's resumer starts it again, no ping
             elif r.status == 'failed':
                 events.append(self.outcome(reads, r.tid, jobs.pop(r.tid), 'failed'))
@@ -212,12 +210,12 @@ class Watcher(threading.Thread):
                 events.append(self.outcome(reads, r.tid, jobs.pop(r.tid), 'reply'))
         now = time.time()
         for tid, job in list(jobs.items()):
-            if now - ts(job.end) < reads.settle(job) or reads.busy(tid, job):
+            if now - epoch(job.end) < reads.settle(job) or reads.busy(tid, job):
                 continue
             jobs.pop(tid)
             if ends_with_question(reads.text(job.rid)):
                 events.append(self.outcome(reads, tid, job, 'reply'))
-            elif ts(job.end) - ts(job.start) >= s['min_minutes'] * 60:
+            elif epoch(job.end) - epoch(job.start) >= s['min_minutes'] * 60:
                 events.append(self.outcome(reads, tid, job, 'stopped' if job.status == 'interrupted' else 'done'))
         return events, run_mark
 

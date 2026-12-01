@@ -1,9 +1,11 @@
-"""T3's database (statev2.sqlite) as typed SQLAlchemy models, read-only: the tables and columns agentlab reads.
+"""T3's database (statev2.sqlite) as typed SQLAlchemy models, read-only: the tables and columns agentlab reads, what
+their values mean (which run is open, which chat is a worker) and T3's time format.
 
 T3 owns the schema; these mirror it, primary keys as T3 declares them. This file is the source: exact copies live
 where other images need it (companion/t3schema.py, hub/notify/t3schema.py), and scripts/check.sh fails if one drifts.
 """
 
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import JSON, ColumnElement, Engine, Integer, Text, create_engine, func
@@ -12,6 +14,8 @@ from sqlalchemy.pool import NullPool
 
 # A run in one of these is over; any other status with no end time is in progress.
 SETTLED = ('completed', 'cancelled', 'failed', 'interrupted', 'rolled_back')
+# A run in one of these is under way or about to be: named, so a status T3 adds later is not counted.
+ACTIVE = ('queued', 'preparing', 'starting', 'running', 'waiting')
 
 
 class Base(DeclarativeBase):
@@ -112,9 +116,41 @@ def parent_of(thread: type[Thread]) -> ColumnElement[str]:
     )
 
 
+def is_open() -> ColumnElement[bool]:
+    """A run with no end time yet, whatever its status says."""
+    return Run.completed_at.is_(None)
+
+
 def in_progress() -> ColumnElement[bool]:
     """A run that has neither an end time nor a finished status."""
-    return Run.completed_at.is_(None) & Run.status.not_in(SETTLED)
+    return is_open() & Run.status.not_in(SETTLED)
+
+
+def is_active() -> ColumnElement[bool]:
+    """A run with no end time and one of the ACTIVE statuses."""
+    return is_open() & Run.status.in_(ACTIVE)
+
+
+def is_worker() -> ColumnElement[bool]:
+    """A chat started through T3's API (subagents, orchestrator workers, companion tasks), not by the owner."""
+    return Thread.payload['creationSource'].as_string().in_(('mcp', 'provider'))
+
+
+def is_subagent() -> ColumnElement[bool]:
+    """A subagent's chat: part of its lead's, never a chat of its own."""
+    return func.coalesce(Thread.payload[('lineage', 'relationshipToParent')].as_string(), '') == 'subagent'
+
+
+def epoch(iso: object) -> float:
+    """A T3 time (ISO 8601 in UTC, ending in Z) in epoch seconds; 0 when there is none."""
+    return datetime.fromisoformat(iso.replace('Z', '+00:00')).timestamp() if isinstance(iso, str) and iso else 0.0
+
+
+def stamp(at: float | None = None) -> str:
+    """Epoch seconds (default now) as T3 writes times, e.g. 2026-11-04T11:48:15.816Z; compared as strings with T3's,
+    so keep the format exact."""
+    when = datetime.now(UTC) if at is None else datetime.fromtimestamp(at, UTC)
+    return when.strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z'
 
 
 def open_db(path: str, timeout: float = 5) -> Engine:

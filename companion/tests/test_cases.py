@@ -7,7 +7,7 @@ import os
 import pytest
 from conftest import OWNER, ROUTE, agent_sends, click, receipts, receive, set_settings
 
-from bot import jobs, ledger, machine, slack, state, t3, tasks
+from bot import jobs, ledger, machine, slack, state, t3, t3db, tasks
 
 SALAH_DM = 'D_U_SALAH'  # Salah's DM with the bot
 
@@ -16,8 +16,8 @@ def snapshot(status, answer, **more):
     return lambda tid, since: {
         'running': False,
         'last_status': status,
-        'last_done': state.now_iso(),
-        'messages': [('m1', state.now_iso(), answer)],
+        'last_done': t3db.stamp(),
+        'messages': [('m1', t3db.stamp(), answer)],
         'requests': [],
         'workers': [],
         'prs': [],

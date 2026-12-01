@@ -8,7 +8,6 @@ import sys
 import time
 from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from typing import TypedDict
 
 from sqlalchemy import func, select
@@ -16,7 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import limits
-from t3schema import SETTLED, Run, Thread, TurnItem, in_progress, open_db, parent_of
+from t3schema import SETTLED, Run, Thread, TurnItem, epoch, in_progress, is_open, open_db, parent_of, stamp
 
 DB = os.path.join(os.path.expanduser('~'), '.t3', 'userdata', 'statev2.sqlite')
 USAGE = 'usage: agent-t3 busy | inflight | worktrees | worktrees-of <thread id> | limited'
@@ -48,10 +47,6 @@ def inflight(session: Session) -> list[tuple[str, str]]:
     return [(run_id, thread_id) for run_id, thread_id in rows]
 
 
-def _epoch(iso: object) -> float:
-    return datetime.fromisoformat(iso.replace('Z', '+00:00')).timestamp() if isinstance(iso, str) and iso else 0
-
-
 class Limited(TypedDict):
     """A chat a usage limit stopped, with nothing run in it since (limited)."""
 
@@ -69,7 +64,7 @@ def limited(session: Session, now: float, recent: float = RECENT_S) -> list[Limi
     """Chats whose latest finished run a usage limit stopped (limits.from_run) within `recent`, with no run going
     since (a queued run that never started, which T3 keeps behind a paused turn, does not count), and not archived or
     deleted. Two queries: the runs, then their error items and words."""
-    since = datetime.fromtimestamp(now - recent, UTC).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+    since = stamp(now - recent)
     rn = func.row_number().over(partition_by=Run.thread_id, order_by=Run.completed_at.desc()).label('rn')
     last = select(Run.run_id, Run.thread_id, Run.status, Run.completed_at, rn).where(Run.completed_at.is_not(None))
     ranked = last.subquery()
@@ -107,7 +102,7 @@ def limited(session: Session, now: float, recent: float = RECENT_S) -> list[Limi
             said[run].append(str((payload or {}).get('text') or ''))
     out: list[Limited] = []
     for run, (thread, status, done, title) in runs.items():
-        stopped = _epoch(done)
+        stopped = epoch(done)
         hit, resets = limits.from_run(errors.get(run, '') if status == 'failed' else '', said[run], stopped)
         if hit:
             out.append({'thread': thread, 'title': title, 'run': run, 'stopped': stopped, 'resets_at': resets})
@@ -122,9 +117,7 @@ def worktrees(session: Session, paused: Collection[str] = ()) -> dict[str, float
     goes from finished (the latest end wins) to live and stays live: one live chat keeps the worktree. `paused`: chats
     a usage limit stopped (limited), live too: their last run ended, but they go on after the reset."""
     turns = session.execute(
-        select(Run.thread_id, func.max(Run.completed_at), func.count().filter(Run.completed_at.is_(None))).group_by(
-            Run.thread_id
-        )
+        select(Run.thread_id, func.max(Run.completed_at), func.count().filter(is_open())).group_by(Run.thread_id)
     )
     running: set[str] = set()
     last_turn: dict[str, str | None] = {}
@@ -138,13 +131,13 @@ def worktrees(session: Session, paused: Collection[str] = ()) -> dict[str, float
         wt = d.get('worktreePath')
         if not wt:
             continue
-        settled, unsettled = _epoch(d.get('settledAt')), _epoch(d.get('unsettledAt'))
+        settled, unsettled = epoch(d.get('settledAt')), epoch(d.get('unsettledAt'))
         # chats T3 never settles (delegate_task children) count from their last finished turn
         ended = (
-            _epoch(deleted or d.get('deletedAt'))
-            or _epoch(d.get('archivedAt'))
+            epoch(deleted or d.get('deletedAt'))
+            or epoch(d.get('archivedAt'))
             or (settled if settled > unsettled else 0)
-            or (_epoch(last_turn.get(thread_id) or d.get('updatedAt')) if not settled and not unsettled else 0)
+            or (epoch(last_turn.get(thread_id) or d.get('updatedAt')) if not settled and not unsettled else 0)
         )
         before = done_since.get(wt, 0.0)
         if thread_id in running or thread_id in paused or not ended:

@@ -14,8 +14,7 @@ from sqlalchemy.orm import Session
 from . import t3db
 from .config import BRIDGE, log, secret
 from .shapes import Json
-from .state import parse_iso
-from .t3db import Message, Request, Run, Thread, TurnItem, answered_by_message, parent_of, text_of
+from .t3db import Message, Request, Run, Thread, TurnItem, answered_by_message, epoch, is_open, parent_of, text_of
 from .when import say
 
 BRIDGE_KEY = secret('agent-key.txt')
@@ -127,7 +126,7 @@ def _last_runs(s: Session, tids: list[str]) -> dict[str, tuple[str | None, str |
     leaves its own run cancelled. Chats without runs are left out."""
     rn = (
         func.row_number()
-        .over(partition_by=Run.thread_id, order_by=(Run.completed_at.is_(None).desc(), Run.completed_at.desc()))
+        .over(partition_by=Run.thread_id, order_by=(is_open().desc(), Run.completed_at.desc()))
         .label('rn')
     )
     ranked = select(Run.thread_id, Run.status, Run.completed_at, rn).where(Run.thread_id.in_(tids)).subquery()
@@ -142,7 +141,7 @@ def _payloads(s: Session, tids: list[str]) -> dict[str, Json]:
 def snapshot(tid: str, since_iso: str) -> Snapshot:
     """A chat's current state: runs, new answers, pending questions, workers, PRs."""
     with t3db.session() as s:
-        open_run = s.scalar(select(Run.run_id).where(Run.thread_id == tid, Run.completed_at.is_(None)).limit(1))
+        open_run = s.scalar(select(Run.run_id).where(Run.thread_id == tid, is_open()).limit(1))
         msgs = [
             (m, at, text)
             for m, at, text in s.execute(
@@ -177,7 +176,7 @@ def snapshot(tid: str, since_iso: str) -> Snapshot:
                 found_item = next((it for it in recent if it.get('requestId') == rid), None)
                 if found_item is not None:
                     items[rid] = found_item
-        running = select(Run.run_id).where(Run.thread_id == Thread.thread_id, Run.completed_at.is_(None)).exists()
+        running = select(Run.run_id).where(Run.thread_id == Thread.thread_id, is_open()).exists()
         found = s.execute(
             select(Thread.thread_id, Thread.title, running, Thread.updated_at).where(parent_of(Thread) == tid)
         ).all()
@@ -226,7 +225,7 @@ def _subagent_busy(w_tid: str, updated: str | None, reported: list[str], now: fl
         return False
     if any(m.group(1) in text for text in reported):
         return False
-    return (now or time.time()) - parse_iso(updated) < SUBAGENT_STALE
+    return (now or time.time()) - epoch(updated) < SUBAGENT_STALE
 
 
 STEP_TEXT = {'reasoning': 'text', 'assistant_message': 'text', 'command_execution': 'input', 'dynamic_tool': 'title'}
@@ -259,7 +258,7 @@ def _steps(s: Session, tid: str, limit: int) -> list[str]:
 def _local(iso: str | None) -> str:
     """An ISO time from T3 (UTC) as local time, e.g. 1:34 PM."""
     try:
-        return say(parse_iso(iso))
+        return say(epoch(iso))
     except TypeError, ValueError:
         return str(iso or '')
 
@@ -327,9 +326,7 @@ def has_open_run(tid: str) -> bool:
     with t3db.session() as s:
         return bool(
             s.scalar(
-                select(Run.run_id)
-                .where(Run.completed_at.is_(None), or_(Run.thread_id == tid, Run.thread_id.in_(children)))
-                .limit(1)
+                select(Run.run_id).where(is_open(), or_(Run.thread_id == tid, Run.thread_id.in_(children))).limit(1)
             )
         )
 
@@ -337,10 +334,7 @@ def has_open_run(tid: str) -> bool:
 def open_run_since(tid: str) -> str | None:
     with t3db.session() as s:
         return s.scalar(
-            select(Run.requested_at)
-            .where(Run.thread_id == tid, Run.completed_at.is_(None))
-            .order_by(Run.requested_at)
-            .limit(1)
+            select(Run.requested_at).where(Run.thread_id == tid, is_open()).order_by(Run.requested_at).limit(1)
         )
 
 
