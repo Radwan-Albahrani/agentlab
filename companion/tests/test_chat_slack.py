@@ -41,7 +41,7 @@ def called_by_chat() -> set[str]:
     """The transport functions chat.py calls."""
     with open(f'{BOT}/chat.py') as f:
         called = set(re.findall(r'\b(?:_t|t|_on\([^()]*\))\.(\w+)', f.read()))
-    return called - {'APP', 'ACTS_AS_OWNER', 'HISTORY', 'KNOWS_DELETIONS', 'GONE'}
+    return called - {'APP', 'ACTS_AS_OWNER', 'HISTORY', 'KNOWS_DELETIONS', 'GONE', 'PUBLIC_BOT', 'TOPICS'}
 
 
 def test_slack_implements_everything_chat_calls():
@@ -56,6 +56,7 @@ def test_slack_implements_everything_chat_calls():
     for name in called:
         assert callable(getattr(slack, name)), name
     assert (slack.APP, slack.HISTORY, slack.ACTS_AS_OWNER, slack.KNOWS_DELETIONS) == ('Slack', True, True, True)
+    assert (slack.PUBLIC_BOT, slack.TOPICS) == (False, False)
     assert chat.APP_IDS == config.APP_IDS == ('slack',) and chat.APP == 'Slack' and chat.slack_module() is slack
 
 

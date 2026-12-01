@@ -29,6 +29,8 @@ from .when import say
 APP = 'Slack'
 HISTORY = True
 KNOWS_DELETIONS = True  # a deleted message stays in a thread as a tombstone, or is gone from conversations.replies
+PUBLIC_BOT = False  # only the workspace's people can write to it
+TOPICS = False  # a DM thread without a task is left alone
 GONE = ('message_not_found', 'cant_update_message', 'edit_window_closed')  # Slack's errors meaning it can't be changed
 IGNORED = ('message_changed', 'message_deleted', 'bot_message', 'channel_join')  # not anyone's new words
 WORDS = (None, 'thread_broadcast', 'file_share', 'bot_message', 'tombstone')  # subtypes that are someone's message

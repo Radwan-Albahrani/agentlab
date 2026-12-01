@@ -37,6 +37,8 @@ APP = 'Telegram'
 ACTS_AS_OWNER = False
 HISTORY = False
 KNOWS_DELETIONS = False  # the Bot API never reports a deleted message: a message missing from the log is just old
+PUBLIC_BOT = True  # anyone can find the bot and write to it
+TOPICS = True  # a private-chat topic is a task's thread
 GONE = ('message to edit not found',)  # Telegram's errors meaning the message to change no longer exists
 
 API = 'https://api.telegram.org'

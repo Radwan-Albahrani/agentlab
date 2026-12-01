@@ -8,16 +8,16 @@ from .state import key, save, state
 
 
 def _refuse(channel: str, thread_ts: str, user: str | None) -> None:
-    # Telegram: once per person, wherever they write, and no name of the owner (anyone can find a bot and write to it);
-    # Slack: once per thread, naming the owner (a colleague in the workspace)
-    telegram = chat.app_of(channel) == 'telegram'
-    k = f'user:{user}' if telegram else key(channel, thread_ts)
+    # A public bot (Telegram): once per person, wherever they write, and no name of the owner (anyone can find it and
+    # write to it); else (Slack): once per thread, naming the owner (a colleague in the workspace)
+    public = chat.public_bot(channel)
+    k = f'user:{user}' if public else key(channel, thread_ts)
     if k in state['refused']:
         return
     state['refused'].append(k)
     save()
     can = ', but I can review a pull request: send me its GitHub link' if _reviews_from(user) else ''
-    if telegram:
+    if public:
         chat.post(channel, thread_ts, f"Hi, I'm a private assistant and only take tasks from my owner{can}.")
     else:
         chat.post(
@@ -39,9 +39,10 @@ def _reviews_from(user: str | None) -> bool:
 
 
 def _topic_dm(ch: str, in_dm: bool, thr: str | None) -> bool:
-    """Telegram: a private-chat topic is the task's thread, so a message in one that has no task (finished or pruned, or
-    a topic the person made) starts one there. (On Slack a DM thread without a task is left alone.)"""
-    return in_dm and bool(thr) and chat.app_of(ch) == 'telegram'
+    """Where a private chat's threads are topics (Telegram), each is a task's thread, so a message in one that has no
+    task (finished or pruned, or a topic the person made) starts one there. (On Slack a DM thread without a task is left
+    alone.)"""
+    return in_dm and bool(thr) and chat.topics(ch)
 
 
 def _own_dm(ch: str) -> bool:

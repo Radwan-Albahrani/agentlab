@@ -6,15 +6,14 @@ from collections.abc import Callable
 from typing import Literal, TypeGuard, get_args
 
 import cluster
+import names
 
-from . import host, storage, store
+from . import host, secrets, storage, store
 from .settings import AGENTCTL, LOG_TAIL_LINES
 
 Action = Literal['rescan', 'cleanup', 'restart', 'logs', 'deploy', 'remove', 'connect', 'disconnect']
 ACTIONS: tuple[Action, ...] = get_args(Action)
-COMPANION = re.compile(r'^companion~([a-z0-9][a-z0-9-]{0,28}[a-z0-9])$')
 STACK = re.compile(r'^agentlab-[a-z0-9-]+$')
-CHANNEL = re.compile(r'^companion~([a-z0-9][a-z0-9-]{0,28}[a-z0-9])~(slack|telegram)$')  # connect/disconnect: an app
 
 
 def _is_action(name: str) -> TypeGuard[Action]:
@@ -34,13 +33,19 @@ def allowed(action: Action, target: str, containers: dict[str, store.Container])
         return known is not None and bool(known['stack']) and (action == 'logs' or known['stack'] != 'coolify')
     if action == 'deploy':
         return bool(STACK.match(target))
-    if action == 'remove':
-        m = COMPANION.match(target)
-        return m is not None and any(c.get('name') == m.group(1) for c in cluster.load().get('companions') or [])
-    if action in ('connect', 'disconnect'):
-        m = CHANNEL.match(target)
-        return m is not None and any(c.get('name') == m.group(1) for c in cluster.load().get('companions') or [])
+    if action in ('remove', 'connect', 'disconnect'):
+        return _companion(target, with_app=action != 'remove')
     return True
+
+
+def _companion(target: str, with_app: bool) -> bool:
+    """companion~<name> (connect, disconnect: companion~<name>~<chat app>) naming one of the cluster's companions."""
+    parts = target.split('~')
+    if len(parts) != (3 if with_app else 2) or parts[0] != 'companion' or not names.COMPANION_NAME.match(parts[1]):
+        return False
+    if with_app and parts[2] not in secrets.chat_apps():
+        return False
+    return any(c.get('name') == parts[1] for c in cluster.load().get('companions') or [])
 
 
 def _rescan(_target: str, _container: store.Container | None) -> None:

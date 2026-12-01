@@ -21,10 +21,35 @@ Step = Callable[[str, str, dict[str, str]], Result]  # (secret file, target, pla
 
 
 class MapEntry(TypedDict, total=False):
-    apply: list[Rule]  # the other keys are the hub's
+    apply: list[Rule]
+    companion_apps: list[str]  # a companion's secret only for these chat apps
+    group: str  # what it connects a companion to; without one it is no secret the owner sets
+    # the other keys are the hub's
 
 
 SecretsMap = dict[str, MapEntry]  # its "_about" string is never a secret file's name
+COMPANION_KEY = 'companions/{companion}/'
+
+
+def read_map() -> SecretsMap:
+    """hub/secrets-map.json; OSError or ValueError when unreadable."""
+    with open(SECRETS_MAP) as f:
+        rules: SecretsMap = json.load(f)
+    return rules
+
+
+def companion_keys(apps: list[str]) -> list[str]:
+    """The secret files the owner of a companion running these apps sets: each app's own, app by app, then the
+    shared ones, in the map's order."""
+    own = {k[len(COMPANION_KEY) :]: e for k, e in read_map().items() if k.startswith(COMPANION_KEY) and e.get('group')}
+    per_app = [f for app in apps for f, e in own.items() if app in e.get('companion_apps', ())]
+    return per_app + [f for f, e in own.items() if 'companion_apps' not in e]
+
+
+def chat_apps() -> list[str]:
+    """Every chat app a companion can run, in the map's order."""
+    found = [a for k, e in read_map().items() if k.startswith(COMPANION_KEY) for a in e.get('companion_apps', ())]
+    return list(dict.fromkeys(found))
 
 
 def fingerprints(root: str = SECRETS_DIR) -> dict[str, str]:
@@ -185,8 +210,7 @@ def check_extra(state: store.State, extra: cluster.ExtraSecrets | None) -> None:
 
 def check(state: store.State) -> None:
     try:
-        with open(SECRETS_MAP) as f:
-            rules: SecretsMap = json.load(f)
+        rules = read_map()
     except (OSError, ValueError) as e:
         store.event('secret', 'secrets-map.json unreadable', str(e), ok=False)
         return

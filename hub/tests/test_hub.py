@@ -729,19 +729,33 @@ class Screens(unittest.TestCase):
                 ],
             )
             groups = {s['file']: s['group'] for s in screens.companion_secrets('scout')['items']}
-            self.assertEqual(groups['app-token.txt'], 'slack')
-            self.assertEqual(groups['telegram-bot-token.txt'], 'telegram')
+            self.assertEqual(
+                groups,
+                {
+                    'owner.txt': 'slack',
+                    'bot-token.txt': 'slack',
+                    'app-token.txt': 'slack',
+                    'user-token.txt': 'slack',
+                    'telegram-owner.txt': 'telegram',
+                    'telegram-bot-token.txt': 'telegram',
+                    'github-app-id.txt': 'github',
+                    'github-app-key.pem': 'github',
+                    'work-tools.md': 'notes',
+                },
+            )
             # work from the hub for a Telegram group is followed in Telegram, whatever the home app
             os.makedirs(f'{ROOT}/companions/scout/asks', exist_ok=True)
             hb = Path(f'{ROOT}/companions/scout/heartbeat.json')
             saved = hb.read_text()
             beat = json.loads(saved)
-            beat['channels'].append({'id': '-100777', 'name': 'Team', 'member': True})
+            beat['channels'].append({'id': '-100777', 'name': 'Team', 'member': True, 'app': 'telegram'})
+            beat['channels'].append({'id': 'C_OLD', 'name': 'old', 'member': True})  # a heartbeat from before 'app'
             hb.write_text(json.dumps(beat))
             try:
                 said = actions.companion('scout', 'ask', {'text': 'hi', 'channel': '-100777'})
                 self.assertIn('your Telegram chat with it', said)
                 self.assertIn('your Slack DM', actions.companion('scout', 'ask', {'text': 'hi', 'channel': 'C1'}))
+                self.assertIn('your Slack DM', actions.companion('scout', 'ask', {'text': 'hi', 'channel': 'C_OLD'}))
             finally:
                 hb.write_text(saved)
 
@@ -1329,6 +1343,7 @@ class Routes(unittest.TestCase):
         for what, body in (
             ('add', {'id': 'sara', 'email': 'x@example.com'}),  # taken
             ('add', {'id': 'Bad Name', 'email': 'x@example.com'}),
+            ('add', {'id': 'gate', 'email': 'x@example.com'}),  # the cluster's own service
             ('add', {'id': 'ok', 'email': 'nope'}),
             ('resize', {'id': 'sara', 'memory': 'lots'}),
             ('resize', {'id': 'nobody', 'memory': '8g'}),

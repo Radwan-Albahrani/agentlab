@@ -31,8 +31,6 @@ os.environ.update(
     COMPANION_DATA=f'{ROOT}/data',
     COMPANION_FILES=f'{ROOT}/files',
     COMPANION_T3=f'{ROOT}/t3',
-    COMPANION_MODE='tag',
-    COMPANION_PUBLISH_CHANNEL='C_UPDATES',
 )
 
 from fake_slack import FakeSlack, FakeUserClient  # noqa: E402
@@ -62,6 +60,8 @@ from bot import (  # noqa: E402
 )
 
 COMPANION_DIR = os.path.join(ROOT, 'data')
+# The product-updates channel the tests post to, as if set on the hub: the setting has no channel by default.
+next(f for f in config.SCHEMA if f['key'] == 'publish_channel')['default'] = 'C_UPDATES'
 
 
 @pytest.fixture(autouse=True)

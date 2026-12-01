@@ -111,7 +111,7 @@ def test_connect_learns_bot_and_deletes_webhook(monkeypatch):
     assert [m for m, _, _ in fake.calls] == ['getMe', 'deleteWebhook', 'getChat']
     assert fake.of('getChat') == [{'chat_id': OWNER_ID}] and tg.name(OWNER) == 'Sam'
     assert tg.bot_user() == str(BOT_ID)
-    assert (tg.APP, tg.ACTS_AS_OWNER, tg.HISTORY) == ('Telegram', False, False)
+    assert (tg.APP, tg.ACTS_AS_OWNER, tg.HISTORY, tg.PUBLIC_BOT, tg.TOPICS) == ('Telegram', False, False, True, True)
 
 
 def test_check_setup_tells_how_to_turn_topics_on(monkeypatch):

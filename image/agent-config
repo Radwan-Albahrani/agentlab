@@ -4,6 +4,8 @@ agent-config codex <config.toml> <command>   register the browser tool in Codex'
 agent-config notes <agent id> [--android]    environment notes for the agents (CLAUDE.md / AGENTS.md belong to them)
 agent-config skills                          install our skills for Claude Code and Codex (only our own folders)"""
 
+import importlib.machinery
+import importlib.util
 import os
 import re
 import shutil
@@ -109,6 +111,15 @@ def write_notes(agent, home, android=False, companions=()):
             f.write(('\n\n' if (current or '').strip() else '') + f'{BLOCK_BEGIN}\n{body}\n{BLOCK_END}\n')
 
 
+def companion_names():
+    """This agent's companions as the `companion` command beside this script reads them (the watcher's live list)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'companion')
+    loader = importlib.machinery.SourceFileLoader('companion', path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module.names()
+
+
 def skill_roots(home):
     codex_home = os.environ.get('CODEX_HOME') or os.path.join(home, '.codex')
     return [os.path.join(home, '.claude', 'skills'), os.path.join(codex_home, 'skills')]
@@ -135,8 +146,8 @@ def main():
         case ['codex', path, command]:
             write_codex(path, command)
         case ['notes', agent, *flags] if set(flags) <= {'--android'}:
-            companions = [c.strip() for c in os.environ.get('AGENTLAB_COMPANIONS', '').split(',') if c.strip()]
-            write_notes(agent, os.path.expanduser('~'), android='--android' in flags, companions=companions)
+            home = os.path.expanduser('~')
+            write_notes(agent, home, android='--android' in flags, companions=companion_names())
         case ['skills']:
             for path in install_skills(SKILLS, os.path.expanduser('~')):
                 print(f'skill not installed: {path} exists and is not ours', file=sys.stderr)

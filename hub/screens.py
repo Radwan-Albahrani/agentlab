@@ -394,40 +394,25 @@ def companion(name: str) -> Json:
     return out
 
 
-# A companion's secrets by what they connect it to; one in no group (the agent bridge key, which agentctl makes and
-# nobody sets) isn't shown on its page: admins still find it under Secrets.
-SECRET_GROUPS = {  # a chat app's own group is named after the app (store.companions.APPS)
-    'bot-token.txt': 'slack',
-    'app-token.txt': 'slack',
-    'user-token.txt': 'slack',
-    'owner.txt': 'slack',
-    'telegram-bot-token.txt': 'telegram',
-    'telegram-owner.txt': 'telegram',
-    'github-app-id.txt': 'github',
-    'github-app-key.pem': 'github',
-    'work-tools.md': 'notes',
-}
-
-
 def companion_secrets(name: str) -> Json:
-    """The companion's own secrets that its owner sets, by group: what each is, never the values."""
+    """The companion's own secrets that its owner sets, by group (secrets-map.json: what each connects it to; one in no
+    group, the agent bridge key agentctl makes, isn't shown on its page: admins still find it under Secrets)."""
     prefix = f'companions/{name}/'
+    groups = store.secrets.companion_groups()
     items = [
-        s
-        for s in store.secrets.all_secrets()
-        if s['name'].startswith(prefix) and s['name'][len(prefix) :] in SECRET_GROUPS
+        s for s in store.secrets.all_secrets() if s['name'].startswith(prefix) and s['name'][len(prefix) :] in groups
     ]
     present = {s['name'] for s in items}
     missing = [
         {'name': n, 'label': info.get('label', ''), 'about': info.get('about', ''), 'how': info.get('how', '')}
         for n, info in store.secrets.secrets_map().items()
-        if n.startswith(prefix) and n not in present and n[len(prefix) :] in SECRET_GROUPS
+        if n.startswith(prefix) and n not in present and n[len(prefix) :] in groups
     ]
     shown = ('name', 'label', 'about', 'how', 'modified')
 
     def item(s: Json, is_set: bool) -> Json:
         file = s['name'][len(prefix) :]
-        return {k: s.get(k) for k in shown} | {'file': file, 'set': is_set, 'group': SECRET_GROUPS[file]}
+        return {k: s.get(k) for k in shown} | {'file': file, 'set': is_set, 'group': groups[file]}
 
     return {'items': [item(s, True) for s in items] + [item(m, False) for m in missing]}
 

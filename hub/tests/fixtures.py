@@ -15,6 +15,9 @@ from notify.t3schema import Base as T3Base
 from notify.t3schema import Project, Request, Run, Thread
 from store.companion_tables import Base, Decision, Event, Item, Poll, Pull, TaskCard, ThreadLine
 
+EXAMPLE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'cluster.example.json'
+)
 AGENTS = ('admin', 'sara', 'lab')
 OWNER = {'admin': 'admin@example.com', 'sara': 'sara@example.com', 'lab': 'sara@example.com'}
 COMPANION = 'scout'  # admin's, on Slack; OTHER is sara's, on Telegram
@@ -24,41 +27,35 @@ NOW = time.time()
 
 
 def cluster(root: str) -> dict[str, Any]:
-    return {
-        'name': 'example',
-        'domain': 'agents.example.com',
-        'hub_domain': 'agents-hub.example.com',
-        'coolify_domain': '',
+    """agentctl's rendering of cluster.example.toml (cluster.example.json, kept current by a cli test), with what these
+    tests need: sign-in off, per-person disks, a pair host, three agents and a companion on each app."""
+    with open(EXAMPLE, encoding='utf-8') as f:
+        example = json.load(f)
+    template = example['agents'][0]
+    return example | {
         'pair_domain': '{id}-t3.example.com',
-        'timezone': 'UTC',
-        'data': '/srv/agentlab',
-        'deploy': 'compose',
-        'isolation': 'sysbox',
-        'auth': {
+        'auth': example['auth']
+        | {
             'mode': 'none',
             'ingress': 'loopback',
-            'admins': ['admin@example.com'],
-            'cloudflare': {'team': 'example', 'audience': ''},
+            'cloudflare': example['auth']['cloudflare'] | {'team': 'example'},
         },
         'agents': [
-            {
+            template
+            | {
                 'id': a,
                 'owner': OWNER[a],
                 'path': f'/srv/agentlab/agents/{a}',
-                'memory': '12g',
-                'cpus': 4,
-                'disk': '60G',
                 'upstream': f'http://agent-{a}',
+                'hostname': f'agent-{a}',
+                'subnet': f'10.207.{n}.0/24',
                 'pair_host': f'{a}-t3.example.com' if a == 'admin' else '',
                 'color': 'green' if a == 'sara' else '',
             }
-            for a in AGENTS
+            for n, a in enumerate(AGENTS, 1)
         ],
-        'limits': {'total_memory': '96g', 'throttle': {'agent_gb': 12, 'pool_gb': 96, 'io_psi_max': 25}},
-        'android': {'enabled': True},
-        'backups': {'keep_days': 14, 'time': '03:30'},
-        'storage': {'mode': 'per-person', 'pool_size': '', 'person_size': '60G'},
-        'hub': {'extra_stacks': ['media']},
+        'storage': example['storage'] | {'mode': 'per-person', 'person_size': '60G'},
+        'hub': example['hub'] | {'extra_stacks': ['media']},
         'companions': [
             {'name': COMPANION, 'display_name': 'Scout', 'agent': 'admin', 'apps': ['slack']},
             {'name': OTHER, 'display_name': 'Helper', 'agent': 'sara', 'apps': ['telegram']},

@@ -11,7 +11,9 @@ from unittest import mock
 
 import archcheck
 
-SKIP = shutil.ignore_patterns('.git', 'node_modules', 'web', 'tests*', '__pycache__', '.*_cache', 'docs', 'skills')
+SKIP = shutil.ignore_patterns(
+    '.git', 'node_modules', 'dist', 'tmp', 'e2e', 'tests*', '__pycache__', '.*_cache', 'docs', 'skills'
+)  # hub/web stays: its api/types.ts is one side of the chat app ids
 
 
 class ArchCheck(unittest.TestCase):
@@ -121,6 +123,63 @@ class ArchCheck(unittest.TestCase):
                 self.fails(rf'companion/bot/polls.py: .*{rule}.* belongs only in')
         self.fails(r'hub/routes.py: .*cluster.* belongs only in')
         self.fails(r'host/janitor/__main__.py: .*events.* belongs only in')
+
+    def replace(self, path, old, new):
+        text = (self.repo / path).read_text(encoding='utf-8')
+        self.assertIn(old, text)
+        (self.repo / path).write_text(text.replace(old, new, 1), encoding='utf-8')
+
+    def test_a_chat_app_missing_in_one_part_fails(self):
+        self.replace('image/companion', "APPS = ('slack', 'telegram')", "APPS = ('slack', 'telegram', 'irc')")
+        self.fails(r"chat app ids differ .*image/companion APPS: \['irc', 'slack', 'telegram'\]")
+
+    def test_the_secrets_map_rules_the_companions_secret_files(self):
+        self.replace('companion/base/run.py', "'telegram': ('telegram-owner.txt', ", "'telegram': (")
+        self.append('companion/bot/config.py', "\nEXTRA = optional_secret('extra-token.txt')\n")
+        self.append('cli/agentlab/secret.py', "\nOWNER = 'owner.txt'\n")
+        self.fails(r'required secrets: companion/base/run.py REQUIRED_BY_APP is')
+        self.fails(r"companion secret files: companion/bot/config.py: 'extra-token.txt' is no companion secret")
+        self.fails(r'cli/agentlab/secret.py: .*owner.* belongs only in')
+
+    def test_an_app_comparison_outside_chat_fails(self):
+        self.append('companion/bot/routing.py', "\n\ndef late(ch):\n    return chat.app_of(ch) == 'telegram'\n")
+        self.fails(r'companion/bot/routing.py: .*slack\|telegram.* belongs only in')
+
+    def test_the_bridge_and_the_agent_requests_are_checked_writer_against_reader(self):
+        self.replace(
+            'companion/bot/t3.py',
+            "bridge('/api/t3/stop', {'thread': thread})",
+            "bridge('/api/t3/stop', {'id': thread})",
+        )
+        self.replace('companion/bot/t3.py', "bridge('/api/t3/release',", "bridge('/api/t3/free',")
+        self.replace(
+            'image/companion', "request('connect', name, {'app': app}", "request('connect', name, {'apps': [app]}"
+        )
+        self.replace(
+            'image/companion',
+            "ACTIONS = ('restart', 'stop', 'start')",
+            "ACTIONS = ('restart', 'stop', 'start', 'kill')",
+        )
+        self.fails(
+            r"agent bridge API: companion/bot/t3.py sends \['id'\] to /api/t3/stop; the bridge reads \['thread'\]"
+        )
+        self.fails(r'agent bridge API: companion/bot/t3.py calls /api/t3/free, not in')
+        self.fails(r"agent requests: image/companion sends \['apps'\] with connect; .* reads \['app'\]")
+        self.fails(r"agent requests: image/companion ACTIONS has 'kill'")
+
+    def test_the_agents_companion_name_rule_is_the_hosts(self):
+        self.replace('image/companion', "NAME_RE = re.compile(r'^[a-z0-9]", "NAME_RE = re.compile(r'^[a-z]")
+        self.fails(r'companion names: image/companion NAME_RE')
+
+    def test_the_gate_reads_the_files_agentctl_writes(self):
+        self.replace('gate/gate/oidc.py', "'key': 'session.key'", "'key': 'session-key'")
+        self.fails(r'gate sign-in files: gate/gate/oidc.py FILES')
+
+    def test_an_unknown_or_removed_environment_variable_fails(self):
+        self.append('hub/display.py', "\nNEW = os.environ.get('HUB_SOMETHING', '')\n")
+        self.append('image/README.md', '\n| `HUB_PUSHES` | | old |\n')
+        self.fails(r'environment: hub/display.py reads HUB_SOMETHING: add it to ENV')
+        self.fails(r'removed variables: image/README.md: HUB_PUSHES was removed')
 
 
 if __name__ == '__main__':

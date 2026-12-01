@@ -34,8 +34,6 @@ os.environ.update(
     COMPANION_DATA=f'{ROOT}/data',
     COMPANION_FILES=f'{ROOT}/files',
     COMPANION_T3=f'{ROOT}/t3',
-    COMPANION_MODE='tag',
-    COMPANION_PUBLISH_CHANNEL='-100555',
 )
 
 from fake_telegram import FakeTelegram, group, message  # noqa: E402
@@ -70,6 +68,8 @@ assert chat.APP_IDS == ('telegram',) and not chat.ACTS_AS_OWNER
 OWNER = '1001'
 ROUTE = {'project': '/workspace/platform', 'by': 'default', 'why': 'nothing named a project'}  # bot/projects.py
 COMPANION_DIR = os.path.join(ROOT, 'data')
+# The product-updates group the tests post to, as if set on the hub: the setting has no channel by default.
+next(f for f in config.SCHEMA if f['key'] == 'publish_channel')['default'] = '-100555'
 
 # Slack markup that must never reach the Bot API: <@U..>, <http..>, <!channel>, :shortcodes:
 SLACK_LEAKS = [

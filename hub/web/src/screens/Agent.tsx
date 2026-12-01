@@ -7,7 +7,7 @@ import { NowBoard } from '../app/NowBoard';
 import { Screen } from '../app/Screen';
 import { StackBlock } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
-import { statePill } from '../lib/companion';
+import { CHAT_APPS, COMING_APP, statePill } from '../lib/companion';
 import { gb, pct, plural } from '../lib/format';
 import { media, space } from '../theme/tokens.stylex';
 import { Devices } from './accounts/Devices';
@@ -22,9 +22,8 @@ import { Text } from '../ui/text';
 
 // every chat app a companion can live in, set up or not, so the agent page says what's there and what isn't
 const CHANNELS: { id: ChatAppId | 'whatsapp'; name: string; about: string; soon?: boolean }[] = [
-  { id: 'slack', name: 'Slack', about: "A bot in your workspace's channels and DMs." },
-  { id: 'telegram', name: 'Telegram', about: 'A bot in your private chat, a topic per task, plus any groups.' },
-  { id: 'whatsapp', name: 'WhatsApp', about: 'Your own account, answering only to /leafy.', soon: true },
+  ...Object.values(CHAT_APPS),
+  { id: 'whatsapp', ...COMING_APP, soon: true },
 ];
 
 const styles = stylex.create({

@@ -131,6 +131,14 @@ class Config(unittest.TestCase):
         self.assertEqual([a['id'] for a in cfg['agents']], ['admin', 'sara', 'sara-mobile'])
         self.assertEqual(cfg['auth']['ingress'], 'cloudflared')
 
+    def test_the_example_renders_to_the_cluster_json_the_other_parts_test_with(self):
+        # cluster.example.json is what the gate, the hub and the host load in their tests: a key renamed or reshaped
+        # here fails until the golden (and so their tests) follow
+        with open(EXAMPLE, 'rb') as f:
+            cfg = config.resolve(tomllib.load(f))
+        with open(os.path.join(REPO, 'cluster.example.json'), encoding='utf-8') as f:
+            self.assertEqual(config.to_json(cfg), f.read())
+
     def test_auto_memory_is_the_ram_left_after_the_reserve_and_agents_may_use_all_of_it(self):
         sara = BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\nmemory = "8g"')
         with mock.patch.object(config, 'ram_bytes', return_value=32 * 2**30):
@@ -805,6 +813,42 @@ google_client_secret_file = "/s/secret"
         self.assertEqual(
             apply.companion_list(cfg, cfg['agents'][0]),
             [{'name': 'helper', 'display_name': 'helper', 'apps': ['slack']}],
+        )
+
+    def test_the_containers_environment_names(self):
+        with open(EXAMPLE, 'rb') as f:
+            example = tomllib.load(f)
+        example['companions'] = [{'name': 'helper', 'agent': 'admin', 'apps': ['slack', 'telegram']}]
+        with mock.patch.object(config, 'load_state', return_value={'companions': [], 'seeded': []}):
+            cfg = config.resolve(example)
+        core = render.core(cfg)['services']
+        self.assertEqual(sorted(core['gate']['environment']), ['AGENTLAB_CLUSTER', 'TZ'])
+        self.assertEqual(sorted(core['hub']['environment']), ['HUB_CONFIG', 'PYTHONUNBUFFERED', 'TZ'])
+        self.assertEqual(
+            sorted(render.agent(cfg, cfg['agents'][0])['services']['agent']['environment']),
+            [
+                'AGENTLAB_AUTH_MODE',
+                'AGENTLAB_DOMAIN',
+                'AGENTLAB_HUB_DOMAIN',
+                'AGENTLAB_ISOLATION',
+                'AGENTLAB_ON_BUSY',
+                'AGENTLAB_PAIR_HOST',
+                'AGENTLAB_PUBLISHED',
+                'AGENTLAB_PUBLISHED_HUB',
+                'AGENTLAB_UPDATE_HOURS',
+                'AGENTLAB_UPDATE_WAIT_HOURS',
+                'AGENTLAB_WAIT_NETWORK',
+                'AGENT_ID',
+                'AGENT_OWNER',
+                'ANDROID_ENABLED',
+                'ANDROID_SDK_ROOT',
+                'ANDROID_SYSTEM_IMAGE',
+                'TZ',
+            ],
+        )
+        self.assertEqual(
+            sorted(render.companion(cfg, cfg['companions'][0])['services']['companion']['environment']),
+            ['COMPANION_AGENT', 'COMPANION_APPS', 'COMPANION_ID', 'COMPANION_NAME', 'TZ'],
         )
 
     def test_a_companion_on_several_apps_tells_its_container_home_first_and_bad_lists_are_refused(self):
@@ -1528,6 +1572,12 @@ class AgentNative(unittest.TestCase):
 
 
 class Revive(unittest.TestCase):
+    def test_without_docker_a_stack_has_no_containers(self):
+        # a dry run on a machine without Docker (or with its daemon down) plans the deploy instead of waiting on
+        # "containers" made of the error's words
+        with mock.patch.object(deploy, 'run', return_value=(127, 'docker: not installed')):
+            self.assertEqual(deploy.containers(resolve(), 'agentlab-core', 'edge'), [])
+
     def test_stopped_services_start_again_and_one_off_containers_stay_down(self):
         cfg = resolve()
         states = {'hub1': ('hub-x', 'unless-stopped'), 'job1': ('setup-x', 'no')}

@@ -37,7 +37,6 @@ os.environ.update(
     COMPANION_DATA=f'{ROOT}/data',
     COMPANION_FILES=f'{ROOT}/files',
     COMPANION_T3=f'{ROOT}/t3',
-    COMPANION_MODE='tag',
 )
 
 from fake_telegram import OWNER_ID, FakeTelegram, message  # noqa: E402

@@ -604,5 +604,17 @@ class Pages(Base):
         self.assertEqual(self.http('/health', {})[0], 200)
 
 
+class ExampleCluster(unittest.TestCase):
+    def test_the_gate_reads_agentctls_cluster_json(self):
+        # cluster.example.json is agentctl's rendering of cluster.example.toml (a cli test keeps it current)
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        cfg = Config(os.path.join(repo, 'cluster.example.json')).fresh()
+        self.assertEqual((cfg.mode, cfg.admins, cfg.name), ('cloudflare-access', {'admin@example.com'}, 'example'))
+        self.assertEqual((cfg.domain, cfg.hub_domain, cfg.https), (DOMAIN, HUB, False))
+        self.assertEqual(sorted(cfg.agents), ['admin', 'sara', 'sara-mobile'])
+        self.assertEqual(cfg.owned('sara@example.com'), ['sara', 'sara-mobile'])
+        self.assertEqual(cfg.agents['sara']['upstream'], 'http://agent-sara')
+
+
 if __name__ == '__main__':
     unittest.main()

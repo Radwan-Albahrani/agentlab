@@ -102,7 +102,7 @@ SCHEMA: list[Field] = [
         'type': 'choice',
         'options': MODES,
         'help': '',
-        'default': os.environ.get('COMPANION_MODE', 'tag') if OWNER_MODES else 'tag',
+        'default': 'tag',
         'group': 'who',
     },
     {
@@ -148,7 +148,7 @@ SCHEMA: list[Field] = [
         'label': 'Your GitHub username',
         'type': 'text',
         'source': 'github_people',  # the hub offers a picker of the people the GitHub App sees
-        'default': os.environ.get('COMPANION_GITHUB_USER', ''),
+        'default': '',
         'help': 'Your own pull requests are listed first.',
         'group': 'reviews',
     },
@@ -164,7 +164,7 @@ SCHEMA: list[Field] = [
         'key': 'qa_evidence_repo',
         'label': 'QA screenshots repository',
         'type': 'text',
-        'default': os.environ.get('COMPANION_QA_EVIDENCE', ''),
+        'default': '',
         'source': 'github_repos',  # the hub offers a picker of the private repos the GitHub App is installed on
         'help': 'A private repository for QA screenshots, never the reviewed one; pruned after 60 days.',
         'group': 'reviews',
@@ -174,7 +174,7 @@ SCHEMA: list[Field] = [
         'label': 'Product updates channel',
         'type': 'text',
         'source': 'channels',  # the hub offers a picker of the channels the bot can see
-        'default': os.environ.get('COMPANION_PUBLISH_CHANNEL', ''),
+        'default': '',
         'help': 'Where approved product-update drafts are posted.',
         'group': 'posts',
     },
@@ -182,7 +182,7 @@ SCHEMA: list[Field] = [
         'key': 'org',
         'label': 'Where you work',
         'type': 'text',
-        'default': os.environ.get('COMPANION_ORG', 'the company'),
+        'default': 'the company',
         'help': 'Tells the agent who counts as a colleague and what is outside.',
         'group': 'advanced',
     },
@@ -190,7 +190,7 @@ SCHEMA: list[Field] = [
         'key': 'default_project',
         'label': 'Default project',
         'type': 'text',
-        'default': os.environ.get('COMPANION_DEFAULT_PROJECT', '/workspace'),
+        'default': '/workspace',
         'help': "The folder in the agent's /workspace for tasks that name no project.",
         'group': 'advanced',
     },

@@ -64,7 +64,7 @@ cmd_instance() {
     start)
       cmd_instance stop >/dev/null
       # the example databases are built with the hub's own models, so in its image
-      docker run --label agentlab.check=1 --rm -v "${HUB}:/hub:ro" -v "${DATA%/*}:${DATA%/*}" "${TAG}:test" python3 /hub/tests/fixtures.py "${DATA}"
+      docker run --label agentlab.check=1 --rm -v "${HUB}/..:/repo:ro" -v "${DATA%/*}:${DATA%/*}" "${TAG}:test" python3 /repo/hub/tests/fixtures.py "${DATA}"
       docker run --label agentlab.check=1 -d --name agentlab-hub-agents --network host -v "${HUB}/tests:/tests:ro" -v "${DATA}:/data" "${PY}" \
         python3 /tests/fake_agent.py "${AGENTS_PORT}" /data/watch >/dev/null
       docker run --label agentlab.check=1 -d --name agentlab-hub-test --network host -e HUB_PORT=${TEST_PORT} -e HUB_ALLOW_NONE=1 \

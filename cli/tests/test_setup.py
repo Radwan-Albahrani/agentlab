@@ -1,7 +1,6 @@
 import contextlib
 import io
 import os
-import re
 import stat
 import sys
 import tempfile
@@ -13,7 +12,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agentlab import apply, cloudflare, config, secret, setup, util
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MACHINE = {'name': 'box', 'tailnet': '', 'kvm': False, 'wsl': False}
 
 
@@ -313,14 +311,13 @@ apps = ["slack", "telegram"]
         self.assertTrue(rows['coolify'])
         self.assertFalse(rows['cloudflare-api'])
 
-    def test_companion_keys_match_the_watcher(self):
-        with open(os.path.join(REPO, 'host', 'watch', 'agent_requests.py')) as f:
-            text = f.read()
-        apps = re.search(r'^APP_SECRETS: .*? = \{(.*?)^\}', text, re.S | re.M).group(1)
-        got = dict(re.findall(r"'([a-z]+)': \(([^)]*)\)", apps))
-        self.assertEqual({app: tuple(re.findall(r"'([^']+)'", keys)) for app, keys in got.items()}, secret.APP_SECRETS)
-        shared = re.search(r'^SHARED_SECRETS = \(([^)]*)\)', text, re.M).group(1)
-        self.assertEqual(tuple(re.findall(r"'([^']+)'", shared)), secret.SHARED_SECRETS)
+    def test_each_apps_companion_secrets_in_order(self):
+        slack = ('owner.txt', 'bot-token.txt', 'app-token.txt', 'user-token.txt')
+        telegram = ('telegram-owner.txt', 'telegram-bot-token.txt')
+        shared = ('github-app-id.txt', 'github-app-key.pem', 'work-tools.md')
+        self.assertEqual(secret.companion_keys(['slack']), slack + shared)
+        self.assertEqual(secret.companion_keys(['telegram']), telegram + shared)
+        self.assertEqual(secret.companion_keys(['telegram', 'slack']), telegram + slack + shared)
 
 
 class FakeAccount:

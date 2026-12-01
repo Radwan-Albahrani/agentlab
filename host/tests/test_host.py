@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from typing import get_args, get_origin, get_type_hints, is_typeddict
 from unittest import mock
 
 HOST = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -48,6 +49,7 @@ def write_cluster(**extra):
 
 write_cluster()
 
+import cluster  # noqa: E402
 import fsm  # noqa: E402
 import janitor.__main__ as janitor  # noqa: E402
 import safe  # noqa: E402
@@ -253,6 +255,14 @@ class Watch(unittest.TestCase):
         self.assertEqual(names, {'companion': 'helper'})
         self.assertEqual(secrets.match(rules, 'companions/helper/other.txt'), (None, {}))
         self.assertEqual(secrets.changes({}, {'a': '1'}), ([], []))
+
+    def test_each_apps_companion_secrets_in_order(self):
+        slack = ['owner.txt', 'bot-token.txt', 'app-token.txt', 'user-token.txt']
+        telegram = ['telegram-owner.txt', 'telegram-bot-token.txt']
+        shared = ['github-app-id.txt', 'github-app-key.pem', 'work-tools.md']
+        self.assertEqual(secrets.companion_keys(['slack']), slack + shared)
+        self.assertEqual(secrets.companion_keys(['telegram']), telegram + shared)
+        self.assertEqual(secrets.companion_keys(['telegram', 'slack']), telegram + slack + shared)
 
     def test_a_companion_secret_can_be_installed_in_its_agents_home(self):
         cfg = {'companions': [{'name': 'helper', 'agent': 'sara'}], 'agents': [{'id': 'sara', 'path': '/p/sara'}]}
@@ -581,6 +591,13 @@ class AgentRequests(unittest.TestCase):
         self.request('sara', 'settings~companion~helper', SETTINGS_TABLE['file']['values'])
         with open(f'{folder}/settings.json', encoding='utf-8') as f:
             self.assertEqual(f.read(), SETTINGS_TABLE['file']['text'])  # the hub's bytes for the same values
+
+    def test_a_bad_companion_name_is_answered_not_dropped(self):
+        for bad in ('Helper', 'a' * 31, 'x', '-helper'):
+            result = self.request('sara', f'create~companion~{bad}', {'display_name': 'X'})
+            self.assertFalse(result['ok'], bad)
+            self.assertIn('is no companion name', result['message'])
+        self.assertEqual(self.calls, [])
 
     def test_bad_names_and_symlinks_are_ignored(self):
         folder = f'{TMP}/agents/omar/home/.agentlab/requests'
@@ -1246,6 +1263,28 @@ class SysboxInstall(unittest.TestCase):
         with open(os.path.join(HOST, 'install', '20-sysbox.sh')) as f:
             text = f.read()
         self.assertNotIn('ExecStart=', text)
+
+
+class ExampleCluster(unittest.TestCase):
+    def test_the_host_reads_agentctls_cluster_json(self):
+        """Every key the host reads (cluster.Cluster) is in agentctl's rendering of cluster.example.toml
+        (cluster.example.json; a cli test keeps it current)."""
+
+        def missing(value, kind, where):
+            out = []
+            for key, sub in get_type_hints(kind).items():
+                if key not in value:
+                    out.append(f'{where}.{key}')
+                elif is_typeddict(sub):
+                    out += missing(value[key], sub, f'{where}.{key}')
+                elif get_origin(sub) is list and is_typeddict(get_args(sub)[0]):
+                    out += [m for i, v in enumerate(value[key]) for m in missing(v, get_args(sub)[0], f'{key}[{i}]')]
+            return out
+
+        cfg = cluster.load(os.path.join(os.path.dirname(HOST), 'cluster.example.json'))
+        self.assertEqual(missing(cfg, cluster.Cluster, 'cluster'), [])
+        self.assertEqual(cluster.data_dir(cfg), '/srv/agentlab')
+        self.assertEqual(cfg['agents'][0]['path'], '/srv/agentlab/agents/admin')
 
 
 if __name__ == '__main__':

@@ -7,6 +7,7 @@ import re
 import tomllib
 from typing import Any, Literal, TypedDict, cast, get_args
 
+from .names import COMPANION_NAME, EMAIL, ID, RESERVED
 from .util import Failed, gb, load_json, size_bytes, stamp, warn, write_if_changed
 
 Json = dict[str, Any]  # parsed TOML/JSON before validation
@@ -207,11 +208,8 @@ class Cluster(ClusterJson):
 
 
 DEFAULT_PATH = os.environ.get('AGENTLAB_CONFIG', '/etc/agentlab/cluster.toml')
-ID = re.compile(r'^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$')
-EMAIL = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 DOMAIN = re.compile(r'^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$')
 TIME = re.compile(r'^([01]\d|2[0-3]):[0-5]\d$')
-RESERVED = {'edge', 'gate', 'hub', 'coolify', 'core', 'tinyauth'}
 SUBNET = '10.207.{n}.0/24'  # agent n's network; 10.207.0.0/24 is the edge's
 TINYAUTH_IMAGE = 'ghcr.io/tinyauthapp/tinyauth:v5.1.3'  # >= 5.1.3 for CVE-2026-77560 and GHSA-r27r-rr9v-vv37
 
@@ -302,7 +300,6 @@ COLORS = ('green', 'pink', 'violet', 'amber', 'sky', 'red', 'teal', 'indigo')
 PUBLISHABLE = ('t3', 'accounts', 'browser', 'terminal', 'files')
 COMPANION_KEYS = {'name', 'agent', 'apps', 'display_name'}
 COMPANION_APPS: tuple[CompanionApp, ...] = ('slack', 'telegram')  # the container gets its list as COMPANION_APPS
-AGENT_COMPANION = re.compile(r'^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$')
 PROJECT = re.compile(r'^[a-z0-9][a-z0-9_-]*$')  # what Docker Compose accepts as a project name
 PRIVATE = ('cloudflare', 'coolify', 'images', 'tinyauth', 'person_sizes', 'seed', 'bark')
 
@@ -566,7 +563,7 @@ def from_state(entries: list[Json], agent_ids: list[str]) -> list[CompanionCfg]:
         name = str(e.get('name', '')) if isinstance(e, dict) else ''
         apps = _state_apps(e) if isinstance(e, dict) else None
         ok = (
-            AGENT_COMPANION.match(name)
+            COMPANION_NAME.match(name)
             and name not in RESERVED
             and name not in taken
             and e.get('agent') in agent_ids
@@ -846,7 +843,7 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
             continue
         problems += [f'{where}: unknown key {k!r}' for k in comp if k not in COMPANION_KEYS]
         name = str(comp.get('name', ''))
-        if not AGENT_COMPANION.match(name) or name in RESERVED:
+        if not COMPANION_NAME.match(name) or name in RESERVED:
             problems.append(f'{where}: name {name!r} must be 2-30 lowercase letters, digits and dashes')
         if comp.get('agent') not in seen:
             problems.append(f'{where} ({name}): agent {comp.get("agent")!r} is not an agent id')

@@ -1,6 +1,7 @@
 """`agentctl secret set <name>`: value from stdin only, never argv, written to the file agentlab reads."""
 
 import getpass
+import json
 import os
 import re
 import sys
@@ -8,7 +9,7 @@ from collections.abc import Callable, Sequence
 from typing import TextIO, TypedDict
 
 from .config import Cluster
-from .util import AGENT_UID, OUT, Failed, need_root, say, write_atomic
+from .util import AGENT_UID, OUT, REPO, Failed, need_root, say, write_atomic
 
 
 class SecretRow(TypedDict):
@@ -22,14 +23,8 @@ class SavedSecret(TypedDict):
     path: str
 
 
-# Must match host/watch/agent_requests.py APP_SECRETS and SHARED_SECRETS.
-# Each chat app's own; Slack's kept their first names, other apps' start with the app's.
-APP_SECRETS: dict[str, tuple[str, ...]] = {
-    'slack': ('owner.txt', 'bot-token.txt', 'app-token.txt', 'user-token.txt'),
-    'telegram': ('telegram-owner.txt', 'telegram-bot-token.txt'),
-}
-SHARED_SECRETS = ('github-app-id.txt', 'github-app-key.pem', 'work-tools.md')  # whatever the apps
-COMPANION = re.compile(r'^companion/([a-z0-9][a-z0-9-]{0,28}[a-z0-9])/([a-z0-9.-]+)$')
+SECRETS_MAP = os.path.join(REPO, 'hub', 'secrets-map.json')  # the one registry of a companion's secret files
+COMPANION = re.compile(r'^companion/([^/]+)/([^/]+)$')  # a hint's parts: whether the companion and the file exist
 
 
 def known(cfg: Cluster) -> dict[str, tuple[str, str]]:
@@ -58,8 +53,15 @@ def known(cfg: Cluster) -> dict[str, tuple[str, str]]:
 
 
 def companion_keys(apps: Sequence[str]) -> tuple[str, ...]:
-    """The secret files of a companion running these apps."""
-    return tuple(k for app in apps for k in APP_SECRETS.get(app, ())) + SHARED_SECRETS
+    """The secret files the owner of a companion running these apps sets: each app's own (secrets-map.json
+    companion_apps), app by app, then the shared ones; in the map's order."""
+    with open(SECRETS_MAP, encoding='utf-8') as f:
+        described = json.load(f)
+    prefix = 'companions/{companion}/'
+    own = {k[len(prefix) :]: e for k, e in described.items() if k.startswith(prefix) and e.get('group')}
+    per_app = [f for app in apps for f, e in own.items() if app in e.get('companion_apps', ())]
+    shared = [f for f, e in own.items() if 'companion_apps' not in e]
+    return tuple(per_app + shared)
 
 
 def listing(cfg: Cluster) -> list[SecretRow]:

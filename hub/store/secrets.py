@@ -73,6 +73,15 @@ def _apps(info: dict[str, Any]) -> list[str]:
     return [n for n in cluster.companions() if only is None or set(only) & set(cluster.apps(n))]
 
 
+def companion_groups() -> dict[str, str]:
+    """{file: group} of each secret a companion's owner sets, whatever its apps: what it connects the companion to (a
+    chat app's own are named after the app, as store.companions.APPS)."""
+    prefix = 'companions/{companion}/'
+    return {
+        k[len(prefix) :]: v['group'] for k, v in read_json(MAP, {}).items() if k.startswith(prefix) and 'group' in v
+    }
+
+
 def secrets_map() -> dict[str, Any]:
     """{file name: what it is}, with {companion} entries expanded per companion."""
     out: dict[str, Any] = {}

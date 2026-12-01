@@ -8,6 +8,7 @@ import re
 import time
 from typing import Literal, NotRequired, TypedDict
 
+import names
 from fsm import Machine
 
 from . import host, store
@@ -41,8 +42,6 @@ class Job(TypedDict):
     finished: NotRequired[float]
 
 
-ID = re.compile(r'^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$')
-EMAIL = re.compile(r'^[^@\s/]+@[^@\s/]+\.[^@\s/]+$')
 SIZE = re.compile(r'^\d+(\.\d+)?[kmgt]?b?$', re.IGNORECASE)
 RESERVE = re.compile(r'^(\d{1,2}%|\d+(\.\d+)?[kmgt]?b?)$', re.IGNORECASE)
 CPUS = re.compile(r'^\d{1,3}(\.\d{1,2})?$')
@@ -75,7 +74,7 @@ def _limits(args: JobArgs) -> list[str]:
 
 def _agent_id(args: JobArgs) -> str:
     aid = str(args.get('id', ''))
-    if not ID.match(aid):
+    if not names.ID.match(aid):
         raise ValueError('agent names are lowercase letters, digits and dashes')
     return aid
 
@@ -84,7 +83,7 @@ def command(op: str, args: JobArgs) -> tuple[list[str], str]:
     """(agentctl arguments, title) for a job; ValueError for anything not allowed."""
     if op == 'agent.add':
         aid, email = _agent_id(args), str(args.get('email', '')).strip().lower()
-        if not EMAIL.match(email):
+        if not names.EMAIL.match(email):
             raise ValueError(f'{email!r} is not an email address')
         return ['agent', 'add', aid, email, *_limits(args)], f'Add {aid} for {email}'
     if op == 'agent.set':

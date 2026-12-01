@@ -102,11 +102,14 @@ def test_a_telegram_group_task_stays_in_that_group(apps, agent):
 
 
 def test_the_heartbeat_lists_each_app_and_its_connection(apps):
+    join_group(group(-100777, 'Team'))
     publish.now()
     with open(os.path.join(COMPANION_DIR, 'heartbeat.json')) as f:
         hb = json.load(f)
     assert hb['app'] == 'slack' and hb['apps'] == ['slack', 'telegram']
     assert set(hb['connections']) == {'slack', 'telegram'}
+    assert {'id': '-100777', 'name': 'Team', 'member': True, 'app': 'telegram'} in hb['channels']  # the hub reads app
+    assert all(c['app'] == chat.app_of(c['id']) for c in hb['channels'])
 
 
 def test_work_from_the_hub_for_a_telegram_group_reaches_the_owner_on_telegram(apps, agent):

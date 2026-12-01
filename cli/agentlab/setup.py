@@ -9,7 +9,7 @@ import tomllib
 from collections.abc import Callable
 from typing import Literal, TypedDict
 
-from . import apply, cloudflare, config, doctor, init, install, secret, wslhost
+from . import apply, cloudflare, config, doctor, init, install, names, secret, wslhost
 from .config import Cluster
 from .util import OUT, Failed, Needs, Plan, run, say, write_if_changed
 
@@ -128,7 +128,7 @@ def parse_people(text: str) -> list[tuple[str, int]]:
         if not part:
             continue
         email, _, n = part.partition('=')
-        if not config.EMAIL.match(email):
+        if not names.EMAIL.match(email):
             raise Failed(f'{email!r} is not an email address')
         if n and not n.isdigit():
             raise Failed(f'{part!r}: the number of agents must be a whole number')
@@ -136,9 +136,9 @@ def parse_people(text: str) -> list[tuple[str, int]]:
     return out
 
 
-def agent_ids(people: list[tuple[str, int]], names: list[str] | None = None) -> list[tuple[str, str]]:
-    if names:
-        return [(people[0][0], n) for n in names]
+def agent_ids(people: list[tuple[str, int]], given: list[str] | None = None) -> list[tuple[str, str]]:
+    if given:
+        return [(people[0][0], n) for n in given]
     out: list[tuple[str, str]] = []
     used: set[str] = set()
     for email, count in people:
@@ -147,7 +147,7 @@ def agent_ids(people: list[tuple[str, int]], names: list[str] | None = None) -> 
             base = 'a-' + base
         for i in range(count):
             aid = base if i == 0 else f'{base}-{i + 1}'
-            while aid in used or aid in config.RESERVED:
+            while aid in used or aid in names.RESERVED:
                 aid += '-x'
             used.add(aid)
             out.append((email, aid))
@@ -221,8 +221,8 @@ def answers(flags: Flags, asker: Asker, machine: Facts) -> Answers:
     if reach == 'me':
         default_host = machine['tailnet'].split('.')[0] if machine['tailnet'] else machine['name']
         a['domain'] = asker.get('domain', 'The name you reach this machine by', default_host)
-        names = asker.get('agents', 'Your agents (names, comma separated)', 'main', check=_names)
-        a['agents'] = agent_ids([(a['admin'] or 'you@example.com', 1)], _split(names))
+        wanted = asker.get('agents', 'Your agents (names, comma separated)', 'main', check=_names)
+        a['agents'] = agent_ids([(a['admin'] or 'you@example.com', 1)], _split(wanted))
     else:
         if reach == 'tailnet':
             a['domain'] = asker.get('domain', "This machine's tailnet name", machine['tailnet'] or None)
@@ -270,13 +270,13 @@ def answers(flags: Flags, asker: Asker, machine: Facts) -> Answers:
 
 
 def _email(v: str) -> None:
-    if not config.EMAIL.match(str(v)):
+    if not names.EMAIL.match(str(v)):
         raise Failed(f'{v!r} is not an email address')
 
 
 def _names(v: str) -> None:
     for n in _split(v):
-        if not config.ID.match(n) or n in config.RESERVED:
+        if not names.ID.match(n) or n in names.RESERVED:
             raise Failed(f'{n!r}: use lowercase letters, digits and dashes')
 
 

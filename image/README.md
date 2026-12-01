@@ -96,7 +96,8 @@ broker to admit them; the spool lives in `~/.local/state/agent-throttle/`.
 | `AGENTLAB_ISOLATION` | compose | `sysbox` or `unconfined`: which Docker engine the agent gets (see `agent-dockerd`) |
 | `AGENTLAB_AUTH_MODE` | compose | `cloudflare-access`, `tailscale`, `tinyauth` or `none` (app pairing depends on it) |
 | `AGENTLAB_PAIR_HOST` | compose | this agent's host for the T3 app (empty: app pairing unavailable, except on a tailnet) |
-| `AGENTLAB_COMPANIONS` | compose | comma list of this agent's companions (the `companion` command, the instructions) |
+| `AGENTLAB_PUBLISHED`, `AGENTLAB_PUBLISHED_HUB` | compose | one-person setups: the host ports its tools (`t3=7101,...`) and the hub are published on, for links |
+| `AGENTLAB_WAIT_NETWORK` | compose | Coolify only: the entrypoint waits until this is the container's only address |
 | `ANDROID_ENABLED` | compose | `1` to offer the emulator (also needs `/dev/kvm` and the shared SDK) |
 | `ANDROID_SYSTEM_IMAGE` | compose | SDK package of the phone image, default `system-images;android-35;google_apis;x86_64` |
 | `TZ` | compose | time zone |

@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import { useCompanionSecrets } from '../../api/queries';
 import type { ChatAppId, Companion } from '../../api/types';
-import { chatApp } from '../../lib/companion';
+import { CHAT_APPS, COMING_APP } from '../../lib/companion';
 import { colors, radius, space, text } from '../../theme/tokens.stylex';
 import { useAct } from '../../api/useAct';
 import { Button } from '../../ui/Button';
@@ -37,12 +37,6 @@ interface Look {
   label: string;
   tone: 'ok' | 'info' | 'warn' | 'idle';
 }
-
-const ABOUT: Record<ChatAppId | 'whatsapp', string> = {
-  slack: "A bot in your workspace's channels and DMs.",
-  telegram: 'A bot in your private chat (a topic per task) and any groups you add it to.',
-  whatsapp: 'Your own account, answering only when you type /leafy.',
-};
 
 // how each app is set up from here: the steps, then the secrets the companion needs (saved and applied at once)
 const STEPS: Record<ChatAppId, (display: string) => string> = {
@@ -81,8 +75,8 @@ export function Channels({ d }: { d: Companion }) {
   return (
     <Section title="Channels" icon="chat" sub={`Where people reach ${d.display}. It answers in the app each message came from.`}>
       <div {...stylex.props(styles.grid)}>
-        {(['slack', 'telegram'] as const).map((id) => {
-          const app = chatApp(id);
+        {Object.values(CHAT_APPS).map((app) => {
+          const id = app.id;
           const l = look(id);
           return (
             <section key={id} {...stylex.props(styles.card)} aria-label={app.name}>
@@ -128,7 +122,7 @@ export function Channels({ d }: { d: Companion }) {
                   )}
                 </span>
               </div>
-              <span {...stylex.props(styles.about)}>{ABOUT[id]}</span>
+              <span {...stylex.props(styles.about)}>{app.about}</span>
               {l.state === 'adding' && (
                 <span {...stylex.props(styles.about)}>
                   {d.display} is restarting with {app.name}; the setup steps appear here when it's back.
@@ -143,13 +137,13 @@ export function Channels({ d }: { d: Companion }) {
             </section>
           );
         })}
-        <section {...stylex.props(styles.card, styles.soon)} aria-label="WhatsApp">
+        <section {...stylex.props(styles.card, styles.soon)} aria-label={COMING_APP.name}>
           <div {...stylex.props(styles.head)}>
             <Icon name="chat" size={20} />
-            <span {...stylex.props(styles.name)}>WhatsApp</span>
+            <span {...stylex.props(styles.name)}>{COMING_APP.name}</span>
             <Pill tone="idle">Coming</Pill>
           </div>
-          <span {...stylex.props(styles.about)}>{ABOUT.whatsapp}</span>
+          <span {...stylex.props(styles.about)}>{COMING_APP.about}</span>
         </section>
       </div>
     </Section>

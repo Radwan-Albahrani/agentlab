@@ -6,6 +6,7 @@ from collections.abc import Callable
 import cluster
 import display
 import domains
+import names
 import notify
 import scope
 import store
@@ -33,8 +34,8 @@ def companion(name: str, what: str, b: Json) -> str:
         )
     if what in ('connect', 'disconnect'):
         app = str(b.get('app') or '')
-        if app not in ('slack', 'telegram'):
-            raise ValueError('Pick Slack or Telegram.')
+        if app not in store.companions.APPS:
+            raise ValueError(f'Pick {" or ".join(store.companions.APPS.values())}.')
         has = cluster.apps(name)
         if what == 'connect' and app in has:
             raise ValueError(f'{cluster.display_name(name)} is on {app.capitalize()} already.')
@@ -69,12 +70,19 @@ def companion(name: str, what: str, b: Json) -> str:
     if what == 'ask':
         channel = str(b.get('channel') or '')
         store.companions.ask(name, str(b.get('text') or ''), channel, bool(b.get('review', True)))
-        # it works in your DM in the app it posts to (Telegram ids are numbers), else its home app
-        app = ('telegram' if channel.lstrip('-').isdigit() else 'slack') if channel else cluster.app(name)
+        # it works in your DM in the app it posts to, else its home app
+        app = _channel_app(name, channel) if channel else cluster.app(name)
         where = 'Slack DM' if app == 'slack' else 'Telegram chat with it'
         return f'Sent. {cluster.display_name(name)} is on it; follow along in your {where}.'
     f = store.companions.set_setting(name, b.get('key', ''), b.get('value'))
     return f'{f["label"]} saved. {cluster.display_name(name)} picks it up within seconds.'
+
+
+def _channel_app(name: str, channel: str) -> str:
+    """The chat app one of the companion's channels is in, as its heartbeat says; a heartbeat from before channels
+    named their app: the companion's home app (its only one, unless it runs several)."""
+    found = next((c for c in store.companions.channels(name) or [] if c['id'] == channel), None)
+    return (found.get('app') if found else None) or cluster.app(name)
 
 
 def service(what: str, b: Json) -> str:
@@ -91,8 +99,6 @@ def config_deploy(b: Json) -> str:
     return 'Deploying; the result shows under Deploys.'
 
 
-AGENT_ID = re.compile(r'^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$')
-EMAIL = re.compile(r'^[^@\s/]+@[^@\s/]+\.[^@\s/]+$')
 SIZE = re.compile(r'^\d+(\.\d+)?[kmgt]?b?$', re.IGNORECASE)
 RESERVE = re.compile(r'^\d{1,2}%$|^\d+(\.\d+)?[kmgt]?b?$', re.IGNORECASE)
 NO_WATCHER = 'The host watcher (agentlab-watch) is not running, so nothing can change right now.'
@@ -130,11 +136,13 @@ def manage(what: str, b: Json) -> str:
                 f'This setup is for one person ({fixed}): its agents are published straight on the network.'
             )
         email = email or fixed
-        if not AGENT_ID.match(aid):
+        if not names.ID.match(aid):
             raise ValueError('The name is lowercase letters, digits and dashes, starting with a letter.')
+        if aid in names.RESERVED:
+            raise ValueError(f'{aid} is a name the cluster uses itself; pick another.')
         if aid in known:
             raise ValueError(f'There is already an agent called {aid}.')
-        if not EMAIL.match(email):
+        if not names.EMAIL.match(email):
             raise ValueError('Enter the email address the person signs in with.')
         store.jobs.submit('agent.add', {'id': aid, 'email': email, **_limit_args(b)}, by)
         return f'Adding {aid}. Follow along below; it takes a few minutes.'

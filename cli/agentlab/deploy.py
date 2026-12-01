@@ -116,7 +116,8 @@ def containers(cfg: Cluster, stack: str, service: str | None = None, all_states:
         cmd += ['--filter', f'label=com.docker.compose.service={service}']
     if all_states:
         cmd.insert(2, '-a')
-    return run(cmd, check=False)[1].split()
+    rc, out = run(cmd, check=False)
+    return out.split() if rc == 0 else []  # Docker's error (or a missing docker) names no container
 
 
 def stale_images(cfg: Cluster, stack: str) -> list[str]:

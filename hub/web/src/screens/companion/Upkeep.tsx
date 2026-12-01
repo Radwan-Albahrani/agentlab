@@ -14,7 +14,7 @@ import { Appear } from '../../ui/motion';
 import { Pill } from '../../ui/status';
 import { Note } from '../../ui/text';
 import { When } from '../../ui/When';
-import { chatApp } from '../../lib/companion';
+import { CHAT_APPS } from '../../lib/companion';
 import { LiveLine, Mono } from './parts';
 
 const styles = stylex.create({
@@ -71,14 +71,13 @@ export type Secret = Data['items'][number];
 export function CompanionSecrets({ name, display }: { name: string; display: string }) {
   const query = useCompanionSecrets(name);
   if (!query.data) return <Empty title="Loading…" icon="clock" />;
-  const titles: Record<Secret['group'], string> = {
-    slack: chatApp('slack').name,
-    telegram: chatApp('telegram').name,
-    github: 'GitHub · pull request reviews',
-    notes: 'Notes for the agent',
-  };
-  const groups = (['slack', 'telegram', 'github', 'notes'] as const)
-    .map((g) => ({ key: g, title: titles[g], items: query.data.items.filter((s) => s.group === g) }))
+  const titled: [Secret['group'], string][] = [
+    ...Object.values(CHAT_APPS).map((app): [Secret['group'], string] => [app.id, app.name]),
+    ['github', 'GitHub · pull request reviews'],
+    ['notes', 'Notes for the agent'],
+  ];
+  const groups = titled
+    .map(([g, title]) => ({ key: g, title, items: query.data.items.filter((s) => s.group === g) }))
     .filter((g) => g.items.length);
   if (!groups.length) return <Empty title="No secrets" text="This companion signs in with nothing of its own." icon="key" />;
   return (

@@ -295,9 +295,12 @@ export interface ChatApp {
   dm: string;
   /** The people picker before the bot has listed anyone (Telegram only knows who has written to it). */
   noPeople: string;
+  /** What the companion is there, on the agent page and the companion's Channels. */
+  about: string;
 }
 
-const CHAT_APPS: Record<ChatAppId, ChatApp> = {
+/** Every chat app a companion can live in, in the order the hub lists them. */
+export const CHAT_APPS: Record<ChatAppId, ChatApp> = {
   slack: {
     id: 'slack',
     name: 'Slack',
@@ -305,6 +308,7 @@ const CHAT_APPS: Record<ChatAppId, ChatApp> = {
     made: 'app',
     dm: 'your Slack DM',
     noPeople: 'Waiting for the Slack member list…',
+    about: "A bot in your workspace's channels and DMs.",
   },
   telegram: {
     id: 'telegram',
@@ -313,8 +317,12 @@ const CHAT_APPS: Record<ChatAppId, ChatApp> = {
     made: 'bot',
     dm: 'your Telegram chat with it',
     noPeople: 'People show up once they write in a group you added the bot to, or once you give them access…',
+    about: 'A bot in your private chat (a topic per task) and any groups you add it to.',
   },
 };
+
+/** The chat app that is coming, shown next to the others so people see it's planned. */
+export const COMING_APP = { name: 'WhatsApp', about: 'Your own account, answering only when you type /leafy.' };
 
 export const chatApp = (app?: string): ChatApp => CHAT_APPS[app === 'telegram' ? 'telegram' : 'slack'];
 

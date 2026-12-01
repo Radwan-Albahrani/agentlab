@@ -102,15 +102,13 @@ folder shows up on the hub.
 | `COMPANION_ID` | `NAME` lowercased | The companion's id on the hub. |
 | `COMPANION_AGENT` | `agent` | The agent it lives in. |
 | `COMPANION_BRIDGE` | `http://agent-<agent>:8790` | That agent's Accounts bridge. |
-| `COMPANION_ORG` | `the company` | Default for the "Where you work" setting (prompt wording, what counts as "outside"). |
-| `COMPANION_DEFAULT_PROJECT` | `/workspace` | Default for the "Default project" setting: T3 project for tasks it can't place in a known project. |
-| `COMPANION_MODE` | `tag` | Default mode (`tag`, `team`, `owner` = dry run); the hub setting overrides it live. |
-| `COMPANION_GITHUB_USER` | | Default for "Your GitHub username" (the PR list puts yours first). |
-| `COMPANION_QA_EVIDENCE` | | Default for "QA screenshots repository" (`owner/repo`). |
-| `COMPANION_PUBLISH_CHANNEL` | | Default product-updates channel id. |
+| `COMPANION_APPS` | `slack` | Its chat apps, comma-separated, home app first. |
 | `COMPANION_SECRETS`, `COMPANION_DATA`, `COMPANION_FILES`, `COMPANION_T3` | `/secrets`, `/data`, `/files`, `/t3` | Mount points. |
 
 ### Secrets (`<data>/secrets/companions/<name>/`, mounted read-only at `/secrets`)
+
+agentlab's `hub/secrets-map.json` is the one list of these files: which apps each belongs to, which the
+companion can't start without, and what the hub, the watcher, agentctl and the agent's `companion` command say about it.
 
 | File | |
 |---|---|
@@ -118,6 +116,7 @@ folder shows up on the hub.
 | `bot-token.txt` | Bot token (`xoxb-…`). |
 | `app-token.txt` | App-level token with `connections:write` (`xapp-…`), for Socket Mode. |
 | `user-token.txt` | The owner's user token (`xoxp-…`), read-only scopes. Optional: without it, tags in the owner's own DMs and team mode don't work. |
+| `telegram-owner.txt`, `telegram-bot-token.txt` | On Telegram: the owner's numeric user id and the bot's token from @BotFather. |
 | `agent-key.txt` | Shared key for the agent's bridge; the same value must be in the agent's `~/.config/agent/bridge-key`. |
 | `github-app-id.txt`, `github-app-key.pem` | Optional, for pull request reviews. Read when used, so they can be added later without a restart. |
 | `work-tools.md` | Optional. Prompt text describing the owner's work tools for errands (e.g. a read-only mail search CLI, a password vault CLI in the agent). Without it, errands use only the browser's logins. |

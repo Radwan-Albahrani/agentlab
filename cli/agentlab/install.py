@@ -24,7 +24,6 @@ def step_env(cfg: Cluster, config_path: str) -> dict[str, str]:
         'AGENTLAB_DATA': cfg['data'],
         'AGENTLAB_DEPLOY': cfg['deploy'],
         'AGENTLAB_ISOLATION': cfg['isolation'],
-        'AGENTLAB_MODE': cfg['auth']['mode'],
         'AGENTLAB_INGRESS': cfg['auth']['ingress'],
         'AGENTLAB_CF_NETWORK': 'private' if config.private_network(cfg) else '',
         'AGENTLAB_HUB_PORT': str(cfg['auth']['hub_port']),

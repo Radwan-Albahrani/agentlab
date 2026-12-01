@@ -36,17 +36,12 @@ LIVE = os.path.join(HOME, '.agentlab', 'companions.json')  # written by the host
 CODE = '/workspace/companions'
 STATE = '/workspace/.companion'
 TEST_VENVS = os.path.join(HOME, '.cache', 'companion-test')
+SECRETS_MAP = '/etc/agent/secrets-map.json'  # hub/secrets-map.json, baked in: which secret files a companion has
 WAIT_S = 60
 CREATE_WAIT_S = 300
-NAME_RE = re.compile(r'^[a-z][a-z0-9-]{0,40}$')
+NAME_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$')  # the host's rule (names.COMPANION_NAME; archcheck)
 ACTIONS = ('restart', 'stop', 'start')
 APPS = ('slack', 'telegram')
-# Each chat app's own secrets (Slack's kept their first names, other apps' start with the app's), then the shared ones.
-APP_SECRETS = {
-    'slack': ('owner.txt', 'bot-token.txt', 'app-token.txt', 'user-token.txt'),
-    'telegram': ('telegram-owner.txt', 'telegram-bot-token.txt'),
-}
-SHARED_SECRETS = ('github-app-id.txt', 'github-app-key.pem', 'work-tools.md')
 TELEGRAM_SETUP = """Telegram bot: the person does this in Telegram (their phone or desktop app):
   1. Open @BotFather, send /newbot, pick a name ("{display_name}") and a username ending in "bot".
      BotFather answers with the bot token (123456:ABC...): telegram-bot-token.txt.
@@ -60,12 +55,12 @@ SLACK_NEW_APP = 'https://api.slack.com/apps?new_app=1&manifest_yaml='
 
 
 def names():
-    """The watcher's live list, else the one the container started with."""
+    """This agent's companions, from the watcher's live list (none before it wrote one)."""
     try:
         with open(LIVE) as f:
             live = json.load(f)
     except (OSError, ValueError):
-        live = os.environ.get('AGENTLAB_COMPANIONS', '').split(',')
+        return []
     if isinstance(live, dict):
         live = live.get('companions', live)
     items = [x.get('name', '') if isinstance(x, dict) else str(x) for x in live]
@@ -86,8 +81,15 @@ def apps_of(name):
     return apps or ['slack']
 
 
-def secrets_of(apps):
-    return [k for app in apps for k in APP_SECRETS[app]] + list(SHARED_SECRETS)
+def secrets_of(apps, shared=True):
+    """The secret files the owner of a companion on these apps sets (secrets-map.json: those with a group): each
+    app's own, app by app, then (shared) the ones every companion has."""
+    with open(SECRETS_MAP, encoding='utf-8') as f:
+        described = json.load(f)
+    prefix = 'companions/{companion}/'
+    own = {k[len(prefix) :]: e for k, e in described.items() if k.startswith(prefix) and e.get('group')}
+    per_app = [f for app in apps for f, e in own.items() if app in e.get('companion_apps', ())]
+    return per_app + ([f for f, e in own.items() if 'companion_apps' not in e] if shared else [])
 
 
 def setup_steps(name, display_name, app):
@@ -237,7 +239,7 @@ def cmd_manifest(name, display_name):
 
 def cmd_create(name, display_name, apps):
     if not NAME_RE.match(name):
-        sys.exit('companion: names are lowercase letters, digits and dashes, starting with a letter (max 41)')
+        sys.exit('companion: a name is 2-30 lowercase letters, digits and dashes, not starting or ending with a dash')
     if name in names():
         sys.exit(f'companion: "{name}" already exists here')
     if not apps or any(a not in APPS for a in apps) or len(set(apps)) != len(apps):
@@ -257,7 +259,7 @@ def cmd_connect(name, app, display_name=''):
         sys.exit(f'companion: {name} is already on {app}')
     request('connect', name, {'app': app}, wait_s=CREATE_WAIT_S)
     print(setup_steps(name, display_name or name.replace('-', ' ').title(), app))
-    keys = ', '.join(APP_SECRETS[app])
+    keys = ', '.join(secrets_of([app], shared=False))
     print(f'\nNext: set {keys} with `companion secret {name} <key>`, then `companion restart {name}`.')
     print('It answers each message in the app it came from, never on the others.')
 

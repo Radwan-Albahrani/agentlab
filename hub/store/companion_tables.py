@@ -453,6 +453,7 @@ class Channel(TypedDict):
     id: str
     name: str
     member: bool  # the bot is in it, so it can post
+    app: NotRequired[str]  # its chat app (bot/chat.channels adds it; a companion older than it doesn't)
 
 
 class User(TypedDict):

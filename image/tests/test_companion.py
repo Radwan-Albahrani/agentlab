@@ -7,7 +7,7 @@ import time
 import urllib.parse
 
 import pytest
-from conftest import load_script
+from conftest import IMAGE, load_script
 
 companion = load_script('companion')
 
@@ -17,10 +17,11 @@ def home(tmp_path, monkeypatch):
     for attr, sub in (('REQUESTS', 'requests'), ('RESULTS', 'results'), ('STATE', 'state'), ('CODE', 'code')):
         monkeypatch.setattr(companion, attr, str(tmp_path / sub))
     monkeypatch.setattr(companion, 'LIVE', str(tmp_path / 'companions.json'))
+    monkeypatch.setattr(companion, 'SECRETS_MAP', os.path.join(IMAGE, 'secrets-map.json'))  # the image's copy
     # generous: a busy CI box can starve the fake watcher thread
     monkeypatch.setattr(companion, 'WAIT_S', 15)
     monkeypatch.setattr(companion, 'CREATE_WAIT_S', 15)
-    monkeypatch.setenv('AGENTLAB_COMPANIONS', 'helper, bad/name,other')
+    (tmp_path / 'companions.json').write_text(json.dumps(['helper', 'bad/name', 'other']))
     (tmp_path / 'results').mkdir()
     return tmp_path
 
@@ -42,12 +43,14 @@ def watcher(home, base, answer, seen):
     return t
 
 
-def test_names_come_from_the_live_list_else_the_env(home):
+def test_names_come_from_the_live_list_and_none_without_it(home):
     assert companion.names() == ['helper', 'other']
     (home / 'companions.json').write_text(json.dumps([{'name': 'scout'}, 'helper']))
     assert companion.names() == ['scout', 'helper']
     with pytest.raises(SystemExit):
         companion.known('../etc')
+    (home / 'companions.json').unlink()
+    assert companion.names() == []
 
 
 def test_restart_writes_the_request_and_prints_the_answer(home, capsys):
@@ -105,9 +108,14 @@ def test_secrets_are_checked_against_the_companions_apps(home, monkeypatch):
         with pytest.raises(SystemExit, match='not a secret of tg on telegram'):
             companion.cmd_secret('tg', key)
     assert not (home / 'requests' / 'secret~companion~tg').exists()
-    # on both apps: each app's own secrets
-    assert companion.secrets_of(['telegram', 'slack'])[:2] == ['telegram-owner.txt', 'telegram-bot-token.txt']
-    assert {'app-token.txt', 'work-tools.md'} <= set(companion.secrets_of(['telegram', 'slack']))
+    # each app's own secrets, app by app, then the shared ones
+    slack = ['owner.txt', 'bot-token.txt', 'app-token.txt', 'user-token.txt']
+    telegram = ['telegram-owner.txt', 'telegram-bot-token.txt']
+    shared = ['github-app-id.txt', 'github-app-key.pem', 'work-tools.md']
+    assert companion.secrets_of(['slack']) == slack + shared
+    assert companion.secrets_of(['telegram']) == telegram + shared
+    assert companion.secrets_of(['telegram', 'slack']) == telegram + slack + shared
+    assert companion.secrets_of(['telegram'], shared=False) == telegram
 
 
 def test_a_slack_and_a_telegram_companion_side_by_side(home, monkeypatch, capsys):
@@ -186,9 +194,18 @@ def test_create_on_both_apps_prints_each_apps_steps(home, capsys):
 
 
 def test_create_refuses_bad_or_taken_names_and_app_lists(home):
-    for name, apps in (('Bad Name', ['slack']), ('helper', ['slack']), ('fresh', ['irc']), ('fresh', ['slack'] * 2)):
+    for name, apps in (
+        ('Bad Name', ['slack']),
+        ('a' * 31, ['slack']),  # the host's rule: 2-30 characters
+        ('x', ['slack']),
+        ('helper', ['slack']),
+        ('fresh', ['irc']),
+        ('fresh', ['slack'] * 2),
+    ):
         with pytest.raises(SystemExit):
             companion.cmd_create(name, '', apps)
+    requests = home / 'requests'
+    assert not requests.exists() or not os.listdir(requests)  # no request was written for a refused name
 
 
 def test_connect_adds_an_app_and_prints_its_steps_and_disconnect_keeps_the_last(home, capsys):

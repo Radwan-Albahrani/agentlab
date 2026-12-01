@@ -8,33 +8,25 @@ from collections.abc import Callable
 from typing import Literal, TypeGuard, get_args
 
 import cluster
+import names
 from safe import Folder
 
-from . import host, store
+from . import host, secrets, store
 from .settings import AGENTCTL, DATA
 from .settings_rule import dumps, normalise
 
 Action = Literal['create', 'remove', 'connect', 'disconnect', 'secret', 'settings', 'restart', 'stop', 'start']
 Payload = dict[str, object]  # the request file's JSON object, from the agent
 Result = tuple[bool, str]  # (ok, message for the agent)
-NAME = re.compile(
-    r'^(create|remove|connect|disconnect|secret|settings|restart|stop|start)~companion~'
-    r'([a-z0-9][a-z0-9-]{0,28}[a-z0-9])$'
-)
+REQUEST = re.compile(rf'^({"|".join(get_args(Action))})~companion~(.+)$')  # <action>~companion~<name>
 MAX_PAYLOAD = 64 * 1024
 MAX_PER_TICK = 20  # an agent flooding its folder can't keep the watcher busy
-# Keep in step with cli/agentlab/secret.py APP_SECRETS and SHARED_SECRETS.
-APP_SECRETS: dict[str, tuple[str, ...]] = {
-    'slack': ('owner.txt', 'bot-token.txt', 'app-token.txt', 'user-token.txt'),
-    'telegram': ('telegram-owner.txt', 'telegram-bot-token.txt'),
-}
-SHARED_SECRETS = ('github-app-id.txt', 'github-app-key.pem', 'work-tools.md')  # whatever the apps
-APPS = tuple(APP_SECRETS)
 Mine = dict[str, list[str]]  # the agent's companions: {name: its apps}
 
 
 def parse(filename: str) -> tuple[Action, str] | None:
-    m = NAME.match(filename)
+    """(action, companion name as written: checked by handle, which answers a bad one) or None for no request."""
+    m = REQUEST.match(filename)
     if not m or not _is_action(action := m.group(1)):
         return None
     return action, m.group(2)
@@ -73,7 +65,8 @@ def _agentctl(*args: str) -> Result:
 
 def _app_list(value: object) -> list[str] | None:
     """The agent's list of chat apps, if it is one: known apps, each once."""
-    if not isinstance(value, list) or not value or not all(isinstance(a, str) and a in APPS for a in value):
+    known = secrets.chat_apps()
+    if not isinstance(value, list) or not value or not all(isinstance(a, str) and a in known for a in value):
         return None
     return list(value) if len(set(value)) == len(value) else None
 
@@ -82,7 +75,7 @@ def _create(_action: Action, name: str, agent: str, payload: Payload) -> Result:
     display = str(payload.get('display_name') or name)[:60]
     apps = _app_list(payload.get('apps', ['slack']))
     if apps is None:
-        return False, f'apps must be a list of {", ".join(APPS)}, each once (the first is its home app)'
+        return False, f'apps must be a list of {", ".join(secrets.chat_apps())}, each once (the first is its home app)'
     flags = [arg for app in apps for arg in ('--app', app)]
     return _agentctl('companion', 'create', agent, name, '--display-name', display, *flags)
 
@@ -93,15 +86,15 @@ def _remove(_action: Action, name: str, agent: str, _payload: Payload) -> Result
 
 def _apps(action: Action, name: str, agent: str, payload: Payload) -> Result:
     """connect | disconnect: a chat app on or off one of the agent's companions."""
-    app = payload.get('app')
-    if not isinstance(app, str) or app not in APPS:
-        return False, f'app must be one of {", ".join(APPS)}'
+    app, known = payload.get('app'), secrets.chat_apps()
+    if not isinstance(app, str) or app not in known:
+        return False, f'app must be one of {", ".join(known)}'
     return _agentctl('companion', action, agent, name, app)
 
 
 def _secret(_action: Action, name: str, _agent: str, payload: Payload, apps: list[str]) -> Result:
     key, value = payload.get('key'), payload.get('value')
-    known = [k for app in apps for k in APP_SECRETS.get(app, ())] + list(SHARED_SECRETS)
+    known = secrets.companion_keys(apps)
     if not isinstance(key, str) or key not in known:
         return False, f'unknown secret {key!r} for a {"+".join(apps)} companion; known: {", ".join(known)}'
     if not isinstance(value, str) or not value.strip():
@@ -189,7 +182,10 @@ def handle(agent: cluster.Agent, mine: Mine) -> None:
             if not parsed:
                 continue
             action, name = parsed
-            if text is not None and len(text) > MAX_PAYLOAD:
+            shown = name if names.COMPANION_NAME.match(name) else repr(name[:40])  # an agent's text: bounded, quoted
+            if shown != name:
+                ok, message = False, f'{shown} is no companion name: 2-30 lowercase letters, digits and dashes'
+            elif text is not None and len(text) > MAX_PAYLOAD:
                 ok, message = False, f'the request is larger than {MAX_PAYLOAD // 1024} KB'
             else:
                 try:
@@ -202,7 +198,7 @@ def handle(agent: cluster.Agent, mine: Mine) -> None:
                     results.write(filename + '.json', json.dumps(result))
             except OSError as e:
                 message += f' (result not written: {type(e).__name__})'
-            store.event('companion', f'{agent["id"]}: {action} {name}', message, ok=ok)
+            store.event('companion', f'{agent["id"]}: {action} {shown}', message, ok=ok)
 
 
 def handle_all() -> None:

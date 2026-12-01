@@ -54,6 +54,9 @@ Capabilities (bools) let shared code skip what a transport can't do:
   HISTORY        can fetch a thread's earlier messages from the app (Telegram keeps its own log instead)
   KNOWS_DELETIONS  reports deleted messages (Slack); where False, a message missing from replies() is only old
                  (the transport's log is capped), never deleted: the mirror then leaves its copies be
+  PUBLIC_BOT     anyone can find the bot and write to it (Telegram): a stranger is refused once, wherever they write,
+                 and never told who the owner is
+  TOPICS         a private chat has topics, each a task's thread (Telegram): a message in one without a task starts one
 Optional functions (getattr below): keep(channel, thread), sent_at(msg), channel_ref(channel).
 """
 
@@ -139,6 +142,16 @@ def history(where: str | None = None) -> bool:
 def knows_deletions(where: str) -> bool:
     """Does the app report deleted messages in this conversation (Slack)?"""
     return bool(_on(where).KNOWS_DELETIONS)
+
+
+def public_bot(where: str) -> bool:
+    """Can anyone find the bot and write to it in this conversation's app (Telegram), not only colleagues?"""
+    return bool(_on(where).PUBLIC_BOT)
+
+
+def topics(where: str) -> bool:
+    """Is a private chat's thread in this conversation's app a topic, each a task's own (Telegram)?"""
+    return bool(_on(where).TOPICS)
 
 
 def slack_module(where: str | None = None) -> ModuleType | None:
@@ -289,8 +302,13 @@ def is_dm(channel: str) -> bool:
 
 
 def channels() -> list[Channel]:
-    """[{id, name, member}] channels/groups the hub may offer (member: the bot can post there), every app's, cached."""
-    return [c for t in _transports.values() for c in t.channels()]
+    """[{id, name, member, app}] channels/groups the hub may offer (member: the bot can post there), every app's,
+    cached; app says which, so the hub never guesses it from the id."""
+    return [
+        Channel(id=c['id'], name=c['name'], member=c['member'], app=app)
+        for app, t in _transports.items()
+        for c in t.channels()
+    ]
 
 
 def forget_channels() -> None:

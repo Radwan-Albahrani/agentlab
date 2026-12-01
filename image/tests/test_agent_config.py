@@ -72,6 +72,14 @@ def test_companions_section_names_them_and_is_dropped_without_any(tmp_path, monk
     assert notes.read_text() == 'a\nb\n'
 
 
+def test_the_notes_name_the_companions_the_companion_command_lists(tmp_path, monkeypatch):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    assert agent_config.companion_names() == []  # the watcher hasn't written its list yet
+    (tmp_path / '.agentlab').mkdir()
+    (tmp_path / '.agentlab' / 'companions.json').write_text('[{"name": "helper"}, {"name": "scout", "apps": []}]')
+    assert agent_config.companion_names() == ['helper', 'scout']
+
+
 def test_android_section_is_kept_only_when_enabled(tmp_path, monkeypatch):
     instructions(tmp_path, monkeypatch, 'top\n<!-- android -->\nAndroid\n<!-- /android -->\nend\n')
     agent_config.write_notes('example', str(tmp_path), android=True)

@@ -90,7 +90,7 @@ COPY --chmod=755 agent-git-worktree /usr/local/bin/
 COPY --chmod=755 agent-git /usr/local/lib/agent-shims/git
 COPY --chmod=644 claude-managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chmod=644 profile.sh /etc/profile.d/zz-agent.sh
-COPY --chmod=644 playwright-mcp.json agent-instructions.md load-env.sh tools.sh /etc/agent/
+COPY --chmod=644 playwright-mcp.json agent-instructions.md load-env.sh tools.sh secrets-map.json /etc/agent/
 COPY --chmod=644 supervisord.conf /etc/agent-supervisord.conf
 COPY skills /etc/agent/skills
 COPY accounts /opt/accounts

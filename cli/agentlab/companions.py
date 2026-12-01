@@ -5,7 +5,7 @@ import os
 import shutil
 from collections.abc import Sequence
 
-from . import apply, config, deploy, render
+from . import apply, config, deploy, names, render
 from .config import Cluster
 from .util import Failed, Needs, Plan, need_root, say, stamp
 
@@ -19,7 +19,7 @@ def create(
     policy = cfg['companion_policy']
     if not policy['self_service']:
         raise Needs('agents may not create companions here ([companion_policy] self_service = false): ask an admin')
-    if not config.AGENT_COMPANION.match(name) or name in config.RESERVED:
+    if not names.COMPANION_NAME.match(name) or name in names.RESERVED:
         raise Failed(f'{name!r}: a companion name is 2-30 lowercase letters, digits and dashes')
     if any(c['name'] == name for c in cfg['companions']):
         raise Failed(f'the name {name} is taken; pick another')
