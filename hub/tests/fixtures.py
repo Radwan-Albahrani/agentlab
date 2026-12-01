@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the hub's modules
 from notify.t3schema import Base as T3Base
 from notify.t3schema import Project, Request, Run, Thread
-from store.companion_tables import Base, Decision, Event, Item, Poll, Pull, TaskCard
+from store.companion_tables import Base, Decision, Event, Item, Poll, Pull, TaskCard, ThreadLine
 
 AGENTS = ('admin', 'sara', 'lab')
 OWNER = {'admin': 'admin@example.com', 'sara': 'sara@example.com', 'lab': 'sara@example.com'}
@@ -208,6 +208,39 @@ def ledger_items() -> list[Item]:
     return rows
 
 
+def thread_lines() -> list[ThreadLine]:
+    """t1's thread as it stands in Slack (companion bot/mirror.py): Sara, another app streaming, Scout, an edit, a
+    deletion."""
+    said = [
+        ('1.1', 'Sara', 'person', 'Can you summarise the incident thread for the postmortem?', 'said', [], 280),
+        ('1.2', 'Floos', 'app', 'Pulling the numbers for the outage window…', 'said', [], 270),
+        ('1.3', 'Scout', 'companion', 'On it. I will post the summary here.', 'said', [], 260),
+        ('1.4', 'Sara', 'person', 'Include the timeline too', 'edited', ['timeline.png'], 250),
+        ('1.5', 'Floos', 'app', '', 'deleted', [], 240),
+    ]
+    return [
+        ThreadLine(
+            id=f't1|{ts}',
+            task='t1',
+            at=NOW - ago,
+            data={
+                'ts': ts,
+                'who': who,
+                'kind': kind,
+                'avatar': '',
+                'app': 'slack',
+                'where': '#incidents',
+                'text': text,
+                'files': files,
+                'state': state,
+                'link': f'https://example.slack.com/archives/C0INC/p{ts.replace(".", "")}',
+            },
+            updated=NOW,
+        )
+        for ts, who, kind, text, state, files, ago in said
+    ]
+
+
 def iso(t: float) -> str:
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
 
@@ -223,6 +256,8 @@ def task_cards(slack: str) -> list[TaskCard]:
             **route,
             id='t1',
             title='Draft the release notes',
+            summary='- Sara asked for a postmortem summary of the incident thread\n- Nothing waits on you',
+            copied='3/5',
             kind='task',
             status='waiting',
             waiting='approval',
@@ -353,7 +388,7 @@ def companion_db(path: str) -> None:
         (NOW - 150, 'sent', 'Message to Sara (on your word)', 't2', 'Sara', 'One more step at 09:31, from on-call.', 1),
         (NOW - 100, 'approval', 'Asked you to approve: post the summary in #incidents', 't2', None, 'for Sara', 1),
     ]
-    rows: list[object] = [*task_cards(slack), *ledger_items()]
+    rows: list[object] = [*task_cards(slack), *ledger_items(), *thread_lines()]
     rows += [
         Event(at=at, kind=kind, title=title, task=task, to=to, detail=detail, ok=bool(ok))
         for at, kind, title, task, to, detail, ok in events

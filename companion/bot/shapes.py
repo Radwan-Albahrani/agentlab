@@ -186,6 +186,26 @@ class Copy(TypedDict):
 
 
 @with_config(STRICT)
+class CaseSummary(TypedDict):
+    """A long case, summarized by the quick model (summary.py)."""
+
+    text: str  # Markdown bullets
+    count: int  # messages in the thread when it was written
+    at: float
+
+
+@with_config(STRICT)
+class Clearing(TypedDict):
+    """Old copy threads the companion is deleting, message by message, paced to the app (mirror.clear); resumed after a
+    restart."""
+
+    ch: str
+    heads: list[str]  # each old thread's head, deleted last
+    done: int
+    total: int  # messages to delete when it began, heads included
+
+
+@with_config(STRICT)
 class Mirror(TypedDict):
     """The case's copy of the colleague's thread (mirror.py)."""
 
@@ -193,6 +213,8 @@ class Mirror(TypedDict):
     latest: float  # the newest message's time, so the sweep knows a thread is still alive
     copies: dict[str, Copy]  # by the message's ts
     posted: NotRequired[list[float]]  # when the latest copies were posted: a runaway thread is held
+    total: NotRequired[int]  # messages in the thread at the last sync: the copy is done when all are copied
+    clearing: NotRequired[Clearing]  # an old copy thread being deleted after the case was copied again
 
 
 @with_config(STRICT)
@@ -313,6 +335,7 @@ class Task(TypedDict, total=False):
     source_im: bool
     source_thread: str | None
     mirror: Mirror  # a case's copy of the colleague's thread
+    summary: CaseSummary  # a long case, summarized (summary.py)
 
 
 @with_config(STRICT)

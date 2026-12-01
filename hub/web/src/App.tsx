@@ -1,4 +1,5 @@
 import { Route, Routes } from 'react-router';
+import { AgentLayout } from './app/AgentLayout';
 import { Shell } from './app/Shell';
 import { NotFound } from './app/Screen';
 import { Accounts } from './screens/accounts';
@@ -21,10 +22,12 @@ export function App() {
       <Routes>
         <Route path="/" element={<Overview />} />
         <Route path="/agents" element={<Agents />} />
-        <Route path="/agents/:name" element={<Agent />} />
-        <Route path="/agents/:name/accounts" element={<Accounts />} />
-        <Route path="/agents/:name/onboarding" element={<Onboarding />} />
-        <Route path="/agents/:profile/:name" element={<Companion />} />
+        <Route element={<AgentLayout />}>
+          <Route path="/agents/:name" element={<Agent />} />
+          <Route path="/agents/:name/accounts" element={<Accounts />} />
+          <Route path="/agents/:name/onboarding" element={<Onboarding />} />
+          <Route path="/agents/:profile/:name" element={<Companion />} />
+        </Route>
         <Route path="/manage" element={<Manage />} />
         <Route path="/services" element={<Services />} />
         <Route path="/config" element={<Configs />} />

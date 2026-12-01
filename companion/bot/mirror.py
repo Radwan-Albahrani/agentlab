@@ -16,8 +16,10 @@ import threading
 import time
 from types import ModuleType
 
-from . import attachments, chat, jobs, machine
-from .config import NAME, log
+from tables import LineData, LineKind, LineRow, LineState
+
+from . import attachments, chat, jobs, machine, summary
+from .config import COMP, NAME, log
 from .fsm import ATTACHMENT, COPY
 from .shapes import Attachment, Copy, CopyState, Json, Mirror, Task, ThreadMessage
 from .state import key_of, lock, save, state
@@ -76,6 +78,8 @@ def sweep() -> None:
         m = t.get('mirror')
         if follows(t) and m is not None and (machine.running(t) or now - m['latest'] < ALIVE):
             sync(t)
+        if m is not None and 'clearing' in m and key_of(t) not in _clearing:  # a restart stopped it midway
+            jobs.run_later(clear, t)
 
 
 def sync(task: Task) -> None:
@@ -126,12 +130,101 @@ def _sync(task: Task) -> None:
                 break  # the app refuses: the rest wait for the next sync, so the copies keep the thread's order
         elif not COPY.is_(c['state'], 'deleted') and _settled(c, _sig(msg)):
             _edited(task, here, there, msg, c)
+    with lock:
+        m['total'] = sum(
+            1 for x in msgs if not (m['since'] and float(x['ts']) <= float(m['since'])) and not _skipped(x)
+        )
+    lines = [_line(task, there, msg) for msg in msgs if not _skipped(msg)]
+    COMP.lines(lines)
+    summary.maybe(task, lines, there)
     chat.keep(task['channel'], task['thread_ts'])  # a capped log must not forget what the copy is compared with
     for ts, c in list(m['copies'].items()):
         # only an app that reports deletions can tell "deleted" from "no longer in what we kept" (Telegram's capped log)
         if chat.knows_deletions(task['channel']) and ts not in present and not COPY.is_(c['state'], 'deleted'):
             _deleted(here, c)
     save()
+
+
+def progress(task: Task) -> tuple[int, int]:
+    """(messages copied, messages in the thread) at the last sync; (0, 0) for a task without a mirror."""
+    m = task.get('mirror')
+    if m is None:
+        return 0, 0
+    copied = sum(1 for c in m['copies'].values() if not COPY.is_(c['state'], 'failed'))
+    return copied, max(m.get('total', 0), copied)
+
+
+def _mine(ch: str, head: str) -> list[str]:
+    """The companion's own messages in a copy thread, its head excluded."""
+    return [x['ts'] for x in chat.replies(ch, head) or [] if x['me'] and x['ts'] != head]
+
+
+def start_clearing(task: Task, ch: str, heads: list[str]) -> None:
+    """Delete old copy threads of the case (it was copied again under a new head): recorded in the mirror, so the hub
+    shows how far it got and a restart resumes it (sweep), then run in the background."""
+    total = sum(len(_mine(ch, h)) + 1 for h in heads)
+    with lock:
+        task['mirror']['clearing'] = {'ch': ch, 'heads': heads, 'done': 0, 'total': total}
+    save()
+    jobs.run_later(clear, task)
+
+
+_clearing: set[str] = set()  # tasks whose old copies are being deleted right now
+
+
+def clear(task: Task) -> None:
+    """Delete what the mirror's clearing record names: every message the companion posted in each old thread, then its
+    head, paced to the app's limits (chat.delete), the count saved as it goes. One run per task at a time."""
+    k = key_of(task)
+    with _guard:
+        if k in _clearing:
+            return
+        _clearing.add(k)
+    try:
+        c = task['mirror'].get('clearing')
+        while c and c['heads']:
+            head = c['heads'][0]
+            for ts in _mine(c['ch'], head):
+                chat.delete(c['ch'], ts)
+                with lock:
+                    c['done'] += 1
+                if c['done'] % 25 == 0:
+                    save()
+            chat.delete(c['ch'], head)
+            with lock:
+                c['done'] += 1
+                c['heads'] = c['heads'][1:]
+            save()
+            log('old copy thread deleted:', c['ch'], head)
+        with lock:
+            task['mirror'].pop('clearing', None)
+        save()
+    finally:
+        with _guard:
+            _clearing.discard(k)
+
+
+def _line(task: Task, there: str, msg: ThreadMessage) -> LineRow:
+    """The message as the hub's case shows it: the same conversation as the copy thread, read from the app itself."""
+    sm = _slack()
+    name, avatar = sm.who(_native(msg)) if sm else (_who(msg), chat.avatar(msg['user']) if msg['user'] else '')
+    kind: LineKind = (
+        'companion' if msg['me'] else 'app' if msg['bot'] else 'owner' if chat.is_owner(msg['user']) else 'person'
+    )
+    state: LineState = 'deleted' if msg['deleted'] else 'edited' if msg['edited'] else 'said'
+    data: LineData = {
+        'ts': msg['ts'],
+        'who': name,
+        'kind': kind,
+        'avatar': avatar,
+        'app': chat.app_of(task['channel']),
+        'where': there,
+        'text': '' if msg['deleted'] else chat.readable(msg['raw_text'], task['channel']).strip(),
+        'files': [str(f.get('name') or 'file') for f in msg['files']],
+        'state': state,
+        'link': chat.link(task['channel'], msg['ts']),
+    }
+    return {'id': f'{key_of(task)}|{msg["ts"]}', 'task': key_of(task), 'at': chat.sent_at(msg), 'data': data}
 
 
 def _settled(c: Copy, sig: str) -> bool:

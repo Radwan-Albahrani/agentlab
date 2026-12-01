@@ -20,7 +20,7 @@ def tick() -> None:
         elif ask.get('type') == 'channels':
             jobs.run_later(refresh_channels)
         elif ask.get('type') == 'remirror':
-            jobs.run_later(remirror, str(ask.get('task') or ''))
+            jobs.run_later(remirror, str(ask.get('task') or ''), [str(t) for t in ask.get('older') or []])
         elif ask.get('type') == 'decide':
             jobs.run_later(decide, str(ask.get('decision') or ''), ask.get('approve') is True)
         elif ask.get('type') == 'review':
@@ -34,10 +34,10 @@ def tick() -> None:
             jobs.run_later(start, ask)
 
 
-def remirror(k: str) -> None:
-    """Copy a case's thread again under a new head (the old copy thread is deleted separately)."""
+def remirror(k: str, older: list[str]) -> None:
+    """Copy a case's thread again under a new head; its old copy threads (and `older` ones) are deleted as it goes."""
     task = state['tasks'].get(k)
-    done = cases.rebuild_copy(task) if task else False
+    done = cases.rebuild_copy(task, older) if task else False
     COMP.event('settings', 'Case copied again' if done else 'Case not copied again', detail=k, ok=done)
 
 

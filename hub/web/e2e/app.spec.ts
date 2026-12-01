@@ -146,6 +146,30 @@ test('cases: every message with its state, your private exchange, and what waits
   await expect(cases.getByText('errand', { exact: true })).toBeVisible();
 });
 
+test('cases: the thread as it stands in Slack, people and apps, edits and deletions, the summary on top', async ({ page }) => {
+  await guard(page);
+  await page.goto('/agents/admin/scout#cases');
+  await settled(page);
+  const cases = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Cases' }) });
+  await cases.getByRole('group', { name: 'Show' }).getByRole('button', { name: /^All/ }).click();
+  const closed = cases.locator('[aria-expanded="false"]');
+  for (let n = await closed.count(); n > 0; n--) await closed.first().click();
+  const summary = cases.getByRole('region', { name: 'Summary so far' });
+  await expect(summary).toContainText('postmortem summary of the incident thread');
+  const thread = cases.getByRole('region', { name: 'The conversation in #incidents' });
+  await expect(thread).toContainText('5 messages');
+  await expect(thread.getByRole('link', { name: 'Open in Slack' })).toBeVisible();
+  await expect(thread.getByRole('article', { name: /^Sara at/ }).first()).toContainText('summarise the incident thread');
+  await expect(thread.getByRole('article', { name: /^Floos at/ }).first()).toContainText('APP');
+  await expect(thread).toContainText('Include the timeline too (edited)');
+  await expect(thread).toContainText('timeline.png');
+  await expect(thread).toContainText('This message was deleted.');
+  await expect(cases.getByText(/You ↔ Scout/).first()).toBeVisible();
+  // your DM copy's progress, and a way to make it again
+  await expect(thread.getByRole('status')).toContainText('Copying into your Slack DM · 3 of 5');
+  await expect(thread.getByRole('button', { name: 'Copy again' })).toBeVisible();
+});
+
 test('companion polls: results with voters, and the open ones can be changed (intercepted)', async ({ page }) => {
   await guard(page);
   const sent: Record<string, unknown>[] = [];
@@ -409,6 +433,24 @@ test('tasks: filter by who asked, and Slack links read as links', async ({ page 
   await expect(tasks).not.toContainText('Review example/app#12');
 });
 
+test('a sticky tab bar covers only its own column, never the card beside it', async ({ page }) => {
+  await guard(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/agents/admin/scout');
+  await settled(page);
+  const bar = page.getByRole('tablist', { name: /Scout/ }).locator('xpath=..');
+  const box = await bar.boundingBox();
+  if (!box) throw new Error('the tab bar is not on the page');
+  const beside = await page.evaluate(
+    ([x, y]) => {
+      const e = document.elementFromPoint(x, y);
+      return e ? getComputedStyle(e).position === 'sticky' || !!e.closest('[role="tablist"]') : false;
+    },
+    [box.x - 6, box.y + box.height / 2],
+  );
+  expect(beside).toBe(false);
+});
+
 test('one bar moves between an agent and its companions, and marks where you are', async ({ page }) => {
   await guard(page);
   await page.goto('/agents/admin');
@@ -422,6 +464,11 @@ test('one bar moves between an agent and its companions, and marks where you are
   await expect(here).toContainText('Scout');
   await bar.getByRole('link', { name: /^admin/ }).click();
   await expect(page).toHaveURL(/\/agents\/admin$/);
+  // every page under the agent has the bar, Sign-ins included
+  await bar.getByRole('link', { name: /Sign-ins/ }).click();
+  await expect(page).toHaveURL(/\/agents\/admin\/accounts$/);
+  await expect(here).toContainText('Sign-ins');
+  await expect(bar.getByRole('link', { name: /^Scout/ })).toBeVisible();
 });
 
 test('approvals: decide here instead of in Slack, and the card follows the companion', async ({ page }) => {

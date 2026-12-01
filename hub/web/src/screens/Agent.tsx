@@ -3,7 +3,6 @@ import { useParams } from 'react-router';
 import { useAgent, useNowBoard } from '../api/queries';
 import type { AgentPage, ChatAppId } from '../api/types';
 import { AgentCard, Launch } from '../app/AgentCard';
-import { AgentNav } from '../app/AgentNav';
 import { NowBoard } from '../app/NowBoard';
 import { Screen } from '../app/Screen';
 import { StackBlock } from '../app/stacks';
@@ -55,7 +54,6 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
   const r = d.agent.resources;
   return (
     <>
-      <AgentNav profile={name} />
       <Hero
         profile={name}
         avatar={<Badge name={name} size="xl" />}

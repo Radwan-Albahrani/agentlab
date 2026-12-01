@@ -16,13 +16,13 @@ from sqlalchemy.pool import NullPool
 import cluster
 
 from . import secrets as store_secrets
-from .companion_tables import CARD, Decision, DecisionRow, Event, Item, Poll, Pull, TaskCard
+from .companion_tables import CARD, Decision, DecisionRow, Event, Item, Poll, Pull, TaskCard, ThreadLine
 from .files import read_json, write_json
 
 ROOT = os.environ.get('COMPANIONS_DIR', '/companions')
 LOG_TAIL = 200_000  # bytes
 LIVE_WITHIN = 45  # s
-TASKS_SHOWN, EVENTS_SHOWN, POLLS_SHOWN = 300, 600, 20
+TASKS_SHOWN, EVENTS_SHOWN, POLLS_SHOWN, LINES_SHOWN = 300, 600, 20, 400
 APPS = {'slack': 'Slack', 'telegram': 'Telegram'}
 # Choices that act as the owner (their Slack user token) or need Slack's workspace: errands and team mode
 # (mode), dry run, and "everyone on the team" review requests. Telegram has neither.
@@ -86,7 +86,11 @@ class Task(TypedDict):
     project: str
     route_by: str
     route_why: str
+    summary: str  # a long case, summarized ('' when none)
+    copied: str  # '81/144': messages copied into the case's copy thread
+    clearing: str  # '700/8685': an old copy thread being deleted
     items: list[Record]
+    conversation: list[Record]  # a case's thread as it stands in the chat app (companion ThreadLine)
 
 
 class EventRow(TypedDict):
@@ -148,7 +152,7 @@ def _engine(path: str) -> Engine:
     return create_engine(f'sqlite:///file:{path}?mode=ro&uri=true', poolclass=NullPool, connect_args={'timeout': 3})
 
 
-def _task(row: RowMapping, items: list[Record]) -> Task:
+def _task(row: RowMapping, items: list[Record], conversation: list[Record]) -> Task:
     """A card from the columns the bot's database has: an older bot lacks the newer ones, which read as ''."""
 
     def text(key: str) -> str:
@@ -177,16 +181,34 @@ def _task(row: RowMapping, items: list[Record]) -> Task:
         project=text('project'),
         route_by=text('route_by'),
         route_why=text('route_why'),
+        summary=text('summary'),
+        copied=text('copied'),
+        clearing=text('clearing'),
         items=items,
+        conversation=conversation,
     )
 
 
-def _tasks(s: Session, columns: Collection[str], ledger: bool) -> list[Task]:
-    """The newest cards, each with its ledger items (loaded for all of them in one query)."""
+def _tasks(s: Session, columns: Collection[str], ledger: bool, thread: bool) -> list[Task]:
+    """The newest cards, each with its ledger items and its case's conversation (one query each for all of them)."""
     shown = [c for key, c in TaskCard.__table__.c.items() if key in CARD and key in columns]
     rows = s.execute(select(*shown).order_by(TaskCard.started.desc()).limit(TASKS_SHOWN)).mappings().all()
-    items = _items(s, [str(r['id']) for r in rows]) if ledger else {}
-    return [_task(r, items.get(str(r['id']), [])) for r in rows]
+    ids = [str(r['id']) for r in rows]
+    items = _items(s, ids) if ledger else {}
+    lines = _lines(s, ids) if thread else {}
+    return [_task(r, items.get(str(r['id']), []), lines.get(str(r['id']), [])) for r in rows]
+
+
+def _lines(s: Session, task_ids: Sequence[str]) -> dict[str, list[Record]]:
+    """{task id: its case's thread as it stands in the chat app, oldest first}: the newest LINES_SHOWN of each."""
+    if not task_ids:
+        return {}
+    out: dict[str, list[Record]] = {}
+    for line in s.scalars(
+        select(ThreadLine).where(ThreadLine.task.in_(task_ids)).order_by(ThreadLine.task, ThreadLine.at)
+    ):
+        out.setdefault(line.task, []).append({**(line.data or {}), 'at': line.at})
+    return {k: v[-LINES_SHOWN:] for k, v in out.items()}
 
 
 def _items(s: Session, task_ids: Sequence[str]) -> dict[str, list[Record]]:
@@ -273,7 +295,7 @@ def _read_db(name: str) -> Board:
             tables = set(schema.get_table_names())
             columns = {c['name'] for c in schema.get_columns('tasks')} if 'tasks' in tables else set()
             return Board(
-                _tasks(s, columns, 'items' in tables) if columns else [],
+                _tasks(s, columns, 'items' in tables, 'thread' in tables) if columns else [],
                 _events(s) if 'events' in tables else [],
                 _polls(s) if 'polls' in tables else [],
                 _pulls(s) if 'pulls' in tables else [],
@@ -488,3 +510,10 @@ def poll_change(name: str, poll: str, b: Json) -> None:
     if len(change) == 2:
         raise ValueError('Nothing to change.')
     _drop(name, change)
+
+
+def remirror(name: str, task: str) -> None:
+    """Copy a case's thread into the owner's DM again under a new head; the bot deletes the old copy thread."""
+    if not any(t['id'] == task and t['conversation'] for t in companion(name)['tasks']):
+        raise ValueError('That case has no copy to make again.')
+    _drop(name, {'type': 'remirror', 'task': task, 'at': time.time()})

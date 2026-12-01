@@ -1,9 +1,10 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ReactNode } from 'react';
-import { Link, useLocation } from 'react-router';
+import { Link, Outlet, useLocation, useParams } from 'react-router';
 import { useNav } from '../api/queries';
 import { hueTheme } from '../theme/hues';
 import { colors, radius, space, text } from '../theme/tokens.stylex';
+import { Icon } from '../ui/Icon';
 import { Badge, CompanionAvatar } from '../ui/status';
 
 const styles = stylex.create({
@@ -53,8 +54,18 @@ const styles = stylex.create({
   },
 });
 
-/** The agent and its companions as one row of links, the same on each of their pages: one tap between them. */
-export function AgentNav({ profile }: { profile: string }) {
+/** The agent, its sign-ins and its companions as one row of links, on every page under the agent (AgentLayout). */
+export function AgentLayout() {
+  const { profile, name = '' } = useParams();
+  return (
+    <>
+      <AgentNav profile={profile ?? name} />
+      <Outlet />
+    </>
+  );
+}
+
+function AgentNav({ profile }: { profile: string }) {
   const agent = useNav().data?.agents.find((a) => a.name === profile);
   const companions = agent?.companions ?? [];
   const here = useLocation().pathname.replace(/\/$/, '');
@@ -68,6 +79,10 @@ export function AgentNav({ profile }: { profile: string }) {
         {agent && (
           <span {...stylex.props(styles.dot, agent.up ? styles.live : styles.down)} aria-label={agent.up ? 'running' : 'down'} />
         )}
+      </Item>
+      <Item to={`/agents/${profile}/accounts`} here={here}>
+        <Icon name="key" size={14} />
+        Sign-ins
       </Item>
       {companions.map((c) => (
         <Item key={c.name} to={`/agents/${profile}/${c.name}`} here={here}>

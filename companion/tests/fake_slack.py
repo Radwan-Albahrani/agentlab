@@ -12,7 +12,7 @@ class FakeSlack:
     token = 'xoxb-test'
 
     def __init__(self):
-        self.messages, self.updates, self.uploads = [], [], []
+        self.messages, self.updates, self.uploads, self.deleted = [], [], [], []
         self.sent = []  # messages and uploads, in the order they went
         self.threads = {}  # (channel, root ts) -> its messages, as conversations_replies gives them
 
@@ -33,6 +33,13 @@ class FakeSlack:
             for m in msgs:
                 if ch == kw['channel'] and m['ts'] == kw['ts']:
                     m.update(text=kw.get('text') or '', blocks=kw.get('blocks') or [])
+        return {}
+
+    def chat_delete(self, **kw):
+        self.deleted.append(kw['ts'])
+        for (ch, _), msgs in self.threads.items():
+            if ch == kw['channel']:
+                msgs[:] = [m for m in msgs if m['ts'] != kw['ts']]
         return {}
 
     def files_upload_v2(self, **kw):

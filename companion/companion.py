@@ -65,12 +65,14 @@ from tables import (
     Event,
     Item,
     ItemRow,
+    LineRow,
     Poll,
     PollRow,
     Pull,
     PullRow,
     Stored,
     TaskCard,
+    ThreadLine,
 )
 
 
@@ -113,10 +115,11 @@ class HubAsk(TypedDict, total=False):
     decision: str  # decide: a DecisionRow id
     approve: bool  # decide: the owner's yes or no
     task: str  # remirror: the case's task key
+    older: list[str]  # remirror: older copy threads' heads to delete too (same DM)
 
 
 HUB_ASK: TypeAdapter[HubAsk] = TypeAdapter(HubAsk)
-Row = TypeVar('Row', CardRow, ItemRow, PollRow)
+Row = TypeVar('Row', CardRow, ItemRow, PollRow, LineRow)
 
 
 def engine_for(path: str) -> Engine:
@@ -261,6 +264,16 @@ class Companion:
         with self.session() as s:
             _upsert(s, Item, [{**r, 'updated': now} for r in changed])
         self._remember('item:', changed)
+
+    def lines(self, rows: Sequence[LineRow]) -> None:
+        """Upsert changed thread messages of the cases (bot/mirror.py)."""
+        changed = self._changed('line:', rows)
+        if not changed:
+            return
+        now = time.time()
+        with self.session() as s:
+            _upsert(s, ThreadLine, [{**r, 'updated': now} for r in changed])
+        self._remember('line:', changed)
 
     def polls(self, polls: Sequence[PollRow]) -> None:
         """Upsert changed poll cards: id, task, open and closes as columns, the rest as data."""

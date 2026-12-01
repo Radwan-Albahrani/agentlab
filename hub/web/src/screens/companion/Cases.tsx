@@ -27,6 +27,7 @@ import { Pager } from '../../ui/Pager';
 import { Badge, Pill } from '../../ui/status';
 import { When } from '../../ui/When';
 import { useChatApp } from './chatApp';
+import { CaseSummary, Conversation } from './Conversation';
 import { SlackText } from './parts';
 
 const PAGE = 10;
@@ -106,6 +107,7 @@ const styles = stylex.create({
   foot: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
   route: { display: 'flex', alignItems: 'center', gap: space.xs, color: colors.faint, fontSize: text.sm, minWidth: 0 },
   links: { display: 'flex', justifyContent: 'flex-end', gap: space.sm, flexWrap: 'wrap', marginInlineStart: 'auto' },
+  privateHead: { display: 'flex', alignItems: 'center', gap: space.sm, flexWrap: 'wrap', fontWeight: 600 },
 });
 
 const lastAt = (t: Task) => t.items.at(-1)?.at ?? t.startedAt;
@@ -214,6 +216,40 @@ function Waiting({ t }: { t: Task }) {
   );
 }
 
+/** What the thread doesn't show: your private exchange with the companion about the case, and its decisions (approvals,
+ * edits, logins). Folded under the conversation; open while something waits on you. */
+function Private({ t, who, me }: { t: Task; who: string; me: string }) {
+  const mine = t.items.filter((it) => {
+    const line = lineOf(it, who, me);
+    return !line || line.side === 'private' || it.state === 'silent';
+  });
+  if (!mine.length) return null;
+  const head = (
+    <span {...stylex.props(styles.privateHead)}>
+      <Icon name="key" size={14} />
+      You ↔ {me}
+      <span {...stylex.props(styles.note)}>
+        {plural(mine.length, 'private message or decision', 'private messages and decisions')} · {who} sees none of it
+      </span>
+    </span>
+  );
+  const list = (
+    <div {...stylex.props(styles.convo)}>
+      {mine.map((it) => (
+        <Item key={it.seq} it={it} who={who} me={me} />
+      ))}
+    </div>
+  );
+  return waitingOnYou(t).length ? (
+    <div {...stylex.props(styles.body)}>
+      {head}
+      {list}
+    </div>
+  ) : (
+    <Expandable summary={head}>{list}</Expandable>
+  );
+}
+
 function Case({ t, me }: { t: Task; me: string }) {
   const app = useChatApp();
   const [label, tone] = t.phase ? PHASE_PILL[t.phase] : ['Unknown', 'idle' as const];
@@ -244,12 +280,20 @@ function Case({ t, me }: { t: Task; me: string }) {
       }
     >
       <div {...stylex.props(styles.body)}>
+        <CaseSummary t={t} me={me} />
         <Waiting t={t} />
-        <div {...stylex.props(styles.convo)}>
-          {t.items.map((it) => (
-            <Item key={it.seq} it={it} who={who} me={me} />
-          ))}
-        </div>
+        {t.conversation.length ? (
+          <>
+            <Conversation t={t} />
+            <Private t={t} who={who} me={me} />
+          </>
+        ) : (
+          <div {...stylex.props(styles.convo)}>
+            {t.items.map((it) => (
+              <Item key={it.seq} it={it} who={who} me={me} />
+            ))}
+          </div>
+        )}
         <div {...stylex.props(styles.foot)}>
           {t.route && (
             <span {...stylex.props(styles.route)} title={t.route.why}>

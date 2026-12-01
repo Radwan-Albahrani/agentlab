@@ -421,6 +421,11 @@ def react(channel: str, ts: str, emoji: str, remove: bool = False) -> None:
     _on(channel).react(channel, ts, emoji, remove=remove)
 
 
+def delete(channel: str, ts: str) -> bool:
+    """Delete one of the bot's own messages (paced to the app's limits); False when the app refuses."""
+    return bool(_on(channel).delete(channel, ts))
+
+
 def upload(
     channel: str, thread: str | None, paths: Iterable[str], comment: str | None = None, *, find: bool = False
 ) -> str | None:

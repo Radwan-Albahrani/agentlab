@@ -14,7 +14,7 @@ owner's."""
 
 import os
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Literal
 
 from . import attachments, chat, ledger, machine, mirror, prompts, t3
@@ -86,13 +86,14 @@ def _open_threads(task: Task, ask: str, where: str, card: str | None) -> tuple[D
     return copy, {'ch': dm, 'ts': ts, 'md': md}
 
 
-def rebuild_copy(task: Task) -> bool:
-    """A new copy thread for the case, under a fresh head, with the whole colleague's thread copied in again (the old
-    copy thread is the caller's to delete). False when the case has no head of its own or the app refused it."""
+def rebuild_copy(task: Task, older: Sequence[str] = ()) -> bool:
+    """A new copy thread for the case, under a fresh head, with the whole colleague's thread copied in again; the old
+    copy thread (and `older` ones in the same DM, left from before) is deleted in the background (mirror.clear). False
+    when the case has no head of its own or the app refused the new head (then nothing changed)."""
     c = task.get('case')
     if not c or not c['copy'] or 'md' not in c['copy']:
         return False
-    md = c['copy']['md']
+    md, old = c['copy']['md'], (c['copy']['ch'], c['copy']['ts'])
     ts, _ = chat.start_thread(
         c['copy']['ch'],
         f'📋 {who(task)}',
@@ -107,6 +108,7 @@ def rebuild_copy(task: Task) -> bool:
         mirror.begin(task)
     status(task)
     save()
+    mirror.start_clearing(task, old[0], [old[1], *older])
     mirror.sync(task)
     return True
 
@@ -188,7 +190,10 @@ def status(task: Task) -> None:
     line = _NOTES[phase].format(me=NAME, t=say(), n=f'{n} item{"s" if n != 1 else ""}', talk=talk)
     if link and '{talk}' not in _NOTES[phase]:  # every line says where to talk to the companion
         line += f' · talk to {NAME} in {talk}'
-    chat.update(c['copy']['ch'], c['copy']['ts'], 'case', md=c['copy'].get('md'), note=line)
+    md, s = c['copy'].get('md'), task.get('summary')
+    if md and s:  # a long case: its summary under the ask, so the owner needn't read the whole copy
+        md += f'\n\n**So far** _(summarized at {s["count"]} messages)_\n{s["text"]}'
+    chat.update(c['copy']['ch'], c['copy']['ts'], 'case', md=md, note=line)
 
 
 machine.on_phase(status)

@@ -4,8 +4,10 @@ with who wrote it, where and when; edits and deletions follow; each copy in an e
 import json
 
 import pytest
-from bot import cases, machine, mirror, slack, state, t3, tasks
+from bot import cases, config, machine, mirror, publish, slack, state, summary, t3, tasks
 from conftest import agent_sends, receive, set_settings
+from sqlalchemy import select
+from tables import ThreadLine
 
 SALAH_DM = 'D_U_SALAH'
 
@@ -265,3 +267,72 @@ def test_a_case_can_be_copied_again_under_a_new_head_from_the_first_message(case
     said = json.dumps(copied)
     assert 'trees offset' in said and 'its 1 MW' in said  # the whole thread again, in order, into the new thread
     assert set(case['mirror']['copies']) >= {'60.1', '60.5'}
+
+
+def test_the_hub_gets_the_whole_thread_as_it_stands_edits_and_deletions_too(case, fresh_bot):
+    say(fresh_bot, case, '60.5', 'U_SALAH', 'its 1 MW')
+    say(fresh_bot, case, '60.6', 'U_ALI', 'looks right to me')
+    rows = {r['data']['ts']: r for r in hub_lines(case)}
+    assert rows['60.1']['data']['who'] == 'Salah' and rows['60.1']['data']['kind'] == 'person'
+    assert rows['60.6']['data']['text'] == 'looks right to me' and rows['60.6']['data']['app'] == 'slack'
+    assert rows['60.1']['data']['avatar'] == 'https://img/U_SALAH.png'
+    msg = next(m for m in fresh_bot.threads[(SALAH_DM, '60.1')] if m['ts'] == '60.5')
+    msg.update(text='its 2 MW', edited={'user': 'U_SALAH', 'ts': '61.0'})
+    mirror.sync(case)
+    rows = {r['data']['ts']: r for r in hub_lines(case)}
+    assert (rows['60.5']['data']['text'], rows['60.5']['data']['state']) == ('its 2 MW', 'edited')
+
+
+def hub_lines(task):
+    """The thread rows the hub reads for this case, from the companion's database."""
+
+    with config.COMP.session() as s:
+        return [
+            {'data': r.data, 'at': r.at}
+            for r in s.scalars(select(ThreadLine).where(ThreadLine.task == state.key_of(task)))
+        ]
+
+
+def test_a_long_case_gets_a_summary_on_its_head_and_card(case, fresh_bot, monkeypatch):
+    asked = []
+    monkeypatch.setattr(
+        t3,
+        'triage',
+        lambda prompt: (
+            asked.append(prompt) or {'ok': True, 'result': '- Salah asked about trees\n- Nothing waits on you'}
+        ),
+    )
+    monkeypatch.setattr(summary, 'SUMMARY_AT', 4)
+    for n in range(4):
+        fresh_bot.threads[(SALAH_DM, '60.1')].append({'ts': f'70.{n + 1}', 'user': 'U_SALAH', 'text': f'and {n}?'})
+    mirror.sync(case)
+    assert asked and 'Salah (' in asked[0] and 'and 3?' in asked[0]
+    assert case['summary']['text'].startswith('- Salah asked') and case['summary']['count'] >= 4
+    head = [u for u in fresh_bot.updates if u['ts'] == case['case']['copy']['ts']][-1]
+    assert 'So far' in json.dumps(head) and 'Nothing waits on you' in json.dumps(head)
+    assert publish.card(state.key_of(case), case)['summary'].startswith('- Salah asked')
+    mirror.sync(case)
+    assert len(asked) == 1  # written again only after SUMMARY_EVERY new messages
+
+
+def test_copying_again_deletes_the_old_copy_thread_and_reports_progress(case, fresh_bot):
+    say(fresh_bot, case, '60.5', 'U_SALAH', 'its 1 MW')
+    ch, old = case['case']['copy']['ch'], case['case']['copy']['ts']
+    mine = {m['ts'] for m in fresh_bot.threads[(ch, old)] if m.get('bot_id')} - {old}
+    assert mine
+    assert cases.rebuild_copy(case)
+    assert fresh_bot.deleted[-1] == old and mine <= set(fresh_bot.deleted)  # every copy it posted there, then the head
+    assert 'clearing' not in case['mirror']
+    card = publish.card(state.key_of(case), case)
+    done, total = card['copied'].split('/')
+    assert done == total and int(total) >= 2 and card['clearing'] == ''
+
+
+def test_deleting_an_old_copy_resumes_after_a_restart_and_counts_as_it_goes(case, fresh_bot):
+    say(fresh_bot, case, '60.5', 'U_SALAH', 'its 1 MW')
+    ch, head = case['case']['copy']['ch'], case['case']['copy']['ts']
+    left = {m['ts'] for m in fresh_bot.threads[(ch, head)] if m.get('bot_id')} - {head}
+    case['mirror']['clearing'] = {'ch': ch, 'heads': [head], 'done': 2, 'total': len(left) + 3}  # a restart stopped it
+    mirror.sweep()
+    assert left <= set(fresh_bot.deleted) and fresh_bot.deleted[-1] == head
+    assert 'clearing' not in case['mirror']

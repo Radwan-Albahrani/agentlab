@@ -7,7 +7,8 @@ import { Icon } from './Icon';
 const styles = stylex.create({
   // minWidth 0: on phones the tab list scrolls instead of widening the page
   root: { display: 'grid', gap: space.lg, minWidth: 0 },
-  // its background covers the page gutter too (32px, 16px on phones), so nothing scrolling beneath peeks past it
+  // only as wide as its own column: what scrolls beneath is in that column too, and a wider band would paint over a
+  // column beside it (the companion page's side card)
   bar: {
     minWidth: 0,
     position: 'sticky',
@@ -16,8 +17,6 @@ const styles = stylex.create({
     zIndex: 14,
     paddingBlock: space.sm,
     backgroundColor: colors.bg,
-    boxShadow: { default: `0 0 0 32px ${colors.bg}`, [media.nav]: `0 0 0 16px ${colors.bg}` },
-    clipPath: { default: 'inset(0 -32px)', [media.nav]: 'inset(0 -16px)' },
   },
   list: {
     position: 'relative',

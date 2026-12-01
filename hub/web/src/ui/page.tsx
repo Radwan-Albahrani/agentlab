@@ -6,7 +6,6 @@ import { colors, font, media, radius, space, text } from '../theme/tokens.stylex
 import { Icon } from './Icon';
 import { Card } from './Card';
 import { Num } from './motion';
-import { Badge } from './status';
 
 const pulse = stylex.keyframes({ '50%': { opacity: 0.45 } });
 
@@ -79,19 +78,6 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: space.md,
     flexWrap: 'wrap',
-  },
-  crumb: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.xs,
-    fontSize: text.xs,
-    color: colors.faint,
-  },
-  crumbLink: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.xs,
-    color: { default: colors.muted, ':hover': colors.fg },
   },
   // a cell of a number strip (StatGrid draws the hairlines between cells)
   stat: {
@@ -247,19 +233,6 @@ export function Hero({
       </div>
       {actions && <div {...stylex.props(styles.actions)}>{actions}</div>}
     </header>
-  );
-}
-
-export function Crumb({ profile, here }: { profile: string; here: string }) {
-  return (
-    <div {...stylex.props(hueTheme(profile), styles.crumb)}>
-      <Link {...stylex.props(styles.crumbLink)} to={`/agents/${profile}`}>
-        <Badge name={profile} size="xs" />
-        {profile}
-      </Link>
-      <span>/</span>
-      <span>{here}</span>
-    </div>
   );
 }
 

@@ -297,6 +297,29 @@ export interface Task {
   items: CaseItem[];
   /** Where its T3 chat started and why (companion/bot/projects.py); null from a companion too old to say. */
   route: Route | null;
+  /** '81/144': messages copied into your DM copy of the case; '' outside cases. */
+  copied: string;
+  /** '700/8685': an old copy thread the companion is deleting after the case was copied again; '' when none. */
+  clearing: string;
+  /** A long case, summarized by the agent's quick model ('' until the thread is long enough). */
+  summary: string;
+  /** The case's thread as it stands in its chat app, oldest first: what your copy thread shows ([] outside cases). */
+  conversation: ConversationLine[];
+}
+
+/** One message of a case's thread as it stands in its chat app (companion ThreadLine). */
+export interface ConversationLine {
+  ts: string;
+  who: string;
+  kind: 'person' | 'owner' | 'companion' | 'app';
+  avatar: string;
+  app: ChatAppId;
+  where: string;
+  text: string;
+  files: string[];
+  state: 'said' | 'edited' | 'deleted';
+  link: string;
+  at: number;
 }
 
 export type RouteBy = 'repo' | 'named' | 'channel' | 'thread' | 'topic' | 'default' | 'checkout' | 'earlier';

@@ -33,6 +33,9 @@ def companion(name: str, what: str, b: Json) -> str:
             if b.get('close')
             else f'Saved. {cluster.display_name(name)} updates the poll within seconds.'
         )
+    if what == 'remirror':
+        store.companions.remirror(name, str(b.get('task') or ''))
+        return f'Copying the conversation again. {cluster.display_name(name)} removes the old copy as it goes.'
     if what == 'pulls':
         store.companions.pulls_refresh(name)
         return 'Refreshing.'

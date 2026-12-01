@@ -875,7 +875,7 @@ class Screens(unittest.TestCase):
 
 class CompanionDb(unittest.TestCase):
     def test_a_task_carries_every_card_column(self) -> None:
-        self.assertEqual(set(store.companions.Task.__annotations__) - {'items'}, set(CARD))
+        self.assertEqual(set(store.companions.Task.__annotations__) - {'items', 'conversation'}, set(CARD))
 
     def test_an_older_bot_db_reads_what_it_has(self) -> None:
         folder = f'{ROOT}/companions/old'

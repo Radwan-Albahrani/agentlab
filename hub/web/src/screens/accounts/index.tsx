@@ -7,7 +7,7 @@ import { hueTheme } from '../../theme/hues';
 import { space } from '../../theme/tokens.stylex';
 import { LinkButton } from '../../ui/Button';
 import { StatGrid } from '../../ui/layout';
-import { Crumb, Hero, Section, Stat } from '../../ui/page';
+import { Hero, Section, Stat } from '../../ui/page';
 import { Badge, Pill } from '../../ui/status';
 import { AddConnector, ConnectorGrid, ConnectorTile } from './Connectors';
 import { EnvVars } from './EnvVars';
@@ -44,7 +44,6 @@ function AccountsView({ agent, d }: { agent: string; d: AccountsPage }) {
   const more = d.connectors.length - added.length;
   return (
     <div {...stylex.props(hueTheme(agent), styles.page)}>
-      <Crumb profile={agent} here="Sign-ins & connectors" />
       <Hero
         profile={agent}
         avatar={<Badge name={agent} size="xl" />}

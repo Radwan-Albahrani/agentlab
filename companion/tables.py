@@ -55,6 +55,25 @@ class TaskCard(Base):
     project: Mapped[str] = mapped_column(Text, default='')
     route_by: Mapped[str] = mapped_column(Text, default='')
     route_why: Mapped[str] = mapped_column(Text, default='')
+    # a long case, summarized (bot/summary.py)
+    summary: Mapped[str] = mapped_column(Text, default='', server_default='')
+    # a case's copy thread: '81/144' messages copied; an old one being deleted: '700/8685' ('' when none)
+    copied: Mapped[str] = mapped_column(Text, default='', server_default='')
+    clearing: Mapped[str] = mapped_column(Text, default='', server_default='')
+
+
+class ThreadLine(Base):
+    """One message of a case's thread as it stands in the chat app (bot/mirror.py): the hub's case shows the same
+    conversation as the owner's copy thread, whatever became of each copy."""
+
+    __tablename__ = 'thread'
+    __table_args__ = (Index('thread_task', 'task', 'at'),)
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)  # <task key>|<message ts>
+    task: Mapped[str] = mapped_column(Text)
+    at: Mapped[float] = mapped_column(Float)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    updated: Mapped[float | None] = mapped_column(Float)
 
 
 CARD = tuple(c.key for c in TaskCard.__table__.columns if c.key != 'updated')
@@ -177,6 +196,37 @@ class CardRow(TypedDict):
     project: str
     route_by: str
     route_why: str
+    summary: str
+    copied: str  # '81/144': messages copied into the case's copy thread ('' outside cases)
+    clearing: str  # '700/8685': an old copy thread being deleted ('' when none)
+
+
+LineKind = Literal['person', 'owner', 'companion', 'app']  # who wrote a thread message
+LineState = Literal['said', 'edited', 'deleted']
+
+
+class LineData(TypedDict):
+    """What a thread message shows in the hub (ThreadLine.data)."""
+
+    ts: str
+    who: str
+    kind: LineKind
+    avatar: str  # a picture URL, or ''
+    app: str  # 'slack' | 'telegram'
+    where: str  # '#agentify-demo', 'DM with Leafy'
+    text: str  # Markdown, mentions as @Name
+    files: list[str]  # file names
+    state: LineState
+    link: str  # opens the message in its app, or ''
+
+
+class LineRow(TypedDict):
+    """A thread message as the bot publishes it (bot/mirror.lines)."""
+
+    id: str
+    task: str
+    at: float
+    data: LineData
 
 
 class ItemRow(TypedDict):

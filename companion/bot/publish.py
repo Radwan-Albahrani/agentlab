@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 from tables import CardRow, DecisionRow, TaskStatus
 
-from . import chat, ledger, machine, polls, reviews, t3
+from . import chat, ledger, machine, mirror, polls, reviews, t3
 from .config import COMP, MODES, is_owner, mode
 from .fsm import POLL
 from .shapes import Phase, Task
@@ -91,6 +91,9 @@ def card(k: str, t: Task) -> CardRow:
         'project': t['route']['project'],
         'route_by': t['route']['by'],
         'route_why': t['route']['why'],
+        'summary': t['summary']['text'] if 'summary' in t else '',
+        'copied': _copied(t),
+        'clearing': _clearing(t),
     }
 
 
@@ -137,3 +140,17 @@ def _publish() -> None:
     COMP.polls([polls.card(p) for p in state['polls'].values()])
     COMP.decisions(_decisions())
     COMP.pulls(reviews.rows(card))
+
+
+def _clearing(t: Task) -> str:
+    """'700/8685' while an old copy thread is being deleted (mirror.clear), else ''."""
+    c = t['mirror'].get('clearing') if 'mirror' in t else None
+    return f'{c["done"]}/{c["total"]}' if c else ''
+
+
+def _copied(t: Task) -> str:
+    """'81/144': messages copied into a case's copy thread, of those in the colleague's thread ('' outside cases)."""
+    if 'mirror' not in t:
+        return ''
+    done, total = mirror.progress(t)
+    return f'{done}/{total}'

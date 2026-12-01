@@ -135,6 +135,17 @@ def owner_in_thread(owner: str, guest: str) -> str:
     )
 
 
+def case_summary(owner: str, companion: str, where: str, lines: Sequence[str]) -> str:
+    """For the quick model: a long conversation the owner's assistant had for them, summarized for the owner."""
+    return (
+        f'{owner} asked their assistant {companion} to handle a conversation in {where}. It is long; {owner} will read'
+        ' only your summary. From the transcript below only, write at most 6 short bullet points, plain Markdown, no'
+        ' heading or preamble: what was asked and by whom; what was done or answered; any outcome, file or decision;'
+        f' where it stands now; and anything still waiting on {owner} (say "Nothing waits on you" if nothing does).'
+        ' Name people. No guessing beyond the transcript.\n\nTranscript, oldest first:\n' + '\n'.join(lines)
+    )
+
+
 def side_answer(question: str, record: str) -> str:
     """For the quick model: a side question about a chat, answered from its record only."""
     return (

@@ -43,6 +43,10 @@ const task = (over: Partial<Task>): Task => ({
   caseLink: '',
   items: [],
   route: null,
+  summary: '',
+  copied: '',
+  clearing: '',
+  conversation: [],
   ...over,
 });
 

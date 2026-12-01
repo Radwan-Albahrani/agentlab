@@ -1404,6 +1404,16 @@ def react(channel: str, ts: str, emoji: str, remove: bool = False) -> None:
         )
 
 
+def delete(channel: str, ts: str) -> bool:
+    """Delete one of the bot's own messages; False when Telegram refuses it (it allows deleting for 48 hours)."""
+    try:
+        call('deleteMessage', chat_id=_chat_id(channel), message_id=int(ts))
+        return True
+    except Exception as e:
+        log('not deleted:', channel, ts, str(e)[:120])
+        return False
+
+
 def _kind_of(path: str) -> str:
     mime = mimetypes.guess_type(path)[0] or ''
     ext = os.path.splitext(path)[1].lower()

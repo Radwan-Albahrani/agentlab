@@ -273,13 +273,18 @@ def settle(task: Task) -> bool:
     task['phase'] = p
     task.setdefault('phases', []).append((p, time.time()))
     del task['phases'][:-30]
+    shown(task)
+    save()
+    return True
+
+
+def shown(task: Task) -> None:
+    """What the task shows changed (its phase, or a new case summary): the listeners show it again."""
     for fn in _phase_listeners:
         try:
             fn(task)
         except Exception as e:  # the state stands even if showing it failed
             log('phase listener failed:', e)
-    save()
-    return True
 
 
 @ledger.listen

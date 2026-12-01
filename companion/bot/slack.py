@@ -15,6 +15,7 @@ from typing import Any, TypedDict
 from slack_bolt import Ack, App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 from slack_sdk import WebClient
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import SlackResponse
 
 from .config import AGENT_FILES, DM_LINES, FILES, OWNERS, RECENT, RECENT_DM, log, secret
@@ -458,6 +459,23 @@ def note_only(channel: str, thread_ts: str | None, line: str) -> str | None:
 def react(channel: str, ts: str, emoji: str, remove: bool = False) -> None:
     with contextlib.suppress(Exception):
         (app.client.reactions_remove if remove else app.client.reactions_add)(channel=channel, timestamp=ts, name=emoji)
+
+
+def delete(channel: str, ts: str) -> bool:
+    """Delete one of the bot's own messages, waiting out Slack's rate limit (chat.delete allows ~50 a minute); False
+    when Slack refuses it (gone already counts as deleted)."""
+    for _ in range(10):
+        try:
+            app.client.chat_delete(channel=channel, ts=ts)
+            return True
+        except SlackApiError as e:
+            if e.response.get('error') == 'message_not_found':
+                return True
+            if e.response.get('error') != 'ratelimited':
+                log('not deleted:', channel, ts, e.response.get('error'))
+                return False
+            time.sleep(float(e.response.headers.get('Retry-After', 3)))
+    return False
 
 
 def _uploader() -> WebClient:
