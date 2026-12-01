@@ -2,6 +2,7 @@
 
 import os
 import time
+from typing import Literal
 
 import cluster
 import display
@@ -17,37 +18,37 @@ BARK_PUBLIC = os.environ.get('BARK_PUBLIC', '')  # Bark server address for the p
 DAY = 86400
 
 
-def see(key: str) -> bool:
-    return display.visible(key) and scope.current().sees(key)
-
-
 def shown_profiles() -> list[str]:
-    return [p for p in cluster.ids() if see(f'profile.{p}')]
+    return [p for p in cluster.ids() if scope.shown(f'profile.{p}')]
 
 
 def shown_companions(profile: str | None = None) -> list[Companion]:
+    """The viewer's companions (one agent's, or all) as list screens show them: each read once, without its ledger
+    and threads. A screen reads them once and picks each agent's out."""
     return [
-        c
-        for c in store.companions.all_companions()
-        if see(f'companion.{c["name"]}') and (profile is None or c['profile'] == profile)
+        store.companions.companion(n)
+        for n, p in cluster.companions().items()
+        if (profile is None or p == profile) and scope.shown_companion(n)
     ]
 
 
 def nav() -> Json:
     items = store.watch.containers().get('items') or []
+    profiles, comps = shown_profiles(), shown_companions()
     agents = []
-    for p in shown_profiles():
+    for p in profiles:
         up = any(domains.healthy(r) for r in items if r.get('stack') == f'{domains.AGENT_STACK}{p}')
-        comps = [
+        mine = [
             {
                 'name': c['name'],
                 'display': c['display'],
                 'live': c['state'] == 'live',
                 'waiting': sum(1 for t in c['tasks'] if t['status'] == 'waiting'),
             }
-            for c in shown_companions(p)
+            for c in comps
+            if c['profile'] == p
         ]
-        agents.append({'name': p, 'up': up, 'companions': comps})
+        agents.append({'name': p, 'up': up, 'companions': mine})
     disk, _ = my_disk()
     system = []
     for key, path, label in (
@@ -58,7 +59,7 @@ def nav() -> Json:
         ('secrets', '/secrets', 'Secrets'),
         ('notifications', '/notifications', 'Notifications'),
     ):
-        if not see(f'page.{key}'):
+        if not scope.shown(f'page.{key}'):
             continue
         entry: Json = {'key': key, 'path': path, 'label': label}
         if key == 'services':
@@ -69,10 +70,10 @@ def nav() -> Json:
             entry['note'] = f'{100 * disk["used"] / disk["size"]:.0f}%'
         system.append(entry)
     return {
-        'attention': needs.count(shown_companions()),
+        'attention': needs.count(comps),
         'agents': agents,
-        'colors': {p: a['color'] for p, a in cluster.agents().items() if p in shown_profiles() and a.get('color')},
-        'allAgents': see('page.agents'),
+        'colors': {p: a['color'] for p, a in cluster.agents().items() if p in profiles and a.get('color')},
+        'allAgents': scope.shown('page.agents'),
         'system': system,
         'display': not display.load()['presenting'],
     }
@@ -82,9 +83,13 @@ def overview() -> Json:
     sums = cluster.summaries(shown_profiles())
     comps = shown_companions()
     out: Json = {}
-    if see('overview.tiles'):
+    if scope.shown('overview.tiles'):
         tiles: Json = {
-            'agents': {'online': sum(1 for s in sums.values() if s), 'total': len(sums), 'link': see('page.agents')}
+            'agents': {
+                'online': sum(1 for s in sums.values() if s),
+                'total': len(sums),
+                'link': scope.shown('page.agents'),
+            }
         }
         if comps:
             tiles['companions'] = {
@@ -97,24 +102,24 @@ def overview() -> Json:
         disk, label = my_disk()
         if label:
             tiles['disk'], tiles['diskLabel'] = disk, label
-        if see('agent.resources'):
+        if scope.shown('agent.resources'):
             tiles['memory'] = {
                 'usedMB': sum((s.get('resources') or {}).get('usedMB') or 0 for s in sums.values() if s),
                 'poolMB': cluster.pool_mb(),
             }
         out['tiles'] = tiles
-    if see('overview.needs'):
+    if scope.shown('overview.needs'):
         out['needs'] = needs.needs(sums, comps)
-    if see('overview.activity'):
+    if scope.shown('overview.activity'):
         activity: list[Json] = [
             {**e, 'source': c['name']} for c in comps for e in c['events'][:40] if e.get('kind') != 'live'
         ]
-        if see('page.services'):
+        if scope.shown('page.services'):
             activity += [dict(e, source='server') for e in store.watch.events(None, 40) if e.get('kind') != 'scan']
         out['activity'] = sorted(activity, key=lambda e: e.get('at', 0), reverse=True)[:14]
-    if see('companion.pulls'):
+    if scope.shown('companion.pulls'):
         out['reviews'] = [r for r in (review_summary(c) for c in comps) if r]
-    if see('overview.stacks') and see('page.services'):
+    if scope.shown('overview.stacks') and scope.shown('page.services'):
         groups = domains.by_stack()
         out['stacks'] = {
             'at': store.watch.containers().get('at'),
@@ -131,7 +136,7 @@ def chat_link(p: str) -> str:
 def now() -> Json:
     """How busy each of the viewer's own agents is, as counts read from its T3 database (cheap: the page polls it every
     few seconds). Never what the chats are about, and never someone else's agent, admins included."""
-    if not see('overview.now'):
+    if not scope.shown('overview.now'):
         return {'agents': []}
     mine = [p for p in shown_profiles() if scope.current().owns(p)]
     return {
@@ -141,10 +146,11 @@ def now() -> Json:
 
 
 BUSY = ('queued', 'working', 'waiting', 'paused')  # paused: a usage limit T3 resumes from on its own
+Outcome = Literal['blocking', 'findings', 'clean', 'reviewing', 'failed', 'unreviewed', 'draft']
 
 
-def outcome(p: Json) -> str:
-    """Where a PR stands (the web app's lib/pulls.ts outcomeOf, kept the same)."""
+def outcome(p: Json) -> Outcome:
+    """Where a PR stands, one answer each: the page counts, filters and words its verdict by it (pulls[].outcome)."""
     r = p.get('review')
     if not r:
         return 'draft' if p.get('draft') else 'unreviewed'
@@ -186,7 +192,8 @@ def review_summary(c: Companion) -> Json | None:
     }
 
 
-def agent_card(n: str, s: Json | None) -> Json:
+def agent_card(n: str, s: Json | None, comps: list[Companion]) -> Json:
+    """`comps`: the viewer's companions (shown_companions); the card lists this agent's."""
     if s is None:
         return {'name': n, 'online': False}
     links = cluster.links(n)
@@ -211,10 +218,11 @@ def agent_card(n: str, s: Json | None) -> Json:
                 'apps': [a['id'] for a in c['apps']],
                 'live': c['state'] == 'live',
             }
-            for c in shown_companions(n)
+            for c in comps
+            if c['profile'] == n
         ],
     }
-    if see('agent.resources') and r.get('usedMB') is not None:
+    if scope.shown('agent.resources') and r.get('usedMB') is not None:
         card['resources'] = {
             'usedMB': r['usedMB'],
             'limitMB': r.get('limitMB'),
@@ -226,9 +234,9 @@ def agent_card(n: str, s: Json | None) -> Json:
 
 
 def agents(host: str) -> Json:
-    sums = cluster.summaries(shown_profiles())
-    out: Json = {'agents': [agent_card(n, s) for n, s in sums.items()]}
-    if see('agent.resources'):
+    sums, comps = cluster.summaries(shown_profiles()), shown_companions()
+    out: Json = {'agents': [agent_card(n, s, comps) for n, s in sums.items()]}
+    if scope.shown('agent.resources'):
         out['memory'] = {
             'usedMB': sum((s.get('resources') or {}).get('usedMB') or 0 for s in sums.values() if s),
             'poolMB': cluster.pool_mb(),
@@ -237,13 +245,13 @@ def agents(host: str) -> Json:
 
 
 def agent(host: str, prof: str) -> Json:
-    s = cluster.summary(prof)
+    s, comps = cluster.summary(prof), shown_companions(prof)
     groups = domains.by_stack()
     sids = sorted(
         (sid for sid in groups if domains.domain_of(sid)[0] == prof), key=lambda x: domains.domain_of(x)[1] != 'agent'
     )
     out: Json = {
-        'agent': agent_card(prof, s),
+        'agent': agent_card(prof, s, comps),
         'up': bool(sids) and all(domains.healthy(r) for sid in sids for r in groups[sid]),
         'companions': [
             {
@@ -256,10 +264,10 @@ def agent(host: str, prof: str) -> Json:
                 'working': sum(1 for t in c['tasks'] if t['status'] == 'working'),
                 'waiting': sum(1 for t in c['tasks'] if t['status'] == 'waiting'),
             }
-            for c in shown_companions(prof)
+            for c in comps
         ],
     }
-    if see('agent.containers'):
+    if scope.shown('agent.containers'):
         out['containers'] = [domains.stack(sid, groups[sid]) for sid in sids]
     out['disk'] = store.watch.people().get(cluster.owner(prof)) if cluster.storage_mode() == 'per-person' else None
     out['owner'] = (cluster.agents().get(prof) or {}).get('owner', '')
@@ -269,7 +277,7 @@ def agent(host: str, prof: str) -> Json:
 
 def accounts(host: str, prof: str, page: Json) -> Json:
     """The agent's own Accounts page minus hidden items, plus its browser link."""
-    if not see('agent.env'):
+    if not scope.shown('agent.env'):
         page.pop('env', None)
     page['browserUrl'] = cluster.links(prof)['browser'] if page.get('browserUp') else None
     return page
@@ -318,15 +326,16 @@ def companion_cases(name: str, show: str, limit: int) -> Json:
     f: store.companions.CaseShow = 'you' if show == 'you' else 'open' if show == 'open' else 'all'
     page = store.companions.cases(name, f, limit)
     profile = cluster.companions().get(name, '')
-    return {
-        'counts': page['counts'],
-        'total': page['total'],
-        'cases': [_task_view(t, profile, {}) for t in page['cases']],
-    }
+    cases = []
+    for case in page['cases']:
+        view = _task_view(case, profile, {})
+        view['needsYou'] = view.pop('needs_you')  # the open and needs-you filters' own test, per case
+        cases.append(view)
+    return {'counts': page['counts'], 'total': page['total'], 'cases': cases}
 
 
 def companion(name: str) -> Json:
-    c = store.companions.companion(name)
+    c = store.companions.companion(name, detail=True)
     settings = store.companions.settings(name)
     poll_of = {p['task']: p['id'] for p in c['polls']}
     tasks = [_task_view(t, c['profile'], poll_of) for t in c['tasks']]
@@ -354,23 +363,22 @@ def companion(name: str) -> Json:
             e for e in c['events'] if e.get('kind') in ('sent', 'files') and time.time() - e['at'] < 7 * DAY
         ],
     }
-    if see('companion.delivered'):
+    if scope.shown('companion.delivered'):
         out['delivered'] = [e for e in c['events'] if e.get('kind') in ('sent', 'files')][:100]
-    if see('companion.polls'):
+    if scope.shown('companion.polls'):
         out['polls'] = c['polls']
-    if see('companion.pulls') and hb.get('github'):
+    if scope.shown('companion.pulls') and hb.get('github'):
         by_id = {t['id']: t for t in tasks}
         for p in c['pulls']:
             reviewed = by_id.get((p.get('review') or {}).get('task'))
             if reviewed:
                 p['review'].update(t3=reviewed['t3'], slack=reviewed['slack'])
         me = next((v for f, v in settings if f['key'] == 'github_user'), '') or ''
-        out['pulls'] = {'github': hb['github'], 'me': me, 'items': c['pulls']}
-    if see('companion.approvals') and scope.current().owns(c['profile']):  # theirs to decide; never an admin's view
+        out['pulls'] = {'github': hb['github'], 'me': me, 'items': [dict(p, outcome=outcome(p)) for p in c['pulls']]}
+    if scope.shown('companion.approvals') and scope.current().owns_companion(name):  # theirs; never an admin's view
         out['decisions'] = store.companions.decisions(name)
-    channels = store.companions.channels(name)
-    if see('companion.ask') and channels is not None:
-        out['channels'] = channels
+    if scope.shown('companion.ask') and hb.get('channels') is not None:
+        out['channels'] = hb.get('channels')
     out['health'] = {
         'connected': hb.get('connected'),  # to its chat app
         'workspace': hb.get('workspace') or '',
@@ -378,7 +386,7 @@ def companion(name: str) -> Json:
         'people': len(hb.get('people') or []),
         'agentUp': hb.get('agent_up'),  # reaches the agent's T3 (None: a companion too old to say)
     }
-    if see('companion.settings'):
+    if scope.shown('companion.settings'):
         people = [{'value': p['id'], 'label': p['name'], 'avatar': p.get('avatar', '')} for p in hb.get('people') or []]
         out['settings'] = [
             dict(f, value=v, **({'options': people} if f['type'] in ('people', 'links') else {})) for f, v in settings
@@ -469,7 +477,7 @@ def config(sid: str) -> Json:
     if sid not in {s['id'] for s in store.stacks.stacks()}:
         raise LookupError(sid)
     prof, role = domains.domain_of(sid)
-    if prof and not see(f'profile.{prof}'):
+    if prof and not scope.shown(f'profile.{prof}'):
         raise LookupError(sid)
     return {
         'id': sid,
@@ -487,7 +495,7 @@ def people_disks() -> list[Json]:
     return [
         {'email': email, 'agents': [a for a in ids if a in shown], **(disks.get(email) or {})}
         for email, ids in cluster.owners().items()
-        if see(f'person.{email}') and any(a in shown for a in ids)
+        if scope.shown(f'person.{email}') and any(a in shown for a in ids)
     ]
 
 
@@ -497,7 +505,7 @@ def my_disk() -> tuple[Json | None, str]:
         if scope.current().admin:
             return None, ''
         return store.watch.people().get(scope.current().email), 'Your disk'
-    return (store.watch.usage().get('pool'), 'Server disk') if see('storage.manage') else (None, '')
+    return (store.watch.usage().get('pool'), 'Server disk') if scope.shown('storage.manage') else (None, '')
 
 
 def storage() -> Json:
@@ -506,10 +514,12 @@ def storage() -> Json:
     out: Json = {
         'reported': bool(u),
         'mode': mode,
-        'manage': see('storage.manage'),
-        'pool': u.get('pool') if mode == 'shared' and see('storage.manage') else None,
+        'manage': scope.shown('storage.manage'),
+        'pool': u.get('pool') if mode == 'shared' and scope.shown('storage.manage') else None,
         'people': people_disks() if mode == 'per-person' else [],
-        'events': store.watch.events({'cleanup', 'alert', 'scan', 'restart'}, 30) if see('storage.manage') else [],
+        'events': store.watch.events({'cleanup', 'alert', 'scan', 'restart'}, 30)
+        if scope.shown('storage.manage')
+        else [],
     }
     scan = u.get('scan') or {}
     if scan:
@@ -534,7 +544,7 @@ def storage() -> Json:
                     }
                 )
         out['scan'] = {'at': scan.get('at'), 'took': scan.get('took', 0), 'profiles': profs}
-        if out['pool'] and see('storage.manage'):
+        if out['pool'] and scope.shown('storage.manage'):
             out['scan']['reconcile'] = reconcile(out['pool'], scan)
     return out
 

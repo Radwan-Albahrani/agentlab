@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import type { Pull, ReviewDetail } from '../../api/types';
 import { resumesLabel } from '../../lib/companion';
 import { ago, plural } from '../../lib/format';
-import { outcomeOf, outdated } from '../../lib/pulls';
+import { outdated } from '../../lib/pulls';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { LinkButton } from '../../ui/Button';
 import { Dialog } from '../../ui/Dialog';
@@ -95,7 +95,7 @@ const QA_WORD: Record<string, [string, stylex.StyleXStyles]> = {
 
 function Verdict({ p }: { p: Pull }) {
   const r = p.review;
-  const o = outcomeOf(p);
+  const o = p.outcome;
   const c = r?.counts;
   const [icon, tone, words] =
     o === 'blocking'

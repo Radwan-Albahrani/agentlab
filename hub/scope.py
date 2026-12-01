@@ -4,6 +4,7 @@ import contextvars
 from dataclasses import dataclass
 
 import cluster
+import display
 
 ADMIN_ONLY = {
     'page.manage',
@@ -13,6 +14,8 @@ ADMIN_ONLY = {
     'storage.manage',
     'display',
 }
+# the companion.* keys that are parts of every companion's page, not a companion's name
+COMPANION_PARTS = {part for part, _, _ in display.COMPANION_PARTS}
 
 
 @dataclass(frozen=True)
@@ -32,17 +35,22 @@ class Viewer:
         owner = cluster.companions().get(name)
         return owner is not None and self.sees_agent(owner)
 
+    def owns_companion(self, name: str) -> bool:
+        """It works for them: its decisions are theirs (an admin sees others' companions, but doesn't decide for them)."""
+        return self.owns(cluster.companions().get(name, ''))
+
     def sees_person(self, email: str | None) -> bool:
         return self.admin or (email or '').lower() == self.email
 
     def sees(self, key: str) -> bool:
-        """Whether a display key ('page.services', 'profile.<id>', 'companion.<name>', ...) is in scope."""
+        """Whether a display key ('page.services', 'profile.<id>', 'companion.ask', ...) is in scope. A companion
+        named like a part ('ask') shares its key, so a companion's own scope is sees_companion(name)."""
         if key in ADMIN_ONLY:
             return self.admin
         kind, _, name = key.partition('.')
         if kind == 'profile' and name:
             return self.sees_agent(name)
-        if kind == 'companion' and name in cluster.companions():
+        if kind == 'companion' and name not in COMPANION_PARTS and name in cluster.companions():
             return self.sees_companion(name)
         if kind == 'person':
             return self.sees_person(name)
@@ -68,6 +76,16 @@ def use(viewer: Viewer) -> None:
 
 def current() -> Viewer:
     return _current.get()
+
+
+def shown(key: str) -> bool:
+    """On the page (display settings) and in the viewer's scope: what a screen sends."""
+    return display.visible(key) and current().sees(key)
+
+
+def shown_companion(name: str) -> bool:
+    """A companion on the page and in the viewer's scope, by its name (its key can be a part's: see Viewer.sees)."""
+    return display.visible(f'companion.{name}') and current().sees_companion(name)
 
 
 def person() -> str:

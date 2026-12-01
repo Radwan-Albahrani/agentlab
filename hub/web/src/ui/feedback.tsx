@@ -1,18 +1,10 @@
 import * as stylex from '@stylexjs/stylex';
 import { createToaster, Toast, ToastClose, ToastRegion, ToastTitle } from '@ui-sdk/react/toast';
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { post } from '../api/client';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { FeedbackContext } from '../lib/feedback';
 import { colors, motion, radius, space, text } from '../theme/tokens.stylex';
 import { ConfirmDialog } from './Dialog';
 import { Icon } from './Icon';
-
-interface Feedback {
-  toast: (msg: string, bad?: boolean) => void;
-  confirm: (text: string) => Promise<boolean>;
-}
-
-const Ctx = createContext<Feedback | null>(null);
 
 const fading = ':is([data-starting-style], [data-ending-style])';
 
@@ -112,7 +104,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     setAsk(null);
   };
   return (
-    <Ctx.Provider value={value}>
+    <FeedbackContext.Provider value={value}>
       {children}
       <ConfirmDialog text={ask?.text ?? null} onAnswer={answer} />
       <ToastRegion
@@ -136,33 +128,6 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
           </Toast>
         )}
       </ToastRegion>
-    </Ctx.Provider>
-  );
-}
-
-export function useFeedback(): Feedback {
-  const f = useContext(Ctx);
-  if (!f) throw new Error('useFeedback outside FeedbackProvider');
-  return f;
-}
-
-/** POST with optional confirm, toast the result, refresh all data; resolves true on success. */
-export function useAct() {
-  const { toast, confirm } = useFeedback();
-  const qc = useQueryClient();
-  return useCallback(
-    async (url: string, body: Record<string, unknown> = {}, opts: { confirm?: string | null; quiet?: boolean } = {}) => {
-      if (opts.confirm && !(await confirm(opts.confirm))) return false;
-      try {
-        const msg = await post(url, body);
-        if (!opts.quiet) toast(msg);
-        await qc.invalidateQueries();
-        return true;
-      } catch (e) {
-        toast((e as Error).message, true);
-        return false;
-      }
-    },
-    [toast, confirm, qc],
+    </FeedbackContext.Provider>
   );
 }

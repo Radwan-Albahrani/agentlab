@@ -4,7 +4,7 @@ import type { Channel } from '../../api/types';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { Switch } from '../../ui/controls';
-import { useAct } from '../../ui/feedback';
+import { useAct } from '../../api/useAct';
 import { Section } from '../../ui/page';
 import { TextArea } from '../../ui/inputs';
 import { Picker, type PickItem } from '../../ui/Picker';

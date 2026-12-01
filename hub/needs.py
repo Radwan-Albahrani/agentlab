@@ -5,7 +5,6 @@ from collections.abc import Iterable, Iterator
 from typing import Any, Literal
 
 import cluster
-import display
 import domains
 import scope
 import store
@@ -174,10 +173,6 @@ def _t3_updates(summaries: dict[str, Any]) -> Iterator[Need]:
         )
 
 
-def _shown(about: str) -> bool:
-    return display.visible(about) and scope.current().sees(about)
-
-
 def needs(summaries: dict[str, Any], comps: list[Companion]) -> list[Json]:
     items = [
         *_companions(comps),
@@ -188,7 +183,7 @@ def needs(summaries: dict[str, Any], comps: list[Companion]) -> list[Json]:
         *_accounts(summaries),
         *_t3_updates(summaries),
     ]
-    return sorted((i for about, i in items if _shown(about)), key=lambda i: TONE_ORDER[i['tone']])
+    return sorted((i for about, i in items if scope.shown(about)), key=lambda i: TONE_ORDER[i['tone']])
 
 
 def count(comps: list[Companion]) -> int:
@@ -198,5 +193,5 @@ def count(comps: list[Companion]) -> int:
     usage = store.watch.usage()
     disks = [(usage.get('pool'), 'storage.manage')] if cluster.storage_mode() == 'shared' else []
     disks += [(d, f'person.{email}') for email, d in store.watch.people().items()]
-    full = sum(1 for d, about in disks if d and d['used'] / d['size'] >= 0.8 and _shown(about))
+    full = sum(1 for d, about in disks if d and d['used'] / d['size'] >= 0.8 and scope.shown(about))
     return waiting + down + full

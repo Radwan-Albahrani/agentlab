@@ -227,6 +227,7 @@ const PULL = {
   head: 'abc',
   ci: 'passing',
   review: null,
+  outcome: 'unreviewed',
 };
 
 /** `github: null` stands for a companion without a GitHub App. */
@@ -286,6 +287,7 @@ test('pull requests: mine first, searchable, and Review sends the agent (interce
           at: '',
           counts: { findings: 2, blocking: 1, open: 0, open_blocking: 0, qa: 'fail' },
         },
+        outcome: 'blocking',
       },
     ],
   );

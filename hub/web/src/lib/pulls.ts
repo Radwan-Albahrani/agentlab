@@ -1,21 +1,7 @@
-import type { Pull } from '../api/types';
+import type { Pull, PullOutcome } from '../api/types';
 
 export type PullSort = 'updated' | 'created' | 'smallest' | 'largest';
-/** Where a PR stands, one answer each: what the filter counts and narrows by. */
-export type Outcome = 'blocking' | 'findings' | 'clean' | 'reviewing' | 'failed' | 'unreviewed' | 'draft';
-export type PullFilter = 'all' | Outcome;
-
-const BUSY = new Set(['queued', 'working', 'waiting', 'paused']); // paused: T3 resumes it after the usage limit
-
-export function outcomeOf(p: Pull): Outcome {
-  const r = p.review;
-  if (!r) return p.draft ? 'draft' : 'unreviewed';
-  if (BUSY.has(r.status)) return 'reviewing';
-  if (r.status !== 'done') return 'failed';
-  if (r.counts?.blocking || r.counts?.open_blocking) return 'blocking';
-  if (r.counts && (r.counts.findings || r.counts.open)) return 'findings';
-  return 'clean';
-}
+export type PullFilter = 'all' | PullOutcome;
 
 export const SORTS: { value: PullSort; label: string }[] = [
   { value: 'updated', label: 'Recently updated' },
@@ -55,7 +41,7 @@ export function matches(p: Pull, query: string): boolean {
 }
 
 export function arrange(items: Pull[], query: string, sort: PullSort, filter: PullFilter): Pull[] {
-  const kept = items.filter((p) => matches(p, query) && (filter === 'all' || outcomeOf(p) === filter));
+  const kept = items.filter((p) => matches(p, query) && (filter === 'all' || p.outcome === filter));
   const by: Record<PullSort, (a: Pull, b: Pull) => number> = {
     updated: (a, b) => b.updated.localeCompare(a.updated),
     created: (a, b) => b.created.localeCompare(a.created),

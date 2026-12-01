@@ -4,7 +4,7 @@ import { useCompanionSecrets } from '../../api/queries';
 import type { ChatAppId, Companion } from '../../api/types';
 import { chatApp } from '../../lib/companion';
 import { colors, radius, space, text } from '../../theme/tokens.stylex';
-import { useAct } from '../../ui/feedback';
+import { useAct } from '../../api/useAct';
 import { Button } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
 import { Markdown } from '../../ui/Markdown';

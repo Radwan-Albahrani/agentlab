@@ -18,6 +18,7 @@ const pull = (over: Partial<Pull>): Pull => ({
   head: 'aaa',
   ci: 'passing',
   review: null,
+  outcome: 'unreviewed',
   ...over,
 });
 
@@ -32,11 +33,11 @@ describe('pull requests', () => {
     expect(matches(p, 'repo:app tools')).toBe(true);
   });
 
-  it('filters and sorts', () => {
+  it('filters by the outcome the hub gives each, and sorts', () => {
     const items = [
       pull({ id: 'a', additions: 500, updated: '2026-11-02T09:00:00Z' }),
-      pull({ id: 'b', draft: true, updated: '2026-11-02T11:00:00Z' }),
-      pull({ id: 'c', review: { status: 'done', outcome: '', task: 't', head: 'aaa', at: '' } }),
+      pull({ id: 'b', draft: true, updated: '2026-11-02T11:00:00Z', outcome: 'draft' }),
+      pull({ id: 'c', review: { status: 'done', outcome: '', task: 't', head: 'aaa', at: '' }, outcome: 'clean' }),
     ];
     expect(arrange(items, '', 'updated', 'all').map((p) => p.id)).toEqual(['b', 'c', 'a']);
     expect(arrange(items, '', 'largest', 'all')[0]?.id).toBe('a');

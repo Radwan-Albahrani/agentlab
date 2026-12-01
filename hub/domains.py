@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from typing import Any
 
 import cluster
-import display
+import scope
 import store
 
 AGENT_STACK, COMPANION_STACK = 'agentlab-agent-', 'agentlab-companion-'
@@ -61,7 +61,7 @@ def by_domain(stack_ids: Iterable[str]) -> list[tuple[str | None, list[str]]]:
     out: list[tuple[str | None, list[str]]] = []
     for a in cluster.ids():
         mine = sorted((s for s in stack_ids if domain_of(s)[0] == a), key=lambda s: domain_of(s)[1] != 'agent')
-        if mine and display.visible(f'profile.{a}'):
+        if mine and scope.shown(f'profile.{a}'):
             out.append((a, mine))
     rest = sorted((s for s in stack_ids if not domain_of(s)[0]), key=_rest_order)
     return out + ([(None, rest)] if rest else [])

@@ -5,10 +5,8 @@ import {
   chatApp,
   dayLabel,
   ITEM_PILL,
-  isOpen,
   itemHistory,
   lineOf,
-  needsYou,
   waitingOnYou,
   delivery,
   sentTo,
@@ -53,19 +51,14 @@ const task = (over: Partial<Task>): Task => ({
 const item = (over: Partial<CaseItem>): CaseItem => ({ seq: 1, kind: 'in', state: 'received', at: now, history: [], ...over });
 
 describe('cases', () => {
-  const sara = task({ id: 's', party: 'colleague', requester: 'Sara', phase: 'working' });
-  const waiting = task({
-    id: 'w',
-    party: 'colleague',
-    phase: 'answered',
-    items: [item({ seq: 2, kind: 'approval', state: 'awaiting_owner', action: 'Merge' })],
-  });
-  const errand = task({ id: 'e', party: 'errand', phase: 'answered' });
-
-  it('need you while anything waits on you, whatever the phase says (the hub counts them; the pills read this)', () => {
-    expect([sara, waiting, errand].filter(needsYou).map((t) => t.id)).toEqual(['w']);
-    expect([sara, waiting, errand].filter(isOpen).map((t) => t.id)).toEqual(['s', 'w']);
-    expect(waitingOnYou(waiting)).toHaveLength(1);
+  it('list what waits on you, whatever the phase says (the hub decides which cases need you)', () => {
+    const waiting = task({
+      id: 'w',
+      party: 'colleague',
+      phase: 'answered',
+      items: [item({ seq: 1 }), item({ seq: 2, kind: 'approval', state: 'awaiting_owner', action: 'Merge' })],
+    });
+    expect(waitingOnYou(waiting).map((i) => i.seq)).toEqual([2]);
   });
 
   it('read each message as who to whom, keeping your private exchange apart', () => {

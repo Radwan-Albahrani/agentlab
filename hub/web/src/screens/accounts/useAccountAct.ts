@@ -1,4 +1,4 @@
-import { useAct } from '../../ui/feedback';
+import { useAct } from '../../api/useAct';
 
 export function useAccountAct(agent: string) {
   const act = useAct();

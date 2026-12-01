@@ -17,6 +17,7 @@ import unittest
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from datetime import datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar, get_args
@@ -948,7 +949,8 @@ REVIEW = [
 ]  # fmt: skip
 PULL = [
     'additions', 'author', 'avatar', 'ci', 'created', 'deletions', 'draft', 'head', 'id', 'labels', 'labels.[].color',
-    'labels.[].name', 'number', 'repo', 'review', *(f'review.{k}' for k in REVIEW), 'title', 'updated', 'url',
+    'labels.[].name', 'number', 'outcome', 'repo', 'review', *(f'review.{k}' for k in REVIEW), 'title', 'updated',
+    'url',
 ]  # fmt: skip
 GITHUB = ['github', *(f'github.{k}' for k in ('accounts', 'at', 'bot', 'error', 'ready', 'repos'))]
 PAGE_SHAPE: dict[str, list[str]] = {  # the companion page's key paths (a list's items under '[]')
@@ -994,6 +996,7 @@ class CompanionDb(unittest.TestCase):
             ('TaskStatus', ''): tables.TaskStatus,
             ('RouteBy', ''): tables.RouteBy,
             ('Ci', ''): tables.Ci,
+            ('PullOutcome', ''): screens.Outcome,
             ('Decision', 'kind'): tables.DecisionKind,
             ('Decision', 'state'): tables.DecisionState,
             ('CaseItem', 'kind'): tables.ItemKind,
@@ -1042,7 +1045,7 @@ class CompanionDb(unittest.TestCase):
             con.execute(insert(tasks).values(id='t1', title='An old task', status='done', started='2026-01-01'))
         engine.dispose()
         try:
-            board = store.companions._read_db('old')
+            board = store.companions._read_db('old', detail=True)
         finally:
             os.remove(f'{folder}/companion.db')
         (task,) = board.tasks
@@ -1418,6 +1421,249 @@ class Files(unittest.TestCase):
             job = json.load(f)
         self.assertEqual(set(job), {'id', 'op', 'args', 'by', 'queued'})
         self.assertEqual((job['id'], job['op'], job['by']), (job_id, 'agent.set', 'admin@example.com'))
+
+
+GOLDEN = Path(HERE, 'golden_screens.json')
+ISO = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?')
+# fields added after the golden was taken, by where they sit: each pull's outcome, each case's open and needsYou
+ADDED = {'outcome': '.pulls.items', 'open': '.cases', 'needsYou': '.cases'}
+
+
+def _relative(value: Any, at: str = '') -> Any:
+    """A screen's JSON with times as offsets from the fixtures' NOW (stable run to run) and the added fields out."""
+    if isinstance(value, dict):
+        return {k: _relative(v, f'{at}.{k}') for k, v in value.items() if not (k in ADDED and at.endswith(ADDED[k]))}
+    if isinstance(value, list):
+        return [_relative(v, at) for v in value]
+    if isinstance(value, str) and ISO.fullmatch(value):
+        value = datetime.fromisoformat(value).timestamp()
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value - fixtures.NOW) < 2e6:
+        whole = value == int(value)  # read from a time with whole seconds
+        return f'NOW{value - int(fixtures.NOW) if whole else round(value - fixtures.NOW):+.0f}'
+    return value
+
+
+def _screens() -> dict[str, Any]:
+    """Every list screen and the companion pages, for each kind of viewer."""
+    out: dict[str, Any] = {}
+    for who in ('', 'admin@example.com', 'sara@example.com'):
+        scope.use(scope.of(who) if who else scope.ADMIN)
+        try:
+            views: dict[str, Any] = {
+                'nav': screens.nav,
+                'overview': screens.overview,
+                'agents': lambda: screens.agents(''),
+                **{f'agent.{a}': (lambda a=a: screens.agent('', a)) for a in fixtures.AGENTS},
+            }
+            for c in (fixtures.COMPANION, fixtures.OTHER):
+                if scope.current().sees_companion(c):
+                    views[f'companion.{c}'] = lambda c=c: screens.companion(c)
+                    for show in ('you', 'open', 'all'):
+                        views[f'cases.{c}.{show}'] = lambda c=c, show=show: screens.companion_cases(c, show, 25)
+            out[who or 'local'] = {k: _relative(json.loads(json.dumps(f(), default=str))) for k, f in views.items()}
+        finally:
+            scope.use(scope.ADMIN)
+    return out
+
+
+def _differences(now: Any, was: Any, at: str = '') -> Iterator[str]:
+    """Where two JSON values differ: '<path>: <now> != <was>'."""
+    if isinstance(now, dict) and isinstance(was, dict):
+        for k in sorted(set(now) | set(was)):
+            yield from _differences(now.get(k, '<missing>'), was.get(k, '<missing>'), f'{at}.{k}')
+    elif isinstance(now, list) and isinstance(was, list) and len(now) == len(was):
+        for i, (a, b) in enumerate(zip(now, was, strict=True)):
+            yield from _differences(a, b, f'{at}[{i}]')
+    elif now != was:
+        yield f'{at}: {str(now)[:120]} != {str(was)[:120]}'
+
+
+PRISTINE: dict[str, Any] = {}
+
+
+def setUpModule() -> None:
+    PRISTINE.update(_screens())  # before any test changes the example data
+
+
+class HubReads(unittest.TestCase):
+    """What the hub derives and how it reads companions: pinned so the read path can change under it."""
+
+    def test_screens_are_unchanged(self) -> None:
+        if os.environ.get('HUB_GOLDEN_WRITE'):
+            Path(os.environ['HUB_GOLDEN_WRITE']).write_text(json.dumps(PRISTINE, indent=1, sort_keys=True) + '\n')
+        golden = json.loads(GOLDEN.read_text(encoding='utf-8'))
+        self.assertEqual(list(_differences(PRISTINE, golden)), [])
+
+    def test_a_pulls_outcome(self) -> None:
+        def pull(review: dict[str, Any] | None, draft: bool = False) -> dict[str, Any]:
+            return {'draft': draft, 'review': review}
+
+        def done(**counts: int) -> dict[str, Any]:
+            return {'status': 'done', 'counts': counts or None}
+
+        for p, want in (
+            (pull(None), 'unreviewed'),
+            (pull(None, draft=True), 'draft'),
+            (pull({'status': 'queued'}), 'reviewing'),
+            (pull({'status': 'working'}), 'reviewing'),
+            (pull({'status': 'waiting'}), 'reviewing'),
+            (pull({'status': 'paused'}), 'reviewing'),  # a usage limit: T3 resumes it
+            (pull({'status': 'failed'}), 'failed'),
+            (pull({'status': 'stopped'}), 'failed'),
+            (pull(done()), 'clean'),
+            (pull(done(findings=0, blocking=0, open=0, open_blocking=0)), 'clean'),
+            (pull(done(findings=2)), 'findings'),
+            (pull(done(open=1)), 'findings'),
+            (pull(done(findings=2, blocking=1)), 'blocking'),
+            (pull(done(open=1, open_blocking=1)), 'blocking'),
+            (pull(done(), draft=True), 'clean'),  # reviewed: a draft's review still counts
+        ):
+            with self.subTest(p=p):
+                self.assertEqual(screens.outcome(p), want)
+
+    def _db(self, name: str, rows: list[object]) -> str:
+        """A companion database of `rows` in its own folder (removed after the test)."""
+        folder = f'{ROOT}/companions/{name}'
+        os.makedirs(folder, exist_ok=True)
+        engine = create_engine(f'sqlite:///{folder}/companion.db')
+        tables.Base.metadata.create_all(engine)
+        with Session(engine) as s:
+            s.add_all(rows)
+            s.commit()
+        engine.dispose()
+        self.addCleanup(lambda: Path(folder, 'companion.db').unlink())
+        return folder
+
+    def _card(self, id_: str, at: float, **over: str) -> tables.TaskCard:
+        card = {'title': id_, 'kind': 'task', 'status': 'done', 'party': 'colleague', 'phase': 'answered'}
+        return tables.TaskCard(id=id_, started=fixtures.iso(at), updated=at, **(card | over))
+
+    def test_cases_needing_you_and_open(self) -> None:
+        now = fixtures.NOW
+        item = tables.Item(id='item#1', task='item', seq=1, kind='approval', state='awaiting_owner', at=now, data={})
+        self._db(
+            'casework',
+            [
+                self._card('ask', now - 10, phase='waiting_answer'),  # asked you a question
+                self._card('item', now - 20),  # answered, but an item waits on you
+                self._card('work', now - 30, phase='working'),
+                self._card('fill', now - 40, party='errand', copied='2/5'),  # its DM copy still filling
+                self._card('clear', now - 50, clearing='10/40'),  # an old copy being deleted
+                self._card('copied', now - 60, copied='5/5'),
+                self._card('done', now - 70),
+                self._card('mine', now - 5, party='owner', phase='working'),  # not a case: your own task
+                item,
+            ],
+        )
+        page = store.companions.cases('casework', 'all', 25)
+        self.assertEqual(page['counts'], {'you': 2, 'open': 5, 'all': 7})
+        shown = {f: [t['id'] for t in store.companions.cases('casework', f, 25)['cases']] for f in ('you', 'open')}
+        self.assertEqual(shown, {'you': ['ask', 'item'], 'open': ['ask', 'item', 'work', 'fill', 'clear']})
+        self.assertEqual([t['id'] for t in page['cases']], ['ask', 'item', 'work', 'fill', 'clear', 'copied', 'done'])
+        self.assertEqual(store.companions.cases('casework', 'all', 0)['cases'], [])
+        # each case says which filters have it, as the page marks it
+        rows = {c['id']: (c['open'], c['needsYou']) for c in screens.companion_cases('casework', 'all', 25)['cases']}
+        self.assertEqual({i for i, (o, _) in rows.items() if o}, set(shown['open']))
+        self.assertEqual({i for i, (_, y) in rows.items() if y}, set(shown['you']))
+
+    def test_a_case_beyond_the_newest_cards_can_be_copied_again(self) -> None:
+        now = fixtures.NOW
+        line = tables.ThreadLine(id='old|1.1', task='old', at=now - 5000, data={'ts': '1.1', 'text': 'hi'})
+        newer = [self._card(f'n{i}', now - i) for i in range(store.companions.TASKS_SHOWN)]
+        folder = self._db('window', [self._card('old', now - 4000), line, *newer])
+        store.companions.remirror('window', 'old')  # the Cases tab pages past the companion page's newest cards
+        self.assertEqual(self._asks(folder), [{'type': 'remirror', 'task': 'old'}])
+
+    def test_a_long_thread_shows_its_newest_lines_oldest_first(self) -> None:
+        now, shown = fixtures.NOW, store.companions.LINES_SHOWN
+        lines = [
+            tables.ThreadLine(id=f'long|{i}', task='long', at=now - 1000 + i, data={'ts': str(i)})
+            for i in range(shown + 5)
+        ]
+        self._db('threads', [self._card('long', now), *lines])
+        (case,) = store.companions.cases('threads', 'all', 25)['cases']
+        self.assertEqual([line['ts'] for line in case['conversation']], [str(i) for i in range(5, shown + 5)])
+
+    def test_list_screens_read_each_companion_once(self) -> None:
+        reading = store.companions._reading
+        with mock.patch.object(store.companions, '_reading', side_effect=reading) as opened:
+            for name, render in {
+                'nav': screens.nav,
+                'overview': screens.overview,
+                'agents': lambda: screens.agents(''),
+                'agent': lambda: screens.agent('', 'admin'),
+            }.items():
+                with self.subTest(name):
+                    opened.reset_mock()
+                    render()
+                    read = [c.args[0] for c in opened.call_args_list]
+                    self.assertEqual(sorted(read), sorted(set(read)))
+                    self.assertIn(fixtures.COMPANION, read)
+        as_person('sara@example.com')
+        self.addCleanup(scope.use, scope.ADMIN)
+        with mock.patch.object(store.companions, '_reading', side_effect=reading) as opened:
+            screens.nav()
+        self.assertEqual([c.args[0] for c in opened.call_args_list], [fixtures.OTHER])  # never someone else's
+
+    def test_a_companion_named_like_a_part_of_the_page_breaks_nothing(self) -> None:
+        named = {**cluster.companions(), 'ask': 'admin'}
+        with mock.patch.object(cluster, 'companions', return_value=named):
+            as_person('sara@example.com')
+            self.addCleanup(scope.use, scope.ADMIN)
+            handler, _ = routes.resolve(routes.POST, f'/api/companions/{fixtures.OTHER}/ask')  # her ask box works
+            self.assertIs(handler, routes._companion)
+            for table, path in ((routes.GET, '/api/companions/ask'), (routes.POST, '/api/companions/ask/restart')):
+                with self.subTest(path), self.assertRaises(routes.ForbiddenError):
+                    routes.resolve(table, path)  # and admin's companion "ask" stays admin's
+            self.assertNotIn('ask', json.dumps(screens.nav()['agents']))
+
+    def test_every_route_but_the_shell_needs_a_display_key(self) -> None:
+        open_routes = {p for table in (routes.GET, routes.POST) for p, keys, _ in table if not keys}
+        self.assertEqual(open_routes, {r'/api/nav', r'/api/overview', r'/api/now'})
+
+    def test_only_scope_routes_and_display_decide_what_is_shown(self) -> None:
+        allowed = {'scope.py', 'routes.py', 'display.py'}
+        for path in sorted(Path(HERE).parent.rglob('*.py')):
+            rel = path.relative_to(Path(HERE).parent)
+            if rel.parts[0] in ('tests', 'web') or rel.name in allowed:
+                continue
+            with self.subTest(str(rel)):
+                self.assertNotRegex(path.read_text(encoding='utf-8'), r'display\.visible\(|\.sees\(')
+
+    def _asks(self, folder: str) -> list[dict[str, Any]]:
+        asks = Path(folder, 'asks')
+        out = [json.loads(f.read_text()) for f in sorted(asks.iterdir())] if asks.is_dir() else []
+        for f in asks.iterdir() if asks.is_dir() else ():
+            f.unlink()
+        return [{k: v for k, v in a.items() if k != 'at'} for a in out]
+
+    def test_review_poll_and_copy_again_check_what_they_ask_for(self) -> None:
+        folder = store.companions._folder(fixtures.COMPANION)
+        self._asks(folder)
+        c = fixtures.COMPANION
+        with self.assertRaisesRegex(ValueError, 'not in the list any more'):
+            store.companions.review(c, 'example/app#99')
+        self.assertEqual(store.companions.review(c, 'example/app#13')['number'], 13)
+        with self.assertRaisesRegex(ValueError, 'not open'):
+            store.companions.poll_change(c, 'p9', {'close': True})
+        with self.assertRaisesRegex(ValueError, 'Nothing to change'):
+            store.companions.poll_change(c, 'p1', {})
+        with self.assertRaisesRegex(ValueError, 'in the future'):
+            store.companions.poll_change(c, 'p1', {'closes': time.time() - 60})
+        store.companions.poll_change(c, 'p1', {'multiple': 1, 'close': True})
+        with self.assertRaisesRegex(ValueError, 'no copy to make again'):
+            store.companions.remirror(c, 't2')  # a case without a saved thread
+        with self.assertRaisesRegex(ValueError, 'no copy to make again'):
+            store.companions.remirror(c, 'nope')
+        store.companions.remirror(c, 't1')
+        self.assertEqual(
+            self._asks(folder),
+            [
+                {'type': 'review', 'repo': 'example/app', 'number': 13},
+                {'type': 'poll', 'poll': 'p1', 'multiple': True, 'close': True},
+                {'type': 'remirror', 'task': 't1'},
+            ],
+        )
 
 
 if __name__ == '__main__':

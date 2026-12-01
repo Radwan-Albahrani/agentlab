@@ -10,7 +10,7 @@ import { LinkButton } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Qr } from '../ui/Qr';
 import { Switch } from '../ui/controls';
-import { useAct } from '../ui/feedback';
+import { useAct } from '../api/useAct';
 import { FeedSection } from '../ui/Feed';
 import { Icon } from '../ui/Icon';
 import { SubmitField } from '../ui/inputs';

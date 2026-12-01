@@ -6,7 +6,7 @@ import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { Card, CardBody } from '../../ui/Card';
 import { Disclosure } from '../../ui/controls';
-import { useAct } from '../../ui/feedback';
+import { useAct } from '../../api/useAct';
 import { InlineForm, TextArea, TextInput } from '../../ui/inputs';
 import { Empty, Section } from '../../ui/page';
 import { List, Row } from '../../ui/Row';

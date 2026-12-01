@@ -1,14 +1,13 @@
 import * as stylex from '@stylexjs/stylex';
-import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useReducer, useState } from 'react';
-import { post } from '../../api/client';
+import { useDecide } from '../../api/queries';
 import type { Decision } from '../../api/types';
 import { ago } from '../../lib/format';
 import { Machine } from '../../lib/machine';
 import { useNow } from '../../lib/useNow';
 import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
-import { useFeedback } from '../../ui/feedback';
+import { useFeedback } from '../../lib/feedback';
 import { Icon } from '../../ui/Icon';
 import { Appear } from '../../ui/motion';
 import { Count } from '../../ui/status';
@@ -157,7 +156,7 @@ export function Approvals({ name, display, decisions }: { name: string; display:
 function DecisionCard({ name, display, d }: { name: string; display: string; d: Decision }) {
   const now = useNow(15_000);
   const app = useChatApp();
-  const qc = useQueryClient();
+  const decide = useDecide(name);
   const { toast, confirm } = useFeedback();
   const [phase, dispatch] = useReducer(reduce, d.state, fromServer);
   const [full, setFull] = useState(false);
@@ -182,9 +181,9 @@ function DecisionCard({ name, display, d }: { name: string; display: string; d: 
     setProblem('');
     dispatch({ type: 'move', to: 'sending' });
     try {
-      await post(`/api/companions/${name}/decide`, { id: d.id, approve });
-      dispatch({ type: 'move', to: 'handed' });
-      await qc.invalidateQueries({ queryKey: ['companion', name] });
+      await decide(d.id, approve, () => {
+        dispatch({ type: 'move', to: 'handed' });
+      });
     } catch (e) {
       dispatch({ type: 'move', to: 'failed' });
       setProblem((e as Error).message);

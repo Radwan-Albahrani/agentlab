@@ -1,6 +1,7 @@
 import type { Action } from '../api/types';
 import { Button, LinkButton, type ButtonLook, type Variant } from './Button';
-import { useAct, useFeedback } from './feedback';
+import { useAct } from '../api/useAct';
+import { useFeedback } from '../lib/feedback';
 
 export function ActButton({
   url,

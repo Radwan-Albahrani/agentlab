@@ -7,7 +7,7 @@ import { colors, font, media, motion, radius, space, text } from '../../theme/to
 import { ActButton } from '../../ui/actions';
 import { LinkButton } from '../../ui/Button';
 import { Disclosure, Segments } from '../../ui/controls';
-import { useAct } from '../../ui/feedback';
+import { useAct } from '../../api/useAct';
 import { Icon } from '../../ui/Icon';
 import { TextInput } from '../../ui/inputs';
 import { Spacer } from '../../ui/layout';

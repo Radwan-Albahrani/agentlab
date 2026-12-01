@@ -165,6 +165,20 @@ export const useLogsTail = (name: string | null, since: number) =>
     gcTime: 0,
   });
 
+/** Answers one of a companion's decisions: `sent` runs once the hub has it, then the companion's page refreshes;
+ * rejects with the hub's reason. */
+export function useDecide(name: string) {
+  const qc = useQueryClient();
+  return useCallback(
+    async (id: string, approve: boolean, sent: () => void) => {
+      await post(`/api/companions/${name}/decide`, { id, approve });
+      sent();
+      await qc.invalidateQueries({ queryKey: ['companion', name] });
+    },
+    [qc, name],
+  );
+}
+
 /** Toggles presenting; resolves to whether the Display screen is still reachable. */
 export function useTogglePresenting() {
   const qc = useQueryClient();

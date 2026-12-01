@@ -4,7 +4,7 @@ import { gb } from '../../lib/format';
 import { Button } from '../../ui/Button';
 import { RadioCards } from '../../ui/controls';
 import { Dialog, DialogActions } from '../../ui/Dialog';
-import { useAct } from '../../ui/feedback';
+import { useAct } from '../../api/useAct';
 import { Field, TextInput } from '../../ui/inputs';
 import { Stack } from '../../ui/layout';
 import { Note, Text } from '../../ui/text';

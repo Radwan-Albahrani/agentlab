@@ -11,7 +11,7 @@ import { colors, font, media, radius, space, text } from '../../theme/tokens.sty
 import { Button, LinkButton } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Segments } from '../../ui/controls';
-import { useAct } from '../../ui/feedback';
+import { useAct } from '../../api/useAct';
 import { Icon } from '../../ui/Icon';
 import { SearchInput } from '../../ui/inputs';
 import { Spacer } from '../../ui/layout';

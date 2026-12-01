@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { Link } from 'react-router';
-import type { ReviewSummary } from '../api/types';
-import { FILTERS, type Outcome } from '../lib/pulls';
+import type { PullOutcome, ReviewSummary } from '../api/types';
+import { FILTERS } from '../lib/pulls';
 import { hueTheme } from '../theme/hues';
 import { agent, colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from '../ui/Icon';
@@ -80,7 +80,7 @@ const styles = stylex.create({
 });
 
 const LABEL = new Map(FILTERS.map((f) => [f.value, f.label]));
-const ORDER: Outcome[] = ['blocking', 'findings', 'clean', 'reviewing', 'failed', 'unreviewed', 'draft'];
+const ORDER: PullOutcome[] = ['blocking', 'findings', 'clean', 'reviewing', 'failed', 'unreviewed', 'draft'];
 
 function Item({ r }: { r: ReviewSummary }) {
   const base = `/agents/${r.profile}/${r.name}`;

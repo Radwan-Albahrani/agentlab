@@ -1,17 +1,15 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import { useCompanionCases } from '../../api/queries';
-import type { CaseCounts, CaseItem, ItemState, Task } from '../../api/types';
+import type { Case, CaseCounts, CaseItem, ItemState, Task } from '../../api/types';
 import {
   type CaseFilter,
-  copyBusy,
   fraction,
   ITEM_PILL,
   itemHistory,
   ledgerEvents,
   ledgerLines,
   lineOf,
-  isOpen,
   PHASE_PILL,
   routeLine,
   waitingOnYou,
@@ -270,11 +268,12 @@ function Waiting({ t }: { t: Task }) {
   );
 }
 
-function Case({ t, me }: { t: Task; me: string }) {
+function CaseRow({ t, me }: { t: Case; me: string }) {
   const app = useChatApp();
   const [label, tone] = t.phase ? PHASE_PILL[t.phase] : ['Unknown', 'idle' as const];
   const who = t.requester || 'Someone';
   const waiting = waitingOnYou(t).length;
+  const copying = copyLabel(t);
   const ledger = ledgerLines(t, who, me, app.id);
   // their picture and where it happened, from the saved thread when there is one
   const theirLine = theirs(t).find((l) => l.who === who && l.avatar);
@@ -295,12 +294,12 @@ function Case({ t, me }: { t: Task; me: string }) {
           <div {...stylex.props(styles.side)}>
             <div {...stylex.props(styles.pills)}>
               {waiting > 0 && t.phase !== 'waiting_owner' && <Pill tone="warn">{waiting} for you</Pill>}
-              {copyBusy(t) && (
+              {copying && (
                 <Pill tone="info" dot>
-                  {copyLabel(t)}
+                  {copying}
                 </Pill>
               )}
-              <Pill tone={tone} dot={isOpen(t)}>
+              <Pill tone={tone} dot={t.open}>
                 {label}
               </Pill>
             </div>
@@ -382,7 +381,7 @@ export function Cases({ name, counts, me }: { name: string; counts: CaseCounts; 
       {shown.length ? (
         <div {...stylex.props(styles.list)}>
           {shown.map((t) => (
-            <Case key={t.id} t={t} me={me} />
+            <CaseRow key={t.id} t={t} me={me} />
           ))}
           {left > 0 && (
             <Button
@@ -411,9 +410,10 @@ export function Cases({ name, counts, me }: { name: string; counts: CaseCounts; 
   );
 }
 
-/** 'Copying 40/144' while the DM copy fills, else 'Clearing 149/6710' while an old copy is deleted. */
+/** 'Copying 40/144' while the DM copy fills, else 'Clearing 149/6710' while an old copy is deleted; '' when neither. */
 function copyLabel(t: Task): string {
   const [copied, total] = fraction(t.copied);
   const [cleared, old] = fraction(t.clearing);
-  return total > copied ? `Copying ${copied}/${total}` : `Clearing old copy ${cleared}/${old}`;
+  if (total > copied) return `Copying ${copied}/${total}`;
+  return old ? `Clearing old copy ${cleared}/${old}` : '';
 }

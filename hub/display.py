@@ -8,6 +8,15 @@ from store.files import read_json, write_json
 
 FILE = os.path.join(os.environ.get('NOTIFY_DATA', '/data'), 'display.json')
 INFRA = 'present'
+# (part, label, default) for the companion.<part> keys that are parts of every companion's page
+COMPANION_PARTS = (
+    ('approvals', 'Approvals waiting on you', 'show'),
+    ('ask', 'Ask box (post or poll in a channel)', 'show'),
+    ('polls', 'Polls and who voted', 'show'),
+    ('pulls', 'Pull requests and reviews', 'show'),
+    ('delivered', 'Who received what', 'show'),
+    ('settings', 'Companion settings', INFRA),
+)
 
 
 def items() -> list[tuple[str, str, str, str]]:
@@ -31,14 +40,7 @@ def items() -> list[tuple[str, str, str, str]]:
         ('Companions', f'companion.{n}', f'{cluster.display_name(n)} ({p})', 'show')
         for n, p in cluster.companions().items()
     ]
-    out += [
-        ('Companions', 'companion.approvals', 'Approvals waiting on you', 'show'),
-        ('Companions', 'companion.ask', 'Ask box (post or poll in a channel)', 'show'),
-        ('Companions', 'companion.polls', 'Polls and who voted', 'show'),
-        ('Companions', 'companion.pulls', 'Pull requests and reviews', 'show'),
-        ('Companions', 'companion.delivered', 'Who received what', 'show'),
-        ('Companions', 'companion.settings', 'Companion settings', INFRA),
-    ]
+    out += [('Companions', f'companion.{part}', label, default) for part, label, default in COMPANION_PARTS]
     out += [
         ('System', f'page.{k}', label, INFRA)
         for k, label in (

@@ -236,6 +236,11 @@
           {
             "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
             "message": "Use the wrapper in src/ui/."
+          },
+          {
+            "group": ["@tanstack/react-query"],
+            "allowTypeImports": true,
+            "message": "Queries and mutations are hooks in src/api/ (main.tsx sets up the client)."
           }
         ]
       }
@@ -331,6 +336,15 @@
               {
                 "group": ["**/app", "**/app/*", "**/screens", "**/screens/**"],
                 "message": "src/ui/ wraps the UI SDK for the screens: it never imports them or the app shell."
+              },
+              {
+                "group": ["@tanstack/react-query"],
+                "allowTypeImports": true,
+                "message": "Queries and mutations are hooks in src/api/ (main.tsx sets up the client)."
+              },
+              {
+                "group": ["**/api/client", "**/api/queries", "**/api/useAct"],
+                "message": "src/ui/ shows things and does no IO; ActButton (ui/actions.tsx) alone runs src/api's useAct."
               }
             ]
           }
@@ -338,7 +352,32 @@
       }
     },
     {
-      "files": ["src/lib/**", "src/api/**", "src/theme/**"],
+      "files": ["src/ui/actions.tsx"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/app", "**/app/*", "**/screens", "**/screens/**"],
+                "message": "src/ui/ wraps the UI SDK for the screens: it never imports them or the app shell."
+              },
+              {
+                "group": ["@tanstack/react-query"],
+                "allowTypeImports": true,
+                "message": "Queries and mutations are hooks in src/api/ (main.tsx sets up the client)."
+              },
+              {
+                "group": ["**/api/client", "**/api/queries"],
+                "message": "ActButton runs src/api's useAct, and no other IO: src/ui/ shows things."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/lib/**", "src/theme/**"],
       "rules": {
         "eslint/no-restricted-imports": [
           "error",
@@ -351,6 +390,47 @@
               {
                 "group": ["**/ui", "**/ui/*", "**/app", "**/app/*", "**/screens", "**/screens/**"],
                 "message": "lib, api and theme sit below the UI: they import none of ui, app or screens."
+              },
+              {
+                "group": ["@tanstack/react-query", "**/api/client", "**/api/queries", "**/api/useAct"],
+                "allowTypeImports": true,
+                "message": "lib and theme do no IO: queries and mutations are hooks in src/api/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/api/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
+                "message": "Use the wrapper in src/ui/."
+              },
+              {
+                "group": ["**/ui", "**/ui/*", "**/app", "**/app/*", "**/screens", "**/screens/**"],
+                "message": "lib, api and theme sit below the UI: they import none of ui, app or screens."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/main.tsx"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
+                "message": "Use the wrapper in src/ui/."
               }
             ]
           }

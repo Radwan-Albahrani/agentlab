@@ -6,7 +6,7 @@ import type { Channel, GithubPerson, SettingField, SettingGroup } from '../../ap
 import { ActButton } from '../../ui/actions';
 import { Select } from '../../ui/Select';
 import { Disclosure, RadioCards, Switch } from '../../ui/controls';
-import { useAct } from '../../ui/feedback';
+import { useAct } from '../../api/useAct';
 import { Icon } from '../../ui/Icon';
 import { SubmitField, TextInput } from '../../ui/inputs';
 import { Button } from '../../ui/Button';

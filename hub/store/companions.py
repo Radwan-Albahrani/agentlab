@@ -3,7 +3,8 @@
 import os
 import time
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, suppress
 from functools import cache
 from typing import Any, Literal, NamedTuple, TypedDict, cast
 
@@ -170,6 +171,34 @@ def _engine(path: str) -> Engine:
     return create_engine(f'sqlite:///file:{path}?mode=ro&uri=true', poolclass=NullPool, connect_args={'timeout': 3})
 
 
+class Db(NamedTuple):
+    """An open companion.db and what it has: an older bot lacks newer tables and the tasks table's newer columns."""
+
+    s: Session
+    tables: set[str]
+    columns: set[str]  # the tasks table's
+
+
+@contextmanager
+def _reading(name: str) -> Iterator[Db | None]:
+    """The companion's database for one read, or None when there is none or it can't be opened. A read that fails
+    midway (the bot holds a lock past the timeout) ends the block: the caller's fallback after it follows."""
+    path = os.path.join(_folder(name), 'companion.db')
+    if not os.path.isfile(path):
+        yield None
+        return
+    with Session(_engine(path)) as s:
+        try:
+            schema = inspect(s.connection())
+            tables = set(schema.get_table_names())
+            columns = {c['name'] for c in schema.get_columns('tasks')} if 'tasks' in tables else set()
+        except SQLAlchemyError:
+            yield None
+            return
+        with suppress(SQLAlchemyError):
+            yield Db(s, tables, columns)
+
+
 def _task(row: RowMapping, items: list[Record], conversation: list[Record]) -> Task:
     """A card from the columns the bot's database has: an older bot lacks the newer ones, which read as ''. Task's
     keys are CARD's (test_a_task_carries_every_card_column), all text."""
@@ -178,21 +207,19 @@ def _task(row: RowMapping, items: list[Record], conversation: list[Record]) -> T
 
 
 def _tasks(
-    s: Session,
-    columns: Collection[str],
+    db: Db,
     ledger: bool,
-    thread: bool,
     where: ColumnElement[bool] | None = None,
     limit: int = TASKS_SHOWN,
 ) -> list[Task]:
-    """The newest cards (those `where` picks), each with its ledger items and its case's conversation (one query each
-    for all of them)."""
-    shown = [c for key, c in TaskCard.__table__.c.items() if key in CARD and key in columns]
+    """The newest cards (those `where` picks); with `ledger`, each with its ledger items and its case's conversation
+    (one query each for all of them)."""
+    shown = [c for key, c in TaskCard.__table__.c.items() if key in CARD and key in db.columns]
     q = select(*shown).order_by(TaskCard.started.desc()).limit(limit)
-    rows = s.execute(q if where is None else q.where(where)).mappings().all()
+    rows = db.s.execute(q if where is None else q.where(where)).mappings().all()
     ids = [str(r['id']) for r in rows]
-    items = _items(s, ids) if ledger else {}
-    lines = _lines(s, ids) if thread else {}
+    items = _items(db.s, ids) if ledger and 'items' in db.tables else {}
+    lines = _lines(db.s, ids) if ledger and 'thread' in db.tables else {}
     return [_task(r, items.get(str(r['id']), []), lines.get(str(r['id']), [])) for r in rows]
 
 
@@ -200,12 +227,15 @@ def _lines(s: Session, task_ids: Sequence[str]) -> dict[str, list[Record]]:
     """{task id: its case's thread as it stands in the chat app, oldest first}: the newest LINES_SHOWN of each."""
     if not task_ids:
         return {}
+    newest = func.row_number().over(partition_by=ThreadLine.task, order_by=ThreadLine.at.desc()).label('newest')
+    window = select(ThreadLine.task, ThreadLine.at, ThreadLine.data, newest).where(ThreadLine.task.in_(task_ids))
+    kept = window.subquery()
     out: dict[str, list[Record]] = {}
-    for line in s.scalars(
-        select(ThreadLine).where(ThreadLine.task.in_(task_ids)).order_by(ThreadLine.task, ThreadLine.at)
+    for task, at, data in s.execute(
+        select(kept.c.task, kept.c.at, kept.c.data).where(kept.c.newest <= LINES_SHOWN).order_by(kept.c.task, kept.c.at)
     ):
-        out.setdefault(line.task, []).append({**(line.data or {}), 'at': line.at})
-    return {k: v[-LINES_SHOWN:] for k, v in out.items()}
+        out.setdefault(task, []).append({**(data or {}), 'at': at})
+    return out
 
 
 def _items(s: Session, task_ids: Sequence[str]) -> dict[str, list[Record]]:
@@ -236,21 +266,19 @@ def _polls(s: Session) -> list[Record]:
 
 def _pulls(s: Session) -> list[Record]:
     """Open pull requests, newest activity first."""
-    rows = s.scalars(select(Pull).order_by(Pull.updated.desc()))
-    return [{**p.data, 'id': p.id, 'repo': p.repo, 'number': p.number, 'updated': p.updated} for p in rows]
+    return [_pull_record(p) for p in s.scalars(select(Pull).order_by(Pull.updated.desc()))]
+
+
+def _pull_record(p: Pull) -> Record:
+    return {**p.data, 'id': p.id, 'repo': p.repo, 'number': p.number, 'updated': p.updated}
 
 
 def decisions(name: str) -> list[DecisionRow]:
     """What waits for the owner's yes or no (and how the hub's answers turned out), oldest first; a bot older than
     the table has none."""
-    path = os.path.join(_folder(name), 'companion.db')
-    if not os.path.isfile(path):
-        return []
-    try:
-        with Session(_engine(path)) as s:
-            if 'decisions' not in inspect(s.connection()).get_table_names():
-                return []
-            rows = s.scalars(select(Decision).order_by(Decision.at))
+    with _reading(name) as db:
+        if db and 'decisions' in db.tables:
+            rows = db.s.scalars(select(Decision).order_by(Decision.at))
             out: list[DecisionRow] = [
                 {
                     'id': r.id,
@@ -268,8 +296,7 @@ def decisions(name: str) -> list[DecisionRow]:
                 for r in rows
             ]
             return out
-    except SQLAlchemyError:
-        return []
+    return []
 
 
 def decide(name: str, decision: str, approve: bool) -> DecisionRow:
@@ -281,24 +308,18 @@ def decide(name: str, decision: str, approve: bool) -> DecisionRow:
     return row
 
 
-def _read_db(name: str) -> Board:
-    """The bot's database, newest first; a table an older bot doesn't have yet reads as []."""
-    path = os.path.join(_folder(name), 'companion.db')
-    if not os.path.isfile(path):
-        return Board([], [], [], [])
-    try:
-        with Session(_engine(path)) as s:
-            schema = inspect(s.connection())
-            tables = set(schema.get_table_names())
-            columns = {c['name'] for c in schema.get_columns('tasks')} if 'tasks' in tables else set()
+def _read_db(name: str, detail: bool) -> Board:
+    """The bot's database, newest first (with `detail`, each task's ledger and thread too); a table an older bot
+    doesn't have yet reads as []."""
+    with _reading(name) as db:
+        if db:
             return Board(
-                _tasks(s, columns, 'items' in tables, 'thread' in tables) if columns else [],
-                _events(s) if 'events' in tables else [],
-                _polls(s) if 'polls' in tables else [],
-                _pulls(s) if 'pulls' in tables else [],
+                _tasks(db, detail) if db.columns else [],
+                _events(db.s) if 'events' in db.tables else [],
+                _polls(db.s) if 'polls' in db.tables else [],
+                _pulls(db.s) if 'pulls' in db.tables else [],
             )
-    except SQLAlchemyError:
-        return Board([], [], [], [])
+    return Board([], [], [], [])
 
 
 def status(name: str) -> RunnerStatus:
@@ -324,9 +345,11 @@ def template_update(name: str) -> TemplateUpdate:
     }
 
 
-def companion(name: str) -> Companion:
+def companion(name: str, detail: bool = False) -> Companion:
+    """What the companion's files say. List screens read it without `detail`: its tasks without their ledger items
+    and conversation, the bulk of the database."""
     heartbeat = _heartbeat(name)
-    tasks, events, polls, pulls = _read_db(name)
+    tasks, events, polls, pulls = _read_db(name, detail)
     st = status(name)
     state: State = 'unconfigured' if st.get('state') == 'not configured' else _state(heartbeat)
     owners = cluster.companions()
@@ -347,10 +370,6 @@ def companion(name: str) -> Companion:
         'pulls': pulls,
         'template_update': template_update(name),
     }
-
-
-def all_companions() -> list[Companion]:
-    return [companion(n) for n in cluster.companions()]
 
 
 def url(name: str) -> str:
@@ -464,9 +483,33 @@ def channels_refresh(name: str) -> None:
     _drop(name, {'type': 'channels', 'at': time.time()})
 
 
+def _pull(name: str, pr_id: str) -> Record | None:
+    """One of its listed pull requests, or None."""
+    with _reading(name) as db:
+        if db and 'pulls' in db.tables:
+            p = db.s.get(Pull, pr_id)
+            return _pull_record(p) if p else None
+    return None
+
+
+def _poll_open(name: str, poll: str) -> bool:
+    with _reading(name) as db:
+        if db and 'polls' in db.tables:
+            return db.s.scalar(select(Poll.id).where(Poll.id == poll, Poll.open)) is not None
+    return False
+
+
+def _has_thread(name: str, task: str) -> bool:
+    """The case's thread was saved: there is something to copy again."""
+    with _reading(name) as db:
+        if db and 'thread' in db.tables:
+            return db.s.scalar(select(ThreadLine.id).where(ThreadLine.task == task).limit(1)) is not None
+    return False
+
+
 def review(name: str, pr_id: str) -> Record:
     """Ask the bot to review one of its listed pull requests ("owner/repo#123")."""
-    pr = next((p for p in companion(name)['pulls'] if p['id'] == pr_id), None)
+    pr = _pull(name, pr_id)
     if not pr:
         raise ValueError('That pull request is not in the list any more; refresh it.')
     _drop(name, {'type': 'review', 'repo': pr['repo'], 'number': pr['number'], 'at': time.time()})
@@ -475,7 +518,7 @@ def review(name: str, pr_id: str) -> Record:
 
 def poll_change(name: str, poll: str, b: Json) -> None:
     """Ask the bot to change an open poll: multiple choice, closing time (epoch), or close now."""
-    if poll not in {p['id'] for p in companion(name)['polls'] if p['open']}:
+    if not _poll_open(name, poll):
         raise ValueError('That poll is not open.')
     change: HubAsk = {'type': 'poll', 'poll': poll}
     if 'multiple' in b:
@@ -494,7 +537,7 @@ def poll_change(name: str, poll: str, b: Json) -> None:
 
 def remirror(name: str, task: str) -> None:
     """Copy a case's thread into the owner's DM again under a new head; the bot deletes the old copy thread."""
-    if not any(t['id'] == task and t['conversation'] for t in companion(name)['tasks']):
+    if not _has_thread(name, task):
         raise ValueError('That case has no copy to make again.')
     _drop(name, {'type': 'remirror', 'task': task, 'at': time.time()})
 
@@ -519,30 +562,33 @@ def _case_where(show: CaseShow) -> ColumnElement[bool]:
     return CASES
 
 
+class Case(Task):
+    """A case with where it stands by the filters' own SQL: what the page marks it by."""
+
+    open: bool
+    needs_you: bool
+
+
 class CasePage(TypedDict):
     counts: dict[str, int]  # {'you', 'open', 'all'}: counted in the database
-    cases: list[Task]  # the newest `limit` of the filter
+    cases: list[Case]  # the newest `limit` of the filter
     total: int  # how many the filter has
 
 
 def cases(name: str, show: CaseShow, limit: int) -> CasePage:
     """A page of the companion's cases and the counts of every filter, read with COUNT queries (never every task)."""
-    empty: CasePage = {'counts': {'you': 0, 'open': 0, 'all': 0}, 'cases': [], 'total': 0}
-    path = os.path.join(_folder(name), 'companion.db')
-    if not os.path.isfile(path):
-        return empty
-    try:
-        with Session(_engine(path)) as s:
-            schema = inspect(s.connection())
-            tables = set(schema.get_table_names())
-            columns = {c['name'] for c in schema.get_columns('tasks')} if 'tasks' in tables else set()
-            if not {'party', 'phase', 'copied', 'clearing'} <= columns or 'items' not in tables:
-                return empty  # a companion too old to keep cases this way
+    with _reading(name) as db:
+        if db and {'party', 'phase', 'copied', 'clearing'} <= db.columns and 'items' in db.tables:
             counts = {
-                f: int(s.scalar(select(func.count()).select_from(TaskCard).where(_case_where(f))) or 0)
+                f: int(db.s.scalar(select(func.count()).select_from(TaskCard).where(_case_where(f))) or 0)
                 for f in ('you', 'open', 'all')
             }
-            page = _tasks(s, columns, True, 'thread' in tables, _case_where(show), min(limit, 500)) if limit > 0 else []
-            return {'counts': counts, 'cases': page, 'total': counts[show]}
-    except SQLAlchemyError:
-        return empty
+            page = _tasks(db, True, _case_where(show), min(limit, 500)) if limit > 0 else []
+            # each case's open and needs-you, by the filters' own SQL
+            marks = select(TaskCard.id, _case_where('open'), _case_where('you'))
+            flags = {
+                i: (bool(o), bool(y)) for i, o, y in db.s.execute(marks.where(TaskCard.id.in_([t['id'] for t in page])))
+            }
+            out = [cast(Case, {**t, 'open': flags[t['id']][0], 'needs_you': flags[t['id']][1]}) for t in page]
+            return {'counts': counts, 'cases': out, 'total': counts[show]}
+    return {'counts': {'you': 0, 'open': 0, 'all': 0}, 'cases': [], 'total': 0}  # none, or too old to keep cases

@@ -494,6 +494,8 @@ export interface Pulls {
 }
 
 export type Ci = 'passing' | 'failing' | 'running' | '';
+/** Where a PR stands, one answer each (hub screens.outcome): what the filter counts and narrows by. */
+export type PullOutcome = 'blocking' | 'findings' | 'clean' | 'reviewing' | 'failed' | 'unreviewed' | 'draft';
 
 export interface Pull {
   id: string; // owner/repo#123
@@ -512,6 +514,7 @@ export interface Pull {
   head: string;
   ci: Ci;
   review: PullReview | null;
+  outcome: PullOutcome;
 }
 
 export interface PullReview {
@@ -737,9 +740,15 @@ export interface CaseCounts {
   all: number;
 }
 
+/** A case as the Cases tab lists it, with which filters have it (the hub's own test for each). */
+export interface Case extends Task {
+  open: boolean;
+  needsYou: boolean;
+}
+
 /** A page of a companion's cases (GET /api/companions/:name/cases). */
 export interface CasePage {
   counts: CaseCounts;
   total: number;
-  cases: Task[];
+  cases: Case[];
 }

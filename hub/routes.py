@@ -210,7 +210,9 @@ def resolve(table: list[Route], path: str) -> tuple[Handler, Groups]:
                 k = key.format(*m.groups())
                 if not _known(key, m.groups()) or not display.visible(k):
                     raise NotFoundError
-                if not scope.current().sees(k):
+                # a companion by its name: one named like a part of the page ('ask') is still only its owner's
+                viewer = scope.current()
+                if not (viewer.sees_companion(m[1]) if key == 'companion.{0}' else viewer.sees(k)):
                     raise ForbiddenError
             return handler, m.groups()
     raise NotFoundError

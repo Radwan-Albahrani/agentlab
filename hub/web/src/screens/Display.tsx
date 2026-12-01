@@ -5,7 +5,7 @@ import { Screen } from '../app/Screen';
 import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { Card } from '../ui/Card';
 import { Segments, Switch } from '../ui/controls';
-import { useAct } from '../ui/feedback';
+import { useAct } from '../api/useAct';
 import { Appear } from '../ui/motion';
 import { PageHead, Section } from '../ui/page';
 import { List, Row } from '../ui/Row';

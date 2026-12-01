@@ -4,7 +4,7 @@ import { plural } from '../../lib/format';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { InfoTip } from '../../ui/controls';
-import { useAct } from '../../ui/feedback';
+import { useAct } from '../../api/useAct';
 import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
 import { MoreMenu } from '../../ui/Menu';

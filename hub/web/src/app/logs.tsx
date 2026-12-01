@@ -5,7 +5,7 @@ import { containerLabel } from '../lib/format';
 import { colors, font, radius, space, text } from '../theme/tokens.stylex';
 import { Button } from '../ui/Button';
 import { Dialog, DialogActions } from '../ui/Dialog';
-import { useAct } from '../ui/feedback';
+import { useAct } from '../api/useAct';
 import { Icon } from '../ui/Icon';
 import { Spacer } from '../ui/layout';
 import { When } from '../ui/When';

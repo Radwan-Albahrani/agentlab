@@ -3,7 +3,7 @@ import { useSecretValue } from '../../api/queries';
 import { CopyButton } from '../../ui/actions';
 import { Button } from '../../ui/Button';
 import { Dialog, DialogActions } from '../../ui/Dialog';
-import { useAct } from '../../ui/feedback';
+import { useAct } from '../../api/useAct';
 import { Field, TextArea, TextInput } from '../../ui/inputs';
 import { Spacer } from '../../ui/layout';
 import { Note } from '../../ui/text';
