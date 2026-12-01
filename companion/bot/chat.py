@@ -7,9 +7,11 @@ features reach the Slack transport through slack_module() (None on other apps); 
 Slack-only modules, and slack_mirror.py renders the mirror's copies on Slack.
 
 A transport is a module providing every function this module calls on a transport, with the same signatures, plus the
-constants APP ('Slack' | 'Telegram': the app's name in messages and prompts), ACTS_AS_OWNER, HISTORY and
-KNOWS_DELETIONS. Optional ones (getattr below) fall back as documented. It must not raise from a send (post, update, note_only, react): it logs,
-returns None/False, and keeps the app's reason for last_error(); upload and update_caption raise instead.
+constants APP ('Slack' | 'Telegram': the app's name in messages and prompts), ACTS_AS_OWNER, HISTORY,
+KNOWS_DELETIONS and GONE (the texts of its errors that mean a message is gone, for gone()). Optional ones (getattr
+below) fall back as documented. It must not raise from a send (post, update, note_only, react): it logs, returns
+None/False, and keeps the app's reason for last_error(); upload and update_caption raise instead. A caller that can't
+go on without a send wraps it in must(), which raises RefusedError with that reason.
 
 Ids are opaque strings, whatever the transport:
   channel  a conversation (Slack channel/DM id; Telegram chat id as a string)
@@ -389,6 +391,23 @@ def post(
 def last_error() -> str:
     """Why the last send on this thread of work failed ('' when unknown): the app's own reason where it gives one."""
     return str(getattr(_last, 't', _t).last_error())
+
+
+class RefusedError(RuntimeError):
+    """The app refused a send; the message is its own reason (last_error()), else what was refused."""
+
+
+def must[R](result: R | None, what: str) -> R:
+    """A send's result (post, update, start_thread...), or RefusedError when it failed: for callers that can't go on
+    without it. what: the thing sent ('the card'), named in the error when the app gave no reason."""
+    if not result:
+        raise RefusedError(last_error() or f'{APP} refused {what}')
+    return result
+
+
+def gone(channel: str, why: str) -> bool:
+    """Does `why` (a refusal's text) say the message in `channel` no longer exists, or can't be changed any more?"""
+    return any(marker in why for marker in _on(channel).GONE)
 
 
 def update(

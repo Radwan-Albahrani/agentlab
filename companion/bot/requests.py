@@ -17,7 +17,7 @@ from .text import first_sentence, quote
 slack: Any = chat.slack_module()  # the Slack transport; None on other apps, where nothing here runs
 
 _pending: dict[tuple[str, str], Request] = {}  # conversation -> request being collected
-_known: dict[str, bool] = {}  # cached lookups: channel kinds, members
+_known: dict[str, bool] = {}  # cached lookups: channel kinds, members (answers only, never a failed lookup)
 
 
 def own_dm(ch: str) -> bool:
@@ -48,7 +48,7 @@ def _self_dm(ch: str) -> bool:
             c = slack.owner_client().conversations_info(channel=ch)['channel']
             _known[k] = bool(c.get('is_im')) and c.get('user') == owner_in('slack')
         except Exception:
-            _known[k] = False
+            return False  # not kept: the next call asks again
     return _known[k]
 
 
@@ -62,7 +62,7 @@ def team_member(uid: str) -> bool:
                 u.get('is_bot') or u.get('deleted') or u.get('is_restricted') or u.get('is_ultra_restricted')
             )
         except Exception:
-            _known[k] = False
+            return False  # not kept: the next call asks again
     return _known[k]
 
 

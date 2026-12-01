@@ -26,13 +26,19 @@ class ForbiddenError(Exception):
     pass
 
 
+def _agent(agent: str, path: str, body: Json | None = None) -> Any:
+    """The answer of the agent's Accounts app to a GET (no body) or a POST of `body`. ValueError when it is not
+    reachable: no JSON answer, or a gateway error; a GET's other error statuses too (a POST's carry the agent's why)."""
+    status, out = cluster.call(agent, path, body)
+    if out is None or status == 502 or (body is None and status != 200):
+        raise ValueError(f'{agent} is not reachable right now.')
+    return out
+
+
 def _agent_get(path: str) -> Handler:
 
     def handler(m: Groups, q: Json, host: str) -> Any:
-        status, out = cluster.call(m[0], path)
-        if status != 200 or out is None:
-            raise ValueError(f'{m[0]} is not reachable right now.')
-        return out
+        return _agent(m[0], path)
 
     return handler
 
@@ -47,9 +53,7 @@ def _agent_post(
     """A POST of only `fields` (plus `extra()`) to the agent's Accounts app; answers `done`, else the agent's answer."""
 
     def handler(m: Groups, b: Json, host: str) -> Any:
-        status, out = cluster.call(m[0], path, {**{k: b[k] for k in fields if k in b}, **(extra() if extra else {})})
-        if status == 502 or out is None:
-            raise ValueError(f'{m[0]} is not reachable right now.')
+        out = _agent(m[0], path, {**{k: b[k] for k in fields if k in b}, **(extra() if extra else {})})
         if out.get('ok') is False:
             raise ValueError(out.get('error') or 'That did not work.')
         return done or out
@@ -60,24 +64,19 @@ def _agent_post(
 def _nudges(m: Groups, q: Json, host: str) -> Json:
     """The agent's chats a usage limit stopped and the "continue" each gets (its resumer), each with a link to open
     the chat in the T3 app."""
-    status, out = cluster.call(m[0], '/api/nudges')
-    if status != 200 or out is None:
-        raise ValueError(f'{m[0]} is not reachable right now.')
+    out = _agent(m[0], '/api/nudges')
     return {'nudges': [{**n, 'link': notify.t3.thread_link(m[0], n['thread'])} for n in out.get('nudges') or []]}
 
 
 def _agent_page(m: Groups, q: Json, host: str) -> Json:
-    status, page = cluster.call(m[0], '/api/page')
-    if status != 200 or page is None:
-        raise ValueError(f'{m[0]} is not reachable right now.')
-    return screens.accounts(host, m[0], page)
+    return screens.accounts(host, m[0], _agent(m[0], '/api/page'))
 
 
 def _env_value(m: Groups, q: Json, host: str) -> Any:
-    status, out = cluster.call(m[0], '/api/env/value?k=' + re.sub(r'[^\w]', '', q.get('k', '')))
-    if status != 200 or out is None:
-        raise ValueError('Not available.')
-    return out
+    try:
+        return _agent(m[0], '/api/env/value?k=' + re.sub(r'[^\w]', '', q.get('k', '')))
+    except ValueError:
+        raise ValueError('Not available.') from None
 
 
 def _config(m: Groups, q: Json, host: str) -> Json:
@@ -151,18 +150,14 @@ GET: list[Route] = [
 
 
 def _account_act(m: Groups, b: Json, host: str) -> str:
-    status, out = cluster.call(m[0], '/api/act', b)
-    if status == 502 or out is None:
-        raise ValueError(f'{m[0]} is not reachable right now.')
+    out = _agent(m[0], '/api/act', b)
     if not out.get('ok'):
         raise ValueError(out.get('error') or 'That did not work.')
     return out.get('message') or 'Done.'
 
 
 def _env(m: Groups, b: Json, host: str) -> str:
-    _status, out = cluster.call(m[0], f'/api/env/{m[1]}', b)
-    if out is None:
-        raise ValueError(f'{m[0]} is not reachable right now.')
+    out = _agent(m[0], f'/api/env/{m[1]}', b)
     if not out.get('ok'):
         raise ValueError('; '.join(out.get('errors') or ['Not saved.']))
     return 'Saved.' if m[1] != 'delete' else 'Removed.'

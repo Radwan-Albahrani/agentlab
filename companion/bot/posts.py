@@ -167,7 +167,7 @@ def offer(task: Task, it: Item) -> None:
         md += f'\n\nAsked by **{chat.name(machine.party(task)["user"])}**'
     at, at_thread = cases.owner_place(task)
     edit = bool(post.get('edit'))
-    ts = chat.post(
+    card = chat.post(
         at,
         at_thread,
         'Edit this?' if edit else 'Post this?',
@@ -189,8 +189,7 @@ def offer(task: Task, it: Item) -> None:
         ],
         previews=True,
     )
-    if not ts:
-        raise RuntimeError(chat.last_error() or f'{chat.APP} refused the preview')
+    ts = chat.must(card, 'the preview')
     ledger.move(task, it, 'awaiting_owner', card={'ch': at, 'ts': ts}, md=md)
     what = f'an edit of your message {post["where"]}' if edit else f'a message for {where(post)}'
     COMP.event('approval', f'Asked you to check {what}', task=key_of(task))
@@ -237,12 +236,8 @@ def send(task: Task, it: Item) -> None:
                 dest_id = chat.open_dm(to) if post.get('to') else to
                 places.append((dest_id, None))
                 if post['text']:
-                    sent_ts = chat.post(
-                        dest_id, None, first_sentence(post['text'], 200), md=post['text'], previews=True
-                    )
-                    if not sent_ts:
-                        raise RuntimeError(chat.last_error() or f'{chat.APP} refused the message')
-                    ts = sent_ts
+                    message = first_sentence(post['text'], 200)
+                    ts = chat.must(chat.post(dest_id, None, message, md=post['text'], previews=True), 'the message')
                     at.append((dest_id, ts))
     except Exception as e:
         log('post failed:', e)
@@ -280,8 +275,7 @@ def _apply_edit(task: Task, it: Item, post: Post) -> None:
     """Change a message this task sent, everywhere it went."""
     try:
         for at, ts in post['msgs']:
-            if not chat.update(at, ts, first_sentence(post['text'], 200), md=post['text']):
-                raise RuntimeError(chat.last_error() or f'{chat.APP} refused the edit')
+            chat.must(chat.update(at, ts, first_sentence(post['text'], 200), md=post['text']), 'the edit')
     except Exception as e:
         log('edit failed:', e)
         ledger.move(task, it, 'failed', note=f"couldn't edit the message {post['where']}: {str(e)[:200]}")

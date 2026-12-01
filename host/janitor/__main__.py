@@ -10,6 +10,7 @@ import subprocess
 import time
 
 import cluster
+from watch import store
 
 from janitor.dedupe import dedupe
 
@@ -325,16 +326,8 @@ def main() -> None:
     print('\n'.join(report))
     if DRY:
         return
-    event = {
-        'at': time.time(),
-        'kind': 'cleanup',
-        'ok': True,
-        'title': f'Cleanup freed {freed / 1e9:.1f} GB' if freed >= 5e7 else 'Cleanup: nothing to free',
-        'detail': ' · '.join(report)[:600],
-    }
-    os.makedirs(f'{data}/hub/watch', exist_ok=True)
-    with open(f'{data}/hub/watch/events.jsonl', 'a') as f:
-        f.write(json.dumps(event) + '\n')
+    title = f'Cleanup freed {freed / 1e9:.1f} GB' if freed >= 5e7 else 'Cleanup: nothing to free'
+    store.event('cleanup', title, ' · '.join(report)[:600])
 
 
 if __name__ == '__main__':

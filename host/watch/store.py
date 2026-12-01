@@ -70,7 +70,9 @@ def dump(name: str, data: object) -> None:
 
 
 def event(kind: str, title: str, detail: str = '', ok: bool = True) -> None:
+    """One line of the activity log (events.jsonl), the host's only writer of it (the watcher's and the janitor's)."""
     line = json.dumps({'at': time.time(), 'kind': kind, 'title': title, 'detail': detail, 'ok': ok})
+    os.makedirs(path(), exist_ok=True)
     with open(path('events.jsonl'), 'a') as f:
         f.write(line + '\n')
 

@@ -3,7 +3,6 @@
 import os
 import threading
 import time
-from collections.abc import Callable
 
 from . import (  # noqa: F401  (routing registers the handlers)
     asks,
@@ -20,16 +19,8 @@ from . import (  # noqa: F401  (routing registers the handlers)
     tasks,
 )
 from .config import AGENT, ASKS_POLL, BRIDGE, COMP, DATA, FILES, NAME, OWNER, POLL, log, mode
+from .jobs import guarded
 from .state import lock, save, state
-
-
-def _guarded[*Ts](label: str, fn: Callable[[*Ts], object], *args: *Ts) -> bool:
-    try:
-        fn(*args)
-    except Exception as e:
-        log(f'{label} failed:', type(e).__name__, str(e)[:300])
-        return False
-    return True
 
 
 def poll() -> None:
@@ -37,41 +28,41 @@ def poll() -> None:
         time.sleep(POLL)
         for task in list(state['tasks'].values()):
             with lock:
-                _guarded(f'tick {task.get("thread")}', outbox.tick, task)  # must run before tasks.tick
-                _guarded(f'tick {task.get("thread")}', tasks.tick, task)
+                guarded(f'outbox {task.get("thread")}', outbox.tick, task)  # must run before tasks.tick
+                guarded(f'tick {task.get("thread")}', tasks.tick, task)
         with lock:
-            _guarded('reviews', reviews.tick)
-        _guarded('evidence', reviews.prune_tick)
+            guarded('reviews', reviews.tick)
+        guarded('evidence', reviews.prune_tick)
         with lock:
-            _guarded('polls', polls.tick)
-        _guarded('requests', requests.pending_tick)
-        _guarded('invites', requests.invite_tick)
+            guarded('polls', polls.tick)
+        guarded('requests', requests.pending_tick)
+        guarded('invites', requests.invite_tick)
         with lock:
-            _guarded('drafts', drafts.tick_due)
+            guarded('drafts', drafts.tick_due)
         save()
-        _guarded('publish', publish.tick)
+        guarded('publish', publish.tick)
 
 
 def watch_asks() -> None:
     while True:
         time.sleep(ASKS_POLL)
-        _guarded('asks', asks.tick)
+        guarded('asks', asks.tick)
 
 
 def watch_pulls() -> None:
     """Keep the open PRs fresh on their own, so the hub's list never waits on GitHub (the hub's Refresh still asks)."""
     while True:
-        _guarded('pull requests', asks.refresh_pulls)
+        guarded('pull requests', asks.refresh_pulls)
         time.sleep(reviews.PULLS_EVERY)
 
 
 def watch_mirrors() -> None:
     """Publish every case's conversation for the hub once, then re-sync live cases' copy threads, for any change the
     chat app's events missed (mirror.py)."""
-    _guarded('case conversations', mirror.backfill)
+    guarded('case conversations', mirror.backfill)
     while True:
         time.sleep(mirror.SWEEP_EVERY)
-        _guarded('mirrors', mirror.sweep)
+        guarded('mirrors', mirror.sweep)
 
 
 def _check_setup() -> None:

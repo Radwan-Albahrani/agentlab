@@ -175,19 +175,20 @@ def tick() -> None:
                 note=f'Revision {st["revision"]}: replaced by revision {rev}.',
             )
         head_md, foot, choices = _buttons(key, rev, st, has_video(images))
-        ts = chat.post(
-            dm,
-            st['thread'],
-            'Post or discard this draft',
-            md=head_md,
-            note=foot,
-            buttons=choices,
-            broadcast=bool(st['revision']),
-            note_below=True,
-            previews=True,
+        ts = chat.must(
+            chat.post(
+                dm,
+                st['thread'],
+                'Post or discard this draft',
+                md=head_md,
+                note=foot,
+                buttons=choices,
+                broadcast=bool(st['revision']),
+                note_below=True,
+                previews=True,
+            ),
+            'the draft buttons',
         )
-        if not ts:
-            raise RuntimeError(chat.last_error() or f'{chat.APP} refused the draft buttons')
         st.update({'revision': rev, 'buttons': ts, 'mtime': mtime})
         log('draft preview', key, 'revision', rev)
         save()

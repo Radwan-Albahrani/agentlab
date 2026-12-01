@@ -455,6 +455,30 @@ class Scope(unittest.TestCase):
             cluster.use_host('')
         self.assertEqual(fake_agent.PAIR_BODIES[-1], {'kind': 'browser', 'label': 'x', 'host': 'homebox'})
 
+    def test_the_agent_proxy_says_the_same_for_no_answer_an_error_and_a_refusal(self) -> None:
+        as_person('admin@example.com')
+        unreachable = 'admin is not reachable right now.'
+        cases: list[tuple[Any, str, tuple[str, str, Any]]] = [
+            (routes.GET, '/api/agents/admin/onboarding', (unreachable, unreachable, {'ok': False, 'error': 'nope'})),
+            (routes.GET, '/api/agents/admin/nudges', (unreachable, unreachable, {'nudges': []})),
+            (routes.GET, '/api/agents/admin/accounts', (unreachable, unreachable, None)),
+            (routes.GET, '/api/agents/admin/accounts/env-value', ('Not available.', 'Not available.', None)),
+            (routes.POST, '/api/agents/admin/accounts/act', (unreachable, 'boom', 'nope')),
+            (routes.POST, '/api/agents/admin/accounts/env/set', (unreachable, 'Not saved.', 'Not saved.')),
+            (routes.POST, '/api/agents/admin/onboarding/finish', (unreachable, 'boom', 'nope')),
+        ]
+        answers = ((502, None), (500, {'ok': False, 'error': 'boom'}), (200, {'ok': False, 'error': 'nope'}))
+        for table, path, expected in cases:
+            handler, groups = routes.resolve(table, path)
+            for answer, want in zip(answers, expected, strict=True):
+                with self.subTest(path=path, answer=answer), mock.patch.object(cluster, 'call', return_value=answer):
+                    if isinstance(want, str):
+                        with self.assertRaises(ValueError) as e:
+                            handler(groups, {}, '')
+                        self.assertEqual(str(e.exception), want)
+                    elif want is not None:
+                        self.assertEqual(handler(groups, {}, ''), want)
+
     def test_companion_secret_and_logs(self) -> None:
         as_person('admin@example.com')
         self.assertIn('connected to Slack', screens.companion_logs('scout')['text'])

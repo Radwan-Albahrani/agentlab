@@ -19,6 +19,9 @@ beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = false;
 });
 
+// each agent step waits for the controls to settle: ~1s idle, past the 5s default on a loaded machine
+vi.setConfig({ testTimeout: 20_000 });
+
 // one bridge per file: it has no destroy and remembers what earlier tests removed
 const agent = createAgent();
 const run = (steps: AgentStep[]) => agent.act({ steps });

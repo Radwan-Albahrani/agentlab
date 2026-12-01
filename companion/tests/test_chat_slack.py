@@ -41,7 +41,7 @@ def called_by_chat() -> set[str]:
     """The transport functions chat.py calls."""
     with open(f'{BOT}/chat.py') as f:
         called = set(re.findall(r'\b(?:_t|t|_on\([^()]*\))\.(\w+)', f.read()))
-    return called - {'APP', 'ACTS_AS_OWNER', 'HISTORY', 'KNOWS_DELETIONS'}
+    return called - {'APP', 'ACTS_AS_OWNER', 'HISTORY', 'KNOWS_DELETIONS', 'GONE'}
 
 
 def test_slack_implements_everything_chat_calls():
@@ -82,6 +82,7 @@ def test_telegram_implements_what_chat_calls_with_slacks_parameters():
         if got != want[: len(got)] or not all(has_default for _, _, has_default in extra):
             differ.append((name, got, want))
     assert not differ
+    assert all(isinstance(t.GONE, tuple) and t.GONE for t in (slack, tg))  # each app's own "gone" error texts
     assert chat.APP_IDS == ('slack',)  # the Telegram transport is imported here, not run
 
 

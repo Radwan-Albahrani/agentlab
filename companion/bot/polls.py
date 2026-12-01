@@ -115,9 +115,7 @@ def _show(poll: Poll) -> str | None:
         chat.update(poll['channel'], poll['ts'], poll['question'], md=_md(poll), note=note, buttons=buttons or None)
         return poll['ts']
     ts = chat.post(poll['channel'], None, poll['question'], md=_md(poll), note=note, buttons=buttons or None)
-    if not ts:
-        raise RuntimeError(chat.last_error() or f'{chat.APP} refused the poll')
-    return ts
+    return chat.must(ts, 'the poll')
 
 
 def start(post: Post, task_key: str) -> Poll:

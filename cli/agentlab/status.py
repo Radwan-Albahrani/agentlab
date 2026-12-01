@@ -1,5 +1,4 @@
 import json
-import os
 from typing import NotRequired, TypedDict
 
 from . import deploy, disks, privileges, template, update
@@ -78,28 +77,24 @@ def collect(cfg: Cluster) -> Status:
     mem = _memory([x['container'] for x in agents if x['state'] == 'running'])
     for x in agents:
         x['memory'] = mem.get(x['container'][:12], '')
-    paths = {a['id']: a['path'] for a in cfg['agents']}
     companions: list[CompanionStatus] = [
         {
             'name': c['name'],
             'agent': c['agent'],
             **_state(cfg, f'agentlab-companion-{c["name"]}', 'companion'),
-            **_own_status(paths.get(c['agent']), c['name']),
+            **_own(template.status(cfg, c)),
         }
         for c in cfg['companions']
     ]
     return {'core': core, 'agents': agents, 'companions': companions}
 
 
-def _own_status(path: str | None, name: str) -> OwnStatus:
-    """The companion's status.json; an exited container that isn't configured yet is waiting, not broken."""
-    try:  # an agent-owned file: never follow a symlink there as root
-        fd = os.open(f'{path}/workspace/.companion/{name}/status.json', os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd) as f:
-            own = json.load(f)
-    except (OSError, ValueError, TypeError):
+def _own(status_json: Json | None) -> OwnStatus:
+    """What status shows of the companion's own status.json (an exited container that isn't configured yet is
+    waiting, not broken); nothing when it is unreadable."""
+    if status_json is None:
         return {}
-    return {'status': own.get('state', ''), 'error': own.get('error') or ''}
+    return {'status': status_json.get('state', ''), 'error': status_json.get('error') or ''}
 
 
 def _state_of(cfg: Cluster, service: str) -> str:

@@ -107,6 +107,21 @@ class ArchCheck(unittest.TestCase):
         self.fails(r'hub/notify/t3.py: creationSource\|relationshipToParent belongs only in')
         self.fails(r'companion/bot/t3.py: fromisoformat belongs only in')
 
+    def test_failure_handling_outside_its_owner_fails(self):
+        self.append(
+            'companion/bot/polls.py',
+            '\n\ndef late(ts, uid):\n    if not ts:\n        raise RuntimeError(chat.last_error())\n'
+            "    if 'ratelimited' in str(ts):\n        threading.Thread(target=print(ts)).start()\n"
+            '    try:\n        pass\n    except Exception:\n        _seen[uid] = False\n',
+        )
+        self.append('hub/routes.py', "\n\ndef late():\n    return cluster.call('a', '/api/b')\n")
+        self.append('host/janitor/__main__.py', "\n\ndef late():\n    open('events.jsonl', 'a')\n")
+        for rule in ('raise', 'ratelimited', 'threading', 'except', 'print'):
+            with self.subTest(rule):
+                self.fails(rf'companion/bot/polls.py: .*{rule}.* belongs only in')
+        self.fails(r'hub/routes.py: .*cluster.* belongs only in')
+        self.fails(r'host/janitor/__main__.py: .*events.* belongs only in')
+
 
 if __name__ == '__main__':
     unittest.main()

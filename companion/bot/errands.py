@@ -18,10 +18,7 @@ slack: Any = chat.slack_module()  # the Slack transport (errands only); None on 
 
 def _card(ch: str, thread: str | None, text: str, md: str, note: str, buttons: list[Button]) -> str:
     """Post a card for the owner; its ts. Raises when the app refuses it."""
-    ts = chat.post(ch, thread, text, md=md, note=note, buttons=buttons, previews=True)
-    if not ts:
-        raise RuntimeError(chat.last_error() or f'{chat.APP} refused the card')
-    return ts
+    return chat.must(chat.post(ch, thread, text, md=md, note=note, buttons=buttons, previews=True), 'the card')
 
 
 def start(p: Request, what: str = '') -> None:
@@ -426,15 +423,15 @@ def decide_credential(task: Task, k: str, send: bool, card: str) -> None:
                 f'Username: `{c["username"]}`\nTemporary password: `{c["password"]}`'
                 + (f'\n{c["note"]}' if c['note'] else '')
             )
-            if not chat.post(
+            sent = chat.post(
                 dm,
                 None,
                 f'Your {c["service"] or "new"} login',
                 md=text,
                 note=f"From {chat.name(owner_in('slack'))}'s assistant",
                 previews=True,
-            ):
-                raise RuntimeError(chat.last_error() or f'{chat.APP} refused it')
+            )
+            chat.must(sent, 'it')
             line = f':white_check_mark: Sent to {who} in a private DM at {when}'
             ledger.move(task, it, 'sent')
             log('credential sent to', p['user'])

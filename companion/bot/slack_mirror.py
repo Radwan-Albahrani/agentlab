@@ -8,7 +8,7 @@ import json
 import re
 from typing import Literal, cast
 
-from . import slack
+from . import chat, slack
 from .config import NAME, log
 from .fsm import ATTACHMENT
 from .shapes import Attachment, Json, Task
@@ -296,7 +296,7 @@ def update(here: tuple[str, str], ts: str, text: str, blocks: list[Json], plain:
             return
         except Exception as e:
             error = e
-            if 'ratelimited' in str(e) or any(g in str(e) for g in ('message_not_found', 'cant_update_message')):
+            if 'ratelimited' in str(e) or chat.gone(here[0], str(e)):
                 break  # the plain words won't fare better
     raise RuntimeError(str(error)[:200])
 

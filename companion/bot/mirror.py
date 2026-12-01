@@ -34,8 +34,6 @@ ALIVE = 24 * 3600  # a thread quiet this long is no longer swept; its next messa
 EDIT_SETTLE = 20
 # At most this many new copies per case in RUNAWAY_WINDOW seconds; past it the case's copying is held, never a flood
 RUNAWAY_POSTS, RUNAWAY_WINDOW = 150, 600
-# The app's errors that mean the copy itself is gone (so it is posted again); any other refusal is retried in place
-_COPY_GONE = ('message_not_found', 'cant_update_message', 'edit_window_closed', 'message to edit not found')
 
 _busy: dict[str, bool] = {}  # task key -> another sync was asked for while one ran
 _guard = threading.Lock()
@@ -415,10 +413,7 @@ def _post(
                 a['state'] = ATTACHMENT.to(a['state'], 'sent')
             return ts or ''
     note = _missed(files) or None
-    ts = chat.post(here[0], here[1], _summary(name, msg), md=md, note=note)
-    if not ts:
-        raise RuntimeError((chat.last_error() or f'{chat.APP} refused the copy')[:200])
-    return ts
+    return chat.must(chat.post(here[0], here[1], _summary(name, msg), md=md, note=note), 'the copy')
 
 
 def _folder(task: Task) -> str:
@@ -467,10 +462,10 @@ def _edited(task: Task, here: tuple[str, str], there: str, msg: ThreadMessage, c
                 sm.update(here, ts, _summary(name, msg), [head, *sm.body(native)], [head, *sm.plain_body(native)])
             elif c['files']:
                 chat.update_caption(here[0], ts, _md(task, there, msg, mark))
-            elif not chat.update(here[0], ts, _summary(name, msg)[:3000], md=_md(task, there, msg, mark)):
-                raise RuntimeError(chat.last_error() or 'refused')
+            else:
+                chat.must(chat.update(here[0], ts, _summary(name, msg)[:3000], md=_md(task, there, msg, mark)), 'it')
         except Exception as e:
-            if not any(g in str(e) for g in _COPY_GONE):
+            if not chat.gone(here[0], str(e)):
                 log('mirror edit refused, trying again later:', str(e)[:160])
                 return  # the signature stays old: the next sync tries in place again
             log('mirror copy gone, copying again:', str(e)[:160])
@@ -496,8 +491,8 @@ def _deleted(here: tuple[str, str], c: Copy) -> None:
                 md = f':wastebasket: _**{c["who"]}** deleted this message_'
                 said = f'{c["who"]} deleted a message'
                 done = chat.update(here[0], c['copy'], said, md=md) if c['copy'] else None
-                if not done and not chat.post(here[0], here[1], said, md=md):
-                    raise RuntimeError(chat.last_error() or 'refused')
+                if not done:
+                    chat.must(chat.post(here[0], here[1], said, md=md), 'it')
         except Exception as e:
             log('mirror deletion not shown:', e)
             return  # the next sync tries again

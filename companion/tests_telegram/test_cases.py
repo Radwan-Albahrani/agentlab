@@ -4,7 +4,7 @@ kept in line with what was said there (bot/mirror.py reads the thread back throu
 
 import pytest
 from conftest import GROUP, OWNER, agent_sends, body, feed, join_group, say, sent, set_settings
-from fake_telegram import message, private, user
+from fake_telegram import api_error, message, private, user
 
 from bot import chat, ledger, machine, mirror, state, t3
 from bot import telegram as tg
@@ -93,6 +93,32 @@ def test_what_is_said_in_the_thread_afterwards_is_copied_in_order_and_edits_foll
     api.calls.clear()
     mirror.sync(task)
     assert not [m for m, p, f in api.calls if m.startswith(('send', 'edit'))]
+
+
+def test_a_copy_telegram_says_is_gone_is_posted_again_once(api, agent):
+    say('Hi, how many trees offset 1 MW?', chat=private(3003), frm=SALAH, mid=60)
+    task = only_task()
+    topic = int(task['thread_ts'])
+    feed(message('and per year?', chat=private(3003), frm=SALAH, mid=61, message_thread_id=topic))
+    api.calls.clear()
+    api.fail['editMessageText'] = [api_error(400, 'Bad Request: message to edit not found')]
+    feed(
+        {
+            'update_id': 78,
+            'edited_message': {
+                'message_id': 61,
+                'date': 1,
+                'edit_date': 2,
+                'chat': private(3003),
+                'from': SALAH,
+                'message_thread_id': topic,
+                'text': 'and per month?',
+            },
+        }
+    )
+    assert [b for b in copies(api, task) if 'per month' in b]  # posted again, as the copy was gone
+    assert task['mirror']['copies']['61']['state'] == 'edited'
+    assert chat.gone(OWNER, 'Bad Request: message to edit not found') and not chat.gone(OWNER, 'Too Many Requests')
 
 
 def test_the_owner_talking_in_the_private_topic_is_not_sent_to_the_colleague(api, agent):

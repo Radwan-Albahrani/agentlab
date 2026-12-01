@@ -236,7 +236,7 @@ How to add something:
 - **A new command or behaviour in the chat app**: add a branch in `routing.route` (or a word check in `tasks`), do the
   work in a module of its own through `bot/chat.py`, and run slow parts with `jobs.run_later` so the app's handler
   returns at once.
-- **Something periodic**: a `tick()` in your module, called from `main.poll` inside `_guarded`.
+- **Something periodic**: a `tick()` in your module, called from `main.poll` inside `jobs.guarded`.
 - **A new setting**: add it to `SCHEMA`; the hub shows it, and `COMP.setting` re-reads it live.
 - **A dependency**: add it to `requirements.txt`; the next restart installs it.
 - **Never** give the agent a way to send to Slack or GitHub directly: it writes files, the companion checks and sends.

@@ -18,6 +18,7 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web import SlackResponse
 
+from . import jobs
 from .config import AGENT_FILES, DM_LINES, FILES, RECENT, RECENT_DM, log, owner_in, secret
 from .shapes import Action, Button, Channel, Json, Message, ThreadMessage  # Json: a Slack API record from outside
 from .text import to_slack, without_mention
@@ -26,6 +27,7 @@ from .when import say
 APP = 'Slack'
 HISTORY = True
 KNOWS_DELETIONS = True  # a deleted message stays in a thread as a tombstone, or is gone from conversations.replies
+GONE = ('message_not_found', 'cant_update_message', 'edit_window_closed')  # Slack's errors meaning it can't be changed
 IGNORED = ('message_changed', 'message_deleted', 'bot_message', 'channel_join')  # not anyone's new words
 WORDS = (None, 'thread_broadcast', 'file_share', 'bot_message', 'tombstone')  # subtypes that are someone's message
 VIDEOS = ('.mp4', '.mov', '.webm')
@@ -161,7 +163,7 @@ def _member(uid: str) -> Json:
             try:
                 _others[uid] = app.client.users_info(user=uid)['user']
             except Exception:
-                _others[uid] = {'id': uid}
+                return {'id': uid}  # not kept: the next call asks again
         m = _others[uid]
     return m
 
@@ -790,11 +792,11 @@ def on_message(handler: Callable[[Message], None]) -> None:
 
     @app.event('app_mention')
     def _mention(event: Json) -> None:
-        _incoming(handler, event, True)
+        jobs.guarded('slack mention', _incoming, handler, event, True)
 
     @app.event('message')
     def _message(event: Json) -> None:
-        _incoming(handler, event, f'<@{bot_user()}>' in (event.get('text') or ''))
+        jobs.guarded('slack message', _incoming, handler, event, f'<@{bot_user()}>' in (event.get('text') or ''))
 
 
 def replay(channel: str) -> None:
@@ -830,7 +832,7 @@ def on_action(matcher: str | re.Pattern[str], handler: Callable[[Action], None])
     @app.action(matcher)
     def _press(ack: Ack, body: Json) -> None:
         ack()
-        handler(action(body))
+        jobs.guarded(f'slack action {matcher}', handler, action(body))
 
 
 def poll_blocks(

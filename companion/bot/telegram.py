@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from . import config
+from . import config, jobs
 from . import telegram_format as fmt
 from .config import AGENT_FILES, COMP, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, owner_in, secret
 from .shapes import Action, Button, Channel, Json, Message, ThreadMessage
@@ -35,6 +35,7 @@ APP = 'Telegram'
 ACTS_AS_OWNER = False
 HISTORY = False
 KNOWS_DELETIONS = False  # the Bot API never reports a deleted message: a message missing from the log is just old
+GONE = ('message to edit not found',)  # Telegram's errors meaning the message to change no longer exists
 
 API = 'https://api.telegram.org'
 RICH_LIMIT = 30000  # the API allows 32768 characters per rich message
@@ -526,7 +527,7 @@ def _poll_once(timeout: int = POLL_SECONDS) -> None:
             log('telegram update dropped:', _scrub(e))
             job = None
         if job:
-            _pool.submit(_run, job)
+            _pool.submit(_guarded, job)
     if ups:
         with _lock:
             _state['offset'] = max(u['update_id'] for u in ups) + 1
@@ -534,11 +535,9 @@ def _poll_once(timeout: int = POLL_SECONDS) -> None:
     _flush(force=bool(ups))
 
 
-def _run(job: Callable[[], None]) -> None:
-    try:
-        job()
-    except Exception as e:
-        log('telegram handler failed:', _scrub(e))
+def _guarded(job: Callable[[], None]) -> None:
+    """A handler's job on the pool, under the background guard, the token scrubbed from what it logs."""
+    jobs.guarded('telegram handler', job, scrub=_scrub)
 
 
 def handle_update(update: Json) -> None:
@@ -629,7 +628,7 @@ def _release(key: tuple[str, str]) -> None:
     with _lock:
         msg = _groups.pop(key, None)
     if msg:
-        _pool.submit(_run, lambda: _deliver(msg))
+        _pool.submit(_guarded, lambda: _deliver(msg))
 
 
 def _on_member(ev: Json) -> None:

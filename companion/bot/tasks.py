@@ -488,6 +488,7 @@ def _clip(md: str, limit: int) -> str:
     return md if len(md) <= limit else md[:limit].rsplit('\n', 1)[0] + '\n…'
 
 
+# A failed run's error worth a "continue" (retry_transient). A usage limit can read alike: hold_for_limit runs first.
 TRANSIENT = re.compile(
     r'at capacity|rate.?limit|too many requests|overloaded|temporarily unavailable|try again later'
     r'|\b(429|500|502|503|504|529)\b|timed? ?out|connection (reset|closed|error)',

@@ -40,6 +40,7 @@ from agentlab import (
     wslhost,
     yaml,
 )
+from agentlab import status as status_cmd
 
 # A database for the backup tests (SQLAlchemy is a test-only dependency; agentctl itself is stdlib-only).
 ROWS = Table('t', MetaData(), Column('x', Integer))
@@ -2312,6 +2313,50 @@ class ConfigEdit(unittest.TestCase):
     def test_needs_a_terminal(self):
         with self.assertRaises(util.Needs):
             init.edit(self.path, isatty=False)
+
+
+class StatusOfCompanions(unittest.TestCase):
+    """`agentctl status`: each companion's container and what its own status.json says."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        t = self.tmp.name
+        self.cfg = {
+            'agents': [
+                {'id': 'sara', 'owner': 'sara@example.com', 'path': f'{t}/sara', 'storage_unit': '', 'memory': '4g'}
+            ],
+            'companions': [
+                {'name': 'helper', 'agent': 'sara'},
+                {'name': 'quiet', 'agent': 'sara'},
+                {'name': 'linked', 'agent': 'sara'},
+            ],
+        }
+        own = f'{t}/sara/workspace/.companion'
+        for name in ('helper', 'linked'):
+            os.makedirs(f'{own}/{name}')
+        with open(f'{own}/helper/status.json', 'w') as f:
+            json.dump({'state': 'failed', 'error': 'bad token', 'updated': 1}, f)
+        with open(f'{t}/elsewhere.json', 'w') as f:
+            json.dump({'state': 'running'}, f)
+        os.symlink(f'{t}/elsewhere.json', f'{own}/linked/status.json')  # an agent's link: never followed
+
+    def test_each_companion_shows_its_own_state_and_error_when_readable(self):
+        with (
+            mock.patch.object(deploy, 'containers', return_value=[]),
+            mock.patch.object(disks, 'usage', return_value=None),
+            mock.patch.object(status_cmd, 'run', return_value=(0, '')),
+        ):
+            got = status_cmd.collect(self.cfg)
+        absent = {'state': 'absent', 'health': '', 'container': ''}
+        self.assertEqual(
+            got['companions'],
+            [
+                {'name': 'helper', 'agent': 'sara', **absent, 'status': 'failed', 'error': 'bad token'},
+                {'name': 'quiet', 'agent': 'sara', **absent},
+                {'name': 'linked', 'agent': 'sara', **absent},
+            ],
+        )
 
 
 if __name__ == '__main__':

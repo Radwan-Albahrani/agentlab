@@ -862,6 +862,44 @@ class Trim(unittest.TestCase):
         ran.assert_called_once_with(['fstrim', '-v', '/p/sara'])
 
 
+class CleanupEvent(unittest.TestCase):
+    def test_the_janitor_reports_on_the_hubs_event_feed_in_the_same_shape(self):
+        feed = f'{TMP}/hub/watch/events.jsonl'  # the watcher's folder in the cluster's data
+        self.assertEqual(store.path('events.jsonl'), feed)
+        try:
+            with open(feed) as f:
+                kept: str | None = f.read()
+        except FileNotFoundError:
+            kept = None
+        try:
+            with (
+                mock.patch.object(janitor, 'tidy', return_value=(['sara: removed 2 worktrees'], 2 * 10**9)),
+                mock.patch.object(janitor, 'trim', return_value=['/p/sara: 1 GiB trimmed']),
+                mock.patch.object(janitor, 'DRY', False),
+                mock.patch('builtins.print'),
+            ):
+                janitor.main()
+            with open(feed) as f:
+                line = json.loads(f.readlines()[-1])
+        finally:  # the other tests read the same feed
+            if kept is None:
+                os.remove(feed)
+            else:
+                with open(feed, 'w') as f:
+                    f.write(kept)
+        self.assertEqual(set(line), {'at', 'kind', 'title', 'detail', 'ok'})
+        self.assertEqual(
+            {k: v for k, v in line.items() if k != 'at'},
+            {
+                'kind': 'cleanup',
+                'ok': True,
+                'title': 'Cleanup freed 4.0 GB',
+                'detail': 'sara: removed 2 worktrees · sara: removed 2 worktrees · /p/sara: 1 GiB trimmed',
+            },
+        )
+        self.assertAlmostEqual(line['at'], time.time(), delta=60)
+
+
 class ScratchBuilds(unittest.TestCase):
     def test_only_projects_left_alone_lose_their_rebuildable_folders(self):
         root = tempfile.mkdtemp(dir=TMP)

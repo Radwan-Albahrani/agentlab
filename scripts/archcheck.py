@@ -96,11 +96,13 @@ class StdlibOnly(NamedTuple):
 
 
 class OnlyIn(NamedTuple):
-    """Source text matching `pattern` appears only in `files` (repo paths)."""
+    """Source text matching `pattern` appears only in `files` (repo paths), among the sources whose path starts with
+    `within` (every part's, by default)."""
 
     pattern: str
     files: tuple[str, ...]
     why: str
+    within: str = ''
 
 
 Rule = Copy | Cycle | Late | Forbid | Only | OnlyFrom | StdlibOnly | OnlyIn
@@ -127,11 +129,18 @@ RULES: tuple[Rule, ...] = (
             'bot.telegram',
             'bot.telegram_format',
             'bot.config',
+            'bot.jobs',
             'bot.shapes',
             'bot.text',
             'bot.when',
         ),
         'the chat apps carry messages for the services above them and know none of them',
+    ),
+    Only(
+        'companion',
+        ('bot.jobs',),
+        ('bot.config',),
+        'the one background guard sits below everything, the transports included (they run handlers under it)',
     ),
     Forbid(
         'companion',
@@ -268,6 +277,48 @@ RULES: tuple[Rule, ...] = (
         r"state(\[|\.get\(|\.setdefault\(|\.pop\()['\"]inbox['\"]",
         ('companion/bot/inbox.py',),
         "the requests channel's asks are inbox.py's: others read inbox.asks()",
+    ),
+    # Failure handling: one owner per failure meaning.
+    OnlyIn(
+        r'raise\b[^\n]*last_error\(\)',
+        ('companion/bot/chat.py',),
+        "a send the caller can't do without goes through chat.must, which raises chat.RefusedError with the app's reason",
+    ),
+    OnlyIn(
+        r"message_not_found|cant_update_message|edit_window_closed|message to edit not found|['\"]ratelimited['\"]",
+        ('companion/bot/slack.py', 'companion/bot/telegram.py', 'companion/bot/slack_mirror.py'),
+        "what an app's error says is its transport's (GONE, asked through chat.gone); slack_mirror calls Slack itself",
+    ),
+    OnlyIn(
+        r'threading\.Thread\(',
+        ('companion/bot/jobs.py', 'companion/bot/chat.py', 'companion/bot/main.py'),
+        "later jobs run through jobs.run_later (under jobs.guarded); only main's loops and chat.serve's per-app threads"
+        ' start threads of their own',
+        within='companion/bot/',
+    ),
+    OnlyIn(
+        r'except\b[^\n]*:\n\s+_\w+\[[^\]\n]+\]\s*=',
+        (),
+        'a failed lookup is never cached: the next call asks again',
+        within='companion/bot/',
+    ),
+    OnlyIn(
+        r'\bprint\(|\bimport logging\b|\blogging\.',
+        (COMPANION_CONFIG,),
+        'the bot logs through config.log: one timestamped line format',
+        within='companion/bot/',
+    ),
+    OnlyIn(
+        r'(?s:cluster\.call\(.*cluster\.call\()',
+        (),
+        "the hub reaches an agent's Accounts app through routes._agent, its one reachability check",
+        within='hub/routes.py',
+    ),
+    OnlyIn(
+        r"open\([^\n]*events\.jsonl[^\n]*['\"][aw]['\"]",
+        ('host/watch/store.py', 'cli/agentlab/convert.py'),
+        "the host appends to the hub's event feed through watch.store.event; agentctl (convert) has its own, as it "
+        'imports nothing of the host',
     ),
 )
 
@@ -491,7 +542,7 @@ def check(repo: Path) -> list[str]:
         if isinstance(rule, OnlyIn):
             for path, text in texts.items():
                 rel = path.relative_to(repo).as_posix()
-                if rel not in rule.files and re.search(rule.pattern, text):
+                if rel.startswith(rule.within) and rel not in rule.files and re.search(rule.pattern, text):
                     problems.append(f'{rel}: {rule.pattern} belongs only in {", ".join(rule.files)} ({rule.why})')
     return problems
 
