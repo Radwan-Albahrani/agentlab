@@ -53,9 +53,10 @@ TELEGRAM_SETUP = '''Telegram bot: the person does this in Telegram (their phone 
      BotFather answers with the bot token (123456:ABC...): bot-token.txt.
   2. In @BotFather: /mybots -> the bot -> Bot Settings -> turn on topics for private chats (threaded mode),
      so each task gets its own topic in the chat with the bot.
-  3. Their numeric Telegram user id (e.g. from @userinfobot): owner.txt.
-  4. Open the bot and send it /start; add it to any group it should post in (privacy mode can stay on:
-     it sees messages that mention it or reply to it).'''
+  3. They open the bot and press Start (/start): before the companion runs, its getUpdates shows their numeric
+     user id (from.id), so you don't ask for it: owner.txt (the companion skill has the exact steps).
+  4. Once it runs, they message it again, and add it to any group it should post in (privacy mode can
+     stay on: it sees messages that mention it or reply to it).'''
 SLACK_NEW_APP = 'https://api.slack.com/apps?new_app=1&manifest_yaml='
 
 

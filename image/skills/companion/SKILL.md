@@ -31,69 +31,94 @@ companion status <name>        # heartbeat, version, last error
 | its status | `/workspace/.companion/<name>/status.json` (`companion status <name>`) |
 | template updates | the `template` branch (merged in for you; see below) |
 
+## Guiding the setup: the person never needs the hub
+
+You run the whole setup from this chat. The person only does what an app can't do without a human (click Create in
+Slack, talk to @BotFather) and pastes values back; you store, check and start everything.
+
+- **Ask with your question tool** (AskUserQuestion, or request_user_input in Codex), one value per question, at the step
+  that needs it: it reaches the person as a question in T3 and as a phone push, and they answer from anywhere. Give
+  choices as options (the app, optional features); for a token, one free-text question saying exactly where to copy it
+  from and what it starts with. Never ask for several secrets at once.
+- **Check every value before storing it**, with a direct API call from here (they're the person's own tokens, so
+  calling the app's API with them is fine), and say what you found, never the value:
+  - Slack bot token: `curl -s -H "Authorization: Bearer $T" https://slack.com/api/auth.test`: `"ok":true`, and
+    tell them the workspace and bot name it shows.
+  - Slack app-level token: `curl -s -X POST -H "Authorization: Bearer $T" https://slack.com/api/apps.connections.open`:
+    `"ok":true`.
+  - Slack member ID: `curl -s -H "Authorization: Bearer $BOT" "https://slack.com/api/users.info?user=$ID"`: ask them to
+    confirm the name it shows is theirs.
+  - Telegram token: `curl -s "https://api.telegram.org/bot$T/getMe"`: `"ok":true`; tell them the bot's @username.
+  Put the token in a shell variable inside the one command that checks and stores it, and `unset` it after (as in the
+  steps below); never echo it, write it to a file or commit it.
+- **A wrong value is caught here, not by a companion that won't start.** If a check fails, say what it means (wrong
+  token type, app not installed yet, revoked) and ask again.
+- **Finish with a real message**: when it's up, ask them to message it, then read `companion logs <name>` until you see
+  it arrive, and confirm it in this chat. Only then is the setup done.
+- What they paste lands in this chat's history (in this agent's T3, which only they and admins can open). Say so once
+  when you ask for the first token; if they'd rather not, they can type the secret into their hub (their agent's page →
+  the companion → secrets) and tell you when it's done, and you carry on from the checks.
+
 ## Which app
 
-Ask the person where they want it, if they haven't said: **Slack** (a workspace's channels and DMs; can also act for
-them with their own user token: errands, team mode) or **Telegram** (a bot in their private chat with it, each task a
-topic, plus any groups they add it to; no errands or team mode). The app is fixed at creation; to switch, create a new
-companion.
+Ask the person where they want it, if they haven't said (a question with two options): **Slack** (a workspace's
+channels and DMs; can also act for them with their own user token: errands, team mode) or **Telegram** (a bot in
+their private chat with it, each task a topic, plus any groups they add it to; no errands or team mode). The app is
+fixed at creation; to switch, create a new companion.
 
 ## Setting up a new Slack companion, end to end
 
-Do these in order and tell the person what you're doing; steps 2-4 need them because Slack has no way to create an
-app without a human.
+Steps 2-4 need the person because Slack has no way to create an app without a human; tell them what each click is for.
 
-1. **Create it.** Pick a short name with the person (lowercase, e.g. `helper`) and the name people will tag in Slack:
+1. **Create it.** Ask for a short name (lowercase, e.g. `helper`) and the name people will tag in Slack:
    `companion create helper --display-name "Helper"`.
    It prints the checkout path and a long `https://api.slack.com/apps?new_app=1&manifest_yaml=...` link. If the host
    refuses (for example the name is taken elsewhere on the cluster), tell the person what it said and pick another.
 2. **The Slack app.** Give the person the link. They open it, pick their Slack workspace, check the summary and click
    Create. (The link already contains the right scopes, events and Socket Mode.)
-3. **Install it.** In the new app's settings: "Install App" → "Install to <workspace>" → Allow. Then ask them to copy
-   the **Bot User OAuth Token** (starts with `xoxb-`) from "OAuth & Permissions".
+3. **Install it.** In the new app's settings: "Install App" → "Install to <workspace>" → Allow. Then ask for the
+   **Bot User OAuth Token** (starts with `xoxb-`) from "OAuth & Permissions". Check it with `auth.test`, then store it:
+   ```
+   T='xoxb-...'; curl -s -H "Authorization: Bearer $T" https://slack.com/api/auth.test | grep -q '"ok":true' \
+     && printf '%s' "$T" | companion secret helper bot-token.txt; unset T
+   ```
+   (`companion secret` reads the value from stdin; `printf` is a shell builtin, so it never shows in the process list.)
 4. **App-level token.** "Basic Information" → "App-Level Tokens" → "Generate Token and Scopes", any name, add the
-   scope `connections:write`, Generate, and copy the token (starts with `xapp-`).
-5. **Store the tokens** as they paste them to you, one at a time. `companion secret` reads the value from stdin
-   (`printf` is a shell builtin, so it never shows in the process list), and it's never shown again:
-   ```
-   printf '%s' 'xoxb-...' | companion secret helper bot-token.txt
-   printf '%s' 'xapp-...' | companion secret helper app-token.txt
-   ```
-   Don't repeat the tokens back, write them to files, or commit them.
-6. **The owner.** Ask the person for their Slack member ID (their profile → ⋯ → "Copy member ID", it looks like
-   `U01ABCDEF`) and store it: `printf '%s' 'U01ABCDEF' | companion secret helper owner.txt`.
+   scope `connections:write`, Generate, and ask for the token (starts with `xapp-`). Check it with
+   `apps.connections.open`, store it as `app-token.txt`.
+5. **The owner.** Ask for their Slack member ID (their profile → ⋯ → "Copy member ID", it looks like `U01ABCDEF`).
+   Look it up with `users.info` and the bot token and ask them to confirm the name, then store it as `owner.txt`.
+6. **Optional features**, one question with the choices (multi-select), and only the ones they pick:
+   `user-token.txt` (their own read-only user token `xoxp-`, "OAuth & Permissions" → User OAuth Token, so it sees their
+   DMs and threads; check with `auth.test`), `github-app-id.txt` and `github-app-key.pem` (a GitHub App, for pull
+   request reviews), `work-tools.md` (notes about their tools, which you can write with them). Settings:
+   `companion settings helper '{"key": "value"}'` (or `@file.json`); the README lists them, so offer the ones that
+   matter as choices rather than asking them to read it.
 7. **Start it**: `companion restart helper`, then `companion status helper` and `companion logs helper`. When it's up,
-   ask the person to DM it or tag it in a channel it was invited to (`/invite @Helper`).
-
-Optional secrets, only when the person wants the feature: `user-token.txt` (the person's own read-only user token
-`xoxp-`, from "OAuth & Permissions" → User OAuth Token, so it can see their DMs and threads), `github-app-id.txt` and
-`github-app-key.pem` (a GitHub App, for pull request reviews), `work-tools.md` (notes about their tools). Settings:
-`companion settings helper '{"key": "value"}'` (or `@file.json`); the README lists them.
+   ask the person to DM it or tag it in a channel it was invited to (`/invite @Helper`), and watch the log for it.
 
 ## Setting up a new Telegram companion, end to end
 
-Telegram bots are made by talking to @BotFather, so steps 2-4 are the person's, in their Telegram app.
+Telegram bots are made by talking to @BotFather, so step 2 is the person's, in their Telegram app.
 
-1. **Create it.** Pick a short name with the person (e.g. `helper`) and a display name:
+1. **Create it.** Ask for a short name (e.g. `helper`) and a display name:
    `companion create helper --display-name "Helper" --app telegram`. It prints the checkout path and these steps.
-2. **The bot.** They open @BotFather, send `/newbot`, give it a name (the display name) and a username that ends in
-   `bot`. BotFather answers with the **bot token** (it looks like `123456789:ABC-...`); ask them to paste it to you.
-3. **Topics.** In @BotFather: `/mybots` → the bot → Bot Settings → turn on topics (threaded mode) for private chats.
-   The companion opens a topic per task in the person's chat with it; without topics, everything lands in one chat.
-4. **Their user id.** Their numeric Telegram user id (not the @username): they can get it from @userinfobot. It looks
-   like `123456789`.
-5. **Store them**, one at a time, never repeated back, written to files or committed:
-   ```
-   printf '%s' '123456789:ABC-...' | companion secret helper bot-token.txt
-   printf '%s' '123456789' | companion secret helper owner.txt
-   ```
-6. **Start it**: `companion restart helper`, then `companion status helper` and `companion logs helper`. When it's up,
-   ask the person to open the bot and send it `/start` (a bot can't message anyone first), and to add it to any group
-   it should post in. Group privacy mode can stay on: it sees messages that mention it or reply to it.
+2. **The bot.** They open @BotFather (https://t.me/BotFather), send `/newbot`, give it a name (the display name) and a
+   username that ends in `bot`, then turn on topics: `/mybots` → the bot → Bot Settings → topics (threaded mode) for
+   private chats, so each task gets a topic of its own. Ask for the **bot token** BotFather answered with (it looks
+   like `123456789:ABC-...`). Check it with `getMe`, tell them the @username, store it as `bot-token.txt`.
+3. **Their user id, without asking for it.** The companion isn't running yet, so you can read the bot's updates
+   yourself: ask them to open `https://t.me/<username>` and press Start, then
+   `curl -s "https://api.telegram.org/bot$T/getUpdates"` shows their message with `from.id` and their name. Confirm
+   the name with them and store that id as `owner.txt`. (If several people messaged it, ask which one is them.) Don't
+   call `getUpdates` again once the companion runs: only one reader can poll a bot.
+4. **Optional features**: the GitHub App for pull request reviews and `work-tools.md`, as for Slack.
+5. **Start it**: `companion restart helper`, then `companion status helper` and `companion logs helper`. Ask them to
+   send it a message (their earlier /start was read by you, not by it), watch the log for it, and to add it to any
+   group it should post in. Group privacy mode can stay on: it sees messages that mention it or reply to it.
 
 Telegram has no `app-token.txt` or `user-token.txt` (`companion secret` refuses them), so no errands or team mode; the
-`mode` setting's team and dry-run choices do nothing there. Optional secrets are the same as Slack's GitHub App and
-`work-tools.md`.
+`mode` setting's team and dry-run choices do nothing there.
 
 ## Changing it
 
