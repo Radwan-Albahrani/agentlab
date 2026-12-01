@@ -821,6 +821,24 @@ google_client_secret_file = "/s/secret"
         ):
             self.assertIn(why, problems(BASE + f'\n[[companions]]\nname = "x"\nagent = "sara"\n{bad}\n'), bad)
 
+    def test_a_cluster_toml_from_before_apps_is_rewritten_so_an_unattended_update_goes_on(self):
+        old = '[[companions]]\nname = "leafy"\nagent = "sara"\nkind = "slack"    # its app\n\n[agents]\nkind = "x"\n'
+        self.assertEqual(
+            config.migrate(old),
+            '[[companions]]\nname = "leafy"\nagent = "sara"\napps = ["slack"]    # its app\n\n[agents]\nkind = "x"\n',
+        )
+        self.assertEqual(config.migrate('[[companions]]\napp = "telegram"\n'), '[[companions]]\napps = ["telegram"]\n')
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'cluster.toml')
+            with open(path, 'w') as f:
+                f.write(BASE + '\n[[companions]]\nname = "leafy"\nagent = "sara"\nkind = "slack"\n')
+            with mock.patch.object(config, 'load_state', return_value={'companions': [], 'seeded': []}):
+                cfg = config.load(path)
+            self.assertEqual(cfg['companions'][0]['apps'], ['slack'])
+            with open(path) as f:
+                self.assertIn('apps = ["slack"]', f.read())
+            self.assertTrue(os.path.exists(path + '.before-migrate'))
+
     def test_the_state_file_from_before_apps_is_migrated(self):
         entries = [
             {'name': 'old', 'agent': 'sara', 'display_name': 'Old', 'kind': 'telegram'},

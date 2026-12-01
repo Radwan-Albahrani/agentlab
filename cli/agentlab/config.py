@@ -313,7 +313,30 @@ def load(path: str = DEFAULT_PATH) -> Cluster:
             text = f.read()
     except FileNotFoundError:
         raise Failed(f'{path} not found: copy cluster.example.toml there and edit it') from None
-    return loads(text, path)
+    new = migrate(text)
+    if new != text:  # an unattended update must not stop on a key a newer agentlab renamed: rewrite it, keep the old
+        with open(path + '.before-migrate', 'w', encoding='utf-8') as f:
+            f.write(text)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(new)
+        warn(f'{path}: renamed keys to their current names (the old file is {path}.before-migrate)')
+    return loads(new, path)
+
+
+# A companion's single chat app (`app`, earlier `kind`) became its list `apps`.
+_ONE_APP = re.compile(r'^(\s*)(?:app|kind)(\s*)=(\s*)"([a-z]+)"')
+
+
+def migrate(text: str) -> str:
+    """cluster.toml with keys from older agentlab versions renamed (comments and layout kept)."""
+    out: list[str] = []
+    table = ''
+    for line in text.splitlines(keepends=True):
+        if line.lstrip().startswith('['):
+            table = line.strip()
+        m = _ONE_APP.match(line) if table == '[[companions]]' else None
+        out.append(f'{m[1]}apps{m[2]}={m[3]}["{m[4]}"]{line[m.end() :]}' if m else line)
+    return ''.join(out)
 
 
 def loads(text: str, where: str = 'cluster.toml') -> Cluster:
