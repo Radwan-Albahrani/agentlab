@@ -116,7 +116,6 @@ def api(monkeypatch, tmp_path):
     monkeypatch.setattr(tg, 'call', fake)
     monkeypatch.setattr(t3, 'triage', lambda prompt: {'ok': False, 'error': 'no quick model in tests'})
     monkeypatch.setattr(tg, 'COMP', store)
-    monkeypatch.setattr(tg, 'OWNER', OWNER)
     monkeypatch.setattr(tg, '_TOKEN', ['123:TEST-TOKEN'])
     monkeypatch.setattr(tg, 'FILES', str(tmp_path / 'tg-files'))
     monkeypatch.setattr(tg, 'GROUP_WAIT', 0)

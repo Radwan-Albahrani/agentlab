@@ -330,7 +330,7 @@ def test_moves_the_state_machine_does_not_allow_are_bugs_not_states(case):
     t, _ = case
     it = ledger.add(t, 'message', to='colleague', text='x')
     ledger.move(t, it, 'sent')
-    with pytest.raises(ledger.IllegalMoveError):
+    with pytest.raises(machine.IllegalStateError, match=f'message {it["id"]}: sent -> awaiting_owner'):
         ledger.move(t, it, 'awaiting_owner')
     with pytest.raises(machine.IllegalStateError):
         machine.begin_turn(t, 'owner', 'thread')  # the colleague's turn is still running
@@ -338,6 +338,39 @@ def test_moves_the_state_machine_does_not_allow_are_bugs_not_states(case):
         machine.open_case(
             t, 'own', private={'ch': 'D_OWNER', 'ts': '1.0'}, copy={'ch': 'D_OWNER', 'ts': '0.9'}
         )  # has one
+
+
+ALLOWED_MOVES = {  # how many moves each item kind allows (today's STATES restricted to MOVES): pins the table itself
+    'in': 0,
+    'final': 0,
+    'message': 13,
+    'edit': 12,
+    'approval': 7,
+    'credential': 8,
+    'poll_change': 2,
+    'review': 2,
+}
+
+
+@pytest.mark.parametrize('kind', list(ledger.STATES))
+def test_every_item_move_is_allowed_or_refused_by_its_kinds_table(kind):
+    t = state.new_task('C_M', '1.1', 'T', 'x', 'm-box', '1.1', None, ROUTE)
+    states = ledger.STATES[kind]
+    allowed = 0
+    for old in states:
+        for new in ledger.LABELS:
+            it = ledger.add(t, kind, old, text='x')
+            if new in states and new in ledger.MOVES.get(old, ()):
+                ledger.move(t, it, new)
+                assert it['state'] == new
+                allowed += 1
+            else:
+                with pytest.raises(machine.IllegalStateError, match=f'{old} -> {new}'):
+                    ledger.move(t, it, new)
+                assert it['state'] == old
+    assert allowed == ALLOWED_MOVES[kind]
+    with pytest.raises(machine.IllegalStateError):
+        ledger.add(t, kind, next(s for s in ledger.LABELS if s not in states))  # no kind starts in every state
 
 
 @pytest.mark.parametrize(('head', 'copy'), [('own', None), ('card', None), ('errand', {'ch': 'D_OWNER', 'ts': '0.9'})])

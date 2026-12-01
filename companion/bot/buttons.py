@@ -1,6 +1,6 @@
-"""The owner's decision buttons on a task's cards: wrapped for chat.on_action, and taken off once decided. Its own
-module, importing nothing that imports back, because posts.py and errands.py register their buttons with it while they
-load."""
+"""The owner's buttons: wrapped for chat.on_action (owner_only is the one gate every owner button passes), and a task
+card's taken off once decided. Its own module, importing nothing that imports back, because the modules with owner
+buttons register them with it while they load."""
 
 from collections.abc import Callable
 
@@ -10,13 +10,21 @@ from .shapes import Action, Item, Task
 from .state import key, key_of, lock, state
 
 
-def owner_action(handler: Callable[..., None], locked: bool = True, card: bool = False) -> Callable[[Action], None]:
-    """Wrap a button handler: owner only, resolve the task, run under the state lock if `locked`; `card`: also pass the
-    pressed message's ts."""
+def owner_only(handler: Callable[[Action], None]) -> Callable[[Action], None]:
+    """Wrap a button handler so that only the owner's presses (from any of their apps) reach it; others are dropped."""
 
     def run(a: Action) -> None:
-        if not is_owner(a['user']):
-            return
+        if is_owner(a['user']):
+            handler(a)
+
+    return run
+
+
+def owner_action(handler: Callable[..., None], locked: bool = True, card: bool = False) -> Callable[[Action], None]:
+    """Wrap a task's button handler: owner only, resolve the task, run under the state lock if `locked`; `card`: also
+    pass the pressed message's ts."""
+
+    def run(a: Action) -> None:
         k = a['value']
         if k not in state['tasks']:
             k = key(a['channel'], a['ts'])
@@ -30,7 +38,7 @@ def owner_action(handler: Callable[..., None], locked: bool = True, card: bool =
         else:
             handler(*args)
 
-    return run
+    return owner_only(run)
 
 
 def update_card(task: Task, it: Item, card: str, text: str, line: str) -> bool:

@@ -20,7 +20,7 @@ from typing import Literal
 from tables import LineData, LineKind, LineRow, LineSide, LineState
 
 from . import attachments, chat, jobs, machine, summary
-from .config import COMP, NAME, log
+from .config import COMP, NAME, is_owner, log
 from .fsm import ATTACHMENT, COPY
 from .shapes import Attachment, Copy, CopyState, Json, Mirror, Task, ThreadMessage
 from .state import key_of, lock, save, state
@@ -257,7 +257,7 @@ def _line(task: Task, ch: str, there: str, msg: ThreadMessage, side: LineSide = 
     sm = _slack()
     name, avatar = sm.who(_native(msg)) if sm else (_who(msg), chat.avatar(msg['user']) if msg['user'] else '')
     kind: LineKind = (
-        'companion' if msg['me'] else 'app' if msg['bot'] else 'owner' if chat.is_owner(msg['user']) else 'person'
+        'companion' if msg['me'] else 'app' if msg['bot'] else 'owner' if is_owner(msg['user']) else 'person'
     )
     state: LineState = 'deleted' if msg['deleted'] else 'edited' if msg['edited'] else 'said'
     # the whole message in its own markup (Slack: from its blocks, not the preview text); elsewhere Markdown

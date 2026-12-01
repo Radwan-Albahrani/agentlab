@@ -9,13 +9,12 @@ import time
 from typing import Any
 
 from . import chat, errands, jobs, prompts, reviews, t3, tasks
-from .config import COMP, OWNERS, REQ_SETTLE, log, mode
+from .config import COMP, REQ_SETTLE, dry_run, log, mode, owner_in
 from .shapes import Json, Request
 from .state import lock, save, state
 from .text import first_sentence, quote
 
 slack: Any = chat.slack_module()  # the Slack transport; None on other apps, where nothing here runs
-OWNER = OWNERS.get('slack', '')  # the owner as Slack knows them: nothing here runs on other apps
 
 _pending: dict[tuple[str, str], Request] = {}  # conversation -> request being collected
 _known: dict[str, bool] = {}  # cached lookups: channel kinds, members
@@ -47,7 +46,7 @@ def _self_dm(ch: str) -> bool:
     if k not in _known:
         try:
             c = slack.owner_client().conversations_info(channel=ch)['channel']
-            _known[k] = bool(c.get('is_im')) and c.get('user') == OWNER
+            _known[k] = bool(c.get('is_im')) and c.get('user') == owner_in('slack')
         except Exception:
             _known[k] = False
     return _known[k]
@@ -145,7 +144,7 @@ def guest_tagged(ev: Json) -> None:
     user = ev['user']
     msgs, c = _conversation(ev)
     if c.get('is_im'):
-        where = f'DM with {slack.name(OWNER)}'
+        where = 'DM with ' + slack.name(owner_in('slack'))
     elif c.get('is_mpim') or not c:
         where = 'group DM'
     else:
@@ -183,9 +182,10 @@ def owner_tagged(ev: Json) -> None:
     except Exception as e:
         log('tagged conversation unreadable:', e)
         msgs = []
+    owner = owner_in('slack')
     theirs: list[Json] = []
     for m in msgs:
-        if m.get('user') == OWNER:
+        if m.get('user') == owner:
             if theirs:
                 break
             continue
@@ -194,12 +194,12 @@ def owner_tagged(ev: Json) -> None:
     own = slack.ask(ev.get('text')).strip()
     texts = [slack.readable(m.get('text') or '') for m in reversed(theirs)] or [own or '(see the conversation)']
     if own and theirs:
-        texts.append(f'({slack.name(OWNER)} added: {own})')
+        texts.append(f'({slack.name(owner)} added: {own})')
     p: Request = {
         'ch': ch,
         'ts': theirs[0]['ts'] if theirs else ts,
         'thread_ts': thr,
-        'user': theirs[0]['user'] if theirs else OWNER,
+        'user': theirs[0]['user'] if theirs else owner,
         'tagged': True,
         'im': ev.get('channel_type') in ('im', 'mpim'),
         'texts': texts,
@@ -239,15 +239,16 @@ def invite_tick() -> None:
 
 def notice(ev: Json) -> None:
     """Collect a message not addressed to the companion if it may be someone asking the owner."""
-    m = mode()
-    if m not in ('owner', 'team') or not slack.USER:
+    dry = dry_run()
+    if not (dry or mode() == 'team') or not slack.USER:
         return
     ch, ts, user, text = ev['channel'], ev['ts'], ev.get('user') or '', ev.get('text') or ''
     im = ch.startswith('D')
-    if m == 'owner':  # dry run
-        ok = user == OWNER and ((im and _self_dm(ch)) or (not im and f'<@{OWNER}>' in text))
+    owner = owner_in('slack')
+    if dry:
+        ok = user == owner and ((im and _self_dm(ch)) or (not im and f'<@{owner}>' in text))
     else:
-        ok = user != OWNER and (im or f'<@{OWNER}>' in text) and team_member(user)
+        ok = user != owner and (im or f'<@{owner}>' in text) and team_member(user)
     if not ok:
         return
     conv = (ch, ev.get('thread_ts') or ('dm' if im else ts))
@@ -272,7 +273,7 @@ def pending_tick() -> None:
 
 def triage(p: Request) -> None:
     """One model call classifies the request: errand, task (heads-up) or nothing."""
-    who, owner = slack.name(p['user']), slack.name(OWNER)
+    who, owner = slack.name(p['user']), slack.name(owner_in('slack'))
     try:
         msgs = list(
             reversed(slack.owner_client().conversations_history(channel=p['ch'], latest=p['ts'], limit=8)['messages'])

@@ -41,6 +41,11 @@ def is_owner(uid: str | None) -> bool:
     return bool(uid) and uid in OWNERS.values()
 
 
+def owner_in(app: str) -> str:
+    """The owner's user id in `app`, or '' when the companion doesn't run it."""
+    return OWNERS.get(app, '')
+
+
 AGENT = os.environ.get('COMPANION_AGENT', 'agent')
 BRIDGE = os.environ.get('COMPANION_BRIDGE', f'http://agent-{AGENT}:8790')  # the agent's Accounts bridge
 T3 = os.environ.get('COMPANION_T3', '/t3')  # the agent's ~/.t3/userdata (read-only)
@@ -205,9 +210,19 @@ def mode() -> str:
     return COMP.setting('mode')
 
 
+def dry_run() -> bool:
+    """Dry-run mode (stored as 'owner'): the owner plays the colleague and nothing goes to anyone else."""
+    return mode() == 'owner'
+
+
+def access_list() -> list[str]:
+    """The people the owner gave access to (the hub's 'access' setting)."""
+    return COMP.setting('access') or []
+
+
 def has_access(user: str | None) -> bool:
     """The owner, or someone they gave access to (not in dry run)."""
-    return is_owner(user) or (mode() != 'owner' and user in (COMP.setting('access') or []))
+    return is_owner(user) or (not dry_run() and user in access_list())
 
 
 def auto_retry() -> bool:

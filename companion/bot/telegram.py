@@ -27,11 +27,9 @@ from typing import Any
 
 from . import config
 from . import telegram_format as fmt
-from .config import AGENT_FILES, COMP, DM_LINES, FILES, NAME, OWNERS, RECENT, RECENT_DM, TOKEN_FILES, log, secret
+from .config import AGENT_FILES, COMP, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, owner_in, secret
 from .shapes import Action, Button, Channel, Json, Message, ThreadMessage
 from .when import say
-
-OWNER = OWNERS.get('telegram', '')  # the owner as Telegram knows them (the companion may run other apps too)
 
 APP = 'Telegram'
 ACTS_AS_OWNER = False
@@ -372,7 +370,7 @@ def _see(user: Json, dm: bool | None = None, group: str | None = None) -> None:
         with _lock:
             _people[uid] = new
             while len(_people) > PEOPLE_MAX:
-                del _people[next(k for k in _people if k != str(OWNER))]
+                del _people[next(k for k in _people if k != owner_in('telegram'))]
             _dirty.add('people')
 
 
@@ -445,13 +443,14 @@ def connect() -> str:
         call('deleteWebhook')
     except TelegramError as e:
         log('telegram: could not delete the webhook:', e)
-    if not str(OWNER).isdigit():
+    owner = owner_in('telegram')
+    if not owner.isdigit():
         log("telegram: owner.txt should hold the owner's numeric Telegram user id (message @userinfobot to find it)")
-    elif str(OWNER) not in _people:  # mentions use their name: learn it before they have written
+    elif owner not in _people:  # mentions use their name: learn it before they have written
         try:
-            who = call('getChat', chat_id=int(OWNER))
+            who = call('getChat', chat_id=int(owner))
             if isinstance(who, dict) and who.get('type', 'private') == 'private':
-                _see({**who, 'id': int(OWNER)}, dm=None)
+                _see({**who, 'id': int(owner)}, dm=None)
         except Exception as e:
             log('telegram: could not look up the owner:', _scrub(e)[:80])
     if not _me['topics']:
@@ -475,7 +474,7 @@ def check_setup() -> list[tuple[str, str]]:
                 'Turn on topics for private chats in @BotFather (Bot Settings), then restart the companion.',
             )
         )
-    if not str(OWNER).isdigit():
+    if not owner_in('telegram').isdigit():
         out.append(
             (
                 "The owner is not a numeric Telegram user id, so the bot can't tell who the owner is",
@@ -585,7 +584,7 @@ def _ingest(u: Json) -> Callable[[], None] | None:
     if m is None or msg is None:
         return None
     if _is_start(msg):
-        if msg['user'] != str(OWNER):  # a stranger's /start gets no answer at all
+        if msg['user'] != owner_in('telegram'):  # a stranger's /start gets no answer at all
             return None
         return lambda: _greet(msg['channel'])  # a Bot API call: on the handler pool, never the poll thread
     if m.get('media_group_id') and GROUP_WAIT > 0:
@@ -645,7 +644,7 @@ def _on_member(ev: Json) -> None:
         )
     else:
         member = status in MEMBER
-        by_owner = str((ev.get('from') or {}).get('id')) == str(OWNER)
+        by_owner = str((ev.get('from') or {}).get('id')) == owner_in('telegram')
         known = _chats.get(str(chat['id'])) or {}
         if member and not by_owner and not known.get('trusted'):
             # anyone can add a bot to a group: only groups the owner added it to are kept (and offered on the hub)
@@ -995,12 +994,12 @@ def find_user(text: str) -> tuple[str | None, str]:
 def _colleagues() -> list[Json]:
     """People the owner may mean: those seen in a group the owner added the bot to (so they share it with the owner),
     or who were given access. Not everyone who ever wrote to a bot that anyone can find."""
-    given = {str(u) for u in config.COMP.setting('access') or []}
+    given, owner = {str(u) for u in config.access_list()}, owner_in('telegram')
     return [
         p
         for p in _people.values()
         if not p['bot']
-        and p['id'] != str(OWNER)
+        and p['id'] != owner
         and (p['id'] in given or any((_chats.get(g) or {}).get('trusted') for g in p['groups']))
     ]
 
@@ -1014,14 +1013,14 @@ def colleagues() -> list[dict[str, str]]:
 
 
 def dm_owner() -> str:
-    return str(OWNER)
+    return owner_in('telegram')
 
 
 def open_dm(uid: str) -> str:
     """The person's private chat (its id is their user id). Raises when they haven't started the bot: Telegram bots
     can't message people first."""
     uid = str(uid)
-    if uid == str(OWNER) or (_people.get(uid) or {}).get('dm'):
+    if uid == owner_in('telegram') or (_people.get(uid) or {}).get('dm'):
         return uid
     try:
         call('getChat', chat_id=int(uid))
@@ -1074,7 +1073,7 @@ def channel_name(channel: str) -> str:
 
 def bot_in(channel: str) -> bool:
     if is_dm(channel):
-        return str(channel) == str(OWNER) or bool((_people.get(str(channel)) or {}).get('dm'))
+        return str(channel) == owner_in('telegram') or bool((_people.get(str(channel)) or {}).get('dm'))
     info = _chat_info(channel) or {}
     return bool(info.get('member') and info.get('trusted'))
 

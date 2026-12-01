@@ -12,13 +12,14 @@ import json
 import os
 import re
 import time
+from typing import Literal
 
 from tables import DecisionKind, DecisionRow, DecisionState
 
 from . import cases, drafts, errands, inbox, ledger, posts
 from .config import log
 from .fsm import ASK, DECISION, DRAFT
-from .shapes import Item, Task
+from .shapes import Draft, Item, Task
 from .state import lock, state
 
 KEEP_S = 86400  # how long a hub answer's outcome stays listed
@@ -37,7 +38,7 @@ def _row(
     return {
         'id': id_,
         'kind': kind,
-        'state': 'waiting',
+        'state': DECISION.first('waiting'),
         'at': at,
         'title': title[:300],
         'body': _plain(body)[:4000],
@@ -49,32 +50,48 @@ def _row(
     }
 
 
-def _item_row(k: str, task: Task, it: Item) -> DecisionRow | None:
-    who, at, id_ = cases.who(task), float(it.get('updated') or it['at']), f'item|{k}|{it["id"]}'
-    md = it.get('md') or it.get('text') or ''
+ItemDecision = Literal['approval', 'login', 'edit', 'post', 'reply']  # the DecisionKinds a ledger item can be
+
+
+def kind_of(it: Item) -> ItemDecision | None:
+    """Which decision a ledger item waiting on the owner asks for (None: nothing a card decides). Its hub row, the
+    handler a hub answer runs and its task's waiting word (publish.py) all follow from this."""
     if it['kind'] == 'approval':
-        return _row(id_, 'approval', at, str(it.get('action') or 'A change'), md, who, k, 'Approve', 'Reject')
+        return 'approval'
     if it['kind'] == 'credential':
-        return _row(
-            id_, 'login', at, f'Send {it.get("label") or who} their login?', md, who, k, 'Send login', "Don't send"
-        )
+        return 'login'
     post = it.get('post')
-    if post and post.get('edit'):
-        return _row(id_, 'edit', at, 'Edit your message?', md, who, k, 'Edit it', "Don't edit")
     if post:
-        title, yes, no = (
-            ('Send this?', 'Send it', "Don't send") if post.get('to') else ('Post this?', 'Post it', "Don't post")
-        )
-        return _row(id_, 'post', at, title, md, who, k, yes, no)
+        return 'edit' if post.get('edit') else 'post'
     if it['kind'] == 'message':
-        return _row(id_, 'reply', at, f'Send to {who}?', md, who, k, f'Send to {who}', "Don't send")
+        return 'reply'  # to an errand's requester (errands.offer_reply)
     return None
 
 
-def _draft_row(key: str) -> DecisionRow | None:
-    st = state['drafts'].get(key)
-    if not st or not st.get('buttons') or not DRAFT.is_(st.get('status'), 'pending', 'editing'):
-        return None
+def _item_row(k: str, task: Task, it: Item) -> DecisionRow | None:
+    who, at, id_ = cases.who(task), float(it.get('updated') or it['at']), f'item|{k}|{it["id"]}'
+    md = it.get('md') or it.get('text') or ''
+    match kind_of(it):
+        case 'approval':
+            return _row(id_, 'approval', at, str(it.get('action') or 'A change'), md, who, k, 'Approve', 'Reject')
+        case 'login':
+            title = f'Send {it.get("label") or who} their login?'
+            return _row(id_, 'login', at, title, md, who, k, 'Send login', "Don't send")
+        case 'edit':
+            return _row(id_, 'edit', at, 'Edit your message?', md, who, k, 'Edit it', "Don't edit")
+        case 'post':
+            to_people = 'post' in it and bool(it['post'].get('to'))
+            title, yes, no = (
+                ('Send this?', 'Send it', "Don't send") if to_people else ('Post this?', 'Post it', "Don't post")
+            )
+            return _row(id_, 'post', at, title, md, who, k, yes, no)
+        case 'reply':
+            return _row(id_, 'reply', at, f'Send to {who}?', md, who, k, f'Send to {who}', "Don't send")
+        case None:
+            return None
+
+
+def _draft_row(key: str, st: Draft) -> DecisionRow:
     d = os.path.join(drafts.DRAFTS, key)
     try:
         with open(os.path.join(d, 'ready.json')) as f:
@@ -97,32 +114,33 @@ def _draft_row(key: str) -> DecisionRow | None:
 
 
 def waiting() -> list[DecisionRow]:
-    """Every decision on the owner now, oldest first. It takes no lock: it runs inside publish.py's beat, which holds
-    its own writing lock and reads the state without the state lock (taking it here deadlocked against publish.now,
-    which takes the two the other way round); so it reads snapshots (list()) of what other threads change."""
+    """Every decision on the owner now, oldest first."""
     out: list[DecisionRow] = []
-    for k, task in list(state['tasks'].items()):
-        for it in ledger.pending(task):
-            if 'card' in it and (row := _item_row(k, task, it)):
-                out.append(row)
-    for k, a in list(inbox.asks().items()):
-        if ASK.is_(a.get('status'), 'pending') and a.get('card'):
-            title = f'{a["name"]} asks'
-            out.append(
-                _row(f'ask|{k}', 'request', float(a['ts']), title, a['text'], a['name'], '', 'Approve', 'Decline')
-            )
-    out += [row for key in list(state['drafts']) if (row := _draft_row(key))]
+    with lock:
+        for k, task in state['tasks'].items():
+            for it in ledger.pending(task):
+                if 'card' in it and (row := _item_row(k, task, it)):
+                    out.append(row)
+        for k, a in inbox.asks().items():
+            if ASK.is_(a.get('status'), 'pending') and a.get('card'):
+                title = f'{a["name"]} asks'
+                out.append(
+                    _row(f'ask|{k}', 'request', float(a['ts']), title, a['text'], a['name'], '', 'Approve', 'Decline')
+                )
+        out += [_draft_row(key, st) for key, st in drafts.waiting().items()]
     return sorted(out, key=lambda r: r['at'])
 
 
 def rows() -> list[DecisionRow]:
     """What the hub shows: the decisions waiting (one the hub is acting on as deciding), then the hub's answers of the
-    last day. No lock, like waiting(); answers older than a day are dropped by answer()."""
-    answers = dict(_answers)  # a snapshot: answer() changes it from another thread
-    open_ = [_shown(r, answers) for r in waiting()]
-    shown = {r['id'] for r in open_}
-    now = time.time()
-    recent = [r for i, r in answers.items() if i not in shown and (r['state'] == 'deciding' or now - r['at'] <= KEEP_S)]
+    last day (older ones are dropped by answer())."""
+    with lock:
+        open_ = [_shown(r, _answers) for r in waiting()]
+        shown = {r['id'] for r in open_}
+        now = time.time()
+        recent = [
+            r for i, r in _answers.items() if i not in shown and (r['state'] == 'deciding' or now - r['at'] <= KEEP_S)
+        ]
     return open_ + recent
 
 
@@ -188,9 +206,7 @@ def _run(id_: str, approve: bool) -> bool:
             return a is not None and not ASK.is_(a.get('status'), 'pending')
     if where == 'draft':
         drafts.finish(rest, approve)  # takes the lock itself
-        with lock:
-            st = state['drafts'].get(rest)
-            return not st or not DRAFT.is_(st.get('status'), 'pending', 'editing')
+        return rest not in drafts.waiting()
     k, _, item_id = rest.rpartition('|')
     with lock:
         task = state['tasks'].get(k)
@@ -198,12 +214,15 @@ def _run(id_: str, approve: bool) -> bool:
         if not task or not it or it['state'] != 'awaiting_owner' or 'card' not in it:
             return False
         card = it['card']['ts']
-        if it['kind'] == 'approval':
-            errands.decide(task, k, approve, card)
-        elif it['kind'] == 'credential':
-            errands.decide_credential(task, k, approve, card)
-        elif it.get('post'):
-            posts.decide(task, k, approve, card)
-        else:
-            errands.decide_reply(task, k, approve, card)
+        match kind_of(it):
+            case 'approval':
+                errands.decide(task, k, approve, card)
+            case 'login':
+                errands.decide_credential(task, k, approve, card)
+            case 'post' | 'edit':
+                posts.decide(task, k, approve, card)
+            case 'reply':
+                errands.decide_reply(task, k, approve, card)
+            case None:
+                return False
         return it['state'] != 'awaiting_owner'

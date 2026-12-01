@@ -3,10 +3,11 @@
 import json
 import os
 
+import pytest
 from conftest import COMPANION_DIR, SLACK_OWNER, TG_OWNER, join_group, on_slack, on_telegram
 from fake_telegram import group, user
 
-from bot import asks, chat, config, publish, state
+from bot import asks, chat, config, drafts, inbox, publish, routing, slack, state
 
 
 def telegram_sends(fake):
@@ -21,7 +22,8 @@ def test_it_runs_both_apps_with_the_first_as_home():
 
 def test_the_owner_is_known_in_each_app_by_that_apps_id():
     assert config.OWNERS == {'slack': SLACK_OWNER, 'telegram': TG_OWNER}
-    assert chat.is_owner(SLACK_OWNER) and chat.is_owner(TG_OWNER) and not chat.is_owner('2002')
+    assert config.is_owner(SLACK_OWNER) and config.is_owner(TG_OWNER) and not config.is_owner('2002')
+    assert config.owner_in('slack') == SLACK_OWNER and config.owner_in('telegram') == TG_OWNER
     assert chat.owner('C1') == SLACK_OWNER and chat.owner('-100777') == TG_OWNER and chat.owner() == SLACK_OWNER
     assert chat.dm_owner('C1') == 'D_OWNER' and chat.dm_owner('-100777') == TG_OWNER
     assert chat.dm_owner() == 'D_OWNER'  # nothing to go by: the home app
@@ -59,6 +61,33 @@ def test_a_stranger_is_refused_in_their_app_the_way_that_app_needs(apps, agent):
     on_slack(bot, 'C_TECH', '100.2', 'U_SALAH', '<@BCOMPANION> do this', mentioned=True)
     assert f'<@{SLACK_OWNER}>' in bot.messages[-1]['text']  # Slack names the owner, a colleague in the workspace
     assert len([p for m, p, _ in fake.calls if m == 'sendMessage']) == 1
+
+
+def test_a_stranger_is_refused_once_per_person_on_telegram_and_once_per_thread_on_slack(apps, agent):
+    bot, fake = apps
+    mallory = {'frm': user(2002, 'Mallory'), 'chat': {'id': 2002, 'type': 'private', 'first_name': 'Mallory'}}
+    on_telegram('hi', **mallory)
+    on_telegram('hello?', **mallory)
+    join_group(group(-100777, 'Team'))
+    on_telegram('@companion_bot do this', frm=user(2002, 'Mallory'), chat=group(-100777, 'Team'))
+    assert len([p for m, p, _ in fake.calls if m == 'sendMessage' and 'only take tasks' in p['text']]) == 1
+    on_slack(bot, 'C_TECH', '100.2', 'U_SALAH', '<@BCOMPANION> do this', mentioned=True)
+    on_slack(bot, 'C_TECH', '100.3', 'U_SALAH', '<@BCOMPANION> and this', mentioned=True)
+    slack._incoming(
+        routing.route, bot.say('C_TECH', '100.2', '100.4', 'U_SALAH', '<@BCOMPANION> please?'), True
+    )  # in the first thread again
+    assert len([m for m in bot.messages if 'I only take tasks from' in m['text']]) == 2
+
+
+@pytest.mark.parametrize(('who', 'let_through'), [(SLACK_OWNER, True), (TG_OWNER, True), ('2002', False)])
+def test_the_owner_presses_owner_buttons_from_either_app(apps, monkeypatch, who, let_through):
+    pressed = []
+    monkeypatch.setattr(inbox, 'decide', lambda k, approve: pressed.append(('inbox', k)))
+    monkeypatch.setattr(drafts, 'finish', lambda k, posting: pressed.append(('draft', k)))
+    for action in ('inbox_approve', 'draft_post'):
+        (handler,) = [h for m, h in slack._actions if m == action]
+        handler({'action': action, 'value': 'k1', 'user': who, 'channel': 'D_OWNER', 'ts': '1.0', 'thread': None})
+    assert pressed == ([('inbox', 'k1'), ('draft', 'k1')] if let_through else [])
 
 
 def test_a_telegram_group_task_stays_in_that_group(apps, agent):

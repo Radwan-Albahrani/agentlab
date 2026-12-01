@@ -7,10 +7,10 @@ import re
 import time
 from collections.abc import Iterable
 
-from . import chat, projects, prompts, t3
-from .config import AGENT_FILES, COMP, FILES, NAME, OWNER, is_owner, log, publish_channel
+from . import buttons, chat, projects, prompts, t3
+from .config import AGENT_FILES, COMP, FILES, NAME, OWNER, log, publish_channel
 from .fsm import DRAFT
-from .shapes import Action, Button, Draft, Json, Posted
+from .shapes import Button, Draft, Json, Posted
 from .state import lock, save, state
 from .text import first_sentence
 
@@ -174,14 +174,14 @@ def tick() -> None:
                 'Replaced by a newer revision',
                 note=f'Revision {st["revision"]}: replaced by revision {rev}.',
             )
-        head_md, foot, buttons = _buttons(key, rev, st, has_video(images))
+        head_md, foot, choices = _buttons(key, rev, st, has_video(images))
         ts = chat.post(
             dm,
             st['thread'],
             'Post or discard this draft',
             md=head_md,
             note=foot,
-            buttons=buttons,
+            buttons=choices,
             broadcast=bool(st['revision']),
             note_below=True,
             previews=True,
@@ -191,6 +191,17 @@ def tick() -> None:
         st.update({'revision': rev, 'buttons': ts, 'mtime': mtime})
         log('draft preview', key, 'revision', rev)
         save()
+
+
+def tick_due() -> None:
+    """tick(), but not for 5 minutes after one failed (state['_drafts_retry'])."""
+    if time.time() < state.get('_drafts_retry', 0):
+        return
+    try:
+        tick()
+    except Exception:
+        state['_drafts_retry'] = time.time() + 300
+        raise
 
 
 def for_thread(ch: str, tts: str) -> tuple[str | None, Draft | None]:
@@ -232,17 +243,22 @@ def revise(key: str, st: Draft, text: str, ts: str) -> None:
         chat.post(st['dm'], st['thread'], f":warning: Couldn't start the revision: {err}")
 
 
-def _finish(a: Action, posting: bool) -> None:
-    if is_owner(a['user']):
-        finish(a['value'], posting)
+def waiting() -> dict[str, Draft]:
+    """The drafts waiting for the owner's Post / Discard (or Update / Keep), by key."""
+    with lock:
+        return {
+            k: st
+            for k, st in state['drafts'].items()
+            if st.get('buttons') and DRAFT.is_(st.get('status'), 'pending', 'editing')
+        }
 
 
 def finish(key: str, posting: bool) -> None:
     """The owner's Post / Discard (or Update / Keep) on draft `key`, from its buttons or the hub; a draft no longer
     waiting decides nothing."""
     with lock:
-        st = state['drafts'].get(key)
-        if not st or not st.get('buttons') or not DRAFT.is_(st.get('status'), 'pending', 'editing'):
+        st = waiting().get(key)
+        if not st:
             return
         btn = str(st['buttons'])
         channel = publish_channel()
@@ -318,5 +334,5 @@ def _finish_edit(st: Draft, key: str, btn: str, updating: bool) -> None:
     save()
 
 
-chat.on_action('draft_post', lambda a: _finish(a, True))
-chat.on_action('draft_discard', lambda a: _finish(a, False))
+chat.on_action('draft_post', buttons.owner_only(lambda a: finish(a['value'], True)))
+chat.on_action('draft_discard', buttons.owner_only(lambda a: finish(a['value'], False)))

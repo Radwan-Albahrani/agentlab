@@ -20,10 +20,10 @@ from .config import (
     FILES,
     NAME,
     OWNER,
+    dry_run,
     evidence_repo,
     is_owner,
     log,
-    mode,
     optional_secret,
     review_slots,
     slack_for_github,
@@ -1164,7 +1164,7 @@ def _tell_author(r: Review, verdict: str, link: str, askers: Collection[str] = (
     who = slack_for_github(author)
     told = state.setdefault('authors_told', {})
     mine = author.casefold() == (COMP.setting('github_user') or '').strip().casefold()
-    if not who or is_owner(who) or who in askers or mine or mode() == 'owner' or told.get(r['id']) == r['head']:
+    if not who or is_owner(who) or who in askers or mine or dry_run() or told.get(r['id']) == r['head']:
         return
     told[r['id']] = r['head']
     save()

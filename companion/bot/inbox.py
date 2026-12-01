@@ -4,12 +4,10 @@ An approved ask runs as the colleague's task in its thread (a pull request link:
 is told so. The card is the ask's case (see cases.py): while it is pending the owner's replies under it go to the
 colleague; once taken on they are the owner talking to the companion, privately."""
 
-from collections.abc import Callable
-
-from . import chat, jobs, machine, requests, reviews, tasks
-from .config import COMP, is_owner, log, mode
+from . import buttons, chat, jobs, machine, requests, reviews, tasks
+from .config import COMP, dry_run, is_owner, log
 from .fsm import ASK
-from .shapes import Action, Ask, Button, Message
+from .shapes import Ask, Button, Message
 from .state import key, lock, save, state
 from .text import first_sentence, quote
 
@@ -29,7 +27,7 @@ def route(msg: Message) -> bool:
 
     Only tags count, top level or in a thread: people discuss things there too."""
     ch, ts, user, thr = msg['channel'], msg['ts'], msg['user'], msg['thread']
-    if not user or is_owner(user) or mode() == 'owner':
+    if not user or is_owner(user) or dry_run():
         return False
     if not msg['mentioned']:
         return True
@@ -156,13 +154,5 @@ def relay(a: Ask, text: str, ts: str) -> None:
         chat.react(chat.dm_owner(a['ch']), ts, 'white_check_mark')
 
 
-def _decide_action(approve: bool) -> Callable[[Action], None]:
-    def run(a: Action) -> None:
-        if is_owner(a['user']):
-            decide(a['value'], approve)
-
-    return run
-
-
-chat.on_action('inbox_approve', _decide_action(True))
-chat.on_action('inbox_decline', _decide_action(False))
+chat.on_action('inbox_approve', buttons.owner_only(lambda a: decide(a['value'], True)))
+chat.on_action('inbox_decline', buttons.owner_only(lambda a: decide(a['value'], False)))

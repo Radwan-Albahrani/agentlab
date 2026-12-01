@@ -61,14 +61,6 @@ def key_of(task: Task) -> str:
     return task.get('key') or key(task['channel'], task['thread_ts'])
 
 
-def tasks() -> dict[str, Task]:
-    return state['tasks']
-
-
-def task_of(channel: str, thread_ts: str) -> Task | None:
-    return state['tasks'].get(key(channel, thread_ts))
-
-
 def review_of(task: Task) -> Review:
     """The PR review a task runs, or {}."""
     return task.get('review') or {}

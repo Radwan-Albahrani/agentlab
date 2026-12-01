@@ -103,7 +103,7 @@ def test_a_message_cannot_be_recorded_sent_while_its_files_wait():
     put(t, 'a.pdf')
     it = ledger.add(t, 'message', to='people', label='Ali', text='x', files=['a.pdf'])
     attachments.check(it, os.path.join(outbox.OUTBOX, t['outbox']))
-    with pytest.raises(ledger.IllegalMoveError, match='still waiting to go'):
+    with pytest.raises(machine.IllegalStateError, match='still waiting to go'):
         ledger.move(t, it, 'sent')
 
 

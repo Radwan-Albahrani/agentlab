@@ -2,7 +2,7 @@ import json
 import os
 import secrets
 
-from conftest import OWNER, agent_sends, click, receipts, to_salah
+from conftest import OWNER, agent_sends, click, receipts, set_settings, to_salah
 from sqlalchemy import select
 
 from bot import chat, config, errands, gate, ledger, publish, state
@@ -117,9 +117,9 @@ def test_files_outside_the_allowed_types_are_held_back(errand):
     assert len(refused) == 3
 
 
-def test_in_dry_run_a_reply_is_shown_and_never_sent(errand, fresh_bot, monkeypatch):
+def test_in_dry_run_a_reply_is_shown_and_never_sent(errand, fresh_bot):
     t, _, _ = errand
-    monkeypatch.setattr(errands, 'mode', lambda: 'owner')
+    set_settings({'mode': 'owner'})
     agent_sends(t, to_salah('Here you go'))
     assert ledger.items(t)[-1]['state'] == 'dry_run' and 'Would send to' in fresh_bot.text()
     assert not any(m['channel'] == 'D_U_SALAH' for m in fresh_bot.messages)

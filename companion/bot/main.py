@@ -46,10 +46,8 @@ def poll() -> None:
             _guarded('polls', polls.tick)
         _guarded('requests', requests.pending_tick)
         _guarded('invites', requests.invite_tick)
-        if time.time() >= state.get('_drafts_retry', 0):
-            with lock:
-                if not _guarded('drafts', drafts.tick):
-                    state['_drafts_retry'] = time.time() + 300
+        with lock:
+            _guarded('drafts', drafts.tick_due)
         save()
         _guarded('publish', publish.tick)
 

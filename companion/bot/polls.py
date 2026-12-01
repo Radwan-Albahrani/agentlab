@@ -9,8 +9,8 @@ from typing import Any
 
 from tables import PollRow
 
-from . import chat
-from .config import COMP, is_owner, log
+from . import buttons, chat
+from .config import COMP, log
 from .fsm import POLL
 from .shapes import Action, Button, Json, Poll, PollSpec, Post, Task
 from .state import lock, save, state
@@ -128,7 +128,7 @@ def start(post: Post, task_key: str) -> Poll:
         'text': post['text'],
         **post['poll'],
         'votes': {},
-        'state': 'open',
+        'state': POLL.first('open'),
         'task': task_key,
     }
     poll['ts'] = _show(poll) or ''
@@ -362,9 +362,8 @@ def on_vote(a: Action) -> None:
 
 
 @chat.on_action('poll_close')
+@buttons.owner_only
 def on_close(a: Action) -> None:
-    if not is_owner(a['user']):
-        return
     with lock:
         poll = state['polls'].get(a['value'])
         if poll and POLL.is_(poll.get('state'), 'open'):

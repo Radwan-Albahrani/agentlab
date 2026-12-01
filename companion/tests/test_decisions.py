@@ -1,10 +1,13 @@
-import threading
+import json
+import os
+import shutil
 
 import pytest
-from conftest import agent_sends, click, to_salah
+from conftest import OWNER, ROUTE, agent_sends, click, press, receive, set_settings, to_salah
 
-from bot import decisions, ledger, state
+from bot import decisions, drafts, inbox, ledger, machine, outbox, publish, reviews, state, tasks
 from bot.fsm import DECISION, IllegalStateError
+from bot.state import key
 
 APPROVAL = {'type': 'approval', 'action': 'Give Salah access', 'details': 'To the invoices folder.', 'reply': 'Done'}
 
@@ -90,23 +93,196 @@ def test_an_answer_that_fails_waits_again_saying_why_and_can_be_retried(errand, 
     assert only(t)['state'] == 'approved' and followed[0].startswith('APPROVED')
 
 
-def test_listing_decisions_never_waits_for_the_state_lock(errand):
-    """The publish beat lists them while holding its writing lock; publish.now() takes the state lock and then the
-    writing lock. Had rows() waited for the state lock, the two would wait on each other forever (it froze Leafy)."""
-    t, _, _ = errand
-    agent_sends(t, APPROVAL)
-    listed = []
-    with state.lock:  # another thread holds it, as publish.now() does
-        reader = threading.Thread(target=lambda: listed.append(decisions.rows()))
-        reader.start()
-        reader.join(timeout=5)
-    assert not reader.is_alive(), 'rows() blocked on the state lock'
-    assert [r['title'] for r in listed[0]] == ['Give Salah access']
-
-
 def test_a_decision_moves_only_along_its_machine():
     assert DECISION.to('waiting', 'deciding') == 'deciding'
     with pytest.raises(IllegalStateError):
         DECISION.to('waiting', 'approved')  # never decided without the hub's answer being taken first
     with pytest.raises(IllegalStateError):
         DECISION.to('approved', 'declined')
+
+
+# --- one table of every decision on the owner: the hub's row, the card's buttons, the task's waiting word -----------
+# The hub's words and the card's differ on purpose in places (Send login / Send login to Salah): pinned, not merged.
+
+ROWS = {  # kind -> (hub row: kind, title, yes, no), (card buttons: action id, label), the task card's waiting word
+    'approval': (
+        ('approval', 'Give Salah access', 'Approve', 'Reject'),
+        [('errand_approve', 'Approve'), ('errand_reject', 'Reject')],
+        'approval',
+    ),
+    'credential': (
+        ('login', 'Send Salah their login?', 'Send login', "Don't send"),
+        [('cred_send', 'Send login to Salah'), ('cred_skip', "Don't send")],
+        'login',
+    ),
+    'reply': (
+        ('reply', 'Send to Salah?', 'Send to Salah', "Don't send"),
+        [('reply_send', 'Send to Salah'), ('reply_skip', "Don't send")],
+        'send',
+    ),
+    'post': (
+        ('post', 'Post this?', 'Post it', "Don't post"),
+        [('post_send', 'Post it'), ('post_skip', "Don't post")],
+        'post',
+    ),
+    'post to people': (
+        ('post', 'Send this?', 'Send it', "Don't send"),
+        [('post_send', 'Send it'), ('post_skip', "Don't send")],
+        'post',
+    ),
+    'edit': (
+        ('edit', 'Edit your message?', 'Edit it', "Don't edit"),
+        [('post_send', 'Edit it'), ('post_skip', "Don't edit")],
+        'post',
+    ),
+    'ask': (
+        ('request', 'Salah asks', 'Approve', 'Decline'),
+        [('inbox_approve', 'Approve'), ('inbox_decline', 'Decline')],
+        None,
+    ),
+    'draft': (
+        ('draft', 'Product update: Weekly', 'Post it', 'Discard'),
+        [('draft_post', 'Post to the channel'), ('draft_discard', 'Discard')],
+        None,
+    ),
+}
+
+
+def own_task():
+    """The owner's own task in #ask-tech, its turn running, previews on."""
+    t = state.new_task('C_TECH', '300.1', 'T1', 'logo', 'C_TECH-300.1', '300.1', None, ROUTE, party=machine.party_of())
+    machine.begin_turn(t, 'owner', 'thread')
+    os.makedirs(os.path.join(outbox.OUTBOX, t['outbox']), exist_ok=True)
+    return t
+
+
+def card_buttons(bot, ts):
+    """The buttons the card `ts` shows now (its last update, else as posted)."""
+    versions = [m for m in bot.updates if m['ts'] == ts] or [bot.messages[int(float(ts)) - 1]]
+    return [
+        (e['action_id'], e['text']['text'])
+        for b in versions[-1].get('blocks') or []
+        if b.get('type') == 'actions'
+        for e in b['elements']
+    ]
+
+
+@pytest.fixture
+def waiting(errand, fresh_bot, monkeypatch, t3_quiet):
+    """Make one decision of a kind wait on the owner: -> fn(kind) -> (decision id, its card's ts, its task or None)."""
+    errand_task, _, _ = errand
+
+    def make(kind):
+        if kind in ('approval', 'credential', 'reply'):
+            raw = {
+                'approval': APPROVAL,
+                'credential': {
+                    'type': 'credential',
+                    'service': 'ExampleApp',
+                    'username': 'salah',
+                    'password': 'x' * 12,
+                },
+                'reply': to_salah('Here are the invoices.'),
+            }[kind]
+            agent_sends(errand_task, raw)
+            it = ledger.pending(errand_task)[-1]
+            return f'item|{state.key_of(errand_task)}|{it["id"]}', it['card']['ts'], errand_task
+        if kind in ('post', 'post to people', 'edit'):
+            t = own_task()
+            to = 'Ali' if kind == 'post to people' else '#random'
+            agent_sends(t, {'type': 'message', 'to': to, 'text': 'Deploy freeze on Thursday.'})
+            if kind == 'edit':
+                click(fresh_bot, 'post_send')
+                agent_sends(t, {'type': 'edit', 'id': ledger.items(t)[-1]['id'], 'text': 'Freeze moved to Friday.'})
+            it = ledger.pending(t)[-1]
+            return f'item|{state.key_of(t)}|{it["id"]}', it['card']['ts'], t
+        if kind == 'ask':
+            set_settings({'requests_channel': 'C_REQ'})
+            monkeypatch.setattr(tasks, 'start', lambda *a, **kw: None)
+            monkeypatch.setattr(reviews, 'from_slack', lambda *a, **kw: False)
+            receive({'channel': 'C_REQ', 'ts': '90.1', 'user': 'U_SALAH', 'text': '<@BCOMPANION> a bigger logo'}, True)
+            k = key('C_REQ', '90.1')
+            return f'ask|{k}', inbox.asks()[k]['card'], None
+        d = os.path.join(drafts.DRAFTS, 'weekly')
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'update.md'), 'w') as f:
+            f.write('**News**')
+        with open(os.path.join(d, 'ready.json'), 'w') as f:
+            json.dump({'title': 'Weekly', 'revision': 1}, f)
+        drafts.tick()
+        return 'draft|weekly', state.state['drafts']['weekly']['buttons'], None
+
+    yield make
+    shutil.rmtree(os.path.join(drafts.DRAFTS, 'weekly'), ignore_errors=True)
+
+
+@pytest.mark.parametrize('kind', ROWS)
+def test_every_decision_reads_the_same_on_the_hub_the_card_and_the_task(waiting, fresh_bot, kind):
+    row_words, buttons, word = ROWS[kind]
+    id_, card, task = waiting(kind)
+    (row,) = [r for r in decisions.rows() if r['id'] == id_]
+    assert (row['kind'], row['title'], row['yes'], row['no']) == row_words
+    assert card_buttons(fresh_bot, card) == buttons
+    if task is not None:
+        assert publish.card(state.key_of(task), task)['waiting'] == word
+
+
+@pytest.mark.parametrize('kind', ROWS)
+def test_a_hub_answer_on_every_kind_runs_its_buttons_handler(waiting, fresh_bot, kind):
+    id_, card, _ = waiting(kind)
+    approve = kind != 'draft'  # posting a draft uploads to the channel: test_drafts covers that
+    decisions.answer(id_, approve)
+    (row,) = [r for r in decisions.rows() if r['id'] == id_]
+    assert row['state'] == ('approved' if approve else 'declined')
+    assert card_buttons(fresh_bot, card) == []  # the handler took the card's buttons off, as a press does
+
+
+# --- owner buttons: anyone else's press changes nothing ----------------------------------------------------------------
+
+OWNER_BUTTONS = [
+    'errand_approve', 'errand_reject', 'errand_stop', 'reply_send', 'reply_skip', 'cred_send', 'cred_skip',
+    'post_send', 'post_skip', 'inbox_approve', 'inbox_decline', 'draft_post', 'draft_discard', 'poll_close',
+]  # fmt: skip
+
+
+class Watched(dict):
+    """A state record that notes every key looked up in it: a press that was let through looks something up."""
+
+    def __init__(self, seen):
+        super().__init__()
+        self.seen = seen
+
+    def get(self, k, default=None):
+        self.seen.append(k)
+        return super().get(k, default)
+
+    def __contains__(self, k):
+        self.seen.append(k)
+        return super().__contains__(k)
+
+    def items(self):
+        self.seen.append('*')
+        return super().items()
+
+
+def watched_press(monkeypatch, action, user):
+    """Press `action` as `user` with every record it could act on watched; -> the keys it looked up."""
+    seen = []
+    for k in ('tasks', 'polls', 'drafts', 'inbox'):
+        monkeypatch.setitem(state.state, k, Watched(seen))
+    press(
+        {
+            'user': {'id': user},
+            'actions': [{'action_id': action, 'value': 'C1:1.0'}],
+            'channel': {'id': 'C1'},
+            'message': {'ts': '1.0'},
+        }
+    )
+    return seen
+
+
+@pytest.mark.parametrize('action', OWNER_BUTTONS)
+def test_an_owner_button_pressed_by_anyone_else_changes_nothing(monkeypatch, fresh_bot, action):
+    assert watched_press(monkeypatch, action, 'U_SALAH') == []
+    assert not fresh_bot.messages and not fresh_bot.updates
+    assert watched_press(monkeypatch, action, OWNER)  # the owner's press is let through

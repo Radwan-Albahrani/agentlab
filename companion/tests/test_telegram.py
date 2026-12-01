@@ -53,7 +53,7 @@ def api(monkeypatch, tmp_path):
     fake, store = FakeTelegram(), FakeStore()
     monkeypatch.setattr(tg, 'call', fake)
     monkeypatch.setattr(tg, 'COMP', store)
-    monkeypatch.setattr(tg, 'OWNER', OWNER)
+    monkeypatch.setitem(config.OWNERS, 'telegram', OWNER)
     monkeypatch.setattr(tg, '_TOKEN', ['123:SECRET-TOKEN'])
     monkeypatch.setattr(tg, 'FILES', str(tmp_path / 'files'))
     monkeypatch.setattr(tg, 'GROUP_WAIT', 0)
@@ -102,7 +102,7 @@ def test_connect_learns_bot_and_deletes_webhook(monkeypatch):
     fake = FakeTelegram()
     monkeypatch.setattr(tg, 'call', fake)
     monkeypatch.setattr(tg, 'COMP', FakeStore())
-    monkeypatch.setattr(tg, 'OWNER', OWNER)
+    monkeypatch.setitem(config.OWNERS, 'telegram', OWNER)
     monkeypatch.setattr(tg, '_me', {})
     monkeypatch.setattr(tg, '_people', {})
     monkeypatch.setattr(tg, '_loaded', [False])
@@ -118,7 +118,7 @@ def test_check_setup_tells_how_to_turn_topics_on(monkeypatch):
     fake = FakeTelegram(topics=False)
     monkeypatch.setattr(tg, 'call', fake)
     monkeypatch.setattr(tg, 'COMP', FakeStore())
-    monkeypatch.setattr(tg, 'OWNER', OWNER)
+    monkeypatch.setitem(config.OWNERS, 'telegram', OWNER)
     monkeypatch.setattr(tg, '_me', {})
     monkeypatch.setattr(tg, '_workspace', [])
     monkeypatch.setattr(tg, '_loaded', [False])
@@ -130,7 +130,7 @@ def test_check_setup_tells_how_to_turn_topics_on(monkeypatch):
     fake.topics = True
     monkeypatch.setitem(tg._me, 'at', 0)  # re-read: @BotFather switched it on
     assert tg.check_setup() == []
-    monkeypatch.setattr(tg, 'OWNER', 'sam')
+    monkeypatch.setitem(config.OWNERS, 'telegram', 'sam')
     assert 'numeric' in tg.check_setup()[0][0]
 
 

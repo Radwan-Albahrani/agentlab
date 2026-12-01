@@ -237,11 +237,6 @@ def owner(where: str | None = None, app: str | None = None) -> str:
     return config.OWNERS[app or app_of(where)]
 
 
-def is_owner(uid: str | None) -> bool:
-    """Is this person the owner, in whichever app they wrote from?"""
-    return bool(uid) and config.OWNERS.get(app_of(uid)) == uid
-
-
 def bot_user(app: str | None = None) -> str:
     return str(_on(app=app or HOME).bot_user())
 

@@ -22,14 +22,15 @@ import contextlib
 import os
 import threading
 import time
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from typing import Literal, Unpack, get_args
 
 from companion import write_json
 from tables import ItemRow
 
 from . import attachments
-from .config import COMP, FILES, log
+from .config import FILES, log
+from .fsm import IllegalStateError, Machine
 from .shapes import Item, ItemData, ItemFields, ItemKind, ItemState, Json, Task
 from .state import key_of, save
 
@@ -77,8 +78,10 @@ LABELS: dict[ItemState, str] = {  # how a state reads to people (receipts, the c
 }
 
 
-class IllegalMoveError(ValueError):
-    """A move the item's state machine does not allow: a bug, never something to work around."""
+ITEM: dict[ItemKind, Machine[ItemState]] = {  # each kind's machine: its STATES, moving only along MOVES between them
+    kind: Machine(f'{kind} item', {s: tuple(to for to in MOVES.get(s, ()) if to in states) for s in states})
+    for kind, states in STATES.items()
+}
 
 
 Listener = Callable[[Task, Item, str | None], object]
@@ -107,11 +110,12 @@ def items(task: Task) -> list[Item]:
 
 def add(task: Task, kind: ItemKind, state: ItemState | None = None, **fields: Unpack[ItemFields]) -> Item:
     """A new item in its kind's first state (or `state`, one of its kind's states)."""
-    if kind not in STATES:
-        raise IllegalMoveError(f'unknown kind {kind!r}')
-    state = state or STATES[kind][0]
-    if state not in STATES[kind]:
-        raise IllegalMoveError(f'{kind} cannot start as {state}')
+    if kind not in ITEM:
+        raise IllegalStateError(f'unknown kind {kind!r}')
+    try:
+        state = ITEM[kind].first(state or STATES[kind][0])
+    except IllegalStateError as e:
+        raise IllegalStateError(f'{kind} cannot start as {state}') from e
     now = time.time()
     it: Item = {
         'id': f'{len(items(task)) + 1}',
@@ -128,12 +132,14 @@ def add(task: Task, kind: ItemKind, state: ItemState | None = None, **fields: Un
 
 
 def move(task: Task, it: Item, state: ItemState, note: str = '', **fields: Unpack[ItemData]) -> Item:
-    """Move `it` to `state` along MOVES; anything else raises IllegalMoveError."""
+    """Move `it` to `state` along its kind's machine (ITEM); anything else raises fsm.IllegalStateError."""
     old = it['state']
-    if state not in STATES[it['kind']] or state not in MOVES.get(old, ()):
-        raise IllegalMoveError(f'{it["kind"]} {it["id"]}: {old} -> {state}')
+    try:
+        state = ITEM[it['kind']].to(old, state)
+    except IllegalStateError as e:  # the item's id, so a refused move can be traced to it
+        raise IllegalStateError(f'{it["kind"]} {it["id"]}: {old} -> {state}') from e
     if state == 'sent' and attachments.ready(it):
-        raise IllegalMoveError(f'{it["kind"]} {it["id"]}: sent while its files are still waiting to go')
+        raise IllegalStateError(f'{it["kind"]} {it["id"]}: sent while its files are still waiting to go')
     if state in NEVER_WENT:
         attachments.settle(it, 'withheld', LABELS[state])
     now = time.time()
@@ -236,7 +242,3 @@ def rows(task: Task) -> list[ItemRow]:
         }
         for i in items(task)
     ]
-
-
-def publish(tasks: Iterable[Task]) -> None:
-    COMP.items([r for t in tasks for r in rows(t)])

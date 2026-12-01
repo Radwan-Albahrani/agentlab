@@ -18,12 +18,10 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web import SlackResponse
 
-from .config import AGENT_FILES, DM_LINES, FILES, OWNERS, RECENT, RECENT_DM, log, secret
+from .config import AGENT_FILES, DM_LINES, FILES, RECENT, RECENT_DM, log, owner_in, secret
 from .shapes import Action, Button, Channel, Json, Message, ThreadMessage  # Json: a Slack API record from outside
 from .text import to_slack, without_mention
 from .when import say
-
-OWNER = OWNERS.get('slack', '')  # the owner as Slack knows them (the companion may run other apps too)
 
 APP = 'Slack'
 HISTORY = True
@@ -146,10 +144,11 @@ def people() -> list[Json]:
 
 def colleagues() -> list[dict[str, str]]:
     """[{id, name, avatar}] of full members, sorted by name."""
+    owner = owner_in('slack')
     out = [
         {'id': u['id'], 'name': member_name(u), 'avatar': u.get('profile', {}).get('image_48') or ''}
         for u in people()
-        if u['id'] != OWNER and not (u.get('is_restricted') or u.get('is_ultra_restricted') or u['id'] == 'USLACKBOT')
+        if u['id'] != owner and not (u.get('is_restricted') or u.get('is_ultra_restricted') or u['id'] == 'USLACKBOT')
     ]
     return sorted(out, key=lambda p: p['name'].casefold())
 
@@ -212,7 +211,7 @@ def find_user(text: str) -> tuple[str | None, str]:
 
 def ask(text: str | None) -> str:
     """The person's words, readable: without the @-mention that addressed the companion (its bot, or its owner's tag)."""
-    return readable(without_mention(text, {bot_user(), OWNER}))
+    return readable(without_mention(text, {bot_user(), owner_in('slack')}))
 
 
 def bot_user() -> str:
@@ -222,7 +221,7 @@ def bot_user() -> str:
 
 
 def dm_owner() -> str:
-    return open_dm(OWNER)
+    return open_dm(owner_in('slack'))
 
 
 def open_dm(uid: str) -> str:

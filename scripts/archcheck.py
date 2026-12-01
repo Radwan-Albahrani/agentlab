@@ -107,6 +107,7 @@ Rule = Copy | Cycle | Late | Forbid | Only | OnlyFrom | StdlibOnly | OnlyIn
 
 T3SCHEMA = ('image/t3schema.py', 'companion/t3schema.py', 'hub/notify/t3schema.py')
 LIMITS = ('companion/bot/limits.py', 'image/limits.py', 'hub/notify/limits.py')
+COMPANION_CONFIG = 'companion/bot/config.py'
 
 RULES: tuple[Rule, ...] = (
     Copy('image/t3schema.py', 'companion/t3schema.py', "the companion reads the agent's T3 database"),
@@ -234,6 +235,39 @@ RULES: tuple[Rule, ...] = (
         r'write_in_place',
         ('hub/store/files.py', 'hub/store/secrets.py'),
         'only a bind-mounted secret is overwritten in place (same inode, owner and mode); everything else is atomic',
+    ),
+    # The companion's owner: who they are, what they may press, and the settings about them, each read in one place.
+    OnlyIn(r'def is_owner\b', (COMPANION_CONFIG,), 'who the owner is: config.is_owner, whichever app they write from'),
+    OnlyIn(
+        r'\bOWNERS\b',
+        (COMPANION_CONFIG, 'companion/bot/chat.py'),
+        "the owner's id in an app: config.owner_in(app), or chat.owner(where) for a conversation",
+    ),
+    OnlyIn(
+        r"setting\(['\"]access['\"]\)",
+        (COMPANION_CONFIG,),
+        'the people given access: config.access_list() (config.has_access asks about one person)',
+    ),
+    OnlyIn(
+        r"\bmode\(\)[^\n]*['\"]owner['\"]",
+        (COMPANION_CONFIG,),
+        "dry run is config.dry_run(); 'owner' is only how settings.json stores it",
+    ),
+    OnlyIn(
+        r"is_owner\(a\[['\"]user['\"]\]\)",
+        ('companion/bot/buttons.py',),
+        'an owner button is registered through buttons.owner_only (or owner_action), the one gate on who pressed it',
+    ),
+    # A state record kept by one module is read through it (drafts.waiting, inbox.asks).
+    OnlyIn(
+        r"state(\[|\.get\(|\.setdefault\(|\.pop\()['\"]_?drafts(_retry)?['\"]",
+        ('companion/bot/drafts.py',),
+        "the product-update drafts are drafts.py's: others read drafts.waiting() or drafts.for_thread()",
+    ),
+    OnlyIn(
+        r"state(\[|\.get\(|\.setdefault\(|\.pop\()['\"]inbox['\"]",
+        ('companion/bot/inbox.py',),
+        "the requests channel's asks are inbox.py's: others read inbox.asks()",
     ),
 )
 

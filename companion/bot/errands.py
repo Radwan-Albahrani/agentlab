@@ -7,14 +7,13 @@ credentials) serve every task with a colleague, on any chat app, through chat.""
 from typing import Any
 
 from . import attachments, buttons, cases, chat, gate, jobs, ledger, machine, projects, prompts, t3, tasks
-from .config import COMP, NAME, OWNERS, log, mode
+from .config import COMP, NAME, dry_run, log, owner_in
 from .shapes import Button, Item, Json, Outcome, Request, Route, Task
 from .state import key, key_of, new_task, save
 from .text import first_sentence, quote
 from .when import say
 
 slack: Any = chat.slack_module()  # the Slack transport (errands only); None on other apps, where none start
-OWNER = OWNERS.get('slack', '')  # the owner as Slack knows them: nothing here runs on other apps
 
 
 def _card(ch: str, thread: str | None, text: str, md: str, note: str, buttons: list[Button]) -> str:
@@ -64,7 +63,7 @@ def start(p: Request, what: str = '') -> None:
         msgs = []
     lines, _ = slack.transcript([slack.thread_message(m) for m in msgs])
     files = slack.download(p['files'], folder)
-    owner = slack.name(OWNER)
+    owner = slack.name(owner_in('slack'))
     title = f'{who}: {first_sentence(asked, 60)}'
     where_to = projects.route('errand')
     tid, err = t3.start_thread(
@@ -90,7 +89,7 @@ def track(p: Request, dm: str, head: str, tid: str, title: str, folder: str, lin
         where_to,
         party=machine.party_of(requester=p['user']),
         audit=tasks.audit(
-            OWNER if p.get('tagged') else p['user'],
+            owner_in('slack') if p.get('tagged') else p['user'],
             'by your tag on their message' if p.get('tagged') else 'noticed in team mode',
             for_=p['user'],
         ),
@@ -215,7 +214,7 @@ def decide(task: Task, k: str, approved: bool, card: str) -> None:
         (':white_check_mark: Approved' if approved else ':x: Rejected') + f' by you at {when}',
     )
     ledger.move(task, it, 'approved' if approved else 'rejected')
-    who, owner = cases.who(task), chat.name(OWNER)
+    who, owner = cases.who(task), chat.name(owner_in('slack'))
     if approved:
         if it.get('reply') and machine.party(task)['kind'] == 'errand':  # sent once the agent has made the change
             r = ledger.add(task, 'message', to='requester', label=who, text=it['reply'], after='turn', ref=it['id'])
@@ -269,7 +268,7 @@ def offer_reply(task: Task, it: Item) -> None:
     decision the owner just approved; never sent in dry run). Its files: attachments.py."""
     who = cases.who(task)
     ok = attachments.ready(it)
-    if mode() == 'owner':
+    if dry_run():
         chat.post(
             task['channel'],
             task['thread_ts'],
@@ -321,7 +320,7 @@ def send_to_requester(task: Task, it: Item) -> None:
                 channel=ch,
                 thread_ts=tts,
                 text=first_sentence(it['text'], 200),
-                blocks=slack.blocks(it['text'], f"From {slack.name(OWNER)}'s assistant"),
+                blocks=slack.blocks(it['text'], f"From {slack.name(owner_in('slack'))}'s assistant"),
             )
             break
         except Exception as e:
@@ -432,7 +431,7 @@ def decide_credential(task: Task, k: str, send: bool, card: str) -> None:
                 None,
                 f'Your {c["service"] or "new"} login',
                 md=text,
-                note=f"From {chat.name(OWNER)}'s assistant",
+                note=f"From {chat.name(owner_in('slack'))}'s assistant",
                 previews=True,
             ):
                 raise RuntimeError(chat.last_error() or f'{chat.APP} refused it')

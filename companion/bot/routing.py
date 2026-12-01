@@ -2,7 +2,7 @@
 owner and people they gave access give work, anyone else gets one refusal."""
 
 from . import cases, chat, drafts, inbox, jobs, machine, requests, reviews, tasks
-from .config import COMP, has_access, is_owner, mode, requests_channel
+from .config import COMP, dry_run, has_access, is_owner, requests_channel
 from .shapes import Message
 from .state import key, save, state
 
@@ -30,7 +30,7 @@ def _refuse(channel: str, thread_ts: str, user: str | None) -> None:
 def _reviews_from(user: str | None) -> bool:
     """Can this colleague ask for pull request reviews (the hub's setting; never in dry run)?"""
     who = COMP.setting('review_requests')
-    if is_owner(user) or mode() == 'owner' or who == 'off':
+    if is_owner(user) or dry_run() or who == 'off':
         return False
     team = (
         who == 'team' and user is not None and chat.slack_module(user) is not None

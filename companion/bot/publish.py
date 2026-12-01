@@ -1,10 +1,11 @@
 """Writes what the hub shows (see companion.py): heartbeat, task cards, open pull requests."""
 
+import copy
 import re
 import threading
 import time
 
-from tables import CardRow, TaskStatus
+from tables import CardRow, DecisionRow, ItemRow, PollRow, PullRow, TaskStatus
 
 from . import chat, decisions, ledger, machine, mirror, polls, reviews, t3
 from .config import COMP, MODES, is_owner, mode
@@ -28,15 +29,21 @@ STATUS: dict[Phase, TaskStatus] = {  # the hub's coarse status of each phase (ma
 }
 
 
+WAITING: dict[decisions.ItemDecision, str] = {  # the task card's word for each decision (the hub reads these words)
+    'approval': 'approval',
+    'login': 'login',
+    'edit': 'post',
+    'post': 'post',
+    'reply': 'send',
+}
+
+
 def _waiting(t: Task) -> str:
     """What the owner is asked for: the first item waiting on them, else an answer to the agent's question."""
     first = next(iter(ledger.pending(t)), None)
     if first:
-        if first['kind'] == 'approval':
-            return 'approval'
-        if first['kind'] == 'credential':
-            return 'login'
-        return 'send' if first.get('to') == 'requester' else 'post'
+        kind = decisions.kind_of(first)
+        return WAITING[kind] if kind else ''
     return 'answer' if t.get('phase') == 'waiting_answer' else ''
 
 
@@ -97,14 +104,28 @@ def tick() -> None:
 
 
 def now() -> None:
-    """Publish now instead of on the next beat."""
+    """Publish now instead of on the next beat. Never call it holding the state lock: the one lock order is `_writing`,
+    then `lock`."""
     global _last
     _last = time.time()
-    with lock, _writing:
+    with _writing:
         _publish()
 
 
 def _publish() -> None:
+    """The heartbeat first, on its own (its mtime is the container's healthcheck, so a row that fails to build never
+    stops it); then the rows, gathered under the state lock and written outside it."""
+    _heartbeat()
+    with lock:
+        cards, items, poll_cards, decision_rows, pulls = _gather()
+    COMP.tasks(cards)
+    COMP.items(items)
+    COMP.polls(poll_cards)
+    COMP.decisions(decision_rows)
+    COMP.pulls(pulls)
+
+
+def _heartbeat() -> None:
     global _mode
     m = mode()
     if _mode and m != _mode:
@@ -123,13 +144,16 @@ def _publish() -> None:
         github=reviews.heartbeat(),
         agent_up=t3.agent_up(),  # the hub shows whether it reaches the agent's T3 ('agent' is its name)
     )
-    cards = sorted((card(k, t) for k, t in state['tasks'].items()), key=lambda c: c['started'], reverse=True)
-    COMP.tasks(cards[:300])
-    shown = {c['id'] for c in cards[:300]}
-    ledger.publish([t for k, t in state['tasks'].items() if k in shown])
-    COMP.polls([polls.card(p) for p in state['polls'].values()])
-    COMP.decisions(decisions.rows())
-    COMP.pulls(reviews.rows(card))
+
+
+def _gather() -> tuple[list[CardRow], list[ItemRow], list[PollRow], list[DecisionRow], list[PullRow]]:
+    """Every row the hub shows (task cards, ledger items, polls, decisions, pull requests), as a snapshot: deep copies,
+    since other threads change the records in place once the state lock is let go."""
+    cards = sorted((card(k, t) for k, t in state['tasks'].items()), key=lambda c: c['started'], reverse=True)[:300]
+    shown = {c['id'] for c in cards}
+    items = [r for k, t in state['tasks'].items() if k in shown for r in ledger.rows(t)]
+    poll_cards = [polls.card(p) for p in state['polls'].values()]
+    return copy.deepcopy((cards, items, poll_cards, decisions.rows(), reviews.rows(card)))
 
 
 def _clearing(t: Task) -> str:

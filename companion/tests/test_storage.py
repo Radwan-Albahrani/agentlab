@@ -1,8 +1,10 @@
 import json
 import os
+import threading
 import time
 from contextlib import contextmanager
 
+import pytest
 from conftest import COMPANION_DIR, ROUTE, set_settings
 from sqlalchemy import func, select
 
@@ -240,6 +242,122 @@ def test_a_change_made_during_the_write_is_published_next_time(monkeypatch):
     config.COMP.items([item])
     config.COMP.items([item])
     assert _stored(Item, 'store-2').data == {'text': 'changed meanwhile'}
+
+
+def published(monkeypatch):
+    """What each publish hands the store, by table (the latest call of each)."""
+    got = {}
+    for table in ('tasks', 'items', 'polls', 'decisions', 'pulls'):
+        monkeypatch.setattr(config.COMP, table, lambda rows, table=table: got.__setitem__(table, list(rows)))
+    return got
+
+
+def waiting_task():
+    t = state.new_task('C1', '10.1', 'T10', 'Merge it', 'f10', '10.1', None, ROUTE)
+    machine.begin_turn(t, 'owner', 'thread')
+    a = ledger.add(t, 'approval', action='Merge', text='Merge the branch')
+    ledger.move(t, a, 'awaiting_owner', card={'ch': 'C1', 'ts': '10.2'}, md='Merge the branch?')
+    return t
+
+
+def test_publish_rows_are_unchanged(monkeypatch):
+    t = waiting_task()
+    state.state['polls']['p1'] = {
+        'id': 'p1', 'channel': 'C1', 'ts': '10.3', 'text': 'Lunch?', 'question': 'Lunch?', 'options': ['Pizza', 'Soup'], 'votes': {},
+        'state': 'open', 'task': 'C1:10.1', 'closes': time.time() + 3600, 'multiple': False,
+    }  # fmt: skip
+    got = published(monkeypatch)
+    publish.tick()
+    (c,) = got['tasks']
+    assert (c['id'], c['title'], c['kind'], c['status'], c['waiting'], c['phase'], c['party']) == (
+        'C1:10.1', 'Merge it', 'task', 'waiting', 'approval', 'waiting_owner', 'owner',
+    )  # fmt: skip
+    assert c == publish.card('C1:10.1', t)
+    assert [(r['id'], r['kind'], r['state'], r['data']['action']) for r in got['items']] == [
+        ('C1:10.1#1', 'approval', 'awaiting_owner', 'Merge')
+    ]
+    assert [(p['id'], p['open'], [o['label'] for o in p['options']]) for p in got['polls']] == [
+        ('p1', True, ['Pizza', 'Soup'])
+    ]
+    assert [(d['id'], d['kind'], d['state'], d['title'], d['yes']) for d in got['decisions']] == [
+        ('item|C1:10.1|1', 'approval', 'waiting', 'Merge', 'Approve')
+    ]
+    assert got['pulls'] == []
+
+
+def test_publish_never_deadlocks():
+    """The beat, a publish now (the hub's asks) and readers holding the state lock, all at once, all finish."""
+    waiting_task()
+
+    def beat():
+        for _ in range(20):
+            publish._last = 0.0
+            publish.tick()
+
+    def now():
+        for _ in range(20):
+            publish.now()
+
+    def holder():
+        for _ in range(200):
+            with state.lock:
+                time.sleep(0.0005)
+
+    threads = [threading.Thread(target=f, daemon=True) for f in (beat, now, holder)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(timeout=60)
+    assert not any(th.is_alive() for th in threads), 'publish deadlocked'
+
+
+def test_publish_survives_tasks_added_meanwhile(monkeypatch):
+    """Tasks come and go from other threads (under the state lock) while the beat gathers them."""
+    base = waiting_task()
+    done = threading.Event()
+    failed = []
+
+    def churn():
+        i = 0
+        while not done.is_set():
+            k = f'C2:{i}.1'
+            with state.lock:
+                state.state['tasks'][k] = {**base, 'key': k, 'items': []}
+            with state.lock:
+                del state.state['tasks'][k]
+            i += 1
+
+    monkeypatch.setattr(config.COMP, 'event', lambda *a, **kw: None)
+    th = threading.Thread(target=churn, daemon=True)
+    th.start()
+    try:
+        for _ in range(30):
+            publish._last = 0.0
+            try:
+                publish.tick()
+            except RuntimeError as e:  # dictionary changed size during iteration
+                failed.append(e)
+    finally:
+        done.set()
+        th.join(timeout=10)
+    assert not failed
+
+
+def test_heartbeat_refreshes_when_a_card_raises(monkeypatch):
+    """heartbeat.json's mtime is the container's healthcheck: a row that fails to build must not stop it."""
+    waiting_task()
+    path = os.path.join(COMPANION_DIR, 'heartbeat.json')
+    publish.tick()
+    os.utime(path, (1, 1))
+
+    def broken(k, t):
+        raise KeyError('route')
+
+    monkeypatch.setattr(publish, 'card', broken)
+    publish._last = 0.0
+    with pytest.raises(KeyError):
+        publish.tick()
+    assert os.path.getmtime(path) > 1
 
 
 def test_settings_and_receipts_keep_their_bytes():
