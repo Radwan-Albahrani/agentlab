@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useNowBoard, useOverview } from '../api/queries';
-import type { NowAgent, Overview as Data } from '../api/types';
+import type { NeedItem, NowAgent, Overview as Data } from '../api/types';
 import { NowBoard } from '../app/NowBoard';
 import { Reviews } from '../app/Reviews';
 import { Screen } from '../app/Screen';
@@ -157,7 +157,9 @@ function Strip({ t, agents, waiting }: { t: NonNullable<Data['tiles']>; agents?:
           of={`/${t.companions.total}`}
           sub={
             t.companions.live === t.companions.total
-              ? `live in ${(t.companions.apps ?? ['Slack']).join(' and ')}`
+              ? t.companions.apps?.length
+                ? `live in ${t.companions.apps.join(' and ')}`
+                : 'all live'
               : 'some offline'
           }
           tone={t.companions.live === t.companions.total ? 'ok' : 'bad'}
@@ -289,14 +291,27 @@ function Health({ stacks }: { stacks: NonNullable<Data['stacks']> }) {
   );
 }
 
+/** T3 chats asking you (a question or an approval), one item per agent: listed with the server's items so the
+ * headline's count and the list are the same thing. */
+const asking = (agents: NowAgent[] = []): NeedItem[] =>
+  agents
+    .filter((a) => a.waiting > 0)
+    .map((a) => ({
+      tone: 'warn',
+      icon: 'chat',
+      title: `${a.name}: ${plural(a.waiting, 'chat')} asking you`,
+      detail: 'T3 waits for your answer or approval.',
+      actions: [{ type: 'link', label: 'Open T3', href: a.chat, icon: 'arrow', primary: true }],
+    }));
+
 function OverviewView({ d, agents }: { d: Data; agents?: NowAgent[] }) {
   const running = sum(agents, 'running');
-  const waiting = sum(agents, 'waiting') + (d.needs?.length ?? 0);
+  const needs = [...asking(agents), ...(d.needs ?? [])];
   return (
     <>
-      <Head d={d} running={running} waiting={waiting} />
-      {d.tiles && <Strip t={d.tiles} agents={agents} waiting={waiting} />}
-      {d.needs && <Needs needs={d.needs} />}
+      <Head d={d} running={running} waiting={needs.length} />
+      {d.tiles && <Strip t={d.tiles} agents={agents} waiting={needs.length} />}
+      {(d.needs !== undefined || needs.length > 0) && <Needs needs={needs} />}
       {agents && agents.length > 0 && (
         <Section title="Your agents, now" sub="live · refreshes every 3 s">
           <NowBoard agents={agents} />

@@ -32,7 +32,15 @@ const styles = stylex.create({
   summaryHead: { display: 'flex', alignItems: 'center', gap: space.sm, fontWeight: 600 },
   summaryText: { overflowWrap: 'anywhere', fontSize: text.md },
   faint: { color: colors.faint, fontSize: text.sm, fontWeight: 400 },
-  box: { display: 'grid', borderRadius: radius.sm, borderWidth: 1, borderStyle: 'solid', borderColor: colors.line },
+  box: {
+    display: 'grid',
+    gridTemplateColumns: 'minmax(0, 1fr)',
+    minWidth: 0,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+  },
   // the app and the place, like the header of a Slack thread
   bar: {
     display: 'flex',
@@ -61,7 +69,7 @@ const styles = stylex.create({
     color: colors.muted,
   },
   progressRow: { display: 'grid', gap: space.xxs },
-  list: { display: 'grid', paddingBlock: space.sm },
+  list: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', paddingBlock: space.sm },
   day: {
     display: 'flex',
     alignItems: 'center',

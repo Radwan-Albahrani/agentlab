@@ -382,3 +382,18 @@ def test_slack_rich_text_reads_as_markdown_whole_not_its_preview(fresh_bot):
         "QA is done on Client Pulse. Here's where it stands:\n\n_What's already good_\n\n"
         '- Brand **colors** :white_check_mark:\n\n1. [pulse](https://p.io) for @Salah\n\n```\nx = 1\n```'
     )
+
+
+def test_slack_status_line_and_its_note_saying_the_same_show_once(fresh_bot):
+    from bot import slack_mirror  # noqa: PLC0415  (Slack-only module)
+
+    status = {'text': ':seedling: Picked this up…', 'blocks': [
+        {'type': 'section', 'text': {'type': 'mrkdwn', 'text': ':seedling: Picked this up…'}},
+        {'type': 'context', 'elements': [{'type': 'mrkdwn', 'text': 'Picked this up · worked 16 min · replied ↓'}]},
+    ]}  # fmt: skip
+    assert slack_mirror.content(status) == ('_Picked this up · worked 16 min · replied ↓_', 'slack')
+    other = {'text': 'Done.', 'blocks': [
+        {'type': 'section', 'text': {'type': 'mrkdwn', 'text': 'Done.'}},
+        {'type': 'context', 'elements': [{'type': 'mrkdwn', 'text': 'took 3 min'}]},
+    ]}  # fmt: skip
+    assert slack_mirror.content(other) == ('Done.\n\n_took 3 min_', 'slack')

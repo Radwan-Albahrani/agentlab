@@ -95,7 +95,7 @@ def overview() -> Json:
                 'total': len(comps),
                 'waiting': sum(1 for c in comps for t in c['tasks'] if t['status'] == 'waiting'),
                 'link': store.companions.url(comps[0]['name']),
-                'apps': sorted({a['name'] for c in comps for a in c['apps']}),
+                'apps': sorted({a['name'] for c in comps for a in c['apps'] if a['connected'] is not False}),
             }
         disk, label = my_disk()
         if label:

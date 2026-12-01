@@ -174,6 +174,11 @@ def rich_markdown(block: Json) -> str:
     return '\n\n'.join(p for p in parts if p)
 
 
+def _words(s: str) -> str:
+    """Only the words, lowercased, to compare two texts that differ in emoji, marks and punctuation."""
+    return ' '.join(re.findall(r'\w+', re.sub(r':[\w+-]+:', ' ', s.lower())))
+
+
 def content(msg: Json) -> tuple[str, Literal['markdown', 'slack']]:
     """The message's whole text for the hub, in the markup it was written in: an app's Markdown blocks as Markdown;
     section text, a person's message and grey notes in Slack's markup. Its `text` field is only the notification
@@ -197,6 +202,11 @@ def content(msg: Json) -> tuple[str, Literal['markdown', 'slack']]:
         text, markup = '\n\n'.join(md), 'markdown'
     else:
         text, markup = '\n\n'.join(sections) or msg.get('text') or '', 'slack'
+    # a status line and its grey note often say the same thing ("🌱 Picked this up…" / "Picked this up · worked
+    # 16 min"): keep the fuller one only
+    if any(_words(n).startswith(_words(text)) for n in notes if _words(text)):
+        text = ''
+    notes = [n for n in notes if not _words(text).startswith(_words(n))]
     if notes:
         text += '\n\n' + ' · '.join(f'_{n}_' for n in notes)
     for a in msg.get('attachments') or []:

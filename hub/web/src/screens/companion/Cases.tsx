@@ -19,7 +19,7 @@ import {
 import { plural } from '../../lib/format';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button, LinkButton } from '../../ui/Button';
-import { Segments } from '../../ui/controls';
+import { FoldRow, Segments } from '../../ui/controls';
 import { Expandable } from '../../ui/Expandable';
 import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
@@ -34,7 +34,7 @@ import { Markdown } from '../../ui/Markdown';
 const PAGE = 25; // cases shown at first, and per "Show more"
 
 const styles = stylex.create({
-  list: { display: 'grid', gap: space.md },
+  list: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: space.md },
   summary: { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto', alignItems: 'center', gap: space.lg },
   who: { display: 'grid', gap: space.xxxs, minWidth: 0 },
   // what the case is about, one line; who and where under it
@@ -51,7 +51,7 @@ const styles = stylex.create({
   },
   side: { display: 'grid', justifyItems: 'end', gap: space.xxs, color: colors.faint, fontSize: text.sm },
   pills: { display: 'flex', gap: space.xs, flexWrap: 'wrap', justifyContent: 'flex-end' },
-  body: { display: 'grid', gap: space.lg },
+  body: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: space.lg, minWidth: 0 },
   // what waits on the owner, on top: decided in its chat app, where the cards are
   waiting: {
     display: 'grid',
@@ -88,10 +88,7 @@ const styles = stylex.create({
   note: { fontSize: text.sm, color: colors.muted, overflowWrap: 'anywhere' },
   // a decision or a change (approval, login, edit, poll change): a line across, its state on the right
   event: {
-    display: 'grid',
-    gridTemplateColumns: { default: 'auto minmax(0, 1fr) auto', [media.phone]: 'auto minmax(0, 1fr)' },
-    alignItems: 'start',
-    gap: space.sm,
+    minWidth: 0,
     paddingBlock: space.sm,
     paddingInline: space.md,
     borderRadius: radius.sm,
@@ -100,10 +97,17 @@ const styles = stylex.create({
     borderColor: colors.line,
     fontSize: text.md,
   },
-  eventText: { display: 'grid', gap: space.xxxs, minWidth: 0 },
-  // on a phone the state drops under the text instead of squeezing it
-  eventState: { gridColumn: { default: 'auto', [media.phone]: '2' } },
-  eventIcon: { color: colors.muted, paddingTop: space.xxxs },
+  // icon, what it is (wrapping, never clipped), its state and time; the state wraps under on a narrow screen
+  eventHead: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: space.sm, minWidth: 0, flexGrow: 1 },
+  eventTitle: { flexGrow: 1, flexBasis: '12rem', minWidth: 0, overflowWrap: 'anywhere', textAlign: 'start' },
+  eventIcon: { color: colors.muted, display: 'inline-flex' },
+  eventMore: { display: 'grid', gap: space.xs, minWidth: 0, overflowWrap: 'anywhere', paddingInlineStart: space.xl },
+  // the decision: tinted in its tone so it reads at a glance
+  decidedok: { backgroundColor: colors.okSoft, borderColor: 'transparent', fontWeight: 600 },
+  decidedbad: { backgroundColor: colors.badSoft, borderColor: 'transparent', fontWeight: 600 },
+  decidedwarn: { backgroundColor: colors.warnSoft, borderColor: 'transparent', fontWeight: 600 },
+  decidedidle: { backgroundColor: colors.raised, borderColor: 'transparent', fontWeight: 600 },
+  decidedinfo: { backgroundColor: colors.raised, borderColor: 'transparent', fontWeight: 600 },
   tag: {
     fontFamily: font.mono,
     fontSize: text.xxs,
@@ -147,25 +151,24 @@ export function decidedAt(it: CaseItem): number | null {
   return last && DECIDED.includes(it.state) && last[1] > it.at + 1 ? last[1] : null;
 }
 
-/** The decision itself, at the time it was made: "Approved: Deploy Client Pulse…". */
+// how a decision reads in the timeline, by the state it ended in
+const VERDICT: Partial<Record<ItemState, string>> = { approved: 'You approved', rejected: 'You declined' };
+
+/** The decision itself, at the time it was made, tinted in its tone: "You approved: Deploy Client Pulse…". */
 function Decided({ it }: { it: CaseItem }) {
   const d = DECISION[it.kind] ?? { icon: 'check', what: () => it.text || '' };
   const [label, tone] = ITEM_PILL[it.state];
-  const at = decidedAt(it) ?? it.at;
+  const what = d.what(it).replace(/^Approval: /, '');
+  const verdict = VERDICT[it.state] ?? label;
   return (
-    <div {...stylex.props(styles.event)} aria-label={`Decision: ${d.what(it).replace(/^Approval: /, '')}`}>
-      <span {...stylex.props(styles.eventIcon)}>
-        <Icon name={tone === 'ok' ? 'check' : 'x'} size={14} />
+    <div {...stylex.props(styles.event, styles[`decided${tone}`])} aria-label={`Decision: ${what}`}>
+      <span {...stylex.props(styles.eventHead)}>
+        <Icon name={tone === 'ok' ? 'check' : tone === 'bad' ? 'x' : 'history'} size={16} />
+        <span {...stylex.props(styles.eventTitle)}>
+          {verdict}: {what}
+        </span>
+        <When t={decidedAt(it) ?? it.at} />
       </span>
-      <div {...stylex.props(styles.eventText)}>
-        <span>{d.what(it).replace(/^Approval: /, '')}</span>
-      </div>
-      <div {...stylex.props(styles.eventState)}>
-        <Inline gap="sm">
-          <Pill tone={tone}>{label}</Pill>
-          <When t={at} />
-        </Inline>
-      </div>
     </div>
   );
 }
@@ -182,22 +185,31 @@ function Item({ it, who, me, asked }: { it: CaseItem; who: string; me: string; a
   const line = lineOf(it, who, me);
   if (!line || it.state === 'silent') {
     const d = DECISION[it.kind] ?? { icon: 'check', what: () => `Nothing to say: ${it.text || ''}` };
-    return (
-      <div {...stylex.props(styles.event)} aria-label={d.what(it)}>
+    const head = (
+      <span {...stylex.props(styles.eventHead)}>
         <span {...stylex.props(styles.eventIcon)}>
           <Icon name={d.icon} size={14} />
         </span>
-        <div {...stylex.props(styles.eventText)}>
-          <span>{d.what(it)}</span>
-          {it.details && <span {...stylex.props(styles.note)}>{it.details}</span>}
-          {it.note && <span {...stylex.props(styles.note)}>{it.note}</span>}
-        </div>
-        <div {...stylex.props(styles.eventState)}>
-          <Inline gap="sm">
-            <State it={it} asked={asked} />
-            <When t={it.at} />
-          </Inline>
-        </div>
+        <span {...stylex.props(styles.eventTitle)}>{d.what(it)}</span>
+        <Inline gap="sm">
+          <State it={it} asked={asked} />
+          <When t={it.at} />
+        </Inline>
+      </span>
+    );
+    // the details (what exactly would run, the agent's note) fold under the row, a tap away
+    return (
+      <div {...stylex.props(styles.event)} aria-label={d.what(it)}>
+        {it.details || it.note ? (
+          <FoldRow summary={head}>
+            <div {...stylex.props(styles.eventMore)}>
+              {it.details && <Markdown text={it.details} />}
+              {it.note && <span {...stylex.props(styles.note)}>{it.note}</span>}
+            </div>
+          </FoldRow>
+        ) : (
+          head
+        )}
       </div>
     );
   }
