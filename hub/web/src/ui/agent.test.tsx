@@ -127,7 +127,10 @@ test('an agent can find and change every control by name', async () => {
   const seen = fresh();
   render(<Settings seen={seen} />);
 
-  const components = agent.snapshot().filter((entry) => !entry.offPage && entry.component !== 'more');
+  // "more" and "closed" close the list: how many were left out, and the closed tabs and sections; neither is a control
+  const components = agent
+    .snapshot()
+    .filter((entry) => !entry.offPage && entry.component !== 'more' && entry.component !== 'closed');
   for (const entry of components) expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
   const labels = components.map((entry) => entry.label);
   for (const label of [
