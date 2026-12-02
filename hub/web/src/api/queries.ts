@@ -110,6 +110,8 @@ export const useCompanionCases = (name: string, show: string, limit: number) =>
   });
 export const useCompanionSecrets = (name: string) =>
   useQuery({ queryKey: ['companion-secrets', name], queryFn: () => api.companionSecrets(name) });
+export const useCompanionRouting = (name: string) =>
+  useQuery({ queryKey: ['companion-routing', name], queryFn: () => api.companionRouting(name) });
 export const useCompanionLogs = (name: string) =>
   useQuery({ queryKey: ['companion-logs', name], queryFn: () => api.companionLogs(name), refetchInterval: 5000 });
 export const useServices = () => useQuery({ queryKey: ['services'], queryFn: api.services });

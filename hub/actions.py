@@ -57,6 +57,11 @@ def companion(name: str, what: str, b: Json) -> str:
             store.watch.request(f'restart~{c}')
         word = 'paused' if paused else 'on again'
         return f'{store.companions.APPS[app]} is {word}; {cluster.display_name(name)} restarts in a moment.'
+    if what == 'notice':
+        kind, dest = str(b.get('kind') or ''), str(b.get('dest') or '')
+        store.companion_config.set_notice(name, kind, dest, scope.current().email)
+        where = {'origin': 'where the work started', 'home': 'its home'}.get(dest) or store.companions.APPS[dest]
+        return f'Saved: {kind} notices go to {where}. {cluster.display_name(name)} follows it within seconds.'
     if what == 'test':
         app = str(b.get('app') or '')
         store.companions.test(name, app)

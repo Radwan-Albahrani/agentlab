@@ -11,8 +11,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 import cluster
+import policy
+from policy import NoticeKind
 
-from .companion_tables import ChannelSetting, ConfigBase
+from .companion_tables import ChannelSetting, ConfigBase, NoticePref
 
 ROOT = os.environ.get('COMPANIONS_DIR', '/companions')
 
@@ -20,6 +22,10 @@ ROOT = os.environ.get('COMPANIONS_DIR', '/companions')
 class Config(TypedDict):
     home: str  # the app the owner made home, else the first app in agentctl's list
     paused: list[str]  # the apps the owner turned off
+
+
+class Routing(TypedDict):
+    notices: dict[NoticeKind, str]  # every kind: 'origin', 'home' or one of its apps (policy.prefs)
 
 
 def _path(name: str) -> str:
@@ -57,6 +63,30 @@ def read(name: str) -> Config:
                 home = s.scalar(select(ChannelSetting.app).where(ChannelSetting.home)) or ''
                 paused = list(s.scalars(select(ChannelSetting.app).where(ChannelSetting.paused)))
     return {'home': home if home in apps else apps[0], 'paused': [a for a in apps if a in paused]}
+
+
+def routing(name: str) -> Routing:
+    """Where each kind of notice goes, as the bot reads it (policy.prefs): unset, or an app it no longer runs, is where
+    the work started."""
+    raw: dict[str, str] = {}
+    path = _path(name)
+    if os.path.isfile(path):
+        with Session(_engine(path)) as s:
+            if 'notice_prefs' in inspect(s.connection()).get_table_names():
+                raw = {p.kind: p.dest for p in s.scalars(select(NoticePref))}
+    return {'notices': policy.prefs(raw, cluster.apps(name))}
+
+
+def set_notice(name: str, kind: str, dest: str, by: str) -> None:
+    """Send one kind of notice to `dest`: 'origin' (where the work started), 'home' or one of its apps."""
+    if kind not in policy.KINDS:
+        raise ValueError('That is not a kind of notice.')
+    if dest not in (policy.ORIGIN, policy.HOME, *cluster.apps(name)):
+        raise ValueError(f'{cluster.display_name(name)} is not on that app.')
+    with Session(open_config(name)) as s, s.begin():
+        row = s.get(NoticePref, kind) or NoticePref(kind=kind)
+        row.dest, row.updated, row.by = dest, time.time(), by
+        s.add(row)
 
 
 def set_home(name: str, app: str, by: str) -> None:

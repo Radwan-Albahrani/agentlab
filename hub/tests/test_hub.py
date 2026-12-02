@@ -53,6 +53,7 @@ import display  # noqa: E402
 import domains  # noqa: E402
 import hub  # noqa: E402
 import notify  # noqa: E402
+import policy  # noqa: E402
 import proof  # noqa: E402
 import routes  # noqa: E402
 import scope  # noqa: E402
@@ -783,6 +784,31 @@ class Screens(unittest.TestCase):
             )
             self.assertEqual(store.companion_config.read('scout')['paused'], [])
 
+    def test_each_kind_of_notice_goes_where_the_owner_sends_it(self) -> None:
+        path = Path(f'{ROOT}/companions/scout/config.db')
+        self.addCleanup(path.unlink, missing_ok=True)
+        with self.both_on_admin(apps={'scout': ['slack', 'telegram']}):
+            routing = screens.companion_routing('scout')
+            self.assertEqual(set(routing['notices'].values()), {'origin'})  # nothing set: where the work started
+            self.assertEqual((routing['apps'], routing['home'], path.exists()), (['slack', 'telegram'], 'slack', False))
+            said = actions.companion('scout', 'notice', {'kind': 'approval', 'dest': 'telegram'})
+            self.assertIn('approval notices go to Telegram', said)
+            actions.companion('scout', 'notice', {'kind': 'review', 'dest': 'home'})
+            for bad in ({'kind': 'digest', 'dest': 'home'}, {'kind': 'question', 'dest': 'whatsapp'}, {}):
+                with self.subTest(bad), self.assertRaises(ValueError):
+                    actions.companion('scout', 'notice', bad)
+            notices = screens.companion_routing('scout')['notices']
+            self.assertEqual(
+                (notices['approval'], notices['review'], notices['question']), ('telegram', 'home', 'origin')
+            )
+            ro = create_engine(f'sqlite:///file:{path}?mode=ro&uri=true')  # written by companion_config alone
+            with ro.connect() as con:
+                rows = con.exec_driver_sql('select kind, dest, by from notice_prefs order by kind').all()
+            ro.dispose()
+            self.assertEqual([tuple(r) for r in rows], [('approval', 'telegram', 'local'), ('review', 'home', 'local')])
+        with self.both_on_admin():  # telegram taken off: its notices go where the work started again, as the bot reads
+            self.assertEqual(store.companion_config.routing('scout')['notices']['approval'], 'origin')
+
     def test_a_new_config_is_seeded_with_the_first_app(self) -> None:
         path = Path(f'{ROOT}/companions/helper/config.db')
         self.addCleanup(path.unlink, missing_ok=True)
@@ -1046,6 +1072,7 @@ class CompanionDb(unittest.TestCase):
             ('CaseItem', 'kind'): tables.ItemKind,
             ('Attachment', 'state'): tables.FileState,
             ('ChannelState', ''): tables.ChannelState,
+            ('NoticeKind', ''): policy.NoticeKind,
         }.items():
             with self.subTest(name=name, field=field):
                 self.assertEqual(union(name, field), set(get_args(literal)))

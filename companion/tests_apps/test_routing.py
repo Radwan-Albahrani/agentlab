@@ -5,10 +5,10 @@ import os
 import time
 
 import pytest
-from conftest import COMPANION_DIR, SLACK_OWNER, TG_OWNER, join_group, on_slack, on_telegram
+from conftest import COMPANION_DIR, SLACK_OWNER, TG_OWNER, join_group, on_slack, on_telegram, set_settings
 from fake_telegram import group, user
 
-from bot import asks, chat, config, drafts, inbox, notices, publish, routing, slack, state
+from bot import asks, chat, config, drafts, inbox, ledger, notices, outbox, publish, routing, slack, state, tasks
 
 
 def telegram_sends(fake):
@@ -146,6 +146,100 @@ def test_the_heartbeat_lists_each_app_and_its_connection(apps):
     assert set(hb['connections']) == {'slack', 'telegram'}
     assert {'id': '-100777', 'name': 'Team', 'member': True, 'app': 'telegram'} in hb['channels']  # the hub reads app
     assert all(c['app'] == chat.app_of(c['id']) for c in hb['channels'])
+
+
+SALAH_DM = 'D_U_SALAH'
+
+
+@pytest.fixture
+def notices_to(monkeypatch):
+    """Set where kinds of notice go, as the hub would ({kind: dest}); every app reachable."""
+    monkeypatch.setattr(chat, 'reachable', lambda app: True)
+    return lambda prefs: monkeypatch.setattr(config, 'notice_prefs', lambda: prefs)
+
+
+@pytest.fixture
+def slack_case(apps, agent, monkeypatch):
+    """Salah wrote to the companion in his Slack DM: his task, its case in the owner's Slack DM."""
+    bot, _ = apps
+    message = {'ts': '60.1', 'user': 'U_SALAH', 'text': 'I fixed them'}
+    bot.threads[(SALAH_DM, '60.1')] = [message]
+    monkeypatch.setattr(slack, 'thread_messages', lambda ch, tts, trigger, since=None: [slack.thread_message(message)])
+    monkeypatch.setattr(tasks, 'history_with', lambda uid, now=None: [])
+    tasks.start(SALAH_DM, '60.1', '60.1', 'I fixed them', guest='U_SALAH')
+    return state.state['tasks'][state.key(SALAH_DM, '60.1')]
+
+
+def agent_sends(task, *items):
+    box = os.path.join(outbox.OUTBOX, task['outbox'])
+    os.makedirs(box, exist_ok=True)
+    with open(os.path.join(box, 'send.json'), 'w') as f:
+        json.dump(list(items), f)
+    outbox.tick(task)
+
+
+def press(action, value, channel, ts):
+    """The owner presses a button: the same handler takes it whichever app the card is in."""
+    (handler,) = [h for m, h in slack._actions if m == action]
+    handler({'action': action, 'value': value, 'user': TG_OWNER, 'channel': channel, 'ts': ts, 'thread': None})
+
+
+def test_with_approvals_on_telegram_a_slack_cases_preview_goes_there_and_the_case_stays_on_slack(
+    apps, slack_case, notices_to
+):
+    bot, fake = apps
+    notices_to({'approval': 'telegram'})
+    t = slack_case
+    agent_sends(t, {'type': 'message', 'to': '#random', 'text': 'Release today!'})
+    [card] = [p for p in telegram_sends(fake) if 'Release today!' in json.dumps(p)]
+    assert str(card['chat_id']) == TG_OWNER and not [m for m in bot.messages if m['text'] == 'Post this?']
+    it = next(i for i in ledger.items(t) if i['kind'] == 'message')
+    assert it['card']['ch'] == TG_OWNER
+    press('post_send', state.key_of(t), TG_OWNER, it['card']['ts'])
+    assert any(m['channel'] == 'C_RANDOM' and 'Release today!' in json.dumps(m) for m in bot.messages)
+    assert (t['case']['copy']['ch'], t['case']['private']['ch']) == ('D_OWNER', 'D_OWNER')  # the case stays on Slack
+    assert 'Message posted' in json.dumps(bot.messages[-1])  # its record line, in the case's private thread
+
+
+def test_with_questions_on_telegram_the_question_stays_in_the_case_and_a_pointer_reaches_telegram(
+    apps, slack_case, notices_to
+):
+    bot, fake = apps
+    notices_to({'question': 'telegram'})
+    fake.calls.clear()
+    tasks.reply(slack_case, 'Which branch should Salah use?', outcome='asked you')
+    private = [m for m in bot.messages if m.get('thread_ts') == slack_case['case']['private']['ts']]
+    assert 'Which branch' in json.dumps(private)
+    [pointer] = telegram_sends(fake)
+    assert str(pointer['chat_id']) == TG_OWNER and 'asked you' in json.dumps(pointer)
+    assert 'Which branch' not in json.dumps(pointer)
+
+
+def test_with_defaults_a_notice_goes_where_the_work_started(apps, slack_case, notices_to):
+    _, fake = apps
+    notices_to({})
+    fake.calls.clear()
+    tasks.reply(slack_case, 'Which branch should Salah use?', outcome='asked you')
+    assert not telegram_sends(fake)
+
+
+def test_a_review_batch_a_colleague_asked_for_follows_review(apps, notices_to):
+    notices_to({'review': 'telegram'})
+    assert notices.place('review', where='C_TECH') == (TG_OWNER, None)
+    notices_to({})
+    assert notices.place('review', where='C_TECH') == ('D_OWNER', None)
+
+
+def test_an_inbox_ask_card_on_telegram_still_relays_the_owners_reply(apps, notices_to):
+    bot, _ = apps
+    notices_to({'approval': 'telegram'})
+    set_settings({'requests_channel': 'C_REQ'})
+    slack._incoming(routing.route, bot.say('C_REQ', None, '90.1', 'U_SALAH', '<@BCOMPANION> bigger logo'), True)
+    [a] = inbox.asks().values()
+    assert a['dm'] == TG_OWNER and not [m for m in bot.messages if m['channel'] == 'D_OWNER']
+    on_telegram('not this week', message_thread_id=int(a['card']))
+    told = bot.messages[-1]
+    assert (told['channel'], told['thread_ts']) == ('C_REQ', '90.1') and 'not this week' in json.dumps(told)
 
 
 def test_work_from_the_hub_for_a_telegram_group_reaches_the_owner_on_telegram(apps, agent):

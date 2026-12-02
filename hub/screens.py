@@ -419,6 +419,15 @@ def companion_secrets(name: str) -> Json:
     return {'items': [item(s, True) for s in items] + [item(m, False) for m in missing]}
 
 
+def companion_routing(name: str) -> Json:
+    """Where its notices to the owner go: each kind's destination, and the apps and home they can name."""
+    return {
+        'notices': store.companion_config.routing(name)['notices'],
+        'apps': cluster.apps(name),
+        'home': store.companion_config.read(name)['home'],
+    }
+
+
 def companion_logs(name: str) -> Json:
     text, at = store.companions.log_tail(name)
     return {'text': text, 'at': at}

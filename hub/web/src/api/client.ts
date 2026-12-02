@@ -63,6 +63,7 @@ export const api = {
     get<T.CasePage>(`/api/companions/${name}/cases?show=${show}&limit=${limit}`),
   companionSecretValue: (name: string, file: string) =>
     get<{ value: string }>(`/api/companions/${name}/secrets/value?${q({ file })}`),
+  companionRouting: (name: string) => get<T.Routing>(`/api/companions/${name}/routing`),
   companionLogs: (name: string) => get<{ text: string; at: number }>(`/api/companions/${name}/logs`),
   services: () => get<T.Services>('/api/services'),
   logs: (name: string) => get<{ text: string; at: number }>(`/api/logs?${q({ name })}`),

@@ -11,6 +11,7 @@ const SCREENS = [
   '/agents/admin/scout',
   '/agents/admin/scout#cases',
   '/agents/admin/scout#channels',
+  '/agents/admin/scout#routing',
   '/agents/sara/helper',
   '/agents/sara/helper#channels',
   '/services',
@@ -22,7 +23,7 @@ const SCREENS = [
   '/display',
 ];
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|notice)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
 const shots = process.env.SHOTS;
 
 async function guard(page: Page) {
@@ -526,6 +527,27 @@ test('channels: one waiting for setup shows its steps; one waiting for you shows
   await expect(waiting).toContainText('Waiting for you');
   await expect(waiting.getByRole('img', { name: 'Telegram link to Helper' })).toBeVisible();
   await expect(waiting.getByRole('link', { name: 'Open the bot' })).toHaveAttribute('href', 'https://t.me/helper_example_bot');
+});
+
+test('routing: each kind of notice goes where you pick (intercepted)', async ({ page }) => {
+  await guard(page);
+  const asked: unknown[] = [];
+  await page.route('**/api/companions/scout/routing', async (route) => {
+    const body = (await (await route.fetch()).json()) as { apps: string[] };
+    await route.fulfill({ json: { ...body, apps: ['slack', 'telegram'] } });
+  });
+  await page.route('**/api/companions/scout/notice', async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: { message: '(test) not sent' } });
+  });
+  await page.goto('/agents/admin/scout#routing');
+  await settled(page);
+  const notices = page.getByRole('region', { name: 'Notices' });
+  const approvals = notices.getByRole('combobox', { name: 'Where approvals go' });
+  await expect(approvals).toContainText('Where the work started');
+  await approvals.click();
+  await page.getByRole('option', { name: 'Telegram' }).click();
+  expect(asked).toEqual([{ kind: 'approval', dest: 'telegram' }]);
 });
 
 test('one bar moves between an agent and its companions, and marks where you are', async ({ page }) => {

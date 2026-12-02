@@ -461,6 +461,16 @@ export interface CompanionApp {
   paused: boolean; // you turned it off
 }
 
+/** A kind of notice to the owner (companion/policy.py NoticeKind); an answer is never one. */
+export type NoticeKind = 'approval' | 'question' | 'finished' | 'failed' | 'review';
+
+/** Where its notices to you go (GET /api/companions/<name>/routing). */
+export interface Routing {
+  notices: Record<NoticeKind, string>; // 'origin' (where the work started), 'home' or an app id
+  apps: ChatAppId[];
+  home: ChatAppId;
+}
+
 export interface Companion {
   name: string;
   app?: ChatAppId; // its home app

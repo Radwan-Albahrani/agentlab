@@ -27,6 +27,7 @@ import { CompanionSettings } from './CompanionSettings';
 import { Delivered } from './Delivered';
 import { Polls } from './Polls';
 import { PullRequests } from './PullRequests';
+import { Routing } from './Routing';
 import { TaskTable, WaitingTasks, WorkingTasks } from './Tasks';
 import { CompanionLogs } from './Upkeep';
 
@@ -173,6 +174,7 @@ function CompanionView({ d }: { d: Data }) {
       content: <Channels d={d} />,
     },
   ];
+  if (d.settings) tabs.push({ value: 'routing', label: 'Routing', icon: 'bell', content: <Routing d={d} /> });
   if (d.pulls)
     tabs.push({
       value: 'pulls',
