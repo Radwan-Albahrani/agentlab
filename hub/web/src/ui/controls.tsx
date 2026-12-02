@@ -30,7 +30,7 @@ const styles = stylex.create({
     paddingBlock: space.sm,
     marginBlock: `calc(-1 * ${space.sm})`,
   },
-  // a block, or kit 0.2.0 trims the face to the icon's foot and the label rides high
+  // icon, label and count in one centred row, a little apart
   segment: { display: 'flex', alignItems: 'center', gap: space.xs },
   count: { fontFamily: font.mono, color: colors.muted, fontWeight: 500, fontVariantNumeric: 'tabular-nums' },
   foldTrigger: {

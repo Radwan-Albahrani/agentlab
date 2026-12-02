@@ -13,6 +13,7 @@ import { IconBox, List, Row } from '../../ui/Row';
 import { Appear, LiveLine } from '../../ui/motion';
 import { Pill } from '../../ui/status';
 import { Mono, Note } from '../../ui/text';
+import { VirtualRows } from '../../ui/VirtualRows';
 import { When } from '../../ui/When';
 import { CHAT_APPS } from '../../lib/companion';
 import { thousands } from '../../lib/format';
@@ -241,9 +242,8 @@ export function CompanionLogs({ name }: { name: string }) {
               pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
             }}
           >
-            {lines.map((l, i) => (
-              <LogLine key={i} line={l} />
-            ))}
+            {/* thousands of lines: only those near view are drawn */}
+            <VirtualRows count={lines.length} scroller={pre} estimate={20} row={(i) => <LogLine line={lines[i] ?? ''} />} />
           </pre>
         </div>
       ) : (
