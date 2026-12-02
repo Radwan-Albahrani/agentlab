@@ -105,7 +105,8 @@ function cycles(list: Member[]): string[] {
 export function check(root: string): string[] {
   const list = members(root);
   const byName = new Map(list.map((m) => [m.name, m]));
-  const transpiler = new Bun.Transpiler({ loader: 'tsx' });
+  // per extension: a .ts file's `<T>(v: T) =>` is JSX to the tsx loader, and the rest of the file then misparses
+  const transpilers = { ts: new Bun.Transpiler({ loader: 'ts' }), tsx: new Bun.Transpiler({ loader: 'tsx' }) };
   const problems = cycles(list.filter((m) => m.kind === 'package'));
   for (const m of list) {
     for (const dep of m.deps) {
@@ -118,6 +119,7 @@ export function check(root: string): string[] {
     for (const file of sources(root, m.dir)) {
       const rel = relative(root, file).split(sep).join('/');
       const code = readFileSync(file, 'utf8');
+      const transpiler = file.endsWith('.tsx') ? transpilers.tsx : transpilers.ts;
       for (const { path } of transpiler.scanImports(code)) {
         if (path.startsWith('@agentlab/')) {
           const name = path.split('/').slice(0, 2).join('/');
