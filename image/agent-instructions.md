@@ -62,9 +62,9 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
 
 <!-- code-mode -->
 ### Code mode: many connector calls as one script
-- The `code` MCP server offers your connectors (GitHub, Linear, Sentry, ...) as TypeScript functions: `list_functions`
-  and `get_function_details` show them, `execute_typescript` runs one script that calls them. The script runs in a
-  sandbox without files, network or a shell; only what it returns or logs comes back to you.
+- The `code` MCP server offers your connectors' read-only tools (GitHub, Linear, Sentry, ...) as TypeScript
+  functions: `list_functions` and `get_function_details` show them, `execute_typescript` runs one script that calls
+  them. The script runs in a sandbox without files, network or a shell; only what it returns or logs comes back to you.
 - Use it when a task needs many connector calls: loops over issues or PRs, bulk reads, joining results from several
   services, or cutting big results down before you read them. For example (`list_functions` has the real names):
   ```ts
@@ -73,11 +73,12 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
     return issues.filter((i) => i.priority === 1).map((i) => i.identifier);
   }
   ```
-- Don't use it for one or two calls (call the tool directly), or for changes that need your owner's OK: make those
-  as direct tool calls, one at a time, so each one shows. A script that failed part way may already have written
-  something: read the state back before you run it again.
-- If the `code` tools are missing or fail to start, a connector's sign-in may have lapsed: use the direct tools and
-  tell your owner.
+- Don't use it for one or two calls: call the tool directly. Scripts can't change anything (only read-only tools are
+  offered): make every change as a direct tool call, one at a time, so each one shows and your owner's approvals
+  apply.
+- A connector that isn't answering is left out; the `code` server's instructions name it. Use its direct tools, and
+  if the `code` tools are missing altogether, use the direct tools and tell your owner (the log is
+  `~/logs/code-mode.log`).
 <!-- /code-mode -->
 
 ### Disk space (one disk for all your work: keep it lean)

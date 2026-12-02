@@ -862,11 +862,23 @@ RULES: tuple[Rule, ...] = (
         "the hub reaches an agent's Accounts app through routes._agent, its one reachability check",
         within='hub/routes.py',
     ),
-    # Code mode is opt-in per agent: one module starts pctx, and only while the owner has it on.
+    # Code mode is opt-in per agent: one service starts pctx, and only while the owner has it on.
     OnlyIn(
         r'\bpctx\b',
+        ('image/accounts/codeservice.py', 'image/accounts/codemode.py'),
+        "pctx is configured and started by codeservice.py alone, run as codemode's service only while code_mode is on",
+        within='image/',
+    ),
+    OnlyIn(
+        r'\bcodeservice\.serve\(',
         ('image/accounts/codemode.py',),
-        'pctx is configured and started by codemode.py alone, which serves only while code_mode is on',
+        'the service starts through codemode.serve, which refuses while code mode is off',
+        within='image/',
+    ),
+    OnlyIn(
+        r'\bread_only\(',
+        ('image/accounts/codeservice.py',),
+        'which connector tools a script may call (read-only ones) is decided in one place: codeservice.read_only',
         within='image/',
     ),
     OnlyIn(

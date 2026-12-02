@@ -55,11 +55,16 @@ Accounts API (the hub draws the UI): sign-ins and connectors (`/api/page`, `/api
 
 Code mode (opt-in per agent, off by default; the Sign-ins page's switch, `/api/act {action: code-mode, on}`) adds one
 more MCP server, `code`, to Claude Code and Codex: [pctx](https://github.com/portofcontext/pctx) (pinned in the
-Dockerfile by version and checksum), in front of the agent's own connectors, so the model can run many connector calls
-as one TypeScript script in pctx's Deno sandbox (no files, environment, network or processes). The direct tools stay.
-`accounts/codemode.py` owns it: the setting (`~/.config/agent/settings.json`), the two registrations, and `serve`, which
-writes `~/.config/agent/pctx.json` (0600) from the connectors that are ready and execs pctx, only while it is on. The
-notes tell the agent when to use it (`<!-- code-mode -->` in `agent-instructions.md`).
+Dockerfile by version and checksum), in front of the agent's own connectors, so the model can run many read-only
+connector calls as one TypeScript script in pctx's Deno sandbox (no files, environment, network or processes). The
+direct tools stay, and every change is one of them. `accounts/codemode.py` owns the switch: the setting
+(`~/.config/agent/settings.json`), the two registrations (HTTP, `127.0.0.1:8792/mcp`), the supervisord service
+`code-mode` (running only while it is on) and the notes (`<!-- code-mode -->` in `agent-instructions.md`).
+`accounts/codeservice.py` is the service: one pctx for all chats, and one mcp-remote per connector, each offered to
+pctx on its own unix socket (`~/.config/agent/code-mode/`, through `nc`) with only its read-only tools
+(`codeservice.read_only`). A connector that doesn't answer its handshake in 30 s is left out, named in the server's
+instructions and tried again every 5 minutes; a new connector or sign-in is picked up within 10 s. Log:
+`~/logs/code-mode.log`.
 
 Claude Code, Codex, T3, herdr, Playwright MCP, mcp-remote, the EAS CLI, Cyrus and TeamClaude are installed into the home
 volume on first start and kept on their latest versions by `updater` (`tools.sh`), so the image itself rarely changes.

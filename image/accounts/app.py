@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import bridge
+import codemode
 import connectors
 import envfile
 import onboarding
@@ -137,6 +138,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     threading.Thread(target=connectors.migrate, daemon=True).start()
     threading.Thread(target=pool.sync, daemon=True).start()
+    threading.Thread(target=codemode.supervise, daemon=True).start()
     threading.Thread(target=resumer.loop, daemon=True).start()  # chats a usage limit stopped go on after the reset
     for flow in signin.FLOWS:
         threading.Thread(target=signin.refresh, args=(flow,), daemon=True).start()
