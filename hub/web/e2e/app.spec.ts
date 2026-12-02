@@ -37,6 +37,16 @@ async function settled(page: Page) {
   await expect(page.getByText('Could not load this')).toHaveCount(0);
 }
 
+async function openSearch(page: Page) {
+  // the shortcut listener attaches after the shell's first render, which a loaded machine can delay
+  const search = page.getByRole('dialog', { name: 'Search' });
+  await expect(async () => {
+    if (!(await search.isVisible())) await page.keyboard.press('Control+KeyK');
+    await expect(search).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  return search;
+}
+
 const shotName = (info: TestInfo, path: string) => `${shots}/${info.project.name}${path.replace(/\//g, '_') || '_'}.png`;
 const dialog = (page: Page) => page.getByRole('dialog');
 
@@ -700,8 +710,7 @@ test('the live board counts chats per agent and never shows what they are about'
   await expect(admin.getByText('asking you', { exact: true }).locator('..')).toContainText('1');
   for (const title of ['Migrate billing to the new API', 'Which region should staging use?', 'Fix the flaky login test'])
     await expect(page.getByText(title)).toHaveCount(0);
-  await page.keyboard.press('Control+KeyK');
-  await page.getByRole('combobox', { name: 'Search' }).fill('billing');
+  await (await openSearch(page)).getByRole('combobox', { name: 'Search' }).fill('billing');
   await expect(page.getByRole('option', { name: /Migrate billing/ })).toHaveCount(0);
 });
 
@@ -709,13 +718,13 @@ test('search: Ctrl+K finds a page by a few letters and Enter goes there', async 
   await guard(page);
   await page.goto('/');
   await settled(page);
-  await page.keyboard.press('Control+KeyK');
-  const search = page.getByRole('dialog', { name: 'Search' });
-  await expect(search).toBeVisible();
+  const search = await openSearch(page);
   await search.getByRole('combobox', { name: 'Search' }).fill('helpr');
-  await expect(search.getByRole('option').first()).toContainText('Helper');
+  const first = search.getByRole('option').first();
+  await expect(first).toContainText('Helper');
   await expect(search.getByRole('option', { name: /quarterly report/ })).toHaveCount(0); // scattered letters don't count
   if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_search.png` });
+  await expect(first).toHaveAttribute('data-highlighted'); // Enter runs the highlighted one, which follows the ranking
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/agents\/sara\/helper$/);
   await expect(search).toHaveCount(0);

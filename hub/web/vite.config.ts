@@ -18,5 +18,7 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}'],
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    // agent-bridge steps take ~1s idle and pass the 5s default when agents load the machine
+    testTimeout: 20_000,
   },
 });

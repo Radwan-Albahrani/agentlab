@@ -6,6 +6,7 @@ const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch:
 export default defineConfig({
   testDir: '.',
   timeout: 60_000,
+  expect: { timeout: 10_000 }, // agents share the machine; 5s is too tight under their load
   workers: 1,
   reporter: [['list']],
   outputDir: '/tmp/test-results',
