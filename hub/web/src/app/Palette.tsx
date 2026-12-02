@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useNowBoard } from '../api/queries';
 import { useScheme } from '../theme/mode';
@@ -84,7 +84,7 @@ const typing = (e: globalThis.KeyboardEvent) => {
 const pageSearch = () => !!document.querySelector('main input[type="search"]');
 
 /** Search over every page, agent and action; Ctrl/⌘+K (or / when not typing) puts the cursor in it. */
-export function SiteSearch({ menu, phone }: { menu: Menu; phone: boolean }) {
+export function SiteSearch({ menu, phone, tabs }: { menu: Menu; phone: boolean; tabs?: ReactNode }) {
   const commands = useCommands(menu);
   const [focusOn, setFocusOn] = useState(0);
   useEffect(() => {
@@ -108,6 +108,7 @@ export function SiteSearch({ menu, phone }: { menu: Menu; phone: boolean }) {
       }}
       phone={phone}
       focusOn={focusOn}
+      tabs={tabs}
     />
   );
 }

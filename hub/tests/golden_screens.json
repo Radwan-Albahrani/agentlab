@@ -958,6 +958,48 @@
        "state": "sent",
        "text": "Booked Room 2 and told Omar.",
        "to": "thread"
+      },
+      {
+       "at": "NOW-6900",
+       "history": [
+        [
+         "received",
+         "NOW-6900"
+        ]
+       ],
+       "kind": "in",
+       "label": "Admin",
+       "seq": 4,
+       "state": "received",
+       "text": "Put it on my calendar too."
+      },
+      {
+       "at": "NOW-6880",
+       "history": [
+        [
+         "sent",
+         "NOW-6880"
+        ]
+       ],
+       "kind": "final",
+       "seq": 5,
+       "state": "sent",
+       "text": "Added the 10:00 sync to your calendar.",
+       "to": "thread"
+      },
+      {
+       "at": "NOW-6850",
+       "history": [
+        [
+         "sent",
+         "NOW-6850"
+        ]
+       ],
+       "kind": "final",
+       "seq": 6,
+       "state": "sent",
+       "text": "Room 2 seats 8 and has a screen.",
+       "to": "t3"
       }
      ],
      "kind": "errand",
@@ -965,7 +1007,7 @@
      "party": "errand",
      "phase": "answered",
      "poll": null,
-     "requester": "Admin",
+     "requester": "Omar",
      "resumesAt": null,
      "route": null,
      "slack": "https://example.slack.com/archives/C0EXAMPLE/p1",
@@ -1771,19 +1813,21 @@
     {
      "at": "NOW-900",
      "body": "",
+     "change": false,
      "id": "item|t3|2",
      "kind": "reply",
      "no": "Decline",
      "result": "Send: done.",
      "state": "approved",
      "task": "t3",
-     "title": "Send to Admin?",
-     "who": "Admin",
+     "title": "Send to Omar?",
+     "who": "Omar",
      "yes": "Approve"
     },
     {
      "at": "NOW-100",
      "body": "**To #incidents:**\n> Postmortem summary: alerts at 09:12, on-call step at 09:31, fixed at 09:40.",
+     "change": true,
      "id": "item|t2|4",
      "kind": "post",
      "no": "Don't post",
@@ -1797,6 +1841,7 @@
     {
      "at": "NOW-60",
      "body": "Can someone rotate the staging database password before Friday?",
+     "change": false,
      "id": "ask|C0REQ:7.1",
      "kind": "request",
      "no": "Decline",
@@ -1966,12 +2011,19 @@
      "to": "#general"
     }
    ],
+   "faces": {
+    "companion": "",
+    "owner": "",
+    "people": {
+     "Omar": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E"
+    }
+   },
    "health": {
     "agentUp": null,
     "channels": 2,
     "connected": true,
     "down": [],
-    "people": 1,
+    "people": 2,
     "workspace": "example"
    },
    "mine": true,
@@ -2300,6 +2352,11 @@
        "avatar": "",
        "label": "Ali",
        "value": "U0ALI"
+      },
+      {
+       "avatar": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E",
+       "label": "Omar",
+       "value": "U0OMAR"
       }
      ],
      "type": "people",
@@ -2794,6 +2851,48 @@
        "state": "sent",
        "text": "Booked Room 2 and told Omar.",
        "to": "thread"
+      },
+      {
+       "at": "NOW-6900",
+       "history": [
+        [
+         "received",
+         "NOW-6900"
+        ]
+       ],
+       "kind": "in",
+       "label": "Admin",
+       "seq": 4,
+       "state": "received",
+       "text": "Put it on my calendar too."
+      },
+      {
+       "at": "NOW-6880",
+       "history": [
+        [
+         "sent",
+         "NOW-6880"
+        ]
+       ],
+       "kind": "final",
+       "seq": 5,
+       "state": "sent",
+       "text": "Added the 10:00 sync to your calendar.",
+       "to": "thread"
+      },
+      {
+       "at": "NOW-6850",
+       "history": [
+        [
+         "sent",
+         "NOW-6850"
+        ]
+       ],
+       "kind": "final",
+       "seq": 6,
+       "state": "sent",
+       "text": "Room 2 seats 8 and has a screen.",
+       "to": "t3"
       }
      ],
      "kind": "errand",
@@ -2801,7 +2900,7 @@
      "party": "errand",
      "phase": "answered",
      "poll": null,
-     "requester": "Admin",
+     "requester": "Omar",
      "resumesAt": null,
      "route": null,
      "slack": "https://example.slack.com/archives/C0EXAMPLE/p1",
@@ -3049,12 +3148,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 1,
      "detail": "T3 waits for your answer or approval.",
      "icon": "chat",
      "since": null,
      "title": "admin: 1 chat asking you",
-     "tone": "warn"
+     "to": "https://agents.example.com/_agentlab/view/admin?next=/",
+     "tone": "warn",
+     "who": ""
     },
     {
      "actions": [
@@ -3073,12 +3175,19 @@
        "type": "link"
       }
      ],
+     "companion": {
+      "app": "slack",
+      "display": "Scout",
+      "name": "scout"
+     },
      "count": 1,
      "detail": "Scout \u00b7 started by Sara",
      "icon": "alert",
      "since": "NOW-900",
      "title": "Approve a change: Draft the release notes",
-     "tone": "warn"
+     "to": "/agents/admin/scout#work",
+     "tone": "warn",
+     "who": "Sara"
     },
     {
      "actions": [
@@ -3090,12 +3199,75 @@
        "type": "link"
       }
      ],
+     "companion": {
+      "app": "slack",
+      "display": "Scout",
+      "name": "scout"
+     },
      "count": 1,
+     "decisions": [
+      {
+       "at": "NOW-60",
+       "body": "Can someone rotate the staging database password before Friday?",
+       "change": false,
+       "id": "ask|C0REQ:7.1",
+       "kind": "request",
+       "no": "Decline",
+       "result": "",
+       "state": "waiting",
+       "task": "",
+       "title": "Omar asks",
+       "who": "Omar",
+       "yes": "Approve"
+      }
+     ],
      "detail": "Requests and drafts with no task of their own.",
      "icon": "alert",
      "since": null,
      "title": "Scout: 1 request for your OK",
-     "tone": "warn"
+     "to": "/agents/admin/scout#work",
+     "tone": "warn",
+     "who": ""
+    },
+    {
+     "actions": [
+      {
+       "href": "/agents/admin/scout#work",
+       "icon": "check",
+       "label": "Decide here",
+       "primary": false,
+       "type": "link"
+      }
+     ],
+     "companion": {
+      "app": "slack",
+      "display": "Scout",
+      "name": "scout"
+     },
+     "count": 0,
+     "decisions": [
+      {
+       "at": "NOW-100",
+       "body": "**To #incidents:**\n> Postmortem summary: alerts at 09:12, on-call step at 09:31, fixed at 09:40.",
+       "change": true,
+       "id": "item|t2|4",
+       "kind": "post",
+       "no": "Don't post",
+       "result": "",
+       "state": "waiting",
+       "task": "t2",
+       "title": "Post this?",
+       "who": "Sara",
+       "yes": "Post it"
+      }
+     ],
+     "detail": "Its task is not marked as waiting yet.",
+     "icon": "alert",
+     "since": null,
+     "title": "Scout: 1 more for your OK",
+     "to": "/agents/admin/scout#work",
+     "tone": "warn",
+     "who": ""
     },
     {
      "actions": [
@@ -3116,12 +3288,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 1,
      "detail": "10.0 GB left of 60 GB.",
      "icon": "disk",
      "since": null,
      "title": "sara@example.com's disk 83% full",
-     "tone": "warn"
+     "to": "/storage",
+     "tone": "warn",
+     "who": ""
     },
     {
      "actions": [
@@ -3133,12 +3308,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "It still runs 0.1.9 after 7 h, past the automatic restart, so the updater may be down. Restarting the agent's container from Services also restarts T3.",
      "icon": "clock",
      "since": "NOW-25200",
      "title": "lab: T3 0.1.10 is waiting to start",
-     "tone": "warn"
+     "to": null,
+     "tone": "warn",
+     "who": ""
     },
     {
      "actions": [
@@ -3150,12 +3328,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "Its Telegram bot or secrets are missing. Your agent can set it up: ask it in T3.",
      "icon": "bot",
      "since": null,
      "title": "Helper is not set up yet",
-     "tone": "info"
+     "to": "/agents/sara/helper#secrets",
+     "tone": "info",
+     "who": ""
     },
     {
      "actions": [
@@ -3167,12 +3348,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,
      "title": "sara is not signed in to GitHub",
-     "tone": "info"
+     "to": null,
+     "tone": "info",
+     "who": ""
     },
     {
      "actions": [
@@ -3184,12 +3368,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,
      "title": "lab is not signed in to GitHub",
-     "tone": "info"
+     "to": null,
+     "tone": "info",
+     "who": ""
     }
    ],
    "reviews": [
@@ -4332,6 +4519,48 @@
        "state": "sent",
        "text": "Booked Room 2 and told Omar.",
        "to": "thread"
+      },
+      {
+       "at": "NOW-6900",
+       "history": [
+        [
+         "received",
+         "NOW-6900"
+        ]
+       ],
+       "kind": "in",
+       "label": "Admin",
+       "seq": 4,
+       "state": "received",
+       "text": "Put it on my calendar too."
+      },
+      {
+       "at": "NOW-6880",
+       "history": [
+        [
+         "sent",
+         "NOW-6880"
+        ]
+       ],
+       "kind": "final",
+       "seq": 5,
+       "state": "sent",
+       "text": "Added the 10:00 sync to your calendar.",
+       "to": "thread"
+      },
+      {
+       "at": "NOW-6850",
+       "history": [
+        [
+         "sent",
+         "NOW-6850"
+        ]
+       ],
+       "kind": "final",
+       "seq": 6,
+       "state": "sent",
+       "text": "Room 2 seats 8 and has a screen.",
+       "to": "t3"
       }
      ],
      "kind": "errand",
@@ -4339,7 +4568,7 @@
      "party": "errand",
      "phase": "answered",
      "poll": null,
-     "requester": "Admin",
+     "requester": "Omar",
      "resumesAt": null,
      "route": null,
      "slack": "https://example.slack.com/archives/C0EXAMPLE/p1",
@@ -5089,6 +5318,11 @@
    "delivered": [],
    "display": "Helper",
    "events": [],
+   "faces": {
+    "companion": "",
+    "owner": "",
+    "people": {}
+   },
    "health": {
     "agentUp": null,
     "channels": 0,
@@ -5149,19 +5383,21 @@
     {
      "at": "NOW-900",
      "body": "",
+     "change": false,
      "id": "item|t3|2",
      "kind": "reply",
      "no": "Decline",
      "result": "Send: done.",
      "state": "approved",
      "task": "t3",
-     "title": "Send to Admin?",
-     "who": "Admin",
+     "title": "Send to Omar?",
+     "who": "Omar",
      "yes": "Approve"
     },
     {
      "at": "NOW-100",
      "body": "**To #incidents:**\n> Postmortem summary: alerts at 09:12, on-call step at 09:31, fixed at 09:40.",
+     "change": true,
      "id": "item|t2|4",
      "kind": "post",
      "no": "Don't post",
@@ -5175,6 +5411,7 @@
     {
      "at": "NOW-60",
      "body": "Can someone rotate the staging database password before Friday?",
+     "change": false,
      "id": "ask|C0REQ:7.1",
      "kind": "request",
      "no": "Decline",
@@ -5344,12 +5581,19 @@
      "to": "#general"
     }
    ],
+   "faces": {
+    "companion": "",
+    "owner": "",
+    "people": {
+     "Omar": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E"
+    }
+   },
    "health": {
     "agentUp": null,
     "channels": 2,
     "connected": true,
     "down": [],
-    "people": 1,
+    "people": 2,
     "workspace": "example"
    },
    "mine": true,
@@ -5678,6 +5922,11 @@
        "avatar": "",
        "label": "Ali",
        "value": "U0ALI"
+      },
+      {
+       "avatar": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E",
+       "label": "Omar",
+       "value": "U0OMAR"
       }
      ],
      "type": "people",
@@ -6172,6 +6421,48 @@
        "state": "sent",
        "text": "Booked Room 2 and told Omar.",
        "to": "thread"
+      },
+      {
+       "at": "NOW-6900",
+       "history": [
+        [
+         "received",
+         "NOW-6900"
+        ]
+       ],
+       "kind": "in",
+       "label": "Admin",
+       "seq": 4,
+       "state": "received",
+       "text": "Put it on my calendar too."
+      },
+      {
+       "at": "NOW-6880",
+       "history": [
+        [
+         "sent",
+         "NOW-6880"
+        ]
+       ],
+       "kind": "final",
+       "seq": 5,
+       "state": "sent",
+       "text": "Added the 10:00 sync to your calendar.",
+       "to": "thread"
+      },
+      {
+       "at": "NOW-6850",
+       "history": [
+        [
+         "sent",
+         "NOW-6850"
+        ]
+       ],
+       "kind": "final",
+       "seq": 6,
+       "state": "sent",
+       "text": "Room 2 seats 8 and has a screen.",
+       "to": "t3"
       }
      ],
      "kind": "errand",
@@ -6179,7 +6470,7 @@
      "party": "errand",
      "phase": "answered",
      "poll": null,
-     "requester": "Admin",
+     "requester": "Omar",
      "resumesAt": null,
      "route": null,
      "slack": "https://example.slack.com/archives/C0EXAMPLE/p1",
@@ -6427,12 +6718,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 1,
      "detail": "T3 waits for your answer or approval.",
      "icon": "chat",
      "since": null,
      "title": "admin: 1 chat asking you",
-     "tone": "warn"
+     "to": "https://agents.example.com/_agentlab/view/admin?next=/",
+     "tone": "warn",
+     "who": ""
     },
     {
      "actions": [
@@ -6451,12 +6745,19 @@
        "type": "link"
       }
      ],
+     "companion": {
+      "app": "slack",
+      "display": "Scout",
+      "name": "scout"
+     },
      "count": 1,
      "detail": "Scout \u00b7 started by Sara",
      "icon": "alert",
      "since": "NOW-900",
      "title": "Approve a change: Draft the release notes",
-     "tone": "warn"
+     "to": "/agents/admin/scout#work",
+     "tone": "warn",
+     "who": "Sara"
     },
     {
      "actions": [
@@ -6468,12 +6769,75 @@
        "type": "link"
       }
      ],
+     "companion": {
+      "app": "slack",
+      "display": "Scout",
+      "name": "scout"
+     },
      "count": 1,
+     "decisions": [
+      {
+       "at": "NOW-60",
+       "body": "Can someone rotate the staging database password before Friday?",
+       "change": false,
+       "id": "ask|C0REQ:7.1",
+       "kind": "request",
+       "no": "Decline",
+       "result": "",
+       "state": "waiting",
+       "task": "",
+       "title": "Omar asks",
+       "who": "Omar",
+       "yes": "Approve"
+      }
+     ],
      "detail": "Requests and drafts with no task of their own.",
      "icon": "alert",
      "since": null,
      "title": "Scout: 1 request for your OK",
-     "tone": "warn"
+     "to": "/agents/admin/scout#work",
+     "tone": "warn",
+     "who": ""
+    },
+    {
+     "actions": [
+      {
+       "href": "/agents/admin/scout#work",
+       "icon": "check",
+       "label": "Decide here",
+       "primary": false,
+       "type": "link"
+      }
+     ],
+     "companion": {
+      "app": "slack",
+      "display": "Scout",
+      "name": "scout"
+     },
+     "count": 0,
+     "decisions": [
+      {
+       "at": "NOW-100",
+       "body": "**To #incidents:**\n> Postmortem summary: alerts at 09:12, on-call step at 09:31, fixed at 09:40.",
+       "change": true,
+       "id": "item|t2|4",
+       "kind": "post",
+       "no": "Don't post",
+       "result": "",
+       "state": "waiting",
+       "task": "t2",
+       "title": "Post this?",
+       "who": "Sara",
+       "yes": "Post it"
+      }
+     ],
+     "detail": "Its task is not marked as waiting yet.",
+     "icon": "alert",
+     "since": null,
+     "title": "Scout: 1 more for your OK",
+     "to": "/agents/admin/scout#work",
+     "tone": "warn",
+     "who": ""
     },
     {
      "actions": [
@@ -6494,12 +6858,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 1,
      "detail": "10.0 GB left of 60 GB.",
      "icon": "disk",
      "since": null,
      "title": "sara@example.com's disk 83% full",
-     "tone": "warn"
+     "to": "/storage",
+     "tone": "warn",
+     "who": ""
     },
     {
      "actions": [
@@ -6511,12 +6878,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "It still runs 0.1.9 after 7 h, past the automatic restart, so the updater may be down. Restarting the agent's container from Services also restarts T3.",
      "icon": "clock",
      "since": "NOW-25200",
      "title": "lab: T3 0.1.10 is waiting to start",
-     "tone": "warn"
+     "to": null,
+     "tone": "warn",
+     "who": ""
     },
     {
      "actions": [
@@ -6528,12 +6898,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "Its Telegram bot or secrets are missing. Your agent can set it up: ask it in T3.",
      "icon": "bot",
      "since": null,
      "title": "Helper is not set up yet",
-     "tone": "info"
+     "to": "/agents/sara/helper#secrets",
+     "tone": "info",
+     "who": ""
     },
     {
      "actions": [
@@ -6545,12 +6918,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,
      "title": "sara is not signed in to GitHub",
-     "tone": "info"
+     "to": null,
+     "tone": "info",
+     "who": ""
     },
     {
      "actions": [
@@ -6562,12 +6938,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,
      "title": "lab is not signed in to GitHub",
-     "tone": "info"
+     "to": null,
+     "tone": "info",
+     "who": ""
     }
    ],
    "reviews": [
@@ -7240,6 +7619,11 @@
    "delivered": [],
    "display": "Helper",
    "events": [],
+   "faces": {
+    "companion": "",
+    "owner": "",
+    "people": {}
+   },
    "health": {
     "agentUp": null,
     "channels": 0,
@@ -7327,12 +7711,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 1,
      "detail": "10.0 GB left of 60 GB.",
      "icon": "disk",
      "since": null,
      "title": "Your disk 83% full",
-     "tone": "warn"
+     "to": "/storage",
+     "tone": "warn",
+     "who": ""
     },
     {
      "actions": [
@@ -7344,12 +7731,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "It still runs 0.1.9 after 7 h, past the automatic restart, so the updater may be down. Restarting the agent's container from Services also restarts T3.",
      "icon": "clock",
      "since": "NOW-25200",
      "title": "lab: T3 0.1.10 is waiting to start",
-     "tone": "warn"
+     "to": null,
+     "tone": "warn",
+     "who": ""
     },
     {
      "actions": [
@@ -7361,12 +7751,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "Its Telegram bot or secrets are missing. Your agent can set it up: ask it in T3.",
      "icon": "bot",
      "since": null,
      "title": "Helper is not set up yet",
-     "tone": "info"
+     "to": "/agents/sara/helper#secrets",
+     "tone": "info",
+     "who": ""
     },
     {
      "actions": [
@@ -7378,12 +7771,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,
      "title": "sara is not signed in to GitHub",
-     "tone": "info"
+     "to": null,
+     "tone": "info",
+     "who": ""
     },
     {
      "actions": [
@@ -7395,12 +7791,15 @@
        "type": "link"
       }
      ],
+     "companion": null,
      "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,
      "title": "lab is not signed in to GitHub",
-     "tone": "info"
+     "to": null,
+     "tone": "info",
+     "who": ""
     }
    ],
    "reviews": [],

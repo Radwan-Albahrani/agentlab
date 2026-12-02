@@ -10,7 +10,6 @@ import { usePages } from '../../lib/usePages';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button, LinkButton, Peek } from '../../ui/Button';
 import { Card } from '../../ui/Card';
-import { Segments } from '../../ui/controls';
 import { useAct } from '../../api/useAct';
 import { Icon } from '../../ui/Icon';
 import { SearchInput } from '../../ui/inputs';
@@ -19,6 +18,7 @@ import { PickMenu } from '../../ui/Menu';
 import { Appear, Blink, LiveLine } from '../../ui/motion';
 import { Empty, EmptyCard, Section } from '../../ui/page';
 import { Pager } from '../../ui/Pager';
+import { Select } from '../../ui/Select';
 import { Text } from '../../ui/text';
 import { ReviewView } from './ReviewView';
 
@@ -120,6 +120,8 @@ const styles = stylex.create({
   },
   ci: { display: 'inline-flex', verticalAlign: -2, marginInlineStart: space.xs },
   ciDot: { width: 6, height: 6, marginBlock: 4, marginInline: 3, borderRadius: '50%', backgroundColor: colors.info },
+  // the mark's word, for screen readers only
+  ciWord: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' },
   label: {
     display: 'inline-flex',
     alignItems: 'center',
@@ -232,10 +234,10 @@ export function PullRequests({ name, pulls }: { name: string; pulls: Pulls }) {
       </Section>
     );
   const shown = arrange(pulls.items, query, sort, filter);
-  // one clickable count per outcome that has any (the selected one stays even at 0, so it can be left)
-  const filters = FILTERS.map((f) => ({ ...f, count: arrange(pulls.items, query, sort, f.value).length })).filter(
-    (f) => f.value === 'all' || f.value === filter || f.count > 0,
-  );
+  // one count per outcome that has any (the selected one stays even at 0, so it can be left); up to eight, so a dropdown
+  const filters = FILTERS.map((f) => ({ ...f, count: arrange(pulls.items, query, sort, f.value).length }))
+    .filter((f) => f.value === 'all' || f.value === filter || f.count > 0)
+    .map((f) => ({ value: f.value, label: `${f.label} · ${f.count}` }));
   const { mine, others } = grouped(shown, pulls.me);
   const where = github.accounts.length ? ` in ${github.accounts.join(', ')}` : '';
   return (
@@ -261,7 +263,14 @@ export function PullRequests({ name, pulls }: { name: string; pulls: Pulls }) {
         <div {...stylex.props(styles.search)}>
           <SearchInput label="Search pull requests, or label:bug" value={query} onChange={setQuery} />
         </div>
-        <Segments label="Filter pull requests" value={filter} options={filters} onChange={setFilter} />
+        <Select
+          label="Filter pull requests"
+          value={filter}
+          options={filters}
+          onChange={(v) => {
+            setFilter(v as PullFilter);
+          }}
+        />
         <PickMenu label="Sort" icon="sort" value={sort} options={SORTS} onChange={setSort} />
       </div>
       <Card>
@@ -427,8 +436,9 @@ const CI_MARK: Record<Exclude<Ci, ''>, [string, string, stylex.StyleXStyles]> = 
 function Checks({ ci }: { ci: Exclude<Ci, ''> }) {
   const [icon, label, tone] = CI_MARK[ci];
   return (
-    <span {...stylex.props(styles.ci, tone)} title={label} aria-label={label}>
+    <span {...stylex.props(styles.ci, tone)} title={label}>
       {icon ? <Icon name={icon} size={14} /> : <i {...stylex.props(styles.ciDot)} />}
+      <span {...stylex.props(styles.ciWord)}>{label}</span>
     </span>
   );
 }

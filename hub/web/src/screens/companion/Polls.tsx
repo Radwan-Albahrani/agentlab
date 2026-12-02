@@ -12,7 +12,7 @@ import { Icon } from '../../ui/Icon';
 import { TextInput } from '../../ui/inputs';
 import { Spacer } from '../../ui/layout';
 import { Appear } from '../../ui/motion';
-import { Section } from '../../ui/page';
+import { Section, type SectionViews } from '../../ui/page';
 import { IconBox } from '../../ui/Row';
 import { Faces, Pill, Tag } from '../../ui/status';
 import { useChatApp } from './chatApp';
@@ -122,13 +122,14 @@ const CHOICES: { value: Choice; label: string; icon: string }[] = [
   { value: 'multiple', label: 'Multiple choice', icon: 'multiple' },
 ];
 
-export function Polls({ name, polls }: { name: string; polls: Poll[] }) {
+export function Polls({ name, polls, views }: { name: string; polls: Poll[]; views?: SectionViews }) {
   const app = useChatApp();
   if (!polls.length) return null;
   const open = polls.filter((p) => p.open).length;
   return (
     <Section
       title="Polls"
+      views={views}
       icon="poll"
       sub={`Live results; changes reach ${app.name} within seconds.`}
       id="polls"

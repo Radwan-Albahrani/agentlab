@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { ReactNode, RefObject } from 'react';
+import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 
 const styles = stylex.create({
   // the whole list's height, so the scroller's bar is right; only the rows near view are in it
@@ -26,6 +26,11 @@ export function VirtualRows({
   // its functions can't be memoized, and nothing here is
   // oxlint-disable-next-line react/incompatible-library
   const v = useVirtualizer({ count, getScrollElement: () => scroller.current, estimateSize: () => estimate, overscan: 12 });
+  // a scroller mounted with the list is not there on the first render: draw again once it is, or no row ever shows
+  const [, mounted] = useState(false);
+  useLayoutEffect(() => {
+    mounted(true);
+  }, []);
   const items = v.getVirtualItems();
   return (
     <div {...stylex.props(styles.room(v.getTotalSize()))}>

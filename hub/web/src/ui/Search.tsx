@@ -11,7 +11,18 @@ import {
   type CommandDataItem,
 } from '@ui-sdk/react/command';
 import { ExpandingSearch, Glass, SearchField } from 'liquid-glass-ui-sdk';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { glass } from 'liquid-glass-ui-sdk/tokens.stylex';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { hueTheme } from '../theme/hues';
 import { colors, font, radius, space, text } from '../theme/tokens.stylex';
 
@@ -25,23 +36,20 @@ export interface SearchEntry {
 }
 
 const styles = stylex.create({
-  // the phone's search row along the foot: the circle sits in the corner and stretches across it
+  // the phone's foot row: the tab bar, then the search circle that stretches across the row once open
   foot: {
     position: 'fixed',
     zIndex: 30,
-    insetInline: 18,
-    bottom: 'calc(env(safe-area-inset-bottom) + 18px)',
+    insetInline: 14,
     display: 'flex',
+    alignItems: 'center',
+    gap: 8,
     pointerEvents: 'none',
   },
+  tabs: { flexShrink: 0, minWidth: 0, pointerEvents: 'auto' },
   desk: { position: 'relative', width: 260, pointerEvents: 'auto' },
   // the results float as one glass card: above the phone's field, under the toolbar's
-  panel: {
-    position: 'fixed',
-    zIndex: 29,
-    insetInline: 12,
-    bottom: 'calc(env(safe-area-inset-bottom) + 80px)',
-  },
+  panel: { position: 'fixed', zIndex: 29, insetInline: 12 },
   panelDesk: {
     position: 'absolute',
     insetInline: 'auto',
@@ -52,6 +60,8 @@ const styles = stylex.create({
   },
   hidden: { display: 'none' },
   list: { maxHeight: 'min(60dvh, 460px)', overflowY: 'auto', overscrollBehavior: 'contain', padding: space.xs },
+  // the room between the top bar and the field, set from the visual viewport
+  listPhone: { maxHeight: 'var(--room)' },
   group: {
     paddingBlockStart: space.md,
     paddingBlockEnd: space.xxs,
@@ -101,6 +111,56 @@ const keepFocus = (e: { preventDefault: () => void }) => {
 
 const toItem = (e: SearchEntry): CommandDataItem => ({ value: e.id, label: e.label });
 
+// the field's height (ExpandingSearch size lg), the gaps around it, and the phone's top bar
+const FIELD = 56;
+const GAP = 8;
+const TOP_BAR = 'env(safe-area-inset-top) + 60px';
+
+// no form history, corrections or capitals under a search for pages
+const PLAIN_TYPING = {
+  autoComplete: 'off',
+  autoCorrect: 'off',
+  autoCapitalize: 'off',
+  spellCheck: false,
+  enterKeyHint: 'go',
+} as const;
+
+interface Viewport {
+  covered: number; // how much of the layout viewport's foot the keyboard or Safari's bar hides
+  top: number;
+  height: number;
+}
+
+const readViewport = (): Viewport => {
+  const layout = document.documentElement.clientHeight;
+  const v = window.visualViewport;
+  if (!v) return { covered: 0, top: 0, height: layout };
+  return { covered: Math.max(0, Math.round(layout - v.offsetTop - v.height)), top: Math.round(v.offsetTop), height: layout };
+};
+
+/** The part of the page the keyboard and Safari's bars leave visible, kept as they come and go. */
+function useVisibleViewport(on: boolean): Viewport {
+  const [at, setAt] = useState(readViewport);
+  useEffect(() => {
+    if (!on) return;
+    const update = () => {
+      const next = readViewport();
+      setAt((was) => (was.covered === next.covered && was.top === next.top && was.height === next.height ? was : next));
+    };
+    update();
+    const v = window.visualViewport;
+    v?.addEventListener('resize', update);
+    v?.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    return () => {
+      v?.removeEventListener('resize', update);
+      v?.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [on]);
+  return at;
+}
+
 /** Groups in order of first appearance, so the list never repeats a heading. */
 function byGroup(entries: SearchEntry[]): CommandData {
   const groups = new Map<string, CommandDataItem[]>();
@@ -119,12 +179,14 @@ export function Search<E extends SearchEntry>({
   onRun,
   phone,
   focusOn,
+  tabs,
 }: {
   entries: E[];
   rank: (entries: E[], query: string) => E[];
   onRun: (entry: E) => void;
   phone: boolean;
   focusOn: number;
+  tabs?: ReactNode; // the phone's tab bar, before the search circle; it steps aside while the field is open
 }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -132,6 +194,8 @@ export function Search<E extends SearchEntry>({
   const [command] = useState(createCommandController);
   const list = useId();
   const box = useRef<HTMLDivElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
+  const view = useVisibleViewport(phone);
   const byId = useMemo(() => new Map(entries.map((e) => [e.id, e])), [entries]);
   const all = useMemo(() => entries.map(toItem), [entries]);
   const grouped = useMemo(() => byGroup(entries), [entries]);
@@ -141,6 +205,16 @@ export function Search<E extends SearchEntry>({
     if (!focusOn || phone) return;
     box.current?.querySelector('input')?.focus();
   }, [focusOn, phone]);
+
+  // the kit's field is regular glass (.74); open, it holds typed and muted text over the page, so it is solid
+  useLayoutEffect(() => {
+    const layer = foot.current?.querySelector<HTMLElement>('[data-open] > .lg-glass');
+    if (!layer) return;
+    layer.style.setProperty('--lg-glass', glass.solid);
+    return () => {
+      layer.style.removeProperty('--lg-glass');
+    };
+  }, [open, phone]);
 
   // the caller's ranking scores each command: earlier hits score higher, a miss scores 0 and hides
   const filter = (item: { value: string }, q: string) => {
@@ -167,6 +241,7 @@ export function Search<E extends SearchEntry>({
     }
   };
   const field = {
+    ...PLAIN_TYPING,
     role: 'combobox',
     'aria-expanded': open,
     'aria-controls': list,
@@ -193,8 +268,23 @@ export function Search<E extends SearchEntry>({
     );
   };
 
+  // on a phone the row sits on whatever hides the foot (the keyboard, Safari's bar), the results above it, up to the top bar
+  const footBottom = `max(${view.covered}px, env(safe-area-inset-bottom)) + 14px`;
+  const panelBottom = `${footBottom} + ${FIELD + GAP}px`;
+  const placed = phone
+    ? ({
+        bottom: `calc(${panelBottom})`,
+        '--room': `calc(${view.height - view.top}px - (${panelBottom}) - (${TOP_BAR}) - ${GAP}px)`,
+      } as CSSProperties)
+    : undefined;
+
   const results = (
-    <div {...stylex.props(styles.panel, !phone && styles.panelDesk, !open && styles.hidden)}>
+    <div
+      // flat: a card of text bends nothing behind it
+      data-glisse-refraction="off"
+      style={placed}
+      {...stylex.props(styles.panel, !phone && styles.panelDesk, !open && styles.hidden)}
+    >
       {/* a press on a result keeps the field's focus, so the field stays open until the result runs */}
       <Glass weight="thick" style={CARD} onPointerDown={keepFocus}>
         <Command
@@ -213,7 +303,7 @@ export function Search<E extends SearchEntry>({
         >
           <CommandEmpty {...stylex.props(styles.empty)}>{(s) => `Nothing matches “${s.query}”.`}</CommandEmpty>
           {/* the list's own state.items: the ranked hits, or the groups while nothing is typed */}
-          <CommandList id={list} aria-label="Results" {...stylex.props(styles.list)}>
+          <CommandList id={list} aria-label="Results" {...stylex.props(styles.list, phone && styles.listPhone)}>
             {(s) =>
               s.items.map((entry) =>
                 typeof entry !== 'string' && 'type' in entry
@@ -238,7 +328,14 @@ export function Search<E extends SearchEntry>({
     return (
       <>
         {results}
-        <div {...stylex.props(styles.foot)}>
+        <div
+          ref={foot}
+          // open, the field holds text: no bending (WebKit mirrors the rows behind it into the field)
+          data-glisse-refraction={open ? 'off' : undefined}
+          style={{ bottom: `calc(${footBottom})` }}
+          {...stylex.props(styles.foot)}
+        >
+          {tabs && <div {...stylex.props(styles.tabs, open && styles.hidden)}>{tabs}</div>}
           <ExpandingSearch
             size="lg"
             label="Search"

@@ -3,6 +3,7 @@
 import re
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import unquote
 
 import actions
 import cluster
@@ -102,6 +103,14 @@ def _companion_cases(m: Groups, q: Json, host: str) -> Json:
     return screens.companion_cases(m[0], str(q.get('show') or 'all'), limit)
 
 
+def _companion_task(m: Groups, q: Json, host: str) -> Json:
+    """One task with its whole ledger (its id is URL-encoded: 'C0ABC:1712.5')."""
+    try:
+        return screens.companion_task(m[0], unquote(m[1]))
+    except LookupError:
+        raise NotFoundError from None
+
+
 def _companion_secret_value(m: Groups, q: Json, host: str) -> Json:
     try:
         return {'value': store.secrets.value(f'companions/{m[0]}/{q.get("file", "")}')}
@@ -140,6 +149,7 @@ GET: list[Route] = [
         lambda m, q, host: screens.companion_secrets(m[0]),
     ),
     (r'/api/companions/([\w-]+)/cases', ('companion.{0}', 'owncompanion.{0}'), _companion_cases),
+    (r'/api/companions/([\w-]+)/tasks/([^/]+)', ('companion.{0}', 'owncompanion.{0}'), _companion_task),
     (r'/api/companions/([\w-]+)/secrets/value', ('companion.{0}', 'owncompanion.{0}'), _companion_secret_value),
     (
         r'/api/companions/([\w-]+)/logs',
@@ -225,7 +235,11 @@ POST: list[Route] = [
         _companion,
     ),
     (r'/api/companions/([\w-]+)/(ask)', ('companion.{0}', 'owncompanion.{0}', 'companion.ask'), _companion),
-    (r'/api/companions/([\w-]+)/(decide)', ('companion.{0}', 'owncompanion.{0}', 'companion.approvals'), _companion),
+    (
+        r'/api/companions/([\w-]+)/(decide|undo|change)',
+        ('companion.{0}', 'owncompanion.{0}', 'companion.approvals'),
+        _companion,
+    ),
     (r'/api/companions/([\w-]+)/(poll)', ('companion.{0}', 'owncompanion.{0}', 'companion.polls'), _companion),
     (
         r'/api/companions/([\w-]+)/(pulls|review)',

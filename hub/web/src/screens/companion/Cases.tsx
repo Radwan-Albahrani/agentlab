@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { type ReactNode, useState } from 'react';
-import { useCompanionCases } from '../../api/queries';
-import type { Case, CaseCounts, CaseItem, ItemState, Task } from '../../api/types';
+import { useCompanion, useCompanionCases, useWholeTask } from '../../api/queries';
+import type { Case, CaseCounts, CaseItem, Faces, ItemState, Task } from '../../api/types';
 import {
   type CaseFilter,
   fraction,
@@ -17,15 +17,28 @@ import {
 import { clock, dayLabel, timeOfDay } from '../../lib/format';
 import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button, LinkButton, Peek } from '../../ui/Button';
-import { Disclosure, Segments } from '../../ui/controls';
+import { Disclosure } from '../../ui/controls';
 import { Expandable } from '../../ui/Expandable';
 import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
-import { Empty, Loading, Section } from '../../ui/page';
+import { Select } from '../../ui/Select';
+import { Empty, Loading, Section, type SectionViews } from '../../ui/page';
 import { Avatar, Badge, Pill, type Tone } from '../../ui/status';
 import { When } from '../../ui/When';
 import { useChatApp } from './chatApp';
-import { CaseSummary, Conversation, privateTalk, RowFiles, RowHead, RowTag, RowText, theirs, TimelineRow } from './Conversation';
+import {
+  CaseSummary,
+  Conversation,
+  Face,
+  privateTalk,
+  RowFiles,
+  RowHead,
+  RowTag,
+  RowText,
+  SeenBy,
+  theirs,
+  TimelineRow,
+} from './Conversation';
 import { Markdown } from '../../ui/Markdown';
 
 const PAGE = 25; // cases shown at first, and per "Show more"
@@ -122,7 +135,8 @@ const styles = stylex.create({
 
 const lastAt = (t: Task) => t.items.at(-1)?.at ?? t.startedAt;
 
-const firstAsk = (t: Task) => t.items.find((i) => i.kind === 'in' && !i.private)?.text ?? t.title;
+// a brief task keeps only its last item: not its first ask
+const firstAsk = (t: Task) => (t.brief ? t.title : (t.items.find((i) => i.kind === 'in' && !i.private)?.text ?? t.title));
 
 /** A state word, with how the item got there a tap away ("received 9:58 AM → needs you 9:58 AM → …"). */
 function State({ it, children }: { it: CaseItem; children: ReactNode }) {
@@ -167,8 +181,8 @@ const DECISION: Record<string, { icon: string; what: (it: CaseItem) => string }>
 
 /** An item that is more than a plain message (an approval, a login, an edit, a refused or held message), as a timeline
  * row: asked at its time, its state (or its decision, attached under it), its details a tap away. */
-function Item({ it, who, me }: { it: CaseItem; who: string; me: string }) {
-  const line = it.state === 'silent' ? null : lineOf(it, who, me);
+function Item({ it, t, who, me }: { it: CaseItem; t: Task; who: string; me: string }) {
+  const line = it.state === 'silent' ? null : lineOf(it, t, who, me);
   const decided = decidedAt(it);
   const [label, tone] = ITEM_PILL[it.state];
   const state = decided === null && !(it.kind === 'in' || (it.state === 'sent' && line)) && (
@@ -185,14 +199,16 @@ function Item({ it, who, me }: { it: CaseItem; who: string; me: string }) {
       : (it.files ?? []);
     return (
       <TimelineRow
-        gutter={<Avatar name={line.from} size={36} />}
+        gutter={<Face name={line.from} />}
         time={time}
         label={`${line.from} to ${line.to}`}
-        mark={line.side === 'theirs' ? undefined : line.side}
+        mark={line.audience === 'you' ? 'private' : line.audience === 't3' ? 't3' : line.from === me ? 'ours' : undefined}
       >
         <RowHead>
           <span {...stylex.props(styles.from)}>{line.from}</span>
           <span {...stylex.props(styles.to)}>→ {line.to}</span>
+          {/* who saw it, once it went: a held or refused one reached nobody */}
+          {(it.state === 'sent' || it.state === 'received') && <SeenBy audience={line.audience} to={line.to} />}
           {it.side && <RowTag>side answer</RowTag>}
           {it.question && <RowTag>question</RowTag>}
           {state}
@@ -255,31 +271,74 @@ function Waiting({ t }: { t: Task }) {
   );
 }
 
-function CaseRow({ t, me }: { t: Case; me: string }) {
+/** An open case: what needs you, the conversation, its route and links (a brief case's whole ledger, fetched now). */
+function CaseBody({ name, t: listed, me, look }: { name: string; t: Case; me: string; look: Look }) {
   const app = useChatApp();
+  const t = useWholeTask(name, listed);
+  const who = t.requester || 'Someone';
+  const ledger = ledgerLines(t, who, me, app.id);
+  // the saved threads when there are, else the ledger; what went to T3 is only ever in the ledger
+  const lines = theirs(t).length ? theirs(t) : ledger.thread;
+  const talk = privateTalk(t).length ? privateTalk(t) : ledger.you;
+  const events = ledgerEvents(t, who, me).map((it) => ({
+    key: String(it.seq),
+    at: it.at,
+    node: <Item it={it} t={t} who={who} me={me} />,
+  }));
+  // one way to the chat app: your copy of the case (where you decide), else their thread
+  const link = t.caseLink || t.slack;
+  const shown = lines.length + talk.length + ledger.t3.length + events.length > 0;
+  return (
+    <div {...stylex.props(styles.body)}>
+      <CaseSummary t={t} me={me} />
+      <Waiting t={t} />
+      <Conversation
+        t={t}
+        lines={lines}
+        talk={talk}
+        agent={ledger.t3}
+        events={events}
+        me={me}
+        who={who}
+        link={link}
+        faces={look.faces}
+        profile={look.profile}
+      />
+      <div {...stylex.props(styles.foot)}>
+        {t.route && (
+          <Peek tip={t.route.why} look={styles.route}>
+            <Icon name="files" size={14} />
+            {routeLine(t.route)}
+          </Peek>
+        )}
+        <div {...stylex.props(styles.links)}>
+          {!shown && link && <LinkButton label={`Open in ${app.name}`} icon={app.icon} to={link} small />}
+          {t.t3 && <LinkButton label="Open in T3" icon="chat" to={t.t3} small />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** How the case views draw people and the companion: the chat app's pictures, and the companion's profile (its mark). */
+interface Look {
+  faces?: Faces;
+  profile: string;
+}
+
+function CaseRow({ name, t, me, look }: { name: string; t: Case; me: string; look: Look }) {
   const [label, tone] = t.phase ? PHASE_PILL[t.phase] : ['Unknown', 'idle' as const];
   const who = t.requester || 'Someone';
   const waiting = waitingOnYou(t).length;
   const copying = copyLabel(t);
-  const ledger = ledgerLines(t, who, me, app.id);
-  // their picture and where it happened, from the saved thread when there is one
-  const theirLine = theirs(t).find((l) => l.who === who && l.avatar);
+  // their picture (the saved thread's, else the chat app's) and where it happened
+  const face = theirs(t).find((l) => l.who === who && l.avatar)?.avatar || look.faces?.people[who];
   const where = theirs(t)[0]?.where;
-  const lines = theirs(t).length ? theirs(t) : ledger.filter((l) => l.side === 'thread');
-  const talk = privateTalk(t).length ? privateTalk(t) : ledger.filter((l) => l.side === 'private');
-  const events = ledgerEvents(t, who, me).map((it) => ({
-    key: String(it.seq),
-    at: it.at,
-    node: <Item it={it} who={who} me={me} />,
-  }));
-  // one way to the chat app: your copy of the case (where you decide), else their thread
-  const link = t.caseLink || t.slack;
-  const shown = lines.length + talk.length + events.length > 0;
   return (
     <Expandable
       summary={
         <div {...stylex.props(styles.summary)}>
-          {theirLine ? <Avatar name={who} src={theirLine.avatar} size={32} /> : <Badge name={who} size="sm" />}
+          {face ? <Avatar name={who} src={face} size={32} /> : <Badge name={who} size="sm" />}
           <div {...stylex.props(styles.who)}>
             <span {...stylex.props(styles.title)}>{t.title || firstAsk(t).split('\n')[0]}</span>
             <span {...stylex.props(styles.ask)}>
@@ -305,34 +364,22 @@ function CaseRow({ t, me }: { t: Case; me: string }) {
         </div>
       }
     >
-      <div {...stylex.props(styles.body)}>
-        <CaseSummary t={t} me={me} />
-        <Waiting t={t} />
-        <Conversation t={t} lines={lines} talk={talk} events={events} me={me} link={link} />
-        <div {...stylex.props(styles.foot)}>
-          {t.route && (
-            <Peek tip={t.route.why} look={styles.route}>
-              <Icon name="files" size={14} />
-              {routeLine(t.route)}
-            </Peek>
-          )}
-          <div {...stylex.props(styles.links)}>
-            {!shown && link && <LinkButton label={`Open in ${app.name}`} icon={app.icon} to={link} small />}
-            {t.t3 && <LinkButton label="Open in T3" icon="chat" to={t.t3} small />}
-          </div>
-        </div>
-      </div>
+      {/* the panel mounts only while open */}
+      <CaseBody name={name} t={t} me={me} look={look} />
     </Expandable>
   );
 }
 
 /** Every conversation someone else has with the companion: what came in, what went out (and what became of it), your
  *  private exchange with the companion, and what needs you. */
-export function Cases({ name, counts, me }: { name: string; counts: CaseCounts; me: string }) {
+export function Cases({ name, counts, me, views }: { name: string; counts: CaseCounts; me: string; views?: SectionViews }) {
   const [filter, setFilter] = useState<CaseFilter>(counts.you ? 'you' : 'all');
   const [count, setCount] = useState(PAGE);
   // the hub counts every filter in the database and sends one page: never every task
   const query = useCompanionCases(name, filter, count);
+  // the page's own companion query (already loaded): the pictures and the companion's mark
+  const companion = useCompanion(name).data;
+  const look = { faces: companion?.faces, profile: companion?.profile ?? '' };
   const page = query.data;
   const shown = page?.cases ?? [];
   const n = page?.counts ?? counts;
@@ -341,21 +388,22 @@ export function Cases({ name, counts, me }: { name: string; counts: CaseCounts; 
   return (
     <Section
       title="Cases"
+      views={views}
       icon="chat"
       sub={`Conversations colleagues and errands have with ${me}. Private lines are between you and ${me} only.`}
       right={
         <Inline gap="md">
-          <Segments<CaseFilter>
+          <Select
             label="Show"
             value={filter}
             onChange={(f) => {
-              setFilter(f);
+              setFilter(f as CaseFilter);
               setCount(PAGE);
             }}
             options={[
-              { value: 'you', label: 'Needs you', count: n.you },
-              { value: 'open', label: 'Open', count: n.open },
-              { value: 'all', label: 'All', count: n.all },
+              { value: 'you', label: `Needs you · ${n.you}` },
+              { value: 'open', label: `Open · ${n.open}` },
+              { value: 'all', label: `All · ${n.all}` },
             ]}
           />
         </Inline>
@@ -364,7 +412,7 @@ export function Cases({ name, counts, me }: { name: string; counts: CaseCounts; 
       {shown.length ? (
         <div {...stylex.props(styles.list)}>
           {shown.map((t) => (
-            <CaseRow key={t.id} t={t} me={me} />
+            <CaseRow key={t.id} name={name} t={t} me={me} look={look} />
           ))}
           {left > 0 && (
             <Button

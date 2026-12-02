@@ -8,6 +8,10 @@ import {
   TASK_PILL,
   itemHistory,
   lineOf,
+  ledgerEvents,
+  ledgerLines,
+  audienceLabel,
+  type Audience,
   waitingOnYou,
   delivery,
   sentTo,
@@ -63,13 +67,47 @@ describe('cases', () => {
     expect(waitingOnYou(waiting).map((i) => i.seq)).toEqual([2]);
   });
 
-  it('read each message as who to whom, keeping your private exchange apart', () => {
-    expect(lineOf(item({ label: 'Sara' }), 'Sara', 'Leafy')).toEqual({ from: 'Sara', to: 'Leafy', side: 'theirs' });
-    expect(lineOf(item({ private: true }), 'Sara', 'Leafy')).toEqual({ from: 'You', to: 'Leafy', side: 'private' });
-    expect(lineOf(item({ kind: 'final', to: 'case' }), 'Sara', 'Leafy')).toEqual({ from: 'Leafy', to: 'you', side: 'private' });
+  it('read each message as who to whom and who saw it, keeping your private exchange apart', () => {
+    const ask = item({ seq: 1, label: 'Sara' });
+    const c = task({ party: 'colleague', items: [ask] });
+    expect(lineOf(ask, c, 'Sara', 'Leafy')).toEqual({ from: 'Sara', to: 'Leafy', audience: 'thread' });
+    expect(lineOf(item({ private: true }), c, 'Sara', 'Leafy')).toEqual({ from: 'You', to: 'Leafy', audience: 'you' });
+    const toYou = { from: 'Leafy', to: 'you', audience: 'you' };
+    expect(lineOf(item({ kind: 'final', to: 'case' }), c, 'Sara', 'Leafy')).toEqual(toYou);
+    const thread = { from: 'Leafy', to: 'Sara', audience: 'thread' };
+    expect(lineOf(item({ kind: 'final', to: 'thread' }), c, 'Sara', 'Leafy')).toEqual(thread);
+    const t3 = { from: 'Leafy', to: 'you in T3', audience: 't3' };
+    expect(lineOf(item({ kind: 'final', to: 't3' }), c, 'Sara', 'Leafy')).toEqual(t3);
     const out = item({ kind: 'message', to: 'channel', label: '#incidents', state: 'awaiting_owner' });
-    expect(lineOf(out, 'Sara', 'Leafy')).toEqual({ from: 'Leafy', to: '#incidents', side: 'ours' });
-    expect(lineOf(item({ kind: 'approval' }), 'Sara', 'Leafy')).toBeNull();
+    expect(lineOf(out, c, 'Sara', 'Leafy')).toEqual({ from: 'Leafy', to: '#incidents', audience: 'elsewhere' });
+    expect(lineOf(item({ kind: 'approval' }), c, 'Sara', 'Leafy')).toBeNull();
+  });
+
+  it('read an errand as it ran: only its ask and what went to them are theirs, its thread is in your DM', () => {
+    const items = [
+      item({ seq: 1, label: 'Reem', text: 'Could you grant me access to Treeflow?' }),
+      item({ seq: 2, kind: 'final', to: 'thread', text: 'Reem asks for Treeflow access. Add her?', question: true }),
+      item({ seq: 3, label: 'Radwan', text: 'Yes, add her' }),
+      item({ seq: 4, kind: 'final', to: 't3', text: 'Added Reem to the Hala team.' }),
+      item({ seq: 5, kind: 'message', to: 'requester', label: 'Reem', state: 'sent', text: 'Done: you have access.' }),
+      item({ seq: 6, kind: 'message', to: 'thread', state: 'sent', text: 'Told Reem.' }),
+      item({ seq: 7, kind: 'message', to: 'owner', state: 'sent', side: true, text: 'Still waiting on Treeflow.' }),
+    ];
+    const errand = task({ party: 'errand', requester: 'Reem', items });
+    const seen = items.map((it) => lineOf(it, errand, 'Reem', 'Leafy')?.audience);
+    expect(seen).toEqual(['thread', 'you', 'you', 't3', 'thread', 'you', 'you']);
+    expect(items.map((it) => lineOf(it, errand, 'Reem', 'Leafy')?.from)[2]).toBe('You'); // your word in its thread
+    const lines = ledgerLines(errand, 'Reem', 'Leafy', 'slack');
+    expect(lines.thread.map((l) => l.text)).toEqual(['Could you grant me access to Treeflow?', 'Done: you have access.']);
+    expect(lines.you.map((l) => l.text)).toEqual(['Reem asks for Treeflow access. Add her?', 'Yes, add her', 'Told Reem.']);
+    expect(lines.t3.map((l) => l.text)).toEqual(['Added Reem to the Hala team.']);
+    expect(ledgerEvents(errand, 'Reem', 'Leafy').map((i) => i.seq)).toEqual([7]); // the side answer, as an event
+    expect(['thread', 'you', 't3'].map((a) => audienceLabel(a as Audience, 'Reem'))).toEqual([
+      'In the thread with Reem',
+      'Only you',
+      'In T3 · you and the agent',
+    ]);
+    expect(audienceLabel('elsewhere', 'Reem', '#incidents')).toBe('In #incidents');
   });
 
   it('say how an item got to its state', () => {

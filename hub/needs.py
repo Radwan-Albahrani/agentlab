@@ -9,7 +9,7 @@ import domains
 import scope
 import store
 from shapes import Json, epoch, link, post
-from store.companions import Companion
+from store.companions import Companion, ShownDecision
 
 Need = tuple[str, Json]  # (the display key it is about, the item)
 
@@ -36,9 +36,13 @@ def _item(
     actions: Iterable[Json] = (),
     since: float | None = None,
     count: int = 0,
+    to: str | None = None,
+    who: str = '',
+    companion: Companion | None = None,
 ) -> Need:
     """`about` is the display key the item concerns; it is dropped when that key is hidden. `count`: how many things
-    waiting on the owner it stands for (see `count`); 0 for what is worth a look but waits on no one."""
+    waiting on the owner it stands for (see `count`); 0 for what is worth a look but waits on no one. `to`: where its
+    row opens; `who`: the person it keeps waiting ('' when only the owner); `companion`: the one it is about."""
     return about, {
         'tone': tone,
         'icon': icon,
@@ -47,6 +51,11 @@ def _item(
         'since': since,
         'actions': list(actions),
         'count': count,
+        'to': to,
+        'who': who,
+        'companion': {'name': companion['name'], 'display': companion['display'], 'app': companion['app']}
+        if companion
+        else None,
     }
 
 
@@ -73,7 +82,14 @@ def _asking(chats: Asking) -> Iterator[Need]:
         if n:
             title = f'{name}: {n} chat{"s" if n > 1 else ""} asking you'
             why = 'T3 waits for your answer or approval.'
-            yield _item(f'profile.{name}', 'warn', 'chat', title, why, [link('Open T3', chat, 'arrow', True)], count=n)
+            yield _item(
+                f'profile.{name}', 'warn', 'chat', title, why, [link('Open T3', chat, 'arrow', True)], count=n, to=chat
+            )
+
+
+def _open_decisions(c: Companion) -> list[ShownDecision]:
+    """The decisions waiting at the viewer's own companion (one being acted on too: it still counts), else none."""
+    return c['decisions'] if scope.current().owns_companion(c['name']) and scope.shown('companion.approvals') else []
 
 
 def _companions(comps: list[Companion]) -> Iterator[Need]:
@@ -83,7 +99,7 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
             made = 'app' if c['app'] == 'slack' else 'bot'
             why = f'Its {app} {made} or secrets are missing. Your agent can set it up: ask it in T3.'
             settings = link('Secrets', f'{c["url"]}#secrets', 'key')
-            yield _item(about, 'info', 'bot', f'{nice} is not set up yet', why, [settings])
+            yield _item(about, 'info', 'bot', f'{nice} is not set up yet', why, [settings], to=settings['href'])
         elif _down(c):
             down = ' and '.join(a['name'] for a in c['apps'] if a['state'] == 'down') or app
             where = 'offline' if c['state'] == 'offline' else f'disconnected from {down}'
@@ -97,16 +113,20 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
                 [restart],
                 c['heartbeat'].get('at'),
                 count=1,
+                to=c['url'],
+                companion=c,
             )
         else:
             for a in c['apps']:
                 channels = link('Channels', f'{c["url"]}#channels', 'chat')
+                to = channels['href']
                 if a['state'] == 'needs_setup':
                     why = f'It works on its other apps meanwhile ({a["detail"]}).'
-                    yield _item(about, 'info', 'bot', f'{nice} waits for its {a["name"]} setup', why, [channels])
+                    yield _item(about, 'info', 'bot', f'{nice} waits for its {a["name"]} setup', why, [channels], to=to)
                 elif a['state'] == 'pairing':
                     why = f'Open your {a["name"]} bot and press Start: until then it cannot write to you there.'
-                    yield _item(about, 'info', 'bot', f'{nice} waits for you on {a["name"]}', why, [channels])
+                    yield _item(about, 'info', 'bot', f'{nice} waits for you on {a["name"]}', why, [channels], to=to)
+        decisions = _open_decisions(c)
         for t in c['tasks']:
             if t['status'] != 'waiting':
                 continue
@@ -116,23 +136,47 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
             open_slack = [link(f'Open in {app}', t['slack'], c['app'], True)] if t.get('slack') else []
             # approvals, replies and logins are decided on the companion's page; a question still needs the chat
             here = [link('Decide here', f'{c["url"]}#work', 'check')] if t['waiting'] in DECIDED_HERE else []
-            yield _item(
-                about,
-                'warn',
-                WAITING_ICON.get(t['waiting'], 'alert'),
-                title,
-                f'{nice}{who}',
-                [*here, *open_slack],
-                epoch(t['started']),
-                count=1,
+            yield _with_decisions(
+                _item(
+                    about,
+                    'warn',
+                    WAITING_ICON.get(t['waiting'], 'alert'),
+                    title,
+                    f'{nice}{who}',
+                    [*here, *open_slack],
+                    epoch(t['started']),
+                    count=1,
+                    to=f'{c["url"]}#work',
+                    who=t.get('requester') or '',
+                    companion=c,
+                ),
+                [d for d in decisions if d['task'] == t['id']],
             )
         loose = _loose(c)
         if loose:
             title = f'{nice}: {loose} request{"s" if loose > 1 else ""} for your OK'
             decide = link('Decide here', f'{c["url"]}#work', 'check')
-            yield _item(
-                about, 'warn', 'alert', title, 'Requests and drafts with no task of their own.', [decide], count=loose
+            why = 'Requests and drafts with no task of their own.'
+            yield _with_decisions(
+                _item(about, 'warn', 'alert', title, why, [decide], count=loose, to=decide['href'], companion=c),
+                [d for d in decisions if not d['task']],
             )
+        waiting_tasks = {t['id'] for t in c['tasks'] if t['status'] == 'waiting'}
+        ahead = [d for d in decisions if d['task'] and d['task'] not in waiting_tasks]
+        if ahead:  # its task is not marked waiting yet: shown, not counted, until the companion catches up
+            why = 'Its task is not marked as waiting yet.'
+            decide = link('Decide here', f'{c["url"]}#work', 'check')
+            title = f'{nice}: {len(ahead)} more for your OK'
+            yield _with_decisions(
+                _item(about, 'warn', 'alert', title, why, [decide], to=decide['href'], companion=c), ahead
+            )
+
+
+def _with_decisions(need: Need, decisions: list[ShownDecision]) -> Need:
+    """A counted item with the decisions it stands for, each its own row in the inbox (the count stays the item's)."""
+    if decisions:
+        need[1]['decisions'] = decisions
+    return need
 
 
 def _full(pool: Json, about: str, title: str) -> Iterator[Need]:
@@ -141,7 +185,7 @@ def _full(pool: Json, about: str, title: str) -> Iterator[Need]:
         free = f'{pool["avail"] / 2**30:.1f} GB left of {pool["size"] / 2**30:.0f} GB.'
         actions = [post('Clean up now', '/api/storage/cleanup', 'broom'), link('Storage', '/storage', 'arrow')]
         tone: Tone = 'bad' if pct >= 90 else 'warn'
-        yield _item(about, tone, 'disk', f'{title} {pct:.0f}% full', free, actions, count=1)
+        yield _item(about, tone, 'disk', f'{title} {pct:.0f}% full', free, actions, count=1, to='/storage')
 
 
 def _storage() -> Iterator[Need]:

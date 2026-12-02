@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import { hueTheme } from '../theme/hues';
 import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { Button } from './Button';
-import { useTitleSwitch } from './chrome';
+import { type Section as SectionChoice, SectionTitle, useTitleSwitch } from './chrome';
 import { Icon } from './Icon';
 import { Card } from './Card';
 import { Num } from './motion';
@@ -219,6 +219,13 @@ export function PageHead({
   );
 }
 
+/** The other things a Section can show in its place: its title becomes the switch to them. */
+export interface SectionViews {
+  sections: SectionChoice[];
+  value: string;
+  onChange: (value: string) => void;
+}
+
 /**
  * A titled part of a page. `lead` (e.g. an agent's Badge) stands before the title in place of an `icon`; `named` makes
  * it a landmark named by its title.
@@ -231,6 +238,7 @@ export function Section({
   icon,
   lead,
   named,
+  views,
   children,
 }: {
   title: string;
@@ -240,6 +248,7 @@ export function Section({
   icon?: string;
   lead?: ReactNode;
   named?: boolean;
+  views?: SectionViews;
   children: ReactNode;
 }) {
   return (
@@ -247,7 +256,7 @@ export function Section({
       <div {...stylex.props(styles.sectionHead)}>
         <div {...stylex.props(styles.sectionTitle)}>
           {lead ?? (icon && <Icon name={icon} size={14} />)}
-          <h2 {...stylex.props(styles.h2)}>{title}</h2>
+          <h2 {...stylex.props(styles.h2)}>{views ? <SectionTitle title={title} {...views} /> : title}</h2>
         </div>
         {sub && <p {...stylex.props(styles.sub)}>{sub}</p>}
         <span {...stylex.props(styles.spacer)} />

@@ -28,7 +28,7 @@ const SCREENS = [
   '/manage',
 ];
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|whatsapp-allow|whatsapp-deny|notice|rule|rule-delete|rule-move|instructions|feature)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|decide|undo|change|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|whatsapp-allow|whatsapp-deny|notice|rule|rule-delete|rule-move|instructions|feature)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
 const shots = process.env.SHOTS;
 
 async function guard(page: Page) {
@@ -142,12 +142,11 @@ test('cases: every message with its state, your private exchange, and what waits
   await settled(page);
   const cases = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Cases' }) });
   // it opens on what needs you: both of Sara's cases wait on an approval
-  const show = cases.getByRole('radiogroup', { name: 'Show' });
-  await expect(show.getByRole('radio', { name: /Needs you/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(cases.getByRole('combobox', { name: 'Show' })).toContainText('Needs you');
   // each case reads by what it is about, with who asked under it
   await expect(cases.getByText('Summarise the incident thread', { exact: true })).toBeVisible();
   await expect(cases.getByText('Book a room', { exact: false })).toHaveCount(0);
-  await cases.locator('[aria-expanded="false"]').first().click();
+  await cases.locator('[aria-expanded="false"]:not([aria-haspopup])').first().click(); // a case, not the title or filter
   await expect(cases.getByText('One thing needs you')).toBeVisible();
   await expect(cases.getByRole('listitem').filter({ hasText: 'Post the summary in #incidents' })).toBeVisible();
   // the ledger reads like the chat: each message with who wrote it and when
@@ -179,8 +178,31 @@ test('cases: every message with its state, your private exchange, and what waits
     await cases.screenshot({ path: `${shots}/${info.project.name}_case_open_phone.png` });
   }
   // errands are cases too
-  await show.getByRole('radio', { name: /^All/ }).click();
+  await cases.getByRole('combobox', { name: 'Show' }).click();
+  await page.getByRole('option', { name: /^All/ }).click();
   await expect(cases.getByText('errand', { exact: true })).toBeVisible();
+  // an errand runs in a thread in your DM: each entry says who saw it, and only two reached Omar
+  await cases.locator('[aria-expanded="false"]').filter({ hasText: 'Book the meeting room' }).click();
+  const errand = cases.getByRole('region', { name: "The conversation in Scout's records" }).filter({ hasText: 'Omar' });
+  await expect(errand).toContainText('Omar saw 2 of 6 messages');
+  await expect(errand.locator('img[alt="Omar"]').first()).toBeVisible(); // his picture in Slack, not "O"
+  await expect(errand.getByRole('article', { name: /^Omar at/ })).toContainText('In the thread with Omar');
+  const reply = errand.getByRole('article', { name: /^Scout at/ });
+  await expect(reply).toHaveCount(1);
+  await expect(reply).toContainText('Booked: Room 2 at 10:00.');
+  await expect(reply).toContainText('In the thread with Omar');
+  // what only you saw, folded on its own rail: never shown as said to him
+  await expect(errand.getByRole('article', { name: 'Scout → you · Only you' })).toHaveCount(2);
+  await expect(errand.getByRole('article', { name: 'Scout → you · Only you' }).first()).toContainText(
+    'Booked Room 2 and told Omar.',
+  );
+  await expect(errand.getByRole('article', { name: 'You → Scout · Only you' })).toContainText('Put it on my calendar too.');
+  const t3 = errand.getByRole('article', { name: 'Scout → you · In T3 · you and the agent' });
+  await expect(t3).toContainText('Room 2 seats 8');
+  if (shots) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await errand.screenshot({ path: `${shots}/${info.project.name}_errand_audience.png` });
+  }
 });
 
 test('cases: the thread as it stands in Slack, people and apps, edits and deletions, the summary on top', async ({ page }) => {
@@ -188,14 +210,15 @@ test('cases: the thread as it stands in Slack, people and apps, edits and deleti
   await page.goto('/agents/admin/scout#cases');
   await settled(page);
   const cases = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Cases' }) });
-  await cases.getByRole('radiogroup', { name: 'Show' }).getByRole('radio', { name: /^All/ }).click();
+  await cases.getByRole('combobox', { name: 'Show' }).click();
+  await page.getByRole('option', { name: /^All/ }).click();
   // open each case (its row names who asked); the folded private rows inside stay folded
-  const closed = cases.locator('[aria-expanded="false"]').filter({ hasText: /Sara|Admin/ });
+  const closed = cases.locator('[aria-expanded="false"]').filter({ hasText: /Sara|Omar/ });
   while ((await closed.count()) > 0) await closed.first().click();
   const summary = cases.getByRole('region', { name: 'Summary so far' });
   await expect(summary).toContainText('postmortem summary of the incident thread');
   const thread = cases.getByRole('region', { name: 'The conversation in #incidents' });
-  await expect(thread).toContainText('5 messages');
+  await expect(thread).toContainText('Sara saw 5 of 6 messages');
   await expect(thread.getByRole('link', { name: 'Open in Slack' })).toBeVisible();
   await expect(thread.getByRole('article', { name: /^Sara at/ }).first()).toContainText('summarise the incident thread');
   await expect(thread.getByRole('article', { name: /^Floos at/ }).first()).toContainText('APP');
@@ -203,7 +226,7 @@ test('cases: the thread as it stands in Slack, people and apps, edits and deleti
   const edited = thread.getByRole('article', { name: /^Sara at/ }).filter({ hasText: 'Include the timeline too' });
   await expect(edited).toContainText('edited');
   // your private message sits in the timeline where it happened, folded to its first words
-  await expect(thread).toContainText('You → ScoutKeep it under a page, please');
+  await expect(thread).toContainText('You → ScoutOnly youKeep it under a page, please');
   await expect(thread).toContainText('timeline.png');
   await expect(thread).toContainText('This message was deleted.');
   await expect(cases.getByText('You → Scout').first()).toBeVisible();
@@ -224,7 +247,7 @@ test('companion polls: results with voters, and the open ones can be changed (in
   const polls = page.locator('#polls');
   await expect(polls.getByText(/people? voted|No votes yet/).first()).toBeVisible();
   await expect(polls.getByRole('button', { name: 'Close the poll now' })).toHaveCount(0);
-  await polls.locator('[aria-expanded="false"]').first().click();
+  await polls.locator('[aria-expanded="false"]:not([aria-haspopup])').first().click();
   const choice = polls.getByRole('button', { name: 'Single choice' }).first();
   if (await choice.count()) {
     const multiple = await polls.getByRole('button', { name: 'Multiple choice', pressed: true }).count();
@@ -351,7 +374,7 @@ test('companion tabs: switching tabs leaves the page where it is', async ({ page
   await page.goto('/agents/admin/scout');
   await settled(page);
   const before = await page.evaluate(() => window.scrollY);
-  for (const name of [/History/, /Pull requests/, /Logs/]) {
+  for (const name of [/History/, /Setup/, /Logs/]) {
     await page.getByRole('tab', { name }).click();
     await page.waitForTimeout(400);
     expect(await page.evaluate(() => window.scrollY)).toBe(before);
@@ -363,13 +386,68 @@ test('companion tabs: each view has its own URL and Back returns', async ({ page
   await page.goto('/agents/admin/scout');
   await settled(page);
   const tabs = page.getByRole('tablist', { name: 'Scout views' });
+  await expect(tabs.getByRole('tab')).toHaveCount(4);
   await expect(tabs.getByRole('tab', { name: /Work/, selected: true })).toBeVisible();
+  // pull requests are part of Work
+  await expect(page.locator('#pulls')).toBeVisible();
   await tabs.getByRole('tab', { name: /History/ }).click();
   await expect(page).toHaveURL(/#history$/);
-  await expect(page.getByRole('radiogroup', { name: 'Filter tasks' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Filter tasks' })).toBeVisible();
+  // History's title switches its kind, each kind at its own URL
+  await page.getByRole('button', { name: 'Tasks, switch section' }).click();
+  await page.getByRole('menuitemradio', { name: /^Cases/ }).click();
+  await expect(page).toHaveURL(/#cases$/);
+  await expect(page.getByRole('combobox', { name: 'Show' })).toBeVisible();
+  await tabs.getByRole('tab', { name: /Setup/ }).click();
+  await expect(page).toHaveURL(/#setup$/);
+  await page.getByRole('list', { name: 'Setup' }).getByRole('button', { name: 'Routing' }).click();
+  await expect(page).toHaveURL(/#routing$/);
+  await expect(tabs.getByRole('tab', { name: /Setup/, selected: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Setup', exact: true }).click();
+  await expect(page).toHaveURL(/#setup$/);
+  await page.goBack();
+  await page.goBack();
+  await expect(page).toHaveURL(/#setup$/);
+  await page.goBack();
+  await page.goBack();
+  await expect(page).toHaveURL(/#history$/);
   await page.goBack();
   await expect(tabs.getByRole('tab', { name: /Work/, selected: true })).toBeVisible();
-  await expect(page.getByRole('radiogroup', { name: 'Filter tasks' })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Filter tasks' })).toHaveCount(0);
+});
+
+test('companion tabs: old links land in their new place', async ({ page }) => {
+  await guard(page);
+  const tabs = page.getByRole('tablist', { name: 'Scout views' });
+  for (const [hash, tab, inside] of [
+    ['#overview', /Work/, page.getByRole('combobox', { name: 'Filter pull requests' })],
+    ['#pulls', /Work/, page.getByRole('combobox', { name: 'Filter pull requests' })],
+    ['#tasks', /History/, page.getByRole('combobox', { name: 'Filter tasks' })],
+    ['#polls', /History/, page.locator('#polls')],
+    ['#channels', /Setup/, page.getByRole('heading', { name: 'Channels' })],
+    ['#instructions', /Setup/, page.getByRole('heading', { name: 'Instructions' })],
+    ['#secrets', /Setup/, page.getByText('Changes save as you make them')],
+  ] as const) {
+    await page.goto(`/agents/admin/scout${hash}`);
+    await settled(page);
+    await expect(tabs.getByRole('tab', { name: tab, selected: true })).toBeVisible();
+    await expect(inside.first()).toBeVisible();
+  }
+});
+
+test('companion tabs: four that fit a phone, never a strip that scrolls sideways @phone', async ({ page }) => {
+  await guard(page);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto('/agents/admin/scout');
+  await settled(page);
+  const list = page.getByRole('tablist', { name: 'Scout views' });
+  const box = await list.boundingBox();
+  const main = await page.getByRole('main').boundingBox();
+  expect(box && main && box.x >= main.x && box.x + box.width <= main.x + main.width).toBe(true);
+  for (const tab of await list.getByRole('tab').all()) {
+    const t = await tab.boundingBox();
+    expect(t && box && t.x >= box.x - 1 && t.x + t.width <= box.x + box.width + 1).toBe(true);
+  }
 });
 
 test('long lists come a page at a time', async ({ page }) => {
@@ -426,7 +504,8 @@ test('task filters', async ({ page }) => {
   await guard(page);
   await page.goto('/agents/admin/scout#tasks');
   await settled(page);
-  await page.getByRole('radiogroup', { name: 'Filter tasks' }).getByRole('radio', { name: 'Errands' }).click();
+  await page.getByRole('combobox', { name: 'Filter tasks' }).click();
+  await page.getByRole('option', { name: /^Errands/ }).click();
   const rows = page.locator('tbody tr');
   expect(await rows.count()).toBeGreaterThan(0);
   for (const text of await rows.allTextContents()) expect(text).toMatch(/Errand · for/);
@@ -516,7 +595,7 @@ test('tasks: filter by who asked, and Slack links read as links', async ({ page 
   await guard(page);
   await page.goto('/agents/admin/scout#tasks');
   await settled(page);
-  const tasks = page.getByRole('tabpanel', { name: 'Tasks' }); // History's own, inside the page's tab
+  const tasks = page.getByRole('tabpanel', { name: /History/ }); // History opens on its tasks
   await expect(tasks.getByRole('link', { name: 'example/app#12' })).toHaveAttribute('href', /pull\/12/);
   await expect(tasks).not.toContainText('<https://');
   await page.getByRole('combobox', { name: 'Asked by' }).click();
@@ -829,11 +908,88 @@ test('approvals: decide here instead of in Slack, and the card follows the compa
   await expect(post).toContainText('Postmortem summary');
   await expect(post).toContainText('for Sara');
   await expect(approvals.getByRole('article', { name: 'Omar asks' })).toContainText('rotate the staging database');
-  await expect(approvals.getByRole('article', { name: 'Send to Admin?' })).toContainText('Send: done.'); // the hub's last
+  await expect(approvals.getByRole('article', { name: 'Send to Omar?' })).toContainText('Send: done.'); // the hub's last
   await post.getByRole('button', { name: 'Post it' }).click();
   await expect.poll(() => asked).toEqual([{ id: 'item|t2|4', approve: true }]);
-  await expect(post.getByRole('status')).toContainText('Scout is on it');
+  await expect(post.getByRole('status')).toContainText('goes ahead in a few seconds'); // held in the hub, undoable
   await expect(post.getByRole('button', { name: 'Post it' })).toHaveCount(0); // never twice
+  await expect(post.getByRole('status')).toContainText('Scout is on it', { timeout: 10_000 });
+});
+
+/** Records what the page asks a companion to decide, undo or change, and answers in the hub's words. */
+async function decisions(page: Page) {
+  const asked: { what: string; body: Record<string, unknown> }[] = [];
+  const said = { decide: '(test) Post it: Scout acts in 6 s.', undo: 'Undone: nothing was sent.', change: '(test) Sent.' };
+  await page.route(/\/api\/companions\/scout\/(decide|undo|change)$/, (route) => {
+    const what = /(decide|undo|change)$/.exec(route.request().url())?.[1] as keyof typeof said;
+    asked.push({ what, body: route.request().postDataJSON() as Record<string, unknown> });
+    return route.fulfill({ json: { ok: true, message: said[what] } });
+  });
+  return asked;
+}
+
+test('needs you: one inbox across companions, what keeps a colleague waiting first, each row opens', async ({ page }) => {
+  await guard(page);
+  await page.goto('/');
+  await settled(page);
+  const inbox = page.getByRole('region', { name: 'Needs you' });
+  const rows = inbox.getByRole('listitem');
+  // what keeps someone waiting, oldest first (Sara's task, Sara's post, Omar's request); then the rest
+  await expect(rows.nth(0)).toContainText('Draft the release notes');
+  await expect(rows.nth(1)).toContainText('Post this?');
+  await expect(rows.nth(1)).toContainText('For Sara · Scout');
+  await expect(rows.nth(2)).toContainText('Omar asks');
+  await expect(inbox.getByRole('link', { name: /Draft the release notes/ })).toHaveAttribute('href', '/agents/admin/scout#work');
+  await expect(page.getByRole('heading', { name: 'Status' })).toBeVisible(); // how everything is doing, below
+  await inbox.getByRole('button', { name: 'Post this?' }).click();
+  const sheet = dialog(page);
+  await expect(sheet).toContainText('Nothing is posted in your name without your OK.');
+  await expect(sheet).toContainText('Exactly as it goes out');
+  await expect(sheet).toContainText('Postmortem summary');
+  await expect(sheet).toContainText('Scout on Slack');
+  await expect(page).toHaveURL(/decision=scout%2Fitem%7Ct2%7C4/); // a link can open on it
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(page).not.toHaveURL(/decision=/);
+});
+
+test('decision sheet: Approve goes after 6 s unless undone, Decline at once (intercepted)', async ({ page }) => {
+  await guard(page);
+  const asked = await decisions(page);
+  await page.goto('/?decision=scout%2Fitem%7Ct2%7C4');
+  await settled(page);
+  await dialog(page).getByRole('button', { name: 'Post it' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  const undo = page.getByRole('button', { name: 'Undo' });
+  // first: screen readers' live region repeats a toast's words
+  await expect(page.getByText(/Goes out in \d s/).first()).toBeVisible();
+  await undo.click();
+  await expect(page.getByText('Undone: nothing was sent.').first()).toBeVisible();
+  expect(asked).toEqual([
+    { what: 'decide', body: { id: 'item|t2|4', approve: true } },
+    { what: 'undo', body: { id: 'item|t2|4' } },
+  ]);
+  // a no needs no hold: no Undo
+  await page.getByRole('region', { name: 'Needs you' }).getByRole('button', { name: 'Omar asks' }).click();
+  await dialog(page).getByRole('button', { name: 'Decline' }).click();
+  await expect.poll(() => asked.at(-1)).toEqual({ what: 'decide', body: { id: 'ask|C0REQ:7.1', approve: false } });
+  await expect(undo).toHaveCount(0);
+});
+
+test('decision sheet: Change it… sends one line back to the companion (intercepted) @phone', async ({ page }) => {
+  await guard(page);
+  const asked = await decisions(page);
+  await page.goto('/');
+  await settled(page);
+  await page.getByRole('region', { name: 'Needs you' }).getByRole('button', { name: 'Omar asks' }).click();
+  await expect(dialog(page)).toContainText('Omar asked');
+  await expect(dialog(page).getByRole('button', { name: 'Change it…' })).toHaveCount(0); // a companion says where it takes one
+  await page.goto('/?decision=scout%2Fitem%7Ct2%7C4');
+  await dialog(page).getByRole('button', { name: 'Change it…' }).click();
+  await dialog(page).getByRole('textbox').fill('Say 09:40 UTC');
+  await dialog(page).getByRole('button', { name: 'Send' }).click();
+  await expect.poll(() => asked).toEqual([{ what: 'change', body: { id: 'item|t2|4', text: 'Say 09:40 UTC' } }]);
+  await expect(dialog(page)).toHaveCount(0);
 });
 
 test('sent: an old #sent link opens it under History, and DMs to people filter out', async ({ page }, info) => {
@@ -841,7 +997,8 @@ test('sent: an old #sent link opens it under History, and DMs to people filter o
   await page.goto('/agents/admin/scout#sent');
   await settled(page);
   await expect(page.getByRole('tab', { name: /History/, selected: true })).toBeVisible();
-  const sent = page.getByRole('tabpanel', { name: 'Sent' });
+  const sent = page.getByRole('tabpanel', { name: /History/ });
+  await expect(sent.getByRole('heading', { name: /Sent/ })).toBeVisible();
   await expect(sent).toContainText('Booked the meeting room');
   const review = sent.getByRole('link', { name: 'app#12' });
   await expect(review).toHaveAttribute('href', 'https://github.com/example/app/pull/12');
@@ -852,10 +1009,8 @@ test('sent: an old #sent link opens it under History, and DMs to people filter o
     await page.setViewportSize({ width: 390, height: 844 });
     await sent.screenshot({ path: `${shots}/${info.project.name}_sent_phone.png` });
   }
-  await sent
-    .getByRole('radiogroup', { name: 'Filter deliveries' })
-    .getByRole('radio', { name: /To people/ })
-    .click();
+  await sent.getByRole('combobox', { name: 'Filter deliveries' }).click();
+  await page.getByRole('option', { name: /^To people/ }).click();
   await expect(sent).toContainText('Shared the report');
   await expect(sent).not.toContainText('Booked the meeting room');
   await expect(sent).not.toContainText('2 findings');
@@ -1053,6 +1208,105 @@ test('search: Ctrl+K finds a page by a few letters and Enter goes there', async 
   await expect(results).toBeHidden();
 });
 
+/** A keyboard (or Safari's bar) over the foot: the visual viewport loses `px` at the bottom, the layout one doesn't. */
+async function coverFoot(page: Page, px: number) {
+  await page.evaluate((px) => {
+    (window as unknown as { coverFoot: number }).coverFoot = px;
+    visualViewport?.dispatchEvent(new Event('resize'));
+  }, px);
+}
+
+async function fakeKeyboard(page: Page) {
+  await page.addInitScript(() => {
+    const real = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height');
+    Object.defineProperty(VisualViewport.prototype, 'height', {
+      get(this: VisualViewport) {
+        return (real?.get?.call(this) as number) - ((window as unknown as { coverFoot?: number }).coverFoot ?? 0);
+      },
+    });
+  });
+}
+
+type Box = { top: number; bottom: number; left: number; right: number };
+
+test('phone search: the field sits on the keyboard, the results above it within the screen, nothing over either @phone', async ({
+  page,
+}, info) => {
+  await guard(page);
+  await fakeKeyboard(page);
+  await page.goto('/');
+  await settled(page);
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  const field = page.getByRole('combobox', { name: 'Search' });
+  await expect(field).toBeFocused();
+  await coverFoot(page, 336);
+  await field.pressSequentially('ne');
+  const results = page.getByRole('listbox', { name: 'Results' });
+  await expect(results.getByRole('option').first()).toBeVisible();
+  await expect(page.getByRole('tablist', { name: 'Sections' })).toBeHidden(); // steps aside, as iOS's does
+  await page.waitForTimeout(600); // the field's spring
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_phone-search.png` });
+  const at = await page.evaluate(() => {
+    const box = (el: Element | null | undefined): Box | null => {
+      if (!el) return null;
+      const { top, bottom, left, right } = el.getBoundingClientRect();
+      return { top, bottom, left, right };
+    };
+    const input = document.querySelector('input[role="combobox"]');
+    const list = document.querySelector('[role="listbox"][aria-label="Results"]');
+    const bar = input?.closest('[data-open]');
+    // what is on top at points across the field and the results
+    const mine = (x: number, y: number, own: Element | null | undefined) => {
+      const hit = document.elementFromPoint(x, y);
+      return !!own && !!hit && own.contains(hit);
+    };
+    const b = box(bar);
+    const l = box(list);
+    return {
+      bar: b,
+      list: l,
+      input: box(input),
+      seen: (visualViewport?.height ?? innerHeight) + (visualViewport?.offsetTop ?? 0),
+      header: box(document.querySelector('header'))?.bottom ?? 0,
+      // the field's glass under its text: rgb() is opaque, rgba() says how much
+      tint: Number(/rgba\(.*,\s*([\d.]+)\)/.exec(getComputedStyle(bar!.querySelector('.lg-glass')!).backgroundColor)?.[1] ?? 1),
+      barOnTop: !!b && [0.2, 0.5, 0.8].every((f) => mine(b.left + (b.right - b.left) * f, (b.top + b.bottom) / 2, bar)),
+      listOnTop: !!l && [0.1, 0.5, 0.9].every((f) => mine((l.left + l.right) / 2, l.top + (l.bottom - l.top) * f, list)),
+    };
+  });
+  const bar = at.bar!;
+  const list = at.list!;
+  expect(bar.bottom).toBeLessThanOrEqual(at.seen); // on the keyboard, not under it
+  expect(bar.bottom).toBeGreaterThan(at.seen - 40);
+  expect(list.bottom).toBeLessThanOrEqual(bar.top); // the results end above the field
+  expect(list.top).toBeGreaterThanOrEqual(at.header); // and below the top bar
+  expect(at.input!.right - at.input!.left).toBeGreaterThan(150); // room to read what was typed
+  expect(at.tint).toBeGreaterThanOrEqual(0.82); // the hub's floor behind muted text
+  expect(at.barOnTop).toBe(true);
+  expect(at.listOnTop).toBe(true);
+  await expect(field).toHaveValue('ne');
+  // Safari's bar back to compact, the keyboard gone: the field and the tab bar sit on what is left
+  await coverFoot(page, 60);
+  await page.getByRole('button', { name: 'Close search' }).click();
+  const tabs = page.getByRole('tablist', { name: 'Sections' });
+  await expect(tabs).toBeVisible();
+  const tabsBottom = await tabs.evaluate((el) => el.getBoundingClientRect().bottom);
+  const seen = await page.evaluate(() => visualViewport?.height ?? innerHeight);
+  expect(tabsBottom).toBeLessThanOrEqual(seen);
+});
+
+test('phone tab bar: the four sections along the foot, in a Safari tab too, with what waits on you @phone', async ({ page }) => {
+  await guard(page);
+  await page.goto('/');
+  await settled(page);
+  const tabs = page.getByRole('tablist', { name: 'Sections' });
+  await expect(tabs.getByRole('tab')).toHaveCount(4);
+  await expect(tabs.getByRole('tab', { name: /^Needs you/ })).toHaveAttribute('aria-selected', 'true');
+  await tabs.getByRole('tab', { name: 'Agents' }).click();
+  await expect(page).toHaveURL(/\/agents$/);
+  await expect(tabs.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true');
+});
+
 test('reviews: an Overview count opens the list filtered to it, and a pull request opens its review', async ({ page }) => {
   await guard(page);
   await page.goto('/');
@@ -1062,7 +1316,8 @@ test('reviews: an Overview count opens the list filtered to it, and a pull reque
   await expect(page).toHaveURL(/\/agents\/admin\/scout\?filter=blocking#pulls$/);
   const rows = page.getByTestId('pull');
   await expect(rows).toHaveCount(1);
-  await page.getByRole('radiogroup', { name: 'Filter pull requests' }).getByRole('radio', { name: /All/ }).click();
+  await page.getByRole('combobox', { name: 'Filter pull requests' }).click();
+  await page.getByRole('option', { name: /^All/ }).click();
   await expect(rows).toHaveCount(4);
   await expect(page).not.toHaveURL(/filter=/);
   await rows

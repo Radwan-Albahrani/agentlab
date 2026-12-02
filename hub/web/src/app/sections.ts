@@ -1,7 +1,7 @@
 import type { Section } from '../ui/chrome';
 import type { Menu } from './menu';
 
-/** The phone's four jobs, each a section with a first page; the large title switches between them. */
+/** The phone's four jobs, each a section with a first page: the tab bar along the foot switches between them, and so does the large title's menu. */
 export type SectionKey = 'needs' | 'agents' | 'companions' | 'system';
 
 export const SECTION_ROOT: Record<SectionKey, string> = {

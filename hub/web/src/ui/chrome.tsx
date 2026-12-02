@@ -25,7 +25,7 @@ import {
   ToolbarTitle,
   TopBar,
 } from 'liquid-glass-ui-sdk';
-import { createContext, useContext, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { colors, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
@@ -56,17 +56,6 @@ const styles = stylex.create({
   },
   deskSide: { display: 'flex', alignItems: 'center', gap: space.md, pointerEvents: 'auto', minWidth: 0 },
   spacer: { flexGrow: 1 },
-  // the installed app's tab bar, floating over the foot of the page
-  tabs: {
-    position: 'fixed',
-    zIndex: 30,
-    insetInline: 0,
-    bottom: 'calc(env(safe-area-inset-bottom) + 14px)',
-    display: 'flex',
-    justifyContent: 'center',
-    pointerEvents: 'none',
-  },
-  tabsInner: { pointerEvents: 'auto' },
 });
 
 // the kit's sidebar link is a flex row of icon, text and a red badge; the hub's counts aren't alarms, so the text
@@ -268,7 +257,7 @@ export function SectionTitle({
   );
 }
 
-/** The installed app's floating tab bar (only there: in a Safari tab, Safari's own bar owns the foot). */
+/** The phone's floating glass tab bar of the sections, each with what waits in it; the search places it at the foot. */
 export function SectionTabs({
   sections,
   value,
@@ -279,33 +268,44 @@ export function SectionTabs({
   onChange: (value: string) => void;
 }) {
   return (
-    <div {...stylex.props(styles.tabs)}>
-      <span {...stylex.props(styles.tabsInner)}>
-        <TabBar
-          aria-label="Sections"
-          value={value}
-          onValueChange={(v) => {
-            if (typeof v === 'string') onChange(v);
-          }}
-        >
-          {sections.map((s) => (
-            <TabBarItem key={s.value} value={s.value} icon={<Icon name={s.icon} />}>
-              {s.label}
-            </TabBarItem>
-          ))}
-        </TabBar>
-      </span>
-    </div>
+    <TabBar
+      aria-label="Sections"
+      // narrow phones: four tabs share what the search circle and the foot's margins leave (ui/Search)
+      style={{ '--lg-tab-width': `min(72px, calc((100vw - 108px) / ${sections.length}))` } as CSSProperties}
+      value={value}
+      onValueChange={(v) => {
+        if (typeof v === 'string') onChange(v);
+      }}
+    >
+      {sections.map((s) => (
+        <TabBarItem key={s.value} value={s.value} icon={<Icon name={s.icon} />} badge={s.count || undefined}>
+          {s.label}
+        </TabBarItem>
+      ))}
+    </TabBar>
   );
 }
 
 interface LinkRow {
-  to: string;
+  to: string; // a hub path, or a link out (http), which opens in a new tab
+  onPress?: () => void; // opens something on this page instead (a sheet): the row is a button
+  id?: string; // when rows share a `to`
   title: string;
   detail?: ReactNode;
   icon: ReactNode;
-  tile?: boolean; // the icon on a coloured tile, as Settings draws its pages
+  tile?: boolean | 'warn' | 'bad'; // the icon on a coloured tile, as Settings draws its pages; toned when it is wrong
   end?: ReactNode;
+}
+
+const TILE = { warn: colors.warn, bad: colors.bad };
+
+function rowElement(r: LinkRow) {
+  // the kit's Row fills it with the icon, title and detail, which name it
+  // oxlint-disable-next-line jsx-a11y/control-has-associated-label
+  if (r.onPress) return <button type="button" onClick={r.onPress} />;
+  // oxlint-disable-next-line jsx-a11y/control-has-associated-label, jsx-a11y/anchor-has-content
+  if (/^https?:/.test(r.to)) return <a href={r.to} target="_blank" rel="noreferrer" />;
+  return <Link to={r.to} />;
 }
 
 /** The kit's grouped list of whole-row links, each ending in a chevron: a section's way into its pages. */
@@ -314,19 +314,19 @@ export function LinkList({ label, rows }: { label: string; rows: LinkRow[] }) {
     <List aria-label={label}>
       {rows.map((r, i) => (
         <Row
-          key={r.to}
+          key={r.id ?? r.to}
           icon={r.icon}
-          iconColor={r.tile ? colors.accent : undefined}
+          iconColor={r.tile ? (r.tile === true ? colors.accent : TILE[r.tile]) : undefined}
           title={r.title}
           detail={r.detail}
           trailing={
             <>
               {r.end}
-              <Icon name="next" size={16} />
+              <Icon name={/^https?:/.test(r.to) && !r.onPress ? 'ext' : 'next'} size={16} />
             </>
           }
           last={i === rows.length - 1}
-          render={<Link to={r.to} />}
+          render={rowElement(r)}
         />
       ))}
     </List>

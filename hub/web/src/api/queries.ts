@@ -108,6 +108,16 @@ export const useCompanionCases = (name: string, show: string, limit: number) =>
     refetchInterval: 5000,
     placeholderData: keepPreviousData,
   });
+/** A task whole: a brief one's ledger and conversation, fetched only while it is shown (the page's own copy otherwise). */
+export function useWholeTask<K extends T.Task>(name: string, t: K): K {
+  const query = useQuery({
+    queryKey: ['companion-task', name, t.id],
+    queryFn: () => api.companionTask(name, t.id),
+    enabled: !!t.brief,
+    refetchInterval: 15000,
+  });
+  return t.brief && query.data ? { ...t, items: query.data.items, conversation: query.data.conversation, brief: false } : t;
+}
 export const useCompanionSecrets = (name: string) =>
   useQuery({ queryKey: ['companion-secrets', name], queryFn: () => api.companionSecrets(name) });
 export const useCompanionRouting = (name: string) =>
@@ -207,7 +217,31 @@ export function useDecide(name: string) {
     async (id: string, approve: boolean, sent: () => void) => {
       await post(`/api/companions/${name}/decide`, { id, approve });
       sent();
-      await qc.invalidateQueries({ queryKey: ['companion', name] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['companion', name] }),
+        qc.invalidateQueries({ queryKey: ['overview'] }),
+      ]);
+    },
+    [qc, name],
+  );
+}
+
+/** Takes back an approval the hub still holds (UNDO_MS); resolves to the hub's word, rejects once it has gone. */
+export function useUndo(name: string) {
+  return useCallback((id: string) => post(`/api/companions/${name}/undo`, { id }), [name]);
+}
+
+/** Sends a one-line "change it" back to the companion instead of a yes or no. */
+export function useChangeIt(name: string) {
+  const qc = useQueryClient();
+  return useCallback(
+    async (id: string, text: string) => {
+      const said = await post(`/api/companions/${name}/change`, { id, text });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['companion', name] }),
+        qc.invalidateQueries({ queryKey: ['overview'] }),
+      ]);
+      return said;
     },
     [qc, name],
   );

@@ -345,6 +345,39 @@ def companion_cases(name: str, show: str, limit: int) -> Json:
     return {'counts': page['counts'], 'total': page['total'], 'cases': cases}
 
 
+def companion_task(name: str, task_id: str) -> Json:
+    """One task as the companion page shows it, with its whole ledger and conversation (a brief one's, on demand)."""
+    found = store.companions.task(name, task_id)
+    if found is None:
+        raise LookupError(task_id)
+    task, polls = found
+    return _task_view(task, cluster.companions().get(name, ''), {p['task']: p['id'] for p in polls})
+
+
+LEDGER_SHOWN = 40  # the newest tasks the companion page carries whole (open ones always)
+OPEN = ('working', 'waiting', 'paused')
+
+
+def _brief(t: Json) -> Json:
+    """An older closed task without its ledger: its last item (when it last moved) and `brief`."""
+    return {**t, 'conversation': [], 'items': t['items'][-1:], 'brief': True}
+
+
+def _faces(people: list[dict[str, str]], tasks: list[store.companions.Task]) -> Json:
+    """The pictures the chat app has, for the case views: people by name (its people list, else their saved lines),
+    the companion's own icon and the owner's (the newest saved lines'); '' where none."""
+    out: Json = {'people': {}, 'companion': '', 'owner': ''}
+    for t in tasks:  # newest first
+        for line in reversed(t['conversation']):
+            url, kind = line.get('avatar') or '', line.get('kind')
+            if url and kind in ('companion', 'owner'):
+                out[kind] = out[kind] or url
+            elif url and kind == 'person':
+                out['people'].setdefault(line.get('who') or '', url)
+    out['people'].update({p['name']: p['avatar'] for p in people if p.get('avatar')})
+    return out
+
+
 def _companion_health(hb: Heartbeat, apps: list[AppLink]) -> Json:
     return {
         'connected': hb.get('connected'),  # to all its chat apps (false when any one is down)
@@ -361,6 +394,7 @@ def companion(name: str) -> Json:
     settings = store.companions.settings(name)
     poll_of = {p['task']: p['id'] for p in c['polls']}
     tasks = [_task_view(t, c['profile'], poll_of) for t in c['tasks']]
+    tasks = [t if i < LEDGER_SHOWN or t['status'] in OPEN else _brief(t) for i, t in enumerate(tasks)]
     hb = c['heartbeat']
     mode = next(
         ({o['value']: o['label'] for o in f.get('options', [])}.get(v, v) for f, v in settings if f['key'] == 'mode'),
@@ -405,6 +439,7 @@ def companion(name: str) -> Json:
         out['pulls'] = {'github': hb['github'], 'me': me, 'items': [dict(p, outcome=outcome(p)) for p in c['pulls']]}
     if scope.shown('companion.approvals') and scope.current().owns_companion(name):  # theirs; never an admin's view
         out['decisions'] = store.companions.decisions(name)
+    out['faces'] = _faces(hb.get('people') or [], c['tasks'])
     if scope.shown('companion.ask') and hb.get('channels') is not None:
         out['channels'] = hb.get('channels')
     out['health'] = _companion_health(hb, c['apps'])

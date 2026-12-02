@@ -77,56 +77,82 @@ export const fraction = (s: string): [number, number] => {
 
 export type CaseFilter = 'you' | 'open' | 'all';
 
-/** How a message item reads: who to whom, and whether it is your private exchange with the companion. */
+/** Who saw a message: the thread with them (what they saw), you only (your DM, the case's private thread, an errand's
+ * own thread), you and the agent in T3, or another place (a channel, other people). */
+export type Audience = 'thread' | 'you' | 't3' | 'elsewhere';
+
+/** How a message item reads: who to whom, and who saw it. */
 export interface Line {
   from: string;
   to: string;
-  side: 'theirs' | 'ours' | 'private';
+  audience: Audience;
 }
 
-/** null for items that are decisions or changes rather than messages (approvals, logins, edits, poll changes). */
-export function lineOf(it: CaseItem, who: string, me: string): Line | null {
-  if (it.kind === 'in')
-    return it.private ? { from: 'You', to: me, side: 'private' } : { from: it.label || who, to: me, side: 'theirs' };
-  if (it.kind === 'final')
-    return it.to === 'case' ? { from: me, to: 'you', side: 'private' } : { from: me, to: it.label || who, side: 'ours' };
+/** null for items that are decisions or changes rather than messages (approvals, logins, edits, poll changes). An
+ * errand runs in a thread in your DM (companion/bot/errands.py): only its first ask is theirs, the rest is yours. */
+export function lineOf(it: CaseItem, t: Pick<Task, 'party' | 'items'>, who: string, me: string): Line | null {
+  const errand = t.party === 'errand';
+  const you = { from: me, to: 'you', audience: 'you' } as const;
+  if (it.kind === 'in') {
+    const ask = t.items.find((i) => i.kind === 'in' && !i.private);
+    if (it.private || (errand && ask?.seq !== it.seq)) return { from: 'You', to: me, audience: 'you' };
+    return { from: it.label || who, to: me, audience: 'thread' };
+  }
+  if (it.kind === 'final') {
+    if (it.to === 't3') return { from: me, to: 'you in T3', audience: 't3' };
+    return it.to === 'case' || errand ? you : { from: me, to: it.label || who, audience: 'thread' };
+  }
   if (it.kind !== 'message') return null;
-  if (it.to === 'owner') return { from: me, to: 'you', side: 'private' };
-  if (it.to === 'thread') return { from: me, to: 'the thread', side: 'ours' };
-  return { from: me, to: it.label || it.to || 'nobody named', side: 'ours' };
+  if (it.to === 'owner') return you;
+  if (it.to === 'thread') return errand ? you : { from: me, to: 'the thread', audience: 'thread' };
+  if (it.to === 'colleague' || it.to === 'requester') return { from: me, to: it.label || who, audience: 'thread' };
+  return { from: me, to: it.label || it.to || 'nobody named', audience: 'elsewhere' };
+}
+
+/** "In the thread with Reem", "Only you", "In T3 · you and the agent", "In #incidents" / "To Ali". */
+export function audienceLabel(a: Audience, who: string, to = ''): string {
+  if (a === 'thread') return `In the thread with ${who}`;
+  if (a === 'you') return 'Only you';
+  if (a === 't3') return 'In T3 · you and the agent';
+  return to.startsWith('#') ? `In ${to}` : `To ${to}`;
 }
 
 // a message that simply went through: shown as a message; any other state (waiting, refused, failed...) is an event
 const PLAIN: ItemState[] = ['received', 'sent'];
 
-/** A case's ledger as conversation lines, for cases whose thread was never saved (from before it was): who said what
- * and when, the public thread and your private exchange apart. Events (approvals, refusals...) stay items. */
-export function ledgerLines(t: Task, who: string, me: string, app: ChatAppId): ConversationLine[] {
-  return t.items.flatMap((it) => {
-    const line = lineOf(it, who, me);
-    if (!line || !PLAIN.includes(it.state) || it.side) return [];
-    return [
-      {
-        ts: `ledger-${String(it.seq)}`,
-        who: line.from,
-        kind: line.from === me ? 'companion' : line.from === 'You' ? 'owner' : 'person',
-        avatar: '',
-        app,
-        where: '',
-        text: it.text ?? '',
-        files: it.files ?? it.attachments?.map((a) => a.name) ?? [],
-        state: 'said',
-        link: '',
-        side: line.side === 'private' ? 'private' : 'thread',
-        at: it.at,
-      },
-    ];
-  });
+type Shown = Exclude<Audience, 'elsewhere'>;
+
+/** The ledger items shown as messages: those that simply went through to the thread, to you or to T3. */
+const asLine = (it: CaseItem, line: Line | null): line is Line & { audience: Shown } =>
+  !!line && line.audience !== 'elsewhere' && PLAIN.includes(it.state) && !it.side;
+
+/** A case's ledger as conversation lines by who saw them, for what has no saved thread (a case from before it was, an
+ * errand, what went to T3): the thread, yours alone, T3's. Events (approvals, refusals, posts elsewhere) stay items. */
+export function ledgerLines(t: Task, who: string, me: string, app: ChatAppId) {
+  const out: Record<Shown, ConversationLine[]> = { thread: [], you: [], t3: [] };
+  for (const it of t.items) {
+    const line = lineOf(it, t, who, me);
+    if (!asLine(it, line)) continue;
+    out[line.audience].push({
+      ts: `ledger-${String(it.seq)}`,
+      who: line.from,
+      kind: line.from === me ? 'companion' : line.from === 'You' ? 'owner' : 'person',
+      avatar: '',
+      app,
+      where: '',
+      text: it.text ?? '',
+      files: it.files ?? it.attachments?.map((a) => a.name) ?? [],
+      state: 'said',
+      link: '',
+      side: line.audience === 'thread' ? 'thread' : 'private',
+      at: it.at,
+    });
+  }
+  return out;
 }
 
-/** The ledger items ledgerLines leaves out: the events (and side answers), shown as event rows. */
-export const ledgerEvents = (t: Task, who: string, me: string) =>
-  t.items.filter((it) => !lineOf(it, who, me) || !PLAIN.includes(it.state) || it.side);
+/** The ledger items ledgerLines leaves out: the events (and side answers, posts elsewhere), shown as event rows. */
+export const ledgerEvents = (t: Task, who: string, me: string) => t.items.filter((it) => !asLine(it, lineOf(it, t, who, me)));
 
 export type TaskFilter = 'all' | 'errand' | 'task' | 'review' | 'done' | 'failed';
 

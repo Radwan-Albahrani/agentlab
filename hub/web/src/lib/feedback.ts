@@ -12,6 +12,8 @@ export interface Confirm {
 export interface Feedback {
   toast: (msg: string, bad?: boolean) => void;
   confirm: (text: string, how: Omit<Confirm, 'text'>) => Promise<boolean>;
+  /** `msg` with a countdown to `until` (ms) and an Undo; `undo` resolves to what to say, or rejects with why not. */
+  undoable: (msg: string, until: number, undo: () => Promise<string>) => void;
 }
 
 export const FeedbackContext = createContext<Feedback | null>(null);

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The hub server (port 8080): the web app (static/) and its JSON API (routes.py), scoped to the signed-in person."""
 
+import gzip
 import json
 import mimetypes
 import os
@@ -26,8 +27,16 @@ class Handler(BaseHTTPRequestHandler):
         self, code: int, body: bytes | str = b'', ctype: str = 'application/json', cache: str = 'no-store'
     ) -> None:
         body = body if isinstance(body, bytes) else body.encode()
+        text = ctype.startswith('text/') or any(t in ctype for t in ('json', 'javascript', 'svg'))
+        zipped = text and len(body) > 1024 and 'gzip' in self.headers.get('Accept-Encoding', '')
+        if zipped:
+            body = gzip.compress(body, 6)
         self.send_response(code)
         self.send_header('Content-Type', ctype)
+        if text:
+            self.send_header('Vary', 'Accept-Encoding')
+        if zipped:
+            self.send_header('Content-Encoding', 'gzip')
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', cache)
         self.send_header('X-Content-Type-Options', 'nosniff')

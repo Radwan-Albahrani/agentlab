@@ -1,4 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useNowBoard, useOverview } from '../api/queries';
 import type { NeedItem, NowAgent, Overview as Data } from '../api/types';
 import { NowBoard } from '../app/NowBoard';
@@ -8,50 +10,27 @@ import { WATCHER_PENDING } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
 import { CHAT_APPS } from '../lib/companion';
 import { ago, dateLabel, gb, gbFromMB, pct, plural } from '../lib/format';
+import { askedBy, inbox, whoWaits, worthALook, type InboxRow } from '../lib/inbox';
+import { useWide } from '../lib/useMedia';
 import { useNow } from '../lib/useNow';
 import { hueTheme } from '../theme/hues';
 import { agent, colors, media, radius, space, text } from '../theme/tokens.stylex';
 import { Actions } from '../ui/actions';
 import { LinkButton } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { LinkList } from '../ui/chrome';
+import { Dialog, Sheet } from '../ui/Dialog';
 import { Feed } from '../ui/Feed';
 import { Icon } from '../ui/Icon';
 import { Tiles } from '../ui/layout';
 import { Empty, PageHead, Section, Stat } from '../ui/page';
 import { List, Row } from '../ui/Row';
-import { Meter } from '../ui/status';
+import { Avatar, Meter } from '../ui/status';
 import { When } from '../ui/When';
+import { DecisionCard } from './companion/Approvals';
+import { ChatAppContext } from './companion/chatApp';
 
 const styles = stylex.create({
-  // blue: the one panel that asks for the person's decision (red once something in it is broken)
-  attention: {
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.accentLine,
-    borderRadius: radius.xl,
-    backgroundColor: colors.panel,
-    overflow: 'hidden',
-  },
-  attentionBad: { borderColor: colors.badLine },
-  attentionHead: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.sm,
-    paddingBlock: space.sm,
-    paddingInline: space.xxl,
-    fontSize: text.sm,
-    fontWeight: 600,
-    color: colors.accent,
-    backgroundColor: colors.accentSoft,
-    borderBottomWidth: 1,
-    borderBottomStyle: 'solid',
-    borderBottomColor: colors.accentLine,
-  },
-  attentionHeadBad: {
-    color: colors.bad,
-    backgroundColor: colors.badSoft,
-    borderBottomColor: colors.badLine,
-  },
   clear: {
     display: 'flex',
     alignItems: 'center',
@@ -237,24 +216,96 @@ function NeedRows({ needs }: { needs: NeedItem[] }) {
   );
 }
 
-/** What waits on you: the hub's one "needs you" count (the menu's), and its items. */
-function Needs({ needs, count }: { needs: NeedItem[]; count: number }) {
-  if (!count)
+const rowKey = (r: InboxRow) => (r.d ? `${r.need.companion?.name}/${r.d.id}` : r.need.title);
+
+/** Everything waiting on you, across companions, one tappable row each: a decision opens on its own, anything else
+ * opens where it is fixed. The `decision` in the address is the one open (a link can open on it). */
+function Inbox({ needs }: { needs: NeedItem[] }) {
+  const now = useNow(30_000);
+  const [params, setParams] = useSearchParams();
+  const rows = inbox(needs);
+  const show = (key: string | null) => {
+    setParams(
+      (p) => {
+        if (key) p.set('decision', key);
+        else p.delete('decision');
+        return p;
+      },
+      { replace: true },
+    );
+  };
+  if (!rows.length)
     return (
       <div {...stylex.props(styles.clear)}>
         <i {...stylex.props(styles.clearMark)} />
         All clear: nothing needs you right now.
       </div>
     );
-  const bad = needs.some((n) => n.tone === 'bad');
   return (
-    <section {...stylex.props(styles.attention, bad && styles.attentionBad)} aria-label="Needs you">
-      <div {...stylex.props(styles.attentionHead, bad && styles.attentionHeadBad)}>
-        <Icon name="inbox" size={15} />
-        {count} {count === 1 ? 'thing needs' : 'things need'} you
-      </div>
-      <NeedRows needs={needs} />
+    <section aria-label="Needs you">
+      <LinkList
+        label="Waiting on you"
+        rows={rows.map((r) => {
+          const who = whoWaits(r);
+          const at = r.d ? r.d.at : r.need.since;
+          return {
+            id: rowKey(r),
+            to: r.need.to ?? '/',
+            onPress: r.d
+              ? () => {
+                  show(rowKey(r));
+                }
+              : undefined,
+            title: r.d ? r.d.title : r.need.title,
+            // the title keeps the width: who, where and since go under it
+            detail: [
+              r.d ? [askedBy(r.d), r.need.companion?.display].filter(Boolean).join(' · ') : r.need.detail,
+              at && ago(at, now),
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            icon: who ? <Avatar name={who} size={30} /> : <Icon name={r.need.icon} size={18} />,
+            tile: who ? undefined : r.need.tone === 'bad' ? 'bad' : true,
+          };
+        })}
+      />
+      <DecisionSheet
+        row={rows.find((r) => r.d && rowKey(r) === params.get('decision'))}
+        onClose={() => {
+          show(null);
+        }}
+      />
     </section>
+  );
+}
+
+/** One decision to a screen: a sheet on a phone, a dialog on a wide screen. */
+function DecisionSheet({ row, onClose }: { row?: InboxRow; onClose: () => void }) {
+  const wide = useWide();
+  // the last one stays on it while it closes
+  const [shown, setShown] = useState(row);
+  if (row && row !== shown) setShown(row);
+  const c = shown?.need.companion;
+  if (!shown?.d || !c) return null;
+  const card = (
+    <ChatAppContext.Provider value={c.app}>
+      <DecisionCard key={shown.d.id} name={c.name} display={c.display} d={shown.d} alone={{ onDone: onClose }} />
+    </ChatAppContext.Provider>
+  );
+  return wide ? (
+    <Dialog open={!!row} onClose={onClose} title={shown.d.title}>
+      {card}
+    </Dialog>
+  ) : (
+    <Sheet
+      open={!!row}
+      onOpenChange={(o) => {
+        if (!o) onClose();
+      }}
+      label={shown.d.title}
+    >
+      {card}
+    </Sheet>
   );
 }
 
@@ -309,22 +360,26 @@ function Health({ stacks }: { stacks: NonNullable<Data['stacks']> }) {
   );
 }
 
+/** The inbox first; how everything is doing after it, calm, for a look when nothing waits. */
 function OverviewView({ d, agents }: { d: Data; agents?: NowAgent[] }) {
   const running = sum(agents, 'running');
   // the hub counts what waits on you (hub/needs.py): the rest is worth a look but waits on no one
-  const asks = (d.needs ?? []).filter((n) => n.count > 0);
-  const notices = (d.needs ?? []).filter((n) => n.count === 0);
-  const count = asks.reduce((n, a) => n + a.count, 0);
+  const count = (d.needs ?? []).reduce((n, a) => n + a.count, 0);
+  const notices = worthALook(d.needs ?? []);
   return (
     <>
       <Head d={d} running={running} waiting={count} />
-      {d.needs !== undefined && <Needs needs={asks} count={count} />}
-      {d.tiles && <Strip t={d.tiles} agents={agents} />}
+      {d.needs !== undefined && <Inbox needs={d.needs} />}
       {notices.length > 0 && (
         <Section title="Worth a look" sub="Not waiting on you, but not right either.">
           <Card>
             <NeedRows needs={notices} />
           </Card>
+        </Section>
+      )}
+      {d.tiles && (
+        <Section title="Status" sub="How everything is doing.">
+          <Strip t={d.tiles} agents={agents} />
         </Section>
       )}
       {agents && agents.length > 0 && (

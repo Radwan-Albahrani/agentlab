@@ -24,6 +24,8 @@ COMPANION = 'scout'  # admin's, on Slack; OTHER is sara's, on Telegram
 OTHER = 'helper'
 GB = 2**30
 NOW = time.time()
+# Omar's picture in the chat app (a heartbeat person's avatar URL), drawn offline
+OMAR = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E"
 
 
 def cluster(root: str) -> dict[str, Any]:
@@ -185,6 +187,10 @@ def ledger_items() -> list[Item]:
         ('in', 'received', 7200, {'label': 'Omar', 'text': 'Can you book a room for the 10:00 sync?'}),
         ('message', 'sent', 7000, {'to': 'requester', 'label': 'Omar', 'text': 'Booked: Room 2 at 10:00.'}),
         ('final', 'sent', 6990, {'to': 'thread', 'text': 'Booked Room 2 and told Omar.'}),
+        # what Omar never saw: the owner's word in the errand's own thread (their DM), its answer there, one in T3
+        ('in', 'received', 6900, {'label': 'Admin', 'text': 'Put it on my calendar too.'}),
+        ('final', 'sent', 6880, {'to': 'thread', 'text': 'Added the 10:00 sync to your calendar.'}),
+        ('final', 'sent', 6850, {'to': 't3', 'text': 'Room 2 seats 8 and has a screen.'}),
     ]
     paths = {
         'received': ('received',),
@@ -285,7 +291,7 @@ def task_cards(slack: str) -> list[TaskCard]:
             case_link=case_link,
         ),
         TaskCard(
-            **(common | {'requester': 'Admin'}),
+            **(common | {'requester': 'Omar'}),
             id='t3',
             title='Book the meeting room',
             kind='errand',
@@ -318,7 +324,7 @@ def task_cards(slack: str) -> list[TaskCard]:
 def decisions() -> list[Decision]:
     """What waits on the owner (companion/bot/decisions.py): a post for Sara's case, a request, and one the hub answered."""
 
-    def one(id_: str, kind: str, state: str, at: float, **data: str) -> Decision:
+    def one(id_: str, kind: str, state: str, at: float, **data: str | bool) -> Decision:
         base = {'title': '', 'body': '', 'who': '', 'task': '', 'yes': 'Approve', 'no': 'Decline', 'result': ''}
         return Decision(id=id_, kind=kind, state=state, at=at, data=base | data)
 
@@ -334,6 +340,7 @@ def decisions() -> list[Decision]:
             task='t2',
             yes='Post it',
             no="Don't post",
+            change=True,
         ),
         one(
             'ask|C0REQ:7.1',
@@ -349,8 +356,8 @@ def decisions() -> list[Decision]:
             'reply',
             'approved',
             NOW - 900,
-            title='Send to Admin?',
-            who='Admin',
+            title='Send to Omar?',
+            who='Omar',
             task='t3',
             result='Send: done.',
         ),
@@ -517,7 +524,7 @@ def companion(root: str) -> None:
             'app': 'telegram',
             'apps': ['telegram'],
             'connections': {'telegram': True},
-            'at': time.time() + 10**6,
+            'at': NOW + 10**6,
             'connected': True,
         },
     )
@@ -543,7 +550,8 @@ def companion(root: str) -> None:
         {
             'name': COMPANION,
             'agent': 'admin',
-            'at': time.time() + 10**6,  # stays "live" while the throwaway instance runs
+            # stays "live" while the throwaway instance runs; from NOW, so the golden's offset never drifts a second
+            'at': NOW + 10**6,
             'since': NOW - 86400,
             'connected': True,
             'app': 'slack',
@@ -555,7 +563,7 @@ def companion(root: str) -> None:
                 {'id': 'C1', 'name': 'general', 'member': True},
                 {'id': 'C2', 'name': 'random', 'member': False},
             ],
-            'people': [{'id': 'U0ALI', 'name': 'Ali', 'avatar': ''}],
+            'people': [{'id': 'U0ALI', 'name': 'Ali', 'avatar': ''}, {'id': 'U0OMAR', 'name': 'Omar', 'avatar': OMAR}],
             'github': {
                 'ready': True,
                 'bot': 'scout-example',

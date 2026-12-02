@@ -20,11 +20,10 @@ import { useNow } from '../../lib/useNow';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { LinkButton, Peek } from '../../ui/Button';
 import { Card } from '../../ui/Card';
-import { Segments } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
 import { HScroll, Inline } from '../../ui/layout';
 import { Appear, Blink, LiveLine } from '../../ui/motion';
-import { Empty, Section } from '../../ui/page';
+import { Empty, Section, type SectionViews } from '../../ui/page';
 import { Pager } from '../../ui/Pager';
 import { IconBox, List, Row } from '../../ui/Row';
 import { Pill } from '../../ui/status';
@@ -233,17 +232,19 @@ export function WorkingTasks({ tasks, name }: { tasks: Task[]; name: string }) {
   );
 }
 
-export function TaskTable({ tasks, now }: { tasks: Task[]; now: number }) {
+export function TaskTable({ tasks, now, views }: { tasks: Task[]; now: number; views?: SectionViews }) {
   const app = useChatApp();
   const [filter, setFilter] = useState<TaskFilter>('all');
   const [who, setWho] = useState('*');
   const mine = askedBy(tasks, who);
   const pages = usePages(filterTasks(mine, filter), PAGE);
-  const options = TASK_FILTERS.map((f) => ({ ...f, count: filterTasks(mine, f.value).length }));
+  // six choices: a dropdown, as "Asked by" beside it (a segmented row that wide won't fit a phone)
+  const options = TASK_FILTERS.map((f) => ({ value: f.value, label: `${f.label} · ${filterTasks(mine, f.value).length}` }));
   const people = askers(tasks);
   return (
     <Section
       title="Tasks"
+      views={views}
       icon="log"
       sub="Everything it took on, with who asked and how it went."
       right={
@@ -259,12 +260,12 @@ export function TaskTable({ tasks, now }: { tasks: Task[]; now: number }) {
               }}
             />
           )}
-          <Segments
+          <Select
             label="Filter tasks"
             value={filter}
             options={options}
             onChange={(v) => {
-              setFilter(v);
+              setFilter(v as TaskFilter);
               pages.setPage(0);
             }}
           />

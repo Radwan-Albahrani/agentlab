@@ -68,6 +68,10 @@ export interface NeedItem {
   since?: number;
   actions: Action[];
   count: number; // how many things waiting on you it stands for (hub/needs.py); 0: worth a look, waits on no one
+  to?: string | null; // where its row opens: a hub path, or a link out (http)
+  who?: string; // the person it keeps waiting ('' when only you)
+  companion?: { name: string; display: string; app: ChatAppId } | null; // the companion it is about
+  decisions?: Decision[]; // the decisions it stands for, yours only: each its own row in the inbox
 }
 
 export interface Overview {
@@ -313,6 +317,8 @@ export interface Task {
   summary: string;
   /** The case's thread as it stands in its chat app, oldest first: what your copy thread shows ([] outside cases). */
   conversation: ConversationLine[];
+  /** An older closed task on the companion page: only its last item, no conversation (GET …/tasks/:id has them). */
+  brief?: boolean;
 }
 
 /** One message of a case's thread as it stands in its chat app (companion ThreadLine). */
@@ -442,6 +448,7 @@ export interface Decision {
   yes: string;
   no: string;
   result: string;
+  change?: boolean; // it takes a one-line "change it" instruction (a companion that says so)
 }
 
 /** Whether the companion is reaching its chat app and the agent. */
@@ -569,6 +576,7 @@ export interface Companion {
   settings?: SettingField[];
   health: CompanionHealth;
   decisions?: Decision[]; // its owner only: what waits on their yes or no
+  faces?: Faces; // its owner only: the pictures its people, it and you have in the chat app
   // the last template update agentctl applied: up-to-date, merged, conflict, reverted, would-update, skipped
   templateUpdate?: { state?: string; detail?: string; from?: string; to?: string; at?: string };
   channels?: Channel[]; // only when the companion takes asks
@@ -851,4 +859,12 @@ export interface CasePage {
   counts: CaseCounts;
   total: number;
   cases: Case[];
+  faces?: Faces;
+}
+
+/** The pictures the chat app has (avatar URLs, '' where none): people by name, the companion's own icon, yours. */
+export interface Faces {
+  people: Record<string, string>;
+  companion: string;
+  owner: string;
 }

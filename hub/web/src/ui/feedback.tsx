@@ -21,7 +21,35 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
       }),
     [],
   );
-  const value = useMemo(() => ({ toast, confirm }), [toast, confirm]);
+  const undoable = useCallback(
+    (msg: string, until: number, undo: () => Promise<string>) => {
+      const left = () => `Goes out in ${Math.max(1, Math.ceil((until - Date.now()) / 1000))} s`;
+      let tick = 0;
+      const id = toaster(msg, {
+        description: left(),
+        duration: Infinity, // it closes when the hold ends, not on the kit's own (pausable) timer
+        action: {
+          label: 'Undo',
+          onAction: async () => {
+            try {
+              toast(await undo());
+            } catch (e) {
+              toast((e as Error).message, true);
+            }
+          },
+        },
+        onDismiss: () => {
+          clearInterval(tick);
+        },
+      });
+      tick = window.setInterval(() => {
+        if (Date.now() >= until) toaster.dismiss(id);
+        else toaster.update(id, { description: left() });
+      }, 250);
+    },
+    [toaster, toast],
+  );
+  const value = useMemo(() => ({ toast, confirm, undoable }), [toast, confirm, undoable]);
   const answer = (ok: boolean) => {
     ask?.resolve(ok);
     setAsk(null);

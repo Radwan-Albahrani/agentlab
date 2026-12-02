@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useNav, useNowBoard } from '../api/queries';
 import { plural } from '../lib/format';
-import { useInstalled, useWide } from '../lib/useMedia';
+import { useWide } from '../lib/useMedia';
 import { useNow } from '../lib/useNow';
 import { setAgentColors } from '../theme/hues';
 import { useScheme, useSolidSurfaces } from '../theme/mode';
@@ -70,7 +70,6 @@ export function Shell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const wide = useWide();
-  const installed = useInstalled();
   const onLogo = usePresentingSwitch();
   const title = usePageTitle();
   const [scheme, toggleScheme] = useScheme();
@@ -141,8 +140,8 @@ export function Shell({ children }: { children: ReactNode }) {
               </Pill>
             </output>
           )}
-          {installed && <SectionTabs sections={all} value={section} onChange={goTo} />}
-          <SiteSearch menu={menu} phone />
+          {/* the tab bar along the foot, in a Safari tab too (above Safari's own bar), and the search circle after it */}
+          <SiteSearch menu={menu} phone tabs={<SectionTabs sections={all} value={section} onChange={goTo} />} />
         </>
       )}
     </TitleSwitch.Provider>

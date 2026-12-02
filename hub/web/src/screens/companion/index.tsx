@@ -1,18 +1,21 @@
 import * as stylex from '@stylexjs/stylex';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 import { useCompanion } from '../../api/queries';
 import type { Companion as Data } from '../../api/types';
 import { NotFound, Screen } from '../../app/Screen';
 import { CHANNEL_STATE, chatApp, statePill, weekStats } from '../../lib/companion';
 import { ago, capitalize, duration } from '../../lib/format';
-import { useHashTab, useRawHash } from '../../lib/useHashTab';
+import { useHashTab } from '../../lib/useHashTab';
 import { useNow } from '../../lib/useNow';
 import { hueTheme } from '../../theme/hues';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button, LinkButton, Pressable } from '../../ui/Button';
+import { LinkList, type Section as SectionChoice } from '../../ui/chrome';
 import { Disclosure } from '../../ui/controls';
 import { FeedSection } from '../../ui/Feed';
+import { Icon } from '../../ui/Icon';
+import { Stack } from '../../ui/layout';
 import { Blink, Num } from '../../ui/motion';
 import { Callout } from '../../ui/page';
 import { CompanionAvatar, Pill, type Tone } from '../../ui/status';
@@ -180,62 +183,42 @@ export function Companion() {
 }
 
 function CompanionView({ d }: { d: Data }) {
-  const now = useNow(5000);
-  const waiting = d.needsYou;
-  const tabs: TabItem[] = [
-    {
-      value: 'work',
-      label: 'Work',
-      icon: 'home',
-      count: waiting,
-      alert: true,
-      content: <Work d={d} />,
-    },
-    {
-      value: 'channels',
-      label: 'Channels',
-      icon: 'chat',
-      count: d.apps.length,
-      content: <Channels d={d} />,
-    },
+  // the week's counts and the task table; Identity and Health keep their own 5 s clock, so the page doesn't redraw
+  const now = useNow(60_000);
+  // each view has its own #hash; the four groups hold them
+  const views = [
+    'work',
+    ...(d.pulls ? ['pulls'] : []),
+    ...historyKinds(d).map((k) => k.value),
+    'setup',
+    ...setupPages(d).map((p) => p.value),
+    'logs',
   ];
-  if (d.settings) {
-    tabs.push({ value: 'routing', label: 'Routing', icon: 'bell', content: <Routing d={d} /> });
-    tabs.push({ value: 'instructions', label: 'Instructions', icon: 'edit', content: <Instructions d={d} /> });
-  }
-  if (d.pulls)
-    tabs.push({
-      value: 'pulls',
-      label: 'Pull requests',
-      icon: 'pr',
-      count: d.pulls.items.length,
-      content: <PullRequests name={d.name} pulls={d.pulls} />,
-    });
-  tabs.push({ value: 'history', label: 'History', icon: 'history', content: <History d={d} now={now} /> });
-  if (d.settings)
-    tabs.push({
-      value: 'settings',
-      label: 'Settings',
-      icon: 'sliders',
-      content: (
-        <CompanionSettings
-          name={d.name}
-          display={d.display}
-          fields={d.settings}
-          authors={authorsOf(d)}
-          github={d.pulls?.github.people ?? []}
-          repos={d.pulls?.github.repos ?? []}
-          channels={d.channels ?? []}
-          apps={d.apps.map((a) => a.id)}
-        />
-      ),
-    });
-  tabs.push({ value: 'logs', label: 'Logs', icon: 'log', content: <CompanionLogs name={d.name} /> });
-  const [tab, setTab] = useHashTab(
-    tabs.map((t) => t.value),
-    OLD_TABS,
-  );
-  const has = (value: string) => tabs.some((t) => t.value === value);
+  const [view, setView] = useHashTab(views, OLD_TABS);
+  const go = (to: string) => {
+    setView(to);
+    // #pulls is a place on Work: asking for it brings it into view
+    if (to === 'pulls') requestAnimationFrame(scrollToPulls);
+  };
+  // only on arrival: a filter on the list writes #pulls too, and must not move the page
+  const [arrivedAtPulls] = useState(view === 'pulls');
+  useEffect(() => {
+    if (arrivedAtPulls) scrollToPulls();
+  }, [arrivedAtPulls]);
+  const group = GROUP[view] ?? view;
+  const tabs: TabItem[] = [
+    { value: 'work', label: 'Work', icon: 'home', count: d.needsYou, alert: true, content: <Work d={d} /> },
+    {
+      value: 'history',
+      label: 'History',
+      icon: 'history',
+      count: d.caseCounts.you,
+      alert: true,
+      content: <History d={d} now={now} view={view} go={go} />,
+    },
+    { value: 'setup', label: 'Setup', icon: 'sliders', content: <Setup d={d} view={view} go={go} /> },
+    { value: 'logs', label: 'Logs', icon: 'log', content: <CompanionLogs name={d.name} /> },
+  ];
   return (
     <>
       {d.state === 'unconfigured' && (
@@ -243,14 +226,14 @@ function CompanionView({ d }: { d: Data }) {
           tone="warn"
           icon="key"
           action={
-            has('settings') ? (
+            d.settings ? (
               <Button
                 label="See what's missing"
                 icon="key"
                 small
                 variant="primary"
                 onClick={() => {
-                  setTab('settings');
+                  go('settings');
                 }}
               />
             ) : undefined
@@ -264,21 +247,20 @@ function CompanionView({ d }: { d: Data }) {
         <aside {...stylex.props(styles.rail)} aria-label={`${d.display} status`}>
           <Identity
             d={d}
-            now={now}
             onLogs={
-              d.mine && has('logs')
+              d.mine
                 ? () => {
-                    setTab('logs');
+                    go('logs');
                   }
                 : undefined
             }
           />
-          <Health d={d} now={now} go={setTab} />
+          <Health d={d} go={go} />
         </aside>
         {d.mine ? (
           <div {...stylex.props(styles.main)}>
-            <Numbers d={d} now={now} go={setTab} />
-            <Tabs items={tabs} value={tab} onChange={setTab} label={`${d.display} views`} />
+            <Numbers d={d} now={now} go={go} />
+            <Tabs items={tabs} value={group} onChange={go} label={`${d.display} views`} />
           </div>
         ) : (
           // someone else's companion (an admin checking on it): how it is and its counts, never its work
@@ -295,7 +277,8 @@ function CompanionView({ d }: { d: Data }) {
 }
 
 /** Who it is and whether it's up, with the one action people reach for. */
-function Identity({ d, now, onLogs }: { d: Data; now: number; onLogs?: () => void }) {
+function Identity({ d, onLogs }: { d: Data; onLogs?: () => void }) {
+  const now = useNow(5000);
   // disconnected names the app that is down, not its home app
   const [label, tone] = statePill(d.state, d.health.down.join(' and ') || chatApp(d.app).name);
   return (
@@ -328,18 +311,32 @@ function Identity({ d, now, onLogs }: { d: Data; now: number; onLogs?: () => voi
   );
 }
 
-// the page's tabs before the redesign, so links and bookmarks to them still land in the right place
+// hashes the page once had, so links and bookmarks to them still land in the right place
 const OLD_TABS: Record<string, string> = {
   overview: 'work',
   tasks: 'history',
-  cases: 'history',
-  sent: 'history',
-  polls: 'history',
   secrets: 'settings',
 };
 
+// the group each view sits in (a group's own name opens its first view)
+const GROUP: Record<string, string> = {
+  pulls: 'work',
+  cases: 'history',
+  sent: 'history',
+  polls: 'history',
+  channels: 'setup',
+  routing: 'setup',
+  instructions: 'setup',
+  settings: 'setup',
+};
+
+const scrollToPulls = () => {
+  document.getElementById('pulls')?.scrollIntoView({ block: 'start' });
+};
+
 /** Whether it's connected, reaching the agent and current: one line on a phone, the rows on wider screens. */
-export function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => void }) {
+export function Health({ d, go }: { d: Data; go: (tab: string) => void }) {
+  const now = useNow(5000);
   const app = chatApp(d.app).name;
   const h = d.health;
   const t = d.templateUpdate;
@@ -499,7 +496,7 @@ function Numbers({ d, now, go }: { d: Data; now: number; go: (tab: string) => vo
           value={s.sent}
           label="Sent this week"
           onClick={() => {
-            go('history');
+            go(d.delivered ? 'sent' : 'history');
           }}
         />
       )}
@@ -514,7 +511,7 @@ function Numbers({ d, now, go }: { d: Data; now: number; go: (tab: string) => vo
   );
 }
 
-/** What needs you, what's running, and a box to ask it something. */
+/** What needs you, what's running, a box to ask it something, and its pull requests. */
 function Work({ d }: { d: Data }) {
   const working = <WorkingTasks tasks={d.tasks} name={d.name} />;
   const open = (d.decisions ?? []).filter((x) => x.state === 'waiting' || x.state === 'deciding');
@@ -531,36 +528,116 @@ function Work({ d }: { d: Data }) {
       ) : (
         working
       )}
+      {d.pulls && <PullRequests name={d.name} pulls={d.pulls} />}
       <FeedSection title="Recent activity" events={d.events.slice(0, 12)} />
     </>
   );
 }
 
-/** Everything it did, one kind at a time: tasks, cases, what it sent, polls. */
-function History({ d, now }: { d: Data; now: number }) {
-  const kinds: TabItem[] = [
-    { value: 'tasks', label: 'Tasks', count: d.tasks.length, content: <TaskTable tasks={d.tasks} now={now} /> },
+/** The kinds of history it has; Tasks is History's own #history. */
+function historyKinds(d: Data): SectionChoice[] {
+  return [
+    { value: 'history', label: 'Tasks', icon: 'log', count: d.tasks.length },
+    ...(d.caseCounts.all ? [{ value: 'cases', label: 'Cases', icon: 'chat', count: d.caseCounts.you || d.caseCounts.all }] : []),
+    ...(d.delivered ? [{ value: 'sent', label: 'Sent', icon: 'send', count: d.delivered.length }] : []),
+    ...(d.polls?.length ? [{ value: 'polls', label: 'Polls', icon: 'poll', count: d.polls.filter((p) => p.open).length }] : []),
   ];
-  if (d.caseCounts.all)
-    kinds.push({
-      value: 'cases',
-      label: 'Cases',
-      count: d.caseCounts.you || d.caseCounts.all,
-      alert: d.caseCounts.you > 0,
-      content: <Cases name={d.name} counts={d.caseCounts} me={d.display} />,
-    });
-  if (d.delivered)
-    kinds.push({ value: 'sent', label: 'Sent', count: d.delivered.length, content: <Delivered events={d.delivered} /> });
-  if (d.polls?.length)
-    kinds.push({
-      value: 'polls',
-      label: 'Polls',
-      count: d.polls.filter((p) => p.open).length,
-      content: <Polls name={d.name} polls={d.polls} />,
-    });
-  const hash = useRawHash();
-  const [kind, setKind] = useState(kinds.some((k) => k.value === hash) ? hash : 'tasks');
-  return <Tabs items={kinds} value={kind} onChange={setKind} label="History by kind" />;
+}
+
+/** Everything it did, one kind at a time (tasks, cases, what it sent, polls); the kind's title switches kind. */
+function History({ d, now, view, go }: { d: Data; now: number; view: string; go: (view: string) => void }) {
+  const views = { sections: historyKinds(d), value: view, onChange: go };
+  if (view === 'cases') return <Cases name={d.name} counts={d.caseCounts} me={d.display} views={views} />;
+  if (view === 'sent' && d.delivered) return <Delivered events={d.delivered} views={views} />;
+  if (view === 'polls' && d.polls) return <Polls name={d.name} polls={d.polls} views={views} />;
+  return <TaskTable tasks={d.tasks} now={now} views={views} />;
+}
+
+/** The pages that set it up; Setup's own #setup lists them. */
+function setupPages(d: Data): { value: string; title: string; detail: string; icon: string; warn: boolean }[] {
+  const pages = [
+    {
+      value: 'channels',
+      title: 'Channels',
+      detail: d.apps.length ? d.apps.map((a) => a.name).join(', ') : 'Where people reach it',
+      icon: 'chat',
+      warn: d.apps.some((a) => a.state === 'down'),
+    },
+  ];
+  if (d.settings)
+    pages.push(
+      { value: 'routing', title: 'Routing', detail: 'Where notices go, and rules', icon: 'bell', warn: false },
+      {
+        value: 'instructions',
+        title: 'Instructions',
+        detail: 'What it always keeps in mind',
+        icon: 'edit',
+        warn: false,
+      },
+      {
+        value: 'settings',
+        title: 'Settings',
+        detail: 'Who can use it, reviews, secrets',
+        icon: 'sliders',
+        warn: d.state === 'unconfigured',
+      },
+    );
+  return pages;
+}
+
+/** How it is set up: a list of its pages, each opening in its place with a way back. */
+function Setup({ d, view, go }: { d: Data; view: string; go: (view: string) => void }) {
+  if (view === 'setup')
+    return (
+      <LinkList
+        label="Setup"
+        rows={setupPages(d).map((p) => ({
+          to: `#${p.value}`,
+          onPress: () => {
+            go(p.value);
+          },
+          title: p.title,
+          detail: p.detail,
+          icon: <Icon name={p.icon} size={18} />,
+          tile: p.warn ? 'warn' : true,
+        }))}
+      />
+    );
+  const page =
+    view === 'routing' ? (
+      <Routing d={d} />
+    ) : view === 'instructions' ? (
+      <Instructions d={d} />
+    ) : view === 'settings' && d.settings ? (
+      <CompanionSettings
+        name={d.name}
+        display={d.display}
+        fields={d.settings}
+        authors={authorsOf(d)}
+        github={d.pulls?.github.people ?? []}
+        repos={d.pulls?.github.repos ?? []}
+        channels={d.channels ?? []}
+        apps={d.apps.map((a) => a.id)}
+      />
+    ) : (
+      <Channels d={d} />
+    );
+  return (
+    <Stack gap="lg">
+      <div>
+        <Button
+          label="Setup"
+          icon="back"
+          small
+          variant="quiet"
+          onClick={() => {
+            go('setup');
+          }}
+        />
+      </div>
+      {page}
+    </Stack>
+  );
 }
 
 /** Who opened the pull requests the companion sees, most pull requests first. */

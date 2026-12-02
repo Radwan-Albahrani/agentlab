@@ -123,13 +123,21 @@ def companion(name: str, what: str, b: Json) -> str:
     if what == 'secret':
         changed = store.companions.save_secret(name, str(b.get('file', '')), str(b.get('value', '')))
         return f'Saved; {cluster.display_name(name)} restarts with it.' if changed else 'No change.'
-    if what == 'decide':  # the agent's owner only: these are their decisions, not an admin's
-        if not scope.current().owns_companion(name):
-            raise ValueError('Only the person this companion works for decides for it.')
+    if what in ('decide', 'undo', 'change') and not scope.current().owns_companion(name):
+        raise ValueError('Only the person this companion works for decides for it.')  # their decisions, not an admin's
+    if what == 'decide':
         if not isinstance(b.get('approve'), bool):
             raise ValueError('Say yes or no.')
         row = store.companions.decide(name, str(b.get('id') or ''), b['approve'])
-        return f'{row["yes"] if b["approve"] else row["no"]}: {cluster.display_name(name)} is on it.'
+        if b['approve']:
+            return f'{row["yes"]}: {cluster.display_name(name)} acts in {store.companions.HOLD_S:.0f} s.'
+        return f'{row["no"]}: {cluster.display_name(name)} is on it.'
+    if what == 'undo':
+        store.companions.undo(name, str(b.get('id') or ''))
+        return 'Undone: nothing was sent.'
+    if what == 'change':
+        store.companions.change(name, str(b.get('id') or ''), str(b.get('text') or ''))
+        return f'Sent: {cluster.display_name(name)} changes it and asks you again.'
     if what == 'ask':
         channel = str(b.get('channel') or '')
         store.companions.ask(name, str(b.get('text') or ''), channel, bool(b.get('review', True)))

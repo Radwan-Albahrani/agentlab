@@ -6,11 +6,12 @@ import { dayLabel, timeOfDay } from '../../lib/format';
 import { usePages } from '../../lib/usePages';
 import { colors, font, media, space, text } from '../../theme/tokens.stylex';
 import { Card } from '../../ui/Card';
-import { Disclosure, Segments } from '../../ui/controls';
+import { Disclosure } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
-import { Empty, Section } from '../../ui/page';
+import { Empty, Section, type SectionViews } from '../../ui/page';
 import { Pager } from '../../ui/Pager';
+import { Select } from '../../ui/Select';
 import { DayRule } from '../../ui/text';
 import { useChatApp } from './chatApp';
 
@@ -139,17 +140,18 @@ function Row({ e }: { e: Event }) {
 }
 
 /** Everything the companion delivered, by day: who or where on the left, what it was in the middle. */
-export function Delivered({ events: all }: { events: Event[] }) {
+export function Delivered({ events: all, views }: { events: Event[]; views?: SectionViews }) {
   const [to, setTo] = useState<SentTo>('all');
   const events = to === 'all' ? all : all.filter((e) => sentTo(e) === to);
   const pages = usePages(events, PAGE);
   const app = useChatApp();
-  const options = SENT_FILTERS.map((f) => ({
-    ...f,
+  // a dropdown, as the other History filters: these labels are too long for a segmented row on a phone
+  const options = SENT_FILTERS.map((f) => {
     // "Channels" is the hub's word for chat apps; the app's own channels are named for it
-    label: f.value === 'channel' ? `In ${app.name} channels` : f.label,
-    count: f.value === 'all' ? all.length : all.filter((e) => sentTo(e) === f.value).length,
-  }));
+    const name = f.value === 'channel' ? `In ${app.name} channels` : f.label;
+    const count = f.value === 'all' ? all.length : all.filter((e) => sentTo(e) === f.value).length;
+    return { value: f.value, label: `${name} · ${count}` };
+  });
   const days: [string, Event[]][] = [];
   for (const e of pages.shown) {
     const label = dayLabel(e.at);
@@ -160,16 +162,17 @@ export function Delivered({ events: all }: { events: Event[] }) {
   return (
     <Section
       title="Sent"
+      views={views}
       icon="send"
       sub="Who or where it sent to, and what."
       right={
         <Inline gap="md">
-          <Segments
+          <Select
             label="Filter deliveries"
             value={to}
             options={options}
             onChange={(v) => {
-              setTo(v);
+              setTo(v as SentTo);
               pages.setPage(0);
             }}
           />

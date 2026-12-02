@@ -22,8 +22,9 @@ export function WhatsAppPeople({ name, field: f }: { name: string; field: Settin
     <Stack gap="md">
       <Note>
         In your chat with them (never a group), their messages that start with its word call it; anything sensitive waits for your
-        OK. In their chat you can also send <Kbd>/{name} /allow</Kbd> or <Kbd>/{name} /deny</Kbd> (with your own word if you set
-        one): only you see the answer, in your &quot;Message yourself&quot; chat.
+        OK. While it works they see 👀 and one status line (&quot;Working on it…&quot;) that turns into &quot;Done.&quot;. In
+        their chat you can also send <Kbd>/{name} /allow</Kbd> or <Kbd>/{name} /deny</Kbd> (with your own word if you set one): it
+        confirms right there, with a ✅ and a short line.
       </Note>
       {people.length ? (
         <List>

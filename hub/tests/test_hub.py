@@ -1,6 +1,7 @@
 """Hub backend tests; run from hub/: python3 -m unittest discover -s tests"""
 
 import contextlib
+import gzip
 import json
 import os
 import re
@@ -43,7 +44,7 @@ import fixtures  # noqa: E402
 
 fixtures.main(ROOT)
 fake_agent.NOW = fixtures.NOW
-from sqlalchemy import Column, Float, MetaData, Table, Text, create_engine, insert  # noqa: E402
+from sqlalchemy import Column, Float, MetaData, Table, Text, create_engine, delete, insert  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 import access  # noqa: E402
@@ -201,6 +202,16 @@ class Access(unittest.TestCase):
             for path in ('/api/agents/admin', '/api/companions/scout', '/api/services', '/api/secrets'):
                 with self.subTest(path):
                     self.assertEqual(status(path, proved('sara@example.com'))[0], 403)
+            # gzipped for a client that takes it, the same JSON
+            zipped = urllib.request.Request(
+                base + '/api/companions/scout', headers={**proved(), 'Accept-Encoding': 'gzip'}
+            )
+            with urllib.request.urlopen(zipped) as r:
+                body = r.read()
+                said = (r.headers['Content-Encoding'], r.headers['Vary'], int(r.headers['Content-Length']))
+            self.assertEqual(said, ('gzip', 'Accept-Encoding', len(body)))
+            self.assertEqual(json.loads(gzip.decompress(body)), status('/api/companions/scout', proved())[1])
+            self.assertEqual(status('/api/companions/scout/tasks/nope', proved())[0], 404)
         finally:
             server.shutdown()
             server.server_close()
@@ -220,15 +231,56 @@ class Scope(unittest.TestCase):
         waiting = [(d['id'], d['state']) for d in page['decisions']]
         self.assertIn(('item|t2|4', 'waiting'), waiting)
         decide, groups = routes.resolve(routes.POST, f'/api/companions/{fixtures.COMPANION}/decide')
-        self.assertTrue(decide(groups, {'id': 'item|t2|4', 'approve': True}, '').startswith('Post it'))
         folder = os.path.join(store.companions._folder(fixtures.COMPANION), 'asks')
-        asked = [json.loads(Path(folder, f).read_text()) for f in os.listdir(folder)]
-        self.assertIn(
-            {'type': 'decide', 'decision': 'item|t2|4', 'approve': True},
-            [{k: a[k] for k in ('type', 'decision', 'approve')} for a in asked if a.get('type') == 'decide'],
+
+        def asked() -> list[Any]:
+            files = os.listdir(folder) if os.path.isdir(folder) else []
+            return [json.loads(Path(folder, f).read_text()) for f in files]
+
+        for f in os.listdir(folder) if os.path.isdir(folder) else []:  # what earlier tests asked
+            os.remove(os.path.join(folder, f))
+
+        # a yes waits in the hub first: undone, it never reaches the companion
+        self.assertTrue(decide(groups, {'id': 'item|t2|4', 'approve': True}, '').startswith('Post it'))
+        undo, undo_groups = routes.resolve(routes.POST, f'/api/companions/{fixtures.COMPANION}/undo')
+        self.assertEqual(undo(undo_groups, {'id': 'item|t2|4'}, ''), 'Undone: nothing was sent.')
+        with self.assertRaisesRegex(ValueError, 'Too late'):
+            undo(undo_groups, {'id': 'item|t2|4'}, '')
+        self.assertEqual([a for a in asked() if a.get('type') == 'decide'], [])
+        # not undone, it goes once the hold is over
+        with mock.patch.object(store.companions, 'HOLD_S', 0.05):
+            decide(groups, {'id': 'item|t2|4', 'approve': True}, '')
+            for _ in range(100):
+                if asked():
+                    break
+                time.sleep(0.02)
+        self.assertEqual(
+            [{'type': 'decide', 'decision': 'item|t2|4', 'approve': True}],
+            [{k: a[k] for k in ('type', 'decision', 'approve')} for a in asked()],
         )
         for f in os.listdir(folder):
             os.remove(os.path.join(folder, f))
+        # a no goes at once, and replaces a yes still held
+        decide(groups, {'id': 'item|t2|4', 'approve': True}, '')
+        decide(groups, {'id': 'item|t2|4', 'approve': False}, '')
+        self.assertEqual([(a['type'], a['approve']) for a in asked()], [('decide', False)])
+        with self.assertRaisesRegex(ValueError, 'Too late'):
+            undo(undo_groups, {'id': 'item|t2|4'}, '')
+        for f in os.listdir(folder):
+            os.remove(os.path.join(folder, f))
+        # "change it": a line back to the companion, only where the decision takes one
+        change, change_groups = routes.resolve(routes.POST, f'/api/companions/{fixtures.COMPANION}/change')
+        change(change_groups, {'id': 'item|t2|4', 'text': ' Say 09:40 UTC '}, '')
+        self.assertEqual(
+            [{k: a[k] for k in ('type', 'decision', 'text')} for a in asked()],
+            [{'type': 'change', 'decision': 'item|t2|4', 'text': 'Say 09:40 UTC'}],
+        )
+        for f in os.listdir(folder):
+            os.remove(os.path.join(folder, f))
+        with self.assertRaisesRegex(ValueError, 'cannot take a change'):
+            change(change_groups, {'id': 'ask|C0REQ:7.1', 'text': 'Ask Omar which database'}, '')
+        with self.assertRaisesRegex(ValueError, 'what to change'):
+            change(change_groups, {'id': 'item|t2|4', 'text': '  '}, '')
         with self.assertRaisesRegex(ValueError, 'not waiting any more'):
             decide(groups, {'id': 'item|t3|2', 'approve': True}, '')  # the hub answered that one already
         with self.assertRaisesRegex(ValueError, 'yes or no'):
@@ -294,6 +346,7 @@ class Scope(unittest.TestCase):
             (routes.GET, '/api/companions/scout/secrets'),
             (routes.GET, '/api/companions/scout/secrets/value'),
             (routes.GET, '/api/companions/scout/logs'),
+            (routes.GET, '/api/companions/scout/tasks/t1'),
             (routes.GET, '/api/services'),
             (routes.GET, '/api/secrets'),
             (routes.GET, '/api/secrets/value'),
@@ -324,6 +377,7 @@ class Scope(unittest.TestCase):
             (routes.GET, '/api/agents/admin/devices'),  # their own, as before
             (routes.POST, '/api/agents/admin/pair'),
             (routes.GET, f'/api/companions/{fixtures.COMPANION}/cases'),
+            (routes.GET, f'/api/companions/{fixtures.COMPANION}/tasks/t1'),
         ):
             with self.subTest(path):
                 routes.resolve(table, path)
@@ -340,6 +394,7 @@ class Scope(unittest.TestCase):
             (routes.POST, '/api/agents/sara/onboarding/finish'),
             (routes.POST, '/api/agents/sara/nudges/now'),
             (routes.GET, f'/api/companions/{fixtures.OTHER}/cases'),
+            (routes.GET, f'/api/companions/{fixtures.OTHER}/tasks/t1'),
             (routes.GET, f'/api/companions/{fixtures.OTHER}/secrets'),
             (routes.GET, f'/api/companions/{fixtures.OTHER}/secrets/value'),
             (routes.GET, f'/api/companions/{fixtures.OTHER}/logs'),
@@ -358,7 +413,7 @@ class Scope(unittest.TestCase):
         page = screens.companion(fixtures.OTHER)  # its health and counts, none of its work
         self.assertFalse(page['mine'])
         self.assertEqual((page['tasks'], page['events'], page['sentThisWeek']), ([], [], []))
-        for inside in ('delivered', 'polls', 'pulls', 'settings', 'channels', 'decisions'):
+        for inside in ('delivered', 'polls', 'pulls', 'settings', 'channels', 'decisions', 'faces'):
             self.assertNotIn(inside, page)
         self.assertTrue(screens.companion(fixtures.COMPANION)['mine'])
 
@@ -696,6 +751,28 @@ class Screens(unittest.TestCase):
             screens.companion('scout')['needsYou'],
             next(c['waiting'] for a in screens.nav()['agents'] for c in a['companions'] if c['name'] == 'scout'),
         )
+
+    def test_the_inbox_has_each_decision_under_the_item_it_counts_in_for_its_owner_only(self) -> None:
+        def scouts() -> list[Any]:
+            return [n for n in screens.overview()['needs'] if (n['companion'] or {}).get('name') == 'scout']
+
+        as_person('admin@example.com')  # scout works for the admin agent
+        self.addCleanup(scope.use, scope.ADMIN)
+        # Omar's request counts in the loose item; Sara's post is shown before its task is marked waiting, uncounted
+        rows = {d['id']: (n['count'], n['to'], d['who']) for n in scouts() for d in n.get('decisions', [])}
+        self.assertEqual(
+            rows,
+            {
+                'item|t2|4': (0, '/agents/admin/scout#work', 'Sara'),
+                'ask|C0REQ:7.1': (1, '/agents/admin/scout#work', 'Omar'),
+            },
+        )
+        task = next(n for n in scouts() if n['title'].endswith('Draft the release notes'))
+        self.assertEqual(
+            (task['count'], task['to'], task['companion']['app']), (1, '/agents/admin/scout#work', 'slack')
+        )
+        as_person('sara@example.com')  # sara's own view: scout is not hers, so none of its decisions
+        self.assertFalse([n for n in scouts() if 'decisions' in n])
 
     def test_companion_not_set_up(self) -> None:
         c = screens.companion('helper')
@@ -1177,6 +1254,27 @@ class Screens(unittest.TestCase):
         self.assertIsNone(tasks['t3']['route'])  # a companion too old to say
         self.assertTrue(all(k not in t for t in tasks.values() for k in ('project', 'route_by', 'route_why')))
 
+    def test_an_errand_keeps_where_each_message_went_and_the_page_has_the_chat_apps_pictures(self) -> None:
+        c = screens.companion('scout')
+        errand = screens.companion_task('scout', 't3')['items']
+        # the thread with Omar, the errand's own thread in the owner's DM, and T3 stay apart (lib/companion.ts lineOf)
+        self.assertEqual([(i['kind'], i.get('to', '')) for i in errand][2:], [
+            ('final', 'thread'), ('in', ''), ('final', 'thread'), ('final', 't3')
+        ])  # fmt: skip
+        self.assertEqual(c['faces']['people'], {'Omar': fixtures.OMAR})  # the heartbeat's people with a picture
+        self.assertEqual((c['faces']['companion'], c['faces']['owner']), ('', ''))  # no saved line has one
+        lines = [
+            {'who': 'Scout', 'kind': 'companion', 'avatar': 'https://a/new.png'},
+            {'who': 'Sara', 'kind': 'person', 'avatar': 'https://a/sara.png'},
+            {'who': 'You', 'kind': 'owner', 'avatar': 'https://a/me.png'},
+        ]
+        old = [{'who': 'Scout', 'kind': 'companion', 'avatar': 'https://a/old.png'}]
+        faces = screens._faces([], [cast(Any, {'conversation': lines}), cast(Any, {'conversation': old})])
+        self.assertEqual(
+            faces,
+            {'people': {'Sara': 'https://a/sara.png'}, 'companion': 'https://a/new.png', 'owner': 'https://a/me.png'},
+        )
+
     def test_pulls_and_polls(self) -> None:
         c = screens.companion('scout')
         self.assertEqual(c['pulls']['items'][0]['id'], 'example/app#12')
@@ -1226,7 +1324,8 @@ PAGE_SHAPE: dict[str, list[str]] = {  # the companion page's key paths (a list's
     'polls': [f'[].{k}' for k in POLL],
     'pulls': sorted([*GITHUB, 'items', *(f'items.[].{k}' for k in PULL), 'me']),
     'decisions': [
-        f'[].{k}' for k in ('at', 'body', 'id', 'kind', 'no', 'result', 'state', 'task', 'title', 'who', 'yes')
+        f'[].{k}'
+        for k in ('at', 'body', 'change', 'id', 'kind', 'no', 'result', 'state', 'task', 'title', 'who', 'yes')
     ],
     'health': ['agentUp', 'channels', 'connected', 'down', 'people', 'workspace'],
 }
@@ -1286,6 +1385,72 @@ class CompanionDb(unittest.TestCase):
         page = screens.companion(fixtures.COMPANION)
         shown = {k: sorted(paths(page[k])) for k in ('tasks', 'polls', 'pulls', 'decisions', 'health')}
         self.assertEqual(shown, PAGE_SHAPE)
+
+    def _busy(self, n: int) -> list[str]:
+        """`n` done tasks newer than the fixture's in scout's database, each with a long ledger and thread (removed
+        after the test); their ids, newest first."""
+        now, said = fixtures.NOW, 'A long message about the release, the incident and what comes next. ' * 6
+        ids = [f'C0BUSY:{i}.5' for i in range(n)]
+        card = {'kind': 'task', 'status': 'done', 'party': 'owner', 'phase': 'answered', 'updated': now}
+        rows: list[object] = []
+        for i, tid in enumerate(ids):
+            rows.append(tables.TaskCard(id=tid, title=tid, started=fixtures.iso(now + 1000 - i), **card))
+            rows += [
+                tables.Item(
+                    id=f'{tid}#{s}', task=tid, seq=s, kind='in', state='received', at=now + s, data={'text': said}
+                )
+                for s in range(1, 11)
+            ]
+            rows += [tables.ThreadLine(id=f'{tid}|{s}', task=tid, at=now + s, data={'text': said}) for s in range(10)]
+        engine = create_engine(f'sqlite:///{store.companions._folder(fixtures.COMPANION)}/companion.db')
+        with Session(engine) as s:
+            s.add_all(rows)
+            s.commit()
+
+        def remove() -> None:
+            with Session(engine) as s:
+                s.execute(delete(tables.Item).where(tables.Item.task.in_(ids)))
+                s.execute(delete(tables.ThreadLine).where(tables.ThreadLine.task.in_(ids)))
+                s.execute(delete(tables.TaskCard).where(tables.TaskCard.id.in_(ids)))
+                s.commit()
+            engine.dispose()
+
+        self.addCleanup(remove)
+        return ids
+
+    def test_a_busy_page_carries_older_closed_tasks_brief(self) -> None:
+        def size(page: dict[str, Any]) -> int:
+            return len(json.dumps(page, default=str))
+
+        self.assertLess(size(screens.companion(fixtures.COMPANION)), 150_000)  # polled every 5 s
+        busy = self._busy(store.companions.TASKS_SHOWN - 4)  # the page's whole window, the fixture's 4 at its end
+        page = screens.companion(fixtures.COMPANION)
+        whole = [screens.companion_task(fixtures.COMPANION, t['id']) for t in page['tasks']]
+        self.assertLess(size(page), size(dict(page, tasks=whole)) / 3)  # 0.65 MB of 3 MB
+        tasks = {t['id']: t for t in page['tasks']}
+        self.assertEqual(len(tasks), store.companions.TASKS_SHOWN)
+        newest, old = tasks[busy[screens.LEDGER_SHOWN - 1]], tasks[busy[screens.LEDGER_SHOWN]]
+        self.assertEqual((len(newest['items']), len(newest['conversation']), 'brief' in newest), (10, 10, False))
+        self.assertEqual((old['conversation'], [i['seq'] for i in old['items']], old['brief']), ([], [10], True))
+        # open ones stay whole however old: t1 waits on you, t2 is working; t3 and t4 are done
+        self.assertEqual([tasks[t].get('brief', False) for t in ('t1', 't2', 't3', 't4')], [False, False, True, True])
+        self.assertEqual(len(tasks['t2']['items']), 9)
+
+    def test_the_task_route_has_a_brief_tasks_whole_ledger(self) -> None:
+        busy = self._busy(store.companions.TASKS_SHOWN - 4)
+        as_person('admin@example.com')
+        self.addCleanup(scope.use, scope.ADMIN)
+        page = {t['id']: t for t in screens.companion(fixtures.COMPANION)['tasks']}
+        # its id URL-encoded, as the web app sends it ('C0BUSY:295.5')
+        handler, groups = routes.resolve(
+            routes.GET, f'/api/companions/{fixtures.COMPANION}/tasks/{busy[-1].replace(":", "%3A")}'
+        )
+        whole = handler(groups, {}, '')
+        self.assertEqual((len(whole['items']), len(whole['conversation']), 'brief' in whole), (10, 10, False))
+        self.assertEqual({**whole, 'conversation': [], 'items': whole['items'][-1:], 'brief': True}, page[busy[-1]])
+        self.assertEqual(handler((fixtures.COMPANION, 't1'), {}, ''), page['t1'])  # its poll and all
+        with self.assertRaises(routes.NotFoundError):
+            handler((fixtures.COMPANION, 'no-such-task'), {}, '')
 
     def test_an_older_heartbeat_reads_what_it_has(self) -> None:
         page = screens.companion('helper')  # its heartbeat has no mode, channels, people, github or agent_up

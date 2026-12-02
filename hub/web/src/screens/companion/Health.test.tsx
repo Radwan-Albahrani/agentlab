@@ -38,7 +38,7 @@ const health = () => screen.getByRole('region', { name: 'Health' });
 
 describe('companion Health', () => {
   it('says all good when everything answers', () => {
-    render(<Health d={companion({})} now={now} go={() => undefined} />);
+    render(<Health d={companion({})} go={() => undefined} />);
     const h = health();
     expect(within(h).getByText('All good')).toBeTruthy();
     expect(within(h).getAllByText('Connected · acme.slack.com').length).toBeGreaterThan(0);
@@ -55,7 +55,6 @@ describe('companion Health', () => {
           health: { connected: false, down: ['Slack'], workspace: '', channels: 0, people: 0, agentUp: null },
           problem: 'token revoked',
         })}
-        now={now}
         go={() => undefined}
       />,
     );
@@ -81,7 +80,6 @@ describe('companion Health', () => {
             agentUp: true,
           },
         })}
-        now={now}
         go={() => undefined}
       />,
     );
@@ -92,7 +90,7 @@ describe('companion Health', () => {
   });
 
   it('warns about a template update that needs merging', () => {
-    render(<Health d={companion({ templateUpdate: { state: 'conflict' } })} now={now} go={() => undefined} />);
+    render(<Health d={companion({ templateUpdate: { state: 'conflict' } })} go={() => undefined} />);
     expect(within(health()).getByText('Template: Update needs merging')).toBeTruthy();
   });
 });

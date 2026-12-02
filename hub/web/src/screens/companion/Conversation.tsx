@@ -1,15 +1,15 @@
 import * as stylex from '@stylexjs/stylex';
-import { type ReactNode, useState } from 'react';
+import { createContext, type ReactNode, useContext, useState } from 'react';
 import { useParams } from 'react-router';
-import type { ConversationLine, Task } from '../../api/types';
-import { chatApp, fraction, inSlackMarkup } from '../../lib/companion';
+import type { ConversationLine, Faces, Task } from '../../api/types';
+import { type Audience, audienceLabel, chatApp, fraction, inSlackMarkup } from '../../lib/companion';
 import { dayLabel, plural, timeOfDay } from '../../lib/format';
-import { colors, radius, space, text } from '../../theme/tokens.stylex';
+import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
 import { ActButton } from '../../ui/actions';
 import { Button, LinkButton } from '../../ui/Button';
 import { Disclosure } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
-import { Avatar, Meter } from '../../ui/status';
+import { Avatar, CompanionAvatar, Meter } from '../../ui/status';
 import { DayRule } from '../../ui/text';
 import { emojify } from '../../lib/markdown';
 import { Markdown } from '../../ui/Markdown';
@@ -88,8 +88,21 @@ const styles = stylex.create({
   first: { paddingTop: space.md },
   // the companion's own words in the thread
   ours: { borderLeftColor: colors.accent },
-  // between you and the companion: the colleague never sees it
-  private: { borderLeftStyle: 'dashed', borderLeftColor: colors.line2 },
+  // only you saw it: a sunk row on a dashed rail, the colleague never sees it
+  private: { borderLeftStyle: 'dashed', borderLeftColor: colors.line2, backgroundColor: colors.sunk },
+  // only you and the agent, in T3
+  t3: { borderLeftStyle: 'dotted', borderLeftColor: colors.infoLine },
+  // who saw an entry, beside its name
+  audience: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.xxs,
+    fontSize: text.xs,
+    color: colors.faint,
+    whiteSpace: 'nowrap',
+  },
+  audienceYou: { color: colors.muted, fontWeight: 600 },
+  audienceT3: { color: colors.info },
   gutter: { display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 2, color: colors.muted },
   time: {
     fontSize: text.xs,
@@ -128,10 +141,21 @@ const styles = stylex.create({
     fontSize: text.sm,
     color: colors.muted,
   },
-  privateRow: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0, flexGrow: 1, fontSize: text.md },
+  // who to whom and who saw it, then the first words (on a line of their own on a phone)
+  privateRow: {
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    columnGap: space.sm,
+    rowGap: space.xxs,
+    minWidth: 0,
+    flexGrow: 1,
+    fontSize: text.md,
+  },
   privateWho: { fontWeight: 600, color: colors.fg, whiteSpace: 'nowrap' },
   privateFirst: {
     flexGrow: 1,
+    flexBasis: { default: 0, [media.phone]: '100%' },
     minWidth: 0,
     color: colors.muted,
     overflow: 'hidden',
@@ -162,35 +186,47 @@ export function CaseSummary({ t, me }: { t: Task; me: string }) {
 
 /** The case's thread as it stands in its chat app, read like the app itself: avatars, names, the app's mark on bots,
  * one block per run of messages, days apart, edits and deletions shown. The same conversation your copy thread has.
- * `link`: the case in its chat app, the one way there. */
+ * `link`: the case in its chat app, the one way there. Each entry says who saw it: `lines` the thread with `who`,
+ * `talk` you alone, `agent` you and the agent in T3. `faces` and `profile` draw people and the companion. */
 export function Conversation({
   t,
   lines,
   talk,
+  agent,
   events,
   me,
+  who,
   link,
+  faces,
+  profile,
 }: {
   t: Task;
   lines: ConversationLine[];
   talk: ConversationLine[];
+  agent: ConversationLine[];
   events: TimelineEvent[];
   me: string;
+  who: string;
   link: string;
+  faces?: Faces;
+  profile: string;
 }) {
   const { name = '' } = useParams();
-  const [head] = [...lines, ...talk];
+  const [head] = [...lines, ...talk, ...agent];
   if (!head && !events.length) return null;
   const app = chatApp(head?.app);
   // read from the app (a saved thread), else from the companion's ledger (a case from before the thread was saved)
   const saved = lines.some((l) => l.link !== '' || l.where !== '');
   const where = saved && head ? head.where : `${me}'s records`;
+  const total = lines.length + talk.length + agent.length;
   return (
     <section {...stylex.props(styles.box)} aria-label={`The conversation in ${where}`}>
       <div {...stylex.props(styles.bar)}>
         <Icon name={saved ? app.icon : 'history'} size={14} />
         <span {...stylex.props(styles.where)}>{where}</span>
-        <span>· {plural(lines.length, 'message')}</span>
+        <span>
+          · {who} saw {lines.length} of {plural(total, 'message')}
+        </span>
         <span {...stylex.props(styles.open)}>
           {saved && (
             <ActButton
@@ -210,8 +246,37 @@ export function Conversation({
         </span>
       </div>
       {saved && <CopyState t={t} app={app.name} />}
-      <Timeline lines={lines} talk={talk} events={events} me={me} />
+      <Seen.Provider value={{ faces: faces ?? NO_FACES, me, profile, who }}>
+        <Timeline lines={lines} talk={talk} agent={agent} events={events} me={me} />
+      </Seen.Provider>
     </section>
+  );
+}
+
+const NO_FACES: Faces = { people: {}, companion: '', owner: '' };
+
+// what the case's rows draw people and their audience with (Conversation provides it)
+const Seen = createContext({ faces: NO_FACES, me: '', profile: '', who: '' });
+
+/** Someone's picture as the chat app has it: theirs (`src`, else the companion's people), the companion's own icon
+ * (else its hub mark), yours; their initials only when the app has none. */
+export function Face({ name, src, size = 36 }: { name: string; src?: string; size?: number }) {
+  const { faces, me, profile } = useContext(Seen);
+  const known = src || (name === me ? faces.companion : name === 'You' ? faces.owner : faces.people[name]);
+  if (!known && name === me && profile) return <CompanionAvatar profile={profile} size={size < 36 ? 'sm' : ''} />;
+  return <Avatar name={name} src={known || undefined} size={size} />;
+}
+
+const AUDIENCE_ICON: Record<Audience, string> = { thread: 'chat', you: 'key', t3: 'bot', elsewhere: 'send' };
+
+/** Who saw an entry: "In the thread with Reem", "Only you", "In T3 · you and the agent", "In #incidents". */
+export function SeenBy({ audience, to }: { audience: Audience; to?: string }) {
+  const { who } = useContext(Seen);
+  return (
+    <span {...stylex.props(styles.audience, audience === 'you' && styles.audienceYou, audience === 't3' && styles.audienceT3)}>
+      <Icon name={AUDIENCE_ICON[audience]} size={11} />
+      {audienceLabel(audience, who, to)}
+    </span>
   );
 }
 
@@ -223,8 +288,8 @@ export interface TimelineEvent {
 }
 
 /** One row of the case's timeline, the same for a message, a private line and an event with its decision: `gutter` (a
- * face, an icon, or nothing in a run), the row itself, and `time` on the right. `mark`: the companion's words, or
- * private. */
+ * face, an icon, or nothing in a run), the row itself, and `time` on the right. `mark`: the companion's words in the
+ * thread, yours alone, or T3's. */
 export function TimelineRow({
   gutter,
   time,
@@ -236,7 +301,7 @@ export function TimelineRow({
   gutter?: ReactNode;
   time: ReactNode;
   label: string;
-  mark?: 'ours' | 'private';
+  mark?: 'ours' | 'private' | 't3';
   first?: boolean;
   children: ReactNode;
 }) {
@@ -275,27 +340,30 @@ export function RowFiles({ files }: { files: string[] }) {
 
 type Entry =
   | { kind: 'said'; at: number; key: string; line: ConversationLine }
-  | { kind: 'private'; at: number; key: string; line: ConversationLine }
+  | { kind: 'you' | 't3'; at: number; key: string; line: ConversationLine }
   | { kind: 'event'; at: number; key: string; node: ReactNode };
 
-/** The whole case in time order: the colleague's thread as the app shows it, your private exchange with the companion
+/** The whole case in time order: the colleague's thread as the app shows it, what only you saw and what went to T3
  * folded where it happened, and the events with their decisions between them. Days apart, one block per run of one
  * person's messages, the newest SHOWN first with the rest a tap away. */
 function Timeline({
   lines,
   talk,
+  agent,
   events,
   me,
 }: {
   lines: ConversationLine[];
   talk: ConversationLine[];
+  agent: ConversationLine[];
   events: TimelineEvent[];
   me: string;
 }) {
   const [all, setAll] = useState(false);
   const entries: Entry[] = [
     ...lines.map((l): Entry => ({ kind: 'said', at: l.at, key: `t${l.ts}`, line: l })),
-    ...talk.map((l): Entry => ({ kind: 'private', at: l.at, key: `p${l.ts}`, line: l })),
+    ...talk.map((l): Entry => ({ kind: 'you', at: l.at, key: `p${l.ts}`, line: l })),
+    ...agent.map((l): Entry => ({ kind: 't3', at: l.at, key: `a${l.ts}`, line: l })),
     ...events.map((e): Entry => ({ kind: 'event', at: e.at, key: `e${e.key}`, node: e.node })),
   ].sort((a, b) => a.at - b.at);
   const shown = all ? entries : entries.slice(-SHOWN);
@@ -327,10 +395,10 @@ function Timeline({
             )}
             {e.kind === 'said' ? (
               <Message l={e.line} run={run} />
-            ) : e.kind === 'private' ? (
-              <PrivateLine l={e.line} me={me} />
-            ) : (
+            ) : e.kind === 'event' ? (
               e.node
+            ) : (
+              <FoldedLine l={e.line} me={me} audience={e.kind} />
             )}
           </div>
         );
@@ -339,9 +407,10 @@ function Timeline({
   );
 }
 
-/** One message of your private exchange with the companion, folded where it happened: who to whom and its first
- * words; a tap shows it whole. The colleague never sees it. */
-function PrivateLine({ l, me }: { l: ConversationLine; me: string }) {
+/** A message only you saw (your private exchange with the companion, an errand's own thread in your DM) or one in T3,
+ * folded where it happened: who to whom, who saw it and its first words; a tap shows it whole. The colleague never
+ * sees it. */
+function FoldedLine({ l, me, audience }: { l: ConversationLine; me: string; audience: 'you' | 't3' }) {
   const fromYou = l.kind === 'owner';
   const who = fromYou ? `You → ${me}` : `${me} → you`;
   // its first real words: emoji drawn, Markdown marks dropped, a bare "Leafy → you:" label line skipped
@@ -351,11 +420,17 @@ function PrivateLine({ l, me }: { l: ConversationLine; me: string }) {
       .map((s) => s.replace(/\*\*|__|`|^[>#\s]+|~~/g, '').trim())
       .find((s) => s && !/^\S+ → \S+:$/.test(s)) ?? '';
   return (
-    <TimelineRow gutter={<Avatar name={fromYou ? 'You' : me} size={24} />} time={timeOfDay(l.at)} label={who} mark="private">
+    <TimelineRow
+      gutter={<Face name={fromYou ? 'You' : me} src={l.avatar} size={24} />}
+      time={timeOfDay(l.at)}
+      label={`${who} · ${audienceLabel(audience, '')}`}
+      mark={audience === 'you' ? 'private' : 't3'}
+    >
       <Disclosure
         label={
           <span {...stylex.props(styles.privateRow)}>
             <span {...stylex.props(styles.privateWho)}>{who}</span>
+            <SeenBy audience={audience} />
             <span {...stylex.props(styles.privateFirst)}>{first}</span>
           </span>
         }
@@ -399,7 +474,7 @@ function Message({ l, run }: { l: ConversationLine; run: boolean }) {
   const time = timeOfDay(l.at);
   return (
     <TimelineRow
-      gutter={run ? null : <Avatar name={l.who} src={l.avatar} size={36} />}
+      gutter={run ? null : <Face name={l.who} src={l.avatar} />}
       time={
         l.link ? (
           <a href={l.link} target="_blank" rel="noreferrer" {...stylex.props(styles.timeLink)}>
@@ -417,6 +492,7 @@ function Message({ l, run }: { l: ConversationLine; run: boolean }) {
         <RowHead>
           <span {...stylex.props(styles.name)}>{l.who}</span>
           {bot && <RowTag>APP</RowTag>}
+          <SeenBy audience="thread" />
           {l.state === 'edited' && <span {...stylex.props(styles.edited)}>edited</span>}
         </RowHead>
       )}

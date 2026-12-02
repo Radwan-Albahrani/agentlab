@@ -2,6 +2,7 @@
 
 import os
 import re
+import threading
 import time
 import uuid
 from collections.abc import Iterator, Sequence
@@ -53,6 +54,9 @@ DMS = {'slack': 'Slack DM', 'telegram': 'Telegram chat with it', 'whatsapp': 'Wh
 # Choices that act as the owner (their Slack user token) or need Slack's workspace: errands and team mode
 # (mode), dry run, and "everyone on the team" review requests. Telegram has neither.
 SLACK_ONLY_CHOICES = {'mode': {'team', 'owner'}, 'review_requests': {'team'}}
+HOLD_S = 6.0  # an approval waits this long in the hub before it reaches the bot, so the owner can undo it
+_held: dict[tuple[str, str], threading.Timer] = {}  # (companion, decision): the approval waiting to go
+_held_lock = threading.Lock()
 
 State = Literal['live', 'disconnected', 'offline', 'unconfigured']
 
@@ -176,6 +180,10 @@ class EventRow(TypedDict):
     ok: bool
 
 
+class ShownDecision(DecisionRow):
+    change: bool  # it takes a "change it" instruction instead of a yes or no (a companion that says so)
+
+
 class Board(NamedTuple):
     """What the bot's database holds, newest first."""
 
@@ -184,7 +192,7 @@ class Board(NamedTuple):
     polls: list[Record]
     pulls: list[Record]
     channels: dict[str, ChannelData]  # {app: its connection}
-    asks: int  # requests and drafts waiting on the owner's OK with no task of their own
+    decisions: list[ShownDecision]  # on the owner now, oldest first
 
 
 TemplateUpdate = TypedDict(
@@ -205,6 +213,7 @@ class Companion(TypedDict):
     state: State
     tasks: list[Task]
     asks: int  # requests and drafts waiting on the owner's OK with no task of their own
+    decisions: list[ShownDecision]  # on the owner now, oldest first: for their eyes only (screens decide)
     events: list[EventRow]
     polls: list[Record]
     pulls: list[Record]
@@ -321,11 +330,6 @@ def _events(s: Session) -> list[EventRow]:
     ]
 
 
-def _asks(s: Session) -> int:
-    rows = s.scalars(select(Decision).where(Decision.state.in_(('waiting', 'deciding'))))
-    return sum(1 for r in rows if not r.data.get('task'))
-
-
 def _polls(s: Session) -> list[Record]:
     """Open polls first, then the latest closed ones."""
     rows = s.scalars(select(Poll).order_by(Poll.open.desc(), Poll.closes.desc()).limit(POLLS_SHOWN))
@@ -354,38 +358,96 @@ def _channels(s: Session) -> dict[str, ChannelData]:
     return out
 
 
-def decisions(name: str) -> list[DecisionRow]:
+def _decision(r: Decision) -> ShownDecision:
+    return {
+        'id': r.id,
+        'kind': r.kind,
+        'state': r.state,
+        'at': r.at,
+        'title': str(r.data.get('title', '')),
+        'body': str(r.data.get('body', '')),
+        'who': str(r.data.get('who', '')),
+        'task': str(r.data.get('task', '')),
+        'yes': str(r.data.get('yes', '')),
+        'no': str(r.data.get('no', '')),
+        'result': str(r.data.get('result', '')),
+        'change': r.data.get('change') is True,
+    }
+
+
+def _open_decisions(s: Session) -> list[ShownDecision]:
+    """The decisions on the owner now (one the hub's answer is being acted on still counts), oldest first."""
+    rows = s.scalars(select(Decision).where(Decision.state.in_(('waiting', 'deciding'))).order_by(Decision.at))
+    return [_decision(r) for r in rows]
+
+
+def decisions(name: str) -> list[ShownDecision]:
     """What waits for the owner's yes or no (and how the hub's answers turned out), oldest first; a bot older than
     the table has none."""
     with _reading(name) as db:
         if db and 'decisions' in db.tables:
-            rows = db.s.scalars(select(Decision).order_by(Decision.at))
-            out: list[DecisionRow] = [
-                {
-                    'id': r.id,
-                    'kind': r.kind,
-                    'state': r.state,
-                    'at': r.at,
-                    'title': str(r.data.get('title', '')),
-                    'body': str(r.data.get('body', '')),
-                    'who': str(r.data.get('who', '')),
-                    'task': str(r.data.get('task', '')),
-                    'yes': str(r.data.get('yes', '')),
-                    'no': str(r.data.get('no', '')),
-                    'result': str(r.data.get('result', '')),
-                }
-                for r in rows
-            ]
-            return out
+            return [_decision(r) for r in db.s.scalars(select(Decision).order_by(Decision.at))]
     return []
 
 
-def decide(name: str, decision: str, approve: bool) -> DecisionRow:
-    """The owner's yes or no on a decision still waiting: the bot runs it like its card's button."""
+def _waiting(name: str, decision: str) -> ShownDecision:
     row = next((d for d in decisions(name) if d['id'] == decision), None)
     if row is None or row['state'] != 'waiting':
         raise ValueError('That is not waiting any more: it was decided, replaced or withdrawn.')
-    _drop(name, {'type': 'decide', 'decision': decision, 'approve': bool(approve), 'at': time.time()})
+    return row
+
+
+def _unhold(name: str, decision: str) -> bool:
+    """Cancel an approval the hub still holds; False when there was none (or it has gone to the bot)."""
+    with _held_lock:
+        timer = _held.pop((name, decision), None)
+    if timer:
+        timer.cancel()
+    return timer is not None
+
+
+def _send_held(name: str, decision: str) -> None:
+    with _held_lock:
+        if _held.pop((name, decision), None) is None:  # undone in the meantime
+            return
+    _drop(name, {'type': 'decide', 'decision': decision, 'approve': True, 'at': time.time()})
+
+
+def decide(name: str, decision: str, approve: bool) -> ShownDecision:
+    """The owner's yes or no on a decision still waiting: the bot runs it like its card's button. A yes waits HOLD_S
+    here first, so it can be undone; the latest answer replaces one still held."""
+    row = _waiting(name, decision)
+    _unhold(name, decision)
+    if not approve:
+        _drop(name, {'type': 'decide', 'decision': decision, 'approve': False, 'at': time.time()})
+        return row
+    timer = threading.Timer(HOLD_S, _send_held, (name, decision))
+    timer.daemon = True
+    with _held_lock:
+        _held[(name, decision)] = timer
+    timer.start()
+    return row
+
+
+def undo(name: str, decision: str) -> None:
+    """Take back a yes the hub still holds."""
+    if not _unhold(name, decision):
+        raise ValueError('Too late to undo: it has gone to the companion.')
+
+
+def change(name: str, decision: str, text: str) -> ShownDecision:
+    """A one-line instruction back to the companion instead of a yes or no; only where the decision says it takes one."""
+    text = str(text or '').strip()
+    if not text:
+        raise ValueError('Say what to change first.')
+    if len(text) > 500:
+        raise ValueError('Keep it to one line (500 characters at most).')
+    row = _waiting(name, decision)
+    if not row['change']:
+        raise ValueError(f'{cluster.display_name(name)} cannot take a change to this yet: decline it and tell it why.')
+    _unhold(name, decision)
+    # companion/tables.py's AskType gains 'change' with the companion's support (the hub copy follows it)
+    _drop(name, {'type': 'change', 'decision': decision, 'text': text, 'at': time.time()})  # type: ignore[typeddict-item]
     return row
 
 
@@ -400,9 +462,9 @@ def _read_db(name: str, detail: bool) -> Board:
                 _polls(db.s) if 'polls' in db.tables else [],
                 _pulls(db.s) if 'pulls' in db.tables else [],
                 _channels(db.s) if 'channels' in db.tables else {},
-                _asks(db.s) if 'decisions' in db.tables else 0,
+                _open_decisions(db.s) if 'decisions' in db.tables else [],
             )
-    return Board([], [], [], [], {}, 0)
+    return Board([], [], [], [], {}, [])
 
 
 def status(name: str) -> RunnerStatus:
@@ -432,7 +494,7 @@ def companion(name: str, detail: bool = False) -> Companion:
     """What the companion's files say. List screens read it without `detail`: its tasks without their ledger items
     and conversation, the bulk of the database."""
     heartbeat = _heartbeat(name)
-    tasks, events, polls, pulls, channels, asks = _read_db(name, detail)
+    tasks, events, polls, pulls, channels, decisions = _read_db(name, detail)
     st = status(name)
     state: State = 'unconfigured' if st.get('state') == 'not configured' else _state(heartbeat)
     owners = cluster.companions()
@@ -448,7 +510,8 @@ def companion(name: str, detail: bool = False) -> Companion:
         'heartbeat': heartbeat,
         'state': state,
         'tasks': tasks,
-        'asks': asks,
+        'asks': sum(1 for d in decisions if not d['task']),
+        'decisions': decisions,
         'events': events,
         'polls': polls,
         'pulls': pulls,
@@ -734,3 +797,12 @@ def cases(name: str, show: CaseShow, limit: int) -> CasePage:
             out = [cast(Case, {**t, 'open': flags[t['id']][0], 'needs_you': flags[t['id']][1]}) for t in page]
             return {'counts': counts, 'cases': out, 'total': counts[show]}
     return {'counts': {'you': 0, 'open': 0, 'all': 0}, 'cases': [], 'total': 0}  # none, or too old to keep cases
+
+
+def task(name: str, task_id: str) -> tuple[Task, list[Record]] | None:
+    """One task with its ledger and conversation, and the polls the companion page reads; None when there is none."""
+    with _reading(name) as db:
+        found = _tasks(db, True, TaskCard.id == task_id, 1) if db and db.columns else []
+        if db and found:
+            return found[0], _polls(db.s) if 'polls' in db.tables else []
+    return None
