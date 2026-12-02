@@ -1,0 +1,71 @@
+// The hub: the web app and its API on :8080 (behind the edge), the Docket service's notices on :8081 (its network
+// only), the phone-ping and web-push loops, and the workers of its own queue.
+import { Failing, logger } from '@agentlab/log';
+import { connection } from '@agentlab/queue';
+import { LOCAL } from '@agentlab/scope';
+import { ids, owner } from './cluster.ts';
+import { as } from './ctx.ts';
+import { loadDisplay } from './display.ts';
+import { readEnv } from './env.ts';
+import { makeHub } from './hub.ts';
+import { Pusher, POLL as PUSH_POLL } from './notify/pusher.ts';
+import { POLL as PING_POLL, Watcher } from './notify/watcher.ts';
+import { Queues, workers } from './queue.ts';
+import { waitingCases } from './screens/home.ts';
+import { buildInternal, buildServer } from './server.ts';
+
+const log = logger('hub');
+const env = readEnv();
+if (!env.queue) throw new Error('AGENTLAB_QUEUE is not set: the hub needs its queue (pushes and asks to companions)');
+const queueConnection = connection(env.queue);
+const queues = new Queues(queueConnection);
+const hub = makeHub(env, { background: queues, log });
+const failing = new Failing(log);
+const senders = { webpush: hub.webpush, bark: hub.bark, phones: hub.phones, askBox: hub.companionApi };
+
+for (const w of workers(queueConnection, senders)) {
+  w.on('failed', (job, error) => {
+    log.warn(`job ${job?.name ?? '?'} ${job?.id ?? ''} failed:`, error.message);
+  });
+}
+
+// A sensing loop that keeps going whatever one round throws (what it finds becomes jobs).
+async function loop(label: string, everyMs: number, round: () => Promise<void>): Promise<never> {
+  for (;;) {
+    try {
+      await round();
+      failing.worked(label);
+    } catch (error) {
+      failing.failed(label, error);
+    }
+    await Bun.sleep(everyMs);
+  }
+}
+
+if (env.barkUrl) {
+  const watcher = new Watcher(
+    hub.t3,
+    hub.phones,
+    (p) => owner(hub.cluster(), p),
+    (p) => queues.bark(p),
+  );
+  hub.watcher = watcher;
+  void loop('phone pings', PING_POLL * 1000, () => watcher.round(ids(hub.cluster())));
+}
+
+const pusher = new Pusher(hub.webpush, queues, (person) => {
+  const ctx = as({ cluster: hub.cluster(), viewer: LOCAL, host: '', display: loadDisplay(hub.displayFile) }, person);
+  return Promise.resolve(waitingCases({ hub, ctx, identity: {} }, person));
+});
+void loop('web push', PUSH_POLL * 1000, () =>
+  pusher.round((person, error) => {
+    failing.failed(`web push for ${person}`, error);
+  }),
+);
+
+// the agents' cards are slow to make (the hub keeps them): asked once now, the first page is quick
+void hub.agents.summaries(ids(hub.cluster()));
+
+await buildServer(hub).listen({ host: '0.0.0.0', port: env.port });
+await buildInternal(hub).listen({ host: '0.0.0.0', port: env.internalPort });
+log.info(`listening on :${env.port}, Docket's notices on :${env.internalPort}`);

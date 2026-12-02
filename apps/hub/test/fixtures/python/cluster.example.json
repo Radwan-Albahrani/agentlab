@@ -1,0 +1,129 @@
+{
+  "name": "example",
+  "domain": "agents.example.com",
+  "timezone": "UTC",
+  "data": "/srv/agentlab",
+  "deploy": "compose",
+  "isolation": "sysbox",
+  "wsl_autostart": true,
+  "auth": {
+    "mode": "cloudflare-access",
+    "ingress": "cloudflared",
+    "admins": ["admin@example.com"],
+    "allow_domains": [],
+    "cloudflare": {
+      "team": "",
+      "audience": "",
+      "network": "private",
+      "require_warp": false,
+      "https": false
+    },
+    "tinyauth": {
+      "domain": ""
+    },
+    "hub_port": 8443
+  },
+  "hub_domain": "agents-hub.example.com",
+  "publish_address": "127.0.0.1",
+  "hub": {
+    "publish": 0,
+    "extra_stacks": [],
+    "extra_secrets": {
+      "folder": "",
+      "map": "",
+      "label": "Other secrets"
+    }
+  },
+  "coolify_domain": "",
+  "pair_domain": "",
+  "agents": [
+    {
+      "id": "admin",
+      "owner": "admin@example.com",
+      "memory": "12g",
+      "cpus": 4,
+      "upstream": "http://agent-admin",
+      "hostname": "agent-admin",
+      "image": "",
+      "publish": {},
+      "path": "/srv/agentlab/agents/admin",
+      "storage_unit": "",
+      "subnet": "10.207.1.0/24",
+      "pair_host": "",
+      "color": ""
+    },
+    {
+      "id": "sara",
+      "owner": "sara@example.com",
+      "memory": "16g",
+      "cpus": 4,
+      "upstream": "http://agent-sara",
+      "hostname": "agent-sara",
+      "image": "",
+      "publish": {},
+      "path": "/srv/agentlab/agents/sara",
+      "storage_unit": "",
+      "subnet": "10.207.2.0/24",
+      "pair_host": "",
+      "color": ""
+    },
+    {
+      "id": "sara-mobile",
+      "owner": "sara@example.com",
+      "memory": "12g",
+      "cpus": 4,
+      "upstream": "http://agent-sara-mobile",
+      "hostname": "agent-sara-mobile",
+      "image": "",
+      "publish": {},
+      "path": "/srv/agentlab/agents/sara-mobile",
+      "storage_unit": "",
+      "subnet": "10.207.3.0/24",
+      "pair_host": "",
+      "color": ""
+    }
+  ],
+  "defaults": {
+    "memory": "12g",
+    "cpus": 4
+  },
+  "storage": {
+    "mode": "shared",
+    "pool_size": "",
+    "pool_image": "/srv/agentlab/disks/pool.img",
+    "person_size": "80g",
+    "host_reserve": "15%",
+    "filesystem": "btrfs"
+  },
+  "limits": {
+    "total_memory": "96g",
+    "host_reserve": "15%",
+    "throttle": {
+      "agent_gb": 12.0,
+      "pool_gb": 96.0,
+      "io_psi_max": 25
+    }
+  },
+  "android": {
+    "enabled": true,
+    "system_image": "system-images;android-35;google_apis;x86_64"
+  },
+  "backups": {
+    "enabled": true,
+    "keep_days": 14,
+    "time": "03:30"
+  },
+  "companions": [],
+  "companion_policy": {
+    "self_service": true,
+    "max_per_agent": 0
+  },
+  "updates": {
+    "agentlab": "off",
+    "time": "04:30",
+    "branch": "main",
+    "agent_tools_hours": 6,
+    "wait_hours": 4,
+    "on_busy": "defer"
+  }
+}

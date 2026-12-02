@@ -1,0 +1,450 @@
+// The hub's upstreams for tests (hub/tests/fake_agent.py ported, plus the host API and the Docket service that replace
+// the watcher's files and the agents' Docket): each served from its contract with Fastify, reached through one fetch
+// the hub is given. URLs: http://agents/<id>/..., http://host/..., http://docket/... (anything else is unreachable).
+import { serve, useContracts } from '@agentlab/contracts/fastify';
+import { accounts, type Flow, type Nudge, type Page, type Summary } from '@agentlab/contracts/accounts';
+import { docket } from '@agentlab/contracts/docket';
+import { host, type Container, type Event, type Manage, type Usage } from '@agentlab/contracts/host';
+import { jobs, type JobView } from '@agentlab/contracts/jobs';
+import { refuse } from '@agentlab/contracts/fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
+
+export const AGENT_URL = 'http://agents/{id}';
+export const HOST_URL = 'http://host';
+export const DOCKET_URL = 'http://docket';
+
+function flow(key: string, name: string, signedIn = true): Flow {
+  return {
+    key,
+    name,
+    hint: `Sign in to ${name}.`,
+    mode: 'default',
+    signedIn,
+    detail: signedIn ? 'signed in as admin@example.com' : '',
+    active: false,
+    url: '',
+    code: '',
+    done: false,
+    screen: '',
+  };
+}
+
+function nudge(run: string, title: string, state: Nudge['state'], stoppedAgo: number, resetsIn: number | null): Nudge {
+  const now = Date.now() / 1000;
+  const resets = resetsIn === null ? null : now + resetsIn;
+  return {
+    run,
+    thread: `thread-${run}`,
+    title,
+    stopped: now - stoppedAgo,
+    resets_at: resets,
+    due: (resets ?? now - stoppedAgo + 3600) + 60,
+    state,
+    at: state === 'scheduled' ? now - stoppedAgo : now - 30,
+    tries: state === 'scheduled' ? 0 : 1,
+    note: '',
+    by: 'schedule',
+  };
+}
+
+function container(name: string, service: string, stack: string, state = 'running', status = 'Up 2 hours (healthy)') {
+  return { name, service, stack, state, status, image: 'example', created: null } satisfies Container;
+}
+
+// What the agents' Accounts apps, the host and Docket answer; tests change it and look at what was asked.
+export class Upstream {
+  onboarded = new Set(['admin']);
+  devices: Record<string, Page['devices']> = {
+    admin: [
+      {
+        id: 's1',
+        label: 'iPhone',
+        ip: '203.0.113.7',
+        userAgent: 'T3 iOS',
+        created: '2026-11-01T09:00:00Z',
+        lastSeen: '2026-11-02T09:00:00Z',
+        expires: '2026-12-01T09:00:00Z',
+        connected: true,
+      },
+    ],
+    sara: [],
+    lab: [],
+  };
+  nudges: Record<string, Record<string, Nudge>> = {
+    admin: {
+      r1: nudge('r1', 'Contractors self-serve: stage 1 orgs migration', 'scheduled', 1800, 3400),
+      r2: nudge('r2', 'Weekly digest', 'sent', 9000, -120),
+    },
+  };
+  pairBodies: Record<string, unknown>[] = [];
+  acts: { agent: string; path: string; body: unknown }[] = []; // every change asked of an agent
+  down = new Set<string>(); // agents (or 'host', 'docket') that don't answer
+  agentJobs: Record<string, JobView[]> = {};
+  // the host
+  usage: Usage = {
+    at: NOW,
+    disks: {},
+    units: {},
+    pool: { size: 512 * GB, used: 140 * GB, avail: 372 * GB },
+    people: {
+      'admin@example.com': { size: 60 * GB, used: 21 * GB, avail: 39 * GB },
+      'sara@example.com': { size: 60 * GB, used: 50 * GB, avail: 10 * GB },
+    },
+    converts: {},
+    images: [],
+    scan: {
+      at: NOW - 600,
+      took: 41,
+      stored: true,
+      units: {},
+      items: [
+        { agent: 'admin', path: '', bytes: 21 * GB },
+        { agent: 'admin', path: 'home', bytes: 12 * GB },
+        { agent: 'admin', path: 'workspace', bytes: 9 * GB },
+        { agent: 'admin', path: 'home/.cache', bytes: 6 * GB },
+        { agent: 'admin', path: 'workspace/app', bytes: 8 * GB },
+      ],
+    },
+  };
+  containers: Container[] = [
+    container('edge', 'edge', 'agentlab-core'),
+    container('gate', 'gate', 'agentlab-core'),
+    container('hub', 'hub', 'agentlab-core'),
+    ...AGENTS.map((a) => container(`agent-${a}`, 'agent', `agentlab-agent-${a}`)),
+    container(`companion-${COMPANION}`, 'companion', `agentlab-companion-${COMPANION}`),
+    container(`companion-${OTHER}`, 'companion', `agentlab-companion-${OTHER}`),
+    container('media-jellyfin-1', 'jellyfin', 'media'),
+    container('stray-1', 'stray', 'someone-elses-project'),
+  ];
+  events: Event[] = [
+    { at: NOW - 60, kind: 'secret', title: 'coolify.token changed', detail: 'read when used', ok: true },
+    { at: NOW - 1800, kind: 'deploy', title: 'agentlab-core deployed', detail: '', ok: true },
+    { at: NOW - 3600, kind: 'cleanup', title: 'Nightly cleanup', detail: 'freed 2.1 GB', ok: true },
+  ];
+  hostJobs: JobView[] = [];
+  manageAsked: { by: string; job: Manage }[] = [];
+  restarted: string[] = [];
+  hostAsked: { path: string; body: unknown }[] = [];
+  // Docket
+  docketNeeds: Record<string, { waiting: number; unread: number; unreadAt: number | null; failed: number }> = {};
+  docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
+
+  onboarding(agent: string): Page['onboarding'] {
+    const signed = { claude: true, codex: agent === 'admin' };
+    const ready = signed.claude || signed.codex;
+    return {
+      done: ready && this.onboarded.has(agent),
+      ready,
+      steps: [
+        { id: 'claude', done: signed.claude, optional: false },
+        { id: 'codex', done: signed.codex, optional: false },
+        { id: 'connectors', done: true, optional: true },
+        { id: 'github', done: agent === 'admin', optional: true },
+      ],
+    };
+  }
+
+  summary(agent: string): Summary {
+    return {
+      agent,
+      owner: agent === 'lab' ? 'sara@example.com' : `${agent}@example.com`,
+      accounts: {
+        claude: { signedIn: true, detail: 'Claude Max', active: false },
+        codex: { signedIn: agent === 'admin', detail: '', active: false },
+        github: { signedIn: agent === 'admin', detail: 'example-admin', active: false },
+      },
+      connectors: { linear: { name: 'Linear', added: true, signedIn: true } },
+      onboarded: this.onboarded.has(agent),
+      resources: { usedMB: 3100, limitMB: 12288, running: ['bun test'], waiting: [], paused: 0 },
+      browserUp: agent === 'admin',
+      t3Update: agent === 'lab' ? { installed: '0.1.10', running: '0.1.9', since: NOW - 7 * 3600 } : null,
+    };
+  }
+
+  // admin: two Claude accounts (one in use, one near its limit) and a Codex one needing a new sign-in
+  pool(agent: string): Page['pool'] {
+    const soon = Date.now() / 1000 + 2 * 3600;
+    const accountsList: Page['pool']['accounts'] = [
+      {
+        name: 'work@example.com',
+        provider: 'claude',
+        disabled: false,
+        current: true,
+        problem: '',
+        resting: '',
+        windows: [
+          { label: '5 hours', used: 42.0, resetsAt: soon },
+          { label: 'Week', used: 61.5, resetsAt: soon + 3 * 86400 },
+        ],
+      },
+      {
+        name: 'side@example.com',
+        provider: 'claude',
+        disabled: false,
+        current: false,
+        problem: '',
+        resting: 'near its 5-hour limit',
+        windows: [{ label: '5 hours', used: 98.0, resetsAt: soon }],
+      },
+      {
+        name: 'me@example.com',
+        provider: 'codex',
+        disabled: false,
+        current: false,
+        problem: 'Upstream rejected its refresh token. Sign in again.',
+        resting: '',
+        windows: [],
+      },
+    ];
+    return {
+      running: agent === 'admin',
+      routes: { claude: agent === 'admin', codex: false },
+      accounts: agent === 'admin' ? accountsList : [],
+      flows: [flow('pool-claude', 'Claude', false), flow('pool-codex', 'Codex', false)],
+    };
+  }
+
+  page(agent: string): Page {
+    return {
+      agent,
+      owner: agent === 'lab' ? 'sara@example.com' : `${agent}@example.com`,
+      notice: '',
+      keys: [{ label: 'Ctrl+C', value: 'stop' }],
+      ai: [flow('claude', 'Claude'), flow('codex', 'Codex', agent === 'admin')],
+      github: { ...flow('github', 'GitHub', agent === 'admin'), mcpReady: true },
+      tools: [],
+      connectors: [
+        { key: 'linear', name: 'Linear', what: 'Issues', added: true, custom: false, ready: true },
+        { key: 'notion', name: 'Notion', what: 'Docs', added: false, custom: false, ready: false },
+      ],
+      pool: this.pool(agent),
+      devices: this.devices[agent] ?? [],
+      onboarding: this.onboarding(agent),
+      env: { EXAMPLE_TOKEN: { masked: 'exa…', length: 20 } },
+      browserUp: agent === 'admin',
+      codeMode: false,
+    };
+  }
+
+  private agentApps = new Map<string, FastifyInstance>();
+  private hostApp: FastifyInstance | undefined;
+  private docketApp: FastifyInstance | undefined;
+
+  private agentApp(agent: string): FastifyInstance {
+    const made = this.agentApps.get(agent);
+    if (made) return made;
+    const app = Fastify();
+    useContracts(app);
+    const did = (path: string, body: unknown): void => {
+      this.acts.push({ agent, path, body });
+    };
+    serve(app, accounts.summary, () => Promise.resolve(this.summary(agent)));
+    serve(app, accounts.page, () => Promise.resolve(this.page(agent)));
+    serve(app, accounts.onboarding, () => Promise.resolve(this.onboarding(agent)));
+    serve(app, accounts.finishOnboarding, () => {
+      this.onboarded.add(agent);
+      return Promise.resolve(this.onboarding(agent));
+    });
+    serve(app, accounts.devices, () => Promise.resolve({ devices: this.devices[agent] ?? [] }));
+    serve(app, accounts.revokeDevice, (input) => {
+      did('/api/devices/revoke', input);
+      this.devices[agent] = (this.devices[agent] ?? []).filter((d) => d.id !== input.id);
+      return Promise.resolve({ ok: true as const });
+    });
+    serve(app, accounts.pair, (input) => {
+      this.pairBodies.push(input);
+      if (input.kind === 'app' && agent !== 'admin') {
+        return Promise.resolve({
+          available: false as const,
+          reason: "The T3 app needs its own address for this agent (pair_domain), which this cluster doesn't have.",
+        });
+      }
+      const at = input.kind === 'browser' ? 'agents.example.com' : `${agent}-t3.example.com`;
+      return Promise.resolve({
+        available: true as const,
+        kind: input.kind,
+        url: `https://${at}/pair#token=example-${input.kind}`,
+        token: `example-${input.kind}`,
+        expires: '2030-01-01T00:10:00Z',
+        id: 'p1',
+      });
+    });
+    serve(app, accounts.nudges, () => Promise.resolve({ nudges: Object.values(this.nudges[agent] ?? {}) }));
+    serve(app, accounts.nudgeNow, (input) => {
+      const n = this.nudges[agent]?.[input.run];
+      if (!n || !['scheduled', 'failed'].includes(n.state)) throw refuse(409, 'nothing is waiting to be nudged there');
+      Object.assign(n, { state: 'sent', at: Date.now() / 1000, by: 'hub', tries: n.tries + 1 });
+      return Promise.resolve({ ok: true as const });
+    });
+    serve(app, accounts.envValue, () => Promise.resolve({ key: 'EXAMPLE_TOKEN', value: 'example-value' }));
+    for (const c of [accounts.envSet, accounts.envDelete, accounts.envImport] as const) {
+      serve(app, c, (input) => {
+        did(c.path, input);
+        return Promise.resolve({ errors: [], count: 1 });
+      });
+    }
+    serve(app, accounts.act, (input) => {
+      did('/api/act', input);
+      if (input.action === 'nope') throw refuse(400, 'Unknown action.');
+      return Promise.resolve({ message: '' });
+    });
+    serve(app, accounts.companions, () =>
+      Promise.resolve({ companions: [], connectors: [{ name: 'Linear', what: 'Issues' }], own: [] }),
+    );
+    serve(app, accounts.saveCompanion, (input) => {
+      did('/api/companions/save', input);
+      return Promise.resolve({
+        id: input.id ?? 'c1',
+        name: input.name ?? 'Reviewer',
+        handle: input.handle ?? 'reviewer',
+        role: input.role ?? '',
+        prompt: input.prompt ?? '',
+        model: 'default' as const,
+        tools: [],
+        connectors: [],
+        color: '',
+        container: '',
+        created: NOW,
+      });
+    });
+    serve(app, accounts.deleteCompanion, (input) => {
+      did('/api/companions/delete', input);
+      return Promise.resolve({ ok: true as const });
+    });
+    serve(app, accounts.setTools, (input) => {
+      did('/api/companions/tools', input);
+      return Promise.resolve({ ok: true as const });
+    });
+    serve(app, jobs.list, () => Promise.resolve({ jobs: this.agentJobs[agent] ?? [] }));
+    for (const c of [jobs.retry, jobs.dismiss]) {
+      serve(app, c, (input) => {
+        did(c.path, input);
+        if (!(this.agentJobs[agent] ?? []).some((j) => j.id === input.id)) throw refuse(404, 'No such job.');
+        return Promise.resolve({ ok: true as const });
+      });
+    }
+    this.agentApps.set(agent, app);
+    return app;
+  }
+
+  private host(): FastifyInstance {
+    if (this.hostApp) return this.hostApp;
+    const app = Fastify();
+    useContracts(app);
+    const asked = (path: string, body: unknown): void => {
+      this.hostAsked.push({ path, body });
+    };
+    let n = 0;
+    const ref = (): { queue: string; id: string } => ({ queue: 'host', id: `job-${++n}` });
+    serve(app, host.health, () => Promise.resolve({ ok: true as const, checkedAt: this.usage.at }));
+    serve(app, host.containers, () =>
+      Promise.resolve({ at: this.usage.at, items: this.containers, stacks: [] as { id: string; uuid: string }[] }),
+    );
+    serve(app, host.usage, () => Promise.resolve(this.usage));
+    serve(app, host.events, (input) => Promise.resolve({ events: this.events.slice(0, input.limit ?? 1000) }));
+    serve(app, host.restart, (input) => {
+      this.restarted.push(input.container);
+      return Promise.resolve({ ok: true, message: 'Restarting.' });
+    });
+    serve(app, host.logs, (input) =>
+      Promise.resolve({
+        text: `2026-11-02T10:00:00Z ${input.container} started\n2026-11-02T10:00:01Z ${input.container} ready\n`,
+        at: NOW,
+      }),
+    );
+    serve(app, host.manage, (input) => {
+      this.manageAsked.push(input);
+      return Promise.resolve(ref());
+    });
+    serve(app, host.convert, (input) => {
+      asked(host.convert.path, input);
+      return Promise.resolve(ref());
+    });
+    serve(app, host.rescan, (input) => {
+      asked(host.rescan.path, input);
+      return Promise.resolve({ ok: true as const });
+    });
+    serve(app, host.peek, () => Promise.resolve({ peek: null }));
+    serve(app, host.jobLog, (input) => Promise.resolve({ text: `log of ${input.id}\n` }));
+    serve(app, host.schedules, () =>
+      Promise.resolve({ schedules: [{ name: 'janitor' as const, pattern: '0 4,16 * * *', next: null }] }),
+    );
+    serve(app, host.runNow, (input) => {
+      asked(host.runNow.path, input);
+      return Promise.resolve(ref());
+    });
+    serve(app, jobs.list, () => Promise.resolve({ jobs: this.hostJobs }));
+    for (const c of [jobs.retry, jobs.dismiss]) {
+      serve(app, c, (input) => {
+        asked(c.path, input);
+        return Promise.resolve({ ok: true as const });
+      });
+    }
+    this.hostApp = app;
+    return app;
+  }
+
+  private docketService(): FastifyInstance {
+    if (this.docketApp) return this.docketApp;
+    const app = Fastify();
+    useContracts(app);
+    serve(app, docket.needs, (_input, req) => {
+      const who = String(req.headers['x-agentlab-user'] ?? '').toLowerCase();
+      return Promise.resolve(this.docketNeeds[who] ?? { waiting: 0, unread: 0, unreadAt: null, failed: 0 });
+    });
+    // anything else: echoes what reached it, so a test sees what the hub forwarded
+    app.all('/api/docket/*', (req, reply) => {
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
+      const body = typeof req.body === 'string' ? req.body : req.body === undefined ? '' : JSON.stringify(req.body);
+      this.docketAsked.push({ method: req.method, url: req.url, headers, body });
+      return reply.code(200).send({ echo: { method: req.method, url: req.url } });
+    });
+    this.docketApp = app;
+    return app;
+  }
+
+  // The fetch the hub is given: each URL to its fake, as a real HTTP exchange would carry it.
+  readonly fetch = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    let app: FastifyInstance;
+    let path = url.pathname + url.search;
+    if (url.host === 'agents') {
+      const [, agent = '', ...rest] = url.pathname.split('/');
+      if (this.down.has(agent)) throw new TypeError('fetch failed: connection refused');
+      app = this.agentApp(agent);
+      path = `/${rest.join('/')}${url.search}`;
+    } else if (url.host === 'host') {
+      if (this.down.has('host')) throw new TypeError('fetch failed: no such socket');
+      app = this.host();
+    } else if (url.host === 'docket') {
+      if (this.down.has('docket')) throw new TypeError('fetch failed: connection refused');
+      app = this.docketService();
+    } else {
+      throw new TypeError(`fetch failed: ${url.host} is not one of the fakes`);
+    }
+    const headers: Record<string, string> = {};
+    new Headers(init?.headers).forEach((v, k) => {
+      headers[k] = v;
+    });
+    const body = init?.body;
+    const payload =
+      body === undefined || body === null
+        ? undefined
+        : typeof body === 'string'
+          ? body
+          : body instanceof Uint8Array
+            ? Buffer.from(body)
+            : String(body as never);
+    const res = await app.inject({
+      method: (init?.method ?? 'GET') as 'GET',
+      url: path,
+      headers,
+      ...(payload === undefined ? {} : { payload }),
+    });
+    const out = new Headers();
+    for (const [k, v] of Object.entries(res.headers)) if (typeof v === 'string') out.set(k, v);
+    return new Response(res.rawPayload, { status: res.statusCode, headers: out });
+  }) as typeof fetch;
+}

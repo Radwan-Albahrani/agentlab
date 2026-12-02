@@ -1,0 +1,281 @@
+// Reading an agent's T3 database (statev2.sqlite, read-only through @agentlab/t3db) for what a ping says and how busy
+// the agent is: counts only, never what a chat is about.
+import {
+  field,
+  isActive,
+  isOpen,
+  isSubagent,
+  isWorker,
+  Message,
+  readT3,
+  Request,
+  Run,
+  stamp,
+  textOf,
+  Thread,
+  TurnItem,
+  type T3,
+} from '@agentlab/t3db';
+import { and, asc, countDistinct, desc, eq, gt, gte, inArray, isNull, like, not, notInArray, sql } from 'drizzle-orm';
+import { readFileSync } from 'node:fs';
+import { text } from '../shapes.ts';
+import { dumps } from '../store/pyjson.ts';
+import { short, lastQuestion, plain } from './text.ts';
+
+export type Json = Record<string, unknown>;
+
+export class T3Files {
+  private readonly template: string; // tests: '<folder>/{id}/...'
+  private readonly agentDir: (id: string) => string;
+  private readonly newest = new Map<string, [number, string]>(); // agent -> (when looked up, its newest chat)
+
+  constructor(template: string, agentDir: (id: string) => string) {
+    this.template = template;
+    this.agentDir = agentDir;
+  }
+
+  userdata(profile: string): string {
+    if (this.template) return this.template.replaceAll('{id}', profile);
+    return `${this.agentDir(profile)}/home/.t3/userdata`;
+  }
+
+  db(profile: string): string {
+    return `${this.userdata(profile)}/statev2.sqlite`;
+  }
+
+  read<T>(profile: string, read: (db: T3) => T): T {
+    return readT3(this.db(profile), read);
+  }
+
+  // A t3code:// link that opens this chat in the T3 iPhone app ('' until the app is paired).
+  threadLink(profile: string, tid: string): string {
+    let env = '';
+    try {
+      env = readFileSync(`${this.userdata(profile)}/environment-id`, 'utf8').trim();
+    } catch {
+      return '';
+    }
+    return env ? `t3code://threads/${encodeURIComponent(env)}/${encodeURIComponent(tid)}` : '';
+  }
+
+  // Link to the agent's most recent owner-started chat, or '' (looked up at most every NEWEST_TTL s).
+  newestChatLink(profile: string): string {
+    const kept = this.newest.get(profile);
+    let tid = kept?.[1] ?? '';
+    if (!kept || performance.now() - kept[0] >= NEWEST_TTL * 1000) {
+      try {
+        tid = this.read(profile, (db) => {
+          const row = db
+            .select({ id: Thread.threadId })
+            .from(Thread)
+            .where(and(isNull(Thread.deletedAt), eq(field(Thread.payload, 'createdBy'), 'user')))
+            .orderBy(desc(Thread.updatedAt))
+            .limit(1)
+            .get();
+          return row?.id ?? '';
+        });
+      } catch {
+        return '';
+      }
+      if (tid) this.newest.set(profile, [performance.now(), tid]); // no chat yet is asked again: the first shows at once
+    }
+    return tid ? this.threadLink(profile, tid) : '';
+  }
+
+  // How busy the agent is, as counts only: chats running (the owner's, and background ones such as a companion's),
+  // waiting on an answer, and finished or failed in the last hours. Subagents don't count as chats of their own.
+  live(profile: string, at = Date.now() / 1000): Live {
+    const out: Live = { running: 0, background: 0, waiting: 0, done: 0, failed: 0 };
+    const cutoff = stamp(at - RECENT_S);
+    try {
+      this.read(profile, (db) => {
+        const worker = sql<number>`${isWorker()}`;
+        const active = db
+          .select({ worker, n: countDistinct(Thread.threadId) })
+          .from(Run)
+          .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+          .where(and(isActive(), isNull(Thread.deletedAt), not(isSubagent())))
+          .groupBy(worker)
+          .all();
+        for (const { worker: background, n } of active) {
+          if (background) out.background += n;
+          else out.running += n;
+        }
+        const waiting = db
+          .select({ n: countDistinct(Request.threadId) })
+          .from(Request)
+          .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
+          .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt)))
+          .get();
+        out.waiting = waiting?.n ?? 0;
+        const ended = db
+          .select({ status: Run.status, n: countDistinct(Thread.threadId) })
+          .from(Run)
+          .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+          .where(
+            and(
+              gt(Run.completedAt, cutoff),
+              inArray(Run.status, ['completed', 'failed']),
+              isNull(Thread.deletedAt),
+              not(isSubagent()),
+            ),
+          )
+          .groupBy(Run.status)
+          .all();
+        for (const { status, n } of ended) {
+          if (status === 'completed') out.done += n;
+          else out.failed += n;
+        }
+      });
+    } catch {
+      // no database yet (an agent that never ran T3), or T3 holds a lock past the timeout
+    }
+    return out;
+  }
+}
+
+export const NEWEST_TTL = 10; // s
+export const RECENT_S = 6 * 3600;
+
+export interface Live {
+  running: number;
+  background: number;
+  waiting: number;
+  done: number;
+  failed: number;
+}
+
+// {run: its last assistant message}, for all of them in one query.
+export function lastTexts(db: T3, runIds: ReadonlySet<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!runIds.size) return out;
+  const rows = db
+    .select({ run: Message.runId, text: textOf(Message.payload) })
+    .from(Message)
+    .where(and(inArray(Message.runId, [...runIds]), eq(Message.role, 'assistant')))
+    .orderBy(asc(Message.createdAt))
+    .all();
+  for (const r of rows) if (r.run) out.set(r.run, r.text ?? '');
+  return out;
+}
+
+// {run: its error turn item}, for all of them in one query (the last one of a run wins).
+export function runErrors(db: T3, threads: ReadonlySet<string>, runIds: ReadonlySet<string>): Map<string, Json> {
+  const out = new Map<string, Json>();
+  if (!runIds.size) return out;
+  const runOf = field(TurnItem.payload, 'runId');
+  const rows = db
+    .select({ run: runOf, payload: TurnItem.payload })
+    .from(TurnItem)
+    .where(and(inArray(TurnItem.threadId, [...threads]), eq(TurnItem.type, 'error'), inArray(runOf, [...runIds])))
+    .orderBy(asc(TurnItem.ordinal))
+    .all();
+  for (const r of rows) if (r.run) out.set(r.run, r.payload);
+  return out;
+}
+
+// {chat: its 20 newest request turn items, newest first}, for all of them in one query.
+export function requestItems(db: T3, threadIds: ReadonlySet<string>): Map<string, Json[]> {
+  const out = new Map<string, Json[]>();
+  if (!threadIds.size) return out;
+  const rows = db
+    .select({ thread: TurnItem.threadId, payload: TurnItem.payload })
+    .from(TurnItem)
+    .where(and(inArray(TurnItem.threadId, [...threadIds]), like(TurnItem.type, '%request%')))
+    .orderBy(desc(TurnItem.ordinal))
+    .all();
+  for (const r of rows) {
+    const mine = out.get(r.thread) ?? [];
+    if (mine.length < 20 && typeof r.payload === 'object') mine.push(r.payload);
+    out.set(r.thread, mine);
+  }
+  return out;
+}
+
+// The turn item holding a question or approval request's questions and options, from its chat's requestItems.
+export function requestItem(items: Json[], rqid: string): Json {
+  return items.find((i) => i['requestId'] === rqid) ?? {};
+}
+
+// The chats among these with a run that has no end time yet.
+export function runningChats(db: T3, threadIds: ReadonlySet<string>): Set<string> {
+  if (!threadIds.size) return new Set();
+  const rows = db
+    .select({ thread: Run.threadId })
+    .from(Run)
+    .where(and(inArray(Run.threadId, [...threadIds]), isOpen()))
+    .all();
+  return new Set(rows.map((r) => r.thread));
+}
+
+export interface WorkerRun {
+  projectId: string;
+  requestedAt: string;
+  going: boolean; // no end time, and not cancelled
+}
+
+// Runs of worker chats in these projects, requested at `since` or later.
+export function workerRuns(db: T3, projectIds: ReadonlySet<string>, since: string): WorkerRun[] {
+  if (!projectIds.size) return [];
+  const going = sql<number>`${and(isOpen(), notInArray(Run.status, ['cancelled']))}`;
+  const rows = db
+    .select({ project: Thread.projectId, at: Run.requestedAt, going })
+    .from(Run)
+    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+    .where(and(isWorker(), inArray(Thread.projectId, [...projectIds]), gte(Run.requestedAt, since)))
+    .all();
+  return rows
+    .filter((r): r is { project: string; at: string; going: number } => r.project !== null && r.at !== null)
+    .map((r) => ({ projectId: r.project, requestedAt: r.at, going: Boolean(r.going) }));
+}
+
+// (headline, details) of a question: the headline stays short because iOS previews only ~250 characters.
+export function describeQuestion(item: Json): [string, string] {
+  const qs = (Array.isArray(item['questions']) ? item['questions'] : []) as Json[];
+  if (!qs.length) return ['The agent is waiting for your answer.', ''];
+  const head: string[] = [];
+  qs.forEach((q, n) => {
+    const header = q['header'];
+    const tag = header !== undefined && header !== null && header !== '' && header !== 'Question' ? text(header) : '';
+    const num = qs.length > 1 ? `${n + 1}/${qs.length} ` : '';
+    head.push(`${num}${tag ? `${tag}: ` : ''}${lastQuestion(text(q['question']))}`);
+    const options = (Array.isArray(q['options']) ? q['options'] : []) as Json[];
+    const labels = options
+      .map((o) => short(text(o['label']).replace(/\s*\(Recommended\)/g, ' (recommended)'), 40))
+      .slice(0, 5);
+    head.push(...labels.map((label, i) => `${i + 1}️⃣ ${label}`));
+    if (labels.length && q['multiSelect']) head.push('(pick one or more)');
+  });
+  const lines: string[] = [];
+  const context: string[] = [];
+  for (const q of qs) {
+    const options = (Array.isArray(q['options']) ? q['options'] : []) as Json[];
+    options.forEach((o, i) => {
+      const desc = text(o['description']);
+      if (desc && desc !== o['label']) lines.push(`${String.fromCodePoint(9312 + i)} ${short(desc, 80)}`);
+    });
+    if (q['multiSelect']) lines.push('(pick one or more)');
+    const asked = text(q['question']).replace(/\s+/g, ' ').trim();
+    const question = lastQuestion(asked).replace(/…+$/, '');
+    const rest = asked.includes(question) ? asked.replace(question, ' ').trim() : '';
+    if (rest.length > 3) context.push(rest.replace(/\s+/g, ' '));
+  }
+  if (context.length) lines.push(`ℹ︎ ${context.join(' ')}`);
+  return [head.join('\n'), lines.join('\n')];
+}
+
+export function describeApproval(item: Json): [string, string] {
+  let what = '';
+  for (const k of ['title', 'reason', 'description', 'command', 'input']) {
+    const v = item[k];
+    if (typeof v === 'string' && v.trim()) {
+      what = v;
+      break;
+    }
+    if (typeof v === 'object' && v !== null && (Array.isArray(v) ? v.length : Object.keys(v).length)) {
+      what = dumps(v).slice(0, 400);
+      break;
+    }
+  }
+  return ['', plain(what) || 'The agent wants permission to continue.'];
+}

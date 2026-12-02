@@ -1,0 +1,101 @@
+// Everything a request of the hub reads and writes, made once at start (tests make their own over example data).
+import { ClusterFile, SECRETS, type ClusterJson } from '@agentlab/cluster';
+import { logger, type Logger } from '@agentlab/log';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { accountsUrl, agentDir } from './cluster.ts';
+import { displayFile } from './display.ts';
+import type { Env } from './env.ts';
+import { Bark } from './notify/bark.ts';
+import { PhoneSettings } from './notify/settings.ts';
+import { T3Files } from './notify/t3.ts';
+import type { Watcher } from './notify/watcher.ts';
+import { WebPush } from './notify/webpush.ts';
+import type { Background } from './queue.ts';
+import { Companions } from './store/companions.ts';
+import { Inbox } from './store/inbox.ts';
+import { Secrets, type MapEntry } from './store/secrets.ts';
+import { Stacks } from './store/stacks.ts';
+import { Agents } from './upstream/agents.ts';
+import { CompanionApi } from './upstream/asks.ts';
+import { Docket } from './upstream/docket.ts';
+import { Host } from './upstream/host.ts';
+
+export interface Hub {
+  readonly env: Env;
+  readonly log: Logger;
+  cluster(): ClusterJson;
+  readonly host: Host;
+  readonly agents: Agents;
+  readonly docket: Docket;
+  readonly secrets: Secrets;
+  readonly companions: Companions;
+  readonly stacks: Stacks;
+  readonly inbox: Inbox;
+  readonly phones: PhoneSettings;
+  readonly bark: Bark;
+  readonly webpush: WebPush;
+  readonly t3: T3Files;
+  readonly background: Background;
+  readonly companionApi: CompanionApi;
+  readonly displayFile: string;
+  build: string; // the web app's build, sent on every reply
+  watcher: Watcher | null; // the phone-ping loop, when Bark is set up
+}
+
+export interface Parts {
+  secretsMap?: Record<string, MapEntry>; // tests; otherwise @agentlab/cluster's one map
+  background: Background;
+  fetch?: typeof fetch; // tests: the fake agents, companions, host and Docket
+  log?: Logger;
+}
+
+export function makeHub(env: Env, parts: Parts): Hub {
+  const log = parts.log ?? logger('hub');
+  const file = new ClusterFile(env.config, (why) => {
+    log.error(why);
+  });
+  const cluster = (): ClusterJson => file.get();
+  const phones = new PhoneSettings(env.data);
+  const secrets = new Secrets(
+    env.secrets,
+    parts.secretsMap ?? SECRETS,
+    { folder: env.extraSecrets, map: env.extraSecretsMap, label: env.extraSecretsLabel },
+    cluster,
+  );
+  return {
+    env,
+    log,
+    cluster,
+    host: new Host({ base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) }),
+    agents: new Agents((id) => accountsUrl(cluster(), env.agentUrl, id), parts.fetch),
+    docket: new Docket(env.docketUrl, parts.fetch),
+    secrets,
+    companions: new Companions(env.companions, cluster, env.agents, secrets),
+    stacks: new Stacks(env.rendered),
+    inbox: new Inbox(env.data),
+    phones,
+    bark: new Bark(env.barkUrl, phones, parts.fetch),
+    webpush: new WebPush(env.data),
+    t3: new T3Files(env.t3, (id) => agentDir(cluster(), env.agents, id)),
+    background: parts.background,
+    companionApi: new CompanionApi((name) => env.companionUrl.replaceAll('{name}', name), parts.fetch),
+    displayFile: displayFile(env.data),
+    build: buildId(env.static),
+    watcher: null,
+  };
+}
+
+// The web app's build, from the meta tag its build writes into index.html: an open page that sees another one on
+// /api/events or X-Hub-Build knows a newer app is out. '' when no app is built (tests, a backend run on its own).
+export function buildId(staticDir: string): string {
+  let html: string;
+  try {
+    html = readFileSync(join(staticDir, 'index.html'), 'utf8');
+  } catch {
+    return '';
+  }
+  const m = /<meta name="hub-build" content="([^"]+)"/.exec(html);
+  return m?.[1] ?? createHash('sha256').update(html).digest('hex').slice(0, 12);
+}

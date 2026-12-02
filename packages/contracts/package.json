@@ -9,7 +9,8 @@
     "./jobs": "./src/jobs.ts",
     "./link": "./src/link.ts",
     "./fastify": "./src/fastify.ts",
-    "./host": "./src/host.ts"
+    "./host": "./src/host.ts",
+    "./hub-companion": "./src/hub-companion.ts"
   },
   "dependencies": {
     "@agentlab/cluster": "workspace:*",
