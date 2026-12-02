@@ -749,6 +749,7 @@ def tick(task: Task) -> None:
         return
     s = t3.snapshot(task['thread'], task['seen'])
     now = time.time()
+    taken_to_t3(task, s)
     machine.set_asking(task, bool(s['requests'] or s.get('asked')))
     if s['messages']:
         task['seen'] = s['messages'][-1][1] or task['seen']
@@ -781,6 +782,21 @@ def tick(task: Task) -> None:
     if hold_for_limit(task, s, now) or retry_transient(task, s, now):
         return
     _finish_turn(task, s)
+
+
+GO_ON = re.compile(r'\W*(continue|go on|keep going|resume|retry|try again)\W*', re.I)
+
+
+def taken_to_t3(task: Task, s: t3.Snapshot) -> None:
+    """The owner wrote to the chat in T3 itself while a turn the companion started ran: from that message on the turn is
+    theirs, answered in T3 and never in the chat app (machine.in_t3), and its thinking line closes. A bare "continue"
+    only carries the companion's turn on."""
+    typed = s.get('typed')
+    if typed is None or not machine.running(task) or machine.in_t3(task) or GO_ON.fullmatch(typed):
+        return
+    machine.retake_turn(task, 't3', 't3')
+    _close_line(task, 'continued in T3')
+    log('the owner took the turn over in T3', task['thread'])
 
 
 ESCALATE_GRACE = 90  # seconds an escalated chat's next run gets to start before its turn ends as it stands

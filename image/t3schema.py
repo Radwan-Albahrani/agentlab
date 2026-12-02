@@ -8,7 +8,7 @@ where other images need it (companion/t3schema.py, hub/notify/t3schema.py), and 
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, ColumnElement, Engine, Integer, Text, create_engine, func
+from sqlalchemy import JSON, ColumnElement, Engine, Integer, Text, create_engine, func, or_
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.pool import NullPool
 
@@ -139,6 +139,17 @@ def is_worker() -> ColumnElement[bool]:
 def is_subagent() -> ColumnElement[bool]:
     """A subagent's chat: part of its lead's, never a chat of its own."""
     return func.coalesce(Thread.payload[('lineage', 'relationshipToParent')].as_string(), '') == 'subagent'
+
+
+def typed_in_t3() -> ColumnElement[bool]:
+    """A message the owner typed in T3 itself (its app or web page)."""
+    return func.coalesce(Message.payload['createdBy'].as_string(), '') == 'user'
+
+
+def is_ask() -> ColumnElement[bool]:
+    """A message someone asked the agent: typed in T3, or sent through T3's API (the companion's); not T3's own notes
+    (PR updates, worker reports, a restart's "continue")."""
+    return or_(typed_in_t3(), Message.payload['creationSource'].as_string() == 'mcp')
 
 
 def epoch(iso: object) -> float:

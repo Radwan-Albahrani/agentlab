@@ -471,3 +471,24 @@ def test_an_answer_too_long_for_the_status_goes_out_first_and_only_then_the_stat
     seen = in_their_chat(gowa, FRIEND)
     assert seen[:2] == [('react', '👀'), ('send', 'Thinking…')] and seen[-1] == ('edit', 'Done.')
     assert {k for k, _w in seen[2:-1]} == {'send'} and seen[2][1].startswith('word word')
+
+
+def test_a_turn_the_owner_took_over_in_t3_sends_nothing_and_the_next_call_is_answered(gowa, agent, monkeypatch):
+    say('/leafy check the queue', chat=GROUP)
+    _, task = only_task()
+    running = {'running': True, 'last_status': '', 'last_done': '', 'messages': [], 'requests': [], 'prs': []}
+    running |= {'workers': [], 'typed': 'Why the PR title change'}
+    monkeypatch.setattr(t3, 'snapshot', lambda tid, since: running)
+    tasks.tick(task)  # the owner wrote to the chat in T3 itself: the turn is theirs now
+    done = {**running, 'running': False, 'last_status': 'completed', 'last_done': t3db.stamp()}
+    done['messages'] = [('m1', t3db.stamp(), "I didn't rename #6832.")]
+    monkeypatch.setattr(t3, 'snapshot', lambda tid, since: done)
+    tasks.tick(task)
+    for fn, arg in gowa.due:  # its STATUS_DELAY passes: no status either
+        fn(arg)
+    assert in_their_chat(gowa, GROUP) == [('react', '👀')] and not messages(gowa)
+    tasks.follow_up(task, 'deploy it to prod', None, task['trigger_ts'], 'thread')  # called again from the group
+    finish(task, monkeypatch, 'Deployed.')
+    [answer] = messages(gowa, GROUP)
+    assert answer['message'].startswith(SIGNED) and 'Deployed.' in answer['message']
+    assert 'rename' not in str(gowa.sends())

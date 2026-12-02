@@ -2,6 +2,7 @@ import pytest
 from conftest import OWNER, ROUTE, agent_sends, set_settings
 
 from bot import errands, ledger, machine, mirror, slack, state, t3, t3db, tasks
+from bot.t3db import Message
 
 
 def task(running=True, who=None, kind='owner', case=None, outcome='answered', **extra):
@@ -385,3 +386,65 @@ def test_a_task_too_big_for_the_fast_model_moves_once_to_the_default_model_in_th
     assert 'escalated' not in t
     agent_sends(t, {'type': 'escalate', 'why': 'again'})  # already on the default model: nothing happens
     assert switched == ['T1'] and len(sent) == 1
+
+
+def mid_turn(typed, status=None, answer=None):
+    """t3.snapshot() of a turn under way (status None) or ended, whose latest ask was typed in T3 (or not: None)."""
+    done = snapshot(status, answer) if status else lambda tid, since: {**snapshot('')(tid, since), 'running': True}
+    return lambda tid, since: {**done(tid, since), 'typed': typed}
+
+
+def test_a_message_typed_in_t3_mid_turn_takes_the_turn_there_and_nothing_reaches_slack(
+    monkeypatch, t3_quiet, fresh_bot
+):
+    t = task()
+    monkeypatch.setattr(t3, 'snapshot', mid_turn('Why the PR title change'))
+    tasks.tick(t)
+    assert machine.running(t) and machine.in_t3(t) and t['line'] is None
+    before = len(fresh_bot.messages)
+    monkeypatch.setattr(t3, 'snapshot', mid_turn('Why the PR title change', 'completed', "I didn't rename #6832."))
+    tasks.tick(t)
+    assert machine.outcome(t) == 'answered' and len(fresh_bot.messages) == before
+    assert '6832' not in fresh_bot.text() and not ledger.items(t)
+
+
+def test_a_bare_continue_typed_in_t3_keeps_the_turn_in_slack(monkeypatch, t3_quiet, fresh_bot):
+    t = task()
+    monkeypatch.setattr(t3, 'snapshot', mid_turn('Continue', 'completed', 'Found it: she was signed out.'))
+    tasks.tick(t)
+    assert not machine.in_t3(t) and 'Found it' in fresh_bot.text()
+
+
+def test_after_a_t3_turn_the_next_slack_message_is_answered_in_slack(monkeypatch, t3_quiet, fresh_bot):
+    t = task()
+    monkeypatch.setattr(t3, 'snapshot', mid_turn('Why the PR title change', 'completed', "I didn't rename #6832."))
+    tasks.tick(t)
+    assert machine.in_t3(t) and not machine.running(t)
+    tasks.follow_up(t, 'deploy it to prod', None, '9.7', 'thread')
+    assert machine.running(t) and not machine.in_t3(t)
+    monkeypatch.setattr(t3, 'snapshot', mid_turn(None, 'completed', 'Deployed.'))  # the companion's own send
+    tasks.tick(t)
+    assert 'Deployed.' in fresh_bot.text() and '6832' not in fresh_bot.text()
+    assert [(i['kind'], i['to'], i['text']) for i in ledger.items(t)] == [('final', 'thread', 'Deployed.')]
+
+
+def test_the_latest_ask_is_the_owners_only_when_they_typed_it_in_t3(t3_rows):
+    def ask(n, by, source, text):
+        payload = {'createdBy': by, 'creationSource': source, 'text': text}
+        t3_rows.add(
+            Message(
+                message_id=f'm{n}',
+                thread_id='T1',
+                role='user',
+                streaming=0,
+                created_at=f'2026-12-02T15:5{n}:00Z',
+                payload=payload,
+            )
+        )
+        t3_rows.commit()
+        return t3.snapshot('T1', '9999')['typed']
+
+    assert ask(0, 'agent', 'mcp', 'find his logs') is None  # the companion's ask
+    assert ask(1, 'user', 'mobile', 'Why the PR title change') == 'Why the PR title change'
+    assert ask(2, 'agent', 'server', 'Update on pull request #6832') == 'Why the PR title change'  # T3's own note
+    assert ask(3, 'agent', 'mcp', 'Meanwhile in the Slack thread: deploy') is None

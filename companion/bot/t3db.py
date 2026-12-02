@@ -17,11 +17,13 @@ from t3schema import (
     TurnItem,
     answered_by_message,
     epoch,
+    is_ask,
     is_open,
     open_db,
     parent_of,
     stamp,
     text_of,
+    typed_in_t3,
 )
 
 from .config import T3
@@ -37,11 +39,13 @@ __all__ = [
     'answered_by_message',
     'engine',
     'epoch',
+    'is_ask',
     'is_open',
     'parent_of',
     'session',
     'stamp',
     'text_of',
+    'typed_in_t3',
 ]
 
 

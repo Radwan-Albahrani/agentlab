@@ -14,7 +14,20 @@ from sqlalchemy.orm import Session
 from . import t3db
 from .config import BRIDGE, log, secret
 from .shapes import Json
-from .t3db import Message, Request, Run, Thread, TurnItem, answered_by_message, epoch, is_open, parent_of, text_of
+from .t3db import (
+    Message,
+    Request,
+    Run,
+    Thread,
+    TurnItem,
+    answered_by_message,
+    epoch,
+    is_ask,
+    is_open,
+    parent_of,
+    text_of,
+    typed_in_t3,
+)
 from .when import say
 
 BRIDGE_KEY = secret('agent-key.txt')
@@ -41,6 +54,7 @@ class Snapshot(TypedDict):
     workers: list[tuple[str, str | None, bool]]  # (thread id, title, running)
     prs: list[Json]
     interrupted_at: str | None
+    typed: str | None  # the text of the chat's latest ask when the owner typed it in T3 itself (_last_ask), else None
 
 
 def bridge(path: str, body: Json) -> Reply:
@@ -204,6 +218,7 @@ def snapshot(tid: str, since_iso: str) -> Snapshot:
             )
         ]
         workers = [(w, title, bool(r) or _subagent_busy(w, updated, reported)) for w, title, r, updated in found]
+        typed = _last_ask(s, tid)
         chats = [tid, *(w for w, *_ in workers)]
         last_runs = _last_runs(s, chats)
         last_run = last_runs.get(tid)
@@ -228,7 +243,19 @@ def snapshot(tid: str, since_iso: str) -> Snapshot:
         'prs': prs,
         # the newest run (of the chat or a child) a restart cut off and T3 has not resumed yet
         'interrupted_at': max(interrupted) if interrupted else None,
+        'typed': typed,
     }
+
+
+def _last_ask(s: Session, tid: str) -> str | None:
+    """The text of the chat's latest ask (t3db.is_ask) when the owner typed it in T3; None when the companion sent it."""
+    row = s.execute(
+        select(typed_in_t3(), text_of(Message.payload))
+        .where(Message.thread_id == tid, Message.role == 'user', is_ask())
+        .order_by(Message.created_at.desc())
+        .limit(1)
+    ).first()
+    return (row[1] or '') if row and row[0] else None
 
 
 NATIVE_AGENT = re.compile(r'native-thread.*?([0-9a-f]{12,})$')
