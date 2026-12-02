@@ -8,9 +8,11 @@
     "./docket-link": "./src/docket-link.ts",
     "./jobs": "./src/jobs.ts",
     "./link": "./src/link.ts",
-    "./fastify": "./src/fastify.ts"
+    "./fastify": "./src/fastify.ts",
+    "./host": "./src/host.ts"
   },
   "dependencies": {
+    "@agentlab/cluster": "workspace:*",
     "@agentlab/docket": "workspace:*",
     "fastify": "5.12.8",
     "fastify-type-provider-zod": "7.0.0",
