@@ -905,8 +905,8 @@ def _tell_asker(e: ReviewEntry, asker: Asker) -> None:
     )
 
 
-def _ended(t: Task | None) -> tuple[ReviewState, str]:
-    """(verdict, detail) of a review task that stopped without publishing."""
+def _ended(t: Task | None, reminded: bool = False) -> tuple[ReviewState, str]:
+    """(verdict, detail) of a review task that stopped without publishing; reminded: it was sent NUDGE once."""
     outcome = machine.outcome(t or {})
     if outcome == 'stopped':
         return 'stopped', ''
@@ -915,7 +915,43 @@ def _ended(t: Task | None) -> tuple[ReviewState, str]:
     if outcome == 'failed':
         return 'failed', first_sentence(no_emoji((t or {}).get('latest', '')), 200) or 'The agent run failed.'
     said = first_sentence(no_emoji((t or {}).get('latest', '')), 200)
-    return 'failed', 'It ended without posting a review' + (f': {said}' if said else '.')
+    how = ', even after a reminder' if reminded else ''
+    return 'failed', f'It ended without posting a review{how}' + (f': {said}' if said else '.')
+
+
+# Sent once to a review chat whose turn ended (not stopped, asked or failed) without handing over review.json.
+NUDGE = (
+    'Your turn ended, but no review was handed over, so nothing is on the pull request yet. Hand it over now, exactly'
+    ' as your brief says: write {box}/review.json (findings: [] when nothing clears the bar). The companion posts it'
+    ' through its GitHub App: it approves the PR with your summary when nothing is blocking, and requests changes'
+    ' otherwise. Never post, comment or approve on GitHub yourself. Then settle this chat (t3_thread_organize, action'
+    ' "settle") and end with the one-line summary.'
+)
+
+
+def _nudge(t: Task) -> bool:
+    """Send the review's chat NUDGE and follow the turn it starts; False when T3 refused it."""
+    r = review_of(t)
+    res = t3.send(t['thread'], NUDGE.format(box=prompts.outbox(t['outbox'])))
+    if not res.get('ok'):
+        log('review nudge failed:', r.get('id'), t3.error_text(res))
+        return False
+    now = stamp()
+    machine.begin_turn(t, 'system', 'thread')
+    t.update(
+        {
+            'burst_start': now,
+            'step_from': now,
+            'quiet_since': 0,
+            'last_status': '',
+            'last_status_at': 0,
+            'line': None,
+            'ended': '',
+        }
+    )
+    log('review nudged to post', r.get('id'))
+    COMP.event('retry', f'Reminded the review of {r.get("id")} to post', task=key_of(t), detail=t.get('title', ''))
+    return True
 
 
 def _settle(queue: list[ReviewQueued]) -> None:

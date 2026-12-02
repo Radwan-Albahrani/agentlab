@@ -435,6 +435,7 @@ ReviewEntry = TypedDict(
         'ended': float,
         'paused': float,
         'counts': Counts,
+        'nudged': bool,  # its chat was told once to post after a turn ended without a review (reviews.NUDGE)
     },
     total=False,
 )

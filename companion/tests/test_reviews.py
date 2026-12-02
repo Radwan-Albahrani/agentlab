@@ -427,6 +427,81 @@ def test_a_lead_chat_that_stops_before_the_review_is_nudged_twice_at_most(gh, to
     assert len(sent) == 2
 
 
+def reminders(monkeypatch):
+    sent = []
+    monkeypatch.setattr(t3, 'send', lambda thread, msg: sent.append(msg) or {'ok': True})
+    return sent
+
+
+def test_a_review_that_ends_without_posting_is_reminded_once_and_then_posts_as_usual(gh, told, fresh_bot, monkeypatch):
+    sent = reminders(monkeypatch)
+    task = started(gh, told)
+    [e] = state.state['review_batch']['prs']
+    task['latest'] = 'No findings'
+    ended(task)
+    reviews.tick()
+    [msg] = sent
+    assert f'{prompts.outbox(task["outbox"])}/review.json' in msg and 'Never post, comment or approve on GitHub' in msg
+    assert e['nudged'] and e['state'] == 'reviewing' and machine.running(task)
+    assert machine.turn(task)['by'] == 'system'
+    reviews.tick()
+    assert len(sent) == 1 and 'review_batch' in state.state
+    finish(task, CLEAN)
+    assert e['state'] == 'approved' and len(sent) == 1
+    assert fresh_bot.messages[-1]['text'] == f'Review of {REPO}#5922: approved'
+
+
+def test_a_reminded_review_that_ends_again_without_posting_fails_and_the_batch_waits_for_it(
+    gh, told, fresh_bot, monkeypatch
+):
+    set_settings({'review_slots': '2'})
+    sent = reminders(monkeypatch)
+    pulls_listed(5922, 5923)
+    assert reviews.request(REPO, 5922) == '' and reviews.request(REPO, 5923) == ''
+    reviews.tick()
+    a, b = review(5922), review(5923)
+    b['latest'] = 'No findings'
+    ended(b)
+    reviews.tick()
+    finish(a, {'head': 'a' * 40, 'findings': FINDINGS})
+    assert len(sent) == 1 and 'review_batch' in state.state
+    assert not any(m['text'].startswith('All ') for m in fresh_bot.messages)
+    ended(b)
+    reviews.tick()
+    assert len(sent) == 1 and 'review_batch' not in state.state
+    done = fresh_bot.messages[-1]
+    assert done['text'] == 'All 2 reviews done'
+    lines = done['blocks'][0]['text'].split('\n')[1:]
+    assert ' · changes requested' in lines[0]
+    assert lines[1].endswith('· failed · It ended without posting a review, even after a reminder: No findings')
+
+
+@pytest.mark.parametrize('outcome', ['stopped', 'asked', 'failed'])
+def test_a_stopped_asking_or_failed_review_is_never_reminded(gh, told, fresh_bot, monkeypatch, outcome):
+    sent = reminders(monkeypatch)
+    task = started(gh, told)
+    [e] = state.state['review_batch']['prs']
+    ended(task, outcome)
+    reviews.tick()
+    assert sent == [] and e['state'] == outcome and 'nudged' not in e
+
+
+def test_a_reminder_is_remembered_across_a_restart(gh, told, fresh_bot, monkeypatch):
+    sent = reminders(monkeypatch)
+    task = started(gh, told)
+    ended(task)
+    reviews.tick()
+    state.save()
+    restarted = state._load()
+    state.state.clear()
+    state.state.update(restarted)
+    [e] = state.state['review_batch']['prs']
+    assert e['nudged'] and machine.running(review(5922))
+    ended(review(5922))
+    reviews.tick()
+    assert len(sent) == 1 and e['state'] == 'failed' and 'even after a reminder' in e['detail']
+
+
 def test_screenshots_named_any_way_become_their_uploaded_copies():
     urls = {'a.png': 'https://x/a.png', 'b.png': 'https://x/b.png'}
     text = report.qa_body('see `/tmp/a.png` and <img alt="B" src="./b.png" width="600">', urls)

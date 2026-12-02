@@ -55,7 +55,9 @@ What it does:
 - **Pull request review and QA.** From the hub's Pull requests tab or Slack (`@Companion <PR link>`, or "review"
   under a message linking a PR). A lead T3 chat reviews in lanes and runs the app to QA it, then the companion posts
   one review as its GitHub App: findings on their lines (one-click suggestions when small), a QA comment with
-  screenshots, and on a re-review it edits its own comments and resolves the threads that were fixed. Reviews asked
+  screenshots, and on a re-review it edits its own comments and resolves the threads that were fixed. The agent only
+  hands its review to the companion (`review.json`), never posts on GitHub itself; a chat that ends without handing
+  one over (not stopped, asking or failed) is reminded once, and fails only if it ends that way again. Reviews asked
   for while others are still going form a batch with one Slack card (in your DM for the hub, in the asking thread for
   Slack), edited as each PR moves from queued to reviewing to its outcome; each finished PR is a reply in the card's
   thread, and the batch ends with one "All N reviews done" message. A review's questions come in that thread too:
