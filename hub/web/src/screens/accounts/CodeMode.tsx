@@ -9,7 +9,7 @@ export function CodeMode({ agent, on }: { agent: string; on: boolean }) {
     <Settings>
       <Setting
         label="Code mode: let the agent run many tool calls as one script"
-        help="Read-only, in a sandbox: for bulk reads across connectors; every change stays a direct tool call you see."
+        help="Runs many tool calls as one sandboxed script; anything that needs your OK still asks you first."
       >
         <Switch on={on} label="Code mode" onToggle={() => act({ action: 'code-mode', on: !on })} />
       </Setting>
