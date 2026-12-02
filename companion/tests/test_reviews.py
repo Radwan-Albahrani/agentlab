@@ -32,6 +32,7 @@ def gh(monkeypatch):
     state.state.pop('review_queue', None)
     state.state.pop('review_run', None)
     state.state.pop('review_batch', None)
+    state.state.pop('review_reruns', None)
     state.state.pop('review_stacks', None)
     return fake
 
@@ -474,6 +475,49 @@ def test_a_review_ending_twice_without_a_hand_over_gets_one_reminder_in_all(gh, 
     assert len(sent) == 1 and e['state'] == 'failed' and not machine.running(task)
     said = 'No findings · QA: 7 of 7 claims pass'
     assert e['detail'] == f'It ended without posting a review, even after a reminder: {said}'
+
+
+def run_again_after_its_batch(gh, told, monkeypatch):
+    """A review that ended on a question, its batch over, answered from its thread: a re-run."""
+    task = started(gh, told)
+    ended(task, 'asked')
+    reviews.tick()
+    assert 'review_batch' not in state.state
+    monkeypatch.setattr(t3, 'waiting_question', lambda tid: False)
+    reviews.answer(task, 'Yes, go on', None, '90.1')
+    assert machine.running(task)
+    lead_chat(monkeypatch, qa_running=False)
+    return task
+
+
+def reminded(sent):
+    return [m for m in sent if m.startswith('Your turn ended without handing the review over')]
+
+
+def test_a_rerun_after_its_batch_ended_gets_the_same_one_reminder_then_fails(gh, told, fresh_bot, monkeypatch):
+    sent = reminders(monkeypatch)
+    task = run_again_after_its_batch(gh, told, monkeypatch)
+    for _ in range(2):
+        tasks.tick(task)
+        reviews.tick()
+    reviews.tick()
+    assert len(reminded(sent)) == 1 and state.state['review_reruns'] == [] and not machine.running(task)
+    last = fresh_bot.messages[-1]
+    assert last['text'] == f'{REPO}#5922: failed' and last['thread_ts'] == task['thread_ts']
+    assert 'It ended without posting a review, even after a reminder: No findings' in last['blocks'][0]['text']
+
+
+def test_a_reminded_rerun_that_hands_over_a_clean_review_is_approved(gh, told, fresh_bot, monkeypatch):
+    sent = reminders(monkeypatch)
+    task = run_again_after_its_batch(gh, told, monkeypatch)
+    tasks.tick(task)
+    reviews.tick()
+    assert len(reminded(sent)) == 1 and machine.running(task)
+    finish(task, CLEAN)
+    tasks.tick(task)
+    reviews.tick()
+    assert len(reminded(sent)) == 1 and state.state['review_reruns'] == []
+    assert fresh_bot.messages[-1]['text'] == f'{REPO}#5922: approved'
 
 
 def test_a_review_that_ends_without_posting_is_reminded_once_and_then_posts_as_usual(gh, told, fresh_bot, monkeypatch):

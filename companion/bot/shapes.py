@@ -541,6 +541,7 @@ class State(TypedDict, total=False):
     inbox: dict[str, Ask]
     review_queue: list[ReviewQueued]
     review_batch: ReviewBatch | None
+    review_reruns: list[ReviewEntry]  # unpublished reviews run again from their thread after their batch ended
     review_stacks: list[ReviewStack]
     pulls: list[OpenPull]
     github_people: People

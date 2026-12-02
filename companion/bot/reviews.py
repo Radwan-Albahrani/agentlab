@@ -33,6 +33,7 @@ from .shapes import (
     Asker,
     Json,
     Origin,
+    Outcome,
     Review,
     ReviewBatch,
     ReviewEntry,
@@ -666,6 +667,7 @@ def tick() -> None:
             _finish(e, 'failed', f"Couldn't start: {str(ex)[:200]}")
             COMP.event('failed', f'Could not review {item["id"]}', detail=str(ex)[:300], ok=False)
     _settle(queue)
+    _follow_reruns()
     _keep_posted()
 
 
@@ -956,6 +958,46 @@ def _nudge(t: Task) -> bool:
     return True
 
 
+def _remind(e: ReviewEntry, t: Task) -> bool:
+    """The entry's one reminder, for a turn that ended without a hand-over; True when it went out."""
+    if e.get('nudged') or machine.outcome(t) in ('stopped', 'asked', 'failed') or not _nudge(t):
+        return False
+    e['nudged'] = True
+    save()
+    return True
+
+
+@tasks.on_turn_end
+def _rerun_ended(task: Task, outcome: Outcome, completed: bool) -> None:
+    """A review's turn that no live batch entry follows (run again from its thread after its batch ended) gets an
+    entry of its own, which _follow_reruns ends like a batch's."""
+    r, k = review_of(task), key_of(task)
+    reruns = state.setdefault('review_reruns', [])
+    followed = {e.get('task') for e in _run() if not verdict_of(e)} | {e.get('task') for e in reruns}
+    if r and not r.get('published') and k not in followed:
+        reruns.append({'id': r['id'], 'url': r['url'], 'title': r.get('title', ''), 'task': k})
+
+
+def _follow_reruns() -> None:
+    reruns = state.get('review_reruns') or []
+    for e in list(reruns):
+        t = state['tasks'].get(e.get('task') or '')
+        if t and (machine.running(t) or _remind(e, t)):
+            continue
+        reruns.remove(e)
+        if t:
+            _finish(e, *_ended(t, bool(e.get('nudged'))), thread=(t['channel'], t['thread_ts']))
+
+
+def _rerun_of(k: str) -> ReviewEntry | None:
+    """The followed re-run of task k, taken off the list (publish closes it)."""
+    reruns = state.get('review_reruns') or []
+    e = next((x for x in reruns if x.get('task') == k), None)
+    if e:
+        reruns.remove(e)
+    return e
+
+
 def _settle(queue: list[ReviewQueued]) -> None:
     """Follow the batch's reviews to their end; once all are done, one message saying so."""
     b = _batch()
@@ -984,9 +1026,7 @@ def _settle(queue: list[ReviewQueued]) -> None:
                 e.pop('paused')
                 changed = True
             continue
-        if t and not e.get('nudged') and machine.outcome(t) not in ('stopped', 'asked', 'failed') and _nudge(t):
-            e['nudged'] = True
-            save()
+        if t and _remind(e, t):
             continue
         _finish(e, *_ended(t, bool(e.get('nudged'))))
     if changed:
@@ -1178,7 +1218,7 @@ def publish(task: Task, box: str, data: Json) -> None:
         e['counts'] = counts
         _finish(e, verdict, said, link)
     else:  # a re-run from the thread after its batch ended
-        rerun: ReviewEntry = {'id': r['id'], 'url': r['url'], 'title': r.get('title', ''), 'task': k}
+        rerun = _rerun_of(k) or {'id': r['id'], 'url': r['url'], 'title': r.get('title', ''), 'task': k}
         _finish(rerun, verdict, said, link, (ch, tts))
     with_token = os.path.join(box, '.token')
     if os.path.exists(with_token):
