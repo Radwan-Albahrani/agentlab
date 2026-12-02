@@ -161,16 +161,25 @@ them share (no port, no route; the agent can't reach it). So it acts as the owne
   group), with a message that starts with the trigger: it runs as their request, as a colleague's on Slack (the owner
   follows it in the self chat; what goes to them is the agent's choice, under the owner's routing rules). The owner
   gives access by sending `/leafy /allow` in that person's chat and takes it back with `/leafy /deny` (or `/remove`);
-  the answer comes only in the self chat, and in a group the commands do nothing. The hub's Settings → "Who can use it
+  it answers there (✅ on the command and one line, such as "Salah can now call me here") and logs it in the self
+  chat, and in a group the commands do nothing. The hub's Settings → "Who can use it
   on WhatsApp" lists them, adds by number and removes. They are WhatsApp ids in the one `access` setting (settings.json,
   which both the hub and the bot write; ids name their app, `settings_rule.app_of`). Nobody else's message is read,
   answered or refused;
 - it writes only in the self chat, or in a chat the owner called it in during the last 24 hours (each call renews it),
-  or in a person's chat within 24 hours of their own call while they still have access.
+  or in a person's chat within 24 hours of their own call while they still have access. An answer for them that comes
+  after that goes to the owner's self chat instead, saying why.
   It never starts a chat, never writes to anyone it was not called by, sends at most three messages per answer
-  (longer: a file), paced, and every message starts with its name (`*Leafy:*`). Thinking lines, 👀 and edits happen
-  only in the self chat. `_send` is the one caller of the bridge's send routes and asks `_may_send` first
-  (`scripts/archcheck.py` checks it); a refused send says why, like any app's refusal.
+  (longer: a file), paced, and every message starts with its name (`*Leafy:*`). Thinking lines, reactions and edits
+  happen only in the self chat, but for a person's call: 👀 on it and one status message, edited only to say how long
+  it has been working ("Thinking…", "Working on it…", "Still working… (5 min)", "Done."), never what, so nothing of
+  the owner's side (approvals, pauses, their private talk with it) shows; edits stop after WhatsApp's ~15 minutes.
+  `_send` is the one caller of the bridge's send routes and asks `_may_send` first
+  (`scripts/archcheck.py` checks it); a refused send says why, like any app's refusal;
+- calls made while it was down (a restart, a deploy) are read from the bridge's store when it is back: the self chat,
+  the chats called in the last 24 hours and the 1:1 chats of the people with access (never all chats), only what came
+  after the last message it heard and within 24 hours, oldest first, each through the same checks as live (access at
+  that time, 1:1, the trigger, not handled before); a person's 24 hours count from their call.
 
 Linking: on the hub, the companion's Channels → WhatsApp → **Show a QR code** (scan it in WhatsApp → Settings → Linked
 devices → Link a device) or **Link with a code** (on the phone itself: type the number, then the 8-character code in

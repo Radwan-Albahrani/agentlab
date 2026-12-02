@@ -399,6 +399,20 @@ def channel_ref(channel: str) -> str:
     return str(ref(channel)) if ref else '#' + (t.channel_name(channel) or str(channel))
 
 
+def via(channel: str) -> str:
+    """Where a conversation is, as a case or a task's audit reads it: 'in a DM', 'in #name', 'in a channel', or the
+    transport's own words (optional `via`, '' for the default: WhatsApp names a person's 1:1 chat with the owner)."""
+    t = _on(channel)
+    own = getattr(t, 'via', None)
+    said = str(own(channel)) if own else ''
+    if said:
+        return said
+    if t.is_dm(channel):
+        return 'in a DM'
+    chan = t.channel_name(channel)
+    return f'in #{chan}' if chan else 'in a channel'
+
+
 def bot_in(channel: str) -> bool:
     """Can the bot read and post in this channel/group?"""
     return bool(_on(channel).bot_in(channel))
@@ -527,6 +541,19 @@ def update(
         return False
     t = _on(channel)
     return bool(_sent(t, t.update(channel, ts, text, md=md, note=note, buttons=buttons)))
+
+
+def end_line(channel: str, ts: str, text: str, note: str, waiting: bool) -> None:
+    """A turn's thinking line closes with its last word (update); a transport may say it its own way (optional
+    `end_line`: WhatsApp's status message in a person's chat). waiting: the turn ended waiting for the owner."""
+    if _paused(channel):
+        return
+    t = _on(channel)
+    own = getattr(t, 'end_line', None)
+    if own:
+        own(channel, ts, text, note, waiting)
+    else:
+        update(channel, ts, text, note=note)
 
 
 def note_only(channel: str, thread: str | None, line: str) -> str | None:

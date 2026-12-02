@@ -123,7 +123,7 @@ def _sync(task: Task) -> None:
     present = {x['ts'] for x in msgs}
     for msg in msgs:
         ts = msg['ts']
-        if (m['since'] and float(ts) <= float(m['since'])) or _skipped(msg):
+        if (m['since'] and float(ts) <= float(m['since'])) or _skipped(msg, task['channel']):
             continue
         c = m['copies'].get(ts)
         if msg['deleted']:  # deleted, its replies kept
@@ -132,11 +132,13 @@ def _sync(task: Task) -> None:
         elif c is None or COPY.is_(c['state'], 'failed'):
             if not _copy(task, m, here, there, msg, c):
                 break  # the app refuses: the rest wait for the next sync, so the copies keep the thread's order
-        elif not COPY.is_(c['state'], 'deleted') and _settled(c, _sig(msg)):
+        elif not COPY.is_(c['state'], 'deleted') and _settled(c, _sig(msg, task['channel'])):
             _edited(task, here, there, msg, c)
     with lock:
         m['total'] = sum(
-            1 for x in msgs if not (m['since'] and float(x['ts']) <= float(m['since'])) and not _skipped(x)
+            1
+            for x in msgs
+            if not (m['since'] and float(x['ts']) <= float(m['since'])) and not _skipped(x, task['channel'])
         )
     lines = _publish(task, msgs, there)
     summary.maybe(task, lines, there)
@@ -228,11 +230,13 @@ def clear(task: Task) -> None:
 def _publish(task: Task, msgs: list[ThreadMessage], there: str) -> list[LineRow]:
     """Keep the case in the database for the hub: the colleague's thread and, in a two-thread case, the owner's private
     thread with the companion; returns the colleague's thread."""
-    lines = [_line(task, task['channel'], there, msg) for msg in msgs if not _skipped(msg)]
+    lines = [_line(task, task['channel'], there, msg) for msg in msgs if not _skipped(msg, task['channel'])]
     private = _private_thread(task)
     # its replies, not its head (the "You ↔ Leafy about …" header the copy thread already explains)
     talk = [m for m in chat.replies(*private) or [] if m['ts'] != private[1]] if private else []
-    mine = [_line(task, private[0], f'You ↔ {NAME}', m, 'private') for m in talk if private and not _skipped(m)]
+    mine = [
+        _line(task, private[0], f'You ↔ {NAME}', m, 'private') for m in talk if private and not _skipped(m, private[0])
+    ]
     # an app that gives a thread's whole history (Slack) makes these the case's whole conversation, so rows that no
     # longer belong (an old copy's private rows, a head) go; Telegram's log is capped, so its older rows stay
     COMP.lines(lines + mine, whole=key_of(task) if chat.knows_deletions(task['channel']) else None)
@@ -252,8 +256,8 @@ def _private_thread(task: Task) -> tuple[str, str] | None:
 def _line(task: Task, ch: str, there: str, msg: ThreadMessage, side: LineSide = 'thread') -> LineRow:
     """The message as the hub's case shows it, read from the app: the colleague's thread (the same conversation as the
     copy thread), or the owner's private thread with the companion in `ch`."""
-    sm = _slack()
-    name, avatar = sm.who(_native(msg)) if sm else (_who(msg), chat.avatar(msg['user']) if msg['user'] else '')
+    sm = _slack(ch)
+    name, avatar = sm.who(_native(msg)) if sm else (_who(msg, ch), chat.avatar(msg['user']) if msg['user'] else '')
     kind: LineKind = (
         'companion' if msg['me'] else 'app' if msg['bot'] else 'owner' if is_owner(msg['user']) else 'person'
     )
@@ -319,9 +323,10 @@ def _where(task: Task) -> str:
     return f'#{name}' if name else (f'DM with {NAME}' if chat.is_dm(ch) else 'a private conversation')
 
 
-def _slack() -> ModuleType | None:
-    """The Slack copies (slack_mirror.py) on Slack, else None: the Markdown copies below."""
-    if chat.slack_module() is None:
+def _slack(where: str) -> ModuleType | None:
+    """The Slack copies (slack_mirror.py) for a case in a Slack conversation `where`, else None: the Markdown copies
+    below (a companion on Slack and WhatsApp mirrors a WhatsApp case as Markdown)."""
+    if chat.slack_module(where) is None:
         return None
     from . import slack_mirror  # noqa: PLC0415  (Slack only: it imports the Slack transport)
 
@@ -333,24 +338,24 @@ def _native(msg: ThreadMessage) -> Json:
     return msg['native']
 
 
-def _skipped(msg: ThreadMessage) -> bool:
-    """The app's notices (someone joined or left): nobody's words, never copied."""
-    sm = _slack()
+def _skipped(msg: ThreadMessage, where: str) -> bool:
+    """The app's notices (someone joined or left): nobody's words, never copied. where: the message's conversation."""
+    sm = _slack(where)
     return sm.skipped(_native(msg)) if sm else msg['notice']
 
 
-def _sig(msg: ThreadMessage) -> str:
+def _sig(msg: ThreadMessage, where: str) -> str:
     """What the message says, as its copy shows it (and its files). A change is an edit."""
-    sm = _slack()
+    sm = _slack(where)
     if sm:
         return str(sm.sig(_native(msg)))
     said = [msg['raw_text'], [f.get('id') or f.get('name') for f in msg['files']]]
     return hashlib.sha1(json.dumps(said, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
-def _who(msg: ThreadMessage) -> str:
+def _who(msg: ThreadMessage, where: str) -> str:
     """Whoever wrote the message: a person, the companion, or another app."""
-    sm = _slack()
+    sm = _slack(where)
     if sm:
         return str(sm.who(_native(msg))[0])
     return NAME if msg['me'] else msg['name'] or 'An app'
@@ -360,7 +365,9 @@ def _md(task: Task, there: str, msg: ThreadMessage, mark: str = '') -> str:
     """A copy as Markdown: who, where (a link to the message), when, an edit mark; then the words, mentions as names."""
     link = chat.link(task['channel'], msg['ts'])
     place = f'[{there}]({link})' if link else there
-    line = f'**{_who(msg)}**  ·  {place}  ·  {say(chat.sent_at(msg), "stamp")}' + (f'  ·  _{mark}_' if mark else '')
+    line = f'**{_who(msg, task["channel"])}**  ·  {place}  ·  {say(chat.sent_at(msg), "stamp")}' + (
+        f'  ·  _{mark}_' if mark else ''
+    )
     words = chat.readable(msg['raw_text']).strip()
     return line + ('\n' + quote(words) if words else '')
 
@@ -372,9 +379,9 @@ def _missed(files: list[Attachment]) -> str:
     return f':paperclip: _{said}_' if said else ''
 
 
-def _summary(name: str, msg: ThreadMessage) -> str:
+def _summary(name: str, msg: ThreadMessage, where: str) -> str:
     """Notification text: 'Salah: the first sentence'."""
-    sm = _slack()
+    sm = _slack(where)
     if sm:
         return str(sm.summary(name, _native(msg)))
     words = first_sentence(chat.readable(msg['raw_text']), 150)
@@ -390,12 +397,13 @@ def _post(
     if not _may_post(task):
         log('mirror held: too many copies lately in', key_of(task))
         raise RuntimeError(f'held: over {RUNAWAY_POSTS} copies in {RUNAWAY_WINDOW // 60} min')
-    name = _who(msg)
-    sm = _slack()
+    ch = task['channel']
+    name = _who(msg, ch)
+    sm = _slack(ch)
     if sm:
         native = _native(msg)
         blocks = [sm.head(task, there, native, mark), *sm.body(native)]
-        return str(sm.post(here, _summary(name, msg), blocks, sm.plain_body(native), files))
+        return str(sm.post(here, _summary(name, msg, ch), blocks, sm.plain_body(native), files))
     md = _md(task, there, msg, mark)
     ready = [a for a in files if ATTACHMENT.is_(a['state'], 'ready')]
     if ready:
@@ -413,7 +421,7 @@ def _post(
                 a['state'] = ATTACHMENT.to(a['state'], 'sent')
             return ts or ''
     note = _missed(files) or None
-    return chat.must(chat.post(here[0], here[1], _summary(name, msg), md=md, note=note), 'the copy')
+    return chat.must(chat.post(here[0], here[1], _summary(name, msg, task['channel']), md=md, note=note), 'the copy')
 
 
 def _folder(task: Task) -> str:
@@ -422,7 +430,7 @@ def _folder(task: Task) -> str:
 
 def _copy(task: Task, m: Mirror, here: tuple[str, str], there: str, msg: ThreadMessage, c: Copy | None) -> bool:
     """A message not copied yet (or whose copy failed): copy it. False when the app refused it."""
-    name = _who(msg)
+    name = _who(msg, task['channel'])
     files = attachments.fetched(msg['files'], _folder(task))
     outcome: CopyState = 'copied'
     ts = note = ''
@@ -436,7 +444,7 @@ def _copy(task: Task, m: Mirror, here: tuple[str, str], there: str, msg: ThreadM
             'who': name,
             'copy': ts,
             'state': COPY.to(c['state'], outcome) if c else COPY.first(outcome),
-            'sig': _sig(msg),
+            'sig': _sig(msg, task['channel']),
             'files': files,
             'note': note,
         }
@@ -448,22 +456,25 @@ def _edited(task: Task, here: tuple[str, str], there: str, msg: ThreadMessage, c
     it: a person's edit, not an app's update). It is posted again only when it can't be changed: its files changed,
     Slack never said where it landed, or the app says the copy is gone. Any other refusal (rate limits, a busy app)
     leaves the signature old, so a later sync tries in place again: an edit never becomes a second copy."""
-    name = _who(msg)
+    ch = task['channel']
+    name = _who(msg, ch)
     mark = 'edited' if msg['edited'] else ''
     same_files = [f.get('name') for f in msg['files']] == [a['name'] for a in c['files']]
     files = c['files'] if same_files else attachments.fetched(msg['files'], _folder(task))
     ts = c['copy'] if same_files else ''
     if ts:
         try:
-            sm = _slack()
+            sm = _slack(ch)
             if sm:
                 native = _native(msg)
                 head = sm.head(task, there, native, mark)
-                sm.update(here, ts, _summary(name, msg), [head, *sm.body(native)], [head, *sm.plain_body(native)])
+                sm.update(here, ts, _summary(name, msg, ch), [head, *sm.body(native)], [head, *sm.plain_body(native)])
             elif c['files']:
                 chat.update_caption(here[0], ts, _md(task, there, msg, mark))
             else:
-                chat.must(chat.update(here[0], ts, _summary(name, msg)[:3000], md=_md(task, there, msg, mark)), 'it')
+                chat.must(
+                    chat.update(here[0], ts, _summary(name, msg, ch)[:3000], md=_md(task, there, msg, mark)), 'it'
+                )
         except Exception as e:
             if not chat.gone(here[0], str(e)):
                 log('mirror edit refused, trying again later:', str(e)[:160])
@@ -477,14 +488,16 @@ def _edited(task: Task, here: tuple[str, str], there: str, msg: ThreadMessage, c
             log('mirror edit not copied:', e)
             return  # the signature stays old: the next sync tries again
     with lock:
-        c.update({'copy': ts or c['copy'], 'state': COPY.to(c['state'], 'edited'), 'sig': _sig(msg), 'files': files})
+        c.update(
+            {'copy': ts or c['copy'], 'state': COPY.to(c['state'], 'edited'), 'sig': _sig(msg, ch), 'files': files}
+        )
 
 
 def _deleted(here: tuple[str, str], c: Copy) -> None:
     """The message is gone: its copy says so (or, never copied, it is just marked)."""
     if COPY.is_(c['state'], 'copied', 'edited'):
         try:
-            sm = _slack()
+            sm = _slack(here[0])
             if sm:
                 sm.gone(here, c['copy'], c['who'])
             else:

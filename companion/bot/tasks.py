@@ -143,7 +143,7 @@ def start(
         via = via or f'in {elsewhere[0]}'
     how = audit(
         guest or owner,
-        via or ('in a DM' if dm else f'in #{chan}' if chan else 'in a channel'),
+        via or chat.via(channel),
         owner if approved else None,
     )
     task = new_task(
@@ -454,7 +454,7 @@ def _close_line(task: Task, end: str) -> None:
             end,
         ]
         line = ':seedling: ' + ' · '.join(b for b in bits if b)
-        set_line(task, no_emoji(line), line)
+        chat.end_line(shown['ch'], shown['ts'], no_emoji(line), line, bool(ledger.pending(task)))
     task['line'] = None
 
 
@@ -706,7 +706,7 @@ def tick(task: Task) -> None:
         if not task.get('line'):
             task['line'] = post_line(*where(task), THINKING)
         line = working_line(task, s, now)
-        if line != task['last_status'] and now - task['last_status_at'] >= STATUS_EVERY:
+        if task['line'] and line != task['last_status'] and now - task['last_status_at'] >= STATUS_EVERY:
             set_line(task, 'thinking…', line)
             task.update({'last_status': line, 'last_status_at': now})
         return

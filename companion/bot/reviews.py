@@ -237,7 +237,7 @@ def from_slack(
     log(f'{channel} {trigger_ts}:', 'review' if wanted else 'task', '-', r['why'])
     if not wanted:
         return False
-    via = via or ('in a DM' if chat.is_dm(channel) else f'in #{chat.channel_name(channel)}')
+    via = via or chat.via(channel)
     if thread_ts == trigger_ts:  # a new top-level message: the app may open a thread for it (Telegram: a topic)
         title = f'Review {_short(f"{prs[0][0]}#{prs[0][1]}")}' if prs else f'Review stack {stacks[0][0]}#{stacks[0][1]}'
         thread_ts = chat.thread_for(channel, trigger_ts, title)

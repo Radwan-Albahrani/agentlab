@@ -384,12 +384,14 @@ def chat_transports(repo: Path) -> set[str]:
 
 
 WHATSAPP = 'companion/bot/whatsapp.py'
+# the only edits: its own messages in the self chat, a file's caption there, and a person's status message
+EDITORS = ('update', 'update_caption', '_set_status')
 
 
 def whatsapp_sends(repo: Path) -> list[str]:
     """In the WhatsApp transport, _send is the one function that calls GOWA's send and change routes, and it asks
     _may_send first: every other _call names a read route of ENDPOINTS, _send's route is its parameter, and only
-    _call and _static (a GET of GOWA's files) make requests (_http)."""
+    _call and _static (a GET of GOWA's files) make requests (_http); only EDITORS send the edit route."""
     tree = ast.parse((repo / WHATSAPP).read_bytes())
     endpoints = {r for _m, r in ast.literal_eval(assigned(repo, WHATSAPP, 'ENDPOINTS').args[0])}
     reads = {r for r in endpoints if not r.startswith(('/send/', '/message/')) or r.endswith('/download')}
@@ -408,6 +410,9 @@ def whatsapp_sends(repo: Path) -> list[str]:
                 problems.append(
                     f'{WHATSAPP}:{call.lineno} {fn.name} requests GOWA itself: only _call (and _static) may'
                 )
+            edits = isinstance(first, ast.Constant) and first.value == '/message/{id}/update'
+            if call.func.id == '_send' and edits and fn.name not in EDITORS:
+                problems.append(f'{WHATSAPP}:{call.lineno} {fn.name} edits a message: only {", ".join(EDITORS)} may')
             if call.func.id != '_call':
                 continue
             if fn.name == '_send':

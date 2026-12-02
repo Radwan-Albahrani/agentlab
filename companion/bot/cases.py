@@ -157,9 +157,8 @@ def in_thread(task: Task, msg: Message) -> None:
 
 def open_late(task: Task, by: str, text: str) -> None:
     """A colleague talks in a task started without a case (a review they asked for): a shared case, from now on."""
-    chan = chat.channel_name(task['channel'])
     machine.set_party(task, 'colleague', by)
-    threads = _open_threads(task, text, f'in #{chan}' if chan else 'in a DM', None)
+    threads = _open_threads(task, text, chat.via(task['channel']), None)
     if threads:
         machine.open_case(task, 'own', private=threads[1], copy=threads[0], mode='shared')
         mirror.begin(task)
@@ -349,11 +348,15 @@ def next_in_line(task: Task) -> Queued | None:
 
 
 def deliver(task: Task, it: Item) -> None:
-    """A ledger message for the colleague: into their thread at once, with its ready files (attachments.py)."""
-    if it['text'] and not chat.post(
-        task['channel'], task['thread_ts'], first_sentence(no_emoji(it['text']), 200), md=it['text']
-    ):
-        ledger.move(task, it, 'failed', note=f'{chat.APP} did not take the message')
+    """A ledger message for the colleague: into their thread at once, with its ready files (attachments.py). Refused
+    (WhatsApp: their chat's window closed), it goes to the owner instead, with why."""
+    title = first_sentence(no_emoji(it['text']), 200)
+    if it['text'] and not chat.post(task['channel'], task['thread_ts'], title, md=it['text']):
+        why = chat.last_error() or f'{chat.APP} did not take the message'
+        ch, tts = owner_place(task)
+        if (ch, tts) != (task['channel'], task['thread_ts']):
+            chat.post(ch, tts, title, md=it['text'], note=f':no_entry: Not sent to {who(task)}: {why}')
+        ledger.move(task, it, 'failed', note=why)
         return
     if attachments.ready(it):
         attachments.upload(it, [(task['channel'], task['thread_ts'])])

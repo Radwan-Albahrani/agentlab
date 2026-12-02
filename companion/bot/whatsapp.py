@@ -10,7 +10,9 @@ The rule this module owns: the account is the owner's, so what it writes reads a
 - It writes only in the owner's self chat ("Message yourself"), or in a chat where the owner called it within
   CALL_WINDOW: by starting a message with the trigger word (/leafy), or by quoting one of its messages; or in the 1:1
   chat of a person with access, within CALL_WINDOW of their last call and while they still have it. Never anywhere
-  else, never to start a chat, never in bulk (paced, at most fmt.MESSAGES messages per answer).
+  else, never to start a chat, never in bulk (paced, at most fmt.MESSAGES messages per answer). A person's call gets
+  only 👀 and one status message edited in neutral words (_status_message) before its answer: no edits elsewhere.
+  The owner's /allow or /deny in a 1:1 chat gets ✅ and one line there (they said it openly), for COMMAND_REPLY.
 - _send is the only caller of GOWA's send and change routes, and asks _may_send first; _call refuses any route not in
   ENDPOINTS. Every message starts with the companion's name (fmt.signature), so people see who writes.
 Ids: a chat is its JID; ts are minted here (WhatsApp's message ids are not numbers) and mapped to (chat, message id);
@@ -76,6 +78,10 @@ BASE = 'http://whatsapp:3000'  # GOWA, on the companion stack's private network
 DEVICE = ID  # GOWA serves several devices: this companion's is named after it
 PORT = 8791  # the webhook GOWA posts to (http://companion:8791/whatsapp)
 CALL_WINDOW = 24 * 3600  # a call opens its chat for a day; each new call there renews it
+# a person's status message: edited at most this often, and only while WhatsApp still lets it be edited (~15 min)
+STATUS_GAP, STATUS_EDITABLE = 45, 14 * 60
+DONE = 'Done.'
+COMMAND_REPLY = 60  # the owner's /allow or /deny in a 1:1 chat opens it this long, for its answer there
 STATUS_EVERY = 30  # seconds between reads of the link's state
 RECONNECT = 60  # a bridge that just started has this long to restore a linked session before it counts as unlinked
 LINK_FOR, LINK_POLL = 300, 2  # a hub ask to link shows its QR or code this long; checked this often
@@ -113,7 +119,8 @@ _send_lock = threading.Lock()  # held from a send until its message id is record
 # owner, owner_lid: the linked account; calls: {chat: when the owner last called it there}; guests: {1:1 chat: {who,
 # at}}: when the person with access there last called it; last: the newest ts minted;
 # hold: what WhatsApp did to the account {state: logged_out | locked | banned, code, reason, until}; timelock: {until}
-# heard: the newest message time GOWA told it of (a replay starts there); names: {JID: the name WhatsApp showed}
+# heard: the newest message time GOWA told it of (a replay starts there); names: {JID: the name WhatsApp showed};
+# commands: {1:1 chat: when the owner last sent /allow or /deny there} (missing in state kept before it)
 _meta: Json = {
     'owner': '',
     'owner_lid': '',
@@ -124,6 +131,7 @@ _meta: Json = {
     'timelock': {},
     'names': {},
     'heard': 0.0,
+    'commands': {},
 }
 # up_since: when the bridge started answering (again)
 _status: Json = {'ok_at': 0.0, 'up_since': 0.0, 'connected': False, 'logged_in': False, 'error': ''}
@@ -374,7 +382,7 @@ def _linked(owner: str) -> None:
         if owner != _meta['owner']:
             if _meta['owner']:
                 log('whatsapp: linked to another number; the chats it was called in are forgotten')
-            _meta.update(owner=owner, owner_lid='', calls={}, guests={})
+            _meta.update(owner=owner, owner_lid='', calls={}, guests={}, commands={})
             learn_owner('whatsapp', owner)
         if _meta['hold'].get('state') in ('logged_out', 'locked'):
             _meta['hold'] = {}
@@ -693,13 +701,13 @@ def _caption_of(p: Json) -> str:
     return ''
 
 
-def _on_message(p: Json) -> Callable[[], None] | None:
+def _on_message(p: Json, at: float | None = None) -> Callable[[], None] | None:
     """A message -> the job handing it on, only when it is a call: the owner's own (is_from_me), in a person's or a
     group's chat, not one it sent, and in the self chat, starting with the trigger, or quoting one of its messages; or
     a guest's (_guest_call). The owner's /allow and /deny in a 1:1 chat are done here and are no call. Anything else is
-    dropped here, unrecorded."""
+    dropped here, unrecorded. at: when it was written (a replay's; else now)."""
     if p.get('is_from_me') is not True:
-        return _guest_call(p)
+        return _guest_call(p, at)
     chat_, wid = _chat_of(p), str(p.get('id') or '')
     if not chat_ or not wid:
         return None
@@ -716,14 +724,14 @@ def _on_message(p: Json) -> Callable[[], None] | None:
     if command:
         with _lock:
             _remember(_seen, wid)
-        return (lambda: _command(chat_, command[1].lower())) if _person_chat(chat_) or own else None
+        return (lambda: _command(chat_, command[1].lower(), wid)) if _person_chat(chat_) or own else None
     follow = bool(quoted) and quoted in _sent and (chat_, quoted) in _ts
     if not (own or trigger or follow):
         return None
     if p.get('from_name'):
         with _lock:
             _meta['names'][str(_meta['owner'])] = str(p['from_name'])
-    msg = _record(chat_, wid, quoted, raw, _files_of(p, chat_, wid), own, trigger or follow)
+    msg = _record(chat_, wid, quoted, raw, _files_of(p, chat_, wid), own, trigger or follow, at=at)
     return lambda: _deliver(msg)
 
 
@@ -732,9 +740,10 @@ def _person_chat(chat_: str) -> bool:
     return chat_.endswith(('@s.whatsapp.net', '@lid')) and chat_ not in _self_chats()
 
 
-def _guest_call(p: Json) -> Callable[[], None] | None:
+def _guest_call(p: Json, at: float | None = None) -> Callable[[], None] | None:
     """Someone else's message is a call only in their 1:1 chat with the owner, from them, while they have access, and
-    starting with the trigger word; then it runs as their request (routing: has_access). Never in a group."""
+    starting with the trigger word; then it runs as their request (routing: has_access). Never in a group. at: when
+    they called (a replay's; else now), the start of their chat's CALL_WINDOW."""
     chat_, wid = str(p.get('chat_id') or ''), str(p.get('id') or '')
     if not _meta['owner'] or not wid or not _person_chat(chat_) or p.get('chat_lid') in _self_chats():
         return None
@@ -742,33 +751,43 @@ def _guest_call(p: Json) -> Callable[[], None] | None:
     sender = {c for c in (_bare(str(p.get('from') or '')), str(p.get('from_lid') or '')) if c}
     who = next((c for c in sorted(them) if c in sender and has_access(c) and c not in _self_chats()), '')
     raw = str(p.get('body') or '') or _caption_of(p)
-    if not who or not _triggered(raw) or wid in _seen or raw.startswith(fmt.signature(NAME)):
+    if not who or not _triggered(raw) or wid in _seen or wid in _sent or raw.startswith(fmt.signature(NAME)):
         return None
     with _lock:
-        if p.get('from_name'):
-            _meta['names'][who] = str(p['from_name'])
-        _meta['guests'][chat_] = {'who': who, 'at': time.time()}
+        # GOWA's sender_display_name is the name the owner saved for them, else their own (from_name)
+        shown = p.get('sender_display_name') or p.get('from_name')
+        if shown:
+            _meta['names'][who] = str(shown)
+        last = float((_meta['guests'].get(chat_) or {}).get('at') or 0)
+        _meta['guests'][chat_] = {'who': who, 'at': max(last, time.time() if at is None else at)}
         _dirty.add('meta')
-    msg = _record(chat_, wid, '', raw, _files_of(p, chat_, wid), False, True, who)
+    msg = _record(chat_, wid, '', raw, _files_of(p, chat_, wid), False, True, who, at)
     return lambda: _deliver(msg)
 
 
 COMMAND = re.compile(r'/(allow|deny|remove)', re.I)  # the owner's, after the trigger word: "/leafy /allow"
 
 
-def _command(chat_: str, verb: str) -> None:
-    """The owner's /allow or /deny (/remove) in a 1:1 chat: give that person access, or take it back. Said only in the
-    self chat: nothing shows in their chat beyond the owner's own command."""
+def _command(chat_: str, verb: str, wid: str) -> None:
+    """The owner's /allow or /deny (/remove) in a 1:1 chat: give that person access, or take it back. Answered there
+    (✅ on the command and one line: the owner said it openly) and in the self chat, the owner's log of who has it."""
     if chat_ in _self_chats():
-        line = f'Send `{_trigger()} /{verb}` in your chat with the person, not here.'
-    elif verb == 'allow':
+        _post(dm_owner(), None, fmt.render(f'Send `{_trigger()} /{verb}` in your chat with the person, not here.'))
+        return
+    word = _trigger()
+    if verb == 'allow':
         _learn_name(chat_)
         changed = give_access(chat_, True)
         line = (
             f'**{_who(chat_)}** can call me now: in your chat with them, a message of theirs that starts with '
-            f'`{_trigger()}`. Anything sensitive waits for your OK. To undo: `{_trigger()} /deny` there.'
+            f'`{word}`. Anything sensitive waits for your OK. To undo: `{word} /deny` there.'
             if changed
             else f'**{_who(chat_)}** could call me already.'
+        )
+        there = (
+            f'{name(chat_)} can now call me here: start a message with {word}.'
+            if changed
+            else f'{name(chat_)} could already call me here: a message that starts with {word}.'
         )
     else:
         changed = give_access(chat_, False)
@@ -776,7 +795,13 @@ def _command(chat_: str, verb: str) -> None:
             _meta['guests'].pop(chat_, None)  # their chat closes at once
             _dirty.add('meta')
         line = f'**{_who(chat_)}** can no longer call me.' if changed else f'**{_who(chat_)}** had no access.'
+        there = f"Access removed: I won't answer {word} here any more." if changed else 'There was no access to remove.'
+    with _lock:
+        _meta.setdefault('commands', {})[chat_] = time.time()  # opens the chat for this answer alone (_may_send)
+        _dirty.add('meta')
     _flush(force=True)
+    _send('/message/{id}/reaction', chat_, {'phone': chat_, 'emoji': EMOJI['white_check_mark']}, msg=wid)
+    _post(chat_, None, fmt.render(there))
     _post(dm_owner(), None, fmt.render(line))
 
 
@@ -800,10 +825,18 @@ def _learn_name(chat_: str) -> None:
 
 
 def _record(
-    chat_: str, wid: str, quoted: str, raw: str, files: list[Json], own: bool, mentioned: bool, user: str = ''
+    chat_: str,
+    wid: str,
+    quoted: str,
+    raw: str,
+    files: list[Json],
+    own: bool,
+    mentioned: bool,
+    user: str = '',
+    at: float | None = None,
 ) -> Message:
     """Log a call (the owner's, or `user`'s: a person with access), open its chat for CALL_WINDOW (the owner's calls;
-    a guest's open it in _guest_call), and make it the chat Message."""
+    a guest's open it in _guest_call), and make it the chat Message. at: when it was made (a replay's; else now)."""
     root = _ts.get((chat_, quoted)) if quoted else None
     root_entry = _entry(chat_, root) if root else None
     thread = (root_entry.get('thread') or root) if root_entry else None
@@ -814,7 +847,8 @@ def _record(
             _meta['calls'][chat_] = time.time()
             _dirty.add('meta')
     entry = {'ts': ts, 'id': wid, 'thread': thread or '', 'user': by, 'name': name(by), 'me': False}
-    _log_add(chat_, {**entry, 'text': raw, 'at': time.time(), 'files': files, 'mentioned': mentioned})
+    when = time.time() if at is None else at
+    _log_add(chat_, {**entry, 'text': raw, 'at': when, 'files': files, 'mentioned': mentioned})
     _flush(force=True)
     _changed(chat_, thread or ts)
     return {
@@ -877,32 +911,42 @@ def _on_account(kind: str, p: Json) -> None:
     COMP.event('failed', title, detail=reason or json.dumps(p)[:300], ok=False)
 
 
+def _guest_chats() -> list[str]:
+    """The 1:1 chats of the people with access now."""
+    return [c for c in access_list() if _person_chat(c)]
+
+
 def replay(channel: str) -> None:
-    """Hand on the owner's calls in this chat that GOWA's webhook didn't deliver (it gives up after 5 tries): GOWA's
-    store has them. Only what came after the newest message it heard of (nothing before it ever heard one), within
-    CALL_WINDOW; those already handed on are skipped."""
+    """Hand on the calls in this chat that GOWA's webhook didn't deliver (the companion was down, or GOWA gave up after
+    5 tries): GOWA's store has them. The owner's, and in the chat of a person with access theirs too, each through the
+    live checks. Only what came after the newest message it heard of anywhere (nothing before it ever heard one),
+    within CALL_WINDOW, oldest first; those already handed on are skipped."""
     heard = float(_meta.get('heard') or 0)
     if not heard:
         return
     since = max(heard, time.time() - CALL_WINDOW)
+    guests = channel in _guest_chats()
+    query = {'limit': 50} if guests else {'limit': 50, 'is_from_me': 'true'}
     try:
-        got = _call('GET', '/chat/{chat}/messages', query={'limit': 50, 'is_from_me': 'true'}, chat=channel)
+        got = _call('GET', '/chat/{chat}/messages', query=query, chat=channel)
     except WhatsAppError as e:
         log('whatsapp: could not replay', channel, e)
         return
-    for m in sorted(got.get('data') or [], key=lambda m: str(m.get('timestamp') or '')):
-        if _until(m.get('timestamp')) <= since:
+    for m in sorted(got.get('data') or [], key=lambda m: _until(m.get('timestamp'))):
+        at, mine = _until(m.get('timestamp')), m.get('is_from_me') is True
+        if at <= since or not (mine or guests):
             continue
-        payload = {'id': m.get('id'), 'chat_id': channel, 'from': m.get('sender_jid'), 'is_from_me': True}
-        job = _on_message({**payload, 'body': m.get('content') or ''})
+        payload = {'id': m.get('id'), 'chat_id': channel, 'from': m.get('sender_jid'), 'is_from_me': mine}
+        payload |= {'body': m.get('content') or '', 'sender_display_name': m.get('sender_display_name') or ''}
+        job = _on_message(payload, at)
         if job:
             job()
 
 
 def _catch_up() -> None:
-    """Replay the self chat and every chat called within CALL_WINDOW."""
+    """Replay the self chat, every chat called within CALL_WINDOW and the chats of the people with access."""
     called = [c for c, at in _meta['calls'].items() if time.time() - float(at) < CALL_WINDOW]
-    for channel in [*_self_chats() - {_meta['owner_lid']}, *called]:
+    for channel in dict.fromkeys([*_self_chats() - {_meta['owner_lid']}, *called, *_guest_chats()]):
         replay(channel)
 
 
@@ -981,6 +1025,12 @@ def channel_name(channel: str) -> str:
     return str(_groups['names'].get(str(channel), ''))
 
 
+def via(channel: str) -> str:
+    """Where a person's 1:1 chat is, as the owner reads it: 'in your WhatsApp chat with Salah (+491700000002)'; ''
+    for any other."""
+    return f'in your {APP} chat with {_who(channel)}' if _person_chat(str(channel)) else ''
+
+
 def bot_in(channel: str) -> bool:
     return True  # the owner's account is in every chat the owner can call it from
 
@@ -1022,7 +1072,8 @@ def start_thread(
 def _may_send(chat_: str) -> str:
     """'' when the companion may write in `chat_`, else why not: the owner's self chat always, any other chat only
     within CALL_WINDOW of the owner calling it there, or a 1:1 chat within CALL_WINDOW of its person's call while
-    they still have access. The one rule on where the owner's account writes."""
+    they still have access, or within COMMAND_REPLY of the owner's /allow or /deny there. The one rule on where the
+    owner's account writes."""
     if chat_ in _self_chats():
         return ''
     if time.time() - float(_meta['calls'].get(chat_) or 0) < CALL_WINDOW:
@@ -1030,6 +1081,8 @@ def _may_send(chat_: str) -> str:
     guest = _meta['guests'].get(chat_) or {}
     if _person_chat(chat_) and time.time() - float(guest.get('at') or 0) < CALL_WINDOW and has_access(guest['who']):
         return ''
+    if _person_chat(chat_) and time.time() - float(_meta.get('commands', {}).get(chat_) or 0) < COMMAND_REPLY:
+        return ''  # the owner's /allow or /deny there, just now: its answer
     return f'not sent: on WhatsApp {NAME} writes only in a chat you called it from'
 
 
@@ -1130,6 +1183,7 @@ def post(
 ) -> str | None:
     """Returns the ts of its first message, or None. WhatsApp has no buttons: in the self chat they become one line
     pointing to the hub, elsewhere nothing. broadcast, note_below and previews mean nothing here."""
+    _status_done(str(channel), thread)
     body = fmt.render(md if md is not None else text, note)
     if buttons and channel in _self_chats():
         body += f'\n\n{HUB_LINE}'
@@ -1137,12 +1191,84 @@ def post(
 
 
 def note_only(channel: str, thread: str | None, line: str) -> str | None:
-    """A small line (thinking, progress): only in the self chat; elsewhere nothing, so the owner's account posts no
-    status chatter in front of other people."""
-    if channel not in _self_chats():
-        _failed.why = ''
-        return None
-    return _post(channel, thread, fmt.render('', line))
+    """A small line (thinking, progress): in the self chat as it is; for a call of a person with access, their one
+    status message (_status_message); elsewhere nothing, so the owner's account posts no status chatter in front of
+    others."""
+    if channel in _self_chats():
+        return _post(channel, thread, fmt.render('', line))
+    _failed.why = ''
+    return _status_message(channel, thread) if thread and _guest_entry(channel, thread) else None
+
+
+# A person's call gets 👀 and one status message, edited as the work goes on, in these words only: how long, never
+# what (no step, no file, nothing of the owner's side such as approvals or pauses), so it shows nothing of the owner
+# talking to the companion privately. It says DONE when the answer comes or the turn ends with nothing for the owner.
+
+
+def _guest_entry(chat_: str, ts: str) -> Json | None:
+    """The call `ts` in a 1:1 chat, when it is the call of the person with access there."""
+    e = _entry(chat_, ts)
+    who = (_meta['guests'].get(chat_) or {}).get('who')
+    return e if e and not e['me'] and _person_chat(chat_) and e['user'] == who else None
+
+
+def _status_word(since: float) -> str:
+    n = int((time.time() - since) // 60)
+    return 'Thinking…' if n < 1 else 'Working on it…' if n < 3 else f'Still working… ({n} min)'
+
+
+def _status_of(chat_: str, thread: str | None) -> Json | None:
+    """The status message of the call `thread` in this chat, if it has one."""
+    return next((e for e in _logs.get(chat_, []) if e.get('status') and e['thread'] == thread), None)
+
+
+def _status_message(chat_: str, thread: str) -> str | None:
+    """The ts of the call's status message, sent now if it has none yet (one per call)."""
+    e = _status_of(chat_, thread)
+    if e:
+        return str(e['ts'])
+    word = _status_word(time.time())
+    ts = _post(chat_, thread, word)
+    e = _entry(chat_, ts) if ts else None
+    if e:
+        with _lock:
+            e.update(status=True, word=word, shown=time.time())
+            _dirty.add(chat_)
+    return ts
+
+
+def _set_status(chat_: str, e: Json, word: str) -> None:
+    """Edit a status message to `word`: at most every STATUS_GAP s (DONE at once), and never once WhatsApp no longer
+    allows the edit or it said DONE."""
+    now = time.time()
+    if e.get('word') in (word, DONE) or (word != DONE and now - float(e['shown']) < STATUS_GAP):
+        return
+    if now - float(e['at']) < STATUS_EDITABLE:
+        message = fmt.signature(NAME) + word
+        if _send('/message/{id}/update', chat_, {'phone': chat_, 'message': message}, msg=e['id']) is None:
+            return
+        e['text'] = message
+    with _lock:
+        e.update(word=word, shown=now)
+        _dirty.add(chat_)
+
+
+def _status_done(chat_: str, thread: str | None) -> None:
+    """The answer to a call goes out: its status message says DONE first."""
+    e = _status_of(chat_, thread) if thread and _person_chat(chat_) else None
+    if e:
+        _set_status(chat_, e, DONE)
+
+
+def end_line(channel: str, ts: str, text: str, note: str, waiting: bool) -> None:
+    """A turn's thinking line closes: in the self chat as it says; a person's status message says DONE, unless the
+    turn waits for the owner (it then keeps saying how long, as if still working)."""
+    e = _entry(channel, ts)
+    if e is not None and e.get('status'):
+        if not waiting:
+            _set_status(channel, e, DONE)
+        return
+    update(channel, ts, text, note=note)
 
 
 def _own(channel: str, ts: str, where: str) -> Json | str:
@@ -1164,7 +1290,12 @@ def update(
     note: str | None = None,
     buttons: list[Button] | None = None,
 ) -> bool:
-    """Edit one of its own messages in the self chat (WhatsApp allows it for about 15 minutes)."""
+    """Edit one of its own messages in the self chat (WhatsApp allows it for about 15 minutes); a person's status
+    message only to say how long it has been working (_set_status), whatever the text."""
+    status = _entry(channel, ts)
+    if status is not None and status.get('status'):
+        _set_status(channel, status, _status_word(float(status['at'])))
+        return True
     e = _own(channel, ts, 'self chat')
     if isinstance(e, str):
         _failed.why = e
@@ -1181,11 +1312,12 @@ def update(
 
 
 def react(channel: str, ts: str, emoji: str, remove: bool = False) -> None:
-    """A reaction (Slack shortcode name) on a message of the self chat; elsewhere none, nobody else sees the owner's
-    account react to their own message."""
+    """A reaction (Slack shortcode name) on a message of the self chat, and 👀 on the call of a person with access (it
+    read it, never taken back); elsewhere none, nobody else sees the owner's account react to their own message."""
     e = _entry(channel, ts)
     sign = EMOJI.get(str(emoji).strip(':'), '')
-    if e is None or not sign or channel not in _self_chats():
+    seen = sign == EMOJI['eyes'] and not remove and _guest_entry(channel, ts) is not None  # it stays: it read it
+    if e is None or not sign or not (channel in _self_chats() or seen):
         return
     _send('/message/{id}/reaction', channel, {'phone': channel, 'emoji': '' if remove else sign}, msg=e['id'])
 
@@ -1230,6 +1362,7 @@ def upload(
     """Send the files, the comment as the first one's caption (a message before them when too long). Returns the ts of
     the message carrying the comment; raises when WhatsApp took nothing. `find` is moot: GOWA answers with the id."""
     first = None
+    _status_done(str(channel), thread)
     signed_comment = fmt.signature(NAME) + fmt.render(comment) if comment else ''
     caption = fmt.caption(signed_comment) if comment else None
     if comment and caption is None:
