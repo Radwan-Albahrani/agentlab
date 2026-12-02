@@ -18,6 +18,13 @@
     },
     "apps/agentctl": {
       "name": "@agentlab/agentctl",
+      "dependencies": {
+        "@agentlab/cluster": "workspace:*",
+        "@agentlab/contracts": "workspace:*",
+        "@agentlab/files": "workspace:*",
+        "@agentlab/queue": "workspace:*",
+        "xstate": "5.33.4",
+      },
     },
     "apps/companion": {
       "name": "@agentlab/companion",

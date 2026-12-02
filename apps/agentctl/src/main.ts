@@ -1,0 +1,620 @@
+// agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.
+import * as agents from './agents.ts';
+import * as apply from './apply.ts';
+import { HelpShown, ParseError, parse, type Args, type Command } from './args.ts';
+import * as backup from './backup.ts';
+import * as cloudflare from './cloudflare.ts';
+import * as companions from './companions.ts';
+import * as config from './config.ts';
+import * as convert from './convert.ts';
+import * as diskimages from './diskimages.ts';
+import * as doctor from './doctor.ts';
+import type { Check } from './health.ts';
+import * as hostagent from './hostagent.ts';
+import * as images from './images.ts';
+import * as init from './init.ts';
+import * as install from './install.ts';
+import * as lock from './lock.ts';
+import * as privileges from './privileges.ts';
+import * as secret from './secret.ts';
+import * as setup from './setup.ts';
+import * as sizing from './sizing.ts';
+import * as status from './status.ts';
+import * as update from './update.ts';
+import {
+  clock,
+  errorText,
+  Failed,
+  LOCK,
+  lockHolder,
+  NEEDS,
+  OK,
+  OUT,
+  Plan,
+  say,
+  warn,
+  type Json,
+  type Sleep,
+} from './util.ts';
+
+export type Result = Json; // a command's --json result
+
+const dryRun = { flag: '--dry-run', kind: 'flag' } as const;
+const yes = (help: string) => ({ flag: '--yes', kind: 'flag', help }) as const;
+
+export const CLI: Command = {
+  help: 'agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.',
+  opts: [
+    { flag: '--config', kind: 'value', help: `cluster.toml (default ${config.DEFAULT_PATH})` },
+    { flag: '--json', kind: 'flag', help: 'machine-readable output on stdout' },
+  ],
+  sub: {
+    setup: {
+      help: 'guided setup: asks a few questions, then installs and starts everything',
+      opts: [
+        { flag: '--reach', kind: 'value', choices: Object.keys(setup.REACH), help: 'how people reach the agents' },
+        { flag: '--no-pull', kind: 'flag', help: "don't fetch the latest agentlab first" },
+        { flag: '--pulled', kind: 'flag', hidden: true }, // the re-run after a pull
+        { flag: '--admin', kind: 'value', help: 'your email (the admin)' },
+        {
+          flag: '--domain',
+          kind: 'value',
+          help: 'the address of the agents (a machine name on your own network)',
+        },
+        { flag: '--hub-domain', kind: 'value', help: 'the address of the dashboard (cloudflare, tinyauth)' },
+        { flag: '--tinyauth-domain', kind: 'value', help: 'the address of the sign-in page (tinyauth)' },
+        { flag: '--people', kind: 'value', help: 'who gets agents: "sara@example.com=2, omar@example.com"' },
+        { flag: '--agents', kind: 'value', help: 'just me: your agents\' names, e.g. "work, personal"' },
+        { flag: '--allow-domains', kind: 'value', help: 'also let everyone at these email domains sign in' },
+        { flag: '--storage', kind: 'value', choices: ['shared', 'per-person'] },
+        { flag: '--android', kind: 'toggle' },
+        { flag: '--deploy', kind: 'value', choices: ['compose', 'coolify'] },
+        {
+          flag: '--network',
+          kind: 'value',
+          choices: ['private', 'public'],
+          help: 'cloudflare: private = only devices on the Cloudflare One (WARP) client; public = a sign-in page',
+        },
+        {
+          flag: '--https',
+          kind: 'toggle',
+          help: "cloudflare private: HTTPS with a Let's Encrypt certificate (default); --no-https keeps plain HTTP",
+        },
+        { flag: '--isolation', kind: 'value', choices: ['sysbox', 'unconfined'] },
+        { flag: '--name', kind: 'value', help: 'a short name for this cluster (default: the machine name)' },
+        yes('replace an existing cluster.toml with the new answers'),
+        { flag: '--config-only', kind: 'flag', help: 'write cluster.toml and stop' },
+      ],
+    },
+    secret: {
+      help: 'save a secret where agentlab reads it',
+      sub: {
+        set: {
+          help: 'save a secret from stdin (hidden prompt at a terminal)',
+          pos: [
+            {
+              name: 'name',
+              help: 'e.g. cloudflare-api, coolify, tailscale-authkey, companion/<name>/bot-token.txt',
+            },
+          ],
+        },
+        list: { help: 'the secrets this cluster uses and whether each is saved' },
+      },
+    },
+    init: { help: 'first command on a new server: agentctl on PATH, the agentlab group, a starter config' },
+    doctor: { help: 'check the host and the config; every problem comes with its fix' },
+    install: {
+      help: 'one-time host setup (Docker, Sysbox, cloudflared, Coolify, KVM, units)',
+      opts: [
+        { flag: '--only', kind: 'many', metavar: 'STEP', help: 'run only these steps (e.g. units firewall)' },
+        { flag: '--skip-images', kind: 'flag', help: 'do not build or pull images' },
+      ],
+    },
+    apply: {
+      help: 'render and deploy everything to match cluster.toml (idempotent)',
+      opts: [
+        { flag: '--dry-run', kind: 'flag', help: 'print the changes, make none' },
+        { flag: '--stack', kind: 'value', help: 'redeploy this stack even if its file did not change' },
+        { flag: '--build', kind: 'flag', help: 'rebuild (or re-pull) the images first' },
+        {
+          flag: '--force',
+          kind: 'flag',
+          help: 'redeploy every stack, even agents in the middle of a T3 turn',
+        },
+      ],
+    },
+    agent: {
+      help: 'add, remove or list agents',
+      sub: {
+        add: {
+          help: 'add an agent for one person',
+          pos: [{ name: 'id' }, { name: 'email' }],
+          opts: [
+            { flag: '--memory', kind: 'value', help: 'memory cap, e.g. 12g (default: [defaults] memory)' },
+            { flag: '--cpus', kind: 'value', help: 'CPU cap, e.g. 4 (default: [defaults] cpus)' },
+            dryRun,
+          ],
+        },
+        set: {
+          help: "change an agent's memory or CPUs ('default' drops the override)",
+          pos: [{ name: 'id' }],
+          opts: [{ flag: '--memory', kind: 'value' }, { flag: '--cpus', kind: 'value' }, dryRun],
+        },
+        remove: {
+          help: 'remove an agent (prints the plan; deleting data needs --yes)',
+          pos: [{ name: 'id' }],
+          opts: [
+            { flag: '--keep-data', kind: 'flag', help: "keep the agent's disk image" },
+            yes("confirm deleting the agent's data"),
+            dryRun,
+          ],
+        },
+        list: { help: 'every agent with its owner and limits' },
+        adopt: { help: 'mark an agent that already has AI sign-ins as onboarded', pos: [{ name: 'id' }] },
+      },
+    },
+    storage: {
+      help: 'disk sizes (per-person storage)',
+      sub: {
+        set: {
+          help: 'set person_size (a size or "auto") and host_reserve, then apply',
+          opts: [{ flag: '--person-size', kind: 'value' }, { flag: '--host-reserve', kind: 'value' }, dryRun],
+        },
+        convert: {
+          help: 'move an ext4 disk to btrfs (the background job apply starts; no need to run it)',
+          pos: [{ name: 'disk' }],
+          opts: [{ flag: '--start', kind: 'flag', help: 'start it as the background job, as apply does (a retry)' }],
+        },
+      },
+    },
+    disk: {
+      help: 'the disk images, and those no agent uses',
+      sub: {
+        list: { help: 'every disk image: its real size, last change and who uses it' },
+        peek: { help: "an unused disk's top folders, through a read-only mount", pos: [{ name: 'person' }] },
+        remove: {
+          help: 'delete (or --archive) a disk image no agent uses',
+          pos: [{ name: 'person' }],
+          opts: [
+            yes('confirm'),
+            dryRun,
+            { flag: '--archive', kind: 'maybe', metavar: 'DIR', help: 'move it into DIR (default <data>/archive)' },
+          ],
+        },
+      },
+    },
+    cloudflare: {
+      help: 'Cloudflare tunnel, DNS and Access',
+      sub: { setup: { help: 'create or update the tunnel, DNS records and the Access application', opts: [dryRun] } },
+    },
+    backup: {
+      help: 'backups of T3 chats, companion databases, queues and the config',
+      sub: {
+        run: { help: 'back up now (the host does this nightly)' },
+        list: { help: 'backups on this server' },
+        restore: {
+          help: "restore one agent's T3 databases from a backup",
+          pos: [{ name: 'date' }, { name: 'agent' }],
+          opts: [yes("confirm overwriting the agent's current chats")],
+        },
+      },
+    },
+    images: {
+      help: 'build or pull the agentlab images',
+      sub: {
+        build: {
+          help: 'build images from this repo',
+          pos: [
+            {
+              name: 'names',
+              nargs: '*',
+              metavar: 'NAME',
+              help: `any of: ${images.IMAGE_NAMES.join(' ')} (default: all needed)`,
+            },
+          ],
+        },
+        pull: { help: 'pull images from [images] registry', pos: [{ name: 'names', nargs: '*', metavar: 'NAME' }] },
+      },
+    },
+    companion: {
+      help: 'companions an agent creates for itself (the watcher runs these)',
+      sub: {
+        create: {
+          help: 'create a companion for an agent',
+          pos: [{ name: 'agent' }, { name: 'name' }],
+          opts: [
+            { flag: '--display-name', kind: 'value' },
+            {
+              flag: '--app',
+              kind: 'append',
+              choices: config.COMPANION_APPS,
+              help: 'a chat app it lives in, repeatable (the first is its home app; default: slack)',
+            },
+          ],
+        },
+        connect: {
+          help: 'add a chat app to a companion',
+          pos: [{ name: 'agent' }, { name: 'name' }, { name: 'app', choices: config.COMPANION_APPS }],
+        },
+        disconnect: {
+          help: 'take a chat app off a companion',
+          pos: [{ name: 'agent' }, { name: 'name' }, { name: 'app', choices: config.COMPANION_APPS }],
+        },
+        remove: {
+          help: 'remove an agent-created companion (its data is archived)',
+          pos: [
+            { name: 'agent', help: "the companion's agent ('-': whichever agent it belongs to)" },
+            { name: 'name' },
+          ],
+        },
+      },
+    },
+    update: {
+      help: 'pull agentlab, rebuild the images, apply; busy agents are waited for',
+      opts: [
+        { flag: '--scheduled', kind: 'flag', help: "run by the host's update schedule (recorded as such)" },
+        { flag: '--pulled', kind: 'flag', hidden: true }, // the re-run after a pull
+        {
+          flag: '--resume',
+          kind: 'flag',
+          help: "don't wait for busy agents: restart them now and resume their chats",
+        },
+      ],
+    },
+    'host-agent': {
+      help: 'the host agent ([host_agent]): T3 as root on the host, for admins',
+      sub: {
+        pair: {
+          help: 'a one-time T3 pairing link',
+          opts: [{ flag: '--label', kind: 'value', help: "the device's name in T3's list" }],
+        },
+      },
+    },
+    status: { help: 'agents, health, memory and disk at a glance' },
+    config: {
+      help: 'print the resolved config, or `config edit` to change it',
+      pos: [{ name: 'action', nargs: '?', choices: ['show', 'edit'], default: 'show' }],
+    },
+  },
+};
+
+export const CHANGES = new Set([
+  'apply',
+  'agent',
+  'storage',
+  'disk',
+  'companion',
+  'update',
+  'install',
+  'backup',
+  'cloudflare',
+]);
+export const LOCK_WAIT_S = 8 * 3600; // longer than any healthy change (an update waits up to wait_hours for idle agents)
+
+// Changes wait for each other (the hub, the nightly update and a person can all start one); reads never wait. A change
+// that waits past waitS fails, naming the holder, instead of queueing behind a stuck one forever.
+export async function oneAtATime(
+  args: Args,
+  argv: string[],
+  waitS: number = LOCK_WAIT_S,
+  sleep: Sleep = clock.sleep,
+  path: string = LOCK,
+): Promise<number | undefined> {
+  if (!CHANGES.has(args.cmd) || args.flag('dry_run') || ['list', 'adopt', 'convert'].includes(args.action)) {
+    return undefined;
+  }
+  const fd = lock.openLock(path);
+  if (fd === undefined) return undefined; // not root: the command itself will ask for sudo
+  const deadline = clock.monotonic() + waitS;
+  let said = false;
+  while (!lock.tryExclusive(fd)) {
+    const holder = lockHolder(path);
+    if (clock.monotonic() >= deadline) {
+      lock.close(fd);
+      throw new Failed(
+        `gave up after ${String(Number((waitS / 3600).toPrecision(6)))} h waiting for another agentctl change` +
+          (holder ? `: ${holder}` : '') +
+          '. If it is stuck, stop that process and run this again.',
+      );
+    }
+    if (!said) {
+      say(`waiting for another agentctl change to finish${holder ? ` (${holder})` : ''}…`);
+      said = true;
+    }
+    await sleep(5);
+  }
+  lock.record(fd, `${process.pid} ${argv.join(' ')}\n`);
+  lock.hold(fd);
+  return fd;
+}
+
+export class DoctorFailed extends Failed {
+  constructor(checks: Check[]) {
+    super(`${checks.filter((ch) => ch.severity === 'error').length} checks failed`);
+    this.result = { checks };
+  }
+}
+
+// Fast-forward the checkout and re-run on the new code; a failed pull is only a note.
+export function freshCodeThenRerun(argv: string[]): void {
+  let before: string;
+  let after: string;
+  try {
+    [before, after] = update.pull('main');
+  } catch (error) {
+    if (!(error instanceof Failed)) throw error;
+    warn(`not fetching the latest agentlab: ${error.message}`);
+    return;
+  }
+  if (before !== after) {
+    say(`agentlab ${before} -> ${after}; continuing with the new code`);
+    update.rerun(argv);
+  }
+}
+
+export async function runDoctor(cfg: config.Cluster): Promise<{ checks: Check[] }> {
+  const checks = await doctor.runAll(cfg);
+  if (!OUT.json) {
+    const marks = { ok: 'ok  ', info: 'note', warning: 'warn', error: 'FAIL' } as const;
+    for (const ch of checks) {
+      const fix = ch.fix ? `\n       fix: ${ch.fix}` : '';
+      process.stdout.write(`${marks[ch.severity]} ${ch.message}${fix}\n`);
+    }
+  }
+  if (checks.some((ch) => ch.severity === 'error')) throw new DoctorFailed(checks);
+  return { checks };
+}
+
+function need(args: Args, name: string): string {
+  const v = args.value(name);
+  if (v === null) throw new Failed(`missing ${name}`);
+  return v;
+}
+
+export async function dispatch(args: Args, argv: string[]): Promise<Result | undefined> {
+  const { cmd, action } = args;
+  const path = args.config;
+  const dry = args.flag('dry_run');
+  if (cmd === 'agent' && action === 'add') {
+    return {
+      ...(await agents.add(path, need(args, 'id'), need(args, 'email'), dry, args.value('memory'), args.value('cpus'))),
+    };
+  }
+  if (cmd === 'agent' && action === 'set') {
+    return { ...(await agents.setLimits(path, need(args, 'id'), args.value('memory'), args.value('cpus'), dry)) };
+  }
+  if (cmd === 'storage' && action === 'convert' && args.flag('start')) {
+    const disk = need(args, 'disk');
+    const launched = await convert.retry(config.load(path), disk, path);
+    if (!launched.started) throw new Failed(`the ${disk} disk conversion did not start: ${launched.why}`);
+    return { ...launched };
+  }
+  if (cmd === 'storage' && action === 'convert') {
+    await convert.job(config.load(path), need(args, 'disk'));
+    return undefined;
+  }
+  if (cmd === 'storage') {
+    return { ...(await sizing.setSizes(path, args.value('person_size'), args.value('host_reserve'), dry)) };
+  }
+  if (cmd === 'agent' && action === 'remove') {
+    return agents.remove(path, need(args, 'id'), args.flag('keep_data'), args.flag('yes'), dry);
+  }
+  if (cmd === 'companion' && action === 'create') {
+    const apps = args.list('app');
+    return companions.create(
+      path,
+      need(args, 'agent'),
+      need(args, 'name'),
+      args.value('display_name') ?? '',
+      apps.length ? apps : ['slack'],
+    );
+  }
+  if (cmd === 'companion' && (action === 'connect' || action === 'disconnect')) {
+    const change = action === 'connect' ? companions.connect : companions.disconnect;
+    return change(path, need(args, 'agent'), need(args, 'name'), need(args, 'app'));
+  }
+  if (cmd === 'companion') {
+    const name = need(args, 'name');
+    const agent = need(args, 'agent');
+    // the hub's remove: the companion's own agent
+    return companions.remove(path, agent === '-' ? companions.ownerOf(config.load(path), name) : agent, name);
+  }
+  if (cmd === 'init') return { ...(await init.init(path)) };
+  if (cmd === 'setup') {
+    if (!(args.flag('pulled') || args.flag('no_pull'))) freshCodeThenRerun(argv);
+    const flags: setup.Flags = {
+      reach: args.value('reach'),
+      admin: args.value('admin'),
+      domain: args.value('domain'),
+      hub_domain: args.value('hub_domain'),
+      tinyauth_domain: args.value('tinyauth_domain'),
+      people: args.value('people'),
+      agents: args.value('agents'),
+      allow_domains: args.value('allow_domains'),
+      storage: args.value('storage'),
+      android: args.toggle('android'),
+      deploy: args.value('deploy'),
+      isolation: args.value('isolation'),
+      name: args.value('name'),
+      network: args.value('network'),
+      https: args.toggle('https'),
+      yes: args.flag('yes'),
+      config_only: args.flag('config_only'),
+    };
+    return { ...(await setup.setup(path, flags)) };
+  }
+  if (cmd === 'config' && action === 'edit') return { ...init.edit(path) };
+  if (cmd === 'update' && !args.flag('pulled')) {
+    try {
+      config.load(path);
+    } catch (error) {
+      if (!(error instanceof Failed)) throw error;
+      freshCodeThenRerun(argv); // a config may use options only newer code knows: get that code first
+    }
+  }
+  const cfg = config.load(path);
+  if (cmd === 'doctor') return runDoctor(cfg);
+  if (cmd === 'disk' && action === 'list') return diskimages.show(cfg);
+  if (cmd === 'disk' && action === 'peek') return { ...(await diskimages.peek(cfg, need(args, 'person'))) };
+  if (cmd === 'disk') {
+    const given = args.value('archive');
+    const archive = given === null ? null : given || `${cfg.data}/${diskimages.ARCHIVE}`;
+    return { ...(await diskimages.remove(cfg, need(args, 'person'), args.flag('yes'), dry, archive)) };
+  }
+  if (cmd === 'install') {
+    const only = args.list('only');
+    return install.install(cfg, path, only.length ? only : null, args.flag('skip_images'));
+  }
+  if (cmd === 'apply') {
+    return {
+      ...(await apply.apply(cfg, path, dry, args.value('stack'), args.flag('build'), null, args.flag('force'))),
+    };
+  }
+  if (cmd === 'secret' && action === 'set') return secret.setSecret(cfg, need(args, 'name'));
+  if (cmd === 'secret') {
+    const rows = secret.listing(cfg);
+    if (!OUT.json) {
+      for (const r of rows) process.stdout.write(`${r.set ? 'set    ' : 'missing'} ${r.name}: ${r.about}\n`);
+    }
+    return { secrets: rows };
+  }
+  if (cmd === 'agent' && action === 'adopt') return agents.adopt(cfg, need(args, 'id'));
+  if (cmd === 'agent') return { agents: agents.listing(cfg) };
+  if (cmd === 'cloudflare') {
+    await cloudflare.setup(cfg, new Plan(dry), path);
+    return {};
+  }
+  if (cmd === 'backup') {
+    if (action === 'run') return { ...(await backup.runBackup(cfg, path)) };
+    if (action === 'list') return { backups: backup.listing(cfg) };
+    return backup.restore(cfg, need(args, 'date'), need(args, 'agent'), args.flag('yes'));
+  }
+  if (cmd === 'images') {
+    const names = args.list('names');
+    const known: readonly string[] = images.IMAGE_NAMES;
+    const unknown = [...new Set(names.filter((n) => !known.includes(n)))].sort();
+    if (unknown.length) {
+      throw new Failed(`unknown image ${unknown.join(', ')}: choose from ${images.IMAGE_NAMES.join(', ')}`);
+    }
+    const chosen = names.length ? (names as images.ImageName[]) : undefined;
+    if (action === 'build') await images.build(cfg, new Plan(false), chosen, true);
+    else await images.pull(cfg, new Plan(false), chosen);
+    return {};
+  }
+  if (cmd === 'update') {
+    return {
+      ...(await update.runUpdate(cfg, path, {
+        scheduled: args.flag('scheduled'),
+        pulled: args.flag('pulled'),
+        argv: argv.filter((a) => a !== '--pulled'),
+        resumeNow: args.flag('resume'),
+      })),
+    };
+  }
+  if (cmd === 'status') return { ...(await status.show(cfg)) };
+  if (cmd === 'host-agent') return hostagent.pair(cfg, args.value('label') ?? 'host agent');
+  if (cmd === 'config') {
+    if (!OUT.json) process.stdout.write(`${JSON.stringify(cfg, null, 2)}\n`);
+    return { config: cfg };
+  }
+  return {};
+}
+
+// Move global options to the front, so `--json` works anywhere on the command line.
+export function globalFirst(argv: string[]): string[] {
+  const front: string[] = [];
+  const rest: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] ?? '';
+    if (a === '--json' || a.startsWith('--config=')) front.push(a);
+    else if (a === '--config' && i + 1 < argv.length) front.push(a, argv[++i] ?? '');
+    else rest.push(a);
+  }
+  return [...front, ...rest];
+}
+
+export function parseArgs(argv: string[]): Args {
+  const args = parse(CLI, argv);
+  args.config = args.value('config') ?? config.DEFAULT_PATH;
+  args.json = args.flag('json');
+  if (args.cmd === 'config') args.action = args.value('action') ?? 'show';
+  return args;
+}
+
+export interface Report {
+  ok: boolean;
+  exit: number;
+  error: string;
+  result: Result;
+  changes: typeof OUT.changes;
+  messages: string[];
+  warnings: string[];
+}
+
+export async function main(given: string[] = process.argv.slice(2)): Promise<number> {
+  const argv = globalFirst(given);
+  let args: Args;
+  try {
+    args = parseArgs(argv);
+  } catch (error) {
+    if (error instanceof HelpShown) {
+      process.stdout.write(error.text);
+      return OK;
+    }
+    if (error instanceof ParseError) {
+      process.stderr.write(`${error.usage}\nagentctl: error: ${error.message}\n`);
+      return NEEDS; // argparse's exit code for a bad command line
+    }
+    throw error;
+  }
+  OUT.json = args.json;
+  let result: Result = {};
+  let code = OK;
+  let error = '';
+  try {
+    privileges.elevate(args, argv);
+    await oneAtATime(args, argv);
+    result = (await dispatch(args, argv)) ?? {};
+  } catch (e) {
+    if (!(e instanceof Failed)) throw e;
+    code = e.code;
+    error = e.message;
+    result = e.result;
+  }
+  if (OUT.json) {
+    const report: Report = {
+      ok: code === OK,
+      exit: code,
+      error,
+      result,
+      changes: OUT.changes,
+      messages: OUT.messages,
+      warnings: OUT.warnings,
+    };
+    process.stdout.write(`${JSON.stringify(report, null, 1)}\n`);
+  } else if (error) {
+    process.stderr.write(`${code === NEEDS ? 'needs action: ' : 'error: '}${error}\n`);
+  }
+  return code;
+}
+
+if (import.meta.main) {
+  let interrupted = false;
+  process.on('SIGINT', () => {
+    if (interrupted) process.exit(130);
+    interrupted = true;
+    if (OUT.json) {
+      process.stdout.write(
+        `${JSON.stringify({ ok: false, exit: 1, error: 'interrupted', result: {}, changes: OUT.changes, messages: OUT.messages, warnings: OUT.warnings }, null, 1)}\n`,
+      );
+    } else process.stderr.write('error: interrupted\n');
+    process.exit(1);
+  });
+  main().then(
+    (code) => process.exit(code),
+    (e: unknown) => {
+      process.stderr.write(`error: ${errorText(e)}\n${e instanceof Error ? (e.stack ?? '') : ''}\n`);
+      process.exit(1);
+    },
+  );
+}

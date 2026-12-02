@@ -1,0 +1,550 @@
+// Merge template changes into companion checkouts only when clean and conflict-free; git runs as the checkout's owner,
+// never root (reaching a checkout under the root-only data folder through a bind mount, reachable).
+//
+// The template is apps/companion with the workspace packages it imports under packages/, and a root package.json that
+// makes them one workspace: a checkout is self-contained, so `companion test <name>` runs inside the agent.
+import {
+  chmodSync,
+  cpSync,
+  lchownSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { withAgentFolder } from './agentfolder.ts';
+import type { Cluster, CompanionCfg } from './config.ts';
+import * as deploy from './deploy.ts';
+import * as render from './render.ts';
+import {
+  AGENT_UID,
+  clock,
+  isDir,
+  isObject,
+  isRoot,
+  loadObject,
+  REPO,
+  run,
+  say,
+  stamp,
+  str,
+  warn,
+  writeJson,
+  type Json,
+  type Plan,
+} from './util.ts';
+
+export type Outcome = 'up-to-date' | 'merged' | 'conflict' | 'skipped' | 'reverted' | 'would-update';
+
+// One companion's template update, as kept in <data>/state/companions-template.json.
+export interface Result {
+  template_from: string;
+  template_to: string;
+  result: Outcome;
+  detail: string;
+  files?: string; // conflict only, dropped before saving
+  asked_agent?: string;
+  at?: string;
+}
+
+export const BRANCH = 'template';
+export const APP = join(REPO, 'apps', 'companion');
+export const PREBUILT = join(REPO, 'dist', 'companion-template'); // the release build's copy, with its bun.lock
+// What of the template a checkout never gets
+export const IGNORED = new Set(['node_modules', '.git', 'dist', '__pycache__', '.pytest_cache', 'ruff.toml']);
+export const START_TIMEOUT_S = 300; // a changed lock means an install before the bot starts
+export const SETTLE_S = 20; // running this long after the restart without failing counts as started
+export const POLL_S = 3;
+export const AUTHOR = ['-c', 'user.name=agentlab', '-c', 'user.email=agentlab@localhost', '-c', 'commit.gpgsign=false'];
+
+function keep(src: string): boolean {
+  const name = basename(src);
+  return !IGNORED.has(name) && !name.endsWith('.pyc');
+}
+
+export function copyTree(src: string, dst: string): void {
+  cpSync(src, dst, { recursive: true, filter: keep, verbatimSymlinks: true });
+}
+
+// The @agentlab/* packages a package.json lists, and theirs, in the order found.
+function workspaceDeps(manifest: string, seen: Set<string> = new Set()): string[] {
+  let pkg: unknown;
+  try {
+    pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+  } catch {
+    return [];
+  }
+  const listed = isObject(pkg) && isObject(pkg['dependencies']) ? Object.keys(pkg['dependencies']) : [];
+  for (const dep of listed.filter((d) => d.startsWith('@agentlab/'))) {
+    const dir = dep.slice('@agentlab/'.length);
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    workspaceDeps(join(REPO, 'packages', dir, 'package.json'), seen);
+  }
+  return [...seen];
+}
+
+// The template tree in `dst`: the release's prebuilt copy, else assembled from apps/companion and its packages.
+export function writeTemplate(dst: string): void {
+  if (isDir(PREBUILT)) {
+    copyTree(PREBUILT, dst);
+    return;
+  }
+  copyTree(APP, dst);
+  for (const dir of workspaceDeps(join(APP, 'package.json')))
+    copyTree(join(REPO, 'packages', dir), join(dst, 'packages', dir));
+  const manifest = join(dst, 'package.json');
+  let pkg: Json = {};
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
+    if (isObject(parsed)) pkg = parsed;
+  } catch {
+    pkg = { name: '@agentlab/companion', private: true, type: 'module' };
+  }
+  writeFileSync(manifest, `${JSON.stringify({ ...pkg, workspaces: ['packages/*'] }, null, 2)}\n`);
+}
+
+export function statePath(cfg: Cluster): string {
+  return join(cfg.data, 'state', 'companions-template.json');
+}
+
+// git in one companion checkout as its owner; refuses a symlinked checkout or .git.
+export class Checkout {
+  readonly path: string;
+  readonly uid: number;
+
+  constructor(path: string) {
+    for (const p of [path, join(path, '.git')]) {
+      if (!lstatSync(p).isDirectory()) throw new NotPlain(`${p} is not a plain folder`);
+    }
+    this.path = path;
+    this.uid = lstatSync(path).uid;
+  }
+
+  asOwner(): string[] {
+    return isRoot() && this.uid !== 0
+      ? ['setpriv', `--reuid=${this.uid}`, `--regid=${this.uid}`, '--clear-groups', '--']
+      : [];
+  }
+
+  git(args: string[], check = true, env: Record<string, string> = {}): [number, string] {
+    const full = { ...process.env, HOME: this.path, GIT_CONFIG_NOSYSTEM: '1', ...env };
+    return run([...this.asOwner(), 'git', '-C', this.path, ...AUTHOR, ...args], { check, env: full });
+  }
+
+  rev(ref: string): string {
+    const [rc, out] = this.git(['rev-parse', '--verify', '-q', ref], false);
+    return rc === 0 ? out.trim() : '';
+  }
+
+  root(): string {
+    return this.git(['rev-list', '--max-parents=0', 'HEAD'])[1].split(/\s+/).filter(Boolean).at(-1) ?? '';
+  }
+
+  ensureBranch(): boolean {
+    if (this.rev(`refs/heads/${BRANCH}`)) return false;
+    this.git(['branch', BRANCH, this.root()]);
+    return true;
+  }
+
+  // Tree id of the template as git would store it; with `objects`, new objects go only there (dry run).
+  snapshotTree(objects?: string): string {
+    const tmp = mkdtempSync(join(tmpdir(), 'agentlab-template-'));
+    try {
+      const work = join(tmp, 'tree');
+      writeTemplate(work);
+      const env: Record<string, string> = { GIT_INDEX_FILE: join(tmp, 'index'), GIT_WORK_TREE: work };
+      if (objects) {
+        env['GIT_OBJECT_DIRECTORY'] = objects;
+        env['GIT_ALTERNATE_OBJECT_DIRECTORIES'] = join(this.path, '.git', 'objects');
+      }
+      if (this.asOwner().length) chownTree(tmp, this.uid); // the owner must be able to read the copy and write the index
+      this.git(['add', '-A'], true, env);
+      return this.git(['write-tree'], true, env)[1].trim();
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // A new commit on the template branch, without touching HEAD or the working tree.
+  commitSnapshot(tree: string, label: string): [string, string] {
+    const tip = this.rev(`refs/heads/${BRANCH}`);
+    const made = this.git(['commit-tree', tree, '-p', tip, '-m', `agentlab template ${label}`])[1].trim();
+    this.git(['update-ref', `refs/heads/${BRANCH}`, made, tip]);
+    return [tip, made];
+  }
+
+  clean(): boolean {
+    return !this.git(['status', '--porcelain', '--untracked-files=no'])[1].trim();
+  }
+
+  merging(): boolean {
+    return this.rev('MERGE_HEAD') !== '';
+  }
+}
+
+export class NotPlain extends Error {}
+
+export const VIEWS = '/run/agentlab-template'; // root's, world-traversable: where an owner reaches a checkout
+
+// `path`, or, when root runs git as an owner who can't walk to it (people's folders sit under the root-only <data>),
+// a bind mount of it under VIEWS for as long as `fn` takes. git still runs as the owner, never root.
+export async function reachable<T>(path: string, uid: number, fn: (where: string) => Promise<T>): Promise<T> {
+  if (!isRoot() || uid === 0 || reaches(path, uid)) return fn(path);
+  mkdirSync(VIEWS, { recursive: true, mode: 0o755 });
+  chmodSync(VIEWS, 0o755);
+  const view = mkdtempSync(join(VIEWS, 'checkout-'));
+  chmodSync(view, 0o755);
+  run(['mount', '--bind', path, view]);
+  try {
+    return await fn(view);
+  } finally {
+    run(['umount', '--lazy', view], { check: false });
+    try {
+      rmdirSync(view);
+    } catch {
+      // still busy: the lazy unmount finishes it
+    }
+  }
+}
+
+// The owner can open `path` (every folder above it lets them through).
+function reaches(path: string, uid: number): boolean {
+  return (
+    run(['setpriv', `--reuid=${uid}`, `--regid=${uid}`, '--clear-groups', '--', 'test', '-x', path], {
+      check: false,
+    })[0] === 0
+  );
+}
+
+// Hand a temp folder root made to the checkout's owner, who runs git on it.
+function chownTree(path: string, uid: number): void {
+  lchownSync(path, uid, uid);
+  if (!lstatSync(path).isDirectory()) return;
+  for (const name of readdirSync(path)) chownTree(join(path, name), uid);
+}
+
+export function version(): string {
+  const [rc, out] = run(['git', '-C', REPO, 'describe', '--tags', '--always', '--dirty'], { check: false });
+  return rc === 0 && out.trim() ? out.trim() : 'dev';
+}
+
+export function short(sha: string): string {
+  return sha.slice(0, 7);
+}
+
+// The companion's status.json, read without following symlinks; null when unreadable.
+export function status(cfg: Cluster, comp: CompanionCfg): Json | null {
+  const agent = render.agentOf(cfg, comp);
+  try {
+    const got = withAgentFolder(`${agent.path}/workspace`, `.companion/${comp.name}`, false, (f) =>
+      f.readJson('status.json'),
+    );
+    return isObject(got) ? got : null;
+  } catch {
+    return null;
+  }
+}
+
+// Restart through Docker like the watcher does; false when the companion has no container (never deployed).
+export function restart(cfg: Cluster, comp: CompanionCfg): boolean {
+  const ids = deploy.containers(cfg, `agentlab-companion-${comp.name}`, undefined, true);
+  if (!ids.length) return false;
+  run(['docker', 'restart', ...ids], { timeout: 180 });
+  return true;
+}
+
+// '' once the restarted companion is up (running and staying up, or cleanly 'not configured'), else why not.
+export async function cameUp(cfg: Cluster, comp: CompanionCfg, since: number): Promise<string> {
+  const deadline = clock.now() + START_TIMEOUT_S;
+  let runningSince: number | null = null;
+  let last: Json = {};
+  while (clock.now() < deadline) {
+    const s = status(cfg, comp) ?? {};
+    const fresh = Number(s['updated'] ?? 0) >= since;
+    const state = fresh ? s['state'] : null;
+    last = s;
+    if (state === 'failed' || state === 'stopped')
+      return typeof s['error'] === 'string' && s['error'] ? s['error'] : `it ${state}`;
+    if (state === 'not configured') return '';
+    if (state === 'running') {
+      runningSince ??= clock.now();
+      if (clock.now() - runningSince >= SETTLE_S) return '';
+    } else {
+      runningSince = null;
+    }
+    await clock.sleep(POLL_S);
+  }
+  return `not up after ${START_TIMEOUT_S} s (last state: ${typeof last['state'] === 'string' ? last['state'] : 'unknown'})`;
+}
+
+// One companion's update; result: up-to-date, merged, conflict, skipped, reverted or would-update.
+export async function updateOne(cfg: Cluster, comp: CompanionCfg, dry = false): Promise<Result> {
+  const path = render.companionCheckout(cfg, comp);
+  const out: Result = { template_from: '', template_to: '', result: 'skipped', detail: '' };
+  let uid: number;
+  try {
+    uid = new Checkout(path).uid; // refuses a symlinked checkout before anything is mounted
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ...out, detail: 'no checkout yet' };
+    if (error instanceof NotPlain) return { ...out, detail: error.message };
+    throw error;
+  }
+  return reachable(path, uid, (where) => update(cfg, comp, new Checkout(where), path, out, dry));
+}
+
+// updateOne in a checkout its owner can reach (co.path: `path` itself, or a view of it).
+async function update(
+  cfg: Cluster,
+  comp: CompanionCfg,
+  co: Checkout,
+  path: string,
+  out: Result,
+  dry: boolean,
+): Promise<Result> {
+  const name = comp.name;
+  if (dry) {
+    const objects = mkdtempSync(join(tmpdir(), 'agentlab-objects-'));
+    let tree: string;
+    try {
+      if (co.asOwner().length) chownTree(objects, co.uid);
+      tree = co.snapshotTree(objects);
+    } finally {
+      rmSync(objects, { recursive: true, force: true });
+    }
+    const tip = co.rev(`refs/heads/${BRANCH}`) || co.root();
+    const behind = co.rev(`${tip}^{tree}`) !== tree || !contains(co, tip);
+    return {
+      ...out,
+      template_from: short(tip),
+      result: behind ? 'would-update' : 'up-to-date',
+      detail: behind ? 'template changes to merge' : '',
+    };
+  }
+  if (co.ensureBranch()) say(`  ${name}: started its ${BRANCH} branch at the seed commit`);
+  const tree = co.snapshotTree();
+  let tip = co.rev(`refs/heads/${BRANCH}`);
+  if (co.rev(`${tip}^{tree}`) !== tree) {
+    let old: string;
+    [old, tip] = co.commitSnapshot(tree, version());
+    say(`  ${name}: template snapshot ${short(old)} -> ${short(tip)}`);
+  }
+  const frm = co.git(['merge-base', 'HEAD', BRANCH], false)[1].trim() || tip;
+  const result: Result = { ...out, template_from: short(frm), template_to: short(tip) };
+  if (contains(co, tip)) return { ...result, result: 'up-to-date' };
+  if (co.merging()) return { ...result, detail: 'a merge is in progress in the checkout' };
+  if (!co.clean()) {
+    return {
+      ...result,
+      detail: 'uncommitted changes in the checkout; merged on a later update once they are committed',
+    };
+  }
+  const pre = co.rev('HEAD');
+  let [rc, text] = co.git(
+    ['merge', '--no-ff', '--no-edit', '-m', `chore: merge agentlab template ${short(frm)}..${short(tip)}`, BRANCH],
+    false,
+  );
+  let kept: string[] = [];
+  let conflicts: string[] = [];
+  if (rc) {
+    conflicts = co.git(['diff', '--name-only', '--diff-filter=U'], false)[1].split(/\s+/).filter(Boolean);
+    kept = alreadyInTemplate(co, frm, pre, conflicts);
+    if (conflicts.length && kept.length === conflicts.length) {
+      for (const f of kept) {
+        co.git(['checkout', '--theirs', '--', f]);
+        co.git(['add', '--', f]);
+      }
+      [rc, text] = co.git(['commit', '--no-edit'], false);
+    }
+  }
+  if (rc) {
+    co.git(['merge', '--abort'], false);
+    if (co.rev('HEAD') !== pre || !co.clean()) {
+      warn(`${name}: the checkout is not back at ${short(pre)} after aborting the merge; look at ${path}`);
+    }
+    const files = conflicts.join(', ') || text.slice(-200);
+    return { ...result, result: 'conflict', detail: `template update needs merging (conflicts in: ${files})`, files };
+  }
+  const merged = co.rev('HEAD');
+  if (kept.length)
+    say(`  ${name}: kept the template version of ${kept.join(', ')} (it already had this checkout's changes)`);
+  const since = clock.now();
+  if (!restart(cfg, comp))
+    return { ...result, result: 'merged', detail: `merged as ${short(merged)}; not running, nothing to restart` };
+  const why = await cameUp(cfg, comp, since);
+  if (!why) return { ...result, result: 'merged', detail: `merged as ${short(merged)}; restarted and running` };
+  // Undo exactly the merge made above, never anything the agent committed since.
+  if (co.rev('HEAD') === merged && co.rev(`${merged}^1`) === pre) {
+    co.git(['reset', '--hard', pre]);
+    restart(cfg, comp);
+    return { ...result, result: 'reverted', detail: `template update reverted: companion failed to start: ${why}` };
+  }
+  warn(`${name}: failed to start after the template merge but HEAD moved since; left as it is`);
+  return {
+    ...result,
+    result: 'merged',
+    detail: `merged as ${short(merged)} but the companion failed to start: ${why}`,
+  };
+}
+
+// Conflicted files whose template version already holds every change the checkout made since `base`.
+function alreadyInTemplate(co: Checkout, base: string, ours: string, files: string[]): string[] {
+  const found: string[] = [];
+  const tmp = mkdtempSync(join(tmpdir(), 'agentlab-merge-'));
+  try {
+    for (const f of files) {
+      const patch = co.git(['diff', '-U0', '--no-color', base, ours, '--', f], false)[1];
+      const [rc, theirs] = co.git(['show', `${BRANCH}:${f}`], false);
+      if (!patch || rc) continue;
+      const target = join(tmp, 'a', f);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, theirs + (theirs && !theirs.endsWith('\n') ? '\n' : ''));
+      writeFileSync(join(tmp, 'patch'), `${patch}\n`);
+      // outside any repo, so nothing here runs the agent's code
+      const check = run(['git', 'apply', '-R', '--check', '--unidiff-zero', '-p1', '--directory=a', 'patch'], {
+        check: false,
+        cwd: tmp,
+      });
+      if (check[0] === 0) found.push(f);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  return found;
+}
+
+function contains(co: Checkout, rev: string): boolean {
+  return co.git(['merge-base', '--is-ancestor', rev, 'HEAD'], false)[0] === 0;
+}
+
+export function mergeAsk(name: string, files: string): string {
+  return (
+    `agentlab's companion template has an update for ${name} that conflicts with your own changes in: ${files}.\n` +
+    `Merge it in /workspace/companions/${name}: \`git merge template\`, then resolve each conflict so that your behaviour stays\n` +
+    "and every template fix lands too. Where both sides fix the same thing, take the template's version, so later updates\n" +
+    `merge cleanly. Then \`companion test ${name}\`, commit, \`companion restart ${name}\`, and check \`companion status ${name}\`\n` +
+    `and \`companion logs ${name}\`. If a conflict needs a decision only the person can make, stop and ask them.`
+  );
+}
+
+// Start a chat in the companion's agent asking it to merge; true once started.
+export function askAgent(cfg: Cluster, comp: CompanionCfg, files: string): boolean {
+  const agent = render.agentOf(cfg, comp);
+  const first = deploy.containers(cfg, `agentlab-agent-${agent.id}`, 'agent')[0];
+  if (!first) return false;
+  const where = `/workspace/companions/${comp.name}`;
+  const t3 = ['docker', 'exec', '-i', '-u', 'agent', '-w', where, first, 't3'];
+  // a chat starts in a T3 project, and /workspace itself is none: the checkout is one (already added is fine)
+  run([...t3, 'project', 'add', '--title', `${comp.name} companion`, where], { check: false, timeout: 60 });
+  // a project added here has no default model of its own, and T3 then refuses the chat: name the agent's default
+  const model = defaultModel(first);
+  const pick = model ? ['--provider', model[0], '--model', model[1]] : [];
+  const [rc, out] = run(
+    [...t3, 'thread', 'start', '--json', ...pick, '--title', `Merge the ${comp.name} template update`, where, '-'],
+    {
+      input: mergeAsk(comp.name, files),
+      check: false,
+      timeout: 120,
+    },
+  );
+  if (rc) {
+    const hint = model ? '' : ' (its T3 has no default model: pick one in T3 Code settings)';
+    warn(`${comp.name}: could not ask the ${agent.id} agent to merge the template${hint}: ${out.slice(-200)}`);
+  }
+  return rc === 0;
+}
+
+// The agent's T3 default [provider instance, model] from its T3 settings, or null when it has none.
+function defaultModel(container: string): [string, string] | null {
+  const [rc, out] = run(
+    ['docker', 'exec', '-u', 'agent', container, 'sh', '-c', 'cat "$HOME/.t3/userdata/settings.json"'],
+    {
+      check: false,
+      timeout: 30,
+    },
+  );
+  if (rc !== 0) return null;
+  let chosen: Json = {};
+  try {
+    const parsed: unknown = JSON.parse(out);
+    const sel = isObject(parsed) ? parsed['defaultModelSelection'] : undefined;
+    chosen = isObject(sel) ? sel : {};
+  } catch {
+    return null;
+  }
+  const provider = chosen['instanceId'];
+  const model = chosen['model'];
+  return typeof provider === 'string' && provider && typeof model === 'string' && model ? [provider, model] : null;
+}
+
+export async function updateAll(cfg: Cluster, plan: Plan): Promise<Record<string, Result>> {
+  const results: Record<string, Result> = {};
+  const before = plan.dry ? {} : loadObject(statePath(cfg));
+  for (const comp of cfg.companions) {
+    let r: Result;
+    try {
+      r = await updateOne(cfg, comp, plan.dry);
+    } catch (error) {
+      r = {
+        template_from: '',
+        template_to: '',
+        result: 'skipped',
+        detail: `error: ${(error as Error).message}`.slice(-300),
+      };
+    }
+    results[comp.name] = r;
+    if (plan.dry) {
+      if (r.result === 'would-update') await plan.do(`merge the template into ${comp.name} (from ${r.template_from})`);
+      continue;
+    }
+    if (r.result === 'conflict') {
+      // once per template version: the agent owns the checkout, so it does the merge
+      const prior = before[comp.name];
+      let asked = isObject(prior) && typeof prior['asked_agent'] === 'string' ? prior['asked_agent'] : undefined;
+      if (asked !== r.template_to && askAgent(cfg, comp, r.files || 'see git status')) asked = r.template_to;
+      if (asked === r.template_to) {
+        r.asked_agent = asked;
+        r.detail += `; its agent was asked to merge it (${render.agentOf(cfg, comp).id})`;
+      }
+    }
+    delete r.files;
+    r.at = stamp();
+    if (r.result !== 'up-to-date') say(`  ${comp.name}: template ${r.result}${r.detail ? `: ${r.detail}` : ''}`);
+  }
+  if (!plan.dry) save(cfg, results);
+  return results;
+}
+
+function save(cfg: Cluster, results: Record<string, Result>): void {
+  mkdirSync(dirname(statePath(cfg)), { recursive: true });
+  writeJson(statePath(cfg), results, 2);
+  const companions = join(cfg.data, 'companions');
+  for (const [name, r] of Object.entries(results)) {
+    if (!isDir(join(companions, name))) continue;
+    // the companion writes its own folder: open it without following a link planted there
+    try {
+      withAgentFolder(companions, name, false, (f) => {
+        f.write('template.json', JSON.stringify(r, null, 2), isRoot() ? AGENT_UID : (process.getuid?.() ?? AGENT_UID));
+      });
+    } catch {
+      // its folder went away meanwhile
+    }
+  }
+}
+
+// Short status lines for companions whose template isn't simply up to date.
+export function summary(cfg: Cluster): string[] {
+  const out: string[] = [];
+  for (const [name, r] of Object.entries(loadObject(statePath(cfg)))) {
+    if (!isObject(r) || r['result'] === undefined || r['result'] === 'up-to-date') continue;
+    const detail = typeof r['detail'] === 'string' && r['detail'] ? ` (${r['detail']})` : '';
+    out.push(`${name}: template ${str(r['result'])} ${str(r['template_from'])}..${str(r['template_to'])}${detail}`);
+  }
+  return out;
+}
