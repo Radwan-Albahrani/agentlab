@@ -4,7 +4,8 @@ import type { Tone } from '../api/types';
 import { colors, motion, space } from '../theme/tokens.stylex';
 
 const rise = stylex.keyframes({ from: { opacity: 0, transform: 'translateY(4px)' } });
-const run = stylex.keyframes({ to: { backgroundPosition: '20px 0' } });
+// moved, not repainted: a transform runs on the compositor, a background position repaints every frame
+const run = stylex.keyframes({ to: { transform: 'translateX(20px)' } });
 const blink = stylex.keyframes({ '50%': { opacity: 0 } });
 const pulse = stylex.keyframes({ '50%': { opacity: 0.25 } });
 
@@ -16,15 +17,23 @@ const styles = stylex.create({
     bottom: 0,
     height: 1,
     pointerEvents: 'none',
-    backgroundImage: `repeating-linear-gradient(90deg, ${colors.info} 0 6px, transparent 6px 10px)`,
-    backgroundSize: '20px 1px',
-    animationName: run,
-    animationDuration: '1s',
-    animationTimingFunction: 'linear',
-    animationIterationCount: 'infinite',
+    overflow: 'hidden',
+    '::before': {
+      content: '""',
+      position: 'absolute',
+      insetBlock: 0,
+      left: -20,
+      right: 0,
+      backgroundImage: `repeating-linear-gradient(90deg, ${colors.info} 0 6px, transparent 6px 10px)`,
+      backgroundSize: '20px 1px',
+      animationName: run,
+      animationDuration: '1s',
+      animationTimingFunction: 'linear',
+      animationIterationCount: 'infinite',
+    },
   },
   liveTop: { top: 0, bottom: 'auto' },
-  liveInline: { position: 'static', display: 'block', marginBlockStart: space.xs },
+  liveInline: { position: 'relative', display: 'block', marginBlockStart: space.xs },
   // a block cursor: working right now
   blink: {
     display: 'inline-block',
