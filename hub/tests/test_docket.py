@@ -165,11 +165,30 @@ class Docket(unittest.TestCase):
         self.assertEqual([(r['handle'], r['state'], r['link']) for r in runs],
                          [('qa', 'done', 't3code://threads/env-1/thread-qa-1')])  # fmt: skip
 
+    def test_the_owner_enables_docket_tools_per_companion_and_for_the_agents_own_chats(self) -> None:
+        as_person('admin@example.com')
+        m = get('/api/agents/admin/docket/mcp')
+        self.assertEqual(
+            [t['name'] for t in m['tools'] if not t['writes']], ['search_issues', 'get_issue', 'board_info']
+        )
+        self.assertEqual(m['default'], [t['name'] for t in m['tools']])
+        apps = {c['handle']: c['apps'] for c in m['companions']}
+        self.assertEqual(apps, {'qa': [], 'designer': [], 'release': ['slack', 'telegram']})
+        act('admin', {'op': 'companion_tools', 'companion': 'p-qa', 'tools': ['get_issue'], 'connectors': []})
+        act('admin', {'op': 'companion_tools', 'companion': 'agent', 'tools': ['search_issues', 'comment']})
+        m = get('/api/agents/admin/docket/mcp')
+        self.assertEqual((m['default'], m['companions'][0]['tools']), (['search_issues', 'comment'], ['get_issue']))
+        with self.assertRaisesRegex(ValueError, 'Unknown tool'):
+            act('admin', {'op': 'companion_tools', 'companion': 'p-qa', 'tools': ['merge']})
+        saved = act('admin', {'op': 'persona', 'persona': {'id': 'p-designer', 'tools': ['labels']}})  # an old screen
+        self.assertEqual(saved['message'], 'Saved @designer.')
+        self.assertIn('update_issue', get('/api/agents/admin/docket/mcp')['companions'][1]['tools'])
+
     def test_an_admin_sees_how_much_is_on_someone_elses_docket_never_what(self) -> None:
         as_person('sara@example.com')
         act('sara', {'op': 'create', 'title': 'Private plans', 'status': 'ready'})
         as_person('admin@example.com')
-        for path in ('/api/agents/sara/docket', '/api/agents/sara/docket/cards/c1'):
+        for path in ('/api/agents/sara/docket', '/api/agents/sara/docket/cards/c1', '/api/agents/sara/docket/mcp'):
             with self.subTest(path), self.assertRaises(routes.ForbiddenError):
                 routes.resolve(routes.GET, path)
         with self.assertRaises(routes.ForbiddenError):
@@ -226,6 +245,7 @@ class Docket(unittest.TestCase):
             '/api/agents/admin/docket/cards/c7',
             '/api/agents/admin/docket/cards/ENG-121',
             '/api/agents/admin/docket/counts',
+            '/api/agents/admin/docket/mcp',
         ):
             with self.subTest(path), self.assertRaises(routes.ForbiddenError):
                 routes.resolve(routes.GET, path)

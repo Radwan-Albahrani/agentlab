@@ -210,6 +210,8 @@ GET: list[Route] = [
     (r'/api/agents/([\w-]+)/nudges', ('profile.{0}', 'own.{0}'), _nudges),
     (r'/api/agents/([\w-]+)/docket', ('profile.{0}', 'own.{0}'), _docket),
     (r'/api/agents/([\w-]+)/docket/cards/([\w-]+)', ('profile.{0}', 'own.{0}'), _docket_card),
+    # the Docket MCP tools: the catalogue, the agent's own chats' set and each companion's
+    (r'/api/agents/([\w-]+)/docket/mcp', ('profile.{0}', 'own.{0}'), _agent_get('/api/docket/mcp')),
     # an admin sees how much is on someone's Docket, never what
     (r'/api/agents/([\w-]+)/docket/counts', 'profile.{0}', _agent_get('/api/docket/counts')),
     (r'/api/companions/([\w-]+)', 'companion.{0}', lambda m, q, host: screens.companion(m[0])),

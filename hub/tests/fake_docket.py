@@ -53,7 +53,29 @@ ESTIMATES = {
 }
 RELATIONS = ('blocks', 'related', 'duplicate')
 REACTIONS = ('👍', '👎', '❤️', '🎉', '😄', '😕', '👀', '🚀')
-TOOLS = ('status', 'priority', 'labels', 'estimate', 'subissues', 'relations')
+READ_TOOLS = ('search_issues', 'get_issue', 'board_info')
+TOOLS = (*READ_TOOLS, 'create_issue', 'update_issue', 'move_issue', 'comment', 'react', 'link_issues',
+         'create_sub_issue', 'start_work')  # fmt: skip
+LEGACY_TOOLS = {'status': 'move_issue', 'priority': 'update_issue', 'labels': 'update_issue',
+                'estimate': 'update_issue', 'subissues': 'create_sub_issue', 'relations': 'link_issues'}  # fmt: skip
+TOOL_TEXT = {  # docketmcp.TOOLS' titles and descriptions, shortened
+    'search_issues': ('Search issues', 'Find issues by text, status, label or assignee.'),
+    'get_issue': ('Read an issue', 'One issue: its fields, description, sub-issues, relations and comments.'),
+    'board_info': ('Board info', "The board's statuses, labels, priorities, estimate scale and companions."),
+    'create_issue': ('Create an issue', 'A new issue (in Backlog unless a status that is not done is given).'),
+    'update_issue': ("Change an issue's fields", 'Title, description, priority, labels, assignee, estimate, due, '
+                     'parent, project.'),
+    'move_issue': ('Move an issue', 'To another status. Not while the agent works on it.'),
+    'comment': ('Comment', 'A comment on an issue, signed with its name; it stays on Docket.'),
+    'react': ('React', 'Toggle its reaction on a comment.'),
+    'link_issues': ('Link issues', 'Blocks, blocked by, related, or duplicate.'),
+    'create_sub_issue': ('Create a sub-issue', 'A new issue under another.'),
+    'start_work': ('Start work', "Assign it to the agent and put it in Ready; pickup is the owner's setting."),
+}  # fmt: skip
+CONNECTORS = [
+    {'name': 'linear', 'what': 'Issues, projects, comments'},
+    {'name': 'sentry', 'what': 'Errors, issues, releases'},
+]
 MODELS = ('default', 'fast')
 HANDLE = re.compile(r'^[a-z][a-z0-9_-]{1,29}$')
 MENTION = re.compile(r'(?<![\w@/.])@([A-Za-z][\w.-]{0,40})')
@@ -99,6 +121,7 @@ SETTING_DEFAULTS: Json = {
     'statuses': [],
     'labels': [],
     'views': [],
+    'mcp_tools': list(TOOLS),
 }
 CHOICES = {
     'pickup': ('auto', 'ask', 'off'),
@@ -325,15 +348,18 @@ class Board:
         self.logs['c11'].append(entry(now - 3600, 'sync', 'linear', detail='Linear: not synced (502)'))
         self.personas = [
             {'id': 'p-qa', 'name': 'QA', 'handle': 'qa', 'role': 'Tests and edge cases', 'model': 'fast',
-             'tools': ['labels', 'subissues'], 'color': '#4ea7fc', 'created': now - 20 * 86400,
+             'tools': [*READ_TOOLS, 'update_issue', 'create_sub_issue'], 'connectors': ['sentry'], 'container': '',
+             'color': '#4ea7fc', 'created': now - 20 * 86400,
              'prompt': 'You look for what breaks: edge cases, races, missing tests. Answer with a short checklist of '
                        'what to test, and file a sub-issue for anything that needs its own work.'},
             {'id': 'p-designer', 'name': 'Designer', 'handle': 'designer', 'role': 'Interface and copy',
-             'model': 'default', 'tools': ['labels'], 'color': '#bb87fc', 'created': now - 20 * 86400,
+             'model': 'default', 'tools': [*READ_TOOLS, 'update_issue', 'comment'], 'connectors': [],
+             'container': '', 'color': '#bb87fc', 'created': now - 20 * 86400,
              'prompt': 'You care about how it looks and reads: layout, states, copy, phones. Propose the smallest '
                        'change that fits the existing UI, and label issues ux when they are about the interface.'},
             {'id': 'p-release', 'name': 'Release', 'handle': 'release', 'role': 'Release manager',
-             'model': 'default', 'tools': ['status', 'priority'], 'color': '#f2994a', 'created': now - 10 * 86400,
+             'model': 'default', 'tools': [*READ_TOOLS, 'update_issue', 'move_issue'], 'connectors': [],
+             'container': 'release', 'color': '#f2994a', 'created': now - 10 * 86400,
              'prompt': 'You decide what ships when. Say whether an issue belongs in the next release, what it '
                        'depends on, and set its priority and status when the owner asks.'},
         ]  # fmt: skip
@@ -522,7 +548,7 @@ class Board:
             'cards': shown,
             'labels': self.labels(),
             'people': self.people(),
-            'personas': [dict(p) for p in self.personas],
+            'personas': self.companions(),
             'estimates': list(ESTIMATES[s['estimates']]),
             'notices': {'unread': len(unread), 'items': [dict(n) for n in unread[:30]]},
             'paused_until': None,
@@ -530,6 +556,38 @@ class Board:
             'tools': list(TOOLS),
             'reactions': list(REACTIONS),
         }
+
+    def companions(self) -> list[Json]:
+        """docketapi.companions: each with the chat apps its bot is on ([]: only T3 chats on the agent)."""
+        return [{**p, 'apps': ['slack', 'telegram'] if p['container'] else []} for p in self.personas]
+
+    def mcp(self) -> Json:
+        """docketapi.mcp: the tool catalogue, the agent's connectors, the agent's own chats' set and each companion's."""
+        return {
+            'tools': [
+                {'name': n, 'title': TOOL_TEXT[n][0], 'description': TOOL_TEXT[n][1], 'writes': n not in READ_TOOLS}
+                for n in TOOLS
+            ],
+            'connectors': [dict(c) for c in CONNECTORS],
+            'default': list(self.settings['mcp_tools']),
+            'companions': self.companions(),
+        }
+
+    def companion_tools(self, b: Json) -> str:
+        """docketapi._companion_tools."""
+        who, tools = need(b, 'companion'), b.get('tools')
+        if who == 'agent':
+            if 'connectors' in b:
+                raise RefusedError("The agent's own chats have all its connectors.")
+            if not isinstance(tools, list) or any(t not in TOOLS for t in tools):
+                raise RefusedError('Unknown tool.')
+            self.settings['mcp_tools'] = [t for t in TOOLS if t in tools]
+            return "Saved the tools of the agent's own chats."
+        p = self.persona(who)
+        if p is None:
+            raise RefusedError('No such companion.')
+        kept = self.save_persona({'id': p['id'], **{k: b[k] for k in ('tools', 'connectors') if k in b}})
+        return f'Saved the tools of @{kept["handle"]}.'
 
     def find(self, ref: str) -> Json | None:
         ref = ref.strip()
@@ -946,7 +1004,8 @@ class Board:
         pid = str(values.get('id') or '')
         old = next((p for p in self.personas if p['id'] == pid), None) if pid else None
         p = dict(old or {'id': uuid.uuid4().hex[:12], 'name': '', 'handle': '', 'role': '', 'prompt': '',
-                         'model': 'default', 'tools': [], 'color': '#5e6ad2', 'created': time.time()})  # fmt: skip
+                         'model': 'default', 'tools': [], 'connectors': [], 'color': '#5e6ad2', 'container': '',
+                         'created': time.time()})  # fmt: skip
         name = ' '.join(str(values.get('name', p['name'])).split())[:40]
         handle = str(values.get('handle') or p['handle'] or name).lower().replace(' ', '-')
         handle = re.sub(r'[^a-z0-9_-]', '', handle)[:30]
@@ -958,8 +1017,13 @@ class Board:
         if handle in taken:
             raise RefusedError(f'@{handle} is taken.')
         tools = values.get('tools', p['tools'])
+        if isinstance(tools, list) and any(isinstance(t, str) and t in LEGACY_TOOLS for t in tools):
+            tools = [*READ_TOOLS, *(LEGACY_TOOLS.get(t, t) for t in tools)]
         if not isinstance(tools, list) or any(t not in TOOLS for t in tools):
             raise RefusedError('Unknown tool.')
+        connectors = values.get('connectors', p['connectors'])
+        if not isinstance(connectors, list) or not all(isinstance(c, str) and c for c in connectors):
+            raise RefusedError('Unknown connector.')
         model = values.get('model', p['model'])
         if model not in MODELS:
             raise RefusedError('The model is default or fast.')
@@ -968,7 +1032,7 @@ class Board:
             raise RefusedError('Not a colour.')
         p.update(name=name, handle=handle, role=' '.join(str(values.get('role', p['role'])).split())[:120],
                  prompt=str(values.get('prompt', p['prompt']))[:8000], model=model,
-                 tools=[t for t in TOOLS if t in tools], color=color)  # fmt: skip
+                 tools=[t for t in TOOLS if t in tools], connectors=sorted(set(connectors)), color=color)  # fmt: skip
         self.personas = [p if q['id'] == p['id'] else q for q in self.personas] if old else [*self.personas, p]
         return p
 
@@ -1087,6 +1151,8 @@ class Board:
             return 'View removed.', None
         if op == 'persona':
             return f'Saved @{self.save_persona(b.get("persona"))["handle"]}.', None
+        if op == 'companion_tools':
+            return self.companion_tools(b), None
         if op == 'persona_delete':
             pid = need(b, 'persona')
             if not any(p['id'] == pid for p in self.personas):
@@ -1242,6 +1308,8 @@ def valid(key: str, value: Any) -> bool:
         return isinstance(value, list) and all(
             isinstance(lb, dict) and isinstance(lb.get('name'), str) and HEX.match(str(lb.get('color'))) for lb in value
         )
+    if key == 'mcp_tools':
+        return isinstance(value, list) and all(t in TOOLS for t in value)
     return False
 
 
@@ -1274,6 +1342,8 @@ def answer(agent: str, method: str, path: str, body: Json | None = None) -> tupl
             return 200, b.view()
         if method == 'GET' and path == '/api/docket/counts':
             return 200, b.counts()
+        if method == 'GET' and path == '/api/docket/mcp':
+            return 200, b.mcp()
         if method == 'GET' and path.startswith('/api/docket/cards/'):
             return 200, b.card(path.rsplit('/', 1)[1])
         if method == 'POST' and path == '/api/docket/act':
