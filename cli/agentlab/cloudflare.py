@@ -174,6 +174,7 @@ def pair_hosts(cfg: Cluster) -> list[str]:
 
 
 def private_hosts(cfg: Cluster) -> list[str]:
+    """The names the people's Access application covers; render.private_names adds Bark's, routed without Access."""
     return signed_in_hosts(cfg) + pair_hosts(cfg)
 
 
@@ -753,7 +754,7 @@ class Setup:
             if e.status not in (401, 403):
                 raise
             raise Needs(f'the token may not manage tunnel hostname routes: add "{PERMISSIONS["routes"]}"') from None
-        hosts = private_hosts(self.cfg)
+        hosts = render.private_names(self.cfg)
         for host in hosts:
             same = [r for r in routes if r.get('hostname') == host]
             if any(r.get('tunnel_id') == tunnel for r in same):
@@ -1156,7 +1157,7 @@ def setup(cfg: Cluster, plan: Plan, config_path: str, opener: Opener | None = No
     where = 'private: Cloudflare One client only' if private else 'public sign-in page'
     if https:
         where += ', HTTPS' if port_443 else ', HTTPS once the edge has its certificate (agentctl apply)'
-    names = private_hosts(cfg) if private else hostnames(cfg)
+    names = render.private_names(cfg) if private else hostnames(cfg)
     say(f'  Cloudflare: {", ".join(names)} -> tunnel {s.name} ({where}); {len(people(cfg))} people may sign in')
 
 
@@ -1225,7 +1226,8 @@ def finish_https(
 
 
 def sync_people(cfg: Cluster, plan: Plan, opener: Opener | None = None) -> None:
-    """On apply: keep the Access policy equal to owners + admins, once `cloudflare setup` has created it."""
+    """On apply, once `cloudflare setup` has created them: the Access policy equal to owners + admins; on private, the
+    Gateway rules and the hostname routes (a name added since, like Bark's) in step."""
     if cfg['auth']['mode'] != 'cloudflare-access' or not configured(cfg):
         return
     s = Setup(cfg, api_for(cfg, opener), plan)
@@ -1233,10 +1235,17 @@ def sync_people(cfg: Cluster, plan: Plan, opener: Opener | None = None) -> None:
     if any(p.get('name') == s.named('') for p in policies):
         s.people_policy()
         if config.private_network(cfg):
+            # an apply or update never stops here; `cloudflare setup` shows the details
             try:
                 s.gateway_rules()
-            except Failed as e:  # an apply or update never stops here; `cloudflare setup` shows the details
+            except Failed as e:
                 warn(f'Gateway rules not updated: {e}')
+            try:
+                tunnel = s.find_tunnel()
+                if tunnel:
+                    s.hostname_routes(tunnel)
+            except Failed as e:
+                warn(f'hostname routes not updated: {e}')
 
 
 def login_methods(cfg: Cluster, providers: list[Json]) -> list[str]:
@@ -1430,7 +1439,7 @@ def client_only_checks(cfg: Cluster, opener: Opener | None = None) -> list[Fact]
         )
     )
     if private:
-        hosts = private_hosts(cfg)
+        hosts = render.private_names(cfg)
         kinds = {d.get('type') for d in (app or {}).get('destinations') or []}
         out.append(
             (

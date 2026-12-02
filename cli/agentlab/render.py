@@ -92,10 +92,16 @@ def public_hosts(cfg: Cluster) -> list[str]:
 
 
 def private_names(cfg: Cluster) -> list[str]:
-    """The names Cloudflare routes privately to this cluster (T3 app names only with HTTPS)."""
+    """The names Cloudflare routes privately to this cluster (T3 app names only with HTTPS; Bark's with bark_port)."""
     if not config.private_network(cfg):
         return []
-    hosts = [cfg['domain'], cfg['hub_domain'], cfg['coolify_domain'], *[a['pair_host'] for a in cfg['agents']]]
+    hosts = [
+        cfg['domain'],
+        cfg['hub_domain'],
+        cfg['coolify_domain'],
+        *[a['pair_host'] for a in cfg['agents']],
+        cfg['bark']['hostname'],
+    ]
     return [h for h in hosts if h]
 
 
@@ -433,15 +439,18 @@ def files_config(cfg: Cluster) -> str:
 
 
 def bark(cfg: Cluster) -> Doc:
-    """The Bark push server the hub sends phone notifications through. Its port is on every interface: phones reach
-    it directly (over Tailscale or the LAN). No password: a device key is the secret, so the Bark app's own test and a
-    person's own Bark links work too. The device keys live in <data>/bark."""
-    return {
+    """The Bark push server the hub sends phone notifications through. No password: a device key is the secret, so the
+    Bark app's own test and a person's own Bark links work too. The device keys live in <data>/bark. Phones reach it
+    on its private name through the edge (network = "private": its port is loopback only), else on its port on every
+    interface (over Tailscale or the LAN)."""
+    private = bool(cfg['bark']['hostname'])
+    port = f'127.0.0.1:{cfg["bark"]["port"]}' if private else str(cfg['bark']['port'])
+    body: Doc = {
         'services': {
             'bark': {
                 'image': BARK,
                 'restart': 'unless-stopped',
-                'ports': [f'{cfg["bark"]["port"]}:8080'],
+                'ports': [f'{port}:8080'],
                 'volumes': [f'{cfg["data"]}/bark:/data', '/etc/ssl/certs:/etc/ssl/certs:ro'],
                 'environment': {'TZ': cfg['timezone']},
                 'mem_limit': '64m',
@@ -455,6 +464,10 @@ def bark(cfg: Cluster) -> Doc:
             }
         }
     }
+    if private:
+        body['services']['bark']['networks'] = {EDGE_NETWORK: {'aliases': ['bark']}}
+        body['networks'] = _external(EDGE_NETWORK)
+    return body
 
 
 def agent_of(cfg: Cluster, comp: CompanionCfg) -> AgentCfg:
@@ -647,6 +660,11 @@ def edge(cfg: Cluster) -> Doc:
             # Apps can't do a browser sign-in: this host goes straight to T3, which accepts only paired sessions.
             entry = ['websecure'] if config.private_https(cfg) else pass1
             route(f'pair-{a["id"]}', f'Host(`{a["pair_host"]}`)', f'{a["id"]}-t3', [strip('strip')], entry)
+    if cfg['bark']['hostname']:
+        # The Bark app can't sign in either: being on the client (Gateway) is the gate, a device key the secret.
+        lb('bark', 'http://bark:8080')
+        entry = ['websecure'] if config.private_https(cfg) else pass1
+        route('bark', f'Host(`{cfg["bark"]["hostname"]}`)', 'bark', [strip('strip')], entry)
 
     def site(name: str) -> str:
         return f'Header(`X-Agentlab-Site`, `{name}`)'

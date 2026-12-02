@@ -8,6 +8,7 @@ import re
 import shutil
 import socket
 import time
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 
@@ -252,6 +253,8 @@ def access(cfg: Cluster, c: Checks) -> None:
         _cloudflare_access(cfg, c)
         if config.private_network(cfg) or cfg['auth']['cloudflare']['require_warp']:
             _client_only(cfg, c)
+        if config.private_network(cfg) and cfg['bark']['port']:
+            _bark(cfg, c)
     if mode == 'tailscale':
         _tailscale(cfg, c)
     if mode == 'tinyauth':
@@ -319,6 +322,22 @@ def _tunnel_protocol(cfg: Cluster, c: Checks, log: str) -> None:
         'this network blocks outbound UDP 7844: set [cloudflare] protocol = "http2" in cluster.toml, then agentctl apply'
         if protocol != 'http2'
         else 'agentctl apply (the running tunnel predates protocol = "http2")',
+    )
+
+
+def _bark(cfg: Cluster, c: Checks) -> None:
+    """Phones on the client reach only routed private names: bark_public must be one (the default is Bark's own)."""
+    public = cfg['bark']['public']
+    routed = urllib.parse.urlsplit(public).hostname in render.private_names(cfg)
+    c.add(
+        'bark-private',
+        routed,
+        f'phones link Bark at {public}, a private name over the tunnel'
+        if routed
+        else f'[hub] bark_public {public} is not a private name routed over the tunnel: phones cannot link Bark',
+        f'remove [hub] bark_public (the default is https://{cfg["bark"]["hostname"]}, or http:// without https), '
+        'then agentctl apply',
+        'warning',
     )
 
 

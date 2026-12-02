@@ -465,6 +465,48 @@ class Migration(unittest.TestCase):
         self.assertIn('compose/agentlab-bark/docker-compose.yml', render.all_files(cfg))
         self.assertIn('[hub] bark_port: 70000 is not a port number', problems(self.ONE, hub__bark_port=70000))
 
+    def test_on_a_private_network_bark_is_a_private_name_with_no_gate_and_no_open_port(self):
+        https = BASE.replace('team = "example"', 'team = "example"\nhttps = true')
+        cfg = resolve(https, hub__bark_port=7192, cloudflare__zone='example.com')
+        self.assertEqual(cfg['bark']['hostname'], 'bark.example.com')
+        self.assertEqual(cfg['bark']['public'], 'https://bark.example.com')  # what the hub hands the phone
+        self.assertEqual(cfg['bark']['url'], 'http://bark:8080')  # the hub reaches it on the edge network
+        self.assertIn('bark.example.com', render.private_names(cfg))  # a hostname route, an edge alias, extra_hosts
+        self.assertNotIn('bark.example.com', cloudflare.private_hosts(cfg))  # never in the Access application
+        self.assertNotIn('bark.example.com', render.public_hosts(cfg))  # never a public hostname
+        self.assertIn(f'bark.example.com:{render.EDGE_IP}', render.core(cfg)['services']['cloudflared']['extra_hosts'])
+        bark = render.bark(cfg)
+        self.assertEqual(bark['services']['bark']['ports'], ['127.0.0.1:7192:8080'])
+        self.assertEqual(bark['services']['bark']['networks'], {'agentlab-edge': {'aliases': ['bark']}})
+        self.assertEqual(bark['networks'], {'agentlab-edge': {'external': True, 'name': 'agentlab-edge'}})
+        dynamic = render.edge(cfg)['http']
+        router = dynamic['routers']['bark']
+        self.assertEqual(router['rule'], 'Host(`bark.example.com`)')
+        self.assertEqual(router['entryPoints'], ['websecure'])
+        self.assertEqual(router['tls'], {'certResolver': 'le', 'domains': [{'main': '*.example.com'}]})  # same cert
+        self.assertEqual(router['middlewares'], ['strip'])  # no gate, no Access login
+        self.assertEqual(dynamic['services']['bark']['loadBalancer']['servers'], [{'url': 'http://bark:8080'}])
+        plain = resolve(hub__bark_port=7192, hub__bark_hostname='push.example.com')
+        self.assertEqual(plain['bark']['public'], 'http://push.example.com')
+        self.assertEqual(render.edge(plain)['http']['routers']['bark']['entryPoints'], ['ingress'])
+        self.assertEqual(resolve(hub__bark_port=7192)['bark']['hostname'], 'bark.example.com')  # zone unset yet
+        self.assertIn('collides', problems(hub__bark_port=7192, hub__bark_hostname='agents-hub.example.com'))
+        self.assertIn('needs bark_port', problems(hub__bark_hostname='bark.example.com'))
+        self.assertIn('needs bark_port', problems(PUBLIC, hub__bark_port=7192, hub__bark_hostname='bark.example.com'))
+        self.assertEqual(resolve(PUBLIC, hub__bark_port=7192)['bark']['hostname'], '')  # public: no private name
+
+    def test_doctor_warns_when_phones_are_handed_a_bark_address_the_tunnel_does_not_route(self):
+        def check(**over):
+            c = health.Checks()
+            doctor._bark(resolve(hub__bark_port=7192, **over), c)
+            return c.items[0]
+
+        self.assertTrue(check()['ok'])
+        bad = check(hub__bark_public='http://203.0.113.7:7192')
+        self.assertFalse(bad['ok'])
+        self.assertEqual(bad['severity'], 'warning')
+        self.assertIn('remove [hub] bark_public', bad['fix'])
+
     def test_the_hub_mounts_the_storage_root_not_each_agent(self):
         hub = render.core(resolve(self.ONE))['services']['hub']
         self.assertIn('/srv/agentlab/agents:/srv/agentlab/agents', hub['volumes'])  # no propagation: WSL refuses it
@@ -2642,6 +2684,20 @@ class PrivateNetwork(unittest.TestCase):
         before = len(self.fake.writes)
         self.run_setup()
         self.assertEqual(self.fake.writes[before:], [])
+
+    def test_bark_turned_on_later_gets_its_route_on_apply_and_never_an_access_login(self):
+        self.run_setup()
+        self.write(self.text + '\n[hub]\nbark_port = 7192\n')
+        with (
+            mock.patch.object(cloudflare, 'api_for', return_value=self.fake),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            cloudflare.sync_people(config.load(self.config_path), util.Plan(False))
+        self.assertIn(('bark.example.com', 't1'), [(r['hostname'], r['tunnel_id']) for r in self.fake.routes])
+        self.run_setup()
+        (app,) = self.fake.apps
+        self.assertNotIn('bark.example.com', {d['hostname'] for d in app['destinations']})
+        self.assertEqual(self.fake.dns, [])
 
     def test_switching_from_public_removes_only_agentlabs_public_objects(self):
         self.write(

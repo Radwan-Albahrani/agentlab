@@ -89,6 +89,7 @@ class BarkCfg(TypedDict):
     url: str
     public: str
     port: int  # agentlab runs its own Bark server on this host port; 0: none (url points at one elsewhere)
+    hostname: str  # its private name over the tunnel (network = "private"), no gate; '' otherwise
 
 
 class DefaultsCfg(TypedDict):
@@ -242,6 +243,7 @@ SCHEMA: dict[str, dict[str, Any]] = {  # section -> {key: default}; None = requi
         'bark_port': 0,
         'bark_url': '',
         'bark_public': '',
+        'bark_hostname': '',
         'extra_secrets': '',
         'extra_secrets_map': '',
         'extra_secrets_label': 'Other secrets',
@@ -842,6 +844,14 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
     pair_hosts = [a['pair_host'] for a in agents if a['pair_host']]
     if set(pair_hosts) & set(hosts):
         problems.append('a pair host collides with domain, hub_domain or coolify_domain')
+    bark_host = ''
+    if hub['bark_port'] and mode == 'cloudflare-access' and auth_cf['network'] == 'private':
+        zone = str(cloudflare['zone']) or c['domain'].partition('.')[2]
+        bark_host = _hostname(hub['bark_hostname'] or f'bark.{zone}', '[hub] bark_hostname', problems)
+        if bark_host in hosts + pair_hosts:
+            problems.append('[hub] bark_hostname collides with domain, hub_domain, coolify_domain or a pair host')
+    elif hub['bark_hostname']:
+        problems.append('[hub] bark_hostname is a private name: it needs bark_port and network = "private"')
 
     companions: list[CompanionCfg] = []
     for n, comp in enumerate(raw.get('companions', []) or [], 1):
@@ -897,6 +907,9 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
         raise Failed('cluster.toml has problems:\n  ' + '\n  '.join(problems))
 
     bark_port = int(hub['bark_port'])
+    # with a private name the Bark server is on the edge network only, so the hub reaches it there
+    bark_url = 'http://bark:8080' if bark_host else f'http://host.docker.internal:{bark_port}' if bark_port else ''
+    scheme = 'https' if auth_cf['https'] is True else 'http'
     return {
         'name': c['name'],
         'domain': c['domain'],
@@ -932,11 +945,10 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
             },
         },
         'bark': {
-            'url': str(hub['bark_url'] or (f'http://host.docker.internal:{bark_port}' if bark_port else '')).rstrip(
-                '/'
-            ),
-            'public': str(hub['bark_public']).rstrip('/'),
+            'url': str(hub['bark_url'] or bark_url).rstrip('/'),
+            'public': str(hub['bark_public'] or (f'{scheme}://{bark_host}' if bark_host else '')).rstrip('/'),
             'port': bark_port,
+            'hostname': bark_host,
         },
         'coolify_domain': c['coolify_domain'],
         'pair_domain': c['pair_domain'],

@@ -91,6 +91,17 @@ from the host at `10.207.0.2:443` with SNI); then `apply` (`finish_https`) adds 
 `<data>/secrets/gate/https-live`, after which the gate answers plain HTTP with a 308 to HTTPS. Before that, plain
 HTTP keeps the Access JWT path. Port 80 stays in the Access application so even the redirect is only for your people.
 
+**Phone pushes on a private network.** With `[hub] bark_port` and `network = "private"`, the Bark server gets a
+private name too, `[hub] bark_hostname` (default `bark.<zone>`): a hostname route, an edge alias and an `extra_hosts`
+entry like the other names, and an edge router straight to the Bark container (`http://bark:8080`, alias `bark` on
+`agentlab-edge`) with no gate and outside the Access application, because the Bark iOS app can't sign in. Being on
+the client is the gate (Gateway's allow rule for agentlab's people covers the edge's address) and a device key is the
+secret. With `https` it is served on 443 with the same `*.<parent>` certificate, otherwise on plain HTTP. The
+container's port is bound to loopback only; the hub reaches it as `http://bark:8080` and hands phones `bark_public`,
+which defaults to `https://<bark_hostname>` (`http://` without `https`). The name is never a public hostname, so a
+phone needs the Cloudflare One client connected to link Bark (the app registers through the tunnel); pushes
+themselves go Bark → Apple → phone and arrive without it. `doctor` warns when `bark_public` is not a routed name.
+
 **Published ports (one person).** With `auth.mode` `tailscale` or `none` and a single owner, `[agents.publish]` and
 `[hub] publish` put the tools on host ports, reached over the person's own network (tailnet or LAN).
 When the hub and every agent's T3 are published, agentlab doesn't use `tailscale serve` or tailnet HTTPS at all and

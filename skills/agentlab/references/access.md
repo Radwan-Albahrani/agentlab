@@ -139,6 +139,14 @@ own rules or Access applications. When your first rules sit at precedence 0 or 1
 order and everything else about them stay); it never edits rules it didn't make otherwise, and `apply` keeps its rule
 in step as people come and go.
 
+**Phone pushes (Bark) on private.** With `[hub] bark_port` set, the Bark server gets a private name of its own,
+`bark.<your zone>` (`[hub] bark_hostname` to pick another), routed over the tunnel like the others and served with
+the same certificate, but with no sign-in in front, because the Bark iPhone app can't sign in: being on the client is
+what lets a phone reach it, and the key Bark gives each phone is the secret. It is never a public name. So a phone
+links Bark with the Cloudflare One client connected: install the client and Bark, open the hub on the phone, add the
+server address the hub shows (`https://bark.<your zone>`) in Bark, paste the key Bark shows back into the hub, and a
+test push arrives. Pushes themselves come through Apple, so they keep arriving with the client off.
+
 `cloudflare setup` checks the token and these settings before it changes anything, and builds the new way in (routes
 and the Access app) before it switches the tunnel and removes the old public records, so a stop halfway never locks
 you out by surprise; it tells you when an earlier run already did. `agentctl doctor` checks all of it, and warns when
