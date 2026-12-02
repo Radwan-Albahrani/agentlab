@@ -16,7 +16,8 @@ const styles = stylex.create({
     paddingBlock: space.sm,
     marginBlock: `calc(-1 * ${space.sm})`,
   },
-  label: { display: 'inline-flex', alignItems: 'center', gap: space.xs },
+  // a block, or kit 0.2.0 trims the face to the icon's foot and the label rides high
+  label: { display: 'flex', alignItems: 'center', gap: space.xs },
   // phones: text only, so more tabs fit the width
   icon: { display: { default: 'inline-flex', [media.nav]: 'none' } },
   count: { fontFamily: font.mono, fontSize: text.xs, color: colors.muted, fontVariantNumeric: 'tabular-nums' },

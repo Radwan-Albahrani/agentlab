@@ -30,7 +30,8 @@ const styles = stylex.create({
     paddingBlock: space.sm,
     marginBlock: `calc(-1 * ${space.sm})`,
   },
-  segment: { display: 'inline-flex', alignItems: 'center', gap: space.xs },
+  // a block, or kit 0.2.0 trims the face to the icon's foot and the label rides high
+  segment: { display: 'flex', alignItems: 'center', gap: space.xs },
   count: { fontFamily: font.mono, color: colors.muted, fontWeight: 500, fontVariantNumeric: 'tabular-nums' },
   foldTrigger: {
     appearance: 'none',
@@ -68,8 +69,8 @@ const styles = stylex.create({
   },
 });
 
-// the kit's segmented control is as wide as its segments; the strip around it scrolls
-const WHOLE_ROW = { maxWidth: 'none' };
+// the kit's segmented control is as wide as its segments (else its equal columns shrink and the labels overlap); the strip scrolls
+const WHOLE_ROW = { maxWidth: 'none', width: 'max-content' };
 
 /** One of a few views, as the kit's segmented control. An option with an icon shows just the icon, named by a tooltip. */
 export function Segments<V extends string>({
@@ -96,12 +97,12 @@ export function Segments<V extends string>({
         {options.map((o) => {
           const count = o.count !== undefined && <span {...stylex.props(styles.count)}>{o.count}</span>;
           return o.icon ? (
-            <Hint key={o.value} tip={o.label} names render={<SegmentedControlItem value={o.value} aria-label={o.label} />}>
+            <HintedSegment key={o.value} value={o.value} label={o.label}>
               <span {...stylex.props(styles.segment)}>
                 <Icon name={o.icon} size={17} />
                 {count}
               </span>
-            </Hint>
+            </HintedSegment>
           ) : (
             <SegmentedControlItem key={o.value} value={o.value}>
               <span {...stylex.props(styles.segment)}>
@@ -113,6 +114,15 @@ export function Segments<V extends string>({
         })}
       </SegmentedControl>
     </div>
+  );
+}
+
+// the kit copies each segment's face for its lens by the direct child's `value` and children, so they sit here, not on the Hint
+function HintedSegment({ value, label, children }: { value: string; label: string; children: ReactNode }) {
+  return (
+    <Hint tip={label} names render={<SegmentedControlItem value={value} aria-label={label} />}>
+      {children}
+    </Hint>
   );
 }
 
