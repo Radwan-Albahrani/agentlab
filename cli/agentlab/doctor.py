@@ -21,6 +21,7 @@ from . import (
     diskimages,
     disks,
     health,
+    hostagent,
     preflight,
     render,
     template,
@@ -676,6 +677,7 @@ def run_all(cfg: Cluster) -> list[Check]:
         health.checks(cfg, c)
     android(cfg, c)
     access(cfg, c)
+    hostagent.checks(cfg, c)
     coolify_check(cfg, c)
     return c.items
 

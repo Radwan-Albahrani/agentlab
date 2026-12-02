@@ -57,6 +57,11 @@ Ask the person first; these choices shape everything and aren't yours to guess:
 - Optionally: `--storage per-person` (a capped disk per person, the default when several people share it),
   `--android` / `--no-android`, `--allow-domains example.com` (anyone at that domain may sign in, only owners get an
   agent), `--deploy coolify` (if they want Coolify's UI; plain Docker Compose is the default).
+- **A host agent** (`me` and `tailnet` only). Ask the admin, in about these words: "Do you want a host agent? It's an
+  agent that runs as root on this machine itself, outside the containers, so it can fix and run the cluster for you.
+  Only admins can open it, and it comes back by itself after reboots." On a yes, add `[host_agent]` with
+  `enabled = true` and a free `port` (see `cluster.example.toml`) and run `agentctl apply`. The admin then signs it
+  in and pairs a device on the hub (Agents → host), like any agent.
 
 Setup writes `/etc/agentlab/cluster.toml`, then installs everything, sets up Cloudflare when chosen, and starts the
 agents. When it stops with exit 2 it's waiting on a person: a Cloudflare API token to save (`agentctl secret set
@@ -84,6 +89,7 @@ install`, `agentctl cloudflare setup` when using Cloudflare, `agentctl apply`.
 | A full disk | `status` shows each disk; the janitor tidies nightly; look at the biggest agents in the dashboard's Storage screen and ask before deleting anything |
 | Room for one more person | With per-person disks, `person_size = "auto"` (or a lower size) and `apply`: the others shrink safely, never below their data; `apply --dry-run` first, since a shrink stops that person's agents for a few minutes ([operate.md](references/operate.md#disk-space)) |
 | An upgrade | `agentctl update --json` (pull, rebuild, apply; busy agents are waited for). Companion code in agents' workspaces belongs to them; template changes reach it as merge commits on its own |
+| A host agent (if the cluster has none, ask once whether they want one: root on the host, admins only, back after reboots) | `[host_agent] enabled = true` and a `port` in cluster.toml, then `agentctl apply --json`; `status` and `doctor` report it; `[host_agent] enabled = false` and `apply` remove it (its files stay) |
 | A different sign-in | Plan it with them first, since it changes how everyone gets in; [access.md](references/access.md) covers each way |
 
 When something's off, [operate.md](references/operate.md) has the usual causes.

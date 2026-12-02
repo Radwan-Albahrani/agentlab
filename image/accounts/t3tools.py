@@ -5,7 +5,8 @@ import os
 import subprocess
 import urllib.request
 
-T3_MCP = 'http://127.0.0.1:3773/mcp'
+T3_MCP = os.environ.get('AGENT_T3_URL', 'http://127.0.0.1:3773') + '/mcp'  # the host agent's T3 is elsewhere
+WORKSPACE = os.environ.get('AGENT_WORKSPACE', '/workspace')  # util.WORKSPACE (this module stands alone)
 T3_HOME = os.path.join(os.path.expanduser('~'), '.t3')
 PROTOCOL = '2025-06-18'
 
@@ -77,7 +78,7 @@ def binary(home=T3_HOME):
 
 
 def _t3(*args):
-    return subprocess.run([binary(), *args], capture_output=True, text=True, timeout=30, cwd='/workspace', check=False)
+    return subprocess.run([binary(), *args], capture_output=True, text=True, timeout=30, cwd=WORKSPACE, check=False)
 
 
 def with_tools(label, work):

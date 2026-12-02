@@ -21,6 +21,7 @@ agentctl cloudflare setup [--dry-run]
 agentctl backup run | list | restore <date> <agent> [--yes]
 agentctl images build [NAME ...] | pull [NAME ...]
 agentctl status
+agentctl host-agent pair [--label L]    a one-time T3 pairing link for the host agent ([host_agent]; the hub has a button)
 agentctl config [edit]                  the resolved config; `edit` opens $EDITOR (sudoedit) and validates
 ```
 
@@ -43,6 +44,7 @@ with `result: {needs: "sudo", command}` instead of waiting on a prompt.
 | `secret.py` | `secret set`: known secrets and where each lives |
 | `companions.py` | companions agents create and remove (`<data>/state/companions.json`); taking WhatsApp off logs its device out and archives `<data>/whatsapp/<name>` |
 | `tomledit.py` | comment-preserving edits to cluster.toml |
+| `hostagent.py` | the host agent: T3, the Accounts app and its pool as root on the host under their own supervisord and systemd unit, tools in its own HOME, removed when turned off |
 | `fsm.py` | the explicit state machines an agent's update step (`update.py`) and the HTTPS rollout (`cloudflare.py`) move through |
 
 Tests: `cd cli && python3 -m unittest discover -s tests`.

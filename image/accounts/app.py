@@ -20,7 +20,7 @@ import pool
 import resumer
 import signin
 import summary
-from util import AGENT_ID, browser_up, public_url
+from util import AGENT_ID, BIND, browser_up, public_url
 
 PORT = 8790
 ENV_ACTIONS = ('set', 'delete', 'import')
@@ -163,7 +163,7 @@ def main():
     threading.Thread(target=docketmcp.serve, daemon=True).start()  # Docket's tools for the agent's chats
     for flow in signin.FLOWS:
         threading.Thread(target=signin.refresh, args=(flow,), daemon=True).start()
-    ThreadingHTTPServer(('0.0.0.0', PORT), Handler).serve_forever()
+    ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()
 
 
 if __name__ == '__main__':

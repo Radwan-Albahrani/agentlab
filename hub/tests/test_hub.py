@@ -111,6 +111,24 @@ class Access(unittest.TestCase):
         who = access.viewer(proved(admin='1', agent='admin'))
         self.assertEqual((who.email, who.admin, who.agents), ('admin@example.com', True, {'admin'}))
 
+    def test_the_host_agent_is_the_first_admins_and_reached_on_the_host(self) -> None:
+        path = Path(f'{ROOT}/cluster.json')
+        before = path.read_text()
+        conf = json.loads(before)
+        host = {'id': 'host', 'owner': 'admin@example.com', 'upstream': 'http://10.207.0.1', 'publish': {'t3': 7181}}
+        path.write_text(json.dumps({**conf, 'host_agent': host}))
+        os.utime(path, (time.time() + 2, time.time() + 2))
+        try:
+            self.assertIn('host', cluster.agents())
+            self.assertEqual(scope.of('admin@example.com').agents, frozenset({'admin', 'host'}))
+            self.assertFalse(scope.of('sara@example.com').sees_agent('host'))
+            with mock.patch.object(cluster, 'AGENT_URL', ''):
+                self.assertEqual(cluster.accounts_url('host'), 'http://10.207.0.1:8790')
+        finally:
+            path.write_text(before)
+            os.utime(path, (time.time() + 3, time.time() + 3))
+            cluster.load()
+
     def test_owner(self) -> None:
         who = access.viewer(proved('Sara@example.com', agent='sara'))
         self.assertEqual((who.email, who.admin, who.agents), ('sara@example.com', False, {'sara', 'lab'}))

@@ -445,6 +445,11 @@ ENV: dict[str, tuple[str, ...]] = {
     'AGENTLAB_UPDATE_HOURS': ('cli/agentlab/render.py',),
     'AGENTLAB_UPDATE_WAIT_HOURS': ('cli/agentlab/render.py',),
     'AGENTLAB_ON_BUSY': ('cli/agentlab/render.py',),
+    # the host agent runs the image's Accounts app on the host, with its own folders and ports
+    'AGENT_WORKSPACE': ('cli/agentlab/hostagent.py',),
+    'AGENT_SUPERVISOR_CONF': ('cli/agentlab/hostagent.py',),
+    'AGENT_T3_URL': ('cli/agentlab/hostagent.py',),
+    'ACCOUNTS_BIND': ('cli/agentlab/hostagent.py',),
     'AGENT_REAL_GIT': (),  # the git agent-git-worktree runs, for its tests
     'COMPANION_NAME': ('cli/agentlab/render.py',),
     'COMPANION_ID': ('cli/agentlab/render.py',),

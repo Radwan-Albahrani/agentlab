@@ -23,7 +23,7 @@ from typing import Any
 
 import docket
 import pipeline
-from util import AGENT_ID, read_json
+from util import AGENT_ID, WORKSPACE, read_json
 
 Json = dict[str, Any]
 MAX_RUNS = 2  # companion chats at once
@@ -152,7 +152,7 @@ def prompt(run: Json, p: Json, card: docket.Card) -> str:
         f'{context(card, run["root"])}\n'
         '----\n'
         f'The owner asks you:\n{_quote(asking["body"])}\n\n'
-        f'You may read the code (/workspace/{card["project"] or ""}) and anything else you need. Do not change files, '
+        f'You may read the code ({WORKSPACE}/{card["project"] or ""}) and anything else you need. Do not change files, '
         'commit, push, merge, or post anywhere (GitHub, Linear, chat apps, email): Docket posts your reply, and the '
         'owner decides what goes further.\n'
         f'{tools_line(p)}\n'
@@ -205,7 +205,7 @@ def start(run: Json, now: float) -> None:
     if before and pipeline.chat_send(before[-1]['thread'], followup(run, card)):
         tid = before[-1]['thread']
     if not tid:
-        project = f'/workspace/{card["project"]}' if card['project'] else '/workspace'
+        project = f'{WORKSPACE}/{card["project"]}' if card['project'] else WORKSPACE
         title = f'@{p["handle"]} on {docket.identifier(card)} {card["title"]}'
         with docket.granting():
             tid, err = pipeline.chat_start(project, title, prompt(run, p, card), fast=p['model'] == 'fast')

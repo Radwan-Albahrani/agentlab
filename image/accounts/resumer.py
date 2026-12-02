@@ -22,7 +22,7 @@ import threading
 import time
 
 import t3tools
-from util import HOME, agent_t3, read_json, write_atomic
+from util import HOME, WORKSPACE, agent_t3, read_json, write_atomic
 
 CHECK_EVERY_S = 60
 AFTER_RESET_S = 60  # a minute's leeway: the pool's minutes are rounded
@@ -174,7 +174,7 @@ def _continue(thread):
             capture_output=True,
             text=True,
             timeout=90,
-            cwd='/workspace',
+            cwd=WORKSPACE,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as e:

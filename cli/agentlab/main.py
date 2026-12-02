@@ -19,6 +19,7 @@ from . import (
     convert,
     diskimages,
     doctor,
+    hostagent,
     images,
     init,
     install,
@@ -174,6 +175,9 @@ def parser() -> argparse.ArgumentParser:
     up.add_argument(
         '--resume', action='store_true', help="don't wait for busy agents: restart them now and resume their chats"
     )
+    ha = sub.add_parser('host-agent', help='the host agent ([host_agent]): T3 as root on the host, for admins')
+    hp = ha.add_subparsers(dest='action', required=True).add_parser('pair', help='a one-time T3 pairing link')
+    hp.add_argument('--label', default='host agent', help="the device's name in T3's list")
     sub.add_parser('status', help='agents, health, memory and disk at a glance')
     cf_ = sub.add_parser('config', help='print the resolved config, or `config edit` to change it')
     cf_.add_argument('action', nargs='?', choices=['show', 'edit'], default='show')
@@ -333,6 +337,8 @@ def dispatch(args: argparse.Namespace) -> Result | None:
         )
     if args.cmd == 'status':
         return status.show(cfg)
+    if args.cmd == 'host-agent':
+        return hostagent.pair(cfg, args.label)
     if args.cmd == 'config':
         if not OUT.json:
             print(json.dumps(cfg, indent=2))

@@ -143,6 +143,16 @@ class UpdatesCfg(TypedDict):
     on_busy: Literal['defer', 'resume']
 
 
+class HostAgentCfg(TypedDict):
+    """T3 Code with Claude Code and Codex as root on the host, for admins (hostagent.py)."""
+
+    enabled: bool
+    port: int  # T3's port on the host
+    address: str  # the address T3 listens on
+    home: str  # its HOME: tools, sign-ins, T3's data
+    workspace: str
+
+
 class CloudflareCfg(TypedDict):
     account_id: str
     zone: str
@@ -208,6 +218,7 @@ class Cluster(ClusterJson):
     images: ImagesCfg
     tinyauth: TinyauthCfg
     person_sizes: dict[str, str]  # owner email -> size
+    host_agent: HostAgentCfg
 
 
 DEFAULT_PATH = os.environ.get('AGENTLAB_CONFIG', '/etc/agentlab/cluster.toml')
@@ -297,6 +308,7 @@ SCHEMA: dict[str, dict[str, Any]] = {  # section -> {key: default}; None = requi
         'on_busy': 'defer',
     },
     'companion_policy': {'self_service': True, 'max_per_agent': 0},  # 0 = no cap
+    'host_agent': {'enabled': False, 'port': 0, 'address': ''},
 }
 AGENT_KEYS = {'id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', 'color'}
 # Must match hub/web/src/theme/hues.ts.
@@ -309,7 +321,9 @@ COMPANION_APPS: tuple[CompanionApp, ...] = (
     'whatsapp',
 )  # the container gets its list as COMPANION_APPS
 PROJECT = re.compile(r'^[a-z0-9][a-z0-9_-]*$')  # what Docker Compose accepts as a project name
-PRIVATE = ('cloudflare', 'coolify', 'images', 'tinyauth', 'person_sizes', 'seed', 'bark')
+HOST_AGENT_ID = 'host'  # how the hub knows the host agent
+HOST_AGENT_ADDRESS = '10.207.0.1'  # the host on agentlab-edge (render.EDGE_SUBNET): its Accounts app listens there
+PRIVATE = ('cloudflare', 'coolify', 'images', 'tinyauth', 'person_sizes', 'seed', 'bark', 'host_agent')
 
 
 def load(path: str = DEFAULT_PATH) -> Cluster:
@@ -495,6 +509,30 @@ def _is_ip(value: str) -> bool:
     return True
 
 
+def _host_agent(given: object, c: Json, mode: str, taken: list[int], problems: list[str]) -> HostAgentCfg:
+    s = _section(given, 'host_agent', problems)
+    folder = f'{str(c.get("data", "")).rstrip("/")}/hostagent'
+    out: HostAgentCfg = {
+        'enabled': s['enabled'] is True,
+        'port': 0,
+        'address': str(s['address'] or c.get('publish_address') or ''),
+        'home': f'{folder}/home',
+        'workspace': f'{folder}/workspace',
+    }
+    if not isinstance(s['enabled'], bool):
+        problems.append('[host_agent] enabled must be true or false')
+    if not out['enabled']:
+        return out
+    out['port'] = _port(s['port'], '[host_agent] port', problems)
+    if mode not in ('tailscale', 'none'):  # reached on its own port: the gate and edge are not in its path
+        problems.append('[host_agent] is reached on its own port, so it needs auth.mode "tailscale" or "none"')
+    if out['port'] in taken:
+        problems.append(f'[host_agent] port {out["port"]} is already a published port')
+    if not _is_ip(out['address']):
+        problems.append(f'[host_agent] address {out["address"]!r} must be an IP address')
+    return out
+
+
 def person(email: str) -> str:
     """An owner's storage name: their email as a slug (sara@example.com -> sara-example-com)."""
     return re.sub(r'[^a-z0-9]+', '-', email.lower()).strip('-')
@@ -670,6 +708,7 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
         'images',
         'updates',
         'companion_policy',
+        'host_agent',
         'agents',
         'companions',
     }
@@ -824,6 +863,10 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
             )
         if len(published) != len(set(published)):
             problems.append('a published port is used twice')
+    taken = published + ([int(hub['bark_port'])] if hub['bark_port'] else [])
+    host_agent = _host_agent(raw.get('host_agent', {}), c, mode, taken, problems)
+    if host_agent['enabled'] and HOST_AGENT_ID in seen:
+        problems.append(f'an agent is named {HOST_AGENT_ID!r}, which the hub uses for the host agent: rename it')
     slugs: dict[str, list[str]] = {}
     for o in {a['owner'] for a in agents if EMAIL.match(a['owner'])}:
         slugs.setdefault(person(o), []).append(o)
@@ -999,12 +1042,24 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
             'image': auth_ta['image'],
         },
         'person_sizes': storage['person_sizes'],
+        'host_agent': host_agent,
     }
 
 
 def public(cfg: Cluster) -> dict[str, object]:
-    """cluster.json: the resolved config minus agentctl's own settings, read by the gate, hub, edge and host."""
-    return {k: v for k, v in cfg.items() if k not in PRIVATE}
+    """cluster.json: the resolved config minus agentctl's own settings, read by the gate, hub, edge and host. The hub
+    lists the host agent like an agent of the first admin's (hub/cluster.py), so only admins see it."""
+    out: dict[str, object] = {k: v for k, v in cfg.items() if k not in PRIVATE}
+    ha = cfg['host_agent']
+    if ha['enabled']:
+        out['host_agent'] = {
+            'id': HOST_AGENT_ID,
+            'owner': cfg['auth']['admins'][0],
+            'upstream': f'http://{HOST_AGENT_ADDRESS}',
+            'publish': {'t3': ha['port']},
+            'host': True,
+        }
+    return out
 
 
 def to_json(cfg: Cluster) -> str:

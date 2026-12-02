@@ -10,7 +10,7 @@ from typing import Any
 
 import docket
 import t3tools
-from util import HOME, agent_t3
+from util import HOME, WORKSPACE, agent_t3
 
 Json = dict[str, Any]
 Reply = tuple[int, Json]  # (HTTP status, JSON body)
@@ -59,7 +59,7 @@ def handle(path: str, body: Json) -> Reply:
     if path == '/api/t3/start':
         title = ['--title', str(body['title'])[:120]] if body.get('title') else []
         model = fast_args() if body.get('tier') == 'fast' else []
-        args = ['start', '--json', *title, *model, str(body.get('project') or '/workspace'), '-']
+        args = ['start', '--json', *title, *model, str(body.get('project') or WORKSPACE), '-']
         p = docket.persona_of_container(str(body.get('companion') or ''))
         if p is None:
             return _thread_cli(args, body)
@@ -92,7 +92,7 @@ def _thread_cli(args: list[str], body: Json) -> Reply:
             capture_output=True,
             text=True,
             timeout=90,
-            cwd='/workspace',
+            cwd=WORKSPACE,
             check=False,
         )
     except subprocess.TimeoutExpired:

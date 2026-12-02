@@ -11,6 +11,7 @@ import threading
 import tomllib
 
 from util import (
+    SUPERVISOR,
     active,
     http,
     read_json,
@@ -32,7 +33,6 @@ CLAUDE_SETTINGS = os.path.join(HOME, '.claude', 'settings.json')
 CODEX_CONFIG = os.path.join(os.environ.get('CODEX_HOME') or os.path.join(HOME, '.codex'), 'config.toml')
 T3_SETTINGS = os.path.join(HOME, '.t3', 'userdata', 'settings.json')
 T3_SECRETS = os.path.join(HOME, '.t3', 'userdata', 'secrets')
-SUPERVISOR = ['supervisorctl', '-c', '/etc/agent-supervisord.conf']
 
 PORT = 3456
 URL = f'http://127.0.0.1:{PORT}'

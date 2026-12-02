@@ -707,6 +707,18 @@ def firewall(cfg: Cluster) -> str:
     """nftables rules: agents may answer but never open connections to the core, other agents or the host."""
     ips = [config.agent_ip(a) for a in cfg['agents']]
     elements = f'        elements = {{ {", ".join(ips)} }}\n' if ips else ''
+    # The host agent's ports take no container: its Accounts app only the edge network's (the hub), its T3 none.
+    host_agent = ''
+    if cfg['host_agent']['enabled']:
+        host_agent = (
+            f'        ip daddr {config.HOST_AGENT_ADDRESS} tcp dport {PORTS["accounts"]} iifname != "{EDGE_BRIDGE}" '
+            'counter drop comment "host agent accounts: edge network only"\n'
+        )
+        t3 = cfg['host_agent']['port']
+        for bridges in ('docker0', 'br-*', 'al-*'):
+            host_agent += (
+                f'        iifname "{bridges}" tcp dport {t3} counter drop comment "host agent T3: no containers"\n'
+            )
     return (
         f'# {GENERATED}\n'
         'add table inet agentlab\n'
@@ -720,6 +732,7 @@ def firewall(cfg: Cluster) -> str:
         '        type filter hook input priority filter - 1; policy accept;\n'
         '        ip saddr @agents ct state established,related accept\n'
         '        ip saddr @agents counter drop comment "agent to host"\n'
+        f'{host_agent}'
         '    }\n'
         '    chain forward {\n'
         '        type filter hook forward priority filter - 1; policy accept;\n'

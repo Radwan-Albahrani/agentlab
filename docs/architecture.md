@@ -108,6 +108,28 @@ When the hub and every agent's T3 are published, agentlab doesn't use `tailscale
 never touches Tailscale's settings; links (pairing, Open T3, Files, the browser view) are built as
 `http://<the host the page was opened on>:<port>`.
 
+## Host agent
+
+`[host_agent] enabled = true` (opt-in; auth.mode `tailscale` or `none`) adds one more agent for the admins that
+runs as root on the host itself, outside the containers, so it can work on the cluster and the machine. `apply`
+(`cli/agentlab/hostagent.py`) installs Claude Code, Codex, T3, TeamClaude and mcp-remote with the vendors' installers
+into its own HOME, `<data>/hostagent/home` (root-only), and runs the agent image's own processes under a supervisord
+of its own, started by the systemd unit `agentlab-host-agent.service` (enabled, so it is back after every reboot
+without a login):
+
+- `t3`: T3 on `[host_agent] address:port` (the published ports' address unless set; e.g. the tailnet address);
+- `accounts`: the image's Accounts app (`image/accounts/app.py`, run from the checkout) on `10.207.0.1:8790`, the
+  host's side of `agentlab-edge`, where the hub reaches it;
+- `pool`: its own TeamClaude on the host's `127.0.0.1:3456`, started by the Accounts app once it holds an account.
+
+`cluster.json` carries it as `host_agent` (id `host`, owned by the first admin), and the hub lists it next to the
+agents, so only admins see it, with the same Sign-ins page (Claude, Codex, the pool, GitHub, connectors) and pairing
+as an agent. Its sign-ins live only in its own HOME: never in a container, never through a container's pool. Nothing
+it runs or loads comes from a path a container can write (its tools, settings and workspace are under
+`<data>/hostagent`; the Accounts app runs from the agentlab checkout). The firewall keeps containers off its ports:
+the Accounts port takes only the edge network, T3's port no container bridge at all (agents are refused any
+connection to the host anyway). Turning it off removes the unit; its folder stays.
+
 ## Edge: two passes
 
 The edge (Traefik) routes in two passes so identity-based routing works in every mode and can't be spoofed:
@@ -172,6 +194,9 @@ naming an agent you may not open is ignored.
    even a routing mistake doesn't open someone's chats.
 7. **The admin sees everything.** Admins (listed in `auth.admins`) can open every agent and the hub. People should be
    told this.
+8. **The host agent is root on the host** (`[host_agent]`, off by default): only admins see it on the hub, T3 answers
+   only devices paired from there (or `agentctl host-agent pair`), and trust flows host → containers only: it never
+   reads a container-writable path or routes through a container, and containers can't reach its ports.
 
 ## Hostnames and routing
 

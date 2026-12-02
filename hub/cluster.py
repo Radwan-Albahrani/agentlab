@@ -40,7 +40,12 @@ def load() -> dict[str, Any]:
 
 
 def agents() -> dict[str, dict[str, Any]]:
-    return {a['id']: a for a in load().get('agents') or [] if a.get('id')}
+    """Every agent, and the host agent ([host_agent]: on the host, the first admin's, so only admins see it)."""
+    out = {a['id']: a for a in load().get('agents') or [] if a.get('id')}
+    host = load().get('host_agent') or {}
+    if host.get('id') and host['id'] not in out:
+        out[host['id']] = host
+    return out
 
 
 def agent_dir(agent_id: str) -> str:

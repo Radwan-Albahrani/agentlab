@@ -13,6 +13,10 @@ import urllib.request
 AGENT_ID = os.environ.get('AGENT_ID', 'agent')
 AGENT_OWNER = os.environ.get('AGENT_OWNER', '')
 HOME = os.path.expanduser('~')
+# The host agent (agentctl's hostagent.py) runs this app on the host, with its own folder and supervisord.
+WORKSPACE = os.environ.get('AGENT_WORKSPACE', '/workspace')
+SUPERVISOR = ['supervisorctl', '-c', os.environ.get('AGENT_SUPERVISOR_CONF', '/etc/agent-supervisord.conf')]
+BIND = os.environ.get('ACCOUNTS_BIND', '0.0.0.0')
 FLASH = '/tmp/accounts-flash'
 NOVNC_PORT = 6080
 

@@ -15,13 +15,12 @@ import sys
 import tomllib
 
 import codeservice
-from util import AGENT_ID, HOME, read_json, run, sh_quote, write_atomic
+from util import AGENT_ID, HOME, SUPERVISOR, read_json, run, sh_quote, write_atomic
 
 SETTINGS = os.path.join(HOME, '.config', 'agent', 'settings.json')  # agent-config reads code_mode here for the notes
 CODEX = os.path.join(HOME, '.codex', 'config.toml')
 NAME = 'code'  # connectors.RESERVED
 SERVICE = 'code-mode'
-SUPERVISOR = ['supervisorctl', '-c', '/etc/agent-supervisord.conf']
 CODEX_BEGIN = '# BEGIN agent-code-mode (managed by the Accounts page; edits are overwritten)'
 # our block, and any [mcp_servers.code] table left after `codex mcp` rewrote the file without our markers
 CODEX_OURS = (

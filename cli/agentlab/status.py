@@ -2,7 +2,7 @@ import json
 import time
 from typing import NotRequired, TypedDict
 
-from . import config, convert, deploy, disks, privileges, template, update
+from . import config, convert, deploy, disks, hostagent, privileges, template, update
 from .config import AgentCfg, Cluster
 from .util import Json, Needs, is_root, load_json, run, say
 
@@ -41,6 +41,7 @@ class Status(TypedDict):
     conversions: NotRequired[dict[str, str]]  # disk -> its btrfs conversion line, while one is under way
     update: NotRequired[update.Record]
     companion_templates: NotRequired[Json]  # template's state file: companion name -> its template record
+    host_agent: NotRequired[hostagent.HostAgentStatus]
 
 
 def _state(cfg: Cluster, stack: str, service: str) -> ContainerState:
@@ -150,6 +151,11 @@ def show(cfg: Cluster) -> Status:
     for c in s['companions']:
         own = f'  {c["status"]}' if c.get('status') else ''
         say(f'  companion {c["name"]:<10} {c["state"]} {c["health"]}{own}  (agent {c["agent"]})')
+    if cfg['host_agent']['enabled']:
+        h = s['host_agent'] = hostagent.collect(cfg)
+        out = [name for name, ok in h['signed_in'].items() if not ok]
+        signed = f'not signed in to {", ".join(out)}' if out else 'signed in'
+        say(f'  host agent     {"running" if h["active"] else "stopped":<18} {h["url"]}  {signed}')
     last = s['update'] = update.last(cfg)
     if last:
         later = f'; waiting: {", ".join(last["agents_deferred"])}' if last.get('agents_deferred') else ''

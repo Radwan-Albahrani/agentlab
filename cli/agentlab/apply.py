@@ -9,7 +9,21 @@ import subprocess
 from collections.abc import Collection
 from typing import TypedDict
 
-from . import cloudflare, config, convert, deploy, disks, health, hostsfile, images, install, render, template, wslhost
+from . import (
+    cloudflare,
+    config,
+    convert,
+    deploy,
+    disks,
+    health,
+    hostagent,
+    hostsfile,
+    images,
+    install,
+    render,
+    template,
+    wslhost,
+)
 from .config import AgentCfg, Cluster, CompanionCfg
 from .util import (
     AGENT_UID,
@@ -397,6 +411,7 @@ def apply(
     firewall(cfg, changed, plan)
     install.units(cfg, config_path, plan)
     host_services(plan)
+    hostagent.ensure(cfg, plan)
     hostsfile.ensure([], plan)
     wslhost.ensure(cfg, plan)
     images.ensure(cfg, plan, force=build)

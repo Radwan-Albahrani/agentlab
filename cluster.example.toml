@@ -140,3 +140,12 @@ project = "agentlab"
 [companion_policy]                 # each agent creates and controls its own companions
 self_service = true
 max_per_agent = 0                  # 0 = no cap
+
+# Optional: the host agent, T3 Code with Claude Code and Codex running as ROOT on this host (outside the containers)
+# for the admins: it comes back after reboots on its own, and the hub lists it (admins only) with its own Sign-ins
+# page and pairing. Reached on its own port, so it needs auth.mode "tailscale" or "none". Turning it off removes its
+# unit; its files stay in <data>/hostagent.
+# [host_agent]
+# enabled = true
+# port = 7181                       # T3's port on the host (not one of the published ports)
+# address = "100.64.0.1"            # where T3 listens (default: [cluster] publish_address), e.g. the tailnet address
