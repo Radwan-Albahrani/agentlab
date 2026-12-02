@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlparse
 import bridge
 import codemode
 import connectors
+import docketapi
 import envfile
 import onboarding
 import page
@@ -77,6 +78,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({'devices': pairing.devices()})
         if url.path == '/api/nudges':
             return self.json({'nudges': resumer.listing()})
+        if url.path == '/api/docket':
+            return self.json(docketapi.view())
+        if url.path == '/api/docket/counts':
+            return self.json(docketapi.counts())
+        if url.path.startswith('/api/docket/cards/'):
+            return self.json(docketapi.card(url.path.rsplit('/', 1)[1]))
         if url.path == '/api/state' and flow in signin.FLOWS:
             return self.json(signin.state(flow))
         if url.path == '/api/state' and flow.startswith('mcp-') and flow[4:] in connectors.load():
@@ -119,6 +126,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/nudges/now':
             ok, err = resumer.nudge_now(str(body.get('run', '')))
             return self.json({'ok': ok, 'error': err or None}, 200 if ok else 409)
+        if path == '/api/docket/act':
+            code, reply = docketapi.act(body)
+            return self.json(reply, code)
         if path == '/api/devices/revoke':
             err = pairing.revoke(str(body.get('id', '')))
             code = 404 if err == pairing.NO_DEVICE else 502 if err else 200

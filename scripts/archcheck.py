@@ -888,6 +888,14 @@ RULES: tuple[Rule, ...] = (
         'the code_mode setting has one writer (codemode.turn) and one other reader (the notes say when to use it)',
         within='image/',
     ),
+    # Docket: one board per agent, in the agent's own home, with one writer.
+    OnlyIn(
+        r'docket\.(db|json)\b|\bsqlite3\b',
+        ('image/accounts/docket.py',),
+        "the Docket's cards, history and settings are docket.py's: the pipeline and the Linear sync change them"
+        ' through it',
+        within='image/accounts/',
+    ),
     OnlyIn(
         r"open\([^\n]*events\.jsonl[^\n]*['\"][aw]['\"]",
         ('host/watch/store.py', 'cli/agentlab/convert.py'),
