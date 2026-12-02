@@ -268,6 +268,7 @@ export interface AccountsPage {
   env?: Record<string, { masked: string; length: number }>;
   browserUp: boolean;
   browserUrl: string | null;
+  codeMode?: boolean; // absent on older agents
 }
 
 export type CompanionState = 'live' | 'disconnected' | 'offline' | 'unconfigured';

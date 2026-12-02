@@ -193,6 +193,7 @@ def page(agent: str) -> Json:
         'onboarding': onboarding(agent),
         'env': {'EXAMPLE_TOKEN': {'masked': 'exa…', 'length': 20}},
         'browserUp': agent == 'admin',
+        'codeMode': False,
     }
 
 

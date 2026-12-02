@@ -9,6 +9,7 @@ import { LinkButton } from '../../ui/Button';
 import { Tiles } from '../../ui/layout';
 import { Callout, Hero, Section, Stat } from '../../ui/page';
 import { Badge, Pill } from '../../ui/status';
+import { CodeMode } from './CodeMode';
 import { AddConnector, ConnectorGrid, ConnectorTile } from './Connectors';
 import { EnvVars } from './EnvVars';
 import { PoolSection, poolSummary } from './Pool';
@@ -129,6 +130,7 @@ function AccountsView({ agent, d }: { agent: string; d: AccountsPage }) {
           ))}
           <AddConnector agent={agent} />
         </ConnectorGrid>
+        {d.codeMode !== undefined && <CodeMode agent={agent} on={d.codeMode} />}
       </Section>
       {d.env && <EnvVars agent={agent} env={d.env} />}
     </div>
