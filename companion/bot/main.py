@@ -7,6 +7,7 @@ import time
 from . import (  # noqa: F401  (routing registers the handlers)
     asks,
     chat,
+    docketreviews,
     drafts,
     machine,
     mirror,
@@ -35,6 +36,7 @@ def poll() -> None:
         guarded('evidence', reviews.prune_tick)
         with lock:
             guarded('polls', polls.tick)
+        guarded('docket reviews', docketreviews.tick)  # the owner's agent hands its Docket's PRs over
         guarded('requests', requests.pending_tick)
         guarded('invites', requests.invite_tick)
         with lock:

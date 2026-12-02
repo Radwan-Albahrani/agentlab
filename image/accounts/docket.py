@@ -137,6 +137,8 @@ CARD: Card = {  # every field and its default; a stored card is read over these
     'chat_open': False,  # a chat of this card may still run: stopped and failed runs stop it once
     'reminded': '',  # the hand-over the pipeline reminded the chat of (once per step and attempt)
     'attached': '',  # the line Linear's attachment shows now
+    'review_by': '',  # who reviews this attempt: companion (as its GitHub App) | agent (its own review chat)
+    'review_asked': 0.0,  # when the companion was handed the review
     'linear_wanted': False,  # made on the hub with "Also in Linear": the sync creates the issue
     'linear_id': '',
     'linear_key': '',

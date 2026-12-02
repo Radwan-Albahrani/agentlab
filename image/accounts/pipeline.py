@@ -23,11 +23,13 @@ import docket
 import linear
 import resumer
 import t3tools
-from util import HOME, agent_t3, read_json
+from util import HOME, agent_t3, read_json, write_atomic
 
 Json = dict[str, Any]
 HANDOFF = os.path.join(HOME, '.local', 'state', 'agent', 'docket', 'runs')
 WORKSPACE = '/workspace'
+COMPANIONS = '/workspace/.companion'  # each of the owner's companions' files folder (the companion's /files)
+COMPANION_S = 3 * 3600  # a review the companion has not handed back by then is done by the agent itself
 WORKTREES = '/workspace/worktrees'
 ACTIVE = ('planning', 'working', 'reviewing', 'fixing')  # a chat runs: these count against the WIP limit
 RISKY = re.compile(r'migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission', re.I)
@@ -116,7 +118,7 @@ def handed(card: docket.Card, name: str) -> Json:
 def _clear(card: docket.Card, name: str) -> None:
     path = os.path.join(folder(card), name)
     if os.path.exists(path):
-        os.replace(path, path + f'.{int(time.time())}')  # kept for the record, never read again
+        os.remove(path)  # taken: what it said is on the card and in its history
 
 
 # --- prompts --------------------------------------------------------------------------------------------------------
@@ -288,7 +290,7 @@ def begin(card: docket.Card) -> None:
         docket.update(card, note=f'Could not start a chat: {err}'[:200])
         docket.set_stage(card, 'failed', detail=err[:200])
         return
-    docket.update(card, thread=tid, note='', chat_open=True, review_thread='', plan=[], reminded='')
+    docket.update(card, thread=tid, note='', chat_open=True, review_thread='', review_by='', plan=[], reminded='')
     docket.set_stage(card, 'planning')
     linear.status_comment(card, 'started')
 
@@ -309,7 +311,7 @@ def advance(card: docket.Card, running: set[str], now: float) -> None:
     elif stage == 'pr_open':
         _review(card)
     elif stage == 'reviewing' and card['review_thread'] not in running:
-        _reviewed(card)
+        _reviewed(card, now)
     elif stage == 'merge_ok':
         _merge_gate(card, now)
 
@@ -408,8 +410,28 @@ def _review(card: docket.Card) -> None:
     _start_review(card, again=False)
 
 
+def companion_box() -> str:
+    """Where the owner's companion takes Docket's reviews (its files folder in this agent), or '' without one."""
+    try:
+        names = sorted(n for n in os.listdir(COMPANIONS) if not n.startswith('.'))
+    except OSError:
+        return ''
+    found = [n for n in names if os.path.isdir(os.path.join(COMPANIONS, n))]
+    return os.path.join(COMPANIONS, found[0], 'docket') if found else ''
+
+
 def _start_review(card: docket.Card, again: bool) -> None:
     _clear(card, 'review.json')
+    box = companion_box()
+    m = PR.match(card['pr'])
+    if box and m and card['review_by'] != 'agent':  # the companion reviews as its GitHub App
+        result = os.path.join(box, f'review-{card["id"]}.result.json')
+        if os.path.exists(result):
+            os.remove(result)
+        request = {'repo': m.group(1), 'number': int(m.group(2)), 'card': card['id']}
+        write_atomic(os.path.join(box, f'review-{card["id"]}.json'), json.dumps(request))
+        docket.update(card, review_by='companion', review_asked=time.time())
+        return
     again_said = 'The author pushed fixes. Review the pull request again. ' + review_prompt(card)
     if again and card['review_thread'] and chat_send(card['review_thread'], again_said):
         return
@@ -418,11 +440,35 @@ def _start_review(card: docket.Card, again: bool) -> None:
         docket.update(card, note=f'Could not start the review: {err}'[:200])
         docket.set_stage(card, 'failed')
         return
-    docket.update(card, review_thread=tid)
+    docket.update(card, review_thread=tid, review_by='agent')
 
 
-def _reviewed(card: docket.Card) -> None:
-    got = handed(card, 'review.json')
+def _by_companion(card: docket.Card, now: float) -> Json | None:
+    """The companion's verdict when it is in ({} : none yet). When it can't review (no GitHub App, or its review
+    ended without publishing) or takes over COMPANION_S, the agent reviews in its own chat instead (None)."""
+    path = os.path.join(companion_box() or '/nonexistent', f'review-{card["id"]}.result.json')
+    got = read_json(path, {})
+    if not isinstance(got, dict) or not got:
+        if now - card['review_asked'] < COMPANION_S:
+            return {}
+        got = {'state': 'refused', 'problem': 'no answer from the companion'}
+    if os.path.exists(path):
+        os.remove(path)
+    if got.get('state') != 'done':
+        docket.log(card, 'stage', 'review', detail=f'the companion did not review it: {got.get("problem")}'[:300])
+        docket.update(card, review_by='agent')
+        _start_review(card, again=False)
+        return None
+    return got
+
+
+def _reviewed(card: docket.Card, now: float) -> None:
+    if card['review_by'] == 'companion':
+        got = _by_companion(card, now)
+        if not got:
+            return
+    else:
+        got = handed(card, 'review.json')
     verdict = got.get('verdict')
     if verdict not in ('approve', 'changes'):
         if card['reminded'] != f'review:{card["rounds"]}:{card["attempt"]}':
