@@ -144,7 +144,7 @@ cmd_browser() {
 
 cmd_all() {
   cmd_check || die "check failed"
-  cmd_browser
+  cmd_browser "$@"
 }
 
 cmd=${1:-}; shift || true

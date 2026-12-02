@@ -32,6 +32,7 @@ import { When } from '../ui/When';
 import { UnusedDisks } from './UnusedDisks';
 
 const ALERT_AT = 80; // matches the Needs you alert
+const ALERT_PCT = String(ALERT_AT) + ' %'; // no-break space in a string: the lint allows it there, not in a template
 
 const styles = stylex.create({
   hero: {
@@ -312,8 +313,8 @@ function StorageView({ d }: { d: Data }) {
         title="Storage"
         sub={
           shared
-            ? `All agents share one pool on the server. Above ${ALERT_AT} % it shows under Needs you.`
-            : `Each person's agents share a disk of their own, so one full disk never stops anyone else. Above ${ALERT_AT} % it shows under Needs you.`
+            ? `All agents share one pool on the server. Above ${ALERT_PCT} it shows under Needs you.`
+            : `Each person's agents share a disk of their own, so one full disk never stops anyone else. Above ${ALERT_PCT} it shows under Needs you.`
         }
         right={d.manage && <ActButton label="Rescan" icon="refresh" url="/api/storage/rescan" />}
       />
