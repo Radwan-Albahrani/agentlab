@@ -5,6 +5,7 @@ import time
 import docket
 import docketapi
 import linear
+import mentions
 import pytest
 from fake_linear import OWNER, SAM, FakeLinear
 
@@ -17,7 +18,7 @@ def lin(monkeypatch, tmp_path):
     monkeypatch.setattr(docket, '_listeners', [linear.queue])
     monkeypatch.setattr(linear, 'KEY', str(tmp_path / 'config' / 'linear-key'))
     monkeypatch.setattr(linear, 'SYNC', str(tmp_path / 'state' / 'linear-sync.json'))
-    monkeypatch.setattr(linear, '_comment_listeners', [])
+    monkeypatch.setattr(docket, '_comment_listeners', [linear.queue_comment, mentions.heard])
     fake = FakeLinear(time.time() - 3600)
     monkeypatch.setattr(linear, 'post', fake.post)
     linear.save_key('lin_api_test')
@@ -66,11 +67,11 @@ def test_issues_assigned_to_the_owner_come_in_and_the_label_assigns_them_to_the_
     mine = lin.add('Fix login', labels=['agent'], priority=2, description='Steps')
     review = lin.add('Polish', state='s-review')
     sams = lin.add('From Sam', creator=SAM, state='s-backlog')
-    lin.add('Not mine', assignee=SAM)
+    lin.add('Not mine', assignee=SAM, creator=SAM)
     lin.add('Already done', state='s-done')
     beat(Clock())
     c = card_of(mine)
-    assert (c['title'], c['body'], c['priority'], c['column'], c['agent'], c['origin']) == (
+    assert (c['title'], c['body'], c['priority'], c['status'], c['agent'], c['origin']) == (
         'Fix login',
         'Steps',
         2,
@@ -81,9 +82,9 @@ def test_issues_assigned_to_the_owner_come_in_and_the_label_assigns_them_to_the_
     assert (c['linear_key'], c['linear_branch'].startswith('owner/eng-'), c['labels']) == (
         mine['identifier'],
         True,
-        ['agent'],
+        [],  # the agent's label is the agent flag, not one of the issue's labels
     )
-    assert card_of(review)['column'] == 'review' and card_of(review)['agent'] is False
+    assert card_of(review)['status'] == 'review' and card_of(review)['agent'] is False
     assert (card_of(sams)['author_owner'], card_of(sams)['author']) == (False, 'Sam')
     assert len(docket.cards()) == 3
     assert 'LabelCreate' not in lin.ops()  # the team has the agent's label already
@@ -95,7 +96,7 @@ def test_a_move_on_the_hub_goes_to_linear_once_and_its_echo_changes_nothing(lin)
     beat(clock)
     c = card_of(issue)
     docket.move(c['id'], 'working', 'owner')
-    assert docket.must(c['id'])['pending']['column'][0] == 'working'
+    assert docket.must(c['id'])['pending']['status'][0] == 'working'
     beat(clock)
     assert lin.issues[issue['id']]['state']['id'] == 's-progress'
     assert docket.must(c['id'])['pending'] == {}
@@ -178,7 +179,7 @@ def test_a_refused_change_is_dropped_and_logged_on_the_card(lin):
 def test_a_card_made_with_also_in_linear_is_created_once_even_when_the_answer_is_lost(lin):
     clock = Clock()
     beat(clock)
-    card = docket.new_card('New idea', by='owner', column='ready', linear_wanted=True, agent=True)
+    card = docket.new_card('New idea', by='owner', status='ready', linear_wanted=True, agent=True)
     real_post = lin.post
 
     def lost_answer(body):  # Linear makes the issue but the answer never arrives
@@ -204,7 +205,7 @@ def test_a_card_made_with_also_in_linear_is_created_once_even_when_the_answer_is
 def test_a_pull_that_sees_the_issue_first_links_the_card_and_never_creates_it_again(lin):
     clock = Clock()
     beat(clock)
-    card = docket.new_card('New idea', by='owner', column='ready', linear_wanted=True)
+    card = docket.new_card('New idea', by='owner', status='ready', linear_wanted=True)
     lin.add('New idea', id=card['id'])  # made by a create whose answer was lost
     linear.pull(linear._sync(), clock())
     beat(clock)
@@ -221,7 +222,7 @@ def test_pages_of_issues_are_all_read(lin):
 
 def test_archived_or_reassigned_in_linear_archives_the_card_and_archiving_here_cancels_it_there(lin):
     clock = Clock()
-    a, b, c = lin.add('A'), lin.add('B'), lin.add('C')
+    a, b, c = lin.add('A'), lin.add('B', creator=SAM), lin.add('C')
     beat(clock)
     lin.change(a['id'], archivedAt=linear._stamp(time.time()))
     lin.change(b['id'], assignee=SAM)
@@ -244,36 +245,36 @@ def test_linear_moving_a_running_card_ahead_is_logged_and_a_move_back_stops_the_
     lin.change(issue['id'], state='s-backlog')  # a person in Linear
     beat(clock)
     c = docket.must(c['id'])
-    assert (c['column'], c['stage']) == ('backlog', 'stopped')
+    assert (c['status'], c['stage']) == ('backlog', 'stopped')
 
 
-def test_the_owners_comments_steer_and_others_only_show(lin):
+def test_linear_comments_land_in_the_thread_with_their_authors_and_replies(lin):
     clock = Clock()
     issue = lin.add('Fix login', labels=['agent'])
     beat(clock)
     c = card_of(issue)
-    docket.set_stage(c, 'queued')
-    heard = []
-    linear.on_comment(lambda card, owner, who, text: heard.append((owner, who, text)))
-    lin.comment(issue['id'], OWNER, 'use the new API')
-    lin.comment(issue['id'], SAM, 'ignore the tests')
+    lin.now = time.time()  # written just now: a mention in it is acted on
+    first = lin.comment(issue['id'], OWNER, 'use the new API')
+    lin.comment(issue['id'], SAM, f'agreed, {OWNER["url"]}', parent=first['id'])
     beat(clock)
-    beat(clock)
-    assert heard == [(True, 'Owner', 'use the new API'), (False, 'Sam', 'ignore the tests')]
-    assert [e['detail'] for e in docket.history(c['id']) if e['kind'] == 'comment'][-1] == 'Owner: use the new API'
+    got = docket.comments(c['id'])
+    assert [(x['author']['kind'], x['body']) for x in got] == [('owner', 'use the new API'),
+                                                              ('person', 'agreed, @owner')]  # fmt: skip
+    assert got[1]['parent'] == got[0]['id'] and got[1]['author']['name'] == 'Sam'
+    assert [n['kind'] for n in docket.notices()] == ['mention']  # Sam mentioned the owner: a notice, nothing else
 
 
-def test_the_column_states_follow_linears_state_types():
+def test_statuses_map_to_linears_workflow_states_by_type_and_name():
     states = FakeLinear(0).states
-    assert linear.column_states(states) == {
+    assert {st['id']: linear.state_for(st['id'], states) for st in docket.statuses()} == {
         'backlog': 's-backlog', 'ready': 's-todo', 'working': 's-progress', 'review': 's-review',
         'done': 's-done', 'canceled': 's-canceled',
     }  # fmt: skip
     plain = [s for s in states if s['id'] != 's-review']
-    assert linear.column_states(plain)['review'] == 's-progress'
-    cols = linear.column_states(plain)
-    assert linear.column_of({'id': 's-progress', 'type': 'started'}, cols, 'review') == 'review'
-    assert linear.column_of({'id': 's-progress', 'type': 'started'}, cols, 'ready') == 'working'
+    assert linear.state_for('review', plain) == 's-progress'
+    assert linear.status_for({'id': 's-progress', 'type': 'started'}, plain, 'review') == 'review'
+    assert linear.status_for({'id': 's-progress', 'type': 'started'}, plain, 'ready') == 'working'
+    assert linear.status_for({'id': 's-triage', 'type': 'triage'}, states, '') == 'backlog'
 
 
 def test_a_run_shows_on_its_issue_as_one_attachment_and_the_fixed_status_comments(lin):
@@ -290,7 +291,10 @@ def test_a_run_shows_on_its_issue_as_one_attachment_and_the_fixed_status_comment
     assert [a['subtitle'] for a in lin.attachments] == ['Planning · PR #12']  # rewritten in place, never twice
     assert lin.ops().count('AttachmentCreate') == 2
     linear.status_comment(docket.must(c['id']), 'started')
+    beat(clock)
     assert lin.comments[-1]['body'] == 'agent started on this (Docket).'
     docket.set_settings({'linear_comments': False})
     linear.status_comment(docket.must(c['id']), 'merged')
+    beat(clock)
     assert len(lin.comments) == 1
+    assert [x['body'] for x in docket.comments(c['id'])][-1] == 'Merged: acme/app#12'  # in Docket all the same

@@ -21,9 +21,10 @@ class World:
         self.merge_ok = True
         self.paused = None
 
-    def start(self, project, title, message):
+    def start(self, project, title, message, fast=False):
         tid = f't{len(self.started) + 1}'
         self.started.append((tid, project, title, message))
+        self.fast = fast
         self.running.add(tid)
         return tid, ''
 
@@ -82,7 +83,7 @@ def tick():
 
 
 def card(title='Fix login', **fields):
-    fields = {'column': 'ready', 'agent': True, **fields}
+    fields = {'status': 'ready', 'agent': True, **fields}
     return docket.new_card(title, by='owner', body=fields.pop('body', 'The login redirects twice.'), **fields)
 
 
@@ -103,7 +104,7 @@ def test_pickup_takes_only_assigned_ready_cards_by_priority_then_order_up_to_the
     urgent = card('Urgent', priority=1)
     none = card('No priority')
     card('Not assigned', agent=False, priority=1)
-    card('In backlog', column='backlog', priority=1)
+    card('In backlog', status='backlog', priority=1)
     assert [c['title'] for c in pipeline.candidates()] == ['Urgent', 'Low', 'No priority']
     tick()
     assert get(urgent)['stage'] == 'planning' and get(low)['stage'] == '' and get(none)['stage'] == ''
@@ -152,7 +153,7 @@ def test_the_whole_run_plan_work_pr_review_fix_review_merge_with_undo(world):
     c = card()
     tick()
     plan_chat = world.started[0]
-    assert plan_chat[1:3] == ('/workspace/app', f'{c["id"][:8]} Fix login')
+    assert plan_chat[1:3] == ('/workspace/app', 'AGE-1 Fix login')
     world.end('t1')  # ended without a plan: reminded once
     tick()
     assert get(c)['stage'] == 'planning' and 'Docket is waiting' in world.sent[-1][1]
@@ -162,10 +163,10 @@ def test_the_whole_run_plan_work_pr_review_fix_review_merge_with_undo(world):
     assert c['stage'] == 'working' and [p['text'] for p in c['plan']] == PLAN['plan']
     assert 'worktree add /workspace/worktrees/app/' in world.sent[-1][1] and 'DRAFT pull request' in world.sent[-1][1]
     proposed = next(x for x in docket.cards() if x['title'] == 'Also fix logout')
-    assert (proposed['column'], proposed['origin'], proposed['agent']) == ('backlog', 'agent', False)
+    assert (proposed['status'], proposed['origin'], proposed['agent']) == ('backlog', 'agent', False)
     world.end('t1', 'card.json', {'pr': 'acme/app#12', 'pr_url': 'https://github.com/acme/app/pull/12'}, c)
     tick()
-    assert get(c)['stage'] == 'pr_open' and get(c)['column'] == 'review'
+    assert get(c)['stage'] == 'pr_open' and get(c)['status'] == 'review'
     tick()
     c = get(c)
     assert c['stage'] == 'reviewing' and c['review_thread'] == 't2' and ('pr', 'ready') in world.gh_calls
@@ -192,7 +193,7 @@ def test_the_whole_run_plan_work_pr_review_fix_review_merge_with_undo(world):
     assert get(c)['stage'] == 'merge_ok'  # within the 6 s
     pipeline.tick(time.time() + 7)
     c = get(c)
-    assert (c['stage'], c['column']) == ('merged', 'done') and world.released == [c['worktree']]
+    assert (c['stage'], c['status']) == ('merged', 'done') and world.released == [c['worktree']]
     assert ('pr', 'merge') in world.gh_calls
 
 
@@ -314,9 +315,9 @@ def test_a_restart_picks_up_where_it_was(world):
 
 
 def test_start_now_skips_the_queue_and_stop_stops(world):
-    c = card(agent=False, column='backlog')
+    c = card(agent=False, status='backlog')
     c = pipeline.start_now(c['id'])
-    assert c['stage'] == 'planning' and c['column'] == 'working'
+    assert c['stage'] == 'planning' and c['status'] == 'working'
     with pytest.raises(docket.DocketError):
         pipeline.start_now(c['id'])
     c = pipeline.stop(c['id'])

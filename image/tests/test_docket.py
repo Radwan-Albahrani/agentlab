@@ -16,7 +16,7 @@ def board(monkeypatch, tmp_path):
 
 
 def titles(column):
-    return [c['title'] for c in sorted(docket.cards(), key=lambda c: c['position']) if c['column'] == column]
+    return [c['title'] for c in sorted(docket.cards(), key=lambda c: c['position']) if c['status'] == column]
 
 
 def act(**body):
@@ -24,7 +24,7 @@ def act(**body):
 
 
 def test_cards_are_added_at_the_end_of_their_column_and_moved_before_another():
-    a, b, c = (docket.new_card(t, by='owner', column='ready') for t in 'ABC')
+    a, b, c = (docket.new_card(t, by='owner', status='ready') for t in 'ABC')
     assert titles('ready') == ['A', 'B', 'C']
     docket.move(c['id'], 'ready', 'owner', before=a['id'])
     assert titles('ready') == ['C', 'A', 'B']
@@ -58,7 +58,7 @@ def test_a_card_written_before_a_field_existed_loads_with_its_default_and_keeps_
 
 
 def test_stages_move_only_along_the_machine_and_the_column_follows():
-    card = docket.new_card('Fix login', by='owner', column='ready')
+    card = docket.new_card('Fix login', by='owner', status='ready')
     with pytest.raises(docket.DocketError):
         docket.set_stage(card, 'working')
     for stage, column in (
@@ -68,18 +68,18 @@ def test_stages_move_only_along_the_machine_and_the_column_follows():
         ('pr_open', 'review'),
     ):
         docket.set_stage(card, stage)
-        assert docket.get(card['id'])['column'] == column
+        assert docket.get(card['id'])['status'] == column
     docket.set_stage(card, 'reviewing')
     docket.set_stage(card, 'merge_ok')
     docket.set_stage(card, 'merging')
     docket.set_stage(card, 'merged')
-    assert docket.get(card['id'])['column'] == 'done'
+    assert docket.get(card['id'])['status'] == 'done'
     every = set(docket.STAGES)
     assert all(set(to) <= every for to in docket.STAGES.values())
 
 
 def test_a_person_moving_a_running_card_out_of_its_column_stops_it_and_a_move_back_to_ready_resets_it():
-    card = docket.new_card('Fix login', by='owner', column='ready')
+    card = docket.new_card('Fix login', by='owner', status='ready')
     docket.set_stage(card, 'queued')
     docket.set_stage(card, 'planning')
     docket.move(card['id'], 'backlog', 'owner')
@@ -89,7 +89,7 @@ def test_a_person_moving_a_running_card_out_of_its_column_stops_it_and_a_move_ba
 
 
 def test_unassigning_a_running_card_asks_whether_to_stop_it_and_reassigning_drops_the_question():
-    card = docket.new_card('Fix login', by='owner', column='ready', agent=True)
+    card = docket.new_card('Fix login', by='owner', status='ready', agent=True)
     docket.set_stage(card, 'queued')
     c = docket.assign(card['id'], False, 'owner')
     assert (c['stage'], c['ask']['kind'], docket.waits_on(c)) == ('queued', 'stop', 'you')
@@ -112,29 +112,30 @@ def test_settings_keep_their_defaults_refuse_bad_values_and_the_label_defaults_t
 
 
 def test_the_owner_acts_through_the_api_and_gets_the_card_back_or_why_not():
-    code, out = act(op='create', title='  Fix   login ', column='ready', agent=True)
+    code, out = act(op='create', title='  Fix   login ', status='ready', agent=True)
     assert code == 200 and out['card']['title'] == 'Fix login' and out['card']['agent'] is True
     card = out['card']['id']
-    assert act(op='create', title='x', column='done') == (
+    assert act(op='create', title='x', status='done') == (
         400,
-        {'ok': False, 'error': 'New cards go in Backlog or Ready.'},
+        {'ok': False, 'error': 'New issues go in a status that is not done.'},
     )
     assert act(op='edit', card=card, priority=9)[0] == 400
     assert act(op='edit', card=card, priority=1, body='Steps')[1]['card']['priority'] == 1
-    assert act(op='move', card=card, column='backlog')[1]['message'] == 'Moved to Backlog.'
+    assert act(op='move', card=card, status='backlog')[1]['message'] == 'Moved to Backlog.'
     assert act(op='nope')[0] == 400
-    assert act(op='move', card='missing', column='ready') == (400, {'ok': False, 'error': 'No such card.'})
+    assert act(op='move', card='missing', status='ready') == (400, {'ok': False, 'error': 'No such issue.'})
     assert act(op='archive', card=card)[0] == 200
-    assert docketapi.view()['cards'] == [] and docketapi.card(card) == {'card': None, 'log': []}
+    assert docketapi.view()['cards'] == [] and docketapi.card(card) == {'card': None}
 
 
-def test_the_view_counts_each_column_and_admins_get_numbers_only():
-    act(op='create', title='A', column='ready')
-    act(op='create', title='B', column='ready', agent=True)
+def test_the_view_counts_each_status_and_admins_get_numbers_only():
+    act(op='create', title='A', status='ready')
+    act(op='create', title='B', status='ready', agent=True)
     view = docketapi.view()
-    assert {c['id']: c['count'] for c in view['columns']}['ready'] == 2
-    assert [c['limit'] for c in view['columns'] if c['id'] == 'working'] == [1]
-    assert docketapi.counts() == {'ready': 2, 'working': 0, 'review': 0, 'waits_on_you': 0}
+    assert {c['id']: c['count'] for c in view['statuses']}['ready'] == 2
+    assert [c['limit'] for c in view['statuses'] if c['role'] == 'working'] == [1]
+    assert docketapi.counts() == {'ready': 2, 'working': 0, 'review': 0, 'waits_on_you': 0, 'mentions': 0,
+                                  'mention_at': 0.0}  # fmt: skip
     assert view['settings']['linear_label'] == 'agent'  # AGENT_ID in tests
 
 

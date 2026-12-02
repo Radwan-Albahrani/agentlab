@@ -56,7 +56,7 @@ def handle(path: str, body: Json) -> Reply:
         return _result(*escalate(str(body.get('thread', ''))))
     if path == '/api/t3/start':
         title = ['--title', str(body['title'])[:120]] if body.get('title') else []
-        model = _fast_args() if body.get('tier') == 'fast' else []
+        model = fast_args() if body.get('tier') == 'fast' else []
         return _thread_cli(['start', '--json', *title, *model, str(body.get('project') or '/workspace'), '-'], body)
     return _thread_cli(['send', '--json', str(body.get('thread', '')), '-'], body)
 
@@ -151,7 +151,7 @@ def fast_model() -> Json | None:
     return fast if same and fast.get('model') and fast.get('model') != default.get('model') else None
 
 
-def _fast_args() -> list[str]:
+def fast_args() -> list[str]:
     """`t3 thread start` flags for the fast model at low effort; [] (the default model) when there is none."""
     fast = fast_model()
     if not fast:

@@ -128,7 +128,7 @@ def test_no_fast_model_on_another_provider_and_escalate_sets_the_default(tmp_pat
     _t3_settings(
         tmp_path, monkeypatch, defaultModelSelection=opus, textGenerationModelSelection={'instanceId': 'codex'}
     )
-    assert bridge.fast_model() is None and bridge._fast_args() == []
+    assert bridge.fast_model() is None and bridge.fast_args() == []
     set_to = []
     monkeypatch.setattr(bridge.t3tools, 'configure', lambda thread, sel: set_to.append((thread, sel)) or (True, {}))
     assert bridge.handle('/api/t3/escalate', {'thread': 't1'}) == (200, {'ok': True, 'result': {}})

@@ -78,11 +78,17 @@ owner) and each agent sits alone on its own Docker network, so nothing else can 
 
 ## Docket
 
-Each agent has its own kanban board, Docket, on its hub page (owner only; an admin sees counts). It lives here, in the
+Each agent has its own issue tracker, Docket, on its hub page (owner only; an admin sees counts). It lives here, in the
 Accounts app, because every agent has one and a companion is optional:
 
-- `accounts/docket.py`: the cards, their history and the settings (`~/.local/state/agent/docket/docket.db`,
-  `~/.config/agent/docket.json`), the only writer. Columns Backlog, Ready, Working, Review, Done.
+- `accounts/docket.py`: the issues (statuses, identifiers, priority, labels, assignee, estimate, due date, sub-issues,
+  relations), their comments, reactions and history, the owner's notices, the companions and their runs, and the
+  settings (`~/.local/state/agent/docket/docket.db`, `~/.config/agent/docket.json`, `docket-personas.json`), the only
+  writer. Statuses are the board's own, typed like Linear's; six carry the pipeline's roles (Backlog, Ready,
+  Working, Review, Done, Canceled by default). A v1 board migrates on first open.
+- `accounts/mentions.py`: the owner's companions. `@qa` in the owner's comment starts a T3 chat in that companion's
+  role with the issue and its thread; its answer comes back as a reply in the thread (local to Docket until the owner
+  shares it to Linear), with only the board changes its tools allow, and a notice for the owner on the hub.
 - `accounts/pipeline.py`: the agent works the cards assigned to it (any Ready card with "Pick up everything"), by
   priority then order, within the WIP limit and never while a usage limit holds it: a plan (the owner's OK when risky),
   a worktree on the card's branch and a draft PR, a review (by the owner's companion as its GitHub App when it has one,
@@ -91,7 +97,8 @@ Accounts app, because every agent has one and a companion is optional:
   `~/.local/state/agent/docket/runs/<card>/card.json` and `review.json`.
 - `accounts/linear.py`: two-way sync with Linear by polling (no webhooks reach agentlab), with the owner's personal API
   key in `~/.config/agent/linear-key` (0600; set from Docket's settings, never shown). The team is a setting; issues
-  assigned to the owner are on the board, and the label (default the agent's id) assigns one to the agent.
+  assigned to or made by the owner are on the board, and the label (default the agent's id) assigns one to the agent.
+  Statuses map to the team's workflow states; comments, reactions, relations and sub-issues sync both ways.
 - `accounts/docketapi.py`: `GET /api/docket`, `GET /api/docket/cards/<id>`, `GET /api/docket/counts`,
   `POST /api/docket/act {op, ...}`, and the 5 s beat that runs the sync and the pipeline.
 
