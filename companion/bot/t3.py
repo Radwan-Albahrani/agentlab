@@ -12,7 +12,7 @@ from sqlalchemy import func, not_, select
 from sqlalchemy.orm import Session
 
 from . import t3db
-from .config import BRIDGE, log, secret
+from .config import BRIDGE, ID, log, secret
 from .shapes import Json
 from .t3db import (
     Message,
@@ -103,7 +103,10 @@ def start_thread(project: str, title: str, message: str, fast: bool = False) -> 
     """Start a chat (fast: on the agent's fast model) -> (thread_id, error); on no answer, looks the chat up by title
     (T3 may have created it)."""
     asked_at = datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%S')
-    body = {'project': project, 'title': title, 'message': message} | ({'tier': 'fast'} if fast else {})
+    # companion: the agent gives the chat this companion's Docket tools
+    body = {'project': project, 'title': title, 'message': message, 'companion': ID} | (
+        {'tier': 'fast'} if fast else {}
+    )
     res = bridge('/api/t3/start', body)
     tid = (res.get('result') or {}).get('threadId')
     if tid:
