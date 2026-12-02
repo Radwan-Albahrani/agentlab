@@ -378,6 +378,7 @@ def apply(
         warn('Cloudflare Access is not set up yet, so the gate lets nobody in: run agentctl cloudflare setup')
     first = not os.path.exists(os.path.join(cfg['data'], 'rendered', 'cluster.json'))
     existing = [a for a in cfg['agents'] if os.path.isdir(f'{a["path"]}/home')] if first else []
+    install.base_packages(plan)  # before the disks: a conversion needs btrfs-progs
     folders(cfg, plan)
     if not dry and cfg.get('seed'):
         config.persist_seeds(cfg)

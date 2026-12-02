@@ -42,6 +42,14 @@ def candidate(package: str, run: Runner = subprocess.run) -> bool:
     return m is not None and m.group(1) != '(none)'
 
 
+def missing_base(run: Runner = subprocess.run) -> list[str]:
+    """The BASE packages this host lacks (a host installed before one joined BASE); none off apt hosts."""
+    if not shutil.which('dpkg'):
+        return []
+    status = [run(['dpkg', '-s', p], capture_output=True, text=True, check=False) for p in BASE]
+    return [p for p, s in zip(BASE, status, strict=True) if 'Status: install ok installed' not in (s.stdout or '')]
+
+
 def jre(run: Runner = subprocess.run) -> str:
     return next((p for p in JRES if candidate(p, run)), '')
 

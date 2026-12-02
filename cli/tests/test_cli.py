@@ -320,6 +320,18 @@ class DoctorHost(unittest.TestCase):
         self.assertEqual(self.host(('Ubuntu', 'ubuntu', '24.04'), (5, 10))['kernel']['severity'], 'error')
         self.assertTrue(self.host(('Ubuntu', 'ubuntu', '24.04'), (5, 10), 'unconfined')['kernel']['ok'])
 
+    def test_a_base_package_added_after_the_install_is_named_with_its_fix(self):
+        checks = health.Checks()
+        with (
+            mock.patch.object(doctor.preflight, 'problems', return_value=[]),
+            mock.patch.object(doctor.preflight, 'missing_base', return_value=['btrfs-progs']),
+        ):
+            doctor.prerequisites(resolve(), checks)
+        got = {c['id']: c for c in checks.items}['host-base']
+        self.assertEqual((got['ok'], got['message']), (False, 'host packages not installed: btrfs-progs'))
+        self.assertIn('sudo agentctl update', got['fix'])
+        self.assertIn('apt-get install -y btrfs-progs', got['fix'])
+
     def test_an_old_sysbox_drop_in_is_flagged(self):
         with tempfile.TemporaryDirectory() as d:
             dropin = os.path.join(d, 'agentlab.conf')
@@ -2036,18 +2048,33 @@ class DiskSizes(unittest.TestCase):
         def wait(self):
             return self.returncode
 
-    def job(self, rsync_rcs=(), avail=100 << 30, host_frees=None, busy=(), locked=0, state=None, staged=False):
+    def job(
+        self,
+        rsync_rcs=(),
+        avail=100 << 30,
+        host_frees=None,
+        busy=(),
+        locked=0,
+        state=None,
+        staged=False,
+        lacks=(),
+        tmp=None,
+    ):
         """The background job against real image files (their content names their filesystem) and a real state file;
         mounts, rsync, Docker and the agents' turns are not. `host_frees`: the host's free bytes at each check while
         the first copy runs; `busy`: each is-an-agent-busy answer (then idle); `locked`: how many switches find another
-        agentctl change running; `state`/`staged`: a job that comes back to its progress and its copy so far."""
-        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        agentctl change running; `state`/`staged`: a job that comes back to its progress and its copy so far (staged
+        True: a btrfs copy, or a string: that image's content); `lacks`: commands not installed; `tmp`: an earlier
+        job's folder, to run it again."""
+        again = tmp is not None
+        tmp = tmp or self.enterContext(tempfile.TemporaryDirectory())
         img, mnt = f'{tmp}/sara.img', f'{tmp}/mnt'
-        with open(img, 'w') as f:
-            f.write('ext4')
-        if staged:
+        if not again:
+            with open(img, 'w') as f:
+                f.write('ext4')
+        if staged is not False:
             with open(f'{img}.btrfs', 'w') as f:
-                f.write('btrfs')
+                f.write('btrfs' if staged is True else staged)
         u = {'name': 'sara', 'image': img, 'mount': mnt, 'size': '1g', 'stacks': ['agentlab-agent-sara']}
         cfg = {**self.per_person(), 'data': tmp}
         if state:
@@ -2105,11 +2132,12 @@ class DiskSizes(unittest.TestCase):
             mock.patch.object(convert, '_busy', side_effect=lambda *a: next(answers, False)),
             mock.patch.object(convert, '_lock', side_effect=lambda: contextlib.nullcontext(next(locks, True))),
             mock.patch.object(convert, 'CATCH_UP_S', 120),
+            mock.patch.object(convert.shutil, 'which', side_effect=lambda t: None if t in lacks else f'/usr/bin/{t}'),
             mock.patch.object(convert, 'warn') as warned,
         ):
             convert.job(cfg, 'sara', sleep=lambda s: None)
         with open(f'{tmp}/hub/watch/events.jsonl') as f:
-            feed = [(e['title'].removeprefix('sara disk'), e['detail']) for e in map(json.loads, f)]
+            feed = [(e['title'].removeprefix('sara disk'), e['detail'], e['ok']) for e in map(json.loads, f)]
         return {
             'calls': calls,
             'fs': fs_of(img),
@@ -2117,6 +2145,7 @@ class DiskSizes(unittest.TestCase):
             'warned': [w.args[0] for w in warned.call_args_list],
             'state': convert.progress(cfg, 'sara')['state'],
             'feed': feed,
+            'tmp': tmp,
         }
 
     SWITCH = ('stop', 'docker ps', 'systemctl', 'rsync --delete', 'umount', 'umount', 'fstab', 'mount', 'start')
@@ -2128,7 +2157,7 @@ class DiskSizes(unittest.TestCase):
         )
         self.assertEqual((got['fs'], got['staged'], got['warned'], got['state']), ('btrfs', False, [], 'done'))
         self.assertEqual(
-            [title.split(' (')[0].split(';')[0] for title, _ in got['feed']],
+            [title.split(' (')[0].split(';')[0] for title, _, _ in got['feed']],
             [': copying to btrfs', ': copied', ': switching to btrfs', ' is btrfs now'],  # each a line on the hub
         )
         self.assertEqual(got['feed'][-1][1], '10 GiB on ext4, 10 GiB on btrfs (compressed)')
@@ -2177,6 +2206,39 @@ class DiskSizes(unittest.TestCase):
             got['calls'], ['modprobe', 'mount', 'chattr', 'chattr', 'rsync', 'rsync', *self.SWITCH]
         )  # no new image
         self.assertEqual(got['state'], 'done')
+
+    def test_without_btrfs_progs_nothing_starts_until_it_is_installed(self):
+        # netzero: an earlier attempt's mkfs.btrfs failed, leaving a half-made image and a paused state
+        got = self.job(state='paused', staged='', lacks=('mkfs.btrfs', 'btrfs'))
+        self.assertEqual((got['calls'], got['fs'], got['staged'], got['state']), ([], 'ext4', False, 'blocked'))
+        ((title, detail, ok),) = got['feed']
+        self.assertEqual(title, ': btrfs conversion waits for btrfs-progs (not installed yet; nothing was copied)')
+        self.assertIn('the next agentctl update or apply installs it', detail)
+        self.assertTrue(ok)  # waiting for a fix, not a failure
+        again = self.job(lacks=('mkfs.btrfs',), tmp=got['tmp'])  # the next apply, still without it
+        self.assertEqual((again['calls'], again['state'], len(again['feed'])), ([], 'blocked', 1))  # told once
+        done = self.job(tmp=got['tmp'])  # installed: it starts by itself
+        self.assertEqual((done['fs'], done['state']), ('btrfs', 'done'))
+        self.assertEqual(done['calls'][:3], ['mkfs', 'modprobe', 'mount'])
+
+    def test_only_a_half_made_image_is_cleaned_up(self):
+        kept = self.job(state='paused', staged=True, lacks=('btrfs',))  # a btrfs copy so far stays for later
+        self.assertEqual((kept['fs'], kept['staged'], kept['state']), ('ext4', True, 'blocked'))
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        s = convert.Staged({'name': 'sara', 'image': f'{tmp}/sara.img', 'mount': f'{tmp}/mnt'})
+        with open(s.old, 'w') as f:
+            f.write('')  # even a live disk blkid can't read is never touched
+        with open(s.image, 'w') as f:
+            f.write('')
+        with (
+            mock.patch.object(disks, 'fs_type', return_value=''),
+            mock.patch.object(disks.os.path, 'ismount', return_value=True),
+        ):
+            s.discard_unmade()  # mounted: in use, left alone
+        self.assertTrue(os.path.exists(s.image))
+        with mock.patch.object(disks, 'fs_type', return_value=''):
+            s.discard_unmade()
+        self.assertEqual((os.path.exists(s.image), os.path.exists(s.old)), (False, True))
 
     def test_copies_of_the_mount_in_other_namespaces_are_found_one_process_each(self):
         proc = self.enterContext(tempfile.TemporaryDirectory())

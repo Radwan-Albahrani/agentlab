@@ -20,7 +20,10 @@ pick_package() {
 
 apt_install() {
   local missing=() p
-  for p in "$@"; do dpkg -s "${p}" >/dev/null 2>&1 || missing+=("${p}"); done
+  for p in "$@"; do
+    # installed, not just known: a removed package keeps a dpkg -s entry while its config files stay
+    grep -q '^Status: install ok installed' <<<"$(dpkg -s "${p}" 2>/dev/null)" || missing+=("${p}")
+  done
   [ ${#missing[@]} -eq 0 ] && return 0
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}" >/dev/null

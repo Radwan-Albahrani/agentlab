@@ -114,5 +114,53 @@ class Host(unittest.TestCase):
         self.assertIn('unsupported host', str(e.exception))
 
 
+class Dpkg:
+    """dpkg -s for a host without `missing`; the install (lib.sh's apt_install through bash) exits with `rc`."""
+
+    def __init__(self, missing=(), rc=0):
+        self.missing, self.rc, self.installs = set(missing), rc, []
+
+    def __call__(self, cmd, **_):
+        if cmd[:2] == ['dpkg', '-s']:
+            ok = cmd[2] not in self.missing
+            return mock.Mock(stdout='Status: install ok installed\n' if ok else '', returncode=0 if ok else 1)
+        self.installs.append(cmd)
+        return mock.Mock(stdout='', stderr='E: Unable to locate package btrfs-progs\n', returncode=self.rc)
+
+
+class BasePackages(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch('agentlab.preflight.shutil.which', return_value='/usr/bin/dpkg'))
+        self.plan = util.Plan(False)
+        self.warned = self.enterContext(mock.patch('agentlab.install.warn'))
+        self.enterContext(mock.patch('agentlab.util.say'))
+
+    def test_update_and_apply_install_only_the_missing_ones(self):
+        dpkg = Dpkg(missing={'btrfs-progs'})
+        with mock.patch.object(util.OUT, 'changes', []) as changes:
+            install.base_packages(self.plan, dpkg)
+        (cmd,) = dpkg.installs
+        self.assertEqual(cmd[:2], ['bash', '-c'])
+        self.assertTrue(cmd[3].endswith('host/install/lib.sh'))  # its apt_install: one copy of the apt code
+        self.assertEqual(cmd[4:], ['btrfs-progs'])
+        self.assertEqual([c['change'] for c in changes], ['install missing host packages: btrfs-progs'])
+        self.warned.assert_not_called()
+
+    def test_nothing_missing_nothing_installed(self):
+        dpkg = Dpkg()
+        install.base_packages(self.plan, dpkg)
+        self.assertEqual(dpkg.installs, [])
+
+    def test_a_failed_install_is_a_warning_with_its_fix(self):
+        install.base_packages(self.plan, Dpkg(missing={'btrfs-progs'}, rc=100))  # no exception: apply goes on
+        self.assertIn('run sudo apt-get install -y btrfs-progs', self.warned.call_args.args[0])
+
+    def test_a_dry_run_only_says_it(self):
+        dpkg = Dpkg(missing={'btrfs-progs', 'psmisc'})
+        install.base_packages(util.Plan(True), dpkg)
+        self.assertEqual(dpkg.installs, [])
+        self.assertEqual(preflight.missing_base(dpkg), ['btrfs-progs', 'psmisc'])
+
+
 if __name__ == '__main__':
     unittest.main()

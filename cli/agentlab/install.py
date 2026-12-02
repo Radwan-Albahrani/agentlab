@@ -58,6 +58,23 @@ def units(cfg: Cluster, config_path: str, plan: Plan) -> None:
         warn(f'host units not updated (exit {p.returncode}): run agentctl install --only units')
 
 
+def base_packages(plan: Plan, run: preflight.Runner = subprocess.run) -> None:
+    """preflight.BASE packages added after this host's install (btrfs-progs), installed by apply and update with
+    host/install/lib.sh's apt_install; a failure is a warning with its fix, the other steps go on."""
+    missing = preflight.missing_base(run)
+    if missing:
+        plan.do(f'install missing host packages: {", ".join(missing)}', fn=lambda: _apt_install(missing, run))
+
+
+def _apt_install(packages: list[str], run: preflight.Runner) -> None:
+    lib = os.path.join(REPO, 'host', 'install', 'lib.sh')
+    cmd = ['bash', '-c', 'source "$0" && apt_install "$@"', lib, *packages]
+    p = run(cmd, capture_output=True, text=True, check=False)
+    if p.returncode:
+        why = ((p.stdout or '') + (p.stderr or '')).strip().splitlines()[-1:] or [f'exit {p.returncode}']
+        warn(f'host packages not installed ({why[0]}): run sudo apt-get install -y {" ".join(packages)}')
+
+
 def tunnel_first(cfg: Cluster, env: Mapping[str, str], config_path: str) -> None:
     """Create the tunnel token before the cloudflared step when the API token is saved."""
     if cfg['auth']['ingress'] != 'cloudflared' or os.path.exists(env['AGENTLAB_TUNNEL_TOKEN']):

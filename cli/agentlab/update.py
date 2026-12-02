@@ -1,4 +1,5 @@
-"""`agentctl update`: fast-forward pull, images, apply, then wait for busy agents ([updates] on_busy)."""
+"""`agentctl update`: fast-forward pull, host packages added since the install, images, apply, then wait for busy
+agents ([updates] on_busy)."""
 
 import os
 import sys
@@ -6,7 +7,7 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Literal, NamedTuple, TypedDict, Unpack
 
-from . import apply, deploy, images, render, template
+from . import apply, deploy, images, install, render, template
 from .config import AgentCfg, Cluster
 from .coolify import StackKind
 from .fsm import Machine
@@ -199,6 +200,7 @@ def update(
             say(f'  agentlab {after} is current')
         frm = os.environ.get('AGENTLAB_UPDATE_FROM') or head()
         plan = Plan(False)
+        install.base_packages(plan)  # first: a failing image build leaves apply out
         if images.local(cfg):
             images.build(cfg, plan, force=True)
         else:

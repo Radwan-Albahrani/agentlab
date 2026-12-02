@@ -13,6 +13,8 @@ Its state (<data>/state/convert-<disk>.json) moves along CONVERT; each move is a
   switching  -> done       the btrfs image took the ext4 one's place
              -> paused     anything before the swap leaves the ext4 disk as it was
   paused     -> copying    the next apply starts the job again; the copy so far is kept and resumed
+             -> blocked    a tool the conversion runs is missing (btrfs-progs): nothing starts
+  blocked    -> copying    the next apply or update installed it (install.base_packages) and starts the job again
   done        final
 The host keeps its reserve ([storage] host_reserve) throughout: a copy that would bring the host to it does not start,
 and one that the other agents bring the host down to stops at once, its image dropped to give the space back."""
@@ -21,6 +23,7 @@ import contextlib
 import fcntl
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -32,18 +35,21 @@ from .config import Cluster
 from .fsm import IllegalStateError, Machine
 from .util import LOCK, REPO, Failed, Plan, run, warn, write_json
 
-State = Literal['copying', 'waiting', 'switching', 'paused', 'done']
+State = Literal['copying', 'waiting', 'switching', 'paused', 'blocked', 'done']
 CONVERT: Machine[State] = Machine(
     'conversion',
     {
         'copying': ('waiting', 'paused'),
         'waiting': ('switching', 'copying', 'paused'),
         'switching': ('done', 'paused'),
-        'paused': ('copying',),
+        'paused': ('copying', 'blocked'),
+        'blocked': ('copying',),
         'done': (),
     },
 )
 COPY = ['rsync', '-aHAXS', '--numeric-ids']  # everything: hardlinks, ACLs, extended attributes, sparse files
+# The commands the conversion runs that a host may lack, and their packages (all in preflight.BASE).
+TOOLS = {'mkfs.btrfs': 'btrfs-progs', 'btrfs': 'btrfs-progs', 'rsync': 'rsync', 'chattr': 'e2fsprogs'}
 # The idle I/O class needs the BFQ scheduler, which WSL's disks don't use; these keep a live pass gentle anyway: the
 # job's page cache (and so its dirty pages) capped, written back steadily instead of in VM-stalling bursts, and its
 # rate capped. The last pass, with the agents stopped, runs uncapped.
@@ -94,9 +100,11 @@ def move(cfg: Cluster, disk: str, p: Progress, state: State, why: str = '') -> N
         'waiting': f'{disk} disk: copied; switches to btrfs the next time its agents are idle',
         'switching': f'{disk} disk: switching to btrfs (its agents are idle; back in seconds)',
         'paused': f'{disk} disk: btrfs conversion paused',
+        'blocked': f'{disk} disk: btrfs conversion waits for {why} (not installed yet; nothing was copied)',
         'done': f'{disk} disk is btrfs now',
     }
-    event(cfg, titles[state], why, ok=state != 'paused')
+    fix = 'the next agentctl update or apply installs it, then the copy starts by itself'
+    event(cfg, titles[state], fix if state == 'blocked' else why, ok=state != 'paused')
 
 
 def event(cfg: Cluster, title: str, detail: str = '', ok: bool = True) -> None:
@@ -134,7 +142,7 @@ def _launch(disk: str) -> None:
 
 
 def job(cfg: Cluster, disk: str, sleep: Callable[[float], None] = time.sleep) -> None:
-    """The background job: copying -> waiting -> switching -> done, or paused with why."""
+    """The background job: copying -> waiting -> switching -> done, or paused with why; blocked without TOOLS."""
     u = next((x for x in disks.units(cfg) if x['name'] == disk), None)
     if u is None:
         raise Failed(f'no disk {disk}')
@@ -144,8 +152,15 @@ def job(cfg: Cluster, disk: str, sleep: Callable[[float], None] = time.sleep) ->
     if p is None or p['state'] == 'done':
         p = {'state': 'paused', 'at': time.time(), 'why': '', 'data': 0, 'started': time.time()}
     s = Staged(u)
+    missing = sorted({package for tool, package in TOOLS.items() if not shutil.which(tool)})
+    if missing:  # checked before anything is made or copied
+        s.discard_unmade()
+        if p['state'] == 'paused':  # already blocked: on the feed once, not at every apply
+            move(cfg, disk, p, 'blocked', ', '.join(missing))
+        warn(f'{disk} disk: btrfs conversion waits for {", ".join(missing)}: sudo agentctl update installs it')
+        return
     try:
-        if p['state'] == 'paused':
+        if p['state'] in ('paused', 'blocked'):
             move(cfg, disk, p, 'copying')
         if p['state'] == 'copying':
             floor = _room(cfg, u)  # before the new image takes any space
@@ -195,6 +210,12 @@ class Staged:
             os.makedirs(self.mount, exist_ok=True)
             run(['modprobe', 'btrfs'], check=False)
             run(['mount', '-o', disks.MOUNT_OPTIONS['btrfs'], self.image, self.mount])
+
+    def discard_unmade(self) -> None:
+        """Removes a half-made image (formatting failed, so not btrfs) and only that: never a copy so far, a mounted
+        image, or the live disk (self.old)."""
+        if os.path.isfile(self.image) and not os.path.ismount(self.mount) and disks.fs_type(self.image) != 'btrfs':
+            os.remove(self.image)
 
     def copy(self, delete: bool, floor: int, sleep: Callable[[float], None]) -> None:
         """The disk's files into the new image, exactly, stopped the moment the host has `floor` bytes or less free

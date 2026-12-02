@@ -622,6 +622,13 @@ def prerequisites(cfg: Cluster, c: Checks) -> None:
         c.add(cid, False, message, fix, 'warning' if cid == 'host-packages' and 'empty' in message else 'error')
     if not blocked:
         c.add('host-supported', True, 'this host has what the install steps need')
+    missing = preflight.missing_base()
+    c.add(
+        'host-base',
+        not missing,
+        f'host packages not installed: {", ".join(missing)}' if missing else 'host packages installed',
+        f'sudo agentctl update (or apply) installs them; by hand: sudo apt-get install -y {" ".join(missing)}',
+    )
 
 
 def run_all(cfg: Cluster) -> list[Check]:
