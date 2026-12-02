@@ -56,14 +56,16 @@ export function Launch({ agent, links, pair }: { agent: string; links: NonNullab
   return (
     <QuickActions>
       <QuickAction href={links.chat} icon="chat" label="Web chat" />
-      <QuickAction href={links.terminal} icon="terminal" label="Terminal" />
-      <QuickAction href={links.files} icon="files" label="Files" />
-      <QuickAction
-        href={links.browser}
-        icon="browser"
-        label="Browser"
-        off="No browser open: the view starts when the agent opens one"
-      />
+      {links.terminal && <QuickAction href={links.terminal} icon="terminal" label="Terminal" />}
+      {links.files && <QuickAction href={links.files} icon="files" label="Files" />}
+      {links.browser !== undefined && (
+        <QuickAction
+          href={links.browser}
+          icon="browser"
+          label="Browser"
+          off="No browser open: the view starts when the agent opens one"
+        />
+      )}
       {pair && <QuickAction to={`/agents/${agent}#devices`} icon="phone" label="Pair" />}
     </QuickActions>
   );

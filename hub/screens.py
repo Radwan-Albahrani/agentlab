@@ -62,7 +62,11 @@ def nav() -> Json:
     states = agent_states(cluster.summaries(profiles))
     agents = []
     for p in profiles:
-        up = any(domains.healthy(r) for r in items if r.get('stack') == f'{domains.AGENT_STACK}{p}')
+        up = (
+            states[p] == 'online'
+            if cluster.is_host_agent(p)
+            else any(domains.healthy(r) for r in items if r.get('stack') == f'{domains.AGENT_STACK}{p}')
+        )
         mine = [
             {
                 'name': c['name'],
@@ -394,7 +398,10 @@ def agent_card(n: str, s: Json | None, comps: list[Companion]) -> Json:
         'onboarded': s.get('onboarded', True),
         'accounts': [{'key': k, 'label': label, **s['accounts'][k]} for k, label in cluster.ACCOUNTS.items()],
         'connectors': [{'key': k, **c} for k, c in s['connectors'].items()],
-        'links': {
+        # the host agent is reached by its T3 alone: no terminal, files or browser view behind the gate
+        'links': {'chat': chat_link(n)}
+        if cluster.is_host_agent(n)
+        else {
             'chat': chat_link(n),
             'terminal': links['terminal'],
             'files': links['files'],
@@ -444,7 +451,9 @@ def agent(host: str, prof: str) -> Json:
     )
     out: Json = {
         'agent': agent_card(prof, s, comps) | {'state': states[prof]},
-        'up': bool(sids) and all(domains.healthy(r) for sid in sids for r in groups[sid]),
+        'up': bool(s)
+        if cluster.is_host_agent(prof)
+        else bool(sids) and all(domains.healthy(r) for sid in sids for r in groups[sid]),
         'companions': [
             {
                 'name': c['name'],

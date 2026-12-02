@@ -122,6 +122,20 @@ class Access(unittest.TestCase):
             self.assertIn('host', cluster.agents())
             self.assertEqual(scope.of('admin@example.com').agents, frozenset({'admin', 'host'}))
             self.assertFalse(scope.of('sara@example.com').sees_agent('host'))
+            # it has no container stack, so it is up when it answers, not when containers run
+            self.assertTrue(cluster.is_host_agent('host'))
+            self.assertFalse(cluster.is_host_agent('admin'))
+            answering = cluster.summary('admin')
+            self.assertTrue(answering)
+            with mock.patch.object(cluster, 'summary', return_value=answering):
+                self.assertTrue(screens.agent('h', 'host')['up'])
+                # its way in is its own T3 port; no terminal, files or browser behind the gate
+                cluster.use_host('homebox.tail.ts.net:7190')
+                links = screens.agent('h', 'host')['agent']['links']
+                self.assertEqual(links, {'chat': 'http://homebox.tail.ts.net:7181/'})
+                cluster.use_host('')
+            with mock.patch.object(cluster, 'summary', return_value=None):
+                self.assertFalse(screens.agent('h', 'host')['up'])
             with mock.patch.object(cluster, 'AGENT_URL', ''):
                 self.assertEqual(cluster.accounts_url('host'), 'http://10.207.0.1:8790')
         finally:

@@ -32,9 +32,27 @@ def test_resources_exclude_file_cache_and_read_the_limit(cgroup, monkeypatch, tm
 def test_unlimited_and_unreadable(cgroup, monkeypatch):
     (cgroup / 'memory.max').write_text('max\n')
     monkeypatch.setattr(summary, 'THROTTLE_STATUS', '/nonexistent')
-    assert summary.resources()['limitMB'] is None and summary.resources()['running'] == []
+    # no limit (the host agent): the machine's memory
+    monkeypatch.setattr(summary, '_total_mb', lambda: 64000)
+    assert summary.resources()['limitMB'] == 64000 and summary.resources()['running'] == []
     monkeypatch.setattr(summary, 'CGROUP', '/nonexistent')
     assert summary.memory() == (None, None)
+
+
+def test_memory_is_our_own_cgroup(cgroup, monkeypatch, tmp_path):
+    unit = cgroup / 'system.slice' / 'agentlab-host-agent.service'
+    unit.mkdir(parents=True)
+    (unit / 'memory.current').write_text(str(2**30))
+    (unit / 'memory.stat').write_text('anon 1\n')
+    (unit / 'memory.max').write_text('max\n')
+    proc = tmp_path / 'cgroup'
+    proc.write_text('0::/system.slice/agentlab-host-agent.service\n')
+    real = open
+    monkeypatch.setattr('builtins.open', lambda p, *a, **k: real(proc if p == '/proc/self/cgroup' else p, *a, **k))
+    monkeypatch.setattr(summary, '_total_mb', lambda: 64000)
+    assert summary.memory() == (1024, 64000)
+    proc.write_text('0::/\n')  # a container's own cgroup namespace
+    assert summary.memory() == (1536, 12288)
 
 
 def test_bridge_runs_the_t3_of_the_running_server(tmp_path):

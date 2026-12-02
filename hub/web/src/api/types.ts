@@ -151,7 +151,8 @@ export interface AgentCard {
   onboarded?: boolean;
   accounts?: Account[];
   connectors?: { key: string; name: string; added: boolean; signedIn: boolean }[];
-  links?: { chat: string; terminal: string; files: string; browser: string | null };
+  // terminal, files, browser: absent when the agent has none (the host agent); browser null while none is open
+  links?: { chat: string; terminal?: string; files?: string; browser?: string | null };
   companions?: { name: string; display: string; app?: ChatAppId; apps: ChatAppId[]; live: boolean }[];
   resources?: { usedMB: number; limitMB: number | null; running: string[]; waiting: string[]; paused: number };
 }

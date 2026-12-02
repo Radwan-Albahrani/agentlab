@@ -48,6 +48,16 @@ def agents() -> dict[str, dict[str, Any]]:
     return out
 
 
+def is_host_agent(agent_id: str) -> bool:
+    """The host agent runs on the host, not in a container stack, so it has no containers to be up."""
+    host = load().get('host_agent') or {}
+    return (
+        bool(host.get('id'))
+        and host['id'] == agent_id
+        and agent_id not in {a.get('id') for a in load().get('agents') or []}
+    )
+
+
 def agent_dir(agent_id: str) -> str:
     if AGENTS_DIR:
         return os.path.join(AGENTS_DIR, agent_id)

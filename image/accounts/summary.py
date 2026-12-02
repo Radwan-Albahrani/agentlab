@@ -24,20 +24,43 @@ def heavy_jobs():
     return status.get('running', []), status.get('waiting', [])
 
 
-def _read(name):
-    with open(os.path.join(CGROUP, name)) as f:
+def _own_cgroup():
+    """Our cgroup's folder: the container's root (its own cgroup namespace), or the host agent's systemd unit."""
+    try:
+        with open('/proc/self/cgroup') as f:
+            rel = next(line.split('::', 1)[1].strip() for line in f if line.startswith('0::'))
+    except (OSError, StopIteration):
+        return CGROUP
+    here = os.path.normpath(os.path.join(CGROUP, rel.lstrip('/')))
+    while here != CGROUP and not os.path.exists(os.path.join(here, 'memory.current')):
+        here = os.path.dirname(here)
+    return here
+
+
+def _read(name, folder):
+    with open(os.path.join(folder, name)) as f:
         return f.read()
 
 
-def memory():
-    """-> (used MB without file cache, limit MB or None)."""
+def _total_mb():
     try:
-        stat = dict(line.split() for line in _read('memory.stat').splitlines())
-        used = int(_read('memory.current')) - int(stat.get('active_file', 0)) - int(stat.get('inactive_file', 0))
-        limit = _read('memory.max').strip()
+        with open('/proc/meminfo') as f:
+            return next(int(line.split()[1]) // 1024 for line in f if line.startswith('MemTotal:'))
+    except (OSError, ValueError, StopIteration):
+        return None
+
+
+def memory():
+    """-> (used MB without file cache, limit MB or None); no limit (the host agent) is the machine's memory."""
+    folder = _own_cgroup()
+    try:
+        stat = dict(line.split() for line in _read('memory.stat', folder).splitlines())
+        current = int(_read('memory.current', folder))
+        used = current - int(stat.get('active_file', 0)) - int(stat.get('inactive_file', 0))
+        limit = _read('memory.max', folder).strip()
     except (OSError, ValueError):
         return None, None
-    return used // MB, int(limit) // MB if limit.isdigit() else None
+    return used // MB, int(limit) // MB if limit.isdigit() else _total_mb()
 
 
 def resources():
