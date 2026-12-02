@@ -218,6 +218,7 @@ export function signedIn(home: string): Record<string, boolean> {
 }
 
 export const host = {
+  unitPath: UNIT_PATH,
   active: (): boolean => run(['systemctl', 'is-active', '-q', UNIT], { check: false })[0] === 0,
 };
 
@@ -242,7 +243,8 @@ function lexists(p: string): boolean {
 export async function ensure(cfg: Cluster, plan: Plan): Promise<void> {
   const ha = cfg.host_agent;
   if (!ha.enabled) {
-    if (exists(UNIT_PATH)) await plan.do(`turn the host agent off (its files stay in ${folder(cfg)})`, null, remove);
+    if (exists(host.unitPath))
+      await plan.do(`turn the host agent off (its files stay in ${folder(cfg)})`, null, remove);
     return;
   }
   for (const f of [folder(cfg), ha.home, ha.workspace, `${folder(cfg)}/bin`, `${folder(cfg)}/run`, queueDir(cfg)]) {
@@ -273,7 +275,7 @@ export async function ensure(cfg: Cluster, plan: Plan): Promise<void> {
   const conf = supervisorConf(cfg);
   const text = unit(cfg);
   const confChanged = differs(conf, supervisord(cfg));
-  const unitChanged = differs(UNIT_PATH, text);
+  const unitChanged = differs(host.unitPath, text);
   if (confChanged) await plan.do(`write ${conf}`, null, () => writeIfChanged(conf, supervisord(cfg), 0o600));
   if (unitChanged)
     await plan.do(`write ${UNIT}`, null, () => {
@@ -285,14 +287,14 @@ export async function ensure(cfg: Cluster, plan: Plan): Promise<void> {
 }
 
 function writeUnit(text: string): void {
-  writeAtomic(UNIT_PATH, text);
+  writeAtomic(host.unitPath, text);
   run(['systemctl', 'daemon-reload']);
   run(['systemctl', 'enable', '-q', UNIT]);
 }
 
 function remove(): void {
   run(['systemctl', 'disable', '-q', '--now', UNIT], { check: false });
-  unlinkSync(UNIT_PATH);
+  unlinkSync(host.unitPath);
   run(['systemctl', 'daemon-reload']);
 }
 
@@ -357,7 +359,7 @@ export function collect(cfg: Cluster): HostAgentStatus {
 export function checks(cfg: Cluster, c: Checks): void {
   const ha = cfg.host_agent;
   if (!ha.enabled) {
-    if (exists(UNIT_PATH))
+    if (exists(host.unitPath))
       c.add('host-agent', false, `${UNIT} is installed but [host_agent] is off`, 'agentctl apply', 'warning');
     return;
   }

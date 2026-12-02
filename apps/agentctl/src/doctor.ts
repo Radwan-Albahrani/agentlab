@@ -40,7 +40,6 @@ import * as wslhost from './wslhost.ts';
 export const LOCK_HOURS = 6;
 export const PF_EXITING = 0x4;
 export const DUMPING = ['do_coredump', 'coredump_wait', 'wait_task_inactive'];
-export const OLD_SYSBOX_DROPIN = '/etc/systemd/system/sysbox-mgr.service.d/agentlab.conf'; // 20-sysbox.sh removes it
 export const WINDOWS_TAILSCALE = '/mnt/c/Program Files/Tailscale/tailscale.exe';
 // The host's services; the janitor, backups and updates are schedules of the host queue now, not timers.
 export const UNITS = [
@@ -55,6 +54,7 @@ const GIB = 2 ** 30;
 
 // What doctor reads from the host; tests replace these.
 export const host = {
+  oldSysboxDropin: '/etc/systemd/system/sysbox-mgr.service.d/agentlab.conf', // 20-sysbox.sh removes it
   release: (): string => release(),
   osRelease: (): string | undefined => {
     try {
@@ -283,7 +283,7 @@ export function sysbox(c: Checks): void {
   );
   c.add(
     'sysbox-dropin',
-    !exists(OLD_SYSBOX_DROPIN),
+    !exists(host.oldSysboxDropin),
     'no leftover sysbox-mgr options',
     'agentctl install --only sysbox (removes an earlier agentlab drop-in that stops sysbox-mgr from starting)',
   );
@@ -439,7 +439,7 @@ export function bark(cfg: Cluster, c: Checks): void {
   );
 }
 
-async function cloudflareToken(cfg: Cluster, c: Checks): Promise<void> {
+export async function cloudflareToken(cfg: Cluster, c: Checks): Promise<void> {
   let probes: Awaited<ReturnType<typeof cloudflare.probeToken>>;
   try {
     probes = await cloudflare.probeToken(cfg);

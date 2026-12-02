@@ -1,15 +1,6 @@
 // Nightly backups (the host's `backup` job runs `agentctl backup run`): agents' T3 and companion databases, the
 // WhatsApp sessions, Docket's database, every stack's queue (a snapshot of each), hub state and the config.
-import {
-  copyFileSync,
-  cpSync,
-  mkdirSync,
-  readdirSync,
-  renameSync as _never,
-  rmSync,
-  statSync,
-  unlinkSync,
-} from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import * as config from './config.ts';
 import type { Cluster } from './config.ts';
@@ -18,8 +9,6 @@ import * as deploy from './deploy.ts';
 import * as queues from './queues.ts';
 import * as render from './render.ts';
 import { AGENT_UID, chown, errorText, exists, Failed, isDir, Needs, needRoot, Plan, run, say } from './util.ts';
-
-void _never;
 
 export const DB_SUFFIXES = ['.sqlite', '.sqlite3', '.db'];
 export const BUSY_S = 30; // how long a locked database may hold up its copy before it's reported as failed
@@ -73,14 +62,15 @@ export function t3Root(cfg: Cluster, agentId: string): string {
 }
 
 // A consistent copy of `src` at `dst`, or an error saying why not.
-export function copyDb(src: string, dst: string): void {
+export function copyDb(src: string, dst: string, busyS: number = BUSY_S): void {
   mkdirSync(dirname(dst), { recursive: true });
   const tmp = `${dst}.tmp`;
   rmSync(tmp, { force: true });
   try {
-    vacuumInto(src, tmp, BUSY_S);
+    vacuumInto(src, tmp, busyS);
   } catch (error) {
     rmSync(tmp, { force: true });
+    if (/locked|busy/i.test(errorText(error))) throw new Failed(`database is locked (gave up after ${busyS} s)`);
     throw error;
   }
   run(['mv', '-f', '--', tmp, dst]);

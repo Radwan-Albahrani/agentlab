@@ -1,0 +1,409 @@
+// Ported from cli/tests/test_template.py: merging the companion template into an agent's checkout.
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import * as apply from '../src/apply.ts';
+import type { Cluster } from '../src/config.ts';
+import * as deploy from '../src/deploy.ts';
+import * as template from '../src/template.ts';
+import * as util from '../src/util.ts';
+import { AGENT_UID, OUT, Plan } from '../src/util.ts';
+import { companion, quiet, resolve, tempDir } from './helpers.ts';
+
+const ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];
+const SAVED = { ...template.host };
+// the template's package.json one dependency per line, so each is its own hunk in a merge
+const DEPS_OLD = '{"dependencies": {\n"@slack/bolt": "4.4.0",\n"zod": "4.1.0",\n"jose": "6.0.0"}}\n';
+const DEPS_NEW = '{"dependencies": {\n"@slack/bolt": "4.5.0",\n"zod": "4.2.1",\n"jose": "6.1.0"}}\n';
+
+function sh(cwd: string, ...args: string[]): string {
+  const p = Bun.spawnSync(['git', '-C', cwd, ...ME, ...args], { stdout: 'pipe', stderr: 'pipe' });
+  if (p.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${p.stderr.toString()}`);
+  return p.stdout.toString().trim();
+}
+
+function write(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+function treeBytes(folder: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      if (statSync(p).isDirectory()) {
+        if (name !== '.git') walk(p);
+      } else {
+        out[relative(folder, p)] = readFileSync(p, 'base64');
+      }
+    }
+  };
+  walk(folder);
+  return out;
+}
+
+afterEach(() => {
+  mock.restore();
+  Object.assign(template.host, SAVED);
+  quiet();
+});
+
+describe('Template', () => {
+  let tmp: string;
+  let done: () => void;
+  let src: string;
+  let co: string;
+  let cfg: Cluster;
+  let restarts: string[];
+  let comesUpAs: string;
+  let asked: [string, string][];
+  let agentRunning: boolean;
+  let now: number;
+
+  beforeEach(() => {
+    [tmp, done] = tempDir();
+    src = `${tmp}/companion`;
+    write(`${src}/package.json`, DEPS_OLD);
+    write(`${src}/src/main.ts`, 'console.log("hello");\n');
+    cfg = resolve(undefined, { cluster__data: `${tmp}/data` });
+    const sara = cfg.agents[0];
+    if (!sara) throw new Error('no agent');
+    sara.path = `${tmp}/agents/sara`;
+    cfg.agents = [sara];
+    const helper = companion('helper');
+    cfg.companions = [helper];
+    co = `${tmp}/agents/sara/workspace/companions/helper`;
+    mkdirSync(`${cfg.data}/companions/helper`, { recursive: true });
+    seed();
+    restarts = [];
+    comesUpAs = 'running';
+    asked = [];
+    agentRunning = true;
+    now = 1_000_000;
+    template.host.writeTemplate = (dst) => {
+      cpSync(src, dst, { recursive: true });
+    };
+    template.host.version = () => 'test';
+    template.host.restart = (_cfg, comp) => {
+      restarts.push(sh(co, 'rev-parse', 'HEAD'));
+      const state = restarts.length === 1 ? comesUpAs : 'running';
+      write(
+        `${tmp}/agents/sara/workspace/.companion/${comp.name}/status.json`,
+        JSON.stringify({ state, updated: now + 1, error: state === 'failed' ? 'boom' : '' }),
+      );
+      return true;
+    };
+    template.host.askAgent = (_cfg, comp, files) => {
+      if (agentRunning) asked.push([comp.name, files]);
+      return agentRunning;
+    };
+    spyOn(util.clock, 'now').mockImplementation(() => now);
+    spyOn(util.clock, 'sleep').mockImplementation((s) => {
+      now += s;
+      return Promise.resolve();
+    });
+  });
+
+  afterEach(() => {
+    done();
+  });
+
+  function seed(branch = true): void {
+    cpSync(src, co, { recursive: true });
+    sh(co, 'init', '-q', '-b', 'main');
+    sh(co, 'add', '-A');
+    sh(co, 'commit', '-q', '-m', 'from agentlab seed');
+    if (branch) sh(co, 'branch', 'template');
+  }
+
+  function agentCommits(path: string, text: string, message: string): void {
+    write(`${co}/${path}`, text);
+    sh(co, 'commit', '-q', '-am', message);
+  }
+
+  async function runUpdate(): Promise<template.Result> {
+    const r = (await template.updateAll(cfg, new Plan(false)))['helper'];
+    if (!r) throw new Error('no result for helper');
+    return r;
+  }
+
+  test('up to date is a no-op', async () => {
+    const before = sh(co, 'rev-parse', 'HEAD');
+    expect((await runUpdate()).result).toBe('up-to-date');
+    expect(sh(co, 'rev-parse', 'HEAD')).toBe(before);
+    expect(restarts).toEqual([]);
+  });
+
+  test("a clean merge keeps the agent's work and restarts", async () => {
+    agentCommits('src/main.ts', 'console.log("hello from sara");\n', 'feat: greet');
+    write(`${src}/package.json`, DEPS_NEW);
+    const r = await runUpdate();
+    expect(r.result).toBe('merged');
+    expect(r.detail).toContain('restarted and running');
+    expect(readFileSync(`${co}/src/main.ts`, 'utf8')).toBe('console.log("hello from sara");\n');
+    expect(readFileSync(`${co}/package.json`, 'utf8')).toContain('"@slack/bolt": "4.5.0"');
+    const [subject = '', author, parents = ''] = sh(co, 'log', '-1', '--format=%s%n%an%n%P').split('\n');
+    expect(subject).toStartWith('chore: merge agentlab template ');
+    expect(author).toBe('agentlab');
+    expect(parents.split(' ')).toHaveLength(2);
+    expect(restarts).toHaveLength(1);
+    expect((await runUpdate()).result).toBe('up-to-date');
+  });
+
+  test("an agent's change identical to the template merges cleanly", async () => {
+    agentCommits('package.json', DEPS_OLD.replace('"zod": "4.1.0"', '"zod": "4.2.1"'), 'fix: zod');
+    write(`${src}/package.json`, DEPS_NEW);
+    const r = await runUpdate();
+    expect(r.result).toBe('merged');
+    expect(readFileSync(`${co}/package.json`, 'utf8')).toBe(DEPS_NEW);
+  });
+
+  test('a file with one shared and one own change still needs a person', async () => {
+    agentCommits(
+      'package.json',
+      DEPS_OLD.replace('"zod": "4.1.0"', '"zod": "4.2.1"').replace('"jose": "6.0.0"', '"jose": "99"'),
+      'fix: mine',
+    );
+    write(`${src}/package.json`, DEPS_NEW);
+    const head = sh(co, 'rev-parse', 'HEAD');
+    expect((await runUpdate()).result).toBe('conflict');
+    expect(sh(co, 'rev-parse', 'HEAD')).toBe(head);
+    expect(sh(co, 'status', '--porcelain')).toBe('');
+  });
+
+  test('a conflict is aborted and leaves the checkout byte-identical', async () => {
+    agentCommits('src/main.ts', 'console.log("mine");\n', 'feat: mine');
+    write(`${src}/src/main.ts`, 'console.log("theirs");\n');
+    const head = sh(co, 'rev-parse', 'HEAD');
+    const files = treeBytes(co);
+    const r = await runUpdate();
+    expect(r.result).toBe('conflict');
+    expect(r.detail).toContain('src/main.ts');
+    expect(sh(co, 'rev-parse', 'HEAD')).toBe(head);
+    expect(treeBytes(co)).toEqual(files);
+    expect(sh(co, 'status', '--porcelain')).toBe('');
+    expect(restarts).toEqual([]);
+    expect(sh(co, 'log', '-1', '--format=%s', 'template')).toContain('agentlab template test');
+  });
+
+  test('a conflict is handed to the agent once per template version', async () => {
+    agentCommits('src/main.ts', 'console.log("mine");\n', 'feat: mine');
+    write(`${src}/src/main.ts`, 'console.log("theirs");\n');
+    const r = await runUpdate();
+    expect(asked).toEqual([['helper', 'src/main.ts']]);
+    expect(r.detail).toContain('its agent was asked to merge it (sara)');
+    expect(r).not.toHaveProperty('files');
+    await runUpdate();
+    expect(asked).toHaveLength(1);
+    write(`${src}/src/main.ts`, 'console.log("theirs, again");\n');
+    await runUpdate();
+    expect(asked).toHaveLength(2);
+  });
+
+  test('an agent that is down is asked on a later update', async () => {
+    agentCommits('src/main.ts', 'console.log("mine");\n', 'feat: mine');
+    write(`${src}/src/main.ts`, 'console.log("theirs");\n');
+    agentRunning = false;
+    expect((await runUpdate()).detail).not.toContain('asked');
+    agentRunning = true;
+    await runUpdate();
+    expect(asked).toHaveLength(1);
+  });
+
+  test('uncommitted work is left alone', async () => {
+    write(`${co}/src/main.ts`, 'console.log("half done");\n');
+    write(`${src}/package.json`, DEPS_NEW);
+    const r = await runUpdate();
+    expect(r.result).toBe('skipped');
+    expect(r.detail).toContain('uncommitted');
+    expect(readFileSync(`${co}/src/main.ts`, 'utf8')).toBe('console.log("half done");\n');
+    sh(co, 'commit', '-q', '-am', 'feat: done');
+    expect((await runUpdate()).result).toBe('merged');
+  });
+
+  test('a companion that fails to start gets exactly that merge undone', async () => {
+    agentCommits('src/main.ts', 'console.log("mine");\n', 'feat: mine');
+    const mine = sh(co, 'rev-parse', 'HEAD');
+    write(`${src}/package.json`, '{"dependencies": {"broken": "0"}}\n');
+    comesUpAs = 'failed';
+    const r = await runUpdate();
+    expect(r.result).toBe('reverted');
+    expect(r.detail).toContain('boom');
+    expect(sh(co, 'rev-parse', 'HEAD')).toBe(mine);
+    expect(restarts).toHaveLength(2);
+  });
+
+  test('a checkout from before the template branch gets one at the seed', async () => {
+    util.run(['rm', '-rf', co]);
+    seed(false);
+    const seedCommit = sh(co, 'rev-list', '--max-parents=0', 'HEAD');
+    agentCommits('src/main.ts', 'console.log("mine");\n', 'feat: mine');
+    write(`${src}/package.json`, DEPS_NEW);
+    expect((await runUpdate()).result).toBe('merged');
+    expect(sh(co, 'rev-parse', 'template^')).toBe(seedCommit);
+  });
+
+  test('a dry run reports without writing', async () => {
+    write(`${src}/package.json`, '{}\n');
+    const refs = sh(co, 'for-each-ref');
+    const objects = sh(co, 'count-objects', '-v');
+    const r = (await template.updateAll(cfg, new Plan(true)))['helper'];
+    expect(r?.result).toBe('would-update');
+    expect(sh(co, 'for-each-ref')).toBe(refs);
+    expect(sh(co, 'count-objects', '-v')).toBe(objects);
+    expect(existsSync(template.statePath(cfg))).toBe(false);
+  });
+
+  test('results are recorded for status and the hub', async () => {
+    write(`${src}/src/main.ts`, 'console.log("theirs");\n');
+    agentCommits('src/main.ts', 'console.log("mine");\n', 'feat: mine');
+    await runUpdate();
+    const mirror = `${cfg.data}/companions/helper/template.json`;
+    for (const path of [template.statePath(cfg), mirror]) {
+      const raw = readFileSync(path, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      expect(raw).toBe(JSON.stringify(parsed, null, 2));
+    }
+    const state = JSON.parse(readFileSync(template.statePath(cfg), 'utf8')) as Record<string, template.Result>;
+    expect(state['helper']?.result).toBe('conflict');
+    expect((JSON.parse(readFileSync(mirror, 'utf8')) as template.Result).result).toBe('conflict');
+    if (process.getuid?.() === 0) expect(statSync(mirror).uid).toBe(AGENT_UID);
+    expect(template.summary(cfg).some((line) => line.startsWith('helper: template conflict'))).toBe(true);
+  });
+
+  test('template.json is never written through a symlink', async () => {
+    // the companion's data folder is the agent's to change: root never follows a link planted there
+    const elsewhere = `${tmp}/elsewhere`;
+    renameSync(`${cfg.data}/companions/helper`, elsewhere);
+    symlinkSync(elsewhere, `${cfg.data}/companions/helper`);
+    await runUpdate();
+    expect(existsSync(`${elsewhere}/template.json`)).toBe(false);
+  });
+
+  test('a symlinked checkout is refused', async () => {
+    const real = `${tmp}/elsewhere`;
+    renameSync(co, real);
+    symlinkSync(real, co);
+    const r = await runUpdate();
+    expect(r.result).toBe('skipped');
+    expect(r.detail).toContain('not a plain folder');
+  });
+});
+
+describe('Reachable', () => {
+  // people's folders sit under a root-only (700) data folder, so the checkout's owner can't walk to it
+  let tmp: string;
+  let done: () => void;
+  let calls: string[][];
+
+  beforeEach(() => {
+    [tmp, done] = tempDir();
+    calls = [];
+    template.host.views = `${tmp}/views`;
+    spyOn(util, 'isRoot').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    done();
+  });
+
+  function fake(reaches: boolean): void {
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      calls.push(cmd);
+      return [cmd[0] === 'setpriv' && !reaches ? 1 : 0, ''];
+    });
+  }
+
+  test('an owner who can reach the checkout uses it as it is', async () => {
+    fake(true);
+    expect(await template.reachable('/srv/x/checkout', 1000, (where) => Promise.resolve(where))).toBe(
+      '/srv/x/checkout',
+    );
+    expect(calls.map((c) => c[0])).toEqual(['setpriv']);
+    // root's own checkout: nothing to do
+    expect(await template.reachable('/srv/x/checkout', 0, (where) => Promise.resolve(where))).toBe('/srv/x/checkout');
+  });
+
+  test('an owner who cannot gets a bind mount for the update, and it goes after', async () => {
+    fake(false);
+    const checkout = '/srv/agentlab/people/p/a/workspace/companions/digest';
+    let where = '';
+    let error: unknown;
+    try {
+      await template.reachable(checkout, 1000, (w) => {
+        where = w;
+        expect(w).toStartWith(`${tmp}/views/checkout-`);
+        expect(lstatSync(w).mode & 0o777).toBe(0o755);
+        throw new Error('the update failed'); // the view still goes
+      });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(Error);
+    expect(calls[1]).toEqual(['mount', '--bind', checkout, where]);
+    expect(calls[2]).toEqual(['umount', '--lazy', where]);
+    expect(existsSync(where)).toBe(false);
+  });
+});
+
+describe('AskAgent', () => {
+  test('the merge chat starts in the checkout, made a project', () => {
+    const calls: string[][] = [];
+    const settings = JSON.stringify({ defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' } });
+    spyOn(deploy, 'containers').mockReturnValue(['c1']);
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      calls.push(cmd);
+      return [0, (cmd.at(-1) ?? '').includes('cat') ? settings : '{}'];
+    });
+    expect(template.askAgent(resolve(), companion('leafy'), 'src/prompts.ts')).toBe(true);
+    const [add = [], , start = []] = calls;
+    expect(add.slice(-5)).toEqual(['project', 'add', '--title', 'leafy companion', '/workspace/companions/leafy']);
+    expect(start.slice(-2)).toEqual(['/workspace/companions/leafy', '-']);
+    expect(start).toContain('thread');
+    // the new project has no default model: the agent's own default is named, or T3 refuses the chat
+    const at = start.indexOf('--provider');
+    expect(start.slice(at, at + 4)).toEqual(['--provider', 'claudeAgent', '--model', 'claude-opus-5-5']);
+  });
+
+  test('without a T3 default the chat is tried as before, and the warning says what to set', () => {
+    quiet();
+    spyOn(deploy, 'containers').mockReturnValue(['c1']);
+    spyOn(util, 'run').mockImplementation((cmd) =>
+      (cmd.at(-1) ?? '').includes('cat') ? [1, 'no such file'] : [1, 'Pass modelSelection'],
+    );
+    expect(template.askAgent(resolve(), companion('zaatar'), 'src/prompts.ts')).toBe(false);
+    expect(OUT.warnings[0]).toContain('no default model');
+  });
+});
+
+describe('Seed', () => {
+  test('a seeded checkout gets what the template update gets', () => {
+    const [tmp, done] = tempDir();
+    try {
+      const cfg = resolve(undefined, { cluster__data: tmp });
+      const sara = cfg.agents[0];
+      if (!sara) throw new Error('no agent');
+      sara.path = `${tmp}/agents/sara`;
+      const co = `${sara.path}/workspace/companions/helper`;
+      spyOn(util, 'run').mockReturnValue([0, '']);
+      apply.seedCompanion(cfg, companion('helper'));
+      expect(existsSync(`${co}/package.json`)).toBe(true);
+      expect(existsSync(`${co}/node_modules`)).toBe(false);
+      expect(existsSync(`${co}/.git`)).toBe(false); // git init ran through run, mocked here
+    } finally {
+      done();
+    }
+  });
+});

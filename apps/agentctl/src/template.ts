@@ -158,7 +158,7 @@ export class Checkout {
     const tmp = mkdtempSync(join(tmpdir(), 'agentlab-template-'));
     try {
       const work = join(tmp, 'tree');
-      writeTemplate(work);
+      host.writeTemplate(work);
       const env: Record<string, string> = { GIT_INDEX_FILE: join(tmp, 'index'), GIT_WORK_TREE: work };
       if (objects) {
         env['GIT_OBJECT_DIRECTORY'] = objects;
@@ -197,9 +197,9 @@ export const VIEWS = '/run/agentlab-template'; // root's, world-traversable: whe
 // a bind mount of it under VIEWS for as long as `fn` takes. git still runs as the owner, never root.
 export async function reachable<T>(path: string, uid: number, fn: (where: string) => Promise<T>): Promise<T> {
   if (!isRoot() || uid === 0 || reaches(path, uid)) return fn(path);
-  mkdirSync(VIEWS, { recursive: true, mode: 0o755 });
-  chmodSync(VIEWS, 0o755);
-  const view = mkdtempSync(join(VIEWS, 'checkout-'));
+  mkdirSync(host.views, { recursive: true, mode: 0o755 });
+  chmodSync(host.views, 0o755);
+  const view = mkdtempSync(join(host.views, 'checkout-'));
   chmodSync(view, 0o755);
   run(['mount', '--bind', path, view]);
   try {
@@ -332,7 +332,7 @@ async function update(
   let tip = co.rev(`refs/heads/${BRANCH}`);
   if (co.rev(`${tip}^{tree}`) !== tree) {
     let old: string;
-    [old, tip] = co.commitSnapshot(tree, version());
+    [old, tip] = co.commitSnapshot(tree, host.version());
     say(`  ${name}: template snapshot ${short(old)} -> ${short(tip)}`);
   }
   const frm = co.git(['merge-base', 'HEAD', BRANCH], false)[1].trim() || tip;
@@ -375,14 +375,14 @@ async function update(
   if (kept.length)
     say(`  ${name}: kept the template version of ${kept.join(', ')} (it already had this checkout's changes)`);
   const since = clock.now();
-  if (!restart(cfg, comp))
+  if (!host.restart(cfg, comp))
     return { ...result, result: 'merged', detail: `merged as ${short(merged)}; not running, nothing to restart` };
   const why = await cameUp(cfg, comp, since);
   if (!why) return { ...result, result: 'merged', detail: `merged as ${short(merged)}; restarted and running` };
   // Undo exactly the merge made above, never anything the agent committed since.
   if (co.rev('HEAD') === merged && co.rev(`${merged}^1`) === pre) {
     co.git(['reset', '--hard', pre]);
-    restart(cfg, comp);
+    host.restart(cfg, comp);
     return { ...result, result: 'reverted', detail: `template update reverted: companion failed to start: ${why}` };
   }
   warn(`${name}: failed to start after the template merge but HEAD moved since; left as it is`);
@@ -483,6 +483,9 @@ function defaultModel(container: string): [string, string] | null {
   return typeof provider === 'string' && provider && typeof model === 'string' && model ? [provider, model] : null;
 }
 
+// What an update reaches outside the checkout; tests replace these.
+export const host = { views: VIEWS, writeTemplate, version, restart, askAgent };
+
 export async function updateAll(cfg: Cluster, plan: Plan): Promise<Record<string, Result>> {
   const results: Record<string, Result> = {};
   const before = plan.dry ? {} : loadObject(statePath(cfg));
@@ -507,7 +510,7 @@ export async function updateAll(cfg: Cluster, plan: Plan): Promise<Record<string
       // once per template version: the agent owns the checkout, so it does the merge
       const prior = before[comp.name];
       let asked = isObject(prior) && typeof prior['asked_agent'] === 'string' ? prior['asked_agent'] : undefined;
-      if (asked !== r.template_to && askAgent(cfg, comp, r.files || 'see git status')) asked = r.template_to;
+      if (asked !== r.template_to && host.askAgent(cfg, comp, r.files || 'see git status')) asked = r.template_to;
       if (asked === r.template_to) {
         r.asked_agent = asked;
         r.detail += `; its agent was asked to merge it (${render.agentOf(cfg, comp).id})`;
