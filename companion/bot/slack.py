@@ -215,6 +215,55 @@ def find_user(text: str) -> tuple[str | None, str]:
     )
 
 
+BROADCASTS = {'here', 'channel', 'everyone'}
+# code, Slack's own <…> tokens (mentions, links) and bare URLs: never tagged
+_UNTOUCHED = re.compile(r'```.*?(?:```|$)|`[^`\n]*`|<[^>\n]*>|https?://\S+', re.S)
+_tags: dict[str, Any] = {'from': None, 'ids': {}, 'pattern': None}  # built from one _people['list']
+
+
+def _name_index() -> tuple[dict[str, set[str]], re.Pattern[str] | None]:
+    """casefolded name -> ids (real, display and unique first names) and the pattern finding them, longest first."""
+    everyone = people()
+    if _tags['from'] is not everyone:
+        ids: dict[str, set[str]] = {}
+        firsts: dict[str, set[str]] = {}
+        for u in everyone:
+            p = u.get('profile', {})
+            for n in (u.get('real_name'), p.get('real_name'), p.get('display_name')):
+                if n and n.strip():
+                    ids.setdefault(' '.join(n.split()).casefold(), set()).add(u['id'])
+            real = (u.get('real_name') or p.get('real_name') or '').split()
+            if len(real) > 1:
+                firsts.setdefault(real[0].casefold(), set()).add(u['id'])
+        for first, who in firsts.items():
+            ids.setdefault(first, set()).update(who)
+        for word in BROADCASTS:
+            ids.pop(word, None)
+        alts = '|'.join(re.escape(n) for n in sorted(ids, key=len, reverse=True))
+        pattern = re.compile(rf'(?<![\w@/.+\-])@({alts})(?!\w)', re.I) if alts else None
+        _tags.update({'from': everyone, 'ids': ids, 'pattern': pattern})
+    return _tags['ids'], _tags['pattern']
+
+
+def tag_names(text: str) -> str:
+    """'@Reem AlWesmi' -> '<@U…>' for a name one workspace member has; code, links, emails and ambiguous names stay."""
+    if '@' not in text:
+        return text
+    ids, pattern = _name_index()
+    if pattern is None:
+        return text
+
+    def tag(m: re.Match[str]) -> str:
+        who = ids.get(' '.join(m.group(1).split()).casefold(), set())
+        return f'<@{next(iter(who))}>' if len(who) == 1 else m.group(0)
+
+    out, at = [], 0
+    for kept in _UNTOUCHED.finditer(text):
+        out += [pattern.sub(tag, text[at : kept.start()]), kept.group(0)]
+        at = kept.end()
+    return ''.join([*out, pattern.sub(tag, text[at:])])
+
+
 def ask(text: str | None) -> str:
     """The person's words, readable: without the @-mention that addressed the companion (its bot, or its owner's tag)."""
     return readable(without_mention(text, {bot_user(), owner_in('slack')}))
@@ -329,6 +378,7 @@ def _mrkdwn(text: str) -> str:
 def blocks(md: str | None = None, note: str | None = None, legacy: bool = False) -> list[Json] | None:
     """Block Kit: `md` as a markdown block (mrkdwn sections if `legacy`), `note` as a grey context line."""
     b: list[Json] = []
+    md, note = md and tag_names(md), note and tag_names(note)
     if md:
         if legacy:
             t = to_slack(md, 11000)
@@ -375,7 +425,7 @@ def _send(
             body, foot = blocks(md, None, legacy) or [], blocks(None, note, legacy) or []
             acts = [buttons(*items)] if items else []
             b = [*body, *acts, *foot] if note_below else [*body, *foot, *acts]
-            return call(blocks=b or None, **kw)
+            return call(blocks=b or None, **kw | {'text': tag_names(kw['text'])})
         except Exception as e:
             if legacy or 'invalid_blocks' not in str(e):
                 log(f'{call.__name__} failed:', e)
@@ -452,7 +502,7 @@ def update(
 
 def update_caption(channel: str, ts: str, md: str) -> None:
     """Replace the comment of a message that carries uploaded files (raises when Slack refuses)."""
-    app.client.chat_update(channel=channel, ts=ts, text=to_slack(md, 3900))
+    app.client.chat_update(channel=channel, ts=ts, text=to_slack(tag_names(md), 3900))
     _changed(channel, ts)
 
 
@@ -501,7 +551,7 @@ def upload(
     r = (_uploader() if video else app.client).files_upload_v2(
         channel=channel,
         thread_ts=thread_ts,
-        initial_comment=to_slack(comment, 3900) if comment else None,
+        initial_comment=to_slack(tag_names(comment), 3900) if comment else None,
         file_uploads=[{'file': p, 'filename': os.path.basename(p)} for p in paths],
     )
     _changed(channel, thread_ts)
@@ -859,9 +909,11 @@ def poll_blocks(
 
 def post_blocks(channel: str, text: str, blocks: list[Json]) -> str:
     """A message laid out by Slack-only code (a poll); its ts. Raises when Slack refuses."""
-    return str(app.client.chat_postMessage(channel=channel, text=text, blocks=blocks, unfurl_links=False)['ts'])
+    return str(
+        app.client.chat_postMessage(channel=channel, text=tag_names(text), blocks=blocks, unfurl_links=False)['ts']
+    )
 
 
 def update_blocks(channel: str, ts: str, text: str, blocks: list[Json]) -> None:
     """Replace a message laid out by Slack-only code. Raises when Slack refuses."""
-    app.client.chat_update(channel=channel, ts=ts, text=text, blocks=blocks)
+    app.client.chat_update(channel=channel, ts=ts, text=tag_names(text), blocks=blocks)

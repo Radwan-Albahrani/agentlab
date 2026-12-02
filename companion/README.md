@@ -242,7 +242,9 @@ picks `bot/slack.py` (or `bot/telegram.py`) from `COMPANION_APP` (`config.APP_ID
   keyword-only: `chat.post(ch, thread, text, md=...)`. State keys and stored fields (`thread_ts`, `ts`...) keep their
   names.
 - Block Kit is gone from shared code: `md` is plain Markdown (mention with `chat.mention(uid)`, link with
-  `[label](url)`, a channel with `chat.channel_ref(channel)`), `note` is the small grey line, and buttons are tuples
+  `[label](url)`, a channel with `chat.channel_ref(channel)`; on Slack a plain `@Full Name`, display name or unique
+  first name of a member becomes a real mention as it is sent, outside code and links, never @here/@channel/@everyone),
+  `note` is the small grey line, and buttons are tuples
   `(action, label, value, style)` passed as `buttons=[...]` instead of `slack.buttons(...)` blocks.
   `note_below=True` puts the note under the buttons; `previews=True` lets media links unfurl (cards always did).
 - Button handlers: `chat.on_action('<id>', handler)` with one Action dict (`action`, `value`, `user`, `channel`, `ts`,

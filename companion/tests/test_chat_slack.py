@@ -326,6 +326,59 @@ def test_update_caption_rewrites_the_comment_of_a_files_message(fresh_bot):
     assert fresh_bot.updates[-1] == {'channel': 'C1', 'ts': '3.0', 'text': '*New* text'}
 
 
+TEAM = [
+    {'id': 'U_REEM', 'real_name': 'Reem AlWesmi', 'profile': {'display_name': 'reemw'}},
+    {'id': 'U_REEMA', 'real_name': 'Reema Saleh', 'profile': {}},
+    {'id': 'U_SARA1', 'real_name': 'Sara Ali', 'profile': {}},
+    {'id': 'U_SARA2', 'real_name': 'Sara Omar', 'profile': {}},
+    {'id': 'U_NOURA', 'real_name': 'نورة الحربي', 'profile': {}},
+    {'id': 'U_HERE', 'real_name': 'Here', 'profile': {'display_name': 'channel'}},
+]
+
+
+@pytest.fixture
+def team(fresh_bot, monkeypatch):
+    monkeypatch.setattr(slack, '_people', {'at': 9e12, 'list': list(TEAM), 'by_id': {u['id']: u for u in TEAM}})
+    return fresh_bot
+
+
+@pytest.mark.parametrize(
+    ('said', 'sent'),
+    [
+        ('@Reem AlWesmi, do you have it?', '<@U_REEM>, do you have it?'),  # full name, comma after
+        ('ask @reemw please', 'ask <@U_REEM> please'),  # display name, any case
+        ('thanks @Reem.', 'thanks <@U_REEM>.'),  # unique first name, full stop after
+        ('@Reema Saleh and @Reem AlWesmi', '<@U_REEMA> and <@U_REEM>'),  # longest match, not "@Reem" + "a Saleh"
+        ('@Sara can you check?', '@Sara can you check?'),  # two Saras: ambiguous, left as text
+        ('@Sara Omar can you check?', '<@U_SARA2> can you check?'),
+        ('مرحبا @نورة الحربي، شكرا', 'مرحبا <@U_NOURA>، شكرا'),  # Arabic name
+        ('@نورة?', '<@U_NOURA>?'),  # Arabic first name
+        ('run `@Reem AlWesmi` and\n```\n@Reem\n```', 'run `@Reem AlWesmi` and\n```\n@Reem\n```'),  # code
+        ('mail ali@reemw.com or https://x.com/@reemw', 'mail ali@reemw.com or https://x.com/@reemw'),  # email and URL
+        ('<@U_REEM> and <!here>', '<@U_REEM> and <!here>'),  # already Slack tokens
+        ('@here @channel @everyone', '@here @channel @everyone'),  # never a broadcast, even a member named so
+        ('@Reemx and @Nobody', '@Reemx and @Nobody'),  # no member by that name
+    ],
+)
+def test_a_plain_at_name_becomes_a_real_mention_on_slack(team, said, sent):
+    assert slack.tag_names(said) == sent
+
+
+def test_every_slack_send_tags_names_and_other_apps_do_not(team, tmp_path):
+    chat.post('C1', None, 'hi @Reem AlWesmi', md='@Reem AlWesmi, do you?', note='for @reemw')
+    m = team.messages[-1]
+    assert m['text'] == 'hi <@U_REEM>' and m['blocks'][0]['text'] == '<@U_REEM>, do you?'
+    assert m['blocks'][1]['elements'][0]['text'] == 'for <@U_REEM>'
+    chat.update('C1', '1.0', '@Reem AlWesmi', md='@Reem AlWesmi')
+    assert team.updates[-1]['blocks'][0]['text'] == '<@U_REEM>'
+    chat.update_caption('C1', '3.0', 'see @Reem AlWesmi')
+    assert team.updates[-1]['text'] == 'see <@U_REEM>'
+    (tmp_path / 'a.png').write_bytes(b'x')
+    chat.upload('C1', None, [str(tmp_path / 'a.png')], 'for @Reem AlWesmi')
+    assert team.uploads[-1]['initial_comment'] == 'for <@U_REEM>'
+    assert not hasattr(tg, 'tag_names') and not hasattr(wa, 'tag_names')  # their own mention formats
+
+
 # --- people, places and the connection ----------------------------------------------------------------------------
 
 
