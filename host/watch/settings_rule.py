@@ -9,9 +9,10 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-# A person's id in the chat app: Slack U.., Telegram a number (a group chat's id may be negative); opaque otherwise.
-# `_` too: the bot read any id before this rule (tests and saved files use ids like U_OWNER), so the hub takes it as well.
-PERSON_ID = re.compile(r'^-?[A-Za-z0-9_]{1,40}$')
+# A person's id in the chat app: Slack U.., Telegram a number (a group chat's id may be negative), WhatsApp a person's
+# JID (by number or hidden id); opaque otherwise. `_` too: the bot read any id before this rule (tests and saved files
+# use ids like U_OWNER), so the hub takes it as well.
+PERSON_ID = re.compile(r'^(?:-?[A-Za-z0-9_]{1,40}|\d{5,20}@(?:s\.whatsapp\.net|lid))$')
 GITHUB_LOGIN = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$')
 
 

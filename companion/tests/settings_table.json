@@ -11,6 +11,8 @@
   {"key": "access", "value": ["U1", "bad id", 7, true, "-100123"], "bot": ["U1", "7", "-100123"], "hub": null, "host": null},
   {"key": "access", "value": [123456789, -100123], "bot": ["123456789", "-100123"], "hub": ["123456789", "-100123"], "host": ["123456789", "-100123"]},
   {"key": "github_people", "value": [{"github": "octo", "slack": 123456789}, {"github": "x", "slack": false}], "bot": [{"github": "octo", "slack": "123456789"}], "hub": null, "host": null},
+  {"key": "access", "value": ["491700000002@s.whatsapp.net", "123456789012345@lid"], "bot": ["491700000002@s.whatsapp.net", "123456789012345@lid"], "hub": ["491700000002@s.whatsapp.net", "123456789012345@lid"], "host": ["491700000002@s.whatsapp.net", "123456789012345@lid"]},
+  {"key": "access", "value": ["U1", "120363000000000001@g.us", "status@broadcast"], "bot": ["U1"], "hub": null, "host": null},
   {"key": "access", "value": ["U1", "U1"], "bot": ["U1", "U1"], "hub": ["U1"], "host": ["U1", "U1"]},
   {"key": "access", "value": "U1", "bot": [], "hub": null, "host": null},
   {"key": "github_people", "value": [{"github": "Octo", "slack": "U1"}, {"github": "a b", "slack": "U2"}, {"github": "x"}], "bot": [{"github": "Octo", "slack": "U1"}], "hub": null, "host": null},

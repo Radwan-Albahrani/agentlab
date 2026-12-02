@@ -23,7 +23,8 @@ def answer(results=None, status=200, message='Success', code='SUCCESS'):
 
 class FakeGOWA:
     """Callable standing in for bot.whatsapp._http(method, path, data, ctype). `fail[route prefix]` is a list of
-    (status, message) answered in turn; `during_send` runs inside a /send/ call, before it answers (an early echo)."""
+    (status, message) answered in turn; `during_send` runs inside a /send/ call, before it answers (an early echo);
+    `login_after`: the number of status reads after which it is logged in again (a session restored after a restart)."""
 
     def __init__(self):
         self.calls = []  # (method, path, body: dict for JSON, {field: value} for multipart, None)
@@ -34,6 +35,7 @@ class FakeGOWA:
         self.history = {}  # chat -> [MessageInfo] for /chat/<jid>/messages
         self.groups = [{'JID': GROUP, 'Name': 'Team'}]
         self.during_send = None
+        self.login_after = None
 
     def __call__(self, method, path, data=None, ctype=''):
         url = urlsplit(path)
@@ -70,6 +72,9 @@ class FakeGOWA:
         if 'leafy' not in self.devices:  # as GOWA: every other route names the device, and an unknown one is a 500
             return answer(status=500, message='device leafy not found', code='INTERNAL_SERVER_ERROR')
         if path == '/app/status':
+            if self.login_after is not None:
+                self.login_after -= 1
+                self.logged_in = self.login_after < 0
             jid = f'{OWNER_NUMBER}:7@s.whatsapp.net' if self.logged_in else ''
             return answer({'is_connected': self.connected, 'is_logged_in': self.logged_in, 'jid': jid})
         if path == '/app/login':
@@ -126,9 +131,20 @@ def install(monkeypatch, wa, config, store_class):
     monkeypatch.setattr(wa, 'COMP', fake.store)
     monkeypatch.setattr(wa, '_sleep', lambda s: None)
     monkeypatch.setattr(wa, 'LINK_POLL', 0)
-    fresh = {'owner': '', 'owner_lid': '', 'calls': {}, 'last': 0.0, 'hold': {}, 'timelock': {}, 'names': {}}
+    fresh = {
+        'owner': '',
+        'owner_lid': '',
+        'calls': {},
+        'guests': {},
+        'last': 0.0,
+        'hold': {},
+        'timelock': {},
+        'names': {},
+    }
     monkeypatch.setattr(wa, '_meta', {**fresh, 'heard': 0.0})
-    monkeypatch.setattr(wa, '_status', {'ok_at': 0.0, 'connected': False, 'logged_in': False, 'error': ''})
+    monkeypatch.setattr(
+        wa, '_status', {'ok_at': 0.0, 'up_since': 0.0, 'connected': False, 'logged_in': False, 'error': ''}
+    )
     for name in ('_logs', '_ts', '_paced'):
         monkeypatch.setattr(wa, name, {})
     for name in ('_sent', '_seen', '_minute'):

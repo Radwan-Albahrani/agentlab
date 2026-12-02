@@ -155,8 +155,16 @@ them share (no port, no route; the agent can't reach it). So it acts as the owne
 
 - only the owner's own messages can call it: in their "Message yourself" chat every message is a call; anywhere else a
   message that starts with the trigger (`/<companion id>`, or the word the owner sets on its Channels card), or one
-  that quotes its message. Nobody else's message is read, answered or refused;
-- it writes only in the self chat, or in a chat the owner called it in during the last 24 hours (each call renews it).
+  that quotes its message. Besides the owner, only people they gave access, in their 1:1 chat with the owner (never a
+  group), with a message that starts with the trigger: it runs as their request, as a colleague's on Slack (the owner
+  follows it in the self chat; what goes to them is the agent's choice, under the owner's routing rules). The owner
+  gives access by sending `/leafy /allow` in that person's chat and takes it back with `/leafy /deny` (or `/remove`);
+  the answer comes only in the self chat, and in a group the commands do nothing. The hub's Settings → "Who can use it
+  on WhatsApp" lists them, adds by number and removes. They are WhatsApp ids in the one `access` setting (settings.json,
+  which both the hub and the bot write; ids name their app, `settings_rule.app_of`). Nobody else's message is read,
+  answered or refused;
+- it writes only in the self chat, or in a chat the owner called it in during the last 24 hours (each call renews it),
+  or in a person's chat within 24 hours of their own call while they still have access.
   It never starts a chat, never writes to anyone it was not called by, sends at most three messages per answer
   (longer: a file), paced, and every message starts with its name (`*Leafy:*`). Thinking lines, 👀 and edits happen
   only in the self chat. `_send` is the one caller of the bridge's send routes and asks `_may_send` first

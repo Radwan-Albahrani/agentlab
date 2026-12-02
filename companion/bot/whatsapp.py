@@ -3,10 +3,13 @@ go-whatsapp-web-multidevice sidecar, on a network only the companion shares with
 out.
 
 The rule this module owns: the account is the owner's, so what it writes reads as theirs.
-- Only the owner's own messages (is_from_me) can be calls. Nobody else's message reaches routing, gets an answer or
-  even a refusal (a refusal would be the owner's account writing to a stranger).
+- Calls are the owner's own messages (is_from_me), and in a 1:1 chat with someone the owner gave access to (the
+  `access` setting: the owner's "/leafy /allow" in that chat, or the hub), that person's messages starting with the
+  trigger word; never in a group. Nobody else's message reaches routing, gets an answer or even a refusal (a refusal
+  would be the owner's account writing to a stranger).
 - It writes only in the owner's self chat ("Message yourself"), or in a chat where the owner called it within
-  CALL_WINDOW: by starting a message with the trigger word (/leafy), or by quoting one of its messages. Never anywhere
+  CALL_WINDOW: by starting a message with the trigger word (/leafy), or by quoting one of its messages; or in the 1:1
+  chat of a person with access, within CALL_WINDOW of their last call and while they still have it. Never anywhere
   else, never to start a chat, never in bulk (paced, at most fmt.MESSAGES messages per answer).
 - _send is the only caller of GOWA's send and change routes, and asks _may_send first; _call refuses any route not in
   ENDPOINTS. Every message starts with the companion's name (fmt.signature), so people see who writes.
@@ -47,7 +50,10 @@ from .config import (
     RECENT,
     RECENT_DM,
     TOKEN_FILES,
+    access_list,
     feature,
+    give_access,
+    has_access,
     learn_owner,
     log,
     secret,
@@ -71,6 +77,7 @@ DEVICE = ID  # GOWA serves several devices: this companion's is named after it
 PORT = 8791  # the webhook GOWA posts to (http://companion:8791/whatsapp)
 CALL_WINDOW = 24 * 3600  # a call opens its chat for a day; each new call there renews it
 STATUS_EVERY = 30  # seconds between reads of the link's state
+RECONNECT = 60  # a bridge that just started has this long to restore a linked session before it counts as unlinked
 LINK_FOR, LINK_POLL = 300, 2  # a hub ask to link shows its QR or code this long; checked this often
 PER_CHAT_GAP, PER_MINUTE = 1.5, 20  # pacing: seconds between messages in one chat, messages a minute in all
 TIMEOUT, MAX_BODY, MAX_FILE = 30, 1 << 20, 50 * 1024 * 1024
@@ -103,20 +110,23 @@ ENDPOINTS = frozenset(
 _KEYS: dict[str, str] = {}
 _lock = threading.RLock()
 _send_lock = threading.Lock()  # held from a send until its message id is recorded: its echo waits for it
-# owner, owner_lid: the linked account; calls: {chat: when the owner last called it there}; last: the newest ts minted;
+# owner, owner_lid: the linked account; calls: {chat: when the owner last called it there}; guests: {1:1 chat: {who,
+# at}}: when the person with access there last called it; last: the newest ts minted;
 # hold: what WhatsApp did to the account {state: logged_out | locked | banned, code, reason, until}; timelock: {until}
 # heard: the newest message time GOWA told it of (a replay starts there); names: {JID: the name WhatsApp showed}
 _meta: Json = {
     'owner': '',
     'owner_lid': '',
     'calls': {},
+    'guests': {},
     'last': 0.0,
     'hold': {},
     'timelock': {},
     'names': {},
     'heard': 0.0,
 }
-_status: Json = {'ok_at': 0.0, 'connected': False, 'logged_in': False, 'error': ''}
+# up_since: when the bridge started answering (again)
+_status: Json = {'ok_at': 0.0, 'up_since': 0.0, 'connected': False, 'logged_in': False, 'error': ''}
 _logs: dict[str, list[Json]] = {}  # chat -> [{ts, id, thread, user, name, me, text, at, files, mentioned, ...}]
 _ts: dict[tuple[str, str], str] = {}  # (chat, message id) -> ts
 _sent: list[str] = []  # message ids it sent (newest last): never a call
@@ -364,7 +374,7 @@ def _linked(owner: str) -> None:
         if owner != _meta['owner']:
             if _meta['owner']:
                 log('whatsapp: linked to another number; the chats it was called in are forgotten')
-            _meta.update(owner=owner, owner_lid='', calls={})
+            _meta.update(owner=owner, owner_lid='', calls={}, guests={})
             learn_owner('whatsapp', owner)
         if _meta['hold'].get('state') in ('logged_out', 'locked'):
             _meta['hold'] = {}
@@ -389,6 +399,8 @@ def _refresh() -> None:
             with contextlib.suppress(WhatsAppError):
                 _ensure_device()
         return
+    if not _status['up_since'] or time.time() - _status['ok_at'] > 2 * STATUS_EVERY + 30:
+        _status['up_since'] = time.time()  # the bridge answers again (it restarts with the companion)
     _status.update(
         ok_at=time.time(), error='', connected=bool(st.get('is_connected')), logged_in=bool(st.get('is_logged_in'))
     )
@@ -405,8 +417,25 @@ def _until(value: object) -> float:
         return 0.0
 
 
+def _reconnecting() -> bool:
+    """The phone was linked and WhatsApp hasn't said otherwise, but the bridge, up for less than RECONNECT, isn't
+    logged in yet: it restores the session a few seconds after it starts. Not a lost link."""
+    return (
+        bool(_meta['owner'])
+        and not _status['logged_in']
+        and not _meta['hold'].get('state')
+        and time.time() - float(_status['up_since'] or 0) < RECONNECT
+    )
+
+
 def _blocked() -> str:
-    """Why nothing can be sent now ('' when it can): not linked, logged out, locked, or a temporary ban in force."""
+    """Why nothing can be sent now ('' when it can): not linked, logged out, locked, or a temporary ban in force. While
+    the bridge reconnects it waits for it (up to RECONNECT) first."""
+    for _ in range(RECONNECT // 2):  # a status read every 2 s
+        if not _reconnecting():
+            break
+        _sleep(2)
+        _refresh()
     hold = _meta['hold']
     if hold.get('state') == 'banned' and float(hold.get('until') or 0) > time.time():
         return f'not sent: {connection_error()}'
@@ -439,7 +468,7 @@ def workspace() -> str:
 def connected() -> bool:
     """GOWA answers and, once linked, is connected to WhatsApp; never while WhatsApp keeps the number locked or
     paused."""
-    if time.time() - _status['ok_at'] > 2 * STATUS_EVERY + 30:
+    if time.time() - _status['ok_at'] > 2 * STATUS_EVERY + 30 or _reconnecting():
         return False
     hold = _meta['hold']
     if hold.get('state') == 'locked' or float(hold.get('until') or 0) > time.time():
@@ -466,7 +495,8 @@ def connection_error() -> str:
         return f'WhatsApp paused this number until {say(float(hold["until"]), "near")}: {hold.get("reason")}'
     if time.time() - _status['ok_at'] > 2 * STATUS_EVERY + 30:
         return _status['error'] or "its WhatsApp bridge isn't answering"
-    return 'reconnecting to WhatsApp' if _status['logged_in'] and not _status['connected'] else ''
+    reconnecting = (_status['logged_in'] and not _status['connected']) or _reconnecting()
+    return 'reconnecting to WhatsApp' if reconnecting else ''
 
 
 def check_setup() -> list[tuple[str, str]]:
@@ -482,7 +512,7 @@ def check_setup() -> list[tuple[str, str]]:
                 'Wait until then: it sends nothing meanwhile.',
             )
         )
-    elif not paired() and _status['ok_at']:
+    elif not paired() and _status['ok_at'] and not _reconnecting():
         out.append(
             (
                 'WhatsApp was removed from your phone (Linked devices), or the phone was offline for 14 days'
@@ -665,10 +695,11 @@ def _caption_of(p: Json) -> str:
 
 def _on_message(p: Json) -> Callable[[], None] | None:
     """A message -> the job handing it on, only when it is a call: the owner's own (is_from_me), in a person's or a
-    group's chat, not one it sent, and in the self chat, starting with the trigger, or quoting one of its messages.
-    Anything else is dropped here, unrecorded."""
+    group's chat, not one it sent, and in the self chat, starting with the trigger, or quoting one of its messages; or
+    a guest's (_guest_call). The owner's /allow and /deny in a 1:1 chat are done here and are no call. Anything else is
+    dropped here, unrecorded."""
     if p.get('is_from_me') is not True:
-        return None  # nobody else's message ever reaches routing, an answer or a refusal
+        return _guest_call(p)
     chat_, wid = _chat_of(p), str(p.get('id') or '')
     if not chat_ or not wid:
         return None
@@ -681,6 +712,11 @@ def _on_message(p: Json) -> Callable[[], None] | None:
     quoted = str(p.get('replied_to_id') or '')
     own = chat_ in _self_chats()
     trigger = _triggered(raw)
+    command = COMMAND.fullmatch(ask(raw)) if trigger else None
+    if command:
+        with _lock:
+            _remember(_seen, wid)
+        return (lambda: _command(chat_, command[1].lower())) if _person_chat(chat_) or own else None
     follow = bool(quoted) and quoted in _sent and (chat_, quoted) in _ts
     if not (own or trigger or follow):
         return None
@@ -691,18 +727,93 @@ def _on_message(p: Json) -> Callable[[], None] | None:
     return lambda: _deliver(msg)
 
 
-def _record(chat_: str, wid: str, quoted: str, raw: str, files: list[Json], own: bool, mentioned: bool) -> Message:
-    """Log a call, open its chat for CALL_WINDOW, and make it the chat Message."""
+def _person_chat(chat_: str) -> bool:
+    """A 1:1 chat with someone else: not the self chat, not a group."""
+    return chat_.endswith(('@s.whatsapp.net', '@lid')) and chat_ not in _self_chats()
+
+
+def _guest_call(p: Json) -> Callable[[], None] | None:
+    """Someone else's message is a call only in their 1:1 chat with the owner, from them, while they have access, and
+    starting with the trigger word; then it runs as their request (routing: has_access). Never in a group."""
+    chat_, wid = str(p.get('chat_id') or ''), str(p.get('id') or '')
+    if not _meta['owner'] or not wid or not _person_chat(chat_) or p.get('chat_lid') in _self_chats():
+        return None
+    them = {c for c in (chat_, str(p.get('chat_lid') or '')) if c}
+    sender = {c for c in (_bare(str(p.get('from') or '')), str(p.get('from_lid') or '')) if c}
+    who = next((c for c in sorted(them) if c in sender and has_access(c) and c not in _self_chats()), '')
+    raw = str(p.get('body') or '') or _caption_of(p)
+    if not who or not _triggered(raw) or wid in _seen or raw.startswith(fmt.signature(NAME)):
+        return None
+    with _lock:
+        if p.get('from_name'):
+            _meta['names'][who] = str(p['from_name'])
+        _meta['guests'][chat_] = {'who': who, 'at': time.time()}
+        _dirty.add('meta')
+    msg = _record(chat_, wid, '', raw, _files_of(p, chat_, wid), False, True, who)
+    return lambda: _deliver(msg)
+
+
+COMMAND = re.compile(r'/(allow|deny|remove)', re.I)  # the owner's, after the trigger word: "/leafy /allow"
+
+
+def _command(chat_: str, verb: str) -> None:
+    """The owner's /allow or /deny (/remove) in a 1:1 chat: give that person access, or take it back. Said only in the
+    self chat: nothing shows in their chat beyond the owner's own command."""
+    if chat_ in _self_chats():
+        line = f'Send `{_trigger()} /{verb}` in your chat with the person, not here.'
+    elif verb == 'allow':
+        _learn_name(chat_)
+        changed = give_access(chat_, True)
+        line = (
+            f'**{_who(chat_)}** can call me now: in your chat with them, a message of theirs that starts with '
+            f'`{_trigger()}`. Anything sensitive waits for your OK. To undo: `{_trigger()} /deny` there.'
+            if changed
+            else f'**{_who(chat_)}** could call me already.'
+        )
+    else:
+        changed = give_access(chat_, False)
+        with _lock:
+            _meta['guests'].pop(chat_, None)  # their chat closes at once
+            _dirty.add('meta')
+        line = f'**{_who(chat_)}** can no longer call me.' if changed else f'**{_who(chat_)}** had no access.'
+    _flush(force=True)
+    _post(dm_owner(), None, fmt.render(line))
+
+
+def _who(uid: str) -> str:
+    """'Salah (+491700000002)', or the number alone."""
+    number = _number(uid)
+    return number if name(uid) == number else f'{name(uid)} ({number})'
+
+
+def _learn_name(chat_: str) -> None:
+    """The name WhatsApp shows for the person of a 1:1 chat, from their latest message there (GOWA's store)."""
+    try:
+        got = _call('GET', '/chat/{chat}/messages', query={'limit': 20}, chat=chat_)
+    except WhatsAppError:
+        return
+    theirs = [m for m in got.get('data') or [] if not m.get('is_from_me') and m.get('sender_display_name')]
+    if theirs:
+        shown = str(max(theirs, key=lambda m: str(m.get('timestamp') or ''))['sender_display_name'])
+        with _lock:
+            _meta['names'][chat_] = shown
+
+
+def _record(
+    chat_: str, wid: str, quoted: str, raw: str, files: list[Json], own: bool, mentioned: bool, user: str = ''
+) -> Message:
+    """Log a call (the owner's, or `user`'s: a person with access), open its chat for CALL_WINDOW (the owner's calls;
+    a guest's open it in _guest_call), and make it the chat Message."""
     root = _ts.get((chat_, quoted)) if quoted else None
     root_entry = _entry(chat_, root) if root else None
     thread = (root_entry.get('thread') or root) if root_entry else None
-    ts, owner = _mint(), str(_meta['owner'])
+    ts, by = _mint(), user or str(_meta['owner'])
     with _lock:
         _remember(_seen, wid)
-        if not own:
+        if not own and not user:
             _meta['calls'][chat_] = time.time()
             _dirty.add('meta')
-    entry = {'ts': ts, 'id': wid, 'thread': thread or '', 'user': owner, 'name': name(owner), 'me': False}
+    entry = {'ts': ts, 'id': wid, 'thread': thread or '', 'user': by, 'name': name(by), 'me': False}
     _log_add(chat_, {**entry, 'text': raw, 'at': time.time(), 'files': files, 'mentioned': mentioned})
     _flush(force=True)
     _changed(chat_, thread or ts)
@@ -710,7 +821,7 @@ def _record(chat_: str, wid: str, quoted: str, raw: str, files: list[Json], own:
         'channel': chat_,
         'ts': ts,
         'thread': thread,
-        'user': owner,
+        'user': by,
         'text': ask(raw),
         'raw_text': raw,
         'files': files,
@@ -803,10 +914,14 @@ def bot_user() -> str:
     return str(_meta['owner'] or UNLINKED)
 
 
+def _number(uid: str) -> str:
+    """'+491700000002'; a hidden id has none."""
+    return 'a hidden number' if uid.endswith('@lid') else '+' + uid.split('@', maxsplit=1)[0]
+
+
 def name(uid: str) -> str:
     """The name WhatsApp showed with their messages, else their number."""
-    uid = str(uid)
-    return str(_meta['names'].get(uid) or '+' + uid.split('@')[0])
+    return str(_meta['names'].get(str(uid)) or _number(str(uid)))
 
 
 def avatar(uid: str) -> str:
@@ -823,7 +938,8 @@ def find_user(text: str) -> tuple[str | None, str]:
 
 
 def colleagues() -> list[dict[str, str]]:
-    return []  # the hub offers no WhatsApp people: it never writes to anyone but in a chat the owner called it
+    """The people with access here, named for the hub's list; it never writes to them first, so nobody else."""
+    return [{'id': u, 'name': _who(u), 'avatar': ''} for u in access_list() if '@' in u and u not in _self_chats()]
 
 
 def dm_owner() -> str:
@@ -905,10 +1021,14 @@ def start_thread(
 
 def _may_send(chat_: str) -> str:
     """'' when the companion may write in `chat_`, else why not: the owner's self chat always, any other chat only
-    within CALL_WINDOW of the owner calling it there. The one rule on where the owner's account writes."""
+    within CALL_WINDOW of the owner calling it there, or a 1:1 chat within CALL_WINDOW of its person's call while
+    they still have access. The one rule on where the owner's account writes."""
     if chat_ in _self_chats():
         return ''
     if time.time() - float(_meta['calls'].get(chat_) or 0) < CALL_WINDOW:
+        return ''
+    guest = _meta['guests'].get(chat_) or {}
+    if _person_chat(chat_) and time.time() - float(guest.get('at') or 0) < CALL_WINDOW and has_access(guest['who']):
         return ''
     return f'not sent: on WhatsApp {NAME} writes only in a chat you called it from'
 

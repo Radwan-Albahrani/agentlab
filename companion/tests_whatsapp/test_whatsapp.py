@@ -232,6 +232,25 @@ def test_buttons_become_one_line_in_the_self_chat_and_nothing_elsewhere(gowa, ag
     assert wa.HUB_LINE in to_owner['message'] and wa.HUB_LINE not in to_group['message']
 
 
+def test_a_bridge_restarted_with_it_is_reconnecting_not_unlinked_and_sends_wait_for_it(gowa, agent):
+    # the companion and its bridge restart together: the bridge restores the session a few seconds later
+    wa._status.update(ok_at=0.0, up_since=0.0, logged_in=False, connected=False)
+    gowa.logged_in = False
+    wa.connect()
+    assert not wa.check_setup()  # no "not linked" on the hub's activity
+    assert not wa.connected() and wa.connection_error() == 'reconnecting to WhatsApp'
+    gowa.login_after = 2
+    gowa.calls.clear()
+    assert chat.post(OWNER, None, 'hi')  # waited for the session, then sent
+    assert messages(gowa, OWNER) and wa.connected() and wa.paired()
+    # still not logged in once the bridge had its time: that is a lost link
+    gowa.login_after, gowa.logged_in = None, False
+    wa._refresh()
+    wa._status['up_since'] -= wa.RECONNECT + 1
+    assert any('not linked' in p for p, _ in wa.check_setup())
+    assert chat.post(OWNER, None, 'hi') is None and 'not linked' in chat.last_error()
+
+
 def test_banned_or_logged_out_pauses_sends(gowa, agent):
     until = '2099-01-01T00:00:00Z'
     hear({'code': 101, 'reason': 'sent too many messages', 'expires_at': until}, 'device.temporary_ban')
@@ -379,7 +398,9 @@ def test_the_channel_states_follow_the_link(gowa):
 
     assert (state_now()['state'], state_now()['detail']) == ('live', '')
     gowa.logged_in = False
-    wa._refresh()
+    wa._refresh()  # the bridge just started: it may still restore the session
+    assert (state_now()['state'], state_now()['detail']) == ('connecting', 'reconnecting to WhatsApp')
+    wa._status['up_since'] -= wa.RECONNECT + 1
     assert (state_now()['state'], state_now()['detail']) == ('pairing', 'not linked')
 
 

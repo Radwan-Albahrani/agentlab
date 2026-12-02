@@ -299,6 +299,16 @@ def has_access(user: str | None) -> bool:
     return is_owner(user) or (not dry_run() and user in access_list())
 
 
+def give_access(user: str, on: bool) -> bool:
+    """The owner gave `user` access (on) or took it back from a chat app (the hub writes the same setting); False when
+    it already was so."""
+    people = access_list()
+    if (user in people) == on:
+        return False
+    COMP.set_settings({'access': [*people, user] if on else [p for p in people if p != user]})
+    return True
+
+
 def auto_retry() -> bool:
     return COMP.setting('auto_retry')
 
