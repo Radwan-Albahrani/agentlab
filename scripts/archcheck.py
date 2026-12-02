@@ -897,6 +897,12 @@ RULES: tuple[Rule, ...] = (
         within='image/accounts/',
     ),
     OnlyIn(
+        r'\bset_stage\(|[\'"]pr[\'"],\s*[\'"]merge[\'"]',
+        ('image/accounts/docket.py', 'image/accounts/pipeline.py'),
+        "a card's run moves through the pipeline alone, and only it merges (after the owner's OK)",
+        within='image/accounts/',
+    ),
+    OnlyIn(
         r'api\.linear\.app|linear-key\b',
         ('image/accounts/linear.py',),
         "one module talks to Linear and reads the owner's key: the sync is deterministic code, never the model",

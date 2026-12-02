@@ -1,27 +1,17 @@
 """Docket's routes on the Accounts app (the hub proxies them to the agent's owner alone): the board as the hub shows
-it, one card with its history, counts for anyone who sees the agent, and the owner's actions."""
+it, one card with its history, counts for anyone who sees the agent, and the owner's actions; and Docket's beat."""
 
-import os
 import time
 from collections.abc import Callable
 from typing import Any
 
 import docket
 import linear
+import pipeline
 from util import AGENT_ID
 
 Json = dict[str, Any]
-WORKSPACE = '/workspace'
 TICK_S = 5
-
-
-def projects(root: str = WORKSPACE) -> list[str]:
-    """The repositories in the workspace (folders with a .git): what a card's project can be."""
-    try:
-        names = sorted(os.listdir(root))
-    except OSError:
-        return []
-    return [n for n in names if not n.startswith('.') and os.path.exists(os.path.join(root, n, '.git'))]
 
 
 def view() -> Json:
@@ -31,7 +21,7 @@ def view() -> Json:
     return {
         'agent': AGENT_ID,
         'settings': {**s, 'linear_label': docket.label(AGENT_ID)},
-        'linear': _linear_view(),
+        'linear': linear.status(),
         'columns': [
             {
                 'id': col,
@@ -43,8 +33,8 @@ def view() -> Json:
             for col in docket.SHOWN_COLUMNS
         ],
         'cards': [docket.shown(c) for c in sorted(cards, key=lambda c: (c['column'], c['position']))],
-        'paused_until': _paused_until(),
-        'projects': projects(),
+        'paused_until': pipeline.paused_until(time.time()),
+        'projects': pipeline.projects(),
     }
 
 
@@ -120,6 +110,22 @@ def _retry(b: Json) -> tuple[str, docket.Card]:
     return 'Syncing it with Linear again.', linear.retry(_need(b, 'card'))
 
 
+def _start(b: Json) -> tuple[str, docket.Card]:
+    return 'Started: it plans first.', pipeline.start_now(_need(b, 'card'))
+
+
+def _stop(b: Json) -> tuple[str, docket.Card]:
+    return 'Stopped. Its worktree is kept.', pipeline.stop(_need(b, 'card'))
+
+
+def _decide(b: Json) -> tuple[str, docket.Card]:
+    return pipeline.decide(_need(b, 'card'), b.get('yes') is True, str(b.get('text') or ''))
+
+
+def _undo(b: Json) -> tuple[str, docket.Card]:
+    return 'Undone: nothing was merged.', pipeline.undo(_need(b, 'card'))
+
+
 ACTS: dict[str, Callable[[Json], tuple[str, docket.Card | None]]] = {
     'create': _create,
     'edit': _edit,
@@ -129,6 +135,10 @@ ACTS: dict[str, Callable[[Json], tuple[str, docket.Card | None]]] = {
     'settings': _settings,
     'linear_key': _linear_key,
     'retry': _retry,
+    'start': _start,
+    'stop': _stop,
+    'decide': _decide,
+    'undo': _undo,
 }
 
 
@@ -144,18 +154,11 @@ def act(body: Json) -> tuple[int, Json]:
     return 200, {'ok': True, 'message': message, **({'card': docket.shown(c)} if c else {})}
 
 
-def _linear_view() -> Json:
-    return linear.status()
-
-
-def _paused_until() -> float | None:
-    return None
-
-
 def tick(now: float) -> None:
-    """One beat: the Linear sync pushes and pulls."""
+    """One beat: the Linear sync pushes and pulls, then the pipeline moves its cards."""
     busy = any(c['stage'] in docket.RUNNING for c in docket.cards())
     linear.tick(now, busy)
+    pipeline.tick(now)
 
 
 def loop() -> None:

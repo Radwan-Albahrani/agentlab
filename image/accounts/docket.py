@@ -46,7 +46,7 @@ STAGES: dict[str, tuple[str, ...]] = {
     '': ('queued',),
     'queued': ('planning', 'stopped', 'failed'),
     'planning': ('plan_ok', 'working', *_SIDE),
-    'plan_ok': ('working', 'stopped', 'failed'),
+    'plan_ok': ('working', 'planning', 'stopped', 'failed'),
     'working': ('pr_open', *_SIDE),
     'pr_open': ('reviewing', 'stopped', 'failed'),
     'reviewing': ('fixing', 'merge_ok', *_SIDE),

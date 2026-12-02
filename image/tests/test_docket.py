@@ -3,6 +3,7 @@ import sqlite3
 
 import docket
 import docketapi
+import pipeline
 import pytest
 
 
@@ -142,4 +143,4 @@ def test_projects_are_the_workspace_repositories(tmp_path):
         (tmp_path / name).mkdir()
         if git:
             (tmp_path / name / '.git').mkdir()
-    assert docketapi.projects(str(tmp_path)) == ['app']
+    assert pipeline.projects(str(tmp_path)) == ['app']
