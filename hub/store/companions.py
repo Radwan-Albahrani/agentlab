@@ -282,11 +282,12 @@ def _tasks(
     ledger: bool,
     where: ColumnElement[bool] | None = None,
     limit: int = TASKS_SHOWN,
+    offset: int = 0,
 ) -> list[Task]:
-    """The newest cards (those `where` picks); with `ledger`, each with its ledger items and its case's conversation
-    (one query each for all of them)."""
+    """The newest cards (those `where` picks, after the newest `offset`); with `ledger`, each with its ledger items and
+    its case's conversation (one query each for all of them)."""
     shown = [c for key, c in TaskCard.__table__.c.items() if key in CARD and key in db.columns]
-    q = select(*shown).order_by(TaskCard.started.desc()).limit(limit)
+    q = select(*shown).order_by(TaskCard.started.desc(), TaskCard.id.desc()).limit(limit).offset(offset)
     rows = db.s.execute(q if where is None else q.where(where)).mappings().all()
     ids = [str(r['id']) for r in rows]
     items = _items(db.s, ids) if ledger and 'items' in db.tables else {}
@@ -804,3 +805,64 @@ def task(name: str, task_id: str) -> tuple[Task, list[Record]] | None:
         if db and found:
             return found[0], _polls(db.s) if 'polls' in db.tables else []
     return None
+
+
+TaskKind = Literal['all', 'task', 'review', 'errand']
+TaskOutcome = Literal['any', 'done', 'failed', 'working']
+TASK_KINDS: tuple[TaskKind, ...] = ('all', 'task', 'review', 'errand')
+TASK_OUTCOMES: tuple[TaskOutcome, ...] = ('any', 'done', 'failed', 'working')
+_OUTCOME = {'done': ('done',), 'failed': ('failed',), 'working': ('working', 'waiting', 'paused')}
+
+
+class Asker(TypedDict):
+    name: str  # '' is the owner
+    count: int
+
+
+class TaskCounts(TypedDict):
+    kind: dict[str, int]  # {'all', 'task', 'review', 'errand'}: under the outcome and who filters
+    outcome: dict[str, int]  # {'any', 'done', 'failed', 'working'}: under the kind and who filters
+    who: list[Asker]  # everyone who asked, over every task: you ('') first, then by name
+
+
+class TaskPage(TypedDict):
+    counts: TaskCounts
+    tasks: list[Task]  # the filters' page, newest first, without ledgers
+    total: int  # how many the filters have
+    page: int  # the page sent: the last one when asked past it
+
+
+def tasks(name: str, kind: TaskKind, outcome: TaskOutcome, who: str | None, page: int, limit: int) -> TaskPage:
+    """A page of the companion's tasks (of a kind, by how it went, asked by `who`: '' is you, None anyone) and every
+    filter's count over all of them, read with grouped COUNT queries (never every task)."""
+    with _reading(name) as db:
+        if db and {'kind', 'requester', 'status'} <= db.columns:
+            asker = func.coalesce(TaskCard.requester, '')
+            by_kind = [] if kind == 'all' else [TaskCard.kind == kind]
+            by_outcome = [] if outcome == 'any' else [TaskCard.status.in_(_OUTCOME[outcome])]
+            by_who = [] if who is None else [asker == who]
+
+            def count_by(column: Any, *where: ColumnElement[bool]) -> dict[str, int]:
+                q = select(column, func.count()).where(*where).group_by(column)
+                return {str(k or ''): int(n) for k, n in db.s.execute(q)}
+
+            kinds = count_by(TaskCard.kind, *by_outcome, *by_who)
+            statuses = count_by(TaskCard.status, *by_kind, *by_who)
+            asked = count_by(asker)
+            counts: TaskCounts = {
+                'kind': {'all': sum(kinds.values())} | {k: kinds.get(k, 0) for k in TASK_KINDS[1:]},
+                'outcome': {'any': sum(statuses.values())}
+                | {o: sum(statuses.get(s, 0) for s in shown) for o, shown in _OUTCOME.items()},
+                'who': [{'name': n, 'count': asked[n]} for n in sorted(asked, key=lambda n: (n != '', n.casefold()))],
+            }
+            total = counts['kind'][kind]
+            at = max(0, min(page, (total - 1) // limit)) if limit > 0 else 0
+            filters = [*by_kind, *by_outcome, *by_who]
+            found = _tasks(db, False, and_(*filters) if filters else None, limit, at * limit) if limit > 0 else []
+            return {'counts': counts, 'tasks': found, 'total': total, 'page': at}
+    none: TaskCounts = {
+        'kind': dict.fromkeys(TASK_KINDS, 0),
+        'outcome': dict.fromkeys(TASK_OUTCOMES, 0),
+        'who': [],
+    }
+    return {'counts': none, 'tasks': [], 'total': 0, 'page': 0}  # none, or too old to say who asked

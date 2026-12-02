@@ -1773,6 +1773,7 @@
    "sentThisWeek": [],
    "since": null,
    "state": "unconfigured",
+   "taskCount": 0,
    "tasks": [],
    "templateUpdate": {}
   },
@@ -2421,6 +2422,7 @@
    ],
    "since": "NOW-86400",
    "state": "live",
+   "taskCount": 4,
    "tasks": [
     {
      "approvedBy": "Admin",
@@ -5343,6 +5345,7 @@
    "settings": [],
    "since": null,
    "state": "unconfigured",
+   "taskCount": 0,
    "tasks": [],
    "templateUpdate": {}
   },
@@ -5991,6 +5994,7 @@
    ],
    "since": "NOW-86400",
    "state": "live",
+   "taskCount": 4,
    "tasks": [
     {
      "approvedBy": "Admin",
@@ -7644,6 +7648,7 @@
    "settings": [],
    "since": null,
    "state": "unconfigured",
+   "taskCount": 0,
    "tasks": [],
    "templateUpdate": {}
   },

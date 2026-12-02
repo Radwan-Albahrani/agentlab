@@ -560,6 +560,7 @@ export interface Companion {
   app?: ChatAppId; // its home app
   apps: CompanionApp[];
   caseCounts: CaseCounts; // counted in its database
+  taskCount: number; // all its tasks, counted in its database (`tasks` is the newest window)
   display: string;
   problem: string;
   profile: string;
@@ -860,6 +861,32 @@ export interface CasePage {
   total: number;
   cases: Case[];
   faces?: Faces;
+}
+
+/** History's task filters: a kind, and how it went (working: also waiting or paused). */
+export type TaskKindFilter = 'all' | 'task' | 'review' | 'errand';
+export type TaskOutcome = 'any' | 'done' | 'failed' | 'working';
+
+/** What History asks for: who is '*' anyone, 'me' you, '@Name' a person; page counts from 0. */
+export interface TaskQuery {
+  kind: TaskKindFilter;
+  outcome: TaskOutcome;
+  who: string;
+  page: number;
+  limit: number;
+}
+
+/** A page of a companion's tasks (GET /api/companions/:name/tasks): each filter's count over all its tasks (kind
+ * under the outcome and who filters, outcome under kind and who, who asked over every task: '' is you), brief tasks. */
+export interface TaskPage {
+  counts: {
+    kind: Record<TaskKindFilter, number>;
+    outcome: Record<TaskOutcome, number>;
+    who: { name: string; count: number }[];
+  };
+  total: number;
+  page: number; // the page sent: the last one when asked past it
+  tasks: Task[];
 }
 
 /** The pictures the chat app has (avatar URLs, '' where none): people by name, the companion's own icon, yours. */

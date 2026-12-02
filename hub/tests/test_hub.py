@@ -347,6 +347,7 @@ class Scope(unittest.TestCase):
             (routes.GET, '/api/companions/scout/secrets/value'),
             (routes.GET, '/api/companions/scout/logs'),
             (routes.GET, '/api/companions/scout/tasks/t1'),
+            (routes.GET, '/api/companions/scout/tasks'),
             (routes.GET, '/api/services'),
             (routes.GET, '/api/secrets'),
             (routes.GET, '/api/secrets/value'),
@@ -378,6 +379,7 @@ class Scope(unittest.TestCase):
             (routes.POST, '/api/agents/admin/pair'),
             (routes.GET, f'/api/companions/{fixtures.COMPANION}/cases'),
             (routes.GET, f'/api/companions/{fixtures.COMPANION}/tasks/t1'),
+            (routes.GET, f'/api/companions/{fixtures.COMPANION}/tasks'),
         ):
             with self.subTest(path):
                 routes.resolve(table, path)
@@ -395,6 +397,7 @@ class Scope(unittest.TestCase):
             (routes.POST, '/api/agents/sara/nudges/now'),
             (routes.GET, f'/api/companions/{fixtures.OTHER}/cases'),
             (routes.GET, f'/api/companions/{fixtures.OTHER}/tasks/t1'),
+            (routes.GET, f'/api/companions/{fixtures.OTHER}/tasks'),
             (routes.GET, f'/api/companions/{fixtures.OTHER}/secrets'),
             (routes.GET, f'/api/companions/{fixtures.OTHER}/secrets/value'),
             (routes.GET, f'/api/companions/{fixtures.OTHER}/logs'),
@@ -1368,6 +1371,8 @@ class CompanionDb(unittest.TestCase):
             ('ChannelState', ''): tables.ChannelState,
             ('NoticeKind', ''): policy.NoticeKind,
             ('Work', ''): policy.Work,
+            ('TaskKindFilter', ''): store.companions.TaskKind,
+            ('TaskOutcome', ''): store.companions.TaskOutcome,
         }.items():
             with self.subTest(name=name, field=field):
                 self.assertEqual(union(name, field), set(get_args(literal)))
@@ -1451,6 +1456,41 @@ class CompanionDb(unittest.TestCase):
         self.assertEqual(handler((fixtures.COMPANION, 't1'), {}, ''), page['t1'])  # its poll and all
         with self.assertRaises(routes.NotFoundError):
             handler((fixtures.COMPANION, 'no-such-task'), {}, '')
+
+    def test_task_history_counts_every_task_and_pages_them(self) -> None:
+        busy = self._busy(store.companions.TASKS_SHOWN + 20)  # more than the companion page carries
+        everyone = len(busy) + 4  # and the fixture's own
+        as_person('admin@example.com')
+        self.addCleanup(scope.use, scope.ADMIN)
+        handler, groups = routes.resolve(routes.GET, f'/api/companions/{fixtures.COMPANION}/tasks')
+        page = handler(groups, {}, '')
+        self.assertEqual(
+            page['counts'],
+            {
+                'kind': {'all': everyone, 'task': everyone - 2, 'review': 1, 'errand': 1},
+                'outcome': {'any': everyone, 'done': everyone - 2, 'failed': 0, 'working': 2},  # t1 waits, t2 works
+                'who': [
+                    {'name': '', 'count': everyone - 3},
+                    {'name': 'Omar', 'count': 1},
+                    {'name': 'Sara', 'count': 2},
+                ],
+            },
+        )
+        self.assertEqual((page['total'], page['page'], [t['id'] for t in page['tasks']]), (everyone, 0, busy[:12]))
+        self.assertTrue(all(t['brief'] and t['items'] == [] for t in page['tasks']))
+        # the last page ends with the fixture's own, the oldest; asked past it, it is the last page
+        last = handler(groups, {'page': '1000', 'limit': '25'}, '')
+        self.assertEqual(last['page'], (everyone - 1) // 25)
+        self.assertEqual([t['id'] for t in last['tasks']][-4:], ['t2', 't1', 't4', 't3'])
+        # the filters narrow the list and each other's counts; who asked is counted over every task
+        sara = handler(groups, {'who': '@Sara', 'outcome': 'working'}, '')
+        self.assertEqual(([t['id'] for t in sara['tasks']], sara['total']), (['t2', 't1'], 2))
+        self.assertEqual(sara['counts']['kind'], {'all': 2, 'task': 2, 'review': 0, 'errand': 0})
+        self.assertEqual(sara['counts']['outcome'], {'any': 2, 'done': 0, 'failed': 0, 'working': 2})
+        self.assertEqual(sara['counts']['who'], page['counts']['who'])
+        self.assertEqual([t['id'] for t in handler(groups, {'who': 'me', 'kind': 'review'}, '')['tasks']], ['t4'])
+        # History's own count of its tasks: all of them, not the page's window
+        self.assertEqual(screens.companion(fixtures.COMPANION)['taskCount'], everyone)
 
     def test_an_older_heartbeat_reads_what_it_has(self) -> None:
         page = screens.companion('helper')  # its heartbeat has no mode, channels, people, github or agent_up

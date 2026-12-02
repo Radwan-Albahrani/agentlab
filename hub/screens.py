@@ -345,6 +345,18 @@ def companion_cases(name: str, show: str, limit: int) -> Json:
     return {'counts': page['counts'], 'total': page['total'], 'cases': cases}
 
 
+def companion_tasks(name: str, kind: str, outcome: str, who: str, page: int, limit: int) -> Json:
+    """A page of the companion's tasks under History's filters (who: '*' anyone, 'me' you, '@Name' a person), and
+    every filter's count over all its tasks, counted in its database. Its tasks come brief: …/tasks/:id has the rest."""
+    k = kind if kind in store.companions.TASK_KINDS else 'all'
+    o = outcome if outcome in store.companions.TASK_OUTCOMES else 'any'
+    asker = '' if who == 'me' else who[1:] if who.startswith('@') else None
+    found = store.companions.tasks(name, k, o, asker, page, limit)
+    profile = cluster.companions().get(name, '')
+    tasks = [{**_task_view(t, profile, {}), 'brief': True} for t in found['tasks']]
+    return {'counts': found['counts'], 'total': found['total'], 'page': found['page'], 'tasks': tasks}
+
+
 def companion_task(name: str, task_id: str) -> Json:
     """One task as the companion page shows it, with its whole ledger and conversation (a brief one's, on demand)."""
     found = store.companions.task(name, task_id)
@@ -415,6 +427,9 @@ def companion(name: str) -> Json:
         'templateUpdate': c['template_update'],
         'tasks': tasks,
         'caseCounts': store.companions.cases(name, 'all', 0)['counts'],  # counted, not loaded
+        'taskCount': store.companions.tasks(name, 'all', 'any', None, 0, 0)[
+            'total'
+        ],  # all of them, not `tasks`' window
         'events': c['events'][:200],
         'sentThisWeek': [
             e for e in c['events'] if e.get('kind') in ('sent', 'files') and time.time() - e['at'] < 7 * DAY

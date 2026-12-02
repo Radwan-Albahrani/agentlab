@@ -10,6 +10,9 @@ import type {
   Route,
   RouteBy,
   Task,
+  TaskKindFilter,
+  TaskOutcome,
+  TaskPage,
   Tone,
 } from '../api/types';
 import { clock, duration, plural, timeOfDay } from './format';
@@ -154,22 +157,19 @@ export function ledgerLines(t: Task, who: string, me: string, app: ChatAppId) {
 /** The ledger items ledgerLines leaves out: the events (and side answers, posts elsewhere), shown as event rows. */
 export const ledgerEvents = (t: Task, who: string, me: string) => t.items.filter((it) => !asLine(it, lineOf(it, t, who, me)));
 
-export type TaskFilter = 'all' | 'errand' | 'task' | 'review' | 'done' | 'failed';
-
-export const TASK_FILTERS: { value: TaskFilter; label: string }[] = [
+/** History's two filters (the hub filters and counts them): what kind of task, and how it went. */
+export const TASK_KINDS: { value: TaskKindFilter; label: string }[] = [
   { value: 'all', label: 'All' },
-  { value: 'errand', label: 'Errands' },
   { value: 'task', label: 'Tasks' },
   { value: 'review', label: 'Reviews' },
+  { value: 'errand', label: 'Errands' },
+];
+export const TASK_OUTCOMES: { value: TaskOutcome; label: string }[] = [
+  { value: 'any', label: 'Any outcome' },
   { value: 'done', label: 'Done' },
   { value: 'failed', label: 'Failed' },
+  { value: 'working', label: 'Working' },
 ];
-
-export function filterTasks(tasks: Task[], f: TaskFilter): Task[] {
-  if (f === 'all') return tasks;
-  if (f === 'errand' || f === 'task' || f === 'review') return tasks.filter((t) => t.kind === f);
-  return tasks.filter((t) => t.status === f);
-}
 
 /** Until now while still going (an earlier turn's end doesn't count); '' for old tasks without an end time. */
 export function taskAge(t: Task, now = Date.now() / 1000): string {
@@ -240,22 +240,15 @@ export const slackPlain = (s: string) =>
     .map((p) => (typeof p === 'string' ? p : p.label))
     .join('');
 
-/** Who asked: '' is you; a task's starter, an errand's requester. */
-export const ME = '';
-export function askers(tasks: Task[]): { value: string; label: string }[] {
-  const n = new Map<string, number>();
-  for (const t of tasks) n.set(t.requester || ME, (n.get(t.requester || ME) ?? 0) + 1);
-  const others = [...n.keys()].filter((k) => k !== ME).sort((a, b) => a.localeCompare(b));
+/** "Asked by" choices from the hub's counts over every task (you, '', first): anyone, you, then each person. */
+export function askers(who: TaskPage['counts']['who']): { value: string; label: string }[] {
+  const anyone = who.reduce((n, w) => n + w.count, 0);
   return [
-    { value: '*', label: `Anyone · ${tasks.length}` },
-    ...(n.has(ME) ? [{ value: 'me', label: `You · ${n.get(ME)}` }] : []),
-    ...others.map((k) => ({ value: `@${k}`, label: `${k} · ${n.get(k)}` })),
+    { value: '*', label: `Anyone · ${anyone}` },
+    ...who.map((w) =>
+      w.name ? { value: `@${w.name}`, label: `${w.name} · ${w.count}` } : { value: 'me', label: `You · ${w.count}` },
+    ),
   ];
-}
-export function askedBy(tasks: Task[], who: string): Task[] {
-  if (who === '*') return tasks;
-  const want = who === 'me' ? ME : who.slice(1);
-  return tasks.filter((t) => (t.requester || ME) === want);
 }
 
 /** Who and how: an errand is done for someone; a task or review was started by someone (or you), somewhere, maybe

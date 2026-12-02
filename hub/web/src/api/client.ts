@@ -61,6 +61,10 @@ export const api = {
   companionSecrets: (name: string) => get<T.CompanionSecrets>(`/api/companions/${name}/secrets`),
   companionCases: (name: string, show: string, limit: number) =>
     get<T.CasePage>(`/api/companions/${name}/cases?show=${show}&limit=${limit}`),
+  companionTasks: (name: string, f: T.TaskQuery) =>
+    get<T.TaskPage>(
+      `/api/companions/${name}/tasks?${q({ kind: f.kind, outcome: f.outcome, who: f.who, page: String(f.page), limit: String(f.limit) })}`,
+    ),
   companionTask: (name: string, id: string) => get<T.Task>(`/api/companions/${name}/tasks/${encodeURIComponent(id)}`),
   companionSecretValue: (name: string, file: string) =>
     get<{ value: string }>(`/api/companions/${name}/secrets/value?${q({ file })}`),

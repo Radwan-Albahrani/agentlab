@@ -103,6 +103,22 @@ def _companion_cases(m: Groups, q: Json, host: str) -> Json:
     return screens.companion_cases(m[0], str(q.get('show') or 'all'), limit)
 
 
+def _companion_tasks(m: Groups, q: Json, host: str) -> Json:
+    """?kind=all|task|review|errand&outcome=any|done|failed|working&who=*|me|@Name&page=0&limit=12: a page of the
+    tasks (page counts from 0) and every filter's count."""
+
+    def number(key: str, default: int) -> int:
+        try:
+            return int(q.get(key) or default)
+        except ValueError:
+            return default
+
+    limit = min(max(number('limit', 12), 1), 100)
+    page = max(number('page', 0), 0)
+    kind, outcome, who = (str(q.get(k) or '') for k in ('kind', 'outcome', 'who'))
+    return screens.companion_tasks(m[0], kind, outcome, who, page, limit)
+
+
 def _companion_task(m: Groups, q: Json, host: str) -> Json:
     """One task with its whole ledger (its id is URL-encoded: 'C0ABC:1712.5')."""
     try:
@@ -149,6 +165,7 @@ GET: list[Route] = [
         lambda m, q, host: screens.companion_secrets(m[0]),
     ),
     (r'/api/companions/([\w-]+)/cases', ('companion.{0}', 'owncompanion.{0}'), _companion_cases),
+    (r'/api/companions/([\w-]+)/tasks', ('companion.{0}', 'owncompanion.{0}'), _companion_tasks),
     (r'/api/companions/([\w-]+)/tasks/([^/]+)', ('companion.{0}', 'owncompanion.{0}'), _companion_task),
     (r'/api/companions/([\w-]+)/secrets/value', ('companion.{0}', 'owncompanion.{0}'), _companion_secret_value),
     (

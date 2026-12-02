@@ -108,6 +108,13 @@ export const useCompanionCases = (name: string, show: string, limit: number) =>
     refetchInterval: 5000,
     placeholderData: keepPreviousData,
   });
+export const useCompanionTasks = (name: string, f: T.TaskQuery) =>
+  useQuery({
+    queryKey: ['companion-tasks', name, f],
+    queryFn: () => api.companionTasks(name, f),
+    refetchInterval: 5000,
+    placeholderData: keepPreviousData,
+  });
 /** A task whole: a brief one's ledger and conversation, fetched only while it is shown (the page's own copy otherwise). */
 export function useWholeTask<K extends T.Task>(name: string, t: K): K {
   const query = useQuery({

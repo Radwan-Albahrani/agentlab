@@ -392,7 +392,7 @@ test('companion tabs: each view has its own URL and Back returns', async ({ page
   await expect(page.locator('#pulls')).toBeVisible();
   await tabs.getByRole('tab', { name: /History/ }).click();
   await expect(page).toHaveURL(/#history$/);
-  await expect(page.getByRole('combobox', { name: 'Filter tasks' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Outcome' })).toBeVisible();
   // History's title switches its kind, each kind at its own URL
   await page.getByRole('button', { name: 'Tasks, switch section' }).click();
   await page.getByRole('menuitemradio', { name: /^Cases/ }).click();
@@ -413,7 +413,7 @@ test('companion tabs: each view has its own URL and Back returns', async ({ page
   await expect(page).toHaveURL(/#history$/);
   await page.goBack();
   await expect(tabs.getByRole('tab', { name: /Work/, selected: true })).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Filter tasks' })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Outcome' })).toHaveCount(0);
 });
 
 test('companion tabs: old links land in their new place', async ({ page }) => {
@@ -422,7 +422,7 @@ test('companion tabs: old links land in their new place', async ({ page }) => {
   for (const [hash, tab, inside] of [
     ['#overview', /Work/, page.getByRole('combobox', { name: 'Filter pull requests' })],
     ['#pulls', /Work/, page.getByRole('combobox', { name: 'Filter pull requests' })],
-    ['#tasks', /History/, page.getByRole('combobox', { name: 'Filter tasks' })],
+    ['#tasks', /History/, page.getByRole('combobox', { name: 'Outcome' })],
     ['#polls', /History/, page.locator('#polls')],
     ['#channels', /Setup/, page.getByRole('heading', { name: 'Channels' })],
     ['#instructions', /Setup/, page.getByRole('heading', { name: 'Instructions' })],
@@ -504,11 +504,31 @@ test('task filters', async ({ page }) => {
   await guard(page);
   await page.goto('/agents/admin/scout#tasks');
   await settled(page);
-  await page.getByRole('combobox', { name: 'Filter tasks' }).click();
-  await page.getByRole('option', { name: /^Errands/ }).click();
+  // the kind is one short segmented row, how it went a dropdown beside it; the hub counts and filters them
+  const kinds = page.getByRole('radiogroup', { name: 'Kind' });
+  await expect(kinds.getByRole('radio')).toHaveText(['All4', 'Tasks2', 'Reviews1', 'Errands1']);
+  await kinds.getByRole('radio', { name: /Errands/ }).click();
   const rows = page.locator('tbody tr');
-  expect(await rows.count()).toBeGreaterThan(0);
-  for (const text of await rows.allTextContents()) expect(text).toMatch(/Errand · for/);
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Errand · for Omar');
+  await page.getByRole('combobox', { name: 'Outcome' }).click();
+  await page.getByRole('option', { name: 'Working · 0' }).click();
+  await expect(page.getByText('No task matches these filters.')).toBeVisible();
+  await kinds.getByRole('radio', { name: /All/ }).click();
+  await expect(rows).toHaveCount(2); // t1 waits on you, t2 works
+});
+
+test('task filters: a phone has one segmented row, the page tabs @phone', async ({ page }) => {
+  await guard(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/agents/admin/scout#tasks');
+  await settled(page);
+  await expect(page.getByRole('radiogroup')).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Kind' }).click();
+  await page.getByRole('option', { name: 'Reviews · 1' }).click();
+  const rows = page.locator('tbody tr');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Review example/app#12');
 });
 
 test('restart asks first and goes nowhere in tests', async ({ page }) => {
@@ -599,7 +619,9 @@ test('tasks: filter by who asked, and Slack links read as links', async ({ page 
   await expect(tasks.getByRole('link', { name: 'example/app#12' })).toHaveAttribute('href', /pull\/12/);
   await expect(tasks).not.toContainText('<https://');
   await page.getByRole('combobox', { name: 'Asked by' }).click();
-  await page.getByRole('option', { name: /^Sara/ }).click();
+  // everyone who asked, with the hub's count of their tasks
+  await expect(page.getByRole('option')).toHaveText(['Anyone · 4', 'You · 1', 'Omar · 1', 'Sara · 2']);
+  await page.getByRole('option', { name: 'Sara · 2' }).click();
   await expect(tasks).toContainText('Summarise the incident thread');
   await expect(tasks).toContainText('started by Sara in the requests channel #asks · approved by Admin');
   await expect(tasks).not.toContainText('Review example/app#12');

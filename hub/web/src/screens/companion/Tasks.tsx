@@ -1,21 +1,20 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
-import type { Task } from '../../api/types';
+import { useCompanionTasks } from '../../api/queries';
+import type { Task, TaskKindFilter, TaskOutcome } from '../../api/types';
 import {
-  askedBy,
   askers,
-  filterTasks,
   slackPlain,
   resumesLabel,
-  TASK_FILTERS,
+  TASK_KINDS,
+  TASK_OUTCOMES,
   TASK_PILL,
   taskAge,
   taskWho,
   WAITING,
-  type TaskFilter,
 } from '../../lib/companion';
 import { ago, capitalize, duration, plural } from '../../lib/format';
-import { usePages } from '../../lib/usePages';
+import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { LinkButton, Peek } from '../../ui/Button';
@@ -23,7 +22,8 @@ import { Card } from '../../ui/Card';
 import { Icon } from '../../ui/Icon';
 import { HScroll, Inline } from '../../ui/layout';
 import { Appear, Blink, LiveLine } from '../../ui/motion';
-import { Empty, Section, type SectionViews } from '../../ui/page';
+import { Segments } from '../../ui/controls';
+import { Empty, Loading, Section, type SectionViews } from '../../ui/page';
 import { Pager } from '../../ui/Pager';
 import { IconBox, List, Row } from '../../ui/Row';
 import { Pill } from '../../ui/status';
@@ -232,15 +232,25 @@ export function WorkingTasks({ tasks, name }: { tasks: Task[]; name: string }) {
   );
 }
 
-export function TaskTable({ tasks, now, views }: { tasks: Task[]; now: number; views?: SectionViews }) {
+export function TaskTable({ name, now, views }: { name: string; now: number; views?: SectionViews }) {
   const app = useChatApp();
-  const [filter, setFilter] = useState<TaskFilter>('all');
+  const wide = useWide();
+  const [kind, setKind] = useState<TaskKindFilter>('all');
+  const [outcome, setOutcome] = useState<TaskOutcome>('any');
   const [who, setWho] = useState('*');
-  const mine = askedBy(tasks, who);
-  const pages = usePages(filterTasks(mine, filter), PAGE);
-  // six choices: a dropdown, as "Asked by" beside it (a segmented row that wide won't fit a phone)
-  const options = TASK_FILTERS.map((f) => ({ value: f.value, label: `${f.label} · ${filterTasks(mine, f.value).length}` }));
-  const people = askers(tasks);
+  const [page, setPage] = useState(0);
+  // the hub counts every task in its database and sends one page: never every task
+  const d = useCompanionTasks(name, { kind, outcome, who, page, limit: PAGE }).data;
+  if (!d) return <Loading />;
+  const pick =
+    <V extends string>(set: (v: V) => void) =>
+    (v: string) => {
+      set(v as V);
+      setPage(0);
+    };
+  const kinds = TASK_KINDS.map((k) => ({ ...k, count: d.counts.kind[k.value] }));
+  const people = askers(d.counts.who);
+  const filtered = kind !== 'all' || outcome !== 'any' || who !== '*';
   return (
     <Section
       title="Tasks"
@@ -249,35 +259,33 @@ export function TaskTable({ tasks, now, views }: { tasks: Task[]; now: number; v
       sub="Everything it took on, with who asked and how it went."
       right={
         <Inline gap="md">
-          {people.length > 2 && (
+          {/* on a phone the page's tabs are its one segmented row: the kind is a dropdown there */}
+          {wide ? (
+            <Segments label="Kind" value={kind} options={kinds} onChange={pick<TaskKindFilter>(setKind)} />
+          ) : (
             <Select
-              label="Asked by"
-              value={who}
-              options={people}
-              onChange={(v) => {
-                setWho(v);
-                pages.setPage(0);
-              }}
+              label="Kind"
+              value={kind}
+              options={kinds.map((k) => ({ value: k.value, label: `${k.value === 'all' ? 'All kinds' : k.label} · ${k.count}` }))}
+              onChange={pick<TaskKindFilter>(setKind)}
             />
           )}
           <Select
-            label="Filter tasks"
-            value={filter}
-            options={options}
-            onChange={(v) => {
-              setFilter(v as TaskFilter);
-              pages.setPage(0);
-            }}
+            label="Outcome"
+            value={outcome}
+            options={TASK_OUTCOMES.map((o) => ({ value: o.value, label: `${o.label} · ${d.counts.outcome[o.value]}` }))}
+            onChange={pick<TaskOutcome>(setOutcome)}
           />
-          <Pager {...pages} />
+          {people.length > 2 && <Select label="Asked by" value={who} options={people} onChange={pick(setWho)} />}
+          <Pager page={d.page} pages={Math.max(1, Math.ceil(d.total / PAGE))} setPage={setPage} />
         </Inline>
       }
     >
       <Card>
-        {tasks.length === 0 ? (
+        {d.tasks.length === 0 && !filtered ? (
           <Empty title="No tasks yet" text={`Tag the companion in ${app.name} to give it one.`} icon="bot" />
-        ) : pages.shown.length === 0 ? (
-          <Empty title="Nothing here" text="No task matches this filter." icon="filter" />
+        ) : d.tasks.length === 0 ? (
+          <Empty title="Nothing here" text="No task matches these filters." icon="filter" />
         ) : (
           <HScroll>
             <Table
@@ -293,7 +301,7 @@ export function TaskTable({ tasks, now, views }: { tasks: Task[]; now: number; v
                 </>
               }
             >
-              {pages.shown.map((t) => (
+              {d.tasks.map((t) => (
                 <TaskRow key={t.id} t={t} now={now} />
               ))}
             </Table>

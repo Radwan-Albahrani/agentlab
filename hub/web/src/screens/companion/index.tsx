@@ -537,7 +537,7 @@ function Work({ d }: { d: Data }) {
 /** The kinds of history it has; Tasks is History's own #history. */
 function historyKinds(d: Data): SectionChoice[] {
   return [
-    { value: 'history', label: 'Tasks', icon: 'log', count: d.tasks.length },
+    { value: 'history', label: 'Tasks', icon: 'log', count: d.taskCount },
     ...(d.caseCounts.all ? [{ value: 'cases', label: 'Cases', icon: 'chat', count: d.caseCounts.you || d.caseCounts.all }] : []),
     ...(d.delivered ? [{ value: 'sent', label: 'Sent', icon: 'send', count: d.delivered.length }] : []),
     ...(d.polls?.length ? [{ value: 'polls', label: 'Polls', icon: 'poll', count: d.polls.filter((p) => p.open).length }] : []),
@@ -550,7 +550,7 @@ function History({ d, now, view, go }: { d: Data; now: number; view: string; go:
   if (view === 'cases') return <Cases name={d.name} counts={d.caseCounts} me={d.display} views={views} />;
   if (view === 'sent' && d.delivered) return <Delivered events={d.delivered} views={views} />;
   if (view === 'polls' && d.polls) return <Polls name={d.name} polls={d.polls} views={views} />;
-  return <TaskTable tasks={d.tasks} now={now} views={views} />;
+  return <TaskTable name={d.name} now={now} views={views} />;
 }
 
 /** The pages that set it up; Setup's own #setup lists them. */

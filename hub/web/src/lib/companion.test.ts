@@ -1,6 +1,5 @@
 import type { CaseItem, Event, Poll, Task } from '../api/types';
 import {
-  askedBy,
   askers,
   chatApp,
   ITEM_PILL,
@@ -16,7 +15,6 @@ import {
   delivery,
   sentTo,
   statePill,
-  filterTasks,
   pollSummary,
   resumesLabel,
   routeLine,
@@ -134,16 +132,6 @@ describe('companion tasks', () => {
     task({ id: 'c', kind: 'errand', status: 'waiting', endedAt: null }),
     task({ id: 'd', kind: 'task', status: 'done', startedAt: now - 30 * 86400 }),
   ];
-
-  it('filters by kind and by status', () => {
-    expect(filterTasks(tasks, 'all')).toHaveLength(4);
-    expect(filterTasks(tasks, 'errand').map((t) => t.id)).toEqual(['a', 'c']);
-    expect(filterTasks(tasks, 'done').map((t) => t.id)).toEqual(['a', 'd']);
-    expect(filterTasks(tasks, 'failed').map((t) => t.id)).toEqual(['b']);
-    const reviewed = [...tasks, task({ id: 'r', kind: 'review', status: 'done' })];
-    expect(filterTasks(reviewed, 'review').map((t) => t.id)).toEqual(['r']);
-    expect(filterTasks(reviewed, 'task').map((t) => t.id)).toEqual(['b', 'd']);
-  });
 
   it('counts the last 7 days', () => {
     const sent: Event[] = [
@@ -266,13 +254,18 @@ describe('slack text and who asked', () => {
     ]);
   });
 
-  it('offers anyone, you, then each person, and filters by them', () => {
-    const t = (requester: string) => ({ requester }) as Task;
-    const tasks = [t(''), t('Sara'), t('Ali'), t('Sara')];
-    expect(askers(tasks).map((o) => o.label)).toEqual(['Anyone · 4', 'You · 1', 'Ali · 1', 'Sara · 2']);
-    expect(askedBy(tasks, '@Sara')).toHaveLength(2);
-    expect(askedBy(tasks, 'me')).toHaveLength(1);
-    expect(askedBy(tasks, '*')).toHaveLength(4);
+  it('offers anyone, you, then each person, by the counts the hub sent', () => {
+    const who = [
+      { name: '', count: 1 },
+      { name: 'Ali', count: 1 },
+      { name: 'Sara', count: 2 },
+    ];
+    expect(askers(who)).toEqual([
+      { value: '*', label: 'Anyone · 4' },
+      { value: 'me', label: 'You · 1' },
+      { value: '@Ali', label: 'Ali · 1' },
+      { value: '@Sara', label: 'Sara · 2' },
+    ]);
   });
 });
 
