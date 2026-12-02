@@ -53,7 +53,7 @@ function Trailing({ item, live }: { item: MenuItem; live?: { running: number; wa
   if (live?.waiting) return <Count n={live.waiting} />;
   if (live?.running)
     return (
-      <span {...stylex.props(styles.busy)} title={`${live.running} running`}>
+      <span {...stylex.props(styles.busy)} title={`${live.running} working`}>
         <Blink />
         {live.running}
       </span>

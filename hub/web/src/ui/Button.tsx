@@ -3,7 +3,7 @@ import { Button as ButtonRoot } from '@ui-sdk/react/button';
 import { buttonLook, pressRef, Tooltip, usePressRef, type ButtonVariant } from 'liquid-glass-ui-sdk';
 import { cloneElement, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { colors, media } from '../theme/tokens.stylex';
+import { colors, media, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
 
 /** The hub's four kinds, drawn as the kit's buttons: default (grey), primary (filled), quiet (text) and danger. */
@@ -45,6 +45,41 @@ const styles = stylex.create({
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: 2,
   },
+  // a row of round actions under a name, as iOS draws a contact's Message and Call
+  // they wrap in a narrow card; on a phone they share the row
+  quick: { display: 'flex', flexWrap: { default: 'wrap', [media.phone]: 'nowrap' }, gap: space.sm, minWidth: 0 },
+  quickItem: {
+    flex: { default: '0 0 72px', [media.phone]: '1 1 0' },
+    display: 'grid',
+    justifyItems: 'center',
+    gap: space.xs,
+    minWidth: 0,
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    fontFamily: 'inherit',
+    fontSize: text.xs,
+    fontWeight: 500,
+    textDecoration: 'none',
+    color: { default: colors.accent, ':hover': colors.fg },
+    cursor: 'pointer',
+    borderRadius: 12,
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: 2,
+  },
+  quickOff: { color: { default: colors.faint, ':hover': colors.faint }, cursor: 'not-allowed' },
+  quickCircle: {
+    width: 48,
+    height: 48,
+    display: 'grid',
+    placeItems: 'center',
+    borderRadius: '50%',
+    backgroundColor: colors.accentSoft,
+    transitionProperty: 'background-color',
+    transitionDuration: '120ms',
+  },
+  quickCircleOff: { backgroundColor: colors.idleSoft },
+  quickLabel: { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
 });
 
 export interface ButtonLook {
@@ -194,5 +229,55 @@ export function Pressable({
     <ButtonRoot type="button" {...stylex.props(own)} onClick={onClick} disabled={disabled} title={title} aria-label={label}>
       {children}
     </ButtonRoot>
+  );
+}
+
+/** Round actions in a row, each a circle over its name: the ways into something, as on an iOS contact. */
+export const QuickActions = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.quick)}>{children}</div>;
+
+/** One of QuickActions: `to` an in-app route, `href` a page of its own in a new tab; with neither it is off, and
+ *  `off` says why. */
+export function QuickAction({
+  to,
+  href,
+  icon,
+  label,
+  off,
+}: {
+  to?: string;
+  href?: string | null;
+  icon: string;
+  label: string;
+  off?: string;
+}) {
+  const on = !!(to || href);
+  const face = (
+    <>
+      <span {...stylex.props(styles.quickCircle, !on && styles.quickCircleOff)}>
+        <Icon name={icon} size={20} />
+      </span>
+      <span {...stylex.props(styles.quickLabel)}>{label}</span>
+    </>
+  );
+  if (to)
+    return (
+      <Link to={to} {...stylex.props(styles.quickItem)}>
+        {face}
+      </Link>
+    );
+  if (href)
+    return (
+      <a href={href} target="_blank" rel="noopener" {...stylex.props(styles.quickItem)}>
+        {face}
+      </a>
+    );
+  return (
+    <Hint
+      tip={off ?? `${label} is not available`}
+      names={false}
+      render={<ButtonRoot type="button" disabled focusableWhenDisabled {...stylex.props(styles.quickItem, styles.quickOff)} />}
+    >
+      {face}
+    </Hint>
   );
 }

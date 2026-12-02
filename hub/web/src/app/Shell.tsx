@@ -2,29 +2,18 @@ import * as stylex from '@stylexjs/stylex';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useNav, useNowBoard } from '../api/queries';
-import { plural } from '../lib/format';
 import { useWide } from '../lib/useMedia';
 import { useNow } from '../lib/useNow';
 import { setAgentColors } from '../theme/hues';
 import { useScheme, useSolidSurfaces } from '../theme/mode';
 import { space } from '../theme/tokens.stylex';
-import {
-  backdropMark,
-  DeskBar,
-  MoreCircle,
-  PhoneBar,
-  ScrollEdges,
-  SectionTabs,
-  SectionTitle,
-  TitleSwitch,
-  type Back,
-} from '../ui/chrome';
+import { backdropMark, DeskBar, MoreCircle, PhoneBar, ScrollEdges, SectionTabs, type Back } from '../ui/chrome';
 import { Appear } from '../ui/motion';
 import { Pill } from '../ui/status';
 import { buildMenu } from './menu';
-import { usePageTitle } from './pageTitle';
+import { usePageActions, usePageTitle } from './pageTitle';
 import { SiteSearch } from './Palette';
-import { isSectionRoot, parentOf, SECTION_ROOT, sectionOf, sections, type SectionKey } from './sections';
+import { parentOf, SECTION_ROOT, sectionOf, sections, type SectionKey } from './sections';
 import { Sidebar } from './Sidebar';
 import { usePresentingSwitch } from './usePresentingSwitch';
 
@@ -61,7 +50,7 @@ function useConnection() {
   const lost = nav.isError || (nav.dataUpdatedAt > 0 && now * 1000 - nav.dataUpdatedAt > 60_000);
   const running = agents.reduce((n, a) => n + a.running + a.background, 0);
   const needs = nav.data?.attention ?? 0;
-  const line = lost ? 'Reconnecting…' : `Live · ${plural(running, 'chat')} running · ${needs} need${needs === 1 ? 's' : ''} you`;
+  const line = lost ? 'Reconnecting…' : `Live · ${running} working · ${needs} need${needs === 1 ? 's' : ''} you`;
   return { lost, line };
 }
 
@@ -72,6 +61,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const wide = useWide();
   const onLogo = usePresentingSwitch();
   const title = usePageTitle();
+  const pageActions = usePageActions();
   const [scheme, toggleScheme] = useScheme();
   const [solid, setSolid] = useSolidSurfaces();
   const { lost, line } = useConnection();
@@ -102,13 +92,10 @@ export function Shell({ children }: { children: ReactNode }) {
   const goTo = (key: string) => {
     void navigate(SECTION_ROOT[key as SectionKey]);
   };
-  const titleSwitch =
-    !wide && isSectionRoot(pathname)
-      ? (t: ReactNode) => <SectionTitle title={t} sections={all} value={section} onChange={goTo} />
-      : null;
   const more = (
     <MoreCircle
       size={wide ? 'md' : undefined}
+      page={pageActions}
       look={[
         { label: 'Dark', checked: scheme === 'dark', onChange: toggleScheme },
         { label: 'Solid surfaces', checked: solid, onChange: setSolid },
@@ -117,7 +104,7 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 
   return (
-    <TitleSwitch.Provider value={titleSwitch}>
+    <>
       {wide && <Sidebar menu={menu} onLogo={onLogo} />}
       <main {...backdropMark} {...stylex.props(styles.main, wide && styles.mainWide)}>
         <Appear key={pathname}>
@@ -144,6 +131,6 @@ export function Shell({ children }: { children: ReactNode }) {
           <SiteSearch menu={menu} phone tabs={<SectionTabs sections={all} value={section} onChange={goTo} />} />
         </>
       )}
-    </TitleSwitch.Provider>
+    </>
   );
 }

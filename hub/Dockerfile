@@ -6,6 +6,9 @@ RUN bun install --frozen-lockfile --silent
 COPY web/ ./
 # only the bundle: types, lint, format and tests already passed in `test.sh check`, which every build runs first
 RUN bun --bun vite build --logLevel warn
+# each script, style and icon gzipped once here: the hub sends the .gz as it is (hub.py static)
+RUN find dist -type f \( -name '*.js' -o -name '*.css' -o -name '*.svg' -o -name '*.json' \) -size +1k \
+      -exec gzip -9 -k {} +
 
 FROM python:3.15.2-alpine
 # Alpine has no zone database: without it TZ (the cluster's timezone) is ignored and every time shows as UTC.

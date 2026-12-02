@@ -93,6 +93,15 @@ export const useNav = () => useQuery({ queryKey: ['nav'], queryFn: api.nav });
 export const useOverview = () => useQuery({ queryKey: ['overview'], queryFn: api.overview, refetchInterval: 6000 });
 /** What every agent is doing right now: cheap on the hub (local reads), so it's fresh within seconds. */
 export const useNowBoard = () => useQuery({ queryKey: ['now'], queryFn: api.now, refetchInterval: 3000 });
+/** What the site search finds besides pages (two letters or more). */
+export const useFound = (q: string) =>
+  useQuery({
+    queryKey: ['search', q],
+    queryFn: () => api.search(q),
+    enabled: q.trim().length >= 2,
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+  });
 export const useAgents = () => useQuery({ queryKey: ['agents'], queryFn: api.agents });
 export const useAgent = (name: string) =>
   useQuery({ queryKey: ['agent', name], queryFn: () => api.agent(name), refetchInterval: 6000 });
@@ -114,6 +123,13 @@ export const useCompanionTasks = (name: string, f: T.TaskQuery) =>
     queryFn: () => api.companionTasks(name, f),
     refetchInterval: 5000,
     placeholderData: keepPreviousData,
+  });
+/** One task (a case) whole, for its own page. */
+export const useCompanionTask = (name: string, id: string) =>
+  useQuery({
+    queryKey: ['companion-task', name, id],
+    queryFn: () => api.companionTask(name, id),
+    refetchInterval: 15000,
   });
 /** A task whole: a brief one's ledger and conversation, fetched only while it is shown (the page's own copy otherwise). */
 export function useWholeTask<K extends T.Task>(name: string, t: K): K {

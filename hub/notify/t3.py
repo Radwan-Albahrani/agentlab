@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import time
 from collections.abc import Collection
 from datetime import UTC, datetime
 from functools import cache
@@ -60,18 +61,30 @@ def thread_link(profile: str, tid: str) -> str:
     return f't3code://threads/{quote(env, safe="")}/{quote(tid, safe="")}' if env else ''
 
 
+NEWEST_TTL = 10  # s: the newest chat is looked up at most this often per agent (the query reads every chat)
+_newest: dict[str, tuple[float, str]] = {}  # profile -> (when it was looked up, its newest chat's id)
+
+
 def newest_chat_link(profile: str) -> str:
     """Link to the agent's most recent owner-started chat, or ''."""
-    try:
-        with Session(engine(profile)) as s:
-            tid = s.scalar(
-                select(Thread.thread_id)
-                .where(Thread.deleted_at.is_(None), Thread.payload['createdBy'].as_string() == 'user')
-                .order_by(Thread.updated_at.desc())
-                .limit(1)
-            )
-    except SQLAlchemyError:
-        return ''
+    at, tid = _newest.get(profile, (0.0, ''))
+    if not (at and time.monotonic() - at < NEWEST_TTL):
+        try:
+            with Session(engine(profile)) as s:
+                tid = (
+                    s.scalar(
+                        select(Thread.thread_id)
+                        .where(Thread.deleted_at.is_(None), Thread.payload['createdBy'].as_string() == 'user')
+                        .order_by(Thread.updated_at.desc())
+                        .limit(1)
+                    )
+                    or ''
+                )
+        except SQLAlchemyError:
+            return ''
+        if tid:  # no chat yet is asked again: the first one shows at once
+            _newest[profile] = (time.monotonic(), tid)
+    # the link itself each time: it needs the paired app's environment, which comes and goes
     return thread_link(profile, tid) if tid else ''
 
 

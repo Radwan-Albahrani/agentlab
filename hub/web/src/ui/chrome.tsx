@@ -25,10 +25,11 @@ import {
   ToolbarTitle,
   TopBar,
 } from 'liquid-glass-ui-sdk';
-import { createContext, useContext, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { colors, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
+import { menuItems, type MenuEntry } from './Menu';
 
 // The hub's frame, drawn by the liquid-glass-ui kit: on a phone a bar of glass circles over a large title that
 // collapses as you scroll, on a wide screen a floating glass sidebar and toolbar. Content stays solid underneath.
@@ -37,10 +38,6 @@ import { Icon } from './Icon';
 export const backdropMark = backdrop;
 
 const styles = stylex.create({
-  // a link's text, and what it ends with (a count, a state), across the item's width
-  itemBody: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0, width: '100%' },
-  itemLabel: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  itemEnd: { marginInlineStart: 'auto', display: 'inline-flex', alignItems: 'center', gap: space.xs },
   titleButton: { display: 'inline-flex', alignItems: 'center', gap: space.xs, textAlign: 'start' },
   titleChevron: { display: 'inline-flex', color: colors.accent, fontSize: text.xl },
   deskBar: {
@@ -58,11 +55,8 @@ const styles = stylex.create({
   spacer: { flexGrow: 1 },
 });
 
-// the kit's sidebar link is a flex row of icon, text and a red badge; the hub's counts aren't alarms, so the text
-// cell takes the row and holds the item's own end
-const ITEM_ROW = { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)' };
 // a companion sits under its agent
-const NESTED_ROW = { ...ITEM_ROW, paddingInlineStart: 28 };
+const NESTED_ROW = { paddingInlineStart: 28 };
 
 interface NavLinkItem {
   to: string;
@@ -94,13 +88,11 @@ export function SideNav({ header, groups }: { header: ReactNode; groups: NavGrou
                     key={item.to}
                     current={item.current}
                     icon={item.icon}
-                    style={item.nested ? NESTED_ROW : ITEM_ROW}
+                    style={item.nested ? NESTED_ROW : undefined}
                     render={<Link to={item.to} />}
+                    trailing={item.end}
                   >
-                    <span {...stylex.props(styles.itemBody)}>
-                      <span {...stylex.props(styles.itemLabel)}>{item.label}</span>
-                      {item.end && <span {...stylex.props(styles.itemEnd)}>{item.end}</span>}
-                    </span>
+                    {item.label}
                   </SidebarItem>
                 ))}
               </SidebarNav>
@@ -188,14 +180,15 @@ interface MoreChoice {
   onChange: (on: boolean) => void;
 }
 
-/** The glass "more" circle: the look's switches; its menu grows out of the circle. */
-export function MoreCircle({ look, size }: { look: MoreChoice[]; size?: 'sm' | 'md' }) {
+/** The glass "more" circle: the page's own actions first, then the look's switches; its menu grows out of the circle. */
+export function MoreCircle({ look, page = [], size }: { look: MoreChoice[]; page?: MenuEntry[]; size?: 'sm' | 'md' }) {
   return (
     <Menu>
       <MenuTrigger variant="circle" size={size} aria-label="More">
         <Icon name="more" />
       </MenuTrigger>
       <MenuContent align="end">
+        {page.length > 0 && <MenuGroup>{menuItems(page)}</MenuGroup>}
         <MenuGroup>
           <MenuGroupLabel>Appearance</MenuGroupLabel>
           {look.map((c) => (
@@ -222,7 +215,7 @@ export interface Section {
   count?: number;
 }
 
-/** A large title that is also the switch between the phone's sections: it opens a menu of them. */
+/** A title that is also the switch between a few views (a Section's kinds): it opens a menu of them. */
 export function SectionTitle({
   title,
   sections,
@@ -332,8 +325,3 @@ export function LinkList({ label, rows }: { label: string; rows: LinkRow[] }) {
     </List>
   );
 }
-
-/** Pages put their large title through this: on a section's first page the shell makes it the section switch. */
-export const TitleSwitch = createContext<((title: ReactNode) => ReactNode) | null>(null);
-
-export const useTitleSwitch = () => useContext(TitleSwitch);

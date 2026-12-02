@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useCompanionTasks } from '../../api/queries';
 import type { Task, TaskKindFilter, TaskOutcome } from '../../api/types';
 import {
@@ -65,6 +66,8 @@ const styles = stylex.create({
   liveBody: { minWidth: 0, gridColumn: { default: null, [media.phone]: '2 / -1' } },
   liveTitle: {
     fontWeight: 500,
+    color: 'inherit',
+    textDecoration: 'none',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: { default: 'nowrap', [media.phone]: 'normal' },
@@ -172,15 +175,22 @@ export function WaitingTasks({ tasks, shown }: { tasks: Task[]; shown?: Set<stri
 
 /** What runs this second, each with a ticking stopwatch and a dashed line running under it; paused ones say when
  * they resume. */
-export function WorkingTasks({ tasks, name }: { tasks: Task[]; name: string }) {
+export function WorkingTasks({ tasks, name, pinned }: { tasks: Task[]; name: string; pinned?: { base: string } }) {
   const now = useNow(1000);
   const app = useChatApp();
-  const working = tasks.filter((t) => t.status === 'working' || t.status === 'paused');
+  // pinned over History: those waiting on you too, each opening its own page, and nothing when nothing runs
+  const working = tasks.filter((t) => t.status === 'working' || t.status === 'paused' || (!!pinned && t.status === 'waiting'));
   const paused = working.filter((t) => t.status === 'paused').length;
-  const running = working.length - paused;
-  const sub = [running && `${plural(running, 'task')} in progress, live`, paused && `${paused} paused for the usage limit`]
+  const waiting = working.filter((t) => t.status === 'waiting').length;
+  const running = working.length - paused - waiting;
+  const sub = [
+    running && `${plural(running, 'task')} in progress, live`,
+    waiting && `${waiting} waiting on you`,
+    paused && `${paused} paused for the usage limit`,
+  ]
     .filter(Boolean)
     .join(' · ');
+  if (pinned && !working.length) return null;
   return (
     <Section title="Working now" icon="bot" sub={sub || undefined}>
       <Card>
@@ -191,14 +201,25 @@ export function WorkingTasks({ tasks, name }: { tasks: Task[]; name: string }) {
                 <div {...stylex.props(styles.live)}>
                   <IconBox icon={t.poll ? 'poll' : (KIND_ICON[t.kind] ?? 'bot')} tone={t.status === 'paused' ? 'warn' : 'info'} />
                   <div {...stylex.props(styles.liveBody)}>
-                    <Peek tip={t.title} look={styles.liveTitle}>
-                      {t.title}
-                    </Peek>
+                    {pinned ? (
+                      <Link to={`${pinned.base}/cases/${encodeURIComponent(t.id)}`} {...stylex.props(styles.liveTitle)}>
+                        {t.title}
+                      </Link>
+                    ) : (
+                      <Peek tip={t.title} look={styles.liveTitle}>
+                        {t.title}
+                      </Peek>
+                    )}
                     <div {...stylex.props(styles.liveMeta)}>
                       {t.poll ? slackPlain(t.outcome) : `${capitalize(t.kind)} · ${taskWho(t)}`}
                     </div>
                   </div>
-                  {t.status === 'paused' ? (
+                  {t.status === 'waiting' ? (
+                    <span {...stylex.props(styles.paused, styles.liveTime)}>
+                      <Icon name="alert" size={14} />
+                      Waiting on you
+                    </span>
+                  ) : t.status === 'paused' ? (
                     <Peek
                       tip="Stopped by the usage limit; T3 picks it up again on its own"
                       look={[styles.paused, styles.liveTime]}

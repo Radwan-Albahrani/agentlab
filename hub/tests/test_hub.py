@@ -212,9 +212,60 @@ class Access(unittest.TestCase):
             self.assertEqual(said, ('gzip', 'Accept-Encoding', len(body)))
             self.assertEqual(json.loads(gzip.decompress(body)), status('/api/companions/scout', proved())[1])
             self.assertEqual(status('/api/companions/scout/tasks/nope', proved())[0], 404)
+            # a bundle gzipped at build time goes out as it is, to a client that takes gzip only
+            static = tempfile.mkdtemp(prefix='hub-static-')
+            Path(static, 'assets').mkdir()
+            Path(static, 'assets', 'a.js').write_text('let a = 1;')
+            Path(static, 'assets', 'a.js.gz').write_bytes(gzip.compress(b'let a = 2;'))
+            with mock.patch.object(hub, 'STATIC', static):
+                for accept, want in (('gzip', 'let a = 2;'), ('', 'let a = 1;')):
+                    req = urllib.request.Request(base + '/assets/a.js', headers={**proved(), 'Accept-Encoding': accept})
+                    with urllib.request.urlopen(req) as r:
+                        raw = r.read()
+                        text = gzip.decompress(raw) if r.headers['Content-Encoding'] == 'gzip' else raw
+                    self.assertEqual(text.decode(), want)
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_a_case_says_where_they_asked_from_the_link_to_their_message(self) -> None:
+        names = {'C0ASK': 'ask-tech', 'G0OPS': 'ops'}
+        link = 'https://acme.slack.com/archives/{}/p1796209944606219'
+        for ch, where in (('C0ASK', '#ask-tech'), ('G0OPS', '#ops'), ('C0GONE', 'a channel'), ('D0DM', 'a DM')):
+            with self.subTest(ch):
+                self.assertEqual(screens.asked_in(link.format(ch), names), where)
+        # an errand's own thread is in your DM: its place is where they asked, never that DM
+        self.assertEqual(screens.asked_in('slack', names), '')
+        self.assertEqual(screens.asked_in('https://wa.me/123', names), '')
+
+    def test_search_finds_cases_people_and_pull_requests_of_your_own_companions(self) -> None:
+        scope.use(scope.ADMIN)
+        found = screens.search('incident')['results']
+        self.assertIn(
+            {
+                'kind': 'Case',
+                'label': 'Summarise the incident thread',
+                'hint': 'Sara · Scout',
+                'to': '/agents/admin/scout/cases/t2',
+            },
+            found,
+        )
+        self.assertIn('Person', [r['kind'] for r in screens.search('sar')['results']])
+        self.assertIn('/agents/admin/scout/pulls?pr=12', [r['to'] for r in screens.search('#12')['results']])
+        self.assertEqual(screens.search('i')['results'], [])  # one letter finds pages only
+        as_person('sara@example.com')
+        self.addCleanup(scope.use, scope.ADMIN)
+        self.assertEqual(screens.search('incident')['results'], [])  # scout is admin's
+
+    def test_agent_summary_is_kept_and_dropped_after_a_change(self) -> None:
+        answers = iter(range(100))
+        self.addCleanup(cluster.forget_summary, 'lab')
+        with mock.patch.object(cluster, 'call', side_effect=lambda *a, **k: (200, next(answers))):
+            cluster.forget_summary('lab')
+            first = cluster.summary('lab')
+            self.assertEqual(cluster.summary('lab'), first)  # fresh: asked once
+            cluster.forget_summary('lab')  # what a POST to the agent does
+            self.assertEqual(cluster.summary('lab'), first + 1)
 
 
 def as_person(email: str) -> None:
@@ -1301,7 +1352,7 @@ ITEM = ['action', 'at', 'details', 'history', 'kind', 'label', 'note', 'private'
 TASK = [
     'approvedBy', 'caseLink', 'clearing', 'conversation', 'copied', 'endedAt', 'id', 'items', 'kind', 'outcome', 'party',
     'phase', 'poll', 'requester', 'resumesAt', 'route', 'route.by', 'route.project', 'route.why', 'slack', 'source',
-    'startedAt', 'startedBy', 'status', 'summary', 't3', 'thread', 'title', 'via', 'waiting',
+    'startedAt', 'startedBy', 'status', 'summary', 't3', 'thread', 'title', 'via', 'waiting', 'where',
 ]  # fmt: skip
 POLL = ['channel', 'closed', 'closes', 'id', 'link', 'multiple', 'open', 'options', 'options.[].label']
 POLL += ['options.[].voters', 'options.[].voters.[].avatar', 'options.[].voters.[].name', 'options.[].votes']
@@ -1491,6 +1542,9 @@ class CompanionDb(unittest.TestCase):
         self.assertEqual([t['id'] for t in handler(groups, {'who': 'me', 'kind': 'review'}, '')['tasks']], ['t4'])
         # History's own count of its tasks: all of them, not the page's window
         self.assertEqual(screens.companion(fixtures.COMPANION)['taskCount'], everyone)
+        # and the agent page's companion row counts them the same way
+        row = next(c for c in screens.agent('', 'admin')['companions'] if c['name'] == fixtures.COMPANION)
+        self.assertEqual(row['tasks'], everyone)
 
     def test_an_older_heartbeat_reads_what_it_has(self) -> None:
         page = screens.companion('helper')  # its heartbeat has no mode, channels, people, github or agent_up
@@ -2133,7 +2187,8 @@ class HubReads(unittest.TestCase):
 
     def test_every_route_but_the_shell_needs_a_display_key(self) -> None:
         open_routes = {p for table in (routes.GET, routes.POST) for p, keys, _ in table if not keys}
-        self.assertEqual(open_routes, {r'/api/nav', r'/api/overview', r'/api/now'})
+        # search is the shell's too: it reads only what each companion's own scope shows
+        self.assertEqual(open_routes, {r'/api/nav', r'/api/overview', r'/api/now', r'/api/search'})
 
     def test_only_scope_routes_and_display_decide_what_is_shown(self) -> None:
         allowed = {'scope.py', 'routes.py', 'display.py'}

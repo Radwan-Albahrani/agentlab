@@ -9,7 +9,7 @@ import {
   SheetContent,
   SheetTitle,
 } from 'liquid-glass-ui-sdk';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import type { Confirm } from '../lib/feedback';
 
 const WIDE = { width: 'min(1000px, calc(100vw - 32px))' };
@@ -46,25 +46,6 @@ export function Dialog({
   );
 }
 
-// The kit's ConfirmDialog (v0.2.0) can't yet mark its confirm button for the agent bridge, so it is marked here once
-// the dialog shows: a step on it then needs a person. Goes when the kit takes `confirmProps` (v0.2.1).
-function useMarkConfirm(text: string | null) {
-  useEffect(() => {
-    if (text === null) return;
-    let frame = 0;
-    const mark = () => {
-      const buttons = document.querySelectorAll<HTMLElement>('[role="alertdialog"] button');
-      const confirm = buttons[buttons.length - 1];
-      if (confirm) confirm.dataset.agentConfirm = text;
-      else frame = requestAnimationFrame(mark);
-    };
-    mark();
-    return () => {
-      cancelAnimationFrame(frame);
-    };
-  }, [text]);
-}
-
 /** "Restart Scout? Running tasks …" as the title "Restart Scout?" and the rest as its text. */
 function question(text: string, action: string): [string, string] {
   const end = text.indexOf('? ');
@@ -75,11 +56,12 @@ function question(text: string, action: string): [string, string] {
 /** Asks before an action, titled by its question and confirmed by its own word (red when it removes or ends
  * something): focus starts on Cancel, and only a person can confirm. */
 export function ConfirmDialog({ ask, onAnswer }: { ask: Confirm | null; onAnswer: (ok: boolean) => void }) {
-  useMarkConfirm(ask?.text ?? null);
   // the last question stays on the dialog while it closes
   const [shown, setShown] = useState(ask);
   if (ask && ask !== shown) setShown(ask);
   const [title, text] = shown ? question(shown.text, shown.action) : ['', ''];
+  // marked for the agent bridge: a step on it needs a person
+  const mark = shown ? ({ 'data-agent-confirm': shown.text } as ComponentProps<typeof KitConfirm>['confirmProps']) : undefined;
   return (
     <KitConfirm
       open={ask !== null}
@@ -87,6 +69,7 @@ export function ConfirmDialog({ ask, onAnswer }: { ask: Confirm | null; onAnswer
       text={text || undefined}
       confirmLabel={shown?.action}
       destructive={shown?.danger}
+      confirmProps={mark}
       onAnswer={onAnswer}
     />
   );

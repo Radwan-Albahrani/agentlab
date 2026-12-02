@@ -1,4 +1,5 @@
 import type { Section } from '../ui/chrome';
+import { capitalize } from '../lib/format';
 import type { Menu } from './menu';
 
 /** The phone's four jobs, each a section with a first page: the tab bar along the foot switches between them, and so does the large title's menu. */
@@ -14,11 +15,17 @@ export const SECTION_ROOT: Record<SectionKey, string> = {
 const LABEL: Record<SectionKey, string> = { needs: 'Needs you', agents: 'Agents', companions: 'Companions', system: 'System' };
 const ICON: Record<SectionKey, string> = { needs: 'inbox', agents: 'agents', companions: 'bot', system: 'sliders' };
 
+// a companion's pushed pages (/agents/<agent>/<companion>/<kind>/…) and the list each sits in
+const COMPANION_PAGE_PARENT: Record<string, { hash: string; label: string }> = {
+  cases: { hash: 'cases', label: 'Cases' },
+  settings: { hash: 'settings', label: 'Settings' },
+};
+
 // an agent's own pages (its sign-ins and first setup) sit under it, not among its companions
 const AGENT_PAGES = new Set(['accounts', 'onboarding']);
 
 export function sectionOf(pathname: string): SectionKey {
-  if (pathname === '/') return 'needs';
+  if (pathname === '/' || pathname === '/status') return 'needs';
   const [, top, , child] = pathname.split('/');
   if (top === 'companions' || (top === 'agents' && child && !AGENT_PAGES.has(child))) return 'companions';
   if (top === 'agents') return 'agents';
@@ -33,6 +40,12 @@ export function parentOf(pathname: string): { to: string; label: string } | null
   const parts = pathname.split('/').filter(Boolean);
   const section = sectionOf(pathname);
   if (section === 'agents' && parts.length > 2) return { to: `/${parts[0]}/${parts[1]}`, label: parts[1] ?? 'Agent' };
+  // a companion's own pages go back to the list they were opened from
+  if (parts[0] === 'agents' && parts.length > 3) {
+    const page = `/${parts.slice(0, 3).join('/')}`;
+    const from = COMPANION_PAGE_PARENT[parts[3] ?? ''];
+    return from ? { to: `${page}#${from.hash}`, label: from.label } : { to: page, label: capitalize(parts[2] ?? '') };
+  }
   if (parts[0] === 'config' && parts.length > 1) return { to: '/config', label: 'Configs' };
   return { to: SECTION_ROOT[section], label: LABEL[section] };
 }

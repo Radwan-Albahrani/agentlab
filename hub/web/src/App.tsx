@@ -18,6 +18,7 @@ function page<K extends string>(load: () => Promise<Record<K, ComponentType>>, n
 }
 
 const Overview = page(() => import('./screens/Overview'), 'Overview');
+const Status = page(() => import('./screens/Status'), 'Status');
 const Agents = page(() => import('./screens/Agents'), 'Agents');
 const Agent = page(() => import('./screens/Agent'), 'Agent');
 const Accounts = page(() => import('./screens/accounts'), 'Accounts');
@@ -39,12 +40,14 @@ export function App() {
     <Shell>
       <Routes>
         <Route path="/" element={<Overview />} />
+        <Route path="/status" element={<Status />} />
         <Route path="/agents" element={<Agents />} />
         <Route element={<AgentLayout />}>
           <Route path="/agents/:name" element={<Agent />} />
           <Route path="/agents/:name/accounts" element={<Accounts />} />
           <Route path="/agents/:name/onboarding" element={<Onboarding />} />
           <Route path="/agents/:profile/:name" element={<Companion />} />
+          <Route path="/agents/:profile/:name/*" element={<Companion />} />
         </Route>
         <Route path="/companions" element={<Companions />} />
         <Route path="/system" element={<System />} />

@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import { hueTheme } from '../theme/hues';
 import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { Button } from './Button';
-import { type Section as SectionChoice, SectionTitle, useTitleSwitch } from './chrome';
+import { type Section as SectionChoice, SectionTitle } from './chrome';
 import { Icon } from './Icon';
 import { Card } from './Card';
 import { Num } from './motion';
@@ -198,8 +198,6 @@ export function PageHead({
   eyebrow?: ReactNode;
   icon?: string;
 }) {
-  // on a section's first page on a phone, the title switches section
-  const titleSwitch = useTitleSwitch();
   return (
     <header {...stylex.props(styles.head)}>
       <div {...stylex.props(styles.headMain)}>
@@ -210,7 +208,7 @@ export function PageHead({
         )}
         <div>
           {eyebrow && <div {...stylex.props(styles.kicker)}>{eyebrow}</div>}
-          <h1 {...stylex.props(styles.h1)}>{titleSwitch ? titleSwitch(title) : title}</h1>
+          <h1 {...stylex.props(styles.h1)}>{title}</h1>
           {sub && <p {...stylex.props(styles.lede)}>{sub}</p>}
         </div>
       </div>

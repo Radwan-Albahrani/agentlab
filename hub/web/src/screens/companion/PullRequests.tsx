@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useCompanionPoll, usePullsRefresh } from '../../api/queries';
 import type { Ci, Pull, PullReview, Pulls } from '../../api/types';
 import { resumesLabel, slackPlain } from '../../lib/companion';
@@ -197,7 +197,8 @@ const Sep = () => (
   </span>
 );
 
-export function PullRequests({ name, pulls }: { name: string; pulls: Pulls }) {
+/** `title` names the list: on its own page, under the page's own title. */
+export function PullRequests({ name, pulls, title = 'Pull requests' }: { name: string; pulls: Pulls; title?: string }) {
   const { github } = pulls;
   const [refreshing, refresh] = usePullsRefresh(name, github.at);
   const [query, setQuery] = useState('');
@@ -206,18 +207,13 @@ export function PullRequests({ name, pulls }: { name: string; pulls: Pulls }) {
   const [params] = useSearchParams();
   const asked = params.get('filter');
   const filter: PullFilter = FILTERS.some((f) => f.value === asked) ? (asked as PullFilter) : 'all';
-  // navigate, not setParams: setParams drops the #pulls hash, and the page would fall back to the first tab
   const navigate = useNavigate();
-  const { hash } = useLocation();
   const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
     const search = next.toString();
-    void navigate(
-      { search: search ? `?${search}` : '', hash: hash || '#pulls' },
-      { replace: key === 'filter' || !value, preventScrollReset: true },
-    );
+    void navigate({ search: search ? `?${search}` : '' }, { replace: key === 'filter' || !value, preventScrollReset: true });
   };
   const setFilter = (v: PullFilter) => {
     setParam('filter', v === 'all' ? null : v);
@@ -225,7 +221,7 @@ export function PullRequests({ name, pulls }: { name: string; pulls: Pulls }) {
   const open = pulls.items.find((p) => String(p.number) === params.get('pr') && p.id) ?? null;
   if (!github.ready && github.error === 'not set up')
     return (
-      <Section title="Pull requests" icon="pr" id="pulls">
+      <Section title={title} icon="pr" id="pulls">
         <EmptyCard
           icon="github"
           title="Connect a GitHub App"
@@ -242,7 +238,7 @@ export function PullRequests({ name, pulls }: { name: string; pulls: Pulls }) {
   const where = github.accounts.length ? ` in ${github.accounts.join(', ')}` : '';
   return (
     <Section
-      title="Pull requests"
+      title={title}
       icon="pr"
       id="pulls"
       sub={
@@ -387,7 +383,7 @@ function PullRow({ p, name }: { p: Pull; name: string }) {
         <div {...stylex.props(styles.line1)}>
           <Link
             {...stylex.props(styles.title, p.draft && styles.titleDraft)}
-            to={{ search: `?${review.toString()}`, hash: '#pulls' }}
+            to={{ search: `?${review.toString()}` }}
             preventScrollReset
           >
             {p.title}

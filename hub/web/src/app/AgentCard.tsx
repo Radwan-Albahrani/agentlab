@@ -3,10 +3,10 @@ import { Link } from 'react-router';
 import type { AgentCard as Data } from '../api/types';
 import { capitalize, gbFromMB, pct } from '../lib/format';
 import { hueTheme } from '../theme/hues';
-import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
-import { LinkButton, Pressable } from '../ui/Button';
+import { colors, font, radius, space, text } from '../theme/tokens.stylex';
+import { LinkButton, QuickAction, QuickActions } from '../ui/Button';
 import { Brand, Icon } from '../ui/Icon';
-import { Inline, Split, Stack, Tile, Tiles } from '../ui/layout';
+import { Inline, Split, Stack } from '../ui/layout';
 import { IconBox, List, Row } from '../ui/Row';
 import { Badge, Chip, CompanionAvatar, Dot, Meter, Pill } from '../ui/status';
 import { Eyebrow, Text } from '../ui/text';
@@ -40,107 +40,52 @@ const styles = stylex.create({
   note: { fontFamily: font.mono, fontSize: text.xs, color: colors.faint },
   open: { marginInlineStart: 'auto', color: colors.faint, display: 'flex' },
   body: { display: 'grid', gap: space.xl, paddingBlock: space.xl, paddingInline: space.xxl },
-  tile: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: space.xs,
-    minHeight: { default: 34, [media.coarse]: 44 },
-    borderWidth: 0,
-    backgroundColor: { default: colors.raised, ':hover': colors.hover },
-    color: { default: colors.fg, ':hover': colors.accent },
-    fontFamily: 'inherit',
-    fontSize: text.sm,
-    fontWeight: 500,
-    transitionProperty: 'background-color, color',
-    transitionDuration: '120ms',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: -2,
-  },
-  tileOff: { color: { default: colors.faint, ':hover': colors.faint }, cursor: 'not-allowed' },
-  // what most people come for: the T3 app on their phone or computer
-  pairTile: { minHeight: { default: 40, [media.coarse]: 44 }, fontWeight: 600 },
 });
 
-function readiness(a: Data): string {
+/** "Ready · Claude + Codex · no GitHub", or why it isn't. */
+export function readiness(a: Data): string {
   const signed = (k: string) => a.accounts?.find((x) => x.key === k)?.signedIn;
   const ai = ['claude', 'codex'].filter(signed).map(capitalize);
   return ai.length ? `Ready · ${ai.join(' + ')}${signed('github') ? '' : ' · no GitHub'}` : 'No AI account yet';
 }
 
-function Way({ to, icon, label }: { to: string | null; icon: string; label: string }) {
-  if (!to)
-    return (
-      <Pressable look={[styles.tile, styles.tileOff]} disabled title="No browser open: the view starts when the agent opens one">
-        <Icon name={icon} size={15} />
-        {label}
-      </Pressable>
-    );
+/** The ways into an agent: its web chat, terminal, files and live browser view; `pair` adds pairing the T3 app
+ *  (where the page has no Devices of its own). */
+export function Launch({ agent, links, pair }: { agent: string; links: NonNullable<Data['links']>; pair?: boolean }) {
   return (
-    <a href={to} target="_blank" rel="noopener" {...stylex.props(styles.tile)}>
-      <Icon name={icon} size={15} />
-      {label}
-    </a>
+    <QuickActions>
+      <QuickAction href={links.chat} icon="chat" label="Web chat" />
+      <QuickAction href={links.terminal} icon="terminal" label="Terminal" />
+      <QuickAction href={links.files} icon="files" label="Files" />
+      <QuickAction
+        href={links.browser}
+        icon="browser"
+        label="Browser"
+        off="No browser open: the view starts when the agent opens one"
+      />
+      {pair && <QuickAction to={`/agents/${agent}#devices`} icon="phone" label="Pair" />}
+    </QuickActions>
   );
 }
 
-/** The ways into an agent: pairing the T3 app first (what most people want), then the web chat, terminal, files and
- *  the live browser view. */
-export function Launch({ agent, links }: { agent: string; links: NonNullable<Data['links']> }) {
-  return (
-    <Tiles cols={4} phoneCols={2}>
-      <Tile span>
-        <Link to={`/agents/${agent}#devices`} {...stylex.props(styles.tile, styles.pairTile)}>
-          <Icon name="phone" size={15} />
-          Pair a device
-        </Link>
-      </Tile>
-      <Tile>
-        <Way to={links.chat} icon="chat" label="Web chat" />
-      </Tile>
-      <Tile>
-        <Way to={links.terminal} icon="terminal" label="Terminal" />
-      </Tile>
-      <Tile>
-        <Way to={links.files} icon="files" label="Files" />
-      </Tile>
-      <Tile>
-        <Way to={links.browser} icon="browser" label="Browser" />
-      </Tile>
-    </Tiles>
-  );
-}
-
-/** An agent at a glance. `linked`: the header opens the agent's page; on that page itself the hero takes its place. */
-export function AgentCard({ a, linked = true }: { a: Data; linked?: boolean }) {
-  const head = (
-    <>
-      <Badge name={a.name} />
-      <div>
-        <div {...stylex.props(styles.name)}>{a.name}</div>
-        <div {...stylex.props(styles.note)}>{a.online ? readiness(a) : 'Offline'}</div>
-      </div>
-      <span {...stylex.props(styles.open)}>
-        {a.online ? linked && <Icon name="arrow" size={18} /> : <Pill tone="bad">Offline</Pill>}
-      </span>
-    </>
-  );
+/** An agent at a glance; its header opens the agent's page. */
+export function AgentCard({ a }: { a: Data }) {
   return (
     <div {...stylex.props(hueTheme(a.name), styles.card, !a.online && styles.off)}>
-      {linked ? (
-        <Link to={`/agents/${a.name}`} {...stylex.props(styles.head)}>
-          {head}
-        </Link>
-      ) : (
-        !a.online && <div {...stylex.props(styles.head)}>{head}</div>
-      )}
-      {a.online && <Details a={a} full={linked} />}
+      <Link to={`/agents/${a.name}`} {...stylex.props(styles.head)}>
+        <Badge name={a.name} />
+        <div>
+          <div {...stylex.props(styles.name)}>{a.name}</div>
+          <div {...stylex.props(styles.note)}>{a.online ? readiness(a) : 'Offline'}</div>
+        </div>
+        <span {...stylex.props(styles.open)}>{a.online ? <Icon name="arrow" size={18} /> : <Pill tone="bad">Offline</Pill>}</span>
+      </Link>
+      {a.online && <Details a={a} />}
     </div>
   );
 }
 
-/** full: also the launch tiles, memory and companions (the agent's own page shows those on their own). */
-function Details({ a, full }: { a: Data; full: boolean }) {
+function Details({ a }: { a: Data }) {
   const accounts = `/agents/${a.name}/accounts`;
   const r = a.resources;
   const jobs = r
@@ -151,8 +96,8 @@ function Details({ a, full }: { a: Data; full: boolean }) {
   return (
     <div {...stylex.props(styles.body)}>
       {/* someone else's agent: its state, never its way in or a sign-in for it */}
-      {full && a.mine && a.links && <Launch agent={a.name} links={a.links} />}
-      {full && r && (
+      {a.mine && a.links && <Launch agent={a.name} links={a.links} pair />}
+      {r && (
         <Stack gap="xs">
           <Split>
             <Text tone="muted" size="md">
@@ -165,7 +110,7 @@ function Details({ a, full }: { a: Data; full: boolean }) {
           <Meter pct={pct(r.usedMB, r.limitMB || 1)} />
         </Stack>
       )}
-      {full && !!a.companions?.length && (
+      {!!a.companions?.length && (
         <Stack gap="xs">
           <Eyebrow>Companions</Eyebrow>
           <Inline gap="xs">

@@ -118,7 +118,6 @@ def summary(agent: str) -> Json:
             'github': {'signedIn': agent == 'admin', 'detail': 'example-admin', 'active': False},
         },
         'connectors': {'linear': {'name': 'Linear', 'added': True, 'signedIn': True}},
-        'devices': len(DEVICES.get(agent, [])),
         'onboarded': agent in ONBOARDED,
         'resources': {'usedMB': 3100, 'limitMB': 12288, 'running': ['bun test'], 'waiting': [], 'paused': 0},
         'browserUp': browser,

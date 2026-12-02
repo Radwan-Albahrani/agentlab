@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Tone as HubTone } from '../api/types';
 import { hueTheme } from '../theme/hues';
-import { agent, colors, font, radius, space, text } from '../theme/tokens.stylex';
+import { agent, colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { Peek } from './Button';
 import { Icon } from './Icon';
 import { PulseDot } from './motion';
@@ -115,6 +115,7 @@ const styles = stylex.create({
   chipLink: {
     color: { default: colors.muted, ':hover': colors.fg },
     borderColor: { default: colors.line, ':hover': colors.line2 },
+    minHeight: { default: null, [media.coarse]: 44 },
   },
   chipWarn: { backgroundColor: colors.warnSoft, borderColor: 'transparent', color: colors.warn },
   chipAvatar: { paddingBlock: space.xxs, paddingInlineStart: space.xxs, paddingInlineEnd: space.md, gap: space.sm },

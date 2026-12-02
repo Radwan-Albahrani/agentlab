@@ -110,7 +110,6 @@ export const Tile = ({ tone, span, children }: { tone?: 'warn' | 'bad'; span?: b
     {children}
   </div>
 );
-export const Grow = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.grow)}>{children}</div>;
 export const HScroll = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.scroll)}>{children}</div>;
 
 /** A box that scrolls on its own (UI SDK's scroll area): a keyboard can tab to it and scroll it, and it's a named region. */

@@ -72,7 +72,7 @@ export function MoreMenu({ label, entries }: { label: string; entries: MenuEntry
       <MenuTrigger variant="plain" size="sm" aria-label={label}>
         <Icon name="more" size={16} />
       </MenuTrigger>
-      <MenuContent align="end">{items(entries)}</MenuContent>
+      <MenuContent align="end">{menuItems(entries)}</MenuContent>
     </Menu>
   );
 }
@@ -83,12 +83,13 @@ export function ContextMenu({ entries, children }: { entries: MenuEntry[]; child
   return (
     <Menu>
       <MenuContextTrigger {...stylex.props(styles.area)}>{children}</MenuContextTrigger>
-      <MenuContent>{items(entries)}</MenuContent>
+      <MenuContent>{menuItems(entries)}</MenuContent>
     </Menu>
   );
 }
 
-const items = (entries: MenuEntry[]) =>
+/** The entries as the kit's menu items (for a menu that holds more than them). */
+export const menuItems = (entries: MenuEntry[]) =>
   entries.map((e) => (
     <MenuItem
       key={e.label}

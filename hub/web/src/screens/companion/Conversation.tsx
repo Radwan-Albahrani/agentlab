@@ -217,7 +217,7 @@ export function Conversation({
   const app = chatApp(head?.app);
   // read from the app (a saved thread), else from the companion's ledger (a case from before the thread was saved)
   const saved = lines.some((l) => l.link !== '' || l.where !== '');
-  const where = saved && head ? head.where : `${me}'s records`;
+  const where = saved && head ? head.where : t.where || `${me}'s records`;
   const total = lines.length + talk.length + agent.length;
   return (
     <section {...stylex.props(styles.box)} aria-label={`The conversation in ${where}`}>

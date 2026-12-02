@@ -28,11 +28,9 @@ export function Select({
     >
       <SelectTrigger aria-label={label} />
       <SelectContent>
-        {options.map((o) => {
-          // the kit draws `description` under the label from v0.2.1; v0.2.0 shows the label alone
-          const help = { description: o.help };
-          return <SelectItem key={o.value} value={o.value} label={o.label} {...help} />;
-        })}
+        {options.map((o) => (
+          <SelectItem key={o.value} value={o.value} label={o.label} description={o.help} />
+        ))}
       </SelectContent>
     </Root>
   );

@@ -2,8 +2,11 @@
 
 import contextvars
 import json
+import math
 import os
 import re
+import threading
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -184,7 +187,8 @@ def pool_mb() -> int:
 
 
 def call(agent_id: str, path: str, body: Any = None, timeout: float = 60) -> tuple[int, Any]:
-    """(status, parsed JSON or None). body is sent as JSON with POST."""
+    """(status, parsed JSON or None). body is sent as JSON with POST; a POST may change the agent, so its kept summary
+    is dropped."""
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(
         accounts_url(agent_id) + path,
@@ -199,15 +203,58 @@ def call(agent_id: str, path: str, body: Any = None, timeout: float = 60) -> tup
         status, raw = e.code, e.read()
     except Exception:
         return 502, None
+    finally:
+        if data is not None:
+            forget_summary(agent_id)
     try:
         return status, json.loads(raw)
     except ValueError:
         return status, None
 
 
+# An agent's /api/summary takes it a while (CLI calls), so the hub keeps each answer: one younger than SUMMARY_FRESH is
+# used as is, one younger than SUMMARY_KEEP answers at once while a new one is fetched behind it.
+SUMMARY_FRESH = 15  # s
+SUMMARY_KEEP = 600  # s
+_summaries: dict[str, tuple[float, Any]] = {}  # agent id -> (when it was asked for, the answer)
+_forgotten: dict[str, float] = {}  # agent id -> when its kept summary was dropped (answers asked before are stale)
+_refreshing: set[str] = set()
+_summary_lock = threading.Lock()
+
+
+def _fetch_summary(agent_id: str) -> Any:
+    asked = time.monotonic()
+    try:
+        status, out = call(agent_id, '/api/summary')
+        s = out if status == 200 else None
+        with _summary_lock:
+            if asked >= _forgotten.get(agent_id, -math.inf):
+                _summaries[agent_id] = (asked, s)
+        return s
+    finally:
+        _refreshing.discard(agent_id)
+
+
 def summary(agent_id: str) -> Any:
-    status, out = call(agent_id, '/api/summary')
-    return out if status == 200 else None
+    """The agent's card data (None when it does not answer), kept as SUMMARY_FRESH and SUMMARY_KEEP say."""
+    with _summary_lock:
+        asked, s = _summaries.get(agent_id, (-math.inf, None))
+        age = time.monotonic() - asked
+        stale = SUMMARY_FRESH <= age < SUMMARY_KEEP
+        refresh = stale and agent_id not in _refreshing
+        if refresh:
+            _refreshing.add(agent_id)
+    if age < SUMMARY_FRESH or stale:
+        if refresh:
+            threading.Thread(target=_fetch_summary, args=(agent_id,), daemon=True).start()
+        return s
+    return _fetch_summary(agent_id)
+
+
+def forget_summary(agent_id: str) -> None:
+    with _summary_lock:
+        _summaries.pop(agent_id, None)
+        _forgotten[agent_id] = time.monotonic()
 
 
 def summaries(names: list[str]) -> dict[str, Any]:

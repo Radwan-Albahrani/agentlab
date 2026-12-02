@@ -1,7 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
 import { type ReactNode, useState } from 'react';
-import { useCompanion, useCompanionCases, useWholeTask } from '../../api/queries';
-import type { Case, CaseCounts, CaseItem, Faces, ItemState, Task } from '../../api/types';
+import { Link } from 'react-router';
+import { useCompanionCases } from '../../api/queries';
+import type { Case, CaseItem, Companion, Faces, ItemState, Task } from '../../api/types';
 import {
   type CaseFilter,
   fraction,
@@ -16,9 +17,8 @@ import {
 } from '../../lib/companion';
 import { clock, dayLabel, timeOfDay } from '../../lib/format';
 import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
-import { Button, LinkButton, Peek } from '../../ui/Button';
+import { Button, Peek } from '../../ui/Button';
 import { Disclosure } from '../../ui/controls';
-import { Expandable } from '../../ui/Expandable';
 import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
 import { Select } from '../../ui/Select';
@@ -45,7 +45,22 @@ const PAGE = 25; // cases shown at first, and per "Show more"
 
 const styles = stylex.create({
   list: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: space.md },
-  summary: { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto', alignItems: 'center', gap: space.lg },
+  // a whole-row link, as a list row: its page opens on a tap
+  row: {
+    display: 'block',
+    paddingBlock: space.lg,
+    paddingInline: space.xl,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    backgroundColor: { default: colors.panel, ':hover': colors.hover },
+    color: colors.fg,
+    textDecoration: 'none',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+  },
+  summary: { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto auto', alignItems: 'center', gap: space.lg },
+  chevron: { display: 'flex', color: colors.faint },
   who: { display: 'grid', gap: space.xxxs, minWidth: 0 },
   // what the case is about, one line (two on a phone); who and where under it
   title: {
@@ -128,12 +143,12 @@ const styles = stylex.create({
     borderColor: colors.line2,
     color: colors.muted,
   },
-  foot: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
   route: { display: 'inline-flex', alignItems: 'center', gap: space.xs, color: colors.faint, fontSize: text.sm, minWidth: 0 },
-  links: { display: 'flex', justifyContent: 'flex-end', gap: space.sm, flexWrap: 'wrap', marginInlineStart: 'auto' },
 });
 
 const lastAt = (t: Task) => t.items.at(-1)?.at ?? t.startedAt;
+
+const running = (t: Task) => t.status === 'working' || t.status === 'paused';
 
 // a brief task keeps only its last item: not its first ask
 const firstAsk = (t: Task) => (t.brief ? t.title : (t.items.find((i) => i.kind === 'in' && !i.private)?.text ?? t.title));
@@ -271,10 +286,12 @@ function Waiting({ t }: { t: Task }) {
   );
 }
 
-/** An open case: what needs you, the conversation, its route and links (a brief case's whole ledger, fetched now). */
-function CaseBody({ name, t: listed, me, look }: { name: string; t: Case; me: string; look: Look }) {
+/** The one way to the chat app for a case: your copy of it (where you decide), else their thread. */
+export const caseLink = (t: Task) => t.caseLink || t.slack;
+
+/** A case whole (its own page): what needs you, the conversation and its route. */
+export function CaseBody({ t, me, look }: { t: Task; me: string; look: Look }) {
   const app = useChatApp();
-  const t = useWholeTask(name, listed);
   const who = t.requester || 'Someone';
   const ledger = ledgerLines(t, who, me, app.id);
   // the saved threads when there are, else the ledger; what went to T3 is only ever in the ledger
@@ -285,9 +302,6 @@ function CaseBody({ name, t: listed, me, look }: { name: string; t: Case; me: st
     at: it.at,
     node: <Item it={it} t={t} who={who} me={me} />,
   }));
-  // one way to the chat app: your copy of the case (where you decide), else their thread
-  const link = t.caseLink || t.slack;
-  const shown = lines.length + talk.length + ledger.t3.length + events.length > 0;
   return (
     <div {...stylex.props(styles.body)}>
       <CaseSummary t={t} me={me} />
@@ -300,88 +314,81 @@ function CaseBody({ name, t: listed, me, look }: { name: string; t: Case; me: st
         events={events}
         me={me}
         who={who}
-        link={link}
+        link="" // the page's toolbar holds the way to the chat app
         faces={look.faces}
         profile={look.profile}
       />
-      <div {...stylex.props(styles.foot)}>
-        {t.route && (
-          <Peek tip={t.route.why} look={styles.route}>
-            <Icon name="files" size={14} />
-            {routeLine(t.route)}
-          </Peek>
-        )}
-        <div {...stylex.props(styles.links)}>
-          {!shown && link && <LinkButton label={`Open in ${app.name}`} icon={app.icon} to={link} small />}
-          {t.t3 && <LinkButton label="Open in T3" icon="chat" to={t.t3} small />}
-        </div>
-      </div>
+      {t.route && (
+        <Peek tip={t.route.why} look={styles.route}>
+          <Icon name="files" size={14} />
+          {routeLine(t.route)}
+        </Peek>
+      )}
     </div>
   );
 }
 
 /** How the case views draw people and the companion: the chat app's pictures, and the companion's profile (its mark). */
-interface Look {
+export interface Look {
   faces?: Faces;
   profile: string;
 }
 
-function CaseRow({ name, t, me, look }: { name: string; t: Case; me: string; look: Look }) {
+/** A case in the list: who asked, about what and where it stands; it opens the case's own page. */
+function CaseRow({ to, t, look }: { to: string; t: Case; look: Look }) {
   const [label, tone] = t.phase ? PHASE_PILL[t.phase] : ['Unknown', 'idle' as const];
   const who = t.requester || 'Someone';
   const waiting = waitingOnYou(t).length;
   const copying = copyLabel(t);
   // their picture (the saved thread's, else the chat app's) and where it happened
   const face = theirs(t).find((l) => l.who === who && l.avatar)?.avatar || look.faces?.people[who];
-  const where = theirs(t)[0]?.where;
+  const where = t.where || theirs(t)[0]?.where;
   return (
-    <Expandable
-      summary={
-        <div {...stylex.props(styles.summary)}>
-          {face ? <Avatar name={who} src={face} size={32} /> : <Badge name={who} size="sm" />}
-          <div {...stylex.props(styles.who)}>
-            <span {...stylex.props(styles.title)}>{t.title || firstAsk(t).split('\n')[0]}</span>
-            <span {...stylex.props(styles.ask)}>
-              {who}
-              {where ? ` · ${where}` : ''}
-              {t.party === 'errand' && <span {...stylex.props(styles.tag)}>errand</span>}
-            </span>
-          </div>
-          <div {...stylex.props(styles.side)}>
-            <div {...stylex.props(styles.pills)}>
-              {waiting > 0 && t.phase !== 'waiting_owner' && <Pill tone="warn">{waiting} need you</Pill>}
-              {copying && (
-                <Pill tone="info" dot>
-                  {copying}
-                </Pill>
-              )}
-              <Pill tone={tone} dot={t.open}>
-                {label}
-              </Pill>
-            </div>
-            <When t={lastAt(t)} plain />
-          </div>
+    <Link to={to} {...stylex.props(styles.row)}>
+      <div {...stylex.props(styles.summary)}>
+        {face ? <Avatar name={who} src={face} size={32} /> : <Badge name={who} size="sm" />}
+        <div {...stylex.props(styles.who)}>
+          <span {...stylex.props(styles.title)}>{t.title || firstAsk(t).split('\n')[0]}</span>
+          <span {...stylex.props(styles.ask)}>
+            {who}
+            {where ? ` · ${where}` : ''}
+            {t.party === 'errand' && <span {...stylex.props(styles.tag)}>errand</span>}
+          </span>
         </div>
-      }
-    >
-      {/* the panel mounts only while open */}
-      <CaseBody name={name} t={t} me={me} look={look} />
-    </Expandable>
+        <div {...stylex.props(styles.side)}>
+          <div {...stylex.props(styles.pills)}>
+            {waiting > 0 && t.phase !== 'waiting_owner' && <Pill tone="warn">{waiting} need you</Pill>}
+            {copying && (
+              <Pill tone="info" dot>
+                {copying}
+              </Pill>
+            )}
+            <Pill tone={tone} dot={t.open}>
+              {label}
+            </Pill>
+          </div>
+          <When t={lastAt(t)} plain />
+        </div>
+        <span {...stylex.props(styles.chevron)}>
+          <Icon name="arrow" size={16} />
+        </span>
+      </div>
+    </Link>
   );
 }
 
 /** Every conversation someone else has with the companion: what came in, what went out (and what became of it), your
  *  private exchange with the companion, and what needs you. */
-export function Cases({ name, counts, me, views }: { name: string; counts: CaseCounts; me: string; views?: SectionViews }) {
+export function Cases({ d, views }: { d: Companion; views?: SectionViews }) {
+  const { name, caseCounts: counts, display: me } = d;
   const [filter, setFilter] = useState<CaseFilter>(counts.you ? 'you' : 'all');
   const [count, setCount] = useState(PAGE);
   // the hub counts every filter in the database and sends one page: never every task
   const query = useCompanionCases(name, filter, count);
-  // the page's own companion query (already loaded): the pictures and the companion's mark
-  const companion = useCompanion(name).data;
-  const look = { faces: companion?.faces, profile: companion?.profile ?? '' };
+  const look = { faces: d.faces, profile: d.profile };
   const page = query.data;
-  const shown = page?.cases ?? [];
+  // what runs now first (a stable sort keeps the rest newest first)
+  const shown = [...(page?.cases ?? [])].sort((a, b) => Number(!running(a)) - Number(!running(b)));
   const n = page?.counts ?? counts;
   const left = (page?.total ?? 0) - shown.length;
   if (!page) return <Loading />;
@@ -390,7 +397,7 @@ export function Cases({ name, counts, me, views }: { name: string; counts: CaseC
       title="Cases"
       views={views}
       icon="chat"
-      sub={`Conversations colleagues and errands have with ${me}. Private lines are between you and ${me} only.`}
+      sub={`Conversations colleagues start with ${me}, and errands. Your own requests are under Tasks.`}
       right={
         <Inline gap="md">
           <Select
@@ -412,7 +419,7 @@ export function Cases({ name, counts, me, views }: { name: string; counts: CaseC
       {shown.length ? (
         <div {...stylex.props(styles.list)}>
           {shown.map((t) => (
-            <CaseRow key={t.id} name={name} t={t} me={me} look={look} />
+            <CaseRow key={t.id} to={`/agents/${d.profile}/${name}/cases/${encodeURIComponent(t.id)}`} t={t} look={look} />
           ))}
           {left > 0 && (
             <Button

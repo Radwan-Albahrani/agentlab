@@ -38,13 +38,12 @@ const health = () => screen.getByRole('region', { name: 'Health' });
 
 describe('companion Health', () => {
   it('says all good when everything answers', () => {
-    render(<Health d={companion({})} go={() => undefined} />);
+    render(<Health d={companion({})} />);
     const h = health();
     expect(within(h).getByText('All good')).toBeTruthy();
     expect(within(h).getAllByText('Connected · acme.slack.com').length).toBeGreaterThan(0);
     expect(within(h).getAllByText('Reaching it').length).toBeGreaterThan(0);
     expect(within(h).getAllByText('Up to date').length).toBeGreaterThan(0);
-    expect(within(h).queryByRole('button', { name: 'Open the logs' })).toBeNull();
   });
 
   it('leads with the worst row, and a past error stays a quiet line', () => {
@@ -55,14 +54,12 @@ describe('companion Health', () => {
           health: { connected: false, down: ['Slack'], workspace: '', channels: 0, people: 0, agentUp: null },
           problem: 'token revoked',
         })}
-        go={() => undefined}
       />,
     );
     const h = health();
     expect(within(h).getByText('Slack: Not reachable')).toBeTruthy();
     expect(within(h).getAllByText('Unknown').length).toBeGreaterThan(0);
     expect(within(h).getAllByText(/Last error, since recovered: token revoked/).length).toBeGreaterThan(0);
-    expect(within(h).getByRole('button', { name: 'Open the logs' })).toBeTruthy();
   });
 
   it('names the app that is down, and the others stay connected', () => {
@@ -80,7 +77,6 @@ describe('companion Health', () => {
             agentUp: true,
           },
         })}
-        go={() => undefined}
       />,
     );
     const h = health();
@@ -90,7 +86,7 @@ describe('companion Health', () => {
   });
 
   it('warns about a template update that needs merging', () => {
-    render(<Health d={companion({ templateUpdate: { state: 'conflict' } })} go={() => undefined} />);
+    render(<Health d={companion({ templateUpdate: { state: 'conflict' } })} />);
     expect(within(health()).getByText('Template: Update needs merging')).toBeTruthy();
   });
 });

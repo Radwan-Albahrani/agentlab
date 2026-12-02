@@ -5,7 +5,6 @@ import os
 
 import connectors
 import onboarding
-import pairing
 import signin
 from util import AGENT_ID, AGENT_OWNER, active, browser_up
 
@@ -70,7 +69,6 @@ def summary():
         'owner': AGENT_OWNER,
         'accounts': accounts,
         'connectors': conns,
-        'devices': len(pairing.devices()),
         'onboarded': onboarding.state()['done'],
         'resources': resources(),
         'browserUp': browser_up(),

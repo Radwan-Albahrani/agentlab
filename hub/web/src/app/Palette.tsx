@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { useNowBoard } from '../api/queries';
+import { useFound, useNowBoard } from '../api/queries';
+import type { Found } from '../api/types';
 import { useScheme } from '../theme/mode';
 import { Icon } from '../ui/Icon';
 import { Search, type SearchEntry } from '../ui/Search';
@@ -9,6 +10,40 @@ import type { Menu } from './menu';
 
 interface Command extends SearchEntry {
   run: () => void;
+  found?: boolean; // the server matched it: shown as it came, never ranked out
+}
+
+// a companion's settings pages, so "routing" or "who can use" finds them (companion/CompanionSettings PAGES)
+const SETTINGS: [string, string][] = [
+  ['channels', 'Channels'],
+  ['routing', 'Notifications & routing'],
+  ['instructions', 'Instructions'],
+  ['reviews', 'Pull request reviews'],
+  ['connection', 'Connection'],
+  ['diagnostics', 'Diagnostics · health and logs'],
+];
+
+const FOUND_ICON: Record<Found['kind'], string> = { Case: 'chat', Task: 'log', Person: 'agents', 'Pull request': 'pr' };
+
+// what was opened from search lately, newest first: shown before anything is typed
+const RECENT = 'hub.search.recent';
+type Recent = Pick<Found, 'kind' | 'label' | 'hint' | 'to'>;
+
+function readRecent(): Recent[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(RECENT) ?? '[]');
+    return Array.isArray(list) ? (list as Recent[]).slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
+
+function remember(r: Recent) {
+  try {
+    localStorage.setItem(RECENT, JSON.stringify([r, ...readRecent().filter((x) => x.to !== r.to)].slice(0, 5)));
+  } catch {
+    // private mode: no recents
+  }
 }
 
 /** Fuzzy: every typed character in order; earlier, tighter and word-start matches score higher. */
@@ -28,28 +63,66 @@ export function score(query: string, label: string): number {
 }
 
 function rank(commands: Command[], query: string): Command[] {
-  if (!query.trim()) return commands;
+  if (!query.trim()) return commands.filter((c) => !c.found);
   // letters scattered across a long title score about 1 each: keep only tighter matches
   const enough = query.replace(/\s+/g, '').length * 1.5;
-  return commands
+  const pages = commands
+    .filter((c) => !c.found && c.group !== 'Recent')
     .map((c) => ({ c, s: Math.max(score(query, c.label), score(query, `${c.hint ?? ''} ${c.label}`) - 1) }))
     .filter((x) => x.s >= enough)
     .sort((a, b) => b.s - a.s)
     .map((x) => x.c);
+  // pages first, then what the server found, by kind
+  return [...pages, ...commands.filter((c) => c.found)];
 }
 
 const external = (url: string) => () => window.open(url, '_blank', 'noopener');
 const badge = (agent: string) => <Badge name={agent} size="sm" />;
 const icon = (name: string) => <Icon name={name} size={16} />;
 
-function useCommands(menu: Menu): Command[] {
+function useCommands(menu: Menu, query: string): Command[] {
   const navigate = useNavigate();
   const now = useNowBoard().data?.agents ?? [];
+  const found = useFound(query).data?.results ?? [];
   const [scheme, toggle] = useScheme();
   const out: Command[] = [];
   const go = (to: string) => () => {
     void navigate(to);
   };
+  const open = (r: Recent) => () => {
+    remember(r);
+    void navigate(r.to);
+  };
+  for (const r of readRecent())
+    out.push({
+      id: `recent-${r.to}`,
+      group: 'Recent',
+      label: r.label,
+      hint: r.kind,
+      icon: icon(FOUND_ICON[r.kind]),
+      run: open(r),
+    });
+  for (const r of found)
+    out.push({
+      id: `found-${r.to}`,
+      group: r.kind,
+      label: r.label,
+      hint: r.hint,
+      icon: icon(FOUND_ICON[r.kind]),
+      run: open(r),
+      found: true,
+    });
+  // each companion's settings pages
+  for (const i of menu.agents.filter((m) => 'companionOf' in m.mark))
+    for (const [page, title] of SETTINGS)
+      out.push({
+        id: `set-${i.to}-${page}`,
+        group: 'Settings',
+        label: title,
+        hint: i.short ?? i.label,
+        icon: icon('sliders'),
+        run: go(`${i.to}/settings/${page}`),
+      });
   for (const i of [...menu.main, ...menu.agents, ...menu.system]) {
     const m = i.mark;
     const agent = 'agent' in m ? m.agent : undefined;
@@ -85,7 +158,18 @@ const pageSearch = () => !!document.querySelector('main input[type="search"]');
 
 /** Search over every page, agent and action; Ctrl/⌘+K (or / when not typing) puts the cursor in it. */
 export function SiteSearch({ menu, phone, tabs }: { menu: Menu; phone: boolean; tabs?: ReactNode }) {
-  const commands = useCommands(menu);
+  const [typed, setTyped] = useState('');
+  const [query, setQuery] = useState('');
+  // asked once typing pauses
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQuery(typed.trim());
+    }, 200);
+    return () => {
+      clearTimeout(t);
+    };
+  }, [typed]);
+  const commands = useCommands(menu, query);
   const [focusOn, setFocusOn] = useState(0);
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -109,6 +193,7 @@ export function SiteSearch({ menu, phone, tabs }: { menu: Menu; phone: boolean; 
       phone={phone}
       focusOn={focusOn}
       tabs={tabs}
+      onQuery={setTyped}
     />
   );
 }

@@ -289,6 +289,8 @@ export interface Task {
   /** The audit: who started it ('' = you), how ("in #general", "from the hub"...), who approved it first. */
   startedBy?: string;
   via?: string;
+  /** Where they asked ('#ask-tech', 'a DM'; '' unknown), from the link to their message: an errand's own thread is in your DM. */
+  where?: string;
   approvedBy?: string;
   status: TaskStatus;
   waiting: string;
@@ -894,4 +896,12 @@ export interface Faces {
   people: Record<string, string>;
   companion: string;
   owner: string;
+}
+
+/** A site search hit besides pages (GET /api/search): a case or task, a person who asked, a pull request. */
+export interface Found {
+  kind: 'Case' | 'Task' | 'Person' | 'Pull request';
+  label: string;
+  hint: string;
+  to: string;
 }

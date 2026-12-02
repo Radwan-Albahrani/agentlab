@@ -18,7 +18,7 @@ const styles = stylex.create({
   },
   row: {
     display: 'grid',
-    gridTemplateColumns: { default: 'minmax(140px, 1fr) repeat(4, minmax(0, 130px)) auto', [media.phone]: '1fr 1fr' },
+    gridTemplateColumns: { default: 'minmax(140px, 1fr) repeat(3, minmax(0, 130px)) auto', [media.phone]: '1fr 1fr' },
     alignItems: 'center',
     columnGap: space.xl,
     rowGap: space.md,
@@ -89,8 +89,7 @@ export function AgentNow({ a, linked = true }: { a: NowAgent; linked?: boolean }
           <span>{a.name}</span>
         )}
       </div>
-      <Count n={a.running} label="running" tone="live" />
-      <Count n={a.background} label="in the background" tone="live" />
+      <Count n={a.running + a.background} label="working" tone="live" />
       <Count n={a.waiting} label="need you" tone="asks" />
       <Count
         n={a.done + a.failed}

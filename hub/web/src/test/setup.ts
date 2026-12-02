@@ -12,7 +12,16 @@ HTMLElement.prototype.showPopover = nothing;
 HTMLElement.prototype.hidePopover = nothing;
 Element.prototype.getAnimations = () => [];
 Element.prototype.animate = () =>
-  ({ finished: Promise.resolve(), cancel: nothing, finish: nothing, addEventListener: nothing }) as unknown as Animation;
+  ({
+    finished: Promise.resolve(),
+    cancel: nothing,
+    finish: nothing,
+    pause: nothing,
+    play: nothing,
+    reverse: nothing,
+    addEventListener: nothing,
+    currentTime: 0,
+  }) as unknown as Animation;
 Element.prototype.scrollIntoView = nothing;
 // nor pointer capture, which the kit's selection, switch and press take while a pointer drags them
 Element.prototype.setPointerCapture = nothing;

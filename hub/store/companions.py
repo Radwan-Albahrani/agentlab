@@ -192,6 +192,7 @@ class Board(NamedTuple):
     pulls: list[Record]
     channels: dict[str, ChannelData]  # {app: its connection}
     decisions: list[ShownDecision]  # on the owner now, oldest first
+    task_count: int  # all its tasks, counted (`tasks` is the newest window)
 
 
 TemplateUpdate = TypedDict(
@@ -211,6 +212,7 @@ class Companion(TypedDict):
     heartbeat: Heartbeat
     state: State
     tasks: list[Task]
+    task_count: int  # all its tasks, counted in its database (`tasks` is the newest window)
     asks: int  # requests and drafts waiting on the owner's OK with no task of their own
     decisions: list[ShownDecision]  # on the owner now, oldest first: for their eyes only (screens decide)
     events: list[EventRow]
@@ -462,8 +464,9 @@ def _read_db(name: str, detail: bool) -> Board:
                 _pulls(db.s) if 'pulls' in db.tables else [],
                 _channels(db.s) if 'channels' in db.tables else {},
                 _open_decisions(db.s) if 'decisions' in db.tables else [],
+                int(db.s.scalar(select(func.count()).select_from(TaskCard)) or 0) if db.columns else 0,
             )
-    return Board([], [], [], [], {}, [])
+    return Board([], [], [], [], {}, [], 0)
 
 
 def status(name: str) -> RunnerStatus:
@@ -493,7 +496,7 @@ def companion(name: str, detail: bool = False) -> Companion:
     """What the companion's files say. List screens read it without `detail`: its tasks without their ledger items
     and conversation, the bulk of the database."""
     heartbeat = _heartbeat(name)
-    tasks, events, polls, pulls, channels, decisions = _read_db(name, detail)
+    tasks, events, polls, pulls, channels, decisions, task_count = _read_db(name, detail)
     st = status(name)
     state: State = 'unconfigured' if st.get('state') == 'not configured' else _state(heartbeat)
     owners = cluster.companions()
@@ -509,6 +512,7 @@ def companion(name: str, detail: bool = False) -> Companion:
         'heartbeat': heartbeat,
         'state': state,
         'tasks': tasks,
+        'task_count': task_count,
         'asks': sum(1 for d in decisions if not d['task']),
         'decisions': decisions,
         'events': events,
@@ -777,6 +781,16 @@ class CasePage(TypedDict):
     counts: dict[str, int]  # {'you', 'open', 'all'}: counted in the database
     cases: list[Case]  # the newest `limit` of the filter
     total: int  # how many the filter has
+
+
+def find(name: str, words: str, limit: int) -> list[Task]:
+    """The newest tasks whose title or asker holds every word (any case), without their ledger: the hub's search."""
+    with _reading(name) as db:
+        if db and 'requester' in db.columns:
+            text = func.lower(TaskCard.title + ' ' + func.coalesce(TaskCard.requester, ''))
+            match = and_(*(text.contains(w.lower(), autoescape=True) for w in words.split()))
+            return _tasks(db, False, match, limit)
+    return []
 
 
 def cases(name: str, show: CaseShow, limit: int) -> CasePage:

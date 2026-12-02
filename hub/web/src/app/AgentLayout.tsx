@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Link, Outlet, useLocation, useParams } from 'react-router';
 import { useNav } from '../api/queries';
 import { hueTheme } from '../theme/hues';
-import { colors, radius, space, text } from '../theme/tokens.stylex';
+import { colors, media, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from '../ui/Icon';
 import { Badge, CompanionAvatar, Dot } from '../ui/status';
 
@@ -27,7 +27,7 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: space.sm,
     flexShrink: 0,
-    minHeight: 40,
+    minHeight: { default: 40, [media.coarse]: 44 },
     paddingInline: space.lg,
     borderRadius: radius.md,
     fontSize: text.md,

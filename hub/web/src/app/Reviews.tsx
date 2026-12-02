@@ -80,14 +80,14 @@ function Item({ r }: { r: ReviewSummary }) {
     <div {...stylex.props(hueTheme(r.profile), styles.item)}>
       <div {...stylex.props(styles.head)}>
         <i {...stylex.props(styles.swatch)} />
-        <Link to={`${base}#pulls`} {...stylex.props(styles.name)}>
+        <Link to={`${base}/pulls`} {...stylex.props(styles.name)}>
           {r.display}
         </Link>
         <span {...stylex.props(styles.open)}>
           <span {...stylex.props(styles.num)}>{r.open}</span> open pull requests
         </span>
         <span {...stylex.props(styles.all)}>
-          <Link to={`${base}#pulls`} {...stylex.props(styles.allLink)}>
+          <Link to={`${base}/pulls`} {...stylex.props(styles.allLink)}>
             All
           </Link>
           <Icon name="arrow" size={14} />
@@ -114,7 +114,7 @@ function Item({ r }: { r: ReviewSummary }) {
       )}
       <div {...stylex.props(styles.counts)}>
         {ORDER.filter((o) => r.counts[o]).map((o) => (
-          <Link key={o} to={`${base}?filter=${o}#pulls`} {...stylex.props(styles.count)}>
+          <Link key={o} to={`${base}/pulls?filter=${o}`} {...stylex.props(styles.count)}>
             <i {...stylex.props(styles.dot, styles[o])} />
             {LABEL.get(o)}
             <span {...stylex.props(styles.num)}>{r.counts[o]}</span>

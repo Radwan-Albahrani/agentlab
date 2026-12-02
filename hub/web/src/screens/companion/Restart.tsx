@@ -27,26 +27,22 @@ export function RestartPill({ d, children }: { d: Companion; children: ReactNode
   );
 }
 
-/** Restart (asks first); still down after it, `onLogs` comes first as the next step. */
-export function RestartCompanion({ d, onLogs }: { d: Companion; onLogs?: () => void }) {
+/** Restart, asking first: where a restart runs (in the ••• menu, or a button). */
+export function useRestartCompanion(d: Companion) {
   const act = useAct();
   const { state, begin } = useCompanionRestart(d);
-  return (
-    <>
-      {state === 'down' && onLogs && <Button label="Logs" icon="log" small variant="primary" onClick={onLogs} />}
-      <Button
-        label="Restart"
-        icon="power"
-        small
-        busy={state === 'restarting'}
-        onClick={async () => {
-          const confirm = {
-            text: `Restart ${d.display}? Running tasks continue in T3 and are picked up again.`,
-            action: 'Restart',
-          };
-          if (await act(`/api/companions/${d.name}/restart`, {}, { confirm })) begin();
-        }}
-      />
-    </>
-  );
+  const restart = async () => {
+    const confirm = {
+      text: `Restart ${d.display}? Running tasks continue in T3 and are picked up again.`,
+      action: 'Restart',
+    };
+    if (await act(`/api/companions/${d.name}/restart`, {}, { confirm })) begin();
+  };
+  return { state, restart };
+}
+
+/** Restart as a button (where an app is down). */
+export function RestartCompanion({ d }: { d: Companion }) {
+  const { state, restart } = useRestartCompanion(d);
+  return <Button label="Restart" icon="power" small busy={state === 'restarting'} onClick={restart} />;
 }

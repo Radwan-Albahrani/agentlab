@@ -107,6 +107,7 @@ describe('a case timeline', () => {
     });
     const saved = {
       ...errand,
+      where: '#ask-tech', // where she asked (the server reads it from the link to her message)
       conversation: [
         dm(2, "I didn't change anything for Reem. Decision for you: grant it?"),
         dm(3, 'Approve? Grant Reem access'),
@@ -122,6 +123,7 @@ describe('a case timeline', () => {
         <Conversation t={saved} lines={lines} talk={talk} agent={[]} events={[]} me="Leafy" who="Reem" link="" profile="scout" />
       </MemoryRouter>,
     );
+    expect(screen.getByRole('region', { name: 'The conversation in #ask-tech' })).toBeTruthy();
     expect(screen.getByText(/Reem saw 2 of 4 messages/)).toBeTruthy();
     expect(screen.getAllByText('In the thread with Reem')).toHaveLength(2); // her ask and the reply to her
     expect(within(row(/^Leafy at/)).getByText('Done: you have access now.')).toBeTruthy();

@@ -1,6 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ReactNode } from 'react';
-import { Link } from 'react-router';
 import { hueTheme } from '../theme/hues';
 import { colors, radius, space } from '../theme/tokens.stylex';
 
@@ -20,17 +19,6 @@ const styles = stylex.create({
   bad: { borderColor: colors.badLine, backgroundColor: colors.badSoft },
   info: { borderColor: colors.infoLine },
   agentTop: {},
-  agentLeft: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.lg,
-    paddingBlock: space.lg,
-    paddingInline: space.xxl,
-    backgroundColor: { default: colors.panel, ':hover': colors.hover },
-    borderColor: { default: colors.line, ':hover': colors.line2 },
-    transitionProperty: 'background-color, border-color',
-    transitionDuration: '140ms',
-  },
   body: { padding: space.xxl, display: 'grid', gap: space.md },
   bodyRoomy: { gap: space.xl },
   domHead: {
@@ -80,9 +68,3 @@ export const CardBody = ({ roomy, divided, children }: { roomy?: boolean; divide
 );
 
 export const DomainHead = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.domHead)}>{children}</div>;
-
-export const AgentLinkCard = ({ profile, to, children }: { profile: string; to: string; children: ReactNode }) => (
-  <Link {...stylex.props(hueTheme(profile), styles.card, styles.agentLeft)} to={to}>
-    {children}
-  </Link>
-);

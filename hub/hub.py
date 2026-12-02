@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -24,12 +25,18 @@ STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
 class Handler(BaseHTTPRequestHandler):
     def send(
-        self, code: int, body: bytes | str = b'', ctype: str = 'application/json', cache: str = 'no-store'
+        self,
+        code: int,
+        body: bytes | str = b'',
+        ctype: str = 'application/json',
+        cache: str = 'no-store',
+        gzipped: bool = False,
     ) -> None:
+        """gzipped: the body is already gzip (a file compressed at build time)."""
         body = body if isinstance(body, bytes) else body.encode()
         text = ctype.startswith('text/') or any(t in ctype for t in ('json', 'javascript', 'svg'))
-        zipped = text and len(body) > 1024 and 'gzip' in self.headers.get('Accept-Encoding', '')
-        if zipped:
+        zipped = gzipped or (text and len(body) > 1024 and self.takes_gzip())
+        if zipped and not gzipped:
             body = gzip.compress(body, 6)
         self.send_response(code)
         self.send_header('Content-Type', ctype)
@@ -43,6 +50,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Frame-Options', 'DENY')
         self.end_headers()
         self.wfile.write(body)
+
+    def takes_gzip(self) -> bool:
+        return 'gzip' in self.headers.get('Accept-Encoding', '')
 
     def json(self, obj: Any, code: int = 200) -> None:
         self.send(code, json.dumps(obj, default=str))
@@ -63,7 +73,10 @@ class Handler(BaseHTTPRequestHandler):
         f = os.path.realpath(os.path.join(STATIC, path.lstrip('/')))
         if f.startswith(STATIC + os.sep) and os.path.isfile(f):
             cache = 'public, max-age=31536000, immutable' if path.startswith('/assets/') else 'no-cache'
-            self.send(200, Path(f).read_bytes(), mimetypes.guess_type(f)[0] or 'application/octet-stream', cache)
+            ctype = mimetypes.guess_type(f)[0] or 'application/octet-stream'
+            # the build gzips the bundle once (Dockerfile), so a request never compresses a megabyte of script
+            zipped = os.path.isfile(f + '.gz') and self.takes_gzip()
+            self.send(200, Path(f + '.gz' if zipped else f).read_bytes(), ctype, cache, gzipped=zipped)
         elif path.startswith('/assets/'):
             self.send(404, 'not found', 'text/plain')
         else:
@@ -117,4 +130,6 @@ if __name__ == '__main__':
     if notify.enabled():
         notify.watcher = notify.Watcher(cluster.ids, cluster.owner)
         notify.watcher.start()
+    # the agents' summaries are slow to answer (cluster.summary keeps them): asked once now, the first page is quick
+    threading.Thread(target=lambda: cluster.summaries(cluster.ids()), daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0', PORT), Handler).serve_forever()

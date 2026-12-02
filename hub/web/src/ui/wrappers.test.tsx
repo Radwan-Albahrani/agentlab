@@ -6,7 +6,6 @@ import { Button } from './Button';
 import { Search, type SearchEntry } from './Search';
 import { ChipFilter, Disclosure, Fold, FoldPanel, FoldTrigger, InfoTip, RadioCards, Segments, Switch } from './controls';
 import { ConfirmDialog, Dialog } from './Dialog';
-import { Expandable } from './Expandable';
 import { Feed } from './Feed';
 import { Field, SearchInput, TextArea, TextInput } from './inputs';
 import { ScrollRegion, Tiles } from './layout';
@@ -708,21 +707,6 @@ describe('folding', () => {
     const trigger = screen.getByRole('button', { name: /You → Leafy/ });
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText('The full message')).toBeTruthy();
-  });
-
-  it('an expandable keeps its aside outside the trigger', async () => {
-    const user = userEvent.setup();
-    render(
-      <Expandable summary="Case with Sara" aside={<Button label="Archive" small />}>
-        The thread
-      </Expandable>,
-    );
-    const trigger = screen.getByRole('button', { name: /Case with Sara/ });
-    const aside = screen.getByRole('button', { name: 'Archive' });
-    expect(trigger.contains(aside)).toBe(false);
-    await user.click(trigger);
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByText('The thread')).toBeTruthy();
   });
 
   it('a fold opens from its trigger, its panel sitting apart', async () => {

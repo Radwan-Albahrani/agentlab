@@ -1,6 +1,7 @@
 """Each screen's JSON; hidden or out-of-scope things are left out here, never sent to the browser."""
 
 import os
+import re
 import time
 from typing import Literal
 
@@ -138,6 +139,58 @@ def overview() -> Json:
     return out
 
 
+SEARCH_EACH = 6  # results of each kind per companion
+
+
+def search(q: str) -> Json:
+    """What the site search finds besides pages: the viewer's own companions' cases and tasks (title or who asked),
+    the people who asked, and pull requests (number or title). Each with where it opens."""
+    words = q.strip()
+    found: list[Json] = []
+    if len(words) < 2:
+        return {'results': found}
+    for name, profile in cluster.companions().items():
+        if not (scope.shown_companion(name) and scope.current().owns_companion(name)):
+            continue
+        base, display = f'/agents/{profile}/{name}', cluster.display_name(name)
+        for t in store.companions.find(name, words, SEARCH_EACH):
+            kind = 'Task' if (t.get('party') or 'owner') == 'owner' else 'Case'
+            found.append(
+                {
+                    'kind': kind,
+                    'label': t['title'],
+                    'hint': f'{t.get("requester") or "You"} · {display}',
+                    'to': f'{base}/cases/{t["id"]}',
+                }
+            )
+        people = store.companions.tasks(name, 'all', 'any', None, 0, 0)['counts']['who']
+        for who in [w for w in people if w['name'] and words.lower() in w['name'].lower()][:SEARCH_EACH]:
+            found.append(
+                {
+                    'kind': 'Person',
+                    'label': who['name'],
+                    'hint': f'{who["count"]} asked · {display}',
+                    'to': f'{base}#history',
+                }
+            )
+        number = words.lstrip('#')
+        pulls = [
+            p
+            for p in store.companions.companion(name).get('pulls') or []
+            if (number.isdigit() and str(p.get('number')) == number) or words.lower() in (p.get('title') or '').lower()
+        ]
+        for p in pulls[:SEARCH_EACH]:
+            found.append(
+                {
+                    'kind': 'Pull request',
+                    'label': f'#{p["number"]} {p.get("title") or ""}',
+                    'hint': display,
+                    'to': f'{base}/pulls?pr={p["number"]}',
+                }
+            )
+    return {'results': found}
+
+
 def chat_link(p: str) -> str:
     """Chat opens the T3 app (your newest chat) for your own agent; the web page otherwise or before any chat."""
     return (scope.current().owns(p) and notify.newest_chat_link(p)) or cluster.links(p)['chat']
@@ -271,7 +324,7 @@ def agent(host: str, prof: str) -> Json:
                 'app': c['app'],
                 'apps': c['apps'],
                 'state': c['state'],
-                'tasks': len(c['tasks']),
+                'tasks': c['task_count'],  # all of them, not the window
                 'working': sum(1 for t in c['tasks'] if t['status'] == 'working'),
                 'waiting': needs.waiting(c),
             }
@@ -305,10 +358,31 @@ def _case_item(it: Json) -> Json:
     return out
 
 
-def _task_view(task: store.companions.Task, profile: str, poll_of: dict[str, str]) -> Json:
+def _channel_names(name: str) -> dict[str, str]:
+    """{channel id: its name} for the companion's chat app channels."""
+    return {c['id']: c['name'] for c in store.companions.channels(name) or []}
+
+
+SLACK_CHANNEL = re.compile(r'/archives/([A-Z0-9]+)/')
+
+
+def asked_in(source: str, names: dict[str, str]) -> str:
+    """Where someone asked, from the link to their message: '#ask-tech', 'a DM' or '' (unknown, or not Slack). An
+    errand's own thread is in your DM, so its place is only ever this."""
+    m = SLACK_CHANNEL.search(source)
+    if not m:
+        return ''
+    ch = m[1]
+    if ch.startswith('D'):
+        return 'a DM'
+    return f'#{names[ch]}' if ch in names else 'a channel' if ch.startswith('C') else 'a group DM'
+
+
+def _task_view(task: store.companions.Task, profile: str, poll_of: dict[str, str], names: dict[str, str]) -> Json:
     """A task card as the page shows it: times as epochs, its T3 link, who and where, its ledger and route."""
     t: Json = {
         **task,
+        'where': asked_in(task.get('source') or '', names),
         'startedAt': epoch(task.get('started')),
         'endedAt': epoch(task.get('ended')) or None,
         'resumesAt': float(task['resumes_at']) if task.get('resumes_at') else None,
@@ -336,10 +410,10 @@ def companion_cases(name: str, show: str, limit: int) -> Json:
     its database."""
     f: store.companions.CaseShow = 'you' if show == 'you' else 'open' if show == 'open' else 'all'
     page = store.companions.cases(name, f, limit)
-    profile = cluster.companions().get(name, '')
+    profile, names = cluster.companions().get(name, ''), _channel_names(name)
     cases = []
     for case in page['cases']:
-        view = _task_view(case, profile, {})
+        view = _task_view(case, profile, {}, names)
         view['needsYou'] = view.pop('needs_you')  # the open and needs-you filters' own test, per case
         cases.append(view)
     return {'counts': page['counts'], 'total': page['total'], 'cases': cases}
@@ -352,8 +426,8 @@ def companion_tasks(name: str, kind: str, outcome: str, who: str, page: int, lim
     o = outcome if outcome in store.companions.TASK_OUTCOMES else 'any'
     asker = '' if who == 'me' else who[1:] if who.startswith('@') else None
     found = store.companions.tasks(name, k, o, asker, page, limit)
-    profile = cluster.companions().get(name, '')
-    tasks = [{**_task_view(t, profile, {}), 'brief': True} for t in found['tasks']]
+    profile, names = cluster.companions().get(name, ''), _channel_names(name)
+    tasks = [{**_task_view(t, profile, {}, names), 'brief': True} for t in found['tasks']]
     return {'counts': found['counts'], 'total': found['total'], 'page': found['page'], 'tasks': tasks}
 
 
@@ -363,7 +437,8 @@ def companion_task(name: str, task_id: str) -> Json:
     if found is None:
         raise LookupError(task_id)
     task, polls = found
-    return _task_view(task, cluster.companions().get(name, ''), {p['task']: p['id'] for p in polls})
+    polled = {p['task']: p['id'] for p in polls}
+    return _task_view(task, cluster.companions().get(name, ''), polled, _channel_names(name))
 
 
 LEDGER_SHOWN = 40  # the newest tasks the companion page carries whole (open ones always)
@@ -405,7 +480,8 @@ def companion(name: str) -> Json:
     c = store.companions.companion(name, detail=True)
     settings = store.companions.settings(name)
     poll_of = {p['task']: p['id'] for p in c['polls']}
-    tasks = [_task_view(t, c['profile'], poll_of) for t in c['tasks']]
+    names = _channel_names(name)
+    tasks = [_task_view(t, c['profile'], poll_of, names) for t in c['tasks']]
     tasks = [t if i < LEDGER_SHOWN or t['status'] in OPEN else _brief(t) for i, t in enumerate(tasks)]
     hb = c['heartbeat']
     mode = next(
