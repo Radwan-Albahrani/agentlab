@@ -4,6 +4,7 @@ still on ext4 grows live but shrinks offline (its agents stop for the minute it 
 (convert.py: a background copy, switched over while its agents are idle). btrfs lets the agents clone a worktree in
 place of checking one out (image/agent-git)."""
 
+import contextlib
 import functools
 import os
 import re
@@ -544,6 +545,17 @@ def nocow(folder: str) -> None:
         os.mkdir(p, 0o755)
         os.chown(p, AGENT_UID, AGENT_UID)
     run(['chattr', '+C', folder])
+
+
+def mount_fs(path: str, mounts: str = '/proc/self/mounts') -> str:
+    """The filesystem mounted at path as it is in use ('btrfs', 'ext4'), '' when nothing is."""
+    fs = ''
+    with contextlib.suppress(OSError), open(mounts) as f:
+        for line in f:  # the last mount at a path is the one in use
+            fields = line.split()
+            if len(fields) > 2 and fields[1] == path:
+                fs = fields[2]
+    return fs
 
 
 def usage(path: str) -> Usage | None:

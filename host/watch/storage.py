@@ -1,10 +1,11 @@
 """Disk usage, fill alerts and per-folder breakdown for the hub's Storage screen."""
 
+import glob
 import json
 import os
 import sys
 import time
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 import cluster
 
@@ -17,11 +18,13 @@ PACKAGE_PARENT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class Use(TypedDict):
-    """A disk's size, used and avail bytes."""
+    """A disk's size, used and avail bytes; a storage unit's also its filesystem, and when it became btrfs."""
 
     size: int
     used: int
     avail: int
+    fs: NotRequired[str]  # as mounted: 'btrfs', 'ext4', …
+    converted: NotRequired[float]  # its conversion to btrfs finished (agentctl's state file)
 
 
 class Row(TypedDict):
@@ -39,6 +42,35 @@ class Scan(TypedDict):
     units: dict[str, int]  # storage unit -> bytes used as the scan ended
 
 
+class Convert(TypedDict, total=False):
+    """A disk's ext4 -> btrfs conversion under way: cli/agentlab/convert.py's state file, plus whose it is."""
+
+    state: str  # starting | copying | waiting | switching | paused | blocked
+    at: float
+    why: str
+    data: int
+    started: float
+    copied: int
+    rate: int
+    eta: int
+    passes: int
+    fresh: bool
+    busy: list[str]
+    agents: list[str]  # the agents on the disk
+    owners: list[str]  # their owners' emails, lowercase
+    running: bool  # its job's unit is active
+
+
+class Image(TypedDict):
+    """A disk image in <data>/disks (cli/agentlab/diskimages.py lists them the same way)."""
+
+    person: str
+    real: int  # bytes on the host's disk (sparse: `ls` shows size)
+    size: int
+    changed: float
+    used: bool  # a configured agent's disk
+
+
 class Usage(TypedDict, total=False):
     """usage.json: check() writes all but scan, scan() writes scan."""
 
@@ -47,6 +79,8 @@ class Usage(TypedDict, total=False):
     people: dict[str, Use | None]  # owner email ->
     units: dict[str, Use | None]  # storage unit ->
     pool: Use | None
+    converts: dict[str, Convert]  # disk name -> (done ones left out)
+    images: list[Image]
     scan: Scan
 
 
@@ -105,16 +139,29 @@ def _alert(state: store.State, key: str, label: str, use: Use) -> None:
 def check(state: store.State) -> None:
     units: dict[str, Use | None] = {}  # path -> usage (None while unmounted)
     agent_list = agents()
+    st = cluster.load().get('storage') or cluster.Storage()
+    per_person = st.get('mode') == 'per-person'
     for a in agent_list:
         unit = a.get('storage_unit') or ''
         if unit and unit not in units:
-            units[unit] = usage(unit)
+            units[unit] = use = usage(unit)
+            if use:
+                use.update(kind(unit, os.path.basename(unit) if per_person else 'pool'))
     disks = {a['id']: units[a['storage_unit']] if a.get('storage_unit') else host_usage(a['path']) for a in agent_list}
-    per_person = (cluster.load().get('storage') or cluster.Storage()).get('mode') == 'per-person'
     people = {a['owner'].lower(): disks[a['id']] for a in agent_list if a.get('owner')} if per_person else {}
     pool = host_usage(DATA) if per_person or not units else next(iter(units.values()))
     snapshot: Usage = store.load('usage.json', {})
-    snapshot.update({'at': time.time(), 'disks': disks, 'people': people, 'units': units, 'pool': pool})
+    snapshot.update(
+        {
+            'at': time.time(),
+            'disks': disks,
+            'people': people,
+            'units': units,
+            'pool': pool,
+            'converts': converts(agent_list),
+            'images': images(agent_list, per_person, st.get('pool_image', '')),
+        }
+    )
     store.dump('usage.json', snapshot)
     unmounted = sorted(u for u, use in units.items() if use is None)
     if unmounted and state.get('unmounted') != unmounted:
@@ -128,6 +175,72 @@ def check(state: store.State) -> None:
     scanned = scan.get('at', 0) if scan else 0
     if time.time() - scanned > SCAN_EVERY_S or cleaned_since(scanned):
         start_scan()
+
+
+MOUNTS = '/proc/self/mounts'
+
+
+def images(agent_list: list[cluster.Agent], per_person: bool, pool_image: str) -> list[Image]:
+    names = {os.path.basename(a.get('storage_unit') or '') for a in agent_list} if per_person else set()
+    out: list[Image] = []
+    for path in sorted(glob.glob(f'{DATA}/disks/*.img')):
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        name = os.path.basename(path).removesuffix('.img')
+        used = name in names if per_person else os.path.abspath(path) == os.path.abspath(pool_image or '/')
+        out.append(
+            {'person': name, 'real': st.st_blocks * 512, 'size': st.st_size, 'changed': st.st_mtime, 'used': used}
+        )
+    return out
+
+
+class Kind(TypedDict, total=False):
+    fs: str
+    converted: float
+
+
+def kind(mount: str, disk: str) -> Kind:
+    """{fs: as mounted at `mount`, converted: when its btrfs conversion finished}, what is known of each."""
+    out: Kind = {}
+    try:
+        with open(MOUNTS) as f:
+            for line in f:  # the last mount at a path is the one in use
+                fields = line.split()
+                if len(fields) > 2 and fields[1] == mount:
+                    out['fs'] = fields[2]
+    except OSError:
+        pass
+    try:
+        with open(f'{DATA}/state/convert-{disk}.json') as f:
+            done = json.load(f)
+        if isinstance(done, dict) and done.get('state') == 'done' and out.get('fs') == 'btrfs':
+            out['converted'] = float(done.get('at') or 0)
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def converts(agent_list: list[cluster.Agent]) -> dict[str, Convert]:
+    """Each disk's conversion under way, from agentctl's state files: 'pool' holds every agent, a person's disk (its
+    mount <data>/people/<name>) theirs."""
+    out: dict[str, Convert] = {}
+    for file in sorted(glob.glob(f'{DATA}/state/convert-*.json')):
+        name = os.path.basename(file).removeprefix('convert-').removesuffix('.json')
+        try:
+            with open(file) as f:
+                got: Convert = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(got, dict) or got.get('state') in (None, 'done'):
+            continue
+        on = [a for a in agent_list if name == 'pool' or os.path.basename(a.get('storage_unit') or '') == name]
+        got['agents'] = [a['id'] for a in on]
+        got['owners'] = sorted({a['owner'].lower() for a in on if a.get('owner')})
+        got['running'] = host.unit_active(f'agentlab-convert-{name}')
+        out[name] = got
+    return out
 
 
 def cleaned_since(at: float) -> bool:

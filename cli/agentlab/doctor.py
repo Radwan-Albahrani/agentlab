@@ -12,7 +12,21 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 
-from . import cloudflare, config, coolify, deploy, disks, health, preflight, render, template, update, wslhost
+from . import (
+    cloudflare,
+    config,
+    convert,
+    coolify,
+    deploy,
+    diskimages,
+    disks,
+    health,
+    preflight,
+    render,
+    template,
+    update,
+    wslhost,
+)
 from .config import Cluster, CompanionCfg
 from .health import Check, Checks
 from .util import LOCK, is_root, lock_holder, run, size_bytes
@@ -157,13 +171,29 @@ def storage(cfg: Cluster, c: Checks) -> None:
         'lower [storage] pool_size / person_size, or free space on the host',
         'warning',
     )
+    images = {i['path']: i for i in diskimages.listing(cfg)}
     for u in units:
+        i = images.get(u['image'])  # sparse: `ls` shows what it can hold, not what it takes
         c.add(
             f'storage-{u["name"]}',
             os.path.ismount(u['mount']),
-            f'{u["name"]} disk mounted at {u["mount"]}',
+            f'{u["name"]} disk mounted at {u["mount"]}'
+            + (f' ({diskimages.gib(i["real"])} on disk of {diskimages.gib(i["size"])})' if i else ''),
             'agentctl apply',
         )
+    for i in diskimages.orphans(cfg):
+        c.add(
+            f'storage-unused-{i["person"]}',
+            False,
+            f'{i["path"]}: not used by any agent ({diskimages.gib(i["real"])} on disk, last changed '
+            f'{diskimages.day(i["changed"])})',
+            f'archive or remove it ({diskimages.remove_command(i["person"])} [--archive]); '
+            'agentlab never deletes a disk itself',
+            'warning',
+        )
+    for disk, (moving, text) in convert.lines(cfg).items():
+        fix = 'sudo agentctl update' if 'Waiting for' in text else 'sudo agentctl apply'
+        c.add(f'convert-{disk}', moving, f'{disk} disk: {text}', fix, 'warning')
 
 
 def docker(cfg: Cluster, c: Checks) -> bool:

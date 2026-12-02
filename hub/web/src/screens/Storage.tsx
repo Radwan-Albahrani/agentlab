@@ -1,8 +1,19 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ReactNode } from 'react';
 import { useStorage } from '../api/queries';
-import type { DiskScan, Event, PersonDisk, Pool, ProfileUsage, Reconcile, Storage as Data } from '../api/types';
+import type {
+  Convert,
+  DiskImage,
+  DiskScan,
+  Event,
+  PersonDisk,
+  Pool,
+  ProfileUsage,
+  Reconcile,
+  Storage as Data,
+} from '../api/types';
 import { Screen } from '../app/Screen';
+import { btrfsSummary, fsLine } from '../lib/convert';
 import { ago, gb, pct, plural, toneFor } from '../lib/format';
 import { colors, font, media, motion, radius, space, text } from '../theme/tokens.stylex';
 import { ActButton } from '../ui/actions';
@@ -14,9 +25,11 @@ import { Appear, Num, useTween } from '../ui/motion';
 import { Empty, EmptyCard, PageHead, Section } from '../ui/page';
 import { Ring } from '../ui/Ring';
 import { StackedBar } from '../ui/StackedBar';
+import { Conversions } from '../ui/ConvertProgress';
 import { Badge } from '../ui/status';
 import { Eyebrow } from '../ui/text';
 import { When } from '../ui/When';
+import { UnusedDisks } from './UnusedDisks';
 
 const ALERT_AT = 80; // matches the Needs you alert
 
@@ -139,6 +152,7 @@ const styles = stylex.create({
     paddingInline: space.xxl,
     minWidth: 0,
   },
+  fs: { fontSize: text.xs, color: colors.muted, overflowWrap: 'anywhere' },
   personHead: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0 },
   email: {
     fontFamily: font.mono,
@@ -258,6 +272,12 @@ export function Storage() {
 }
 
 const mounted = (p: PersonDisk): p is PersonDisk & Pool => !!p.size;
+// a person's disk name, as agentctl makes it (config.person)
+const slug = (email: string) =>
+  email
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 
 function StorageView({ d }: { d: Data }) {
   const shared = d.mode === 'shared';
@@ -278,7 +298,13 @@ function StorageView({ d }: { d: Data }) {
       <PageHead
         eyebrow={
           total
-            ? `${shared ? 'shared pool' : plural(disks.length, 'disk')} · ${pct(total.used, total.size).toFixed(0)}% used`
+            ? [
+                shared ? 'shared pool' : plural(disks.length, 'disk'),
+                `${pct(total.used, total.size).toFixed(0)}% used`,
+                btrfsSummary(shared ? [d.pool ?? {}] : d.people),
+              ]
+                .filter(Boolean)
+                .join(' · ')
             : shared
               ? 'shared pool'
               : 'a disk per person'
@@ -298,21 +324,47 @@ function StorageView({ d }: { d: Data }) {
               disk={total}
               title={d.pool ? 'Agents pool' : disks.length === 1 ? 'One disk' : `${disks.length} disks together`}
               side={cleanup}
+              fs={
+                d.pool
+                  ? fsLine(
+                      d.pool,
+                      d.converts?.find((c) => c.disk === 'pool'),
+                    )
+                  : null
+              }
             />
           ) : (
             cleanup
+          )}
+          {!!d.converts?.length && (
+            <Section
+              title="Converting to btrfs"
+              icon="disk"
+              sub="Copied in the background while the agents work; each disk switches over in seconds once its agents are idle."
+            >
+              <Conversions
+                list={d.converts}
+                retry={d.manage}
+                names={Object.fromEntries(d.people.map((p) => [slug(p.email), p.email]))}
+              />
+            </Section>
           )}
           {!shared && d.people.length > 0 && (
             <Section title="Disks" icon="disk" sub="One per person, shared by their agents.">
               <Tiles list min={300}>
                 {d.people.map((p, i) => (
                   <Appear key={p.email} i={i}>
-                    <PersonTile p={p} />
+                    <PersonTile
+                      p={p}
+                      convert={d.converts?.find((c) => c.disk === slug(p.email))}
+                      image={d.images?.find((i) => i.person === slug(p.email))}
+                    />
                   </Appear>
                 ))}
               </Tiles>
             </Section>
           )}
+          {d.manage && <UnusedDisks images={d.images ?? []} />}
           <Breakdown scan={d.scan} />
         </>
       ) : (
@@ -322,7 +374,11 @@ function StorageView({ d }: { d: Data }) {
         </>
       )}
       {d.manage && (
-        <FeedSection title="Cleanups and alerts" sub="Cleanups twice a day, plus any you start here." events={d.events} />
+        <FeedSection
+          title="Cleanups and alerts"
+          sub="Cleanups twice a day, plus any you start here, and each step of a disk's conversion."
+          events={d.events}
+        />
       )}
     </>
   );
@@ -360,7 +416,7 @@ function Gauge({ p }: { p: number }) {
   );
 }
 
-function Capacity({ disk, title, side }: { disk: Pool; title: string; side: ReactNode }) {
+function Capacity({ disk, title, side, fs }: { disk: Pool; title: string; side: ReactNode; fs?: string | null }) {
   const used = pct(disk.used, disk.size);
   return (
     <section {...stylex.props(styles.hero, !side && styles.heroSolo)} aria-label="Capacity">
@@ -373,6 +429,7 @@ function Capacity({ disk, title, side }: { disk: Pool; title: string; side: Reac
         </div>
         <div {...stylex.props(styles.used)}>
           {gb(disk.used)} used of {gb(disk.size, 0)}
+          {fs && ` · ${fs}`}
         </div>
         <div {...stylex.props(styles.bar)}>
           <span {...stylex.props(styles.barFill(Number(Math.min(100, used).toFixed(1))), FILL[toneFor(used)])} />
@@ -425,7 +482,8 @@ function Cleanup({ events }: { events: Event[] }) {
   );
 }
 
-function PersonTile({ p }: { p: PersonDisk }) {
+function PersonTile({ p, convert, image }: { p: PersonDisk; convert?: Convert; image?: DiskImage }) {
+  const fs = fsLine(p, convert);
   const used = mounted(p) ? pct(p.used, p.size) : 0;
   const tone = toneFor(used);
   return (
@@ -442,7 +500,14 @@ function PersonTile({ p }: { p: PersonDisk }) {
           </span>
         </div>
         {mounted(p) ? (
-          <Ring bare pct={used} label="Used" value={gb(p.used)} sub={`of ${gb(p.size, 0)} · ${gb(p.avail)} free`} />
+          <>
+            <Ring bare pct={used} label="Used" value={gb(p.used)} sub={`of ${gb(p.size, 0)} · ${gb(p.avail)} free`} />
+            {(fs || image) && (
+              <div {...stylex.props(styles.fs)} title="The disk's filesystem as mounted, and what its image file takes">
+                {[fs, image && `${gb(image.real)} on the server's disk`].filter(Boolean).join(' · ')}
+              </div>
+            )}
+          </>
         ) : (
           <div {...stylex.props(styles.missing)}>
             <Icon name="alert" size={18} />

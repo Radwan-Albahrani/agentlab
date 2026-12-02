@@ -34,6 +34,7 @@ class Applied(TypedDict):
 
     changed_files: list[str]
     companion_templates: dict[str, template.Result]
+    conversions: list[convert.Launch]  # the btrfs conversions launched, each with whether it came up
 
 
 class CompanionEntry(TypedDict):
@@ -382,8 +383,9 @@ def apply(
     folders(cfg, plan)
     if not dry and cfg.get('seed'):
         config.persist_seeds(cfg)
-    for u in disks.ensure(cfg, plan):
-        convert.start(cfg, u, plan)  # in the background: it stops nothing until its agents are idle
+    conversions = [  # in the background: it stops nothing until its agents are idle
+        launch for u in disks.ensure(cfg, plan) if (launch := convert.start(cfg, u, plan, config_path))
+    ]
     for a in cfg['agents']:
         agent_files(cfg, a, plan)
     core_files(cfg, plan)
@@ -425,4 +427,4 @@ def apply(
         say('  rendered files unchanged')
     if not dry and only is None:
         health.wait_ready(cfg)
-    return {'changed_files': changed, 'companion_templates': templates}
+    return {'changed_files': changed, 'companion_templates': templates, 'conversions': conversions}

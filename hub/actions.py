@@ -262,6 +262,36 @@ def storage(what: str) -> str:
     )
 
 
+def convert_retry(disk: str) -> str:
+    if not store.watch.alive():
+        raise ValueError(NO_WATCHER)
+    if disk not in (store.watch.usage().get('converts') or {}):
+        raise ValueError(f'No conversion of the {disk} disk to retry.')
+    store.jobs.submit('storage.convert', {'disk': disk}, scope.current().email)
+    return f'Starting the {disk} disk conversion again; the copy so far is kept.'
+
+
+DISK_JOBS = {
+    'peek': ('disk.peek', 'Looking inside; its folders show here in a minute.'),
+    'delete': ('disk.remove', 'Deleting the disk; the result shows under Recent activity.'),
+    'archive': ('disk.archive', 'Moving the disk into the archive folder; the result shows under Recent activity.'),
+}
+
+
+def disk_image(person: str, what: str) -> str:
+    """Look inside, delete or archive a disk image no agent uses (`agentctl disk peek | remove`, run by the host)."""
+    if not store.watch.alive():
+        raise ValueError(NO_WATCHER)
+    image = next((i for i in store.watch.usage().get('images') or [] if i.get('person') == person), None)
+    if image is None:
+        raise ValueError(f'No disk image {person}.')
+    if image.get('used'):
+        raise ValueError(f'The {person} disk is in use by an agent: only an unused disk can be opened or removed here.')
+    op, said = DISK_JOBS[what]
+    store.jobs.submit(op, {'disk': person}, scope.current().email)
+    return said
+
+
 def secret(what: str, b: Json) -> str:
     name = b.get('name', '')
     if what == 'save':

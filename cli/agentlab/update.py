@@ -7,11 +7,11 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Literal, NamedTuple, TypedDict, Unpack
 
-from . import apply, deploy, images, install, render, template
+from . import apply, convert, deploy, images, install, render, template
 from .config import AgentCfg, Cluster
 from .coolify import StackKind
 from .fsm import Machine
-from .util import REPO, Failed, Plan, load_json, need_root, run, say, stamp, write_json
+from .util import REPO, Failed, Plan, load_json, need_root, run, say, stamp, warn, write_json
 
 CHECK_EVERY_S = 300
 
@@ -41,6 +41,7 @@ class Record(TypedDict, total=False):
     agents_deferred: list[str]
     chats_resumed: dict[str, list[str]]
     companion_templates: dict[str, template.Result]
+    conversions: list[convert.Launch]  # error names those that did not start
 
 
 class Waited(NamedTuple):
@@ -214,11 +215,16 @@ def update(
         record(cfg, scheduled=scheduled, result='failed', error=str(e), commit=_safe_head())
         raise
     result: Outcome = 'deferred' if deferred else 'ok'
+    stuck = [c for c in applied.get('conversions', []) if not c['started']]
+    error = '; '.join(f'the {c["disk"]} disk conversion did not start: {c["why"]}' for c in stuck)
+    if error:
+        warn(error)
     return record(
         cfg,
         scheduled=scheduled,
         result=result,
-        error='',
+        error=error,
+        conversions=applied.get('conversions', []),
         commit_from=frm,
         commit=_safe_head(),
         agents_updated=updated,

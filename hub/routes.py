@@ -285,6 +285,16 @@ POST: list[Route] = [
     (r'/api/services/(restart|logs)', 'page.services', lambda m, b, host: actions.service(m[0], b)),
     (r'/api/config/deploy', 'page.config', lambda m, b, host: actions.config_deploy(b)),
     (r'/api/storage/(rescan|cleanup)', ('page.storage', 'storage.manage'), lambda m, b, host: actions.storage(m[0])),
+    (
+        r'/api/storage/convert/([a-z0-9-]+)/retry',
+        ('page.storage', 'storage.manage'),
+        lambda m, b, host: actions.convert_retry(m[0]),
+    ),
+    (
+        r'/api/storage/disk/([a-z0-9-]+)/(peek|delete|archive)',
+        ('page.storage', 'storage.manage'),
+        lambda m, b, host: actions.disk_image(m[0], m[1]),
+    ),
     (r'/api/secrets/(save|create|delete|restore)', 'page.secrets', lambda m, b, host: actions.secret(m[0], b)),
     (
         r'/api/notify/(test|mute|encrypt|minutes|enckey|key|unlink)',

@@ -12,6 +12,7 @@ import { hueTheme } from '../theme/hues';
 import { agent, colors, media, space, text } from '../theme/tokens.stylex';
 import { LinkButton } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { Conversions } from '../ui/ConvertProgress';
 import { Feed } from '../ui/Feed';
 import { Icon } from '../ui/Icon';
 import { Tiles } from '../ui/layout';
@@ -198,10 +199,19 @@ function Health({ stacks }: { stacks: NonNullable<Data['stacks']> }) {
 }
 
 function StatusView({ d, agents }: { d: Data; agents?: NowAgent[] }) {
+  const canSee = useCanSee();
   return (
     <>
       <PageHead title="Status" sub="How everything is doing." />
       {d.tiles && <Strip t={d.tiles} agents={agents} />}
+      {!!d.converts?.length && (
+        <Section
+          title="Converting to btrfs"
+          right={canSee('/storage') && <LinkButton label="Storage" icon="disk" variant="quiet" small to="/storage" />}
+        >
+          <Conversions list={d.converts} />
+        </Section>
+      )}
       {agents && agents.length > 0 && (
         <Section title="Your agents, now">
           <NowBoard agents={agents} />

@@ -240,6 +240,67 @@ class Watch(unittest.TestCase):
         self.assertEqual(set(usage['disks']), {'sara', 'omar'})
         self.assertIn('pool', usage)
 
+    def test_disk_conversions_reach_the_hub_with_whose_disk_it_is(self):
+        folder = f'{storage.DATA}/state'
+        os.makedirs(folder, exist_ok=True)
+        self.addCleanup(shutil.rmtree, folder, True)
+        progress = {'state': 'copying', 'at': 1, 'why': '', 'data': 9, 'started': 1, 'copied': 3, 'fresh': True}
+        for disk, p in (('sara-example-com', progress), ('omar-example-com', {**progress, 'state': 'done'})):
+            _write(f'{folder}/convert-{disk}.json', json.dumps(p))
+        _write(f'{folder}/convert-broken.json', '{')
+        agents = [
+            {'id': 'sara', 'owner': 'Sara@example.com', 'path': '/p/sara-example-com/sara', 'storage_unit': '/p/sara-example-com'},
+            {'id': 'omar', 'owner': 'omar@example.com', 'path': '/p/omar-example-com/omar', 'storage_unit': '/p/omar-example-com'},
+        ]  # fmt: skip
+        with mock.patch.object(storage.host, 'unit_active', return_value=True) as active:
+            got = storage.converts(agents)
+        self.assertEqual(list(got), ['sara-example-com'])  # a done one is left out, as is a file it can't read
+        self.assertEqual(
+            {k: got['sara-example-com'][k] for k in ('state', 'copied', 'agents', 'owners', 'running')},
+            {'state': 'copying', 'copied': 3, 'agents': ['sara'], 'owners': ['sara@example.com'], 'running': True},
+        )
+        active.assert_called_once_with('agentlab-convert-sara-example-com')
+        _write(f'{folder}/convert-pool.json', json.dumps(progress))
+        with mock.patch.object(storage.host, 'unit_active', return_value=False):
+            self.assertEqual(storage.converts(agents)['pool']['agents'], ['sara', 'omar'])  # the pool holds everyone
+
+    def test_each_disk_says_its_filesystem_and_when_it_became_btrfs(self):
+        folder = f'{storage.DATA}/state'
+        os.makedirs(folder, exist_ok=True)
+        self.addCleanup(shutil.rmtree, folder, True)
+        mounts = f'{folder}/mounts'
+        _write(
+            mounts,
+            '/dev/loop0 /p/sara-example-com ext4 rw 0 0\n/dev/loop1 /p/omar-example-com ext4 rw 0 0\n'
+            '/dev/loop2 /p/omar-example-com btrfs rw,compress=zstd:1 0 0\n/dev/loop3 /p/lina-example-com btrfs rw 0 0\n',
+        )
+        _write(f'{folder}/convert-omar-example-com.json', json.dumps({'state': 'done', 'at': 1764600000.0}))
+        _write(f'{folder}/convert-sara-example-com.json', json.dumps({'state': 'copying', 'at': 5}))
+        with mock.patch.object(storage, 'MOUNTS', mounts):
+            self.assertEqual(storage.kind('/p/sara-example-com', 'sara-example-com'), {'fs': 'ext4'})  # converting
+            self.assertEqual(  # the btrfs mount over the old one is what is in use
+                storage.kind('/p/omar-example-com', 'omar-example-com'), {'fs': 'btrfs', 'converted': 1764600000.0}
+            )
+            self.assertEqual(storage.kind('/p/lina-example-com', 'lina-example-com'), {'fs': 'btrfs'})  # made btrfs
+            self.assertEqual(storage.kind('/p/gone', 'gone'), {})
+
+    def test_disk_images_say_their_real_size_and_whether_an_agent_uses_them(self):
+        folder = f'{storage.DATA}/disks'
+        os.makedirs(folder, exist_ok=True)
+        self.addCleanup(shutil.rmtree, folder, True)
+        for name in ('sara-example-com', 'albaraa-netzero-sa'):
+            with open(f'{folder}/{name}.img', 'wb') as f:
+                f.truncate(10 << 30)  # sparse
+        agents = [
+            {'id': 'sara', 'owner': 'sara@example.com', 'path': '/p/s/sara', 'storage_unit': '/p/sara-example-com'}
+        ]
+        got = {i['person']: i for i in storage.images(agents, True, '')}
+        self.assertEqual((got['sara-example-com']['used'], got['albaraa-netzero-sa']['used']), (True, False))
+        self.assertEqual(got['albaraa-netzero-sa']['size'], 10 << 30)
+        self.assertLess(got['albaraa-netzero-sa']['real'], 1 << 20)  # what it takes on the host, not what ls shows
+        pooled = storage.images(agents, False, f'{folder}/sara-example-com.img')
+        self.assertEqual([i['used'] for i in pooled], [False, True])  # shared storage: only the pool image is in use
+
     def test_secret_fingerprints_cover_subfolders(self):
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(f'{d}/companions/helper')
@@ -805,7 +866,18 @@ class Jobs(unittest.TestCase):
             jobs.command('storage.set', {'person_size': 'auto', 'host_reserve': '15%'})[0],
             ['storage', 'set', '--person-size', 'auto', '--host-reserve', '15%'],
         )
+        self.assertEqual(
+            jobs.command('storage.convert', {'disk': 'sara-example-com'})[0],
+            ['storage', 'convert', 'sara-example-com', '--start'],
+        )
+        self.assertEqual(jobs.command('disk.remove', {'disk': 'a-b'})[0], ['disk', 'remove', 'a-b', '--yes'])
+        self.assertEqual(
+            jobs.command('disk.archive', {'disk': 'a-b'})[0], ['disk', 'remove', 'a-b', '--yes', '--archive']
+        )
+        self.assertEqual(jobs.command('disk.peek', {'disk': 'a-b'})[0], ['disk', 'peek', 'a-b'])
         for op, args in (
+            ('disk.remove', {'disk': '../etc'}),
+            ('storage.convert', {'disk': '--config=/x'}),
             ('agent.add', {'id': '--yes', 'email': 'a@b.co'}),
             ('agent.add', {'id': 'ok', 'email': '-x@b.co --config=/etc/passwd'}),
             ('agent.set', {'id': 'ok', 'memory': '--force'}),

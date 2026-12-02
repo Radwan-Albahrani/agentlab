@@ -8,12 +8,14 @@ import { Screen } from '../app/Screen';
 import { StackBlock } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
 import { CHANNEL_STATE, CHAT_APPS, statePill } from '../lib/companion';
+import { fsLine } from '../lib/convert';
 import { gb, gbFromMB, pct, plural } from '../lib/format';
 import { Devices } from './accounts/Devices';
 import { Nudges } from './accounts/Nudges';
 import { LinkButton } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { LinkList } from '../ui/chrome';
+import { ConvertProgress } from '../ui/ConvertProgress';
 import { Icon } from '../ui/Icon';
 import { Stack } from '../ui/layout';
 import { Callout, Empty, Hero, Section } from '../ui/page';
@@ -43,7 +45,7 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
     devices: own && <Devices agent={name} />,
     restarts: own && <Nudges agent={name} />,
     containers: d.containers && <Containers d={d} />,
-    resources: (!!d.agent.resources || !!d.disk) && <Resources d={d} />,
+    resources: (!!d.agent.resources || !!d.disk || !!d.convert) && <Resources d={d} />,
   };
   const opened = partOf(hash);
   const part = opened && parts[opened];
@@ -206,6 +208,7 @@ function Manage({ name, d, parts }: { name: string; d: AgentPage; parts: Record<
       detail: [
         r && `${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB memory`,
         d.disk && `${gb(d.disk.avail, 0)} disk free`,
+        fsLine(d.disk, d.convert),
       ]
         .filter(Boolean)
         .join(' · '),
@@ -264,9 +267,10 @@ function Resources({ d }: { d: AgentPage }) {
             label="Disk"
             pct={pct(d.disk.used, d.disk.size)}
             value={`${gb(d.disk.avail, 0)} free`}
-            sub={`${gb(d.disk.used)} of ${gb(d.disk.size, 0)} used`}
+            sub={`${gb(d.disk.used)} of ${gb(d.disk.size, 0)} used${!d.convert && d.disk.fs ? ` · ${fsLine(d.disk)}` : ''}`}
           />
         )}
+        {d.convert && <ConvertProgress c={d.convert} />}
       </Stack>
     </Section>
   );

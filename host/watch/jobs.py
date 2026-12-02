@@ -46,6 +46,7 @@ SIZE = re.compile(r'^\d+(\.\d+)?[kmgt]?b?$', re.IGNORECASE)
 RESERVE = re.compile(r'^(\d{1,2}%|\d+(\.\d+)?[kmgt]?b?)$', re.IGNORECASE)
 CPUS = re.compile(r'^\d{1,3}(\.\d{1,2})?$')
 JOB = re.compile(r'^\d{10}-[0-9a-f]{8}$')
+DISK = re.compile(r'^[a-z0-9][a-z0-9-]{0,99}$')  # a storage disk: 'pool' or an owner's slug (config.person)
 KEEP_JOBS = 40
 LOST_AFTER_S = 15  # a unit gone with no exit code
 RUN_AND_KEEP_EXIT = '"$@"; echo $? > "$0"'  # sh -c: run agentctl, then write its exit code to the file in $0
@@ -111,6 +112,20 @@ def command(op: str, args: JobArgs) -> tuple[list[str], str]:
         if not out:
             raise ValueError('nothing to change')
         return ['storage', 'set', *out], 'Change disk sizes'
+    if op in ('disk.peek', 'disk.remove', 'disk.archive'):
+        disk = str(args.get('disk', ''))
+        if not DISK.match(disk):
+            raise ValueError(f'no disk {disk!r}')
+        if op == 'disk.peek':
+            return ['disk', 'peek', disk], f'Look inside the unused {disk} disk'
+        if op == 'disk.archive':
+            return ['disk', 'remove', disk, '--yes', '--archive'], f'Archive the unused {disk} disk'
+        return ['disk', 'remove', disk, '--yes'], f'Delete the unused {disk} disk'
+    if op == 'storage.convert':
+        disk = str(args.get('disk', ''))
+        if not DISK.match(disk):
+            raise ValueError(f'no disk {disk!r}')
+        return ['storage', 'convert', disk, '--start'], f'Retry the {disk} disk conversion to btrfs'
     raise ValueError(f'unknown job {op!r}')
 
 

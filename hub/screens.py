@@ -119,6 +119,7 @@ def overview() -> Json:
                 'poolMB': cluster.pool_mb(),
             }
         out['tiles'] = tiles
+        out['converts'] = converts()
     if scope.shown('overview.needs'):
         out['needs'] = needs.needs(sums, comps, asking_chats())
     if scope.shown('overview.activity'):
@@ -334,6 +335,7 @@ def agent(host: str, prof: str) -> Json:
     if scope.shown('agent.containers'):
         out['containers'] = [domains.stack(sid, groups[sid]) for sid in sids]
     out['disk'] = store.watch.people().get(cluster.owner(prof)) if cluster.storage_mode() == 'per-person' else None
+    out['convert'] = next(iter(converts(prof)), None)
     out['owner'] = (cluster.agents().get(prof) or {}).get('owner', '')
     out['mine'] = scope.current().owns(prof)  # as the routes' own.{0} gate decides it
     return out
@@ -698,6 +700,33 @@ def my_disk() -> tuple[Json | None, str]:
     return (store.watch.usage().get('pool'), 'Server disk') if scope.shown('storage.manage') else (None, '')
 
 
+CONVERT_FIELDS = ('state', 'at', 'why', 'data', 'copied', 'rate', 'eta', 'passes', 'fresh', 'busy', 'agents', 'running')
+
+
+def disk_images() -> list[Json]:
+    """Every disk image (an admin's: it's ops) with its real size; an unused one with what a look inside found."""
+    out = []
+    for i in store.watch.usage().get('images') or []:
+        row = dict(i)
+        if not i.get('used'):
+            row['peek'] = store.watch.peek(i['person'])
+        out.append(row)
+    return out
+
+
+def converts(agent: str | None = None) -> list[Json]:
+    """The ext4 -> btrfs conversions under way that the viewer may see (an admin every disk: it's ops; a person their
+    own), or only the one holding `agent`."""
+    viewer, out = scope.current(), []
+    for disk, c in sorted((store.watch.usage().get('converts') or {}).items()):
+        if agent is not None and agent not in (c.get('agents') or []):
+            continue
+        if agent is None and not (viewer.admin or any(viewer.sees_person(o) for o in c.get('owners') or [])):
+            continue
+        out.append({'disk': disk, **{k: c[k] for k in CONVERT_FIELDS if k in c}})
+    return out
+
+
 def storage() -> Json:
     u = store.watch.usage()
     mode = cluster.storage_mode()
@@ -707,7 +736,9 @@ def storage() -> Json:
         'manage': scope.shown('storage.manage'),
         'pool': u.get('pool') if mode == 'shared' and scope.shown('storage.manage') else None,
         'people': people_disks() if mode == 'per-person' else [],
-        'events': store.watch.events({'cleanup', 'alert', 'scan', 'restart'}, 30)
+        'converts': converts(),
+        'images': disk_images() if scope.shown('storage.manage') else [],
+        'events': store.watch.events({'cleanup', 'alert', 'scan', 'restart', 'storage'}, 30)
         if scope.shown('storage.manage')
         else [],
     }

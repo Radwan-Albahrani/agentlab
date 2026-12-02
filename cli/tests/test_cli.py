@@ -7,6 +7,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -18,6 +19,7 @@ from sqlalchemy import Column, Integer, MetaData, Table, create_engine, insert, 
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from agentlab import agents as agents_cmd
 from agentlab import (
     apply,
     cloudflare,
@@ -25,6 +27,7 @@ from agentlab import (
     convert,
     coolify,
     deploy,
+    diskimages,
     disks,
     doctor,
     fsm,
@@ -2010,16 +2013,216 @@ class DiskSizes(unittest.TestCase):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         cfg, calls = {**self.per_person(), 'data': tmp}, []
         convert._save(cfg, 'sara', {'state': 'waiting', 'at': 0, 'why': '', 'data': 0, 'started': 0})
-        plan = mock.Mock()
-        with mock.patch.object(convert, 'run', side_effect=lambda cmd, **_: calls.append(cmd) or (3, 'inactive')):
-            convert.start(cfg, {'name': 'sara'}, plan)
-            plan.do.call_args.kwargs['fn']()
-        self.assertEqual(convert.progress(cfg, 'sara')['state'], 'paused')  # the job takes it from there
-        launch = calls[-1]
+        with (
+            mock.patch.object(convert, 'run', side_effect=lambda cmd, **_: calls.append(cmd) or (3, 'inactive')),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            convert.start(cfg, {'name': 'sara'}, util.Plan(False), '/etc/agentlab/cluster.toml', lambda s: None)
+            self.assertEqual(convert.progress(cfg, 'sara')['state'], 'paused')  # the job takes it from there
+        launch = next(c for c in calls if c[0] == 'systemd-run')
         self.assertEqual(launch[:3], ['systemd-run', '--unit', 'agentlab-convert-sara'])
         self.assertIn('IOSchedulingClass=idle', launch)
         self.assertIn('MemoryHigh=2G', launch)  # its cache capped: no writeback bursts that stall the agents
-        self.assertEqual(launch[-3:], ['storage', 'convert', 'sara'])
+        self.assertEqual(launch[-5:], ['--config', '/etc/agentlab/cluster.toml', 'storage', 'convert', 'sara'])
+
+    def launch(self, job=None, active=('active',), systemd_run=(0, ''), journal=''):
+        """apply's launch against a real state file: `job(cfg)` is what the job does by the first look (None: nothing
+        yet), `active` each answer of systemctl is-active (then the last again)."""
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        cfg, seen, answers = {**self.per_person(), 'data': tmp}, {}, list(active)
+
+        def run(cmd, check=True, **_):
+            if cmd[0] == 'systemd-run':
+                seen['at launch'] = convert.progress(cfg, 'sara')['state']  # the hub shows it from before the job
+                return systemd_run
+            if cmd[:2] == ['systemctl', 'is-active']:
+                return 0, answers.pop(0) if len(answers) > 1 else answers[0]
+            return (0, journal) if cmd[0] == 'journalctl' else (0, '')
+
+        def sleep(s):
+            if job and 'ran' not in seen:
+                seen['ran'] = job(cfg)
+
+        out = io.StringIO()
+        with (
+            mock.patch.object(convert, 'run', side_effect=run),
+            mock.patch.object(util.OUT, 'json', False),
+            contextlib.redirect_stdout(out),
+        ):
+            got = convert.launch(cfg, 'sara', '/etc/agentlab/cluster.toml', sleep)
+        with contextlib.suppress(OSError), open(f'{tmp}/hub/watch/events.jsonl') as f:
+            seen['feed'] = [(e['title'], e['detail'], e['ok']) for e in map(json.loads, f)]
+        return got, convert.progress(cfg, 'sara'), seen, out.getvalue()
+
+    def test_apply_says_whether_each_conversion_came_up(self):
+        def copying(cfg):
+            p = convert.progress(cfg, 'sara')
+            convert.move(cfg, 'sara', p, 'copying')
+
+        got, p, seen, said = self.launch(copying)
+        self.assertEqual((got['started'], p['state'], seen['at launch']), (True, 'copying', 'starting'))
+        self.assertIn("sara disk: conversion started: watch it on the hub's Storage page or `agentctl status`", said)
+        got, p, _, _ = self.launch()  # still getting ready after the wait, and its unit runs: started
+        self.assertEqual((got['started'], p['state']), (True, 'starting'))
+
+    def test_a_job_that_never_comes_up_is_an_error_with_its_reason_in_red_on_the_hub(self):
+        why = 'Traceback (most recent call last):\nModuleNotFoundError: No module named agentlab'
+        got, p, seen, _ = self.launch(active=('active', 'failed'), journal=why)
+        self.assertFalse(got['started'])
+        self.assertIn('ModuleNotFoundError: No module named agentlab', got['why'])
+        self.assertEqual((p['state'], p['why']), ('paused', f'the job did not start: {got["why"]}'))
+        ((title, detail, ok),) = seen['feed']
+        self.assertEqual((title, ok), ('sara disk: btrfs conversion paused', False))
+        self.assertIn('ModuleNotFoundError', detail)
+        got, p, _, _ = self.launch(systemd_run=(1, 'Failed to start transient service unit: Unit exists'))
+        self.assertIn('Failed to start transient service unit', got['why'])  # systemd-run's own refusal
+        self.assertEqual(p['state'], 'paused')
+
+    @unittest.skipUnless(os.geteuid() == 0, 'the job runs as root, as its unit does')
+    def test_the_units_command_comes_up_as_systemd_runs_it(self):
+        # the exact command apply hands systemd-run, run the way a unit runs it: no terminal, from /, a bare PATH
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        path = f'{tmp}/cluster.toml'
+        with open(path, 'w') as f:
+            f.write(BASE.replace('/srv/agentlab', tmp) + '\n[storage]\nmode = "per-person"\nperson_size = "1g"\n')
+        cfg = config.load(path)
+        convert._save(cfg, 'sara-example-com', {'state': 'starting', 'at': 0, 'why': '', 'data': 0, 'started': 0})
+        launched = []
+        with mock.patch.object(convert, 'run', side_effect=lambda cmd, **_: launched.append(cmd) or (0, 'inactive')):
+            convert.launch(cfg, 'sara-example-com', path, lambda s: None)
+        unit = next(c for c in launched if c[0] == 'systemd-run')
+        command = unit[unit.index(sys.executable) :]  # what follows the unit's properties
+        self.assertEqual(command[0], sys.executable)
+        convert._save(cfg, 'sara-example-com', {'state': 'starting', 'at': 0, 'why': '', 'data': 0, 'started': 0})
+        done = subprocess.run(
+            command, cwd='/', env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'PYTHONUNBUFFERED': '1'},
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+        self.assertEqual(done.returncode, 0, done.stderr)
+        # no images or mounts here: it waits for btrfs-progs, or pauses for want of the disk, but never sits silent
+        self.assertIn(convert.progress(cfg, 'sara-example-com')['state'], ('blocked', 'paused'))
+
+    def test_a_job_that_pauses_itself_at_once_says_why(self):
+        def no_room(cfg):
+            p = convert.progress(cfg, 'sara')
+            convert.move(cfg, 'sara', p, 'paused', 'the host needs room for a copy of 10 GiB and still its reserve')
+
+        got, p, _, _ = self.launch(no_room, active=('inactive',))
+        self.assertEqual((got['started'], got['why']), (False, p['why']))
+        self.assertIn('needs room for a copy', got['why'])
+
+    def test_a_copy_keeps_how_far_it_got_for_the_hub_and_status(self):
+        gib = 1 << 30
+        got = self.job(
+            progress=[
+                '  1,073,741,824  10%   50.00MB/s    0:03:00',
+                '  3,221,225,472  30%   51.00MB/s    0:02:00 (xfr#4, ir-chk=1000/5000)',
+                '  5,368,709,120  50%   51.20MB/s    0:01:40 (xfr#9, to-chk=1/20)',
+            ]
+        )
+        live = [s for s in got['saves'] if s['state'] == 'copying' and s.get('copied')]
+        self.assertEqual(len(live), 1)  # every PROGRESS_S (10 s), never at every watch
+        self.assertEqual(
+            {k: live[0][k] for k in ('copied', 'rate', 'eta', 'passes', 'fresh')},
+            {'copied': 5 * gib, 'rate': gib // 2, 'eta': 10, 'passes': 1, 'fresh': True},
+        )
+        self.assertEqual(convert.line(live[0], True), 'ext4 → btrfs · Copying 50% · 5 of 10 GB · ~1 min left')
+        self.assertEqual(got['state'], 'done')
+
+    def test_a_catch_up_pass_counts_and_the_wait_names_who_it_waits_for(self):
+        got = self.job(busy=(True, True, True))
+        waits = [s for s in got['saves'] if s['state'] == 'waiting' and s.get('busy')]
+        self.assertEqual(waits[0]['busy'], ['sara'])
+        self.assertEqual(
+            convert.line(waits[0], True),
+            'ext4 → btrfs · Copied · switches when its agents are idle (sara mid-turn)',
+        )
+        catch_up = [s for s in got['saves'] if s['state'] == 'copying' and s.get('passes') == 2]
+        self.assertTrue(catch_up)
+        self.assertFalse(catch_up[0]['fresh'])  # only what changed: no percentage to tell
+        self.assertEqual(convert.line(catch_up[0], True), 'ext4 → btrfs · Catching up (pass 2) · 0.0 GB so far')
+
+    def test_each_state_has_its_line_and_a_done_one_none(self):
+        p = {'at': 0, 'why': '', 'data': 0, 'started': 0}
+        lines = {
+            state: convert.line({**p, 'state': state, 'why': why}, True)
+            for state, why in (
+                ('starting', ''), ('switching', ''), ('paused', 'the copy ran too long'), ('blocked', 'btrfs-progs'),
+                ('done', ''),
+            )
+        }  # fmt: skip
+        self.assertEqual(
+            lines,
+            {
+                'starting': 'ext4 → btrfs · Starting',
+                'switching': 'ext4 → btrfs · Switching (back in seconds)',
+                'paused': 'ext4 → btrfs · Paused: the copy ran too long · sudo agentctl apply retries',
+                'blocked': 'ext4 → btrfs · Waiting for btrfs-progs · sudo agentctl update installs it',
+                'done': '',
+            },
+        )
+        self.assertEqual(
+            convert.line({**p, 'state': 'copying'}, False),
+            'ext4 → btrfs · Stopped (interrupted): the next agentctl apply resumes it',
+        )
+
+    def test_status_says_each_disks_filesystem_as_mounted_and_when_it_became_btrfs(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        with open(f'{tmp}/mounts', 'w') as f:
+            f.write(
+                '/dev/loop1 /p/omar ext4 rw 0 0\n/dev/loop2 /p/omar btrfs rw,compress=zstd:1 0 0\n/dev/loop3 /p/sara ext4 rw 0 0\n'
+            )
+        self.assertEqual(
+            [disks.mount_fs(p, f'{tmp}/mounts') for p in ('/p/omar', '/p/sara', '/p/x')], ['btrfs', 'ext4', '']
+        )
+        cfg = {**self.per_person(), 'data': tmp}
+        at = time.mktime((2026, 12, 1, 12, 0, 0, 0, 0, -1))
+        convert._save(cfg, 'omar-example-com', {'state': 'done', 'at': at, 'why': '', 'data': 0, 'started': 0})
+        omar = {'owner': 'omar@example.com', 'storage_unit': '/p/omar'}
+        with mock.patch.object(disks, 'mount_fs', return_value='btrfs'):
+            self.assertEqual(status_cmd._fs(cfg, omar), 'btrfs (converted 2026-12-01)')
+            self.assertEqual(status_cmd._fs(cfg, {**omar, 'owner': 'sara@example.com'}), 'btrfs')  # made btrfs
+        with mock.patch.object(disks, 'mount_fs', return_value='ext4'):
+            self.assertEqual(status_cmd._fs(cfg, omar), 'ext4')
+
+    def test_status_and_doctor_print_each_disks_conversion(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        cfg = {**self.per_person(), 'data': tmp}
+        p = {'state': 'copying', 'at': 0, 'why': '', 'data': 27 << 30, 'started': 0, 'copied': 11 << 30, 'eta': 360}
+        convert._save(cfg, 'sara-example-com', {**p, 'fresh': True, 'passes': 1})
+        convert._save(cfg, 'omar-example-com', {**p, 'state': 'paused', 'why': 'the copy ran too long'})
+        with (
+            mock.patch.object(disks, 'host_bytes', return_value=1000 << 30),
+            mock.patch.object(convert, 'run', return_value=(0, 'active')),
+        ):
+            self.assertEqual(
+                convert.lines(cfg),
+                {
+                    'sara-example-com': (True, 'ext4 → btrfs · Copying 40% · 11 of 27 GB · ~6 min left'),
+                    'omar-example-com': (
+                        False,
+                        'ext4 → btrfs · Paused: the copy ran too long · sudo agentctl apply retries',
+                    ),
+                },
+            )
+            checks = health.Checks()
+            with mock.patch.object(disks.os.path, 'ismount', return_value=True):
+                doctor.storage(cfg, checks)
+            out = io.StringIO()
+            with (
+                contextlib.redirect_stdout(out),
+                mock.patch.object(util.OUT, 'json', False),
+                mock.patch.object(status_cmd, 'is_root', return_value=True),
+                mock.patch.object(status_cmd, 'collect', return_value={'core': {}, 'agents': [], 'companions': []}),
+                mock.patch.object(status_cmd.update, 'last', return_value=None),
+                mock.patch.object(status_cmd.template, 'summary', return_value=[]),
+            ):
+                shown = status_cmd.show({**cfg, 'name': 'lab', 'domain': 'x', 'hub_domain': 'y'})
+        convert_checks = {c['id']: (c['severity'], c['message']) for c in checks.items if c['id'].startswith('convert')}
+        self.assertEqual(convert_checks['convert-sara-example-com'][0], 'ok')
+        self.assertEqual(convert_checks['convert-omar-example-com'][0], 'warning')
+        self.assertIn('  sara-example-com disk: ext4 → btrfs · Copying 40% · 11 of 27 GB · ~6 min left', out.getvalue())
+        self.assertIn('Paused: the copy ran too long', shown['conversions']['omar-example-com'])
 
     def test_the_conversion_moves_only_along_its_machine(self):
         p = {'state': 'done', 'at': 0, 'why': '', 'data': 0, 'started': 0}
@@ -2027,10 +2230,11 @@ class DiskSizes(unittest.TestCase):
             convert.move({'data': self.enterContext(tempfile.TemporaryDirectory())}, 'sara', p, 'copying')
 
     class Copy:
-        """A stand-in for a running rsync: done after `rounds` polls with `rc`."""
+        """A stand-in for a running rsync: done after `rounds` polls with `rc`, its --info=progress2 output `out`."""
 
-        def __init__(self, rc, rounds=0):
+        def __init__(self, rc, rounds=0, out=''):
             self.rc, self.rounds, self.killed, self.stderr = rc, rounds, False, None
+            self.stdout = io.StringIO(out, newline=None) if out else None  # \r ends a line, as with Popen's text mode
 
         def poll(self):
             if self.killed or self.rounds <= 0:
@@ -2059,13 +2263,15 @@ class DiskSizes(unittest.TestCase):
         staged=False,
         lacks=(),
         tmp=None,
+        progress=(),
     ):
         """The background job against real image files (their content names their filesystem) and a real state file;
         mounts, rsync, Docker and the agents' turns are not. `host_frees`: the host's free bytes at each check while
         the first copy runs; `busy`: each is-an-agent-busy answer (then idle); `locked`: how many switches find another
         agentctl change running; `state`/`staged`: a job that comes back to its progress and its copy so far (staged
         True: a btrfs copy, or a string: that image's content); `lacks`: commands not installed; `tmp`: an earlier
-        job's folder, to run it again."""
+        job's folder, to run it again; `progress`: the first copy's rsync progress lines, one per watch (then
+        'saves' holds every state file write)."""
         again = tmp is not None
         tmp = tmp or self.enterContext(tempfile.TemporaryDirectory())
         img, mnt = f'{tmp}/sara.img', f'{tmp}/mnt'
@@ -2093,9 +2299,19 @@ class DiskSizes(unittest.TestCase):
                 mounted.discard(cmd[-1])
             return 0, ''
 
+        lines = list(progress)
+
         def start(cmd):
             calls.append('rsync --delete' if '--delete' in cmd else 'rsync')
-            return self.Copy(next(rcs, 0), rounds=len(frees))
+            out = '\r'.join(lines)
+            lines.clear()  # the first copy's
+            return self.Copy(next(rcs, 0), rounds=max(len(frees), len(progress)), out=out)
+
+        saves, save = [], convert._save
+
+        def keep(cfg, disk, p):
+            saves.append(dict(p))
+            save(cfg, disk, p)
 
         checks = [0]
 
@@ -2129,13 +2345,14 @@ class DiskSizes(unittest.TestCase):
             mock.patch.object(disks, 'device', return_value='7:0'),
             mock.patch.object(disks, 'mounted_elsewhere', return_value=[]),
             mock.patch.object(disks, 'loop_device', return_value=None),
-            mock.patch.object(convert, '_busy', side_effect=lambda *a: next(answers, False)),
+            mock.patch.object(convert, '_busy', side_effect=lambda *a: ['sara'] if next(answers, False) else []),
+            mock.patch.object(convert, '_save', side_effect=keep),
             mock.patch.object(convert, '_lock', side_effect=lambda: contextlib.nullcontext(next(locks, True))),
             mock.patch.object(convert, 'CATCH_UP_S', 120),
             mock.patch.object(convert.shutil, 'which', side_effect=lambda t: None if t in lacks else f'/usr/bin/{t}'),
             mock.patch.object(convert, 'warn') as warned,
         ):
-            convert.job(cfg, 'sara', sleep=lambda s: None)
+            convert.job(cfg, 'sara', sleep=lambda s: time.sleep(0.01) if progress else None)  # the reader thread runs
         with open(f'{tmp}/hub/watch/events.jsonl') as f:
             feed = [(e['title'].removeprefix('sara disk'), e['detail'], e['ok']) for e in map(json.loads, f)]
         return {
@@ -2146,6 +2363,7 @@ class DiskSizes(unittest.TestCase):
             'state': convert.progress(cfg, 'sara')['state'],
             'feed': feed,
             'tmp': tmp,
+            'saves': saves,
         }
 
     SWITCH = ('stop', 'docker ps', 'systemctl', 'rsync --delete', 'umount', 'umount', 'fstab', 'mount', 'start')
@@ -2542,6 +2760,98 @@ class ConfigEdit(unittest.TestCase):
     def test_needs_a_terminal(self):
         with self.assertRaises(util.Needs):
             init.edit(self.path, isatty=False)
+
+
+class UnusedDisks(unittest.TestCase):
+    """`agentctl disk list | remove`: a person's disk outlives their last agent until someone removes it."""
+
+    def setUp(self):
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.cfg = resolve(storage__mode='per-person', storage__person_size='60g') | {'data': self.tmp}
+        os.makedirs(f'{self.tmp}/disks')
+        for name in ('sara-example-com', 'albaraa-netzero-sa'):
+            with open(f'{self.tmp}/disks/{name}.img', 'wb') as f:
+                f.truncate(60 << 30)  # sparse: 60 GiB to `ls`
+                f.write(b'x' * (1 << 20))  # 1 MiB really written
+        self.enterContext(mock.patch.object(diskimages, 'need_root'))
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def remove(self, name='albaraa-netzero-sa', mounted=False, attached=None, busy='', **kw):
+        calls = []
+
+        def run(cmd, check=True, **_):
+            calls.append(' '.join(cmd))
+            return (0, busy) if cmd[0] == 'fuser' and busy else (1, '')
+
+        with (
+            mock.patch.object(diskimages, 'run', side_effect=run),
+            mock.patch.object(diskimages.os.path, 'ismount', return_value=mounted),
+            mock.patch.object(disks, 'loop_device', return_value=attached),
+            mock.patch.object(disks, 'unmount', side_effect=lambda mnt, img: calls.append(f'unmount {mnt}')),
+        ):
+            diskimages.remove(self.cfg, name, **kw)
+        return calls
+
+    def feed(self):
+        with open(f'{self.tmp}/hub/watch/events.jsonl') as f:
+            return [(e['title'], e['ok']) for e in map(json.loads, f)]
+
+    def test_each_image_says_its_real_size_and_who_uses_it(self):
+        rows = {i['person']: i for i in diskimages.listing(self.cfg)}
+        self.assertEqual(rows['sara-example-com']['agents'], ['sara'])
+        self.assertEqual(rows['albaraa-netzero-sa']['agents'], [])  # nobody's: their last agent was removed
+        self.assertEqual(rows['albaraa-netzero-sa']['size'], 60 << 30)
+        self.assertLess(rows['albaraa-netzero-sa']['real'], 2 << 20)  # what it takes, not what `ls` says
+        self.assertEqual([i['person'] for i in diskimages.orphans(self.cfg)], ['albaraa-netzero-sa'])
+        checks = health.Checks()
+        with mock.patch.object(disks.os.path, 'ismount', return_value=True):
+            doctor.storage(self.cfg, checks)
+        (unused,) = [c for c in checks.items if c['id'].startswith('storage-unused')]
+        self.assertEqual(unused['severity'], 'warning')
+        self.assertIn('not used by any agent', unused['message'])
+        self.assertIn('sudo agentctl disk remove albaraa-netzero-sa', unused['fix'])
+        self.assertIn('agentlab never deletes a disk itself', unused['fix'])
+
+    def test_an_unused_disk_is_deleted_only_when_asked_and_free(self):
+        img = f'{self.tmp}/disks/albaraa-netzero-sa.img'
+        self.remove(dry=True)
+        with self.assertRaises(util.Needs):
+            self.remove()  # no --yes
+        self.assertTrue(os.path.exists(img))
+        with self.assertRaisesRegex(util.Failed, 'in use .pids 4242.'):
+            self.remove(mounted=True, busy='4242', yes=True)
+        with self.assertRaisesRegex(util.Failed, 'still attached to a loop device'):
+            self.remove(attached='/dev/loop7', yes=True)
+        self.assertTrue(os.path.exists(img))  # refused: nothing touched
+        self.assertEqual(self.feed()[-1], ('albaraa-netzero-sa disk not removed', False))
+        calls = self.remove(mounted=True, yes=True)  # left mounted by its last agent, nothing open on it
+        self.assertIn(f'unmount {self.tmp}/people/albaraa-netzero-sa', calls)
+        self.assertFalse(os.path.exists(img))
+        self.assertEqual(self.feed()[-1], ('albaraa-netzero-sa disk deleted', True))
+
+    def test_a_disk_in_use_is_never_removed(self):
+        with self.assertRaisesRegex(util.Failed, 'used by sara: remove those agents first'):
+            self.remove('sara-example-com', yes=True)
+        with self.assertRaisesRegex(util.Failed, 'no disk image'):
+            self.remove('nobody', yes=True)
+        self.assertTrue(os.path.exists(f'{self.tmp}/disks/sara-example-com.img'))
+
+    def test_archive_moves_it_instead(self):
+        self.remove(yes=True, archive=f'{self.tmp}/archive')
+        (kept,) = os.listdir(f'{self.tmp}/archive')
+        self.assertRegex(kept, r'^albaraa-netzero-sa-\d{8}-\d{6}\.img$')
+        self.assertFalse(os.path.exists(f'{self.tmp}/disks/albaraa-netzero-sa.img'))
+
+    def test_removing_a_persons_last_agent_says_their_disk_stays_and_how_to_remove_it(self):
+        sara = config.agent(self.cfg, 'sara')
+        (line,) = agents_cmd._person_disk(self.cfg, sara)
+        self.assertIn('keep the sara-example-com disk', line)
+        self.assertIn(
+            'sara@example.com has no other agent; remove it with `sudo agentctl disk remove sara-example-com`', line
+        )
+        two = self.cfg | {'agents': [*self.cfg['agents'], {**sara, 'id': 'sara2'}]}
+        (line,) = agents_cmd._person_disk(two, sara)
+        self.assertIn('used by their other agents (sara2)', line)
 
 
 class StatusOfCompanions(unittest.TestCase):

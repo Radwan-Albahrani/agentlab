@@ -43,6 +43,12 @@ def people() -> dict[str, Any]:
     return {k.lower(): v for k, v in (usage().get('people') or {}).items()}
 
 
+def peek(person: str) -> dict[str, Any] | None:
+    """What `agentctl disk peek` found inside an unused disk image, once asked."""
+    got = read_json(os.path.join(WATCH, 'peek', os.path.basename(person) + '.json'), None)
+    return got if isinstance(got, dict) else None
+
+
 def companion_container(name: str) -> str | None:
     for r in containers().get('items') or []:
         if r.get('stack') == f'agentlab-companion-{name}' or r['name'] == f'companion-{name}':

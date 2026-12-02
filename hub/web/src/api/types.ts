@@ -58,6 +58,8 @@ export interface Pool {
   size: number;
   used: number;
   avail: number;
+  fs?: string; // a storage disk's filesystem as mounted: 'btrfs', 'ext4', …
+  converted?: number; // when its conversion to btrfs finished
 }
 
 export interface NeedItem {
@@ -86,6 +88,7 @@ export interface Overview {
   activity?: Event[];
   stacks?: { at?: number; rows: Stack[] };
   reviews?: ReviewSummary[];
+  converts?: Convert[];
 }
 
 /** A companion's PR reviews at a glance (outcome names as in lib/pulls.ts). */
@@ -191,6 +194,7 @@ export interface AgentPage {
   }[];
   containers?: Stack[];
   disk?: Pool | null;
+  convert?: Convert | null; // its disk's conversion to btrfs, while one is under way
   owner: string;
   mine: boolean; // false when an admin views someone else's
 }
@@ -749,8 +753,37 @@ export interface Storage {
   manage: boolean; // may rescan and clean up
   pool?: Pool | null;
   people: PersonDisk[];
+  converts?: Convert[];
+  images?: DiskImage[]; // an admin's: every disk image in <data>/disks
   events: Event[];
   scan?: DiskScan;
+}
+
+/** A disk image file; one no agent uses is left by its person's last agent's removal (agentctl disk list). */
+export interface DiskImage {
+  person: string; // its name: the owner's email as a slug
+  real: number; // bytes it takes on the server's disk (sparse: less than size)
+  size: number;
+  changed: number;
+  used: boolean;
+  peek?: { at: number; fs: string; folders: { path: string; bytes: number }[] } | null; // what "Look inside" found
+}
+
+/** A disk's ext4 -> btrfs conversion under way (cli/agentlab/convert.py's state, via the host watcher). */
+export interface Convert {
+  disk: string; // 'pool', or the owner's slug
+  state: 'starting' | 'copying' | 'waiting' | 'switching' | 'paused' | 'blocked';
+  at: number;
+  why: string; // paused: what stopped it; blocked: the package it waits for
+  data: number; // bytes on the ext4 disk when the copy began
+  copied?: number; // bytes this pass so far
+  rate?: number; // bytes/s
+  eta?: number; // s left, 0 unknown
+  passes?: number; // 1 the bulk copy, more the catch-up passes
+  fresh?: boolean; // the pass began on an empty image: copied / data is how far it is
+  busy?: string[]; // while waiting: the agents mid-turn
+  agents?: string[];
+  running?: boolean; // its job runs
 }
 
 export interface Secret {

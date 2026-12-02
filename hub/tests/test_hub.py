@@ -622,6 +622,66 @@ class Screens(unittest.TestCase):
         )
         self.assertNotIn('Migrate billing', json.dumps(screens.now()))
 
+    def test_an_unused_disk_image_is_an_admins_to_look_into_and_remove(self) -> None:
+        path = os.path.join(store.watch.WATCH, 'usage.json')
+        kept = Path(path).read_text(encoding='utf-8')
+        self.addCleanup(Path(path).write_text, kept, encoding='utf-8')
+        self.addCleanup(scope.use, scope.ADMIN)
+        usage = json.loads(kept) | {'at': time.time()}
+        usage['images'] = [
+            {'person': 'sara-example-com', 'real': 20 * fixtures.GB, 'size': 60 * fixtures.GB, 'changed': 1, 'used': True},
+            {'person': 'albaraa-netzero-sa', 'real': 9 * fixtures.GB, 'size': 60 * fixtures.GB, 'changed': 1, 'used': False},
+        ]  # fmt: skip
+        Path(path).write_text(json.dumps(usage), encoding='utf-8')
+        scope.use(scope.of('admin@example.com', admin=True))
+        images = {i['person']: i for i in screens.storage()['images']}
+        self.assertIsNone(images['albaraa-netzero-sa']['peek'])  # not looked into yet
+        handler, groups = routes.resolve(routes.POST, '/api/storage/disk/sara-example-com/delete')
+        with self.assertRaisesRegex(ValueError, 'in use by an agent'):
+            handler(groups, {}, '')
+        handler, groups = routes.resolve(routes.POST, '/api/storage/disk/albaraa-netzero-sa/delete')
+        with mock.patch.object(store.jobs, 'submit') as submit:
+            self.assertIn('Deleting the disk', handler(groups, {}, ''))
+        submit.assert_called_once_with('disk.remove', {'disk': 'albaraa-netzero-sa'}, 'admin@example.com')
+        as_person('sara@example.com')
+        self.assertEqual(screens.storage()['images'], [])
+        with self.assertRaises(routes.ForbiddenError):
+            routes.resolve(routes.POST, '/api/storage/disk/albaraa-netzero-sa/delete')
+
+    def test_disk_conversions_show_to_admins_all_and_to_a_person_their_own(self) -> None:
+        path = os.path.join(store.watch.WATCH, 'usage.json')
+        kept = Path(path).read_text(encoding='utf-8')
+        self.addCleanup(Path(path).write_text, kept, encoding='utf-8')
+        self.addCleanup(scope.use, scope.ADMIN)
+        usage = json.loads(kept)
+        usage['converts'] = {
+            'admin-example-com': {
+                'state': 'copying', 'at': 1, 'why': '', 'data': 27 * fixtures.GB, 'copied': 11 * fixtures.GB,
+                'rate': 50 << 20, 'eta': 360, 'passes': 1, 'fresh': True, 'started': 1,
+                'agents': ['admin'], 'owners': ['admin@example.com'], 'running': True,
+            },
+            'sara-example-com': {
+                'state': 'paused', 'at': 1, 'why': 'the copy ran too long', 'data': 0, 'started': 1,
+                'agents': ['sara', 'lab'], 'owners': ['sara@example.com'], 'running': False,
+            },
+        }  # fmt: skip
+        Path(path).write_text(json.dumps(usage), encoding='utf-8')
+        scope.use(scope.of('admin@example.com', admin=True))
+        self.assertEqual([c['disk'] for c in screens.storage()['converts']], ['admin-example-com', 'sara-example-com'])
+        self.assertEqual([c['disk'] for c in screens.overview()['converts']], ['admin-example-com', 'sara-example-com'])
+        self.assertNotIn('owners', screens.storage()['converts'][0])  # who else is on a disk stays on the host
+        as_person('sara@example.com')
+        (mine,) = screens.storage()['converts']
+        self.assertEqual(
+            (mine['disk'], mine['state'], mine['why']), ('sara-example-com', 'paused', 'the copy ran too long')
+        )
+        self.assertEqual(screens.agent('', 'lab')['convert']['disk'], 'sara-example-com')  # the agent page's disk line
+        with self.assertRaises(routes.ForbiddenError):  # Retry is an admin's
+            routes.resolve(routes.POST, '/api/storage/convert/sara-example-com/retry')
+        scope.use(scope.of('admin@example.com', admin=True))
+        self.assertEqual(screens.agent('', 'admin')['convert']['copied'], 11 * fixtures.GB)
+        routes.resolve(routes.POST, '/api/storage/convert/sara-example-com/retry')
+
     def test_now_shows_only_the_viewers_own_agents_even_to_an_admin(self) -> None:
         scope.use(scope.of('admin@example.com', admin=True))
         try:
@@ -2025,8 +2085,9 @@ class Files(unittest.TestCase):
 
 GOLDEN = Path(HERE, 'golden_screens.json')
 ISO = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?')
-# fields added after the golden was taken, by where they sit: each pull's outcome, each case's open and needsYou
-ADDED = {'outcome': '.pulls.items', 'open': '.cases', 'needsYou': '.cases'}
+# fields added after the golden was taken, by where they sit: each pull's outcome, each case's open and needsYou, the
+# disk conversions (anywhere)
+ADDED = {'outcome': '.pulls.items', 'open': '.cases', 'needsYou': '.cases', 'converts': '', 'convert': ''}
 
 
 def _relative(value: Any, at: str = '') -> Any:

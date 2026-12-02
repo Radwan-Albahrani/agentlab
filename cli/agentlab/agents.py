@@ -1,9 +1,9 @@
 import os
 from typing import TypedDict
 
-from . import apply, cloudflare, config, deploy, disks, render, tomledit
+from . import apply, cloudflare, config, deploy, diskimages, disks, render, tomledit
 from .apply import Applied
-from .config import Cluster
+from .config import AgentCfg, Cluster
 from .util import Failed, Needs, Plan, need_root, say, warn, write_if_changed
 
 
@@ -131,6 +131,22 @@ def set_limits(
     return apply.apply(cfg, config_path)
 
 
+def _person_disk(cfg: Cluster, a: AgentCfg) -> list[str]:
+    """What becomes of the agent's per-person disk, which `agent remove` keeps: said, so nobody thinks it went."""
+    if cfg['storage']['mode'] != 'per-person':
+        return []
+    name = config.person(a['owner'])
+    img = f'{cfg["data"]}/disks/{name}.img'
+    others = [b['id'] for b in cfg['agents'] if b['id'] != a['id'] and config.person(b['owner']) == name]
+    if others:
+        return [f'keep the {name} disk {img}: used by their other agents ({", ".join(others)})']
+    real = f' ({os.stat(img).st_blocks * 512 / 2**30:.1f} GiB)' if os.path.exists(img) else ''
+    return [
+        f'keep the {name} disk {img}{real}: {a["owner"]} has no other agent; '
+        f'remove it with `{diskimages.remove_command(name)}`'
+    ]
+
+
 def remove(
     config_path: str, agent_id: str, keep_data: bool = False, yes: bool = False, dry: bool = False
 ) -> dict[str, list[str]]:
@@ -153,6 +169,7 @@ def remove(
         f'keep {a["path"]} ({size})'
         if keep_data
         else f'DELETE {a["path"]} ({size}): their home, workspace, T3 chats, all of it',
+        *_person_disk(cfg, a),
     ]
     for line in plan_text:
         say(f'  {line}')

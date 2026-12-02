@@ -17,6 +17,7 @@ from . import (
     companions,
     config,
     convert,
+    diskimages,
     doctor,
     images,
     init,
@@ -112,6 +113,18 @@ def parser() -> argparse.ArgumentParser:
         'convert', help='move an ext4 disk to btrfs (the background job apply starts; no need to run it)'
     )
     sc.add_argument('disk')
+    sc.add_argument('--start', action='store_true', help='start it as the background job, as apply does (a retry)')
+    dk = sub.add_parser('disk', help='the disk images, and those no agent uses').add_subparsers(
+        dest='action', required=True
+    )
+    dk.add_parser('list', help='every disk image: its real size, last change and who uses it')
+    dp = dk.add_parser('peek', help="an unused disk's top folders, through a read-only mount")
+    dp.add_argument('person')
+    dr = dk.add_parser('remove', help='delete (or --archive) a disk image no agent uses')
+    dr.add_argument('person')
+    dr.add_argument('--yes', action='store_true', help='confirm')
+    dr.add_argument('--dry-run', action='store_true')
+    dr.add_argument('--archive', nargs='?', const='', metavar='DIR', help='move it into DIR (default <data>/archive)')
     ad = ag.add_parser('adopt', help='mark an agent that already has AI sign-ins as onboarded')
     ad.add_argument('id')
     cf = sub.add_parser('cloudflare', help='Cloudflare tunnel, DNS and Access').add_subparsers(
@@ -167,7 +180,7 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-CHANGES = {'apply', 'agent', 'storage', 'companion', 'update', 'install', 'backup', 'cloudflare'}
+CHANGES = {'apply', 'agent', 'storage', 'disk', 'companion', 'update', 'install', 'backup', 'cloudflare'}
 LOCK_WAIT_S = 8 * 3600  # longer than any healthy change (an update waits up to [updates] wait_hours for idle agents)
 
 
@@ -216,6 +229,11 @@ def dispatch(args: argparse.Namespace) -> Result | None:
         return agents.add(args.config, args.id, args.email, args.dry_run, args.memory, args.cpus)
     if args.cmd == 'agent' and args.action == 'set':
         return agents.set_limits(args.config, args.id, args.memory, args.cpus, args.dry_run)
+    if args.cmd == 'storage' and args.action == 'convert' and args.start:
+        launched = convert.retry(config.load(args.config), args.disk, args.config)
+        if not launched['started']:
+            raise Failed(f'the {args.disk} disk conversion did not start: {launched["why"]}')
+        return dict(launched)
     if args.cmd == 'storage' and args.action == 'convert':
         convert.job(config.load(args.config), args.disk)
         return None
@@ -267,6 +285,13 @@ def dispatch(args: argparse.Namespace) -> Result | None:
     cfg = config.load(args.config)
     if args.cmd == 'doctor':
         return run_doctor(cfg)
+    if args.cmd == 'disk' and args.action == 'list':
+        return diskimages.show(cfg)
+    if args.cmd == 'disk' and args.action == 'peek':
+        return dict(diskimages.peek(cfg, args.person))
+    if args.cmd == 'disk':
+        archive = None if args.archive is None else args.archive or f'{cfg["data"]}/{diskimages.ARCHIVE}'
+        return dict(diskimages.remove(cfg, args.person, args.yes, args.dry_run, archive))
     if args.cmd == 'install':
         return install.install(cfg, args.config, args.only, args.skip_images)
     if args.cmd == 'apply':

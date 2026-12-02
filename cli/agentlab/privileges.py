@@ -63,7 +63,7 @@ def _backups_readable(args: argparse.Namespace) -> bool:
 def needs_root(args: argparse.Namespace) -> bool:
     """True when this command must run as root."""
     cmd, action = command(args)
-    if cmd in ('doctor', 'status', 'config') or (cmd, action) == ('agent', 'list'):
+    if cmd in ('doctor', 'status', 'config') or (cmd, action) in (('agent', 'list'), ('disk', 'list')):
         return False
     if (cmd, action) == ('backup', 'list'):
         return not _backups_readable(args)
