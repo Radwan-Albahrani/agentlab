@@ -1,0 +1,4 @@
+{
+  "npm install @ app": [1500, 1800, 1200],
+  "vitest run @ web": [2100]
+}

@@ -1,0 +1,10 @@
+{
+  "id": "1764710000-0a1b2c3d",
+  "op": "agent.remove",
+  "args": { "id": "old", "delete_data": true },
+  "by": "admin@example.com",
+  "queued": 1764709990.0,
+  "title": "Remove old and delete its files",
+  "state": "running",
+  "started": 1764710000.25
+}

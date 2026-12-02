@@ -1,0 +1,2 @@
+$ agentctl agent remove old --yes
+  stop agentlab-agent-old

@@ -1,0 +1,101 @@
+// What runs each host job. A job that runs agentctl follows its unit to the end; agentctl saying no is the job's answer
+// (failed at once with agentctl's reason), a run that never started or was lost is tried again.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { companionAgent } from '@agentlab/cluster';
+import { handle, type Handler } from '@agentlab/queue';
+import { UnrecoverableError, type Job } from 'bullmq';
+import type { Host } from '../context.ts';
+import { depsUpgrade, type DepsEnv } from '../deps/upgrade.ts';
+import { janitor } from '../janitor/janitor.ts';
+import { unitActive } from '../run.ts';
+import { applyFix } from '../watch/inventory.ts';
+import { backupJob, convertJob, depsJob, janitorJob, joinJob, manageJob, requestJob, updateJob } from './defs.ts';
+import { command } from './manage.ts';
+import { requestJobRun } from './requests.ts';
+import { agentctlRun, summary } from './units.ts';
+
+export interface WorkerEnv {
+  deps: DepsEnv;
+  pollMs?: number; // how often a run's unit is looked at
+  convertPollMs?: number;
+}
+
+// agentctl in its unit: its summary when it worked, an unrecoverable failure with agentctl's own words when not.
+async function agentctlJob(host: Host, job: Job, argv: string[], pollMs: number | undefined): Promise<string> {
+  const ended = await agentctlRun(host, job, argv, pollMs);
+  const ok = ended.code === 0;
+  const message = summary(ended.output, ok);
+  if (!ok) throw new UnrecoverableError(message || `agentctl exited ${ended.code}`);
+  return message;
+}
+
+// A conversion's state, from agentctl's file: done, still going, or stopped with why.
+function conversion(host: Host, disk: string): { state: string; why: string; progress: Record<string, unknown> } {
+  try {
+    const got = JSON.parse(readFileSync(join(host.paths.state, `convert-${disk}.json`), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+    return { state: text(got['state']), why: text(got['why']), progress: got };
+  } catch {
+    return { state: '', why: '', progress: {} };
+  }
+}
+
+export function handlers(host: Host, env: WorkerEnv): Handler[] {
+  const agentOf = (name: string): string => companionAgent(host.cluster(), name) ?? '-';
+  return [
+    handle(manageJob, async (data, job) => {
+      const [argv, title] = command(data.job, agentOf);
+      try {
+        const message = await agentctlJob(host, job, argv, env.pollMs);
+        host.store.event('agents', `${title} done`, message.slice(0, 300), true);
+        return { ok: true, message };
+      } catch (error) {
+        if (error instanceof UnrecoverableError || job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
+          host.store.event('agents', `${title} failed`, (error as Error).message.slice(0, 300), false);
+        }
+        throw error;
+      }
+    }),
+    // the hub's Retry of a conversion: agentctl starts its unit again, then this follows the state file to its end
+    handle(convertJob, async (data, job) => {
+      const before = conversion(host, data.disk);
+      if (before.state !== 'copying' && before.state !== 'waiting' && before.state !== 'switching') {
+        await agentctlJob(host, job, ['storage', 'convert', data.disk, '--start'], env.pollMs);
+      }
+      for (;;) {
+        const now = conversion(host, data.disk);
+        await job.updateProgress({ ...now.progress });
+        if (now.state === 'done') return { ok: true, message: `the ${data.disk} disk is btrfs now` };
+        if (now.state === 'blocked') throw new UnrecoverableError(now.why || 'a tool the conversion needs is missing');
+        if (now.state === 'paused' || !now.state) throw new Error(now.why || 'the conversion stopped');
+        // still under way, as long as its unit runs (a unit gone mid-copy leaves the state where it was)
+        if (now.state !== 'starting' && !(await unitActive(host.run, `agentlab-convert-${data.disk}`))) {
+          throw new Error(`the conversion's unit stopped while ${now.state}`);
+        }
+        await Bun.sleep(env.convertPollMs ?? 15_000);
+      }
+    }),
+    handle(updateJob, async (_data, job) => ({
+      ok: true,
+      message: await agentctlJob(host, job, ['update', '--scheduled'], env.pollMs),
+    })),
+    handle(backupJob, async (_data, job) => ({
+      ok: true,
+      message: await agentctlJob(host, job, ['backup', 'run'], env.pollMs),
+    })),
+    handle(requestJob, async (data, job) => {
+      const [ok, message] = await requestJobRun(host, job, data.agent, data.request, data.legacy);
+      return { ok, message };
+    }),
+    handle(janitorJob, async () => janitor(host)),
+    handle(depsJob, async () => depsUpgrade(host, env.deps)),
+    handle(joinJob, async (data) => {
+      await applyFix(host, data);
+      return { ok: true };
+    }),
+  ];
+}

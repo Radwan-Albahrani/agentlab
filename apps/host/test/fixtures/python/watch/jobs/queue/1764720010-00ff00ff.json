@@ -1,0 +1,7 @@
+{
+  "id": "1764720010-00ff00ff",
+  "op": "storage.set",
+  "args": { "person_size": "", "host_reserve": "15%" },
+  "by": "admin@example.com",
+  "queued": 1764720010.1
+}

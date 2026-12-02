@@ -1,0 +1,7 @@
+{
+  "id": "1764720000-ab12cd34",
+  "op": "agent.add",
+  "args": { "id": "lina", "email": "Lina@Example.com", "memory": "8g", "cpus": "2" },
+  "by": "admin@example.com",
+  "queued": 1764720000.512
+}

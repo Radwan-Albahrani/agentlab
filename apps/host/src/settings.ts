@@ -1,0 +1,59 @@
+// Where the host's files are and how often it looks; the cluster's data folder decides most of it.
+import { dirname, join } from 'node:path';
+
+export const CLUSTER_PATH = process.env['AGENTLAB_CLUSTER'] ?? '/srv/agentlab/rendered/cluster.json';
+export const RELEASE = join(import.meta.dir, '..', '..', '..'); // the release folder this runs from (the repo's tree)
+export const AGENTCTL = process.env['AGENTLAB_AGENTCTL'] ?? join(RELEASE, 'cli', 'agentctl');
+export const QUEUE_SOCKET = process.env['AGENTLAB_QUEUE'] ?? '/run/agentlab/queue.sock';
+// the release the dependency upgrade starts from (agentctl's `current` link)
+export const CURRENT_RELEASE = process.env['AGENTLAB_RELEASE'] ?? '/opt/agentlab/releases/current';
+// the registry of secret files and what to do when one changes (agentctl's, in @agentlab/cluster)
+export const SECRETS_MAP =
+  process.env['AGENTLAB_SECRETS_MAP'] ?? join(RELEASE, 'packages', 'cluster', 'src', 'secrets-map.json');
+
+export const ALERT_LEVELS = [80, 90, 95] as const; // % full
+export const REARM_BELOW = 5; // points below a level before it alerts again
+export const JANITOR_AT = 90; // % full: the cleanup runs now rather than at its next scheduled time
+export const SCAN_EVERY_S = 3 * 3600; // per-folder breakdown of what each agent stores
+export const SCAN_MIN_BYTES = 200_000_000; // smaller folders are left out of the breakdown
+export const SCAN_DEPTH = 4; // deep enough to name what fills a folder (home/.local/share/docker)
+
+export const CHECK_EVERY_MS = 30_000;
+export const REQUEST_POLL_MS = 1000;
+export const EVENTS_KEPT = 1000;
+export const LOG_TAIL_LINES = 400;
+export const JOB_LOG_TAIL = 64 * 1024;
+export const AGENT_UID = 1000;
+
+export interface Paths {
+  data: string;
+  watch: string; // the watcher's files, read through the host API
+  secrets: string;
+  rendered: string;
+  compose: string;
+  state: string; // agentctl's state files (conversions, deps)
+  disks: string;
+  companions: string;
+  throttle: string; // the throttle's learned peaks
+  socket: string; // the host API
+}
+
+export function pathsOf(data: string): Paths {
+  return {
+    data,
+    watch: join(data, 'hub', 'watch'),
+    secrets: join(data, 'secrets'),
+    rendered: join(data, 'rendered'),
+    compose: join(data, 'rendered', 'compose'),
+    state: join(data, 'state'),
+    disks: join(data, 'disks'),
+    companions: join(data, 'companions'),
+    throttle: join(data, 'hub', 'throttle'),
+    socket: join(data, 'hub', 'host.sock'),
+  };
+}
+
+// The data folder when cluster.json doesn't name one: the folder above rendered/.
+export function dataFallback(clusterPath = CLUSTER_PATH): string {
+  return dirname(dirname(clusterPath));
+}

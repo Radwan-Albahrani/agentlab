@@ -1,0 +1,7 @@
+{
+  "id": "1764720020-0badc0de",
+  "op": "agent.set",
+  "args": { "id": "omar", "memory": "--force" },
+  "by": "admin@example.com",
+  "queued": 1764720020.7
+}

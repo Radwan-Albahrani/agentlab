@@ -1,0 +1,13 @@
+{
+  "id": "1764700000-11112222",
+  "op": "disk.peek",
+  "args": { "disk": "old" },
+  "by": "admin@example.com",
+  "queued": 1764699990.0,
+  "title": "Look inside the unused old disk",
+  "state": "done",
+  "ok": true,
+  "message": "Done.",
+  "started": 1764700000.0,
+  "finished": 1764700042.0
+}

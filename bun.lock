@@ -47,6 +47,17 @@
     },
     "apps/host": {
       "name": "@agentlab/host",
+      "dependencies": {
+        "@agentlab/cluster": "workspace:*",
+        "@agentlab/contracts": "workspace:*",
+        "@agentlab/files": "workspace:*",
+        "@agentlab/log": "workspace:*",
+        "@agentlab/queue": "workspace:*",
+        "@agentlab/requests": "workspace:*",
+        "bullmq": "6.7.10",
+        "fastify": "5.12.8",
+        "zod": "4.6.7",
+      },
     },
     "apps/hub": {
       "name": "@agentlab/hub",
@@ -75,6 +86,7 @@
     "packages/contracts": {
       "name": "@agentlab/contracts",
       "dependencies": {
+        "@agentlab/cluster": "workspace:*",
         "@agentlab/docket": "workspace:*",
         "fastify": "5.12.8",
         "fastify-type-provider-zod": "7.0.0",

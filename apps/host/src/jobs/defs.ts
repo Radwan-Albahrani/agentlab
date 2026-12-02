@@ -1,0 +1,97 @@
+// The host queue's kinds of job. Three queues, for three kinds of concurrency: `host` runs the admin's changes one at a
+// time, oldest first (agentctl also takes one change at a time); `host-requests` answers agents' companion requests;
+// `host-chores` tidies, upgrades and fixes networks beside them.
+import { Manage } from '@agentlab/contracts/host';
+import { Request } from '@agentlab/requests';
+import { defineJob } from '@agentlab/queue';
+import { z } from 'zod';
+import { command } from './manage.ts';
+import { UnitRun } from './units.ts';
+
+export const HOST = 'host';
+export const REQUESTS = 'host-requests';
+export const CHORES = 'host-chores';
+export const QUEUES = [HOST, REQUESTS, CHORES] as const;
+export const CONCURRENCY: Record<(typeof QUEUES)[number], number> = { [HOST]: 1, [REQUESTS]: 2, [CHORES]: 2 };
+
+const run = UnitRun.optional(); // the agentctl run under way, while it lasts
+
+export const manageJob = defineJob({
+  queue: HOST,
+  name: 'manage',
+  schema: z.object({ job: Manage, by: z.string(), run }),
+  title: (d) => command(d.job)[1],
+  // agentctl's own refusal fails it at once (it says why); only a run that never started or was lost is tried again
+  options: { attempts: 4, backoff: { type: 'exponential', delay: 30_000 } },
+});
+
+export const convertJob = defineJob({
+  queue: HOST,
+  name: 'convert',
+  schema: z.object({ disk: z.string(), by: z.string(), run }),
+  title: (d) => `Convert the ${d.disk} disk to btrfs`,
+});
+
+export const updateJob = defineJob({
+  queue: HOST,
+  name: 'update',
+  schema: z.object({ run }),
+  title: () => 'Update agentlab',
+  // a failed update says why in its log; tomorrow's run is the next try, not a loop tonight
+  options: { attempts: 2, backoff: { type: 'fixed', delay: 600_000 } },
+});
+
+export const backupJob = defineJob({
+  queue: HOST,
+  name: 'backup',
+  schema: z.object({ run }),
+  title: () => 'Back up chats, companions and the config',
+  options: { attempts: 3, backoff: { type: 'exponential', delay: 300_000 } },
+});
+
+// An agent's companion request; a secret never gets here (written at intake), nor does its value.
+const NoSecret = Request.refine((r) => r.action !== 'secret', 'a secret request never enters a job');
+export const requestJob = defineJob({
+  queue: REQUESTS,
+  name: 'request',
+  schema: z.object({
+    agent: z.string(),
+    request: NoSecret,
+    legacy: z.string().optional(), // the old <action>~companion~<name> file's name: its result is answered in that form
+    run,
+  }),
+  title: (d) => `${d.agent}: ${d.request.action} ${d.request.companion}`,
+  options: { attempts: 5 },
+});
+
+export const janitorJob = defineJob({
+  queue: CHORES,
+  name: 'janitor',
+  schema: z.object({ why: z.string() }),
+  title: (d) => `Cleanup (${d.why})`,
+  options: { attempts: 3 },
+});
+
+export const depsJob = defineJob({
+  queue: CHORES,
+  name: 'deps-upgrade',
+  schema: z.object({}),
+  title: () => 'Upgrade dependencies',
+  // it bisects and holds back what fails by itself; a failure here is the machinery's, tried again tomorrow
+  options: { attempts: 2, backoff: { type: 'fixed', delay: 1_800_000 } },
+});
+
+export const joinJob = defineJob({
+  queue: CHORES,
+  name: 'join-networks',
+  schema: z.object({
+    container: z.string(),
+    service: z.string(),
+    connect: z.array(z.string()),
+    disconnect: z.array(z.string()),
+    agent: z.string(),
+  }),
+  title: (d) => (d.connect.length ? `Reconnect ${d.service} to agents` : `Isolate the ${d.agent} agent again`),
+});
+
+export const DEFS = [manageJob, convertJob, updateJob, backupJob, requestJob, janitorJob, depsJob, joinJob] as const;
