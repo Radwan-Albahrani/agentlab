@@ -15,8 +15,8 @@ agentctl doctor                         every check, each with its fix (root-onl
 agentctl install [--only STEP ...]      host setup: host/install/NN-*.sh, then the images
 agentctl apply [--dry-run] [--stack S] [--build]
 agentctl agent add <id> <email> | remove <id> [--keep-data] [--yes] | list
-agentctl companion create <agent> <name> [--display-name X] [--app slack|telegram]... | remove <agent|-> <name>
-agentctl companion connect|disconnect <agent> <name> <slack|telegram>
+agentctl companion create <agent> <name> [--display-name X] [--app slack|telegram|whatsapp]... | remove <agent|-> <name>
+agentctl companion connect|disconnect <agent> <name> <slack|telegram|whatsapp>
 agentctl cloudflare setup [--dry-run]
 agentctl backup run | list | restore <date> <agent> [--yes]
 agentctl images build [NAME ...] | pull [NAME ...]
@@ -34,14 +34,14 @@ with `result: {needs: "sudo", command}` instead of waiting on a prompt.
 | Module | What |
 |---|---|
 | `config.py` | validation and the resolved config (`cluster.json` is its public part) |
-| `render.py` | compose files, the edge's two-pass routing, the firewall rules |
+| `render.py` | compose files (a WhatsApp companion's with its GOWA bridge beside it), the edge's two-pass routing, the firewall rules |
 | `apply.py` | folders, storage, networks, rendering, images, deploys, companion seeding |
 | `deploy.py` / `coolify.py` | Compose or Coolify deploys, network joins |
 | `disks.py` | shared pool / per-person ext4 images (grow-only, never formats a filesystem) |
 | `cloudflare.py` | finding the account, zone and team from the token; tunnel, DNS, Access applications, the people policy |
 | `setup.py` | the guided setup: answers, the cluster.toml it writes, running the steps and pausing for a person |
 | `secret.py` | `secret set`: known secrets and where each lives |
-| `companions.py` | companions agents create and remove (`<data>/state/companions.json`) |
+| `companions.py` | companions agents create and remove (`<data>/state/companions.json`); taking WhatsApp off logs its device out and archives `<data>/whatsapp/<name>` |
 | `tomledit.py` | comment-preserving edits to cluster.toml |
 | `fsm.py` | the explicit state machines an agent's update step (`update.py`) and the HTTPS rollout (`cloudflare.py`) move through |
 

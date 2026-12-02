@@ -8,7 +8,7 @@ import sqlite3
 import time
 from typing import TypedDict
 
-from . import config, deploy
+from . import config, deploy, render
 from .config import Cluster
 from .util import AGENT_UID, Failed, Needs, Plan, need_root, say
 
@@ -94,6 +94,10 @@ def run(cfg: Cluster, config_path: str, today: datetime.date | None = None) -> D
     failed: list[str] = []
     sources = [(f'agents/{a["id"]}', t3_root(cfg, a['id'])) for a in cfg['agents']]
     sources += [(f'companions/{c["name"]}', f'{cfg["data"]}/companions/{c["name"]}') for c in cfg['companions']]
+    # a WhatsApp bridge's session: a restore keeps the phone linked
+    sources += [
+        (f'whatsapp/{c["name"]}', render.whatsapp_data(cfg, c)) for c in cfg['companions'] if 'whatsapp' in c['apps']
+    ]
     for name, base in sources:
         for rel in databases(base) if os.path.isdir(base) else []:
             try:

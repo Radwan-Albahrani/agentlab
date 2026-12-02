@@ -926,6 +926,64 @@ google_client_secret_file = "/s/secret"
         )
         stacks = render.stacks(cfg)
         self.assertEqual({'agentlab-companion-slacker', 'agentlab-companion-gram'} - set(stacks), set())
+        self.assertEqual([set(s['services']) for s in svcs.values()], [{'companion'}, {'companion'}])  # no bridge
+
+    def test_a_whatsapp_companion_runs_its_bridge_on_a_network_only_the_two_share(self):
+        cfg = resolve(BASE + '\n[[companions]]\nname = "leafy"\nagent = "sara"\napps = ["slack", "whatsapp"]\n')
+        doc = render.companion(cfg, cfg['companions'][0])
+        comp, bridge = doc['services']['companion'], doc['services']['whatsapp']
+        self.assertEqual(comp['networks'], {'agentlab-sara': {'aliases': ['companion-leafy']}, 'whatsapp': {}})
+        self.assertEqual(bridge['networks'], ['whatsapp'])  # not the agent's: the agent can never send as the owner
+        self.assertEqual(doc['networks']['whatsapp'], {})  # the stack's own, not external
+        self.assertNotIn('ports', bridge)
+        self.assertNotIn('labels', bridge)  # no Traefik route (stamped() adds only the render digest)
+        self.assertEqual(bridge['image'], render.GOWA)
+        self.assertRegex(render.GOWA, r':v9\.11\.0@sha256:[0-9a-f]{64}$')
+        self.assertEqual(
+            (bridge['user'], bridge['entrypoint'], bridge['command']), ('1000:1000', ['/app/whatsapp'], ['rest'])
+        )
+        self.assertEqual(
+            bridge['volumes'],
+            [
+                '/srv/agentlab/whatsapp/leafy:/app/storages',  # the session: outside the folder the hub mounts
+                '/srv/agentlab/secrets/companions/leafy/whatsapp-gowa.env:/app/.env:ro',
+            ],
+        )
+        env = bridge['environment']
+        self.assertEqual(env['WHATSAPP_WEBHOOK'], 'http://companion:8791/whatsapp')
+        self.assertEqual(
+            {
+                k: env[k]
+                for k in ('APP_UI_ENABLED', 'MCP_ENABLED', 'WHATSAPP_AUTO_MARK_READ', 'WHATSAPP_PRESENCE_PULSE_ENABLED')
+            },
+            dict.fromkeys(
+                ('APP_UI_ENABLED', 'MCP_ENABLED', 'WHATSAPP_AUTO_MARK_READ', 'WHATSAPP_PRESENCE_PULSE_ENABLED'), 'false'
+            ),
+        )
+        self.assertNotIn('APP_BASIC_AUTH', env)  # secrets only in the .env file, never in the compose file
+        self.assertNotIn('WHATSAPP_WEBHOOK_SECRET', env)
+        self.assertEqual(env['APP_OS'], 'leafy')
+        self.assertIn('whatsapp', yaml.dump(render.stamped(doc)))
+
+    def test_a_whatsapp_companions_bridge_keys_and_session_folder_are_made_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = resolve(
+                BASE.replace('data = "/srv/agentlab"', f'data = "{d}"')
+                + '\n[[companions]]\nname = "leafy"\nagent = "sara"\napps = ["whatsapp"]\n'
+            )
+            comp = cfg['companions'][0]
+            keys = f'{d}/secrets/companions/leafy/whatsapp-gowa.env'
+            with mock.patch('os.chown'), contextlib.redirect_stdout(io.StringIO()):
+                apply.whatsapp_files(cfg, comp, util.Plan(False))
+                with open(keys) as f:
+                    first = f.read()
+                apply.whatsapp_files(cfg, comp, util.Plan(False))
+            self.assertRegex(first, r'^APP_BASIC_AUTH=companion:[0-9a-f]{32}\nWHATSAPP_WEBHOOK_SECRET=[0-9a-f]{64}\n$')
+            with open(keys) as f:
+                self.assertEqual(f.read(), first)  # never overwritten
+            self.assertEqual(stat.S_IMODE(os.stat(keys).st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(os.stat(f'{d}/whatsapp/leafy').st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(os.stat(f'{d}/whatsapp').st_mode), 0o700)
 
     def test_go_literal(self):
         self.assertEqual(render.go_literal('a.b+c@x.io'), 'a\\.b\\+c@x\\.io')
@@ -1433,6 +1491,23 @@ class AgentCompanions(unittest.TestCase):
             self.companions.disconnect(self.path, 'sara', 'tg', 'slack')
         with self.assertRaisesRegex(util.Failed, 'not on telegram'):
             self.companions.disconnect(self.path, 'sara', 'tg', 'telegram')
+
+    def test_taking_whatsapp_off_logs_its_device_out_and_archives_the_session(self):
+        self.companions.create(self.path, 'sara', 'wa', 'Wa', ['slack', 'whatsapp'])
+        session = f'{self.tmp.name}/whatsapp/wa'
+        os.makedirs(session)
+        ran = []
+        with (
+            mock.patch('agentlab.companions.deploy.containers', return_value=['c1']),
+            mock.patch('agentlab.companions.run', side_effect=lambda cmd, check=True: ran.append(cmd) or (0, '')),
+        ):
+            self.companions.disconnect(self.path, 'sara', 'wa', 'whatsapp')
+        self.assertEqual(self.apps('wa'), ['slack'])
+        [cmd] = ran
+        self.assertEqual((cmd[:4], cmd[-1]), (['docker', 'exec', 'c1', 'sh'], 'wa'))
+        self.assertIn('http://127.0.0.1:3000/app/logout', cmd[5])
+        self.assertFalse(os.path.exists(session))
+        self.assertEqual(len(os.listdir(f'{self.tmp.name}/whatsapp/.removed')), 1)
 
     def test_connecting_a_companion_from_before_apps_rewrites_its_entry(self):
         os.makedirs(os.path.dirname(config.state_file(self.tmp.name)), exist_ok=True)

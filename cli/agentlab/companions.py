@@ -1,13 +1,14 @@
 """Companions: <data>/state/companions.json is the source of truth; cluster.toml [[companions]] only seeds it once."""
 
 import datetime
+import functools
 import os
 import shutil
 from collections.abc import Sequence
 
 from . import apply, config, deploy, names, render
-from .config import Cluster
-from .util import Failed, Needs, Plan, need_root, say, stamp
+from .config import Cluster, CompanionCfg
+from .util import Failed, Needs, Plan, need_root, run, say, stamp
 
 
 def create(
@@ -77,6 +78,8 @@ def _change_apps(config_path: str, agent_id: str, name: str, app: str, add: bool
     except ValueError as e:
         raise Failed(str(e)) from None
     config.persist_seeds(cfg)
+    if not add and app == 'whatsapp':
+        unlink_whatsapp(cfg, comp, Plan(False))
     state = config.load_state(cfg['data'])
     for entry in state['companions']:
         if entry.get('name') == name:
@@ -98,22 +101,45 @@ def remove(config_path: str, agent_id: str, name: str) -> dict[str, str]:
         raise Failed(f'{agent_id} has no companion {name}')
     config.persist_seeds(cfg)
     plan = Plan(False)
+    if 'whatsapp' in comp['apps']:
+        unlink_whatsapp(cfg, comp, plan)
     deploy.remove(cfg, f'agentlab-companion-{name}', plan)
     state = config.load_state(cfg['data'])
     state['companions'] = [e for e in state['companions'] if e.get('name') != name]
     config.save_state(cfg['data'], state)
-    src = f'{cfg["data"]}/companions/{name}'
+    _archive(f'{cfg["data"]}/companions', name, plan)
+    apply.apply(config.load(config_path), config_path, only=set())
+    say(f'companion {name} removed; its code stays in {render.companion_checkout(cfg, comp)}')
+    return {'companion': name, 'agent': agent_id}
+
+
+def _archive(folder: str, name: str, plan: Plan) -> None:
+    """Move <folder>/<name> to <folder>/.removed/<name>-<date>, kept like every removed companion's data."""
+    src = f'{folder}/{name}'
     if os.path.isdir(src):
-        base = f'{cfg["data"]}/companions/.removed/{name}-{datetime.date.today().isoformat()}'
+        base = f'{folder}/.removed/{name}-{datetime.date.today().isoformat()}'
         dest, n = base, 1
         while os.path.exists(dest):
             n += 1
             dest = f'{base}-{n}'
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         plan.do(f'archive {src} to {dest}', fn=lambda: shutil.move(src, dest))
-    apply.apply(config.load(config_path), config_path, only=set())
-    say(f'companion {name} removed; its code stays in {render.companion_checkout(cfg, comp)}')
-    return {'companion': name, 'agent': agent_id}
+
+
+# Run in its bridge: the password comes from the bridge's own .env, so it is never on a command line on the host.
+LOGOUT = (
+    'wget -qO- --header "Authorization: Basic $(sed -n "s/^APP_BASIC_AUTH=//p" /app/.env | tr -d "\\n" | base64)"'
+    ' --header "X-Device-Id: $1" http://127.0.0.1:3000/app/logout'
+)
+
+
+def unlink_whatsapp(cfg: Cluster, comp: CompanionCfg, plan: Plan) -> None:
+    """Taking WhatsApp off a companion: its bridge logs the device out (so the phone's Linked devices drops it; best
+    effort, the bridge may be down), then the session is archived next to removed companions' data."""
+    for cid in deploy.containers(cfg, f'agentlab-companion-{comp["name"]}', 'whatsapp'):
+        cmd = ['docker', 'exec', cid, 'sh', '-c', LOGOUT, 'logout', comp['name']]
+        plan.do(f'unlink {comp["name"]} from the WhatsApp account', fn=functools.partial(run, cmd, check=False))
+    _archive(os.path.dirname(render.whatsapp_data(cfg, comp)), comp['name'], plan)
 
 
 def owner_of(cfg: Cluster, name: str) -> str:

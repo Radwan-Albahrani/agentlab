@@ -211,6 +211,26 @@ def companion_files(cfg: Cluster, comp: CompanionCfg, plan: Plan) -> None:
             _secret_file(theirs, key, AGENT_UID)
 
         plan.do(f'create the bridge key shared by {name} and agent {a["id"]}', fn=make)
+    if 'whatsapp' in comp['apps']:
+        whatsapp_files(cfg, comp, plan)
+
+
+def whatsapp_files(cfg: Cluster, comp: CompanionCfg, plan: Plan) -> None:
+    """A WhatsApp companion's bridge: its session folder (the linked account's keys, root-only parent, never in the
+    folder the hub mounts) and its keys file, written once."""
+    session = render.whatsapp_data(cfg, comp)
+    if not os.path.isdir(session):
+        plan.do(f'create {session}', fn=functools.partial(_session_folder, session))
+    keys = render.whatsapp_secret(cfg, comp)
+    if not os.path.exists(keys):
+        text = f'APP_BASIC_AUTH=companion:{secrets.token_hex(16)}\nWHATSAPP_WEBHOOK_SECRET={secrets.token_hex(32)}\n'
+        plan.do(f"create {comp['name']}'s WhatsApp bridge keys", fn=lambda: _secret_file(keys, text, AGENT_UID))
+
+
+def _session_folder(path: str) -> None:
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    os.mkdir(path, 0o700)
+    os.chown(path, render.GOWA_UID, render.GOWA_UID)
 
 
 def companion_list(cfg: Cluster, a: AgentCfg) -> list[CompanionEntry]:
