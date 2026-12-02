@@ -3,6 +3,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./policy": "./src/policy.ts",
+    "./settings-rule": "./src/settings-rule.ts"
+  },
+  "dependencies": {
+    "@agentlab/files": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.6"
   }
 }
