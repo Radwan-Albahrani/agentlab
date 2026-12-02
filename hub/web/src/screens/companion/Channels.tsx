@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import { useCompanionSecrets } from '../../api/queries';
 import type { ChatAppId, Companion, CompanionApp } from '../../api/types';
-import { CHANNEL_STATE, CHAT_APPS, COMING_APP } from '../../lib/companion';
+import { CHANNEL_STATE, CHAT_APPS } from '../../lib/companion';
 import { ago } from '../../lib/format';
 import { colors, radius, space, text } from '../../theme/tokens.stylex';
 import { useAct } from '../../api/useAct';
@@ -13,7 +13,9 @@ import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
 import { Markdown } from '../../ui/Markdown';
 import { Section } from '../../ui/page';
+import { Qr } from '../../ui/Qr';
 import { Pill, Tag } from '../../ui/status';
+import { AddChannel, appsToAdd } from './AddChannel';
 import { type Secret, SecretList } from './Upkeep';
 
 const styles = stylex.create({
@@ -33,7 +35,7 @@ const styles = stylex.create({
   about: { color: colors.muted, fontSize: text.md },
   actions: { marginInlineStart: 'auto', display: 'flex', gap: space.sm },
   steps: { display: 'grid', gap: space.sm, fontSize: text.md },
-  soon: { opacity: 0.7 },
+  pairing: { display: 'flex', gap: space.lg, alignItems: 'center', flexWrap: 'wrap' },
 });
 
 // how each app is set up from here: the steps, then the secrets the companion needs (saved and applied at once)
@@ -52,66 +54,46 @@ const STEPS: Record<ChatAppId, (display: string) => string> = {
 };
 
 /** Where the companion lives: one card per channel, in the state the hub derived for it (set up, waiting for you,
- * connecting, live, down, paused), with what to do next; then the apps it isn't on yet, each with Add. */
+ * connecting, live, down, paused), with what to do next; then Add a channel, for the apps it isn't on yet. */
 export function Channels({ d }: { d: Companion }) {
   const secrets = useCompanionSecrets(d.name).data?.items ?? [];
   const [adding, setAdding] = useState<ChatAppId | null>(null);
-  const act = useAct();
-  const on = new Set(d.apps.map((a) => a.id));
+  const [sheet, setSheet] = useState(false);
+  // until agentctl has added it (about a minute), the app it was asked to add
+  const pending = adding && !d.apps.some((a) => a.id === adding) ? CHAT_APPS[adding] : null;
   return (
     <Section title="Channels" icon="chat" sub={`Where people reach ${d.display}. It answers in the app each message came from.`}>
       <div {...stylex.props(styles.grid)}>
         {d.apps.map((a) => (
           <ChannelCard key={a.id} d={d} a={a} secrets={secrets.filter((s) => s.group === a.id)} />
         ))}
-        {Object.values(CHAT_APPS)
-          .filter((app) => !on.has(app.id))
-          .map((app) => (
-            <section key={app.id} {...stylex.props(styles.card)} aria-label={app.name}>
-              <div {...stylex.props(styles.head)}>
-                <Icon name={app.icon} size={20} />
-                <span {...stylex.props(styles.name)}>{app.name}</span>
-                <Pill tone={adding === app.id ? 'info' : 'idle'} dot={adding === app.id}>
-                  {adding === app.id ? 'Adding…' : 'Not added'}
-                </Pill>
-                {adding !== app.id && (
-                  <span {...stylex.props(styles.actions)}>
-                    <Button
-                      label={`Add ${app.name}`}
-                      icon="plus"
-                      variant="primary"
-                      small
-                      onClick={() => {
-                        void act(
-                          `/api/companions/${d.name}/connect`,
-                          { app: app.id },
-                          {
-                            confirm: `Add ${app.name} to ${d.display}? It restarts with it (about a minute); then you set it up here.`,
-                          },
-                        ).then((ok) => {
-                          if (ok) setAdding(app.id);
-                        });
-                      }}
-                    />
-                  </span>
-                )}
-              </div>
-              <span {...stylex.props(styles.about)}>
-                {adding === app.id
-                  ? `${d.display} is restarting with ${app.name}; the setup steps appear here when it's back.`
-                  : app.about}
-              </span>
-            </section>
-          ))}
-        <section {...stylex.props(styles.card, styles.soon)} aria-label={COMING_APP.name}>
-          <div {...stylex.props(styles.head)}>
-            <Icon name="chat" size={20} />
-            <span {...stylex.props(styles.name)}>{COMING_APP.name}</span>
-            <Pill tone="idle">Coming</Pill>
-          </div>
-          <span {...stylex.props(styles.about)}>{COMING_APP.about}</span>
-        </section>
+        {pending && (
+          <section {...stylex.props(styles.card)} aria-label={pending.name}>
+            <div {...stylex.props(styles.head)}>
+              <Icon name={pending.icon} size={20} />
+              <span {...stylex.props(styles.name)}>{pending.name}</span>
+              <Pill tone="info" dot>
+                Adding…
+              </Pill>
+            </div>
+            <span {...stylex.props(styles.about)}>
+              {d.display} is restarting with {pending.name}; the setup steps appear here when it&apos;s back.
+            </span>
+          </section>
+        )}
+        {!pending && appsToAdd(d).length > 0 && (
+          <Inline>
+            <Button
+              label="Add a channel"
+              icon="plus"
+              onClick={() => {
+                setSheet(true);
+              }}
+            />
+          </Inline>
+        )}
       </div>
+      {sheet && <AddChannel d={d} open={sheet} onOpenChange={setSheet} onAdded={setAdding} />}
     </Section>
   );
 }
@@ -167,9 +149,15 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
         </div>
       )}
       {a.state === 'pairing' && (
-        <div {...stylex.props(styles.steps)}>
-          <span>Open your bot and press Start: until then {d.display} can't write to you there.</span>
-          {a.link && <LinkButton label="Open the bot" icon="arrow" small to={a.link} />}
+        <div {...stylex.props(styles.pairing)}>
+          {a.link && <Qr text={a.link} label={`${app.name} link to ${d.display}`} />}
+          <div {...stylex.props(styles.steps)}>
+            <span>
+              Open your bot and press <b>Start</b>: until then {d.display} can&apos;t write to you there. On a phone, scan the
+              code or open the link.
+            </span>
+            {a.link && <LinkButton label="Open the bot" icon="arrow" small to={a.link} />}
+          </div>
         </div>
       )}
       {(a.state === 'connecting' || a.state === 'down') && (
@@ -181,8 +169,9 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
           <Disclosure label="Its secrets">{secretList}</Disclosure>
         </>
       )}
-      {a.state === 'live' && d.apps.length > 1 && (
+      {a.state === 'live' && (
         <Inline>
+          <ActButton label="Send me a test" icon="send" small url={url('test')} body={{ app: a.id }} />
           {!a.home && (
             <ActButton
               label="Make home"

@@ -1,10 +1,12 @@
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import type { Companion, CompanionApp } from '../../api/types';
 import { Channels } from './Channels';
 
 vi.mock('../../api/queries', () => ({ useCompanionSecrets: () => ({ data: { items: [] } }) }));
 vi.mock('../../api/useAct', () => ({ useAct: () => () => Promise.resolve(true) }));
+vi.mock('../../ui/Qr', () => ({ Qr: ({ label }: { label: string }) => <img alt={label} /> })); // jsdom draws no canvas
 
 const app = (over: Partial<CompanionApp>): CompanionApp => ({
   id: 'slack',
@@ -40,6 +42,7 @@ describe('companion Channels', () => {
     expect(within(card('Slack')).getByText('Down, lost 10 min ago: refused')).toBeTruthy();
     expect(within(card('Slack')).getByRole('button', { name: 'Restart' })).toBeTruthy();
     expect(within(card('Telegram')).getByText('Waiting for you')).toBeTruthy();
+    expect(within(card('Telegram')).getByRole('img', { name: 'Telegram link to Leafy' })).toBeTruthy();
     expect(within(card('Telegram')).getByRole('link', { name: 'Open the bot' }).getAttribute('href')).toBe(
       'https://t.me/leafy_bot',
     );
@@ -68,9 +71,17 @@ describe('companion Channels', () => {
     expect(within(card('Telegram')).getByRole('button', { name: 'Turn on' })).toBeTruthy();
   });
 
-  it('offers the apps it is not on yet', () => {
-    show([app({ id: 'telegram', name: 'Telegram' })]);
-    expect(within(card('Slack')).getByRole('button', { name: 'Add Slack' })).toBeTruthy();
-    expect(within(card('Telegram')).queryByRole('button', { name: 'Add Telegram' })).toBeNull();
+  it('adds only an app it is not on yet, from a sheet', async () => {
+    show([app({ id: 'telegram', name: 'Telegram', home: true })]);
+    expect(within(card('Telegram')).getByRole('button', { name: 'Send me a test' })).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a channel' }));
+    expect(await screen.findByRole('button', { name: 'Add Slack' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add Telegram' })).toBeNull();
+    expect(screen.getByText(/WhatsApp is coming/)).toBeTruthy();
+  });
+
+  it('has nothing to add once it is on every app', () => {
+    show([app({ home: true }), app({ id: 'telegram', name: 'Telegram' })]);
+    expect(screen.queryByRole('button', { name: 'Add a channel' })).toBeNull();
   });
 });

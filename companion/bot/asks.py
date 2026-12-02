@@ -4,7 +4,7 @@ from typing import assert_never
 
 from tables import HubAsk
 
-from . import cases, chat, decisions, jobs, machine, polls, projects, prompts, publish, reviews, t3, tasks
+from . import cases, chat, decisions, jobs, machine, notices, polls, projects, prompts, publish, reviews, t3, tasks
 from .config import COMP, log
 from .state import key, lock, new_task, state
 from .text import first_sentence, quote
@@ -27,6 +27,8 @@ def tick() -> None:
                 jobs.run_later(remirror, str(ask.get('task') or ''))
             case 'decide':
                 jobs.run_later(decide, str(ask.get('decision') or ''), ask.get('approve') is True)
+            case 'test':
+                jobs.run_later(notices.test, str(ask.get('app') or ''))
             case 'review':
                 with lock:
                     problem = reviews.request(str(ask.get('repo') or ''), int(ask.get('number') or 0))
@@ -71,7 +73,7 @@ def start(ask: HubAsk) -> None:
     channel = str(ask.get('channel') or '')
     review = ask.get('review') is not False
     where = chat.channel_ref(channel) if channel else 'a channel the agent picks'
-    dm = chat.dm_owner(channel or None)  # in the app it posts to
+    dm = notices.dm(channel)  # in the app it posts to, else home
     owner = chat.owner(dm)
     head, _ = chat.start_thread(
         dm,

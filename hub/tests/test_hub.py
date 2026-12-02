@@ -1357,6 +1357,14 @@ class Routes(unittest.TestCase):
                 kinds.append(json.load(fh)['type'])
         self.assertIn('channels', kinds)
 
+    def test_send_me_a_test_asks_the_companion_on_one_of_its_apps(self) -> None:
+        self.assertIn('test message on Slack', actions.companion('scout', 'test', {'app': 'slack'}))
+        folder = os.path.join(store.companions._folder('scout'), 'asks')
+        asked = [json.loads(Path(folder, f).read_text()) for f in os.listdir(folder)]
+        self.assertIn(('test', 'slack'), [(a.get('type'), a.get('app')) for a in asked])
+        with self.assertRaises(ValueError):
+            actions.companion('scout', 'test', {'app': 'telegram'})  # not on it
+
     def test_companion_restart_finds_its_container(self) -> None:
         actions.companion('scout', 'restart', {})
         self.assertTrue(os.path.exists(f'{ROOT}/watch/requests/restart~companion-scout'))

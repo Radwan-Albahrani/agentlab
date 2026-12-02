@@ -480,8 +480,9 @@ class Field(TypedDict):
 
 
 # poll: change an open poll; pulls: re-read open pull requests; channels: re-read the chat app's channels; review:
-# review and QA a pull request; decide: the owner's yes or no on a DecisionRow; remirror: copy a case's thread again
-AskType = Literal['poll', 'pulls', 'channels', 'review', 'decide', 'remirror']
+# review and QA a pull request; decide: the owner's yes or no on a DecisionRow; remirror: copy a case's thread again;
+# test: send the owner a test message on one chat app
+AskType = Literal['poll', 'pulls', 'channels', 'review', 'decide', 'remirror', 'test']
 
 
 class HubAsk(TypedDict, total=False):
@@ -501,6 +502,7 @@ class HubAsk(TypedDict, total=False):
     decision: str  # decide: a DecisionRow id
     approve: bool  # decide: the owner's yes or no
     task: str  # remirror: the case's task key
+    app: str  # test: the chat app to send it on
 
 
 class Channel(TypedDict):

@@ -533,6 +533,13 @@ def pulls_refresh(name: str) -> None:
     _drop(name, {'type': 'pulls', 'at': time.time()})
 
 
+def test(name: str, app: str) -> None:
+    """Ask the bot to send its owner a test message on one of its apps."""
+    if app not in cluster.apps(name):
+        raise ValueError(f'{cluster.display_name(name)} is not on that app.')
+    _drop(name, {'type': 'test', 'app': app, 'at': time.time()})
+
+
 def channels_refresh(name: str) -> None:
     _drop(name, {'type': 'channels', 'at': time.time()})
 

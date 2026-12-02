@@ -10,7 +10,9 @@ const SCREENS = [
   '/agents/sara/onboarding',
   '/agents/admin/scout',
   '/agents/admin/scout#cases',
+  '/agents/admin/scout#channels',
   '/agents/sara/helper',
+  '/agents/sara/helper#channels',
   '/services',
   '/config',
   '/config/agentlab-core',
@@ -480,27 +482,50 @@ test('a sticky tab bar covers only its own column, never the card beside it', as
   expect(beside).toBe(false);
 });
 
-test('channels: each app says where it stands, and one not added yet can be added from here (intercepted)', async ({ page }) => {
+test('channels: add one from a sheet, and a live one sends you a test (intercepted)', async ({ page }) => {
   await guard(page);
   const asked: unknown[] = [];
-  await page.route('**/api/companions/scout/connect', async (route) => {
-    asked.push(route.request().postDataJSON());
-    await route.fulfill({ json: { message: 'Adding Telegram to Scout; it restarts with it in about a minute.' } });
-  });
+  for (const what of ['connect', 'test']) {
+    await page.route(`**/api/companions/scout/${what}`, async (route) => {
+      asked.push([what, route.request().postDataJSON()]);
+      await route.fulfill({ json: { message: '(test) not sent' } });
+    });
+  }
   await page.goto('/agents/admin/scout#channels');
   await settled(page);
   const slack = page.getByRole('region', { name: 'Slack' });
-  await expect(slack).toBeVisible();
-  const telegram = page.getByRole('region', { name: 'Telegram' });
-  await expect(telegram).toContainText('Not added');
-  await expect(page.getByRole('region', { name: 'WhatsApp' })).toContainText('Coming');
-  await telegram.getByRole('button', { name: 'Add Telegram' }).click();
-  await page
-    .getByRole('alertdialog')
-    .getByRole('button', { name: /OK|Yes|Confirm|Continue/ })
-    .click();
-  await expect(telegram).toContainText('Adding…');
-  expect(asked).toEqual([{ app: 'telegram' }]);
+  await expect(slack).toContainText('Live');
+  await slack.getByRole('button', { name: 'Send me a test' }).click();
+  await page.getByRole('button', { name: 'Add a channel' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Add a channel' });
+  await expect(sheet).toContainText('WhatsApp is coming');
+  await sheet.getByText('Telegram', { exact: true }).click();
+  await sheet.getByRole('button', { name: 'Add Telegram' }).click();
+  await expect(page.getByRole('region', { name: 'Telegram' })).toContainText('Adding…');
+  expect(asked).toEqual([
+    ['test', { app: 'slack' }],
+    ['connect', { app: 'telegram' }],
+  ]);
+});
+
+test('channels: one waiting for setup shows its steps; one waiting for you shows the QR and the bot link', async ({ page }) => {
+  await guard(page);
+  await page.goto('/agents/sara/helper#channels');
+  await settled(page);
+  const waiting = page.getByRole('region', { name: 'Telegram' });
+  await expect(waiting).toContainText('To set up');
+  await expect(waiting.getByRole('link', { name: '@BotFather' })).toBeVisible();
+  // the same companion once its bot runs and you haven't pressed Start yet
+  await page.route('**/api/companions/helper', async (route) => {
+    const body = (await (await route.fetch()).json()) as { apps: object[] };
+    body.apps = [{ ...body.apps[0], state: 'pairing', detail: '', link: 'https://t.me/helper_example_bot' }];
+    await route.fulfill({ json: body });
+  });
+  await page.reload();
+  await settled(page);
+  await expect(waiting).toContainText('Waiting for you');
+  await expect(waiting.getByRole('img', { name: 'Telegram link to Helper' })).toBeVisible();
+  await expect(waiting.getByRole('link', { name: 'Open the bot' })).toHaveAttribute('href', 'https://t.me/helper_example_bot');
 });
 
 test('one bar moves between an agent and its companions, and marks where you are', async ({ page }) => {

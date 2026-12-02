@@ -57,6 +57,10 @@ def companion(name: str, what: str, b: Json) -> str:
             store.watch.request(f'restart~{c}')
         word = 'paused' if paused else 'on again'
         return f'{store.companions.APPS[app]} is {word}; {cluster.display_name(name)} restarts in a moment.'
+    if what == 'test':
+        app = str(b.get('app') or '')
+        store.companions.test(name, app)
+        return f'Sending you a test message on {store.companions.APPS[app]}.'
     if what == 'remirror':
         store.companions.remirror(name, str(b.get('task') or ''))
         return f'Copying the conversation again. {cluster.display_name(name)} removes the old copy as it goes.'

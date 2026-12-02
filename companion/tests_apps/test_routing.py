@@ -8,7 +8,7 @@ import pytest
 from conftest import COMPANION_DIR, SLACK_OWNER, TG_OWNER, join_group, on_slack, on_telegram
 from fake_telegram import group, user
 
-from bot import asks, chat, config, drafts, inbox, publish, routing, slack, state
+from bot import asks, chat, config, drafts, inbox, notices, publish, routing, slack, state
 
 
 def telegram_sends(fake):
@@ -29,6 +29,17 @@ def test_the_owner_is_known_in_each_app_by_that_apps_id():
     assert chat.owner('C1') == SLACK_OWNER and chat.owner('-100777') == TG_OWNER and chat.owner() == SLACK_OWNER
     assert chat.dm_owner('C1') == 'D_OWNER' and chat.dm_owner('-100777') == TG_OWNER
     assert chat.dm_owner() == 'D_OWNER'  # nothing to go by: the home app
+
+
+def test_the_hubs_test_message_goes_to_the_owners_dm_on_that_app(apps):
+    bot, fake = apps
+    with open(os.path.join(config.COMP.asks_dir, f'{time.time_ns()}.json'), 'w') as f:
+        json.dump({'type': 'test', 'app': 'telegram', 'at': time.time()}, f)
+    asks.tick()
+    [sent] = telegram_sends(fake)
+    assert str(sent['chat_id']) == TG_OWNER and 'A test from the hub' in json.dumps(sent) and not bot.messages
+    notices.test('whatsapp')  # an app it doesn't run: recorded, nothing sent
+    assert len(telegram_sends(fake)) == 1 and not bot.messages
 
 
 def test_a_paused_app_takes_no_send_and_says_why(apps, monkeypatch):
