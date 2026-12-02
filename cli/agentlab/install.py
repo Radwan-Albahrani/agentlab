@@ -41,6 +41,7 @@ def step_env(cfg: Cluster, config_path: str) -> dict[str, str]:
         'AGENTLAB_COOLIFY_DOMAIN': cfg['coolify_domain'],
         'AGENTLAB_ADMIN_EMAIL': cfg['auth']['admins'][0],
         'AGENTLAB_TUNNEL_TOKEN': f'{cfg["data"]}/secrets/cloudflare-tunnel.token',
+        'AGENTLAB_TUNNEL_PROTOCOL': cfg['cloudflare']['protocol'],
     }
 
 

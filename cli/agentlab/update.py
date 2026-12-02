@@ -76,10 +76,18 @@ def pull(branch: str) -> tuple[str, str]:
     """Fast-forward the repo to origin/<branch>. -> (from, to)"""
     if git('rev-parse', '--is-inside-work-tree', check=False)[0]:
         raise Failed(f'{REPO} is not a git checkout: clone the repo there (git clone <url> {REPO}) to update it')
-    if git('status', '--porcelain', '--untracked-files=no')[1].strip():
-        raise Failed(f'{REPO} has local changes: commit or stash them; update never overwrites them')
     before = head()
     git('fetch', '--quiet', 'origin', branch)
+    changed = [p for p in git('diff', '--name-only', 'HEAD')[1].splitlines() if p.strip()]
+    if changed and git('diff', '--quiet', f'origin/{branch}', '--', *changed, check=False)[0]:
+        files = ' '.join(changed)
+        raise Failed(
+            f'{REPO} has local changes origin/{branch} does not have ({files}); update never overwrites them: keep '
+            f'them aside with `git -C {REPO} stash`, or drop them with `git -C {REPO} checkout -- {files}`'
+        )
+    if changed:  # a hotfix that upstream now carries word for word: the pull brings it back
+        git('checkout', 'HEAD', '--', *changed)
+        say(f'  dropped local changes origin/{branch} already has: {", ".join(changed)}')
     if git('merge-base', '--is-ancestor', 'HEAD', f'origin/{branch}', check=False)[0]:
         raise Failed(f'{REPO} has commits that origin/{branch} does not: it cannot fast-forward, so nothing changed')
     git('merge', '--ff-only', '--quiet', f'origin/{branch}')

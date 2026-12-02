@@ -5,7 +5,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/bin/sh -c 'TUNNEL_TOKEN="$(cat @DATA@/secrets/cloudflare-tunnel.token)" exec /usr/bin/cloudflared --no-autoupdate tunnel run'
+ExecStart=/bin/sh -c 'TUNNEL_TOKEN="$(cat @DATA@/secrets/cloudflare-tunnel.token)" exec /usr/bin/cloudflared --no-autoupdate tunnel --protocol @TUNNEL_PROTOCOL@ run'
 Restart=always
 RestartSec=5
 

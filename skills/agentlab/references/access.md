@@ -76,7 +76,9 @@ their agent.
 
 A Cloudflare tunnel brings the traffic in, so the server opens no ports, and Cloudflare Access decides who gets in.
 The cluster gets its own tunnel and its own Access application; being allowed here grants nothing anywhere else in the
-account. There are two ways to set it up.
+account. The tunnel dials out over HTTP/2 on TCP 7844 (`[cloudflare] protocol = "http2"`, the default), which gets
+through firewalls that drop UDP; `"quic"` or `"auto"` suit networks that allow outbound UDP 7844, and `agentctl doctor`
+flags a tunnel stuck dialing QUIC. There are two ways to set it up.
 
 **Private (the default): only devices on your Cloudflare One client.** The addresses don't exist on the internet at
 all: there are no public DNS records, and a browser that isn't on the Cloudflare One (WARP) client can't even find

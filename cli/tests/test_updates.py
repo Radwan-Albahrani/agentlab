@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -200,12 +201,50 @@ class Pull(unittest.TestCase):
             self.assertEqual(update.pull('main'), ('aaa', 'bbb'))
         self.assertEqual(calls[-1], 'merge')
 
-    def test_refuses_local_changes(self):
-        run, calls = self.fake_git({'status': (0, ' M cli/agentctl\n')})
-        with mock.patch('agentlab.update.run', run), self.assertRaises(util.Failed) as e:
+    def checkout(self, local_change):
+        """A clone whose origin has since committed `fixed` to render.py, and `local_change` uncommitted in it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        origin, clone = f'{tmp.name}/origin', f'{tmp.name}/clone'
+        me = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false']
+
+        def git(cwd, *args):
+            subprocess.run(['git', '-C', cwd, *me, *args], check=True, capture_output=True)
+
+        def write(path, text):
+            with open(path, 'w', newline='\n') as f:
+                f.write(text)
+
+        os.makedirs(origin)
+        git(origin, 'init', '-q', '-b', 'main')
+        write(f'{origin}/render.py', 'old\n')
+        git(origin, 'add', '-A')
+        git(origin, 'commit', '-qm', 'one')
+        git(tmp.name, 'clone', '-q', origin, clone)
+        write(f'{origin}/render.py', 'fixed\n')
+        git(origin, 'commit', '-qam', 'the fix')
+        write(f'{clone}/render.py', local_change)
+        return clone
+
+    @unittest.skipUnless(shutil.which('git'), 'needs git')
+    def test_a_local_hotfix_upstream_now_carries_is_dropped_and_the_pull_goes_on(self):
+        clone = self.checkout('fixed\n')
+        with mock.patch('agentlab.update.REPO', clone), contextlib.redirect_stdout(io.StringIO()) as out:
+            before, after = update.pull('main')
+        self.assertNotEqual(before, after)
+        self.assertIn('dropped local changes origin/main already has: render.py', out.getvalue())
+        with open(f'{clone}/render.py') as f:
+            self.assertEqual(f.read(), 'fixed\n')
+
+    @unittest.skipUnless(shutil.which('git'), 'needs git')
+    def test_refuses_local_changes_upstream_does_not_have_and_names_both_ways_out(self):
+        clone = self.checkout('mine\n')
+        with mock.patch('agentlab.update.REPO', clone), self.assertRaises(util.Failed) as e:
             update.pull('main')
-        self.assertIn('local changes', str(e.exception))
-        self.assertNotIn('merge', calls)
+        self.assertIn('local changes origin/main does not have (render.py)', str(e.exception))
+        self.assertIn(f'git -C {clone} checkout -- render.py', str(e.exception))
+        with open(f'{clone}/render.py') as f:
+            self.assertEqual(f.read(), 'mine\n')  # never overwritten
 
     def test_refuses_a_diverged_branch(self):
         run, calls = self.fake_git({'merge-base': (1, '')})

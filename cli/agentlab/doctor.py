@@ -289,7 +289,37 @@ def _cloudflared(cfg: Cluster, c: Checks) -> None:
             'cloudflared running',
             'agentctl install (after agentctl cloudflare setup wrote the token)',
         )
+    _tunnel_protocol(cfg, c, _tunnel_log(cfg))
     _domain_levels(cfg, c)
+
+
+def _tunnel_log(cfg: Cluster) -> str:
+    """The last 10 minutes of cloudflared's log: the core stack's container, or the host unit for public names."""
+    if not config.private_network(cfg):
+        return run(['journalctl', '-u', 'cloudflared', '--since', '-10min', '-o', 'cat'], check=False)[1]
+    ids = deploy.containers(cfg, 'agentlab-core', 'cloudflared')
+    return run(['docker', 'logs', '--since', '10m', ids[0]], check=False)[1] if ids else ''
+
+
+def _tunnel_protocol(cfg: Cluster, c: Checks, log: str) -> None:
+    """A tunnel that keeps failing to dial QUIC and never registers since: outbound UDP 7844 is blocked."""
+    lines = log.splitlines()
+    failed = [i for i, line in enumerate(lines) if 'dial a quic connection' in line or 'edge with quic' in line]
+    registered = [i for i, line in enumerate(lines) if 'Registered tunnel connection' in line]
+    if not failed:
+        return
+    protocol = cfg['cloudflare']['protocol']
+    recovered = bool(registered) and registered[-1] > failed[-1]
+    c.add(
+        'tunnel-quic',
+        recovered,
+        f'cloudflared ({protocol}) failed to dial QUIC, then registered'
+        if recovered
+        else f'cloudflared ({protocol}) keeps failing to dial QUIC and has not registered since: the tunnel is down',
+        'this network blocks outbound UDP 7844: set [cloudflare] protocol = "http2" in cluster.toml, then agentctl apply'
+        if protocol != 'http2'
+        else 'agentctl apply (the running tunnel predates protocol = "http2")',
+    )
 
 
 def _cloudflare_token(cfg: Cluster, c: Checks) -> None:

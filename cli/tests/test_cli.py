@@ -3175,7 +3175,11 @@ class EnrollmentExposure(unittest.TestCase):
 class HostTunnelCheck(unittest.TestCase):
     def checks(self, text):
         c = health.Checks()
-        with mock.patch.object(doctor, '_active', return_value=False), mock.patch.object(doctor, '_domain_levels'):
+        with (
+            mock.patch.object(doctor, '_active', return_value=False),
+            mock.patch.object(doctor, '_domain_levels'),
+            mock.patch.object(doctor, '_tunnel_log', return_value=''),
+        ):
             doctor._cloudflared(config.resolve(tomllib.loads(text)), c)
         return [i['id'] for i in c.items]
 
@@ -3185,6 +3189,34 @@ class HostTunnelCheck(unittest.TestCase):
     def test_public_still_checks_it(self):
         public = BASE.replace('team = "example"', 'team = "example"\nnetwork = "public"')
         self.assertIn('cloudflared', self.checks(public))
+
+    QUIC = 'ERR Failed to dial a quic connection error="failed to dial to edge with quic: timeout"\n'
+    REGISTERED = 'INF Registered tunnel connection connIndex=0 protocol=http2\n'
+
+    def quic(self, log, protocol='auto'):
+        c = health.Checks()
+        doctor._tunnel_protocol(resolve(cloudflare__protocol=protocol), c, log)
+        return c.items[0] if c.items else None
+
+    def test_a_tunnel_stuck_dialing_quic_is_an_error_that_names_http2(self):
+        check = self.quic('INF Starting tunnel\n' + self.QUIC * 3)
+        self.assertFalse(check['ok'])
+        self.assertIn('has not registered since', check['message'])
+        self.assertIn('[cloudflare] protocol = "http2"', check['fix'])
+        self.assertFalse(self.quic(self.REGISTERED + self.QUIC)['ok'])  # registered once, then lost it
+
+    def test_quic_that_fell_back_and_registered_or_never_failed_is_fine(self):
+        self.assertTrue(self.quic(self.QUIC + self.REGISTERED)['ok'])
+        self.assertIsNone(self.quic(self.REGISTERED))
+
+    def test_the_tunnel_runs_the_configured_protocol_http2_by_default(self):
+        self.assertEqual(resolve()['cloudflare']['protocol'], 'http2')
+        command = render.cloudflared_service(resolve())['command']
+        self.assertEqual(command[:3], ['tunnel', '--protocol', 'http2'])
+        quic = render.cloudflared_service(resolve(cloudflare__protocol='quic'))['command']
+        self.assertEqual(quic[:3], ['tunnel', '--protocol', 'quic'])
+        self.assertIn('[cloudflare] protocol must be', problems(cloudflare__protocol='udp'))
+        self.assertEqual(install.step_env(resolve(), '/etc/agentlab/cluster.toml')['AGENTLAB_TUNNEL_PROTOCOL'], 'http2')
 
 
 HTTPS = BASE.replace('team = "example"', 'team = "example"\nhttps = true').replace(

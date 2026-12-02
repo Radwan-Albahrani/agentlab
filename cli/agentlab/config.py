@@ -18,6 +18,7 @@ Isolation = Literal['sysbox', 'unconfined']
 StorageMode = Literal['shared', 'per-person']
 Filesystem = Literal['btrfs', 'ext4']  # an agent disk image's (disks.py): btrfs clones worktrees and resizes live
 CompanionApp = Literal['slack', 'telegram', 'whatsapp']
+TunnelProtocol = Literal['auto', 'http2', 'quic']  # how cloudflared reaches Cloudflare (QUIC needs UDP 7844 out)
 
 
 class AgentCfg(TypedDict):
@@ -148,6 +149,7 @@ class CloudflareCfg(TypedDict):
     acme_token_file: str
     login_method: str
     client_session: str
+    protocol: TunnelProtocol
 
 
 class CoolifyCfg(TypedDict):
@@ -281,7 +283,7 @@ SCHEMA: dict[str, dict[str, Any]] = {  # section -> {key: default}; None = requi
     'limits': {'total_memory': '96g', 'host_reserve': '15%', 'throttle_io_psi_max': 25},
     'android': {'enabled': False, 'system_image': 'system-images;android-35;google_apis;x86_64'},
     'backups': {'enabled': True, 'keep_days': 14, 'time': '03:30'},
-    'cloudflare': {'account_id': '', 'zone': '', 'api_token_file': '', 'acme_token_file': ''},
+    'cloudflare': {'account_id': '', 'zone': '', 'api_token_file': '', 'acme_token_file': '', 'protocol': 'http2'},
     'coolify': {'url': 'http://127.0.0.1:8000', 'token_file': '', 'project': 'agentlab'},
     'images': {'registry': '', 'tag': 'latest'},
     'updates': {
@@ -693,6 +695,8 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
     android = _section(raw.get('android', {}), 'android', problems)
     backups = _section(raw.get('backups', {}), 'backups', problems)
     cloudflare = _section(raw.get('cloudflare', {}), 'cloudflare', problems)
+    if cloudflare['protocol'] not in get_args(TunnelProtocol):
+        problems.append('[cloudflare] protocol must be "http2", "quic" or "auto"')
     coolify = _section(raw.get('coolify', {}), 'coolify', problems)
     images = _section(raw.get('images', {}), 'images', problems)
     updates = _section(raw.get('updates', {}), 'updates', problems)
@@ -972,6 +976,7 @@ def resolve(raw: Json, previous: dict[str, int] | None = None, state: CompanionS
             'acme_token_file': cloudflare['acme_token_file'],
             'login_method': str(auth_cf['login_method']),
             'client_session': str(auth_cf['client_session']),
+            'protocol': cloudflare['protocol'],
         },
         'coolify': {'url': coolify['url'], 'token_file': coolify['token_file'], 'project': coolify['project']},
         'images': {'registry': images['registry'], 'tag': images['tag']},

@@ -119,6 +119,8 @@ zone = ""                          # found the same way
 api_token_file = ""                # "" = <data>/secrets/cloudflare-api.token
 acme_token_file = ""               # private https: the edge's certificate token (Zone · DNS → Edit is enough);
                                    # "" = api_token_file
+protocol = "http2"                 # how the tunnel reaches Cloudflare: "http2" (TCP 7844, works through any
+                                   # firewall), "quic" (needs outbound UDP 7844) or "auto" (cloudflared's pick)
 
 [coolify]                          # only with deploy = "coolify"
 url = "http://127.0.0.1:8000"

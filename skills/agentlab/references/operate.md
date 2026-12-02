@@ -92,7 +92,9 @@ Each night at `backups.time` agentlab keeps the T3 databases, the companion data
 
 ## Updates
 
-`agentctl update` pulls the repo (only fast-forward: it stops on local changes rather than merging), rebuilds the
+`agentctl update` pulls the repo (only fast-forward: it stops on local changes rather than merging, except a local
+hotfix that upstream now carries word for word, which it drops and pulls back; for any other change the error names
+`git stash` to keep it aside or `git checkout -- <files>` to drop it), rebuilds the
 images and applies. Agents restart only when something they run changed, and never mid-turn: a busy agent is waited
 for up to `[updates] wait_hours`, then `on_busy` decides between `defer` (next time) and `resume` (restart it; T3
 picks the cut-off turns back up by itself). `agentctl update --resume` skips the wait and resumes busy agents straight away.

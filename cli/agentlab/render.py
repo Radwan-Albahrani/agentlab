@@ -169,7 +169,16 @@ def cloudflared_service(cfg: Cluster) -> Doc:
     return {
         'image': CLOUDFLARED,
         'restart': 'unless-stopped',
-        'command': ['tunnel', '--metrics', '127.0.0.1:20241', 'run', '--token-file', '/etc/cloudflared/token'],
+        'command': [
+            'tunnel',
+            '--protocol',
+            cfg['cloudflare']['protocol'],
+            '--metrics',
+            '127.0.0.1:20241',
+            'run',
+            '--token-file',
+            '/etc/cloudflared/token',
+        ],
         'volumes': [f'{cfg["data"]}/{TUNNEL_TOKEN_DIR}:/etc/cloudflared:ro'],
         'extra_hosts': [f'{h}:{EDGE_IP}' for h in private_names(cfg)],
         'networks': {EDGE_NETWORK: {'aliases': ['cloudflared']}},
