@@ -95,8 +95,9 @@ export const PulseDot = ({ tone, steady }: { tone?: Exclude<Tone, ''>; steady?: 
 
 const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** `value`, eased towards each new value over `ms`; counts up on first show from 10 on (a 0 → 1 reads as a glitch). */
-export function useTween(value: number, ms = 700): number {
+/** `value`, eased towards each new value over `ms`; counts up on first show from 10 on (a 0 → 1 reads as a glitch). Given
+ * `round` (what is shown is rounded to it), it renders only when the shown value changes, not every frame. */
+export function useTween(value: number, ms = 700, round = 0): number {
   const [shown, setShown] = useState(still() || Math.abs(value) < 10 ? value : 0);
   const from = useRef(shown);
   useEffect(() => {
@@ -108,19 +109,19 @@ export function useTween(value: number, ms = 700): number {
       const k = Math.min(1, (t - start) / ms);
       const v = a + (value - a) * (1 - (1 - k) ** 3);
       from.current = v;
-      setShown(v);
+      setShown(round && k < 1 ? Math.round(v / round) * round : v);
       if (k < 1) frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [value, ms]);
+  }, [value, ms, round]);
   return still() ? value : shown;
 }
 
 /** A number that counts to its value and glides between updates. */
 export function Num({ value, digits = 0 }: { value: number; digits?: number }) {
-  const v = useTween(value);
+  const v = useTween(value, 700, 10 ** -digits);
   return <>{v.toFixed(digits)}</>;
 }

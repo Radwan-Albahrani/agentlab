@@ -77,7 +77,7 @@ export function Ring({
   bare?: boolean;
 }) {
   const p = Math.max(0, Math.min(100, pct));
-  const shown = useTween(p, 900);
+  const shown = useTween(p, 900, 1);
   const tone = styles[toneOf(p)];
   const inner = (
     <>

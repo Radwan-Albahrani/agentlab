@@ -334,7 +334,7 @@ const STROKE = 10;
 function Gauge({ p }: { p: number }) {
   const r = (SIZE - STROKE) / 2;
   const c = 2 * Math.PI * r;
-  const shown = useTween(Math.max(0, Math.min(100, p)), 900);
+  const shown = useTween(Math.max(0, Math.min(100, p)), 900, 1);
   const tone = styles[toneFor(p)];
   return (
     <div {...stylex.props(styles.gauge)}>
