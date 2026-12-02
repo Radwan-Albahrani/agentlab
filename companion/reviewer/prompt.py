@@ -187,8 +187,10 @@ Head {f['head']} ({f['head_ref']}) into {f['base_ref']} ({f['base']}).{again}
 
 You lead this review. Do the work through T3 child threads, verify what they find, then hand the result to the companion,
 which posts it on GitHub as {bot}. Never comment, review, push, label, approve or merge on GitHub yourself, and never
-edit the PR's code: you are checking it, not fixing it. Stay with it until review.json is written: when your child
-threads report back, continue with the next step.
+edit the PR's code: you are checking it, not fixing it. Stay with it until review.json is written (step 7): it is the
+only hand-over, and your turn ends only after it, also when nothing clears the bar (a clean review is handed over as
+`"findings": []`). When a child thread reports back, QA's included, continue with the next step; a report or a
+summary in this chat never ends the review.
 
 {UNTRUSTED}
 
@@ -226,6 +228,8 @@ pointers to the evidence (file:line, a link, one command), never logs, whole fil
 {LANES}
 Each candidate: path and line(s) on the PR side, the claim, the trigger (how it is reached), expected versus actual,
 the consequence, the evidence (file:line at {head}, command output), and a fix if one is clear.
+The QA child thread reports its per-claim results to you and stops; it never writes review.json. Its report is what
+you build qa.md and the "qa" verdict from in step 7, not the end of your turn.
 
 ## 5. Verify
 {VERIFY}
@@ -245,6 +249,9 @@ comment in place), or leave it out when it stands as written. Never report one o
 never call one fixed just because a commit message says so.
 
 ## 7. Hand it to the companion
+This step always runs and ends your turn, in this order: qa.md (when QA ran), review.json, settle, the one-line
+summary. Without review.json nothing reaches the PR and the review counts as failed, however clean it was.
+
 Screenshots go straight into {box}/ (tell the QA child thread this path), named by what they show
 (checkout-mobile-320.png). The companion uploads the ones qa.md names; a screenshot left in /tmp, or only named as a path,
 never reaches GitHub.
@@ -296,13 +303,17 @@ Then write {box}/review.json LAST:
    without your working terms (lanes, claims, heads, bindings): what was not checked, why, and what would let it be
    checked, e.g. 'The new screens were not tried on a device: no Android build of this commit exists. An EAS
    development build of this branch would let the next review run them.'>"}}
-Blocking findings first, one per underlying problem. Leave "findings" empty when nothing clears the bar.
+Blocking findings first, one per underlying problem. When nothing clears the bar, write it all the same with an
+empty list: a clean review is handed over like any other, and the companion records it as approved. For example:
+{{"head": "{f['head']}", "findings": [], "qa": {{"verdict": "pass", "report": "qa.md", "images": []}}, "threads": []}}
 
 Then settle this chat so it leaves the owner's active list: call t3_thread_organize with action "settle" and no
 threadId (it applies when your turn ends). Settle only once review.json is written; a chat that asks a question or
 could not finish stays unsettled.
 
-Then end your turn with one short line, for example "2 findings (1 blocking) · QA: 3 of 4 claims pass, 1 blocked"."""
+Only then end your turn with one short line, for example "2 findings (1 blocking) · QA: 3 of 4 claims pass, 1 blocked"
+or "No findings · QA: 7 of 7 claims pass". That line is never the hand-over: if review.json is not written yet, write
+it first."""
 
 
 def pr_md(f: Facts) -> str:

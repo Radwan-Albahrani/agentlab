@@ -332,7 +332,6 @@ class Task(TypedDict, total=False):
     poll: str
     queue: list[Queued]
     down_since: float
-    nudged: int
     source: str
     source_ch: str
     source_im: bool

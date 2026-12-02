@@ -412,25 +412,68 @@ def test_a_review_starts_without_the_diff_and_publish_reads_only_the_commented_f
     assert reviews.pulls.patches(gh, target, {'api/f.py'}) == {'api/f.py': PATCH}  # other.py's not kept
 
 
-def test_a_lead_chat_that_stops_before_the_review_is_nudged_twice_at_most(gh, told, monkeypatch):
-    sent = []
-    monkeypatch.setattr(t3, 'send', lambda thread, msg: sent.append(msg) or {'ok': True})
-    task = started(gh, told)
-    turn = {'last_status': 'completed', 'last_done': None, 'messages': [], 'requests': [], 'workers': [], 'prs': []}
-    for _ in range(3):
-        tasks._finish_turn(task, turn)
-    assert len(sent) == 2 and 'review.json' in sent[0]
-    assert machine.outcome(task) == 'answered'
-    task['review']['published'] = 'a' * 40
-    machine.begin_turn(task, 'system', 'thread')
-    tasks._finish_turn(task, turn)
-    assert len(sent) == 2
-
-
 def reminders(monkeypatch):
     sent = []
     monkeypatch.setattr(t3, 'send', lambda thread, msg: sent.append(msg) or {'ok': True})
     return sent
+
+
+def lead_chat(monkeypatch, qa_running):
+    """The lead chat as T3 shows it: idle, its QA helper running or done, its last words a summary."""
+    monkeypatch.setattr(tasks, 'SETTLE', 0)
+    said = 'No findings · QA: 7 of 7 claims pass'
+    monkeypatch.setattr(
+        t3,
+        'snapshot',
+        lambda tid, since: {
+            'running': False,
+            'last_status': 'completed',
+            'last_done': '2026-12-02T09:00:00.000Z',
+            'messages': [('M1', '2026-12-02T09:00:00.000Z', said)],
+            'requests': [],
+            'workers': [('T_QA', 'QA', qa_running)],
+            'prs': [],
+            'interrupted_at': None,
+        },
+    )
+
+
+def test_a_clean_review_that_ends_on_its_summary_after_qa_is_reminded_once_and_approved(
+    gh, told, fresh_bot, monkeypatch
+):
+    sent = reminders(monkeypatch)
+    task = started(gh, told)
+    [e] = state.state['review_batch']['prs']
+    lead_chat(monkeypatch, qa_running=True)
+    tasks.tick(task)
+    reviews.tick()
+    assert sent == [] and machine.running(task) and e['state'] == 'reviewing'  # QA still out: the turn isn't over
+    lead_chat(monkeypatch, qa_running=False)
+    tasks.tick(task)  # QA reported, the lead ended on its summary without review.json
+    assert sent == [] and machine.outcome(task) == 'answered'  # no reminder inside the turn
+    reviews.tick()
+    [msg] = sent
+    assert 'A clean review is still handed over: "findings": []' in msg and 'not a hand-over' in msg
+    assert machine.running(task) and e['nudged']
+    finish(task, CLEAN)  # findings: [], its earlier thread fixed
+    tasks.tick(task)
+    reviews.tick()
+    assert e['state'] == 'approved' and len(sent) == 1
+    assert [c[1] for c in gh.calls if c[0] == 'POST'] == [f'/repos/{REPO}/issues/5922/reactions']
+
+
+def test_a_review_ending_twice_without_a_hand_over_gets_one_reminder_in_all(gh, told, fresh_bot, monkeypatch):
+    sent = reminders(monkeypatch)
+    task = started(gh, told)
+    [e] = state.state['review_batch']['prs']
+    lead_chat(monkeypatch, qa_running=False)
+    for _ in range(2):
+        tasks.tick(task)
+        reviews.tick()
+    reviews.tick()
+    assert len(sent) == 1 and e['state'] == 'failed' and not machine.running(task)
+    said = 'No findings · QA: 7 of 7 claims pass'
+    assert e['detail'] == f'It ended without posting a review, even after a reminder: {said}'
 
 
 def test_a_review_that_ends_without_posting_is_reminded_once_and_then_posts_as_usual(gh, told, fresh_bot, monkeypatch):
@@ -441,7 +484,7 @@ def test_a_review_that_ends_without_posting_is_reminded_once_and_then_posts_as_u
     ended(task)
     reviews.tick()
     [msg] = sent
-    assert f'{prompts.outbox(task["outbox"])}/review.json' in msg and 'Never post, comment or approve on GitHub' in msg
+    assert f'{prompts.outbox(task["outbox"])}/review.json' in msg and 'never post, comment or approve on GitHub' in msg
     assert e['nudged'] and e['state'] == 'reviewing' and machine.running(task)
     assert machine.turn(task)['by'] == 'system'
     reviews.tick()
@@ -875,7 +918,16 @@ def test_the_lead_settles_its_own_chat_once_review_json_is_written(gh, told):
     _, _, message = told[0]
     assert 't3_thread_organize' in message and '"settle"' in message
     assert message.index('review.json LAST') < message.index('"settle"')
-    assert 't3_thread_organize' in tasks.REVIEW_NUDGE and 'settle' in tasks.REVIEW_NUDGE
+    assert 't3_thread_organize' in reviews.NUDGE and '"settle"' in reviews.NUDGE
+
+
+def test_the_brief_hands_over_a_clean_review_too_before_any_summary(gh, told):
+    started(gh, told)
+    _, _, message = told[0]
+    assert '"findings": []' in message and 'a clean review is handed over' in message
+    assert message.index('review.json LAST') < message.index('"findings": [], "qa"') < message.index('one short line')
+    assert 'That line is never the hand-over' in message
+    assert 'QA child thread reports its per-claim results to you and stops; it never writes review.json' in message
 
 
 def colleague_dm(ts, text, user='U_SALAH'):

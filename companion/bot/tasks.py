@@ -782,13 +782,6 @@ def _post_milestones(task: Task, s: t3.Snapshot) -> None:
             )
 
 
-REVIEW_NUDGE = (
-    'Every helper you started has reported back. Collect what they found, run the verification step, write qa.md (when QA'
-    ' ran) and review.json exactly as your brief says, settle this chat (t3_thread_organize, action "settle"), then'
-    ' end with the one-line summary.'
-)
-
-
 def restarting(task: Task, s: t3.Snapshot, now: float) -> bool:
     """The agent is restarting or T3 has yet to resume what a restart cut off: nothing is over yet."""
     if not t3.agent_up():
@@ -816,15 +809,6 @@ def on_turn_end[F: TurnEndListener](fn: F) -> F:
 def _finish_turn(task: Task, s: t3.Snapshot) -> None:
     """The turn is over: its final message goes out (reply), the turn ends with an explicit outcome, and whatever
     waited for it goes next."""
-    r = review_of(task)
-    if r and not r.get('published') and s['last_status'] == 'completed' and task.get('nudged', 0) < 2:
-        # a lead chat often ends its turn before publishing review.json
-        task['nudged'] = task.get('nudged', 0) + 1
-        res = t3.send(task['thread'], REVIEW_NUDGE)
-        if res.get('ok'):
-            task['quiet_since'] = 0
-            log('review nudged to finish', r['id'])
-            return
     reset_retry(task)
     final = task.get('latest', '')
     took = epoch(s['last_done']) - epoch(task['burst_start']) if s['last_done'] else 0

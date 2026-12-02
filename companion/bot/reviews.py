@@ -919,13 +919,15 @@ def _ended(t: Task | None, reminded: bool = False) -> tuple[ReviewState, str]:
     return 'failed', f'It ended without posting a review{how}' + (f': {said}' if said else '.')
 
 
-# Sent once to a review chat whose turn ended (not stopped, asked or failed) without handing over review.json.
+# The one reminder: sent to a review chat whose turn ended (not stopped, asked or failed; its helpers all done)
+# without handing over review.json.
 NUDGE = (
-    'Your turn ended, but no review was handed over, so nothing is on the pull request yet. Hand it over now, exactly'
-    ' as your brief says: write {box}/review.json (findings: [] when nothing clears the bar). The companion posts it'
-    ' through its GitHub App: it approves the PR with your summary when nothing is blocking, and requests changes'
-    ' otherwise. Never post, comment or approve on GitHub yourself. Then settle this chat (t3_thread_organize, action'
-    ' "settle") and end with the one-line summary.'
+    'Your turn ended without handing the review over, so nothing is on the pull request yet. A summary in this chat is'
+    ' not a hand-over: only {box}/review.json is. No helper of yours is still running, so collect what they reported'
+    ' and finish the steps your brief lists (qa.md when QA ran), then write {box}/review.json. A clean review is still'
+    ' handed over: "findings": [] when nothing clears the bar, and the companion records it as approved. The companion'
+    ' posts it through its GitHub App; never post, comment or approve on GitHub yourself. Then settle this chat'
+    ' (t3_thread_organize, action "settle") and end with the one-line summary.'
 )
 
 
@@ -982,7 +984,11 @@ def _settle(queue: list[ReviewQueued]) -> None:
                 e.pop('paused')
                 changed = True
             continue
-        _finish(e, *_ended(t))
+        if t and not e.get('nudged') and machine.outcome(t) not in ('stopped', 'asked', 'failed') and _nudge(t):
+            e['nudged'] = True
+            save()
+            continue
+        _finish(e, *_ended(t, bool(e.get('nudged'))))
     if changed:
         _show()
     if any(REVIEW.is_(e.get('state'), 'paused') for e in b['prs']) and not b.get('limit_told'):
