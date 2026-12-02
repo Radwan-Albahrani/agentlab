@@ -648,55 +648,98 @@ test('routing: each kind of notice goes where you pick (intercepted)', async ({ 
   await page.goto('/agents/admin/scout#routing');
   await settled(page);
   const notices = page.getByRole('region', { name: 'Notices' });
-  const approvals = notices.getByRole('combobox', { name: 'Where approvals go' });
-  await expect(approvals).toContainText('Where the work started');
-  await approvals.click();
-  await page.getByRole('option', { name: 'Telegram' }).click();
+  await notices.getByRole('button', { name: 'Where approvals go: where the work started' }).click();
+  await page.getByRole('menuitemradio', { name: 'Telegram' }).click();
   expect(asked).toEqual([{ kind: 'approval', dest: 'telegram' }]);
 });
 
-test('routing rules: add one, move one up, and Try it says where a notice goes (intercepted)', async ({ page }) => {
-  await guard(page);
-  const asked: unknown[] = [];
-  const rule = (id: string, position: number, note: string) => ({
-    id,
-    position,
-    enabled: true,
-    note,
-    match: { work: ['review'], came_in_on: 'slack' },
-    action: { do: 'notify', to: 'telegram' },
-  });
+const rule = (id: string, position: number, note: string) => ({
+  id,
+  position,
+  enabled: true,
+  note,
+  match: { work: ['review'], came_in_on: 'slack' },
+  action: { do: 'notify', to: 'telegram' },
+});
+
+// two rules; the dry run says the first notify rule decides, and every notice goes to Telegram
+async function routeRules(page: Page, asked: unknown[]) {
   const saved = [rule('a1', 0, 'First'), rule('b2', 1, 'Reviews from Slack')];
   await page.route('**/api/companions/scout/routing', (route) => route.fulfill({ json: routing(saved) }));
-  for (const what of ['rule', 'rule-move']) {
+  for (const what of ['rule', 'rule-move', 'rule-delete']) {
     await page.route(`**/api/companions/scout/${what}`, async (route) => {
       asked.push([what, route.request().postDataJSON()]);
       await route.fulfill({ json: { message: '(test) not sent' } });
     });
   }
   await page.route('**/api/companions/scout/routing/try', async (route) => {
-    asked.push(['try', route.request().postDataJSON()]);
-    await route.fulfill({ json: { ok: true, message: { to: 'telegram', origin: false, why: 'rule 1' } } });
+    const where = { to: 'telegram', origin: false, why: 'rule "First"' };
+    const notices = Object.fromEntries(['approval', 'question', 'finished', 'failed', 'review'].map((k) => [k, where]));
+    const first = { notify: 'a1', instructions: null, approval: null, post: null };
+    await route.fulfill({ json: { ok: true, message: { ...where, notices, first } } });
   });
+}
+
+test('routing rules: a token saves in place, a drag moves a rule, a right-click duplicates one, and a new one is added (intercepted)', async ({
+  page,
+}) => {
+  await guard(page);
+  const asked: unknown[] = [];
+  await routeRules(page, asked);
   await page.goto('/agents/admin/scout#routing');
   await settled(page);
   const rules = page.getByRole('region', { name: 'Rules' });
-  await expect(rules).toContainText('Reviews that came in on Slack: notices go to Telegram');
-  await rules.getByRole('button', { name: 'Up' }).click();
+  await expect(rules.getByText('Right now its notices go to Telegram.')).toBeVisible();
+  await expect(rules.getByText('Rule “First” comes first, so this one never applies. Drag it higher.')).toBeVisible();
+  await rules.getByRole('button', { name: 'Where its notices go: Telegram' }).first().click();
+  await page.getByRole('menuitemradio', { name: 'Home (Slack)' }).click();
+  const second = rules.getByRole('listitem').nth(1);
+  const handle = await second.getByRole('button', { name: 'Move Reviews from Slack' }).boundingBox();
+  const top = await rules.getByRole('listitem').first().boundingBox();
+  if (!handle || !top) throw new Error('no rules drawn');
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  for (const y of [handle.y - 10, top.y + 20, top.y + 4]) await page.mouse.move(handle.x + handle.width / 2, y, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => asked.length).toBe(2);
+  await rules.getByText('Reviews from Slack').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Duplicate' }).click();
   await rules.getByRole('button', { name: 'Add a rule' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Add a rule' });
-  await sheet.getByRole('combobox', { name: 'Kind of work' }).click();
-  await page.getByRole('option', { name: 'reviews' }).click();
+  await rules.getByRole('button', { name: 'What it does: send its notices' }).last().click();
+  await page.getByRole('menuitemradio', { name: 'Hold every post' }).click();
+  await rules.getByRole('button', { name: 'Add the rule' }).click();
+  await expect(rules.getByRole('button', { name: 'Add the rule' })).toBeHidden();
+  const tryIt = page.getByRole('region', { name: 'Try it' });
+  await expect(tryIt).toContainText('Approvals go to Telegram');
+  await expect(tryIt).toContainText('rule “First”');
+  expect(asked).toEqual([
+    ['rule', { id: 'a1', match: rule('a1', 0, '').match, action: { do: 'notify', to: 'home' }, note: 'First', enabled: true }],
+    ['rule-move', { id: 'b2', up: true }],
+    [
+      'rule',
+      { match: rule('b2', 1, '').match, action: rule('b2', 1, '').action, note: 'Reviews from Slack (copy)', enabled: true },
+    ],
+    ['rule', { match: {}, action: { do: 'approval' }, note: '', enabled: true }],
+  ]);
+});
+
+test('routing rules: on a phone a rule opens in a sheet and saves together (intercepted) @phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await guard(page);
+  const asked: unknown[] = [];
+  await routeRules(page, asked);
+  await page.goto('/agents/admin/scout#routing');
+  await settled(page);
+  await page.getByRole('button', { name: 'Edit Reviews from Slack' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Edit Reviews from Slack' });
+  await sheet.getByRole('button', { name: 'Who asked: anyone' }).click();
+  await page.getByRole('menuitemradio', { name: 'Someone else' }).click();
+  await expect(sheet.getByRole('button', { name: 'Who asked: someone else' })).toBeVisible();
+  expect(asked).toEqual([]);
   await sheet.getByRole('button', { name: 'Save' }).click();
   await expect(sheet).toBeHidden();
-  const tryIt = page.getByRole('region', { name: 'Try it' });
-  await tryIt.getByRole('button', { name: 'Try' }).click();
-  await expect(tryIt).toContainText('Goes to Telegram · rule 1');
-  expect(asked.slice(0, 2)).toEqual([
-    ['rule-move', { id: 'b2', up: true }],
-    ['rule', { match: { work: ['review'] }, action: { do: 'notify', to: 'home' }, note: '', enabled: true }],
-  ]);
-  expect((asked[2] as [string, Record<string, unknown>])[1]).toMatchObject({ origin: 'slack', kind: 'approval' });
+  expect(asked).toEqual([['rule', expect.objectContaining({ id: 'b2', match: { ...rule('b2', 1, '').match, by: 'person' } })]]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 test('instructions: a line in both boxes is pointed out, and keeping it in one saves that box (intercepted)', async ({

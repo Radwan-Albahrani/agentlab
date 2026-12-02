@@ -533,11 +533,18 @@ export interface Instructions {
   instructions: Record<string, string>;
 }
 
-/** A dry run's answer (POST /api/companions/<name>/routing/try). */
-export interface Destination {
+/** Where one kind of notice goes in a dry run. */
+export interface Where {
   to: ChatAppId;
   origin: boolean; // where the work started
-  why: string;
+  why: string; // 'rule "<note>"' | 'rule <n>' | 'kind <kind>' | 'fallback: <app> is not reachable'
+}
+
+/** A dry run's answer (POST /api/companions/<name>/routing/try): its `kind`'s place, every kind's, and the rule that
+ * decides each kind of action ('' for the rule tried unsaved, null for none). */
+export interface RoutingTry extends Where {
+  notices: Record<NoticeKind, Where>;
+  first: Record<RuleAction['do'], string | null>;
 }
 
 export interface Companion {

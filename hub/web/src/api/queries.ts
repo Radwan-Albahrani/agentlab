@@ -112,6 +112,27 @@ export const useCompanionSecrets = (name: string) =>
   useQuery({ queryKey: ['companion-secrets', name], queryFn: () => api.companionSecrets(name) });
 export const useCompanionRouting = (name: string) =>
   useQuery({ queryKey: ['companion-routing', name], queryFn: () => api.companionRouting(name) });
+
+/** The routing dry run for an example (and an unsaved rule in it), asked again once the example has stayed the same
+ * for a quarter second. */
+export function useRoutingTry(name: string, example: Record<string, unknown>) {
+  const shown = JSON.stringify(example);
+  const [asked, setAsked] = useState(shown);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setAsked(shown);
+    }, 250);
+    return () => {
+      clearTimeout(t);
+    };
+  }, [shown]);
+  return useQuery({
+    queryKey: ['companion-routing-try', name, asked],
+    queryFn: () => api.companionRoutingTry(name, JSON.parse(asked) as Record<string, unknown>),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
 export const useCompanionInstructions = (name: string) =>
   useQuery({ queryKey: ['companion-instructions', name], queryFn: () => api.companionInstructions(name) });
 /** The QR code or pairing code linking your phone, re-read every 2 s while the card asks for it (`on`). */

@@ -457,7 +457,9 @@ def companion_routing(name: str) -> Json:
 
 def companion_routing_try(name: str, b: Json) -> Json:
     """A dry run: where a notice of `kind` about the example work in `b` would go now, decided as the bot decides
-    (policy.decide over the saved config; reachable: the channels live now)."""
+    (policy.decide over the saved config; reachable: the channels live now). Also every kind's place (`notices`) and
+    the rule that decides each kind of action (`first`: its id, or None). `b['rule']`: an unsaved rule, tried in place
+    of the saved one with its id, else after the others; its id reads '' when it has none yet."""
     apps = cluster.apps(name)
     kind = b.get('kind')
     if kind not in policy.KINDS:
@@ -472,11 +474,26 @@ def companion_routing_try(name: str, b: Json) -> Json:
         'text': str(b.get('text') or ''),
     }
     r = store.companion_config.routing(name)
+    rules = r['rules']
+    if isinstance(b.get('rule'), dict):
+        old = next((x for x in rules if x['id'] == b['rule'].get('id')), None)
+        at = old['position'] if old else max((x['position'] for x in rules), default=-1) + 1
+        draft, why = policy.rule({**b['rule'], 'id': old['id'] if old else '0', 'position': at}, apps)
+        if not draft:
+            raise ValueError(f'Not a rule yet: {"; ".join(why)}.')
+        if not old:
+            draft['id'] = ''
+        rules = [draft if x is old else x for x in rules] + ([] if old else [draft])
     live = [a['id'] for a in store.companions.companion(name)['apps'] if a['state'] == 'live']
     home = store.companion_config.read(name)['home']
-    d = policy.decide(kind, event, r['rules'], r['notices'], home, live)
-    to = (event['origin'] or home) if d['to'] == policy.ORIGIN else d['to']
-    return {'to': to, 'origin': d['to'] == policy.ORIGIN, 'why': d['why']}
+
+    def where(k: policy.NoticeKind) -> Json:
+        d = policy.decide(k, event, rules, r['notices'], home, live)
+        to = (event['origin'] or home) if d['to'] == policy.ORIGIN else d['to']
+        return {'to': to, 'origin': d['to'] == policy.ORIGIN, 'why': d['why']}
+
+    first = {do: (x['id'] if (x := policy.first(event, rules, do)) else None) for do in policy.DOS}
+    return where(kind) | {'notices': {k: where(k) for k in policy.KINDS}, 'first': first}
 
 
 def companion_logs(name: str) -> Json:

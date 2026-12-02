@@ -1,8 +1,23 @@
-import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuRadioGroup, MenuRadioItem, MenuTrigger } from 'liquid-glass-ui-sdk';
+import * as stylex from '@stylexjs/stylex';
+import {
+  Menu,
+  MenuContent,
+  MenuContextTrigger,
+  MenuItem,
+  MenuItemIcon,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from 'liquid-glass-ui-sdk';
+import type { ReactNode } from 'react';
 import { Hint } from './Button';
 import { Icon } from './Icon';
 
-interface MenuEntry {
+const styles = stylex.create({
+  area: { display: 'block', minWidth: 0 },
+});
+
+export interface MenuEntry {
   label: string;
   icon?: string;
   hint?: string;
@@ -57,27 +72,39 @@ export function MoreMenu({ label, entries }: { label: string; entries: MenuEntry
       <MenuTrigger variant="plain" size="sm" aria-label={label}>
         <Icon name="more" size={16} />
       </MenuTrigger>
-      <MenuContent align="end">
-        {entries.map((e) => (
-          <MenuItem
-            key={e.label}
-            disabled={e.disabled}
-            destructive={e.danger}
-            // fire and forget: a returned promise would keep the menu open until it settles
-            onSelect={() => {
-              void e.onSelect();
-            }}
-          >
-            {e.label}
-            {e.hint && <span>{e.hint}</span>}
-            {e.icon && (
-              <MenuItemIcon>
-                <Icon name={e.icon} size={16} />
-              </MenuItemIcon>
-            )}
-          </MenuItem>
-        ))}
-      </MenuContent>
+      <MenuContent align="end">{items(entries)}</MenuContent>
     </Menu>
   );
 }
+
+/** What a long press or right-click on `children` offers: the kit's menu grows from the press. Keyboard users reach
+ * the same entries through a MoreMenu beside it. */
+export function ContextMenu({ entries, children }: { entries: MenuEntry[]; children: ReactNode }) {
+  return (
+    <Menu>
+      <MenuContextTrigger {...stylex.props(styles.area)}>{children}</MenuContextTrigger>
+      <MenuContent>{items(entries)}</MenuContent>
+    </Menu>
+  );
+}
+
+const items = (entries: MenuEntry[]) =>
+  entries.map((e) => (
+    <MenuItem
+      key={e.label}
+      disabled={e.disabled}
+      destructive={e.danger}
+      // fire and forget: a returned promise would keep the menu open until it settles
+      onSelect={() => {
+        void e.onSelect();
+      }}
+    >
+      {e.label}
+      {e.hint && <span>{e.hint}</span>}
+      {e.icon && (
+        <MenuItemIcon>
+          <Icon name={e.icon} size={16} />
+        </MenuItemIcon>
+      )}
+    </MenuItem>
+  ));

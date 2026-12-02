@@ -903,9 +903,34 @@ class Screens(unittest.TestCase):
             live = [{'id': 'slack', 'state': 'live'}, {'id': 'telegram', 'state': 'live'}]
             with mock.patch.object(store.companions, 'companion', return_value={'apps': live}):
                 tried = screens.companion_routing_try('scout', {'kind': 'review', 'origin': 'slack', 'work': 'review'})
-                self.assertEqual(tried, {'to': 'telegram', 'origin': False, 'why': 'rule "Reviews from Slack"'})
+                where = {'to': 'telegram', 'origin': False, 'why': 'rule "Reviews from Slack"'}
+                self.assertEqual(
+                    tried,
+                    where
+                    | {
+                        'notices': dict.fromkeys(policy.KINDS, where),
+                        'first': {'notify': first['id'], 'instructions': None, 'approval': second['id'], 'post': None},
+                    },
+                )
                 tried = screens.companion_routing_try('scout', {'kind': 'review', 'origin': 'slack', 'work': 'task'})
-                self.assertEqual(tried, {'to': 'slack', 'origin': True, 'why': 'kind review'})
+                self.assertEqual(
+                    {k: tried[k] for k in ('to', 'origin', 'why')},
+                    {'to': 'slack', 'origin': True, 'why': 'kind review'},
+                )
+                self.assertEqual(tried['notices']['question']['why'], 'kind question')
+                # an unsaved rule: tried in place of its saved self, or after the others with no id yet
+                example = {'kind': 'review', 'origin': 'slack', 'work': 'review'}
+                tried = screens.companion_routing_try('scout', example | {'rule': {**first, 'enabled': False}})
+                self.assertEqual((tried['to'], tried['first']['notify']), ('slack', None))
+                new = {'match': {'work': ['task']}, 'action': {'do': 'notify', 'to': 'telegram'}}
+                tried = screens.companion_routing_try(
+                    'scout', example | {'kind': 'failed', 'work': 'task', 'rule': new}
+                )
+                self.assertEqual((tried['to'], tried['first']['notify'], tried['why']), ('telegram', '', 'rule 3'))
+                with self.assertRaisesRegex(ValueError, 'a post needs a channel'):
+                    screens.companion_routing_try(
+                        'scout', {'kind': 'failed', 'rule': {'match': {}, 'action': {'do': 'post'}}}
+                    )
             with mock.patch.object(store.companions, 'companion', return_value={'apps': live[:1]}):  # Telegram down
                 tried = screens.companion_routing_try('scout', {'kind': 'review', 'origin': 'slack', 'work': 'review'})
                 self.assertEqual(tried['why'], 'fallback: telegram is not reachable')
