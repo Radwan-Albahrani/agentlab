@@ -235,9 +235,8 @@ class Scope(unittest.TestCase):
             decide(groups, {'id': 'item|t2|4', 'approve': 'yes'}, '')
         # an admin sees sara's companion, but its approvals are sara's to decide: not listed, not answerable
         self.assertNotIn('decisions', screens.companion(fixtures.OTHER))
-        decide, groups = routes.resolve(routes.POST, f'/api/companions/{fixtures.OTHER}/decide')
-        with self.assertRaisesRegex(ValueError, 'Only the person'):
-            decide(groups, {'id': 'item|t2|4', 'approve': True}, '')
+        with self.assertRaises(routes.ForbiddenError):
+            routes.resolve(routes.POST, f'/api/companions/{fixtures.OTHER}/decide')
 
     def test_everyone_links_their_own_iphone_and_sees_only_their_own_pushes(self) -> None:
         notify.update('admin@example.com', device_key='adminkey')
@@ -315,6 +314,53 @@ class Scope(unittest.TestCase):
         ):
             with self.subTest(path), self.assertRaises(routes.ForbiddenError):
                 routes.resolve(table, path)
+
+    def test_an_admin_checks_on_others_but_never_reaches_inside(self) -> None:
+        as_person('admin@example.com')  # an admin; sara's agent and companion are hers
+        for table, path in (
+            (routes.GET, '/api/agents/sara'),
+            (routes.GET, f'/api/companions/{fixtures.OTHER}'),
+            (routes.POST, f'/api/companions/{fixtures.OTHER}/restart'),
+            (routes.GET, '/api/agents/admin/devices'),  # their own, as before
+            (routes.POST, '/api/agents/admin/pair'),
+            (routes.GET, f'/api/companions/{fixtures.COMPANION}/cases'),
+        ):
+            with self.subTest(path):
+                routes.resolve(table, path)
+        for table, path in (
+            (routes.GET, '/api/agents/sara/accounts'),
+            (routes.GET, '/api/agents/sara/accounts/env-value'),
+            (routes.GET, '/api/agents/sara/onboarding'),
+            (routes.GET, '/api/agents/sara/devices'),
+            (routes.GET, '/api/agents/sara/nudges'),
+            (routes.POST, '/api/agents/sara/pair'),
+            (routes.POST, '/api/agents/sara/devices/revoke'),
+            (routes.POST, '/api/agents/sara/accounts/act'),
+            (routes.POST, '/api/agents/sara/accounts/env/set'),
+            (routes.POST, '/api/agents/sara/onboarding/finish'),
+            (routes.POST, '/api/agents/sara/nudges/now'),
+            (routes.GET, f'/api/companions/{fixtures.OTHER}/cases'),
+            (routes.GET, f'/api/companions/{fixtures.OTHER}/secrets'),
+            (routes.GET, f'/api/companions/{fixtures.OTHER}/secrets/value'),
+            (routes.GET, f'/api/companions/{fixtures.OTHER}/logs'),
+            (routes.GET, f'/api/companions/{fixtures.OTHER}/routing'),
+            (routes.GET, f'/api/companions/{fixtures.OTHER}/instructions'),
+            (routes.GET, f'/api/companions/{fixtures.OTHER}/whatsapp'),
+            (routes.POST, f'/api/companions/{fixtures.OTHER}/settings'),
+            (routes.POST, f'/api/companions/{fixtures.OTHER}/connect'),
+            (routes.POST, f'/api/companions/{fixtures.OTHER}/ask'),
+            (routes.POST, f'/api/companions/{fixtures.OTHER}/secret'),
+            (routes.POST, f'/api/companions/{fixtures.OTHER}/home'),
+            (routes.POST, f'/api/companions/{fixtures.OTHER}/rule'),
+        ):
+            with self.subTest(path), self.assertRaises(routes.ForbiddenError):
+                routes.resolve(table, path)
+        page = screens.companion(fixtures.OTHER)  # its health and counts, none of its work
+        self.assertFalse(page['mine'])
+        self.assertEqual((page['tasks'], page['events'], page['sentThisWeek']), ([], [], []))
+        for inside in ('delivered', 'polls', 'pulls', 'settings', 'channels', 'decisions'):
+            self.assertNotIn(inside, page)
+        self.assertTrue(screens.companion(fixtures.COMPANION)['mine'])
 
     def test_extra_secrets_are_their_own_group_for_admins_only(self) -> None:
         sec = store.secrets

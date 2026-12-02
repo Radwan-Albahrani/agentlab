@@ -1705,7 +1705,6 @@
     "open": 0,
     "you": 0
    },
-   "delivered": [],
    "display": "Helper",
    "events": [],
    "health": {
@@ -1715,14 +1714,13 @@
     "people": 0,
     "workspace": ""
    },
+   "mine": false,
    "mode": "",
    "name": "helper",
-   "polls": [],
    "problem": "",
    "profile": "sara",
    "seen": "NOW+1000000",
    "sentThisWeek": [],
-   "settings": [],
    "since": null,
    "state": "unconfigured",
    "tasks": [],
@@ -1967,6 +1965,7 @@
     "people": 1,
     "workspace": "example"
    },
+   "mine": true,
    "mode": "Review before sending",
    "name": "scout",
    "polls": [
@@ -5038,6 +5037,7 @@
     "people": 0,
     "workspace": ""
    },
+   "mine": true,
    "mode": "",
    "name": "helper",
    "polls": [],
@@ -5290,6 +5290,7 @@
     "people": 1,
     "workspace": "example"
    },
+   "mine": true,
    "mode": "Review before sending",
    "name": "scout",
    "polls": [
@@ -7135,6 +7136,7 @@
     "people": 0,
     "workspace": ""
    },
+   "mine": true,
    "mode": "",
    "name": "helper",
    "polls": [],

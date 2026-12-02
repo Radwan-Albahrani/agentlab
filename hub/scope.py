@@ -1,4 +1,5 @@
-"""Who the current request is for and what they may see: their own agents and companions; admins see everything."""
+"""Who the current request is for and what they may see: their own agents and companions; admins see everyone's
+status, but only owners see and act inside their agents and companions."""
 
 import contextvars
 from dataclasses import dataclass
@@ -50,6 +51,12 @@ class Viewer:
         kind, _, name = key.partition('.')
         if kind == 'profile' and name:
             return self.sees_agent(name)
+        # an agent's or companion's insides (sign-ins, devices, cases, secrets, settings): its owner's alone, so an
+        # admin checks everyone's status without reaching into their work
+        if kind == 'own' and name:
+            return self.owns(name)
+        if kind == 'owncompanion' and name:
+            return self.owns_companion(name)
         if kind == 'companion' and name not in COMPANION_PARTS and name in cluster.companions():
             return self.sees_companion(name)
         if kind == 'person':

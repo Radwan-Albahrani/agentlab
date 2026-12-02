@@ -128,25 +128,33 @@ GET: list[Route] = [
     (r'/api/now', None, lambda m, q, host: screens.now()),
     (r'/api/agents', 'page.agents', lambda m, q, host: screens.agents(host)),
     (r'/api/agents/([\w-]+)', 'profile.{0}', lambda m, q, host: screens.agent(host, m[0])),
-    (r'/api/agents/([\w-]+)/accounts', 'profile.{0}', _agent_page),
-    (r'/api/agents/([\w-]+)/accounts/env-value', ('profile.{0}', 'agent.env'), _env_value),
-    (r'/api/agents/([\w-]+)/onboarding', 'profile.{0}', _agent_get('/api/onboarding')),
-    (r'/api/agents/([\w-]+)/devices', ('profile.{0}', 'agent.pairing'), _agent_get('/api/devices')),
-    (r'/api/agents/([\w-]+)/nudges', 'profile.{0}', _nudges),
+    (r'/api/agents/([\w-]+)/accounts', ('profile.{0}', 'own.{0}'), _agent_page),
+    (r'/api/agents/([\w-]+)/accounts/env-value', ('profile.{0}', 'own.{0}', 'agent.env'), _env_value),
+    (r'/api/agents/([\w-]+)/onboarding', ('profile.{0}', 'own.{0}'), _agent_get('/api/onboarding')),
+    (r'/api/agents/([\w-]+)/devices', ('profile.{0}', 'own.{0}', 'agent.pairing'), _agent_get('/api/devices')),
+    (r'/api/agents/([\w-]+)/nudges', ('profile.{0}', 'own.{0}'), _nudges),
     (r'/api/companions/([\w-]+)', 'companion.{0}', lambda m, q, host: screens.companion(m[0])),
-    (r'/api/companions/([\w-]+)/secrets', 'companion.{0}', lambda m, q, host: screens.companion_secrets(m[0])),
-    (r'/api/companions/([\w-]+)/cases', 'companion.{0}', _companion_cases),
-    (r'/api/companions/([\w-]+)/secrets/value', 'companion.{0}', _companion_secret_value),
-    (r'/api/companions/([\w-]+)/logs', 'companion.{0}', lambda m, q, host: screens.companion_logs(m[0])),
-    (r'/api/companions/([\w-]+)/whatsapp', ('companion.{0}', 'companion.settings'), _whatsapp_card),
+    (
+        r'/api/companions/([\w-]+)/secrets',
+        ('companion.{0}', 'owncompanion.{0}'),
+        lambda m, q, host: screens.companion_secrets(m[0]),
+    ),
+    (r'/api/companions/([\w-]+)/cases', ('companion.{0}', 'owncompanion.{0}'), _companion_cases),
+    (r'/api/companions/([\w-]+)/secrets/value', ('companion.{0}', 'owncompanion.{0}'), _companion_secret_value),
+    (
+        r'/api/companions/([\w-]+)/logs',
+        ('companion.{0}', 'owncompanion.{0}'),
+        lambda m, q, host: screens.companion_logs(m[0]),
+    ),
+    (r'/api/companions/([\w-]+)/whatsapp', ('companion.{0}', 'owncompanion.{0}', 'companion.settings'), _whatsapp_card),
     (
         r'/api/companions/([\w-]+)/routing',
-        ('companion.{0}', 'companion.settings'),
+        ('companion.{0}', 'owncompanion.{0}', 'companion.settings'),
         lambda m, q, host: screens.companion_routing(m[0]),
     ),
     (
         r'/api/companions/([\w-]+)/instructions',
-        ('companion.{0}', 'companion.settings'),
+        ('companion.{0}', 'owncompanion.{0}', 'companion.settings'),
         lambda m, q, host: {'instructions': store.companion_config.instructions(m[0])},
     ),
     (r'/api/manage', 'page.manage', lambda m, q, host: screens.manage()),
@@ -187,35 +195,57 @@ def _companion(m: Groups, b: Json, host: str) -> str:
 
 
 POST: list[Route] = [
-    (r'/api/agents/([\w-]+)/accounts/act', 'profile.{0}', _account_act),
-    (r'/api/agents/([\w-]+)/accounts/env/(set|delete|import)', ('profile.{0}', 'agent.env'), _env),
-    (r'/api/agents/([\w-]+)/onboarding/finish', 'profile.{0}', _agent_post('/api/onboarding/finish', (), 'All set.')),
-    (r'/api/agents/([\w-]+)/pair', 'profile.{0}', _agent_post('/api/pair', ('kind', 'label'), extra=_page_host)),
-    (r'/api/agents/([\w-]+)/nudges/now', 'profile.{0}', _agent_post('/api/nudges/now', ('run',), 'Said continue.')),
+    (r'/api/agents/([\w-]+)/accounts/act', ('profile.{0}', 'own.{0}'), _account_act),
+    (r'/api/agents/([\w-]+)/accounts/env/(set|delete|import)', ('profile.{0}', 'own.{0}', 'agent.env'), _env),
+    (
+        r'/api/agents/([\w-]+)/onboarding/finish',
+        ('profile.{0}', 'own.{0}'),
+        _agent_post('/api/onboarding/finish', (), 'All set.'),
+    ),
+    (
+        r'/api/agents/([\w-]+)/pair',
+        ('profile.{0}', 'own.{0}'),
+        _agent_post('/api/pair', ('kind', 'label'), extra=_page_host),
+    ),
+    (
+        r'/api/agents/([\w-]+)/nudges/now',
+        ('profile.{0}', 'own.{0}'),
+        _agent_post('/api/nudges/now', ('run',), 'Said continue.'),
+    ),
     (
         r'/api/agents/([\w-]+)/devices/revoke',
-        ('profile.{0}', 'agent.pairing'),
+        ('profile.{0}', 'own.{0}', 'agent.pairing'),
         _agent_post('/api/devices/revoke', ('id',), 'Signed out.'),
     ),
-    (r'/api/companions/([\w-]+)/(restart|remove|settings|remirror|connect|disconnect)', 'companion.{0}', _companion),
-    (r'/api/companions/([\w-]+)/(ask)', ('companion.{0}', 'companion.ask'), _companion),
-    (r'/api/companions/([\w-]+)/(decide)', ('companion.{0}', 'companion.approvals'), _companion),
-    (r'/api/companions/([\w-]+)/(poll)', ('companion.{0}', 'companion.polls'), _companion),
-    (r'/api/companions/([\w-]+)/(pulls|review)', ('companion.{0}', 'companion.pulls'), _companion),
-    (r'/api/companions/([\w-]+)/(secret)', ('companion.{0}', 'companion.settings'), _companion),
+    # restarting keeps the lab running, so an admin may; everything else on a companion is its owner's
+    (r'/api/companions/([\w-]+)/(restart)', 'companion.{0}', _companion),
+    (
+        r'/api/companions/([\w-]+)/(remove|settings|remirror|connect|disconnect)',
+        ('companion.{0}', 'owncompanion.{0}'),
+        _companion,
+    ),
+    (r'/api/companions/([\w-]+)/(ask)', ('companion.{0}', 'owncompanion.{0}', 'companion.ask'), _companion),
+    (r'/api/companions/([\w-]+)/(decide)', ('companion.{0}', 'owncompanion.{0}', 'companion.approvals'), _companion),
+    (r'/api/companions/([\w-]+)/(poll)', ('companion.{0}', 'owncompanion.{0}', 'companion.polls'), _companion),
+    (
+        r'/api/companions/([\w-]+)/(pulls|review)',
+        ('companion.{0}', 'owncompanion.{0}', 'companion.pulls'),
+        _companion,
+    ),
+    (r'/api/companions/([\w-]+)/(secret)', ('companion.{0}', 'owncompanion.{0}', 'companion.settings'), _companion),
     (
         r'/api/companions/([\w-]+)/(channels|home|pause|test|whatsapp-link)',
-        ('companion.{0}', 'companion.settings'),
+        ('companion.{0}', 'owncompanion.{0}', 'companion.settings'),
         _companion,
     ),
     (
         r'/api/companions/([\w-]+)/(notice|rule|rule-delete|rule-move|instructions|feature)',
-        ('companion.{0}', 'companion.settings'),
+        ('companion.{0}', 'owncompanion.{0}', 'companion.settings'),
         _companion,
     ),
     (
         r'/api/companions/([\w-]+)/routing/try',
-        ('companion.{0}', 'companion.settings'),
+        ('companion.{0}', 'owncompanion.{0}', 'companion.settings'),
         lambda m, b, host: screens.companion_routing_try(m[0], b),
     ),
     (r'/api/manage/(add|resize|remove)', 'page.manage', lambda m, b, host: actions.manage(m[0], b)),
@@ -252,8 +282,8 @@ def resolve(table: list[Route], path: str) -> tuple[Handler, Groups]:
 
 
 def _known(key: str, groups: Groups) -> bool:
-    if key == 'profile.{0}':
+    if key in ('profile.{0}', 'own.{0}'):
         return groups[0] in cluster.agents()
-    if key == 'companion.{0}':
+    if key in ('companion.{0}', 'owncompanion.{0}'):
         return groups[0] in cluster.companions()
     return True

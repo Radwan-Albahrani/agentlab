@@ -13,6 +13,7 @@ import policy
 import scope
 import store
 from shapes import Json, epoch
+from store.companion_tables import Heartbeat
 from store.companions import Companion
 
 BARK_PUBLIC = os.environ.get('BARK_PUBLIC', '')  # Bark server address for the phone app
@@ -337,6 +338,16 @@ def companion_cases(name: str, show: str, limit: int) -> Json:
     return {'counts': page['counts'], 'total': page['total'], 'cases': cases}
 
 
+def _companion_health(hb: Heartbeat) -> Json:
+    return {
+        'connected': hb.get('connected'),  # to its chat app
+        'workspace': hb.get('workspace') or '',
+        'channels': len(hb.get('channels') or []),
+        'people': len(hb.get('people') or []),
+        'agentUp': hb.get('agent_up'),  # reaches the agent's T3 (None: a companion too old to say)
+    }
+
+
 def companion(name: str) -> Json:
     c = store.companions.companion(name, detail=True)
     settings = store.companions.settings(name)
@@ -365,7 +376,12 @@ def companion(name: str) -> Json:
         'sentThisWeek': [
             e for e in c['events'] if e.get('kind') in ('sent', 'files') and time.time() - e['at'] < 7 * DAY
         ],
+        'mine': scope.current().owns_companion(name),
     }
+    if not out['mine']:  # an admin checking on someone else's companion: its health and counts, not its work
+        out.update(tasks=[], events=[], sentThisWeek=[])
+        out['health'] = _companion_health(hb)
+        return out
     if scope.shown('companion.delivered'):
         out['delivered'] = [e for e in c['events'] if e.get('kind') in ('sent', 'files')][:100]
     if scope.shown('companion.polls'):
@@ -382,13 +398,7 @@ def companion(name: str) -> Json:
         out['decisions'] = store.companions.decisions(name)
     if scope.shown('companion.ask') and hb.get('channels') is not None:
         out['channels'] = hb.get('channels')
-    out['health'] = {
-        'connected': hb.get('connected'),  # to its chat app
-        'workspace': hb.get('workspace') or '',
-        'channels': len(hb.get('channels') or []),
-        'people': len(hb.get('people') or []),
-        'agentUp': hb.get('agent_up'),  # reaches the agent's T3 (None: a companion too old to say)
-    }
+    out['health'] = _companion_health(hb)
     if scope.shown('companion.settings'):
         people = [{'value': p['id'], 'label': p['name'], 'avatar': p.get('avatar', '')} for p in hb.get('people') or []]
         out['settings'] = [
