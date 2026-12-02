@@ -73,6 +73,9 @@ class Rendering(unittest.TestCase):
         self.assertIn('ip daddr 10.207.0.1 tcp dport 8790 iifname != "al-edge" counter drop', rules)
         for bridges in ('docker0', 'br-*', 'al-*'):
             self.assertIn(f'iifname "{bridges}" tcp dport 7181 counter drop', rules)
+        anywhere = render.firewall(on(cluster__publish_address='0.0.0.0'))
+        self.assertIn('fib daddr type local tcp dport 7181 counter drop', anywhere)  # routed out and back in
+        self.assertIn('ip daddr 100.64.0.5 tcp dport 7181', render.firewall(on(cluster__publish_address='100.64.0.5')))
 
     def test_it_runs_the_image_processes_from_its_own_folders_only(self):
         cfg = on(cluster__publish_address='100.64.0.5')

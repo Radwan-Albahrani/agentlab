@@ -708,17 +708,19 @@ def firewall(cfg: Cluster) -> str:
     ips = [config.agent_ip(a) for a in cfg['agents']]
     elements = f'        elements = {{ {", ".join(ips)} }}\n' if ips else ''
     # The host agent's ports take no container: its Accounts app only the edge network's (the hub), its T3 none.
-    host_agent = ''
+    host_agent = forward = ''
     if cfg['host_agent']['enabled']:
         host_agent = (
             f'        ip daddr {config.HOST_AGENT_ADDRESS} tcp dport {PORTS["accounts"]} iifname != "{EDGE_BRIDGE}" '
             'counter drop comment "host agent accounts: edge network only"\n'
         )
-        t3 = cfg['host_agent']['port']
+        ha = cfg['host_agent']
         for bridges in ('docker0', 'br-*', 'al-*'):
-            host_agent += (
-                f'        iifname "{bridges}" tcp dport {t3} counter drop comment "host agent T3: no containers"\n'
-            )
+            host_agent += f'        iifname "{bridges}" tcp dport {ha["port"]} counter drop comment "host agent T3: no containers"\n'
+        # routed out and back in (WSL's mirrored network sends a container's packet for a Windows-side address
+        # through Windows), it arrives from the host's own address: stop it on the way out
+        target = 'fib daddr type local' if ha['address'] in ('0.0.0.0', '::') else f'ip daddr {ha["address"]}'
+        forward = f'        {target} tcp dport {ha["port"]} counter drop comment "host agent T3: no containers"\n'
     return (
         f'# {GENERATED}\n'
         'add table inet agentlab\n'
@@ -737,6 +739,7 @@ def firewall(cfg: Cluster) -> str:
         '    chain forward {\n'
         '        type filter hook forward priority filter - 1; policy accept;\n'
         f'        ip saddr @agents ip daddr {AGENTLAB_NET} ct state new counter drop comment "agent to cluster"\n'
+        f'{forward}'
         '    }\n'
         '}\n'
     )
