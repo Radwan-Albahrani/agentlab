@@ -76,6 +76,25 @@ The Accounts page has no login of its own: the edge's gate checks every request 
 owner) and each agent sits alone on its own Docker network, so nothing else can reach it. The companion bridge
 (`POST /api/t3/*`) additionally needs the key in `~/.config/agent/bridge-key` (header `X-Agent-Key`).
 
+## Docket
+
+Each agent has its own kanban board, Docket, on its hub page (owner only; an admin sees counts). It lives here, in the
+Accounts app, because every agent has one and a companion is optional:
+
+- `accounts/docket.py`: the cards, their history and the settings (`~/.local/state/agent/docket/docket.db`,
+  `~/.config/agent/docket.json`), the only writer. Columns Backlog, Ready, Working, Review, Done.
+- `accounts/pipeline.py`: the agent works the cards assigned to it (any Ready card with "Pick up everything"), by
+  priority then order, within the WIP limit and never while a usage limit holds it: a plan (the owner's OK when risky),
+  a worktree on the card's branch and a draft PR, a review (by the owner's companion as its GitHub App when it has one,
+  else a review chat here) with capped fix rounds, then a merge after the owner's OK (6 s Undo) as the companion's App,
+  else `gh` as the agent's GitHub sign-in, else the card says "merge it on GitHub". Chats hand over through
+  `~/.local/state/agent/docket/runs/<card>/card.json` and `review.json`.
+- `accounts/linear.py`: two-way sync with Linear by polling (no webhooks reach agentlab), with the owner's personal API
+  key in `~/.config/agent/linear-key` (0600; set from Docket's settings, never shown). The team is a setting; issues
+  assigned to the owner are on the board, and the label (default the agent's id) assigns one to the agent.
+- `accounts/docketapi.py`: `GET /api/docket`, `GET /api/docket/cards/<id>`, `GET /api/docket/counts`,
+  `POST /api/docket/act {op, ...}`, and the 5 s beat that runs the sync and the pipeline.
+
 ## Account pool
 
 Each agent can hold several of its owner's Claude and Codex accounts and move to the next before one runs out. The

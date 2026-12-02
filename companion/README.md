@@ -204,14 +204,20 @@ permissions:
 
 | Permission | Access | Why |
 |---|---|---|
-| Contents | Read and write | read the code; write only to the QA screenshots repository |
-| Pull requests | Read and write | the review, inline comments, edits, resolving its threads |
+| Contents | Read and write | read the code; write only to the QA screenshots repository, and to merge a Docket pull request the owner approved |
+| Pull requests | Read and write | the review, inline comments, edits, resolving its threads; merging a Docket pull request |
 | Issues | Read and write | the QA comment and reactions on the PR conversation |
 | Checks | Read | CI state in the PR list |
 | Metadata | Read | required |
 
 Install it on the repositories (or the whole organization) it may review: the companion lists whatever the App can
 see. Save its App id and a private key as `github-app-id.txt` and `github-app-key.pem`.
+
+**Docket.** The owner's agent hands its Docket's pull requests here to review (`bot/docketreviews.py`, through
+`<files>/docket/`), and after the owner's yes on the hub, to merge (a squash through GitHub's merge API). Merging needs
+Contents: Read and write on that repository (GitHub → Settings → Developer settings → GitHub Apps → the App →
+Permissions & events → Repository permissions; then accept the new permission on the installation). Without it the
+agent tries its own GitHub sign-in, and otherwise the card says "merge it on GitHub".
 
 **QA screenshots.** GitHub doesn't let an App upload images into comments, so screenshots are committed to a separate
 private repository (create an empty one, install the App on it, and set "QA screenshots repository" on the hub).
