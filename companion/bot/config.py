@@ -218,6 +218,11 @@ def home() -> str:
     return COMP.config()['home']
 
 
+def paused() -> list[str]:
+    """The apps the owner turned off on the hub (chat reads them once, at start: pausing restarts the companion)."""
+    return COMP.config()['paused']
+
+
 def dry_run() -> bool:
     """Dry-run mode (stored as 'owner'): the owner plays the colleague and nothing goes to anyone else."""
     return mode() == 'owner'

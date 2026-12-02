@@ -49,6 +49,14 @@ def companion(name: str, what: str, b: Json) -> str:
         app = str(b.get('app') or '')
         store.companion_config.set_home(name, app, scope.current().email)
         return f'{store.companions.APPS[app]} is home: what belongs to no conversation reaches you there.'
+    if what == 'pause':
+        app, paused = str(b.get('app') or ''), b.get('paused') is not False
+        store.companion_config.set_paused(name, app, paused, scope.current().email)
+        c = store.watch.companion_container(name)
+        if c:  # the bot reads which apps are paused when it starts
+            store.watch.request(f'restart~{c}')
+        word = 'paused' if paused else 'on again'
+        return f'{store.companions.APPS[app]} is {word}; {cluster.display_name(name)} restarts in a moment.'
     if what == 'remirror':
         store.companions.remirror(name, str(b.get('task') or ''))
         return f'Copying the conversation again. {cluster.display_name(name)} removes the old copy as it goes.'

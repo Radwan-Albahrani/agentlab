@@ -112,7 +112,7 @@ class Companion:
         self._settings: dict[str, Any] = {}
         self._mtime: float | None = None
         self._cards: dict[str, object] = {}  # id -> the row last written, to skip unchanged ones
-        self._config: tuple[float, ConfigSnapshot] = (0.0, ConfigSnapshot(home=''))  # (read at, what it said)
+        self._config: tuple[float, ConfigSnapshot] = (0.0, ConfigSnapshot(home='', paused=[]))  # (read at, what)
         self._lock = threading.Lock()
         self.asks_dir = os.path.join(folder, 'asks')
         os.makedirs(self.asks_dir, exist_ok=True)
@@ -150,7 +150,7 @@ class Companion:
         if time.time() - at < CONFIG_EVERY:
             return last
         path = os.path.join(self.dir, 'config.db')
-        snap = ConfigSnapshot(home='')
+        snap = ConfigSnapshot(home='', paused=[])
         try:
             if os.path.isfile(path):
                 engine = create_engine(f'sqlite:///file:{path}?mode=ro&uri=true', poolclass=NullPool)
@@ -158,6 +158,7 @@ class Companion:
                     with Session(engine) as s:
                         if 'channel_settings' in inspect(s.connection()).get_table_names():
                             snap['home'] = s.scalar(select(ChannelSetting.app).where(ChannelSetting.home)) or ''
+                            snap['paused'] = list(s.scalars(select(ChannelSetting.app).where(ChannelSetting.paused)))
                 finally:
                     engine.dispose()
         except SQLAlchemyError:

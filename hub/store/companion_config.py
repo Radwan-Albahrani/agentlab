@@ -19,6 +19,7 @@ ROOT = os.environ.get('COMPANIONS_DIR', '/companions')
 
 class Config(TypedDict):
     home: str  # the app the owner made home, else the first app in agentctl's list
+    paused: list[str]  # the apps the owner turned off
 
 
 def _path(name: str) -> str:
@@ -48,20 +49,40 @@ def read(name: str) -> Config:
     A home that is no longer among its apps reads as the first app, as the bot does."""
     apps = cluster.apps(name)
     home = ''
+    paused: list[str] = []
     path = _path(name)
     if os.path.isfile(path):
         with Session(_engine(path)) as s:
             if 'channel_settings' in inspect(s.connection()).get_table_names():
                 home = s.scalar(select(ChannelSetting.app).where(ChannelSetting.home)) or ''
-    return {'home': home if home in apps else apps[0]}
+                paused = list(s.scalars(select(ChannelSetting.app).where(ChannelSetting.paused)))
+    return {'home': home if home in apps else apps[0], 'paused': [a for a in apps if a in paused]}
 
 
 def set_home(name: str, app: str, by: str) -> None:
-    """Make `app`, one of its apps, the home: the one home moves (the table allows one)."""
+    """Make `app`, one of its apps, the home: the one home moves (the table allows one). A paused app can't be home."""
     if app not in cluster.apps(name):
         raise ValueError(f'{cluster.display_name(name)} is not on that app.')
+    if app in read(name)['paused']:
+        raise ValueError('Turn it on first: a paused app cannot be home.')
     with Session(open_config(name)) as s, s.begin():
         s.execute(update(ChannelSetting).where(ChannelSetting.home).values(home=False, updated=time.time(), by=by))
         row = s.get(ChannelSetting, app) or ChannelSetting(app=app)
         row.home, row.updated, row.by = True, time.time(), by
+        s.add(row)
+
+
+def set_paused(name: str, app: str, paused: bool, by: str) -> None:
+    """Turn one of its apps off or on again. The home and the last app still on can't be turned off: what belongs to
+    no conversation, and everyone's messages, would have nowhere to go."""
+    if app not in cluster.apps(name):
+        raise ValueError(f'{cluster.display_name(name)} is not on that app.')
+    now = read(name)
+    if paused and app == now['home']:
+        raise ValueError('That is its home: make another app home first.')
+    if paused and not [a for a in cluster.apps(name) if a != app and a not in now['paused']]:
+        raise ValueError('That is the last app it is on: it needs one.')
+    with Session(open_config(name)) as s, s.begin():
+        row = s.get(ChannelSetting, app) or ChannelSetting(app=app)
+        row.paused, row.updated, row.by = paused, time.time(), by
         s.add(row)

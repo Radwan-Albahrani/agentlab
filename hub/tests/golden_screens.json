@@ -74,6 +74,7 @@
        "id": "slack",
        "link": "https://example.slack.com/",
        "name": "Slack",
+       "paused": false,
        "since": "NOW-86400",
        "state": "live"
       }
@@ -284,6 +285,7 @@
        "id": "telegram",
        "link": "",
        "name": "Telegram",
+       "paused": false,
        "since": null,
        "state": "needs_setup"
       }
@@ -1690,6 +1692,7 @@
      "id": "telegram",
      "link": "",
      "name": "Telegram",
+     "paused": false,
      "since": null,
      "state": "needs_setup"
     }
@@ -1732,6 +1735,7 @@
      "id": "slack",
      "link": "https://example.slack.com/",
      "name": "Slack",
+     "paused": false,
      "since": "NOW-86400",
      "state": "live"
     }
@@ -3384,6 +3388,7 @@
        "id": "slack",
        "link": "https://example.slack.com/",
        "name": "Slack",
+       "paused": false,
        "since": "NOW-86400",
        "state": "live"
       }
@@ -3594,6 +3599,7 @@
        "id": "telegram",
        "link": "",
        "name": "Telegram",
+       "paused": false,
        "since": null,
        "state": "needs_setup"
       }
@@ -5000,6 +5006,7 @@
      "id": "telegram",
      "link": "",
      "name": "Telegram",
+     "paused": false,
      "since": null,
      "state": "needs_setup"
     }
@@ -5043,6 +5050,7 @@
      "id": "slack",
      "link": "https://example.slack.com/",
      "name": "Slack",
+     "paused": false,
      "since": "NOW-86400",
      "state": "live"
     }
@@ -6873,6 +6881,7 @@
        "id": "telegram",
        "link": "",
        "name": "Telegram",
+       "paused": false,
        "since": null,
        "state": "needs_setup"
       }
@@ -7087,6 +7096,7 @@
      "id": "telegram",
      "link": "",
      "name": "Telegram",
+     "paused": false,
      "since": null,
      "state": "needs_setup"
     }

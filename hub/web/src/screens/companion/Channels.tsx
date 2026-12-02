@@ -10,6 +10,7 @@ import { ActButton } from '../../ui/actions';
 import { Button, LinkButton } from '../../ui/Button';
 import { Disclosure } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
+import { Inline } from '../../ui/layout';
 import { Markdown } from '../../ui/Markdown';
 import { Section } from '../../ui/page';
 import { Pill, Tag } from '../../ui/status';
@@ -51,7 +52,7 @@ const STEPS: Record<ChatAppId, (display: string) => string> = {
 };
 
 /** Where the companion lives: one card per channel, in the state the hub derived for it (set up, waiting for you,
- * connecting, live, down), with what to do next; then the apps it isn't on yet, each with Add. */
+ * connecting, live, down, paused), with what to do next; then the apps it isn't on yet, each with Add. */
 export function Channels({ d }: { d: Companion }) {
   const secrets = useCompanionSecrets(d.name).data?.items ?? [];
   const [adding, setAdding] = useState<ChatAppId | null>(null);
@@ -121,6 +122,9 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
   const act = useAct();
   const [label, tone] = CHANNEL_STATE[a.state];
   const secretList = <SecretList name={d.name} display={d.display} items={secrets} />;
+  const url = (what: string) => `/api/companions/${d.name}/${what}`;
+  // the home and the last app still on can't be paused (the hub refuses it too)
+  const canPause = !a.home && d.apps.some((o) => o.id !== a.id && !o.paused);
   return (
     <section {...stylex.props(styles.card)} aria-label={app.name}>
       <div {...stylex.props(styles.head)}>
@@ -131,42 +135,31 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
         </Pill>
         {a.home && d.apps.length > 1 && <Tag>Home</Tag>}
         <span {...stylex.props(styles.actions)}>
-          {a.state === 'live' && !a.home && (
-            <ActButton
-              label="Make home"
-              icon="home"
-              small
-              url={`/api/companions/${d.name}/home`}
-              body={{ app: a.id }}
-              confirm={`Make ${app.name} home? What belongs to no conversation (work you start here, its own notices) reaches you there.`}
-            />
-          )}
           {a.state === 'down' && (
             <ActButton
               label="Restart"
               icon="power"
               small
-              url={`/api/companions/${d.name}/restart`}
+              url={url('restart')}
               confirm={`Restart ${d.display}? Running tasks continue in T3 and are picked up again.`}
             />
           )}
-          {d.apps.length > 1 && (
-            <Button
-              label="Disconnect"
-              variant="quiet"
+          {a.state === 'paused' && (
+            <ActButton
+              label="Turn on"
+              icon="power"
+              variant="primary"
               small
-              onClick={() => {
-                void act(
-                  `/api/companions/${d.name}/disconnect`,
-                  { app: a.id },
-                  { confirm: `Take ${app.name} off ${d.display}? It stops answering there; its secrets are kept.` },
-                );
-              }}
+              url={url('pause')}
+              body={{ app: a.id, paused: false }}
+              confirm={`Turn ${app.name} on again? ${d.display} restarts with it (about a minute).`}
             />
           )}
         </span>
       </div>
-      <span {...stylex.props(styles.about)}>{app.about}</span>
+      <span {...stylex.props(styles.about)}>
+        {a.state === 'paused' ? `Turned off: ${d.display} neither reads nor sends anything there.` : app.about}
+      </span>
       {a.state === 'needs_setup' && (
         <div {...stylex.props(styles.steps)}>
           <Markdown text={STEPS[a.id](d.display)} />
@@ -187,6 +180,45 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
           </span>
           <Disclosure label="Its secrets">{secretList}</Disclosure>
         </>
+      )}
+      {a.state === 'live' && d.apps.length > 1 && (
+        <Inline>
+          {!a.home && (
+            <ActButton
+              label="Make home"
+              icon="home"
+              small
+              url={url('home')}
+              body={{ app: a.id }}
+              confirm={`Make ${app.name} home? What belongs to no conversation (work you start here, its own notices) reaches you there.`}
+            />
+          )}
+          {canPause && (
+            <ActButton
+              label="Pause"
+              small
+              url={url('pause')}
+              body={{ app: a.id, paused: true }}
+              confirm={`Pause ${app.name}? ${d.display} restarts without reading or sending anything there until you turn it on.`}
+            />
+          )}
+        </Inline>
+      )}
+      {d.apps.length > 1 && !a.home && (
+        <Disclosure label="Take it off">
+          <Button
+            label={`Disconnect ${app.name}`}
+            variant="danger"
+            small
+            onClick={() => {
+              void act(
+                url('disconnect'),
+                { app: a.id },
+                { confirm: `Take ${app.name} off ${d.display}? It stops answering there; its secrets are kept.` },
+              );
+            }}
+          />
+        </Disclosure>
       )}
     </section>
   );

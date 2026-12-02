@@ -20,7 +20,7 @@ const SCREENS = [
   '/display',
 ];
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
 const shots = process.env.SHOTS;
 
 async function guard(page: Page) {

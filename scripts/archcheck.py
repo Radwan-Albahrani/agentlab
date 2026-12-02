@@ -715,6 +715,11 @@ RULES: tuple[Rule, ...] = (
         "what the owner sets on the hub has one writer and one reader; companion.db stays the bot's alone",
     ),
     OnlyIn(
+        r'\bconfig\.paused\(',
+        ('companion/bot/chat.py',),
+        'which apps are paused is read once, by chat (PAUSED): it refuses their sends and skips serving them',
+    ),
+    OnlyIn(
         r'\bCHANNEL\.to\(',
         ('companion/bot/publish.py',),
         "a chat app's connection state moves on the beat alone (publish._channels), from what the transports say",

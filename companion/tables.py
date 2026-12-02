@@ -455,6 +455,7 @@ class ConfigSnapshot(TypedDict):
     """config.db as the bot reads it (Companion.config); a missing file or table reads as these defaults."""
 
     home: str  # the app the owner made home ('': none set, so its first app)
+    paused: list[str]  # the apps the owner turned off
 
 
 class Choice(TypedDict):

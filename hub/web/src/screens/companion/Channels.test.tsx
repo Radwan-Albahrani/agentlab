@@ -15,6 +15,7 @@ const app = (over: Partial<CompanionApp>): CompanionApp => ({
   since: null,
   link: '',
   home: false,
+  paused: false,
   ...over,
 });
 
@@ -52,11 +53,19 @@ describe('companion Channels', () => {
     expect(within(card('Telegram')).getByText(/BotFather/)).toBeTruthy();
   });
 
-  it('marks the home, and offers Make home on another live channel only', () => {
+  it('marks the home, and offers Make home and Pause on another live channel only', () => {
     show([app({ home: true }), app({ id: 'telegram', name: 'Telegram' })]);
     expect(within(card('Slack')).getByText('Home')).toBeTruthy();
-    expect(within(card('Slack')).queryByRole('button', { name: 'Make home' })).toBeNull();
-    expect(within(card('Telegram')).getByRole('button', { name: 'Make home' })).toBeTruthy();
+    for (const name of ['Make home', 'Pause']) {
+      expect(within(card('Slack')).queryByRole('button', { name })).toBeNull();
+      expect(within(card('Telegram')).getByRole('button', { name })).toBeTruthy();
+    }
+  });
+
+  it('offers Turn on for a paused channel', () => {
+    show([app({ home: true }), app({ id: 'telegram', name: 'Telegram', state: 'paused', paused: true })]);
+    expect(within(card('Telegram')).getByText('Paused')).toBeTruthy();
+    expect(within(card('Telegram')).getByRole('button', { name: 'Turn on' })).toBeTruthy();
   });
 
   it('offers the apps it is not on yet', () => {

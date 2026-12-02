@@ -31,11 +31,26 @@ def test_the_owner_is_known_in_each_app_by_that_apps_id():
     assert chat.dm_owner() == 'D_OWNER'  # nothing to go by: the home app
 
 
+def test_a_paused_app_takes_no_send_and_says_why(apps, monkeypatch):
+    _, fake = apps
+    monkeypatch.setattr(chat, 'PAUSED', frozenset({'telegram'}))
+    assert chat.post(TG_OWNER, None, 'hi') is None and chat.last_error() == 'paused'
+    assert chat.update(TG_OWNER, '5', 'hi') is False and chat.start_thread(TG_OWNER, 't', 'hi') == (None, None)
+    with pytest.raises(chat.RefusedError, match='paused'):
+        chat.upload(TG_OWNER, None, [])
+    assert not telegram_sends(fake)
+    assert chat.post('C1', None, 'hi')  # Slack still works
+    assert chat.connected() == chat.connected('slack')  # a paused app doesn't count as disconnected
+
+
 def test_the_home_the_hub_sets_takes_what_belongs_to_no_conversation(monkeypatch):
-    monkeypatch.setattr(config.COMP, '_config', (time.time(), {'home': 'telegram'}))
+    monkeypatch.setattr(config.COMP, '_config', (time.time(), {'home': 'telegram', 'paused': []}))
     assert chat.home() == 'telegram' and chat.dm_owner() == TG_OWNER and chat.owner() == TG_OWNER
     assert chat.dm_owner('C1') == 'D_OWNER'  # a conversation still decides for itself
-    monkeypatch.setattr(config.COMP, '_config', (time.time(), {'home': 'whatsapp'}))  # an app it doesn't run
+    monkeypatch.setattr(config.COMP, '_config', (time.time(), {'home': 'whatsapp', 'paused': []}))  # it doesn't run it
+    assert chat.home() == 'slack'
+    monkeypatch.setattr(config.COMP, '_config', (time.time(), {'home': 'telegram', 'paused': []}))
+    monkeypatch.setattr(chat, 'PAUSED', frozenset({'telegram'}))  # the hub refuses this; the bot never uses it
     assert chat.home() == 'slack'
 
 

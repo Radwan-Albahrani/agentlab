@@ -458,6 +458,7 @@ export interface CompanionApp {
   since: number | null; // when it entered that state
   link: string; // the bot's own address (https://t.me/<bot>, the Slack workspace), or ''
   home: boolean; // where what belongs to no conversation reaches you
+  paused: boolean; // you turned it off
 }
 
 export interface Companion {

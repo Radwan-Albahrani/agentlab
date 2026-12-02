@@ -103,11 +103,16 @@ else:
     _t = _transports[MAIN_APP]
 
 
+# The apps the owner turned off on the hub, read once (pausing restarts the companion): loaded, so their ids still
+# resolve, but not served, and every send to them is refused.
+PAUSED: frozenset[str] = frozenset(a for a in config.paused() if a in _transports)
+
+
 def home() -> AppId:
-    """Where what belongs to no conversation reaches the owner: the app they made home on the hub while it runs here,
-    else the main app."""
+    """Where what belongs to no conversation reaches the owner: the app they made home on the hub while it runs here
+    and isn't paused, else the main app."""
     made = config.home()
-    return cast(AppId, made) if made in _transports else MAIN_APP
+    return cast(AppId, made) if made in _transports and made not in PAUSED else MAIN_APP
 
 
 def app_of(ident: str | None) -> AppId:
@@ -194,18 +199,20 @@ def check_setup() -> list[Problem]:
 
 def serve() -> None:
     """Receive every app's events until the process ends (Slack Socket Mode, Telegram long polling), each app on a
-    thread of its own; the main app's on this one. Blocks."""
+    thread of its own; the main app's on this one. A paused app is not served. Blocks."""
     for app, t in _transports.items():
-        if app != MAIN_APP:
+        if app != MAIN_APP and app not in PAUSED:
             threading.Thread(target=t.serve, name=f'serve-{app}', daemon=True).start()
+    if MAIN_APP in PAUSED:
+        threading.Event().wait()
     _t.serve()
 
 
 def connected(app: str | None = None) -> bool:
-    """Is an app's event connection up right now (without `app`: every app's)?"""
+    """Is an app's event connection up right now (without `app`: every app's but the paused ones)?"""
     if app:
         return bool(_on(app=app).connected())
-    return all(t.connected() for t in _transports.values())
+    return all(t.connected() for a, t in _transports.items() if a not in PAUSED)
 
 
 def paired(app: str) -> bool:
@@ -382,17 +389,27 @@ def start_thread(
     """Start a conversation the bot opens itself (case threads, hub asks, drafts in the owner's DM): posts a head message
     and returns (thread, ts), (None, None) when refused. Slack: a top-level message, thread = its ts. Telegram private
     chat: a new topic named `title` holding the message."""
+    if _paused(channel):
+        return None, None
     return _sent(_on(channel), _on(channel).start_thread(channel, title, text, md=md, note=note, buttons=buttons))
 
 
 # --- messages -----------------------------------------------------------------------------------------------------
 
-_last = threading.local()  # the transport this thread of work last sent through, for last_error()
+_last = threading.local()  # the transport this thread of work last sent through (None: refused here), for last_error()
 
 
 def _sent[R](t: ModuleType, result: R) -> R:
     _last.t = t
     return result
+
+
+def _paused(where: str) -> bool:
+    """Is this conversation's app paused? Then the send is refused here, and last_error() says 'paused'."""
+    if app_of(where) not in PAUSED:
+        return False
+    _last.t = None
+    return True
 
 
 def post(
@@ -411,6 +428,8 @@ def post(
     message shows `text`, which may then hold mention() markup (routing's refusal). broadcast: a thread reply also shown
     in the channel. note_below: the note under the buttons instead of above them (Slack; ignored elsewhere). previews:
     let the app show previews of media links (Slack: unfurl_media); text links never unfurl."""
+    if _paused(channel):
+        return None
     t = _on(channel)
     return _sent(
         t,
@@ -430,7 +449,8 @@ def post(
 
 def last_error() -> str:
     """Why the last send on this thread of work failed ('' when unknown): the app's own reason where it gives one."""
-    return str(getattr(_last, 't', _t).last_error())
+    t = getattr(_last, 't', _t)
+    return 'paused' if t is None else str(t.last_error())
 
 
 class RefusedError(RuntimeError):
@@ -460,24 +480,29 @@ def update(
     buttons: list[Button] | None = None,
 ) -> bool:
     """Replace a message the bot sent (buttons=None removes its buttons); False when refused."""
+    if _paused(channel):
+        return False
     t = _on(channel)
     return bool(_sent(t, t.update(channel, ts, text, md=md, note=note, buttons=buttons)))
 
 
 def note_only(channel: str, thread: str | None, line: str) -> str | None:
     """Post one small grey line; returns its ts or None."""
+    if _paused(channel):
+        return None
     t = _on(channel)
     return _sent(t, t.note_only(channel, thread, line))
 
 
 def react(channel: str, ts: str, emoji: str, remove: bool = False) -> None:
     """Add or remove a reaction (Slack shortcode name, e.g. 'eyes'); never raises."""
-    _on(channel).react(channel, ts, emoji, remove=remove)
+    if not _paused(channel):
+        _on(channel).react(channel, ts, emoji, remove=remove)
 
 
 def delete(channel: str, ts: str) -> bool:
     """Delete one of the bot's own messages (paced to the app's limits); False when the app refuses."""
-    return bool(_on(channel).delete(channel, ts))
+    return not _paused(channel) and bool(_on(channel).delete(channel, ts))
 
 
 def upload(
@@ -486,6 +511,8 @@ def upload(
     """Send files (images inline where the app can) with an optional Markdown comment. Returns the ts of the message
     that carries them where the app gives it at once; find: wait for it where the app takes a while (Slack: a video at
     top level, up to a minute). None when it isn't known (find_upload() looks again). Raises when refused."""
+    if _paused(channel):
+        raise RefusedError('paused')
     t = _on(channel)
     return _sent(t, t.upload(channel, thread, list(paths), comment=comment, find=find))
 
@@ -493,6 +520,8 @@ def upload(
 def update_caption(channel: str, ts: str, md: str) -> None:
     """Replace the comment (caption) of a message that carries uploaded files, keeping the files. Raises when the app
     refuses."""
+    if _paused(channel):
+        raise RefusedError('paused')
     _on(channel).update_caption(channel, ts, md)
 
 

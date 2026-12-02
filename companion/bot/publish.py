@@ -155,9 +155,10 @@ def _channels(now: float) -> list[ChannelData]:
     """Each chat app's connection, moved through CHANNEL from where it stood on the last beat: the apps it runs, then
     those waiting for their secrets."""
     for app in (*chat.APP_IDS, *config.NEEDS_SETUP):
-        row = _channel_rows.get(app) or ChannelData(
-            app=app, state='needs_setup' if app in config.NEEDS_SETUP else 'connecting', detail='', since=now, link=''
+        start: ChannelState = (
+            'needs_setup' if app in config.NEEDS_SETUP else 'paused' if app in chat.PAUSED else 'connecting'
         )
+        row = _channel_rows.get(app) or ChannelData(app=app, state=start, detail='', since=now, link='')
         want, row['detail'] = _channel_state(app, row, now)
         if want != row['state']:
             # a lost connection comes back through connecting (CHANNEL): a later beat moves it on
@@ -172,6 +173,8 @@ def _channel_state(app: str, old: ChannelData, now: float) -> tuple[ChannelState
     """Where an app stands now, and why ('' when all is well)."""
     if app in config.NEEDS_SETUP:
         return 'needs_setup', ''
+    if app in chat.PAUSED:
+        return 'paused', ''
     if chat.connected(app):
         return ('live', '') if chat.paired(app) else ('pairing', '')
     why = chat.connection_error(app)

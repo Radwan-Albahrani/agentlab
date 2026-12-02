@@ -413,6 +413,12 @@ def test_an_app_waiting_for_its_secrets_needs_setup(beat, monkeypatch):
     assert set(beat['run'](1001.0)) == {'slack'}  # its secrets came with a restart: the table is replaced whole
 
 
+def test_a_paused_app_is_paused_from_the_start(beat, monkeypatch):
+    monkeypatch.setattr(publish.chat, 'PAUSED', frozenset({'slack'}))
+    assert beat['run'](1000.0) == {'slack': ('paused', '', 1000.0)}
+    assert beat['run'](1010.0) == {'slack': ('paused', '', 1000.0)}
+
+
 def test_an_older_database_gains_the_channels_table_and_keeps_its_rows(tmp_path):
     tasks = Table('tasks', MetaData(), Column('id', Text, primary_key=True), Column('title', Text))
     engine = engine_for(str(tmp_path / 'companion.db'))
@@ -431,15 +437,16 @@ def test_an_older_database_gains_the_channels_table_and_keeps_its_rows(tmp_path)
 def test_the_hubs_config_reads_as_defaults_until_the_hub_writes_it(tmp_path, monkeypatch):
     comp = Companion('x', 'agent', str(tmp_path))
     monkeypatch.setattr(companion, 'CONFIG_EVERY', 0)  # read the file every time
-    assert comp.config() == {'home': ''}  # no config.db: an older hub
+    assert comp.config() == {'home': '', 'paused': []}  # no config.db: an older hub
     engine = create_engine(f'sqlite:///{tmp_path}/config.db')
     with engine.begin() as con:
         con.exec_driver_sql('create table unrelated (x)')
-    assert comp.config() == {'home': ''}  # no channel_settings table yet
+    assert comp.config() == {'home': '', 'paused': []}  # no channel_settings table yet
     ConfigBase.metadata.create_all(engine)
     with Session(engine) as s, s.begin():
         s.add(ChannelSetting(app='telegram', home=True, updated=1.0, by='owner@example.com'))
-    assert comp.config() == {'home': 'telegram'}
+        s.add(ChannelSetting(app='slack', paused=True, updated=1.0, by='owner@example.com'))
+    assert comp.config() == {'home': 'telegram', 'paused': ['slack']}
     engine.dispose()
     assert not os.path.exists(f'{tmp_path}/config.db-wal')  # read-only: the bot never writes it
 

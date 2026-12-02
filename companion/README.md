@@ -232,7 +232,7 @@ Where things are:
 | Buttons | `chat.on_action('<id>', handler)` next to the feature (e.g. the end of `bot/errands.py`) |
 | Settings the owner sees on the hub | `SCHEMA` in `bot/config.py`, read with `COMP.setting('<key>')` |
 | Each chat app's connection as the hub shows it (needs setup, pairing, connecting, live, down) | the `channels` table, written by `publish._channels` through `bot/fsm.py` `CHANNEL` |
-| What the owner sets on the hub (the home app) | `config.db`, written by the hub only, read through `COMP.config()`; `chat.home()` |
+| What the owner sets on the hub (the home app, paused apps) | `config.db`, written by the hub only, read through `COMP.config()`; `chat.home()`, `chat.PAUSED` (read at start: pausing restarts it; a paused app is not served and `chat` refuses every send to it) |
 | Pull request review and QA | `bot/reviews.py` (Slack and hub side), `reviewer/` (GitHub side, the review brief in `reviewer/prompt.py`) |
 | The poll loop (anything periodic) | `bot/main.py` |
 

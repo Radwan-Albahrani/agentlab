@@ -62,6 +62,7 @@ class AppLink(TypedDict):
     since: float | None  # when it entered that state (None: unknown)
     link: str  # the bot's own address (https://t.me/<bot>, the Slack workspace), or ''
     home: bool  # where what belongs to no conversation reaches the owner (store.companion_config)
+    paused: bool  # the owner turned it off
 
 
 def app(name: str) -> str:
@@ -76,11 +77,12 @@ def app_name(name: str) -> str:
 
 
 def apps(name: str, heartbeat: Heartbeat, runner: RunnerStatus, rows: dict[str, ChannelData]) -> list[AppLink]:
-    """Every app it runs on (agentctl's list), each in its channel state: the bot's own row while it is running; else,
-    or from a bot older than the channels table, what the secrets, the runner and the heartbeat say."""
+    """Every app it runs on (agentctl's list), each in its channel state: paused when the owner turned it off (before the
+    restart lands too), else the bot's own row while it is running; else, or from a bot older than the channels table,
+    what the secrets, the runner and the heartbeat say."""
     conns = heartbeat.get('connections') or {}
     running = _state(heartbeat) != 'offline' and runner.get('state') != 'not configured'
-    home = companion_config.read(name)['home']
+    config = companion_config.read(name)
     out: list[AppLink] = []
     for a in cluster.apps(name):
         link = AppLink(
@@ -91,11 +93,15 @@ def apps(name: str, heartbeat: Heartbeat, runner: RunnerStatus, rows: dict[str, 
             detail='',
             since=None,
             link='',
-            home=a == home,
+            home=a == config['home'],
+            paused=a in config['paused'],
         )
         row = rows.get(a)
         missing = store_secrets.missing_required(name, a)
-        if running and row:
+        if link['paused']:
+            link['state'] = 'paused'
+            link['since'] = row['since'] if row and row['state'] == 'paused' else None
+        elif running and row:
             link['state'], link['detail'], link['since'] = row['state'], row['detail'], row['since']
             link['link'] = row['link']
         elif missing:

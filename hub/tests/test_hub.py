@@ -657,6 +657,7 @@ class Screens(unittest.TestCase):
                     'since': None,
                     'link': '',
                     'home': True,
+                    'paused': False,
                 }
             ],
         )
@@ -747,13 +748,45 @@ class Screens(unittest.TestCase):
             ro.dispose()
             self.assertEqual([tuple(r) for r in rows], [('slack', 0, 'local'), ('telegram', 1, 'local')])  # who
         with self.both_on_admin():  # telegram taken off: the first app is home again, as the bot reads it
-            self.assertEqual(store.companion_config.read('scout'), {'home': 'slack'})
+            self.assertEqual(store.companion_config.read('scout'), {'home': 'slack', 'paused': []})
+
+    def test_pausing_a_channel_writes_config_and_restarts_and_never_takes_the_home_or_the_last(self) -> None:
+        path = Path(f'{ROOT}/companions/scout/config.db')
+        self.addCleanup(path.unlink, missing_ok=True)
+        with (
+            self.both_on_admin(apps={'scout': ['slack', 'telegram']}),
+            mock.patch.object(store.watch, 'companion_container', return_value='companion-scout-1'),
+            mock.patch.object(store.watch, 'request') as requested,
+        ):
+            with self.assertRaisesRegex(ValueError, 'home'):
+                actions.companion('scout', 'pause', {'app': 'slack'})
+            self.assertIn('Telegram is paused', actions.companion('scout', 'pause', {'app': 'telegram'}))
+            requested.assert_called_once_with('restart~companion-scout-1')
+            telegram = screens.companion('scout')['apps'][1]
+            self.assertEqual((telegram['paused'], telegram['state']), (True, 'paused'))
+            with self.assertRaisesRegex(ValueError, 'paused'):
+                actions.companion('scout', 'home', {'app': 'telegram'})
+            stale = {'home': 'whatsapp', 'paused': ['telegram']}  # a home no longer among its apps
+            with (
+                mock.patch.object(store.companion_config, 'read', return_value=stale),
+                self.assertRaisesRegex(ValueError, 'last app'),
+            ):
+                actions.companion('scout', 'pause', {'app': 'slack'})
+            ro = create_engine(f'sqlite:///file:{path}?mode=ro&uri=true')
+            with ro.connect() as con:
+                rows = con.exec_driver_sql('select app, home, paused from channel_settings order by app').all()
+            ro.dispose()
+            self.assertEqual([tuple(r) for r in rows], [('slack', 1, 0), ('telegram', 0, 1)])
+            self.assertIn(
+                'Telegram is on again', actions.companion('scout', 'pause', {'app': 'telegram', 'paused': False})
+            )
+            self.assertEqual(store.companion_config.read('scout')['paused'], [])
 
     def test_a_new_config_is_seeded_with_the_first_app(self) -> None:
         path = Path(f'{ROOT}/companions/helper/config.db')
         self.addCleanup(path.unlink, missing_ok=True)
         store.companion_config.open_config('helper')
-        self.assertEqual(store.companion_config.read('helper'), {'home': 'telegram'})
+        self.assertEqual(store.companion_config.read('helper'), {'home': 'telegram', 'paused': []})
 
     @contextlib.contextmanager
     def both_on_admin(self, apps: dict[str, list[str]] | None = None) -> Iterator[None]:
