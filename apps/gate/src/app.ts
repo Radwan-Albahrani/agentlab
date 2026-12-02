@@ -18,6 +18,8 @@ export const T3_OPEN = 'agentlab_t3'; // set once T3 was opened in this browser 
 const VIEW_PATH = /^\/_agentlab\/view\/([a-z0-9-]+)\/?$/;
 const TEXT = 'text/plain';
 const HTML = 'text/html; charset=utf-8';
+export const REQUEST_TIMEOUT_MS = 30_000;
+export const MAX_HEADER_BYTES = 128 * 1024;
 
 export interface Gate {
   config: GateConfig;
@@ -71,7 +73,24 @@ async function whoIs(cfg: Config, keys: AccessKeys, h: Headers, onDomain: boolea
 }
 
 export function buildGate(gate: Gate): FastifyInstance {
-  const app = Fastify({ logger: false, return503OnClosing: true });
+  const app = Fastify({
+    logger: false,
+    return503OnClosing: true,
+    // the Python gate's limits: a slow client gets 30 s, and a big Cookie jar still fits (it took 64 KiB a line)
+    requestTimeout: REQUEST_TIMEOUT_MS,
+    http: { maxHeaderSize: MAX_HEADER_BYTES },
+    // a path that isn't valid percent-encoding is still a path: pass 2 answers it as the Python gate did
+    frameworkErrors: (error, req, reply) => {
+      if (error.code === 'FST_ERR_BAD_URL' && (req.method === 'GET' || req.method === 'HEAD')) {
+        page(req, reply).catch((e: unknown) => {
+          gate.log.error('request failed:', e);
+          send(reply, 500, TEXT, 'Internal error\n');
+        });
+        return;
+      }
+      send(reply, 400, TEXT, 'Bad request\n');
+    },
+  });
   // forwardAuth requests carry the original request's headers but never its body: nothing is parsed
   app.removeAllContentTypeParsers();
   app.addContentTypeParser('*', (_req, _payload, done) => {
@@ -258,6 +277,8 @@ export function buildGate(gate: Gate): FastifyInstance {
     if (req.method === 'GET' || req.method === 'HEAD') return page(req, reply);
     return send(reply, 405, TEXT, 'Method not allowed\n');
   });
+  // a method Fastify has no route for (WebDAV's PROPFIND, say) is refused like any other non-GET request
+  app.setNotFoundHandler((_req, reply) => send(reply, 405, TEXT, 'Method not allowed\n'));
   app.setErrorHandler((error, _req, reply) => {
     gate.log.error('request failed:', error);
     return send(reply, 500, TEXT, 'Internal error\n');

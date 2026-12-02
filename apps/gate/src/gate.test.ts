@@ -10,6 +10,7 @@ import { fromEnv } from './main.ts';
 import { Provider, SignIn } from './oidc.ts';
 import { safeNext } from './request.ts';
 import { cluster, COOLIFY, DOMAIN, forged, Harness, HUB, KEY1, KEY2, quiet, token } from './testing.ts';
+import { AccessKeys } from './tokens.ts';
 
 let g: Harness;
 const fresh = (o?: ConstructorParameters<typeof Harness>[0]): void => {
@@ -603,6 +604,61 @@ describe('a real server', () => {
       headers: { 'X-Forwarded-Host': DOMAIN, 'Cf-Access-Jwt-Assertion': token(), 'Content-Type': 'application/json' },
     });
     expect([res.status, res.headers.get('x-agentlab-agent')]).toEqual([200, 'sara']);
+  });
+
+  test('a big Cookie jar still fits, as it did in the Python gate', async () => {
+    await g.app.listen({ host: '127.0.0.1', port: 0 });
+    const address = g.app.server.address();
+    if (!address || typeof address === 'string') throw new Error('no port');
+    const res = await fetch(`http://127.0.0.1:${address.port}/verify`, {
+      headers: { 'X-Forwarded-Host': DOMAIN, Cookie: `junk=${'x'.repeat(40_000)}; CF_Authorization=${token()}` },
+    });
+    expect([res.status, res.headers.get('x-agentlab-agent')]).toEqual([200, 'sara']);
+  });
+
+  test('a page path with bad percent-encoding still gets the page; a method no route knows gets a 405', async () => {
+    await g.app.listen({ host: '127.0.0.1', port: 0 });
+    const address = g.app.server.address();
+    if (!address || typeof address === 'string') throw new Error('no port');
+    const base = `http://127.0.0.1:${address.port}`;
+    const pageHeaders = { Host: DOMAIN, 'X-Agentlab-User': 'sara@example.com', 'X-Agentlab-Agent': 'sara' };
+    const bad = await fetch(`${base}/_agentlab/%zz`, { headers: pageHeaders });
+    expect([bad.status, bad.headers.get('content-type')]).toEqual([200, 'text/html; charset=utf-8']);
+    expect(await bad.text()).toContain('Signed in as sara@example.com');
+    const dav = await fetch(`${base}/verify`, {
+      method: 'PROPFIND',
+      headers: { 'X-Forwarded-Host': DOMAIN, 'Cf-Access-Jwt-Assertion': token() },
+    });
+    expect([dav.status, await dav.text()]).toEqual([405, 'Method not allowed\n']);
+    expect(dav.headers.get('x-agentlab-user')).toBeNull();
+  });
+});
+
+describe('Access keys right after a start', () => {
+  beforeEach(() => {
+    fresh();
+  });
+
+  test("a page's parallel requests wait for the one key fetch instead of being refused", async () => {
+    let release = (): void => undefined;
+    const gateOpen = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let fetched = 0;
+    g.gate.keys = new AccessKeys(
+      quiet,
+      async () => {
+        fetched += 1;
+        await gateOpen;
+        return [KEY1.jwk];
+      },
+      30,
+    );
+    const replies = Promise.all(Array.from({ length: 5 }, () => g.verify({ tok: token() })));
+    await Bun.sleep(20);
+    release();
+    expect((await replies).map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
+    expect(fetched).toBe(1);
   });
 });
 

@@ -86,6 +86,7 @@ export class Provider {
   private confFor: string | undefined;
   private keys = new Map<string, KeyObject>();
   private keysAt = Number.NEGATIVE_INFINITY;
+  private loadingKeys: Promise<void> | undefined;
 
   constructor(log: Logger, fetch: Fetch = getJson, post: Post = postForm, gap = 30) {
     this.log = log;
@@ -129,18 +130,27 @@ export class Provider {
   }
 
   async key(conf: Discovery, kid: string | undefined): Promise<KeyObject> {
+    // a fetch under way: wait for its keys rather than judge by the old ones, as Python's lock did
+    if (this.loadingKeys) await this.loadingKeys;
     const age = monotonic() - this.keysAt;
     if (age > Provider.maxAge || ((kid === undefined || !this.keys.has(kid)) && age > this.gap)) {
-      this.keysAt = monotonic();
-      try {
-        this.keys = rsaKeys(Jwks.parse(await this.fetch(conf.jwks_uri)).keys);
-      } catch (error) {
-        this.log.warn(`cannot fetch the sign-in keys: ${String(error)}`);
-      }
+      this.loadingKeys ??= this.loadKeys(conf).finally(() => {
+        this.loadingKeys = undefined;
+      });
+      await this.loadingKeys;
     }
     const key = kid === undefined ? undefined : this.keys.get(kid);
     if (!key) throw new SignInError('unknown signing key');
     return key;
+  }
+
+  private async loadKeys(conf: Discovery): Promise<void> {
+    this.keysAt = monotonic();
+    try {
+      this.keys = rsaKeys(Jwks.parse(await this.fetch(conf.jwks_uri)).keys);
+    } catch (error) {
+      this.log.warn(`cannot fetch the sign-in keys: ${String(error)}`);
+    }
   }
 
   // The code for an ID token (the client secret by HTTP Basic unless only POST is offered).

@@ -33,6 +33,8 @@ export class AccessKeys {
   }
 
   async get(team: string, kid: string | undefined): Promise<KeyObject> {
+    // a fetch under way (a page's parallel requests right after a start): wait for its keys, as Python's lock did
+    if (this.loading) await this.loading;
     const age = performance.now() / 1000 - this.at;
     const unknown = kid === undefined || !this.keys.has(kid);
     if (team !== this.team || age > AccessKeys.maxAge || (unknown && age > this.gap)) {

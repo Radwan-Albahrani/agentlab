@@ -296,3 +296,38 @@ describe('HTTPS sign-in', () => {
     expect(seen[0]?.['auth']).toBe('');
   });
 });
+
+describe("the sign-in's keys", () => {
+  test('callbacks at the same time wait for the one key fetch instead of being refused', async () => {
+    let release = (): void => undefined;
+    const keysReady = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let fetched = 0;
+    const provider = new Provider(quiet, async (url) => {
+      fetched += 1;
+      await keysReady;
+      return { keys: url.endsWith('/jwks') ? [KEY1.jwk] : [] };
+    });
+    const conf = {
+      issuer: ISSUER,
+      authorization_endpoint: `${ISSUER}/authorization`,
+      token_endpoint: `${ISSUER}/token`,
+      jwks_uri: `${ISSUER}/jwks`,
+    };
+    const now = Math.trunc(Date.now() / 1000);
+    const idToken = jwt(
+      { iss: ISSUER, aud: CLIENT, email: 'sara@example.com', nonce: 'n', iat: now, exp: now + 300 },
+      KEY1.priv,
+      'k1',
+    );
+    const both = Promise.all([
+      provider.verify(conf, CLIENT, idToken, 'n'),
+      provider.verify(conf, CLIENT, idToken, 'n'),
+    ]);
+    await Bun.sleep(20);
+    release();
+    expect(await both).toEqual(['sara@example.com', 'sara@example.com']);
+    expect(fetched).toBe(1);
+  });
+});
