@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""docket-mcp: Docket's MCP server as Claude Code and Codex start it (stdio). It relays each message to the server in
+the Accounts app (accounts/docketmcp.py, 127.0.0.1:8793) with the agent's key and the T3 thread this chat runs in
+(T3CODE_THREAD_ID, which T3 sets for each chat): the server decides from the thread which tools the chat gets."""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+URL = 'http://127.0.0.1:8793/mcp'
+KEY = os.path.join(os.path.expanduser('~'), '.config', 'agent', 'docket-mcp-key')
+
+
+def relay(line, thread):
+    """One message -> the server's answer as a line ('' for a notification), or a JSON-RPC error of our own."""
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        return ''
+    try:
+        with open(KEY) as f:
+            key = f.read().strip()
+        headers = {'Authorization': f'Bearer {key}', 'Content-Type': 'application/json', 'X-Docket-Thread': thread}
+        with urllib.request.urlopen(urllib.request.Request(URL, line.encode(), headers), timeout=120) as r:
+            raw = r.read().decode().strip()
+        why = ''
+    except urllib.error.HTTPError as e:
+        raw, why = '', f'Docket refused this chat ({e.code})'
+    except OSError as e:
+        raw, why = '', f'Docket is not reachable: {e}'
+    if raw or not isinstance(msg, dict) or msg.get('id') is None:
+        return raw
+    return json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32000, 'message': why}})
+
+
+def main():
+    thread = os.environ.get('T3CODE_THREAD_ID', '').strip()
+    for line in sys.stdin:
+        out = relay(line, thread) if line.strip() else ''
+        if out:
+            sys.stdout.write(out + '\n')
+            sys.stdout.flush()
+
+
+if __name__ == '__main__':
+    main()

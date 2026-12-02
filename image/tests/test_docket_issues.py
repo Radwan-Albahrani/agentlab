@@ -15,7 +15,9 @@ def board(monkeypatch, tmp_path):
     monkeypatch.setattr(docket, 'STATE', str(tmp_path / 'state'))
     monkeypatch.setattr(docket, 'DB', str(tmp_path / 'state' / 'docket.db'))
     monkeypatch.setattr(docket, 'SETTINGS', str(tmp_path / 'config' / 'docket.json'))
-    monkeypatch.setattr(docket, 'PERSONAS', str(tmp_path / 'config' / 'personas.json'))
+    monkeypatch.setattr(docket, 'COMPANIONS', str(tmp_path / 'config' / 'companions.json'))
+    monkeypatch.setattr(docket, 'OLD_PERSONAS', str(tmp_path / 'config' / 'docket-personas.json'))
+    monkeypatch.setattr(docket, 'LIVE_COMPANIONS', str(tmp_path / 'agentlab' / 'companions.json'))
     monkeypatch.setattr(docket, '_listeners', [])
     monkeypatch.setattr(docket, '_comment_listeners', [])
 
@@ -160,11 +162,12 @@ def test_saved_views_and_personas_are_the_owners():
     assert [v['name'] for v in views] == ['My bugs']
     act(op='view_delete', view=views[0]['id'])
     assert docketapi.view()['settings']['views'] == []
-    act(op='persona', persona={'name': 'QA', 'role': 'Tests things', 'prompt': 'Be thorough.', 'tools': ['labels']})
+    act(op='persona', persona={'name': 'QA', 'role': 'Tests things', 'prompt': 'Be thorough.',
+                               'tools': ['get_issue', 'update_issue']})  # fmt: skip
     assert '@qa is taken' in refused(op='persona', persona={'name': 'Other', 'handle': 'qa'})
     assert 'taken' in refused(op='persona', persona={'name': 'Me', 'handle': 'agent'})  # the agent's own id
     assert 'Unknown tool' in refused(op='persona', persona={'name': 'Merger', 'tools': ['merge']})
     p = docketapi.view()['personas'][0]
-    assert (p['handle'], p['model'], p['tools']) == ('qa', 'default', ['labels'])
+    assert (p['handle'], p['model'], p['tools'], p['apps']) == ('qa', 'default', ['get_issue', 'update_issue'], [])
     act(op='persona_delete', persona=p['id'])
     assert docket.personas() == []

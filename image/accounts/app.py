@@ -11,6 +11,7 @@ import bridge
 import codemode
 import connectors
 import docketapi
+import docketmcp
 import envfile
 import onboarding
 import page
@@ -82,6 +83,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(docketapi.view())
         if url.path == '/api/docket/counts':
             return self.json(docketapi.counts())
+        if url.path == '/api/docket/mcp':
+            return self.json(docketapi.mcp())
         if url.path.startswith('/api/docket/cards/'):
             return self.json(docketapi.card(url.path.rsplit('/', 1)[1]))
         if url.path == '/api/state' and flow in signin.FLOWS:
@@ -145,12 +148,19 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def setup_tools():
+    """Both rewrite Codex's config, so one after the other."""
+    connectors.migrate()
+    docketmcp.register()
+
+
 def main():
-    threading.Thread(target=connectors.migrate, daemon=True).start()
+    threading.Thread(target=setup_tools, daemon=True).start()
     threading.Thread(target=pool.sync, daemon=True).start()
     threading.Thread(target=codemode.supervise, daemon=True).start()
     threading.Thread(target=resumer.loop, daemon=True).start()  # chats a usage limit stopped go on after the reset
     threading.Thread(target=docketapi.loop, daemon=True).start()  # Docket's Linear sync and pipeline
+    threading.Thread(target=docketmcp.serve, daemon=True).start()  # Docket's tools for the agent's chats
     for flow in signin.FLOWS:
         threading.Thread(target=signin.refresh, args=(flow,), daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0', PORT), Handler).serve_forever()

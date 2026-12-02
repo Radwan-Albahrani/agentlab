@@ -229,6 +229,29 @@ People use their own Claude / Codex accounts, so a new agent starts at onboardin
 Nobody orchestrates the cluster from outside, so each person's own agent (Claude / Codex in their T3) must be able to
 customize its companions: add a feature, change the persona, remove a behaviour.
 
+- **One record per companion, on its agent.** `~/.config/agent/companions.json`, written only by
+  `image/accounts/docket.py`: name, @handle, role and prompt, model (default or fast), its Docket tools, the agent's
+  connectors it may use, and `container` (its bot's name on the cluster, or empty). The hub (the owner's Docket
+  routes), the image's `companion` command (through the Accounts app on `127.0.0.1:8790`) and the `/companion` skill
+  all edit this one record. A companion's chat apps are never stored there: they are the host's
+  (`<data>/state/companions.json`, the agent's live list `~/.agentlab/companions.json`).
+- **A companion needs no chat app.** With no apps (`companion create <name>` without `--app`) it is only a record: an
+  @mention on Docket starts a T3 chat on the owner's agent in its role, and it answers in the thread. No container, no
+  secrets. `companion connect <name> <app>` later gives the same record a bot (everything below), and `companion
+  remove` drops the record (and the bot).
+- **Docket's MCP server decides each chat's tools.** `image/accounts/docketmcp.py`, inside the Accounts app on
+  `127.0.0.1:8793`: the board's operations as tools (search, read, create, update, move, comment, react, link,
+  sub-issue, start work; never merge, archive, delete or stop), each a thin wrapper over docket.py. Claude Code and
+  Codex start it as the stdio relay `/usr/local/bin/docket-mcp`, which sends each message with the agent's key
+  (`~/.config/agent/docket-mcp-key`, 0600; another agent's key is refused) and the chat's T3 thread
+  (`T3CODE_THREAD_ID`, which T3 sets in every chat's environment). Docket grants a thread to a companion as it starts
+  that companion's chat (an @mention, or the companion bot's `/api/t3/start` with `companion: <name>`); while such a
+  start runs, an ungranted thread's request waits for it, and past 20 s gets no tools. A granted thread is offered
+  only the companion's tools and any other call is refused; every other chat gets the owner's set for the agent's own
+  chats. This holds the model and prompt injection to the owner's choice; it is not a sandbox (a chat is still the
+  agent's user with a shell). The agent's other connectors are direct tools in every chat, which T3 can't hide per
+  chat, so a companion's `connectors` are said in its prompt only.
+
 - **The code lives in the agent's workspace.** `agentctl apply` seeds `/workspace/companions/<name>/` (host:
   `<agent path>/workspace/companions/<name>/`) once from the repo's `companion/` as a git repo (initial commit
   "from agentlab <version>", branch `template` at that commit, remote `upstream` = the repo) and never overwrites it.
@@ -260,9 +283,9 @@ customize its companions: add a feature, change the persona, remove a behaviour.
     `~/.agentlab/results/<action>~companion~<name>.json`.
   - Logs: `/workspace/.companion/<name>/logs/companion.log` (rotated), status: `/workspace/.companion/<name>/status.json`
     (heartbeat, last error).
-  - The image's `companion` command wraps all of it: `list | status | logs [-f] | test | create | remove | secret |
-    settings | restart | stop | start` (`test` runs the checkout's tests inside the agent; `secret` reads the value
-    from stdin only).
+  - The image's `companion` command wraps all of it: `list | show | tools | create | edit | status | logs [-f] | test |
+    connect | disconnect | manifest | remove | secret | settings | restart | stop | start` (`test` runs the checkout's
+    tests inside the agent; `secret` reads the value from stdin only; `show`, `tools` and `edit` work on the record).
 - **A companion belongs to its agent, and the agent fully controls it**: creates, customizes, configures and removes
   it, and the two hand work to each other through the companion bridge. There is no admin/agent split: every companion
   lives in `<data>/state/companions.json`; `[[companions]]` in `cluster.toml` only seeds one on the first apply that

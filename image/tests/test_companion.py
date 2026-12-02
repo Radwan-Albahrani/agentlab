@@ -6,6 +6,8 @@ import threading
 import time
 import urllib.parse
 
+import docket
+import docketapi
 import pytest
 from conftest import IMAGE, load_script
 
@@ -23,7 +25,24 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(companion, 'CREATE_WAIT_S', 15)
     (tmp_path / 'companions.json').write_text(json.dumps(['helper', 'bad/name', 'other']))
     (tmp_path / 'results').mkdir()
+    # the records: the Accounts app's own code on a board of the test's
+    for attr, path in (('STATE', 'docket'), ('DB', 'docket/docket.db'), ('SETTINGS', 'docket.json'),
+                       ('COMPANIONS', 'records.json'), ('OLD_PERSONAS', 'old.json'),
+                       ('LIVE_COMPANIONS', 'companions.json')):  # fmt: skip
+        monkeypatch.setattr(docket, attr, str(tmp_path / path))
+    monkeypatch.setattr(companion, 'accounts', accounts)
     return tmp_path
+
+
+def accounts(path, body=None):
+    """The Accounts app as the command reaches it: docketapi's routes, an error exits like the real call."""
+    if body is None:
+        assert path == '/api/docket/mcp'
+        return docketapi.mcp()
+    status, out = docketapi.act(body)
+    if status != 200:
+        raise SystemExit(f'companion: {out["error"]}')
+    return out
 
 
 def watcher(home, base, answer, seen):
@@ -227,8 +246,52 @@ def test_connect_adds_an_app_and_prints_its_steps_and_disconnect_keeps_the_last(
     assert seen['payload'] == {'app': 'slack'}
 
 
+def test_a_companion_without_apps_is_a_record_only_then_gets_a_bot_and_goes(home, capsys, tmp_path):
+    (tmp_path / 'prompt.md').write_text('You look for what breaks.')
+    companion.main(['create', 'qa', '--display-name', 'QA', '--role', 'Finds bugs', '--prompt', f'@{tmp_path}/prompt.md',
+                    '--model', 'fast'])  # fmt: skip
+    assert not (home / 'requests').exists() or not os.listdir(home / 'requests')  # no bot asked of the host
+    p = docket.persona('qa')
+    assert (p['name'], p['role'], p['prompt'], p['model']) == ('QA', 'Finds bugs', 'You look for what breaks.', 'fast')
+    assert p['tools'] == list(docket.READ_TOOLS) and p['container'] == ''  # reads only, unless told
+    assert 'Mention it on an issue as @qa' in capsys.readouterr().out
+    companion.main(['edit', 'qa', '--tools', 'get_issue,comment', '--connectors', 'sentry'])
+    assert (docket.persona('qa')['tools'], docket.persona('qa')['connectors']) == (['get_issue', 'comment'], ['sentry'])
+    with pytest.raises(SystemExit, match='no tool merge'):
+        companion.main(['edit', 'qa', '--tools', 'merge'])
+    with pytest.raises(SystemExit, match='has no apps, so no bot'):
+        companion.main(['restart', 'qa'])
+    companion.main(['list'])
+    assert '@qa (QA): no apps, T3 chats here · tools: get_issue, comment' in capsys.readouterr().out
+    seen = {}
+    watcher(home, 'create~companion~qa', {'ok': True}, seen)
+    companion.main(['connect', 'qa', 'telegram'])  # its first app: the same record gets its bot
+    assert seen['payload'] == {'display_name': 'QA', 'apps': ['telegram']}
+    assert docket.persona('qa')['container'] == 'qa' and '@BotFather' in capsys.readouterr().out
+    (home / 'companions.json').write_text(json.dumps(['helper', {'name': 'qa', 'apps': ['telegram']}]))
+    assert docketapi.mcp()['companions'][0]['apps'] == ['telegram']
+    seen = {}
+    watcher(home, 'remove~companion~qa', {'ok': True}, seen)
+    companion.main(['remove', 'qa'])
+    assert docket.personas() == [] and 'Docket no longer asks it' in capsys.readouterr().out
+
+
+def test_an_app_companion_gets_its_record_with_its_bot_and_an_old_bot_gets_one_by_edit(home, capsys):
+    code = home / 'code' / 'scout'
+    code.mkdir(parents=True)
+    watcher(home, 'create~companion~scout', {'ok': True}, {})
+    companion.main(['create', 'scout', '--app', 'slack', '--role', 'Scouts', '--tools', 'none'])
+    assert (docket.persona('scout')['container'], docket.persona('scout')['tools']) == ('scout', [])
+    companion.main(['edit', 'helper', '--role', 'Helps'])  # a bot from before records: its record is made
+    assert (docket.persona('helper')['container'], docket.persona('helper')['role']) == ('helper', 'Helps')
+    companion.main(['show', 'helper'])
+    assert '@helper (Helper, Helps)' in capsys.readouterr().out
+    with pytest.raises(SystemExit, match='already exists'):
+        companion.main(['create', 'helper'])
+
+
 def test_create_takes_one_app_flag_per_app():
-    assert companion.create_args([]) == ('', ['slack'])
+    assert companion.create_args([]) == ('', [])  # no app: no bot
     got = companion.create_args(['--app', 'telegram', '--display-name', 'T', '--app', 'slack'])
     assert got == ('T', ['telegram', 'slack'])
     for argv in (['--kind', 'telegram'], ['--chat', 'telegram'], ['--app']):

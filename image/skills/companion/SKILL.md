@@ -1,31 +1,44 @@
 ---
 name: companion
-description: Run with /companion to set up a companion end to end in the chat, or to put an existing one on another app (Slack or Telegram). Create, set up, change, test, restart, debug and remove your companion bots (Slack or Telegram bots that run next to you; their code lives in /workspace/companions). Use whenever the person mentions a companion, their Slack or Telegram bot or "the bot", asks to set up a companion, a Slack bot or a Telegram bot, to add, change or remove a feature or behaviour of the bot, change its persona, fix it, read its logs or restart it.
+description: Run with /companion to set up a companion end to end in the chat (on Docket only, or in Slack, Telegram or WhatsApp), or to put an existing one on another app. Create, set up, change, test, restart, debug and remove your companions (roles the person writes, asked by @mention on Docket, each with the Docket tools they enable; with apps, also bots that run next to you, their code in /workspace/companions). Use whenever the person mentions a companion, a persona, their Slack or Telegram bot or "the bot", asks to set up a companion, a Slack bot or a Telegram bot, to change what a companion may do on Docket, to add, change or remove a feature or behaviour of the bot, change its persona, fix it, read its logs or restart it.
 ---
 
-# Your companion bots
+# Your companions
 
-A companion is your partner in chat apps, Slack, Telegram or both (its *apps*): a bot that runs in its own container next
-to you, on behalf of the person you both work for. It's your front-end there. People talk to it, it hands real work to
-you (it starts and follows chats in your T3 through the companion bridge), and it brings your answers back to the
-chat. You create it, its code is a git repo in your workspace, and you control it with the `companion` command. You
-have no network path to the host or to the companion's container; the command works through request files the host
-answers.
+A companion is a role the person you work for writes: a name and an @handle, a one-line role and a prompt, a model
+(default or fast), the **Docket tools** it may use, which of your connectors it may use, and, optionally, chat apps
+(Slack, Telegram, WhatsApp). It's one record on you, which the hub, the `companion` command and this skill all edit.
+
+- **Without apps** it is only T3 chats here: the person @mentions it on an issue in Docket, Docket starts a chat in
+  its role, and it answers in the thread. Nothing else to set up: no bot, no container, no secrets.
+- **With apps** it is also a bot in its own container next to you, their partner in those chat apps. People talk to
+  it, it hands real work to you (it starts and follows chats in your T3 through the companion bridge), and it brings
+  your answers back to the chat. Its code is a git repo in your workspace. You have no network path to the host or to
+  the companion's container; the command works through request files the host answers.
+
+**Its Docket tools** are what its chats may do on the board, enforced by Docket's MCP server (`docket`): a chat Docket
+started for a companion is offered only that companion's tools, and a call of any other is refused. `companion tools`
+lists them: reads (`search_issues`, `get_issue`, `board_info`) and changes (`create_issue`, `update_issue`,
+`move_issue`, `comment`, `react`, `link_issues`, `create_sub_issue`, `start_work`). Merging, archiving and stopping
+work are never tools. Your own chats get the set the person chose for you, on the hub. **Its connectors** (GitHub,
+Linear, Sentry, ...) are said in its prompt only: T3 can't hide one of your connectors from one chat.
 
 ## Find out what you have
 
 Never assume names:
 
 ```
-companion list                 # your companions and how each is doing
-companion status <name>        # heartbeat, version, last error
+companion list                 # your companions: those with a bot, how each is doing; those without, their tools
+companion show <name>          # its record: role, prompt, model, tools, connectors, apps
+companion status <name>        # a bot's heartbeat, version, last error
 ```
 
 ## Where things are
 
 | What | Where |
 |---|---|
-| its code (a git repo) | `/workspace/companions/<name>/` |
+| its record (role, prompt, model, tools) | kept by your Accounts app: `companion show <name>`, `companion edit <name>` (the hub edits the same) |
+| its code (a git repo), with apps | `/workspace/companions/<name>/` |
 | how to change it | `/workspace/companions/<name>/README.md`, section "Changing your companion" (read it first) |
 | its log | `/workspace/.companion/<name>/logs/companion.log` (`companion logs <name>`, `-f` to follow) |
 | its status | `/workspace/.companion/<name>/status.json` (`companion status <name>`) |
@@ -33,11 +46,11 @@ companion status <name>        # heartbeat, version, last error
 
 ## `/companion`: set one up, end to end, in this chat
 
-When the person types `/companion` (or asks for a companion, a Slack bot or a Telegram bot) and has none yet, or wants
-another, you take it from nothing to a companion that answered a real message, without them opening the hub or
-reading docs. You do every step yourself; they only do the few things an app can't do without a human (a click in
-Slack, a few messages to @BotFather) and answer your cards. Keep the number of their steps as low as below, never add
-any, and say before each one what it's for and roughly how long it takes.
+When the person types `/companion` (or asks for a companion, a persona, a Slack bot or a Telegram bot) and has none
+yet, or wants another, you take it from nothing to a companion that answered a real message, without them opening the
+hub or reading docs. You do every step yourself; they only do the few things an app can't do without a human (a click
+in Slack, a few messages to @BotFather) and answer your cards. Keep the number of their steps as low as below, never
+add any, and say before each one what it's for and roughly how long it takes.
 
 **How you ask.** Everything goes through cards, which reach them in T3 and as a phone push:
 - *Choices and plain answers* with your question tool (AskUserQuestion, or request_user_input in Codex), as options
@@ -48,18 +61,26 @@ any, and say before each one what it's for and roughly how long it takes.
   in that one command (below). Never ask for a secret in the chat or in a question card, and if they paste one in the
   chat anyway, use it, then tell them to rotate it later.
 
-**The flow** (Slack or Telegram; the app's own steps follow):
+**The flow** (the app's own steps follow; with no app it ends at step 2, then step 6 on Docket):
 1. **Their spec, in one card.** Ask everything up front in a single question card (up to four questions), so the rest
-   runs without interruptions: the app (Slack: a workspace's channels and DMs, can act for them with their own read-only
-   token; Telegram: their private chat with it, a topic per task, plus groups; or both, one companion answering each
-   message in the app it came from; another app can be added later), its name
-   (the display name people tag; derive the short lowercase name yourself), what it should do for them (free text:
-   who talks to it, what kinds of work, tone), and the optional features (multi-select: pull request reviews (a GitHub
-   App); Slack only: seeing their own DMs and threads (their read-only user token)). If what they want is clear from
-   their message, don't ask it again.
-2. **Create it**: `companion create <name> --display-name "<Name>" --app slack [--app telegram]` (the first is its home
-   app: where what belongs to no conversation, like hub asks, reaches them). If the host refuses (the name is
-   taken elsewhere on the cluster), pick another yourself and tell them.
+   runs without interruptions: where it lives (Docket only, recommended when they want a specialist on their issues
+   like "QA" or "Release": no bot and nothing to set up; Slack: a workspace's channels and DMs, can act for them with
+   their own read-only token; Telegram: their private chat with it, a topic per task, plus groups; WhatsApp: their own
+   number; or several, one companion answering each message in the app it came from; an app can be added later), its
+   name (the display name people tag; derive the short lowercase name yourself: it is also its @handle), what it
+   should do for them (free text: its role, what kinds of work, tone: you write its prompt from this), and what it
+   may do on Docket (options: read only (default); read and comment; read and change issues (`update_issue`,
+   `move_issue`, `create_sub_issue`, `link_issues`, `comment`); everything but starting work; or let them name tools).
+   Only with an app, add the optional features (multi-select: pull request reviews (a GitHub App); Slack only: seeing
+   their own DMs and threads (their read-only user token)). If what they want is clear from their message, don't ask
+   it again.
+2. **Create it**: `companion create <name> --display-name "<Name>" --role "<one line>" --prompt @<file>
+   --tools <read|all|none|tool,tool,...> [--model fast]`, plus `--app slack [--app telegram]` when it has apps (the
+   first is its home app: where what belongs to no conversation, like hub asks, reaches them). Write the prompt to a
+   file first (in `~/.cache/companion-setup/`), from their words: who it is, what it does, how it answers. Add
+   `--connectors <name,...>` only if they asked for some (`companion tools` lists yours). If the host refuses (the
+   name is taken elsewhere on the cluster), pick another yourself and tell them. **No app:** tell them in one line it
+   is ready, then go to step 6.
 3. **Each app's steps** (below): the bot itself, its tokens, and who the owner is.
 4. **Shape it to their spec** while they're busy in Slack or Telegram: settings (`companion settings <name> '<json>'`;
    the README lists them, choose from what they said), `work-tools.md` written from what they told you, and, only if
@@ -67,9 +88,10 @@ any, and say before each one what it's for and roughly how long it takes.
    line what you set.
 5. **Start it**: `companion restart <name>`, then `companion status <name>` and `companion logs <name>` until it's up.
 6. **A real message.** Ask them to message it (Slack: a DM, or `/invite @<Name>` in a channel; Telegram: a message
-   to the bot, and add it to any group it should post in). Watch `companion logs <name>` until it arrives and the
-   companion answers. Only then is it done: remove the setup copy (`rm -rf ~/.cache/companion-setup`) and tell them
-   what it does now and how to change it (just ask you).
+   to the bot, and add it to any group it should post in; Docket only: `@<name>` and a question in a comment on any
+   issue). Watch until it arrives and the companion answers (`companion logs <name>`; on Docket, its reply in the
+   thread, read with your own `get_issue` tool). Only then is it done: remove the setup copy
+   (`rm -rf ~/.cache/companion-setup`) and tell them what it does now and how to change it (just ask you).
 
 **Checking a secret as you store it** (`$f` is the file `request_secret` gave you; say what the check found, never
 the value). A failed check means a wrong token type, an app not installed yet or a revoked token: say which and ask
@@ -144,11 +166,22 @@ and writes the bridge's keys (`whatsapp-gowa.env`; never ask for it). After `com
 **Show a QR code** (scan it from another screen) or **Link with a code** (on the phone itself). Say so in a card; you
 can't do it for them, and only they see the code.
 
+## Change what it is or may do
+
+`companion edit <name>` with any of `--display-name`, `--role`, `--prompt "<text>" | @<file>`, `--model default|fast`,
+`--tools read|all|none|<tool,...>`, `--connectors <name,...>|none`, then `companion show <name>`. Ask in a card when
+the change gives it more than it had (a tool that changes the board, a connector), with what it could then do. The
+next chat it starts has the new record; a running one keeps the tools it was listed. A bot made before records (it is
+in `companion list` with "no record yet") gets its record from its first `companion edit`.
+
 ## Add a channel to a companion it already has
 
-When the person wants their companion reachable in another app too (e.g. "put Leafy on Telegram"), it stays one
-companion with one memory: `companion list`, pick it (ask in a card only if there are several), then
-1. `companion connect <name> <slack|telegram|whatsapp>`: the host adds the app and prints its setup.
+When the person wants their companion reachable in another app too (e.g. "put Leafy on Telegram", or "QA on Slack"),
+it stays one companion with one record and one memory: `companion list`, pick it (ask in a card only if there are
+several), then
+1. `companion connect <name> <slack|telegram|whatsapp>`: the host adds the app and prints its setup. A companion with
+   no apps gets its bot here (its container and its checkout), with the same record: from then on it is also as in
+   the flow's steps 3 to 6 (the app's steps, shape it, start it, a real message).
 2. That app's steps above, with that app's secrets only (Slack: `bot-token.txt`, `app-token.txt`, `owner.txt`;
    Telegram: `telegram-bot-token.txt`, `telegram-owner.txt`), each through a `request_secret` card and checked as you
    store it. Nothing of the other app is asked again.
@@ -195,7 +228,8 @@ stored in one command as in the setup above.
 
 ## Removing it
 
-`companion remove <name>` stops it and removes it from the cluster (its data is kept aside by the host). Its code
-stays in `/workspace/companions/<name>`; delete that folder only if the person asks. Also tell them to delete the
-Slack app (api.slack.com → the app → "Delete App") or the Telegram bot (@BotFather → `/deletebot`) if they won't use
-it again.
+Ask first, in a yes/no card. `companion remove <name>` removes its record (Docket no longer asks it, and its chats
+lose their Docket tools) and, if it has a bot, stops it and removes it from the cluster (its data is kept aside by
+the host). Its code stays in `/workspace/companions/<name>`; delete that folder only if the person asks. Also tell
+them to delete the Slack app (api.slack.com → the app → "Delete App") or the Telegram bot (@BotFather → `/deletebot`)
+if they won't use it again.

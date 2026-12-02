@@ -195,6 +195,14 @@ class ArchCheck(unittest.TestCase):
         self.fails(r'agent bridge key: image/accounts/bridge.py authorized\(\) does not use hmac.compare_digest')
         self.fails(r'agent bridge key: image/accounts/bridge.py:\d+ authorized\(\) compares with == or !=')
 
+    def test_docket_has_one_writer_and_its_mcp_tools_only_call_docket(self):
+        self.append('image/accounts/docketmcp.py', '\nimport pipeline  # noqa\n')
+        self.append('image/accounts/docketmcp.py', "\n\ndef late():\n    sqlite3.connect('docket.db')\n")
+        self.append('image/accounts/docketmcp.py', "\n\ndef later():\n    docket.grant('t', 'c')\n")
+        self.fails(r'image: docketmcp imports pipeline')
+        self.fails(r'image/accounts/docketmcp.py: .*sqlite3.* belongs only in image/accounts/docket.py')
+        self.fails(r'image/accounts/docketmcp.py: .*docket.*grant.* belongs only in')
+
     def test_an_unknown_or_removed_environment_variable_fails(self):
         self.append('hub/display.py', "\nNEW = os.environ.get('HUB_SOMETHING', '')\n")
         self.append('image/README.md', '\n| `HUB_PUSHES` | | old |\n')

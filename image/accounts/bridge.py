@@ -1,4 +1,5 @@
-"""Companion bridge into this agent's T3, keyed by ~/.config/agent/bridge-key (no file = bridge off)."""
+"""Companion bridge into this agent's T3, keyed by ~/.config/agent/bridge-key (no file = bridge off). A chat a
+companion bot starts (`companion`: its name) speaks for that companion's record on Docket (docket.grant)."""
 
 import hmac
 import json
@@ -7,6 +8,7 @@ import subprocess
 import threading
 from typing import Any
 
+import docket
 import t3tools
 from util import HOME, agent_t3
 
@@ -57,8 +59,25 @@ def handle(path: str, body: Json) -> Reply:
     if path == '/api/t3/start':
         title = ['--title', str(body['title'])[:120]] if body.get('title') else []
         model = fast_args() if body.get('tier') == 'fast' else []
-        return _thread_cli(['start', '--json', *title, *model, str(body.get('project') or '/workspace'), '-'], body)
+        args = ['start', '--json', *title, *model, str(body.get('project') or '/workspace'), '-']
+        p = docket.persona_of_container(str(body.get('companion') or ''))
+        if p is None:
+            return _thread_cli(args, body)
+        return start_as(p, args, body)
     return _thread_cli(['send', '--json', str(body.get('thread', '')), '-'], body)
+
+
+def start_as(p: Json, args: list[str], body: Json) -> Reply:
+    """A companion bot's chat, granted to its record as it starts: it gets the companion's Docket tools, and the
+    role the owner wrote for it before the bot's own words."""
+    role = f'You work as {p["name"]}. The owner describes your role:\n{p["prompt"]}\n\n' if p['prompt'] else ''
+    with docket.granting():
+        code, reply = _thread_cli(args, {'message': role + str(body.get('message', ''))})
+        result = reply.get('result')
+        tid = str(result.get('threadId') or '') if isinstance(result, dict) else ''
+        if tid:
+            docket.grant(tid, p['id'])
+    return code, reply
 
 
 def _result(ok: bool, out: object) -> Reply:

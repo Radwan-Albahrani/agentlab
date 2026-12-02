@@ -480,6 +480,7 @@ ENV: dict[str, tuple[str, ...]] = {
     'COMPANION_T3': (),
     'COMPANION_BRIDGE': (),
     'CODEX_HOME': (),  # Codex's own
+    'T3CODE_THREAD_ID': (),  # T3 sets it for each chat's tools: docket-mcp hands it to Docket's server
     'DRY': (),  # the janitor's and agent-worktree-remove's dry run, by hand
     'BROWSER_MCP_IDLE_MINUTES': (),  # the agent's optional idle timeouts (image/README.md)
     'DOCKER_IDLE_MINUTES': (),
@@ -896,6 +897,20 @@ RULES: tuple[Rule, ...] = (
         "the Docket's cards, history and settings are docket.py's: the pipeline and the Linear sync change them"
         ' through it',
         within='image/accounts/',
+    ),
+    Only(
+        'image',
+        ('docketmcp',),
+        ('docket', 'util'),
+        "Docket's MCP tools are thin wrappers over docket.py's functions: no second write path, and no way to the "
+        "pipeline's merge, the Linear sync or the owner's decisions",
+    ),
+    OnlyIn(
+        r'\bdocket\.grant\(',
+        ('image/accounts/mentions.py', 'image/accounts/bridge.py'),
+        "a chat speaks for a companion only when Docket started it as that companion (a mention, or the companion's "
+        'bot): the MCP server reads grants, never makes them',
+        within='image/',
     ),
     OnlyIn(
         r'\bset_stage\(|[\'"]pr[\'"],\s*[\'"]merge[\'"]',

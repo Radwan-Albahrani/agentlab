@@ -1,12 +1,13 @@
-"""Companions on Docket: the owner's @mention starts a chat in the companion's role; its answer comes back as a reply
-in the thread, with only the board changes its tools allow, and a notice for the owner. Anyone else's mention is shown,
-never acted on; the owner's plain comment on a working issue reaches the run."""
+"""Companions on Docket: the owner's @mention starts a chat in the companion's role, granted to it, so it changes the
+board live with only its own MCP tools; its answer comes back as a reply in the thread, with a notice for the owner.
+Anyone else's mention is shown, never acted on; the owner's plain comment on a working issue reaches the run."""
 
 import json
 import os
 
 import docket
 import docketapi
+import docketmcp
 import mentions
 import pipeline
 import pytest
@@ -20,7 +21,9 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(docket, 'STATE', str(tmp_path / 'state'))
     monkeypatch.setattr(docket, 'DB', str(tmp_path / 'state' / 'docket.db'))
     monkeypatch.setattr(docket, 'SETTINGS', str(tmp_path / 'config' / 'docket.json'))
-    monkeypatch.setattr(docket, 'PERSONAS', str(tmp_path / 'config' / 'personas.json'))
+    monkeypatch.setattr(docket, 'COMPANIONS', str(tmp_path / 'config' / 'companions.json'))
+    monkeypatch.setattr(docket, 'OLD_PERSONAS', str(tmp_path / 'config' / 'docket-personas.json'))
+    monkeypatch.setattr(docket, 'LIVE_COMPANIONS', str(tmp_path / 'agentlab' / 'companions.json'))
     monkeypatch.setattr(docket, '_listeners', [])
     monkeypatch.setattr(docket, '_comment_listeners', [mentions.heard])
     monkeypatch.setattr(pipeline, 'HANDOFF', str(tmp_path / 'runs'))
@@ -43,11 +46,20 @@ def answer(w, thread, run, data):
 
 def qa(**extra):
     return docket.save_persona({'name': 'QA', 'role': 'Finds the bugs', 'prompt': 'Try the edge cases first.',
-                                'model': 'fast', 'tools': ['labels', 'subissues'], **extra})  # fmt: skip
+                                'model': 'fast', 'tools': ['get_issue', 'update_issue', 'create_sub_issue'],
+                                **extra})  # fmt: skip
 
 
-def test_the_owners_mention_asks_the_companion_in_its_role_and_its_answer_is_a_reply(world):
-    qa()
+def mcp(thread, name, **args):
+    """A tool call from T3 chat `thread`, as the relay hands it to Docket's server -> (ok, its result)."""
+    out = docketmcp.answer({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                            'params': {'name': name, 'arguments': args}}, docketmcp.caller(thread))  # fmt: skip
+    text = out['result']['content'][0]['text']
+    return not out['result'].get('isError'), (text if out['result'].get('isError') else json.loads(text))
+
+
+def test_the_owners_mention_asks_the_companion_in_its_role_and_it_changes_the_board_with_its_own_tools(world):
+    p = qa()
     card = docket.new_card('Login loops on Safari', by='owner', body='Steps: sign in twice.', labels=['bug'])
     docket.comment(card['id'], 'Sam: it also happens on iOS', {'kind': 'person', 'id': 'u1', 'name': 'Sam'},
                    by='linear')  # fmt: skip
@@ -58,19 +70,41 @@ def test_the_owners_mention_asks_the_companion_in_its_role_and_its_answer_is_a_r
     assert (project, title, world.fast) == ('/workspace', '@qa on AGE-1 Login loops on Safari', True)
     assert 'You are QA, Finds the bugs' in prompt and 'Try the edge cases first.' in prompt
     assert '> Steps: sign in twice.' in prompt and 'Sam:\n> Sam: it also happens on iOS' in prompt
-    assert '"do": "labels"' in prompt and '"do": "status"' not in prompt  # only its own tools
+    assert 'Your Docket tools (the `docket` MCP server, the only ones it offers you): get_issue, update_issue' in prompt
+    assert "Do not use the agent's connectors" in prompt
+    assert docket.grant_of(tid) == p['id']  # granted as it started: its chat gets QA's tools, live
+    assert mcp(tid, 'update_issue', issue='AGE-1', add_labels=['safari'])[0]
+    assert mcp(tid, 'create_sub_issue', parent='AGE-1', title='Test sign-in on iOS')[1]['made'] == 'AGE-2'
+    assert not mcp(tid, 'move_issue', issue='AGE-1', status='Done')[0]
     run = docket.runs(card['id'])[0]
-    answer(world, tid, run, {'reply': 'It is the cookie path.', 'actions': [
-        {'do': 'labels', 'add': ['safari']}, {'do': 'subissue', 'title': 'Test sign-in on iOS'},
-        {'do': 'status', 'to': 'Done'}]})  # fmt: skip
+    answer(world, tid, run, {'reply': 'It is the cookie path.'})
     mentions.tick(1001.0)
     replies = [c for c in docket.comments(card['id']) if c['author']['kind'] == 'persona']
     assert len(replies) == 1 and replies[0]['parent'] == run['comment'] and replies[0]['local'] is True
-    assert 'It is the cookie path.' in replies[0]['body'] and 'Made sub-issue AGE-2' in replies[0]['body']
-    assert '_Not done (the owner has not allowed it):_ status' in replies[0]['body']
+    assert replies[0]['body'] == 'It is the cookie path.'
     assert docket.must(card['id'])['labels'] == ['bug', 'safari'] and docket.must(card['id'])['status'] == 'backlog'
+    assert [h['by'] for h in docket.history(card['id']) if h['kind'] == 'edited'] == ['QA']
     assert [n['kind'] for n in docket.notices()] == ['reply']
     assert docket.runs(card['id'])[0]['state'] == 'done'
+
+
+def test_an_app_less_companion_made_on_the_hub_is_mentioned_and_answers(world):
+    docketapi.act({'op': 'persona', 'persona': {'name': 'Scout', 'role': 'Reads the board', 'prompt': 'Be brief.',
+                                                'tools': ['search_issues', 'comment']}})  # fmt: skip
+    scout = docketapi.mcp()['companions'][0]
+    assert (scout['handle'], scout['apps'], scout['container']) == ('scout', [], '')  # no apps, no container
+    card = docket.new_card('Flaky upload', by='owner')
+    docket.comment(card['id'], '@scout anything like this before?', OWNER, by='owner')
+    mentions.tick(1.0)
+    tid = world.started[0][0]
+    ok, found = mcp(tid, 'search_issues', query='upload')
+    assert ok and [i['identifier'] for i in found['issues']] == ['AGE-1']
+    assert mcp(tid, 'comment', issue='AGE-1', body='Linked the logs.')[0]
+    answer(world, tid, docket.runs(card['id'])[0], {'reply': 'Not that I can find.'})
+    mentions.tick(2.0)
+    said = [(c['author']['name'], c['body']) for c in docket.comments(card['id'])]
+    assert ('Scout', 'Linked the logs.') in said and ('Scout', 'Not that I can find.') in said
+    assert all(c['local'] for c in docket.comments(card['id']) if c['author']['kind'] == 'persona')
 
 
 def test_a_reply_in_the_companions_thread_goes_on_in_the_same_chat(world):

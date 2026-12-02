@@ -1,7 +1,7 @@
 """Docket, the agent's issue tracker: its issues (cards), their comments and history, the owner's notices, the
-companions' runs, the personas and the board's settings. This module is the only writer of all of them
-(scripts/archcheck.py); the pipeline (pipeline.py), the Linear sync (linear.py) and the companions (mentions.py) change
-them through it.
+companions' runs, the owner's companions, the grants that tie a T3 chat to a companion, and the board's settings. This
+module is the only writer of all of them (scripts/archcheck.py); the pipeline (pipeline.py), the Linear sync
+(linear.py), the companions (mentions.py) and the Docket MCP server (docketmcp.py) change them through it.
 
 One board per agent, so per person: it lives in the agent's own home and the hub reaches it only through the owner's
 routes. Cards and comments are JSON documents in SQLite, read over their defaults (CARD, COMMENT), so a document written
@@ -31,7 +31,9 @@ Json = dict[str, Any]
 STATE = os.path.join(HOME, '.local', 'state', 'agent', 'docket')
 DB = os.path.join(STATE, 'docket.db')
 SETTINGS = os.path.join(HOME, '.config', 'agent', 'docket.json')
-PERSONAS = os.path.join(HOME, '.config', 'agent', 'docket-personas.json')
+COMPANIONS = os.path.join(HOME, '.config', 'agent', 'companions.json')
+OLD_PERSONAS = os.path.join(HOME, '.config', 'agent', 'docket-personas.json')  # before the MCP tools: migrated once
+LIVE_COMPANIONS = os.path.join(HOME, '.agentlab', 'companions.json')  # the host's list of companion containers
 SCHEMA = 2
 
 TYPES = ('backlog', 'unstarted', 'started', 'completed', 'canceled')
@@ -70,9 +72,16 @@ ESTIMATES = {  # the scales Linear offers (tShirt is stored as 1, 2, 3, 5, 8 lik
 }
 RELATIONS = ('blocks', 'related', 'duplicate')  # stored on the issue that blocks, or that is the duplicate
 REACTIONS = ('👍', '👎', '❤️', '🎉', '😄', '😕', '👀', '🚀')
-TOOLS = ('status', 'priority', 'labels', 'estimate', 'subissues', 'relations')  # what a companion may change
+# The Docket MCP server's tools (docketmcp.py), each the owner enables per companion and for the agent's own chats
+READ_TOOLS = ('search_issues', 'get_issue', 'board_info')
+TOOLS = (*READ_TOOLS, 'create_issue', 'update_issue', 'move_issue', 'comment', 'react', 'link_issues',
+         'create_sub_issue', 'start_work')  # fmt: skip
+LEGACY_TOOLS = {'status': 'move_issue', 'priority': 'update_issue', 'labels': 'update_issue',
+                'estimate': 'update_issue', 'subissues': 'create_sub_issue', 'relations': 'link_issues'}  # fmt: skip
 MODELS = ('default', 'fast')
 HANDLE = re.compile(r'^[a-z][a-z0-9_-]{1,29}$')
+CONTAINER = re.compile(r'^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$')  # a companion container's name (names.COMPANION_NAME)
+CONNECTOR = re.compile(r'^[a-z][a-z0-9-]{1,30}$')  # connectors.NAME_RE
 MENTION = re.compile(r'(?<![\w@/.])@([A-Za-z][\w.-]{0,40})')
 HEX = re.compile(r'^#[0-9a-fA-F]{6}$')
 DATE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
@@ -138,6 +147,7 @@ SETTING_DEFAULTS: dict[str, Any] = {
     'statuses': [],  # [] : DEFAULT_STATUSES
     'labels': [],  # [{name, color}]: the board's labels and their colours
     'views': [],  # [{id, name, filters, group, sort, layout}]: the owner's saved views
+    'mcp_tools': list(TOOLS),  # the Docket tools of the agent's own chats (a companion's chats have its own)
 }
 CHOICES = {
     'pickup': ('auto', 'ask', 'off'),
@@ -267,6 +277,7 @@ def _db() -> Iterator[sqlite3.Connection]:
             ' kind text not null, comment text, who text, read integer not null default 0)'
         )
         conn.execute('create table if not exists runs (id text primary key, card text not null, data text not null)')
+        conn.execute('create table if not exists grants (thread text primary key, companion text not null, at real)')
         conn.execute('create table if not exists meta (key text primary key, value text)')
         with conn:
             _migrate(conn)
@@ -431,6 +442,8 @@ def _valid(key: str, value: Any) -> bool:
         )
     if key == 'views':
         return isinstance(value, list) and all(isinstance(v, dict) and v.get('id') and v.get('name') for v in value)
+    if key == 'mcp_tools':
+        return isinstance(value, list) and all(t in TOOLS for t in value)
     return False
 
 
@@ -550,21 +563,47 @@ def set_statuses(rows: list[Any], by: str) -> list[Json]:
     return statuses()
 
 
-# --- personas: the owner's companions, each a role the agent takes when it is @mentioned -------------------------------
+# --- companions: the owner's, one record each (Docket calls them personas) --------------------------------------------
+# A companion is a name, an @handle, a role and prompt, a model, its Docket tools (enforced by docketmcp.py), the
+# agent's connectors it may use, and optionally chat apps: then `container` names its bot on the cluster, whose apps
+# the host keeps (LIVE_COMPANIONS). Without apps it is only T3 chats on this agent, asked by @mention. The hub, the
+# `companion` command and the /companion skill all edit this one record, through the Accounts app.
 
 
 PERSONA: Json = {'id': '', 'name': '', 'handle': '', 'role': '', 'prompt': '', 'model': 'default', 'tools': [],
-                 'color': '#5e6ad2', 'created': 0.0}  # fmt: skip
+                 'connectors': [], 'color': '#5e6ad2', 'container': '', 'created': 0.0}  # fmt: skip
 
 
 def personas() -> list[Json]:
-    stored = read_json(PERSONAS, [])
+    if not os.path.exists(COMPANIONS) and os.path.exists(OLD_PERSONAS):
+        _migrate_personas()
+    stored = read_json(COMPANIONS, [])
     return [_fresh(PERSONA, p) for p in stored if isinstance(p, dict)] if isinstance(stored, list) else []
+
+
+def _migrate_personas() -> None:
+    """The personas from before the MCP tools, once (the old file stays, unread): each old tool becomes the MCP tool
+    that makes that change, and each gets the read tools (it read the issue from its prompt before)."""
+    with _lock:
+        old = read_json(OLD_PERSONAS, [])
+        rows = [{**p, 'tools': [t for t in TOOLS if t in upgraded([*READ_TOOLS, *(p.get('tools') or [])])]}
+                for p in (old if isinstance(old, list) else []) if isinstance(p, dict)]  # fmt: skip
+        write_atomic(COMPANIONS, json.dumps(rows, indent=1, ensure_ascii=False) + '\n')
+
+
+def upgraded(tools: list[Any]) -> list[Any]:
+    """Tool names with the old after-the-fact ones (LEGACY_TOOLS) as the MCP tools that make the same change."""
+    return [LEGACY_TOOLS.get(t, t) if isinstance(t, str) else t for t in tools]
 
 
 def persona(ref: str) -> Json | None:
     ref = ref.lower()
     return next((p for p in personas() if p['id'] == ref or p['handle'] == ref), None)
+
+
+def persona_of_container(name: str) -> Json | None:
+    """The record of the companion whose bot is container `name`."""
+    return next((p for p in personas() if name and p['container'] == name), None)
 
 
 def save_persona(values: Json) -> Json:
@@ -586,8 +625,17 @@ def save_persona(values: Json) -> Json:
         if handle in taken:
             raise DocketError(f'@{handle} is taken.')
         tools = values.get('tools', p['tools'])
+        if isinstance(tools, list) and any(isinstance(t, str) and t in LEGACY_TOOLS for t in tools):  # an old screen
+            tools = [*READ_TOOLS, *upgraded(tools)]
         if not isinstance(tools, list) or any(t not in TOOLS for t in tools):
             raise DocketError('Unknown tool.')
+        connectors = values.get('connectors', p['connectors'])
+        if not isinstance(connectors, list) or not all(isinstance(c, str) and CONNECTOR.match(c) for c in connectors):
+            raise DocketError('Unknown connector.')
+        container = str(values.get('container', p['container']) or '')
+        if container and (not CONTAINER.match(container) or any(
+                q['container'] == container for q in rows if q['id'] != p['id'])):  # fmt: skip
+            raise DocketError('Not a companion bot of yours, or another companion has it.')
         model = values.get('model', p['model'])
         if model not in MODELS:
             raise DocketError('The model is default or fast.')
@@ -596,9 +644,10 @@ def save_persona(values: Json) -> Json:
             raise DocketError('Not a colour.')
         p.update(name=name, handle=handle, role=' '.join(str(values.get('role', p['role'])).split())[:120],
                  prompt=str(values.get('prompt', p['prompt']))[:8000], model=model,
-                 tools=[t for t in TOOLS if t in tools], color=color)  # fmt: skip
+                 tools=[t for t in TOOLS if t in tools], connectors=sorted(set(connectors)), color=color,
+                 container=container)  # fmt: skip
         rows = [p if q['id'] == p['id'] else q for q in rows] if old else [*rows, p]
-        write_atomic(PERSONAS, json.dumps(rows, indent=1, ensure_ascii=False) + '\n')
+        write_atomic(COMPANIONS, json.dumps(rows, indent=1, ensure_ascii=False) + '\n')
     return p
 
 
@@ -607,7 +656,86 @@ def delete_persona(pid: str) -> None:
         rows = personas()
         if not any(p['id'] == pid for p in rows):
             raise DocketError('No such companion.')
-        write_atomic(PERSONAS, json.dumps([p for p in rows if p['id'] != pid], indent=1, ensure_ascii=False) + '\n')
+        write_atomic(COMPANIONS, json.dumps([p for p in rows if p['id'] != pid], indent=1, ensure_ascii=False) + '\n')
+
+
+def live_apps() -> dict[str, list[str]]:
+    """{container: its chat apps, home app first}, from the host's list of this agent's companion bots."""
+    live = read_json(LIVE_COMPANIONS, [])
+    live = live.get('companions', []) if isinstance(live, dict) else live
+    out: dict[str, list[str]] = {}
+    for x in live if isinstance(live, list) else []:
+        name = x.get('name', '') if isinstance(x, dict) else str(x)
+        if CONTAINER.match(name):
+            out[name] = [str(a) for a in (x.get('apps') if isinstance(x, dict) else None) or ['slack']]
+    return out
+
+
+def agent_self() -> Json:
+    """The agent as a companion: it answers to its own id, with the owner's tools for its own chats."""
+    return {**PERSONA, 'id': 'agent', 'name': AGENT_ID, 'handle': AGENT_ID.lower(), 'tools': settings()['mcp_tools']}
+
+
+def who_is(ref: str) -> Json | None:
+    """A companion by handle or id, or the agent itself (its id, or 'agent')."""
+    if ref in (AGENT_ID.lower(), 'agent'):
+        return agent_self()
+    return persona(ref)
+
+
+def author_of(p: Json) -> Json:
+    """A companion's (or the agent's) comments are signed with this."""
+    if p['id'] == 'agent':
+        return {'kind': 'agent', 'id': AGENT_ID, 'name': AGENT_ID}
+    return {'kind': 'persona', 'id': p['id'], 'name': p['name']}
+
+
+# --- grants: which companion a T3 chat speaks for, so the MCP server gives it that companion's tools ------------------
+
+
+GRANT_WAIT_S = 20.0  # below Claude Code's MCP start timeout
+_starting = threading.Condition()
+_pending = 0
+
+
+@contextmanager
+def granting() -> Iterator[None]:
+    """Around starting a companion's chat: until its grant is kept, a chat with no grant waits (grant_of), so the new
+    chat never sees the agent's own tools first."""
+    global _pending
+    with _starting:
+        _pending += 1
+    try:
+        yield
+    finally:
+        with _starting:
+            _pending -= 1
+            _starting.notify_all()
+
+
+def grant(thread: str, companion_id: str) -> None:
+    """T3 chat `thread` speaks for the companion, for good (a reply in its thread goes on in the same chat)."""
+    with _lock, _db() as conn:
+        conn.execute('insert or replace into grants (thread, companion, at) values (?, ?, ?)',
+                     (thread, companion_id, time.time()))  # fmt: skip
+
+
+def _grant(thread: str) -> str | None:
+    with _lock, _db() as conn:
+        row = conn.execute('select companion from grants where thread = ?', (thread,)).fetchone()
+    return str(row[0]) if row else None
+
+
+def grant_of(thread: str) -> str | None:
+    """The companion id chat `thread` speaks for; '' for the agent's own chats; None while a companion's chat is still
+    starting past GRANT_WAIT_S (the caller gets no tools)."""
+    found = _grant(thread) if thread else None
+    if found is None and thread:
+        with _starting:
+            if not _starting.wait_for(lambda: _pending == 0, GRANT_WAIT_S):
+                return _grant(thread)
+        found = _grant(thread)
+    return found or ''
 
 
 # --- positions ------------------------------------------------------------------------------------------------------

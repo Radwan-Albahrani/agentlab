@@ -67,6 +67,15 @@ owner's OK. A connector that doesn't answer its handshake in 30 s is left out, n
 instructions and tried again every 5 minutes; a new connector or sign-in is picked up within 10 s. Log:
 `~/logs/code-mode.log`.
 
+Docket's MCP server, `docket` (always on): the board's operations as tools for the agent's chats
+(`accounts/docketmcp.py`, inside the Accounts app on `127.0.0.1:8793/mcp`, each tool a thin wrapper over `docket.py`;
+no merge, archive or stop). Claude Code and Codex start it as `/usr/local/bin/docket-mcp`, a stdio relay that sends
+each message with the agent's key (`~/.config/agent/docket-mcp-key`) and the chat's T3 thread (`T3CODE_THREAD_ID`,
+which T3 sets for each chat). The server gives a chat the tools of whom it speaks for: a companion's chat (granted
+when Docket or the companion's bot starts it) gets the companion's, any other chat the owner's set for the agent's own
+chats. The companions themselves are one record each (`~/.config/agent/companions.json`), edited by the hub's Docket
+routes and the `companion` command alike.
+
 Claude Code, Codex, T3, herdr, Playwright MCP, mcp-remote, the EAS CLI and TeamClaude are installed into the home
 volume on first start and kept on their latest versions by `updater` (`tools.sh`), so the image itself rarely changes.
 The npm-published ones come from Bun (`bun add -g`, in `~/.bun`; Bun itself is updated with them); `~/.npm-global`

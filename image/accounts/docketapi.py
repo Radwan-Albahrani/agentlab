@@ -7,7 +7,9 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+import connectors
 import docket
+import docketmcp
 import linear
 import mentions
 import pipeline
@@ -73,13 +75,32 @@ def view() -> Json:
         'cards': shown,
         'labels': labels(every),
         'people': people(),
-        'personas': docket.personas(),
+        'personas': companions(),
         'estimates': list(docket.ESTIMATES[s['estimates']]),
         'notices': {'unread': len(unread), 'items': unread[:30]},
         'paused_until': pipeline.paused_until(time.time()),
         'projects': pipeline.projects(),
         'tools': list(docket.TOOLS),
         'reactions': list(docket.REACTIONS),
+    }
+
+
+def companions() -> list[Json]:
+    """The owner's companions, each with the chat apps its bot is on ([] : only T3 chats here, asked by @mention)."""
+    apps = docket.live_apps()
+    return [{**p, 'apps': apps.get(p['container'], []) if p['container'] else []} for p in docket.personas()]
+
+
+def mcp() -> Json:
+    """The Docket MCP tools for the hub to enable per companion: the catalogue, the agent's connectors a companion may
+    be allowed (its prompt says so; T3 can't hide a connector from one chat), the set of the agent's own chats, and
+    each companion's."""
+    added = connectors.load()
+    return {
+        'tools': docketmcp.catalogue(),
+        'connectors': [{'name': n, 'what': s['what']} for n, s in connectors.servers().items() if n in added],
+        'default': docket.settings()['mcp_tools'],
+        'companions': companions(),
     }
 
 
@@ -239,6 +260,24 @@ def _persona_delete(b: Json) -> tuple[str, None]:
     return 'Companion removed.', None
 
 
+def _companion_tools(b: Json) -> tuple[str, None]:
+    """The Docket tools (and, for a companion, the agent's connectors) of one companion, or of the agent's own chats
+    (companion 'agent')."""
+    who, tools = _need(b, 'companion'), b.get('tools')
+    if who == 'agent':
+        if 'connectors' in b:
+            raise docket.DocketError("The agent's own chats have all its connectors.")
+        if not isinstance(tools, list) or any(t not in docket.TOOLS for t in tools):
+            raise docket.DocketError('Unknown tool.')
+        docket.set_settings({'mcp_tools': [t for t in docket.TOOLS if t in tools]})
+        return "Saved the tools of the agent's own chats.", None
+    p = docket.persona(who)
+    if p is None:
+        raise docket.DocketError('No such companion.')
+    kept = docket.save_persona({'id': p['id'], **{k: b[k] for k in ('tools', 'connectors') if k in b}})
+    return f'Saved the tools of @{kept["handle"]}.', None
+
+
 def _linear_key(b: Json) -> tuple[str, None]:
     return linear.save_key(str(b.get('key') or '')), None
 
@@ -266,7 +305,7 @@ def _undo(b: Json) -> tuple[str, docket.Card]:
 def _comment(b: Json) -> tuple[str, docket.Card]:
     c = docket.comment(_need(b, 'card'), str(b.get('body') or ''), dict(OWNER), by='owner',
                        parent=str(b.get('parent') or ''), id=str(b.get('id') or '') or None)  # fmt: skip
-    asked = [p['name'] for p in (mentions.who_is(h) for h in c['mentions']) if p]
+    asked = [p['name'] for p in (docket.who_is(h) for h in c['mentions']) if p]
     return (f'Asked {", ".join(asked)}.' if asked else 'Commented.'), docket.must(c['card'])
 
 
@@ -311,6 +350,7 @@ ACTS: dict[str, Callable[[Json], tuple[str, docket.Card | None]]] = {
     'view_delete': _view_delete,
     'persona': _persona,
     'persona_delete': _persona_delete,
+    'companion_tools': _companion_tools,
     'linear_key': _linear_key,
     'retry': _retry,
     'start': _start,
