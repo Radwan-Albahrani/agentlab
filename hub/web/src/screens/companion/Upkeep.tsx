@@ -8,7 +8,7 @@ import { Button } from '../../ui/Button';
 import { Card, CardBody } from '../../ui/Card';
 import { useAct } from '../../api/useAct';
 import { SubmitField } from '../../ui/inputs';
-import { Empty, Section } from '../../ui/page';
+import { Empty, FoldSection, Section } from '../../ui/page';
 import { IconBox, List, Row } from '../../ui/Row';
 import { Appear, LiveLine } from '../../ui/motion';
 import { Pill } from '../../ui/status';
@@ -93,32 +93,19 @@ export function CompanionSecrets({ name, display }: { name: string; display: str
 function SecretGroup({ title, items, name, display }: { title: string; items: Secret[]; name: string; display: string }) {
   // only a required one left unset is missing: an optional one is a choice
   const missing = items.filter((s) => !s.set && s.required).length;
-  const [open, setOpen] = useState(missing > 0);
   return (
-    <Section
+    <FoldSection
       title={title}
-      right={
-        <>
-          <Pill tone={missing ? 'warn' : 'ok'} dot={!missing}>
-            {missing ? `${missing} to set` : 'All set'}
-          </Pill>
-          <Button
-            label={open ? 'Hide' : `Show ${items.length}`}
-            variant="quiet"
-            small
-            onClick={() => {
-              setOpen((o) => !o);
-            }}
-          />
-        </>
+      count={items.length}
+      defaultOpen={missing > 0}
+      status={
+        <Pill tone={missing ? 'warn' : 'ok'} dot={!missing}>
+          {missing ? `${missing} to set` : 'All set'}
+        </Pill>
       }
     >
-      {open && (
-        <Card>
-          <SecretList name={name} display={display} items={items} />
-        </Card>
-      )}
-    </Section>
+      <SecretList name={name} display={display} items={items} />
+    </FoldSection>
   );
 }
 

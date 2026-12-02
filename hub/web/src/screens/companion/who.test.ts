@@ -41,10 +41,10 @@ describe('who can use it, by chat app', () => {
 
   it('gives each app its own people, and Slack the mode and the requests channel', () => {
     const groups = whoByChannel([mode, access, requests], ['slack', 'telegram', 'whatsapp']);
-    expect(groups.map((g) => [g.title, g.fields.map((f) => f.key)])).toEqual([
-      ['Who can use it on Slack', ['mode', 'access', 'requests_channel']],
-      ['Who can use it on Telegram', ['access']],
-      ['Who can use it on WhatsApp', ['access']],
+    expect(groups.map((g) => [g.app, g.byNumber, g.fields.map((f) => f.key)])).toEqual([
+      ['slack', false, ['mode', 'access', 'requests_channel']],
+      ['telegram', false, ['access']],
+      ['whatsapp', true, ['access']],
     ]);
     expect(groups.map((g) => g.fields.find((f) => f.key === 'access')?.value)).toEqual([
       ['U_ALI'],

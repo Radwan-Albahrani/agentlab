@@ -4,6 +4,7 @@ import { useChannelsRefresh } from '../../api/queries';
 import { useFeedback } from '../../lib/feedback';
 import { useRawHash } from '../../lib/useHashTab';
 import type { Channel, ChatAppId, GithubPerson, SettingField, SettingGroup } from '../../api/types';
+import { chatApp } from '../../lib/companion';
 import { ActButton } from '../../ui/actions';
 import { Select } from '../../ui/Select';
 import { Disclosure, RadioCards, Switch } from '../../ui/controls';
@@ -11,12 +12,12 @@ import { useAct } from '../../api/useAct';
 import { Icon } from '../../ui/Icon';
 import { SubmitField, TextInput } from '../../ui/inputs';
 import { Button } from '../../ui/Button';
-import { Empty } from '../../ui/page';
+import { Empty, FoldSection } from '../../ui/page';
 import { Picker } from '../../ui/Picker';
 import { Setting, Settings } from '../../ui/Settings';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { ChatAppContext, useChatApp } from './chatApp';
-import { Avatar } from '../../ui/status';
+import { Avatar, Pill } from '../../ui/status';
 import { CompanionSecrets } from './Upkeep';
 import { WhatsAppPeople } from './WhatsAppPeople';
 import { whoByChannel } from '../../lib/who';
@@ -51,6 +52,7 @@ const styles = stylex.create({
     paddingBlock: space.lg,
     paddingInline: space.xl,
   },
+  sections: { display: 'grid', gap: space.lg },
   danger: { display: 'flex', justifyContent: 'flex-end' },
   people: { display: 'grid', gap: space.md, minWidth: 0 },
   search: { display: 'flex', minWidth: 0 },
@@ -155,7 +157,7 @@ export function CompanionSettings({
   const act = useAct();
   const pageApp = useContext(ChatAppContext);
   const set = (key: string, value: unknown) => act(`/api/companions/${name}/settings`, { key, value });
-  // people one at a time: each app's group shows its own, and the bot changes them too (WhatsApp's /allow)
+  // people one at a time: each app's section shows its own, and the bot changes them too (WhatsApp's /allow)
   const setPerson = (f: SettingField, v: unknown) => {
     const was = Array.isArray(f.value) ? (f.value as string[]) : [];
     const now = Array.isArray(v) ? (v as string[]) : [];
@@ -165,15 +167,42 @@ export function CompanionSettings({
   const [open, setOpen] = useState<string | null>(useRawHash() === 'secrets' ? 'connection' : null);
   const values = Object.fromEntries(fields.map((f) => [f.key, String(f.value)]));
   const shown = fields.filter((f) => Object.entries(f.when ?? {}).every(([k, ok]) => ok.includes(values[k] ?? '')));
-  const groups = GROUPS.flatMap<{ key: string; title: string; app?: ChatAppId; byNumber?: boolean; fields: SettingField[] }>(
-    (g) => {
-      const mine = shown.filter((f) => (f.group ?? 'advanced') === g.key);
-      return g.key === 'who' && apps.length ? whoByChannel(mine, apps) : [{ ...g, fields: mine }];
-    },
-  ).filter((g) => g.fields.length);
+  const groups = GROUPS.map((g) => ({
+    ...g,
+    title: g.key === 'who' ? `Who can use ${display}` : g.title,
+    fields: shown.filter((f) => (f.group ?? 'advanced') === g.key),
+  })).filter((g) => g.fields.length);
   const toggle = (key: string) => {
     setOpen((o) => (o === key ? null : key));
   };
+  const summary = (fs: SettingField[]) =>
+    fs
+      .map((f) => summaryOf(f, channels))
+      .filter(Boolean)
+      .join(' · ');
+  const settings = (fs: SettingField[], byNumber = false) => (
+    <Settings>
+      {fs.map((f) =>
+        byNumber && f.type === 'people' ? (
+          <Setting key={f.key} label="People who can call it in your chat with them">
+            <WhatsAppPeople name={name} field={f} />
+          </Setting>
+        ) : (
+          <Setting key={f.key} label={f.label} help={f.help || undefined}>
+            <Control
+              name={name}
+              field={f}
+              onChange={(v) => (f.type === 'people' ? setPerson(f, v) : set(f.key, v))}
+              authors={authors}
+              github={github}
+              repos={repos}
+              channels={channels}
+            />
+          </Setting>
+        ),
+      )}
+    </Settings>
+  );
   return (
     <div {...stylex.props(styles.groups)}>
       <p {...stylex.props(styles.lead)}>
@@ -183,44 +212,43 @@ export function CompanionSettings({
       {!fields.length && (
         <Empty title="No settings published" text={`${display} shares its settings when it starts.`} icon="bot" />
       )}
-      {groups.map((g) => (
-        <Group
-          key={g.key}
-          title={g.title}
-          summary={g.fields
-            .map((f) => summaryOf(f, channels))
-            .filter(Boolean)
-            .join(' · ')}
-          open={open === g.key}
-          onToggle={() => {
-            toggle(g.key);
-          }}
-        >
-          <ChatAppContext.Provider value={g.app ?? pageApp}>
-            <Settings>
-              {g.fields.map((f) =>
-                g.byNumber && f.type === 'people' ? (
-                  <Setting key={f.key} label="People who can call it in your chat with them">
-                    <WhatsAppPeople name={name} field={f} />
-                  </Setting>
-                ) : (
-                  <Setting key={f.key} label={f.label} help={f.help || undefined}>
-                    <Control
-                      name={name}
-                      field={f}
-                      onChange={(v) => (f.type === 'people' ? setPerson(f, v) : set(f.key, v))}
-                      authors={authors}
-                      github={github}
-                      repos={repos}
-                      channels={channels}
-                    />
-                  </Setting>
-                ),
-              )}
-            </Settings>
-          </ChatAppContext.Provider>
-        </Group>
-      ))}
+      {groups.map((g) => {
+        const byApp = g.key === 'who' ? whoByChannel(g.fields, apps) : [];
+        // who can use it: one folding section per chat app, shown in place (like Connection's)
+        return byApp.length ? (
+          <Group key={g.key} title={g.title}>
+            <div {...stylex.props(styles.sections)}>
+              {byApp.map(({ app, fields: fs, byNumber }) => {
+                const away = notIn(fs, channels);
+                return (
+                  <FoldSection
+                    key={app}
+                    title={chatApp(app).name}
+                    icon={chatApp(app).icon}
+                    sub={summary(fs)}
+                    defaultOpen={!!away}
+                    status={away && <Pill tone="warn">{`Not in ${chatApp(app).channelMark}${away.name}`}</Pill>}
+                  >
+                    <ChatAppContext.Provider value={app}>{settings(fs, byNumber)}</ChatAppContext.Provider>
+                  </FoldSection>
+                );
+              })}
+            </div>
+          </Group>
+        ) : (
+          <Group
+            key={g.key}
+            title={g.title}
+            summary={summary(g.fields)}
+            open={open === g.key}
+            onToggle={() => {
+              toggle(g.key);
+            }}
+          >
+            <ChatAppContext.Provider value={pageApp}>{settings(g.fields)}</ChatAppContext.Provider>
+          </Group>
+        );
+      })}
       <Group
         title="Connection"
         summary="Its tokens and keys: set or missing, never shown"
@@ -249,18 +277,18 @@ export function CompanionSettings({
   );
 }
 
-/** One group: its title and current values on one line; its settings once opened. */
+/** One group: its title and current values on one line; its settings once opened. Without `onToggle` it is always open. */
 function Group({
   title,
   summary,
-  open,
+  open = true,
   onToggle,
   children,
 }: {
   title: string;
-  summary: string;
-  open: boolean;
-  onToggle: () => void;
+  summary?: string;
+  open?: boolean;
+  onToggle?: () => void;
   children: ReactNode;
 }) {
   return (
@@ -271,12 +299,18 @@ function Group({
           {summary && <span {...stylex.props(styles.groupSummary)}>{summary}</span>}
         </div>
         {/* changes save as they are made: closing saves nothing */}
-        <Button label={open ? 'Close' : 'Edit'} small variant={open ? 'quiet' : undefined} onClick={onToggle} />
+        {onToggle && <Button label={open ? 'Close' : 'Edit'} small variant={open ? 'quiet' : undefined} onClick={onToggle} />}
       </div>
       {open && <div {...stylex.props(styles.groupBody)}>{children}</div>}
     </section>
   );
 }
+
+/** The channel a setting names that the companion is not in yet: the owner has to invite it there. */
+const notIn = (fields: SettingField[], channels: Channel[]) =>
+  fields
+    .filter((f) => f.source === 'channels' && typeof f.value === 'string' && f.value)
+    .flatMap((f) => channels.filter((c) => c.id === f.value && !c.member))[0];
 
 /** A setting's current value in a few words, for its group's one line ('' when there is nothing to say). */
 export function summaryOf(f: SettingField, channels: Channel[]): string {

@@ -28,7 +28,7 @@ const SCREENS = [
   '/manage',
 ];
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|notice|rule|rule-delete|rule-move|instructions|feature)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|whatsapp-allow|whatsapp-deny|notice|rule|rule-delete|rule-move|instructions|feature)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
 const shots = process.env.SHOTS;
 
 async function guard(page: Page) {
@@ -481,6 +481,35 @@ test('companion settings: the QA repository is picked from the private repos the
   await expect(page.getByRole('option')).toHaveCount(1);
   await page.getByRole('option', { name: 'example/qa-evidence' }).click();
   await expect.poll(() => saved).toMatchObject({ key: 'qa_evidence_repo', value: 'example/qa-evidence' });
+});
+
+test('companion settings: who can use it is one card, a folding section per chat app, WhatsApp people added by number', async ({
+  page,
+}) => {
+  await guard(page);
+  await whatsappScout(page, () => null, []);
+  let added: unknown = null;
+  await page.route('**/api/companions/scout/whatsapp-allow', async (route) => {
+    added = route.request().postDataJSON();
+    await route.fulfill({ json: { ok: true, message: '(test) not added' } });
+  });
+  await page.goto('/agents/admin/scout#settings');
+  await settled(page);
+  const who = page.getByRole('region', { name: 'Who can use Scout' });
+  await expect(who.getByRole('button', { name: 'Edit' })).toHaveCount(0);
+  const slack = who.getByRole('region', { name: 'Slack' });
+  const wa = who.getByRole('region', { name: 'WhatsApp' });
+  await expect(slack).toContainText('Review before sending · only you');
+  await expect(wa).toContainText('only you');
+  // nothing there needs you: both folded
+  await expect(page.getByRole('textbox', { name: 'Their number' })).toHaveCount(0);
+  await wa.getByRole('button', { name: 'Show' }).click();
+  await wa.getByRole('textbox', { name: 'Their number' }).fill('+49 170 1234567');
+  await wa.getByRole('button', { name: 'Add' }).click();
+  await expect.poll(() => added).toEqual({ phone: '+49 170 1234567' });
+  await expect(slack.getByRole('combobox', { name: 'Add a person' })).toHaveCount(0);
+  await slack.getByRole('button', { name: 'Show' }).click();
+  await expect(slack.getByRole('combobox', { name: 'Add a person' })).toBeVisible();
 });
 
 test('tasks: filter by who asked, and Slack links read as links', async ({ page }) => {

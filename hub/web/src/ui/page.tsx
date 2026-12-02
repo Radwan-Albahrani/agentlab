@@ -1,8 +1,9 @@
 import * as stylex from '@stylexjs/stylex';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { hueTheme } from '../theme/hues';
 import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
+import { Button } from './Button';
 import { useTitleSwitch } from './chrome';
 import { Icon } from './Icon';
 import { Card } from './Card';
@@ -254,6 +255,51 @@ export function Section({
       </div>
       {children}
     </section>
+  );
+}
+
+/** A Section that folds: its head (and `status`) always shows, what it holds opens in a card under a quiet Show. It
+ * starts open when `defaultOpen` (something there needs you); `count` says how much it holds. */
+export function FoldSection({
+  title,
+  icon,
+  sub,
+  status,
+  count,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  icon?: string;
+  sub?: ReactNode;
+  status?: ReactNode;
+  count?: number;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <Section
+      title={title}
+      icon={icon}
+      sub={sub}
+      named
+      right={
+        <>
+          {status}
+          <Button
+            label={open ? 'Hide' : count === undefined ? 'Show' : `Show ${count}`}
+            variant="quiet"
+            small
+            onClick={() => {
+              setOpen((o) => !o);
+            }}
+          />
+        </>
+      }
+    >
+      {open && <Card>{children}</Card>}
+    </Section>
   );
 }
 
