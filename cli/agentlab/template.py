@@ -335,18 +335,37 @@ def ask_agent(cfg: Cluster, comp: CompanionCfg, files: str) -> bool:
     t3 = ('docker', 'exec', '-i', '-u', 'agent', '-w', where, ids[0], 't3')
     # a chat starts in a T3 project, and /workspace itself is none: the checkout is one (already added is fine)
     run([*t3, 'project', 'add', '--title', f'{comp["name"]} companion', where], check=False, timeout=60)
+    # a project added here has no default model of its own, and T3 then refuses the chat: name the agent's default
+    model = _default_model(ids[0])
+    pick = ['--provider', model[0], '--model', model[1]] if model else []
     rc, out = run(
         [
             *t3,
-            *('thread', 'start', '--json', '--title', f'Merge the {comp["name"]} template update', where, '-'),
+            *('thread', 'start', '--json', *pick, '--title', f'Merge the {comp["name"]} template update', where, '-'),
         ],
         input_text=MERGE_ASK.format(name=comp['name'], files=files),
         check=False,
         timeout=120,
     )
     if rc:
-        warn(f'{comp["name"]}: could not ask the {agent["id"]} agent to merge the template: {out[-200:]}')
+        hint = '' if model else ' (its T3 has no default model: pick one in T3 Code settings)'
+        warn(f'{comp["name"]}: could not ask the {agent["id"]} agent to merge the template{hint}: {out[-200:]}')
     return rc == 0
+
+
+def _default_model(container: str) -> tuple[str, str] | None:
+    """The agent's T3 default (provider instance, model) from its T3 settings, or None when it has none."""
+    rc, out = run(
+        ['docker', 'exec', '-u', 'agent', container, 'sh', '-c', 'cat "$HOME/.t3/userdata/settings.json"'],
+        check=False,
+        timeout=30,
+    )
+    try:
+        chosen = json.loads(out).get('defaultModelSelection') or {} if rc == 0 else {}
+    except ValueError:
+        return None
+    provider, model = chosen.get('instanceId'), chosen.get('model')
+    return (provider, model) if provider and model else None
 
 
 def update_all(cfg: Cluster, plan: Plan) -> dict[str, Result]:

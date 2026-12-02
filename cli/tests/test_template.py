@@ -321,16 +321,42 @@ class AskAgentTest(unittest.TestCase):
     def test_the_merge_chat_starts_in_the_checkout_made_a_project(self):
         calls = []
         comp = {'name': 'leafy'}
+        settings = json.dumps({'defaultModelSelection': {'instanceId': 'claudeAgent', 'model': 'claude-opus-5-5'}})
         with (
             mock.patch.object(template.render, 'agent_of', return_value={'id': 'netzero'}),
             mock.patch.object(template.deploy, 'containers', return_value=['c1']),
-            mock.patch.object(template, 'run', side_effect=lambda cmd, **kw: calls.append(cmd) or (0, '{}')),
+            mock.patch.object(
+                template,
+                'run',
+                side_effect=lambda cmd, **kw: calls.append(cmd) or (0, settings if 'cat' in cmd[-1] else '{}'),
+            ),
         ):
             self.assertTrue(template.ask_agent({}, comp, 'bot/prompts.py'))
-        add, start = calls
+        add, _read, start = calls
         self.assertEqual(add[-5:], ['project', 'add', '--title', 'leafy companion', '/workspace/companions/leafy'])
         self.assertEqual(start[-2:], ['/workspace/companions/leafy', '-'])
         self.assertIn('thread', start)
+        # the new project has no default model: the agent's own default is named, or T3 refuses the chat
+        self.assertEqual(
+            start[start.index('--provider') : start.index('--provider') + 4],
+            ['--provider', 'claudeAgent', '--model', 'claude-opus-5-5'],
+        )
+
+    def test_without_a_t3_default_the_chat_is_tried_as_before_and_the_warning_says_what_to_set(self):
+        comp = {'name': 'zaatar'}
+        warned = []
+        with (
+            mock.patch.object(template.render, 'agent_of', return_value={'id': 'salah'}),
+            mock.patch.object(template.deploy, 'containers', return_value=['c1']),
+            mock.patch.object(template, 'warn', side_effect=warned.append),
+            mock.patch.object(
+                template,
+                'run',
+                side_effect=lambda cmd, **kw: (1, 'no such file') if 'cat' in cmd[-1] else (1, 'Pass modelSelection'),
+            ),
+        ):
+            self.assertFalse(template.ask_agent({}, comp, 'bot/prompts.py'))
+        self.assertIn('no default model', warned[0])
 
 
 class SeedTest(unittest.TestCase):
