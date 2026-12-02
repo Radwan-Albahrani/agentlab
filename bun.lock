@@ -27,6 +27,16 @@
     },
     "apps/gate": {
       "name": "@agentlab/gate",
+      "dependencies": {
+        "@agentlab/cluster": "workspace:*",
+        "@agentlab/contracts": "workspace:*",
+        "@agentlab/log": "workspace:*",
+        "@agentlab/scope": "workspace:*",
+        "fastify": "5.12.8",
+        "jose": "6.2.18",
+        "xstate": "5.33.4",
+        "zod": "4.6.7",
+      },
     },
     "apps/host": {
       "name": "@agentlab/host",
@@ -36,6 +46,11 @@
     },
     "apps/parity": {
       "name": "@agentlab/parity",
+      "dependencies": {
+        "@agentlab/cluster": "workspace:*",
+        "@agentlab/contracts": "workspace:*",
+        "@agentlab/scope": "workspace:*",
+      },
     },
     "packages/cluster": {
       "name": "@agentlab/cluster",
@@ -45,6 +60,10 @@
     },
     "packages/companion-store": {
       "name": "@agentlab/companion-store",
+      "dependencies": {
+        "@agentlab/files": "workspace:*",
+        "drizzle-orm": "1.0.0-rc.6",
+      },
     },
     "packages/contracts": {
       "name": "@agentlab/contracts",
@@ -278,6 +297,8 @@
 
     "ipaddr.js": ["ipaddr.js@2.5.0", "", {}, "sha512-aq+t5NAc+cS6rZQQVWC2x98CPqGtKKTMDd4Gaodv0wShnItdKg/51djkGJ1hqH+Oy0ivDftCbSLCQob8zso01w=="],
 
+    "jose": ["jose@6.2.18", "", {}, "sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg=="],
+
     "json-schema-ref-resolver": ["json-schema-ref-resolver@3.0.1", "", { "dependencies": { "dequal": "^2.0.3" } }, "sha512-w+HwgljXpVwZ3IidoUR1qPZxSOQ+NRQWuVe6a5pe8XbHsNZE4UAwVPUvzZagn7yBKbJtt6UJnRFYbNTRPZI45Q=="],
 
     "json-schema-resolver": ["json-schema-resolver@3.0.0", "", { "dependencies": { "debug": "^4.1.1", "fast-uri": "^3.0.5", "rfdc": "^1.1.4" } }, "sha512-HqMnbz0tz2DaEJ3ntsqtx3ezzZyDE7G56A/pPY/NGmrPu76UzsWquOpHFRAf5beTNXoH2LU5cQePVvRli1nchA=="],
@@ -351,6 +372,8 @@
     "tslib": ["tslib@2.9.1", "", {}, "sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA=="],
 
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
+
+    "xstate": ["xstate@5.33.4", "", {}, "sha512-eGNMu3BNqU0Z85P+ouYG5OCZqIABU+QsW6vUieFt9p9gOGs3C+BL10Exg7XdRPSXPQKlP6XoYpYf93r9VmW8mQ=="],
 
     "yaml": ["yaml@2.9.1", "", { "bin": { "yaml": "bin.mjs" } }, "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw=="],
 

@@ -1,0 +1,21 @@
+{
+  "time": 1800000000,
+  "key": "abababababababababababababababababababababababababababababababab",
+  "iv": "000102030405060708090a0b0c0d0e0f",
+  "session": "__Host-agentlab_session=gAAAAABrSdIAAAECAwQFBgcICQoLDA0ODxnEAkK9JsPKs5YxI0ajzzqDP3ecm3utZMbldxs8yrs7zfzYmAjHfvnRQqTKU07ic1IA7_LV6hamK81gTjDctN4T-SU54kSOf2HQ9-bUFdgZaJSX1q75ehfpE6CC9HnnPXUb3UVFAV6W3dbE32seZ04=; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Lax",
+  "session_hub": "__Host-agentlab_session=gAAAAABrSdIAAAECAwQFBgcICQoLDA0ODxnEAkK9JsPKs5YxI0ajzzqDP3ecm3utZMbldxs8yrs7gKjcscHx9p7tvUBXotvcSCyfk-1x6Kjcp72TTRStlb2kqyqVBD_4um1Z7Fi170H8ktf1ljG4cLT_yUu7cn-4eejJJazAEaoFSOZMQ4IKhpg=; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Lax",
+  "raw": "gAAAAABrSdIAAAECAwQFBgcICQoLDA0OD8jFy4UmROpyCIr93Vx1fS483HG25sMK6TiymIsEyvm60QCIsV6gqXD6_yc24EpVGpXE9kVEWjP4SfcGqoRMyn8=",
+  "pending_data": {
+    "s": "xX1vPeZcnmb6wramupnbPrIr_O_TJVQG75GNX0FD4lo",
+    "n": "Lk4ephNY6hmqP8IpBR72_9VOXvZ_ezbsaBou6N9zG7w",
+    "v": "XZwT0uw6NKK0hZn1czjClbam_gfOdcDSBKBagbT-wfk",
+    "r": "/somewhere?x=1",
+    "h": "agents.example.com"
+  },
+  "authorize": "https://example.cloudflareaccess.com/cdn-cgi/access/sso/oidc/cid-123/authorization?response_type=code&client_id=cid-123&redirect_uri=https%3A%2F%2Fagents.example.com%2F_agentlab%2Foidc%2Fcallback&scope=openid+email+profile&state=xX1vPeZcnmb6wramupnbPrIr_O_TJVQG75GNX0FD4lo&nonce=Lk4ephNY6hmqP8IpBR72_9VOXvZ_ezbsaBou6N9zG7w&code_challenge=_-hRZ41ecLBNEZBt57HC8P0DP0IEtnoQT1U6lMNRhVM&code_challenge_method=S256",
+  "pending": "__Host-agentlab_oidc=gAAAAABrSdIAAAECAwQFBgcICQoLDA0OD4sa_MLGoko7319yBYFC3p0IZBOJoASwWh9yJrVJeN6glQ2p4O1cb8q67XtbWidpVBOFxsgZytQvAd_xHSdz8OTVj_GmzfUav_Vk83wl4JFDnFQUB8T5Lm5id6X7HlV88itq3YrdQGjJEkvg2T-ZXn02WHxT51labbrnVw5LFf3MecYj64FfRvvRd6GMeOVphduBJVBfRENifU62qKNXNb5vSagYASUNvSWJM5xHdG5mWg04aYu4rsuUSrZ82Vn8pcAnGMVn4XoD4g-0MOjzqRKLdacCYxxAKukjwhCa9b1aOgEygQ4-o5g6nS-YCvjMeQ==; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax",
+  "state": "xX1vPeZcnmb6wramupnbPrIr_O_TJVQG75GNX0FD4lo",
+  "nonce": "Lk4ephNY6hmqP8IpBR72_9VOXvZ_ezbsaBou6N9zG7w",
+  "challenge": "_-hRZ41ecLBNEZBt57HC8P0DP0IEtnoQT1U6lMNRhVM",
+  "proof": "1800000120.79q9LcbNJ84_qgeHgckBFGCcbnLqnYlRDQtFqSzBVZw"
+}
