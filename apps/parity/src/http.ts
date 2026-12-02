@@ -15,7 +15,7 @@ export interface RequestSpec {
 
 export interface Cookie {
   name: string;
-  value: string; // '<set>' or '' (a cleared cookie): values are random (Fernet), so only whether one is set compares
+  value: string; // '<set>' or '' (empty or expired: cleared); values are random (Fernet), so only that compares
   attributes: Record<string, string | true>; // lower-cased names; expires is reduced to whether it is in the past
 }
 
@@ -27,10 +27,19 @@ export interface Exchange {
 }
 
 export interface ExchangeOptions {
-  headers?: readonly string[]; // the headers to keep (lower case); default content-type, location and x-agentlab-*
+  headers?: readonly string[]; // the headers to keep (lower case); default DEFAULT_HEADERS and x-agentlab-*
 }
 
-const DEFAULT_HEADERS = ['content-type', 'location'];
+// What a caller or a browser acts on: the type, the redirect, and the security headers the Python parts send.
+export const DEFAULT_HEADERS: readonly string[] = [
+  'content-type',
+  'location',
+  'cache-control',
+  'x-content-type-options',
+  'x-frame-options',
+  'content-security-policy',
+  'www-authenticate',
+];
 
 export function parseCookie(line: string, now = Date.now()): Cookie {
   const [pair = '', ...rest] = line.split(';').map((s) => s.trim());
@@ -47,7 +56,10 @@ export function parseCookie(line: string, now = Date.now()): Cookie {
     else if (key === 'samesite' && typeof value === 'string') attributes[key] = value.toLowerCase();
     else attributes[key] = value;
   }
-  return { name, value: raw ? '<set>' : '', attributes };
+  // a cookie that expires on arrival is cleared, whatever placeholder value it carries ("deleted", "x")
+  const maxAge = attributes['max-age'];
+  const cleared = attributes['expires'] === 'past' || (typeof maxAge === 'string' && Number(maxAge) <= 0);
+  return { name, value: raw && !cleared ? '<set>' : '', attributes };
 }
 
 function mediaType(value: string): string {
@@ -124,9 +136,13 @@ export function callRequest<C extends Call>(
 ): RequestSpec {
   const parsed: unknown = spec.input.parse(input);
   if (spec.method === 'POST') return { method: 'POST', path: spec.path, headers, json: parsed };
+  // the query exactly as the contracts client builds it: empty values left out, anything but a scalar refused
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries((parsed ?? {}) as Record<string, unknown>)) {
-    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') params.set(k, String(v));
+    if (v === undefined || v === null) continue;
+    if (typeof v === 'string') params.set(k, v);
+    else if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') params.set(k, v.toString());
+    else throw new Error(`${k}: a GET call's input is flat`);
   }
   const q = params.toString();
   return { method: 'GET', path: spec.path + (q ? `?${q}` : ''), headers };

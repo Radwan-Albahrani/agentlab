@@ -38,11 +38,12 @@ export function put(path: string, content: string | object, mode = 0o644): strin
   return path;
 }
 
-// What every process starts with: nothing of the caller's environment but where programs are.
-function baseEnv(extra: Record<string, string> | undefined): Record<string, string> {
+// What every process starts with: nothing of the caller's environment but where programs are, and a HOME of its own
+// (fresh and empty unless the case gives one), so one build never reads what the other wrote there.
+function baseEnv(extra: Record<string, string> | undefined, home: string): Record<string, string> {
   return {
     PATH: process.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
-    HOME: tmpdir(),
+    HOME: home,
     LANG: 'C.UTF-8',
     TZ: 'UTC',
     PYTHONDONTWRITEBYTECODE: '1',
@@ -86,16 +87,25 @@ async function answers(ready: Ready, logs: () => string): Promise<boolean> {
   }
 }
 
+// The HOME a process gets: the case's, or a fresh one removed when the process is done.
+function homeFor(env: Record<string, string> | undefined): { home: string; remove: () => void } {
+  const given = env?.['HOME'];
+  if (given) return { home: given, remove: () => {} };
+  const w = workdir('parity-home-');
+  return { home: w.dir, remove: w.remove };
+}
+
 export async function startService(spec: ServiceSpec): Promise<Service> {
+  const home = homeFor(spec.env);
   const proc = Bun.spawn(spec.cmd, {
     cwd: spec.cwd ?? process.cwd(),
-    env: baseEnv(spec.env),
+    env: baseEnv(spec.env, home.home),
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
   });
   const out: string[] = [];
-  const reading = Promise.all([collect(proc.stdout, out), collect(proc.stderr, out)]);
+  const reading = Promise.all([collect(proc.stdout, out), collect(proc.stderr, out)]).finally(home.remove);
   const logs = (): string => out.join('');
   const exited = proc.exited;
   const running = (): boolean => proc.exitCode === null && proc.signalCode === null;
@@ -128,7 +138,7 @@ export interface CommandSpec {
   cwd?: string;
   env?: Record<string, string>;
   stdin?: string;
-  timeoutMs?: number; // default 60 s
+  timeoutMs?: number; // default 60 s; a command still running then fails the case (two hangs are not "the same")
 }
 
 export interface CommandResult {
@@ -139,20 +149,31 @@ export interface CommandResult {
 }
 
 export async function runCommand(spec: CommandSpec): Promise<CommandResult> {
+  const home = homeFor(spec.env);
+  const timeoutMs = spec.timeoutMs ?? 60_000;
   const proc = Bun.spawn(spec.cmd, {
     cwd: spec.cwd ?? process.cwd(),
-    env: baseEnv(spec.env),
+    env: baseEnv(spec.env, home.home),
     stdin: spec.stdin === undefined ? 'ignore' : new TextEncoder().encode(spec.stdin),
     stdout: 'pipe',
     stderr: 'pipe',
-    timeout: spec.timeoutMs ?? 60_000,
-    killSignal: 'SIGKILL',
   });
+  const killed = { timedOut: false };
+  const timer = setTimeout(() => {
+    killed.timedOut = true;
+    proc.kill('SIGKILL');
+  }, timeoutMs);
   const [stdout, stderr, exit] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
-  ]);
+  ]).finally(() => {
+    clearTimeout(timer);
+    home.remove();
+  });
+  if (killed.timedOut) {
+    throw new Error(`${spec.cmd.join(' ')} was still running after ${timeoutMs} ms:\n${stdout}${stderr}`);
+  }
   let json: unknown;
   try {
     json = JSON.parse(stdout);

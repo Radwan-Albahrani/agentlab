@@ -13,9 +13,16 @@ DEPS="gate/requirements.txt hub/requirements.txt"  # the gate's JWT checks; the 
 # shellcheck disable=SC2086  # DEPS is a list of paths
 key=$( { echo "$PY_IMAGE $BUN_IMAGE"; (cd "$REPO" && cat $DEPS); } | sha256sum | cut -c1-12)
 env="agentlab-check-parity-$key"
-docker run --label agentlab.check=1 --rm -v "$env:/env" "$BUN_IMAGE" sh -c '[ -x /env/bun ] || cp /usr/local/bin/bun /env/bun'
+# copied then renamed, so a run beside this one never starts a half-copied binary
+docker run --label agentlab.check=1 --rm -v "$env:/env" "$BUN_IMAGE" \
+  sh -c '[ -x /env/bun ] || { cp /usr/local/bin/bun /env/bun.$$ && mv /env/bun.$$ /env/bun; }' || exit 1
 
 run="agentlab-check-parity-$$-$RANDOM"
+cleanup() {
+  docker rm -f "$run" >/dev/null 2>&1
+  docker volume rm "$run" >/dev/null 2>&1
+}
+trap cleanup EXIT
 docker volume create "$run" >/dev/null
 docker run -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
   valkey-server --port 0 --unixsocket /data/valkey.sock --unixsocketperm 777 --save '' --appendonly no >/dev/null
@@ -25,20 +32,23 @@ docker run --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -v "$env:/env" -v "
   -e AGENTLAB_PARITY=1 -e AGENTLAB_PARITY_REPO=/repo -e PYTHONDONTWRITEBYTECODE=1 -e PIP_DISABLE_PIP_VERSION_CHECK=1 \
   -e PIP_ROOT_USER_ACTION=ignore -e DEPS="$DEPS" "$PY_IMAGE" bash -c '
     set -eo pipefail
+    # one run makes the venv while a run beside it waits for it (the lock is this volume only)
+    exec 9>/env/.lock
+    flock 9
     if [ ! -f /env/ready ]; then
+      rm -rf /env/venv
       python -m venv /env/venv
       for f in $DEPS; do /env/venv/bin/pip install -q -r "/repo/$f"; done
       touch /env/ready
     fi
+    flock -u 9
     export PATH=/env:/env/venv/bin:$PATH
     mkdir /work && cd /repo
     cp -r package.json bun.lock bunfig.toml tsconfig.json .oxlintrc.json .bun-version packages apps scripts /work/
-    cd /work && bun install --frozen-lockfile >/dev/null
+    cd /work
+    bun install --frozen-lockfile >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
     for _ in $(seq 50); do [ -S /queue/valkey.sock ] && break; sleep 0.1; done
+    [ -S /queue/valkey.sock ] || { echo "the Valkey did not start"; exit 1; }
     bun check -p apps/parity
     echo "parity types ok"
     bun test apps/parity "$@" 2>&1' _ "$@"
-rc=$?
-docker rm -f "$run" >/dev/null 2>&1
-docker volume rm "$run" >/dev/null 2>&1
-exit $rc

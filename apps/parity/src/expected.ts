@@ -71,11 +71,13 @@ export function parity(key: string, list: readonly ExpectedDiff[] = []): Parity 
     const hitHere = new Set<Entry>();
     const out: string[] = [];
     for (const d of diff(python, ts)) {
-      const by = mine.find((e) => explains(e, d));
-      if (by) {
-        by.hits++;
-        hitHere.add(by);
-      } else out.push(describe(d));
+      // every entry that explains it is counted, so a broad entry never hides a case's own one
+      const by = mine.filter((e) => explains(e, d));
+      for (const e of by) {
+        e.hits++;
+        hitHere.add(e);
+      }
+      if (!by.length) out.push(describe(d));
     }
     for (const e of mine) {
       if (e.spec.case === caseLabel && !hitHere.has(e))

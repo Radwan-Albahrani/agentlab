@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { freePort, put, runCommand, startPair, startService, workdir } from './process.ts';
 
@@ -110,4 +111,21 @@ test('a command gives its exit, both outputs and its JSON', async () => {
     json: { ok: true, input: 'secret\n' },
   });
   expect((await runCommand({ cmd: [process.execPath, '-e', "console.log('plain')"] })).json).toBeUndefined();
+});
+
+test('a command still running at its timeout fails the case with what it printed', async () => {
+  const slow = runCommand({
+    cmd: [process.execPath, '-e', "console.log('half'); await Bun.sleep(5000)"],
+    timeoutMs: 300,
+  });
+  expect(await failure(slow)).toMatch(/still running after 300 ms:\nhalf/);
+});
+
+test('each process gets a fresh HOME of its own, removed when it is done, unless the case gives one', async () => {
+  const where = [process.execPath, '-e', "console.log(JSON.stringify(process.env['HOME']))"];
+  const [a, b] = await Promise.all([runCommand({ cmd: where }), runCommand({ cmd: where })]);
+  expect(a.json).not.toEqual(b.json);
+  expect(existsSync(String(a.json))).toBe(false);
+  expect((await runCommand({ cmd: where, env: { HOME: w.dir } })).json).toBe(w.dir);
+  expect(existsSync(w.dir)).toBe(true);
 });

@@ -9,9 +9,11 @@ export interface FileEntry {
   content?: unknown;
   link?: string; // a symlink's target (not followed)
   dir?: true; // a folder, keyed with a trailing slash
+  owner?: string; // 'uid:gid', with SnapshotOptions.owners (a migration keeps a secret's owner)
 }
 
 export interface SnapshotOptions {
+  owners?: boolean; // record each entry's uid:gid too
   include?: (rel: string) => boolean; // a folder is asked with a trailing slash; its files are asked either way
   parse?: (rel: string, text: string) => unknown; // instead of the parse by extension (return undefined to use it)
 }
@@ -55,12 +57,21 @@ function looksBinary(bytes: Buffer): boolean {
   return bytes.subarray(0, 8000).includes(0);
 }
 
+// Structured text by its parser; a file its parser refuses is kept as lines, marked, so the diff shows it.
+function structured(kind: string, text: string, parse: (text: string) => unknown): unknown {
+  try {
+    return parse(text);
+  } catch {
+    return { [`invalid ${kind}`]: text.split('\n') };
+  }
+}
+
 export function parseByKind(rel: string, bytes: Buffer): unknown {
   if (looksBinary(bytes)) return { sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length };
   const text = bytes.toString('utf8');
-  if (rel.endsWith('.json')) return JSON.parse(text) as unknown;
-  if (/\.ya?ml$/.test(rel)) return Bun.YAML.parse(text);
-  if (rel.endsWith('.toml')) return Bun.TOML.parse(text);
+  if (rel.endsWith('.json')) return structured('json', text, (t) => JSON.parse(t) as unknown);
+  if (/\.ya?ml$/.test(rel)) return structured('yaml', text, (t) => Bun.YAML.parse(t));
+  if (rel.endsWith('.toml')) return structured('toml', text, (t) => Bun.TOML.parse(t));
   if (rel.endsWith('.env')) return parseEnv(text);
   if (UNIT.test(rel)) return parseUnit(text);
   return text.split('\n');
@@ -74,19 +85,20 @@ export function snapshot(dir: string, opts: SnapshotOptions = {}): Record<string
       const rel = relative(dir, path).split(sep).join('/');
       const st = lstatSync(path);
       const mode = (st.mode & 0o7777).toString(8).padStart(4, '0');
+      const owner = opts.owners ? { owner: `${st.uid}:${st.gid}` } : {};
       if (opts.include && !opts.include(rel) && !st.isDirectory()) continue;
       if (st.isDirectory()) {
-        if (!opts.include || opts.include(`${rel}/`)) out[`${rel}/`] = { mode, dir: true };
+        if (!opts.include || opts.include(`${rel}/`)) out[`${rel}/`] = { mode, ...owner, dir: true };
         walk(path);
         continue;
       }
       if (st.isSymbolicLink()) {
-        out[rel] = { mode, link: readlinkSync(path) };
+        out[rel] = { mode, ...owner, link: readlinkSync(path) };
         continue;
       }
       const bytes = readFileSync(path);
       const custom = opts.parse?.(rel, bytes.toString('utf8'));
-      out[rel] = { mode, content: custom === undefined ? parseByKind(rel, bytes) : custom };
+      out[rel] = { mode, ...owner, content: custom === undefined ? parseByKind(rel, bytes) : custom };
     }
   };
   walk(dir);
