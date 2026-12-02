@@ -75,10 +75,12 @@ function AgentNav({ profile }: { profile: string }) {
         {profile}
         {agent && <Dot ok={agent.up} />}
       </Item>
-      <Item to={`/agents/${profile}/accounts`} here={here}>
-        <Icon name="key" size={14} />
-        Sign-ins
-      </Item>
+      {agent?.mine && (
+        <Item to={`/agents/${profile}/accounts`} here={here}>
+          <Icon name="key" size={14} />
+          Sign-ins
+        </Item>
+      )}
       {companions.map((c) => (
         <Item key={c.name} to={`/agents/${profile}/${c.name}`} here={here}>
           <span aria-hidden>

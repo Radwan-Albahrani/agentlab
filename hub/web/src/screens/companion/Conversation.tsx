@@ -4,13 +4,14 @@ import { useParams } from 'react-router';
 import type { ConversationLine, Task } from '../../api/types';
 import { chatApp, fraction, inSlackMarkup } from '../../lib/companion';
 import { dayLabel, plural, timeOfDay } from '../../lib/format';
-import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
+import { colors, radius, space, text } from '../../theme/tokens.stylex';
 import { ActButton } from '../../ui/actions';
 import { Button, LinkButton } from '../../ui/Button';
 import { Disclosure } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
 import { Avatar, Meter } from '../../ui/status';
-import { emojify } from 'node-emoji';
+import { DayRule } from '../../ui/text';
+import { emojify } from '../../lib/markdown';
 import { Markdown } from '../../ui/Markdown';
 
 const SHOWN = 40; // the newest messages first shown; older ones a tap away
@@ -69,39 +70,40 @@ const styles = stylex.create({
   },
   progressRow: { display: 'grid', gap: space.xxs },
   list: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', paddingBlock: space.sm },
-  day: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.md,
-    paddingBlock: space.sm,
-    paddingInline: space.lg,
-    fontSize: text.xs,
-    fontWeight: 600,
-    color: colors.faint,
-    '::after': { content: '""', flexGrow: 1, height: 1, backgroundColor: colors.line },
-  },
-  msg: {
+  day: { paddingInline: space.lg },
+  more: { paddingInline: space.lg, paddingBlock: space.xs },
+  // every entry, whatever it is: a face or an icon, then who and what, then its time on the right
+  row: {
     display: 'grid',
-    gridTemplateColumns: '36px minmax(0, 1fr)',
+    gridTemplateColumns: '36px minmax(0, 1fr) auto',
     columnGap: space.md,
     paddingBlock: space.xs,
-    paddingInline: space.lg,
+    paddingInlineStart: `calc(${space.lg} - 2px)`,
+    paddingInlineEnd: space.lg,
+    borderLeftWidth: 2,
+    borderLeftStyle: 'solid',
+    borderLeftColor: 'transparent',
     backgroundColor: { default: 'transparent', ':hover': colors.hover },
   },
   first: { paddingTop: space.md },
-  // the companion's own words: marked the way the copy thread marks the app
-  ours: { boxShadow: `inset 2px 0 0 ${colors.accent}` },
-  gutter: { paddingTop: 2 },
-  stamp: {
-    fontFamily: font.mono,
-    fontSize: text.xxs,
+  // the companion's own words in the thread
+  ours: { borderLeftColor: colors.accent },
+  // between you and the companion: the colleague never sees it
+  private: { borderLeftStyle: 'dashed', borderLeftColor: colors.line2 },
+  gutter: { display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 2, color: colors.muted },
+  time: {
+    fontSize: text.xs,
     color: colors.faint,
-    paddingTop: 4,
+    fontVariantNumeric: 'tabular-nums',
     whiteSpace: 'nowrap',
+    paddingTop: 3,
+    textAlign: 'end',
   },
-  head: { display: 'flex', alignItems: 'baseline', gap: space.sm, flexWrap: 'wrap' },
+  timeLink: { color: { default: colors.faint, ':hover': colors.accent } },
+  content: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: space.xxs, minWidth: 0 },
+  head: { display: 'flex', alignItems: 'center', gap: space.sm, flexWrap: 'wrap', minWidth: 0 },
   name: { fontWeight: 700 },
-  app: {
+  tag: {
     fontSize: text.xxs,
     fontWeight: 600,
     paddingInline: space.xxs,
@@ -109,9 +111,7 @@ const styles = stylex.create({
     color: colors.muted,
     backgroundColor: colors.raised,
   },
-  time: { fontSize: text.xs, color: colors.faint },
   text: { overflowWrap: 'anywhere', fontSize: text.md },
-  content: { display: 'grid', gap: space.xxs, minWidth: 0 },
   gone: { fontStyle: 'italic', color: colors.faint, fontSize: text.md },
   edited: { fontSize: text.xs, color: colors.faint },
   files: { display: 'flex', flexWrap: 'wrap', gap: space.xs, paddingTop: space.xxs },
@@ -128,28 +128,20 @@ const styles = stylex.create({
     fontSize: text.sm,
     color: colors.muted,
   },
-  more: { paddingInline: space.lg, paddingBlock: space.xs },
-  // a decision between the messages, indented under the avatars' column
-  event: { paddingBlock: space.xs, paddingInline: space.lg },
-  // your private exchange with the companion: a quiet dashed rail, folded
-  private: {
-    marginInline: space.lg,
-    marginBlock: space.xxs,
-    paddingBlock: space.xs,
-    paddingInline: space.md,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: colors.line2,
-    backgroundColor: colors.sunk,
-  },
-  privateRow: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0, flexGrow: 1 },
+  privateRow: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0, flexGrow: 1, fontSize: text.md },
   privateWho: { fontWeight: 600, color: colors.fg, whiteSpace: 'nowrap' },
-  privateFirst: { flexGrow: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  privateFirst: {
+    flexGrow: 1,
+    minWidth: 0,
+    color: colors.muted,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
   privateBody: { paddingTop: space.sm, fontSize: text.md },
 });
 
-/** The agent's summary of a long case: what was asked, what was done, where it stands, what waits on you. */
+/** The agent's summary of a long case: what was asked, what was done, where it stands, what needs you. */
 export function CaseSummary({ t, me }: { t: Task; me: string }) {
   if (!t.summary) return null;
   return (
@@ -169,19 +161,22 @@ export function CaseSummary({ t, me }: { t: Task; me: string }) {
 }
 
 /** The case's thread as it stands in its chat app, read like the app itself: avatars, names, the app's mark on bots,
- * one block per run of messages, days apart, edits and deletions shown. The same conversation your copy thread has. */
+ * one block per run of messages, days apart, edits and deletions shown. The same conversation your copy thread has.
+ * `link`: the case in its chat app, the one way there. */
 export function Conversation({
   t,
   lines,
   talk,
   events,
   me,
+  link,
 }: {
   t: Task;
   lines: ConversationLine[];
   talk: ConversationLine[];
   events: TimelineEvent[];
   me: string;
+  link: string;
 }) {
   const { name = '' } = useParams();
   const [head] = [...lines, ...talk];
@@ -205,10 +200,13 @@ export function Conversation({
               variant="quiet"
               url={`/api/companions/${name}/remirror`}
               body={{ task: t.id }}
-              confirm={`Copy this conversation into your ${app.name} DM again, under a new head? The old copy is deleted as it goes.`}
+              confirm={{
+                text: `Copy this conversation into your ${app.name} DM again? The old copy is deleted as the new one fills.`,
+                action: 'Copy again',
+              }}
             />
           )}
-          {t.slack && <LinkButton label={`Open in ${app.name}`} icon={app.icon} to={t.slack} small />}
+          {link && <LinkButton label={`Open in ${app.name}`} icon={app.icon} to={link} small />}
         </span>
       </div>
       {saved && <CopyState t={t} app={app.name} />}
@@ -224,14 +222,65 @@ export interface TimelineEvent {
   node: ReactNode;
 }
 
+/** One row of the case's timeline, the same for a message, a private line and an event with its decision: `gutter` (a
+ * face, an icon, or nothing in a run), the row itself, and `time` on the right. `mark`: the companion's words, or
+ * private. */
+export function TimelineRow({
+  gutter,
+  time,
+  label,
+  mark,
+  first = true,
+  children,
+}: {
+  gutter?: ReactNode;
+  time: ReactNode;
+  label: string;
+  mark?: 'ours' | 'private';
+  first?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <article {...stylex.props(styles.row, first && styles.first, mark && styles[mark])} aria-label={label}>
+      <div {...stylex.props(styles.gutter)}>{gutter}</div>
+      <div {...stylex.props(styles.content)}>{children}</div>
+      <div {...stylex.props(styles.time)}>{time}</div>
+    </article>
+  );
+}
+
+/** The top line of a row: who (or what), its marks and its state, wrapping on a narrow screen. */
+export const RowHead = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.head)}>{children}</div>;
+
+/** A small mark beside a name: APP on a bot, "side answer", "question". */
+export const RowTag = ({ children }: { children: ReactNode }) => <span {...stylex.props(styles.tag)}>{children}</span>;
+
+/** A row's words. */
+export const RowText = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.text)}>{children}</div>;
+
+/** The files on a message, one chip each. */
+export function RowFiles({ files }: { files: string[] }) {
+  if (!files.length) return null;
+  return (
+    <div {...stylex.props(styles.files)}>
+      {files.map((f) => (
+        <span key={f} {...stylex.props(styles.file)}>
+          <Icon name="files" size={12} />
+          {f}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 type Entry =
   | { kind: 'said'; at: number; key: string; line: ConversationLine }
   | { kind: 'private'; at: number; key: string; line: ConversationLine }
   | { kind: 'event'; at: number; key: string; node: ReactNode };
 
 /** The whole case in time order: the colleague's thread as the app shows it, your private exchange with the companion
- * folded where it happened, and the decisions between them. Days apart, one block per run of one person's messages,
- * the newest SHOWN first with the rest a tap away. */
+ * folded where it happened, and the events with their decisions between them. Days apart, one block per run of one
+ * person's messages, the newest SHOWN first with the rest a tap away. */
 function Timeline({
   lines,
   talk,
@@ -271,13 +320,17 @@ function Timeline({
         const run = e.kind === 'said' && prev?.kind === 'said' && !newDay && prev.line.who === e.line.who && e.at - prev.at < RUN;
         return (
           <div key={e.key}>
-            {newDay && <div {...stylex.props(styles.day)}>{dayLabel(e.at)}</div>}
+            {newDay && (
+              <div {...stylex.props(styles.day)}>
+                <DayRule>{dayLabel(e.at)}</DayRule>
+              </div>
+            )}
             {e.kind === 'said' ? (
               <Message l={e.line} run={run} />
             ) : e.kind === 'private' ? (
               <PrivateLine l={e.line} me={me} />
             ) : (
-              <div {...stylex.props(styles.event)}>{e.node}</div>
+              e.node
             )}
           </div>
         );
@@ -286,10 +339,11 @@ function Timeline({
   );
 }
 
-/** One message of your private exchange with the companion, folded where it happened: who to whom, its first words,
- * the time; a tap shows it whole. The colleague never sees it. */
+/** One message of your private exchange with the companion, folded where it happened: who to whom and its first
+ * words; a tap shows it whole. The colleague never sees it. */
 function PrivateLine({ l, me }: { l: ConversationLine; me: string }) {
   const fromYou = l.kind === 'owner';
+  const who = fromYou ? `You → ${me}` : `${me} → you`;
   // its first real words: emoji drawn, Markdown marks dropped, a bare "Leafy → you:" label line skipped
   const first =
     emojify(l.text)
@@ -297,14 +351,12 @@ function PrivateLine({ l, me }: { l: ConversationLine; me: string }) {
       .map((s) => s.replace(/\*\*|__|`|^[>#\s]+|~~/g, '').trim())
       .find((s) => s && !/^\S+ → \S+:$/.test(s)) ?? '';
   return (
-    <div {...stylex.props(styles.private)}>
+    <TimelineRow gutter={<Avatar name={fromYou ? 'You' : me} size={24} />} time={timeOfDay(l.at)} label={who} mark="private">
       <Disclosure
         label={
           <span {...stylex.props(styles.privateRow)}>
-            <Icon name="key" size={12} />
-            <span {...stylex.props(styles.privateWho)}>{fromYou ? `You → ${me}` : `${me} → you`}</span>
+            <span {...stylex.props(styles.privateWho)}>{who}</span>
             <span {...stylex.props(styles.privateFirst)}>{first}</span>
-            <span {...stylex.props(styles.time)}>{timeOfDay(l.at)}</span>
           </span>
         }
       >
@@ -312,7 +364,7 @@ function PrivateLine({ l, me }: { l: ConversationLine; me: string }) {
           <Markdown text={l.text} slack={inSlackMarkup(l) && l.link !== ''} />
         </div>
       </Disclosure>
-    </div>
+    </TimelineRow>
   );
 }
 
@@ -344,52 +396,39 @@ function CopyState({ t, app }: { t: Task; app: string }) {
 
 function Message({ l, run }: { l: ConversationLine; run: boolean }) {
   const bot = l.kind === 'app' || l.kind === 'companion';
+  const time = timeOfDay(l.at);
   return (
-    <article
-      {...stylex.props(styles.msg, !run && styles.first, l.kind === 'companion' && styles.ours)}
-      aria-label={`${l.who} at ${timeOfDay(l.at)}`}
+    <TimelineRow
+      gutter={run ? null : <Avatar name={l.who} src={l.avatar} size={36} />}
+      time={
+        l.link ? (
+          <a href={l.link} target="_blank" rel="noreferrer" {...stylex.props(styles.timeLink)}>
+            {time}
+          </a>
+        ) : (
+          time
+        )
+      }
+      label={`${l.who} at ${time}`}
+      mark={l.kind === 'companion' ? 'ours' : undefined}
+      first={!run}
     >
-      <div {...stylex.props(styles.gutter)}>
-        {run ? (
-          <span {...stylex.props(styles.stamp)}>{timeOfDay(l.at).replace(/\s?[AP]M$/i, '')}</span>
-        ) : (
-          <Avatar name={l.who} src={l.avatar} size={36} />
-        )}
-      </div>
-      <div {...stylex.props(styles.content)}>
-        {!run && (
-          <div {...stylex.props(styles.head)}>
-            <span {...stylex.props(styles.name)}>{l.who}</span>
-            {bot && <span {...stylex.props(styles.app)}>APP</span>}
-            {l.link ? (
-              <a href={l.link} target="_blank" rel="noreferrer" {...stylex.props(styles.time)}>
-                {timeOfDay(l.at)}
-              </a>
-            ) : (
-              <span {...stylex.props(styles.time)}>{timeOfDay(l.at)}</span>
-            )}
-            {l.state === 'edited' && <span {...stylex.props(styles.edited)}>edited</span>}
-          </div>
-        )}
-        {l.state === 'deleted' ? (
-          <span {...stylex.props(styles.gone)}>This message was deleted.</span>
-        ) : (
-          <div {...stylex.props(styles.text)}>
-            <Markdown text={l.text} slack={inSlackMarkup(l)} />
-            {run && l.state === 'edited' && <span {...stylex.props(styles.edited)}>edited</span>}
-          </div>
-        )}
-        {l.files.length > 0 && (
-          <div {...stylex.props(styles.files)}>
-            {l.files.map((f) => (
-              <span key={f} {...stylex.props(styles.file)}>
-                <Icon name="files" size={12} />
-                {f}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
-    </article>
+      {!run && (
+        <RowHead>
+          <span {...stylex.props(styles.name)}>{l.who}</span>
+          {bot && <RowTag>APP</RowTag>}
+          {l.state === 'edited' && <span {...stylex.props(styles.edited)}>edited</span>}
+        </RowHead>
+      )}
+      {l.state === 'deleted' ? (
+        <span {...stylex.props(styles.gone)}>This message was deleted.</span>
+      ) : (
+        <RowText>
+          <Markdown text={l.text} slack={inSlackMarkup(l)} />
+          {run && l.state === 'edited' && <span {...stylex.props(styles.edited)}>edited</span>}
+        </RowText>
+      )}
+      <RowFiles files={l.files} />
+    </TimelineRow>
   );
 }

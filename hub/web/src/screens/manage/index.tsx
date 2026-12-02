@@ -6,7 +6,7 @@ import { Screen } from '../../app/Screen';
 import { gb, pct, plural } from '../../lib/format';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { ActButton } from '../../ui/actions';
-import { Button } from '../../ui/Button';
+import { Button, Peek } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
 import { Tiles } from '../../ui/layout';
 import { Appear } from '../../ui/motion';
@@ -108,7 +108,11 @@ function ManageView({ d }: { d: Data }) {
               label="Reclaim space"
               icon="broom"
               url="/api/storage/cleanup"
-              confirm="Clear unused Docker images and build caches, settled worktrees and duplicate package files in every agent, and give freed space back to the server? Nothing anyone is working on is touched."
+              confirm={{
+                text: 'Clear unused Docker images and build caches, settled worktrees and duplicate package files in every agent, and give freed space back to the server? Nothing anyone is working on is touched.',
+                action: 'Reclaim space',
+                danger: true,
+              }}
             />
             <Button
               label="Add agent"
@@ -142,7 +146,7 @@ function ManageView({ d }: { d: Data }) {
           value={up}
           of={`/ ${d.agents.length}`}
           tone={!d.agents.length ? 'idle' : up === d.agents.length ? 'ok' : 'bad'}
-          sub={d.agents.length - up ? `${d.agents.length - up} starting or stopped` : 'all up'}
+          sub={d.agents.length - up ? `${d.agents.length - up} offline` : 'all up'}
         />
         <Stat
           label="Default memory"
@@ -243,9 +247,9 @@ function PersonDiskTile({ p }: { p: PersonDisk }) {
   return (
     <div {...stylex.props(styles.disk)}>
       <div {...stylex.props(styles.diskHead)}>
-        <span {...stylex.props(styles.diskName)} title={p.email}>
+        <Peek tip={p.email} look={styles.diskName}>
           {p.email}
-        </span>
+        </Peek>
         <span {...stylex.props(styles.badges)}>
           {p.agents.map((a) => (
             <Badge key={a} name={a} size="xs" />

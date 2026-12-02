@@ -54,7 +54,7 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
           <>
             {name}{' '}
             <Pill tone={d.up ? 'ok' : 'bad'} dot>
-              {d.up ? 'Running' : 'Down'}
+              {d.up ? 'Running' : 'Offline'}
             </Pill>
           </>
         }
@@ -62,24 +62,25 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
           <>
             {d.owner ? `${d.owner} · ` : ''}
             {plural(d.companions.length, 'companion')}
-            {d.agent.online ? '' : ' · not answering'}
+            {d.agent.online || !d.up ? '' : ' · offline'}
           </>
         }
         actions={
           <>
-            <LinkButton label="Sign-ins & connectors" icon="key" to={`/agents/${name}/accounts`} />
+            {d.mine && <LinkButton label="Sign-ins & connectors" icon="key" to={`/agents/${name}/accounts`} />}
             {canSee('/config') && <LinkButton label="Config" icon="sliders" to={`/config/agentlab-agent-${name}`} />}
           </>
         }
       />
-      {d.agent.links && (
+      {/* someone else's agent (an admin looking in): its status and counts, never its way in or its insides */}
+      {d.mine && d.agent.links && (
         <div {...stylex.props(styles.launch)}>
           <Launch agent={name} links={d.agent.links} />
         </div>
       )}
-      {d.agent.online && <Devices agent={name} />}
-      {d.agent.online && <Nudges agent={name} />}
-      {d.agent.online && d.agent.onboarded === false && (
+      {d.mine && d.agent.online && <Devices agent={name} />}
+      {d.mine && d.agent.online && <Nudges agent={name} />}
+      {d.mine && d.agent.online && d.agent.onboarded === false && (
         <Card accent="info">
           <CardBody>
             <Split>
@@ -97,9 +98,11 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
         </Section>
       )}
       <div {...stylex.props(styles.grid)}>
-        <Section title="Accounts">
-          <AgentCard a={d.agent} linked={false} />
-        </Section>
+        {d.mine && (
+          <Section title="Accounts">
+            <AgentCard a={d.agent} linked={false} />
+          </Section>
+        )}
         <div {...stylex.props(styles.side)}>
           {(!!r || !!d.disk) && (
             <Section title="Resources">
@@ -159,12 +162,14 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
                           <Text weight="semibold">{app.name}</Text> <Tag>not set up</Tag>
                           <Text block tone="muted" size="md">
                             {app.about}
-                            {only
-                              ? ` Add it to ${add} and set it up right here.`
-                              : ' Type /companion in the agent’s chat and it sets one up with you.'}
+                            {!d.mine
+                              ? ''
+                              : only
+                                ? ` Add it to ${add} and set it up right here.`
+                                : ' Type /companion in the agent’s chat and it sets one up with you.'}
                           </Text>
                         </Grow>
-                        {only ? (
+                        {!d.mine ? null : only ? (
                           <LinkButton label={`Add to ${add}`} icon="plus" small to={`/agents/${name}/${only.name}#channels`} />
                         ) : (
                           d.agent.links?.chat && <LinkButton label="Open the chat" icon="chat" small to={d.agent.links.chat} />

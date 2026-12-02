@@ -85,7 +85,7 @@ const KINDS: Record<string, Kind> = {
   started: { word: 'Started', icon: 'next', tone: 'info' },
   secret: { word: 'Secret', icon: 'key', tone: 'info' },
   restart: { word: 'Restart', icon: 'refresh', tone: 'info' },
-  approval: { word: 'Asked you', icon: 'bell', tone: 'warn' },
+  approval: { word: 'Needs you', icon: 'bell', tone: 'warn' },
   retry: { word: 'Retry', icon: 'refresh', tone: 'warn' },
   alert: { word: 'Alert', icon: 'alert', tone: 'warn' },
   failed: { word: 'Failed', icon: 'x', tone: 'bad' },

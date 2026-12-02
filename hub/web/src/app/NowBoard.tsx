@@ -91,7 +91,7 @@ export function AgentNow({ a, linked = true }: { a: NowAgent; linked?: boolean }
       </div>
       <Count n={a.running} label="running" tone="live" />
       <Count n={a.background} label="in the background" tone="live" />
-      <Count n={a.waiting} label="asking you" tone="asks" />
+      <Count n={a.waiting} label="need you" tone="asks" />
       <Count
         n={a.done + a.failed}
         label={a.failed ? `done · ${a.failed} failed` : 'done · last 6 h'}

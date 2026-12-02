@@ -262,7 +262,11 @@ function Controls({ name, p }: { name: string; p: Poll }) {
         small
         url={url}
         body={{ poll: p.id, close: true }}
-        confirm={`Close "${p.question}" now and announce the result in ${p.channel}?`}
+        confirm={{
+          text: `Close "${p.question}" now and announce the result in ${p.channel}?`,
+          action: 'Close the poll',
+          danger: true,
+        }}
       />
     </>
   );

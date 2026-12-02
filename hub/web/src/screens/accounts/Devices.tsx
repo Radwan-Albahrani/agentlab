@@ -318,7 +318,13 @@ function DeviceList({ agent, devices }: { agent: string; devices: Device[] }) {
                   act(
                     `/api/agents/${agent}/devices/revoke`,
                     { id: d.id },
-                    { confirm: `Sign ${d.label || 'this device'} out of ${agent}'s chat?` },
+                    {
+                      confirm: {
+                        text: `Sign ${d.label || 'this device'} out of ${agent}'s chat?`,
+                        action: 'Sign out',
+                        danger: true,
+                      },
+                    },
                   )
                 }
               />

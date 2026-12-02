@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { type ReactNode, useState } from 'react';
 import { useChannelsRefresh } from '../../api/queries';
+import { useFeedback } from '../../lib/feedback';
 import { useRawHash } from '../../lib/useHashTab';
 import type { Channel, GithubPerson, SettingField, SettingGroup } from '../../api/types';
 import { ActButton } from '../../ui/actions';
@@ -214,7 +215,11 @@ export function CompanionSettings({
           variant="danger"
           small
           url={`/api/companions/${name}/remove`}
-          confirm={`Remove ${display}? The bot stops and its data (tasks, settings, secrets) is archived. Its code stays in the agent's workspace, so it can be set up again.`}
+          confirm={{
+            text: `Remove ${display}? The bot stops and its data (tasks, settings, secrets) is archived. Its code stays in the agent's workspace, so it can be set up again.`,
+            action: 'Remove',
+            danger: true,
+          }}
         />
       </div>
     </div>
@@ -337,6 +342,7 @@ function Control({
 
 function People({ field: f, onChange }: { field: SettingField; onChange: (v: unknown) => unknown }) {
   const app = useChatApp();
+  const { confirm } = useFeedback();
   const [round, setRound] = useState(0); // remounts the picker so it clears after each add
   const picked = Array.isArray(f.value) ? (f.value as string[]) : [];
   const options = f.options ?? [];
@@ -376,7 +382,12 @@ function People({ field: f, onChange }: { field: SettingField; onChange: (v: unk
                   type="button"
                   aria-label={`Remove ${label}`}
                   title="Remove access"
-                  onClick={() => onChange(picked.filter((p) => p !== id))}
+                  onClick={() => {
+                    const text = `Remove ${label}'s access? They can't tag it any more until you add them again.`;
+                    void confirm(text, { action: 'Remove', danger: true }).then(
+                      (ok) => ok && onChange(picked.filter((p) => p !== id)),
+                    );
+                  }}
                   {...stylex.props(styles.remove)}
                 >
                   <Icon name="x" size={14} />

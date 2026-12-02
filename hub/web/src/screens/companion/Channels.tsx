@@ -20,6 +20,7 @@ import { Pill, Tag } from '../../ui/status';
 import { Text } from '../../ui/text';
 import { AddChannel, appsToAdd } from './AddChannel';
 import { LinkWhatsApp } from './LinkWhatsApp';
+import { RestartCompanion } from './Restart';
 import { type Secret, SecretList } from './Upkeep';
 
 const styles = stylex.create({
@@ -62,8 +63,8 @@ const STEPS: Record<ChatAppId, (display: string) => string> = {
     ].join('\n'),
 };
 
-/** Where the companion lives: one card per channel, in the state the hub derived for it (set up, waiting for you,
- * connecting, live, down, paused), with what to do next; then Add a channel, for the apps it isn't on yet. */
+/** Where the companion lives: one card per channel, in the state the hub derived for it (set up, needs you,
+ * connecting, live, offline, paused), with what to do next; then Add a channel, for the apps it isn't on yet. */
 export function Channels({ d }: { d: Companion }) {
   const secrets = useCompanionSecrets(d.name).data?.items ?? [];
   const [adding, setAdding] = useState<ChatAppId | null>(null);
@@ -127,15 +128,7 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
         </Pill>
         {a.home && d.apps.length > 1 && <Tag>Home</Tag>}
         <span {...stylex.props(styles.actions)}>
-          {a.state === 'down' && (
-            <ActButton
-              label="Restart"
-              icon="power"
-              small
-              url={url('restart')}
-              confirm={`Restart ${d.display}? Running tasks continue in T3 and are picked up again.`}
-            />
-          )}
+          {a.state === 'down' && <RestartCompanion d={d} />}
           {a.state === 'paused' && (
             <ActButton
               label="Turn on"
@@ -144,7 +137,7 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
               small
               url={url('pause')}
               body={{ app: a.id, paused: false }}
-              confirm={`Turn ${app.name} on again? ${d.display} restarts with it (about a minute).`}
+              confirm={{ text: `Turn ${app.name} on again? ${d.display} restarts with it (about a minute).`, action: 'Turn on' }}
             />
           )}
         </span>
@@ -174,7 +167,7 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
       {(a.state === 'connecting' || a.state === 'down') && (
         <>
           <span {...stylex.props(styles.about)}>
-            {a.state === 'down' ? `Down${a.since ? `, lost ${ago(a.since)}` : ''}` : 'Connecting'}
+            {a.state === 'down' ? `Offline${a.since ? `, lost ${ago(a.since)}` : ''}` : 'Connecting'}
             {a.detail ? `: ${a.detail}` : '.'}
           </span>
           <Disclosure label="Its secrets">{secretList}</Disclosure>
@@ -240,7 +233,10 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
               small
               url={url('home')}
               body={{ app: a.id }}
-              confirm={`Make ${app.name} home? What belongs to no conversation (work you start here, its own notices) reaches you there.`}
+              confirm={{
+                text: `Make ${app.name} home? What belongs to no conversation (work you start here, its own notices) reaches you there.`,
+                action: 'Make home',
+              }}
             />
           )}
           {canPause && (
@@ -249,7 +245,10 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
               small
               url={url('pause')}
               body={{ app: a.id, paused: true }}
-              confirm={`Pause ${app.name}? ${d.display} restarts without reading or sending anything there until you turn it on.`}
+              confirm={{
+                text: `Pause ${app.name}? ${d.display} restarts without reading or sending anything there until you turn it on.`,
+                action: 'Pause',
+              }}
             />
           )}
         </Inline>
@@ -265,10 +264,14 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
                 url('disconnect'),
                 { app: a.id },
                 {
-                  confirm:
-                    app.pairing === 'device'
-                      ? `Take ${app.name} off ${d.display}? It is unlinked from your phone and stops answering there.`
-                      : `Take ${app.name} off ${d.display}? It stops answering there; its secrets are kept.`,
+                  confirm: {
+                    text:
+                      app.pairing === 'device'
+                        ? `Take ${app.name} off ${d.display}? It is unlinked from your phone and stops answering there.`
+                        : `Take ${app.name} off ${d.display}? It stops answering there; its secrets are kept.`,
+                    action: 'Disconnect',
+                    danger: true,
+                  },
                 },
               );
             }}

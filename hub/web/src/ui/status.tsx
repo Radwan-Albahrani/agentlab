@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 import type { Tone as HubTone } from '../api/types';
 import { hueTheme } from '../theme/hues';
 import { agent, colors, font, radius, space, text } from '../theme/tokens.stylex';
+import { Peek } from './Button';
 import { Icon } from './Icon';
 import { PulseDot } from './motion';
 
@@ -197,7 +198,7 @@ export function Avatar({ name, src, size = 22, ring }: { name: string; src?: str
   );
 }
 
-/** Overlapping faces, at most `max`, then "+n". */
+/** Overlapping faces, at most `max`, then "+n"; a tap (or hover) names them all. */
 export function Faces({
   people,
   max = 5,
@@ -208,19 +209,23 @@ export function Faces({
   size?: number;
 }) {
   const extra = people.length - max;
+  const names = people.map((p) => p.name).join(', ');
   return (
-    <span {...stylex.props(styles.faces)} title={people.map((p) => p.name).join(', ')}>
-      {people.slice(0, max).map((p, i) => (
-        <span key={`${p.name}-${i}`} {...stylex.props(styles.overlap)}>
-          <Avatar name={p.name} src={p.avatar} size={size} ring />
-        </span>
-      ))}
-      {extra > 0 && (
-        <span {...stylex.props(styles.overlap)}>
-          <span {...stylex.props(styles.face, styles.faceSize(size), styles.faceRing, styles.more)}>+{extra}</span>
-        </span>
-      )}
-    </span>
+    <Peek tip={names}>
+      <span {...stylex.props(styles.hidden)}>{names}</span>
+      <span {...stylex.props(styles.faces)} aria-hidden>
+        {people.slice(0, max).map((p, i) => (
+          <span key={`${p.name}-${i}`} {...stylex.props(styles.overlap)}>
+            <Avatar name={p.name} src={p.avatar} size={size} ring />
+          </span>
+        ))}
+        {extra > 0 && (
+          <span {...stylex.props(styles.overlap)}>
+            <span {...stylex.props(styles.face, styles.faceSize(size), styles.faceRing, styles.more)}>+{extra}</span>
+          </span>
+        )}
+      </span>
+    </Peek>
   );
 }
 

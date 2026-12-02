@@ -14,7 +14,7 @@ import scope
 import store
 from shapes import Json, epoch
 from store.companion_tables import Heartbeat
-from store.companions import Companion
+from store.companions import AppLink, Companion
 
 BARK_PUBLIC = os.environ.get('BARK_PUBLIC', '')  # Bark server address for the phone app
 DAY = 86400
@@ -55,7 +55,8 @@ def nav() -> Json:
             for c in comps
             if c['profile'] == p
         ]
-        agents.append({'name': p, 'up': up, 'companions': mine})
+        # mine: the viewer's own agent (an admin sees others' too, without their insides)
+        agents.append({'name': p, 'up': up, 'companions': mine, 'mine': scope.current().owns(p)})
     disk, _ = my_disk()
     system = []
     for key, path, label in (
@@ -210,6 +211,7 @@ def agent_card(n: str, s: Json | None, comps: list[Companion]) -> Json:
     card = {
         'name': n,
         'online': True,
+        'mine': scope.current().owns(n),  # an admin sees others' cards without their ways in
         'onboarded': s.get('onboarded', True),
         'accounts': [{'key': k, 'label': label, **s['accounts'][k]} for k, label in cluster.ACCOUNTS.items()],
         'connectors': [{'key': k, **c} for k, c in s['connectors'].items()],
@@ -280,7 +282,7 @@ def agent(host: str, prof: str) -> Json:
         out['containers'] = [domains.stack(sid, groups[sid]) for sid in sids]
     out['disk'] = store.watch.people().get(cluster.owner(prof)) if cluster.storage_mode() == 'per-person' else None
     out['owner'] = (cluster.agents().get(prof) or {}).get('owner', '')
-    out['mine'] = prof in scope.current().agents
+    out['mine'] = scope.current().owns(prof)  # as the routes' own.{0} gate decides it
     return out
 
 
@@ -343,9 +345,10 @@ def companion_cases(name: str, show: str, limit: int) -> Json:
     return {'counts': page['counts'], 'total': page['total'], 'cases': cases}
 
 
-def _companion_health(hb: Heartbeat) -> Json:
+def _companion_health(hb: Heartbeat, apps: list[AppLink]) -> Json:
     return {
-        'connected': hb.get('connected'),  # to its chat app
+        'connected': hb.get('connected'),  # to all its chat apps (false when any one is down)
+        'down': [a['name'] for a in apps if a['state'] == 'down'],  # which of them, by their channel state
         'workspace': hb.get('workspace') or '',
         'channels': len(hb.get('channels') or []),
         'people': len(hb.get('people') or []),
@@ -386,7 +389,7 @@ def companion(name: str) -> Json:
     }
     if not out['mine']:  # an admin checking on someone else's companion: its health and counts, not its work
         out.update(tasks=[], events=[], sentThisWeek=[])
-        out['health'] = _companion_health(hb)
+        out['health'] = _companion_health(hb, c['apps'])
         return out
     if scope.shown('companion.delivered'):
         out['delivered'] = [e for e in c['events'] if e.get('kind') in ('sent', 'files')][:100]
@@ -404,7 +407,7 @@ def companion(name: str) -> Json:
         out['decisions'] = store.companions.decisions(name)
     if scope.shown('companion.ask') and hb.get('channels') is not None:
         out['channels'] = hb.get('channels')
-    out['health'] = _companion_health(hb)
+    out['health'] = _companion_health(hb, c['apps'])
     if scope.shown('companion.settings'):
         people = [{'value': p['id'], 'label': p['name'], 'avatar': p.get('avatar', '')} for p in hb.get('people') or []]
         out['settings'] = [
@@ -428,10 +431,13 @@ def companion_secrets(name: str) -> Json:
         if n.startswith(prefix) and n not in present and n[len(prefix) :] in groups
     ]
     shown = ('name', 'label', 'about', 'how', 'modified')
+    known = store.secrets.secrets_map()
 
     def item(s: Json, is_set: bool) -> Json:
         file = s['name'][len(prefix) :]
-        return {k: s.get(k) for k in shown} | {'file': file, 'set': is_set, 'group': groups[file]}
+        # required: the map's own flag; an optional one missing stops nothing
+        required = bool(known.get(s['name'], {}).get('required'))
+        return {k: s.get(k) for k in shown} | {'file': file, 'set': is_set, 'group': groups[file], 'required': required}
 
     return {'items': [item(s, True) for s in items] + [item(m, False) for m in missing]}
 

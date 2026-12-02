@@ -1,5 +1,4 @@
 import * as stylex from '@stylexjs/stylex';
-import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
 import { colors, radius, space } from '../theme/tokens.stylex';
 
@@ -23,7 +22,11 @@ export function Qr({
 }) {
   const [drawn, setDrawn] = useState('');
   useEffect(() => {
-    if (!image) void QRCode.toDataURL(text, { width: size * 2.5, margin: 1 }).then(setDrawn);
+    // the encoder loads the first time a code is drawn
+    if (!image)
+      void import('qrcode')
+        .then(({ default: QRCode }) => QRCode.toDataURL(text, { width: size * 2.5, margin: 1 }))
+        .then(setDrawn);
   }, [text, image, size]);
   const src = image ?? drawn;
   return <div {...stylex.props(styles.frame)}>{src && <img {...stylex.props(styles.img(size))} src={src} alt={label} />}</div>;

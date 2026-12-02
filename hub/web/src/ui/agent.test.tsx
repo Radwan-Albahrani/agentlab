@@ -107,11 +107,11 @@ function Settings({ seen }: { seen: Seen }) {
       <Button
         label="Restart scout"
         onClick={() => {
-          setAsk('Restarts scout and drops its open chats');
+          setAsk("Drop scout's open chats? It restarts without them.");
         }}
       />
       <ConfirmDialog
-        text={ask}
+        ask={ask === null ? null : { text: ask, action: 'Restart' }}
         onAnswer={(ok) => {
           if (ok) seen.ran.push('restart');
           setAsk(null);
@@ -173,12 +173,12 @@ test('an agent can find and change every control by name', async () => {
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Agent name' }).value).toBe('scout');
 });
 
-test('the confirm dialog opens for an agent, but only a person can say Continue', async () => {
+test('the confirm dialog opens for an agent, but only a person can say Restart', async () => {
   const seen = fresh();
   render(<Settings seen={seen} />);
   const opened = await run([{ ref: 'Restart scout', action: 'press' }]);
   expect(opened.error?.message).toBeUndefined();
-  const confirmed = await run([{ ref: 'Are you sure?', action: 'press', args: ['Continue'] }]);
+  const confirmed = await run([{ ref: "Drop scout's open chats?", action: 'press', args: ['Restart'] }]);
   expect(confirmed.ok).toBe(false);
   expect(confirmed.error?.message).toMatch(/Needs a person/);
   expect(seen.ran).toEqual([]);

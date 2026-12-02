@@ -150,7 +150,7 @@ function Strip({ t, agents }: { t: NonNullable<Data['tiles']>; agents?: NowAgent
         label="Agents online"
         value={t.agents.online}
         of={`/${t.agents.total}`}
-        sub={t.agents.online === t.agents.total ? 'all answering' : `${t.agents.total - t.agents.online} not answering`}
+        sub={t.agents.online === t.agents.total ? 'all online' : `${t.agents.total - t.agents.online} offline`}
         tone={t.agents.online === t.agents.total ? 'ok' : 'bad'}
         to={t.agents.link ? '/agents' : null}
       />

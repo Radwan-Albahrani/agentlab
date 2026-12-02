@@ -14,11 +14,11 @@ import {
   WAITING,
   type TaskFilter,
 } from '../../lib/companion';
-import { ago, capitalize, elapsed, plural } from '../../lib/format';
+import { ago, capitalize, duration, plural } from '../../lib/format';
 import { usePages } from '../../lib/usePages';
 import { useNow } from '../../lib/useNow';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
-import { LinkButton } from '../../ui/Button';
+import { LinkButton, Peek } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Segments } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
@@ -70,7 +70,8 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
     whiteSpace: { default: 'nowrap', [media.phone]: 'normal' },
     overflowWrap: 'anywhere',
-    display: { default: null, [media.phone]: '-webkit-box' },
+    display: { default: 'block', [media.phone]: '-webkit-box' },
+    width: '100%',
     WebkitLineClamp: { default: null, [media.phone]: 2 },
     WebkitBoxOrient: { default: null, [media.phone]: 'vertical' },
   },
@@ -191,24 +192,24 @@ export function WorkingTasks({ tasks, name }: { tasks: Task[]; name: string }) {
                 <div {...stylex.props(styles.live)}>
                   <IconBox icon={t.poll ? 'poll' : (KIND_ICON[t.kind] ?? 'bot')} tone={t.status === 'paused' ? 'warn' : 'info'} />
                   <div {...stylex.props(styles.liveBody)}>
-                    <div {...stylex.props(styles.liveTitle)} title={t.title}>
+                    <Peek tip={t.title} look={styles.liveTitle}>
                       {t.title}
-                    </div>
+                    </Peek>
                     <div {...stylex.props(styles.liveMeta)}>
                       {t.poll ? slackPlain(t.outcome) : `${capitalize(t.kind)} · ${taskWho(t)}`}
                     </div>
                   </div>
                   {t.status === 'paused' ? (
-                    <span
-                      {...stylex.props(styles.paused, styles.liveTime)}
-                      title="Stopped by the usage limit; T3 picks it up again on its own"
+                    <Peek
+                      tip="Stopped by the usage limit; T3 picks it up again on its own"
+                      look={[styles.paused, styles.liveTime]}
                     >
                       <Icon name="clock" size={14} />
                       Paused · {resumesLabel(t.resumesAt, now)}
-                    </span>
+                    </Peek>
                   ) : (
-                    <span {...stylex.props(styles.timer, styles.liveTime)} title="Running for">
-                      {t.startedAt ? elapsed(now - t.startedAt) : ''}
+                    <span {...stylex.props(styles.timer, styles.liveTime)}>
+                      {t.startedAt ? `running ${duration(now - t.startedAt)}` : 'running'}
                       <Blink />
                     </span>
                   )}

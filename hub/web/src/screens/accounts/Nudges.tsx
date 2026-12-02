@@ -109,7 +109,12 @@ export function Nudges({ agent }: { agent: string }) {
                           act(
                             `/api/agents/${agent}/nudges/now`,
                             { run: n.run },
-                            { confirm: `Say "continue" to "${title}" now? If the limit hasn't reset, it stops again.` },
+                            {
+                              confirm: {
+                                text: `Say "continue" to "${title}" now? If the limit hasn't reset, it stops again.`,
+                                action: 'Nudge now',
+                              },
+                            },
                           )
                         }
                       />

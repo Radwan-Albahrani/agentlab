@@ -20,7 +20,6 @@ import {
   type Back,
 } from '../ui/chrome';
 import { Appear } from '../ui/motion';
-import { Loading } from '../ui/page';
 import { Pill } from '../ui/status';
 import { buildMenu } from './menu';
 import { usePageTitle } from './pageTitle';
@@ -77,7 +76,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [scheme, toggleScheme] = useScheme();
   const [solid, setSolid] = useSolidSurfaces();
   const { lost, line } = useConnection();
-  setAgentColors(nav?.colors); // must run before children render
+  const hues = setAgentColors(nav?.colors); // must run before children render
   const menu = nav ? buildMenu(nav) : { main: [], agents: [], system: [] };
 
   // the page's own h1 is the large title the phone's bar collapses as you scroll
@@ -122,9 +121,11 @@ export function Shell({ children }: { children: ReactNode }) {
     <TitleSwitch.Provider value={titleSwitch}>
       {wide && <Sidebar menu={menu} onLogo={onLogo} />}
       <main {...backdropMark} {...stylex.props(styles.main, wide && styles.mainWide)}>
-        {/* pages wait for the menu: it carries the agents' colours, which pages read as they render */}
         <Appear key={pathname}>
-          <div {...stylex.props(styles.inner)}>{nav ? children : <Loading />}</div>
+          {/* a page starts before the menu, in its agents' fallback colours; drawn again if the menu's differ */}
+          <div key={hues} {...stylex.props(styles.inner)}>
+            {children}
+          </div>
         </Appear>
       </main>
       <ScrollEdges foot={!wide} />

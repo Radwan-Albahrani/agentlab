@@ -679,6 +679,14 @@ class Screens(unittest.TestCase):
         self.assertIn('still runs 0.1.9 after 7 h', stuck['detail'])
         self.assertFalse([t for t in needs if t.startswith(('admin:', 'sara:')) and 'T3 ' in t])
 
+    def test_health_names_the_app_that_is_down_not_its_home_app(self) -> None:
+        def app(id_: str, name: str, state: str) -> Any:
+            return {'id': id_, 'name': name, 'state': state}
+
+        hb: Any = {'connected': False, 'workspace': 'https://acme.slack.com'}
+        h = screens._companion_health(hb, [app('slack', 'Slack', 'live'), app('whatsapp', 'WhatsApp', 'down')])
+        self.assertEqual((h['connected'], h['down']), (False, ['WhatsApp']))
+
     def test_one_needs_you_number_is_the_sum_of_the_counted_items(self) -> None:
         needs = screens.overview()['needs']
         asking = next(n for n in needs if n['title'] == 'admin: 1 chat asking you')
@@ -1195,7 +1203,7 @@ PAGE_SHAPE: dict[str, list[str]] = {  # the companion page's key paths (a list's
     'decisions': [
         f'[].{k}' for k in ('at', 'body', 'id', 'kind', 'no', 'result', 'state', 'task', 'title', 'who', 'yes')
     ],
-    'health': ['agentUp', 'channels', 'connected', 'people', 'workspace'],
+    'health': ['agentUp', 'channels', 'connected', 'down', 'people', 'workspace'],
 }
 
 
@@ -1257,7 +1265,8 @@ class CompanionDb(unittest.TestCase):
     def test_an_older_heartbeat_reads_what_it_has(self) -> None:
         page = screens.companion('helper')  # its heartbeat has no mode, channels, people, github or agent_up
         self.assertEqual(
-            page['health'], {'connected': True, 'workspace': '', 'channels': 0, 'people': 0, 'agentUp': None}
+            page['health'],
+            {'connected': True, 'down': [], 'workspace': '', 'channels': 0, 'people': 0, 'agentUp': None},
         )
         self.assertNotIn('pulls', page)
         self.assertIsNone(store.companions.channels('helper'))

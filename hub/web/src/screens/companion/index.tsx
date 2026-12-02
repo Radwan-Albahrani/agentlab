@@ -4,13 +4,12 @@ import { useParams } from 'react-router';
 import { useCompanion } from '../../api/queries';
 import type { Companion as Data } from '../../api/types';
 import { NotFound, Screen } from '../../app/Screen';
-import { chatApp, statePill, weekStats } from '../../lib/companion';
+import { CHANNEL_STATE, chatApp, statePill, weekStats } from '../../lib/companion';
 import { ago, capitalize, duration } from '../../lib/format';
 import { useHashTab, useRawHash } from '../../lib/useHashTab';
 import { useNow } from '../../lib/useNow';
 import { hueTheme } from '../../theme/hues';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
-import { ActButton } from '../../ui/actions';
 import { Button, LinkButton, Pressable } from '../../ui/Button';
 import { Disclosure } from '../../ui/controls';
 import { FeedSection } from '../../ui/Feed';
@@ -28,6 +27,7 @@ import { Delivered } from './Delivered';
 import { Instructions } from './Instructions';
 import { Polls } from './Polls';
 import { PullRequests } from './PullRequests';
+import { RestartCompanion, RestartPill } from './Restart';
 import { Routing } from './Routing';
 import { TaskTable, WaitingTasks, WorkingTasks } from './Tasks';
 import { CompanionLogs } from './Upkeep';
@@ -261,21 +261,42 @@ function CompanionView({ d }: { d: Data }) {
       )}
       <div {...stylex.props(styles.layout)}>
         <aside {...stylex.props(styles.rail)} aria-label={`${d.display} status`}>
-          <Identity d={d} now={now} />
+          <Identity
+            d={d}
+            now={now}
+            onLogs={
+              d.mine && has('logs')
+                ? () => {
+                    setTab('logs');
+                  }
+                : undefined
+            }
+          />
           <Health d={d} now={now} go={setTab} />
         </aside>
-        <div {...stylex.props(styles.main)}>
-          <Numbers d={d} now={now} go={setTab} />
-          <Tabs items={tabs} value={tab} onChange={setTab} label={`${d.display} views`} />
-        </div>
+        {d.mine ? (
+          <div {...stylex.props(styles.main)}>
+            <Numbers d={d} now={now} go={setTab} />
+            <Tabs items={tabs} value={tab} onChange={setTab} label={`${d.display} views`} />
+          </div>
+        ) : (
+          // someone else's companion (an admin checking on it): how it is and its counts, never its work
+          <div {...stylex.props(styles.main)}>
+            <Numbers d={d} now={now} go={() => undefined} />
+            <Callout tone="info" icon="key">
+              {d.display} works for {d.profile}. Its work, cases, settings and logs are for its owner.
+            </Callout>
+          </div>
+        )}
       </div>
     </>
   );
 }
 
 /** Who it is and whether it's up, with the one action people reach for. */
-function Identity({ d, now }: { d: Data; now: number }) {
-  const [label, tone] = statePill(d.state, d.app);
+function Identity({ d, now, onLogs }: { d: Data; now: number; onLogs?: () => void }) {
+  // disconnected names the app that is down, not its home app
+  const [label, tone] = statePill(d.state, d.health.down.join(' and ') || chatApp(d.app).name);
   return (
     <section {...stylex.props(hueTheme(d.profile), styles.card)}>
       <div {...stylex.props(styles.identity)}>
@@ -289,20 +310,16 @@ function Identity({ d, now }: { d: Data; now: number }) {
       </div>
       <div {...stylex.props(styles.footer)}>
         <div {...stylex.props(styles.stateLine)}>
-          <Pill tone={tone} dot>
-            {label}
-          </Pill>
+          <RestartPill d={d}>
+            <Pill tone={tone} dot>
+              {label}
+            </Pill>
+          </RestartPill>
           {d.state !== 'offline' && d.since ? <span {...stylex.props(styles.faint)}>up {duration(now - d.since)}</span> : null}
           {d.state === 'offline' && d.seen ? <span {...stylex.props(styles.faint)}>last seen {ago(d.seen, now)}</span> : null}
         </div>
         <div {...stylex.props(styles.actions)}>
-          <ActButton
-            label="Restart"
-            icon="power"
-            small
-            url={`/api/companions/${d.name}/restart`}
-            confirm={`Restart ${d.display}? Running tasks continue in T3 and are picked up again.`}
-          />
+          <RestartCompanion d={d} onLogs={onLogs} />
           <LinkButton label={`${d.profile} agent`} icon="arrow" small to={`/agents/${d.profile}`} />
         </div>
       </div>
@@ -329,16 +346,16 @@ export function Health({ d, now, go }: { d: Data; now: number; go: (tab: string)
   // what an offline companion last said about its connections is stale: it says nothing now
   const offline = d.state === 'offline';
   const stale: [string, Tone] = ['Unknown while offline', 'idle'];
+  // each chat app in its own state, the hub's derivation: one app down never makes another read as down
+  const apps: [string, string, Tone][] = d.apps.map((a) => {
+    if (offline) return [a.name, ...stale];
+    if (a.state === 'live') return [a.name, a.id === d.app && host ? `Connected · ${host}` : 'Connected', 'ok'];
+    if (a.state === 'down') return [a.name, 'Not reachable', 'bad'];
+    const [label, tone] = CHANNEL_STATE[a.state];
+    return [a.name, label, tone === 'warn' ? 'warn' : 'idle'];
+  });
   const rows: [string, string, Tone][] = [
-    [
-      app,
-      ...(offline
-        ? stale
-        : ([
-            h.connected === undefined ? 'Unknown' : h.connected ? `Connected${host ? ` · ${host}` : ''}` : 'Not connected',
-            h.connected ? 'ok' : h.connected === false ? 'bad' : 'idle',
-          ] as [string, Tone])),
-    ],
+    ...(apps.length ? apps : [[app, ...stale] as [string, string, Tone]]),
     ['Heartbeat', d.seen ? ago(d.seen, now) : 'none yet', offline ? 'bad' : 'idle'],
     [
       'Agent (T3)',
@@ -399,7 +416,7 @@ export function Health({ d, now, go }: { d: Data; now: number; go: (tab: string)
           <div {...stylex.props(styles.rows)}>{list}</div>
         </Disclosure>
       </div>
-      {d.problem && (
+      {d.problem && d.mine && (
         <Button
           label="Open the logs"
           icon="log"

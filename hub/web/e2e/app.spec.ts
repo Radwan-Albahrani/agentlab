@@ -148,7 +148,7 @@ test('cases: every message with its state, your private exchange, and what waits
   await expect(cases.getByText('Summarise the incident thread', { exact: true })).toBeVisible();
   await expect(cases.getByText('Book a room', { exact: false })).toHaveCount(0);
   await cases.locator('[aria-expanded="false"]').first().click();
-  await expect(cases.getByText('1 thing waiting on you')).toBeVisible();
+  await expect(cases.getByText('One thing needs you')).toBeVisible();
   await expect(cases.getByRole('listitem').filter({ hasText: 'Post the summary in #incidents' })).toBeVisible();
   // the ledger reads like the chat: each message with who wrote it and when
   await expect(cases.getByRole('article', { name: /^Sara at/ }).first()).toBeVisible();
@@ -165,10 +165,14 @@ test('cases: every message with its state, your private exchange, and what waits
   const refused = cases.getByRole('article', { name: 'Scout to nobody named' });
   await expect(refused).toContainText('Refused');
   await expect(refused).toContainText('"to" is required');
-  // asked, then decided, each at its own time
-  await expect(cases.getByLabel('Approval: Post the summary in #general')).toContainText('Asked you');
-  await expect(cases.getByLabel('Decision: Post the summary in #general')).toContainText('Replaced');
-  await expect(cases.getByLabel('Approval: Post the summary in #incidents')).toContainText('Waiting for you');
+  // asked, and its decision attached under it with its own time; the state's history is a tap away
+  const asked = cases.getByLabel('Approval: Post the summary in #general');
+  await expect(asked.getByLabel('Decision: Post the summary in #general')).toContainText('Replaced');
+  await asked.getByRole('button', { name: 'Replaced' }).click();
+  await expect(page.getByRole('tooltip')).toContainText(/received .* → replaced/);
+  await expect(cases.getByLabel('Approval: Post the summary in #incidents')).toContainText('Needs you');
+  // one way to the chat app per case
+  await expect(cases.getByRole('link', { name: /^(Decide|Case) in|^(Their|Your) thread/ })).toHaveCount(0);
   if (shots) {
     await cases.screenshot({ path: `${shots}/${info.project.name}_case_open.png` });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -433,10 +437,30 @@ test('restart asks first and goes nowhere in tests', async ({ page }) => {
   await page.goto('/services');
   await settled(page);
   await page.getByRole('button', { name: 'Restart' }).first().click();
-  const confirm = page.getByRole('alertdialog');
+  const confirm = page.getByRole('alertdialog', { name: /^Restart .+\?$/ });
   await expect(confirm).toBeVisible();
+  await expect(confirm.getByRole('button', { name: 'Restart' })).toBeVisible();
   await confirm.getByRole('button', { name: 'Cancel' }).click();
   await expect(confirm).toHaveCount(0);
+});
+
+test('a restart the hub took shows as restarting on its container (intercepted)', async ({ page }) => {
+  await guard(page);
+  await page.goto('/services');
+  await settled(page);
+  await page.getByRole('button', { name: 'Restart' }).first().click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Restart' }).click();
+  await expect(page.getByText('Restarting…').first()).toBeVisible();
+});
+
+test('a phone says so when the hub stops answering @phone', async ({ page }) => {
+  await guard(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await settled(page);
+  // the next poll fails, and its retries
+  await page.route(/\/api\/nav$/, (route) => route.abort());
+  await expect(page.locator('output').getByText('Reconnecting…')).toBeVisible({ timeout: 30_000 });
 });
 
 test('companion settings: the QA repository is picked from the private repos the App sees, not typed', async ({ page }) => {
@@ -524,7 +548,7 @@ test('channels: one waiting for setup shows its steps; one waiting for you shows
   });
   await page.reload();
   await settled(page);
-  await expect(waiting).toContainText('Waiting for you');
+  await expect(waiting).toContainText('Needs you');
   await expect(waiting.getByRole('img', { name: 'Telegram link to Helper' })).toBeVisible();
   await expect(waiting.getByRole('link', { name: 'Open the bot' })).toHaveAttribute('href', 'https://t.me/helper_example_bot');
 });
@@ -559,7 +583,7 @@ async function linkWhatsappByQr(page: Page) {
   await page.goto('/agents/admin/scout#channels');
   await settled(page);
   const wa = page.getByRole('region', { name: 'WhatsApp' });
-  await expect(wa).toContainText('Waiting for you');
+  await expect(wa).toContainText('Needs you');
   await expect(wa.getByRole('img')).toHaveCount(0);
   link = { state: 'qr', qr: QR_PNG, expires: Date.now() / 1000 + 50 };
   await wa.getByRole('button', { name: 'Show a QR code' }).click();
@@ -865,6 +889,7 @@ test('phone layout never scrolls sideways @phone', async ({ page }, info) => {
 });
 
 test('the main screens have no serious or critical accessibility problems @phone', async ({ page }) => {
+  test.setTimeout(240_000); // an axe pass per screen, on a loaded machine
   await guard(page);
   const found: string[] = [];
   for (const path of SCREENS) {
@@ -928,7 +953,7 @@ test('the live board counts chats per agent and never shows what they are about'
   const board = page.locator('section', { has: page.getByRole('heading', { name: 'Your agents, now' }) });
   const admin = board.locator('[data-agent="admin"]');
   await expect(admin.getByText('running', { exact: true }).locator('..')).toContainText('1');
-  await expect(admin.getByText('asking you', { exact: true }).locator('..')).toContainText('1');
+  await expect(admin.getByText('need you', { exact: true }).locator('..')).toContainText('1');
   for (const title of ['Migrate billing to the new API', 'Which region should staging use?', 'Fix the flaky login test'])
     await expect(page.getByText(title)).toHaveCount(0);
   await (await openSearch(page)).fill('billing');
@@ -1156,6 +1181,28 @@ test('a person sees only their own agents and companions', async ({ browser, req
   await page.goto('/agents/sara');
   await settled(page);
   await expect(page.getByText('Add it to Helper and set it up right here.')).toHaveCount(2);
+  await context.close();
+});
+
+test('an admin sees how someone else’s agent and companion are, never their insides', async ({ browser }) => {
+  const context = await browser.newContext({ extraHTTPHeaders: { 'X-Agentlab-User': 'admin@example.com' } });
+  const page = await context.newPage();
+  const errors = await guard(page);
+  await page.goto('/agents/sara');
+  await settled(page);
+  await expect(page.getByRole('heading', { name: /sara/ }).first()).toBeVisible();
+  for (const insides of [/Sign-ins/, /Pair/, /Set up/, /Add to/, /Web chat|Terminal|Files/])
+    await expect(page.getByRole('main').getByRole('link', { name: insides })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Pair/ })).toHaveCount(0);
+  await page.goto('/agents/sara/helper');
+  await settled(page);
+  await expect(page.getByText('Its work, cases, settings and logs are for its owner.')).toBeVisible();
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open the logs' })).toHaveCount(0);
+  await expect(
+    page.getByRole('navigation', { name: /sara and its companions/ }).getByRole('link', { name: 'Sign-ins' }),
+  ).toHaveCount(0);
+  expect(errors).toEqual([]);
   await context.close();
 });
 

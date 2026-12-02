@@ -22,6 +22,7 @@ import {
   taskWho,
   weekStats,
 } from './companion';
+import { timeOfDay } from './format';
 
 const now = 1_800_000_000;
 const task = (over: Partial<Task>): Task => ({
@@ -81,12 +82,10 @@ describe('cases', () => {
         ['approved', now],
       ],
     });
-    expect(
-      itemHistory(it)
-        .split(' → ')
-        .map((s) => s.split(' ').slice(0, -2).join(' ')),
-    ).toEqual(['received', 'waiting for you', 'approved']);
+    const t = timeOfDay(now);
+    expect(itemHistory(it)).toBe(`received ${t} → needs you ${t} → approved ${t}`);
     expect(ITEM_PILL[it.state]).toEqual(['Approved', 'ok']);
+    expect(ITEM_PILL.rejected).toEqual(['Declined', 'idle']);
   });
 });
 
@@ -119,7 +118,7 @@ describe('companion tasks', () => {
 
   it('shows how long a task took, but not for old ones without an end time', () => {
     expect(taskAge(tasks[0]!, now)).toBe('30 min');
-    expect(taskAge(tasks[2]!, now)).toBe('1 h 00 m');
+    expect(taskAge(tasks[2]!, now)).toBe('1 h');
     expect(taskAge(task({ endedAt: null, status: 'done' }), now)).toBe('');
     expect(taskAge(task({ status: 'working', startedAt: now - 660, endedAt: now - 480 }), now)).toBe('11 min');
     expect(taskAge(task({ status: 'paused', startedAt: now - 660, endedAt: null }), now)).toBe('11 min');
@@ -127,7 +126,7 @@ describe('companion tasks', () => {
 
   it('says when a task paused by a usage limit resumes', () => {
     expect(resumesLabel(null, now)).toBe('resumes when the limit resets');
-    expect(resumesLabel(now + 3600, now)).toMatch(/^resumes \d{1,2}:\d\d [AP]M$/);
+    expect(resumesLabel(now + 3600, now)).toBe(`resumes ${timeOfDay(now + 3600)}`);
   });
 });
 
@@ -323,10 +322,10 @@ describe('the chat app a companion lives in', () => {
     expect(chatApp('telegram')).toMatchObject({ name: 'Telegram', icon: 'telegram', made: 'bot', pairing: 'bot' });
     expect(chatApp('whatsapp')).toMatchObject({ name: 'WhatsApp', icon: 'whatsapp', pairing: 'device' });
   });
-  it('names its app when disconnected', () => {
-    expect(statePill('disconnected', 'telegram')).toEqual(['Telegram disconnected', 'warn']);
-    expect(statePill('disconnected')).toEqual(['Slack disconnected', 'warn']);
-    expect(statePill('live', 'telegram')).toEqual(['Live', 'ok']);
+  it('names the app that is down when disconnected', () => {
+    expect(statePill('disconnected', 'WhatsApp')).toEqual(['WhatsApp disconnected', 'warn']);
+    expect(statePill('disconnected')).toEqual(['Its chat app disconnected', 'warn']);
+    expect(statePill('live', 'WhatsApp')).toEqual(['Live', 'ok']);
     expect(statePill('weird')).toEqual(['Unknown', 'bad']);
   });
 });

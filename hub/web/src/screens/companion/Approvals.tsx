@@ -186,7 +186,12 @@ function DecisionCard({ name, display, d }: { name: string; display: string; d: 
     };
   }, [phase, d.state, display]);
   const answer = async (approve: boolean) => {
-    if (approve && d.kind === 'login' && !(await confirm(`Send ${d.who || 'them'} their login in a private DM?`))) return;
+    if (
+      approve &&
+      d.kind === 'login' &&
+      !(await confirm(`Send ${d.who || 'them'} their login in a private DM?`, { action: 'Send' }))
+    )
+      return;
     setSaid(approve);
     setProblem('');
     dispatch({ type: 'move', to: 'sending' });

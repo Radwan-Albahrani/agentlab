@@ -115,7 +115,9 @@ export function SignIn({ agent, f, keys, next }: { agent: string; f: Flow; keys:
           label="Sign out"
           variant="quiet"
           small
-          onClick={() => run({ action: 'logout', p: f.key }, `Sign ${agent} out of ${f.name}?`)}
+          onClick={() =>
+            run({ action: 'logout', p: f.key }, { text: `Sign ${agent} out of ${f.name}?`, action: 'Sign out', danger: true })
+          }
         />
       </>
     );

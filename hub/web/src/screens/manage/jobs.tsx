@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useEffect, useRef, useState } from 'react';
 import { useJobLog } from '../../api/queries';
 import type { Job } from '../../api/types';
-import { duration, elapsed } from '../../lib/format';
+import { duration } from '../../lib/format';
 import { useNow } from '../../lib/useNow';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
@@ -203,7 +203,7 @@ function JobCard({ job }: { job: Job }) {
           </div>
         </div>
         {running ? (
-          <span {...stylex.props(styles.timer)}>{elapsed(now - (job.started ?? now))}</span>
+          <span {...stylex.props(styles.timer)}>running {duration(now - (job.started ?? now))}</span>
         ) : (
           <Pill tone="idle">queued</Pill>
         )}

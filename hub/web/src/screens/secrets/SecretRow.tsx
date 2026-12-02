@@ -153,7 +153,11 @@ export function SecretRow({ s, onView, onEdit, onHistory }: Props) {
                 icon: 'trash',
                 danger: true,
                 onSelect: () =>
-                  act('/api/secrets/delete', { name: s.name }, { confirm: `Delete ${s.name}? A copy stays in its versions.` }),
+                  act(
+                    '/api/secrets/delete',
+                    { name: s.name },
+                    { confirm: { text: `Delete ${s.name}? A copy stays in its versions.`, action: 'Delete', danger: true } },
+                  ),
               },
             ]}
           />

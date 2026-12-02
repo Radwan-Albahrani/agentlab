@@ -48,6 +48,16 @@ const styles = stylex.create({
   },
   key: { color: colors.faint },
   value: { margin: 0, overflowWrap: 'anywhere' },
+  day: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.md,
+    paddingBlock: space.sm,
+    fontSize: text.xs,
+    fontWeight: 600,
+    color: colors.faint,
+    '::after': { content: '""', flexGrow: 1, height: 1, backgroundColor: colors.line },
+  },
 });
 
 interface TextProps {
@@ -87,6 +97,8 @@ export const Note = ({ children }: { children: ReactNode }) => (
 /** Numbers, times, ids and commands. */
 export const Mono = ({ children }: { children: ReactNode }) => <Text mono>{children}</Text>;
 export const Eyebrow = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.eyebrow)}>{children}</div>;
+/** Where a new day starts in a list by time: "Today", then a hairline across. The only day separator. */
+export const DayRule = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.day)}>{children}</div>;
 /** A key to press: <Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd>. */
 export const Kbd = ({ children }: { children: ReactNode }) => <kbd {...stylex.props(styles.kbd)}>{children}</kbd>;
 

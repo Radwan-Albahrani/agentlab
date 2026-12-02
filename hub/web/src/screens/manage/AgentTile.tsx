@@ -1,9 +1,9 @@
 import * as stylex from '@stylexjs/stylex';
 import type { Job, ManagedAgent } from '../../api/types';
-import { elapsed, gb, pct } from '../../lib/format';
+import { duration, gb, pct } from '../../lib/format';
 import { useNow } from '../../lib/useNow';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
-import { Button, Pressable } from '../../ui/Button';
+import { Button, Peek, Pressable } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
 import { Tile, Tiles } from '../../ui/layout';
 import { MoreMenu } from '../../ui/Menu';
@@ -42,6 +42,8 @@ const styles = stylex.create({
   who: { flex: '1', minWidth: 0 },
   name: { fontFamily: font.display, fontSize: text.lg, fontWeight: 600, lineHeight: 1.2 },
   owner: {
+    display: 'block',
+    width: '100%',
     fontFamily: font.mono,
     fontSize: text.xs,
     color: colors.muted,
@@ -184,7 +186,7 @@ const STATE = {
     </Pill>
   ),
   starting: <Pill tone="warn">Starting</Pill>,
-  down: <Pill tone="bad">Stopped</Pill>,
+  down: <Pill tone="bad">Offline</Pill>,
 };
 
 function JobStrip({ job }: { job: Job }) {
@@ -194,7 +196,7 @@ function JobStrip({ job }: { job: Job }) {
     <div {...stylex.props(styles.job)}>
       <Icon name={running ? 'refresh' : 'clock'} size={14} />
       <span {...stylex.props(styles.jobTitle)}>{job.title}</span>
-      <span {...stylex.props(styles.jobTime)}>{running ? elapsed(now - (job.started ?? now)) : 'queued'}</span>
+      <span {...stylex.props(styles.jobTime)}>{running ? `running ${duration(now - (job.started ?? now))}` : 'queued'}</span>
       {running && <LiveLine />}
     </div>
   );
@@ -221,9 +223,9 @@ export function AgentTile({
         <Badge name={a.id} />
         <div {...stylex.props(styles.who)}>
           <div {...stylex.props(styles.name)}>{a.id}</div>
-          <div {...stylex.props(styles.owner)} title={a.owner}>
+          <Peek tip={a.owner} look={styles.owner}>
             {a.owner}
-          </div>
+          </Peek>
         </div>
         {STATE[a.state]}
       </div>

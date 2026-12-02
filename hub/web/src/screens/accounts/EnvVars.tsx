@@ -100,7 +100,15 @@ function EnvRow({ agent, name, masked }: { agent: string; name: string; masked: 
             variant="danger"
             small
             iconOnly
-            onClick={() => act(envUrl(agent, 'delete'), { key: name }, { confirm: `Remove ${name} from ${agent}?` })}
+            onClick={() =>
+              act(
+                envUrl(agent, 'delete'),
+                { key: name },
+                {
+                  confirm: { text: `Remove ${name} from ${agent}?`, action: 'Remove', danger: true },
+                },
+              )
+            }
           />
         </>
       }

@@ -25,6 +25,26 @@ const styles = stylex.create({
   iconOnly: { paddingInline: 0, aspectRatio: '1', minWidth: { default: null, [media.coarse]: 40 } },
   // a busy button is disabled too; it shows as busy, not unavailable
   busy: { cursor: 'progress' },
+  // plain text that answers a tap: no button look, the text's own size and colour
+  peek: {
+    appearance: 'none',
+    padding: 0,
+    margin: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    fontFamily: 'inherit',
+    fontSize: 'inherit',
+    fontWeight: 'inherit',
+    lineHeight: 'inherit',
+    color: 'inherit',
+    textAlign: 'start',
+    minWidth: 0,
+    maxWidth: '100%',
+    cursor: 'help',
+    borderRadius: 2,
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: 2,
+  },
 });
 
 export interface ButtonLook {
@@ -53,23 +73,36 @@ const inner = ({ icon, label, iconOnly, small }: ButtonLook) => (
 
 type RootProps = ComponentProps<typeof ButtonRoot>;
 
-/** A tooltip on `render`: it names the control (`names`), or describes one that has a name. */
+/** A tooltip on `render`: it names the control (`names`), or describes one that has a name. `toggle`: a tap opens and
+ * closes it too, for a trigger whose only job is the tip. */
 export function Hint({
   tip,
   names,
+  toggle,
   render,
   children,
 }: {
   tip: string;
   names: boolean;
+  toggle?: boolean;
   render: ReactElement;
   children?: ReactNode;
 }) {
   // the control it names or describes is what an agent finds; the tip would only repeat its name
   return (
-    <Tooltip type={names ? 'label' : 'description'} tip={<span data-agent-hidden>{tip}</span>}>
+    <Tooltip type={names ? 'label' : 'description'} toggleable={toggle} tip={<span data-agent-hidden>{tip}</span>}>
       {children === undefined ? render : cloneElement(render, undefined, children)}
     </Tooltip>
+  );
+}
+
+/** Text that shows `tip` on a tap, hover or focus: what a cut-off title or a short time would otherwise hide from a
+ * phone. `look` styles the text (its truncation). Never inside another control: a button can't hold one. */
+export function Peek({ tip, look: own, children }: { tip: string; look?: stylex.StyleXStyles; children: ReactNode }) {
+  return (
+    <Hint tip={tip} names={false} toggle render={<button type="button" {...stylex.props(styles.peek, own)} />}>
+      {children}
+    </Hint>
   );
 }
 

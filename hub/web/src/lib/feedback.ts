@@ -1,9 +1,17 @@
 import { createContext, useContext } from 'react';
 
+/** What a confirm asks: `text` is the question ("Restart Scout? …"), `action` the confirming button's word, `danger`
+ * when it removes or ends something. */
+export interface Confirm {
+  text: string;
+  action: string;
+  danger?: boolean;
+}
+
 /** Toasts and confirmations (ui/feedback's FeedbackProvider shows them); here so src/api's useAct can use them. */
 export interface Feedback {
   toast: (msg: string, bad?: boolean) => void;
-  confirm: (text: string) => Promise<boolean>;
+  confirm: (text: string, how: Omit<Confirm, 'text'>) => Promise<boolean>;
 }
 
 export const FeedbackContext = createContext<Feedback | null>(null);

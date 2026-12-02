@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useCompanionCases } from '../../api/queries';
 import type { Case, CaseCounts, CaseItem, ItemState, Task } from '../../api/types';
 import {
@@ -14,18 +14,18 @@ import {
   routeLine,
   waitingOnYou,
 } from '../../lib/companion';
-import { plural } from '../../lib/format';
-import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
-import { Button, LinkButton } from '../../ui/Button';
+import { clock, dayLabel, timeOfDay } from '../../lib/format';
+import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
+import { Button, LinkButton, Peek } from '../../ui/Button';
 import { Disclosure, Segments } from '../../ui/controls';
 import { Expandable } from '../../ui/Expandable';
 import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
 import { Empty, Loading, Section } from '../../ui/page';
-import { Avatar, Badge, Pill } from '../../ui/status';
+import { Avatar, Badge, Pill, type Tone } from '../../ui/status';
 import { When } from '../../ui/When';
 import { useChatApp } from './chatApp';
-import { CaseSummary, Conversation, privateTalk, theirs } from './Conversation';
+import { CaseSummary, Conversation, privateTalk, RowFiles, RowHead, RowTag, RowText, theirs, TimelineRow } from './Conversation';
 import { Markdown } from '../../ui/Markdown';
 
 const PAGE = 25; // cases shown at first, and per "Show more"
@@ -34,8 +34,17 @@ const styles = stylex.create({
   list: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: space.md },
   summary: { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto', alignItems: 'center', gap: space.lg },
   who: { display: 'grid', gap: space.xxxs, minWidth: 0 },
-  // what the case is about, one line; who and where under it
-  title: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  // what the case is about, one line (two on a phone); who and where under it
+  title: {
+    fontWeight: 600,
+    overflow: 'hidden',
+    overflowWrap: 'anywhere',
+    textOverflow: 'ellipsis',
+    whiteSpace: { default: 'nowrap', [media.phone]: 'normal' },
+    display: { default: null, [media.phone]: '-webkit-box' },
+    WebkitLineClamp: { default: null, [media.phone]: 2 },
+    WebkitBoxOrient: { default: null, [media.phone]: 'vertical' },
+  },
   ask: {
     display: 'flex',
     alignItems: 'center',
@@ -49,7 +58,7 @@ const styles = stylex.create({
   side: { display: 'grid', justifyItems: 'end', gap: space.xxs, color: colors.faint, fontSize: text.sm },
   pills: { display: 'flex', gap: space.xs, flexWrap: 'wrap', justifyContent: 'flex-end' },
   body: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: space.lg, minWidth: 0 },
-  // what waits on the owner, on top: decided in its chat app, where the cards are
+  // what needs the owner, on top: decided on the Work tab or in the chat app
   waiting: {
     display: 'grid',
     gap: space.sm,
@@ -60,53 +69,44 @@ const styles = stylex.create({
     borderColor: colors.line2,
     backgroundColor: colors.sunk,
   },
-  waitingHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: space.md, flexWrap: 'wrap' },
   waitingTitle: { fontWeight: 600, display: 'flex', alignItems: 'center', gap: space.sm },
   waitingList: { margin: 0, paddingInlineStart: space.xl, display: 'grid', gap: space.xxs, fontSize: text.md },
-  msg: {
+  // an event's mark in the gutter, where a message has its sender's face
+  mark: {
     display: 'grid',
-    gap: space.xxs,
-    maxWidth: { default: '78%', [media.phone]: '100%' },
-    paddingBlock: space.md,
-    paddingInline: space.lg,
+    placeItems: 'center',
+    width: 28,
+    height: 28,
     borderRadius: radius.sm,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line,
-    backgroundColor: colors.panel,
+    backgroundColor: colors.sunk,
+    color: colors.muted,
   },
-  theirs: { justifySelf: 'start' },
-  ours: { justifySelf: 'end', backgroundColor: colors.raised },
-  // between the owner and the companion: never seen by the colleague
-  private: { justifySelf: 'end', backgroundColor: colors.sunk, borderStyle: 'dashed', borderColor: colors.line2 },
-  head: { display: 'flex', alignItems: 'center', gap: space.sm, flexWrap: 'wrap', fontSize: text.sm, color: colors.muted },
-  from: { fontWeight: 600, color: colors.fg },
-  text: { overflowWrap: 'anywhere', fontSize: text.md },
+  from: { fontWeight: 700 },
+  to: { color: colors.muted, fontSize: text.md },
+  what: { fontWeight: 600, overflowWrap: 'anywhere', fontSize: text.md },
   note: { fontSize: text.sm, color: colors.muted, overflowWrap: 'anywhere' },
-  // a decision or a change (approval, login, edit, poll change): a line across, its state on the right
-  event: {
-    minWidth: 0,
-    paddingBlock: space.sm,
-    paddingInline: space.md,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line,
+  more: { display: 'grid', gap: space.xs, minWidth: 0, overflowWrap: 'anywhere', fontSize: text.md },
+  // the answer to the row's question, under it: its word in the tone it ended in, and when
+  decision: {
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: space.sm,
+    marginTop: space.xxs,
+    paddingBlock: space.xxs,
+    paddingInlineStart: space.md,
+    borderLeftWidth: 2,
+    borderLeftStyle: 'solid',
     fontSize: text.md,
   },
-  // icon, what it is (wrapping, never clipped), its state and time; the state wraps under on a narrow screen
-  eventHead: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: space.sm, minWidth: 0, flexGrow: 1 },
-  eventTitle: { flexGrow: 1, flexBasis: '12rem', minWidth: 0, overflowWrap: 'anywhere', textAlign: 'start' },
-  eventIcon: { color: colors.muted, display: 'inline-flex' },
-  eventMore: { display: 'grid', gap: space.xs, minWidth: 0, overflowWrap: 'anywhere', paddingInlineStart: space.xl },
-  // the decision: tinted in its tone so it reads at a glance
-  decidedok: { backgroundColor: colors.okSoft, borderColor: 'transparent', fontWeight: 600 },
-  decidedbad: { backgroundColor: colors.badSoft, borderColor: 'transparent', fontWeight: 600 },
-  decidedwarn: { backgroundColor: colors.warnSoft, borderColor: 'transparent', fontWeight: 600 },
-  decidedidle: { backgroundColor: colors.raised, borderColor: 'transparent', fontWeight: 600 },
-  decidedinfo: { backgroundColor: colors.raised, borderColor: 'transparent', fontWeight: 600 },
+  verdict: { fontWeight: 600 },
+  when: { color: colors.faint, fontSize: text.sm, fontVariantNumeric: 'tabular-nums' },
+  ok: { borderLeftColor: colors.okLine, color: colors.ok },
+  bad: { borderLeftColor: colors.badLine, color: colors.bad },
+  warn: { borderLeftColor: colors.warnLine, color: colors.warn },
+  info: { borderLeftColor: colors.infoLine, color: colors.info },
+  idle: { borderLeftColor: colors.line2, color: colors.muted },
   tag: {
-    fontFamily: font.mono,
     fontSize: text.xxs,
     paddingInline: space.xs,
     borderRadius: radius.xs,
@@ -116,7 +116,7 @@ const styles = stylex.create({
     color: colors.muted,
   },
   foot: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
-  route: { display: 'flex', alignItems: 'center', gap: space.xs, color: colors.faint, fontSize: text.sm, minWidth: 0 },
+  route: { display: 'inline-flex', alignItems: 'center', gap: space.xs, color: colors.faint, fontSize: text.sm, minWidth: 0 },
   links: { display: 'flex', justifyContent: 'flex-end', gap: space.sm, flexWrap: 'wrap', marginInlineStart: 'auto' },
 });
 
@@ -124,48 +124,35 @@ const lastAt = (t: Task) => t.items.at(-1)?.at ?? t.startedAt;
 
 const firstAsk = (t: Task) => t.items.find((i) => i.kind === 'in' && !i.private)?.text ?? t.title;
 
-/** The item's state, with how it got there on hover; nothing for a message that simply went out. `asked`: the row for
- * the moment it was asked, before it was decided (the decision has its own row, at its own time). */
-function State({ it, asked }: { it: CaseItem; asked?: boolean }) {
-  if ((it.kind === 'message' || it.kind === 'final') && it.state === 'sent') return null;
-  if (it.kind === 'in') return null;
-  const [label, tone] = asked ? (['Asked you', 'idle'] as const) : ITEM_PILL[it.state];
-  return (
-    <span title={itemHistory(it)}>
-      <Pill tone={tone} dot={!asked && it.state === 'awaiting_owner'}>
-        {label}
-      </Pill>
-    </span>
-  );
+/** A state word, with how the item got there a tap away ("received 9:58 AM → needs you 9:58 AM → …"). */
+function State({ it, children }: { it: CaseItem; children: ReactNode }) {
+  return <Peek tip={itemHistory(it)}>{children}</Peek>;
 }
 
 // states that are an answer to what was asked (an approval's yes or no, a send that went out or was refused...)
 const DECIDED: ItemState[] = ['approved', 'rejected', 'sent', 'applied', 'refused', 'replaced', 'withdrawn', 'failed', 'lost'];
 
 /** When the item was decided, if it was after it was asked: the time of its last state change. */
-export function decidedAt(it: CaseItem): number | null {
+function decidedAt(it: CaseItem): number | null {
   const last = it.history.at(-1);
   return last && DECIDED.includes(it.state) && last[1] > it.at + 1 ? last[1] : null;
 }
 
-// how a decision reads in the timeline, by the state it ended in
+// how a decision reads, by the state it ended in
 const VERDICT: Partial<Record<ItemState, string>> = { approved: 'You approved', rejected: 'You declined' };
 
-/** The decision itself, at the time it was made, tinted in its tone: "You approved: Deploy Client Pulse…". */
-function Decided({ it }: { it: CaseItem }) {
-  const d = DECISION[it.kind] ?? { icon: 'check', what: () => it.text || '' };
+const DECISION_ICON: Record<Tone, string> = { ok: 'check', bad: 'x', warn: 'alert', info: 'history', idle: 'history' };
+
+/** The answer to the row's question, attached under it: "You approved · 10:02 AM" (the weekday too on another day). */
+function Decision({ it, at, what }: { it: CaseItem; at: number; what: string }) {
   const [label, tone] = ITEM_PILL[it.state];
-  const what = d.what(it).replace(/^Approval: /, '');
-  const verdict = VERDICT[it.state] ?? label;
   return (
-    <div {...stylex.props(styles.event, styles[`decided${tone}`])} aria-label={`Decision: ${what}`}>
-      <span {...stylex.props(styles.eventHead)}>
-        <Icon name={tone === 'ok' ? 'check' : tone === 'bad' ? 'x' : 'history'} size={16} />
-        <span {...stylex.props(styles.eventTitle)}>
-          {verdict}: {what}
-        </span>
-        <When t={decidedAt(it) ?? it.at} />
-      </span>
+    <div {...stylex.props(styles.decision, styles[tone])} aria-label={`Decision: ${what}`}>
+      <Icon name={DECISION_ICON[tone]} size={14} />
+      <State it={it}>
+        <span {...stylex.props(styles.verdict)}>{VERDICT[it.state] ?? label}</span>
+      </State>
+      <span {...stylex.props(styles.when)}>{dayLabel(at) === dayLabel(it.at) ? timeOfDay(at) : clock(at)}</span>
     </div>
   );
 }
@@ -178,86 +165,87 @@ const DECISION: Record<string, { icon: string; what: (it: CaseItem) => string }>
   review: { icon: 'eye', what: (it) => `Sent to PR review: ${it.text || ''}` },
 };
 
-function Item({ it, who, me, asked }: { it: CaseItem; who: string; me: string; asked?: boolean }) {
-  const line = lineOf(it, who, me);
-  if (!line || it.state === 'silent') {
-    const d = DECISION[it.kind] ?? { icon: 'check', what: () => `Nothing to say: ${it.text || ''}` };
-    const head = (
-      <span {...stylex.props(styles.eventHead)}>
-        <span {...stylex.props(styles.eventIcon)}>
-          <Icon name={d.icon} size={14} />
-        </span>
-        <span {...stylex.props(styles.eventTitle)}>{d.what(it)}</span>
-        <Inline gap="sm">
-          <State it={it} asked={asked} />
-          <When t={it.at} />
-        </Inline>
-      </span>
-    );
-    // the details (what exactly would run, the agent's note) fold under the row, a tap away
+/** An item that is more than a plain message (an approval, a login, an edit, a refused or held message), as a timeline
+ * row: asked at its time, its state (or its decision, attached under it), its details a tap away. */
+function Item({ it, who, me }: { it: CaseItem; who: string; me: string }) {
+  const line = it.state === 'silent' ? null : lineOf(it, who, me);
+  const decided = decidedAt(it);
+  const [label, tone] = ITEM_PILL[it.state];
+  const state = decided === null && !(it.kind === 'in' || (it.state === 'sent' && line)) && (
+    <State it={it}>
+      <Pill tone={tone} dot={it.state === 'awaiting_owner'}>
+        {label}
+      </Pill>
+    </State>
+  );
+  const time = timeOfDay(it.at);
+  if (line) {
+    const files = it.attachments?.length
+      ? it.attachments.map((a) => (a.state === 'sent' ? a.name : `${a.name} ${a.state}${a.note ? ` (${a.note})` : ''}`))
+      : (it.files ?? []);
     return (
-      <div {...stylex.props(styles.event)} aria-label={d.what(it)}>
-        {it.details || it.note ? (
-          <Disclosure label={head}>
-            <div {...stylex.props(styles.eventMore)}>
-              {it.details && <Markdown text={it.details} />}
-              {it.note && <span {...stylex.props(styles.note)}>{it.note}</span>}
-            </div>
-          </Disclosure>
-        ) : (
-          head
+      <TimelineRow
+        gutter={<Avatar name={line.from} size={36} />}
+        time={time}
+        label={`${line.from} to ${line.to}`}
+        mark={line.side === 'theirs' ? undefined : line.side}
+      >
+        <RowHead>
+          <span {...stylex.props(styles.from)}>{line.from}</span>
+          <span {...stylex.props(styles.to)}>→ {line.to}</span>
+          {it.side && <RowTag>side answer</RowTag>}
+          {it.question && <RowTag>question</RowTag>}
+          {state}
+        </RowHead>
+        {it.text && (
+          <RowText>
+            <Markdown text={it.text} />
+          </RowText>
         )}
-      </div>
+        <RowFiles files={files} />
+        {it.note && it.state !== 'sent' && <span {...stylex.props(styles.note)}>{it.note}</span>}
+        {decided !== null && <Decision it={it} at={decided} what={it.text || line.to} />}
+      </TimelineRow>
     );
   }
-  const look = { theirs: styles.theirs, ours: styles.ours, private: styles.private }[line.side];
+  const d = DECISION[it.kind] ?? { icon: 'check', what: () => `Nothing to say: ${it.text || ''}` };
   return (
-    <article {...stylex.props(styles.msg, look)} aria-label={`${line.from} to ${line.to}`}>
-      <div {...stylex.props(styles.head)}>
-        <span {...stylex.props(styles.from)}>{line.from}</span>
-        <Icon name="arrow" size={12} />
-        <span>{line.to}</span>
-        {line.side === 'private' && <span {...stylex.props(styles.tag)}>private</span>}
-        {it.side && <span {...stylex.props(styles.tag)}>side answer</span>}
-        {it.question && <span {...stylex.props(styles.tag)}>question</span>}
-        <State it={it} />
-        <When t={it.at} />
-      </div>
-      {it.text && (
-        <div {...stylex.props(styles.text)}>
-          <Markdown text={it.text} />
-        </div>
+    <TimelineRow
+      gutter={
+        <span {...stylex.props(styles.mark)}>
+          <Icon name={d.icon} size={14} />
+        </span>
+      }
+      time={time}
+      label={d.what(it)}
+    >
+      <RowHead>
+        <span {...stylex.props(styles.what)}>{d.what(it)}</span>
+        {state}
+      </RowHead>
+      {/* what exactly would run, the agent's note: a tap away */}
+      {(it.details || it.note) && (
+        <Disclosure label="Details">
+          <div {...stylex.props(styles.more)}>
+            {it.details && <Markdown text={it.details} />}
+            {it.note && <span {...stylex.props(styles.note)}>{it.note}</span>}
+          </div>
+        </Disclosure>
       )}
-      {filesLine(it) && <span {...stylex.props(styles.note)}>Files: {filesLine(it)}</span>}
-      {it.note && it.state !== 'sent' && <span {...stylex.props(styles.note)}>{it.note}</span>}
-    </article>
+      {decided !== null && <Decision it={it} at={decided} what={d.what(it).replace(/^Approval: /, '')} />}
+    </TimelineRow>
   );
 }
 
-/** "a.xlsx · run.sh held (file type not allowed)": an outgoing message's files with any state but sent, or the names
- * of the files someone sent in. */
-function filesLine(it: CaseItem): string {
-  if (it.attachments?.length) {
-    return it.attachments
-      .map((a) => (a.state === 'sent' ? a.name : `${a.name} ${a.state}${a.note ? ` (${a.note})` : ''}`))
-      .join(' · ');
-  }
-  return it.files?.join(', ') ?? '';
-}
-
 function Waiting({ t }: { t: Task }) {
-  const app = useChatApp();
   const items = waitingOnYou(t);
   if (!items.length) return null;
   return (
     <div {...stylex.props(styles.waiting)}>
-      <div {...stylex.props(styles.waitingHead)}>
-        <span {...stylex.props(styles.waitingTitle)}>
-          <Icon name="alert" size={16} />
-          {plural(items.length, 'thing')} waiting on you
-        </span>
-        {t.caseLink && <LinkButton label={`Decide in ${app.name}`} icon={app.icon} to={t.caseLink} small />}
-      </div>
+      <span {...stylex.props(styles.waitingTitle)}>
+        <Icon name="alert" size={16} />
+        {items.length === 1 ? 'One thing needs you' : `${items.length} things need you`}
+      </span>
       <ul {...stylex.props(styles.waitingList)}>
         {items.map((it) => (
           <li key={it.seq}>{it.kind === 'approval' ? it.action : `${it.label ? `To ${it.label}: ` : ''}${it.text}`}</li>
@@ -277,6 +265,16 @@ function CaseRow({ t, me }: { t: Case; me: string }) {
   // their picture and where it happened, from the saved thread when there is one
   const theirLine = theirs(t).find((l) => l.who === who && l.avatar);
   const where = theirs(t)[0]?.where;
+  const lines = theirs(t).length ? theirs(t) : ledger.filter((l) => l.side === 'thread');
+  const talk = privateTalk(t).length ? privateTalk(t) : ledger.filter((l) => l.side === 'private');
+  const events = ledgerEvents(t, who, me).map((it) => ({
+    key: String(it.seq),
+    at: it.at,
+    node: <Item it={it} who={who} me={me} />,
+  }));
+  // one way to the chat app: your copy of the case (where you decide), else their thread
+  const link = t.caseLink || t.slack;
+  const shown = lines.length + talk.length + events.length > 0;
   return (
     <Expandable
       summary={
@@ -292,7 +290,7 @@ function CaseRow({ t, me }: { t: Case; me: string }) {
           </div>
           <div {...stylex.props(styles.side)}>
             <div {...stylex.props(styles.pills)}>
-              {waiting > 0 && t.phase !== 'waiting_owner' && <Pill tone="warn">{waiting} for you</Pill>}
+              {waiting > 0 && t.phase !== 'waiting_owner' && <Pill tone="warn">{waiting} need you</Pill>}
               {copying && (
                 <Pill tone="info" dot>
                   {copying}
@@ -302,7 +300,7 @@ function CaseRow({ t, me }: { t: Case; me: string }) {
                 {label}
               </Pill>
             </div>
-            <When t={lastAt(t)} />
+            <When t={lastAt(t)} plain />
           </div>
         </div>
       }
@@ -310,30 +308,16 @@ function CaseRow({ t, me }: { t: Case; me: string }) {
       <div {...stylex.props(styles.body)}>
         <CaseSummary t={t} me={me} />
         <Waiting t={t} />
-        <Conversation
-          t={t}
-          lines={theirs(t).length ? theirs(t) : ledger.filter((l) => l.side === 'thread')}
-          talk={privateTalk(t).length ? privateTalk(t) : ledger.filter((l) => l.side === 'private')}
-          events={ledgerEvents(t, who, me).flatMap((it) => {
-            // asked, then decided, each at its own time: a decision never shows before its question
-            const decided = decidedAt(it);
-            const asked = { key: String(it.seq), at: it.at, node: <Item it={it} who={who} me={me} asked={decided !== null} /> };
-            return decided === null ? [asked] : [asked, { key: `${String(it.seq)}d`, at: decided, node: <Decided it={it} /> }];
-          })}
-          me={me}
-        />
+        <Conversation t={t} lines={lines} talk={talk} events={events} me={me} link={link} />
         <div {...stylex.props(styles.foot)}>
           {t.route && (
-            <span {...stylex.props(styles.route)} title={t.route.why}>
+            <Peek tip={t.route.why} look={styles.route}>
               <Icon name="files" size={14} />
               {routeLine(t.route)}
-            </span>
+            </Peek>
           )}
           <div {...stylex.props(styles.links)}>
-            {t.caseLink && <LinkButton label={`Case in ${app.name}`} icon={app.icon} to={t.caseLink} small />}
-            {t.slack && (
-              <LinkButton label={t.party === 'errand' ? 'Your thread' : 'Their thread'} icon={app.icon} to={t.slack} small />
-            )}
+            {!shown && link && <LinkButton label={`Open in ${app.name}`} icon={app.icon} to={link} small />}
             {t.t3 && <LinkButton label="Open in T3" icon="chat" to={t.t3} small />}
           </div>
         </div>
@@ -343,7 +327,7 @@ function CaseRow({ t, me }: { t: Case; me: string }) {
 }
 
 /** Every conversation someone else has with the companion: what came in, what went out (and what became of it), your
- *  private exchange with the companion, and what waits on you. */
+ *  private exchange with the companion, and what needs you. */
 export function Cases({ name, counts, me }: { name: string; counts: CaseCounts; me: string }) {
   const [filter, setFilter] = useState<CaseFilter>(counts.you ? 'you' : 'all');
   const [count, setCount] = useState(PAGE);
@@ -399,7 +383,7 @@ export function Cases({ name, counts, me }: { name: string; counts: CaseCounts; 
             filter === 'all'
               ? `When a colleague messages ${me}, the conversation shows up here.`
               : filter === 'you'
-                ? 'Nothing waits on you.'
+                ? 'Nothing needs you.'
                 : 'No case is open.'
           }
           icon="chat"

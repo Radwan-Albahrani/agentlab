@@ -91,7 +91,15 @@ export const ConnectorGrid = ({ children }: { children: ReactNode }) => <div {..
 export function ConnectorTile({ agent, c }: { agent: string; c: Connector }) {
   const run = useAccountAct(agent);
   const f = c.flow;
-  const remove = () => run({ action: 'mcp-remove', p: c.key }, `${c.ready ? 'Sign out of' : 'Remove'} ${c.name} on ${agent}?`);
+  const remove = () =>
+    run(
+      { action: 'mcp-remove', p: c.key },
+      {
+        text: `${c.ready ? 'Sign out of' : 'Remove'} ${c.name} on ${agent}?`,
+        action: c.ready ? 'Sign out' : 'Remove',
+        danger: true,
+      },
+    );
   let state: ReactNode = null;
   let actions: ReactNode;
   if (!c.added) {

@@ -9,7 +9,8 @@ import {
   SheetContent,
   SheetTitle,
 } from 'liquid-glass-ui-sdk';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { Confirm } from '../lib/feedback';
 
 const WIDE = { width: 'min(1000px, calc(100vw - 32px))' };
 
@@ -64,10 +65,31 @@ function useMarkConfirm(text: string | null) {
   }, [text]);
 }
 
-/** Asks before an action: focus starts on Cancel, and only a person can confirm. */
-export function ConfirmDialog({ text, onAnswer }: { text: string | null; onAnswer: (ok: boolean) => void }) {
-  useMarkConfirm(text);
-  return <KitConfirm open={text !== null} title="Are you sure?" text={text} onAnswer={onAnswer} />;
+/** "Restart Scout? Running tasks …" as the title "Restart Scout?" and the rest as its text. */
+function question(text: string, action: string): [string, string] {
+  const end = text.indexOf('? ');
+  if (end >= 0) return [text.slice(0, end + 1), text.slice(end + 2)];
+  return text.endsWith('?') ? [text, ''] : [`${action}?`, text];
+}
+
+/** Asks before an action, titled by its question and confirmed by its own word (red when it removes or ends
+ * something): focus starts on Cancel, and only a person can confirm. */
+export function ConfirmDialog({ ask, onAnswer }: { ask: Confirm | null; onAnswer: (ok: boolean) => void }) {
+  useMarkConfirm(ask?.text ?? null);
+  // the last question stays on the dialog while it closes
+  const [shown, setShown] = useState(ask);
+  if (ask && ask !== shown) setShown(ask);
+  const [title, text] = shown ? question(shown.text, shown.action) : ['', ''];
+  return (
+    <KitConfirm
+      open={ask !== null}
+      title={title}
+      text={text || undefined}
+      confirmLabel={shown?.action}
+      destructive={shown?.danger}
+      onAnswer={onAnswer}
+    />
+  );
 }
 
 /** A glass sheet from the bottom edge (focus trap, Esc, outside press, swipe down), titled by `label`. */

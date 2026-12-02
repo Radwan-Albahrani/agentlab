@@ -46,8 +46,9 @@ const styles = stylex.create({
     letterSpacing: 0,
     color: colors.muted,
     fontWeight: 600,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
+    // the whole container name, wrapped: it is what tells two stacks' logs apart
+    minWidth: 0,
+    overflowWrap: 'anywhere',
   },
   dot: { width: 7, height: 7, flexShrink: 0, backgroundColor: colors.faint },
   dotOk: { backgroundColor: colors.ok },

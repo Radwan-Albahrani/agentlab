@@ -14,6 +14,7 @@ import { Empty, Loading, Section } from '../../ui/page';
 import { List, Row } from '../../ui/Row';
 import { Select } from '../../ui/Select';
 import { Text } from '../../ui/text';
+import { useChatApp } from './chatApp';
 
 const ANY = '*'; // a match part left out
 
@@ -126,7 +127,11 @@ function Rules({ d, r }: { d: Companion; r: Data }) {
                     small
                     variant="danger"
                     onClick={() =>
-                      act(url('rule-delete'), { id: rule.id }, { confirm: `Delete "${rule.note || sentence(rule)}"?` })
+                      act(
+                        url('rule-delete'),
+                        { id: rule.id },
+                        { confirm: { text: `Delete "${rule.note || sentence(rule)}"?`, action: 'Delete', danger: true } },
+                      )
                     }
                   />
                 </>
@@ -226,6 +231,7 @@ function ruleOf(x: Draft): Pick<Rule, 'match' | 'action' | 'note'> {
 /** A rule's when and then, one Select per part. */
 function RuleSheet({ d, r, rule, onClose }: { d: Companion; r: Data; rule: Rule | null; onClose: () => void }) {
   const act = useAct();
+  const app = useChatApp();
   const [x, setX] = useState(() => draftOf(rule, 'home'));
   const set = (k: keyof Draft) => (v: string) => {
     setX((old) => ({ ...old, [k]: v }));
@@ -280,15 +286,15 @@ function RuleSheet({ d, r, rule, onClose }: { d: Companion; r: Data; rule: Rule 
               { value: 'notify', label: 'Send its notices to' },
               { value: 'instructions', label: 'Run with extra instructions' },
               { value: 'approval', label: 'Every post waits for my approval' },
-              { value: 'post', label: 'Offer its result to a channel' },
+              { value: 'post', label: `Offer its result to a ${app.name} channel` },
             ]}
             onChange={set('do')}
           />
         </Field>
         {x.do === 'post' && (
-          <Field label="Channel">
+          <Field label={`${app.name} channel`}>
             <Select
-              label="Channel"
+              label={`${app.name} channel`}
               value={x.channel}
               options={(d.channels ?? []).filter((c) => c.member).map((c) => ({ value: c.id, label: channelName(d)(c.id) }))}
               onChange={set('channel')}

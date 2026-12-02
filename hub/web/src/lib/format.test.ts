@@ -1,9 +1,11 @@
 import {
   ago,
+  clock,
   containerLabel,
   dateLabel,
   dayLabel,
   duration,
+  exact,
   gb,
   gbFromMB,
   span,
@@ -11,32 +13,33 @@ import {
   timeOfDay,
   toneFor,
   versionLabel,
-  wallClock,
 } from './format';
 
 describe('format', () => {
   const now = 1_800_000_000;
 
-  it('says how long ago, briefly', () => {
+  it('says how long ago, briefly, then the clock and the date', () => {
     expect(ago(now - 10, now)).toBe('just now');
     expect(ago(now - 600, now)).toBe('10 min ago');
     expect(ago(now - 7200, now)).toBe('2 h ago');
     expect(ago(0, now)).toBe('');
-    expect(ago(now - 3 * 86400, now)).toMatch(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d\d:\d\d$/);
-    expect(ago(now - 30 * 86400, now)).toMatch(/^[A-Z][a-z]{2} \d\d$/);
+    expect(ago(now - 3 * 86400, now)).toBe(clock(now - 3 * 86400));
+    const old = new Date((now - 30 * 86400) * 1000);
+    expect(ago(now - 30 * 86400, now)).toBe(new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(old));
   });
 
-  it('formats durations and sizes', () => {
+  it('formats durations without zero padding, and sizes', () => {
     expect(duration(42)).toBe('42 s');
     expect(duration(600)).toBe('10 min');
-    expect(duration(3 * 3600 + 5 * 60)).toBe('3 h 05 m');
+    expect(duration(3 * 3600 + 5 * 60)).toBe('3 h 5 min');
+    expect(duration(2 * 3600)).toBe('2 h');
     expect(gb(2 ** 30 * 1.5)).toBe('1.5 GB');
     expect(gb(null)).toBe('0.0 GB');
   });
 
   it('says a longer stretch in weeks, days and hours', () => {
     expect(span(68 * 3600 + 9 * 60)).toBe('2 d 20 h');
-    expect(span(3 * 3600 + 49 * 60)).toBe('3 h 49 m');
+    expect(span(3 * 3600 + 49 * 60)).toBe('3 h 49 min');
     expect(span(9 * 86_400 + 5 * 3600)).toBe('1 w 2 d');
     expect(span(14 * 86_400)).toBe('2 w');
     expect(span(2 * 86_400)).toBe('2 d');
@@ -51,12 +54,15 @@ describe('format', () => {
     expect(toneFor(95)).toBe('bad');
   });
 
-  it('says times and dates as the screens used to inline them', () => {
+  it("says clock times in the reader's locale, without seconds", () => {
     const t = new Date(2026, 10, 16, 14, 5, 9).getTime() / 1000;
     const d = new Date(t * 1000);
-    expect(timeOfDay(t)).toBe(d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }));
-    expect(timeOfDay(t)).toBe('2:05 PM');
-    expect(wallClock(t)).toBe(d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    expect(timeOfDay(t)).toBe(new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(d));
+    expect(timeOfDay(t)).not.toMatch(/:09/);
+    const week = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    expect(clock(t)).toBe(week.format(d));
+    expect(exact(t)).toContain('2026');
+    expect(exact(t)).toContain(timeOfDay(t));
     expect(dateLabel(t)).toBe(d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }));
   });
 

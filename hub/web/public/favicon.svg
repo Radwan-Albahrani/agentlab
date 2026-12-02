@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>
+    .tile { fill: url(#fill); }
+    @media (prefers-color-scheme: dark) { .low { stop-color: #1f7ae0; } .high { stop-color: #6db6ff; } }
+  </style>
+  <defs>
+    <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
+      <stop class="high" offset="0" stop-color="#3d8eff"/>
+      <stop class="low" offset="1" stop-color="#0058b8"/>
+    </linearGradient>
+    <linearGradient id="lip" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".45"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect class="tile" x="2" y="2" width="60" height="60" rx="16"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#lip)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="15.5" fill="none" stroke="#fff" stroke-opacity=".35"/>
+  <g fill="#fff">
+    <rect x="15" y="15" width="15" height="15" rx="4.5"/>
+    <rect x="34" y="15" width="15" height="15" rx="4.5" fill-opacity=".72"/>
+    <rect x="15" y="34" width="15" height="15" rx="4.5" fill-opacity=".72"/>
+    <rect x="34" y="34" width="15" height="15" rx="4.5"/>
+  </g>
+</svg>

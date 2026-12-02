@@ -1,22 +1,23 @@
 import { createToaster, Toaster } from 'liquid-glass-ui-sdk';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { FeedbackContext } from '../lib/feedback';
+import { FeedbackContext, type Confirm } from '../lib/feedback';
 import { ConfirmDialog } from './Dialog';
 
 /** Toasts (the kit's glass capsules, at the top where Safari's own bar never covers them) and the one confirm. */
 export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [toaster] = useState(() => createToaster<string>());
-  const [ask, setAsk] = useState<{ text: string; resolve: (ok: boolean) => void } | null>(null);
+  const [ask, setAsk] = useState<(Confirm & { resolve: (ok: boolean) => void }) | null>(null);
   const toast = useCallback(
     (msg: string, bad = false) => {
-      toaster(msg, { type: bad ? 'error' : 'success', duration: bad ? 6000 : 3200 });
+      // an error stays until it is dismissed: on a phone it is easily gone before it is read
+      toaster(msg, { type: bad ? 'error' : 'success', duration: bad ? Infinity : 3200 });
     },
     [toaster],
   );
   const confirm = useCallback(
-    (text: string) =>
+    (text: string, how: Omit<Confirm, 'text'>) =>
       new Promise<boolean>((resolve) => {
-        setAsk({ text, resolve });
+        setAsk({ ...how, text, resolve });
       }),
     [],
   );
@@ -28,7 +29,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   return (
     <FeedbackContext.Provider value={value}>
       {children}
-      <ConfirmDialog text={ask?.text ?? null} onAnswer={answer} />
+      <ConfirmDialog ask={ask} onAnswer={answer} />
       {/* it drops its name while empty, and agents read results from the page itself */}
       <Toaster toaster={toaster} data-agent-hidden />
     </FeedbackContext.Provider>

@@ -1,4 +1,7 @@
-import { emojify } from 'node-emoji';
+import { EMOJI } from './emoji';
+
+/** :shortcodes: as emoji; one it doesn't know stays as typed. */
+export const emojify = (s: string) => s.replace(/:([a-z0-9_+-]+):/g, (code, name: string) => EMOJI[name] ?? code);
 
 // Slack's own markup (mrkdwn) next to Markdown: *bold* is Markdown's italic, ~strike~ its ~~strike~~, links are
 // <url|label>, and & < > arrive escaped. Code spans and blocks are left exactly as written.

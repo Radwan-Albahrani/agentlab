@@ -118,7 +118,7 @@ export function AgentCard({ a, linked = true }: { a: Data; linked?: boolean }) {
       <Badge name={a.name} />
       <div>
         <div {...stylex.props(styles.name)}>{a.name}</div>
-        <div {...stylex.props(styles.note)}>{a.online ? readiness(a) : 'Offline: starting or stopped'}</div>
+        <div {...stylex.props(styles.note)}>{a.online ? readiness(a) : 'Offline'}</div>
       </div>
       <span {...stylex.props(styles.open)}>
         {a.online ? linked && <Icon name="arrow" size={18} /> : <Pill tone="bad">Offline</Pill>}
@@ -150,7 +150,8 @@ function Details({ a, full }: { a: Data; full: boolean }) {
     : '';
   return (
     <div {...stylex.props(styles.body)}>
-      {full && a.links && <Launch agent={a.name} links={a.links} />}
+      {/* someone else's agent: its state, never its way in or a sign-in for it */}
+      {full && a.mine && a.links && <Launch agent={a.name} links={a.links} />}
       {full && r && (
         <Stack gap="xs">
           <Split>
@@ -195,6 +196,8 @@ function Details({ a, full }: { a: Data; full: boolean }) {
               actions={
                 x.signedIn ? (
                   <Pill tone="ok">Signed in</Pill>
+                ) : !a.mine ? (
+                  <Pill>Not signed in</Pill>
                 ) : (
                   <LinkButton
                     label={x.active ? 'Finish' : 'Sign in'}
@@ -218,7 +221,7 @@ function Details({ a, full }: { a: Data; full: boolean }) {
                 {c.name}
               </Pill>
             ) : (
-              <Chip key={c.key} warn={c.added} to={accounts}>
+              <Chip key={c.key} warn={c.added} to={a.mine ? accounts : undefined}>
                 {c.added ? `${c.name} · sign in` : `+ ${c.name}`}
               </Chip>
             ),

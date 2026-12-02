@@ -95,7 +95,7 @@ export function AskBox({ name, display, channels }: { name: string; display: str
     <Section
       title={`Tell ${nice}`}
       icon="send"
-      sub="Post or run a poll in a channel. Say it in plain words; the agent prepares it."
+      sub={`Post or run a poll in a ${app.name} channel. Say it in plain words; the agent prepares it.`}
     >
       <div {...stylex.props(styles.composer)}>
         <TextArea
@@ -111,11 +111,11 @@ export function AskBox({ name, display, channels }: { name: string; display: str
         />
         <div {...stylex.props(styles.foot)}>
           <Picker
-            label="Channel"
+            label={`${app.name} channel`}
             items={pickItems(channels, name)}
             value={channel}
             onChange={setChannel}
-            placeholder="Channel: or name it in your words"
+            placeholder={`${app.name} channel, or name it in your words`}
             empty="No channel by that name"
           />
           <span {...stylex.props(styles.review)}>

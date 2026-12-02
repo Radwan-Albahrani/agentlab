@@ -1,14 +1,14 @@
 import type { Action } from '../api/types';
 import { Button, LinkButton, type ButtonLook, type Variant } from './Button';
 import { useAct } from '../api/useAct';
-import { useFeedback } from '../lib/feedback';
+import { useFeedback, type Confirm } from '../lib/feedback';
 
 export function ActButton({
   url,
   body,
   confirm,
   ...look
-}: ButtonLook & { url: string; body?: Record<string, unknown>; confirm?: string | null }) {
+}: ButtonLook & { url: string; body?: Record<string, unknown>; confirm?: Confirm | null }) {
   const act = useAct();
   return <Button {...look} onClick={() => act(url, body, { confirm })} />;
 }
@@ -29,7 +29,7 @@ export function Actions({ actions }: { actions: Action[] }) {
             small
             url={a.url || ''}
             body={a.body}
-            confirm={a.confirm}
+            confirm={a.confirm ? { text: a.confirm, action: a.label } : null}
           />
         );
       })}

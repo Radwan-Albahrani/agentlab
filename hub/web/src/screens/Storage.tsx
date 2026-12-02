@@ -6,6 +6,7 @@ import { Screen } from '../app/Screen';
 import { ago, gb, pct, plural, toneFor } from '../lib/format';
 import { colors, font, media, motion, radius, space, text } from '../theme/tokens.stylex';
 import { ActButton } from '../ui/actions';
+import { Peek } from '../ui/Button';
 import { FeedSection } from '../ui/Feed';
 import { Icon } from '../ui/Icon';
 import { Tile, Tiles } from '../ui/layout';
@@ -413,7 +414,11 @@ function Cleanup({ events }: { events: Event[] }) {
           icon="broom"
           variant="primary"
           url="/api/storage/cleanup"
-          confirm="Clean up every agent now: Docker leftovers unused for a day, package caches, idle worktrees and stale scratch builds?"
+          confirm={{
+            text: 'Clean up every agent now? Docker leftovers unused for a day, package caches, idle worktrees and stale scratch builds go.',
+            action: 'Clean up',
+            danger: true,
+          }}
         />
       </div>
     </div>
@@ -427,9 +432,9 @@ function PersonTile({ p }: { p: PersonDisk }) {
     <Tile tone={!mounted(p) || tone === 'warn' ? 'warn' : tone === 'bad' ? 'bad' : undefined}>
       <div {...stylex.props(styles.person)}>
         <div {...stylex.props(styles.personHead)}>
-          <span {...stylex.props(styles.email)} title={p.email}>
+          <Peek tip={p.email} look={styles.email}>
             {p.email}
-          </span>
+          </Peek>
           <span {...stylex.props(styles.badges)}>
             {p.agents.map((a) => (
               <Badge key={a} name={a} size="xs" />
@@ -532,9 +537,9 @@ function ProfileBreakdown({ usage: x, share }: { usage: ProfileUsage; share: num
             <ul {...stylex.props(styles.rank)}>
               {x.biggest.map((i) => (
                 <li key={i.path} {...stylex.props(styles.rankRow)}>
-                  <span {...stylex.props(styles.rankPath)} title={i.path}>
+                  <Peek tip={i.path} look={styles.rankPath}>
                     {i.path}
-                  </span>
+                  </Peek>
                   <span {...stylex.props(styles.rankSize)}>{gb(i.bytes)}</span>
                   <span {...stylex.props(styles.rankTrack)}>
                     <i {...stylex.props(styles.rankFill(Number(pct(i.bytes, top).toFixed(1))))} />

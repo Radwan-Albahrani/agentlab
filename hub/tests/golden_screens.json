@@ -50,6 +50,7 @@
      "files": "https://agents.example.com/_agentlab/view/admin?next=/_agentlab/files/",
      "terminal": "https://agents.example.com/_agentlab/view/admin?next=/_agentlab/terminal/"
     },
+    "mine": true,
     "name": "admin",
     "onboarded": true,
     "online": true,
@@ -171,6 +172,7 @@
      "files": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/files/",
      "terminal": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/terminal/"
     },
+    "mine": false,
     "name": "lab",
     "onboarded": false,
     "online": true,
@@ -262,6 +264,7 @@
      "files": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/files/",
      "terminal": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/terminal/"
     },
+    "mine": false,
     "name": "sara",
     "onboarded": false,
     "online": true,
@@ -394,6 +397,7 @@
       "files": "https://agents.example.com/_agentlab/view/admin?next=/_agentlab/files/",
       "terminal": "https://agents.example.com/_agentlab/view/admin?next=/_agentlab/terminal/"
      },
+     "mine": true,
      "name": "admin",
      "onboarded": true,
      "online": true,
@@ -456,6 +460,7 @@
       "files": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/files/",
       "terminal": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/terminal/"
      },
+     "mine": false,
      "name": "sara",
      "onboarded": false,
      "online": true,
@@ -508,6 +513,7 @@
       "files": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/files/",
       "terminal": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/terminal/"
      },
+     "mine": false,
      "name": "lab",
      "onboarded": false,
      "online": true,
@@ -1711,6 +1717,7 @@
     "agentUp": null,
     "channels": 0,
     "connected": true,
+    "down": [],
     "people": 0,
     "workspace": ""
    },
@@ -1963,6 +1970,7 @@
     "agentUp": null,
     "channels": 2,
     "connected": true,
+    "down": [],
     "people": 1,
     "workspace": "example"
    },
@@ -2828,6 +2836,7 @@
        "waiting": 2
       }
      ],
+     "mine": true,
      "name": "admin",
      "up": true
     },
@@ -2840,11 +2849,13 @@
        "waiting": 0
       }
      ],
+     "mine": false,
      "name": "sara",
      "up": true
     },
     {
      "companions": [],
+     "mine": false,
      "name": "lab",
      "up": true
     }
@@ -3413,6 +3424,7 @@
      "files": "https://agents.example.com/_agentlab/view/admin?next=/_agentlab/files/",
      "terminal": "https://agents.example.com/_agentlab/view/admin?next=/_agentlab/terminal/"
     },
+    "mine": true,
     "name": "admin",
     "onboarded": true,
     "online": true,
@@ -3490,7 +3502,7 @@
     "size": 64424509440,
     "used": 22548578304
    },
-   "mine": false,
+   "mine": true,
    "owner": "admin@example.com",
    "up": true
   },
@@ -3534,6 +3546,7 @@
      "files": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/files/",
      "terminal": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/terminal/"
     },
+    "mine": true,
     "name": "lab",
     "onboarded": false,
     "online": true,
@@ -3571,7 +3584,7 @@
     "size": 64424509440,
     "used": 53687091200
    },
-   "mine": false,
+   "mine": true,
    "owner": "sara@example.com",
    "up": true
   },
@@ -3625,6 +3638,7 @@
      "files": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/files/",
      "terminal": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/terminal/"
     },
+    "mine": true,
     "name": "sara",
     "onboarded": false,
     "online": true,
@@ -3702,7 +3716,7 @@
     "size": 64424509440,
     "used": 53687091200
    },
-   "mine": false,
+   "mine": true,
    "owner": "sara@example.com",
    "up": true
   },
@@ -3757,6 +3771,7 @@
       "files": "https://agents.example.com/_agentlab/view/admin?next=/_agentlab/files/",
       "terminal": "https://agents.example.com/_agentlab/view/admin?next=/_agentlab/terminal/"
      },
+     "mine": true,
      "name": "admin",
      "onboarded": true,
      "online": true,
@@ -3819,6 +3834,7 @@
       "files": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/files/",
       "terminal": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/terminal/"
      },
+     "mine": true,
      "name": "sara",
      "onboarded": false,
      "online": true,
@@ -3871,6 +3887,7 @@
       "files": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/files/",
       "terminal": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/terminal/"
      },
+     "mine": true,
      "name": "lab",
      "onboarded": false,
      "online": true,
@@ -5076,6 +5093,7 @@
     "agentUp": null,
     "channels": 0,
     "connected": true,
+    "down": [],
     "people": 0,
     "workspace": ""
    },
@@ -5330,6 +5348,7 @@
     "agentUp": null,
     "channels": 2,
     "connected": true,
+    "down": [],
     "people": 1,
     "workspace": "example"
    },
@@ -6195,6 +6214,7 @@
        "waiting": 2
       }
      ],
+     "mine": true,
      "name": "admin",
      "up": true
     },
@@ -6207,11 +6227,13 @@
        "waiting": 0
       }
      ],
+     "mine": true,
      "name": "sara",
      "up": true
     },
     {
      "companions": [],
+     "mine": true,
      "name": "lab",
      "up": true
     }
@@ -6770,6 +6792,7 @@
      "files": "https://agents.example.com/_agentlab/view/admin?next=/_agentlab/files/",
      "terminal": "https://agents.example.com/_agentlab/view/admin?next=/_agentlab/terminal/"
     },
+    "mine": false,
     "name": "admin",
     "onboarded": true,
     "online": true,
@@ -6867,6 +6890,7 @@
      "files": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/files/",
      "terminal": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/terminal/"
     },
+    "mine": true,
     "name": "lab",
     "onboarded": false,
     "online": true,
@@ -6958,6 +6982,7 @@
      "files": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/files/",
      "terminal": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/terminal/"
     },
+    "mine": true,
     "name": "sara",
     "onboarded": false,
     "online": true,
@@ -7090,6 +7115,7 @@
       "files": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/files/",
       "terminal": "https://agents.example.com/_agentlab/view/sara?next=/_agentlab/terminal/"
      },
+     "mine": true,
      "name": "sara",
      "onboarded": false,
      "online": true,
@@ -7142,6 +7168,7 @@
       "files": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/files/",
       "terminal": "https://agents.example.com/_agentlab/view/lab?next=/_agentlab/terminal/"
      },
+     "mine": true,
      "name": "lab",
      "onboarded": false,
      "online": true,
@@ -7217,6 +7244,7 @@
     "agentUp": null,
     "channels": 0,
     "connected": true,
+    "down": [],
     "people": 0,
     "workspace": ""
    },
@@ -7246,11 +7274,13 @@
        "waiting": 0
       }
      ],
+     "mine": true,
      "name": "sara",
      "up": true
     },
     {
      "companions": [],
+     "mine": true,
      "name": "lab",
      "up": true
     }

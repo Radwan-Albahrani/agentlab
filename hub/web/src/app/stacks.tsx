@@ -1,10 +1,11 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ReactNode } from 'react';
 import type { Container, Stack } from '../api/types';
+import { useAct } from '../api/useAct';
 import { capitalize, plural } from '../lib/format';
+import { useRestart } from '../lib/restarting';
 import { hueTheme } from '../theme/hues';
 import { colors, font, radius, space, text } from '../theme/tokens.stylex';
-import { ActButton } from '../ui/actions';
 import { Button, LinkButton } from '../ui/Button';
 import { Card, DomainHead } from '../ui/Card';
 import { PulseDot } from '../ui/motion';
@@ -82,6 +83,7 @@ const styles = stylex.create({
     borderColor: colors.badLine,
   },
   healthIdle: { backgroundColor: colors.idleSoft, color: colors.muted, borderColor: colors.line2 },
+  healthInfo: { backgroundColor: colors.infoSoft, color: colors.info, borderColor: colors.infoLine },
   name: { fontFamily: font.display, fontWeight: 600, fontSize: text.body },
 });
 
@@ -132,8 +134,37 @@ export const StatusLight = ({ ok }: { ok: boolean }) => (
   </span>
 );
 
+const UNIT: Record<string, number> = {
+  second: 1,
+  minute: 60,
+  hour: 3600,
+  day: 86_400,
+  week: 604_800,
+  month: 2_592_000,
+  year: 31_536_000,
+};
+
+/** Docker's uptime ("up 5 seconds", "up about a minute", "up 2 hours") in seconds, roughly; Infinity when not up. */
+function upFor(c: Container): number {
+  const m = /^up (?:less than a second|(\d+|an?|about an?) (second|minute|hour|day|week|month|year))/.exec(readStatus(c).uptime);
+  if (!m) return Infinity;
+  if (!m[2]) return 0;
+  return (Number(m[1]) || 1) * (UNIT[m[2]] ?? 0);
+}
+
+// back once it answers its health check again with a later start than before
+const useContainerRestart = (c: Container) => useRestart(c.name, c.healthy && readStatus(c).health !== 'starting', -upFor(c));
+
+/** Its health word; while a restart asked for here runs, "restarting…", and "still down" when it isn't back in 90 s. */
 export function HealthTag({ c }: { c: Container }) {
   const { health } = readStatus(c);
+  const { state } = useContainerRestart(c);
+  if (state)
+    return (
+      <output {...stylex.props(styles.health, state === 'restarting' ? styles.healthInfo : styles.healthBad)}>
+        {state === 'restarting' ? 'restarting…' : 'still down'}
+      </output>
+    );
   const word = health || (c.healthy ? '' : c.state);
   if (!word) return null;
   return (
@@ -175,9 +206,11 @@ export function StackHead({
   );
 }
 
-/** Logs, and Restart (asks first) for anything but Coolify itself. */
+/** Logs, and Restart (asks first; its health tag then says how it goes) for anything but Coolify itself. */
 export function ContainerActions({ stack, c }: { stack: Stack; c: Container }) {
   const openLogs = useLogs();
+  const act = useAct();
+  const { state, begin } = useContainerRestart(c);
   const warn = `Restart ${c.service}? ${
     stack.role === 'agent' ? 'Running agent chats are interrupted (they can be continued).' : 'It is back in a few seconds.'
   }`;
@@ -187,12 +220,22 @@ export function ContainerActions({ stack, c }: { stack: Stack; c: Container }) {
         label="Logs"
         icon="log"
         small
+        variant={state === 'down' ? 'primary' : 'default'}
         onClick={() => {
           openLogs(c.name);
         }}
       />
       {stack.id !== 'coolify' && (
-        <ActButton label="Restart" icon="power" small url="/api/services/restart" body={{ name: c.name }} confirm={warn} />
+        <Button
+          label="Restart"
+          icon="power"
+          small
+          busy={state === 'restarting'}
+          onClick={async () => {
+            const ok = await act('/api/services/restart', { name: c.name }, { confirm: { text: warn, action: 'Restart' } });
+            if (ok) begin();
+          }}
+        />
       )}
     </>
   );

@@ -47,13 +47,13 @@ export const PHASE_PILL: Record<Phase, Pill> = {
 /** What became of an item (companion/bot/ledger.py), as a pill. */
 export const ITEM_PILL: Record<ItemState, Pill> = {
   received: ['Received', 'idle'],
-  awaiting_owner: ['Waiting for you', 'warn'],
+  awaiting_owner: ['Needs you', 'warn'],
   approved: ['Approved', 'ok'],
   sent: ['Sent', 'ok'],
   silent: ['Nothing to say', 'idle'],
   applied: ['Applied', 'ok'],
   refused: ['Refused', 'bad'],
-  rejected: ['Rejected by you', 'idle'],
+  rejected: ['Declined', 'idle'],
   replaced: ['Replaced', 'idle'],
   withdrawn: ['Withdrawn', 'idle'],
   failed: ['Failed', 'bad'],
@@ -61,7 +61,7 @@ export const ITEM_PILL: Record<ItemState, Pill> = {
   lost: ['Lost', 'bad'],
 };
 
-/** "received 9:58 AM → waiting for you → approved 10:02 AM": how an item got where it is. */
+/** "received 9:58 AM → needs you 9:58 AM → approved 10:02 AM": how an item got where it is. */
 export const itemHistory = (it: CaseItem) =>
   it.history.map(([s, at]) => `${ITEM_PILL[s][0].toLowerCase()} ${timeOfDay(at)}`).join(' → ');
 
@@ -354,10 +354,10 @@ export const chatApp = (app?: string): ChatApp => (app && app in CHAT_APPS ? CHA
 /** Where a channel stands (the hub derives it), as a pill. */
 export const CHANNEL_STATE: Record<ChannelState, Pill> = {
   needs_setup: ['To set up', 'warn'],
-  pairing: ['Waiting for you', 'warn'],
+  pairing: ['Needs you', 'warn'],
   connecting: ['Connecting…', 'info'],
   live: ['Live', 'ok'],
-  down: ['Down', 'bad'],
+  down: ['Offline', 'bad'],
   paused: ['Paused', 'idle'],
 };
 
@@ -367,8 +367,9 @@ const STATE_PILL: Record<string, [string, 'ok' | 'warn' | 'bad']> = {
   unconfigured: ['Not set up', 'warn'],
 };
 
-export function statePill(state: string, app?: string): [string, 'ok' | 'warn' | 'bad'] {
-  if (state === 'disconnected') return [`${chatApp(app).name} disconnected`, 'warn'];
+/** `down`: the app (or apps) it can't reach, named in "… disconnected". */
+export function statePill(state: string, down = 'Its chat app'): [string, 'ok' | 'warn' | 'bad'] {
+  if (state === 'disconnected') return [`${down} disconnected`, 'warn'];
   return STATE_PILL[state] ?? ['Unknown', 'bad'];
 }
 

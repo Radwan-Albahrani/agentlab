@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import type { AccountPool, AccountsPage, PoolAccount, PoolWindow } from '../../api/types';
+import type { Confirm } from '../../lib/feedback';
 import { span } from '../../lib/format';
 import { useNow } from '../../lib/useNow';
 import { colors, font, media, space, text } from '../../theme/tokens.stylex';
@@ -87,7 +88,7 @@ function Window({ w }: { w: PoolWindow }) {
 
 function AccountCard({ agent, a }: { agent: string; a: PoolAccount }) {
   const run = useAccountAct(agent);
-  const act = (action: string, confirm?: string) => run({ action, p: a.name }, confirm);
+  const act = (action: string, confirm?: Confirm) => run({ action, p: a.name }, confirm);
   let state;
   if (a.problem) state = <Pill tone="bad">Sign in again</Pill>;
   else if (a.disabled) state = <Pill>Paused</Pill>;
@@ -141,7 +142,9 @@ function AccountCard({ agent, a }: { agent: string; a: PoolAccount }) {
           label="Sign out"
           variant="quiet"
           small
-          onClick={() => act('pool-remove', `Sign ${a.name} out of ${agent}'s account pool?`)}
+          onClick={() =>
+            act('pool-remove', { text: `Sign ${a.name} out of ${agent}'s account pool?`, action: 'Sign out', danger: true })
+          }
         />
       </div>
     </article>

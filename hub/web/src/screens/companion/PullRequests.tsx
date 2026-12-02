@@ -8,7 +8,7 @@ import { ago, plural, thousands } from '../../lib/format';
 import { arrange, FILTERS, grouped, outdated, type PullFilter, type PullSort, SORTS } from '../../lib/pulls';
 import { usePages } from '../../lib/usePages';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
-import { Button, LinkButton } from '../../ui/Button';
+import { Button, LinkButton, Peek } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Segments } from '../../ui/controls';
 import { useAct } from '../../api/useAct';
@@ -329,13 +329,13 @@ function Batch({ items }: { items: Pull[] }) {
               <Sep />
             </>
           )}
-          <span {...stylex.props(styles.batchNow)} title={current?.title}>
-            {current
-              ? `now #${current.number} ${current.title}`
-              : paused.length
-                ? 'waiting for the usage limit to reset'
-                : 'waiting for a free slot'}
-          </span>
+          {current ? (
+            <Peek tip={current.title} look={styles.batchNow}>{`now #${current.number} ${current.title}`}</Peek>
+          ) : (
+            <span {...stylex.props(styles.batchNow)}>
+              {paused.length ? 'waiting for the usage limit to reset' : 'waiting for a free slot'}
+            </span>
+          )}
         </>
       )}
       <span {...stylex.props(styles.track)} aria-hidden="true">
@@ -493,7 +493,7 @@ function ReviewCell({ p, name }: { p: Pull; name: string }) {
         {r.status === 'waiting' ? (
           <span {...stylex.props(styles.status, styles.warn)}>
             <Icon name="alert" size={14} />
-            Waiting on you
+            Needs you
           </span>
         ) : (
           <span {...stylex.props(styles.status, styles.info)}>

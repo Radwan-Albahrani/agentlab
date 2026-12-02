@@ -146,22 +146,25 @@ describe('Dialog', () => {
 });
 
 describe('ConfirmDialog', () => {
-  it('starts on Cancel, answers each button, and leaves Continue to a person', async () => {
+  it('is titled by its question, starts on Cancel, answers each button, and leaves the action to a person', async () => {
     const user = userEvent.setup();
     const answers: boolean[] = [];
-    const { rerender } = render(<ConfirmDialog text="Restart the hub?" onAnswer={(ok) => answers.push(ok)} />);
+    const restart = { text: 'Restart the hub? Pages reconnect by themselves.', action: 'Restart' };
+    const { rerender } = render(<ConfirmDialog ask={restart} onAnswer={(ok) => answers.push(ok)} />);
     await settle();
-    const ask = screen.getByRole('alertdialog', { name: 'Are you sure?' });
-    expect(ask.textContent).toContain('Restart the hub?');
+    const ask = screen.getByRole('alertdialog', { name: 'Restart the hub?' });
+    expect(ask.textContent).toContain('Pages reconnect by themselves.');
     expect(document.activeElement).toBe(within(ask).getByRole('button', { name: 'Cancel' }));
-    expect(within(ask).getByRole('button', { name: 'Continue' }).getAttribute('data-agent-confirm')).toBe('Restart the hub?');
+    const confirm = within(ask).getByRole('button', { name: 'Restart' });
+    expect(confirm.getAttribute('data-agent-confirm')).toBe(restart.text);
     await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
     expect(answers).toEqual([false]);
-    rerender(<ConfirmDialog text={null} onAnswer={(ok) => answers.push(ok)} />);
+    rerender(<ConfirmDialog ask={null} onAnswer={(ok) => answers.push(ok)} />);
     await settle();
-    rerender(<ConfirmDialog text="Delete it?" onAnswer={(ok) => answers.push(ok)} />);
+    rerender(<ConfirmDialog ask={{ text: 'Delete it?', action: 'Delete', danger: true }} onAnswer={(ok) => answers.push(ok)} />);
     await settle();
-    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByRole('alertdialog', { name: 'Delete it?' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
     expect(answers).toEqual([false, true]);
   });
 });
@@ -748,12 +751,12 @@ describe('page and status pieces', () => {
     render(
       <MemoryRouter>
         <Tiles>
-          <Stat label="Need you" value="3" to="/approvals" tone="warn" />
+          <Stat label="Needs you" value="3" to="/approvals" tone="warn" />
           <Stat label="Agents" value="2" />
         </Tiles>
       </MemoryRouter>,
     );
-    const link = screen.getByRole('link', { name: /Need you/ });
+    const link = screen.getByRole('link', { name: /Needs you/ });
     expect(link.getAttribute('href')).toBe('/approvals');
     expect(screen.queryByRole('link', { name: /Agents/ })).toBeNull();
   });
@@ -809,6 +812,6 @@ describe('page and status pieces', () => {
     const people = ['Ali', 'Sara', 'Heba', 'Omar', 'Lina', 'Nour', 'Zaid'].map((name) => ({ name }));
     render(<Faces people={people} />);
     expect(screen.getByText('+2')).toBeTruthy();
-    expect(screen.getByTitle(people.map((p) => p.name).join(', '))).toBeTruthy();
+    expect(screen.getByRole('button', { name: people.map((p) => p.name).join(', ') })).toBeTruthy();
   });
 });

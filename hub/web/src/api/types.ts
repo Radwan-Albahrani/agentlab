@@ -25,7 +25,12 @@ export interface Event {
 
 export interface Nav {
   attention: number;
-  agents: { name: string; up: boolean; companions: { name: string; display: string; live: boolean; waiting: number }[] }[];
+  agents: {
+    name: string;
+    up: boolean;
+    mine: boolean; // the viewer's own: false when an admin sees someone else's
+    companions: { name: string; display: string; live: boolean; waiting: number }[];
+  }[];
   colors?: Record<string, string>;
   allAgents: boolean;
   system: { key: string; path: string; label: string; count?: number; note?: string }[];
@@ -116,6 +121,7 @@ export interface Account {
 export interface AgentCard {
   name: string;
   online: boolean;
+  mine?: boolean; // the viewer's own (absent while it is offline)
   onboarded?: boolean;
   accounts?: Account[];
   connectors?: { key: string; name: string; added: boolean; signedIn: boolean }[];
@@ -439,7 +445,8 @@ export interface Decision {
 
 /** Whether the companion is reaching its chat app and the agent. */
 export interface CompanionHealth {
-  connected?: boolean;
+  connected?: boolean; // to all its chat apps
+  down: string[]; // the chat apps it can't reach (each app's own state: apps[].state)
   workspace: string;
   channels: number;
   people: number;
@@ -542,6 +549,7 @@ export interface Companion {
   problem: string;
   profile: string;
   state: CompanionState;
+  mine: boolean; // the viewer's own: false when an admin checks on someone else's (status and counts only)
   needsYou: number; // its tasks and requests waiting on you: the menu's count for it
   since?: number;
   seen?: number;
@@ -640,6 +648,7 @@ export interface CompanionSecrets {
     about: string;
     how: string;
     set: boolean;
+    required: boolean; // secrets-map.json's flag: an optional one left unset stops nothing
     modified: number | null;
     group: ChatAppId | 'github' | 'notes'; // what it connects the companion to: a chat app, GitHub, notes
   }[];

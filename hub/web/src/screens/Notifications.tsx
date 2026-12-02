@@ -240,7 +240,11 @@ function NotificationsView({ d }: { d: Data }) {
                   small
                   variant="quiet"
                   url="/api/notify/unlink"
-                  confirm="Unlink this iPhone? Nothing is sent until you link one again."
+                  confirm={{
+                    text: 'Unlink this iPhone? Nothing is sent until you link one again.',
+                    action: 'Unlink',
+                    danger: true,
+                  }}
                 />
               </div>
             </Setting>

@@ -290,7 +290,7 @@ function FileRow({ s, i }: { s: ConfigRow; i: number }) {
             <div {...stylex.props(styles.path)}>{composePath(s.id)}</div>
           </div>
           <span {...stylex.props(styles.when)}>
-            <When t={s.modified} />
+            <When t={s.modified} plain />
           </span>
           <span {...stylex.props(styles.chevron)}>
             <Icon name="arrow" size={17} />
@@ -381,7 +381,7 @@ function Viewer({ d }: { d: ConfigFile }) {
       : 'Only services whose definition changed are recreated.';
 
   const deploy = async () => {
-    if (await confirm(`Deploy ${d.id}? ${warn}`)) await act('/api/config/deploy', { id: d.id });
+    if (await confirm(`Deploy ${d.id}? ${warn}`, { action: 'Deploy' })) await act('/api/config/deploy', { id: d.id });
   };
 
   const lines = d.text.replace(/\n$/, '').split('\n');

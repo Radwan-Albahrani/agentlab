@@ -48,10 +48,10 @@ describe('companion Channels', () => {
       app({ state: 'down', detail: 'refused', since: Date.now() / 1000 - 600 }),
       app({ id: 'telegram', name: 'Telegram', state: 'pairing', link: 'https://t.me/leafy_bot' }),
     ]);
-    expect(within(card('Slack')).getByText('Down')).toBeTruthy();
-    expect(within(card('Slack')).getByText('Down, lost 10 min ago: refused')).toBeTruthy();
+    expect(within(card('Slack')).getByText('Offline')).toBeTruthy();
+    expect(within(card('Slack')).getByText('Offline, lost 10 min ago: refused')).toBeTruthy();
     expect(within(card('Slack')).getByRole('button', { name: 'Restart' })).toBeTruthy();
-    expect(within(card('Telegram')).getByText('Waiting for you')).toBeTruthy();
+    expect(within(card('Telegram')).getByText('Needs you')).toBeTruthy();
     expect(within(card('Telegram')).getByRole('img', { name: 'Telegram link to Leafy' })).toBeTruthy();
     expect(within(card('Telegram')).getByRole('link', { name: 'Open the bot' }).getAttribute('href')).toBe(
       'https://t.me/leafy_bot',
@@ -111,7 +111,7 @@ describe('companion Channels', () => {
     mocks.asked.length = 0;
     show([app({ home: true }), whatsapp({ detail: 'not linked' })]);
     const wa = card('WhatsApp');
-    expect(within(wa).getByText('Waiting for you')).toBeTruthy();
+    expect(within(wa).getByText('Needs you')).toBeTruthy();
     expect(within(wa).queryByRole('img')).toBeNull();
     mocks.link = { state: 'qr', qr: 'data:image/png;base64,AA', expires: Date.now() / 1000 + 50 };
     await userEvent.click(within(wa).getByRole('button', { name: 'Show a QR code' }));

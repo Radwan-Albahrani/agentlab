@@ -35,7 +35,7 @@ export function VersionsDialog({ name, onClose }: { name: string | null; onClose
                 small
                 url="/api/secrets/restore"
                 body={{ name, version: v }}
-                confirm={`Restore ${name} to this version?`}
+                confirm={{ text: `Restore ${name} to this version?`, action: 'Restore' }}
               />
             }
           />

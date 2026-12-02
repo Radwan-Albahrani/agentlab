@@ -11,6 +11,7 @@ import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
 import { Empty, Section } from '../../ui/page';
 import { Pager } from '../../ui/Pager';
+import { DayRule } from '../../ui/text';
 import { useChatApp } from './chatApp';
 
 const PAGE = 15;
@@ -18,14 +19,7 @@ const PAGE = 15;
 const ICON = { person: 'chat', github: 'github' } as const; // a channel shows its chat app's icon
 
 const styles = stylex.create({
-  day: {
-    paddingBlock: space.sm,
-    paddingInline: { default: space.xxl, [media.phone]: space.lg },
-    backgroundColor: colors.sunk,
-    color: colors.muted,
-    fontSize: text.sm,
-    fontWeight: 500,
-  },
+  day: { paddingTop: space.xs, paddingInline: { default: space.xxl, [media.phone]: space.lg } },
   // one line each: where it went, what it was, when
   row: {
     display: 'grid',
@@ -55,12 +49,12 @@ const styles = stylex.create({
     gridRowEnd: 'to',
     gridRowStart: 'to',
     fontWeight: 600,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
+    minWidth: 0,
+    overflowWrap: 'anywhere',
     color: colors.fg,
   },
   toLink: { color: { default: colors.fg, ':hover': colors.accent } },
+  // what it was and its note, over two lines at most; the whole message folds open under the row
   what: {
     gridColumnEnd: 'what',
     gridColumnStart: 'what',
@@ -68,12 +62,12 @@ const styles = stylex.create({
     gridRowStart: 'what',
     minWidth: 0,
     overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
+    overflowWrap: 'anywhere',
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
   },
   note: { color: colors.muted },
-  // a failure keeps its reason in view, over two lines if it needs them
-  wrap: { whiteSpace: 'normal', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' },
   when: {
     gridColumnEnd: 'when',
     gridColumnStart: 'when',
@@ -124,7 +118,7 @@ function Row({ e }: { e: Event }) {
   const app = useChatApp();
   const failed = e.ok === false;
   return (
-    <div {...stylex.props(styles.row)} title={[d.to, d.what, d.note].filter(Boolean).join(' · ')}>
+    <div {...stylex.props(styles.row)}>
       <span {...stylex.props(styles.icon, failed && styles.bad)}>
         <Icon name={failed ? 'alert' : d.where === 'channel' ? app.icon : ICON[d.where]} size={16} />
       </span>
@@ -135,7 +129,7 @@ function Row({ e }: { e: Event }) {
       ) : (
         <span {...stylex.props(styles.to)}>{d.to}</span>
       )}
-      <span {...stylex.props(styles.what, failed && styles.wrap)}>
+      <span {...stylex.props(styles.what)}>
         {failed ? <span {...stylex.props(styles.bad)}>Not sent: {d.what}</span> : d.what}
         {d.note && <span {...stylex.props(styles.note, failed && styles.bad)}> · {d.note}</span>}
       </span>
@@ -149,8 +143,11 @@ export function Delivered({ events: all }: { events: Event[] }) {
   const [to, setTo] = useState<SentTo>('all');
   const events = to === 'all' ? all : all.filter((e) => sentTo(e) === to);
   const pages = usePages(events, PAGE);
+  const app = useChatApp();
   const options = SENT_FILTERS.map((f) => ({
     ...f,
+    // "Channels" is the hub's word for chat apps; the app's own channels are named for it
+    label: f.value === 'channel' ? `In ${app.name} channels` : f.label,
     count: f.value === 'all' ? all.length : all.filter((e) => sentTo(e) === f.value).length,
   }));
   const days: [string, Event[]][] = [];
@@ -184,7 +181,9 @@ export function Delivered({ events: all }: { events: Event[] }) {
         {events.length ? (
           days.map(([label, list]) => (
             <section key={label} aria-label={label}>
-              <div {...stylex.props(styles.day)}>{label}</div>
+              <div {...stylex.props(styles.day)}>
+                <DayRule>{label}</DayRule>
+              </div>
               {list.map((e, i) => (
                 <Item key={`${e.at}-${i}`} e={e} />
               ))}

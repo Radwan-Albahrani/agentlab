@@ -91,7 +91,8 @@ export function CompanionSecrets({ name, display }: { name: string; display: str
 
 /** One connection's secrets: folded while all are set (nothing to do), open while one is missing. */
 function SecretGroup({ title, items, name, display }: { title: string; items: Secret[]; name: string; display: string }) {
-  const missing = items.filter((s) => !s.set).length;
+  // only a required one left unset is missing: an optional one is a choice
+  const missing = items.filter((s) => !s.set && s.required).length;
   const [open, setOpen] = useState(missing > 0);
   return (
     <Section
@@ -99,7 +100,7 @@ function SecretGroup({ title, items, name, display }: { title: string; items: Se
       right={
         <>
           <Pill tone={missing ? 'warn' : 'ok'} dot={!missing}>
-            {missing ? `${missing} missing` : 'All set'}
+            {missing ? `${missing} to set` : 'All set'}
           </Pill>
           <Button
             label={open ? 'Hide' : `Show ${items.length}`}
@@ -124,8 +125,9 @@ function SecretGroup({ title, items, name, display }: { title: string; items: Se
 export function SecretList({ name, display, items: given }: { name: string; display: string; items: Secret[] }) {
   const act = useAct();
   const [open, setOpen] = useState<string | null>(null);
-  // the missing ones first: they are what stops the companion
-  const items = [...given].sort((a, b) => Number(a.set) - Number(b.set));
+  // the missing ones first: they are what stops the companion; the optional unset ones after them
+  const rank = (s: Secret) => (s.set ? 2 : s.required ? 0 : 1);
+  const items = [...given].sort((a, b) => rank(a) - rank(b));
   // its group says what it's for: "Leafy · Slack bot token" reads "Slack bot token"
   const short = (label: string) => {
     const prefix = [`${display} · `, 'Companion · '].find((p) => label.startsWith(p));
@@ -137,8 +139,7 @@ export function SecretList({ name, display, items: given }: { name: string; disp
         <Appear key={s.file} i={i}>
           <div {...stylex.props(open === s.file && styles.open)}>
             <Row
-              accent={s.set ? undefined : 'warn'}
-              lead={<IconBox icon={s.set ? 'key' : 'alert'} tone={s.set ? 'idle' : 'warn'} />}
+              lead={<IconBox icon={s.set || !s.required ? 'key' : 'alert'} tone={s.set || !s.required ? 'idle' : 'warn'} />}
               title={short(s.label) || s.file}
               detail={s.about}
               meta={
@@ -150,10 +151,12 @@ export function SecretList({ name, display, items: given }: { name: string; disp
               }
               actions={
                 <>
-                  <Pill tone={s.set ? 'ok' : 'warn'}>{s.set ? 'Set' : 'Not set'}</Pill>
+                  <Pill tone={s.set ? 'ok' : s.required ? 'warn' : 'idle'}>
+                    {s.set ? 'Set' : s.required ? 'Not set' : 'Optional'}
+                  </Pill>
                   <Button
                     label={s.set ? 'Replace' : 'Set'}
-                    variant={s.set ? 'quiet' : 'primary'}
+                    variant={s.set ? 'quiet' : s.required ? 'primary' : 'default'}
                     small
                     onClick={() => {
                       setOpen(open === s.file ? null : s.file);
@@ -170,7 +173,15 @@ export function SecretList({ name, display, items: given }: { name: string; disp
                   placeholder={s.file}
                   button="Save"
                   onSubmit={async (value) => {
-                    if (await act(`/api/companions/${name}/secret`, { file: s.file, value })) setOpen(null);
+                    // a companion secret keeps no versions: replacing one loses the old value
+                    const confirm = s.set
+                      ? {
+                          text: `Replace ${short(s.label) || s.file}? ${display} restarts with the new one, and the old one is not kept.`,
+                          action: 'Replace',
+                          danger: true,
+                        }
+                      : null;
+                    if (await act(`/api/companions/${name}/secret`, { file: s.file, value }, { confirm })) setOpen(null);
                   }}
                 />
               </CardBody>
