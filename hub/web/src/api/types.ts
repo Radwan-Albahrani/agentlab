@@ -21,13 +21,29 @@ export interface Event {
   to?: string | null;
   ok?: boolean;
   source?: string;
+  group?: ActivityFilter; // what it is about, on the feed (hub/screens.py _group)
 }
+
+export type ActivityFilter = 'all' | 'storage' | 'companions' | 'agents' | 'deploys' | 'failed';
+
+/** A page of the whole feed (GET /api/activity) under one filter, with every filter's count. */
+export interface ActivityPage {
+  events: Event[];
+  total: number;
+  page: number;
+  counts: Record<ActivityFilter, number>;
+}
+
+/** An agent's one state (hub/domains.py agent_state): online is its container up AND the agent answering; starting
+ * for a while after its container (re)starts; not answering when up but silent; offline when nothing runs. */
+export type AgentOnline = 'online' | 'starting' | 'not answering' | 'offline';
 
 export interface Nav {
   attention: number;
   agents: {
     name: string;
-    up: boolean;
+    up: boolean; // its container runs (state says whether the agent answers)
+    state: AgentOnline;
     mine: boolean; // the viewer's own: false when an admin sees someone else's
     companions: { name: string; display: string; live: boolean; waiting: number }[];
   }[];
@@ -52,6 +68,7 @@ export interface Stack {
   profile: string | null;
   role: string | null;
   containers: Container[];
+  state?: AgentOnline; // an agent's own stack: whether the agent itself answers
 }
 
 export interface Pool {
@@ -78,13 +95,14 @@ export interface NeedItem {
 
 export interface Overview {
   tiles?: {
-    agents: { online: number; total: number; link: boolean };
+    agents: { online: number; total: number; link: boolean; off?: { name: string; state: AgentOnline }[] };
     companions?: { live: number; total: number; waiting: number; link: string; apps?: string[]; appIds?: ChatAppId[] };
     disk?: Pool | null;
     diskLabel?: string;
     memory?: { usedMB: number; poolMB: number };
   };
   needs?: NeedItem[];
+  snoozed?: Record<string, number>; // inbox rows you put off: row key -> until (epoch s)
   activity?: Event[];
   stacks?: { at?: number; rows: Stack[] };
   reviews?: ReviewSummary[];
@@ -127,7 +145,8 @@ export interface Account {
 
 export interface AgentCard {
   name: string;
-  online: boolean;
+  online: boolean; // it answered: its details are here
+  state?: AgentOnline;
   mine?: boolean; // the viewer's own (absent while it is offline)
   onboarded?: boolean;
   accounts?: Account[];

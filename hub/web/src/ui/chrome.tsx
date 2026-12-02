@@ -30,6 +30,7 @@ import { Link } from 'react-router';
 import { colors, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
 import { menuItems, type MenuEntry } from './Menu';
+import { SwipeRows } from './Swipe';
 
 // The hub's frame, drawn by the liquid-glass-ui kit: on a phone a bar of glass circles over a large title that
 // collapses as you scroll, on a wide screen a floating glass sidebar and toolbar. Content stays solid underneath.
@@ -288,6 +289,7 @@ interface LinkRow {
   icon: ReactNode;
   tile?: boolean | 'warn' | 'bad'; // the icon on a coloured tile, as Settings draws its pages; toned when it is wrong
   end?: ReactNode;
+  swipe?: () => void; // a swipe left on the row: a touch shortcut, offered elsewhere too
 }
 
 const TILE = { warn: colors.warn, bad: colors.bad };
@@ -303,7 +305,7 @@ function rowElement(r: LinkRow) {
 
 /** The kit's grouped list of whole-row links, each ending in a chevron: a section's way into its pages. */
 export function LinkList({ label, rows }: { label: string; rows: LinkRow[] }) {
-  return (
+  const list = (
     <List aria-label={label}>
       {rows.map((r, i) => (
         <Row
@@ -324,4 +326,6 @@ export function LinkList({ label, rows }: { label: string; rows: LinkRow[] }) {
       ))}
     </List>
   );
+  if (!rows.some((r) => r.swipe)) return list;
+  return <SwipeRows onSwipe={(i) => rows[i]?.swipe?.()}>{list}</SwipeRows>;
 }

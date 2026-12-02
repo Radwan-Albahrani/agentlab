@@ -6,6 +6,7 @@ import { Reviews } from '../app/Reviews';
 import { Screen } from '../app/Screen';
 import { WATCHER_PENDING } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
+import { ONLINE } from '../lib/agentState';
 import { CHAT_APPS } from '../lib/companion';
 import { gb, gbFromMB, pct, plural } from '../lib/format';
 import { hueTheme } from '../theme/hues';
@@ -50,9 +51,11 @@ const styles = stylex.create({
   nested: { paddingInlineStart: 34 },
   dim: { color: colors.muted },
   downList: { color: colors.bad },
+  warnWord: { color: colors.warn },
   cells: { display: 'flex', gap: 3, alignItems: 'center' },
   cell: { width: 10, height: 14, backgroundColor: colors.ok },
   cellBad: { backgroundColor: colors.bad },
+  cellWarn: { backgroundColor: colors.warn },
   foot: {
     paddingBlock: space.sm,
     paddingInline: space.xxl,
@@ -65,7 +68,7 @@ const styles = stylex.create({
 });
 
 /** Chats an agent is working on: the owner's and those started in the background, one number. */
-export const working = (agents: NowAgent[] | undefined) => agents?.reduce((n, a) => n + a.running + a.background, 0) ?? 0;
+const working = (agents: NowAgent[] | undefined) => agents?.reduce((n, a) => n + a.running + a.background, 0) ?? 0;
 
 /** How everything is doing: the dashboard behind Home's one Status row. */
 export function Status() {
@@ -81,6 +84,7 @@ export function Status() {
 function Strip({ t, agents }: { t: NonNullable<Data['tiles']>; agents?: NowAgent[] }) {
   const busy = working(agents);
   const busyAgents = agents?.filter((a) => a.running + a.background > 0).length ?? 0;
+  const off = t.agents.off ?? [];
   return (
     <Tiles>
       <Stat
@@ -93,9 +97,9 @@ function Strip({ t, agents }: { t: NonNullable<Data['tiles']>; agents?: NowAgent
         label="Agents online"
         value={t.agents.online}
         of={`/${t.agents.total}`}
-        sub={t.agents.online === t.agents.total ? 'all online' : `${t.agents.total - t.agents.online} offline`}
-        tone={t.agents.online === t.agents.total ? 'ok' : 'bad'}
-        to={t.agents.link ? '/agents' : null}
+        sub={off.length ? off.map((a) => `${ONLINE[a.state].label.toLowerCase()}: ${a.name}`).join(' · ') : 'all online'}
+        tone={off.some((a) => ONLINE[a.state].tone === 'bad') ? 'bad' : off.length ? 'warn' : 'ok'}
+        to={off.length === 1 && off[0] ? `/agents/${off[0].name}` : t.agents.link ? '/agents' : null}
       />
       {t.companions && (
         <Stat
@@ -176,11 +180,22 @@ function Health({ stacks }: { stacks: NonNullable<Data['stacks']> }) {
                     {bad.length > 0 && (
                       <span {...stylex.props(styles.downList)}> · down: {bad.map((c) => c.service).join(', ')}</span>
                     )}
+                    {/* containers up is not the agent answering: its own state beside them */}
+                    {!bad.length && s.state && s.state !== 'online' && (
+                      <span {...stylex.props(styles.warnWord)}> · {ONLINE[s.state].label.toLowerCase()}</span>
+                    )}
                   </span>
                   {/* the squares only draw what the row and the section's line say in words */}
                   <span {...stylex.props(styles.cells)} aria-hidden>
                     {s.containers.map((c) => (
-                      <i key={c.name} {...stylex.props(styles.cell, !c.healthy && styles.cellBad)} />
+                      <i
+                        key={c.name}
+                        {...stylex.props(
+                          styles.cell,
+                          !!s.state && s.state !== 'online' && styles.cellWarn,
+                          !c.healthy && styles.cellBad,
+                        )}
+                      />
                     ))}
                   </span>
                 </div>

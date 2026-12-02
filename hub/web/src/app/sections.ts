@@ -50,12 +50,15 @@ export function parentOf(pathname: string): { to: string; label: string } | null
   return { to: SECTION_ROOT[section], label: LABEL[section] };
 }
 
-/** The sections with what waits in each: needs you counts the hub's one number, companions their asks. */
+/** The sections with what waits in each: needs you counts the hub's one number, agents the ones not there, companions
+ * their asks. */
 export function sections(menu: Menu): Section[] {
   const companions = menu.agents.filter((i) => 'companionOf' in i.mark).reduce((n, i) => n + (i.count ?? 0), 0);
+  // agents: those offline or not answering (one starting is on its way)
+  const down = menu.agents.filter((i) => i.state === 'offline' || i.state === 'not answering').length;
   const count: Record<SectionKey, number | undefined> = {
     needs: menu.main[0]?.count,
-    agents: undefined,
+    agents: down || undefined,
     companions,
     system: undefined,
   };

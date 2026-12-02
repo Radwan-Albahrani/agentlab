@@ -12,6 +12,7 @@ import notify
 import scope
 import screens
 import store
+from notify import webpush
 from shapes import Json
 
 Groups = tuple[str, ...]  # the path's groups
@@ -142,6 +143,21 @@ def _whatsapp_card(m: Groups, q: Json, host: str) -> Json:
     return {'link': store.companions.whatsapp_card(m[0])}
 
 
+def _push(m: Groups, b: Json, host: str) -> str:
+    if m[0] == 'subscribe':
+        return webpush.subscribe(scope.current().email, b.get('subscription'))
+    return webpush.unsubscribe(scope.current().email, str(b.get('endpoint') or ''))
+
+
+def _activity(m: Groups, q: Json, host: str) -> Json:
+    """?show=all|storage|companions|agents|deploys|failed&page=0: a page of the feed and every filter's count."""
+    try:
+        page = int(q.get('page') or 0)
+    except ValueError:
+        page = 0
+    return screens.activity(str(q.get('show') or 'all'), page)
+
+
 def _logs(m: Groups, q: Json, host: str) -> Json:
     text, at = store.watch.logs(q.get('name', ''))
     return {'text': text, 'at': at}
@@ -151,6 +167,12 @@ GET: list[Route] = [
     (r'/api/nav', None, lambda m, q, host: screens.nav()),
     (r'/api/overview', None, lambda m, q, host: screens.overview()),
     (r'/api/now', None, lambda m, q, host: screens.now()),
+    (r'/api/activity', 'overview.activity', _activity),
+    (
+        r'/api/push',
+        'overview.needs',
+        lambda m, q, host: {'key': webpush.public_key(), 'devices': len(webpush.subscriptions(scope.current().email))},
+    ),
     (r'/api/search', None, lambda m, q, host: screens.search(q.get('q', ''))),
     (r'/api/agents', 'page.agents', lambda m, q, host: screens.agents(host)),
     (r'/api/agents/([\w-]+)', 'profile.{0}', lambda m, q, host: screens.agent(host, m[0])),
@@ -303,6 +325,14 @@ POST: list[Route] = [
     ),
     (r'/api/display/mode', 'display', lambda m, b, host: actions.display_mode(b)),
     (r'/api/display/presenting', 'display', lambda m, b, host: actions.presenting(b)),
+    # this browser's push subscription, the signed-in person's own
+    (r'/api/push/(subscribe|unsubscribe)', 'overview.needs', _push),
+    # a row of your own inbox, put off (or brought back): never an answer to it
+    (
+        r'/api/inbox/snooze',
+        'overview.needs',
+        lambda m, b, host: store.inbox.snooze(scope.current().email, str(b.get('key') or ''), b.get('until') or 0),
+    ),
 ]
 
 

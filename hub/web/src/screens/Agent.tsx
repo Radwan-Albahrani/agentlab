@@ -1,7 +1,8 @@
 import { useEffect, type ReactNode } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { useAgent, useDevices, useNowBoard, useNudges } from '../api/queries';
-import type { AgentPage, NowAgent } from '../api/types';
+import type { AgentPage } from '../api/types';
+import { agentState, ONLINE } from '../lib/agentState';
 import { Launch, readiness } from '../app/AgentCard';
 import { NowBoard } from '../app/NowBoard';
 import { Screen } from '../app/Screen';
@@ -20,6 +21,7 @@ import { Icon } from '../ui/Icon';
 import { Stack } from '../ui/layout';
 import { Callout, Empty, Hero, Section } from '../ui/page';
 import { Ring } from '../ui/Ring';
+import { StateLine } from '../ui/StateLine';
 import { Badge, CompanionAvatar, Count, Pill, type Tone } from '../ui/status';
 
 export function Agent() {
@@ -63,7 +65,7 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
     );
   return (
     <>
-      <Head name={name} d={d} live={live} />
+      <Head name={name} d={d} />
       {own && d.agent.onboarded === false && (
         <Callout
           tone="info"
@@ -75,7 +77,7 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
         </Callout>
       )}
       {live && (
-        <Section title="Right now" sub="counts only, refreshed every few seconds">
+        <Section title="Right now" sub={<StateLine {...agentState(live)} />}>
           <NowBoard agents={[live]} linked={false} />
         </Section>
       )}
@@ -85,16 +87,18 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
   );
 }
 
-/** The agent, how it is ("● Ready · 1 working") and, for its owner, the ways into it. */
-function Head({ name, d, live }: { name: string; d: AgentPage; live?: NowAgent }) {
-  const [state, tone]: [string, Tone] = !d.up
-    ? ['Offline', 'bad']
-    : !d.agent.online
-      ? ['Not answering', 'warn']
-      : d.agent.onboarded === false
-        ? ['Setting up', 'warn']
-        : ['Ready', 'ok'];
-  const working = live ? live.running + live.background : 0;
+/** The agent, how it is ("● Ready"; what it is doing is Right now's state line) and, for its owner, the ways into it. */
+function Head({ name, d }: { name: string; d: AgentPage }) {
+  const off = d.agent.state && d.agent.state !== 'online' ? ONLINE[d.agent.state] : null;
+  const [state, tone]: [string, Tone] = off
+    ? [off.label, off.tone]
+    : !d.up
+      ? ['Offline', 'bad']
+      : !d.agent.online
+        ? ['Not answering', 'warn']
+        : d.agent.onboarded === false
+          ? ['Setting up', 'warn']
+          : ['Ready', 'ok'];
   return (
     <Hero
       profile={name}
@@ -105,8 +109,6 @@ function Head({ name, d, live }: { name: string; d: AgentPage; live?: NowAgent }
           <Pill tone={tone} dot>
             {state}
           </Pill>
-          {live && ` · ${working} working`}
-          {!!live?.waiting && ` · ${live.waiting} need you`}
           {d.owner && !d.mine ? ` · ${d.owner}` : ''}
         </>
       }

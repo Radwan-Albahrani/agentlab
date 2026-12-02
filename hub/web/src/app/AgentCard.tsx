@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { Link } from 'react-router';
 import type { AgentCard as Data } from '../api/types';
+import { ONLINE } from '../lib/agentState';
 import { capitalize, gbFromMB, pct } from '../lib/format';
 import { hueTheme } from '../theme/hues';
 import { colors, font, radius, space, text } from '../theme/tokens.stylex';
@@ -70,15 +71,19 @@ export function Launch({ agent, links, pair }: { agent: string; links: NonNullab
 
 /** An agent at a glance; its header opens the agent's page. */
 export function AgentCard({ a }: { a: Data }) {
+  // the hub's one state: a card is fine only when the agent answers
+  const off = ONLINE[a.state ?? (a.online ? 'online' : 'offline')];
   return (
     <div {...stylex.props(hueTheme(a.name), styles.card, !a.online && styles.off)}>
       <Link to={`/agents/${a.name}`} {...stylex.props(styles.head)}>
         <Badge name={a.name} />
         <div>
           <div {...stylex.props(styles.name)}>{a.name}</div>
-          <div {...stylex.props(styles.note)}>{a.online ? readiness(a) : 'Offline'}</div>
+          <div {...stylex.props(styles.note)}>{a.online ? readiness(a) : off.label}</div>
         </div>
-        <span {...stylex.props(styles.open)}>{a.online ? <Icon name="arrow" size={18} /> : <Pill tone="bad">Offline</Pill>}</span>
+        <span {...stylex.props(styles.open)}>
+          {a.online ? <Icon name="arrow" size={18} /> : <Pill tone={off.tone}>{off.label}</Pill>}
+        </span>
       </Link>
       {a.online && <Details a={a} />}
     </div>

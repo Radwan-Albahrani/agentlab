@@ -14,7 +14,8 @@ import {
   taskWho,
   WAITING,
 } from '../../lib/companion';
-import { ago, capitalize, duration, plural } from '../../lib/format';
+import { lastMove, taskState, taskStep } from '../../lib/agentState';
+import { ago, capitalize, plural } from '../../lib/format';
 import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
@@ -22,11 +23,12 @@ import { LinkButton, Peek } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Icon } from '../../ui/Icon';
 import { HScroll, Inline } from '../../ui/layout';
-import { Appear, Blink, LiveLine } from '../../ui/motion';
+import { Appear, LiveLine } from '../../ui/motion';
 import { Segments } from '../../ui/controls';
 import { Empty, Loading, Section, type SectionViews } from '../../ui/page';
 import { Pager } from '../../ui/Pager';
 import { IconBox, List, Row } from '../../ui/Row';
+import { StateLine } from '../../ui/StateLine';
 import { Pill } from '../../ui/status';
 import { Table, Td, Th, Tr } from '../../ui/Table';
 import { When } from '../../ui/When';
@@ -50,8 +52,7 @@ const styles = stylex.create({
   live: {
     position: 'relative',
     display: 'grid',
-    // on a phone the title takes the row and the timer and links drop under it
-    gridTemplateColumns: { default: '32px minmax(0, 1fr) auto auto', [media.phone]: '32px minmax(0, 1fr) auto' },
+    gridTemplateColumns: '32px minmax(0, 1fr) auto',
     gap: space.md,
     alignItems: 'center',
     paddingBlock: space.md,
@@ -63,7 +64,7 @@ const styles = stylex.create({
     transitionProperty: 'background-color',
     transitionDuration: '140ms',
   },
-  liveBody: { minWidth: 0, gridColumn: { default: null, [media.phone]: '2 / -1' } },
+  liveBody: { display: 'grid', gap: space.xxxs, minWidth: 0 },
   liveTitle: {
     fontWeight: 500,
     color: 'inherit',
@@ -84,27 +85,6 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
     whiteSpace: { default: 'nowrap', [media.phone]: 'normal' },
     overflowWrap: 'anywhere',
-  },
-  liveTime: { gridColumn: { default: null, [media.phone]: '2' }, justifySelf: 'start' },
-  timer: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.xs,
-    fontFamily: font.mono,
-    fontSize: text.md,
-    fontWeight: 500,
-    color: colors.info,
-    fontVariantNumeric: 'tabular-nums',
-    whiteSpace: 'nowrap',
-  },
-  // paused by a usage limit: a calm amber note instead of the ticking timer
-  paused: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.xs,
-    fontSize: text.sm,
-    color: colors.warn,
-    whiteSpace: 'nowrap',
   },
   links: { display: 'flex', gap: space.xxs },
   title: { fontWeight: 500, overflowWrap: 'anywhere' },
@@ -173,8 +153,8 @@ export function WaitingTasks({ tasks, shown }: { tasks: Task[]; shown?: Set<stri
   );
 }
 
-/** What runs this second, each with a ticking stopwatch and a dashed line running under it; paused ones say when
- * they resume. */
+/** What runs this second, each with its state line (the step, how long, a quiet spell) and a dashed line running
+ * under it while it works. */
 export function WorkingTasks({ tasks, name, pinned }: { tasks: Task[]; name: string; pinned?: { base: string } }) {
   const now = useNow(1000);
   const app = useChatApp();
@@ -213,26 +193,8 @@ export function WorkingTasks({ tasks, name, pinned }: { tasks: Task[]; name: str
                     <div {...stylex.props(styles.liveMeta)}>
                       {t.poll ? slackPlain(t.outcome) : `${capitalize(t.kind)} · ${taskWho(t)}`}
                     </div>
+                    <StateLine state={taskState(t)} step={taskStep(t, now)} since={t.startedAt} moved={lastMove(t)} now={now} />
                   </div>
-                  {t.status === 'waiting' ? (
-                    <span {...stylex.props(styles.paused, styles.liveTime)}>
-                      <Icon name="alert" size={14} />
-                      Waiting on you
-                    </span>
-                  ) : t.status === 'paused' ? (
-                    <Peek
-                      tip="Stopped by the usage limit; T3 picks it up again on its own"
-                      look={[styles.paused, styles.liveTime]}
-                    >
-                      <Icon name="clock" size={14} />
-                      Paused · {resumesLabel(t.resumesAt, now)}
-                    </Peek>
-                  ) : (
-                    <span {...stylex.props(styles.timer, styles.liveTime)}>
-                      {t.startedAt ? `running ${duration(now - t.startedAt)}` : 'running'}
-                      <Blink />
-                    </span>
-                  )}
                   <span {...stylex.props(styles.links)}>
                     <TaskLinks t={t} compact />
                   </span>

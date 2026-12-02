@@ -579,6 +579,7 @@ test('a restart the hub took shows as restarting on its container (intercepted)'
 
 test('a phone says so when the hub stops answering @phone', async ({ page }) => {
   await guard(page);
+  await page.route(/\/api\/events$/, (route) => route.abort()); // no live stream: the pages poll
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await settled(page);
@@ -990,11 +991,21 @@ test('needs you: one inbox across companions, what keeps a colleague waiting fir
   await expect(rows.nth(1)).toContainText('For Sara · Scout');
   await expect(rows.nth(2)).toContainText('Omar asks');
   // people by their chat app picture (Omar has one), else their initial (Sara)
-  await expect(rows.nth(2).locator('img')).toHaveAttribute('src', /^data:image/);
+  await expect(rows.nth(2).locator('img')).toHaveAttribute('src', /^data:image\/svg/);
   await expect(rows.nth(1).locator('img')).toHaveCount(0);
   await expect(inbox.getByRole('link', { name: /Draft the release notes/ })).toHaveAttribute('href', '/agents/admin/scout#work');
-  // how everything is doing: one row below, the dashboard a tap away
-  await expect(page.getByRole('link', { name: /^Status/ })).toHaveAttribute('href', '/status');
+  // how everything is doing: a row below (one "All good" line when nothing is wrong), the dashboard a tap away
+  const status = page.getByRole('link', { name: /^(All good|\d+ things? not right)/ });
+  await expect(status).toHaveAttribute('href', '/status');
+  // recent activity under it, failures and storage first, the whole feed a tap away
+  const recent = page.locator('section', { has: page.getByRole('heading', { name: 'Recent' }) });
+  await expect(recent).toContainText('Nightly cleanup');
+  await recent.getByRole('link', { name: 'All activity' }).click();
+  await expect(page).toHaveURL(/\/activity$/);
+  await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
+  await expect(page.getByText('agentlab-core deployed')).toBeVisible();
+  await page.goto('/');
+  await settled(page);
   await inbox.getByRole('button', { name: 'Post this?' }).click();
   const sheet = dialog(page);
   await expect(sheet).toContainText('Nothing is posted in your name without your OK.');
@@ -1037,7 +1048,7 @@ test('decision sheet: Change it… sends one line back to the companion (interce
   await settled(page);
   await page.getByRole('region', { name: 'Needs you' }).getByRole('button', { name: 'Omar asks' }).click();
   await expect(dialog(page)).toContainText('Omar asked');
-  await expect(dialog(page).locator('img')).toHaveAttribute('src', /^data:image/); // his picture by "Who"
+  await expect(dialog(page).locator('img')).toHaveAttribute('src', /^data:image\/svg/); // his picture by "Who"
   await expect(dialog(page).getByRole('button', { name: 'Change it…' })).toHaveCount(0); // a companion says where it takes one
   await page.goto('/?decision=scout%2Fitem%7Ct2%7C4');
   await dialog(page).getByRole('button', { name: 'Change it…' }).click();
@@ -1045,6 +1056,150 @@ test('decision sheet: Change it… sends one line back to the companion (interce
   await dialog(page).getByRole('button', { name: 'Send' }).click();
   await expect.poll(() => asked).toEqual([{ what: 'change', body: { id: 'item|t2|4', text: 'Say 09:40 UTC' } }]);
   await expect(dialog(page)).toHaveCount(0);
+});
+
+/** The overview as the hub sends it, changed by `edit` (a second request from Omar, a row put off). */
+async function overviewWith(page: Page, edit: (d: Record<string, unknown>) => void) {
+  await page.route(/\/api\/overview$/, async (route) => {
+    const res = await route.fetch();
+    const d = (await res.json()) as Record<string, unknown>;
+    edit(d);
+    await route.fulfill({ response: res, json: d });
+  });
+}
+
+type Need = { decisions?: { id: string; who: string; title: string }[] };
+
+test('later: a row put off waits under Later; a swipe left only ever snoozes (intercepted) @phone', async ({ page }) => {
+  await guard(page);
+  const asked: unknown[] = [];
+  await page.route(/\/api\/inbox\/snooze$/, (route) => {
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, message: 'Put off for later.' } });
+  });
+  const decided: unknown[] = [];
+  await page.route(/\/api\/companions\/scout\/decide$/, (route) => {
+    decided.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, message: 'x' } });
+  });
+  await page.goto('/');
+  await settled(page);
+  const inbox = page.getByRole('region', { name: 'Needs you' });
+  const row = inbox.getByRole('button', { name: 'Omar asks' });
+  const box = await row.boundingBox();
+  if (!box) throw new Error('no row');
+  const at = (x: number) => ({
+    pointerType: 'touch',
+    pointerId: 7,
+    isPrimary: true,
+    clientX: x,
+    clientY: box.y + box.height / 2,
+  });
+  await row.dispatchEvent('pointerdown', at(box.x + box.width - 20));
+  for (const x of [box.x + box.width - 60, box.x + box.width - 140, box.x + 40]) await row.dispatchEvent('pointermove', at(x));
+  await row.dispatchEvent('pointerup', at(box.x + 40));
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0]).toMatchObject({ key: 'scout/ask|C0REQ:7.1' });
+  expect(decided).toEqual([]); // never an answer
+  await expect(dialog(page)).toHaveCount(0); // the drag was no tap
+  // its sheet offers the same, by the clock
+  await row.click();
+  await dialog(page).getByRole('button', { name: 'Later: in 3 hours' }).click();
+  await expect.poll(() => asked.length).toBe(2);
+});
+
+test('later: a row put off sits under Later with when it comes back, and Back now returns it', async ({ page }) => {
+  await guard(page);
+  await overviewWith(page, (d) => {
+    d.snoozed = { 'scout/ask|C0REQ:7.1': Date.now() / 1000 + 3600 };
+  });
+  await page.goto('/');
+  await settled(page);
+  const inbox = page.getByRole('region', { name: 'Needs you' });
+  await inbox.getByText('Later · 1').click();
+  await expect(inbox.getByRole('button', { name: /Omar asks/ })).toContainText('back ');
+  await expect(inbox.getByRole('button', { name: /Post this\?/ })).toBeVisible();
+});
+
+test('approve all from one person: a confirm lists what goes, then each is approved with one Undo', async ({ page }) => {
+  await guard(page);
+  await overviewWith(page, (d) => {
+    const need = (d.needs as Need[]).find((n) => n.decisions?.some((x) => x.who === 'Omar'));
+    const omar = need?.decisions?.find((x) => x.who === 'Omar');
+    if (need?.decisions && omar) need.decisions.push({ ...omar, id: 'ask|C0REQ:7.2', title: 'Omar asks again' });
+  });
+  const asked = await decisions(page);
+  await page.goto('/?decision=scout%2Fask%7CC0REQ%3A7.1');
+  await settled(page);
+  await dialog(page).getByRole('button', { name: 'Approve all 2 from Omar…' }).click();
+  const confirm = dialog(page).getByRole('region', { name: 'Approve all 2 from Omar' });
+  await expect(confirm).toContainText('Omar asks again');
+  expect(asked).toEqual([]); // nothing before the confirm
+  await confirm.getByRole('button', { name: 'Approve all 2 from Omar' }).click();
+  await expect
+    .poll(() => asked.map((a) => a.body))
+    .toEqual([
+      { id: 'ask|C0REQ:7.1', approve: true },
+      { id: 'ask|C0REQ:7.2', approve: true },
+    ]);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => asked.filter((a) => a.what === 'undo').length).toBe(2);
+});
+
+test.describe('installable', () => {
+  test.use({ serviceWorkers: 'allow' });
+  test('a manifest from the favicon set, and a service worker that never caches what the hub says', async ({ page, request }) => {
+    await guard(page);
+    const manifest = (await (await request.get('/manifest.webmanifest')).json()) as { display: string; icons: { src: string }[] };
+    expect(manifest.display).toBe('standalone');
+    expect(manifest.icons.map((i) => i.src)).toEqual(['/favicon.svg', '/apple-touch-icon.png', '/favicon-32.png']);
+    const worker = await (await request.get('/sw.js')).text();
+    expect(worker).not.toContain('caches.'); // only an offline page, made on the spot
+    await page.goto('/notifications');
+    await settled(page);
+    await expect.poll(() => page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()))).toBe(true);
+    const here = page.locator('section', { has: page.getByRole('heading', { name: 'On this device' }) });
+    await expect(here.getByRole('switch', { name: 'Notify me here' })).toBeVisible();
+  });
+});
+
+test.describe('in an iPhone Safari tab', () => {
+  test.use({
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  });
+  test('notifications say they need the Home Screen, and offer no switch', async ({ page }) => {
+    await guard(page);
+    await page.goto('/notifications');
+    await settled(page);
+    const here = page.locator('section', { has: page.getByRole('heading', { name: 'On this device' }) });
+    await expect(here).toContainText('Add to Home Screen');
+    await expect(here.getByRole('switch')).toHaveCount(0);
+  });
+});
+
+test('live updates: a change notice from the hub refetches only the screen it names (intercepted)', async ({ page }) => {
+  await guard(page);
+  let release = () => {};
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
+  await page.route(/\/api\/events$/, async (route) => {
+    await held;
+    await route.fulfill({
+      headers: { 'Content-Type': 'text/event-stream' },
+      body: 'retry: 600000\n\ndata: {"changed":["overview"]}\n\n',
+    });
+  });
+  const asked: string[] = [];
+  page.on('request', (r) => asked.push(new URL(r.url()).pathname));
+  await page.goto('/');
+  await settled(page);
+  const count = (path: string) => asked.filter((p) => p === path).length;
+  const [overviews, navs] = [count('/api/overview'), count('/api/nav')];
+  release();
+  await expect.poll(() => count('/api/overview')).toBeGreaterThan(overviews);
+  expect(count('/api/nav')).toBe(navs); // the menu did not change: not asked again
 });
 
 test('sent: an old #sent link opens it under History, and DMs to people filter out', async ({ page }, info) => {

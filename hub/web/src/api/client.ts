@@ -49,6 +49,7 @@ export const api = {
   nav: () => get<T.Nav>('/api/nav'),
   overview: () => get<T.Overview>('/api/overview'),
   now: () => get<T.NowBoard>('/api/now'),
+  activity: (show: T.ActivityFilter, page: number) => get<T.ActivityPage>(`/api/activity?${q({ show, page: String(page) })}`),
   search: (q: string) => get<{ results: T.Found[] }>(`/api/search?q=${encodeURIComponent(q)}`),
   agents: () => get<T.Agents>('/api/agents'),
   agent: (name: string) => get<T.AgentPage>(`/api/agents/${name}`),

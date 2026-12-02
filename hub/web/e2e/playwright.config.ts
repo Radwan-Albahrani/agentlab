@@ -10,7 +10,8 @@ export default defineConfig({
   workers: 1,
   reporter: [['list']],
   outputDir: '/tmp/test-results',
-  use: { baseURL: process.env.BASE_URL || 'http://127.0.0.1:7189', screenshot: 'off' },
+  // the hub's service worker would take requests past page.route: only its own test lets it run
+  use: { baseURL: process.env.BASE_URL || 'http://127.0.0.1:7189', screenshot: 'off', serviceWorkers: 'block' },
   projects: [
     { name: 'dark', use: { ...desktop, colorScheme: 'dark' }, grepInvert: /@phone/ },
     { name: 'light', use: { ...desktop, colorScheme: 'light' }, grepInvert: /@phone/ },

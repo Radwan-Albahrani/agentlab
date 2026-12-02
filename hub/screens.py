@@ -1,8 +1,11 @@
 """Each screen's JSON; hidden or out-of-scope things are left out here, never sent to the browser."""
 
+import hashlib
+import json
 import os
 import re
 import time
+import urllib.parse
 from typing import Literal
 
 import cluster
@@ -40,9 +43,23 @@ def asking_chats() -> needs.Asking:
     return {p: (notify.live(p)['waiting'], chat_link(p)) for p in shown_profiles() if scope.current().owns(p)}
 
 
+def agent_states(sums: dict[str, Json | None]) -> dict[str, domains.AgentState]:
+    """Each agent's one state (domains.agent_state) from its containers and whether it answered (its summary)."""
+    items = store.watch.containers().get('items') or []
+    return {p: domains.agent_state(p, items, s is not None) for p, s in sums.items()}
+
+
+def _with_state(stack: Json, states: dict[str, domains.AgentState]) -> Json:
+    """An agent's own stack carries the agent's state: its containers up is not yet "fine"."""
+    if stack['role'] == 'agent' and stack['profile'] in states:
+        return stack | {'state': states[stack['profile']]}
+    return stack
+
+
 def nav() -> Json:
     items = store.watch.containers().get('items') or []
     profiles, comps = shown_profiles(), shown_companions()
+    states = agent_states(cluster.summaries(profiles))
     agents = []
     for p in profiles:
         up = any(domains.healthy(r) for r in items if r.get('stack') == f'{domains.AGENT_STACK}{p}')
@@ -57,7 +74,7 @@ def nav() -> Json:
             if c['profile'] == p
         ]
         # mine: the viewer's own agent (an admin sees others' too, without their insides)
-        agents.append({'name': p, 'up': up, 'companions': mine, 'mine': scope.current().owns(p)})
+        agents.append({'name': p, 'up': up, 'state': states[p], 'companions': mine, 'mine': scope.current().owns(p)})
     disk, _ = my_disk()
     system = []
     for key, path, label in (
@@ -78,6 +95,8 @@ def nav() -> Json:
         if key == 'storage' and disk:
             entry['note'] = f'{100 * disk["used"] / disk["size"]:.0f}%'
         system.append(entry)
+    if scope.shown('overview.activity'):
+        system.append({'key': 'activity', 'path': '/activity', 'label': 'Activity'})
     return {
         'attention': needs.count(comps, asking_chats()),
         'agents': agents,
@@ -90,14 +109,16 @@ def nav() -> Json:
 
 def overview() -> Json:
     sums = cluster.summaries(shown_profiles())
+    states = agent_states(sums)
     comps = shown_companions()
     out: Json = {}
     if scope.shown('overview.tiles'):
         tiles: Json = {
             'agents': {
-                'online': sum(1 for s in sums.values() if s),
+                'online': sum(1 for s in states.values() if s == 'online'),
                 'total': len(sums),
                 'link': scope.shown('page.agents'),
+                'off': [{'name': p, 'state': s} for p, s in states.items() if s != 'online'],  # named on the tile
             }
         }
         if comps:
@@ -122,22 +143,68 @@ def overview() -> Json:
         out['converts'] = converts()
     if scope.shown('overview.needs'):
         out['needs'] = needs.needs(sums, comps, asking_chats())
+        out['snoozed'] = store.inbox.snoozed(scope.current().email)  # the rows this person put off for later
     if scope.shown('overview.activity'):
-        activity: list[Json] = [
-            {**e, 'source': c['name']} for c in comps for e in c['events'][:40] if e.get('kind') != 'live'
-        ]
-        if scope.shown('page.services'):
-            activity += [dict(e, source='server') for e in store.watch.events(None, 40) if e.get('kind') != 'scan']
-        out['activity'] = sorted(activity, key=lambda e: e.get('at', 0), reverse=True)[:14]
+        out['activity'] = _activity(comps, 40)[:14]
     if scope.shown('companion.pulls'):
         out['reviews'] = [r for r in (review_summary(c) for c in comps) if r]
     if scope.shown('overview.stacks') and scope.shown('page.services'):
         groups = domains.by_stack()
         out['stacks'] = {
             'at': store.watch.containers().get('at'),
-            'rows': [domains.stack(sid, groups[sid]) for _, sids in domains.by_domain(list(groups)) for sid in sids],
+            'rows': [
+                _with_state(domains.stack(sid, groups[sid]), states)
+                for _, sids in domains.by_domain(list(groups))
+                for sid in sids
+            ],
         }
     return out
+
+
+# the Activity page's filters: the feed's kinds by what they are about (anything else is the agents')
+ACTIVITY_GROUPS = {
+    'storage': {'storage', 'alert', 'cleanup'},
+    'deploys': {'deploy', 'secret', 'restart'},
+}
+ACTIVITY_FILTERS = ('all', 'storage', 'companions', 'agents', 'deploys', 'failed')
+ACTIVITY_PAGE = 25
+
+
+def _group(e: Json) -> str:
+    if e['source'] != 'server' or e.get('kind') == 'companion':
+        return 'companions'
+    return next((g for g, kinds in ACTIVITY_GROUPS.items() if e.get('kind') in kinds), 'agents')
+
+
+def _activity(comps: list[Companion], each: int) -> list[Json]:
+    """The feed, newest first: the viewer's companions' events and, for an admin, the server's (storage, deploys,
+    secrets, restarts; never its rescans), at most `each` of every source, each with the filter it falls under."""
+    events: list[Json] = [
+        {**e, 'source': c['name']} for c in comps for e in c['events'][:each] if e.get('kind') != 'live'
+    ]
+    if scope.shown('page.services'):
+        events += [dict(e, source='server') for e in store.watch.events(None, each) if e.get('kind') != 'scan']
+    return sorted(({**e, 'group': _group(e)} for e in events), key=lambda e: e.get('at') or 0, reverse=True)
+
+
+def activity(show: str, page: int) -> Json:
+    """A page of the whole feed (25 to a page, counted from 0) under one filter, with every filter's count."""
+    events = _activity(shown_companions(), 200)
+    counts = {f: len(events) for f in ACTIVITY_FILTERS}
+    for f in ACTIVITY_FILTERS[1:]:
+        counts[f] = sum(1 for e in events if (e.get('ok') is False if f == 'failed' else e['group'] == f))
+    if show == 'failed':
+        events = [e for e in events if e.get('ok') is False]
+    elif show in ACTIVITY_FILTERS[1:]:
+        events = [e for e in events if e['group'] == show]
+    last = max(0, (len(events) - 1) // ACTIVITY_PAGE)
+    page = min(max(page, 0), last)
+    return {
+        'events': events[page * ACTIVITY_PAGE : (page + 1) * ACTIVITY_PAGE],
+        'total': len(events),
+        'page': page,
+        'counts': counts,
+    }
 
 
 SEARCH_EACH = 6  # results of each kind per companion
@@ -207,6 +274,54 @@ def now() -> Json:
         'agents': [{'name': p, 'chat': chat_link(p), **notify.live(p)} for p in mine],
         'at': time.time(),
     }
+
+
+def waiting_cases(person: str) -> dict[str, Json]:
+    """The decisions waiting on this person at their own companions, one per case (its task, else the decision
+    itself), as their phone's notification shows it: who waits and where, never the message; a tap opens it."""
+    scope.use(scope.of(person))
+    try:
+        out: dict[str, Json] = {}
+        for c in shown_companions():
+            if not scope.current().owns_companion(c['name']):
+                continue
+            for d in c['decisions']:
+                if d['state'] != 'waiting':
+                    continue
+                key = f'{c["name"]}/{d["id"]}'
+                out[f'{c["name"]}/{d["task"] or d["id"]}'] = {
+                    'title': f'{c["display"]} needs your OK',
+                    'body': f'{d["who"]} is waiting' if d['who'] else 'Open it to decide',
+                    'url': f'/?decision={urllib.parse.quote(key, safe="")}',
+                }
+        return out
+    finally:
+        scope.use(scope.ADMIN)
+
+
+def _print(value: object) -> str:
+    return hashlib.sha1(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def changes() -> dict[str, str]:
+    """A fingerprint of each live screen the viewer may have open (/api/events tells the page which changed, so it
+    refetches only those): the menu, the live board, Home (with the activity, the agents' states and cards), and
+    each of their companions' pages (its tasks, decisions and events; not its heartbeat's clock)."""
+    out = {
+        'nav': _print(nav()),
+        'now': _print(now()['agents']),
+        'overview': _print({k: v for k, v in overview().items() if k != 'stacks'} | {'stacks': _stacks_seen()}),
+    }
+    for c in shown_companions():
+        mine = scope.current().owns_companion(c['name'])
+        shown = {k: c[k] for k in ('state', 'apps', 'tasks', 'events', 'polls', 'pulls', 'asks')}
+        out[f'companion:{c["name"]}'] = _print(shown | {'decisions': c['decisions'] if mine else []})
+    return out
+
+
+def _stacks_seen() -> object:
+    """The containers as Health draws them (not when the watcher last looked)."""
+    return [(r['name'], r['state'], domains.healthy(r)) for r in store.watch.containers().get('items') or []]
 
 
 BUSY = ('queued', 'working', 'waiting', 'paused')  # paused: a usage limit T3 resumes from on its own
@@ -300,7 +415,8 @@ def agent_card(n: str, s: Json | None, comps: list[Companion]) -> Json:
 
 def agents(host: str) -> Json:
     sums, comps = cluster.summaries(shown_profiles()), shown_companions()
-    out: Json = {'agents': [agent_card(n, s, comps) for n, s in sums.items()]}
+    states = agent_states(sums)
+    out: Json = {'agents': [agent_card(n, s, comps) | {'state': states[n]} for n, s in sums.items()]}
     if scope.shown('agent.resources'):
         out['memory'] = {
             'usedMB': sum((s.get('resources') or {}).get('usedMB') or 0 for s in sums.values() if s),
@@ -311,12 +427,13 @@ def agents(host: str) -> Json:
 
 def agent(host: str, prof: str) -> Json:
     s, comps = cluster.summary(prof), shown_companions(prof)
+    states = agent_states({prof: s})
     groups = domains.by_stack()
     sids = sorted(
         (sid for sid in groups if domains.domain_of(sid)[0] == prof), key=lambda x: domains.domain_of(x)[1] != 'agent'
     )
     out: Json = {
-        'agent': agent_card(prof, s, comps),
+        'agent': agent_card(prof, s, comps) | {'state': states[prof]},
         'up': bool(sids) and all(domains.healthy(r) for sid in sids for r in groups[sid]),
         'companions': [
             {
@@ -333,7 +450,7 @@ def agent(host: str, prof: str) -> Json:
         ],
     }
     if scope.shown('agent.containers'):
-        out['containers'] = [domains.stack(sid, groups[sid]) for sid in sids]
+        out['containers'] = [_with_state(domains.stack(sid, groups[sid]), states) for sid in sids]
     out['disk'] = store.watch.people().get(cluster.owner(prof)) if cluster.storage_mode() == 'per-person' else None
     out['convert'] = next(iter(converts(prof)), None)
     out['owner'] = (cluster.agents().get(prof) or {}).get('owner', '')

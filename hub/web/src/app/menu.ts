@@ -1,4 +1,4 @@
-import type { Nav } from '../api/types';
+import type { AgentOnline, Nav } from '../api/types';
 
 type Mark = { icon: string } | { agent: string } | { companionOf: string };
 
@@ -10,6 +10,7 @@ export interface MenuItem {
   exact?: boolean;
   count?: number;
   dot?: boolean; // up / down
+  state?: AgentOnline; // an agent's: starting and not answering are neither
   note?: string;
 }
 
@@ -26,13 +27,22 @@ const SYSTEM_ICONS: Record<string, string> = {
   storage: 'disk',
   secrets: 'key',
   notifications: 'bell',
+  activity: 'history',
 };
 
 export function buildMenu(nav: Nav): Menu {
   const agents: MenuItem[] = [];
   if (nav.allAgents) agents.push({ to: '/agents', label: 'All agents', short: 'Agents', exact: true, mark: { icon: 'agents' } });
   for (const a of nav.agents) {
-    agents.push({ to: `/agents/${a.name}`, label: a.name, exact: true, mark: { agent: a.name }, dot: a.up });
+    // green only when the agent answers, not when its container merely runs
+    agents.push({
+      to: `/agents/${a.name}`,
+      label: a.name,
+      exact: true,
+      mark: { agent: a.name },
+      dot: a.state === 'online',
+      state: a.state,
+    });
     for (const c of a.companions) {
       agents.push({
         to: `/agents/${a.name}/${c.name}`,

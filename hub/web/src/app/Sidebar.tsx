@@ -7,7 +7,7 @@ import { agent, colors, font, radius, space, text } from '../theme/tokens.stylex
 import { SideNav } from '../ui/chrome';
 import { Icon } from '../ui/Icon';
 import { Blink } from '../ui/motion';
-import { Badge, Count, Dot } from '../ui/status';
+import { AgentDot, Badge, Count, Dot } from '../ui/status';
 import { isActive, type Menu, type MenuItem } from './menu';
 
 const styles = stylex.create({
@@ -59,6 +59,7 @@ function Trailing({ item, live }: { item: MenuItem; live?: { running: number; wa
       </span>
     );
   if (item.count) return <Count n={item.count} />;
+  if (item.state) return <AgentDot state={item.state} />;
   if (item.dot !== undefined) return <Dot ok={item.dot} />;
   if (item.note) return <span {...stylex.props(styles.note)}>{item.note}</span>;
   return null;

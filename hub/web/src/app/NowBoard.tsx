@@ -3,7 +3,9 @@ import { Link } from 'react-router';
 import type { NowAgent } from '../api/types';
 import { hueTheme } from '../theme/hues';
 import { agent, colors, font, media, radius, space, text } from '../theme/tokens.stylex';
+import { agentState } from '../lib/agentState';
 import { Icon } from '../ui/Icon';
+import { StateLine } from '../ui/StateLine';
 import { Blink } from '../ui/motion';
 
 const styles = stylex.create({
@@ -29,6 +31,7 @@ const styles = stylex.create({
     borderTopColor: colors.line,
     marginBlockStart: -1,
   },
+  who: { display: 'grid', gap: space.xxs, minWidth: 0 },
   name: { display: 'flex', alignItems: 'center', gap: space.md, fontWeight: 500, minWidth: 0 },
   swatch: { width: 10, height: 10, flexShrink: 0, borderRadius: radius.xs, backgroundColor: agent.hue },
   nameLink: { color: { default: colors.fg, ':hover': colors.accent } },
@@ -79,15 +82,18 @@ function Count({ n, label, tone }: { n: number; label: string; tone?: 'live' | '
 export function AgentNow({ a, linked = true }: { a: NowAgent; linked?: boolean }) {
   return (
     <div {...stylex.props(hueTheme(a.name), styles.row)} data-agent={a.name}>
-      <div {...stylex.props(styles.name)}>
-        <i {...stylex.props(styles.swatch)} />
-        {linked ? (
-          <Link to={`/agents/${a.name}`} {...stylex.props(styles.nameLink)}>
-            {a.name}
-          </Link>
-        ) : (
-          <span>{a.name}</span>
-        )}
+      <div {...stylex.props(styles.who)}>
+        <div {...stylex.props(styles.name)}>
+          <i {...stylex.props(styles.swatch)} />
+          {linked ? (
+            <Link to={`/agents/${a.name}`} {...stylex.props(styles.nameLink)}>
+              {a.name}
+            </Link>
+          ) : (
+            <span>{a.name}</span>
+          )}
+        </div>
+        <StateLine state={agentState(a).state} />
       </div>
       <Count n={a.running + a.background} label="working" tone="live" />
       <Count n={a.waiting} label="need you" tone="asks" />

@@ -7,6 +7,7 @@ import mimetypes
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -18,8 +19,13 @@ import cluster
 import notify
 import routes
 import scope
+import screens
+from notify import webpush
 
 PORT = int(os.environ.get('HUB_PORT', '8080'))
+mimetypes.add_type('application/manifest+json', '.webmanifest')  # the installable app's manifest
+EVENTS_EVERY = 2.5  # s between looks for changes on /api/events
+EVENTS_FOR = 300  # s a stream lasts before the browser reconnects (and the gate checks the sign-in again)
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
 
@@ -91,6 +97,8 @@ class Handler(BaseHTTPRequestHandler):
             return None
         if not api:
             return self.static(u.path)
+        if u.path == '/api/events':
+            return self.events()
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         try:
             handler, groups = routes.resolve(routes.GET, u.path.rstrip('/'))
@@ -102,6 +110,32 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             self.json({'error': str(e)}, 400)
         return None
+
+    def events(self) -> None:
+        """Server-sent change notices: every EVENTS_EVERY s, the names of the viewer's screens that changed
+        (screens.changes), so the page refetches only those; a comment line keeps quiet connections open. It ends
+        after EVENTS_FOR, and the browser reconnects, so the sign-in is checked again."""
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Accel-Buffering', 'no')  # a proxy passes each notice on at once
+        self.end_headers()
+        seen: dict[str, str] = {}
+        end = time.monotonic() + EVENTS_FOR
+        try:
+            self.wfile.write(b'retry: 3000\n\n')
+            while time.monotonic() < end:
+                now = screens.changes()
+                changed = [k for k, v in now.items() if seen.get(k) != v] if seen else []
+                seen = now
+                self.wfile.write(
+                    f'data: {json.dumps({"changed": changed})}\n\n'.encode() if changed else b': quiet\n\n'
+                )
+                self.wfile.flush()
+                time.sleep(EVENTS_EVERY)
+        except BrokenPipeError, ConnectionResetError:
+            pass  # the tab closed or went to sleep
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path.rstrip('/')
@@ -130,6 +164,7 @@ if __name__ == '__main__':
     if notify.enabled():
         notify.watcher = notify.Watcher(cluster.ids, cluster.owner)
         notify.watcher.start()
+    webpush.Pusher(screens.waiting_cases).start()  # idle until someone turns notifications on
     # the agents' summaries are slow to answer (cluster.summary keeps them): asked once now, the first page is quick
     threading.Thread(target=lambda: cluster.summaries(cluster.ids()), daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0', PORT), Handler).serve_forever()

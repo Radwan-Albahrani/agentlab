@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, post } from './client';
+import { every } from './live';
 import type * as T from './types';
 import type { AccountsPage } from './types';
 
@@ -90,9 +91,17 @@ export function usePullsRefresh(name: string, at: number): [boolean, () => void]
 }
 
 export const useNav = () => useQuery({ queryKey: ['nav'], queryFn: api.nav });
-export const useOverview = () => useQuery({ queryKey: ['overview'], queryFn: api.overview, refetchInterval: 6000 });
+export const useOverview = () => useQuery({ queryKey: ['overview'], queryFn: api.overview, refetchInterval: every(6000) });
 /** What every agent is doing right now: cheap on the hub (local reads), so it's fresh within seconds. */
-export const useNowBoard = () => useQuery({ queryKey: ['now'], queryFn: api.now, refetchInterval: 3000 });
+export const useNowBoard = () => useQuery({ queryKey: ['now'], queryFn: api.now, refetchInterval: every(3000) });
+/** A page of the whole activity feed under one filter. */
+export const useActivity = (show: T.ActivityFilter, page: number) =>
+  useQuery({
+    queryKey: ['activity', show, page],
+    queryFn: () => api.activity(show, page),
+    refetchInterval: every(6000),
+    placeholderData: keepPreviousData,
+  });
 /** What the site search finds besides pages (two letters or more). */
 export const useFound = (q: string) =>
   useQuery({
@@ -104,9 +113,9 @@ export const useFound = (q: string) =>
   });
 export const useAgents = () => useQuery({ queryKey: ['agents'], queryFn: api.agents });
 export const useAgent = (name: string) =>
-  useQuery({ queryKey: ['agent', name], queryFn: () => api.agent(name), refetchInterval: 6000 });
+  useQuery({ queryKey: ['agent', name], queryFn: () => api.agent(name), refetchInterval: every(6000) });
 export const useCompanion = (name: string) =>
-  useQuery({ queryKey: ['companion', name], queryFn: () => api.companion(name), refetchInterval: 5000 });
+  useQuery({ queryKey: ['companion', name], queryFn: () => api.companion(name), refetchInterval: every(5000) });
 export const useDevices = (name: string) => useQuery({ queryKey: ['devices', name], queryFn: () => api.devices(name) });
 export const useNudges = (name: string) =>
   useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: 15000 });
@@ -114,14 +123,14 @@ export const useCompanionCases = (name: string, show: string, limit: number) =>
   useQuery({
     queryKey: ['companion-cases', name, show, limit],
     queryFn: () => api.companionCases(name, show, limit),
-    refetchInterval: 5000,
+    refetchInterval: every(5000),
     placeholderData: keepPreviousData,
   });
 export const useCompanionTasks = (name: string, f: T.TaskQuery) =>
   useQuery({
     queryKey: ['companion-tasks', name, f],
     queryFn: () => api.companionTasks(name, f),
-    refetchInterval: 5000,
+    refetchInterval: every(5000),
     placeholderData: keepPreviousData,
   });
 /** One task (a case) whole, for its own page. */
@@ -129,7 +138,7 @@ export const useCompanionTask = (name: string, id: string) =>
   useQuery({
     queryKey: ['companion-task', name, id],
     queryFn: () => api.companionTask(name, id),
-    refetchInterval: 15000,
+    refetchInterval: every(15000),
   });
 /** A task whole: a brief one's ledger and conversation, fetched only while it is shown (the page's own copy otherwise). */
 export function useWholeTask<K extends T.Task>(name: string, t: K): K {
@@ -137,7 +146,7 @@ export function useWholeTask<K extends T.Task>(name: string, t: K): K {
     queryKey: ['companion-task', name, t.id],
     queryFn: () => api.companionTask(name, t.id),
     enabled: !!t.brief,
-    refetchInterval: 15000,
+    refetchInterval: every(15000),
   });
   return t.brief && query.data ? { ...t, items: query.data.items, conversation: query.data.conversation, brief: false } : t;
 }
@@ -246,6 +255,19 @@ export function useDecide(name: string) {
       ]);
     },
     [qc, name],
+  );
+}
+
+/** Puts an inbox row off until `until` (epoch s), or brings it back (0); resolves to the hub's word. */
+export function useSnooze() {
+  const qc = useQueryClient();
+  return useCallback(
+    async (key: string, until: number) => {
+      const said = await post('/api/inbox/snooze', { key, until });
+      await qc.invalidateQueries({ queryKey: ['overview'] });
+      return said;
+    },
+    [qc],
   );
 }
 

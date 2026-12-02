@@ -374,7 +374,7 @@ class Scope(unittest.TestCase):
         nav = screens.nav()
         self.assertEqual([a['name'] for a in nav['agents']], ['sara', 'lab'])
         self.assertEqual([c['name'] for c in nav['agents'][0]['companions']], ['helper'])
-        self.assertEqual([s['key'] for s in nav['system']], ['storage', 'notifications'])  # her own phone
+        self.assertEqual([s['key'] for s in nav['system']], ['storage', 'notifications', 'activity'])  # her own phone
         self.assertEqual(nav['colors'], {'sara': 'green'})
         self.assertEqual([a['name'] for a in screens.agents('')['agents']], ['sara', 'lab'])
         seen = json.dumps([screens.overview(), screens.storage(), nav])
@@ -592,6 +592,95 @@ class Scope(unittest.TestCase):
 class Screens(unittest.TestCase):
     def setUp(self) -> None:
         os.environ['HUB_ALLOW_NONE'] = '1'
+
+    def test_the_activity_page_filters_and_pages_the_whole_feed(self) -> None:
+        whole = screens.activity('all', 0)
+        self.assertEqual(whole['counts']['all'], whole['total'])
+        self.assertIn('/activity', [s['path'] for s in screens.nav()['system']])  # the System tab and search
+        deploys = screens.activity('deploys', 0)['events']
+        self.assertEqual({e['title'] for e in deploys}, {'agentlab-core deployed', 'coolify.token changed'})
+        self.assertEqual(screens.activity('storage', 0)['events'][0]['title'], 'Nightly cleanup')
+        self.assertTrue(all(e['ok'] is False for e in screens.activity('failed', 0)['events']))
+        self.assertEqual(screens.activity('all', 99)['page'], 0)  # past the end: the last page
+        as_person('sara@example.com')  # not an admin: her companions' events only, none of the server's
+        self.addCleanup(scope.use, scope.ADMIN)
+        self.assertFalse([e for e in screens.activity('all', 0)['events'] if e['source'] == 'server'])
+
+    def test_one_agent_state_up_and_answering_is_online_up_and_silent_is_not(self) -> None:
+        def row(state: str, status: str) -> dict[str, Any]:
+            return {
+                'name': 'agent-x',
+                'service': 'agent',
+                'stack': 'agentlab-agent-x',
+                'state': state,
+                'status': status,
+            }
+
+        cases = [
+            ([row('running', 'Up 2 hours (healthy)')], True, 'online'),
+            ([row('running', 'Up 30 seconds (health: starting)')], False, 'starting'),  # just (re)deployed
+            ([row('restarting', 'Restarting (1) 2 seconds ago')], False, 'starting'),
+            (
+                [row('running', 'Up 2 hours (healthy)')],
+                False,
+                'not answering',
+            ),  # the container runs, the agent is silent
+            ([row('exited', 'Exited (1) 5 minutes ago')], False, 'offline'),
+            ([], False, 'offline'),
+        ]
+        for items, answers, state in cases:
+            with self.subTest(state=state, items=items):
+                self.assertEqual(domains.agent_state('x', items, answers), state)
+        # every screen asks the same: the sidebar, the tile (which names it), the cards and Health
+        silent = {p: (None if p == 'lab' else cluster.summary(p)) for p in fixtures.AGENTS}
+        with mock.patch.object(cluster, 'summaries', lambda names: {n: silent[n] for n in names}):
+            nav = {a['name']: a for a in screens.nav()['agents']}
+            self.assertEqual((nav['lab']['up'], nav['lab']['state']), (True, 'not answering'))
+            tiles = screens.overview()['tiles']['agents']
+            self.assertEqual((tiles['online'], tiles['off']), (2, [{'name': 'lab', 'state': 'not answering'}]))
+            health = {r['id']: r.get('state') for r in screens.overview()['stacks']['rows']}
+            self.assertEqual(health['agentlab-agent-lab'], 'not answering')
+            self.assertEqual(health['agentlab-agent-sara'], 'online')
+            cards = {a['name']: a['state'] for a in screens.agents('')['agents']}
+            self.assertEqual(cards['lab'], 'not answering')
+
+    def test_live_updates_name_only_the_screens_that_changed(self) -> None:
+        before = screens.changes()
+        self.assertIn('companion:scout', before)
+        self.assertEqual(screens.changes(), before)  # nothing moved: nothing to refetch
+        self.addCleanup(store.inbox.snooze, 'local', 'x', 0)
+        store.inbox.snooze('local', 'x', time.time() + 60)  # Home changes, nothing else
+        self.assertEqual([k for k, v in screens.changes().items() if before[k] != v], ['overview'])
+        # the stream: a retry hint, then a notice or a quiet line every few seconds, ending so the sign-in is re-checked
+        server = ThreadingHTTPServer(('127.0.0.1', 0), hub.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        url = f'http://127.0.0.1:{server.server_port}/api/events'
+        with (
+            mock.patch.object(hub, 'EVENTS_FOR', 0.2),
+            mock.patch.object(hub, 'EVENTS_EVERY', 0.05),
+            urllib.request.urlopen(urllib.request.Request(url, headers=proved())) as r,
+        ):
+            kind, body = r.headers['Content-Type'], r.read().decode()
+        self.assertEqual(kind, 'text/event-stream')
+        self.assertTrue(body.startswith('retry: 3000\n\n: quiet\n\n'))
+
+    def test_a_snoozed_inbox_row_is_the_persons_own_and_comes_back(self) -> None:
+        key = 'scout/item|t2|4'
+        self.addCleanup(store.inbox.snooze, 'admin@example.com', key, 0)
+        as_person('admin@example.com')
+        self.addCleanup(scope.use, scope.ADMIN)
+        handler, groups = routes.resolve(routes.POST, '/api/inbox/snooze')
+        waiting = screens.nav()['attention']
+        self.assertEqual(handler(groups, {'key': key, 'until': time.time() + 30 * 86400}, ''), 'Put off for later.')
+        until = screens.overview()['snoozed'][key]
+        self.assertLess(until, time.time() + 7 * 86400 + 5)  # a week at most
+        self.assertEqual(screens.nav()['attention'], waiting)  # put off, still waiting on them
+        as_person('sara@example.com')
+        self.assertEqual(screens.overview()['snoozed'], {})  # hers are her own
+        as_person('admin@example.com')
+        self.assertEqual(handler(groups, {'key': key, 'until': 0}, ''), 'Back in your inbox.')
+        self.assertEqual(screens.overview()['snoozed'], {})
 
     def test_every_screen_renders(self) -> None:
         for name, render in {

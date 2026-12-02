@@ -17,6 +17,7 @@ import { SubmitField } from '../ui/inputs';
 import { EmptyCard, PageHead, Section } from '../ui/page';
 import { Setting, Settings } from '../ui/Settings';
 import { KeyValues, Mono, Note, Text } from '../ui/text';
+import { PushHere } from './PushHere';
 
 const styles = stylex.create({
   top: {
@@ -154,7 +155,12 @@ export function Notifications() {
   const query = useNotifications();
   return (
     <Screen title="Notifications" query={query}>
-      {(d) => <NotificationsView d={d} />}
+      {(d) => (
+        <>
+          <NotificationsView d={d} />
+          <PushHere />
+        </>
+      )}
     </Screen>
   );
 }

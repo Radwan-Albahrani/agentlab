@@ -218,21 +218,12 @@ def _watcher() -> Iterator[Need]:
         yield _item('page.services', 'bad', 'clock', 'The host watcher is not running', why)
 
 
-UP = re.compile(r'Up (\d+|an?|about an?|less than an?) (second|minute|hour|day|week)', re.IGNORECASE)
-UNIT = {'second': 1, 'minute': 60, 'hour': 3600, 'day': DAY, 'week': 7 * DAY}
-
-
 def _started_after(stack: str, at: float) -> bool:
     """A container of the stack runs and (re)started after `at`, so it has read the secrets written by then (each
     reads its own at start: a companion its agent-key.txt and tokens)."""
     seen = store.watch.containers()
-    for r in seen.get('items') or []:
-        up = UP.match(str(r.get('status') or '')) if r.get('stack') == stack and r.get('state') == 'running' else None
-        if up:
-            n = int(up[1]) if up[1].isdigit() else 1
-            if (seen.get('at') or time.time()) - n * UNIT[up[2].lower()] > at:
-                return True
-    return False
+    ups = [domains.uptime(r) for r in seen.get('items') or [] if r.get('stack') == stack]
+    return any(up is not None and (seen.get('at') or time.time()) - up > at for up in ups)
 
 
 def _secrets() -> Iterator[Need]:

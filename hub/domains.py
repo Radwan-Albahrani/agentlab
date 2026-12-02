@@ -1,7 +1,8 @@
 """Stacks grouped by agent: its own stack (agentlab-agent-<id>) plus its companions' (agentlab-companion-<name>)."""
 
+import re
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal
 
 import cluster
 import scope
@@ -72,6 +73,32 @@ def _rest_order(sid: str) -> tuple[int, int, str]:
     if sid in STACK_LABELS:
         return 0, list(STACK_LABELS).index(sid), sid
     return 1, extra.index(sid) if sid in extra else len(extra), sid
+
+
+UP = re.compile(r'Up (\d+|an?|about an?|less than an?) (second|minute|hour|day|week)', re.IGNORECASE)
+UNIT = {'second': 1, 'minute': 60, 'hour': 3600, 'day': 86400, 'week': 7 * 86400}
+AGENT_GRACE = 90  # s after an agent's container (re)starts in which not answering yet reads "starting"
+AgentState = Literal['online', 'starting', 'not answering', 'offline']
+
+
+def uptime(r: dict[str, Any]) -> float | None:
+    """How long a running container has been up, from Docker's "Up 5 minutes" (None when it is not running)."""
+    up = UP.match(str(r.get('status') or '')) if r.get('state') == 'running' else None
+    if not up:
+        return None
+    return (int(up[1]) if up[1].isdigit() else 1) * UNIT[up[2].lower()]
+
+
+def agent_state(agent_id: str, items: list[dict[str, Any]], answers: bool) -> AgentState:
+    """One answer for every screen: online is its container up AND the agent answering; starting while its container
+    (re)starts or for AGENT_GRACE after; not answering when it is up but silent past that; offline when nothing runs."""
+    if answers:
+        return 'online'
+    mine = [r for r in items if r.get('stack') == f'{AGENT_STACK}{agent_id}']
+    up = [u for u in (uptime(r) for r in mine if healthy(r)) if u is not None]
+    if any(r['state'] in ('restarting', 'created') for r in mine) or (up and min(up) < AGENT_GRACE):
+        return 'starting'
+    return 'not answering' if any(healthy(r) for r in mine) else 'offline'
 
 
 def container(r: dict[str, Any]) -> dict[str, Any]:

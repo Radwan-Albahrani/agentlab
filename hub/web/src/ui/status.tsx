@@ -3,7 +3,8 @@ import { Meter as MeterRoot, MeterIndicator, MeterTrack } from '@ui-sdk/react/me
 import { Avatar as KitAvatar, Pill as KitPill, Tag as KitTag } from 'liquid-glass-ui-sdk';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import type { Tone as HubTone } from '../api/types';
+import type { AgentOnline, Tone as HubTone } from '../api/types';
+import { ONLINE } from '../lib/agentState';
 import { hueTheme } from '../theme/hues';
 import { agent, colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { Peek } from './Button';
@@ -32,6 +33,7 @@ const styles = stylex.create({
   dot: { width: 8, height: 8, flexShrink: 0, display: 'inline-block', borderRadius: '50%', boxSizing: 'border-box' },
   dotOk: { backgroundColor: colors.ok },
   dotBad: { borderWidth: 2, borderStyle: 'solid', borderColor: colors.bad },
+  dotWarn: { borderWidth: 2, borderStyle: 'dashed', borderColor: colors.warn },
   hidden: {
     position: 'absolute',
     width: 1,
@@ -153,12 +155,19 @@ export function Pill({ tone = 'idle', dot, children }: { tone?: Tone; dot?: bool
 
 export const Count = ({ n }: { n: number }) => <span {...stylex.props(styles.count)}>{n}</span>;
 
-export const Dot = ({ ok }: { ok: boolean }) => (
+/** `warn`: neither up nor down (starting, not answering): a dashed amber ring, `word` says which. */
+export const Dot = ({ ok, warn, word }: { ok: boolean; warn?: boolean; word?: string }) => (
   <>
-    <i aria-hidden {...stylex.props(styles.dot, ok ? styles.dotOk : styles.dotBad)} />
-    <span {...stylex.props(styles.hidden)}>{ok ? ' up' : ' down'}</span>
+    <i aria-hidden {...stylex.props(styles.dot, warn ? styles.dotWarn : ok ? styles.dotOk : styles.dotBad)} />
+    <span {...stylex.props(styles.hidden)}> {word ?? (ok ? 'up' : 'down')}</span>
   </>
 );
+
+/** An agent's dot: green only when it answers (lib/agentState ONLINE). */
+export function AgentDot({ state }: { state: AgentOnline }) {
+  const s = ONLINE[state];
+  return <Dot ok={s.tone === 'ok'} warn={s.tone === 'warn'} word={s.label.toLowerCase()} />;
+}
 
 /** `share`: a part of a whole (e.g. votes), so it never turns warn / bad when full. */
 /** `label` names it for screen readers; the text beside it usually says the same. */

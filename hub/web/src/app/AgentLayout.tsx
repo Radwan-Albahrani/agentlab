@@ -5,7 +5,7 @@ import { useNav } from '../api/queries';
 import { hueTheme } from '../theme/hues';
 import { colors, media, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from '../ui/Icon';
-import { Badge, CompanionAvatar, Dot } from '../ui/status';
+import { AgentDot, Badge, CompanionAvatar, Dot } from '../ui/status';
 
 const styles = stylex.create({
   // one row of the agent and its companions; it scrolls sideways on a phone rather than wrapping
@@ -73,7 +73,7 @@ function AgentNav({ profile }: { profile: string }) {
           <Badge name={profile} size="xs" />
         </span>
         {profile}
-        {agent && <Dot ok={agent.up} />}
+        {agent && <AgentDot state={agent.state} />}
       </Item>
       {agent?.mine && (
         <Item to={`/agents/${profile}/accounts`} here={here}>
