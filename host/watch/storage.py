@@ -9,7 +9,7 @@ from typing import Literal, NotRequired, TypedDict
 
 import cluster
 
-from . import host, store
+from . import host, store, stored
 from .settings import ALERT_LEVELS, DATA, REARM_BELOW, SCAN_EVERY_S, SCAN_MIN_BYTES
 
 SCAN_UNIT = 'agentlab-watch-scan'
@@ -40,6 +40,7 @@ class Scan(TypedDict):
     took: int  # seconds
     items: list[Row]
     units: dict[str, int]  # storage unit -> bytes used as the scan ended
+    stored: NotRequired[bool]  # bytes as stored (btrfs: after compression, shared extents once); older scans: du
 
 
 class Convert(TypedDict, total=False):
@@ -172,7 +173,7 @@ def check(state: store.State) -> None:
             _alert(state, unit, f'{os.path.basename(unit)} disk', use)
     _alert(state, '_server', 'Server disk', host_usage(DATA))
     scan = snapshot.get('scan')
-    scanned = scan.get('at', 0) if scan else 0
+    scanned = scan.get('at', 0) if scan and scan.get('stored') else 0  # an older scan measured file sizes
     if time.time() - scanned > SCAN_EVERY_S or cleaned_since(scanned):
         start_scan()
 
@@ -293,11 +294,28 @@ def breakdown(du_output: str, agent: str, base: str) -> list[Row]:
     return rows
 
 
+def mount_points() -> frozenset[str]:
+    try:
+        with open(MOUNTS) as f:
+            return frozenset(line.split()[1] for line in f if len(line.split()) > 1)
+    except OSError:
+        return frozenset()
+
+
 def scan() -> None:
     started = time.time()
     items: list[Row] = []
+    seen: dict[str, set[int]] = {}  # storage unit -> extents counted: a shared one counts once, for the first agent
+    mounts = mount_points()
     for a in agents():
-        if os.path.isdir(a['path']):
+        if not os.path.isdir(a['path']):
+            continue
+        if stored.is_btrfs(a['path']):
+            sizes = stored.walk(a['path'], SCAN_DEPTH, seen.setdefault(a.get('storage_unit') or '', set()), mounts)
+            items += [
+                {'agent': a['id'], 'path': p, 'bytes': b} for p, b in sizes.items() if b >= SCAN_MIN_BYTES or p == ''
+            ]
+        else:
             _, out = host.run(['du', '-x', '-B1', f'--max-depth={SCAN_DEPTH}', a['path']], timeout=1800)
             items += breakdown(out, a['id'], a['path'])
     took = round(time.time() - started)
@@ -306,6 +324,6 @@ def scan() -> None:
     units = {
         u: use['used'] for u, use in ((u, usage(u)) for u in {a.get('storage_unit') for a in agents()} if u) if use
     }
-    snapshot['scan'] = {'at': time.time(), 'took': took, 'items': items, 'units': units}
+    snapshot['scan'] = {'at': time.time(), 'took': took, 'items': items, 'units': units, 'stored': True}
     store.dump('usage.json', snapshot)
     store.event('scan', 'Storage breakdown updated', f'took {took} s')

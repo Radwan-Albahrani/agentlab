@@ -14,7 +14,7 @@ AGENTCTL = f'{REPO}/cli/agentctl'
 
 ALERT_LEVELS = (80, 90, 95)  # % full
 REARM_BELOW = 5  # points below a level before it alerts again
-SCAN_EVERY_S = 3 * 3600  # per-folder du breakdown
+SCAN_EVERY_S = 3 * 3600  # per-folder breakdown of what each agent stores
 SCAN_MIN_BYTES = 200_000_000  # smaller folders are left out of the breakdown
 
 CHECK_EVERY_S = 30

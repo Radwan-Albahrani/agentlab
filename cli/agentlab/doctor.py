@@ -172,13 +172,18 @@ def storage(cfg: Cluster, c: Checks) -> None:
         'warning',
     )
     images = {i['path']: i for i in diskimages.listing(cfg)}
+    stored = disks.stored(cfg)[0]
     for u in units:
         i = images.get(u['image'])  # sparse: `ls` shows what it can hold, not what it takes
+        use = disks.usage(u['mount']) if os.path.ismount(u['mount']) else None
+        mine = sum(b for a, b in stored.items() if f'agentlab-agent-{a}' in u['stacks'])
         c.add(
             f'storage-{u["name"]}',
-            os.path.ismount(u['mount']),
+            use is not None,
             f'{u["name"]} disk mounted at {u["mount"]}'
-            + (f' ({diskimages.gib(i["real"])} on disk of {diskimages.gib(i["size"])})' if i else ''),
+            + (f': {use["used"] / 2**30:.1f} of {use["size"] / 2**30:.0f} GiB used' if use else '')
+            + (f', its agents store {mine / 2**30:.1f} GiB (last scan)' if use and mine else '')
+            + (f' (image {diskimages.gib(i["real"])} on the host disk)' if i else ''),
             'agentctl apply',
         )
     for i in diskimages.orphans(cfg):

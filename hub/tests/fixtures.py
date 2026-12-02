@@ -97,6 +97,7 @@ def watch(root: str) -> None:
             'scan': {
                 'at': NOW - 600,
                 'took': 41,
+                'stored': True,
                 'items': [
                     {'agent': 'admin', 'path': '', 'bytes': 21 * GB},
                     {'agent': 'admin', 'path': 'home', 'bytes': 12 * GB},

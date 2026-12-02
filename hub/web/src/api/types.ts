@@ -739,12 +739,13 @@ export interface FolderSize {
   hint?: string;
 }
 
-/** Why the pool's used figure is bigger than the folders it holds. */
+/** How the agents' stored bytes add up to the pool's used figure. */
 export interface Reconcile {
   now: number;
   atScan: number;
+  /** Every agent's folders as stored at the scan: after compression, shared data once. */
   folders: number;
-  /** The disk's own bookkeeping: file tables, the journal. */
+  /** The disk's own bookkeeping: file tables and checksums. */
   overhead: number;
   /** Change since the scan (negative after a cleanup). */
   since: number;

@@ -312,8 +312,8 @@ function StorageView({ d }: { d: Data }) {
         title="Storage"
         sub={
           shared
-            ? `All agents share one pool on the server. Above ${ALERT_AT} % it shows under Needs you.`
-            : `Each person's agents share a disk of their own, so one full disk never stops anyone else. Above ${ALERT_AT} % it shows under Needs you.`
+            ? `All agents share one pool on the server. Above ${ALERT_AT} % it shows under Needs you.`
+            : `Each person's agents share a disk of their own, so one full disk never stops anyone else. Above ${ALERT_AT} % it shows under Needs you.`
         }
         right={d.manage && <ActButton label="Rescan" icon="refresh" url="/api/storage/rescan" />}
       />
@@ -521,7 +521,7 @@ function PersonTile({ p, convert, image }: { p: PersonDisk; convert?: Convert; i
 
 function Breakdown({ scan }: { scan: DiskScan | undefined }) {
   const sub = scan
-    ? `Measured ${ago(scan.at)} (took ${scan.took} s); every 3 hours.`
+    ? `Space on disk, after compression; data shared by folders counts once. Measured ${ago(scan.at)} (took ${scan.took} s), every 3 hours.`
     : 'First measurement runs in the background.';
   const all = scan?.profiles.reduce((n, x) => n + x.total, 0) ?? 0;
   return (
@@ -550,12 +550,12 @@ function Sums({ r }: { r: Reconcile }) {
   return (
     <div {...stylex.props(styles.sums)} aria-label="How it adds up">
       <div {...stylex.props(styles.sumRow)}>
-        <span>Folders, at the last scan</span>
+        <span>Agents' folders, at the last scan</span>
         <span {...stylex.props(styles.sumNum)}>{gb(r.folders)}</span>
       </div>
       {r.overhead >= NOISE && (
         <div {...stylex.props(styles.sumRow)}>
-          <span>The disk's own bookkeeping (file tables, journal)</span>
+          <span>The disk's own bookkeeping (file tables, checksums)</span>
           <span {...stylex.props(styles.sumNum)}>{gb(r.overhead)}</span>
         </div>
       )}
@@ -569,7 +569,7 @@ function Sums({ r }: { r: Reconcile }) {
         </div>
       )}
       <div {...stylex.props(styles.sumRow, styles.sumTotal)}>
-        <span>In use on the pool now</span>
+        <span>Used now</span>
         <span {...stylex.props(styles.sumNum)}>{gb(r.now)}</span>
       </div>
     </div>

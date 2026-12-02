@@ -216,7 +216,7 @@ export function AgentTile({
   onRemove: () => void;
 }) {
   const [mem, memUnit] = size(a.memory);
-  const files = a.used ? (a.used / 2 ** 30).toFixed(1) : '—';
+  const stored = a.used ? (a.used / 2 ** 30).toFixed(1) : '—';
   return (
     <div {...stylex.props(styles.tile, !!job && styles.busy, a.state === 'down' && styles.down)}>
       <div {...stylex.props(styles.head, a.state === 'down' && styles.headDown)}>
@@ -233,7 +233,7 @@ export function AgentTile({
         <Tiles cols={3}>
           <Stat label="Memory" value={mem} unit={memUnit} custom={a.customMemory} />
           <Stat label="CPUs" value={String(a.cpus)} custom={a.customCpus} />
-          <Stat label="Files" value={files} unit={a.used ? 'GB' : undefined} />
+          <Stat label="Stored" value={stored} unit={a.used ? 'GB' : undefined} />
         </Tiles>
         {a.disk && a.disk.size > 0 && (
           <div {...stylex.props(styles.disk)}>

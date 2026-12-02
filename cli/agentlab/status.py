@@ -25,6 +25,7 @@ class AgentStatus(ContainerState):
     disk_used_gib: float | None
     disk_size_gib: float | None
     disk_fs: str  # as mounted ('' for the host's own disk), with when it became btrfs
+    stored_gib: float | None  # its folder on disk at the watcher's last scan, as the hub's Storage screen shows
     memory: NotRequired[str]  # filled in once docker stats has run
 
 
@@ -64,6 +65,7 @@ def _memory(ids: list[str]) -> dict[str, str]:
 def collect(cfg: Cluster) -> Status:
     core = {svc: _state_of(cfg, svc) for svc in ('edge', 'gate', 'hub')}
     agents: list[AgentStatus] = []
+    stored = disks.stored(cfg)[0]
     for a in cfg['agents']:
         st = _state(cfg, f'agentlab-agent-{a["id"]}', 'agent')
         use = disks.usage(a['storage_unit'] or a['path'])
@@ -76,6 +78,7 @@ def collect(cfg: Cluster) -> Status:
                 'disk_used_gib': round(use['used'] / 2**30, 1) if use else None,
                 'disk_size_gib': round(use['size'] / 2**30, 1) if use else None,
                 'disk_fs': _fs(cfg, a),
+                'stored_gib': round(stored[a['id']] / 2**30, 1) if a['id'] in stored else None,
             }
         )
     mem = _memory([x['container'] for x in agents if x['state'] == 'running'])
@@ -135,8 +138,12 @@ def show(cfg: Cluster) -> Status:
     say('  core: ' + '  '.join(f'{k} {v}' for k, v in s['core'].items()))
     for a in s['agents']:
         disk = f'{a["disk_used_gib"]}/{a["disk_size_gib"]} GiB' if a['disk_size_gib'] else 'missing'
+        mine = f'{a["stored_gib"]} GiB' if a['stored_gib'] is not None else '-'
         state = f'{a["state"]} {a["health"]}'.strip()
-        say(f'  {a["id"]:<14} {state:<18} mem {a["memory"] or "-":<22} disk {disk:<16} {a["disk_fs"]:<6} {a["owner"]}')
+        say(
+            f'  {a["id"]:<14} {state:<18} mem {a["memory"] or "-":<22} disk {disk:<16} {a["disk_fs"]:<6} '
+            f'stores {mine:<10} {a["owner"]}'
+        )
     s['conversions'] = {disk: text for disk, (_, text) in convert.lines(cfg).items()}
     for disk, text in s['conversions'].items():
         say(f'  {disk} disk: {text}')

@@ -15,7 +15,7 @@ from typing import TypedDict
 
 from . import deploy
 from .config import AgentCfg, Cluster, Filesystem, person
-from .util import AGENT_UID, Failed, Plan, run, size_bytes, warn, write_atomic
+from .util import AGENT_UID, Failed, Plan, load_json, run, size_bytes, warn, write_atomic
 
 SUBDIRS = ('home', 'workspace', 'linuxbrew')
 HEADROOM = 1.1  # a disk shrinks only to where its data leaves this much room
@@ -565,6 +565,15 @@ def usage(path: str) -> Usage | None:
     s = os.statvfs(path)
     size = s.f_blocks * s.f_frsize
     return {'size': size, 'used': size - s.f_bfree * s.f_frsize, 'avail': s.f_bavail * s.f_frsize}
+
+
+def stored(cfg: Cluster) -> tuple[dict[str, int], float]:
+    """({agent: bytes its folder takes on disk}, when measured) from the host watcher's last scan, as the hub's Storage
+    screen shows them (btrfs: after compression, shared data once); nothing until a scan measured that way."""
+    scan = (load_json(f'{cfg["data"]}/hub/watch/usage.json', {}) or {}).get('scan') or {}
+    if not scan.get('stored'):
+        return {}, 0
+    return {i['agent']: i['bytes'] for i in scan.get('items') or [] if i.get('path') == ''}, scan.get('at', 0)
 
 
 def du(path: str) -> int:

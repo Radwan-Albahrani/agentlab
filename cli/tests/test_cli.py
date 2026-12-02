@@ -2224,6 +2224,28 @@ class DiskSizes(unittest.TestCase):
         self.assertIn('  sara-example-com disk: ext4 → btrfs · Copying 40% · 11 of 27 GB · ~6 min left', out.getvalue())
         self.assertIn('Paused: the copy ran too long', shown['conversions']['omar-example-com'])
 
+    def test_status_and_doctor_show_what_each_agent_stores_as_the_hub_does(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        cfg = {**self.per_person(), 'data': tmp}
+        os.makedirs(f'{tmp}/hub/watch')
+        items = [{'agent': 'sara', 'path': '', 'bytes': 3 << 30}, {'agent': 'sara', 'path': 'home', 'bytes': 2 << 30}]
+        with open(f'{tmp}/hub/watch/usage.json', 'w') as f:
+            json.dump({'scan': {'at': 5, 'items': items}}, f)
+        self.assertEqual(disks.stored(cfg), ({}, 0))  # an older scan measured file sizes
+        with open(f'{tmp}/hub/watch/usage.json', 'w') as f:
+            json.dump({'scan': {'at': 5, 'items': items, 'stored': True}}, f)
+        self.assertEqual(disks.stored(cfg), ({'sara': 3 << 30}, 5))
+        checks = health.Checks()
+        with (
+            mock.patch.object(disks, 'host_bytes', return_value=1000 << 30),
+            mock.patch.object(disks.os.path, 'ismount', return_value=True),
+            mock.patch.object(disks, 'usage', return_value={'size': 60 << 30, 'used': 9 << 30, 'avail': 51 << 30}),
+        ):
+            doctor.storage(cfg, checks)
+        lines = {c['id']: c['message'] for c in checks.items}
+        sara = next(v for k, v in lines.items() if k == 'storage-sara-example-com')
+        self.assertIn('9.0 of 60 GiB used, its agents store 3.0 GiB (last scan)', sara)
+
     def test_the_conversion_moves_only_along_its_machine(self):
         p = {'state': 'done', 'at': 0, 'why': '', 'data': 0, 'started': 0}
         with self.assertRaises(fsm.IllegalStateError):
@@ -2862,6 +2884,7 @@ class StatusOfCompanions(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         t = self.tmp.name
         self.cfg = {
+            'data': t,
             'agents': [
                 {'id': 'sara', 'owner': 'sara@example.com', 'path': f'{t}/sara', 'storage_unit': '', 'memory': '4g'}
             ],

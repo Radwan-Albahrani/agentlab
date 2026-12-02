@@ -58,7 +58,7 @@ from throttle import scheduler, spool  # noqa: E402
 from throttle.peaks import Peaks  # noqa: E402
 from throttle.settings import ADMIT_GAP_S, DEFAULT_MB, IO_PRESSURE_MAX, MEMORY_PRESSURE_MAX, PEAK_MARGIN  # noqa: E402
 from throttle.spool import Job  # noqa: E402
-from watch import agent_requests, inventory, jobs, page_requests, secrets, storage, store  # noqa: E402
+from watch import agent_requests, inventory, jobs, page_requests, secrets, storage, store, stored  # noqa: E402
 
 GB = 1024
 POOL = (2 * GB, 15 * GB)
@@ -232,6 +232,53 @@ class Watch(unittest.TestCase):
         rows = storage.breakdown(du, 'sara', '/p/sara')
         self.assertEqual([(r['path'], r['bytes']) for r in rows], [('workspace', 300000000), ('', 900000000)])
         self.assertEqual(rows[0]['agent'], 'sara')
+
+    def test_the_breakdown_counts_bytes_as_stored_and_shared_ones_once(self):
+        base = tempfile.mkdtemp(dir=TMP)
+        for path in ('repo/a', 'repo/b', 'worktrees/one/a', 'worktrees/one/deep/er/still/c', 'note'):
+            os.makedirs(os.path.dirname(f'{base}/{path}'), exist_ok=True)
+            open(f'{base}/{path}', 'w').close()
+
+        def ino(path):
+            return os.stat(f'{base}/{path}').st_ino
+
+        def regular(at, size):
+            return stored.DISK.pack(at, size) + bytes(16)
+
+        extents = {  # inode -> [(offset, disk address, bytes on disk)]; address 0 = inline, bytes = its data
+            ino('repo/a'): [(0, 4096, 100)],
+            ino('repo/b'): [(i * 4096, 8192 + i, 10) for i in range(60)],  # more than one answer holds
+            ino('worktrees/one/a'): [(0, 4096, 100), (4096, 12288, 7)],  # a reflink of repo/a, then its own change
+            ino('worktrees/one/deep/er/still/c'): [(0, 16384, 5)],
+            ino('note'): [(0, 0, 30)],
+        }
+
+        def ioctl(fd, request, buf, mutate):
+            key = list(stored.KEY.unpack_from(buf, 0))
+            pos, n = stored.KEY.size, 0
+            for offset, at, size in extents.get(key[1], []):
+                if offset < key[3]:
+                    continue
+                kind = stored.INLINE if not at else 1
+                item = stored.EXTENT.pack(0, size, 0, 0, 0, kind) + (b'x' * size if not at else regular(at, size))
+                if pos + stored.HEADER.size + len(item) > len(buf):
+                    break
+                stored.HEADER.pack_into(buf, pos, 0, key[1], offset, stored.EXTENT_DATA, len(item))
+                buf[pos + stored.HEADER.size : pos + stored.HEADER.size + len(item)] = item
+                pos, n = pos + stored.HEADER.size + len(item), n + 1
+            key[9] = n
+            stored.KEY.pack_into(buf, 0, *key)
+            return 0
+
+        with mock.patch.object(stored.fcntl, 'ioctl', side_effect=ioctl):
+            self.assertTrue(stored.is_btrfs(base))
+            sizes = stored.walk(base, 2, set())
+        self.assertEqual(sizes['repo'], 100 + 600)
+        self.assertEqual(sizes['worktrees/one'], 7 + 5)  # the shared extent went to repo; the deep file rolls up
+        self.assertNotIn('worktrees/one/deep', sizes)
+        self.assertEqual(sizes[''], 700 + 12 + 30)
+        with mock.patch.object(stored.fcntl, 'ioctl', side_effect=OSError(25, 'not btrfs')):
+            self.assertFalse(stored.is_btrfs(base))
 
     def test_storage_check_reports_every_agent(self):
         state = {}

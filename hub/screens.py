@@ -870,7 +870,7 @@ def storage() -> Json:
         else [],
     }
     scan = u.get('scan') or {}
-    if scan:
+    if scan.get('stored'):  # an older scan measured file sizes, not what they take on disk
         items, profs = scan.get('items') or [], []
         for prof in shown_profiles():
             mine = [i for i in items if i.get('agent', i.get('profile')) == prof]
@@ -946,7 +946,8 @@ def biggest(rows: list[Json], n: int = 6, dominant: float = 0.6) -> list[Json]:
 
 
 def reconcile(pool: Json, scan: Json) -> Json | None:
-    """Why the pool's used figure is bigger than the folders: growth since the scan, and the disk's own overhead."""
+    """How the agents' stored bytes add up to the pool's used figure: the disk's own bookkeeping, and the change since
+    the scan."""
     at_scan = sum((scan.get('units') or {}).values())
     folders = sum(i['bytes'] for i in scan.get('items') or [] if i.get('path') == '')
     if not at_scan or not folders:
@@ -967,7 +968,8 @@ def manage() -> Json:
     per_person = st.get('mode') == 'per-person'
     defaults = cfg.get('defaults') or {}
     items = store.watch.containers().get('items') or []
-    scan = {i.get('agent'): i['bytes'] for i in (u.get('scan') or {}).get('items') or [] if i.get('path') == ''}
+    last = u.get('scan') or {}
+    scan = {i.get('agent'): i['bytes'] for i in last.get('items') or [] if i.get('path') == '' and last.get('stored')}
     people = store.watch.people()
     agents = []
     for a in cfg.get('agents') or []:
