@@ -1,0 +1,206 @@
+// Starts chats a usage limit stopped, once the limit has reset, by saying "continue" (T3's own resume needs the
+// provider to give the reset time, and an account pool's "Quota resets in 2h 37m" reaches T3 only as the chat's text).
+// Which chats and when: `agent-t3 limited`. Every chat of the agent: the owner's, a companion's, a review's, a worker's.
+//
+// A scan each minute adds one delayed `resume` job per stopped run, due a minute after its limit resets (an hour after
+// the stop when nothing says when). The job says "continue" when it is due, unless the chat was started again some
+// other way first (then it is dropped); a refused "continue" is tried again each minute, then given up. The hub lists
+// these jobs as nudges and can send one at once.
+import type { Job, Queue } from 'bullmq';
+import { z } from 'zod';
+import type { Nudge } from '@agentlab/contracts/accounts';
+import { add } from '@agentlab/queue';
+import type { Ctx } from './ctx.ts';
+import { isRecord, str } from './files.ts';
+import { resume } from './queue.ts';
+import * as t3 from './t3.ts';
+
+export const AFTER_RESET_S = 60; // a minute's leeway: the pool's minutes are rounded
+export const UNKNOWN_S = 3600; // nothing says when it resets: an hour after the stop
+export const SCAN_MS = 60_000;
+// What a stopped chat is told: a bare "continue" let a lead read its helpers' limit errors as failures and redo their
+// work alone.
+export const NUDGE =
+  'Continue: the usage limit that stopped this chat has reset (agentlab restarts chats a limit stopped). Nothing ' +
+  'failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) stopped only because ' +
+  'of the limit. Pick up exactly where you left off. Before anything else, check each helper you started: T3 child ' +
+  'threads are told to continue too, so wait for their reports as planned; start again, with the same brief, any ' +
+  "subagent whose run ended on the limit error. Do not take a helper's work over yourself or treat it as failed " +
+  'because of that error.';
+export const DROPPED = 'started again before it was due';
+
+export interface Stopped {
+  thread: string;
+  title: string;
+  run: string;
+  stopped: number;
+  resets_at: number | null;
+}
+
+const Limited = z.array(
+  z.object({
+    thread: z.string(),
+    title: z.string().catch(''),
+    run: z.string(),
+    stopped: z.number(),
+    resets_at: z.number().nullable().catch(null),
+  }),
+);
+
+// The chats a usage limit stops now; undefined when T3 could not say.
+export async function limited(ctx: Ctx): Promise<Stopped[] | undefined> {
+  const parsed = Limited.safeParse(await t3.agentT3(ctx, 'limited'));
+  return parsed.success ? parsed.data : undefined;
+}
+
+// `t3 thread send` of NUDGE: an idle chat starts at once (a queued run T3 keeps behind the paused turn doesn't block).
+export async function sayContinue(ctx: Ctx, thread: string): Promise<{ ok: boolean; detail: string }> {
+  const r = await ctx.sh.exec([t3.binary(ctx.paths.t3Home), 'thread', 'send', '--json', thread, '-'], {
+    input: NUDGE,
+    cwd: ctx.env.workspace,
+    timeoutMs: 90_000,
+  });
+  return { ok: r.code === 0, detail: (r.stderr || r.stdout).trim().slice(-300) };
+}
+
+export function dueOf(s: Stopped): number {
+  return (s.resets_at ?? s.stopped + UNKNOWN_S) + AFTER_RESET_S;
+}
+
+export function jobId(run: string): string {
+  return `resume-${run.replaceAll(':', '_')}`;
+}
+
+// One scan: a new stopped run gets its job; a waiting job whose chat is no longer stopped runs now, and drops.
+export async function scan(ctx: Ctx, queue: Queue, stopped: Stopped[] | undefined): Promise<void> {
+  if (!stopped) return; // T3 could not say: change nothing
+  const now = ctx.now();
+  for (const s of stopped) {
+    const due = dueOf(s);
+    const data = {
+      run: s.run,
+      thread: s.thread,
+      title: s.title,
+      stopped: s.stopped,
+      resetsAt: s.resets_at,
+      due,
+      by: 'schedule' as const,
+    };
+    await add(queue, resume, data, { jobId: jobId(s.run), delay: Math.max(0, (due - now) * 1000) });
+  }
+  const live = new Set(stopped.map((s) => s.run));
+  for (const job of await queue.getJobs(['delayed'])) {
+    if (job.name !== resume.name) continue;
+    const parsed = resume.schema.safeParse(job.data);
+    if (parsed.success && !live.has(parsed.data.run)) await job.promote();
+  }
+}
+
+export type Outcome = { outcome: 'sent' } | { outcome: 'dropped'; note: string };
+
+// The job: "continue" when the chat is still stopped; a refusal throws, so it is tried again.
+export async function runResume(
+  ctx: Ctx,
+  data: z.output<typeof resume.schema>,
+  stoppedNow: () => Promise<Stopped[] | undefined> = () => limited(ctx),
+  send: (thread: string) => Promise<{ ok: boolean; detail: string }> = (thread) => sayContinue(ctx, thread),
+): Promise<Outcome> {
+  const stopped = await stoppedNow();
+  if (stopped && !stopped.some((s) => s.run === data.run)) return { outcome: 'dropped', note: DROPPED };
+  const said = await send(data.thread);
+  if (!said.ok) throw new Error(said.detail.slice(0, 200) || "T3 didn't take it");
+  ctx.log.info(`resumer: ${data.thread} sent`);
+  return { outcome: 'sent' };
+}
+
+const LISTED = ['delayed', 'waiting', 'active', 'completed', 'failed'] as const;
+export const KEEP_S = 3 * 86400; // a nudge that is over is shown this long
+
+// bull: the list the job was read from (asking for its state afterwards could see a later one than its fields).
+export function nudgeOf(job: Job, bull: (typeof LISTED)[number]): Nudge | undefined {
+  const parsed = resume.schema.safeParse(job.data);
+  if (!parsed.success) return undefined;
+  const d = parsed.data;
+  const result: unknown = job.returnvalue;
+  const outcome = isRecord(result) ? str(result['outcome']) : '';
+  let state: Nudge['state'];
+  let note = '';
+  if (bull === 'completed') {
+    state = outcome === 'dropped' ? 'dropped' : 'sent';
+    note = isRecord(result) ? str(result['note']) : '';
+  } else if (bull === 'failed') {
+    state = 'gave_up';
+    note = job.failedReason;
+  } else if (job.attemptsMade > 0) {
+    state = 'failed';
+    note = job.failedReason;
+  } else state = 'scheduled';
+  return {
+    run: d.run,
+    thread: d.thread,
+    title: d.title,
+    stopped: d.stopped,
+    resets_at: d.resetsAt,
+    due: d.due,
+    state,
+    at: (job.finishedOn ?? job.processedOn ?? job.timestamp) / 1000,
+    tries: job.attemptsMade,
+    note,
+    by: d.by,
+  };
+}
+
+// Every nudge kept, newest stop first, for the hub.
+export async function listing(queue: Queue, now = Date.now() / 1000): Promise<Nudge[]> {
+  const byId = new Map<string, Nudge>();
+  for (const bull of LISTED) {
+    for (const job of await queue.getJobs([bull])) {
+      if (job.name !== resume.name) continue;
+      const n = nudgeOf(job, bull);
+      if (n) byId.set(job.id ?? n.run, n); // a job that moved on while we looked is shown as it is now
+    }
+  }
+  const over = new Set(['sent', 'dropped', 'gave_up']);
+  return [...byId.values()]
+    .filter((n) => !over.has(n.state) || now - n.at < KEEP_S)
+    .sort((a, b) => b.stopped - a.stopped);
+}
+
+// When the agent's usage limit lifts, while one holds it (a resume job still waits for its time), else undefined.
+export async function pausedUntil(queue: Queue, now: number): Promise<number | undefined> {
+  const due: number[] = [];
+  for (const job of await queue.getJobs(['delayed'])) {
+    const parsed = resume.schema.safeParse(job.data);
+    if (job.name === resume.name && parsed.success && job.attemptsMade === 0 && parsed.data.due > now) {
+      due.push(parsed.data.due);
+    }
+  }
+  return due.length ? Math.min(...due) : undefined;
+}
+
+// The hub's "Nudge now": a scheduled or failed nudge is sent at once; '' or why it was not.
+export async function nudgeNow(ctx: Ctx, queue: Queue, run: string, waitMs = 100_000): Promise<string> {
+  const job = await queue.getJob(jobId(run));
+  const state = job ? await job.getState() : 'missing';
+  if (!job || (state !== 'delayed' && state !== 'failed')) return 'nothing is waiting to be nudged there';
+  const parsed = resume.schema.safeParse(job.data);
+  if (!parsed.success) return 'nothing is waiting to be nudged there';
+  await job.updateData({ ...parsed.data, by: 'hub', due: ctx.now() });
+  if (state === 'failed') await job.retry('failed');
+  else await job.promote();
+  const end = Date.now() + waitMs;
+  while (Date.now() < end) {
+    await Bun.sleep(200);
+    const now = await queue.getJob(job.id ?? '');
+    const s = now ? await now.getState() : 'missing';
+    if (now && s === 'completed') {
+      const result: unknown = now.returnvalue;
+      return isRecord(result) && result['outcome'] === 'sent'
+        ? ''
+        : "the chat went on before it; there's nothing to send";
+    }
+    if (now && (s === 'failed' || (s === 'delayed' && now.attemptsMade > 0)))
+      return now.failedReason || "T3 didn't take it";
+  }
+  return 'it is being sent: look again in a moment';
+}

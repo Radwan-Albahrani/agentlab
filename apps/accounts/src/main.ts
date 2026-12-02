@@ -1,0 +1,54 @@
+// The Accounts app (supervisord `accounts`): `main.ts` serves :8790 and the Docket MCP relay on loopback and runs the
+// agent's queue workers; `main.ts code-mode` is code mode's service (supervisord `code-mode`, only while it is on).
+import { connection } from '@agentlab/queue';
+import { agentOf, scanLoop, workers } from './agent.ts';
+import * as codemode from './codemode.ts';
+import * as connectors from './connectors.ts';
+import { realCtx, type Ctx } from './ctx.ts';
+import { openRuns } from './db/index.ts';
+import { ensureKey, listenRelay, register, relayServer } from './docket/relay.ts';
+import { migrate } from './migrate.ts';
+import * as pool from './pool.ts';
+import { PORT } from '@agentlab/contracts/accounts';
+import { server } from './server.ts';
+import { FLOWS } from './signin.ts';
+
+// Both rewrite Codex's config, so one after the other.
+async function setupTools(ctx: Ctx): Promise<void> {
+  await connectors.migrate(ctx);
+  const why = await register(ctx);
+  if (why) ctx.log.warn(why);
+}
+
+async function accounts(ctx: Ctx): Promise<void> {
+  const { db } = openRuns(ctx.paths.runsDb);
+  const queue = connection();
+  const agent = agentOf(ctx, db, queue);
+  await migrate(ctx, agent.agentQueue, db);
+  ensureKey(ctx);
+  workers(agent, queue);
+  scanLoop(agent); // chats a usage limit stopped go on after the reset
+  const background = (label: string, work: Promise<unknown>) => {
+    work.catch((error: unknown) => {
+      ctx.log.error(`${label} failed:`, error);
+    });
+  };
+  background('setting up the MCP tools', setupTools(ctx));
+  background('the account pool sync', pool.sync(ctx));
+  background('code mode', codemode.follow(ctx));
+  for (const flow of Object.keys(FLOWS)) void agent.signIns.refresh(flow);
+  await listenRelay(relayServer(ctx, agent.grants, agent.link));
+  const app = await server(agent);
+  await app.listen({ host: ctx.env.bind, port: PORT });
+  ctx.log.info(`accounts on ${ctx.env.bind}:${PORT}`);
+}
+
+const ctx = realCtx();
+if (process.argv[2] === 'code-mode') {
+  if (!(await codemode.serve(ctx))) process.exit(1);
+} else if (process.argv[2] === undefined) {
+  await accounts(ctx);
+} else {
+  ctx.log.error(`usage: ${process.argv[1] ?? 'accounts'} [code-mode]`);
+  process.exit(2);
+}

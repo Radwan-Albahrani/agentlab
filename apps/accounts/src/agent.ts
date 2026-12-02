@@ -1,0 +1,230 @@
+// The Accounts app's parts wired together: its database, its queues and workers, the Docket link and what the
+// service may ask of this agent.
+import { existsSync } from 'node:fs';
+import type { Queue, Worker } from 'bullmq';
+import type { Handlers } from '@agentlab/contracts';
+import { refuse } from '@agentlab/contracts/fastify';
+import { add, handle, queueOf, workerOf } from '@agentlab/queue';
+import type { ConnectionOptions } from 'bullmq';
+import { releaseWorktrees } from './bridge.ts';
+import * as companions from './companions.ts';
+import type { Ctx } from './ctx.ts';
+import type { RunsDb } from './db/index.ts';
+import { realChats, type Chats } from './docket/chats.ts';
+import { Grants } from './docket/grants.ts';
+import { DocketLink, type SERVED, type ToDocket } from './docket/link.ts';
+import * as mentions from './docket/mentions.ts';
+import * as pipeline from './docket/pipeline.ts';
+import { AGENT, DOCKET, docketReport, mentionRun, pipelineStep, release, resume } from './queue.ts';
+import * as resumer from './resumer.ts';
+import { SignIns } from './signin.ts';
+
+export interface Agent {
+  ctx: Ctx;
+  db: RunsDb;
+  signIns: SignIns;
+  grants: Grants;
+  link: DocketLink;
+  agentQueue: Queue;
+  docketQueue: Queue;
+  pipeline: pipeline.PipelineDeps;
+  mentions: mentions.MentionDeps;
+}
+
+// What the Docket service knows of this agent's companions and its own chats' tools.
+export async function tellCompanions(ctx: Ctx, client: ToDocket): Promise<void> {
+  await client.companions({
+    own: companions.ownTools(ctx),
+    companions: companions
+      .list(ctx)
+      .map((c) => ({ handle: c.handle, displayName: c.name, tools: c.tools, bot: c.container })),
+  });
+}
+
+export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, chats: Chats = realChats(ctx)): Agent {
+  const agentQueue = queueOf(AGENT, connection);
+  const docketQueue = queueOf(DOCKET, connection);
+  const grants = new Grants(db);
+  const link = new DocketLink(ctx, (client) => tellCompanions(ctx, client));
+  const pausedUntil = () => resumer.pausedUntil(agentQueue, ctx.now());
+  let reports = 0;
+  const report: pipeline.PipelineDeps['report'] = async (runId, stage, r) => {
+    reports += 1;
+    const data = { kind: 'stage' as const, runId, stage, at: ctx.now(), ...r };
+    await add(docketQueue, docketReport, data, { jobId: `report-${safe(runId)}-${Date.now()}-${reports}` });
+  };
+  const pipe: pipeline.PipelineDeps = {
+    ctx,
+    db,
+    chats,
+    gh: async (args) => {
+      const r = await ctx.sh.exec(['gh', ...args], { cwd: ctx.env.workspace, timeoutMs: 120_000 });
+      return { code: r.code, out: (r.stdout || r.stderr).trim() };
+    },
+    release: async (worktree) => {
+      if (!existsSync(worktree)) return;
+      // keeping anything unsaved as refs (agent-worktree-remove without DISCARD)
+      await ctx.sh.exec(['agent-worktree-remove'], {
+        input: `${worktree}\n`,
+        env: { ...process.env, DISCARD: '', DRY: '' },
+        timeoutMs: 1_800_000,
+      });
+    },
+    enqueue: async (jobId, data, delayMs = 0) => {
+      await add(docketQueue, pipelineStep, data, { jobId: safe(jobId), delay: delayMs });
+    },
+    report,
+    hasBot: () => companions.hasBot(ctx),
+    pausedUntil,
+    projects: () => pipeline.workspaceProjects(ctx.env.workspace),
+    pollMs: 5000,
+    companionWaitS: 3 * 3600,
+  };
+  const ment: mentions.MentionDeps = {
+    ctx,
+    db,
+    chats,
+    grants,
+    pausedUntil,
+    report: async (mentionId, state, extra) => {
+      reports += 1;
+      const data = { kind: 'mention' as const, mentionId, state, ...extra };
+      await add(docketQueue, docketReport, data, { jobId: `mention-${safe(mentionId)}-${state}-${reports}` });
+    },
+    mcp: async (thread, companion, message) => {
+      const client = link.client;
+      if (!client) throw new Error('Docket is not linked to this agent right now');
+      return (await client.mcp({ thread, ...(companion ? { companion } : {}), message })).message;
+    },
+    pollMs: 5000,
+  };
+  const agent: Agent = {
+    ctx,
+    db,
+    signIns: new SignIns(ctx),
+    grants,
+    link,
+    agentQueue,
+    docketQueue,
+    pipeline: pipe,
+    mentions: ment,
+  };
+  link.handlers = docketHandlers(agent);
+  return agent;
+}
+
+// BullMQ refuses ':' in a job id.
+export function safe(id: string): string {
+  return id.replaceAll(':', '_');
+}
+
+export function docketHandlers(a: Agent): Handlers<typeof SERVED> {
+  const refused = (error: unknown): never => {
+    if (error instanceof pipeline.StepError) throw refuse(409, error.message);
+    throw error;
+  };
+  return {
+    hello: () => Promise.resolve({ agent: a.ctx.env.agentId }),
+    runMention: async (input) => {
+      mentions.dispatched(a.mentions, { ...input, thread: '', started: 0, reminded: false, reply: '' });
+      await add(a.docketQueue, mentionRun, input, { jobId: `mention-${safe(input.mentionId)}` });
+      return { ok: true as const };
+    },
+    startRun: async (input) => {
+      await pipeline.startRun(a.pipeline, input).catch(refused);
+      return { ok: true as const };
+    },
+    decide: async (input) => {
+      await pipeline.decide(a.pipeline, input).catch(refused);
+      return { ok: true as const };
+    },
+    stopRun: async (input) => {
+      await pipeline.stopRun(a.pipeline, input.runId, input.by);
+      return { ok: true as const };
+    },
+    steer: async (input) => ({ taken: await pipeline.steer(a.pipeline, input.runId, input.text) }),
+  };
+}
+
+export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
+  const { ctx } = a;
+  const agentWorker = workerOf(
+    AGENT,
+    [
+      handle(resume, (data) => resumer.runResume(ctx, data)),
+      handle(release, (data) => releaseWorktrees(ctx, data.thread)),
+    ],
+    connection,
+    { concurrency: 4 },
+  );
+  // long steps mostly wait on a chat; the Docket service paces how many runs and mentions it sends at once
+  const docketWorker = workerOf(
+    DOCKET,
+    [
+      handle(pipelineStep, async (data, job) => {
+        try {
+          await pipeline.runStep(a.pipeline, rolesOf(ctx), data, pipeline.checkpointOf(job, data));
+        } catch (error) {
+          if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
+            await pipeline.stepFailed(a.pipeline, data, error instanceof Error ? error.message : String(error));
+          }
+          throw error;
+        }
+      }),
+      handle(mentionRun, (data, job) => {
+        let kept = data;
+        return mentions.runMention(a.mentions, data, async (change) => {
+          kept = { ...kept, ...change };
+          await job.updateData(kept);
+        });
+      }),
+      handle(docketReport, async (data) => {
+        const client = a.link.client;
+        if (!client) throw new Error('Docket is not linked to this agent right now');
+        if (data.kind === 'stage') {
+          const { kind: _kind, ...report } = data;
+          await client.report(report);
+        } else {
+          const { kind: _kind, ...state } = data;
+          await client.mention(state);
+        }
+      }),
+    ],
+    connection,
+    { concurrency: 16 },
+  );
+  for (const w of [agentWorker, docketWorker]) {
+    w.on('failed', (job, error) => {
+      ctx.log.warn(`job ${job?.name ?? '?'} ${job?.id ?? ''} failed (try ${job?.attemptsMade ?? 0}):`, error.message);
+    });
+    w.on('error', (error) => {
+      ctx.log.error('queue worker:', error);
+    });
+  }
+  return [agentWorker, docketWorker];
+}
+
+export function rolesOf(ctx: Ctx): pipeline.Roles {
+  return {
+    role: (handle) => {
+      const c = handle ? companions.find(ctx, handle) : undefined;
+      return c ? { name: c.name, role: c.role, prompt: c.prompt } : undefined;
+    },
+  };
+}
+
+// The resumer's scan, each minute: a delayed resume job per chat a usage limit stopped.
+export function scanLoop(a: Agent): () => void {
+  const tick = async () => {
+    try {
+      await resumer.scan(a.ctx, a.agentQueue, await resumer.limited(a.ctx));
+    } catch (error) {
+      a.ctx.log.warn('resumer scan failed:', error);
+    }
+  };
+  void tick();
+  const timer = setInterval(() => void tick(), resumer.SCAN_MS);
+  return () => {
+    clearInterval(timer);
+  };
+}

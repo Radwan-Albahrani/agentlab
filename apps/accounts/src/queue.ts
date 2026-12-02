@@ -1,0 +1,112 @@
+// The agent's own queue (Valkey inside its container, /run/agent/queue.sock): what the Accounts app does in the
+// background, each kind a job with retries that the hub shows and can retry.
+import { defineJob } from '@agentlab/queue';
+import { toAgent } from '@agentlab/contracts/docket-link';
+import { Ask, Stage } from '@agentlab/docket';
+import { z } from 'zod';
+
+export const AGENT = 'agent';
+export const DOCKET = 'docket';
+export const MAX_TRIES = 5; // a "continue" T3 refused is tried again each minute, then given up
+
+// Say "continue" to a chat a usage limit stopped, once the limit has reset (a delayed job; its id names the stopped run,
+// so each stopped run gets one).
+export const resume = defineJob({
+  queue: AGENT,
+  name: 'resume',
+  schema: z.object({
+    run: z.string(),
+    thread: z.string(),
+    title: z.string(),
+    stopped: z.number(),
+    resetsAt: z.number().nullable(),
+    due: z.number(),
+    by: z.enum(['schedule', 'hub']),
+  }),
+  title: (d) => `Continue "${d.title || d.thread}" after its usage limit`,
+  options: { attempts: MAX_TRIES, backoff: { type: 'fixed', delay: 60_000 }, removeOnComplete: { age: 3 * 86400 } },
+});
+
+// A finished PR review's worktrees, dropped (they only read the code, so nothing in them is kept).
+export const release = defineJob({
+  queue: AGENT,
+  name: 'release',
+  schema: z.object({ thread: z.string().min(1) }),
+  title: (d) => `Drop the worktrees of review ${d.thread}`,
+  options: { attempts: 3 },
+});
+
+const RunId = z.string().min(1);
+
+// One step of a Docket run, its side effects done here and its result sent to the run's machine. thread: the chat it
+// started, kept so a step picked up again after a crash follows that chat instead of starting another.
+export const STEPS = [
+  'plan',
+  'work',
+  'review',
+  'fix',
+  'offer-merge',
+  'merge',
+  'answer',
+  'follow-merge',
+  'stop',
+] as const;
+export const pipelineStep = defineJob({
+  queue: DOCKET,
+  name: 'pipeline-step',
+  schema: z.object({
+    runId: RunId,
+    step: z.enum(STEPS),
+    attempt: z.number().int(),
+    round: z.number().int().default(0),
+    text: z.string().default(''), // the owner's words for an answer or a changed plan
+    thread: z.string().default(''),
+    handover: z.string().default(''),
+    reminded: z.boolean().default(false),
+  }),
+  title: (d) => `${d.step} for run ${d.runId}`,
+  // a step that fails after its tries fails its run: the owner sees why and starts it again from Docket
+  options: { attempts: 4 },
+});
+
+// A companion's chat for an @mention on Docket; the reply goes back as its comment.
+export const mentionRun = defineJob({
+  queue: DOCKET,
+  name: 'mention-run',
+  schema: toAgent.runMention.input.extend({
+    thread: z.string().default(''), // checkpoints: the chat it started, when, and the reply it handed over
+    started: z.number().default(0),
+    reminded: z.boolean().default(false),
+    reply: z.string().default(''),
+  }),
+  title: (d) => `@${d.companion ?? 'agent'} on ${d.issue.identifier}`,
+});
+
+// A run's stage or a mention's state for the Docket service, retried while the link is down.
+export const docketReport = defineJob({
+  queue: DOCKET,
+  name: 'docket-report',
+  schema: z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('stage'),
+      runId: RunId,
+      stage: Stage,
+      at: z.number(),
+      detail: z.string().default(''),
+      pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
+      ask: z.object({ kind: Ask, text: z.string() }).optional(),
+    }),
+    z.object({
+      kind: z.literal('mention'),
+      mentionId: z.string().min(1),
+      state: z.enum(['started', 'answered', 'failed']),
+      thread: z.string().optional(),
+      reason: z.string().optional(),
+    }),
+  ]),
+  title: (d) =>
+    d.kind === 'stage' ? `Tell Docket run ${d.runId} is ${d.stage}` : `Tell Docket mention ${d.mentionId} ${d.state}`,
+  options: { attempts: 20, backoff: { type: 'exponential', delay: 5000 } },
+});
+
+export const DEFS = [resume, release, pipelineStep, mentionRun, docketReport];
