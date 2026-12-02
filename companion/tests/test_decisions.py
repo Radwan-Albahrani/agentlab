@@ -237,6 +237,65 @@ def test_a_hub_answer_on_every_kind_runs_its_buttons_handler(waiting, fresh_bot,
     assert card_buttons(fresh_bot, card) == []  # the handler took the card's buttons off, as a press does
 
 
+# --- "Change it…": one line back instead of a yes or no -------------------------------------------------------------
+
+CHANGEABLE = {'approval', 'reply', 'post', 'post to people', 'edit', 'draft'}  # not a login, not someone's ask
+
+
+@pytest.mark.parametrize('kind', ROWS)
+def test_only_the_kinds_it_can_redo_take_a_change(waiting, kind):
+    id_, _, _ = waiting(kind)
+    (row,) = [r for r in decisions.rows() if r['id'] == id_]
+    assert row['change'] is (kind in CHANGEABLE)
+    if kind not in CHANGEABLE:
+        decisions.change(id_, 'shorter')
+        (row,) = [r for r in decisions.rows() if r['id'] == id_]
+        assert row['state'] == 'waiting' and 'cannot take a change' in row['result']  # still on the owner
+
+
+def test_a_change_to_a_draft_revises_it_and_its_next_revision_waits_again(waiting, fresh_bot, monkeypatch):
+    started = []
+    monkeypatch.setattr(drafts.t3, 'start_thread', lambda project, title, message: started.append(message) or ('T', ''))
+    id_, card, _ = waiting('draft')
+    decisions.change(id_, 'Make it shorter')
+    assert 'Make it shorter' in started[0]  # the revision's chat got the owner's line
+    assert card_buttons(fresh_bot, card) == []
+    (row,) = [r for r in decisions.rows() if r['id'] == id_]
+    assert (row['state'], row['result']) == ('declined', 'Changed: Make it shorter')
+    ready = os.path.join(drafts.DRAFTS, 'weekly', 'ready.json')
+    with open(ready, 'w') as f:
+        json.dump({'title': 'Weekly', 'revision': 2}, f)
+    os.utime(ready, (os.path.getmtime(ready) + 10,) * 2)
+    drafts.tick()  # the agent wrote revision 2
+    (row,) = [r for r in decisions.rows() if r['id'] == id_]
+    assert (row['state'], row['result']) == ('waiting', '')  # a new decision on the new revision
+
+
+def test_a_change_to_a_reply_tells_the_agent_and_replaces_the_item(waiting, errand, fresh_bot):
+    _, _, followed = errand
+    id_, card, t = waiting('reply')
+    decisions.change(id_, 'Mention the March invoice too')
+    it = ledger.items(t)[-1]
+    assert (it['state'], it['note']) == ('replaced', 'Changed: Mention the March invoice too')
+    assert followed[-1].startswith('CHANGE') and 'Mention the March invoice too' in followed[-1]
+    assert 'your reply to Salah' in followed[-1]
+    assert card_buttons(fresh_bot, card) == []
+    (row,) = [r for r in decisions.rows() if r['id'] == id_]
+    assert (row['state'], row['result']) == ('declined', 'Changed: Mention the March invoice too')
+    assert not [r for r in decisions.waiting() if r['id'] == id_]
+
+
+def test_a_change_to_one_already_decided_changes_nothing(waiting, errand, fresh_bot):
+    _, _, followed = errand
+    id_, _, t = waiting('approval')
+    click(fresh_bot, 'errand_reject')  # decided in Slack before the hub's change arrived
+    decisions.change(id_, 'Only read access')
+    assert [i['state'] for i in ledger.items(t) if i['kind'] == 'approval'] == ['rejected']
+    assert len(followed) == 1 and followed[0].startswith('REJECTED')
+    (row,) = [r for r in decisions.rows() if r['id'] == id_]
+    assert row['state'] == 'stale' and 'no longer waiting' in row['result'] and 'Nothing was changed' in row['result']
+
+
 # --- owner buttons: anyone else's press changes nothing ----------------------------------------------------------------
 
 OWNER_BUTTONS = [

@@ -27,6 +27,8 @@ def tick() -> None:
                 jobs.run_later(remirror, str(ask.get('task') or ''))
             case 'decide':
                 jobs.run_later(decide, str(ask.get('decision') or ''), ask.get('approve') is True)
+            case 'change':
+                jobs.run_later(change, str(ask.get('decision') or ''), str(ask.get('text') or ''))
             case 'test':
                 jobs.run_later(notices.test, str(ask.get('app') or ''))
             case 'whatsapp_link':
@@ -63,6 +65,13 @@ def decide(decision: str, approve: bool) -> None:
     """The owner's yes or no from the hub, run like the chat app's button, then shown at once."""
     if decision:
         decisions.answer(decision, approve)
+        publish.now()
+
+
+def change(decision: str, text: str) -> None:
+    """The owner's one-line change from the hub instead of a yes or no, sent back to be redone, then shown at once."""
+    if decision:
+        decisions.change(decision, text)
         publish.now()
 
 

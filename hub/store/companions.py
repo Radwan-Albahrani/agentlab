@@ -180,8 +180,7 @@ class EventRow(TypedDict):
     ok: bool
 
 
-class ShownDecision(DecisionRow):
-    change: bool  # it takes a "change it" instruction instead of a yes or no (a companion that says so)
+ShownDecision = DecisionRow  # `change` reads False from a companion older than it
 
 
 class Board(NamedTuple):
@@ -446,8 +445,7 @@ def change(name: str, decision: str, text: str) -> ShownDecision:
     if not row['change']:
         raise ValueError(f'{cluster.display_name(name)} cannot take a change to this yet: decline it and tell it why.')
     _unhold(name, decision)
-    # companion/tables.py's AskType gains 'change' with the companion's support (the hub copy follows it)
-    _drop(name, {'type': 'change', 'decision': decision, 'text': text, 'at': time.time()})  # type: ignore[typeddict-item]
+    _drop(name, {'type': 'change', 'decision': decision, 'text': text, 'at': time.time()})
     return row
 
 

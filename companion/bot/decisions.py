@@ -4,7 +4,9 @@ A decision lives where it always has: a ledger item awaiting the owner (an erran
 a login), an ask in the requests inbox, a product update draft. rows() lists the ones waiting, each with the words
 its card in the chat app shows. An answer from the hub (asks.py) runs the very handler the card's button runs, so the
 card in Slack or Telegram updates the same way and nothing about the decision differs by where it was made. The
-answer moves along fsm.DECISION, kept here for a day so the hub can say how it turned out.
+answer moves along fsm.DECISION, kept here for a day so the hub can say how it turned out. Instead of a yes or no the
+hub can send a one-line change (change(), on the kinds in CHANGEABLE): the draft or the agent redoes it, which raises a
+new decision.
 
 Ids name where the decision lives: item|<task key>|<item id>, ask|<ask key>, draft|<draft key>."""
 
@@ -16,15 +18,19 @@ from typing import Literal
 
 from tables import DecisionKind, DecisionRow, DecisionState
 
-from . import cases, drafts, errands, inbox, ledger, posts
+from . import buttons, cases, chat, drafts, errands, inbox, jobs, ledger, posts, tasks
 from .config import log
 from .fsm import ASK, DECISION, DRAFT
 from .shapes import Draft, Item, Task
-from .state import lock, state
+from .state import lock, save, state
+from .text import first_sentence
+from .when import say
 
 KEEP_S = 86400  # how long a hub answer's outcome stays listed
 _answers: dict[str, DecisionRow] = {}  # the hub's answers by id: deciding, then how it turned out (memory only)
 EMOJI = re.compile(r':[a-z0-9_+-]+:\s?')
+# what change() can send back to be redone: not a login (nothing to reword) nor someone's ask (theirs, not ours)
+CHANGEABLE: tuple[DecisionKind, ...] = ('approval', 'reply', 'post', 'edit', 'draft')
 
 
 def _plain(md: str) -> str:
@@ -47,6 +53,7 @@ def _row(
         'yes': yes,
         'no': no,
         'result': '',
+        'change': kind in CHANGEABLE,
     }
 
 
@@ -152,7 +159,9 @@ def _shown(r: DecisionRow, answers: dict[str, DecisionRow]) -> DecisionRow:
         return r
     if a['state'] == 'failed':
         return {**r, 'result': a['result']}
-    return a
+    if a['state'] == 'deciding':
+        return a
+    return r  # settled before it waited again: a draft's next revision
 
 
 def _move(row: DecisionRow, to: DecisionState, result: str) -> None:
@@ -161,27 +170,41 @@ def _move(row: DecisionRow, to: DecisionState, result: str) -> None:
     row['at'] = time.time()
 
 
+def _begin(id_: str, said: str, changing: bool = False) -> DecisionRow | None:
+    """Mark decision `id_` deciding on the hub's answer `said`; None when there is nothing to act on (already being
+    acted on, no longer waiting, or a change to one that takes none), the last two kept saying why. Locked."""
+    if id_ in _answers and _answers[id_]['state'] == 'deciding':
+        return None  # already being acted on: a double tap
+    _answers.pop(id_, None)  # a failed answer before this one: this is the owner's retry
+    old = time.time() - KEEP_S
+    for done in [i for i, r in _answers.items() if r['state'] != 'deciding' and r['at'] < old]:
+        _answers.pop(done)
+    row = next((r for r in waiting() if r['id'] == id_), None)
+    to: DecisionState
+    if row is None:  # decided in the chat app, replaced or withdrawn since the hub showed it
+        to, why = 'stale', 'It was no longer waiting: decided, replaced or withdrawn.'
+        where, _, rest = id_.partition('|')
+        task = rest.rpartition('|')[0] if where == 'item' else ''
+        row = _row(id_, 'approval', time.time(), 'A decision', '', '', task, '', '')
+    elif changing and not row['change']:
+        to, why = 'failed', 'It cannot take a change: approve or decline it.'  # failed: it still waits, saying so
+    else:
+        _move(row, 'deciding', said)
+        _answers[id_] = row
+        return row
+    log('hub decision: not acted on', id_, why)
+    _move(row, 'deciding', said)
+    _move(row, to, why + (' Nothing was changed.' if changing else ''))
+    _answers[id_] = row
+    return None
+
+
 def answer(id_: str, approve: bool) -> None:
     """The hub's yes or no on decision `id_`: the chat app's own handler runs it, and the outcome is kept for the hub."""
     with lock:
-        if id_ in _answers and _answers[id_]['state'] == 'deciding':
-            return  # already being acted on: a double tap
-        _answers.pop(id_, None)  # a failed answer before this one: this is the owner's retry
-        old = time.time() - KEEP_S
-        for done in [i for i, r in _answers.items() if r['state'] != 'deciding' and r['at'] < old]:
-            _answers.pop(done)
-        row = next((r for r in waiting() if r['id'] == id_), None)
-        if row is None:  # decided in the chat app, replaced or withdrawn since the hub showed it
-            log('hub decision: not waiting', id_)
-            where, _, rest = id_.partition('|')
-            task = rest.rpartition('|')[0] if where == 'item' else ''
-            gone = _row(id_, 'approval', time.time(), 'A decision', '', '', task, '', '')
-            _move(gone, 'deciding', 'Yes' if approve else 'No')
-            _move(gone, 'stale', 'It was no longer waiting: decided, replaced or withdrawn.')
-            _answers[id_] = gone
+        row = _begin(id_, 'Yes' if approve else 'No')
+        if row is None:
             return
-        _move(row, 'deciding', 'Yes' if approve else 'No')
-        _answers[id_] = row
     try:
         took = _run(id_, approve)
     except Exception as e:
@@ -194,6 +217,66 @@ def answer(id_: str, approve: bool) -> None:
             _move(row, 'approved' if approve else 'declined', f'{row["yes"] if approve else row["no"]}: done.')
         else:
             _move(row, 'stale', 'It was decided in the chat app first: nothing more was done.')
+
+
+def change(id_: str, text: str) -> None:
+    """The hub's one-line change to decision `id_` instead of a yes or no: the draft or the item is redone with it,
+    which raises a new decision; this one ends declined, saying what was asked."""
+    text = ' '.join(str(text).split())[:500]
+    with lock:
+        row = _begin(id_, f'Change: {text}', changing=True) if text else None
+        if row is None:
+            return
+    try:
+        took = _redo(id_, text)
+    except Exception as e:
+        log('hub change failed:', id_, e)
+        with lock:
+            _move(row, 'failed', f'It could not be changed: {str(e)[:200]}. It still waits in the chat app.')
+        return
+    with lock:
+        if took:
+            _move(row, 'declined', f'Changed: {text}')
+        else:
+            _move(row, 'stale', 'It was decided in the chat app first: nothing was changed.')
+
+
+REDO: dict[ItemDecision, str] = {  # what the agent is told it is redoing, by the item's decision
+    'approval': 'your approval request ({})',
+    'reply': 'your reply to {}',
+    'post': 'your message ({})',
+    'edit': 'your edit of a sent message ({})',
+}
+
+
+def _redo(id_: str, text: str) -> bool:
+    """Send decision `id_` back with the owner's change `text`; True if it took (the decision left waiting)."""
+    where, _, rest = id_.partition('|')
+    if where == 'draft':
+        return drafts.change(rest, text)  # takes the lock itself
+    k, _, item_id = rest.rpartition('|')
+    with lock:
+        task = state['tasks'].get(k)
+        it = ledger.get(task, item_id) if task else None
+        if not task or not it or it['state'] != 'awaiting_owner' or 'card' not in it:
+            return False
+        kind = kind_of(it)
+        if kind is None or kind == 'login':
+            return False
+        card = it['card']['ts']
+        buttons.update_card(task, it, card, 'Changed', f':pencil2: Changed by you at {say()}: {text}')
+        ledger.move(task, it, 'replaced', note=f'Changed: {text}'[:300])
+        save()
+        owner = chat.name(chat.owner(task['channel']))
+        about = (
+            cases.who(task) if kind == 'reply' else first_sentence(str(it.get('action') or it.get('text') or ''), 80)
+        )
+        msg = (
+            f'CHANGE asked by {owner} instead of a yes or no on {REDO[kind].format(about)}: {text}\n'
+            f'Nothing was done or sent. Redo it with this change and ask again the same way, so {owner} sees the new one.'
+        )
+    jobs.run_later(tasks.follow_up, task, msg, None, card, 'thread', None, True)
+    return True
 
 
 def _run(id_: str, approve: bool) -> bool:

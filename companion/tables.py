@@ -178,6 +178,7 @@ class DecisionRow(TypedDict):
     yes: str  # the buttons' words, as in the chat app
     no: str
     result: str  # how a hub answer turned out
+    change: bool  # it takes a "change it" instruction instead of a yes or no
 
 
 class ChannelRow(Base):
@@ -542,17 +543,17 @@ class Field(TypedDict):
 
 
 # poll: change an open poll; pulls: re-read open pull requests; channels: re-read the chat app's channels; review:
-# review and QA a pull request; decide: the owner's yes or no on a DecisionRow; remirror: copy a case's thread again;
-# test: send the owner a test message on one chat app; whatsapp_link: link the owner's phone (a QR code, or with
-# `phone` a pairing code)
-AskType = Literal['poll', 'pulls', 'channels', 'review', 'decide', 'remirror', 'test', 'whatsapp_link']
+# review and QA a pull request; decide: the owner's yes or no on a DecisionRow; change: the owner's one-line change to
+# a DecisionRow instead (`text`); remirror: copy a case's thread again; test: send the owner a test message on one
+# chat app; whatsapp_link: link the owner's phone (a QR code, or with `phone` a pairing code)
+AskType = Literal['poll', 'pulls', 'channels', 'review', 'decide', 'change', 'remirror', 'test', 'whatsapp_link']
 
 
 class HubAsk(TypedDict, total=False):
     """An asks/<id>.json the hub wrote; without a type: a task to start (text, channel, review, at)."""
 
     type: AskType
-    text: str
+    text: str  # a task to start; change: what to change
     channel: str  # an id, or '' for a channel the agent picks
     review: bool  # the owner sees its posts before they go out
     at: float
@@ -562,7 +563,7 @@ class HubAsk(TypedDict, total=False):
     close: bool
     repo: str
     number: int
-    decision: str  # decide: a DecisionRow id
+    decision: str  # decide, change: a DecisionRow id
     approve: bool  # decide: the owner's yes or no
     task: str  # remirror: the case's task key
     app: str  # test: the chat app to send it on

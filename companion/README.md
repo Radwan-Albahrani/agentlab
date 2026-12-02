@@ -33,6 +33,11 @@ What it does:
   What you write in their thread is public and answered there. Everything
   waiting on you (approvals, posts, replies, logins) has its own card, and a card that is no longer waiting decides
   nothing. The hub's Cases tab shows each case with every message's state, and what waits on you on top.
+- **Deciding from the hub.** Whatever waits on you is also in the hub's "Needs you" (`bot/decisions.py`), and a yes or
+  no there runs the card's own button. On an approval, a reply, a post, an edit or a product-update draft, "Change
+  it…" sends one line back instead: a draft is revised with it; an item's card says "Changed", the item is replaced
+  ("Changed: <line>" in the case) and the agent's chat is told to redo it, so a new card and decision follow. A login
+  or someone's ask takes no change, and a change to something no longer waiting changes nothing and says so.
 - **Explicit states.** A task names who it is with (`party`), where you follow it (`case`), the turn under way
   (`turn`) and where it stands (`phase`), all in `bot/machine.py`. Every message in and out, and everything waiting
   on you, is an item in the task's ledger (`bot/ledger.py`) that moves only along its state machine (received →

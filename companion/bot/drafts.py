@@ -12,7 +12,7 @@ from .config import AGENT_FILES, COMP, FILES, NAME, OWNER, log, publish_channel
 from .fsm import DRAFT
 from .shapes import Button, Draft, Json, Posted
 from .state import lock, save, state
-from .text import first_sentence
+from .text import first_sentence, quote
 
 DRAFTS = os.path.join(FILES, 'product-updates')
 AGENT_DRAFTS = f'{AGENT_FILES}/product-updates'
@@ -224,11 +224,12 @@ def _draft_has_video(key: str) -> bool:
         return False
 
 
-def revise(key: str, st: Draft, text: str, ts: str) -> None:
-    """Owner feedback on a draft -> a T3 chat that rewrites the draft files."""
+def revise(key: str, st: Draft, text: str, ts: str) -> bool:
+    """Owner feedback on a draft (their message `ts`) -> a T3 chat that rewrites the draft files; False if none
+    started."""
     if DRAFT.is_(st.get('status'), 'discarded'):
         chat.post(st['dm'], st['thread'], 'Discarded', note='This draft was discarded, so there is nothing to change.')
-        return
+        return False
     chat.react(st['dm'], ts, 'eyes')
     tid, err = t3.start_thread(
         projects.route('draft')['project'],
@@ -243,8 +244,32 @@ def revise(key: str, st: Draft, text: str, ts: str) -> None:
         if DRAFT.is_(st.get('status'), 'posted'):  # a pending or previewed draft just gets its next revision
             st['status'] = DRAFT.to(st.get('status'), 'revising')
         save()
-    else:
-        chat.post(st['dm'], st['thread'], f":warning: Couldn't start the revision: {err}")
+        return True
+    chat.post(st['dm'], st['thread'], f":warning: Couldn't start the revision: {err}")
+    return False
+
+
+def change(key: str, text: str) -> bool:
+    """The owner's change from the hub to draft `key` waiting on them: said in its thread, then revised; its buttons
+    come off until the next revision brings new ones. False if it was no longer waiting."""
+    with lock:
+        st = waiting().get(key)
+        if not st:
+            return False
+        ts = chat.must(
+            chat.post(
+                st['dm'], st['thread'], f'Change: {text}', md=':pencil2: **Change from the hub**\n' + quote(text)
+            ),
+            'the change',
+        )
+        if not revise(key, st, text, ts):
+            raise RuntimeError("couldn't start the revision")
+        chat.update(
+            st['dm'], str(st['buttons']), 'Being changed', note=f':pencil2: Revision {st["revision"]}: changed by you.'
+        )
+        st['buttons'] = None
+        save()
+        return True
 
 
 def waiting() -> dict[str, Draft]:
