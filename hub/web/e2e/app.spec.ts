@@ -12,6 +12,7 @@ const SCREENS = [
   '/agents/admin/scout#cases',
   '/agents/admin/scout#channels',
   '/agents/admin/scout#routing',
+  '/agents/admin/scout#instructions',
   '/agents/sara/helper',
   '/agents/sara/helper#channels',
   '/services',
@@ -23,14 +24,17 @@ const SCREENS = [
   '/display',
 ];
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|notice|rule|rule-delete|rule-move)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|notice|rule|rule-delete|rule-move|instructions)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
 const shots = process.env.SHOTS;
 
 async function guard(page: Page) {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && !m.text().includes('fonts.g') && errors.push(m.text()));
-  await page.route(MUTATIONS, (route) => route.fulfill({ json: { ok: true, message: '(test) not sent' } }));
+  // a read on the same path (GET .../instructions) goes through
+  await page.route(MUTATIONS, (route) =>
+    route.request().method() === 'GET' ? route.continue() : route.fulfill({ json: { ok: true, message: '(test) not sent' } }),
+  );
   return errors;
 }
 
@@ -596,6 +600,29 @@ test('routing rules: add one, move one up, and Try it says where a notice goes (
     ['rule', { match: { work: ['review'] }, action: { do: 'notify', to: 'home' }, note: '', enabled: true }],
   ]);
   expect((asked[2] as [string, Record<string, unknown>])[1]).toMatchObject({ origin: 'slack', kind: 'approval' });
+});
+
+test('instructions: a line in both boxes is pointed out, and keeping it in one saves that box (intercepted)', async ({
+  page,
+}) => {
+  await guard(page);
+  const asked: unknown[] = [];
+  await page.route('**/api/companions/scout/instructions', async (route) => {
+    if (route.request().method() === 'POST') {
+      asked.push(route.request().postDataJSON());
+      await route.fulfill({ json: { message: '(test) not sent' } });
+      return;
+    }
+    await route.fulfill({ json: { instructions: { companion: 'Never promise a deadline.', slack: '' } } });
+  });
+  await page.goto('/agents/admin/scout#instructions');
+  await settled(page);
+  const box = page.getByRole('region', { name: 'Instructions' });
+  await box.getByRole('textbox', { name: 'On Slack' }).fill('Use threads.\nnever promise a deadline.');
+  await expect(box).toContainText("Also in the companion's instructions");
+  await box.getByRole('button', { name: 'Keep only there' }).click();
+  await expect(box).not.toContainText("Also in the companion's instructions");
+  expect(asked).toEqual([{ scope: 'slack', text: 'Use threads.' }]);
 });
 
 test('one bar moves between an agent and its companions, and marks where you are', async ({ page }) => {

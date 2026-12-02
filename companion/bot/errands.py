@@ -63,9 +63,9 @@ def start(p: Request, what: str = '') -> None:
     owner = slack.name(owner_in('slack'))
     title = f'{who}: {first_sentence(asked, 60)}'
     where_to = projects.route('errand')
-    tid, err = t3.start_thread(
-        where_to['project'], title, prompts.errand(who, how.replace('you', owner), owner, asked, lines, files, folder)
-    )
+    prompt = prompts.errand(who, how.replace('you', owner), owner, asked, lines, files, folder)
+    prompt += tasks.instructions_for(dm, notices.about(ch, 'errand', p['user'], where_to['project'], asked))
+    tid, err = t3.start_thread(where_to['project'], title, prompt)
     if not tid:
         COMP.event('failed', f'Could not start errand for {who}', detail=err, ok=False)
         slack.post(dm, head, f":warning: I couldn't start on it: {err}")

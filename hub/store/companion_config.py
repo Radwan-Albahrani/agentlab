@@ -15,7 +15,7 @@ import cluster
 import policy
 from policy import NoticeKind
 
-from .companion_tables import ChannelSetting, ConfigBase, NoticePref, RoutingRule
+from .companion_tables import ChannelSetting, ConfigBase, Instructions, NoticePref, RoutingRule
 
 ROOT = os.environ.get('COMPANIONS_DIR', '/companions')
 
@@ -154,6 +154,29 @@ def set_notice(name: str, kind: str, dest: str, by: str) -> None:
     with Session(open_config(name)) as s, s.begin():
         row = s.get(NoticePref, kind) or NoticePref(kind=kind)
         row.dest, row.updated, row.by = dest, time.time(), by
+        s.add(row)
+
+
+def instructions(name: str) -> dict[str, str]:
+    """{'companion' and each of its apps: the owner's instructions} ('' where none are set)."""
+    stored: dict[str, str] = {}
+    path = _path(name)
+    if os.path.isfile(path):
+        with Session(_engine(path)) as s:
+            if 'instructions' in inspect(s.connection()).get_table_names():
+                stored = {i.scope: i.text for i in s.scalars(select(Instructions))}
+    return {scope: stored.get(scope, '') for scope in ('companion', *cluster.apps(name))}
+
+
+def set_instructions(name: str, scope: str, text: str, by: str) -> None:
+    """The companion's instructions (scope 'companion': everywhere) or one app's (its conversations only)."""
+    if scope != 'companion' and scope not in cluster.apps(name):
+        raise ValueError(f'{cluster.display_name(name)} is not on that app.')
+    if len(text) > policy.MAX_TEXT:
+        raise ValueError(f'That is longer than {policy.MAX_TEXT} characters.')
+    with Session(open_config(name)) as s, s.begin():
+        row = s.get(Instructions, scope) or Instructions(scope=scope)
+        row.text, row.updated, row.by = text.strip(), time.time(), by
         s.add(row)
 
 

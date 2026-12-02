@@ -20,6 +20,7 @@ config.db             SQLite (rollback journal, not WAL: the bot opens it read-o
   channel_settings(app, home, paused, updated, by)   what the owner set per chat app; one home at most
   notice_prefs(kind, dest, updated, by)   where each kind of notice to the owner goes (policy.py)
   routing_rules(id, position, enabled, match, action, note, updated, by)   ordered when/then rules (policy.Rule)
+  instructions(scope, text, updated, by)   the owner's instructions: 'companion' (everywhere) or one app's
 heartbeat.json        Heartbeat: written every few seconds (its mtime is the container's healthcheck)
 settings-schema.json  [Field]: the settings the hub renders. people: a list of user ids; links: [{"github": login,
                       "slack": user id}]. All ids (channels, people) are strings in the chat app's own format (Slack
@@ -479,6 +480,17 @@ class RoutingRule(ConfigBase):
     by: Mapped[str] = mapped_column(Text, default='')
 
 
+class Instructions(ConfigBase):
+    """The owner's standing instructions: the companion's (everywhere) or one chat app's (its conversations only)."""
+
+    __tablename__ = 'instructions'
+
+    scope: Mapped[str] = mapped_column(Text, primary_key=True)  # 'companion' or an app id
+    text: Mapped[str] = mapped_column(Text, default='')
+    updated: Mapped[float] = mapped_column(Float)
+    by: Mapped[str] = mapped_column(Text, default='')
+
+
 class ConfigSnapshot(TypedDict):
     """config.db as the bot reads it (Companion.config); a missing file or table reads as these defaults."""
 
@@ -486,6 +498,7 @@ class ConfigSnapshot(TypedDict):
     paused: list[str]  # the apps the owner turned off
     notices: dict[str, str]  # {notice kind: destination} as stored; policy.prefs checks them
     rules: list[dict[str, Any]]  # routing_rules rows as stored (id, position, enabled, match, action, note)
+    instructions: dict[str, str]  # {'companion' or an app id: text}
 
 
 class Choice(TypedDict):

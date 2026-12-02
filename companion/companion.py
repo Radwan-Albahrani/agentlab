@@ -34,6 +34,7 @@ from tables import (
     Field,
     Heartbeat,
     HubAsk,
+    Instructions,
     Item,
     ItemRow,
     LineRow,
@@ -97,8 +98,8 @@ def engine_for(path: str) -> Engine:
 
 def no_config() -> ConfigSnapshot:
     """config.db before the hub wrote anything: home the first app, nothing paused, every notice where its work began,
-    no rules."""
-    return ConfigSnapshot(home='', paused=[], notices={}, rules=[])
+    no rules, no instructions."""
+    return ConfigSnapshot(home='', paused=[], notices={}, rules=[], instructions={})
 
 
 def migrate(engine: Engine) -> None:
@@ -175,6 +176,8 @@ class Companion:
                                 {c: getattr(r, c) for c in ('id', 'position', 'enabled', 'match', 'action', 'note')}
                                 for r in s.scalars(select(RoutingRule))
                             ]
+                        if 'instructions' in tables:
+                            snap['instructions'] = {i.scope: i.text for i in s.scalars(select(Instructions))}
                 finally:
                     engine.dispose()
         except SQLAlchemyError:

@@ -234,6 +234,11 @@ def rules() -> list[dict[str, Any]]:
     return COMP.config()['rules']
 
 
+def instructions(scope: str) -> str:
+    """The owner's instructions for `scope`: 'companion' (everywhere) or an app id (its conversations only)."""
+    return COMP.config()['instructions'].get(scope, '').strip()
+
+
 def dry_run() -> bool:
     """Dry-run mode (stored as 'owner'): the owner plays the colleague and nothing goes to anyone else."""
     return mode() == 'owner'

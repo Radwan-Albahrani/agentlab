@@ -98,6 +98,7 @@ def start(ask: HubAsk) -> None:
     folder = f'ask-{head.replace(".", "")}'
     member = [c for c in chat.channels() if c['member']]
     prompt = prompts.ask(text, chat.name(owner), channel, member, folder, review, polls.for_prompt())
+    prompt += tasks.instructions_for(dm, work)
     tid, err = t3.start_thread(where_to['project'], title, prompt)
     if not tid:
         chat.post(dm, head, f"Couldn't start: {err}", md=f":warning: I couldn't start on it: {err}")

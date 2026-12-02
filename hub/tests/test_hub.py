@@ -851,6 +851,26 @@ class Screens(unittest.TestCase):
             self.assertEqual(routing['rules'], [])
             self.assertIn('notices go home or to an app it runs', routing['broken'][0]['why'])
 
+    def test_instructions_are_the_companions_and_each_apps(self) -> None:
+        path = Path(f'{ROOT}/companions/scout/config.db')
+        self.addCleanup(path.unlink, missing_ok=True)
+        with self.both_on_admin(apps={'scout': ['slack', 'telegram']}):
+            self.assertEqual(
+                store.companion_config.instructions('scout'), {'companion': '', 'slack': '', 'telegram': ''}
+            )
+            actions.companion('scout', 'instructions', {'scope': 'companion', 'text': ' Be brief. '})
+            actions.companion('scout', 'instructions', {'scope': 'telegram', 'text': 'Answer in German.'})
+            for bad, why in (
+                ({'scope': 'whatsapp', 'text': 'x'}, 'not on that app'),
+                ({'scope': 'slack', 'text': 'x' * 4001}, '4000'),
+            ):
+                with self.subTest(why), self.assertRaisesRegex(ValueError, why):
+                    actions.companion('scout', 'instructions', bad)
+            self.assertEqual(
+                store.companion_config.instructions('scout'),
+                {'companion': 'Be brief.', 'slack': '', 'telegram': 'Answer in German.'},
+            )
+
     def test_a_new_config_is_seeded_with_the_first_app(self) -> None:
         path = Path(f'{ROOT}/companions/helper/config.db')
         self.addCleanup(path.unlink, missing_ok=True)

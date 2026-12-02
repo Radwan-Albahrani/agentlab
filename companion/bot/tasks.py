@@ -4,9 +4,10 @@ import re
 import time
 from collections.abc import Callable
 
+import policy
 from policy import NoticeKind
 
-from . import cases, chat, jobs, ledger, limits, machine, notices, polls, posts, projects, prompts, t3
+from . import cases, chat, config, jobs, ledger, limits, machine, notices, polls, posts, projects, prompts, t3
 from .config import (
     AGENT,
     AGENT_DOWN_LIMIT,
@@ -130,6 +131,7 @@ def start(
         history,
         conversation=channel,
     )
+    prompt += instructions_for(channel, notices.about(channel, 'task', guest, where_to['project'], ask))
     tid, err = t3.start_thread(where_to['project'], title, prompt)
     if not tid:
         chat.post(channel, thread_ts, f":warning: I couldn't start the chat in {AGENT}: {err}")
@@ -169,6 +171,19 @@ def start(
     save()
     log('started', k, tid, 'for', guest or 'owner')
     COMP.event('started', title, task=k, detail=f'task from {asker} in ' + (f'#{chan}' if chan else 'a DM'))
+
+
+def instructions_for(conversation: str, work: policy.Event) -> str:
+    """The owner's standing instructions for new work in `conversation`, for its first prompt: the companion's, this
+    app's, and those of the first instructions rule that matches."""
+    rule = policy.first(work, notices.rules(), 'instructions')
+    return prompts.instructions(
+        config.instructions('companion'),
+        chat.app_name(conversation),
+        config.instructions(chat.app_of(conversation)),
+        rule['note'] if rule else '',
+        rule['action'].get('text', '') if rule else '',
+    )
 
 
 def audit(by: str, via: str, approved_by: str | None = None, for_: str | None = None) -> Audit:

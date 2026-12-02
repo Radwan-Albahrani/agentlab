@@ -66,6 +66,10 @@ def companion(name: str, what: str, b: Json) -> str:
         new = not b.get('id')
         store.companion_config.save_rule(name, b, scope.current().email)
         return f'Rule {"added" if new else "saved"}. {cluster.display_name(name)} follows it within seconds.'
+    if what == 'instructions':
+        layer = str(b.get('scope') or '')
+        store.companion_config.set_instructions(name, layer, str(b.get('text') or ''), scope.current().email)
+        return f'Saved. {cluster.display_name(name)} follows them from its next new conversation.'
     if what == 'rule-delete':
         store.companion_config.delete_rule(name, str(b.get('id') or ''))
         return 'Rule deleted.'

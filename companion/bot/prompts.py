@@ -11,6 +11,18 @@ from .config import AGENT_FILES, NAME, RECENT, RECENT_DM, org, work_tools
 Channels = Sequence[Channel]
 
 
+def instructions(everywhere: str, app_name: str, channel_text: str, rule_note: str = '', rule_text: str = '') -> str:
+    """The owner's standing instructions, each layer labelled so the agent knows where it applies; an empty layer is
+    left out, and with none at all this is ''."""
+    layers = [
+        ('Your instructions (everywhere)', everywhere),
+        (f'On {app_name} (this conversation)', channel_text),
+        (f'For this kind of work (your rule "{rule_note}")' if rule_note else 'For this kind of work', rule_text),
+    ]
+    shown = [f'{label}:\n{text.strip()}' for label, text in layers if text.strip()]
+    return '\n\n## Standing instructions from the owner\n' + '\n\n'.join(shown) if shown else ''
+
+
 def outbox(folder: str) -> str:
     return f'{AGENT_FILES}/outbox/{folder}'
 

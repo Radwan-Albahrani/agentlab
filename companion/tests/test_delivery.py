@@ -1,10 +1,12 @@
 import json
 import os
+import time
 
 import pytest
 from conftest import ROUTE, agent_sends, click, receipts
 
-from bot import attachments, ledger, machine, outbox, posts, prompts, slack, state
+from bot import attachments, config, ledger, machine, notices, outbox, posts, prompts, slack, state, tasks
+from companion import no_config
 
 
 def task_in(channel='C_TECH', thread='300.1', guest=None):
@@ -153,6 +155,28 @@ def test_a_colleagues_task_says_who_hears_what_and_what_needs_approval():
     assert 'work accounts' not in p and 'poll' not in p  # neither is theirs to use
     assert 'Salah' not in prompts.task('x', 'Radwan', 'Slack channel C1', [], [], 'f', 'C1', [], '')
     assert 'approved this request' not in p
+
+
+def test_the_owners_instructions_come_labelled_by_layer_and_empty_ones_are_left_out():
+    p = prompts.instructions('Be brief.', 'Telegram', 'Answer in German.', 'Reviews', 'Name the risk first.')
+    assert (
+        'Your instructions (everywhere):\nBe brief.' in p and 'On Telegram (this conversation):\nAnswer in German.' in p
+    )
+    assert 'For this kind of work (your rule "Reviews"):\nName the risk first.' in p
+    only = prompts.instructions('', 'Slack', 'Use threads.')
+    assert 'On Slack (this conversation)' in only and 'everywhere' not in only and 'kind of work' not in only
+    assert prompts.instructions('', 'Slack', '  ') == ''  # nothing set: the prompt is as it was
+
+
+def test_new_work_carries_the_instructions_for_its_app_and_its_rule(monkeypatch):
+    monkeypatch.setattr(
+        config.COMP, '_config', (time.time(), {**no_config(), 'instructions': {'companion': 'Be brief.'}})
+    )
+    rule = {'id': 'a', 'position': 0, 'match': {'work': ['errand']}, 'action': {'do': 'instructions', 'text': 'Cc me.'}}
+    monkeypatch.setattr(config, 'rules', lambda: [rule])
+    task = tasks.instructions_for('C1', notices.about('C1', 'task'))
+    assert 'Be brief.' in task and 'Cc me.' not in task
+    assert 'Cc me.' in tasks.instructions_for('C1', notices.about('C1', 'errand', 'U_SALAH'))
 
 
 def test_an_approved_ask_checks_back_when_a_follow_up_leaves_it_or_wants_sensitive_data():

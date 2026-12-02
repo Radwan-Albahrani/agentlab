@@ -135,6 +135,11 @@ GET: list[Route] = [
         ('companion.{0}', 'companion.settings'),
         lambda m, q, host: screens.companion_routing(m[0]),
     ),
+    (
+        r'/api/companions/([\w-]+)/instructions',
+        ('companion.{0}', 'companion.settings'),
+        lambda m, q, host: {'instructions': store.companion_config.instructions(m[0])},
+    ),
     (r'/api/manage', 'page.manage', lambda m, q, host: screens.manage()),
     (r'/api/manage/jobs/(\d{10}-[0-9a-f]{8})/log', 'page.manage', lambda m, q, host: {'text': store.jobs.log(m[0])}),
     (r'/api/services', 'page.services', lambda m, q, host: screens.services()),
@@ -191,7 +196,7 @@ POST: list[Route] = [
     (r'/api/companions/([\w-]+)/(secret)', ('companion.{0}', 'companion.settings'), _companion),
     (r'/api/companions/([\w-]+)/(channels|home|pause|test)', ('companion.{0}', 'companion.settings'), _companion),
     (
-        r'/api/companions/([\w-]+)/(notice|rule|rule-delete|rule-move)',
+        r'/api/companions/([\w-]+)/(notice|rule|rule-delete|rule-move|instructions)',
         ('companion.{0}', 'companion.settings'),
         _companion,
     ),

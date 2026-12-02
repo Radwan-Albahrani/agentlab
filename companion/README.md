@@ -235,6 +235,7 @@ Where things are:
 | Each chat app's connection as the hub shows it (needs setup, pairing, connecting, live, down) | the `channels` table, written by `publish._channels` through `bot/fsm.py` `CHANNEL` |
 | Where a notice to the owner goes (an approval card, a question, a turn's end, a review batch; answers always stay where they were asked), and the owner's DM when no conversation says (work from the hub, the hub's "Send me a test") | `bot/notices.py`, asking `policy.py` with what the owner set on the hub (`config.db` `notice_prefs` and `routing_rules`: a matching notify rule beats the kind's preference; none set: where the work started). An `approval` rule makes every post of matching work wait for the owner's preview (`notices.needs_approval`, read by `tasks.start` and `asks.start`) |
 | What the owner sets on the hub (the home app, paused apps) | `config.db`, written by the hub only, read through `COMP.config()`; `chat.home()`, `chat.PAUSED` (read at start: pausing restarts it; a paused app is not served and `chat` refuses every send to it) |
+| The owner's standing instructions (the companion's, each app's, an `instructions` rule's), labelled at the end of new work's first prompt | `config.db` `instructions`, read by `config.instructions`; `tasks.instructions_for` (tasks, hub asks, errands) and `prompts.instructions` |
 | Pull request review and QA | `bot/reviews.py` (Slack and hub side), `reviewer/` (GitHub side, the review brief in `reviewer/prompt.py`) |
 | The poll loop (anything periodic) | `bot/main.py` |
 

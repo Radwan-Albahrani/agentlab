@@ -25,6 +25,7 @@ import { Channels } from './Channels';
 import { ChatAppContext } from './chatApp';
 import { CompanionSettings } from './CompanionSettings';
 import { Delivered } from './Delivered';
+import { Instructions } from './Instructions';
 import { Polls } from './Polls';
 import { PullRequests } from './PullRequests';
 import { Routing } from './Routing';
@@ -174,7 +175,10 @@ function CompanionView({ d }: { d: Data }) {
       content: <Channels d={d} />,
     },
   ];
-  if (d.settings) tabs.push({ value: 'routing', label: 'Routing', icon: 'bell', content: <Routing d={d} /> });
+  if (d.settings) {
+    tabs.push({ value: 'routing', label: 'Routing', icon: 'bell', content: <Routing d={d} /> });
+    tabs.push({ value: 'instructions', label: 'Instructions', icon: 'edit', content: <Instructions d={d} /> });
+  }
   if (d.pulls)
     tabs.push({
       value: 'pulls',

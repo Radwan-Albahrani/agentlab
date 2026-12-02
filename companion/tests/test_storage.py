@@ -18,6 +18,7 @@ from tables import (
     ConfigBase,
     Decision,
     Event,
+    Instructions,
     Item,
     NoticePref,
     Pull,
@@ -449,7 +450,7 @@ def test_an_older_database_gains_the_channels_table_and_keeps_its_rows(tmp_path)
 def test_the_hubs_config_reads_as_defaults_until_the_hub_writes_it(tmp_path, monkeypatch):
     comp = Companion('x', 'agent', str(tmp_path))
     monkeypatch.setattr(companion, 'CONFIG_EVERY', 0)  # read the file every time
-    assert comp.config() == {'home': '', 'paused': [], 'notices': {}, 'rules': []}  # no config.db: an older hub
+    assert comp.config() == {'home': '', 'paused': [], 'notices': {}, 'rules': [], 'instructions': {}}  # no config.db
     engine = create_engine(f'sqlite:///{tmp_path}/config.db')
     with engine.begin() as con:
         con.exec_driver_sql('create table unrelated (x)')
@@ -461,9 +462,17 @@ def test_the_hubs_config_reads_as_defaults_until_the_hub_writes_it(tmp_path, mon
         s.add(ChannelSetting(app='slack', paused=True, updated=1.0, by='owner@example.com'))
         s.add(NoticePref(kind='approval', dest='telegram', updated=1.0, by='owner@example.com'))
         s.add(RoutingRule(**rule, updated=1.0, by='owner@example.com'))
-    full = {'home': 'telegram', 'paused': ['slack'], 'notices': {'approval': 'telegram'}, 'rules': [rule]}
+        s.add(Instructions(scope='companion', text='Be brief.', updated=1.0, by='owner@example.com'))
+    full = {
+        'home': 'telegram',
+        'paused': ['slack'],
+        'notices': {'approval': 'telegram'},
+        'rules': [rule],
+        'instructions': {'companion': 'Be brief.'},
+    }
     assert comp.config() == full
     for table, default in (
+        ('instructions', {'instructions': {}}),
         ('routing_rules', {'rules': []}),
         ('notice_prefs', {'notices': {}}),
         ('channel_settings', {'home': '', 'paused': []}),

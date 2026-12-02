@@ -64,6 +64,7 @@ export const api = {
   companionSecretValue: (name: string, file: string) =>
     get<{ value: string }>(`/api/companions/${name}/secrets/value?${q({ file })}`),
   companionRouting: (name: string) => get<T.Routing>(`/api/companions/${name}/routing`),
+  companionInstructions: (name: string) => get<T.Instructions>(`/api/companions/${name}/instructions`),
   companionRoutingTry: (name: string, example: Record<string, unknown>) =>
     postFor<T.Destination>(`/api/companions/${name}/routing/try`, example),
   companionLogs: (name: string) => get<{ text: string; at: number }>(`/api/companions/${name}/logs`),

@@ -497,6 +497,12 @@ export interface Routing {
   home: ChatAppId;
 }
 
+/** The owner's standing instructions (GET /api/companions/<name>/instructions): 'companion' (everywhere) and each app's
+ * (its conversations only); '' where none are set. */
+export interface Instructions {
+  instructions: Record<string, string>;
+}
+
 /** A dry run's answer (POST /api/companions/<name>/routing/try). */
 export interface Destination {
   to: ChatAppId;

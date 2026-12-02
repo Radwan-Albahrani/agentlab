@@ -22,7 +22,7 @@ answers when started with `HUB_ALLOW_NONE=1` (local testing).
 | `HUB_CONFIG` | `/etc/agentlab/cluster.json` | the rendered cluster (re-read when it changes) |
 | `WATCH_DIR` | `/watch` | the host watcher's folder (`<data>/hub/watch`): usage, containers, events, `requests/` |
 | `RENDERED_DIR` | `/rendered` | `<data>/rendered` (read-only): the compose files the Configs screen shows |
-| `COMPANIONS_DIR` | `/companions` | `<data>/companions`: what each companion publishes, and the `config.db` the hub writes for it (its home and paused channels, where each kind of notice goes and the routing rules: the Routing tab, whose Try it runs `policy.py`, a copy of `companion/policy.py`, so it decides as the bot does) |
+| `COMPANIONS_DIR` | `/companions` | `<data>/companions`: what each companion publishes, and the `config.db` the hub writes for it (its home and paused channels, its instructions (the Instructions tab), where each kind of notice goes and the routing rules: the Routing tab, whose Try it runs `policy.py`, a copy of `companion/policy.py`, so it decides as the bot does) |
 | `SECRETS_DIR` | `/secrets` | `<data>/secrets`; a companion's own in `companions/<name>/` (`secrets-map.json` says what each is) |
 | `AGENTS_DIR` | `/agents` | `<data>/agents`: companion logs and status in each workspace, T3 databases for pushes |
 | `NOTIFY_DATA` | `/data` | the hub's own state (display settings, push settings) |
