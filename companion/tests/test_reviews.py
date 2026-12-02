@@ -3,6 +3,7 @@ import io
 import json
 import os
 import stat
+import threading
 import time
 
 import pytest
@@ -10,7 +11,24 @@ from conftest import OWNER, ROUTE, agent_sends, ended, receive, set_settings
 from fake_github import PATCH, REPO, FakeGitHub
 from sqlalchemy import select
 
-from bot import asks, config, machine, outbox, projects, prompts, publish, reviews, routing, slack, state, t3, tasks
+from bot import (
+    asks,
+    config,
+    jobs,
+    machine,
+    main,
+    outbox,
+    projects,
+    prompts,
+    publish,
+    reviews,
+    routing,
+    slack,
+    state,
+    t3,
+    t3db,
+    tasks,
+)
 from bot.when import say
 from reviewer import github, report
 from reviewer.github import GitHubError
@@ -1336,3 +1354,46 @@ def test_a_github_read_cut_short_is_asked_again_but_a_write_never_twice(monkeypa
     with pytest.raises(http.client.IncompleteRead):
         app.call('POST', '/repos/o/r/issues/1/comments', {'body': 'x'}, auth='token t')  # might have landed
     assert answers == [b'{"ok": true}']
+
+
+def test_a_slow_review_start_does_not_hold_up_other_tasks(gh, fresh_bot, t3_quiet, monkeypatch):
+    opened, began = threading.Event(), threading.Event()
+
+    def slow_start(project, title, message, fast=False):
+        began.set()
+        assert opened.wait(10)
+        return 'T_REV', ''
+
+    monkeypatch.setattr(t3, 'start_thread', slow_start)
+    monkeypatch.setattr(jobs, 'run_later', lambda fn, *args: threading.Thread(target=fn, args=args).start())
+    turn = {'running': True, 'last_status': None, 'last_done': None, 'messages': [], 'requests': [], 'workers': []}
+    turn['prs'] = []
+    monkeypatch.setattr(t3, 'snapshot', lambda tid, since: turn)
+    other = state.new_task('C9', '9.1', 'T1', 'Check the queue', 'x', '9.1', None, ROUTE, party=machine.party_of())
+    machine.begin_turn(other, 'owner', 'thread')
+    assert reviews.request(REPO, 5922) == ''
+    main.poll_once()
+    assert began.wait(5)  # the review's chat is starting, on a thread of its own
+    turn.update(running=False, last_status='completed', last_done=t3db.stamp())
+    turn['messages'] = [('m1', t3db.stamp(), 'The queue is empty.')]
+    took = time.monotonic()
+    main.poll_once()  # the other task's turn ends while T3 is still starting the review
+    assert time.monotonic() - took < 2
+    assert not machine.running(other) and 'The queue is empty.' in fresh_bot.text()
+    free = []
+    probe = threading.Thread(target=lambda: free.append(state.lock.acquire(timeout=2)) or state.lock.release())
+    probe.start()
+    probe.join()
+    assert free == [True]  # the start holds the state lock only to record the review
+    assert [q['number'] for q in state.state['review_queue']] == [5922] and not reviewing()  # and not started twice
+    opened.set()
+    for _ in range(100):
+        if not reviews._starting:
+            break
+        time.sleep(0.05)
+    [task] = reviewing()
+    assert machine.running(task) and not state.state['review_queue']
+
+
+def reviewing():
+    return [t for t in state.state['tasks'].values() if t.get('review')]

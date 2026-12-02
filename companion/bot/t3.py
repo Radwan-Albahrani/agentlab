@@ -62,13 +62,23 @@ def bridge(path: str, body: Json) -> Reply:
         return {'ok': False, 'error': str(e)}
 
 
+UP_FOR = 2.0  # seconds one health check answers for: a poll may ask for each task whose turn went quiet
+_up: tuple[float, bool] = (-UP_FOR, False)
+
+
 def agent_up() -> bool:
-    """The agent answers (it is down while its container restarts)."""
+    """The agent answers (it is down while its container restarts). One check (up to 3 s when it doesn't answer) a
+    poll, not one per task."""
+    global _up
+    if time.monotonic() - _up[0] < UP_FOR:
+        return _up[1]
     try:
         with urllib.request.urlopen(BRIDGE + '/health', timeout=3) as r:
-            return r.status == 200
+            up = r.status == 200
     except Exception:
-        return False
+        up = False
+    _up = (time.monotonic(), up)
+    return up
 
 
 def error_text(res: Reply) -> str:

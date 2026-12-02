@@ -14,7 +14,7 @@ from reviewer.pulls import Target, Thread
 from reviewer.report import Finding
 from tables import CardRow, Counts, Detail, GithubBeat, GithubStatus, PullReview, PullRow, RunPos
 
-from . import chat, machine, notices, projects, prompts, t3, tasks
+from . import chat, jobs, machine, notices, projects, prompts, t3, tasks
 from .config import (
     COMP,
     FILES,
@@ -648,24 +648,19 @@ def prune_tick() -> None:
         COMP.event('cleanup', f'Pruned {dropped} old QA screenshots from {evidence}')
 
 
+_starting: set[str] = set()  # queued reviews whose chat start() is opening, off the poll; read and changed under lock
+
+
 def tick() -> None:
     _stacks_tick()  # first: a stack's next PR starts in this same poll
     queue = state.get('review_queue') or []
     _tidy()
-    running = sum(1 for t in state['tasks'].values() if review_of(t) and machine.running(t))
-    while queue and running < review_slots():
-        if not t3.agent_up():  # restarting: the queue waits for it rather than failing
-            break
-        item = queue.pop(0)
+    running = sum(1 for t in state['tasks'].values() if review_of(t) and machine.running(t)) + len(_starting)
+    for item in [q for q in queue if q['id'] not in _starting][: max(0, review_slots() - running)]:
         e = _entry(item['id']) or _join(item)  # queued by a version without a run
         save()
-        try:
-            start(item, e)
-            running += 1
-        except Exception as ex:
-            log('review start failed:', item['id'], ex)
-            _finish(e, 'failed', f"Couldn't start: {str(ex)[:200]}")
-            COMP.event('failed', f'Could not review {item["id"]}', detail=str(ex)[:300], ok=False)
+        _starting.add(item['id'])
+        jobs.run_later(start, item, e)
     _settle(queue)
     _follow_reruns()
     _keep_posted()
@@ -1068,6 +1063,30 @@ def _wrap_up(b: ReviewBatch) -> None:
 
 
 def start(item: ReviewQueued, e: ReviewEntry) -> None:
+    """Open a queued review's chat, on its own thread (tick): GitHub and T3 take seconds each, so the state lock is
+    held only to read and record. It stays queued until recorded; a restarting agent leaves it for the next poll."""
+    try:
+        if t3.agent_up():
+            _open_chat(item, e)
+    except Exception as ex:
+        with lock:
+            _unqueue(item)
+            log('review start failed:', item['id'], ex)
+            _finish(e, 'failed', f"Couldn't start: {str(ex)[:200]}")
+            COMP.event('failed', f'Could not review {item["id"]}', detail=str(ex)[:300], ok=False)
+    finally:
+        with lock:
+            _starting.discard(item['id'])
+
+
+def _unqueue(item: ReviewQueued) -> None:
+    queue = state.get('review_queue') or []
+    if item in queue:
+        queue.remove(item)
+    save()
+
+
+def _open_chat(item: ReviewQueued, e: ReviewEntry) -> None:
     a = app()
     if not a:
         raise GitHubError(0, 'the GitHub App is not set up')
@@ -1076,12 +1095,14 @@ def start(item: ReviewQueued, e: ReviewEntry) -> None:
         raise GitHubError(0, f'the PR is {f["state"]}')
     if f['fork']:
         raise GitHubError(0, 'it comes from a fork; only branches of the repository itself are run here')
-    b = _batch()
-    card = b.get('card') if b else None
-    if not b or not card:
-        raise RuntimeError(f"{chat.APP} refused the batch's message")
-    _, before = latest(f'{f["repo"]}#{f["number"]}')
-    rereview = review_of(before or {}).get('published', '')
+    with lock:
+        b = _batch()
+        card = b.get('card') if b else None
+        if not b or not card:
+            raise RuntimeError(f"{chat.APP} refused the batch's message")
+        ch, tts = b['channel'], _thread(b) or card
+        _, before = latest(f'{f["repo"]}#{f["number"]}')
+        rereview = review_of(before or {}).get('published', '')
     folder = f'review-{f["repo"].replace("/", "-")}-{f["number"]}-{int(time.time())}'
     box = os.path.join(FILES, 'outbox', folder)
     os.makedirs(box, exist_ok=True)
@@ -1101,7 +1122,6 @@ def start(item: ReviewQueued, e: ReviewEntry) -> None:
     )
     pr_id, short = f'{f["repo"]}#{f["number"]}', _short(f'{f["repo"]}#{f["number"]}')
     title = f'Review {short}: {f["title"]}'[:90]
-    ch, tts = b['channel'], _thread(b) or card
     k = f'{key(ch, tts)}:{folder}'  # several reviews share the batch thread
     tid, err = t3.start_thread(where_to['project'], title, message)
     if not tid:
@@ -1112,35 +1132,37 @@ def start(item: ReviewQueued, e: ReviewEntry) -> None:
         if origin
         else tasks.audit(OWNER, 'from the hub')
     )
-    t = new_task(
-        ch,
-        tts,
-        tid,
-        title,
-        folder,
-        card,
-        None,
-        where_to,
-        key=k,
-        audit=how,
-        review={
-            'id': pr_id,
-            'repo': f['repo'],
-            'number': f['number'],
-            'url': f['url'],
-            'head': f['head'],
-            'installation': f['installation'],
-            'rereview': rereview,
-            'author': f['author'],
-            'title': f['title'],
-            'asked_by': [a['user'] for a in _askers(e)],  # colleagues who asked for it (the hub's "started by")
-        },
-        party=machine.party_of(),
-    )
-    machine.begin_turn(t, 'system', 'thread')
-    e.update({'task': k, 'title': f['title'], 'url': f['url'], 'rereview': rereview, 'began': time.time()})
-    e['state'] = REVIEW.to(e.get('state'), 'reviewing')
-    _show()
+    with lock:
+        _unqueue(item)
+        t = new_task(
+            ch,
+            tts,
+            tid,
+            title,
+            folder,
+            card,
+            None,
+            where_to,
+            key=k,
+            audit=how,
+            review={
+                'id': pr_id,
+                'repo': f['repo'],
+                'number': f['number'],
+                'url': f['url'],
+                'head': f['head'],
+                'installation': f['installation'],
+                'rereview': rereview,
+                'author': f['author'],
+                'title': f['title'],
+                'asked_by': [a['user'] for a in _askers(e)],  # colleagues who asked for it (the hub's "started by")
+            },
+            party=machine.party_of(),
+        )
+        machine.begin_turn(t, 'system', 'thread')
+        e.update({'task': k, 'title': f['title'], 'url': f['url'], 'rereview': rereview, 'began': time.time()})
+        e['state'] = REVIEW.to(e.get('state'), 'reviewing')
+        _show()
     log('review started', pr_id, tid)
     COMP.event('started', title, task=k, detail=f'{pr_id} at {f["head"][:7]}')
 

@@ -713,9 +713,19 @@ def hold_for_limit(task: Task, s: t3.Snapshot, now: float) -> bool:
     return True
 
 
+FOLLOW_FOR = 3 * 86400  # seconds a finished task's chat is watched for a turn started in T3 (resume_if_running)
+
+
+def followed(task: Task, now: float) -> bool:
+    """The poll looks at this task (main.poll): its turn runs, or it began or ended within FOLLOW_FOR. Older finished
+    tasks are left alone; a new turn of theirs (cases.ask, follow_up) makes them running again."""
+    last = max(task.get('start') or '', task.get('ended') or '')
+    return machine.running(task) or now - epoch(last) < FOLLOW_FOR
+
+
 def resume_if_running(task: Task) -> bool:
     """Reactivate a finished task (under 3 days old) whose chat is running again."""
-    if time.time() - epoch(task.get('start')) > 3 * 86400 or not t3.has_open_run(task['thread']):
+    if time.time() - epoch(task.get('start')) > FOLLOW_FOR or not t3.has_open_run(task['thread']):
         return False
     now = stamp()
     machine.begin_turn(task, 't3', 't3')  # answered in T3 only (machine.in_t3)
