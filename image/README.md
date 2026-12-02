@@ -20,7 +20,7 @@ Build: `image/build.sh` (or `TAG=agentlab/agent:test image/build.sh`).
 | `janitor` | | stops orphaned processes that sat idle (forgotten dev servers, browsers) |
 | `shim-sync` | | keeps the throttle shims in front of the heavy tools that are installed |
 | `pool` | 3456 (loopback) | this agent's account pool ([TeamClaude](https://github.com/KarpelesLab/teamclaude)); started by the Accounts app once it holds an account, see below |
-| `herdr`, `cyrus` | | terminal multiplexer; Linear agent (off until configured) |
+| `herdr` | | terminal multiplexer |
 
 Skills: `skills/companion` is installed on every start into `~/.claude/skills/` and `$CODEX_HOME/skills/` (default
 `~/.codex/skills/`), marked `.agentlab-managed`; a same-named folder without that marker is left alone.
@@ -67,7 +67,7 @@ owner's OK. A connector that doesn't answer its handshake in 30 s is left out, n
 instructions and tried again every 5 minutes; a new connector or sign-in is picked up within 10 s. Log:
 `~/logs/code-mode.log`.
 
-Claude Code, Codex, T3, herdr, Playwright MCP, mcp-remote, the EAS CLI, Cyrus and TeamClaude are installed into the home
+Claude Code, Codex, T3, herdr, Playwright MCP, mcp-remote, the EAS CLI and TeamClaude are installed into the home
 volume on first start and kept on their latest versions by `updater` (`tools.sh`), so the image itself rarely changes.
 The npm-published ones come from Bun (`bun add -g`, in `~/.bun`; Bun itself is updated with them); `~/.npm-global`
 stays for the agents' own `npm i -g`. Homebrew installs into `/home/linuxbrew`.

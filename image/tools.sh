@@ -3,10 +3,12 @@
 # Home-volume CLI installers, sourced by the entrypoint (missing only) and agent-updater (everything).
 
 # Global CLIs installed and kept on latest with Bun (in ~/.bun, bins in ~/.bun/bin), and the commands they provide.
-BUN_TOOLS=(@openai/codex@latest cyrus-ai@latest @playwright/mcp@latest mcp-remote@latest eas-cli@latest
-  @karpeleslab/teamclaude@latest)
-BUN_COMMANDS=(codex cyrus playwright-mcp mcp-remote eas teamclaude)
+BUN_TOOLS=(@openai/codex@latest @playwright/mcp@latest mcp-remote@latest eas-cli@latest @karpeleslab/teamclaude@latest)
+BUN_COMMANDS=(codex playwright-mcp mcp-remote eas teamclaude)
 BUN_BIN="${HOME}/.bun/bin"
+# Bun tools the image no longer ships, removed from homes that have them (Cyrus: Docket replaced it).
+RETIRED_BUN_PACKAGES=(cyrus-ai)
+RETIRED_BUN_COMMANDS=(cyrus)
 # Their npm copies from before Bun, removed once the Bun ones are in.
 OLD_NPM_PACKAGES=(@openai/codex cyrus-ai @playwright/mcp mcp-remote eas-cli @karpeleslab/teamclaude)
 OLD_NPM_COMMANDS=(codex cyrus playwright-mcp mcp-remote mcp-remote-client eas teamclaude teamrouter)
@@ -51,7 +53,7 @@ install_bun() {
     || log "Bun install FAILED"
 }
 
-# bun_tools VERB: install or update every Bun tool. Their install scripts (Cyrus's cloudflared download) are trusted,
+# bun_tools VERB: install or update every Bun tool. Their install scripts are trusted,
 # as npm would run them: we picked these packages.
 bun_tools() {
   attempt "bun ${1}" 1200 bash -c '
@@ -64,6 +66,16 @@ missing_bun_tools() {
   local cmd
   for cmd in "${BUN_COMMANDS[@]}"; do [ -x "${BUN_BIN}/${cmd}" ] || return 0; done
   return 1
+}
+
+drop_retired_bun_tools() {
+  local i
+  for i in "${!RETIRED_BUN_COMMANDS[@]}"; do
+    [ -e "${BUN_BIN}/${RETIRED_BUN_COMMANDS[$i]}" ] || continue
+    "${BUN_BIN}/bun" remove -g "${RETIRED_BUN_PACKAGES[$i]}" >>"${HOME}/logs/bun-tools.log" 2>&1 \
+      || log "could not remove ${RETIRED_BUN_PACKAGES[$i]}"
+  done
+  return 0
 }
 
 drop_old_npm_copies() {
@@ -104,10 +116,11 @@ install_missing_tools() {
   fi
   [ -x "${BUN_BIN}/bun" ] || install_bun
   if missing_bun_tools; then
-    log "installing Codex, Cyrus, Playwright MCP, mcp-remote, EAS CLI, TeamClaude"
+    log "installing Codex, Playwright MCP, mcp-remote, EAS CLI, TeamClaude"
     bun_tools install
   fi
   missing_bun_tools || drop_old_npm_copies
+  drop_retired_bun_tools
   command -v t3 >/dev/null || install_t3
   command -v herdr >/dev/null || install_herdr
   if [[ ! -x /home/linuxbrew/.linuxbrew/bin/brew && -w /home/linuxbrew ]]; then
@@ -120,7 +133,7 @@ install_missing_tools() {
 # Everything to latest in place; a running T3 keeps its version until agent-updater restarts it.
 update_tools() {
   write_curlrc
-  log "updating Bun, Codex, Cyrus, Playwright MCP, mcp-remote, EAS CLI, TeamClaude, T3 Code, herdr, Claude Code"
+  log "updating Bun, Codex, Playwright MCP, mcp-remote, EAS CLI, TeamClaude, T3 Code, herdr, Claude Code"
   if [ -x "${BUN_BIN}/bun" ]; then
     attempt "bun upgrade" 600 bash -c '"${HOME}/.bun/bin/bun" upgrade >"${HOME}/logs/bun-upgrade.log" 2>&1' || log "bun upgrade failed"
   else
@@ -128,6 +141,7 @@ update_tools() {
   fi
   bun_tools update
   missing_bun_tools || drop_old_npm_copies
+  drop_retired_bun_tools
   install_t3
   install_herdr
   command -v claude >/dev/null \

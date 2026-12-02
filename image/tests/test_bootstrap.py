@@ -110,7 +110,7 @@ def test_the_entrypoint_waits_for_the_network_before_installing():
 
 
 INSTALLED = ('claude', 't3', 'herdr')
-BUN_COMMANDS = ('codex', 'cyrus', 'playwright-mcp', 'mcp-remote', 'eas', 'teamclaude')
+BUN_COMMANDS = ('codex', 'playwright-mcp', 'mcp-remote', 'eas', 'teamclaude')
 
 
 def executable(path, body='#!/bin/sh\n'):
@@ -140,6 +140,10 @@ def test_a_missing_tool_installs_the_bun_tools_and_trusts_their_scripts(tmp_path
     calls = bun_calls(tmp_path, BUN_COMMANDS[:-1])
     assert calls[0].startswith('add -g @openai/codex@latest ') and '@karpeleslab/teamclaude@latest' in calls[0]
     assert calls[1] == 'pm -g trust --all'
+
+
+def test_a_retired_bun_tool_is_removed_from_a_home_that_has_it(tmp_path):
+    assert bun_calls(tmp_path, (*BUN_COMMANDS, 'cyrus')) == ['remove -g cyrus-ai']
 
 
 def test_old_npm_copies_go_once_the_bun_ones_are_in(tmp_path):
