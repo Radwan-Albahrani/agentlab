@@ -4,6 +4,7 @@ import json
 import os
 
 import connectors
+import docket
 import onboarding
 import signin
 from util import AGENT_ID, AGENT_OWNER, active, browser_up
@@ -73,4 +74,5 @@ def summary():
         'resources': resources(),
         'browserUp': browser_up(),
         't3Update': t3_update(),
+        'docket': docket.counts(),  # numbers only: anyone who sees the agent may see how much is on its Docket
     }
