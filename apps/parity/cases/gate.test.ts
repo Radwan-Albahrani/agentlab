@@ -464,6 +464,13 @@ describeParity('gate', () => {
       await same(g, 'pages by POST', { ...page('/_agentlab/', { user: 'sara@example.com' }), method: 'POST' }, 405);
       await same(g, 'health', { path: '/health' }, 200);
       await same(g, 'health HEAD', { method: 'HEAD', path: '/health' }, 200);
+      const bad = page('/_agentlab/%zz', { user: 'sara@example.com', agent: 'sara' });
+      await same(g, 'a page path with bad percent-encoding', bad, 200);
+    });
+
+    test('a big Cookie jar still fits', async () => {
+      const jar = `junk=${'x'.repeat(40_000)}; CF_Authorization=${access('adam@example.com')}`;
+      await same(g, 'big cookie jar', verify({ cookie: jar }), 200);
     });
 
     describe('the HTTPS sign-in', () => {
@@ -530,6 +537,28 @@ describeParity('gate', () => {
         await same(g, 'forged session', https({ cookie: `${SESSION}=gAAAAABforged` }), 401);
         await same(g, 'logout', https({ uri: '/_agentlab/oidc/logout' }), 302);
       });
+    });
+  });
+
+  describe('right after a start', () => {
+    let g: Gates;
+    beforeAll(async () => {
+      g = await startGates(
+        join(w.dir, 'fresh'),
+        cluster({}, { cloudflare: { ...cluster().auth.cloudflare, https: false } }),
+        fake.port,
+      );
+    }, 60_000);
+    afterAll(async () => {
+      await g.stop();
+    });
+
+    test("a page's parallel first requests all get in while the Access keys are fetched", async () => {
+      const req = verify({ token: access('adam@example.com') });
+      for (const [side, target] of Object.entries(g.targets)) {
+        const statuses = await Promise.all(Array.from({ length: 8 }, () => send(target, req).then((r) => r.status)));
+        expect([side, statuses]).toEqual([side, Array.from({ length: 8 }, () => 200)]);
+      }
     });
   });
 
