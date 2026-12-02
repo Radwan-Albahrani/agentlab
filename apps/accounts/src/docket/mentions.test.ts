@@ -1,0 +1,300 @@
+// A companion's @mention run in the agent: its chat, in the companion's role, and its reply back over the link.
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import * as companions from '../companions.ts';
+import { openRuns } from '../db/index.ts';
+import { testCtx, until, type TestCtx } from '../testing.ts';
+import type { Chats } from './chats.ts';
+import { Grants } from './grants.ts';
+import * as mentions from './mentions.ts';
+
+const closers: (() => void)[] = [];
+afterEach(() => {
+  for (const close of closers.splice(0)) close();
+});
+
+type Message = Record<string, unknown>;
+
+class World implements Chats {
+  started: { thread: string; project: string; title: string; message: string; fast: boolean }[] = [];
+  sent: [string, string][] = [];
+  stopped: string[] = [];
+  live = new Set<string>();
+  reports: { id: string; state: string; extra: { thread?: string; reason?: string } }[] = [];
+  mcp: { thread: string; companion: string | undefined; message: Message }[] = [];
+  refuseReply = '';
+  paused: number | undefined;
+  readonly ctx: TestCtx;
+  readonly grants: Grants;
+  readonly deps: mentions.MentionDeps;
+
+  constructor() {
+    this.ctx = testCtx();
+    const { db, close } = openRuns(join(this.ctx.paths.state, 'runs.db'));
+    closers.push(close);
+    this.grants = new Grants(db);
+    this.deps = {
+      ctx: this.ctx,
+      db,
+      chats: this,
+      grants: this.grants,
+      pausedUntil: () => Promise.resolve(this.paused),
+      report: (id, state, extra) => {
+        this.reports.push({ id, state, extra });
+        return Promise.resolve();
+      },
+      mcp: (thread, companion, message) => {
+        this.mcp.push({ thread, companion, message });
+        if (message['method'] === 'tools/call' && this.refuseReply) {
+          return Promise.resolve({ jsonrpc: '2.0', id: message['id'], error: { code: -1, message: this.refuseReply } });
+        }
+        return Promise.resolve(message['id'] === undefined ? null : { jsonrpc: '2.0', id: message['id'], result: {} });
+      },
+      pollMs: 2,
+    };
+  }
+
+  start(project: string, title: string, message: string, fast = false) {
+    const thread = `t${this.started.length + 1}`;
+    this.started.push({ thread, project, title, message, fast });
+    this.live.add(thread);
+    return Promise.resolve({ thread });
+  }
+
+  send(thread: string, message: string) {
+    this.sent.push([thread, message]);
+    this.live.add(thread);
+    return Promise.resolve(true);
+  }
+
+  running(thread: string) {
+    return Promise.resolve(this.live.has(thread));
+  }
+
+  stop(thread: string) {
+    this.stopped.push(thread);
+    this.live.delete(thread);
+    return Promise.resolve();
+  }
+
+  // The chat ends, having written its reply (or nothing).
+  end(thread: string, mentionId: string, reply?: string): void {
+    if (reply !== undefined) {
+      const path = mentions.handoff(this.ctx, mentionId);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify({ reply }));
+    }
+    this.live.delete(thread);
+  }
+
+  // The mention-run job, its checkpoints kept as the queue keeps them.
+  run(m: mentions.Mention): Promise<void> {
+    let data = m;
+    mentions.dispatched(this.deps, data);
+    return mentions.runMention(this.deps, data, (change) => {
+      data = { ...data, ...change };
+      return Promise.resolve();
+    });
+  }
+}
+
+function mention(id: string, over: Partial<mentions.Mention> = {}): mentions.Mention {
+  return {
+    mentionId: id,
+    companion: 'maya',
+    issue: {
+      identifier: 'AGE-3',
+      title: 'Flaky login test',
+      body: 'It fails one run in ten.',
+      url: 'https://hub.example/docket/AGE-3',
+      board: { id: 'b1', key: 'AGE', name: 'Agentlab' },
+      labels: ['bug'],
+      priority: 2,
+    },
+    comment: {
+      id: `c-${id}`,
+      body: '@maya label this and say why',
+      by: { kind: 'person', email: 'sara@example.com' },
+      byName: 'Sara',
+    },
+    thread: '',
+    started: 0,
+    reminded: false,
+    reply: '',
+    ...over,
+  };
+}
+
+function maya(ctx: TestCtx, container = '') {
+  return companions.save(ctx, {
+    name: 'Maya',
+    handle: 'maya',
+    role: 'triager',
+    prompt: 'Keep the board tidy.',
+    tools: ['get_issue', 'update_issue'],
+    connectors: [],
+    model: 'fast',
+    container,
+  });
+}
+
+describe('mention runs', () => {
+  test('the companion is asked in its role, granted its chat, and its reply goes back as its comment', async () => {
+    const w = new World();
+    const p = maya(w.ctx, 'maya-bot');
+    const run = w.run(mention('m1'));
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    const chat = w.started[0];
+    expect(chat?.title).toBe('@maya on AGE-3 Flaky login test');
+    expect(chat?.fast).toBe(true);
+    expect(chat?.project).toBe(w.ctx.env.workspace);
+    expect(chat?.message).toContain('You are Maya, triager');
+    expect(chat?.message).toContain('Keep the board tidy.');
+    expect(chat?.message).toContain('> @maya label this and say why');
+    expect(chat?.message).toContain(
+      'Your Docket tools (the `docket` MCP server, the only ones it offers you): get_issue, update_issue.',
+    );
+    expect(chat?.message).toContain("Do not use the agent's connectors");
+    expect(await w.grants.grantOf('t1')).toBe(p.id);
+    await until(
+      () => w.reports.length,
+      (n) => n === 1,
+    );
+    expect(w.reports[0]).toEqual({ id: 'm1', state: 'started', extra: { thread: 't1' } });
+    w.end('t1', 'm1', 'Labelled it **flaky**.');
+    await run;
+    const call = w.mcp.find((m) => m.message['method'] === 'tools/call');
+    expect(call).toEqual({
+      thread: 't1',
+      companion: 'maya',
+      message: {
+        jsonrpc: '2.0',
+        id: 'reply-m1',
+        method: 'tools/call',
+        params: { name: 'comment', arguments: { issue: 'AGE-3', body: 'Labelled it **flaky**.', parent: 'c-m1' } },
+      },
+    });
+    expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'answered', extra: { thread: 't1' } });
+  });
+
+  test('a companion without a chat app (made on the hub) is asked the same way', async () => {
+    const w = new World();
+    maya(w.ctx);
+    const run = w.run(mention('m1'));
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.end('t1', 'm1', 'Done.');
+    await run;
+    expect(w.reports.map((r) => r.state)).toEqual(['started', 'answered']);
+  });
+
+  test("a reply in the companion's thread goes on in the same chat", async () => {
+    const w = new World();
+    maya(w.ctx);
+    let run = w.run(mention('m1'));
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.end('t1', 'm1', 'Labelled it.');
+    await run;
+    run = w.run(
+      mention('m2', {
+        root: 'c-m1',
+        comment: { id: 'c-m2', body: 'why flaky?', by: { kind: 'person', email: 'sara@example.com' }, byName: 'Sara' },
+      }),
+    );
+    await until(
+      () => w.sent.length,
+      (n) => n === 1,
+    );
+    expect(w.sent[0]?.[0]).toBe('t1');
+    expect(w.sent[0]?.[1]).toContain('Sara answers in the same thread on AGE-3:\n> why flaky?');
+    w.end('t1', 'm2', 'Because of the clock.');
+    await run;
+    expect(w.started).toHaveLength(1);
+  });
+
+  test("the agent itself answers with its own chats' tools; a silent chat fails after one reminder", async () => {
+    const w = new World();
+    const run = w.run(mention('m1', { companion: undefined }));
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    expect(w.started[0]?.message).toContain(`You are ${w.ctx.env.agentId}, the owner's agent`);
+    expect(w.started[0]?.message).toContain('create_issue'); // every tool until the owner narrows them
+    expect(await w.grants.grantOf('t1')).toBe(''); // the agent's own chat
+    w.end('t1', 'm1');
+    await until(
+      () => w.sent.length,
+      (n) => n === 1,
+    );
+    expect(w.sent[0]?.[1]).toContain('Docket is waiting for');
+    w.end('t1', 'm1');
+    await run;
+    expect(w.reports.at(-1)).toEqual({
+      id: 'm1',
+      state: 'failed',
+      extra: { reason: 'the chat ended without an answer' },
+    });
+  });
+
+  test('a run waits for a usage limit to lift', async () => {
+    const w = new World();
+    maya(w.ctx);
+    w.paused = 1;
+    const run = w.run(mention('m1'));
+    await Bun.sleep(30);
+    expect(w.started).toHaveLength(0);
+    w.paused = undefined;
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.end('t1', 'm1', 'ok');
+    await run;
+  });
+
+  test('a removed companion, a chat over an hour and a refused reply each fail with why', async () => {
+    const w = new World();
+    await w.run(mention('m1', { companion: 'gone' }));
+    expect(w.reports.at(-1)?.extra.reason).toBe('@gone is no companion of this agent any more');
+    maya(w.ctx);
+    let now = 1000;
+    w.ctx.now = () => now;
+    const slow = w.run(mention('m2'));
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    now += 3601;
+    await slow;
+    expect(w.stopped).toEqual(['t1']);
+    expect(w.reports.at(-1)?.extra.reason).toBe('it took over an hour');
+    w.refuseReply = 'the issue is archived';
+    const refused = w.run(mention('m3'));
+    await until(
+      () => w.started.length,
+      (n) => n === 2,
+    );
+    w.end('t2', 'm3', 'hi');
+    await refused;
+    expect(w.reports.at(-1)?.extra.reason).toBe('Docket did not take the reply: the issue is archived');
+  });
+
+  test('a run picked up again after a crash posts the reply it already had, without a new chat', async () => {
+    const w = new World();
+    maya(w.ctx);
+    await w.run(mention('m1', { thread: 't7', started: 1, reply: 'kept' }));
+    expect(w.started).toHaveLength(0);
+    expect(w.mcp.find((m) => m.message['method'] === 'tools/call')?.thread).toBe('t7');
+    expect(w.reports.at(-1)?.state).toBe('answered');
+  });
+});
