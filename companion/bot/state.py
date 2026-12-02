@@ -22,6 +22,8 @@ def _rows(s: State) -> Json:
 
 
 SHAPE: TypeAdapter[State] = TypeAdapter(State)
+# task fields a newer companion no longer keeps: dropped on load, so the next save rewrites the task without them
+RETIRED_TASK_FIELDS = ('nudged',)  # the in-turn review nudge count (e3be005)
 
 
 def _load() -> State:
@@ -30,7 +32,11 @@ def _load() -> State:
     mine = {k: v for k, v in COMP.store_all().items() if not k.startswith(('tg:', 'wa:'))}
     raw: Json = {'refused': [], 'drafts': {}, 'polls': {}}
     raw.update((k, v) for k, v in mine.items() if not k.startswith('task:'))
-    raw['tasks'] = {k[5:]: v for k, v in mine.items() if k.startswith('task:')}
+    raw['tasks'] = {
+        k[5:]: {f: x for f, x in v.items() if f not in RETIRED_TASK_FIELDS}
+        for k, v in mine.items()
+        if k.startswith('task:')
+    }
     s = SHAPE.validate_python(raw)
     _written.update((k, json.dumps(v, sort_keys=True)) for k, v in mine.items())
     return s

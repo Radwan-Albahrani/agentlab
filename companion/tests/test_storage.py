@@ -131,6 +131,20 @@ def test_where_the_owner_works_and_the_default_project_are_live_settings(monkeyp
     assert {'org', 'default_project'} <= set(keys)
 
 
+def test_a_retired_task_field_is_dropped_on_load_and_on_the_next_save(monkeypatch):
+    """A task saved by an older companion with a field newer ones don't keep still loads; the next save drops it."""
+    state.new_task('C1', '7.1', 'T7', 'Old', 'f7', '7.1', None, ROUTE)
+    state.save()
+    row = config.COMP.store_all()['task:C1:7.1']
+    config.COMP.store_put({'task:C1:7.1': {**row, 'nudged': 2}})
+    monkeypatch.setattr(state, '_written', {})
+    restarted = state._load()
+    assert 'nudged' not in restarted['tasks']['C1:7.1'] and restarted['tasks']['C1:7.1']['title'] == 'Old'
+    monkeypatch.setattr(state, 'state', restarted)
+    state.save()
+    assert 'nudged' not in config.COMP.store_all()['task:C1:7.1']
+
+
 def test_transport_rows_survive_a_restart(monkeypatch):
     """Telegram keeps tg:* rows and WhatsApp wa:* rows in the same store: a restart loads past them, save() keeps them."""
     state.new_task('C1', '6.1', 'T6', 'Kept', 'f6', '6.1', None, ROUTE)
