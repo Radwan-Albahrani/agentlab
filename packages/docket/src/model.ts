@@ -1,0 +1,98 @@
+// What Docket's words mean wherever they are used: the Docket service (which stores them), an agent (which works
+// issues and runs the pipeline) and the hub (which shows them).
+import { z } from 'zod';
+
+// team: shared with the members it lists; private: one person's own (admins see its counts, never its contents)
+export const BOARD_KINDS = ['team', 'private'] as const;
+export const BoardKind = z.enum(BOARD_KINDS);
+
+// owner: members, settings, Linear, deleting; member: edits issues; viewer: reads and comments
+export const BOARD_ROLES = ['owner', 'member', 'viewer'] as const;
+export const BoardRole = z.enum(BOARD_ROLES);
+export type BoardRole = z.infer<typeof BoardRole>;
+
+export function roleAtLeast(role: BoardRole | undefined, needed: BoardRole): boolean {
+  return role !== undefined && BOARD_ROLES.indexOf(role) <= BOARD_ROLES.indexOf(needed);
+}
+
+// Every status of a board plays one of these roles; the pipeline moves issues by role, never by a status's name.
+export const STATUS_ROLES = ['backlog', 'ready', 'working', 'review', 'done', 'canceled'] as const;
+export const StatusRole = z.enum(STATUS_ROLES);
+
+// The Docket MCP server's tools; a person turns them on per companion and for their agent's own chats. Merging,
+// archiving, deleting and stopping are never tools.
+export const READ_TOOLS = ['search_issues', 'get_issue', 'board_info'] as const;
+export const TOOLS = [
+  ...READ_TOOLS,
+  'create_issue',
+  'update_issue',
+  'move_issue',
+  'comment',
+  'react',
+  'link_issues',
+  'create_sub_issue',
+  'start_work',
+] as const;
+export const Tool = z.enum(TOOLS);
+export type Tool = z.infer<typeof Tool>;
+
+// A pipeline run's stages and the moves between them. blocked: the agent asked its owner something; stopped: the
+// owner (or a move out of the status) stopped it; failed: it could not go on.
+const SIDE = ['blocked', 'stopped', 'failed'] as const;
+export const STAGES = {
+  queued: ['planning', 'stopped', 'failed'],
+  planning: ['plan_ok', 'working', ...SIDE],
+  plan_ok: ['working', 'planning', 'stopped', 'failed'],
+  working: ['pr_open', ...SIDE],
+  pr_open: ['reviewing', 'stopped', 'failed'],
+  reviewing: ['fixing', 'merge_ok', ...SIDE],
+  fixing: ['reviewing', ...SIDE],
+  merge_ok: ['merging', 'merged', 'fixing', 'stopped', 'failed'],
+  merging: ['merged', 'merge_ok', 'failed'],
+  merged: [],
+  blocked: ['planning', 'working', 'reviewing', 'fixing', 'stopped', 'failed'],
+  stopped: ['queued'],
+  failed: ['queued'],
+} as const satisfies Record<string, readonly string[]>;
+export type Stage = keyof typeof STAGES;
+export const Stage = z.enum(Object.keys(STAGES) as [Stage, ...Stage[]]);
+
+export function canMove(from: Stage, to: Stage): boolean {
+  return (STAGES[from] as readonly string[]).includes(to);
+}
+
+// What a run asks its agent's owner before it goes on.
+export const ASKS = ['plan', 'merge', 'start', 'stop'] as const;
+export const Ask = z.enum(ASKS);
+
+export const AGENT_ID = /^[a-z][a-z0-9-]{0,30}$/;
+export const HANDLE = /^[a-z][a-z0-9_-]{1,29}$/;
+export const IDENTIFIER = /^[A-Z][A-Z0-9]{0,9}-\d{1,7}$/; // ENG-12: a board's key and the issue's number
+
+const Email = z.string().trim().toLowerCase().pipe(z.email());
+const AgentId = z.string().regex(AGENT_ID);
+const Handle = z.string().regex(HANDLE);
+
+// Who did something: a person (from the gate's proof, through the hub) or an agent (from its link, which the Docket
+// service opened itself), the latter optionally in one of its companions' roles.
+export const Actor = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('person'), email: Email }),
+  z.object({ kind: z.literal('agent'), agent: AgentId, companion: Handle.optional() }),
+]);
+export type Actor = z.infer<typeof Actor>;
+
+// Who an issue is for: a person, or a person's agent (optionally working it in a companion's role).
+export const Assignee = Actor;
+export type Assignee = Actor;
+
+const MENTION = /(?<![\w@/.])@([A-Za-z][\w.-]{0,40})/g;
+
+// The handles a text mentions, lowercased, each once, in order.
+export function handlesIn(text: string): string[] {
+  const seen = new Set<string>();
+  for (const m of text.matchAll(MENTION)) {
+    const handle = (m[1] ?? '').replace(/[.-]+$/, '').toLowerCase();
+    if (handle) seen.add(handle);
+  }
+  return [...seen];
+}

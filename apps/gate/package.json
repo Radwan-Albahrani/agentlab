@@ -1,0 +1,5 @@
+{
+  "name": "@agentlab/gate",
+  "private": true,
+  "type": "module"
+}

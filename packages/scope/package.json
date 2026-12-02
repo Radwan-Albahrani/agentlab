@@ -1,0 +1,11 @@
+{
+  "name": "@agentlab/scope",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@agentlab/cluster": "workspace:*"
+  }
+}

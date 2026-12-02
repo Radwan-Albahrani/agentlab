@@ -1,0 +1,115 @@
+// The Docket link: the Docket service opens one WebSocket into each agent's Accounts app (ws://agent-<id>:8790 +
+// LINK_PATH, its key in KEY_HEADER), and both then call each other over it (link.ts). The agent is whoever the
+// service dialled, so an agent can never speak for another; what it may see is decided by the service.
+import { Actor, Ask, Stage, Tool } from '@agentlab/docket';
+import { z } from 'zod';
+import { call, Done } from './rpc.ts';
+
+export const LINK_PATH = '/api/docket/link';
+export const KEY_HEADER = 'x-docket-key'; // ~/.config/agent/docket-link-key, compared in constant time
+
+const Handle = z.string().regex(/^[a-z][a-z0-9_-]{1,29}$/);
+const Id = z.string().min(1).max(100);
+const JsonRpc = z.record(z.string(), z.unknown()); // one MCP message, passed through as is
+
+export const IssueBrief = z.object({
+  identifier: z.string(), // ENG-12
+  title: z.string(),
+  body: z.string(),
+  url: z.string(), // the issue on the hub
+  board: z.object({ id: Id, key: z.string(), name: z.string() }),
+  labels: z.array(z.string()),
+  priority: z.number().int().min(0).max(4),
+});
+
+// Served by the Docket service; the agent calls them.
+export const toDocket = {
+  // one message from a chat's MCP client; the tools it gets are the companion's (granted thread) or the agent's own
+  mcp: call({
+    method: 'POST',
+    path: 'mcp',
+    input: z.object({ thread: z.string(), companion: Handle.optional(), message: JsonRpc }),
+    output: z.object({ message: JsonRpc.nullable() }),
+  }),
+  // the agent's companions as Docket knows them, and the tools of its own chats; sent on connect and on every change
+  companions: call({
+    method: 'POST',
+    path: 'companions',
+    input: z.object({
+      own: z.array(Tool),
+      companions: z.array(
+        z.object({ handle: Handle, displayName: z.string(), tools: z.array(Tool), bot: z.string() }), // bot: '' = none
+      ),
+    }),
+    output: Done,
+  }),
+  // a pipeline run moved; reports are jobs on the agent, retried until the service has them
+  report: call({
+    method: 'POST',
+    path: 'report',
+    input: z.object({
+      runId: Id,
+      stage: Stage,
+      at: z.number(),
+      detail: z.string().max(2000).default(''),
+      pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
+      ask: z.object({ kind: Ask, text: z.string().max(4000) }).optional(),
+    }),
+    output: Done,
+  }),
+  // a companion's @mention run: its chat started, answered (its reply is a comment through the mcp call) or failed
+  mention: call({
+    method: 'POST',
+    path: 'mention',
+    input: z.object({
+      mentionId: Id,
+      state: z.enum(['started', 'answered', 'failed']),
+      thread: z.string().optional(),
+      reason: z.string().max(2000).optional(),
+    }),
+    output: Done,
+  }),
+} as const;
+
+// Served by the agent's Accounts app; the Docket service calls them from jobs in its own queue, so the agent
+// dedupes by mentionId and runId.
+export const toAgent = {
+  hello: call({ method: 'GET', path: 'hello', input: z.object({}), output: z.object({ agent: z.string() }) }),
+  // run the mentioning person's companion on this agent, in its role, with the issue as context
+  runMention: call({
+    method: 'POST',
+    path: 'run-mention',
+    input: z.object({
+      mentionId: Id,
+      companion: Handle,
+      issue: IssueBrief,
+      comment: z.object({ id: Id, body: z.string(), by: Actor, byName: z.string() }),
+    }),
+    output: Done,
+  }),
+  // an issue assigned to this agent entered a Ready status on a board with the pipeline on
+  startRun: call({
+    method: 'POST',
+    path: 'start-run',
+    input: z.object({
+      runId: Id,
+      issue: IssueBrief,
+      companion: Handle.optional(), // the role it works the issue in
+      settings: z.object({
+        repo: z.string().optional(),
+        plans: z.enum(['always', 'risky', 'never']),
+        merge: z.enum(['ask', 'low_risk', 'never']),
+        rounds: z.number().int().min(0).max(10),
+      }),
+    }),
+    output: Done,
+  }),
+  // the agent's owner answered the run's ask; a merge's yes arrives only after its 6 s Undo has passed
+  decide: call({
+    method: 'POST',
+    path: 'decide',
+    input: z.object({ runId: Id, ask: Ask, yes: z.boolean(), by: z.string() }),
+    output: Done,
+  }),
+  stopRun: call({ method: 'POST', path: 'stop-run', input: z.object({ runId: Id, by: z.string() }), output: Done }),
+} as const;

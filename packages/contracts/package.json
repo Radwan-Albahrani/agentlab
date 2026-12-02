@@ -1,0 +1,19 @@
+{
+  "name": "@agentlab/contracts",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./bridge": "./src/bridge.ts",
+    "./docket-link": "./src/docket-link.ts",
+    "./jobs": "./src/jobs.ts",
+    "./link": "./src/link.ts",
+    "./fastify": "./src/fastify.ts"
+  },
+  "dependencies": {
+    "@agentlab/docket": "workspace:*",
+    "fastify": "5.12.8",
+    "fastify-type-provider-zod": "7.0.0",
+    "zod": "4.6.7"
+  }
+}

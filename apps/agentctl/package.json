@@ -1,0 +1,5 @@
+{
+  "name": "@agentlab/agentctl",
+  "private": true,
+  "type": "module"
+}

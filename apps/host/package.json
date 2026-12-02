@@ -1,0 +1,5 @@
+{
+  "name": "@agentlab/host",
+  "private": true,
+  "type": "module"
+}

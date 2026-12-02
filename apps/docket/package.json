@@ -1,0 +1,5 @@
+{
+  "name": "@agentlab/docket-service",
+  "private": true,
+  "type": "module"
+}

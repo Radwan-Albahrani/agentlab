@@ -1,0 +1,5 @@
+{
+  "name": "@agentlab/parity",
+  "private": true,
+  "type": "module"
+}
