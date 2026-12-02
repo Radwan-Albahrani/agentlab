@@ -2,6 +2,7 @@
 
 import os
 import time
+from typing import Any
 
 from companion import Companion
 from tables import Choice, Field
@@ -226,6 +227,11 @@ def paused() -> list[str]:
 def notice_prefs() -> dict[str, str]:
     """{notice kind: destination} as the owner set them on the hub, unchecked (notices.py checks them with policy)."""
     return COMP.config()['notices']
+
+
+def rules() -> list[dict[str, Any]]:
+    """The routing rules as the owner saved them on the hub, unchecked (notices.py checks each with policy)."""
+    return COMP.config()['rules']
 
 
 def dry_run() -> bool:

@@ -8,7 +8,7 @@ import pytest
 from conftest import COMPANION_DIR, SLACK_OWNER, TG_OWNER, join_group, on_slack, on_telegram, set_settings
 from fake_telegram import group, user
 
-from bot import asks, chat, config, drafts, inbox, ledger, notices, outbox, publish, routing, slack, state, tasks
+from bot import asks, cases, chat, config, drafts, inbox, ledger, notices, outbox, publish, routing, slack, state, tasks
 
 
 def telegram_sends(fake):
@@ -228,6 +228,32 @@ def test_a_review_batch_a_colleague_asked_for_follows_review(apps, notices_to):
     assert notices.place('review', where='C_TECH') == (TG_OWNER, None)
     notices_to({})
     assert notices.place('review', where='C_TECH') == ('D_OWNER', None)
+
+
+def test_a_rule_beats_the_kinds_preference_and_a_rule_the_policy_refuses_is_left_out(
+    apps, slack_case, notices_to, monkeypatch
+):
+    notices_to({'approval': 'telegram'})
+    rules = [
+        {'id': 'a', 'position': 0, 'match': {'came_in_on': 'signal'}, 'action': {'do': 'approval'}},  # refused
+        {'id': 'b', 'position': 1, 'match': {'by': 'person'}, 'action': {'do': 'notify', 'to': 'home'}},
+    ]
+    monkeypatch.setattr(config, 'rules', lambda: rules)
+    assert notices.place('approval', slack_case) == cases.owner_place(slack_case)  # home is Slack: where it started
+    assert [r['id'] for r in notices.rules()] == ['b']
+
+
+def test_an_approval_rule_makes_even_a_post_in_the_tasks_own_channel_wait(apps, agent, notices_to, monkeypatch):
+    bot, _ = apps
+    notices_to({})
+    rules = [{'id': 'a', 'position': 0, 'match': {'words': ['release']}, 'action': {'do': 'approval'}}]
+    monkeypatch.setattr(config, 'rules', lambda: rules)
+    monkeypatch.setattr(bot, 'conversations_history', lambda **kw: {'messages': []})
+    on_slack(bot, 'C_TECH', '300.1', SLACK_OWNER, '<@BCOMPANION> announce the release', mentioned=True)
+    [(_, task)] = state.state['tasks'].items()
+    assert task['preview'] is True
+    agent_sends(task, {'type': 'message', 'to': '#ask-tech', 'text': 'Release today!'})
+    assert [m for m in bot.messages if m['text'] == 'Post this?']
 
 
 def test_an_inbox_ask_card_on_telegram_still_relays_the_owners_reply(apps, notices_to):

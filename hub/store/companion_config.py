@@ -2,9 +2,10 @@
 reads it (Companion.config); companion.db stays the bot's alone."""
 
 import os
+import secrets
 import time
 from functools import cache
-from typing import TypedDict
+from typing import Any, TypedDict, cast
 
 from sqlalchemy import Engine, create_engine, inspect, select, update
 from sqlalchemy.orm import Session
@@ -14,7 +15,7 @@ import cluster
 import policy
 from policy import NoticeKind
 
-from .companion_tables import ChannelSetting, ConfigBase, NoticePref
+from .companion_tables import ChannelSetting, ConfigBase, NoticePref, RoutingRule
 
 ROOT = os.environ.get('COMPANIONS_DIR', '/companions')
 
@@ -24,8 +25,16 @@ class Config(TypedDict):
     paused: list[str]  # the apps the owner turned off
 
 
+class Broken(TypedDict):
+    id: str
+    note: str
+    why: str  # why the bot leaves it out
+
+
 class Routing(TypedDict):
     notices: dict[NoticeKind, str]  # every kind: 'origin', 'home' or one of its apps (policy.prefs)
+    rules: list[policy.Rule]  # in order
+    broken: list[Broken]
 
 
 def _path(name: str) -> str:
@@ -67,14 +76,73 @@ def read(name: str) -> Config:
 
 def routing(name: str) -> Routing:
     """Where each kind of notice goes, as the bot reads it (policy.prefs): unset, or an app it no longer runs, is where
-    the work started."""
+    the work started. Then the rules in order, checked as the bot checks them; one it would leave out (it names an
+    app it no longer runs) is listed apart, with why."""
     raw: dict[str, str] = {}
+    stored: list[RoutingRule] = []
     path = _path(name)
     if os.path.isfile(path):
         with Session(_engine(path)) as s:
-            if 'notice_prefs' in inspect(s.connection()).get_table_names():
+            tables = inspect(s.connection()).get_table_names()
+            if 'notice_prefs' in tables:
                 raw = {p.kind: p.dest for p in s.scalars(select(NoticePref))}
-    return {'notices': policy.prefs(raw, cluster.apps(name))}
+            if 'routing_rules' in tables:
+                stored = list(s.scalars(select(RoutingRule).order_by(RoutingRule.position)))
+    apps = cluster.apps(name)
+    out: Routing = {'notices': policy.prefs(raw, apps), 'rules': [], 'broken': []}
+    for row in stored:
+        r, why = policy.rule(_raw(row), apps)
+        if r:
+            out['rules'].append(r)
+        else:
+            out['broken'].append({'id': row.id, 'note': row.note, 'why': '; '.join(why)})
+    return out
+
+
+def _raw(row: RoutingRule) -> dict[str, Any]:
+    return {c: getattr(row, c) for c in ('id', 'position', 'enabled', 'match', 'action', 'note')}
+
+
+def save_rule(name: str, raw: dict[str, Any], by: str) -> str:
+    """Add a rule at the end, or replace the one with raw's id; refused with why when policy.rule refuses it. Its id."""
+    with Session(open_config(name)) as s, s.begin():
+        rows = list(s.scalars(select(RoutingRule).order_by(RoutingRule.position)))
+        old = next((r for r in rows if r.id == raw.get('id')), None)
+        if not old and len(rows) >= policy.MAX_RULES:
+            raise ValueError(f'That is {policy.MAX_RULES} rules already: delete one first.')
+        rid = old.id if old else secrets.token_hex(8)
+        r, why = policy.rule({**raw, 'id': rid, 'position': old.position if old else len(rows)}, cluster.apps(name))
+        if not r:
+            raise ValueError(f'Not saved: {"; ".join(why)}.')
+        row = old or RoutingRule(id=rid, position=r['position'])
+        row.match, row.action = cast(dict[str, Any], r['match']), cast(dict[str, Any], r['action'])
+        row.enabled, row.note = r['enabled'], r['note']
+        row.updated, row.by = time.time(), by
+        s.add(row)
+    return rid
+
+
+def delete_rule(name: str, rid: str) -> None:
+    with Session(open_config(name)) as s, s.begin():
+        rows = list(s.scalars(select(RoutingRule).order_by(RoutingRule.position)))
+        for r in rows:
+            if r.id == rid:
+                s.delete(r)
+        for n, r in enumerate(r for r in rows if r.id != rid):  # positions stay 0..n-1
+            r.position = n
+
+
+def move_rule(name: str, rid: str, step: int) -> None:
+    """Move a rule one place up (step -1) or down (+1); at either end it stays."""
+    with Session(open_config(name)) as s, s.begin():
+        rows = list(s.scalars(select(RoutingRule).order_by(RoutingRule.position)))
+        at = next((n for n, r in enumerate(rows) if r.id == rid), None)
+        if at is None:
+            raise ValueError('That rule is gone.')
+        to = max(0, min(len(rows) - 1, at + (1 if step > 0 else -1)))
+        rows.insert(to, rows.pop(at))
+        for n, r in enumerate(rows):
+            r.position = n
 
 
 def set_notice(name: str, kind: str, dest: str, by: str) -> None:

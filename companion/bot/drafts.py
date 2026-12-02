@@ -143,7 +143,9 @@ def tick() -> None:
             rev = st['revision'] + 1
         text_md, images = _files(d, meta)
         # a draft's thread stays where it began; a new one goes where approvals go, from the app it posts to
-        dm = st['dm'] if st else notices.place('approval', where=publish_channel() or None)[0]
+        to = publish_channel() or None
+        title = str(meta.get('title', key))
+        dm = st['dm'] if st else notices.place('approval', where=to, ev=notices.about(to, 'post', text=title))[0]
         if problem := _too_big(images):
             if _refused.get(key) != mtime:
                 _refused[key] = mtime

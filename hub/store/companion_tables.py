@@ -19,6 +19,7 @@ config.db             SQLite (rollback journal, not WAL: the bot opens it read-o
                       (hub/store/companion_config.py), bot reads only (Companion.config). Its tables are ConfigBase's:
   channel_settings(app, home, paused, updated, by)   what the owner set per chat app; one home at most
   notice_prefs(kind, dest, updated, by)   where each kind of notice to the owner goes (policy.py)
+  routing_rules(id, position, enabled, match, action, note, updated, by)   ordered when/then rules (policy.Rule)
 heartbeat.json        Heartbeat: written every few seconds (its mtime is the container's healthcheck)
 settings-schema.json  [Field]: the settings the hub renders. people: a list of user ids; links: [{"github": login,
                       "slack": user id}]. All ids (channels, people) are strings in the chat app's own format (Slack
@@ -463,12 +464,28 @@ class NoticePref(ConfigBase):
     by: Mapped[str] = mapped_column(Text, default='')
 
 
+class RoutingRule(ConfigBase):
+    """A routing rule (policy.Rule): when work matches, then an action; ordered by position."""
+
+    __tablename__ = 'routing_rules'
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)  # hex
+    position: Mapped[int] = mapped_column(Integer)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    match: Mapped[dict[str, Any]] = mapped_column(JSON)  # policy.Match
+    action: Mapped[dict[str, Any]] = mapped_column(JSON)  # policy.Action
+    note: Mapped[str] = mapped_column(Text, default='')
+    updated: Mapped[float] = mapped_column(Float)
+    by: Mapped[str] = mapped_column(Text, default='')
+
+
 class ConfigSnapshot(TypedDict):
     """config.db as the bot reads it (Companion.config); a missing file or table reads as these defaults."""
 
     home: str  # the app the owner made home ('': none set, so its first app)
     paused: list[str]  # the apps the owner turned off
     notices: dict[str, str]  # {notice kind: destination} as stored; policy.prefs checks them
+    rules: list[dict[str, Any]]  # routing_rules rows as stored (id, position, enabled, match, action, note)
 
 
 class Choice(TypedDict):

@@ -155,7 +155,8 @@ def offer(task: Task, it: Item) -> None:
         ledger.move(task, it, 'refused', note=problem)
         return
     it['post'] = post
-    here = in_channel(task) and post.get('channel') == task['channel']
+    # its own channel goes at once, unless a routing rule asked for every post to wait (preview True)
+    here = in_channel(task) and post.get('channel') == task['channel'] and task.get('preview') is not True
     if here or not task.get('preview', True):
         ledger.move(task, it, 'approved', note='this channel' if here else 'review is off')
         send(task, it)

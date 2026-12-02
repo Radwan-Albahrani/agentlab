@@ -156,6 +156,8 @@ def start(
         audit=how,
         party=machine.party_of(guest, owner=owner),
     )
+    if notices.needs_approval(notices.event(task)):  # a routing rule: every post waits for the owner, here too
+        task['preview'] = True
     machine.begin_turn(task, 'colleague' if machine.is_colleague(task) else 'owner', 'thread')
     if machine.is_colleague(task):
         threaded = not elsewhere and thread_ts != trigger_ts

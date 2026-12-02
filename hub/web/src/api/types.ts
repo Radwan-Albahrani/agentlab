@@ -464,11 +464,44 @@ export interface CompanionApp {
 /** A kind of notice to the owner (companion/policy.py NoticeKind); an answer is never one. */
 export type NoticeKind = 'approval' | 'question' | 'finished' | 'failed' | 'review';
 
+/** A kind of work a routing rule can match (companion/policy.py Work). */
+export type Work = 'task' | 'review' | 'errand' | 'post' | 'poll';
+
+/** When a rule applies (policy.Match): every part given must hold. */
+export interface Match {
+  came_in_on?: ChatAppId;
+  work?: Work[];
+  by?: 'owner' | 'person' | 'access';
+  project?: string;
+  words?: string[];
+}
+
+/** What a rule does (policy.Action). */
+export type RuleAction = { do: 'notify'; to: string } | { do: 'instructions'; text: string } | { do: 'approval' };
+
+export interface Rule {
+  id: string;
+  position: number;
+  enabled: boolean;
+  match: Match;
+  action: RuleAction;
+  note: string;
+}
+
 /** Where its notices to you go (GET /api/companions/<name>/routing). */
 export interface Routing {
   notices: Record<NoticeKind, string>; // 'origin' (where the work started), 'home' or an app id
+  rules: Rule[]; // in order: the first that matches decides
+  broken: { id: string; note: string; why: string }[]; // saved rules the companion leaves out, and why
   apps: ChatAppId[];
   home: ChatAppId;
+}
+
+/** A dry run's answer (POST /api/companions/<name>/routing/try). */
+export interface Destination {
+  to: ChatAppId;
+  origin: boolean; // where the work started
+  why: string;
 }
 
 export interface Companion {

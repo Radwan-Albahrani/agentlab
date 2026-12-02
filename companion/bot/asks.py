@@ -71,10 +71,13 @@ def start(ask: HubAsk) -> None:
     if not text:
         return
     channel = str(ask.get('channel') or '')
-    review = ask.get('review') is not False
     where = chat.channel_ref(channel) if channel else 'a channel the agent picks'
     dm = notices.dm(channel)  # in the app it posts to, else home
     owner = chat.owner(dm)
+    where_to = projects.route('ask', text, '', chat.channel_name(channel) if channel else '')
+    # off on the hub, unless a routing rule says this work always waits for the owner
+    work = notices.about(dm, 'post', project=where_to['project'], text=text)
+    review = ask.get('review') is not False or notices.needs_approval(work)
     head, _ = chat.start_thread(
         dm,
         f'From the hub: {first_sentence(text, 60)}',
@@ -95,7 +98,6 @@ def start(ask: HubAsk) -> None:
     folder = f'ask-{head.replace(".", "")}'
     member = [c for c in chat.channels() if c['member']]
     prompt = prompts.ask(text, chat.name(owner), channel, member, folder, review, polls.for_prompt())
-    where_to = projects.route('ask', text, '', chat.channel_name(channel) if channel else '')
     tid, err = t3.start_thread(where_to['project'], title, prompt)
     if not tid:
         chat.post(dm, head, f"Couldn't start: {err}", md=f":warning: I couldn't start on it: {err}")

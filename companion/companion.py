@@ -42,6 +42,7 @@ from tables import (
     PollRow,
     Pull,
     PullRow,
+    RoutingRule,
     Stored,
     TaskCard,
     ThreadLine,
@@ -95,8 +96,9 @@ def engine_for(path: str) -> Engine:
 
 
 def no_config() -> ConfigSnapshot:
-    """config.db before the hub wrote anything: home the first app, nothing paused, every notice where its work began."""
-    return ConfigSnapshot(home='', paused=[], notices={})
+    """config.db before the hub wrote anything: home the first app, nothing paused, every notice where its work began,
+    no rules."""
+    return ConfigSnapshot(home='', paused=[], notices={}, rules=[])
 
 
 def migrate(engine: Engine) -> None:
@@ -168,6 +170,11 @@ class Companion:
                             snap['paused'] = list(s.scalars(select(ChannelSetting.app).where(ChannelSetting.paused)))
                         if 'notice_prefs' in tables:
                             snap['notices'] = {p.kind: p.dest for p in s.scalars(select(NoticePref))}
+                        if 'routing_rules' in tables:
+                            snap['rules'] = [
+                                {c: getattr(r, c) for c in ('id', 'position', 'enabled', 'match', 'action', 'note')}
+                                for r in s.scalars(select(RoutingRule))
+                            ]
                 finally:
                     engine.dispose()
         except SQLAlchemyError:

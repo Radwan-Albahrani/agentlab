@@ -62,6 +62,16 @@ def companion(name: str, what: str, b: Json) -> str:
         store.companion_config.set_notice(name, kind, dest, scope.current().email)
         where = {'origin': 'where the work started', 'home': 'its home'}.get(dest) or store.companions.APPS[dest]
         return f'Saved: {kind} notices go to {where}. {cluster.display_name(name)} follows it within seconds.'
+    if what == 'rule':
+        new = not b.get('id')
+        store.companion_config.save_rule(name, b, scope.current().email)
+        return f'Rule {"added" if new else "saved"}. {cluster.display_name(name)} follows it within seconds.'
+    if what == 'rule-delete':
+        store.companion_config.delete_rule(name, str(b.get('id') or ''))
+        return 'Rule deleted.'
+    if what == 'rule-move':
+        store.companion_config.move_rule(name, str(b.get('id') or ''), -1 if b.get('up') else 1)
+        return 'Moved.'
     if what == 'test':
         app = str(b.get('app') or '')
         store.companions.test(name, app)

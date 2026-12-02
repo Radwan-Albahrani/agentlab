@@ -9,6 +9,7 @@ import display
 import domains
 import needs
 import notify
+import policy
 import scope
 import store
 from shapes import Json, epoch
@@ -420,12 +421,40 @@ def companion_secrets(name: str) -> Json:
 
 
 def companion_routing(name: str) -> Json:
-    """Where its notices to the owner go: each kind's destination, and the apps and home they can name."""
+    """Where its notices to the owner go: each kind's destination, the rules in order (and any the bot leaves out),
+    and the apps and home they can name."""
+    r = store.companion_config.routing(name)
     return {
-        'notices': store.companion_config.routing(name)['notices'],
+        'notices': r['notices'],
+        'rules': r['rules'],
+        'broken': r['broken'],
         'apps': cluster.apps(name),
         'home': store.companion_config.read(name)['home'],
     }
+
+
+def companion_routing_try(name: str, b: Json) -> Json:
+    """A dry run: where a notice of `kind` about the example work in `b` would go now, decided as the bot decides
+    (policy.decide over the saved config; reachable: the channels live now)."""
+    apps = cluster.apps(name)
+    kind = b.get('kind')
+    if kind not in policy.KINDS:
+        raise ValueError('Pick a kind of notice.')
+    by: Literal['owner', 'person'] = 'owner' if b.get('by') == 'owner' else 'person'
+    event: policy.Event = {
+        'origin': b['origin'] if b.get('origin') in apps else '',
+        'work': b['work'] if b.get('work') in policy.WORKS else 'task',
+        'by': by,
+        'access': by == 'owner' or b.get('access') is True,
+        'project': str(b.get('project') or ''),
+        'text': str(b.get('text') or ''),
+    }
+    r = store.companion_config.routing(name)
+    live = [a['id'] for a in store.companions.companion(name)['apps'] if a['state'] == 'live']
+    home = store.companion_config.read(name)['home']
+    d = policy.decide(kind, event, r['rules'], r['notices'], home, live)
+    to = (event['origin'] or home) if d['to'] == policy.ORIGIN else d['to']
+    return {'to': to, 'origin': d['to'] == policy.ORIGIN, 'why': d['why']}
 
 
 def companion_logs(name: str) -> Json:

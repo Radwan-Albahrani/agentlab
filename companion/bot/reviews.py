@@ -708,7 +708,11 @@ def _join(item: ReviewQueued) -> ReviewEntry:
         ch, thread = (
             (origin['channel'], origin['thread_ts'])
             if origin and not by
-            else notices.place('review', where=origin['channel'] if origin else None)
+            else notices.place(
+                'review',
+                where=origin['channel'] if origin else None,
+                ev=notices.about(origin['channel'] if origin else None, 'review', by, text=item['id']),
+            )
         )
         b = state['review_batch'] = {'channel': ch, 'thread': thread, 'card': None, 'prs': []}
     e: ReviewEntry = {

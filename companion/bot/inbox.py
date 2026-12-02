@@ -51,7 +51,7 @@ def ask(msg: Message) -> None:
     text = chat.ask(msg['raw_text']).strip()
     who, owner = chat.name(user), chat.name(chat.owner(ch))
     link = chat.permalink(ch, ts)
-    dm, _ = notices.place('approval', where=ch)
+    dm, _ = notices.place('approval', where=ch, ev=notices.about(ch, 'task', user, text=text))
     card, _ = chat.start_thread(
         dm,
         f'📥 {who}',

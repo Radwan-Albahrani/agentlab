@@ -23,7 +23,7 @@ const SCREENS = [
   '/display',
 ];
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|notice)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|notice|rule|rule-delete|rule-move)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
 const shots = process.env.SHOTS;
 
 async function guard(page: Page) {
@@ -548,6 +548,54 @@ test('routing: each kind of notice goes where you pick (intercepted)', async ({ 
   await approvals.click();
   await page.getByRole('option', { name: 'Telegram' }).click();
   expect(asked).toEqual([{ kind: 'approval', dest: 'telegram' }]);
+});
+
+test('routing rules: add one, move one up, and Try it says where a notice goes (intercepted)', async ({ page }) => {
+  await guard(page);
+  const asked: unknown[] = [];
+  const rule = (id: string, position: number, note: string) => ({
+    id,
+    position,
+    enabled: true,
+    note,
+    match: { work: ['review'], came_in_on: 'slack' },
+    action: { do: 'notify', to: 'telegram' },
+  });
+  await page.route('**/api/companions/scout/routing', async (route) => {
+    const body = (await (await route.fetch()).json()) as object;
+    await route.fulfill({
+      json: { ...body, apps: ['slack', 'telegram'], rules: [rule('a1', 0, 'First'), rule('b2', 1, 'Reviews from Slack')] },
+    });
+  });
+  for (const what of ['rule', 'rule-move']) {
+    await page.route(`**/api/companions/scout/${what}`, async (route) => {
+      asked.push([what, route.request().postDataJSON()]);
+      await route.fulfill({ json: { message: '(test) not sent' } });
+    });
+  }
+  await page.route('**/api/companions/scout/routing/try', async (route) => {
+    asked.push(['try', route.request().postDataJSON()]);
+    await route.fulfill({ json: { ok: true, message: { to: 'telegram', origin: false, why: 'rule 1' } } });
+  });
+  await page.goto('/agents/admin/scout#routing');
+  await settled(page);
+  const rules = page.getByRole('region', { name: 'Rules' });
+  await expect(rules).toContainText('Reviews that came in on Slack: notices go to Telegram');
+  await rules.getByRole('button', { name: 'Up' }).click();
+  await rules.getByRole('button', { name: 'Add a rule' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Add a rule' });
+  await sheet.getByRole('combobox', { name: 'Kind of work' }).click();
+  await page.getByRole('option', { name: 'reviews' }).click();
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(sheet).toBeHidden();
+  const tryIt = page.getByRole('region', { name: 'Try it' });
+  await tryIt.getByRole('button', { name: 'Try' }).click();
+  await expect(tryIt).toContainText('Goes to Telegram · rule 1');
+  expect(asked.slice(0, 2)).toEqual([
+    ['rule-move', { id: 'b2', up: true }],
+    ['rule', { match: { work: ['review'] }, action: { do: 'notify', to: 'home' }, note: '', enabled: true }],
+  ]);
+  expect((asked[2] as [string, Record<string, unknown>])[1]).toMatchObject({ origin: 'slack', kind: 'approval' });
 });
 
 test('one bar moves between an agent and its companions, and marks where you are', async ({ page }) => {

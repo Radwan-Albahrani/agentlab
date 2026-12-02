@@ -809,6 +809,48 @@ class Screens(unittest.TestCase):
         with self.both_on_admin():  # telegram taken off: its notices go where the work started again, as the bot reads
             self.assertEqual(store.companion_config.routing('scout')['notices']['approval'], 'origin')
 
+    def test_rules_are_saved_checked_ordered_and_dry_run_as_the_bot_decides(self) -> None:
+        path = Path(f'{ROOT}/companions/scout/config.db')
+        self.addCleanup(path.unlink, missing_ok=True)
+        reviews = {'match': {'work': ['review'], 'came_in_on': 'slack'}, 'action': {'do': 'notify', 'to': 'telegram'}}
+        with self.both_on_admin(apps={'scout': ['slack', 'telegram']}):
+            self.assertIn('Rule added', actions.companion('scout', 'rule', {**reviews, 'note': 'Reviews from Slack'}))
+            actions.companion('scout', 'rule', {'match': {}, 'action': {'do': 'approval'}})
+            for bad, why in (
+                ({'match': {'came_in_on': 'whatsapp'}, 'action': {'do': 'approval'}}, 'does not run'),
+                ({'match': {}, 'action': {'do': 'shout'}}, 'then must be'),
+                ({'match': {}, 'action': {'do': 'instructions', 'text': 'x' * 4001}}, 'longer than 4000'),
+            ):
+                with self.subTest(why), self.assertRaisesRegex(ValueError, why):
+                    actions.companion('scout', 'rule', bad)
+            first, second = screens.companion_routing('scout')['rules']
+            self.assertEqual(
+                (first['note'], second['action'], second['position']), ('Reviews from Slack', {'do': 'approval'}, 1)
+            )
+            actions.companion('scout', 'rule-move', {'id': second['id'], 'up': True})
+            self.assertEqual(
+                [r['id'] for r in screens.companion_routing('scout')['rules']], [second['id'], first['id']]
+            )
+            actions.companion('scout', 'rule', {**first, 'enabled': False})  # saved again, by its id
+            self.assertFalse(screens.companion_routing('scout')['rules'][1]['enabled'])
+            actions.companion('scout', 'rule', {**first, 'enabled': True})
+            live = [{'id': 'slack', 'state': 'live'}, {'id': 'telegram', 'state': 'live'}]
+            with mock.patch.object(store.companions, 'companion', return_value={'apps': live}):
+                tried = screens.companion_routing_try('scout', {'kind': 'review', 'origin': 'slack', 'work': 'review'})
+                self.assertEqual(tried, {'to': 'telegram', 'origin': False, 'why': 'rule "Reviews from Slack"'})
+                tried = screens.companion_routing_try('scout', {'kind': 'review', 'origin': 'slack', 'work': 'task'})
+                self.assertEqual(tried, {'to': 'slack', 'origin': True, 'why': 'kind review'})
+            with mock.patch.object(store.companions, 'companion', return_value={'apps': live[:1]}):  # Telegram down
+                tried = screens.companion_routing_try('scout', {'kind': 'review', 'origin': 'slack', 'work': 'review'})
+                self.assertEqual(tried['why'], 'fallback: telegram is not reachable')
+            actions.companion('scout', 'rule-delete', {'id': second['id']})
+            [left] = screens.companion_routing('scout')['rules']
+            self.assertEqual((left['id'], left['position']), (first['id'], 0))
+        with self.both_on_admin():  # telegram taken off: the bot leaves the rule out, and the hub says why
+            routing = screens.companion_routing('scout')
+            self.assertEqual(routing['rules'], [])
+            self.assertIn('notices go home or to an app it runs', routing['broken'][0]['why'])
+
     def test_a_new_config_is_seeded_with_the_first_app(self) -> None:
         path = Path(f'{ROOT}/companions/helper/config.db')
         self.addCleanup(path.unlink, missing_ok=True)
@@ -1073,6 +1115,7 @@ class CompanionDb(unittest.TestCase):
             ('Attachment', 'state'): tables.FileState,
             ('ChannelState', ''): tables.ChannelState,
             ('NoticeKind', ''): policy.NoticeKind,
+            ('Work', ''): policy.Work,
         }.items():
             with self.subTest(name=name, field=field):
                 self.assertEqual(union(name, field), set(get_args(literal)))
