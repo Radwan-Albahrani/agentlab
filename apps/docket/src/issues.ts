@@ -1,0 +1,498 @@
+// Issues: made, edited (each change in their history), moved between statuses, related, archived, in bulk. A change
+// to an issue's assignee, status or archive also tells the pipeline (runs.ts); one to a linked issue goes to Linear.
+import { ESTIMATES, PRIORITIES, actorKey, type Actor, type Assignee } from '@agentlab/docket';
+import { and, eq, or } from 'drizzle-orm';
+import {
+  actorOf,
+  agentLevel,
+  canRead,
+  findBoard,
+  need,
+  ownerOf,
+  roleOn,
+  whoKey,
+  type BoardRow,
+  type IssueRow,
+  type Who,
+} from './access.ts';
+import { newId, projectsOf, roleStatus, statusById, takeNumber } from './boards.ts';
+import { DocketError, type Ctx } from './ctx.ts';
+import { companions, issues, relations, subscribers } from './db/schema.ts';
+import { log } from './history.ts';
+import { positionBefore } from './positions.ts';
+import { archived, assigned, isRunning, moved, runOf } from './runs.ts';
+
+export const IDENT = /^([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,7})$/;
+
+export function findIssue(ctx: Ctx, ref: string): IssueRow | undefined {
+  const text = ref.trim();
+  const byId = ctx.db.select().from(issues).where(eq(issues.id, text)).get();
+  if (byId) return byId;
+  const m = IDENT.exec(text);
+  const board = m ? findBoard(ctx, m[1] ?? '') : undefined;
+  if (!m || !board) return undefined;
+  return ctx.db
+    .select()
+    .from(issues)
+    .where(and(eq(issues.board, board.id), eq(issues.number, Number(m[2]))))
+    .get();
+}
+
+// An issue `who` may see (read) or change (work); one they may not know of is "No such issue." either way.
+export function issueFor(
+  ctx: Ctx,
+  who: Who,
+  ref: string,
+  needed: 'read' | 'work',
+): { issue: IssueRow; board: BoardRow } {
+  const issue = findIssue(ctx, ref);
+  if (!issue || issue.archived) throw new DocketError('No such issue.', 404);
+  return { issue, board: need(ctx, who, issue, needed) };
+}
+
+export function get(ctx: Ctx, id: string): IssueRow {
+  const row = ctx.db.select().from(issues).where(eq(issues.id, id)).get();
+  if (!row) throw new DocketError('No such issue.', 404);
+  return row;
+}
+
+export interface Fields {
+  title?: string | undefined;
+  body?: string | undefined;
+  priority?: number | undefined;
+  labels?: string[] | undefined;
+  assignee?: Assignee | null | undefined;
+  estimate?: number | null | undefined;
+  due?: string | undefined;
+  parent?: string | undefined;
+  project?: string | undefined;
+}
+type Field = keyof Fields;
+const FIELDS: Field[] = ['title', 'body', 'priority', 'labels', 'assignee', 'estimate', 'due', 'parent', 'project'];
+
+// Who an issue on `board` may be for: someone on the board, or the agent of someone on it (in one of its companions'
+// roles, as the agent last told Docket of them).
+export function checkAssignee(ctx: Ctx, board: BoardRow, value: Assignee | null): Assignee | null {
+  if (value === null) return null;
+  if (value.kind === 'person') {
+    if (!roleOn(ctx, board, value.email)) throw new DocketError(`${value.email} is not on this board.`);
+    return value;
+  }
+  const owner = ownerOf(ctx, value.agent);
+  if (!owner) throw new DocketError(`No agent ${value.agent}.`);
+  if (!roleOn(ctx, board, owner)) throw new DocketError(`${value.agent}’s owner is not on this board.`);
+  if (value.companion) {
+    const known = ctx.db
+      .select()
+      .from(companions)
+      .where(and(eq(companions.agent, value.agent), eq(companions.handle, value.companion)))
+      .get();
+    if (!known) throw new DocketError(`${value.agent} has no companion @${value.companion}.`);
+  }
+  return value;
+}
+
+function parentOk(ctx: Ctx, board: BoardRow, issue: IssueRow | null, ref: string): string {
+  if (!ref) return '';
+  const parent = findIssue(ctx, ref);
+  if (!parent || parent.board !== board.id || parent.id === issue?.id) {
+    throw new DocketError('Not an issue it can be under.');
+  }
+  const seen = new Set<string>();
+  for (let up = parent.id; up && !seen.has(up);) {
+    if (up === issue?.id) throw new DocketError('That issue is under this one.');
+    seen.add(up);
+    up = ctx.db.select({ parent: issues.parent }).from(issues).where(eq(issues.id, up)).get()?.parent ?? '';
+  }
+  return parent.id;
+}
+
+// A field's value as the issue keeps it; DocketError when it can't be.
+function checked(ctx: Ctx, board: BoardRow, issue: IssueRow | null, field: Field, value: unknown): unknown {
+  const text = typeof value === 'string' ? value : '';
+  switch (field) {
+    case 'title': {
+      const title = text.trim().replace(/\s+/g, ' ').slice(0, 300);
+      if (!title) throw new DocketError('An issue needs a title.');
+      return title;
+    }
+    case 'body':
+      return text.slice(0, 50_000);
+    case 'priority': {
+      if (typeof value !== 'number' || !(PRIORITIES as readonly number[]).includes(value)) {
+        throw new DocketError('Priority is 0 (none) to 4 (low).');
+      }
+      return value;
+    }
+    case 'labels': {
+      const kept = new Map<string, string>();
+      for (const v of Array.isArray(value) ? value : []) {
+        const name = String(v).trim().replace(/\s+/g, ' ').slice(0, 60);
+        if (name && !kept.has(name.toLowerCase())) kept.set(name.toLowerCase(), name);
+      }
+      return [...kept.values()].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())).slice(0, 30);
+    }
+    case 'assignee':
+      return checkAssignee(ctx, board, (value as Assignee | null | undefined) ?? null);
+    case 'estimate': {
+      if (value === null || value === undefined) return null;
+      const scale: readonly number[] = ESTIMATES[board.estimates];
+      if (typeof value !== 'number' || (!scale.includes(value) && value !== 0)) {
+        throw new DocketError(`An estimate is one of ${scale.join(', ') || 'nothing (estimates are off)'}.`);
+      }
+      return value;
+    }
+    case 'due': {
+      if (text && !/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new DocketError('A due date is YYYY-MM-DD.');
+      return text;
+    }
+    case 'parent':
+      return parentOk(ctx, board, issue, text);
+    case 'project': {
+      const found = projectsOf(ctx, board.id).find((p) => p.id === text || p.name.toLowerCase() === text.toLowerCase());
+      if (text && !found) throw new DocketError('Not one of the board’s projects.');
+      return found?.id ?? '';
+    }
+  }
+}
+
+// A field's value as one line of the history.
+function said(ctx: Ctx, value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (Array.isArray(value)) return value.join(', ').slice(0, 200);
+  if (typeof value === 'object') {
+    const a = value as Actor;
+    return a.kind === 'person' ? a.email : a.companion ? `${a.agent}/${a.companion}` : a.agent;
+  }
+  if (typeof value === 'string' && /^[a-f0-9]{16}$/.test(value)) {
+    return findIssue(ctx, value)?.title ?? value;
+  }
+  return typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, 200) : '';
+}
+
+export function subscribe(ctx: Ctx, issue: string, email: string, on = true, force = false): void {
+  const row = ctx.db
+    .select()
+    .from(subscribers)
+    .where(and(eq(subscribers.issue, issue), eq(subscribers.email, email)))
+    .get();
+  if (row && !force) return; // someone who unsubscribed stays so until they say otherwise
+  ctx.db
+    .insert(subscribers)
+    .values({ issue, email, on })
+    .onConflictDoUpdate({ target: [subscribers.issue, subscribers.email], set: { on } })
+    .run();
+}
+
+function follower(ctx: Ctx, assignee: Assignee | null): string | undefined {
+  if (!assignee) return undefined;
+  return assignee.kind === 'person' ? assignee.email : ownerOf(ctx, assignee.agent);
+}
+
+async function pushLinear(ctx: Ctx, board: BoardRow, issue: IssueRow): Promise<void> {
+  if (!board.linear.on || (!issue.linearId && !issue.linearWanted)) return;
+  ctx.db
+    .update(issues)
+    .set({ linearSync: { state: 'pending', note: '' } })
+    .where(eq(issues.id, issue.id))
+    .run();
+  await ctx.jobs.linearPush(board.id, issue.id);
+}
+
+function canCreate(ctx: Ctx, who: Who, board: BoardRow): void {
+  const ok =
+    who.kind === 'person'
+      ? ['owner', 'member'].includes(roleOn(ctx, board, who.email) ?? '')
+      : agentLevel(ctx, board, who.agent) === 'work';
+  if (!ok) {
+    if (who.kind === 'person' && !roleOn(ctx, board, who.email)) throw new DocketError('No such board.', 404);
+    throw new DocketError('You can’t add issues to this board.', 403);
+  }
+}
+
+export interface NewIssue extends Fields {
+  title: string;
+  status?: string | undefined;
+  linear?: boolean | undefined;
+}
+
+export async function createIssue(
+  ctx: Ctx,
+  who: Who,
+  board: BoardRow,
+  input: NewIssue,
+  opts: { creator?: Actor; linearId?: string } = {},
+): Promise<IssueRow> {
+  if (!opts.creator) canCreate(ctx, who, board);
+  const status = input.status ? statusById(ctx, board.id, input.status) : roleStatus(ctx, board.id, 'backlog');
+  if (!status) throw new DocketError('Not a status of this board.');
+  if (!opts.linearId && (status.type === 'completed' || status.type === 'canceled')) {
+    throw new DocketError('New issues go in a status that is not done.');
+  }
+  const values: Record<string, unknown> = { title: checked(ctx, board, null, 'title', input.title) };
+  for (const f of FIELDS)
+    if (f !== 'title' && input[f] !== undefined) values[f] = checked(ctx, board, null, f, input[f]);
+  const creator = opts.creator ?? actorOf(who);
+  const now = ctx.now();
+  const row: IssueRow = {
+    id: newId(),
+    board: board.id,
+    number: takeNumber(ctx, board.id),
+    title: values['title'] as string,
+    body: (values['body'] as string | undefined) ?? '',
+    status: status.id,
+    position: positionBefore(ctx, board.id, status.id, undefined),
+    priority: (values['priority'] as number | undefined) ?? 0,
+    labels: (values['labels'] as string[] | undefined) ?? [],
+    project: (values['project'] as string | undefined) ?? '',
+    estimate: (values['estimate'] as number | null | undefined) ?? null,
+    due: (values['due'] as string | undefined) ?? '',
+    parent: (values['parent'] as string | undefined) ?? '',
+    assignee:
+      (values['assignee'] as Assignee | null | undefined) ??
+      (who.kind === 'person' && !opts.creator ? actorOf(who) : null),
+    creator,
+    run: '',
+    start: null,
+    archived: false,
+    created: now,
+    updated: now,
+    entered: now,
+    linearId: opts.linearId ?? '',
+    linearKey: '',
+    linearUrl: '',
+    linearSeen: '',
+    linearWanted: input.linear === true,
+    linearSync: { state: '', note: '' },
+  };
+  ctx.db.insert(issues).values(row).run();
+  log(ctx, row.id, 'created', actorKey(creator), '', status.name, row.title);
+  if (creator.kind === 'person') subscribe(ctx, row.id, creator.email);
+  const follows = follower(ctx, row.assignee);
+  if (follows) subscribe(ctx, row.id, follows);
+  if (
+    row.assignee &&
+    !(row.assignee.kind === 'person' && creator.kind === 'person' && row.assignee.email === creator.email)
+  ) {
+    await assigned(ctx, { ...row, assignee: null }, row, board, who);
+  } else if (status.role === 'ready') {
+    await moved(ctx, row, board, 'ready', who);
+  }
+  if (!opts.linearId) await pushLinear(ctx, board, row);
+  return get(ctx, row.id);
+}
+
+export async function editIssue(ctx: Ctx, who: Who, ref: string, values: Fields, by?: string): Promise<IssueRow> {
+  const { issue, board } = issueFor(ctx, who, ref, 'work');
+  return applyEdit(ctx, who, issue, board, values, by ?? whoKey(who));
+}
+
+// The change itself, for a person, an agent or the Linear sync (by: who the history names).
+export async function applyEdit(
+  ctx: Ctx,
+  who: Who,
+  issue: IssueRow,
+  board: BoardRow,
+  values: Fields,
+  by: string,
+  fromLinear = false,
+): Promise<IssueRow> {
+  const set: Record<string, unknown> = {};
+  for (const f of FIELDS) {
+    if (values[f] === undefined) continue;
+    const value = checked(ctx, board, issue, f, values[f]);
+    if (JSON.stringify(value) === JSON.stringify(issue[f])) continue;
+    log(ctx, issue.id, 'edited', by, said(ctx, issue[f]), said(ctx, value), f);
+    set[f] = value;
+  }
+  if (!Object.keys(set).length) return issue;
+  ctx.db
+    .update(issues)
+    .set({ ...set, updated: ctx.now() })
+    .where(eq(issues.id, issue.id))
+    .run();
+  const after = get(ctx, issue.id);
+  if ('assignee' in set) {
+    const follows = follower(ctx, after.assignee);
+    if (follows) subscribe(ctx, issue.id, follows);
+    await assigned(ctx, issue, after, board, who);
+  }
+  if (!fromLinear) await pushLinear(ctx, board, after);
+  return get(ctx, issue.id);
+}
+
+export async function moveIssue(ctx: Ctx, who: Who, ref: string, statusId: string, before?: string): Promise<IssueRow> {
+  const { issue, board } = issueFor(ctx, who, ref, 'work');
+  if (who.kind === 'agent' && isRunning(runOf(ctx, issue))) {
+    throw new DocketError('The agent is working on it: only its owner moves it now.');
+  }
+  return applyMove(ctx, who, issue, board, statusId, before, whoKey(who));
+}
+
+export async function applyMove(
+  ctx: Ctx,
+  who: Who,
+  issue: IssueRow,
+  board: BoardRow,
+  statusId: string,
+  before: string | undefined,
+  by: string,
+  fromLinear = false,
+): Promise<IssueRow> {
+  const to = statusById(ctx, board.id, statusId);
+  if (!to) throw new DocketError('Not a status of this board.');
+  const beforeId = before ? findIssue(ctx, before)?.id : undefined;
+  const now = ctx.now();
+  const position = positionBefore(ctx, board.id, to.id, beforeId, issue.id);
+  if (to.id === issue.status) {
+    ctx.db.update(issues).set({ position }).where(eq(issues.id, issue.id)).run();
+    log(ctx, issue.id, 'reordered', by, '', '', to.name);
+    return get(ctx, issue.id);
+  }
+  const from = statusById(ctx, board.id, issue.status);
+  ctx.db
+    .update(issues)
+    .set({ status: to.id, position, entered: now, updated: now })
+    .where(eq(issues.id, issue.id))
+    .run();
+  log(ctx, issue.id, 'moved', by, from?.name ?? '', to.name);
+  const after = get(ctx, issue.id);
+  await moved(ctx, after, board, to.role, who);
+  if (!fromLinear) await pushLinear(ctx, board, after);
+  return get(ctx, issue.id);
+}
+
+export async function archiveIssue(ctx: Ctx, who: Who, ref: string): Promise<IssueRow> {
+  const { issue } = issueFor(ctx, who, ref, 'work');
+  ctx.db.update(issues).set({ archived: true, updated: ctx.now() }).where(eq(issues.id, issue.id)).run();
+  log(ctx, issue.id, 'archived', whoKey(who));
+  await archived(ctx, issue, who);
+  return get(ctx, issue.id);
+}
+
+const KINDS = ['blocks', 'related', 'duplicate', 'blocked_by'] as const;
+
+// A relation as Linear has them: blocks, blocked by (kept as the other blocks this one), related, duplicate.
+export function relate(ctx: Ctx, who: Who, ref: string, kind: (typeof KINDS)[number], otherRef: string): IssueRow {
+  const { issue, board } = issueFor(ctx, who, ref, 'work');
+  const other = findIssue(ctx, otherRef);
+  if (!other || other.archived || other.id === issue.id || !canRead(ctx, who, other)) {
+    throw new DocketError('Pick another issue.');
+  }
+  if (other.board !== board.id) throw new DocketError('Relate it to an issue on the same board.');
+  const [src, to] = kind === 'blocked_by' ? [other.id, issue.id] : [issue.id, other.id];
+  const type = kind === 'blocked_by' ? 'blocks' : kind;
+  const known = ctx.db
+    .select()
+    .from(relations)
+    .where(
+      or(
+        and(eq(relations.issue, src), eq(relations.type, type), eq(relations.to, to)),
+        type === 'related'
+          ? and(eq(relations.issue, to), eq(relations.type, 'related'), eq(relations.to, src))
+          : undefined,
+      ),
+    )
+    .get();
+  if (!known) {
+    ctx.db.insert(relations).values({ id: newId(), issue: src, type, to }).run();
+    log(ctx, src, 'related', whoKey(who), type, to);
+  }
+  return get(ctx, issue.id);
+}
+
+export function unrelate(ctx: Ctx, who: Who, ref: string, relationId: string): IssueRow {
+  const { issue } = issueFor(ctx, who, ref, 'work');
+  const gone = ctx.db.select().from(relations).where(eq(relations.id, relationId)).get();
+  if (!gone || (gone.issue !== issue.id && gone.to !== issue.id)) throw new DocketError('No such relation.');
+  ctx.db.delete(relations).where(eq(relations.id, relationId)).run();
+  log(ctx, gone.issue, 'unrelated', whoKey(who), gone.type, gone.to);
+  return get(ctx, issue.id);
+}
+
+// Both ways, as Linear shows them.
+export function relationsOf(ctx: Ctx, issue: string) {
+  const out: {
+    id: string;
+    type: 'blocks' | 'blocked_by' | 'related' | 'duplicate' | 'duplicated_by';
+    issue: string;
+  }[] = [];
+  for (const r of ctx.db.select().from(relations).where(eq(relations.issue, issue)).all()) {
+    out.push({ id: r.id, type: r.type, issue: r.to });
+  }
+  for (const r of ctx.db.select().from(relations).where(eq(relations.to, issue)).all()) {
+    const type = r.type === 'blocks' ? 'blocked_by' : r.type === 'duplicate' ? 'duplicated_by' : 'related';
+    out.push({ id: r.id, type, issue: r.issue });
+  }
+  return out;
+}
+
+export interface BulkValues {
+  status?: string | undefined;
+  priority?: number | undefined;
+  assignee?: Assignee | null | undefined;
+  estimate?: number | null | undefined;
+  due?: string | undefined;
+  project?: string | undefined;
+  addLabels?: string[] | undefined;
+  removeLabels?: string[] | undefined;
+  archive?: true | undefined;
+}
+
+// One change to many issues: every value is checked on every issue before anything changes.
+export async function bulk(ctx: Ctx, who: Who, refs: string[], values: BulkValues): Promise<IssueRow[]> {
+  const picked = refs.map((r) => issueFor(ctx, who, r, 'work'));
+  for (const { issue, board } of picked) {
+    if (values.status !== undefined && !statusById(ctx, board.id, values.status)) {
+      throw new DocketError('Not a status of this board.');
+    }
+    for (const f of ['priority', 'assignee', 'estimate', 'due', 'project'] as const) {
+      if (values[f] !== undefined) checked(ctx, board, issue, f, values[f]);
+    }
+  }
+  const out: IssueRow[] = [];
+  for (const { issue, board } of picked) {
+    let now = issue;
+    if (values.status !== undefined && values.status !== now.status) {
+      now = await applyMove(ctx, who, now, board, values.status, undefined, whoKey(who));
+    }
+    const edits: Fields = {};
+    for (const f of ['priority', 'assignee', 'estimate', 'due', 'project'] as const) {
+      if (values[f] !== undefined) Object.assign(edits, { [f]: values[f] });
+    }
+    if (values.addLabels || values.removeLabels) {
+      const gone = new Set((values.removeLabels ?? []).map((l) => l.toLowerCase()));
+      edits.labels = [...now.labels.filter((l) => !gone.has(l.toLowerCase())), ...(values.addLabels ?? [])];
+    }
+    if (Object.keys(edits).length) now = await applyEdit(ctx, who, now, board, edits, whoKey(who));
+    if (values.archive) now = await archiveIssue(ctx, who, now.id);
+    out.push(now);
+  }
+  return out;
+}
+
+export function setSubscribed(ctx: Ctx, who: Who, ref: string, on: boolean): IssueRow {
+  if (who.kind !== 'person') throw new DocketError('Only people follow issues.');
+  const { issue } = issueFor(ctx, who, ref, 'read');
+  subscribe(ctx, issue.id, who.email, on, true);
+  return issue;
+}
+
+export function subscribed(ctx: Ctx, issue: string, email: string): boolean {
+  return (
+    ctx.db
+      .select()
+      .from(subscribers)
+      .where(and(eq(subscribers.issue, issue), eq(subscribers.email, email)))
+      .get()?.on ?? false
+  );
+}
+
+export function followers(ctx: Ctx, issue: string): string[] {
+  return ctx.db
+    .select()
+    .from(subscribers)
+    .where(and(eq(subscribers.issue, issue), eq(subscribers.on, true)))
+    .all()
+    .map((s) => s.email);
+}

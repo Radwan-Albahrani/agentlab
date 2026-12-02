@@ -1,0 +1,159 @@
+// People's routes as the hub forwards them: the viewer comes from the gate's proof (checked here), every call is
+// scoped to the boards they are on, admins get counts of the others and never their contents, and the jobs API shows
+// each person only what is theirs to see.
+import { describe, expect, test } from 'bun:test';
+import { proof } from '@agentlab/scope';
+import type { FastifyInstance } from 'fastify';
+import { buildApp } from '../src/app.ts';
+import { createBoard, setGrant } from '../src/boards.ts';
+import { createIssue } from '../src/issues.ts';
+import { ADA, OMAR, SARA, person, teamBoard, world, type World } from './helpers.ts';
+
+const KEY = new Uint8Array(32).fill(7);
+
+function app(w: World): FastifyInstance {
+  return buildApp(w.ctx, {
+    trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }),
+    linear: { secrets: '/nonexistent', api: () => ({}) as never },
+  });
+}
+
+function as(email: string): Record<string, string> {
+  return { 'x-agentlab-user': email, 'x-agentlab-proof': proof(KEY, email, '', '') };
+}
+
+async function get(a: FastifyInstance, url: string, headers: Record<string, string>) {
+  const res = await a.inject({ method: 'GET', url, headers });
+  return { status: res.statusCode, body: res.json<Record<string, unknown>>() };
+}
+
+async function post(a: FastifyInstance, url: string, headers: Record<string, string>, payload: unknown) {
+  const res = await a.inject({ method: 'POST', url, headers, payload: payload as Record<string, unknown> });
+  return { status: res.statusCode, body: res.json<Record<string, unknown>>() };
+}
+
+describe('who is asking', () => {
+  test('only with the gate’s proof; a forged or missing one is refused', async () => {
+    const w = world();
+    const a = app(w);
+    expect((await get(a, '/api/docket/boards', {})).status).toBe(401);
+    const forged = { 'x-agentlab-user': SARA, 'x-agentlab-proof': proof(new Uint8Array(32), SARA, '', '') };
+    expect((await get(a, '/api/docket/boards', forged)).status).toBe(401);
+    const signedAsOmar = { 'x-agentlab-user': SARA, 'x-agentlab-proof': proof(KEY, OMAR, '', '') };
+    expect((await get(a, '/api/docket/boards', signedAsOmar)).status).toBe(401);
+    const ok = await get(a, '/api/docket/boards', as(SARA));
+    expect(ok.status).toBe(200);
+    expect(ok.body['me']).toEqual({ email: SARA, handle: 'sara', name: 'Sara' });
+  });
+});
+
+describe('scope', () => {
+  test('a board and its issues are only for its members; others are told they do not exist', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    await createIssue(w.ctx, person(SARA), board, { title: 'Team work' });
+    createBoard(w.ctx, person(SARA), 'private', 'ME', 'Mine');
+    const a = app(w);
+    expect((await get(a, '/api/docket/board?board=ENG', as(OMAR))).status).toBe(200);
+    expect((await get(a, '/api/docket/issue?ref=ENG-1', as(OMAR))).body).toMatchObject({
+      issue: { identifier: 'ENG-1', title: 'Team work', subscribed: false },
+    });
+    expect(await get(a, '/api/docket/board?board=ME', as(OMAR))).toEqual({
+      status: 404,
+      body: { error: 'No such board.' },
+    });
+    expect((await get(a, '/api/docket/issue?ref=ENG-1', as(ADA))).status).toBe(404);
+    const made = await post(a, '/api/docket/create-issue', as(ADA), { board: 'ENG', title: 'Sneak' });
+    expect(made.status).toBe(404);
+  });
+
+  test('admins get counts of boards they are not on, private ones named by their person only', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    await createIssue(w.ctx, person(SARA), board, { title: 'Secret plan' });
+    createBoard(w.ctx, person(OMAR), 'private', 'OM', 'Omar’s own');
+    const a = app(w);
+    const seen = await get(a, '/api/docket/boards', as(ADA));
+    expect(seen.body['boards']).toEqual([]);
+    const others = seen.body['others'] as { id: string; kind: string; label: string; counts: unknown }[];
+    expect(others.map((o) => [o.kind, o.label])).toEqual([
+      ['team', 'ENG Engineering'],
+      ['private', 'Omar’s private board'],
+    ]);
+    expect(others[0]).toEqual({
+      id: board.id,
+      kind: 'team',
+      label: 'ENG Engineering',
+      counts: { open: 1, ready: 0, working: 0, review: 0, waiting: 0 },
+    });
+    expect(Object.keys(others[1] ?? {}).sort()).toEqual(['counts', 'id', 'kind', 'label']);
+    expect(JSON.stringify(seen.body)).not.toContain('Secret plan');
+    expect((await get(a, '/api/docket/boards', as(OMAR))).body['others']).toEqual([]); // not an admin
+  });
+
+  test('a change answers with the issue’s card, or why not', async () => {
+    const w = world();
+    await teamBoard(w);
+    const a = app(w);
+    const made = await post(a, '/api/docket/create-issue', as(OMAR), { board: 'ENG', title: 'New one', priority: 2 });
+    expect(made).toMatchObject({ status: 200, body: { message: 'Made ENG-1.', issue: { title: 'New one' } } });
+    const bad = await post(a, '/api/docket/edit-issue', as(OMAR), { issue: 'ENG-1', priority: 9 });
+    expect(bad.status).toBe(400);
+    const wrong = await post(a, '/api/docket/edit-issue', as(OMAR), { issue: 'ENG-1', estimate: 4 });
+    expect(wrong.status).toBe(400);
+    expect(String(wrong.body['error'])).toContain('An estimate is one of');
+    const said = await post(a, '/api/docket/comment', as(SARA), { issue: 'ENG-1', body: 'Nice @omar' });
+    expect(said.body['message']).toBe('Commented.');
+    expect((await get(a, '/api/docket/inbox', as(OMAR))).body['unread']).toBe(2); // the invite and the mention
+    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 2, waiting: 0, failed: 0 });
+    await post(a, '/api/docket/read-inbox', as(OMAR), {});
+    expect((await get(a, '/api/docket/needs', as(OMAR))).body).toMatchObject({ unread: 0 });
+  });
+
+  test('the tools route lists every tool and the viewer’s own agents’ sets only', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    setGrant(w.ctx, person(OMAR), board.id, 'omar', 'read');
+    const a = app(w);
+    const seen = await get(a, '/api/docket/tools', as(OMAR));
+    expect((seen.body['agents'] as { agent: string }[]).map((x) => x.agent)).toEqual(['omar']);
+    expect((seen.body['tools'] as unknown[]).length).toBe(11);
+  });
+});
+
+describe('jobs', () => {
+  test('each person sees and retries only the jobs about what they can see', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    const issue = await createIssue(w.ctx, person(SARA), board, { title: 'X' });
+    const view = (id: string) => ({
+      queue: 'docket',
+      id,
+      name: 'dispatch',
+      title: 'startRun on omar',
+      state: 'failed' as const,
+      attempt: 8,
+      attempts: 8,
+      nextTryAt: null,
+      failedReason: 'omar is not reachable',
+      progress: null,
+      createdAt: 1,
+      finishedAt: 2,
+    });
+    w.jobs.failed.push({ view: view('start-1'), issue: issue.id, agent: 'omar', person: '' });
+    w.jobs.failed.push({ view: view('notify-9'), issue: '', agent: '', person: SARA });
+    const a = app(w);
+    const forAda = await get(a, '/api/jobs', as(ADA));
+    expect(forAda.body).toEqual({ jobs: [] });
+    const forOmar = await get(a, '/api/jobs', as(OMAR));
+    expect((forOmar.body['jobs'] as { id: string }[]).map((j) => j.id)).toEqual(['start-1']);
+    const ref = (id: string) => ({ queue: 'docket', id });
+    expect((await post(a, '/api/jobs/retry', as(OMAR), ref('notify-9'))).status).toBe(404);
+    expect((await post(a, '/api/jobs/retry', as(OMAR), ref('start-1'))).status).toBe(200);
+    expect(w.jobs.retried).toEqual(['start-1']);
+    expect((await post(a, '/api/jobs/dismiss', as(SARA), ref('start-1'))).status).toBe(403); // she sees it, not hers
+    expect((await post(a, '/api/jobs/dismiss', as(OMAR), ref('start-1'))).status).toBe(200);
+    const retried = await post(a, '/api/docket/retry-job', as(SARA), { issue: 'ENG-1', job: 'notify-9' });
+    expect(retried.status).toBe(404);
+  });
+});

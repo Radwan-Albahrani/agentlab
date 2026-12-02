@@ -1,0 +1,200 @@
+// Issues: where they sit in a status, their fields checked with each change in the history, sub-issues, relations,
+// bulk edits that change every picked issue or none, archiving, and who follows them.
+import { describe, expect, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
+import { setMember, statusesOf } from '../src/boards.ts';
+import { issues } from '../src/db/schema.ts';
+import { historyOf } from '../src/history.ts';
+import {
+  archiveIssue,
+  bulk,
+  createIssue,
+  editIssue,
+  findIssue,
+  followers,
+  get,
+  moveIssue,
+  relate,
+  relationsOf,
+  setSubscribed,
+  unrelate,
+} from '../src/issues.ts';
+import { positionBefore } from '../src/positions.ts';
+import { boardView, card } from '../src/shown.ts';
+import { OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
+
+async function setup() {
+  const w = world();
+  const board = await teamBoard(w);
+  const statuses = statusesOf(w.ctx, board.id);
+  const role = (r: string) => statuses.find((s) => s.role === r)?.id ?? '';
+  return { w, board, role };
+}
+
+describe('positions', () => {
+  test('a new issue goes to the end of its status; a move goes before another', async () => {
+    const { w, board, role } = await setup();
+    const a = await createIssue(w.ctx, person(SARA), board, { title: 'A' });
+    const b = await createIssue(w.ctx, person(SARA), board, { title: 'B' });
+    const c = await createIssue(w.ctx, person(SARA), board, { title: 'C' });
+    expect([a.position, b.position, c.position]).toEqual([1, 2, 3]);
+    await moveIssue(w.ctx, person(SARA), c.id, role('backlog'), a.id);
+    const order = boardView(w.ctx, person(SARA), board.id).issues.map((i) => i.title);
+    expect(order).toEqual(['C', 'A', 'B']);
+    await moveIssue(w.ctx, person(SARA), 'ENG-1', role('working'));
+    expect(get(w.ctx, a.id).status).toBe(role('working'));
+    expect(historyOf(w.ctx, a.id)[0]).toMatchObject({ kind: 'moved', from: 'Backlog', to: 'Working', by: 'Sara' });
+  });
+
+  test('a gap too small to split renumbers the status', async () => {
+    const { w, board, role } = await setup();
+    const a = await createIssue(w.ctx, person(SARA), board, { title: 'A' });
+    const b = await createIssue(w.ctx, person(SARA), board, { title: 'B' });
+    for (let n = 0; n < 60; n++) {
+      const pos = positionBefore(w.ctx, board.id, role('backlog'), b.id, a.id);
+      w.ctx.db.update(issues).set({ position: pos }).where(eq(issues.id, a.id)).run();
+    }
+    const positions = [get(w.ctx, a.id).position, get(w.ctx, b.id).position];
+    expect(positions[0]).toBeLessThan(positions[1] ?? 0);
+    expect((positions[1] ?? 0) - (positions[0] ?? 0)).toBeGreaterThan(1e-6);
+  });
+});
+
+describe('fields', () => {
+  test('each is checked and each change is in the history under who made it', async () => {
+    const { w, board } = await setup();
+    const issue = await createIssue(w.ctx, person(SARA), board, { title: '  Login   breaks ', priority: 2 });
+    expect(issue.title).toBe('Login breaks');
+    expect(issue.assignee).toEqual({ kind: 'person', email: SARA }); // a person's new issue is theirs
+    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { priority: 7 }), 'Priority is 0');
+    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { estimate: 4 }), 'An estimate is one of');
+    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { due: '3 May' }), 'YYYY-MM-DD');
+    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { title: ' ' }), 'needs a title');
+    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { project: 'nope' }), 'projects');
+    const ada = { kind: 'person', email: 'ada@example.com' } as const;
+    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { assignee: ada }), 'is not on this board');
+    const rex = { kind: 'agent', agent: 'omar', companion: 'rex' } as const;
+    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { assignee: rex }), 'has no companion @rex');
+    const edited = await editIssue(w.ctx, person(OMAR), 'ENG-1', {
+      priority: 1,
+      estimate: 5,
+      due: '2027-01-02',
+      labels: ['bug', 'Bug', ' ux '],
+      body: 'Steps',
+    });
+    expect([edited.priority, edited.estimate, edited.due, edited.labels]).toEqual([1, 5, '2027-01-02', ['bug', 'ux']]);
+    const changes = historyOf(w.ctx, issue.id).filter((h) => h.kind === 'edited');
+    expect(changes.map((h) => h.detail).sort()).toEqual(['body', 'due', 'estimate', 'labels', 'priority']);
+    expect(changes.find((h) => h.detail === 'priority')).toMatchObject({ by: 'Omar', from: '2', to: '1' });
+    await editIssue(w.ctx, person(OMAR), 'ENG-1', { priority: 1 }); // the same value is no change
+    expect(historyOf(w.ctx, issue.id).filter((h) => h.kind === 'edited')).toHaveLength(5);
+  });
+
+  test('a viewer reads and cannot change; someone not on the board is told it does not exist', async () => {
+    const { w, board } = await setup();
+    await createIssue(w.ctx, person(SARA), board, { title: 'A' });
+    await setMember(w.ctx, person(SARA), board.id, OMAR, 'viewer');
+    await refused(editIssue(w.ctx, person(OMAR), 'ENG-1', { title: 'B' }), 'not change it');
+    await refused(editIssue(w.ctx, person('ada@example.com'), 'ENG-1', { title: 'B' }), 'No such issue.');
+    await refused(createIssue(w.ctx, person(OMAR), board, { title: 'B' }), 'can’t add issues');
+  });
+
+  test('new issues never start done; an issue is found by its identifier in any case', async () => {
+    const { w, board, role } = await setup();
+    await refused(createIssue(w.ctx, person(SARA), board, { title: 'X', status: role('done') }), 'not done');
+    const made = await createIssue(w.ctx, person(SARA), board, { title: 'X' });
+    expect(findIssue(w.ctx, 'eng-1')?.id).toBe(made.id);
+    expect(findIssue(w.ctx, made.id)?.id).toBe(made.id);
+    expect(findIssue(w.ctx, 'ENG-9')).toBeUndefined();
+  });
+});
+
+describe('sub-issues', () => {
+  test('never loop, stay on their board, and their parent counts their progress', async () => {
+    const { w, board, role } = await setup();
+    const parent = await createIssue(w.ctx, person(SARA), board, { title: 'Parent' });
+    const child = await createIssue(w.ctx, person(SARA), board, { title: 'Child', parent: 'ENG-1' });
+    const grandchild = await createIssue(w.ctx, person(SARA), board, { title: 'Grandchild', parent: child.id });
+    await refused(
+      editIssue(w.ctx, person(SARA), parent.id, { parent: grandchild.id }),
+      'That issue is under this one.',
+    );
+    await refused(editIssue(w.ctx, person(SARA), parent.id, { parent: parent.id }), 'can be under');
+    await createIssue(w.ctx, person(SARA), board, { title: 'Second child', parent: parent.id });
+    await moveIssue(w.ctx, person(SARA), child.id, role('done'));
+    expect(card(w.ctx, get(w.ctx, parent.id), board, SARA).children).toEqual([1, 2]);
+  });
+});
+
+describe('relations', () => {
+  test('show both ways; an open blocker marks the issue blocked until it is done', async () => {
+    const { w, board, role } = await setup();
+    const a = await createIssue(w.ctx, person(SARA), board, { title: 'A' });
+    const b = await createIssue(w.ctx, person(SARA), board, { title: 'B' });
+    relate(w.ctx, person(SARA), b.id, 'blocked_by', a.id);
+    relate(w.ctx, person(SARA), a.id, 'blocks', b.id); // the same relation is kept once
+    relate(w.ctx, person(SARA), a.id, 'related', b.id);
+    relate(w.ctx, person(SARA), b.id, 'related', a.id);
+    expect(relationsOf(w.ctx, a.id).map((r) => r.type)).toEqual(['blocks', 'related']);
+    expect(relationsOf(w.ctx, b.id).map((r) => r.type)).toEqual(['blocked_by', 'related']);
+    expect(card(w.ctx, get(w.ctx, b.id), board, SARA).blocked).toBe(true);
+    await moveIssue(w.ctx, person(SARA), a.id, role('done'));
+    expect(card(w.ctx, get(w.ctx, b.id), board, SARA).blocked).toBe(false);
+    expect(() => relate(w.ctx, person(SARA), a.id, 'blocks', a.id)).toThrow('Pick another issue.');
+    const other = await teamBoard(w, 'OPS');
+    const elsewhere = await createIssue(w.ctx, person(SARA), other, { title: 'Elsewhere' });
+    expect(() => relate(w.ctx, person(SARA), a.id, 'related', elsewhere.id)).toThrow('same board');
+    const rel = relationsOf(w.ctx, a.id)[0];
+    expect(() => unrelate(w.ctx, person(SARA), elsewhere.id, rel?.id ?? '')).toThrow('No such relation.');
+    unrelate(w.ctx, person(SARA), b.id, rel?.id ?? '');
+    expect(relationsOf(w.ctx, a.id).map((r) => r.type)).toEqual(['related']);
+  });
+});
+
+describe('bulk edits', () => {
+  test('change every picked issue, or none when one value does not fit one of them', async () => {
+    const { w, board, role } = await setup();
+    const a = await createIssue(w.ctx, person(SARA), board, { title: 'A', labels: ['bug'] });
+    const b = await createIssue(w.ctx, person(SARA), board, { title: 'B' });
+    await refused(bulk(w.ctx, person(SARA), [a.id, b.id], { priority: 9 }), 'Priority');
+    expect(get(w.ctx, a.id).priority).toBe(0);
+    await refused(bulk(w.ctx, person(SARA), [a.id, 'ENG-99'], { priority: 1 }), 'No such issue.');
+    expect(get(w.ctx, a.id).priority).toBe(0);
+    const out = await bulk(w.ctx, person(SARA), [a.id, b.id], {
+      priority: 2,
+      status: role('ready'),
+      addLabels: ['ux'],
+      removeLabels: ['BUG'],
+    });
+    expect(out.map((i) => [i.priority, i.status, i.labels])).toEqual([
+      [2, role('ready'), ['ux']],
+      [2, role('ready'), ['ux']],
+    ]);
+    await bulk(w.ctx, person(SARA), [a.id], { archive: true });
+    expect(get(w.ctx, a.id).archived).toBe(true);
+  });
+});
+
+describe('archive and followers', () => {
+  test('an archived issue is gone for everyone and its history says who archived it', async () => {
+    const { w, board } = await setup();
+    const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Old' });
+    await archiveIssue(w.ctx, person(OMAR), issue.id);
+    await refused(editIssue(w.ctx, person(SARA), issue.id, { title: 'New' }), 'No such issue.');
+    expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'archived', by: 'Omar' });
+    expect(boardView(w.ctx, person(SARA), board.id).issues).toHaveLength(0);
+  });
+
+  test('its maker and assignee follow it; someone who stopped following stays so', async () => {
+    const { w, board } = await setup();
+    const issue = await createIssue(w.ctx, person(SARA), board, {
+      title: 'Followed',
+      assignee: { kind: 'agent', agent: 'omar' },
+    });
+    expect(followers(w.ctx, issue.id).sort()).toEqual([OMAR, SARA]);
+    setSubscribed(w.ctx, person(OMAR), issue.id, false);
+    await editIssue(w.ctx, person(SARA), issue.id, { assignee: { kind: 'person', email: OMAR } });
+    expect(followers(w.ctx, issue.id)).toEqual([SARA]);
+    expect(() => setSubscribed(w.ctx, agentWho('omar', OMAR), issue.id, true)).toThrow('Only people');
+  });
+});

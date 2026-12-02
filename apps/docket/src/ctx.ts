@@ -1,0 +1,54 @@
+// What every part of the service works with: the database, the clock, the cluster, and the queue's jobs.
+import type { ClusterJson } from '@agentlab/cluster';
+import type { JobState, JobView } from '@agentlab/contracts/jobs';
+import type { Logger } from '@agentlab/log';
+import type { Db } from './db/index.ts';
+import type { DispatchData, NotifyData } from './jobs/defs.ts';
+
+// The queue as the rest of the service sees it (jobs/queue.ts on BullMQ; a recorder in tests).
+export interface Jobs {
+  dispatch(data: DispatchData): Promise<void>;
+  notify(data: NotifyData): Promise<void>;
+  mergeOk(runId: string, by: string, delayMs: number): Promise<void>;
+  undoMerge(runId: string): Promise<boolean>; // false: it already ran (too late to undo)
+  linearPush(board: string, issue: string): Promise<void>;
+  linearSchedule(board: string, on: boolean): Promise<void>;
+  ofIssue(issue: string): Promise<JobView[]>;
+  list(state?: JobState): Promise<JobInfo[]>;
+  find(id: string): Promise<JobInfo | undefined>;
+  retry(id: string): Promise<boolean>; // false: it is not a failed job
+  dismiss(id: string): Promise<boolean>;
+  failedFor(agents: string[]): Promise<number>; // failed calls to these agents
+}
+
+// A job and whom it is about: the issue, the agent it calls, the person it tells ('' : none).
+export interface JobInfo {
+  view: JobView;
+  issue: string;
+  agent: string;
+  person: string;
+}
+
+export interface Ctx {
+  db: Db;
+  now: () => number;
+  cluster: () => ClusterJson;
+  jobs: Jobs;
+  log: Logger;
+}
+
+// A change Docket refuses, with what to tell the person; status 404 also hides whether the thing exists.
+export class DocketError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = 'DocketError';
+    this.status = status;
+  }
+}
+
+export function hubLink(ctx: Ctx, path: string): string {
+  const domain = ctx.cluster().hub_domain;
+  return domain ? `https://${domain}${path}` : path;
+}

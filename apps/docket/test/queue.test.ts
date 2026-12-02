@@ -1,0 +1,158 @@
+// The service's queue on a real Valkey (scripts/check.sh ts starts one and sets AGENTLAB_TEST_QUEUE; its own database
+// number here, so other suites' 'docket' queues never meet this one): a call to an agent that is not reachable keeps
+// retrying with that reason and goes the moment its link is live, an agent's refusal fails it at once, a merge's yes
+// waits its Undo window, Linear pushes collapse, and failed jobs are counted, retried and dismissed.
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { CallError } from '@agentlab/contracts';
+import { connection } from '@agentlab/queue';
+import type { ConnectionOptions, Queue, Worker } from 'bullmq';
+import type { Jobs } from '../src/ctx.ts';
+import type { DispatchData } from '../src/jobs/defs.ts';
+import { bullJobs, docketQueue, promoteFor, startWorker } from '../src/jobs/queue.ts';
+import { world } from './helpers.ts';
+
+const socket = process.env['AGENTLAB_TEST_QUEUE'];
+
+async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean, ms = 15_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await read();
+    if (ok(value) || Date.now() > end) return value;
+    await Bun.sleep(50);
+  }
+}
+
+const idOf = (d: DispatchData): string => ('runId' in d.input ? d.input.runId : d.input.mentionId);
+
+const stop = (runId: string, agent = 'omar'): DispatchData => ({
+  call: 'stopRun',
+  agent,
+  issue: `issue-${runId}`,
+  input: { runId, by: 'person:omar@example.com' },
+});
+
+describe.skipIf(!socket)('on a real queue', () => {
+  let conn: ConnectionOptions;
+  let queue: Queue;
+  let worker: Worker;
+  let jobs: Jobs;
+  const reachable = new Set<string>();
+  const refusing = new Set<string>();
+  const called: DispatchData[] = [];
+  const merged: string[] = [];
+  const pushed: string[] = [];
+
+  beforeAll(async () => {
+    conn = { ...connection(socket), db: 9 };
+    queue = docketQueue(conn);
+    await queue.obliterate({ force: true });
+    jobs = bullJobs(queue);
+    worker = startWorker(conn, world().ctx, {
+      call: (d) => {
+        if (refusing.has(d.agent)) return Promise.reject(new CallError(404, `No run ${idOf(d)}.`, ''));
+        if (!reachable.has(d.agent)) return Promise.reject(new CallError(0, `${d.agent} is not reachable`, ''));
+        called.push(d);
+        return Promise.resolve();
+      },
+      mergeOk: (runId) => {
+        merged.push(runId);
+        return Promise.resolve();
+      },
+      notify: () => Promise.resolve(),
+      linearSync: () => Promise.resolve(),
+      linearPush: (_board, issue) => {
+        pushed.push(issue);
+        return Promise.resolve();
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await worker.close();
+    await queue.obliterate({ force: true });
+    await queue.close();
+  });
+
+  test('a call to an agent that is not reachable retries with that reason, and goes once its link is live', async () => {
+    await jobs.dispatch(stop('r1'));
+    await jobs.dispatch(stop('r1')); // the same call queued again is one job
+    const retrying = await until(
+      async () => (await jobs.find('stop-r1'))?.view,
+      (v) => v?.state === 'retrying',
+    );
+    expect(retrying).toMatchObject({ state: 'retrying', attempt: 1, failedReason: 'omar is not reachable' });
+    expect((await jobs.ofIssue('issue-r1')).map((v) => v.id)).toEqual(['stop-r1']);
+    reachable.add('omar');
+    await promoteFor(queue, 'omar');
+    await until(
+      async () => (await jobs.find('stop-r1'))?.view.state,
+      (s) => s === 'completed',
+    );
+    expect(called.map(idOf)).toEqual(['r1']);
+  });
+
+  test('a refusal no retry changes fails at once, is counted for its agent, retried and dismissed', async () => {
+    refusing.add('sara');
+    await jobs.dispatch(stop('r2', 'sara'));
+    const failed = await until(
+      async () => (await jobs.find('stop-r2'))?.view,
+      (v) => v?.state === 'failed',
+    );
+    expect(failed).toMatchObject({ state: 'failed', attempt: 1, failedReason: '404: No run r2.' });
+    expect(await jobs.failedFor(['sara'])).toBe(1);
+    expect(await jobs.failedFor(['omar'])).toBe(0);
+    expect((await jobs.list('failed')).map((j) => [j.view.id, j.agent, j.issue])).toEqual([
+      ['stop-r2', 'sara', 'issue-r2'],
+    ]);
+    refusing.delete('sara');
+    reachable.add('sara');
+    expect(await jobs.retry('stop-r2')).toBe(true);
+    await until(
+      async () => (await jobs.find('stop-r2'))?.view.state,
+      (s) => s === 'completed',
+    );
+    expect(await jobs.retry('stop-r2')).toBe(false); // only a failed job is retried
+    refusing.add('sara');
+    await jobs.dispatch(stop('r3', 'sara'));
+    await until(
+      async () => (await jobs.find('stop-r3'))?.view.state,
+      (s) => s === 'failed',
+    );
+    expect(await jobs.dismiss('stop-r3')).toBe(true);
+    expect(await jobs.find('stop-r3')).toBeUndefined();
+    refusing.delete('sara');
+  });
+
+  test('a merge’s yes waits its Undo window; an undo inside it removes it, after it is too late', async () => {
+    await jobs.mergeOk('m1', 'person:omar@example.com', 60_000);
+    expect(await jobs.undoMerge('m1')).toBe(true);
+    expect(await jobs.undoMerge('m1')).toBe(false);
+    await jobs.mergeOk('m2', 'person:omar@example.com', 100);
+    await until(
+      () => Promise.resolve(merged),
+      (m) => m.includes('m2'),
+    );
+    expect(merged).toEqual(['m2']);
+    expect(await jobs.undoMerge('m2')).toBe(false);
+  });
+
+  test('edits to one issue made close together are pushed to Linear once', async () => {
+    await jobs.linearPush('b1', 'i1');
+    await jobs.linearPush('b1', 'i1');
+    await jobs.linearPush('b1', 'i2');
+    await until(
+      () => Promise.resolve(pushed),
+      (p) => p.length >= 2,
+      8000,
+    );
+    await Bun.sleep(300);
+    expect(pushed.sort()).toEqual(['i1', 'i2']);
+  });
+
+  test('a board with Linear gets a scheduler, removed when it is turned off', async () => {
+    await jobs.linearSchedule('b9', true);
+    expect((await queue.getJobSchedulers()).map((s) => s.key)).toContain('linear-b9');
+    await jobs.linearSchedule('b9', false);
+    expect((await queue.getJobSchedulers()).map((s) => s.key)).not.toContain('linear-b9');
+  });
+});

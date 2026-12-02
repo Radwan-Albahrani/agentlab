@@ -1,0 +1,279 @@
+// The card pipeline as the service runs it: when a run starts (or waits for its owner's Start or a free slot), how the
+// agent's reports move the issue, what the owner answers (a merge's yes after its Undo window), and when a run stops.
+import { describe, expect, test } from 'bun:test';
+import type { Stage } from '@agentlab/docket';
+import { setGrant, setPipeline, setProjects, statusesOf } from '../src/boards.ts';
+import { setCompanions } from '../src/companions.ts';
+import { inbox, needs } from '../src/inbox.ts';
+import { archiveIssue, createIssue, editIssue, get, moveIssue } from '../src/issues.ts';
+import { decide, mergeOkRan, report, runOf, start, stop, undo } from '../src/runs.ts';
+import { card } from '../src/shown.ts';
+import { OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
+
+const OMARS = { kind: 'agent', agent: 'omar' } as const;
+
+async function setup(opts: { repo?: string } = {}) {
+  const w = world();
+  const made = await teamBoard(w);
+  const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: opts.repo ?? 'acme/app' }) };
+  const statuses = statusesOf(w.ctx, board.id);
+  const role = (r: string) => statuses.find((s) => s.role === r)?.id ?? '';
+  return { w, board, role };
+}
+
+function runId(w: ReturnType<typeof world>, issue: string): string {
+  return runOf(w.ctx, get(w.ctx, issue))?.id ?? '';
+}
+
+async function say(w: ReturnType<typeof world>, issue: string, stage: Stage, extra = {}) {
+  w.tick();
+  await report(w.ctx, 'omar', { runId: runId(w, issue), stage, at: w.clock.now, detail: '', ...extra });
+}
+
+describe('starting a run', () => {
+  test('the agent’s owner readies an issue assigned to their agent: it starts and goes to Working', async () => {
+    const { w, board, role } = await setup();
+    setProjects(w.ctx, person(SARA), board.id, [{ name: 'Api', repo: 'acme/api' }]);
+    const issue = await createIssue(w.ctx, person(OMAR), board, {
+      title: 'Fix login',
+      assignee: OMARS,
+      project: 'Api',
+    });
+    await moveIssue(w.ctx, person(OMAR), issue.id, role('ready'));
+    const [call] = w.jobs.calls('startRun');
+    expect(call?.agent).toBe('omar');
+    expect(call?.call === 'startRun' && call.input).toMatchObject({
+      issue: { identifier: 'ENG-1', title: 'Fix login' },
+      settings: { repo: 'acme/api', plans: 'risky', merge: 'ask', rounds: 3 },
+    });
+    expect(get(w.ctx, issue.id).status).toBe(role('working'));
+    expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({ stage: 'queued', attempt: 1, agent: 'omar' });
+  });
+
+  test('in a companion’s role, the run says which', async () => {
+    const { w, board, role } = await setup();
+    setCompanions(w.ctx, 'omar', [], [{ handle: 'builder', displayName: 'Builder', tools: [], bot: '' }]);
+    const issue = await createIssue(w.ctx, person(OMAR), board, {
+      title: 'X',
+      assignee: { kind: 'agent', agent: 'omar', companion: 'builder' },
+      status: role('ready'),
+    });
+    expect(w.jobs.calls('startRun')[0]?.call === 'startRun' && w.jobs.calls('startRun')[0]).toMatchObject({
+      input: { companion: 'builder' },
+    });
+    expect(runOf(w.ctx, get(w.ctx, issue.id))?.companion).toBe('builder');
+  });
+
+  test('a colleague’s ready waits for the owner’s Start; yes starts it, no sends it to Backlog', async () => {
+    const { w, board, role } = await setup();
+    const a = await createIssue(w.ctx, person(SARA), board, { title: 'A', assignee: OMARS });
+    w.jobs.notified.length = 0;
+    await moveIssue(w.ctx, person(SARA), a.id, role('ready'));
+    expect(w.jobs.calls('startRun')).toHaveLength(0);
+    expect(get(w.ctx, a.id).start).toMatchObject({ state: 'ask', why: 'Sara readied it.' });
+    expect(w.jobs.notified.map((n) => [n.person, n.kind])).toEqual([[OMAR, 'ask']]);
+    expect(card(w.ctx, get(w.ctx, a.id), board, OMAR)).toMatchObject({ waitsOn: 'you', ask: { kind: 'start' } });
+    expect(card(w.ctx, get(w.ctx, a.id), board, SARA).waitsOn).toBe('someone');
+    expect((await needs(w.ctx, OMAR)).waiting).toBe(1);
+    await refused(decide(w.ctx, person(SARA), get(w.ctx, a.id), board, true, ''), 'Only omar@');
+    expect(await decide(w.ctx, person(OMAR), get(w.ctx, a.id), board, true, '')).toBe('Started: it plans first.');
+    expect(w.jobs.calls('startRun')).toHaveLength(1);
+    expect((await needs(w.ctx, OMAR)).waiting).toBe(0);
+
+    const b = await createIssue(w.ctx, person(SARA), board, { title: 'B', assignee: OMARS, status: role('ready') });
+    expect(await decide(w.ctx, person(OMAR), get(w.ctx, b.id), board, false, '')).toBe('Moved to Backlog.');
+    expect(get(w.ctx, b.id)).toMatchObject({ status: role('backlog'), start: null });
+  });
+
+  test('no repository, or a board that starts on the owner’s Start, asks even the owner', async () => {
+    const { w, board, role } = await setup({ repo: '' });
+    const a = await createIssue(w.ctx, person(OMAR), board, { title: 'A', assignee: OMARS, status: role('ready') });
+    expect(get(w.ctx, a.id).start?.why).toBe('It needs a project with a repository first.');
+    await refused(start(w.ctx, person(OMAR), get(w.ctx, a.id), board), 'a repository first');
+    const asks = { ...board, pipeline: setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app', start: 'ask' }) };
+    const b = await createIssue(w.ctx, person(OMAR), asks, { title: 'B', assignee: OMARS, status: role('ready') });
+    expect(get(w.ctx, b.id).start?.why).toBe('The board starts runs on your Start.');
+  });
+
+  test('the pipeline off, or a person assignee, starts nothing', async () => {
+    const { w, board, role } = await setup();
+    await createIssue(w.ctx, person(OMAR), board, { title: 'Mine', status: role('ready') });
+    const off = { ...board, pipeline: setPipeline(w.ctx, person(SARA), board.id, { on: false }) };
+    const b = await createIssue(w.ctx, person(OMAR), off, { title: 'B', assignee: OMARS, status: role('ready') });
+    expect(w.jobs.calls('startRun')).toHaveLength(0);
+    await refused(start(w.ctx, person(OMAR), get(w.ctx, b.id), off), 'The pipeline is off');
+  });
+
+  test('runs wait for a free slot (WIP per agent) and the most urgent goes next', async () => {
+    const { w, board, role } = await setup();
+    const first = await createIssue(w.ctx, person(OMAR), board, { title: '1', assignee: OMARS, status: role('ready') });
+    const low = await createIssue(w.ctx, person(OMAR), board, {
+      title: 'low',
+      assignee: OMARS,
+      priority: 4,
+      status: role('ready'),
+    });
+    const urgent = await createIssue(w.ctx, person(OMAR), board, {
+      title: 'urgent',
+      assignee: OMARS,
+      priority: 1,
+      status: role('ready'),
+    });
+    expect(get(w.ctx, low.id).start).toMatchObject({ state: 'wip' });
+    expect(card(w.ctx, get(w.ctx, low.id), board, OMAR).note).toBe('It starts when a run of its agent ends.');
+    await say(w, first.id, 'failed');
+    expect(runOf(w.ctx, get(w.ctx, urgent.id))?.stage).toBe('queued');
+    expect(runOf(w.ctx, get(w.ctx, low.id))).toBeUndefined();
+    await stop(w.ctx, person(OMAR), get(w.ctx, urgent.id));
+    expect(runOf(w.ctx, get(w.ctx, low.id))?.stage).toBe('queued');
+  });
+});
+
+describe('a run’s reports', () => {
+  test('the whole run: plan, its OK, work, PR, review, fix, merge after the Undo window', async () => {
+    const { w, board, role } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, {
+      title: 'Run',
+      assignee: OMARS,
+      status: role('ready'),
+    });
+    await say(w, issue.id, 'planning');
+    w.jobs.notified.length = 0;
+    await say(w, issue.id, 'plan_ok', { ask: { kind: 'plan', text: 'Touch auth.ts' } });
+    expect(w.jobs.notified.map((n) => [n.person, n.kind])).toEqual([[OMAR, 'ask']]);
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR)).toMatchObject({
+      stage: 'plan_ok',
+      ask: { kind: 'plan', text: 'Touch auth.ts', to: OMAR },
+      waitsOn: 'you',
+    });
+    await say(w, issue.id, 'plan_ok', { ask: { kind: 'plan', text: 'Touch auth.ts' } }); // the same ask again
+    expect(w.jobs.notified).toHaveLength(1);
+    expect(await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, '')).toBe(
+      'Approved: it starts the work.',
+    );
+    expect(w.jobs.calls('decide').at(-1)).toMatchObject({ input: { ask: 'plan', yes: true, by: `person:${OMAR}` } });
+    await say(w, issue.id, 'working');
+    await say(w, issue.id, 'pr_open', {
+      pr: { repo: 'acme/app', number: 7, url: 'https://github.com/acme/app/pull/7' },
+    });
+    expect(get(w.ctx, issue.id).status).toBe(role('review'));
+    await say(w, issue.id, 'reviewing');
+    await say(w, issue.id, 'fixing', { detail: 'Round 1' });
+    await say(w, issue.id, 'reviewing');
+    await say(w, issue.id, 'merge_ok', { ask: { kind: 'merge', text: 'Approved, checks green' } });
+    expect(await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, '')).toBe('Merging in 6 s.');
+    expect(w.jobs.merges.get(runId(w, issue.id))?.delayMs).toBe(6000);
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).ask?.mergeAt).toBe(w.clock.now + 6000);
+    expect(await undo(w.ctx, person(OMAR), get(w.ctx, issue.id))).toBe('Undone: nothing was merged.');
+    expect(w.jobs.merges.size).toBe(0);
+    await refused(undo(w.ctx, person(OMAR), get(w.ctx, issue.id)), 'Nothing to undo.');
+    await say(w, issue.id, 'merge_ok', { ask: { kind: 'merge', text: 'Approved, checks green' } });
+    await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, '');
+    const before = w.jobs.calls('decide').length;
+    w.tick(6000);
+    await mergeOkRan(w.ctx, runId(w, issue.id), `person:${OMAR}`);
+    expect(w.jobs.calls('decide')).toHaveLength(before + 1);
+    expect(w.jobs.calls('decide').at(-1)).toMatchObject({ input: { ask: 'merge', yes: true } });
+    await mergeOkRan(w.ctx, runId(w, issue.id), `person:${OMAR}`); // run twice: sent once
+    expect(w.jobs.calls('decide')).toHaveLength(before + 1);
+    await say(w, issue.id, 'merging');
+    await say(w, issue.id, 'merged');
+    expect(get(w.ctx, issue.id).status).toBe(role('done'));
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR)).toMatchObject({ stage: 'merged', ask: null, waitsOn: '' });
+  });
+
+  test('moves only along the stages, and only from the agent that runs it', async () => {
+    const { w, role, board } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    await refused(say(w, issue.id, 'merged'), 'can’t go from queued to merged');
+    await refused(report(w.ctx, 'sara', { runId: runId(w, issue.id), stage: 'planning', at: 0, detail: '' }), 'No run');
+  });
+
+  test('an undo after the window is too late; a merge no is sent; a question needs words', async () => {
+    const { w, role, board } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    for (const s of ['planning', 'working', 'pr_open', 'reviewing'] as const) await say(w, issue.id, s);
+    await say(w, issue.id, 'merge_ok', { ask: { kind: 'merge', text: 'ok?' } });
+    await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, '');
+    w.tick(7000);
+    await refused(undo(w.ctx, person(OMAR), get(w.ctx, issue.id)), 'Too late');
+    await say(w, issue.id, 'merge_ok', { ask: { kind: 'merge', text: 'ok?' } });
+    expect(await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, false, '')).toContain('Left open');
+    expect(w.jobs.calls('decide').at(-1)).toMatchObject({ input: { ask: 'merge', yes: false } });
+    await say(w, issue.id, 'fixing');
+    await say(w, issue.id, 'blocked', { ask: { kind: 'question', text: 'Which API?' } });
+    await refused(decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, ' '), 'Write your answer');
+    expect(await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, 'The v2 one')).toBe(
+      'Sent to the agent.',
+    );
+    expect(w.jobs.calls('decide').at(-1)).toMatchObject({ input: { ask: 'question', text: 'The v2 one' } });
+    await refused(decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, 'x'), 'Nothing waits on you here.');
+  });
+});
+
+describe('stopping a run', () => {
+  test('a person moving a running issue out stops it; Ready again starts a new attempt', async () => {
+    const { w, role, board } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    await say(w, issue.id, 'planning');
+    await moveIssue(w.ctx, person(SARA), issue.id, role('backlog'));
+    expect(w.jobs.calls('stopRun')).toHaveLength(1);
+    expect(runOf(w.ctx, get(w.ctx, issue.id))).toBeUndefined(); // in Backlog its ended run is let go
+    await moveIssue(w.ctx, person(OMAR), issue.id, role('ready'));
+    expect(runOf(w.ctx, get(w.ctx, issue.id))).toMatchObject({ stage: 'queued', attempt: 2 });
+  });
+
+  test('an agent cannot move an issue while it works on it', async () => {
+    const { w, role, board } = await setup();
+    setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    await refused(moveIssue(w.ctx, agentWho('omar', OMAR), issue.id, role('done')), 'only its owner moves it now');
+  });
+
+  test('taken off the agent by someone else asks its owner; given back drops the question; the owner stops it', async () => {
+    const { w, role, board } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    await editIssue(w.ctx, person(SARA), issue.id, { assignee: { kind: 'person', email: SARA } });
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).ask).toMatchObject({ kind: 'stop' });
+    expect(w.jobs.calls('stopRun')).toHaveLength(0);
+    await editIssue(w.ctx, person(SARA), issue.id, { assignee: OMARS });
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).ask).toBeNull();
+    await editIssue(w.ctx, person(SARA), issue.id, { assignee: null });
+    expect(await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, '')).toBe('Stopped.');
+    expect(w.jobs.calls('stopRun')).toHaveLength(1);
+
+    const other = await createIssue(w.ctx, person(OMAR), board, { title: 'S', assignee: OMARS, status: role('ready') });
+    await editIssue(w.ctx, person(OMAR), other.id, { assignee: null }); // the owner's own call: it stops at once
+    expect(w.jobs.calls('stopRun')).toHaveLength(2);
+  });
+
+  test('archiving stops it; only the agent’s owner starts or stops it', async () => {
+    const { w, role, board } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    await refused(stop(w.ctx, person(SARA), get(w.ctx, issue.id)), 'Only omar@');
+    await archiveIssue(w.ctx, person(SARA), issue.id);
+    expect(w.jobs.calls('stopRun').map((d) => d.agent)).toEqual(['omar']);
+    expect(runOf(w.ctx, get(w.ctx, issue.id))?.stage).toBe('stopped');
+    const other = await createIssue(w.ctx, person(OMAR), board, { title: 'S', assignee: OMARS });
+    await refused(start(w.ctx, person(SARA), get(w.ctx, other.id), board), 'Only omar@');
+    expect(await start(w.ctx, person(OMAR), get(w.ctx, other.id), board)).toBe('Started: it plans first.');
+    await refused(start(w.ctx, person(OMAR), get(w.ctx, other.id), board), 'already running');
+    expect(await stop(w.ctx, person(OMAR), get(w.ctx, other.id))).toBe('Stopped. Its worktree is kept.');
+    expect(inbox(w.ctx, OMAR).items.some((n) => n.kind === 'assigned')).toBe(false); // his own doing
+    await createIssue(w.ctx, person(SARA), board, { title: 'For omar', assignee: OMARS });
+    expect(inbox(w.ctx, OMAR).items[0]).toMatchObject({ kind: 'assigned', issue: 'ENG-3', by: 'Sara' });
+  });
+
+  test('a merge yes waiting in its Undo window is dropped when the run stops', async () => {
+    const { w, role, board } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    for (const s of ['planning', 'working', 'pr_open', 'reviewing'] as const) await say(w, issue.id, s);
+    await say(w, issue.id, 'merge_ok', { ask: { kind: 'merge', text: 'ok?' } });
+    await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, '');
+    await stop(w.ctx, person(OMAR), get(w.ctx, issue.id));
+    expect(w.jobs.merges.size).toBe(0);
+    const id = runId(w, issue.id);
+    await mergeOkRan(w.ctx, id, `person:${OMAR}`);
+    expect(w.jobs.calls('decide').filter((d) => d.call === 'decide' && d.input.ask === 'merge')).toHaveLength(0);
+  });
+});

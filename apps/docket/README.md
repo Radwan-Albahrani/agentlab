@@ -27,3 +27,28 @@ and `linear-push` (one change).
 
 Uses: `@agentlab/docket` (owns it), `@agentlab/contracts` (owns `docket.ts`, what the hub calls, and the service side
 of `docket-link.ts`), `@agentlab/scope`, `@agentlab/cluster`, `@agentlab/queue`, `@agentlab/files`, `@agentlab/log`.
+
+## Ported tests
+
+The Python tests' behaviour, as it lives on in `apps/docket/test` (run against fake agents on the link and a fake
+Linear; the queue tests need a Valkey at `AGENTLAB_TEST_QUEUE`). What runs inside the agent (pickup order within an
+agent, the plan/PR/review/fix loop, risk checks, GitHub merges, the MCP relay and its registration in Claude Code and
+Codex, companion bots' chats) is `apps/accounts`' to port; the service side of each is tested here.
+
+| Python                                                                   | Here                                                    |
+| ------------------------------------------------------------------------ | ------------------------------------------------------- |
+| test_docket_issues: statuses, fields and history, sub-issues, relations  | boards.test.ts, issues.test.ts                          |
+| test_docket_issues: bulk edits, comments, reactions, notices, views      | issues.test.ts, comments.test.ts, boards.test.ts        |
+| test_docket: positions, renumbering, stage machine, moves out and back   | issues.test.ts, runs.test.ts                            |
+| test_docket: unassigning asks to stop, settings, the API, admin counts   | runs.test.ts, boards.test.ts, routes.test.ts            |
+| test_docketmcp: companion and own tool sets, scope, no merge or archive  | mcp.test.ts                                             |
+| test_mentions: companion mentions, thread replies, owner-only, notices   | comments.test.ts                                        |
+| test_mentions: an answer or a failure comes back                         | comments.test.ts (mentionReport)                        |
+| test_pipeline: colleague start, text changed asks again, start/stop      | runs.test.ts                                            |
+| test_pipeline: the whole run with merge Undo, WIP and priority, restarts | runs.test.ts, queue.test.ts (delayed merge-ok, retries) |
+| the link (new): hello, refused key, lost link, removal                   | link.test.ts                                            |
+| Linear (new, replaces image/accounts/linear.py)                          | linear.test.ts                                          |
+
+Gone, with no data to migrate: the v1 board migration, old personas' migration and old cards' default fields. Not
+ported yet: the owner's plain comment reaching a working run (it needs a `steer` call on the link that Accounts
+serves).
