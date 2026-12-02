@@ -46,7 +46,7 @@ def test_an_approved_request_names_who_asked_where_and_who_approved(chats):
 
 
 def test_an_errand_is_for_the_colleague_and_started_by_whoever_triggered_it(chats, monkeypatch):
-    monkeypatch.setattr(t3, 'start_thread', lambda project, title, message: ('T_E', ''))
+    monkeypatch.setattr(t3, 'start_thread', lambda project, title, message, fast=False: ('T_E', ''))
     p = {'ch': 'C1', 'ts': '14.1', 'thread_ts': None, 'user': 'U_SALAH', 'im': False, 'texts': ['the invoices']}
     errands.track(dict(p, tagged=True), 'D_OWNER', '14.2', 'T_E', 'Salah: invoices', 'f', '', ROUTE)
     errands.track(p, 'D_OWNER', '14.3', 'T_E', 'Salah: invoices', 'f', '', ROUTE)

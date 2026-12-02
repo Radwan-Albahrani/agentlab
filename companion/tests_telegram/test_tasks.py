@@ -105,7 +105,7 @@ def test_the_start_command_greets_only_the_owner(api, agent):
 
 
 def test_a_failed_t3_start_says_so_in_the_topic(api, monkeypatch):
-    monkeypatch.setattr(t3, 'start_thread', lambda project, title, msg: (None, 'bridge down'))
+    monkeypatch.setattr(t3, 'start_thread', lambda project, title, msg, fast=False: (None, 'bridge down'))
     say('do the thing')
     out = [p for m, p in sent(api)]
     assert "couldn't start the chat" in body(out[-1]) and 'bridge down' in body(out[-1])

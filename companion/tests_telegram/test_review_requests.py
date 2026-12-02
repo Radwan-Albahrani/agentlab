@@ -25,7 +25,9 @@ def gh(monkeypatch):
 def told(monkeypatch):
     log = []
     monkeypatch.setattr(
-        t3, 'start_thread', lambda project, title, message: log.append((project, title, message)) or ('T_REV', '')
+        t3,
+        'start_thread',
+        lambda project, title, message, fast=False: log.append((project, title, message)) or ('T_REV', ''),
     )
     monkeypatch.setattr(t3, 'agent_up', lambda: True)
     monkeypatch.setattr(t3, 'run_error', lambda tid: '')

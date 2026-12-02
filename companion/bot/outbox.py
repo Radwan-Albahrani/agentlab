@@ -14,6 +14,7 @@ gate.TYPE_ALIASES), and a message its "to"; the one default is the owner's own t
   {"type": "credential", "for", "service", "url", "username", "password", "note"}
   {"type": "poll_change", "poll": "<id>", ...the fields that change}
   {"type": "review", "prs": ["<pull request or stack links>"]}  hands them to the review queue (reviews.from_task)
+  {"type": "escalate", "why": "..."}                      a chat on the fast model hands on (tasks.escalate)
 review.json is a PR review's own hand-over (reviews.py)."""
 
 import json
@@ -22,7 +23,7 @@ import re
 import time
 from typing import Any
 
-from . import attachments, cases, chat, errands, gate, ledger, machine, polls, posts, reviews
+from . import attachments, cases, chat, errands, gate, ledger, machine, polls, posts, reviews, tasks
 from .config import FILES, OWNER, log
 from .shapes import Item, ItemFields, Task
 from .state import review_of
@@ -104,6 +105,9 @@ def take(task: Task, box: str, raw: object) -> None:
         return
     if kind == 'credential':
         errands.ask_credential(task, raw)
+        return
+    if kind == 'escalate':
+        tasks.escalate(task, str(raw.get('why') or '').strip()[:200])
         return
     if kind == 'review':
         links = raw.get('prs')

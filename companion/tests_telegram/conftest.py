@@ -220,7 +220,10 @@ def agent(monkeypatch):
     monkeypatch.setattr(
         t3,
         'start_thread',
-        lambda project, title, msg: (log.started.append((project, title, msg)) or f'T_{len(log.started)}', ''),
+        lambda project, title, msg, fast=False: (
+            log.started.append((project, title, msg)) or f'T_{len(log.started)}',
+            '',
+        ),
     )
     return log
 

@@ -228,6 +228,7 @@ def test_the_prompts_name_only_types_and_thread_words_the_outbox_takes(fresh_bot
         prompts.errand('Salah', 'Slack', 'Radwan', 'send the invoice', [], [], 'f'),
         prompts.ask('x', 'Radwan', 'C1', [], 'f', True, 'p1: Lunch?'),
     ]
+    texts[0] += prompts.fast_start('f')  # a chat started on the fast model
     named = {k for p in texts for k in re.findall(r'"type": "(\w+)"', p)}
     assert named == set(gate.ITEM_TYPES)  # every type described is taken, and every type taken is described
     assert all('never wrapped in another object' in p for p in texts)

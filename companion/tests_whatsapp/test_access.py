@@ -193,11 +193,13 @@ def test_their_status_says_only_how_long_while_it_works_and_the_case_ticks_and_m
 
 
 @pytest.mark.usefixtures('allowed')
-def test_a_status_says_done_when_the_answer_comes_before_the_turn_ends(gowa, agent):
+def test_the_status_becomes_the_answer_when_it_comes_before_the_turn_ends(gowa, agent, monkeypatch):
     theirs('/leafy quick one')
     _, task = only_task()
     agent_sends(task, {'type': 'message', 'to': 'colleague', 'text': 'Here you go.'})
-    assert in_their_chat(gowa)[1:] == [('send', 'Thinking…'), ('edit', 'Done.'), ('send', 'Here you go.')]
+    assert in_their_chat(gowa)[1:] == [('send', 'Thinking…'), ('edit', 'Here you go.')]  # one message, not two
+    finish(task, monkeypatch, 'Sent it.')
+    assert in_their_chat(gowa)[1:] == [('send', 'Thinking…'), ('edit', 'Here you go.')]  # never "Done." over it
 
 
 def stored(text, ago, mid, sender=FRIEND, from_me=False):

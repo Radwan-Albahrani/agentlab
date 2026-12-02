@@ -8,7 +8,7 @@ import urllib.request
 from datetime import UTC, datetime
 from typing import Any, TypedDict
 
-from sqlalchemy import func, not_, or_, select
+from sqlalchemy import func, not_, select
 from sqlalchemy.orm import Session
 
 from . import t3db
@@ -75,10 +75,12 @@ def error_text(res: Reply) -> str:
     return str(res.get('stderr') or res.get('error') or res.get('result') or '')[:300]
 
 
-def start_thread(project: str, title: str, message: str) -> tuple[str | None, str]:
-    """Start a chat -> (thread_id, error); on no answer, looks the chat up by title (T3 may have created it)."""
+def start_thread(project: str, title: str, message: str, fast: bool = False) -> tuple[str | None, str]:
+    """Start a chat (fast: on the agent's fast model) -> (thread_id, error); on no answer, looks the chat up by title
+    (T3 may have created it)."""
     asked_at = datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%S')
-    res = bridge('/api/t3/start', {'project': project, 'title': title, 'message': message})
+    body = {'project': project, 'title': title, 'message': message} | ({'tier': 'fast'} if fast else {})
+    res = bridge('/api/t3/start', body)
     tid = (res.get('result') or {}).get('threadId')
     if tid:
         return tid, ''
@@ -114,6 +116,11 @@ def stop(thread: str) -> Reply:
 def release(thread: str) -> Reply:
     """A finished PR review: the agent drops the worktrees of its chat and its workers now, keeping nothing."""
     return bridge('/api/t3/release', {'thread': thread})
+
+
+def escalate(thread: str) -> Reply:
+    """The chat's next turns run on the agent's default model, with the whole conversation."""
+    return bridge('/api/t3/escalate', {'thread': thread})
 
 
 def triage(prompt: str) -> Reply:
@@ -322,13 +329,33 @@ def busy(tid: str) -> bool:
 
 def has_open_run(tid: str) -> bool:
     """The chat or one of its T3 child threads is running."""
-    children = select(Thread.thread_id).where(Thread.payload[('lineage', 'parentThreadId')].as_string() == tid)
+    return tid in _running_chats()
+
+
+OPEN_FOR = 1.0  # seconds one read of the running chats answers for: a poll asks for every recent task
+_open: tuple[float, set[str]] = (0.0, set())
+
+
+def _running_chats() -> set[str]:
+    """The chats with an open run, and their parents. One query (~15 ms) a second, not a scan of every chat per task
+    (5 s a poll with 160 recent tasks)."""
+    global _open
+    if time.monotonic() - _open[0] < OPEN_FOR:
+        return _open[1]
     with t3db.session() as s:
-        return bool(
-            s.scalar(
-                select(Run.run_id).where(is_open(), or_(Run.thread_id == tid, Run.thread_id.in_(children))).limit(1)
-            )
-        )
+        rows = s.execute(
+            select(Run.thread_id, Thread.payload[('lineage', 'parentThreadId')].as_string())
+            .outerjoin(Thread, Thread.thread_id == Run.thread_id)
+            .where(is_open())
+        ).all()
+    _open = (time.monotonic(), {t for row in rows for t in row if t})
+    return _open[1]
+
+
+def run_after(tid: str, iso: str) -> bool:
+    """A run of the chat was asked for after `iso`."""
+    with t3db.session() as s:
+        return bool(s.scalar(select(Run.run_id).where(Run.thread_id == tid, Run.requested_at > iso).limit(1)))
 
 
 def open_run_since(tid: str) -> str | None:

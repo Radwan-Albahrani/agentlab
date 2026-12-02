@@ -1,5 +1,5 @@
 import pytest
-from conftest import OWNER, ROUTE, set_settings
+from conftest import OWNER, ROUTE, agent_sends, set_settings
 
 from bot import errands, ledger, machine, mirror, slack, state, t3, t3db, tasks
 
@@ -241,7 +241,7 @@ def test_a_new_message_in_a_dm_sees_the_last_days_and_its_history(monkeypatch, t
 
     monkeypatch.setattr(slack.app.client, 'conversations_history', history)
     monkeypatch.setattr(
-        t3, 'start_thread', lambda project, title, message: prompts_sent.append(message) or ('T_NEW', '')
+        t3, 'start_thread', lambda project, title, message, fast=False: prompts_sent.append(message) or ('T_NEW', '')
     )
     monkeypatch.setattr(tasks, 'history_with', lambda uid, now=None: ['- [9:58 AM] Reviewed org/p#6257: posted'])
     tasks.start('D_U_SALAH', '80.1', '80.1', 'I fixed them', guest='U_SALAH')
@@ -314,3 +314,74 @@ def test_a_follow_up_that_waits_behind_the_running_turn_says_so(monkeypatch, t3_
     tasks.follow_up(task(), 'the table looks broken on mobile', None, '9.7', 'thread')
     told = 'Queued: the agent reads this when its current step ends. Right now: Running the deep reviews.'
     assert (told in fresh_bot.text()) is (delivery == 'queued')
+
+
+def sized_as(monkeypatch, word):
+    """The quick model's verdict on every ask; -> the prompts it was given."""
+    asked = []
+    monkeypatch.setattr(t3, 'triage', lambda prompt: asked.append(prompt) or {'ok': True, 'result': word})
+    return asked
+
+
+def starts(monkeypatch):
+    """Every chat started: (prompt, fast); a DM with nothing before the ask."""
+    monkeypatch.setattr(slack.app.client, 'conversations_history', lambda **kw: {'messages': []})
+    begun = []
+    monkeypatch.setattr(
+        t3, 'start_thread', lambda project, title, message, fast=False: begun.append((message, fast)) or ('T_NEW', '')
+    )
+    return begun
+
+
+def test_a_simple_question_starts_on_the_fast_model_and_is_answered_there(monkeypatch, t3_quiet, fresh_bot):
+    asked, begun = sized_as(monkeypatch, 'quick'), starts(monkeypatch)
+    tasks.start('D_OWNER', '70.1', '70.1', 'what time is the standup?')
+    [(prompt, fast)] = begun
+    assert fast and 'what time is the standup?' in asked[0] and '"type": "escalate"' in prompt
+    t = next(iter(state.state['tasks'].values()))
+    assert t['model'] == 'fast'
+    monkeypatch.setattr(t3, 'snapshot', snapshot('completed', 'At 10:00.'))
+    tasks.tick(t)
+    assert machine.outcome(t) == 'answered' and 'At 10:00.' in fresh_bot.text()
+
+
+@pytest.mark.parametrize('verdict', [{'ok': True, 'result': 'deep'}, {'ok': False, 'error': 'down'}])
+def test_a_big_or_unsized_ask_starts_on_the_default_model(monkeypatch, t3_quiet, verdict):
+    monkeypatch.setattr(t3, 'triage', lambda prompt: verdict)
+    begun = starts(monkeypatch)
+    tasks.start('D_OWNER', '71.1', '71.1', 'fix the flaky login test and open a PR')
+    [(prompt, fast)] = begun
+    assert not fast and 'escalate' not in prompt
+    assert 'model' not in next(iter(state.state['tasks'].values()))
+
+
+def test_with_the_setting_off_nothing_is_sized_and_all_starts_on_the_default_model(monkeypatch, t3_quiet):
+    set_settings({'fast_start': False})
+    asked, begun = sized_as(monkeypatch, 'quick'), starts(monkeypatch)
+    tasks.start('D_OWNER', '72.1', '72.1', 'hi')
+    assert not asked and [fast for _p, fast in begun] == [False]
+
+
+def test_a_task_too_big_for_the_fast_model_moves_once_to_the_default_model_in_the_same_chat(
+    monkeypatch, t3_quiet, fresh_bot
+):
+    switched, sent, runs = [], [], {'after': False}
+    monkeypatch.setattr(t3, 'escalate', lambda tid: switched.append(tid) or {'ok': True})
+    monkeypatch.setattr(t3, 'send', lambda tid, msg: sent.append((tid, msg)) or {'ok': True})
+    monkeypatch.setattr(t3, 'run_after', lambda tid, iso: runs['after'])
+    t = task(model='fast')
+    agent_sends(t, {'type': 'escalate', 'why': 'needs a code change'})
+    assert switched == ['T1'] and t['model'] == 'default'
+    [(tid, msg)] = sent
+    assert tid == 'T1' and 'needs a code change' in msg  # the same chat: it has the whole conversation
+    monkeypatch.setattr(t3, 'snapshot', snapshot('completed', 'NO_REPLY: escalated'))
+    tasks.tick(t)  # the fast run is over, the default model's has yet to start: the turn goes on
+    assert machine.running(t) and 'escalated' not in fresh_bot.text()
+    runs['after'] = True
+    monkeypatch.setattr(t3, 'snapshot', snapshot('completed', 'Fixed it: PR #12.'))
+    tasks.tick(t)
+    assert machine.outcome(t) == 'answered' and 'Fixed it' in fresh_bot.text()
+    assert [(i['kind'], i['text']) for i in ledger.items(t)] == [('final', 'Fixed it: PR #12.')]  # one answer
+    assert 'escalated' not in t
+    agent_sends(t, {'type': 'escalate', 'why': 'again'})  # already on the default model: nothing happens
+    assert switched == ['T1'] and len(sent) == 1

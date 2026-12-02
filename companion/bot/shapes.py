@@ -339,6 +339,8 @@ class Task(TypedDict, total=False):
     mirror: Mirror  # a case's copy of the colleague's thread
     summary: CaseSummary  # a long case, summarized (summary.py)
     headline: str  # what a case is about, in a few words (summary.py); its title, where the ask's first words were
+    model: Literal['fast', 'default']  # the model its chat runs on (tasks.start, tasks.escalate); none: the default
+    escalated: str  # when the fast model handed it on (T3 time): the turn goes on until that next run is over
 
 
 @with_config(STRICT)

@@ -66,6 +66,7 @@ def test_the_page_gets_a_heartbeat_settings_schema_and_task_cards():
         ('advanced', 'org'),
         ('advanced', 'default_project'),
         ('advanced', 'auto_retry'),
+        ('advanced', 'fast_start'),
     ]
     with config.COMP.session() as s:
         row = s.get_one(TaskCard, 'C1:3.1')

@@ -68,7 +68,8 @@ FILES = os.path.join(os.environ.get('COMPANION_FILES', '/files'), ID)
 AGENT_FILES = f'/workspace/.companion/{ID}'
 DATA = os.environ.get('COMPANION_DATA', '/data')
 # Seconds.
-POLL = 3
+POLL = 1.5  # a turn's end is seen within this, plus the time a poll takes (main.poll)
+SLOW_POLL = 3  # a poll longer than this is logged
 ASKS_POLL = 0.5
 SETTLE = 60  # an orchestrator's wait for more workers before its turn counts as finished
 RESUME_GRACE = 5 * 60  # T3 resumes runs a restart interrupted; this long it gets before the turn counts as over
@@ -215,6 +216,14 @@ SCHEMA: list[Field] = [
         'help': 'Says "continue" after 30 s, 90 s and 3 min when a run fails on capacity or rate limits.',
         'group': 'advanced',
     },
+    {
+        'key': 'fast_start',
+        'label': 'Quick answers on the fast model',
+        'type': 'bool',
+        'default': True,
+        'help': "Simple asks start on the agent's fast model, which hands bigger work to its default model.",
+        'group': 'advanced',
+    },
 ]
 
 COMP = Companion(ID, AGENT, DATA, SCHEMA)
@@ -311,6 +320,10 @@ def give_access(user: str, on: bool) -> bool:
 
 def auto_retry() -> bool:
     return COMP.setting('auto_retry')
+
+
+def fast_start() -> bool:
+    return COMP.setting('fast_start')
 
 
 def org() -> str:

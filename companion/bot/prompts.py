@@ -103,6 +103,37 @@ def task(
     )
 
 
+def quick_or_deep(ask: str) -> str:
+    """For the quick model: does this ask need the agent's big model (tasks.start)?"""
+    return (
+        'An AI assistant with tools (code, GitHub, issue tracker, browser, work apps) got this message. Classify it:\n'
+        '- quick: small talk, thanks, a greeting, or a question answered directly or with one or two simple lookups\n'
+        '- deep: changing or reviewing code, investigating a bug, multi-step research, writing a document, sending'
+        ' messages or anything for other people, approvals, or anything risky or unclear\n'
+        'Reply with one word: quick or deep.\n\n'
+        f'Message:\n{ask[:4000]}'
+    )
+
+
+def fast_start(box: str) -> str:
+    """The task prompt's part for a chat started on the fast model (tasks.start)."""
+    return (
+        '\n\n## You are on the fast model\nAnswer directly when you can: small talk, a direct answer, a simple'
+        ' lookup. When the request needs more (changing or reviewing code, investigating, multi-step research, writing'
+        ' a document, sending anything to other people, approvals, anything risky), do not start it: write'
+        f' {{"type": "escalate", "why": "<a few words>"}} to {box}/send.json, then end your turn with exactly'
+        ' `NO_REPLY: escalated`. The default model then carries on in this same chat, with everything so far.'
+    )
+
+
+def escalated(why: str) -> str:
+    """The message that continues an escalated chat on the default model (tasks.escalate)."""
+    return (
+        f'You are on the default model now: the fast model handed this over ({why or "it needs more"}). Do what the'
+        ' request asks, as if it had just come in, following all the instructions above.'
+    )
+
+
 def colleague_rules(box: str, guest: str, owner: str, channels: Channels, approved: bool = False) -> str:
     """A colleague's task: two audiences, each told on purpose (cases.py): the colleague hears only what the agent
     sends them; its final message is the owner's."""

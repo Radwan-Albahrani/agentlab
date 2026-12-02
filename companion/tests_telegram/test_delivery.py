@@ -247,7 +247,7 @@ def test_a_hub_ask_without_review_says_it_goes_out_without_asking(api, agent):
 
 
 def test_a_hub_ask_that_t3_cannot_start_is_reported(api, monkeypatch):
-    monkeypatch.setattr(t3, 'start_thread', lambda project, title, msg: (None, 'no capacity'))
+    monkeypatch.setattr(t3, 'start_thread', lambda project, title, msg, fast=False: (None, 'no capacity'))
     write_ask('a3', text='Say hi')
     asks.tick()
     assert "couldn't start on it: no capacity" in everything(api) and not state.state['tasks']

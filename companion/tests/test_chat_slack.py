@@ -459,7 +459,7 @@ def test_other_transports_name_channels_in_plain_text(monkeypatch):
 
 
 def test_an_ask_names_its_channel_as_a_link(t3_quiet, monkeypatch, fresh_bot):
-    monkeypatch.setattr(t3, 'start_thread', lambda project, title, message: ('T_ASK', ''))
+    monkeypatch.setattr(t3, 'start_thread', lambda project, title, message, fast=False: ('T_ASK', ''))
     with open(os.path.join(config.COMP.asks_dir, 'a.json'), 'w') as f:
         f.write('{"text": "Announce it", "channel": "C_TECH"}')
     asks.tick()

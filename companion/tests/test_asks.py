@@ -23,7 +23,9 @@ def drop_ask(**ask):
 def started(t3_quiet, monkeypatch):
     """Start an ask via the asks folder -> (task, outbox, prompt sent)."""
     told = []
-    monkeypatch.setattr(t3, 'start_thread', lambda project, title, message: told.append(message) or ('T_ASK', ''))
+    monkeypatch.setattr(
+        t3, 'start_thread', lambda project, title, message, fast=False: told.append(message) or ('T_ASK', '')
+    )
 
     def start(**ask):
         drop_ask(**ask)
@@ -235,7 +237,9 @@ def test_only_the_owner_can_close_a_poll_early(poll):
 @pytest.fixture
 def tagged(t3_quiet, monkeypatch):
     told = []
-    monkeypatch.setattr(t3, 'start_thread', lambda project, title, message: told.append(message) or ('T_TAG', ''))
+    monkeypatch.setattr(
+        t3, 'start_thread', lambda project, title, message, fast=False: told.append(message) or ('T_TAG', '')
+    )
     monkeypatch.setattr(projects, '_profiles', dict)
     tasks.start('C_RANDOM', '70.1', '70.2', '<@BCOMPANION> make a poll ends at 2pm')
     task = state.state['tasks'][state.key('C_RANDOM', '70.1')]

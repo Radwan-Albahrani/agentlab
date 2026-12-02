@@ -3,6 +3,7 @@
 import re
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import policy
 from policy import NoticeKind
@@ -18,6 +19,7 @@ from .config import (
     SETTLE,
     STATUS_EVERY,
     auto_retry,
+    fast_start,
     is_owner,
     log,
     slack_for_github,
@@ -90,6 +92,8 @@ def start(
     came, for the audit."""
     fresh = not elsewhere and thread_ts == trigger_ts
     chat.react(channel, trigger_ts, 'eyes')
+    # the quick model's verdict comes while the thread is read (it takes about 2 s)
+    sized = _triage.submit(t3.triage, prompts.quick_or_deep(text)) if fast_start() else None
     folder = f'{channel}-{thread_ts.replace(".", "")}'
     msgs = elsewhere[1] if elsewhere else chat.thread_messages(channel, thread_ts, trigger_ts)
     lines, files = chat.transcript(msgs, folder)
@@ -132,7 +136,10 @@ def start(
         conversation=channel,
     )
     prompt += instructions_for(channel, notices.about(channel, 'task', guest, where_to['project'], ask))
-    tid, err = t3.start_thread(where_to['project'], title, prompt)
+    fast = quick(sized)
+    if fast:
+        prompt += prompts.fast_start(prompts.outbox(folder))
+    tid, err = t3.start_thread(where_to['project'], title, prompt, fast=fast)
     if not tid:
         chat.post(channel, thread_ts, f":warning: I couldn't start the chat in {AGENT}: {err}")
         chat.react(channel, trigger_ts, 'eyes', remove=True)
@@ -160,6 +167,8 @@ def start(
     )
     if notices.needs_approval(notices.event(task)):  # a routing rule: every post waits for the owner, here too
         task['preview'] = True
+    if fast:
+        task['model'] = 'fast'
     machine.begin_turn(task, 'colleague' if machine.is_colleague(task) else 'owner', 'thread')
     if machine.is_colleague(task):
         threaded = not elsewhere and thread_ts != trigger_ts
@@ -169,8 +178,48 @@ def start(
         card = approved if isinstance(approved, str) else None
         cases.open_case(task, ask, where_from, card, before, trigger['files'] if trigger else ())
     save()
-    log('started', k, tid, 'for', guest or 'owner')
+    log('started', k, tid, 'for', guest or 'owner', 'on the fast model' if fast else '')
     COMP.event('started', title, task=k, detail=f'task from {asker} in ' + (f'#{chan}' if chan else 'a DM'))
+
+
+TRIAGE_WAIT = 8  # seconds the quick model gets to size an ask; no verdict by then starts it on the default model
+_triage = ThreadPoolExecutor(4, 'triage')
+
+
+def quick(sized: Future[t3.Reply] | None) -> bool:
+    """The quick model said the ask is quick: its chat starts on the fast model. Unsure, failed or slow: the default."""
+    if sized is None:
+        return False
+    try:
+        res = sized.result(timeout=TRIAGE_WAIT)
+    except TimeoutError:
+        log('sizing the ask took too long: the default model')
+        return False
+    word = str(res.get('result') or '').strip().lower() if res.get('ok') else ''
+    return word.split()[:1] == ['quick']
+
+
+def escalate(task: Task, why: str) -> None:
+    """The fast model hands the task on (outbox "escalate"): the same chat goes on with the default model, its next
+    turn told to do the work. Once per chat; the turn goes on until that run is over (tick)."""
+    if task.get('model') != 'fast':
+        log('escalate ignored: already on the default model', task['thread'])
+        return
+    task['model'] = 'default'
+    switched = t3.escalate(task['thread'])
+    if not switched.get('ok'):  # an older agent: the next turn still comes, on the model it has
+        log('model switch failed:', t3.error_text(switched))
+    task['escalated'] = stamp()
+    res = t3.send(task['thread'], prompts.escalated(why))
+    if not res.get('ok'):
+        task.pop('escalated', None)
+        log('escalation not sent:', t3.error_text(res))
+        return
+    log('escalated', task['thread'], why)
+    COMP.event('escalated', f'To the default model: {task.get("title", "")[:80]}', task=key_of(task), detail=why)
+    if task.get('line'):
+        set_line(task, 'thinking…', ':seedling: thinking it through…')
+    save()
 
 
 def instructions_for(conversation: str, work: policy.Event) -> str:
@@ -467,13 +516,11 @@ def _sent_to_colleague(task: Task) -> bool:
 
 def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered below') -> None:
     """The agent's final message (or question) of the turn, where machine.final_goes_to says, as a new message (chat
-    apps notify on new messages, not edits), recorded in the ledger."""
+    apps notify on new messages, not edits), recorded in the ledger. The thinking line closes after it is out, so it
+    never says done before the answer is there."""
     dest = machine.final_goes_to(task)
     if dest == 'case' and not machine.owners_turn(task):  # a colleague's turn: they have what the agent sent them
         told = _sent_to_colleague(task)
-        _close_line(
-            task, 'replied ↓' if told else {'failed': "that didn't work", 'stopped': 'stopped'}.get(outcome, 'done')
-        )
         if not told and outcome == 'failed':
             chat.post(
                 task['channel'],
@@ -481,6 +528,9 @@ def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered
                 "That didn't work",
                 md=f":x: That didn't work. {chat.name(chat.owner(task['channel']))} has the details.",
             )
+        _close_line(
+            task, 'replied ↓' if told else {'failed': "that didn't work", 'stopped': 'stopped'}.get(outcome, 'done')
+        )
         nothing = (
             ''
             if told
@@ -492,9 +542,9 @@ def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered
         r = review_of(task)
         if r:  # reviews of a batch share its thread
             md = f':mag: **[{r["id"]}]({r["url"]})**\n{md}'
-        _close_line(task, f'{outcome} ↓')
         at = answer_place(task)
         chat.post(*at, first_sentence(no_emoji(md), 300) or 'Reply', md=md, note=note)
+        _close_line(task, f'{outcome} ↓')
     asked = outcome in ('asked you', 'needs approval')
     kind: NoticeKind = 'question' if asked else 'failed' if outcome == 'failed' else 'finished'
     notices.point(kind, task, at, f'{NAME}: {first_sentence(task.get("title") or "your task", 80)} · {outcome}')
@@ -714,11 +764,23 @@ def tick(task: Task) -> None:
         task['quiet_since'] = now
     if task['workers_said'] and now - task['quiet_since'] < SETTLE:  # orchestrators may start more workers
         return
+    if handing_on(task, now):
+        return
     if restarting(task, s, now):
         return
     if hold_for_limit(task, s, now) or retry_transient(task, s, now):
         return
     _finish_turn(task, s)
+
+
+ESCALATE_GRACE = 90  # seconds an escalated chat's next run gets to start before its turn ends as it stands
+
+
+def handing_on(task: Task, now: float) -> bool:
+    """The fast model handed the task on and the default model's run has yet to start: the turn is not over, and
+    the fast model's last words are never its answer."""
+    at = task.get('escalated')
+    return bool(at) and not t3.run_after(task['thread'], at or '') and now - epoch(at) < ESCALATE_GRACE
 
 
 def how_to_answer(task: Task, opts: dict[str, str]) -> str:
@@ -810,6 +872,7 @@ def _finish_turn(task: Task, s: t3.Snapshot) -> None:
     """The turn is over: its final message goes out (reply), the turn ends with an explicit outcome, and whatever
     waited for it goes next."""
     reset_retry(task)
+    task.pop('escalated', None)
     final = task.get('latest', '')
     took = epoch(s['last_done']) - epoch(task['burst_start']) if s['last_done'] else 0
     took_line = mins(took) if took >= 60 else ''

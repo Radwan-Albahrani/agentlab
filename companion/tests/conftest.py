@@ -174,7 +174,7 @@ def t3_quiet(monkeypatch):
     monkeypatch.setattr(t3, 'has_open_run', lambda tid: False)
     monkeypatch.setattr(t3, 'run_error', lambda tid: '')
     monkeypatch.setattr(t3, 'send', lambda tid, msg: {'ok': True})
-    monkeypatch.setattr(t3, 'start_thread', lambda project, title, message: ('T_NEW', ''))
+    monkeypatch.setattr(t3, 'start_thread', lambda project, title, message, fast=False: ('T_NEW', ''))
     return t3
 
 

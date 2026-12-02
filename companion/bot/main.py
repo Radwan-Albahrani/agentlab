@@ -19,7 +19,7 @@ from . import (  # noqa: F401  (routing registers the handlers)
     routing,
     tasks,
 )
-from .config import AGENT, ASKS_POLL, BRIDGE, COMP, DATA, FILES, NAME, OWNER, POLL, log, mode
+from .config import AGENT, ASKS_POLL, BRIDGE, COMP, DATA, FILES, NAME, OWNER, POLL, SLOW_POLL, log, mode
 from .jobs import guarded
 from .state import lock, save, state
 
@@ -27,6 +27,7 @@ from .state import lock, save, state
 def poll() -> None:
     while True:
         time.sleep(POLL)
+        began = time.monotonic()
         for task in list(state['tasks'].values()):
             with lock:
                 guarded(f'outbox {task.get("thread")}', outbox.tick, task)  # must run before tasks.tick
@@ -43,6 +44,9 @@ def poll() -> None:
             guarded('drafts', drafts.tick_due)
         save()
         guarded('publish', publish.tick)
+        took = time.monotonic() - began
+        if took > SLOW_POLL:  # every answer waits for the poll that sees its turn end
+            log(f'slow poll: {took:.1f} s for {len(state["tasks"])} tasks')
 
 
 def watch_asks() -> None:

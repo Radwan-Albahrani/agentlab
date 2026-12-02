@@ -255,7 +255,9 @@ def test_only_the_kinds_it_can_redo_take_a_change(waiting, kind):
 
 def test_a_change_to_a_draft_revises_it_and_its_next_revision_waits_again(waiting, fresh_bot, monkeypatch):
     started = []
-    monkeypatch.setattr(drafts.t3, 'start_thread', lambda project, title, message: started.append(message) or ('T', ''))
+    monkeypatch.setattr(
+        drafts.t3, 'start_thread', lambda project, title, message, fast=False: started.append(message) or ('T', '')
+    )
     id_, card, _ = waiting('draft')
     decisions.change(id_, 'Make it shorter')
     assert 'Make it shorter' in started[0]  # the revision's chat got the owner's line

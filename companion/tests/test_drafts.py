@@ -18,7 +18,7 @@ def draft(fresh_bot, monkeypatch):
     d = os.path.join(drafts.DRAFTS, KEY)
     os.makedirs(d, exist_ok=True)
     monkeypatch.setattr(drafts.time, 'sleep', lambda s: None)
-    monkeypatch.setattr(t3, 'start_thread', lambda project, title, message: ('T_REV', ''))
+    monkeypatch.setattr(t3, 'start_thread', lambda project, title, message, fast=False: ('T_REV', ''))
     monkeypatch.setattr(drafts, '_refused', {})
     fresh_bot.conversations_history = lambda **kw: {
         'messages': [{'ts': POSTED_TS, 'user': 'BCOMPANION', 'files': [{'id': 'F1'}]}]

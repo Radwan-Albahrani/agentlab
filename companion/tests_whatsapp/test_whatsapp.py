@@ -456,7 +456,18 @@ def test_the_owners_slow_call_elsewhere_gets_one_status_in_neutral_words(gowa, a
         ('send', 'Thinking…'),
         ('edit', 'Working on it…'),
         ('edit', 'Still working… (5 min)'),
-        ('edit', 'Done.'),
     ]
-    assert all(STATUS.fullmatch(w) for _k, w in seen[1:-1]) and seen[-1][1].startswith('Sorted.')
+    assert all(STATUS.fullmatch(w) for _k, w in seen[1:-1])
+    assert seen[-1][0] == 'edit' and seen[-1][1].startswith('Sorted.')  # the status message became the answer
     assert not any('invoices.pdf' in str(b) for _p, b in gowa.sends(where))
+
+
+def test_an_answer_too_long_for_the_status_goes_out_first_and_only_then_the_status_says_done(gowa, agent, monkeypatch):
+    say('/leafy explain the invoices', chat=FRIEND)
+    _, task = only_task()
+    for fn, arg in gowa.due:  # STATUS_DELAY passes without an answer
+        fn(arg)
+    finish(task, monkeypatch, 'word ' * 900)  # over one message (fmt.LIMIT)
+    seen = in_their_chat(gowa, FRIEND)
+    assert seen[:2] == [('react', '👀'), ('send', 'Thinking…')] and seen[-1] == ('edit', 'Done.')
+    assert {k for k, _w in seen[2:-1]} == {'send'} and seen[2][1].startswith('word word')

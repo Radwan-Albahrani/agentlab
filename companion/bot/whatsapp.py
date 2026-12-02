@@ -1185,12 +1185,17 @@ def post(
     previews: bool = False,
 ) -> str | None:
     """Returns the ts of its first message, or None. WhatsApp has no buttons: in the self chat they become one line
-    pointing to the hub, elsewhere nothing. broadcast, note_below and previews mean nothing here."""
-    _status_done(str(channel), thread)
+    pointing to the hub, elsewhere nothing. broadcast, note_below and previews mean nothing here. A call's status
+    message becomes the answer when it fits (one message, not two); else it says DONE once the answer is out."""
+    chat_ = str(channel)
+    _no_status_due(chat_, thread)
     body = fmt.render(md if md is not None else text, note)
-    if buttons and channel in _self_chats():
+    if buttons and chat_ in _self_chats():
         body += f'\n\n{HUB_LINE}'
-    return _post(str(channel), thread, body)
+    ts = _into_status(chat_, thread, body) or _post(chat_, thread, body)
+    if ts:
+        _status_done(chat_, thread)
+    return ts
 
 
 def note_only(channel: str, thread: str | None, line: str) -> str | None:
@@ -1285,16 +1290,41 @@ def _set_status(chat_: str, e: Json, word: str) -> None:
         _dirty.add(chat_)
 
 
-def _status_done(chat_: str, thread: str | None) -> None:
-    """The answer to a call goes out: its status message says DONE first (one still due is never sent)."""
-    if not thread or chat_ in _self_chats():
-        return
+def _no_status_due(chat_: str, thread: str | None) -> None:
+    """An answer to a call is on its way: a status message still due is never sent."""
     for d in _due.values():
         if (d['chat'], d['thread']) == (chat_, thread):
             d['done'] = True
+
+
+def _status_done(chat_: str, thread: str | None) -> None:
+    """The answer to a call went out: its status message says DONE."""
+    if not thread or chat_ in _self_chats():
+        return
     e = _status_of(chat_, thread)
     if e:
         _set_status(chat_, e, DONE)
+
+
+def _into_status(chat_: str, thread: str | None, body: str) -> str | None:
+    """The call's status message edited into the answer, when the answer fits one message and WhatsApp still allows
+    the edit -> its ts; it is a plain message from then on (a later turn gets a status message of its own)."""
+    e = _status_of(chat_, thread) if thread and chat_ not in _self_chats() else None
+    message = fmt.signature(NAME) + body
+    if (
+        e is None
+        or e.get('word') == DONE
+        or len(message) > fmt.LIMIT
+        or time.time() - float(e['at']) >= STATUS_EDITABLE
+    ):
+        return None
+    if _send('/message/{id}/update', chat_, {'phone': chat_, 'message': message}, msg=e['id']) is None:
+        return None
+    with _lock:
+        e.update(text=message[:LOG_TEXT], status=False)
+        _dirty.add(chat_)
+    _changed(chat_, thread or str(e['ts']))
+    return str(e['ts'])
 
 
 def _status_at(channel: str, ts: str) -> Json | None:

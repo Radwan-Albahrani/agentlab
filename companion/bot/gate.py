@@ -6,7 +6,7 @@ import os
 from collections.abc import Iterable
 from typing import Any
 
-ITEM_TYPES = ('message', 'edit', 'approval', 'withdraw', 'credential', 'poll_change', 'review')
+ITEM_TYPES = ('message', 'edit', 'approval', 'withdraw', 'credential', 'poll_change', 'review', 'escalate')
 TYPE_ALIASES = {'reply': 'message', 'post': 'message', 'send': 'message', 'dm': 'message'}  # same meaning only
 THREAD_WORDS = ('thread', 'here', 'this thread', 'the thread')  # "to" for the task's own thread
 EXAMPLE = '{"type": "message", "to": "thread", "text": "..."}'

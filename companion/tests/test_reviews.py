@@ -41,7 +41,9 @@ def gh(monkeypatch):
 def told(monkeypatch):
     sent = []
     monkeypatch.setattr(
-        t3, 'start_thread', lambda project, title, message: sent.append((project, title, message)) or ('T_REV', '')
+        t3,
+        'start_thread',
+        lambda project, title, message, fast=False: sent.append((project, title, message)) or ('T_REV', ''),
     )
     return sent
 
@@ -156,6 +158,16 @@ def test_asking_in_slack_reviews_in_that_thread(gh, told):
     reviews.tick()
     task = next(iter(state.state['tasks'].values()))
     assert (task['channel'], task['thread_ts']) == ('C1', '50.1')
+
+
+def test_a_review_never_starts_on_the_fast_model(gh, monkeypatch):
+    asked, fast = [], []
+    monkeypatch.setattr(t3, 'triage', lambda prompt: asked.append(prompt) or {'ok': True, 'result': 'quick'})
+    monkeypatch.setattr(t3, 'start_thread', lambda project, title, message, **kw: fast.append(kw) or ('T', ''))
+    for ts, said in (('51.1', 'review https://github.com/{}/pull/5922'), ('51.2', '<https://github.com/{}/pull/5923>')):
+        receive({'channel': 'C1', 'ts': ts, 'user': OWNER, 'text': '<@BCOMPANION> ' + said.format(REPO)}, True)
+    reviews.tick()
+    assert len(fast) == 2 and not any(kw.get('fast') for kw in fast) and not asked  # never sized: the big model
 
 
 def test_a_bare_pr_link_is_a_review(gh, told):
@@ -747,7 +759,7 @@ def asking(rid, question):
 def test_a_question_goes_to_the_batch_thread_and_the_answer_to_its_own_review(gh, fresh_bot, monkeypatch):
     chats, answered = [], []
     monkeypatch.setattr(
-        t3, 'start_thread', lambda project, title, message: chats.append(title) or (f'T{len(chats)}', '')
+        t3, 'start_thread', lambda project, title, message, fast=False: chats.append(title) or (f'T{len(chats)}', '')
     )
     monkeypatch.setattr(t3, 'waiting_question', lambda tid: True)
     monkeypatch.setattr(t3, 'answer', lambda tid, msg: answered.append((tid, msg)) or {'ok': True})

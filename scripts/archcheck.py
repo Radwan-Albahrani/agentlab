@@ -384,8 +384,9 @@ def chat_transports(repo: Path) -> set[str]:
 
 
 WHATSAPP = 'companion/bot/whatsapp.py'
-# the only edits: its own messages in the self chat, a file's caption there, and a person's status message
-EDITORS = ('update', 'update_caption', '_set_status')
+# the only edits: its own messages in the self chat, a file's caption there, and a person's status message (its
+# neutral words, or the answer it becomes)
+EDITORS = ('update', 'update_caption', '_set_status', '_into_status')
 
 
 def whatsapp_sends(repo: Path) -> list[str]:

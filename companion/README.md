@@ -14,6 +14,11 @@ What it does:
   starting with `btw` is answered on the side: the agent's quick model (Haiku, through the bridge's triage) reads a
   short digest of the chat (its latest steps, workers, PRs) and replies in two sentences at most. The chat is never
   messaged or interrupted.
+- **Quick answers on the fast model.** Each new task is sized by the quick model while the thread is read: a quick
+  ask starts its chat on T3's fast model (its text model, e.g. Haiku, at low effort); a bigger one, an unsure or slow
+  verdict, and every PR review start on the agent's default model. A fast chat that finds the work bigger writes
+  `{"type": "escalate"}` to its outbox: the same chat switches to the default model (`/api/t3/escalate`) and carries
+  on, once, with its whole conversation. Settings → Advanced → "Quick answers on the fast model" turns it off.
 - **Answered where it was asked.** Every message is answered in the thread it was written in: its side answer, the
   "queued" note, the thinking line and the turn's final message. Each turn records its `place` (`thread` or `case`);
   the one exception is a colleague's turn in a private case, whose final message is yours. The thinking line knows
