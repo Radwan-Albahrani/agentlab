@@ -85,7 +85,7 @@ ENDPOINTS = frozenset(
         ('GET', '/app/status'),
         ('GET', '/app/login'),
         ('GET', '/app/login-with-code'),
-        ('GET', '/devices/{device}'),
+        ('GET', '/devices'),
         ('POST', '/devices'),
         ('GET', '/user/my/groups'),
         ('GET', '/chat/{chat}/messages'),
@@ -162,7 +162,9 @@ def _sleep(seconds: float) -> None:
 def _http(method: str, path: str, data: bytes | None = None, ctype: str = '') -> tuple[int, bytes]:
     """One request to GOWA as the companion's device: (status, body). Raises OSError when GOWA doesn't answer."""
     auth = base64.b64encode(_keys().get('APP_BASIC_AUTH', '').encode()).decode()
-    headers = {'Authorization': f'Basic {auth}', 'X-Device-Id': DEVICE, **({'Content-Type': ctype} if ctype else {})}
+    headers = {'Authorization': f'Basic {auth}', **({'Content-Type': ctype} if ctype else {})}
+    if not path.startswith('/devices'):  # GOWA refuses any request naming a device it doesn't have yet (with a 500)
+        headers['X-Device-Id'] = DEVICE
     req = urllib.request.Request(BASE + path, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
@@ -371,13 +373,10 @@ def _linked(owner: str) -> None:
 
 def _ensure_device() -> None:
     """GOWA serves several devices: create the companion's once."""
-    try:
-        _call('GET', '/devices/{device}', device=DEVICE)
-    except WhatsAppError as e:
-        if e.status != 404:
-            raise
-        _call('POST', '/devices', body={'device_id': DEVICE})
-        log('whatsapp: created its device in the bridge')
+    if any(d.get('id') == DEVICE for d in _call('GET', '/devices') or []):
+        return
+    _call('POST', '/devices', body={'device_id': DEVICE})
+    log('whatsapp: created its device in the bridge')
 
 
 def _refresh() -> None:
@@ -386,7 +385,7 @@ def _refresh() -> None:
         st = _call('GET', '/app/status')
     except WhatsAppError as e:
         _status.update(error=str(e))
-        if e.status == 404:  # GOWA lost its devices (a new volume): make the companion's again
+        if 'not found' in str(e):  # GOWA lost its devices (a new volume): make the companion's again (it says 500)
             with contextlib.suppress(WhatsAppError):
                 _ensure_device()
         return

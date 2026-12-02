@@ -62,11 +62,13 @@ class FakeGOWA:
     def _route(self, method, path, query, body):
         if path.startswith('/statics/'):
             return 200, PNG
-        if path.startswith('/devices/'):
-            return answer({'id': path[9:]}) if path[9:] in self.devices else answer(status=404, message='not found')
+        if path == '/devices' and method == 'GET':
+            return answer([{'id': d, 'state': 'disconnected'} for d in sorted(self.devices)] or None)
         if path == '/devices':
             self.devices.add(body['device_id'])
             return answer({'id': body['device_id']})
+        if 'leafy' not in self.devices:  # as GOWA: every other route names the device, and an unknown one is a 500
+            return answer(status=500, message='device leafy not found', code='INTERNAL_SERVER_ERROR')
         if path == '/app/status':
             jid = f'{OWNER_NUMBER}:7@s.whatsapp.net' if self.logged_in else ''
             return answer({'is_connected': self.connected, 'is_logged_in': self.logged_in, 'jid': jid})

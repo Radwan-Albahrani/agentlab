@@ -64,6 +64,18 @@ def test_the_trigger_is_the_owners_own_word_when_they_set_one(gowa, agent, monke
     assert wa._trigger() == '/leafy'
 
 
+def test_a_new_bridge_gets_the_companions_device_and_then_reads_the_link(gowa):
+    gowa.devices.clear()  # a fresh GOWA volume: it answers 500 "device leafy not found" to anything naming it
+    wa.connect()
+    assert gowa.devices == {'leafy'}
+    assert ('POST', '/devices', {'device_id': 'leafy'}) in gowa.calls
+    assert wa._status['logged_in'] and not wa._status['error']
+    gowa.devices.clear()  # lost again while running: the next status read makes it again
+    wa._refresh()
+    wa._refresh()
+    assert gowa.devices == {'leafy'} and wa._status['logged_in']
+
+
 def test_owner_message_without_trigger_is_ignored(gowa, agent):
     say('see you at 5', chat=GROUP)
     say('leafy, are you there?', chat=FRIEND)
