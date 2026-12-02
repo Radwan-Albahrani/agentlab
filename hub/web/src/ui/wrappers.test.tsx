@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { Button } from './Button';
-import { CommandPalette, type CommandEntry } from './Command';
+import { Search, type SearchEntry } from './Search';
 import { ChipFilter, Disclosure, Fold, FoldPanel, FoldTrigger, InfoTip, RadioCards, Segments, Switch } from './controls';
 import { ConfirmDialog, Dialog } from './Dialog';
 import { Expandable } from './Expandable';
@@ -281,30 +281,36 @@ describe('Tabs', () => {
 });
 
 describe('Segments and ChipFilter', () => {
-  it('arrows move between segments and Space presses one', async () => {
+  it('is one choice of a few: arrows move the choice, and an icon segment is named', async () => {
     const user = userEvent.setup();
     const changed: string[] = [];
-    render(
-      <Segments
-        label="Filter tasks"
-        value="all"
-        options={[
-          { value: 'all', label: 'All' },
-          { value: 'errands', label: 'Errands' },
-          { value: 'grid', label: 'Grid view', icon: 'grid' },
-        ]}
-        onChange={(v) => changed.push(v)}
-      />,
-    );
-    const group = screen.getByRole('group', { name: 'Filter tasks' });
-    const all = within(group).getByRole('button', { name: 'All' });
-    expect(all.getAttribute('aria-pressed')).toBe('true');
-    expect(within(group).getByRole('button', { name: 'Grid view' }).getAttribute('aria-pressed')).toBe('false');
+    function Filter() {
+      const [v, setV] = useState('all');
+      return (
+        <Segments
+          label="Filter tasks"
+          value={v}
+          options={[
+            { value: 'all', label: 'All' },
+            { value: 'errands', label: 'Errands' },
+            { value: 'grid', label: 'Grid view', icon: 'grid' },
+          ]}
+          onChange={(next) => {
+            changed.push(next);
+            setV(next);
+          }}
+        />
+      );
+    }
+    render(<Filter />);
+    const group = screen.getByRole('radiogroup', { name: 'Filter tasks' });
+    const all = within(group).getByRole('radio', { name: 'All' });
+    expect(all.getAttribute('aria-checked')).toBe('true');
+    expect(within(group).getByRole('radio', { name: 'Grid view' }).getAttribute('aria-checked')).toBe('false');
     await user.click(all);
     expect(changed).toEqual([]);
     await user.keyboard('{ArrowRight}');
-    expect(document.activeElement).toBe(within(group).getByRole('button', { name: 'Errands' }));
-    await user.keyboard(' ');
+    expect(document.activeElement).toBe(within(group).getByRole('radio', { name: 'Errands' }));
     expect(changed).toEqual(['errands']);
   });
 
@@ -377,7 +383,7 @@ describe('RadioCards', () => {
           value={v}
           options={[
             { value: 'keep', title: 'Keep' },
-            { value: 'delete', title: 'Delete', danger: true },
+            { value: 'delete', title: 'Delete' },
           ]}
           onChange={setV}
         />
@@ -459,7 +465,6 @@ describe('Select', () => {
         .getByRole('option', { name: /Automatic/ })
         .getAttribute('aria-selected'),
     ).toBe('true');
-    expect(within(list).getByText('Reviews each new pull request')).toBeTruthy();
     await user.keyboard('{ArrowDown}{Enter}');
     await settle();
     expect(picked).toEqual(['ask']);
@@ -477,69 +482,37 @@ describe('Select', () => {
   });
 });
 
-describe('CommandPalette', () => {
-  const entries: CommandEntry[] = [
+describe('Search', () => {
+  const entries: SearchEntry[] = [
     { id: 'go-helper', group: 'Go to', label: 'Helper', icon: null },
     { id: 'go-services', group: 'Go to', label: 'Services', icon: null },
     { id: 'theme', group: 'Actions', label: 'Switch to dark theme', icon: null },
   ];
-  const rank = (list: CommandEntry[], q: string) =>
+  const rank = (list: SearchEntry[], q: string) =>
     q ? list.filter((e) => e.label.toLowerCase().includes(q.toLowerCase())).reverse() : list;
 
-  it('groups at first, lists the ranked hits as you type, and Enter runs the best', async () => {
+  it('focuses on its shortcut, groups at first, lists the ranked hits as you type, and Enter runs the best', async () => {
     const user = userEvent.setup();
     const ran: string[] = [];
-    render(
-      <CommandPalette
-        open
-        onOpenChange={() => undefined}
-        label="Search"
-        placeholder="Search pages"
-        entries={entries}
-        rank={rank}
-        onRun={(e) => ran.push(e.id)}
-      />,
-    );
+    const { rerender } = render(<Search entries={entries} rank={rank} onRun={(e) => ran.push(e.id)} phone={false} focusOn={0} />);
+    rerender(<Search entries={entries} rank={rank} onRun={(e) => ran.push(e.id)} phone={false} focusOn={1} />);
     await settle();
-    const dialog = screen.getByRole('dialog', { name: 'Search' });
-    expect(
-      within(dialog)
-        .getAllByRole('group')
-        .map((g) => g.firstChild?.textContent),
-    ).toEqual(['Go to', 'Actions']);
-    const input = within(dialog).getByRole('combobox', { name: 'Search' });
+    const input = screen.getByRole('combobox', { name: 'Search' });
     expect(document.activeElement).toBe(input);
+    expect(screen.getByRole('listbox').textContent).toMatch(/^Go to.*Actions/);
     await user.keyboard('e');
     // the caller's ranking decides the order: this one puts later entries first
-    expect(
-      within(dialog)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Switch to dark theme', 'Services', 'Helper']);
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Switch to dark theme', 'Services', 'Helper']);
     await user.keyboard('lp');
-    expect(
-      within(dialog)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Helper']);
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Helper']);
     await user.keyboard('{Enter}');
     expect(ran).toEqual(['go-helper']);
   });
 
   it('says what found nothing', async () => {
     const user = userEvent.setup();
-    render(
-      <CommandPalette
-        open
-        onOpenChange={() => undefined}
-        label="Search"
-        placeholder="Search pages"
-        entries={entries}
-        rank={rank}
-        onRun={() => undefined}
-      />,
-    );
-    await settle();
+    render(<Search entries={entries} rank={rank} onRun={() => undefined} phone={false} focusOn={0} />);
+    await user.click(screen.getByRole('combobox', { name: 'Search' }));
     await user.keyboard('zzz');
     expect(screen.queryAllByRole('option')).toHaveLength(0);
     expect(screen.getByText('Nothing matches “zzz”.')).toBeTruthy();

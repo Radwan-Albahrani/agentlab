@@ -98,7 +98,7 @@ function Settings({ seen }: { seen: Seen }) {
         value={files}
         options={[
           { value: 'keep', title: 'Keep them' },
-          { value: 'delete', title: 'Delete them', danger: true },
+          { value: 'delete', title: 'Delete them' },
         ]}
         onChange={setFiles}
       />
@@ -150,7 +150,7 @@ test('an agent can find and change every control by name', async () => {
   const result = await run([
     { ref: 'Agent name', action: 'setValue', args: ['scout'] },
     { ref: 'Presenting', action: 'setChecked', args: [true] },
-    { ref: 'Filter tasks', action: 'setValue', args: [['errands']] },
+    { ref: 'Filter tasks', action: 'setValue', args: ['Errands'] },
     { ref: 'Review mode', action: 'setValue', args: ['On request'] },
     { ref: 'Channel', action: 'setValue', args: ['#random'] },
     { ref: 'Scout views', action: 'setValue', args: ['Tasks'] },

@@ -4,6 +4,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import { ApiError } from '../api/client';
 import { Card } from '../ui/Card';
 import { Empty, Loading, PageHead } from '../ui/page';
+import { useTitle } from './pageTitle';
 
 export function Screen<T>({
   title,
@@ -16,9 +17,7 @@ export function Screen<T>({
 }) {
   const { hash } = useLocation();
   const loaded = query.data !== undefined;
-  useEffect(() => {
-    document.title = `${title} · Agents`;
-  }, [title]);
+  useTitle(title);
   // only an opened link scrolls to its #section: switching tabs changes the hash too, and must not move the page
   const jumped = useRef(false);
   useEffect(() => {
@@ -42,6 +41,7 @@ export function Screen<T>({
 }
 
 export function NotFound() {
+  useTitle('Not found');
   return (
     <>
       <PageHead title="Not found" />

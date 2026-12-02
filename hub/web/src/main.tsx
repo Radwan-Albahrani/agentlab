@@ -5,11 +5,13 @@ import { BrowserRouter } from 'react-router';
 import { ApiError } from './api/client';
 import { App } from './App';
 import { LogsProvider } from './app/logs';
+import { applyKitTheme } from './theme/glass';
 import { applyScheme } from './theme/mode';
 import { startAgent } from './ui/agent';
 import { FeedbackProvider } from './ui/feedback';
 import './theme/global.css';
 
+applyKitTheme();
 applyScheme();
 startAgent();
 

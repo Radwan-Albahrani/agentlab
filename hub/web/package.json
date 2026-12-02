@@ -7,7 +7,7 @@
     "build": "bun run verify && vite build",
     "verify": "bun run typecheck && bun run lint && bun run format:check",
     "typecheck": "bun check --no-script",
-    "lint": "oxlint --type-aware --deny-warnings",
+    "lint": "oxlint --type-aware --deny-warnings src vite.config.ts",
     "format": "bun fmt --no-script",
     "format:check": "bun fmt --no-script --check",
     "test": "vitest run"
@@ -24,6 +24,7 @@
     "@tanstack/react-query": "5.108.4",
     "@ui-sdk/core": "0.1.0-beta.19",
     "@ui-sdk/react": "0.1.0-beta.19",
+    "liquid-glass-ui-sdk": "github:Radwan-Albahrani/liquid-glass-ui#v0.2.0",
     "node-emoji": "2.2.0",
     "qrcode": "1.5.4",
     "react": "19.3.1",

@@ -11,7 +11,13 @@ const nothing = () => undefined;
 HTMLElement.prototype.showPopover = nothing;
 HTMLElement.prototype.hidePopover = nothing;
 Element.prototype.getAnimations = () => [];
+Element.prototype.animate = () =>
+  ({ finished: Promise.resolve(), cancel: nothing, finish: nothing, addEventListener: nothing }) as unknown as Animation;
 Element.prototype.scrollIntoView = nothing;
+// nor pointer capture, which the kit's selection, switch and press take while a pointer drags them
+Element.prototype.setPointerCapture = nothing;
+Element.prototype.releasePointerCapture = nothing;
+Element.prototype.hasPointerCapture = () => false;
 Element.prototype.checkVisibility = () => true;
 Element.prototype.getClientRects = () => [] as unknown as DOMRectList;
 document.elementFromPoint = () => null;
@@ -24,3 +30,14 @@ globalThis.ResizeObserver = class {
 document.head.append(Object.assign(document.createElement('style'), { textContent: '[popover] { display: block !important }' }));
 
 afterEach(cleanup);
+
+// jsdom has no media queries: every query is false (light, motion allowed, a phone-width layout)
+globalThis.matchMedia = (query: string) =>
+  ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener: nothing,
+    removeEventListener: nothing,
+    dispatchEvent: () => false,
+  }) as unknown as MediaQueryList;

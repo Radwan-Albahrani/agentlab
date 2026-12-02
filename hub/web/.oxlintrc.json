@@ -234,8 +234,15 @@
       {
         "patterns": [
           {
-            "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
-            "message": "Use the wrapper in src/ui/."
+            "group": [
+              "@ui-sdk/react",
+              "@ui-sdk/react/*",
+              "@ui-sdk/core",
+              "@ui-sdk/core/*",
+              "liquid-glass-ui-sdk",
+              "liquid-glass-ui-sdk/*"
+            ],
+            "message": "Use the wrapper in src/ui/ (src/theme/ themes the liquid-glass-ui kit)."
           },
           {
             "group": ["@tanstack/react-query"],
@@ -384,8 +391,40 @@
           {
             "patterns": [
               {
-                "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
+                "group": [
+                  "@ui-sdk/react",
+                  "@ui-sdk/react/*",
+                  "@ui-sdk/core",
+                  "@ui-sdk/core/*",
+                  "liquid-glass-ui-sdk",
+                  "liquid-glass-ui-sdk/*"
+                ],
                 "message": "Use the wrapper in src/ui/."
+              },
+              {
+                "group": ["**/ui", "**/ui/*", "**/app", "**/app/*", "**/screens", "**/screens/**"],
+                "message": "lib, api and theme sit below the UI: they import none of ui, app or screens."
+              },
+              {
+                "group": ["@tanstack/react-query", "**/api/client", "**/api/queries", "**/api/useAct"],
+                "allowTypeImports": true,
+                "message": "lib and theme do no IO: queries and mutations are hooks in src/api/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/theme/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
+                "message": "Use the wrapper in src/ui/ (theme/ only themes the liquid-glass-ui kit)."
               },
               {
                 "group": ["**/ui", "**/ui/*", "**/app", "**/app/*", "**/screens", "**/screens/**"],
@@ -409,7 +448,14 @@
           {
             "patterns": [
               {
-                "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
+                "group": [
+                  "@ui-sdk/react",
+                  "@ui-sdk/react/*",
+                  "@ui-sdk/core",
+                  "@ui-sdk/core/*",
+                  "liquid-glass-ui-sdk",
+                  "liquid-glass-ui-sdk/*"
+                ],
                 "message": "Use the wrapper in src/ui/."
               },
               {
@@ -429,7 +475,14 @@
           {
             "patterns": [
               {
-                "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
+                "group": [
+                  "@ui-sdk/react",
+                  "@ui-sdk/react/*",
+                  "@ui-sdk/core",
+                  "@ui-sdk/core/*",
+                  "liquid-glass-ui-sdk",
+                  "liquid-glass-ui-sdk/*"
+                ],
                 "message": "Use the wrapper in src/ui/."
               }
             ]

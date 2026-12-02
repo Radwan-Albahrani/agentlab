@@ -111,7 +111,7 @@ export function Overview() {
   const query = useOverview();
   const now = useNowBoard();
   return (
-    <Screen title="Overview" query={query}>
+    <Screen title="Needs you" query={query}>
       {(d) => <OverviewView d={d} agents={now.data?.agents} />}
     </Screen>
   );
@@ -127,7 +127,8 @@ function Head({ d, running, waiting }: { d: Data; running: number; waiting: numb
   return (
     <PageHead
       eyebrow={`${date} · ${down ? `${plural(down, 'stack')} down` : 'all systems nominal'}`}
-      title={`${running ? plural(running, 'chat') : 'No chats'} running · ${waiting ? `${waiting} need you` : 'nothing needs you'}`}
+      title="Needs you"
+      sub={`${running ? plural(running, 'chat') : 'No chats'} running · ${waiting ? `${waiting} need you` : 'nothing needs you'}`}
     />
   );
 }

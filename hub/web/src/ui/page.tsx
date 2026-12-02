@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { hueTheme } from '../theme/hues';
 import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
+import { useTitleSwitch } from './chrome';
 import { Icon } from './Icon';
 import { Card } from './Card';
 import { Num } from './motion';
@@ -30,12 +31,14 @@ const styles = stylex.create({
     fontSize: text.xs,
     color: colors.faint,
   },
+  // the large title: the phone's bar shrinks and fades it from its foot as the page scrolls
   h1: {
     fontFamily: font.display,
     fontSize: text.display,
-    fontWeight: 600,
+    fontWeight: 700,
     lineHeight: 1.1,
     letterSpacing: '-.01em',
+    transformOrigin: '0 100%',
     marginBlockStart: space.xxs,
     marginBlockEnd: space.xs,
     marginInline: 0,
@@ -71,7 +74,8 @@ const styles = stylex.create({
   heroTitle: {
     fontFamily: font.display,
     fontSize: text.display,
-    fontWeight: 600,
+    fontWeight: 700,
+    transformOrigin: '0 100%',
     lineHeight: 1.1,
     marginBlock: space.xxs,
     marginInline: 0,
@@ -193,6 +197,8 @@ export function PageHead({
   eyebrow?: ReactNode;
   icon?: string;
 }) {
+  // on a section's first page on a phone, the title switches section
+  const titleSwitch = useTitleSwitch();
   return (
     <header {...stylex.props(styles.head)}>
       <div {...stylex.props(styles.headMain)}>
@@ -203,7 +209,7 @@ export function PageHead({
         )}
         <div>
           {eyebrow && <div {...stylex.props(styles.kicker)}>{eyebrow}</div>}
-          <h1 {...stylex.props(styles.h1)}>{title}</h1>
+          <h1 {...stylex.props(styles.h1)}>{titleSwitch ? titleSwitch(title) : title}</h1>
           {sub && <p {...stylex.props(styles.lede)}>{sub}</p>}
         </div>
       </div>

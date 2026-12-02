@@ -5,6 +5,8 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 const SCREENS = [
   '/',
   '/agents',
+  '/companions',
+  '/system',
   '/agents/admin',
   '/agents/admin/accounts',
   '/agents/sara/onboarding',
@@ -46,12 +48,12 @@ async function settled(page: Page) {
 
 async function openSearch(page: Page) {
   // the shortcut listener attaches after the shell's first render, which a loaded machine can delay
-  const search = page.getByRole('dialog', { name: 'Search' });
+  const field = page.getByRole('combobox', { name: 'Search' });
   await expect(async () => {
-    if (!(await search.isVisible())) await page.keyboard.press('Control+KeyK');
-    await expect(search).toBeVisible({ timeout: 1000 });
+    if (!(await field.evaluate((el) => el === document.activeElement))) await page.keyboard.press('Control+KeyK');
+    await expect(field).toBeFocused({ timeout: 1000 });
   }).toPass({ timeout: 15_000 });
-  return search;
+  return field;
 }
 
 const shotName = (info: TestInfo, path: string) => `${shots}/${info.project.name}${path.replace(/\//g, '_') || '_'}.png`;
@@ -125,9 +127,9 @@ test('tell the companion: pick a channel by typing, write, send (intercepted)', 
   await expect(toast).toBeVisible();
   const at = await toast.boundingBox();
   const view = page.viewportSize();
-  expect(at && view && view.width - (at.x + at.width)).toBeLessThan(40);
-  expect(at && view && view.height - (at.y + at.height)).toBeLessThan(40);
-  await toast.hover(); // hovering holds it open
+  // at the top, centred: where no bar (Safari's own on a phone) covers it
+  expect(at && at.y).toBeLessThan(40);
+  expect(at && view && Math.abs(at.x + at.width / 2 - view.width / 2)).toBeLessThan(4);
   await toast.getByRole('button', { name: 'Dismiss' }).click();
   await expect(toast).toHaveCount(0);
 });
@@ -138,8 +140,8 @@ test('cases: every message with its state, your private exchange, and what waits
   await settled(page);
   const cases = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Cases' }) });
   // it opens on what needs you: both of Sara's cases wait on an approval
-  const show = cases.getByRole('group', { name: 'Show' });
-  await expect(show.getByRole('button', { name: /Needs you/ })).toHaveAttribute('aria-pressed', 'true');
+  const show = cases.getByRole('radiogroup', { name: 'Show' });
+  await expect(show.getByRole('radio', { name: /Needs you/ })).toHaveAttribute('aria-checked', 'true');
   // each case reads by what it is about, with who asked under it
   await expect(cases.getByText('Summarise the incident thread', { exact: true })).toBeVisible();
   await expect(cases.getByText('Book a room', { exact: false })).toHaveCount(0);
@@ -171,7 +173,7 @@ test('cases: every message with its state, your private exchange, and what waits
     await cases.screenshot({ path: `${shots}/${info.project.name}_case_open_phone.png` });
   }
   // errands are cases too
-  await show.getByRole('button', { name: /^All/ }).click();
+  await show.getByRole('radio', { name: /^All/ }).click();
   await expect(cases.getByText('errand', { exact: true })).toBeVisible();
 });
 
@@ -180,7 +182,7 @@ test('cases: the thread as it stands in Slack, people and apps, edits and deleti
   await page.goto('/agents/admin/scout#cases');
   await settled(page);
   const cases = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Cases' }) });
-  await cases.getByRole('group', { name: 'Show' }).getByRole('button', { name: /^All/ }).click();
+  await cases.getByRole('radiogroup', { name: 'Show' }).getByRole('radio', { name: /^All/ }).click();
   // open each case (its row names who asked); the folded private rows inside stay folded
   const closed = cases.locator('[aria-expanded="false"]').filter({ hasText: /Sara|Admin/ });
   while ((await closed.count()) > 0) await closed.first().click();
@@ -358,10 +360,10 @@ test('companion tabs: each view has its own URL and Back returns', async ({ page
   await expect(tabs.getByRole('tab', { name: /Work/, selected: true })).toBeVisible();
   await tabs.getByRole('tab', { name: /History/ }).click();
   await expect(page).toHaveURL(/#history$/);
-  await expect(page.getByRole('group', { name: 'Filter tasks' })).toBeVisible();
+  await expect(page.getByRole('radiogroup', { name: 'Filter tasks' })).toBeVisible();
   await page.goBack();
   await expect(tabs.getByRole('tab', { name: /Work/, selected: true })).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Filter tasks' })).toHaveCount(0);
+  await expect(page.getByRole('radiogroup', { name: 'Filter tasks' })).toHaveCount(0);
 });
 
 test('long lists come a page at a time', async ({ page }) => {
@@ -418,7 +420,7 @@ test('task filters', async ({ page }) => {
   await guard(page);
   await page.goto('/agents/admin/scout#tasks');
   await settled(page);
-  await page.getByRole('group', { name: 'Filter tasks' }).getByRole('button', { name: 'Errands' }).click();
+  await page.getByRole('radiogroup', { name: 'Filter tasks' }).getByRole('radio', { name: 'Errands' }).click();
   const rows = page.locator('tbody tr');
   expect(await rows.count()).toBeGreaterThan(0);
   for (const text of await rows.allTextContents()) expect(text).toMatch(/Errand · for/);
@@ -469,22 +471,14 @@ test('tasks: filter by who asked, and Slack links read as links', async ({ page 
   await expect(tasks).not.toContainText('Review example/app#12');
 });
 
-test('a sticky tab bar covers only its own column, never the card beside it', async ({ page }) => {
+test('no tab bar sticks: the only bar over the page is the shell’s', async ({ page }) => {
   await guard(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/agents/admin/scout');
+  await page.goto('/agents/admin/scout#cases');
   await settled(page);
-  const bar = page.getByRole('tablist', { name: /Scout/ }).locator('xpath=..');
-  const box = await bar.boundingBox();
-  if (!box) throw new Error('the tab bar is not on the page');
-  const beside = await page.evaluate(
-    ([x, y]) => {
-      const e = document.elementFromPoint(x, y);
-      return e ? getComputedStyle(e).position === 'sticky' || !!e.closest('[role="tablist"]') : false;
-    },
-    [box.x - 6, box.y + box.height / 2],
+  const sticky = await page.evaluate(
+    () => [...document.querySelectorAll('main *')].filter((e) => getComputedStyle(e).position === 'sticky').length,
   );
-  expect(beside).toBe(false);
+  expect(sticky).toBe(0);
 });
 
 test('channels: add one from a sheet, and a live one sends you a test (intercepted)', async ({ page }) => {
@@ -761,8 +755,8 @@ test('sent: an old #sent link opens it under History, and DMs to people filter o
     await sent.screenshot({ path: `${shots}/${info.project.name}_sent_phone.png` });
   }
   await sent
-    .getByRole('group', { name: 'Filter deliveries' })
-    .getByRole('button', { name: /To people/ })
+    .getByRole('radiogroup', { name: 'Filter deliveries' })
+    .getByRole('radio', { name: /To people/ })
     .click();
   await expect(sent).toContainText('Shared the report');
   await expect(sent).not.toContainText('Booked the meeting room');
@@ -773,16 +767,16 @@ test('display settings: three states per item', async ({ page }) => {
   await guard(page);
   await page.goto('/display');
   await settled(page);
-  const modes = () => page.getByRole('group', { name: 'Recent activity' });
-  await modes().getByRole('button', { name: 'Always hide' }).click();
-  await expect(modes().getByRole('button', { name: 'Always hide' })).toHaveAttribute('aria-pressed', 'true');
+  const modes = () => page.getByRole('radiogroup', { name: 'Recent activity' });
+  await modes().getByRole('radio', { name: 'Always hide' }).click();
+  await expect(modes().getByRole('radio', { name: 'Always hide' })).toHaveAttribute('aria-checked', 'true');
   await page.goto('/');
   await settled(page);
   await expect(page.getByRole('heading', { name: 'Recent activity' })).toHaveCount(0);
   await page.goto('/display');
   await settled(page);
-  await modes().getByRole('button', { name: 'Show', exact: true }).click();
-  await expect(modes().getByRole('button', { name: 'Show', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await modes().getByRole('radio', { name: 'Show', exact: true }).click();
+  await expect(modes().getByRole('radio', { name: 'Show', exact: true })).toHaveAttribute('aria-checked', 'true');
 });
 
 test('presenting by shortcut hides infrastructure and leaves no trace', async ({ page, request }) => {
@@ -867,18 +861,16 @@ test('phone layout never scrolls sideways @phone', async ({ page }, info) => {
 // A broken token silently turns pills and hovers colourless.
 const PALETTE = {
   dark: {
-    bg: 'rgb(18, 20, 23)',
-    hover: 'rgb(34, 39, 45)',
-    ok: 'rgb(111, 207, 151)',
-    okSoft: 'rgb(19, 38, 27)',
-    raised: 'rgb(28, 32, 37)',
+    bg: 'rgb(15, 16, 18)',
+    hover: 'rgb(38, 39, 44)',
+    ok: 'rgb(79, 210, 122)',
+    okSoft: 'rgb(17, 41, 26)',
   },
   light: {
-    bg: 'rgb(236, 235, 231)',
-    hover: 'rgb(230, 229, 224)',
-    ok: 'rgb(27, 120, 67)',
-    okSoft: 'rgb(219, 237, 225)',
-    raised: 'rgb(251, 250, 248)',
+    bg: 'rgb(242, 242, 240)',
+    hover: 'rgb(236, 236, 233)',
+    ok: 'rgb(23, 115, 58)',
+    okSoft: 'rgb(224, 243, 230)',
   },
 };
 const schemeOf = (info: TestInfo) => (info.project.name.includes('dark') ? 'dark' : 'light');
@@ -892,8 +884,8 @@ test('colour tokens resolve: pills, the active menu item and hovers are coloured
   const pill = page.getByText('Signed in', { exact: true }).first();
   expect(await css(pill, 'backgroundColor')).toBe(p.okSoft);
   expect(await css(pill, 'color')).toBe(p.ok);
-  const menu = page.getByRole('navigation', { name: 'Main' });
-  expect(await css(menu.getByRole('link', { name: 'All agents' }), 'backgroundColor')).toBe(p.raised);
+  const menu = page.getByRole('complementary', { name: 'Main' });
+  await expect(menu.getByRole('link', { name: 'All agents' })).toHaveAttribute('aria-current', 'page');
   const services = menu.getByRole('link', { name: 'Services' });
   await services.hover();
   await expect.poll(() => css(services, 'backgroundColor')).toBe(p.hover); // it eases in
@@ -909,7 +901,7 @@ test('the live board counts chats per agent and never shows what they are about'
   await expect(admin.getByText('asking you', { exact: true }).locator('..')).toContainText('1');
   for (const title of ['Migrate billing to the new API', 'Which region should staging use?', 'Fix the flaky login test'])
     await expect(page.getByText(title)).toHaveCount(0);
-  await (await openSearch(page)).getByRole('combobox', { name: 'Search' }).fill('billing');
+  await (await openSearch(page)).fill('billing');
   await expect(page.getByRole('option', { name: /Migrate billing/ })).toHaveCount(0);
 });
 
@@ -917,20 +909,21 @@ test('search: Ctrl+K finds a page by a few letters and Enter goes there', async 
   await guard(page);
   await page.goto('/');
   await settled(page);
-  const search = await openSearch(page);
-  await search.getByRole('combobox', { name: 'Search' }).fill('helpr');
-  const first = search.getByRole('option').first();
+  const field = await openSearch(page);
+  await field.fill('helpr');
+  const results = page.getByRole('listbox', { name: 'Results' });
+  const first = results.getByRole('option').first();
   await expect(first).toContainText('Helper');
-  await expect(search.getByRole('option', { name: /quarterly report/ })).toHaveCount(0); // scattered letters don't count
+  await expect(results.getByRole('option', { name: /quarterly report/ })).toHaveCount(0); // scattered letters don't count
   if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_search.png` });
-  await expect(first).toHaveAttribute('data-highlighted'); // Enter runs the highlighted one, which follows the ranking
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter'); // the best match runs
   await expect(page).toHaveURL(/\/agents\/sara\/helper$/);
-  await expect(search).toHaveCount(0);
+  await expect(results).toBeHidden();
   await page.keyboard.press('/');
-  await expect(search).toBeVisible();
+  await expect(field).toBeFocused();
+  await expect(results).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(search).toHaveCount(0);
+  await expect(results).toBeHidden();
 });
 
 test('reviews: an Overview count opens the list filtered to it, and a pull request opens its review', async ({ page }) => {
@@ -942,7 +935,7 @@ test('reviews: an Overview count opens the list filtered to it, and a pull reque
   await expect(page).toHaveURL(/\/agents\/admin\/scout\?filter=blocking#pulls$/);
   const rows = page.getByTestId('pull');
   await expect(rows).toHaveCount(1);
-  await page.getByRole('group', { name: 'Filter pull requests' }).getByRole('button', { name: /All/ }).click();
+  await page.getByRole('radiogroup', { name: 'Filter pull requests' }).getByRole('radio', { name: /All/ }).click();
   await expect(rows).toHaveCount(4);
   await expect(page).not.toHaveURL(/filter=/);
   await rows
@@ -979,12 +972,16 @@ test('the theme toggle switches to the other look and is remembered', async ({ p
   const system = schemeOf(info);
   const other = system === 'dark' ? 'light' : 'dark';
   expect(await bg()).toBe(PALETTE[system].bg);
-  await page.getByRole('button', { name: `Switch to ${other} theme` }).click();
-  expect(await bg()).toBe(PALETTE[other].bg);
+  await page.getByRole('button', { name: 'More' }).click();
+  const dark = page.getByRole('menuitemcheckbox', { name: 'Dark' });
+  await expect(dark).toHaveAttribute('aria-checked', String(system === 'dark'));
+  await dark.click();
+  await expect.poll(bg).toBe(PALETTE[other].bg);
   await page.reload();
   await settled(page);
   expect(await bg()).toBe(PALETTE[other].bg);
-  await expect(page.getByRole('button', { name: `Switch to ${system} theme` })).toBeVisible();
+  await page.getByRole('button', { name: 'More' }).click();
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Dark' })).toHaveAttribute('aria-checked', String(other === 'dark'));
 });
 
 test('secrets: search and filters narrow the list and live in the URL', async ({ page }) => {
@@ -998,8 +995,8 @@ test('secrets: search and filters narrow the list and live in the URL', async ({
   for (const text of await rows.allInnerTexts()) expect(text.toLowerCase()).toContain('scout');
   await page.getByRole('searchbox', { name: 'Search secrets' }).fill('');
   await page
-    .getByRole('group', { name: 'On change' })
-    .getByRole('button', { name: /^Restarts a service/ })
+    .getByRole('radiogroup', { name: 'On change' })
+    .getByRole('radio', { name: /^Restarts a service/ })
     .click();
   await expect(page).toHaveURL(/effect=restart/);
   // the list re-renders a moment after the URL changes (router transition)
@@ -1118,7 +1115,7 @@ test('a person sees only their own agents and companions', async ({ browser, req
   const page = await context.newPage();
   await page.goto('/');
   await settled(page);
-  const menu = page.getByRole('navigation', { name: 'Main' });
+  const menu = page.getByRole('complementary', { name: 'Main' });
   await expect(menu.getByRole('link', { name: /lab/ })).toBeVisible();
   await expect(menu.getByRole('link', { name: /admin/ })).toHaveCount(0);
   await expect(menu.getByRole('link', { name: 'Services' })).toHaveCount(0);

@@ -1,49 +1,49 @@
-import { useSyncExternalStore } from 'react';
+import { setSolid, setTheme, useShownTheme, useSolid } from 'liquid-glass-ui-sdk';
 
+// The look's two switches, remembered in this browser: light or dark, and glass or solid surfaces (Safari never
+// reports Reduce Transparency, so solid is the hub's own setting). The kit applies them to <html>.
 export type Scheme = 'dark' | 'light';
 
-const KEY = 'hub-theme';
-const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
-const listeners = new Set<() => void>();
-let chosen = stored();
+const SCHEME = 'hub-theme';
+const SOLID = 'hub-solid';
 
-function stored(): Scheme | null {
+function read(key: string): string | null {
   try {
-    const v = localStorage.getItem(KEY);
-    return v === 'dark' || v === 'light' ? v : null;
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-export function applyScheme() {
-  document.documentElement.style.colorScheme = chosen ?? 'light dark';
-}
-
-const shown = (): Scheme => chosen ?? (systemDark.matches ? 'dark' : 'light');
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  systemDark.addEventListener('change', listener);
-  return () => {
-    listeners.delete(listener);
-    systemDark.removeEventListener('change', listener);
-  };
-}
-
-function toggle() {
-  chosen = shown() === 'dark' ? 'light' : 'dark';
-  applyScheme();
+function write(key: string, value: string) {
   try {
-    localStorage.setItem(KEY, chosen);
+    localStorage.setItem(key, value);
   } catch {
     /* storage blocked */
   }
-  listeners.forEach((l) => {
-    l();
-  });
+}
+
+export function applyScheme() {
+  const scheme = read(SCHEME);
+  setTheme(scheme === 'dark' || scheme === 'light' ? scheme : 'system');
+  setSolid(read(SOLID) === '1');
 }
 
 export function useScheme(): [Scheme, () => void] {
-  return [useSyncExternalStore(subscribe, shown), toggle];
+  const shown = useShownTheme();
+  const toggle = () => {
+    const next = shown === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    write(SCHEME, next);
+  };
+  return [shown, toggle];
+}
+
+export function useSolidSurfaces(): [boolean, (on: boolean) => void] {
+  const solid = useSolid();
+  const choose = (on: boolean) => {
+    setSolid(on);
+    write(SOLID, on ? '1' : '0');
+  };
+  return [solid, choose];
 }

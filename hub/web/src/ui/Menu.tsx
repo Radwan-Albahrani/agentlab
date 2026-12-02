@@ -1,74 +1,6 @@
-import * as stylex from '@stylexjs/stylex';
-import {
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuItemIcon,
-  MenuItemIndicator,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuTrigger,
-} from '@ui-sdk/react/menu';
-import { colors, font, motion, radius, space, text } from '../theme/tokens.stylex';
-import { Hint, look } from './Button';
+import { Menu, MenuContent, MenuItem, MenuItemIcon, MenuRadioGroup, MenuRadioItem, MenuTrigger } from 'liquid-glass-ui-sdk';
+import { Hint } from './Button';
 import { Icon } from './Icon';
-
-const fading = ':is([data-starting-style], [data-ending-style])';
-const lit = ':is([data-highlighted])';
-const off = ':is([data-disabled])';
-
-const styles = stylex.create({
-  popup: {
-    minWidth: 200,
-    maxHeight: 'var(--available-height)',
-    overflowY: 'auto',
-    margin: 0,
-    padding: space.xxs,
-    borderRadius: radius.lg,
-    backgroundColor: colors.raised,
-    color: colors.fg,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line2,
-    boxShadow: colors.popShadow,
-    outline: 'none',
-    display: 'grid',
-    transformOrigin: 'var(--transform-origin)',
-    transitionProperty: 'opacity, transform',
-    transitionDuration: '160ms',
-    transitionTimingFunction: motion.settle,
-    opacity: { default: 1, [fading]: 0 },
-    transform: { default: 'none', [fading]: 'scale(.97)' },
-  },
-  item: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.sm,
-    paddingBlock: space.xs,
-    paddingInline: space.md,
-    borderRadius: radius.sm,
-    fontSize: text.base,
-    fontWeight: 500,
-    color: { default: colors.fg, [off]: colors.faint },
-    backgroundColor: { default: 'transparent', [lit]: colors.hover },
-    cursor: { default: 'pointer', [off]: 'default' },
-    outline: 'none',
-    userSelect: 'none',
-  },
-  danger: {
-    color: { default: colors.bad, [off]: colors.faint },
-    backgroundColor: { default: 'transparent', [lit]: colors.badSoft },
-  },
-  icon: { display: 'flex' },
-  hint: {
-    marginInlineStart: 'auto',
-    paddingInlineStart: space.lg,
-    fontFamily: font.mono,
-    fontSize: text.xs,
-    color: colors.faint,
-  },
-  tick: { width: 16, display: 'inline-flex', color: colors.accent },
-});
 
 interface MenuEntry {
   label: string;
@@ -79,6 +11,7 @@ interface MenuEntry {
   onSelect: () => unknown;
 }
 
+/** One choice from a list, behind a button that names what it picks; the kit's menu grows out of the button. */
 export function PickMenu<V extends string>({
   label,
   icon,
@@ -95,20 +28,19 @@ export function PickMenu<V extends string>({
   const current = options.find((o) => o.value === value);
   return (
     <Menu>
-      <Hint tip={current ? `${label}: ${current.label}` : label} names={false} render={<MenuTrigger {...look({ label })} />}>
-        <Icon name={icon} size={17} />
+      <Hint
+        tip={current ? `${label}: ${current.label}` : label}
+        names={false}
+        render={<MenuTrigger variant="tinted" size="sm" />}
+      >
+        <Icon name={icon} size={16} />
         <span>{label}</span>
       </Hint>
-      <MenuContent sideOffset={6} align="end" {...stylex.props(styles.popup)}>
+      <MenuContent align="end">
         <MenuRadioGroup value={value} onValueChange={onChange}>
           {options.map((o) => (
-            <MenuRadioItem key={o.value} value={o.value} closeOnSelect {...stylex.props(styles.item)}>
-              <span {...stylex.props(styles.tick)}>
-                <MenuItemIndicator>
-                  <Icon name="check" size={16} />
-                </MenuItemIndicator>
-              </span>
-              <span>{o.label}</span>
+            <MenuRadioItem key={o.value} value={o.value} closeOnSelect>
+              {o.label}
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
@@ -117,17 +49,15 @@ export function PickMenu<V extends string>({
   );
 }
 
+/** A row's or page's other actions behind ⋯. */
 export function MoreMenu({ label, entries }: { label: string; entries: MenuEntry[] }) {
   return (
     <Menu>
-      <Hint
-        tip={label}
-        names
-        render={<MenuTrigger {...look({ label, variant: 'quiet', small: true, iconOnly: true })} aria-label={label} />}
-      >
+      {/* no tooltip: the agent bridge would read it as a second component of the same name */}
+      <MenuTrigger variant="plain" size="sm" aria-label={label}>
         <Icon name="more" size={16} />
-      </Hint>
-      <MenuContent sideOffset={6} align="end" {...stylex.props(styles.popup)}>
+      </MenuTrigger>
+      <MenuContent align="end">
         {entries.map((e) => (
           <MenuItem
             key={e.label}
@@ -137,15 +67,14 @@ export function MoreMenu({ label, entries }: { label: string; entries: MenuEntry
             onSelect={() => {
               void e.onSelect();
             }}
-            {...stylex.props(styles.item, e.danger && styles.danger)}
           >
+            {e.label}
+            {e.hint && <span>{e.hint}</span>}
             {e.icon && (
-              <MenuItemIcon {...stylex.props(styles.icon)}>
+              <MenuItemIcon>
                 <Icon name={e.icon} size={16} />
               </MenuItemIcon>
             )}
-            <span>{e.label}</span>
-            {e.hint && <span {...stylex.props(styles.hint)}>{e.hint}</span>}
           </MenuItem>
         ))}
       </MenuContent>

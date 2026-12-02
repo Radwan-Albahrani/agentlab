@@ -1,54 +1,30 @@
-@layer ui-sdk;
+/* The kit's page rules (UI SDK's cascade layer, data-theme → color-scheme, the body), then the hub's own. */
+@import 'liquid-glass-ui-sdk/base.css';
 
 /* What StyleX can't target: the document itself. Everything else is styled in its component. */
-:root {
-  color-scheme: light dark;
-}
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
 html {
-  -webkit-text-size-adjust: 100%;
-  scrollbar-color: light-dark(#bdbcb4, #3a3f48) transparent;
+  scrollbar-color: light-dark(#c9c9c4, #3d4046) transparent;
   scrollbar-width: thin;
 }
+/* Safari tints its own bars from the body: the calm page colour (tokens.stylex.ts colors.bg) */
 body {
-  margin: 0;
   min-height: 100vh;
-  background-color: light-dark(#ecebe7, #121417);
-  color: light-dark(#15171a, #e6e8eb);
-  font:
-    14px/1.5 'IBM Plex Sans',
-    ui-sans-serif,
-    -apple-system,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
+  background-color: light-dark(#f2f2f0, #0f1012);
+  color: light-dark(#121316, #f2f3f5);
+  font-size: 14px;
+  line-height: 1.5;
+}
+@media (max-width: 899.98px) {
+  body {
+    font-size: 16px;
+  }
 }
 ::selection {
-  background: light-dark(rgba(163, 93, 0, 0.2), rgba(242, 169, 59, 0.3));
+  background: light-dark(rgba(0, 96, 199, 0.2), rgba(90, 171, 255, 0.3));
 }
 a {
   color: inherit;
   text-decoration: none;
-}
-button,
-input,
-textarea {
-  font: inherit;
-  color: inherit;
-}
-
-/* iOS zooms into any field with text under 16px and stays zoomed: touch screens get 16px fields */
-@media (pointer: coarse) {
-  input,
-  textarea,
-  select {
-    font-size: 16px !important;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

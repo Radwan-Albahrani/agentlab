@@ -1,150 +1,46 @@
 import * as stylex from '@stylexjs/stylex';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible';
-import { Popover, PopoverContent, PopoverTrigger } from '@ui-sdk/react/popover';
-import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio';
-import { Switch as SwitchRoot, SwitchThumb } from '@ui-sdk/react/switch';
-import { Toggle, ToggleGroup } from '@ui-sdk/react/toggle';
+import {
+  ChipGroup,
+  Disclosure as KitDisclosure,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  RadioCard,
+  RadioGroup,
+  SegmentedControl,
+  SegmentedControlItem,
+  Switch as KitSwitch,
+} from 'liquid-glass-ui-sdk';
 import { useState, type ReactNode } from 'react';
-import { colors, font, motion, radius, space, text } from '../theme/tokens.stylex';
+import { colors, font, media, motion, radius, space, text } from '../theme/tokens.stylex';
 import { Hint } from './Button';
 import { Icon } from './Icon';
 
-const cls = (...s: stylex.StyleXStyles[]) => stylex.props(...s).className ?? '';
-
-const fading = ':is([data-starting-style], [data-ending-style])';
-const checked = ':is([data-checked])';
-const opened = ':is([data-open])';
-const holdsChecked = ':has([data-checked])';
-const hoverUnchecked = ':hover:not(:has([data-checked]))';
-
 const styles = stylex.create({
-  segments: {
-    display: 'inline-flex',
-    gap: space.xxxs,
-    padding: space.xxxs,
-    borderRadius: radius.md,
-    backgroundColor: colors.sunk,
-    flexWrap: 'wrap',
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line,
+  // a row of segments wider than the screen scrolls sideways instead of wrapping into a ragged block
+  strip: {
+    minWidth: 0,
+    maxWidth: '100%',
+    // on a phone the row never widens what holds it: it takes the width it is given and scrolls inside it
+    contain: { default: null, [media.nav]: 'inline-size' },
+    width: { default: null, [media.nav]: '100%' },
+    overflowX: 'auto',
+    scrollbarWidth: 'none',
+    paddingBlock: space.sm,
+    marginBlock: `calc(-1 * ${space.sm})`,
   },
-  segment: {
-    borderWidth: 0,
-    backgroundColor: { default: 'transparent', ':hover': colors.hover },
-    paddingBlock: space.xs,
-    paddingInline: space.lg,
-    borderRadius: radius.sm,
-    fontSize: text.md,
-    fontWeight: 500,
-    color: { default: colors.muted, ':hover': colors.fg },
-    cursor: 'pointer',
-    transitionProperty: 'background-color, color',
-    transitionDuration: '120ms',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: 2,
-  },
-  segmentOn: {
-    backgroundColor: { default: colors.accentSoft, ':hover': colors.accentSoft },
-    color: { default: colors.accent, ':hover': colors.accent },
-    fontWeight: 600,
-  },
-  switch: {
-    width: 36,
-    height: 20,
-    borderRadius: radius.sm,
-    borderWidth: 0,
-    backgroundColor: { default: colors.line2, [checked]: colors.accent },
-    position: 'relative',
-    cursor: 'pointer',
-    padding: 0,
-    flexShrink: 0,
-    justifySelf: 'start',
-    transition: 'background-color .14s',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: 2,
-  },
-  thumb: {
-    position: 'absolute',
-    top: 3,
-    left: { default: 3, [checked]: 19 },
-    width: 14,
-    height: 14,
-    borderRadius: radius.xs,
-    backgroundColor: colors.onFill,
-    transition: 'left .14s',
-  },
-  infoTrigger: {
-    width: 18,
-    height: 18,
-    borderRadius: radius.xs,
-    display: 'inline-grid',
-    placeItems: 'center',
-    padding: 0,
-    cursor: 'pointer',
-    fontFamily: font.mono,
-    fontWeight: 600,
-    fontSize: text.xxs,
-    lineHeight: 1,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: { default: colors.line2, ':hover': colors.accent, [opened]: colors.accent },
-    backgroundColor: { default: 'transparent', ':hover': colors.accent, [opened]: colors.accent },
-    color: { default: colors.muted, ':hover': colors.accentFg, [opened]: colors.accentFg },
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: 2,
-  },
-  infoPopup: {
-    width: 'min(420px, calc(100vw - 40px))',
-    maxHeight: 'var(--available-height)',
-    overflowY: 'auto',
-    margin: 0,
-    paddingBlock: space.lg,
-    paddingInline: space.xl,
-    borderRadius: radius.lg,
-    backgroundColor: colors.raised,
-    color: colors.fg,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line2,
-    boxShadow: colors.popShadow,
-    fontSize: text.md,
-    lineHeight: 1.5,
-    display: 'grid',
-    gap: space.sm,
-    outline: 'none',
-    transformOrigin: 'var(--transform-origin)',
-    transitionProperty: 'opacity, transform',
-    transitionDuration: '160ms',
-    transitionTimingFunction: motion.settle,
-    opacity: { default: 1, [fading]: 0 },
-    transform: { default: 'none', [fading]: 'scale(.97)' },
-  },
-  // a whole-width row that opens what it folds away
-  disclosure: {
-    cursor: 'pointer',
-    width: '100%',
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.sm,
-    padding: 0,
-    borderWidth: 0,
-    backgroundColor: 'transparent',
-    color: { default: colors.muted, ':hover': colors.fg },
-    fontSize: text.md,
-    textAlign: 'start',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: 2,
-  },
+  segment: { display: 'inline-flex', alignItems: 'center', gap: space.xs },
+  count: { fontFamily: font.mono, color: colors.muted, fontWeight: 500, fontVariantNumeric: 'tabular-nums' },
   foldTrigger: {
     appearance: 'none',
     display: 'inline-flex',
     alignItems: 'center',
     gap: space.xxs,
-    paddingBlock: space.xxs,
+    minHeight: 32,
     paddingInline: space.sm,
     borderWidth: 0,
-    borderRadius: radius.sm,
+    borderRadius: radius.pill,
     backgroundColor: { default: 'transparent', ':hover': colors.hover },
     color: { default: colors.muted, ':hover': colors.fg },
     fontSize: text.sm,
@@ -152,7 +48,6 @@ const styles = stylex.create({
     cursor: 'pointer',
     transitionProperty: 'background-color, color',
     transitionDuration: '120ms',
-    opacity: { default: 1, ':active': 0.85 },
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: 2,
   },
@@ -164,89 +59,14 @@ const styles = stylex.create({
   },
   chevronOpen: { transform: 'rotate(180deg)' },
   foldPanel: { borderTopWidth: 1, borderTopStyle: 'solid', borderTopColor: colors.line },
-  count: {
-    marginInlineStart: space.xs,
-    fontFamily: font.mono,
-    color: colors.faint,
-    fontWeight: 500,
-    fontVariantNumeric: 'tabular-nums',
-  },
-  chips: { display: 'flex', flexWrap: 'wrap', gap: space.xs },
-  chip: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    paddingBlock: space.xxxs,
-    paddingInline: space.sm,
-    borderRadius: radius.pill,
-    fontSize: text.sm,
-    fontWeight: 500,
-    cursor: 'pointer',
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: { default: colors.line2, ':hover': colors.faint },
-    backgroundColor: { default: colors.sunk, ':hover': colors.hover },
-    color: colors.muted,
-    transitionProperty: 'background-color, border-color, color',
-    transitionDuration: '120ms',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: 2,
-  },
-  chipOn: {
-    borderColor: { default: colors.accent, ':hover': colors.accent },
-    backgroundColor: { default: colors.accentSoft, ':hover': colors.accentSoft },
-    color: colors.accent,
-  },
-  caret: { transition: 'transform .14s', display: 'inline-block', fontSize: text.xxs },
-  caretOpen: { transform: 'rotate(90deg)' },
-  panel: { marginTop: space.sm },
-  choices: { display: 'grid', gap: space.sm },
-  choice: {
-    display: 'grid',
-    gridTemplateColumns: '18px minmax(0, 1fr)',
-    gap: space.md,
-    alignItems: 'start',
-    paddingBlock: space.lg,
-    paddingInline: space.xl,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: { default: colors.line2, [hoverUnchecked]: colors.faint, [holdsChecked]: colors.accent },
-    backgroundColor: { default: colors.panel, [holdsChecked]: colors.accentSoft },
-    cursor: 'pointer',
-    transitionProperty: 'border-color, background-color',
-    transitionDuration: '140ms',
-  },
-  choiceDanger: {
-    borderColor: { default: colors.line2, [hoverUnchecked]: colors.faint, [holdsChecked]: colors.bad },
-    backgroundColor: { default: colors.panel, [holdsChecked]: colors.badSoft },
-  },
-  radio: {
-    width: 16,
-    height: 16,
-    marginBlockStart: 3,
-    padding: 0,
-    display: 'grid',
-    placeItems: 'center',
-    borderRadius: '50%',
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: { default: colors.faint, [checked]: colors.accent },
-    backgroundColor: colors.panel,
-    cursor: 'pointer',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: 2,
-  },
-  radioDanger: { borderColor: { default: colors.faint, [checked]: colors.bad } },
-  dot: { width: 8, height: 8, borderRadius: '50%', backgroundColor: colors.accent },
-  dotDanger: { backgroundColor: colors.bad },
-  choiceTitle: { fontWeight: 600 },
-  choiceHelp: { display: 'block', fontSize: text.md, color: colors.muted, marginBlockStart: space.xxxs },
   contents: { display: 'contents' },
+  radios: { display: 'grid', gap: space.sm },
 });
 
-const segmentLook = (s: { pressed: boolean }) => cls(styles.segment, s.pressed && styles.segmentOn);
+// the kit's segmented control is as wide as its segments; the strip around it scrolls
+const WHOLE_ROW = { maxWidth: 'none' };
 
-/** An option with an icon shows just the icon; its label becomes the tooltip. */
+/** One of a few views, as the kit's segmented control. An option with an icon shows just the icon, named by a tooltip. */
 export function Segments<V extends string>({
   value,
   options,
@@ -259,39 +79,39 @@ export function Segments<V extends string>({
   label: string;
 }) {
   return (
-    <ToggleGroup
-      value={[value]}
-      onValueChange={(v) => {
-        if (v[0]) void onChange(v[0]);
-      }}
-      deselectable={false}
-      aria-label={label}
-      {...stylex.props(styles.segments)}
-    >
-      {options.map((o) => {
-        const count = o.count !== undefined && <span {...stylex.props(styles.count)}>{o.count}</span>;
-        return o.icon ? (
-          <Hint
-            key={o.value}
-            tip={o.label}
-            names
-            render={<Toggle value={o.value} aria-label={o.label} className={segmentLook} />}
-          >
-            <Icon name={o.icon} size={17} />
-            {count}
-          </Hint>
-        ) : (
-          <Toggle key={o.value} value={o.value} className={segmentLook}>
-            {o.label}
-            {count}
-          </Toggle>
-        );
-      })}
-    </ToggleGroup>
+    <div {...stylex.props(styles.strip)}>
+      <SegmentedControl
+        aria-label={label}
+        value={value}
+        onValueChange={(v) => {
+          if (typeof v === 'string' && v) void onChange(v as V);
+        }}
+        style={WHOLE_ROW}
+      >
+        {options.map((o) => {
+          const count = o.count !== undefined && <span {...stylex.props(styles.count)}>{o.count}</span>;
+          return o.icon ? (
+            <Hint key={o.value} tip={o.label} names render={<SegmentedControlItem value={o.value} aria-label={o.label} />}>
+              <span {...stylex.props(styles.segment)}>
+                <Icon name={o.icon} size={17} />
+                {count}
+              </span>
+            </Hint>
+          ) : (
+            <SegmentedControlItem key={o.value} value={o.value}>
+              <span {...stylex.props(styles.segment)}>
+                {o.label}
+                {count}
+              </span>
+            </SegmentedControlItem>
+          );
+        })}
+      </SegmentedControl>
+    </div>
   );
 }
 
-/** Clicking the selected chip clears it. */
+/** Filter chips with counts; pressing the chosen chip clears it. */
 export function ChipFilter({
   value,
   options,
@@ -304,26 +124,20 @@ export function ChipFilter({
   label: string;
 }) {
   return (
-    <ToggleGroup
+    <ChipGroup
+      aria-label={label}
       value={value ? [value] : []}
       onValueChange={(v) => void onChange(v[0] ?? '')}
-      aria-label={label}
-      {...stylex.props(styles.chips)}
-    >
-      {options.map((o) => (
-        <Toggle key={o.value} value={o.value} className={(s) => cls(styles.chip, s.pressed && styles.chipOn)}>
-          {o.value}
-          <span {...stylex.props(styles.count)}>{o.count}</span>
-        </Toggle>
-      ))}
-    </ToggleGroup>
+      options={options.map((o) => ({ value: o.value, label: o.value, count: o.count }))}
+    />
   );
 }
 
+/** The kit's switch; a returned promise keeps it from sending the same change twice while it saves. */
 export function Switch({ on, label, onToggle }: { on: boolean; label: string; onToggle: () => unknown }) {
   const [saving, setSaving] = useState(false);
   return (
-    <SwitchRoot
+    <KitSwitch
       checked={on}
       onCheckedChange={(_next, details) => {
         // the owner's value moves once the save lands; a press meanwhile would send the same change twice
@@ -341,20 +155,18 @@ export function Switch({ on, label, onToggle }: { on: boolean; label: string; on
       }}
       aria-label={label}
       aria-busy={saving || undefined}
-      {...stylex.props(styles.switch)}
-    >
-      <SwitchThumb {...stylex.props(styles.thumb)} />
-    </SwitchRoot>
+    />
   );
 }
 
+/** An "i" that opens a glass card of explanation. */
 export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
   return (
     <Popover>
-      <PopoverTrigger aria-label={label} {...stylex.props(styles.infoTrigger)}>
-        i
+      <PopoverTrigger variant="plain" size="sm" aria-label={label}>
+        <Icon name="info" size={16} />
       </PopoverTrigger>
-      <PopoverContent sideOffset={8} align="start" aria-label={label} {...stylex.props(styles.infoPopup)}>
+      <PopoverContent align="start" aria-label={label}>
         {children}
       </PopoverContent>
     </Popover>
@@ -364,17 +176,9 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
 /** Folds its content away under a row: `label` (a few words or a whole summary line) is the row, a tap opens it. */
 export function Disclosure({ label, defaultOpen, children }: { label: ReactNode; defaultOpen?: boolean; children: ReactNode }) {
   return (
-    <Collapsible defaultOpen={defaultOpen}>
-      <CollapsibleTrigger {...stylex.props(styles.disclosure)}>
-        {(s) => (
-          <>
-            <span {...stylex.props(styles.caret, s.open && styles.caretOpen)}>▶</span>
-            {label}
-          </>
-        )}
-      </CollapsibleTrigger>
-      <CollapsiblePanel {...stylex.props(styles.panel)}>{children}</CollapsiblePanel>
-    </Collapsible>
+    <KitDisclosure summary={label} defaultOpen={defaultOpen}>
+      {children}
+    </KitDisclosure>
   );
 }
 
@@ -386,7 +190,7 @@ export function RadioCards<V extends string>({
   label,
 }: {
   value: V;
-  options: { value: V; title: string; help?: ReactNode; danger?: boolean }[];
+  options: { value: V; title: string; help?: ReactNode }[];
   onChange: (v: V) => unknown;
   label: string;
 }) {
@@ -394,21 +198,13 @@ export function RadioCards<V extends string>({
     <RadioGroup
       value={value}
       onValueChange={(v) => {
-        if (v !== null) void onChange(v);
+        if (typeof v === 'string') void onChange(v as V);
       }}
       aria-label={label}
-      {...stylex.props(styles.choices)}
+      {...stylex.props(styles.radios)}
     >
       {options.map((o) => (
-        <label key={o.value} {...stylex.props(styles.choice, o.danger && styles.choiceDanger)}>
-          <Radio value={o.value} {...stylex.props(styles.radio, o.danger && styles.radioDanger)}>
-            <RadioIndicator {...stylex.props(styles.dot, o.danger && styles.dotDanger)} />
-          </Radio>
-          <span>
-            <span {...stylex.props(styles.choiceTitle)}>{o.title}</span>
-            {o.help && <span {...stylex.props(styles.choiceHelp)}>{o.help}</span>}
-          </span>
-        </label>
+        <RadioCard key={o.value} value={o.value} title={o.title} help={o.help} />
       ))}
     </RadioGroup>
   );

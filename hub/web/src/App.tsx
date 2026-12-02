@@ -12,6 +12,7 @@ import { Display } from './screens/Display';
 import { Manage } from './screens/manage';
 import { Notifications } from './screens/Notifications';
 import { Overview } from './screens/Overview';
+import { Companions, System } from './screens/Sections';
 import { Secrets } from './screens/secrets';
 import { Services } from './screens/Services';
 import { Storage } from './screens/Storage';
@@ -28,6 +29,8 @@ export function App() {
           <Route path="/agents/:name/onboarding" element={<Onboarding />} />
           <Route path="/agents/:profile/:name" element={<Companion />} />
         </Route>
+        <Route path="/companions" element={<Companions />} />
+        <Route path="/system" element={<System />} />
         <Route path="/manage" element={<Manage />} />
         <Route path="/services" element={<Services />} />
         <Route path="/config" element={<Configs />} />

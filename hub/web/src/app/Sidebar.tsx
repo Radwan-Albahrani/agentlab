@@ -1,44 +1,16 @@
 import * as stylex from '@stylexjs/stylex';
 import type { MouseEvent } from 'react';
-import { Link, useLocation } from 'react-router';
-import { useNav, useNowBoard } from '../api/queries';
-import { useNow } from '../lib/useNow';
+import { useLocation } from 'react-router';
+import { useNowBoard } from '../api/queries';
 import { hueTheme } from '../theme/hues';
-import { agent, colors, font, media, radius, space, text } from '../theme/tokens.stylex';
+import { agent, colors, font, radius, space, text } from '../theme/tokens.stylex';
+import { SideNav } from '../ui/chrome';
 import { Icon } from '../ui/Icon';
-import { Blink, PulseDot } from '../ui/motion';
+import { Blink } from '../ui/motion';
 import { Badge, Count, Dot } from '../ui/status';
-import { Kbd } from '../ui/text';
 import { isActive, type Menu, type MenuItem } from './menu';
-import { openPalette } from './Palette';
-import { ThemeToggle } from './ThemeToggle';
-import { Pressable } from '../ui/Button';
 
 const styles = stylex.create({
-  side: {
-    position: 'sticky',
-    top: 0,
-    height: '100vh',
-    paddingBlock: space.xxl,
-    paddingInline: space.md,
-    backgroundColor: colors.panel,
-    overflow: 'auto',
-    borderRightWidth: 1,
-    borderRightStyle: 'solid',
-    borderRightColor: colors.line,
-    display: { default: 'flex', [media.nav]: 'none' },
-    flexDirection: 'column',
-    gap: space.lg,
-  },
-  brand: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.sm,
-    paddingInline: space.sm,
-    paddingBlockEnd: space.xs,
-    fontSize: text.xs,
-    color: colors.faint,
-  },
   logo: {
     width: 22,
     height: 22,
@@ -50,83 +22,9 @@ const styles = stylex.create({
     userSelect: 'none',
     cursor: 'default',
   },
-  brandName: { color: colors.fg, fontWeight: 600 },
-  nav: { display: 'grid', gap: 1 },
-  group: {
-    fontSize: text.xxs,
-    color: colors.faint,
-    paddingBlockStart: space.xl,
-    paddingBlockEnd: space.xs,
-    paddingInline: space.md,
-  },
-  link: {
-    position: 'relative',
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.md,
-    paddingBlock: space.xs,
-    paddingInline: space.md,
-    minHeight: 32,
-    borderRadius: radius.sm,
-    fontSize: text.base,
-    color: { default: colors.muted, ':hover': colors.fg },
-    backgroundColor: { default: null, ':hover': colors.hover },
-    transitionProperty: 'background-color, color',
-    transitionDuration: '120ms',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: -2,
-  },
-  // the current page: one fill step and a heavier weight
-  on: {
-    color: { default: colors.fg, ':hover': colors.fg },
-    backgroundColor: { default: colors.raised, ':hover': colors.raised },
-    fontWeight: 600,
-  },
-  nested: { paddingInlineStart: 36 },
   companionIcon: { color: agent.hue, display: 'flex' },
-  end: { marginInlineStart: 'auto', display: 'flex', alignItems: 'center' },
-  note: { fontFamily: font.mono, fontSize: text.xs, color: colors.faint },
-  bottom: {
-    marginTop: 'auto',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: space.md,
-    paddingBlockStart: space.md,
-    borderTopWidth: 1,
-    borderTopStyle: 'solid',
-    borderTopColor: colors.line,
-  },
-  foot: {
-    fontSize: text.xxs,
-    color: colors.faint,
-    paddingInline: space.sm,
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.sm,
-  },
-  search: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.sm,
-    width: '100%',
-    minHeight: 32,
-    paddingInline: space.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: { default: colors.line, ':hover': colors.line2 },
-    backgroundColor: { default: colors.sunk, ':hover': colors.hover },
-    color: colors.faint,
-    fontFamily: 'inherit',
-    fontSize: text.base,
-    cursor: 'pointer',
-    transitionProperty: 'background-color, border-color',
-    transitionDuration: '120ms',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-  },
-  kbdEnd: { marginInlineStart: 'auto', display: 'flex' },
-  // running: a steel count beside a blinking block; waiting on you: an amber count
+  note: { fontFamily: font.mono, fontSize: text.xs, color: colors.muted },
+  // running: an indigo count beside a blinking block; waiting on you: a blue count
   busy: {
     display: 'inline-flex',
     alignItems: 'center',
@@ -139,25 +37,12 @@ const styles = stylex.create({
 
 type Activity = Partial<Record<string, { running: number; waiting: number }>>;
 
-/** Whether the page still hears from the hub: a breathing light, or a steady warning once answers stop. */
-function Live() {
-  const { isError, dataUpdatedAt } = useNav();
-  const now = useNow(10_000);
-  const lost = isError || (dataUpdatedAt > 0 && now * 1000 - dataUpdatedAt > 60_000);
-  return (
-    <output {...stylex.props(styles.foot)}>
-      <PulseDot tone={lost ? 'warn' : 'ok'} steady={lost} />
-      <span>{lost ? 'Reconnecting…' : 'Live'}</span>
-    </output>
-  );
-}
-
 function MarkIcon({ item }: { item: MenuItem }) {
   const m = item.mark;
   if ('agent' in m) return <Badge name={m.agent} size="xs" />;
   if ('companionOf' in m)
     return (
-      <span {...stylex.props(styles.companionIcon)}>
+      <span {...stylex.props(hueTheme(m.companionOf), styles.companionIcon)}>
         <Icon name="bot" size={16} />
       </span>
     );
@@ -165,98 +50,51 @@ function MarkIcon({ item }: { item: MenuItem }) {
 }
 
 function Trailing({ item, live }: { item: MenuItem; live?: { running: number; waiting: number } }) {
-  if (live?.waiting)
-    return (
-      <span {...stylex.props(styles.end)} title={`${live.waiting} waiting on you`}>
-        <Count n={live.waiting} />
-      </span>
-    );
+  if (live?.waiting) return <Count n={live.waiting} />;
   if (live?.running)
     return (
-      <span {...stylex.props(styles.end)} title={`${live.running} running`}>
-        <span {...stylex.props(styles.busy)}>
-          <Blink />
-          {live.running}
-        </span>
+      <span {...stylex.props(styles.busy)} title={`${live.running} running`}>
+        <Blink />
+        {live.running}
       </span>
     );
-  if (item.count)
-    return (
-      <span {...stylex.props(styles.end)}>
-        <Count n={item.count} />
-      </span>
-    );
-  if (item.dot !== undefined)
-    return (
-      <span {...stylex.props(styles.end)}>
-        <Dot ok={item.dot} />
-      </span>
-    );
-  if (item.note) return <span {...stylex.props(styles.end, styles.note)}>{item.note}</span>;
+  if (item.count) return <Count n={item.count} />;
+  if (item.dot !== undefined) return <Dot ok={item.dot} />;
+  if (item.note) return <span {...stylex.props(styles.note)}>{item.note}</span>;
   return null;
 }
 
-function SideLink({ item, activity }: { item: MenuItem; activity: Activity }) {
-  const { pathname } = useLocation();
-  const owner = 'companionOf' in item.mark ? item.mark.companionOf : 'agent' in item.mark ? item.mark.agent : undefined;
-  return (
-    <Link
-      to={item.to}
-      {...stylex.props(
-        hueTheme(owner),
-        styles.link,
-        'companionOf' in item.mark && styles.nested,
-        isActive(item, pathname) && styles.on,
-      )}
-    >
-      <MarkIcon item={item} />
-      <span>{item.label}</span>
-      <Trailing item={item} live={'agent' in item.mark ? activity[item.mark.agent] : undefined} />
-    </Link>
-  );
-}
-
-const Group = ({ title, items, activity }: { title?: string; items: MenuItem[]; activity: Activity }) =>
-  items.length > 0 && (
-    <>
-      {title && <div {...stylex.props(styles.group)}>{title}</div>}
-      {items.map((i) => (
-        <SideLink key={i.to} item={i} activity={activity} />
-      ))}
-    </>
-  );
-
+/** The wide screen's glass sidebar: home, every agent with its companions under it, then the system pages. */
 export function Sidebar({ menu, onLogo }: { menu: Menu; onLogo: (e: MouseEvent) => void }) {
+  const { pathname } = useLocation();
   const activity: Activity = Object.fromEntries(
     (useNowBoard().data?.agents ?? []).map((a) => [a.name, { running: a.running + a.background, waiting: a.waiting }]),
   );
+  const links = (items: MenuItem[]) =>
+    items.map((item) => ({
+      to: item.to,
+      label: item.label,
+      icon: <MarkIcon item={item} />,
+      end: <Trailing item={item} live={'agent' in item.mark ? activity[item.mark.agent] : undefined} />,
+      current: isActive(item, pathname),
+      nested: 'companionOf' in item.mark,
+    }));
   return (
-    <aside {...stylex.props(styles.side)}>
-      <div {...stylex.props(styles.brand)}>
-        {/* Not a control on purpose: hidden presenting switch; Alt+Shift+P is its keyboard twin. */}
-        <span {...stylex.props(styles.logo)} role="presentation" onClick={onLogo}>
-          <Icon name="agents" size={14} />
-        </span>
-        <Link to="/">
-          <span {...stylex.props(styles.brandName)}>Agents</span>
-        </Link>
-      </div>
-      <Pressable look={styles.search} onClick={openPalette}>
-        <Icon name="search" size={15} />
-        Search
-        <span {...stylex.props(styles.kbdEnd)}>
-          <Kbd>Ctrl K</Kbd>
-        </span>
-      </Pressable>
-      <nav {...stylex.props(styles.nav)} aria-label="Main">
-        <Group items={menu.main} activity={activity} />
-        <Group title="Agents" items={menu.agents} activity={activity} />
-        <Group title="System" items={menu.system} activity={activity} />
-      </nav>
-      <div {...stylex.props(styles.bottom)}>
-        <Live />
-        <ThemeToggle />
-      </div>
-    </aside>
+    <SideNav
+      header={
+        <>
+          {/* Not a control on purpose: hidden presenting switch; Alt+Shift+P is its keyboard twin. */}
+          <span {...stylex.props(styles.logo)} role="presentation" onClick={onLogo}>
+            <Icon name="agents" size={14} />
+          </span>
+          Agents
+        </>
+      }
+      groups={[
+        { items: links(menu.main) },
+        { title: 'Agents', items: links(menu.agents) },
+        { title: 'System', items: links(menu.system) },
+      ]}
+    />
   );
 }

@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { Meter as MeterRoot, MeterIndicator, MeterTrack } from '@ui-sdk/react/meter';
+import { Avatar as KitAvatar, Pill as KitPill, Tag as KitTag } from 'liquid-glass-ui-sdk';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Tone as HubTone } from '../api/types';
@@ -17,34 +18,15 @@ const styles = stylex.create({
     placeItems: 'center',
     minWidth: 18,
     height: 18,
-    paddingInline: space.xxs,
-    borderRadius: radius.xs,
-    fontFamily: font.mono,
+    paddingInline: space.xs,
+    borderRadius: radius.pill,
     fontSize: text.xxs,
     fontWeight: 600,
-    // amber: something here waits on you
+    fontVariantNumeric: 'tabular-nums',
+    // blue: something here waits on you
     backgroundColor: colors.accent,
     color: colors.accentFg,
   },
-  // a squared status tag in mono capitals
-  pill: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.xs,
-    fontSize: text.xs,
-    fontWeight: 500,
-    paddingBlock: 1,
-    paddingInline: space.sm,
-    borderRadius: radius.lg,
-    whiteSpace: 'nowrap',
-    backgroundColor: colors.idleSoft,
-    color: colors.muted,
-  },
-  ok: { backgroundColor: colors.okSoft, color: colors.ok },
-  warn: { backgroundColor: colors.warnSoft, color: colors.warn },
-  bad: { backgroundColor: colors.badSoft, color: colors.bad },
-  info: { backgroundColor: colors.infoSoft, color: colors.info },
-  idle: {},
   dot: { width: 7, height: 7, flexShrink: 0, display: 'inline-block' },
   dotOk: { backgroundColor: colors.ok },
   dotBad: { backgroundColor: colors.bad },
@@ -105,21 +87,6 @@ const styles = stylex.create({
   },
   avatarSm: { width: 30, height: 30, borderRadius: radius.sm },
   avatarLg: { width: 56, height: 56, borderRadius: radius.xxl },
-  tag: {
-    fontSize: text.xxs,
-    fontWeight: 500,
-    whiteSpace: 'nowrap',
-    paddingBlock: space.xxxs,
-    paddingInline: space.sm,
-    borderRadius: radius.xs,
-    backgroundColor: colors.sunk,
-    color: colors.muted,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line,
-    verticalAlign: 1,
-    marginInlineStart: space.xs,
-  },
   chip: {
     fontSize: text.xs,
     fontWeight: 600,
@@ -156,18 +123,20 @@ const styles = stylex.create({
     borderColor: colors.line2,
   },
   faceSize: (px: number) => ({ width: `${px}px`, height: `${px}px`, fontSize: `${Math.round(px * 0.45)}px` }),
+  faceBox: { display: 'inline-flex', flexShrink: 0, borderRadius: '50%' },
   faceRing: { boxShadow: `0 0 0 2px ${colors.panel}` },
   faces: { display: 'inline-flex', alignItems: 'center', flexShrink: 0 },
   overlap: { marginInlineStart: { default: -6, ':first-child': 0 } },
   more: { fontSize: text.xxs, letterSpacing: '-.02em' },
 });
 
+/** The kit's status word on its tint; `dot` adds the live dot (breathing while it runs). */
 export function Pill({ tone = 'idle', dot, children }: { tone?: Tone; dot?: boolean; children: ReactNode }) {
   return (
-    <span {...stylex.props(styles.pill, styles[tone])}>
+    <KitPill tone={tone}>
       {dot && <PulseDot steady={tone !== 'info'} />}
       {children}
-    </span>
+    </KitPill>
   );
 }
 
@@ -207,12 +176,9 @@ export function CompanionAvatar({ profile, size = '' }: { profile: string; size?
 
 /** A person's round picture (people are round, agents square), or their initial when there is none. */
 export function Avatar({ name, src, size = 22, ring }: { name: string; src?: string; size?: number; ring?: boolean }) {
-  const look = stylex.props(styles.face, styles.faceSize(size), ring && styles.faceRing);
-  return src ? (
-    <img {...look} src={src} alt="" title={name} loading="lazy" />
-  ) : (
-    <span {...look} title={name} aria-hidden="true">
-      {name.charAt(0).toUpperCase()}
+  return (
+    <span {...stylex.props(styles.faceBox, ring && styles.faceRing)}>
+      <KitAvatar name={name} src={src} size={size} />
     </span>
   );
 }
@@ -244,7 +210,7 @@ export function Faces({
   );
 }
 
-export const Tag = ({ children }: { children: ReactNode }) => <span {...stylex.props(styles.tag)}>{children}</span>;
+export const Tag = KitTag;
 
 export function Chip({ to, warn, avatar, children }: { to?: string; warn?: boolean; avatar?: boolean; children: ReactNode }) {
   const props = stylex.props(styles.chip, !!to && styles.chipLink, warn && styles.chipWarn, avatar && styles.chipAvatar);

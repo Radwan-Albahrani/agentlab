@@ -219,7 +219,7 @@ function RemoveForm({ agent, onClose }: { agent: ManagedAgent; onClose: () => vo
             title: 'Keep its files',
             help: 'Home, workspace and chats stay on the server; adding an agent with the same name brings them back.',
           },
-          { value: 'delete', title: 'Delete everything', help: 'Frees the space; it cannot be undone.', danger: true },
+          { value: 'delete', title: 'Delete everything', help: 'Frees the space; it cannot be undone.' },
         ]}
       />
       {deleteData && (

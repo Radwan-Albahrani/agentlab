@@ -1,62 +1,66 @@
 import * as stylex from '@stylexjs/stylex';
 
 /**
- * Control room: graphite (dark) or drafting paper (light), hairlines instead of shadows, and colour only for meaning:
- * amber = act (brand, primary, current, needs you), steel = running / live, green = ok, coral = broken.
+ * Control room on Liquid Glass: calm surfaces, solid content, glass only where it floats (theme/glass.ts), and colour
+ * only for meaning: blue = act (primary, current, needs you), indigo = running / live, green = ok, amber = warning or
+ * paused, red = broken.
  * light-dark(light, dark): the document's color-scheme (theme/mode.ts) picks one.
  */
 export const colors = stylex.defineVars({
-  bg: 'light-dark(#ecebe7, #121417)',
-  panel: 'light-dark(#f7f6f3, #171a1e)',
-  raised: 'light-dark(#fbfaf8, #1c2025)',
-  sunk: 'light-dark(#e4e3de, #0e1013)',
-  hover: 'light-dark(#e6e5e0, #22272d)',
-  fg: 'light-dark(#15171a, #e6e8eb)',
-  muted: 'light-dark(#51565e, #a2a9b3)',
-  faint: 'light-dark(#7e838b, #6c737d)',
-  line: 'light-dark(#d4d3cc, #2a2e35)',
-  line2: 'light-dark(#bdbcb4, #3a3f48)',
-  accent: 'light-dark(#a35d00, #f2a93b)',
-  accentFg: 'light-dark(#ffffff, #1a1406)',
-  accentSoft: 'light-dark(#f4e4c6, #2e2412)',
-  info: 'light-dark(#2d6394, #8fb3d9)',
-  infoSoft: 'light-dark(#dbe6f0, #17222d)',
-  ok: 'light-dark(#1b7843, #6fcf97)',
-  okSoft: 'light-dark(#dbede1, #13261b)',
-  warn: 'light-dark(#a35d00, #f2a93b)',
-  warnSoft: 'light-dark(#f4e4c6, #2e2412)',
-  bad: 'light-dark(#bf3626, #ff6b57)',
-  badSoft: 'light-dark(#f6ddd8, #2f1714)',
-  idleSoft: 'light-dark(#e3e2dc, #1d2126)',
+  bg: 'light-dark(#f2f2f0, #0f1012)',
+  panel: 'light-dark(#ffffff, #1a1b1e)',
+  raised: 'light-dark(#ffffff, #232428)',
+  sunk: 'light-dark(#ebebe8, #0a0a0c)',
+  hover: 'light-dark(#ecece9, #26272c)',
+  fg: 'light-dark(#121316, #f2f3f5)',
+  muted: 'light-dark(#4f535a, #a9aeb6)',
+  faint: 'light-dark(#62666d, #92979f)',
+  line: 'light-dark(#dededa, #2c2e33)',
+  line2: 'light-dark(#c9c9c4, #3d4046)',
+  // the edge of a field, switch or checkbox: 3:1 against what it sits on
+  control: 'light-dark(#878a91, #6f747c)',
+  accent: 'light-dark(#0060c7, #5aabff)',
+  accentFg: 'light-dark(#ffffff, #03213f)',
+  accentSoft: 'light-dark(#e3eefc, #102438)',
+  info: 'light-dark(#4743c4, #aaa8ff)',
+  infoSoft: 'light-dark(#e9e8fb, #1d1c38)',
+  ok: 'light-dark(#17733a, #4fd27a)',
+  okSoft: 'light-dark(#e0f3e6, #11291a)',
+  warn: 'light-dark(#8a5000, #ffb84d)',
+  warnSoft: 'light-dark(#fbeed8, #2f2210)',
+  bad: 'light-dark(#b8231a, #ff7066)',
+  badSoft: 'light-dark(#fbe3e1, #351614)',
+  idleSoft: 'light-dark(#ececea, #26272b)',
   // a whole hairline in a tone (a toned panel, badge or tile): the tone mixed into `line`. Vars can't read vars, so
   // these and `veil` repeat the literals above; src/test/architecture.test.ts keeps them in step.
-  okLine: 'light-dark(color-mix(in srgb, #1b7843 40%, #d4d3cc), color-mix(in srgb, #6fcf97 40%, #2a2e35))',
-  warnLine: 'light-dark(color-mix(in srgb, #a35d00 55%, #d4d3cc), color-mix(in srgb, #f2a93b 55%, #2a2e35))',
-  badLine: 'light-dark(color-mix(in srgb, #bf3626 55%, #d4d3cc), color-mix(in srgb, #ff6b57 55%, #2a2e35))',
-  infoLine: 'light-dark(color-mix(in srgb, #2d6394 45%, #d4d3cc), color-mix(in srgb, #8fb3d9 45%, #2a2e35))',
-  // the one panel that asks for the person's click (amber = act, not warn)
-  accentLine: 'light-dark(color-mix(in srgb, #a35d00 55%, #d4d3cc), color-mix(in srgb, #f2a93b 55%, #2a2e35))',
+  okLine: 'light-dark(color-mix(in srgb, #17733a 40%, #dededa), color-mix(in srgb, #4fd27a 40%, #2c2e33))',
+  warnLine: 'light-dark(color-mix(in srgb, #8a5000 55%, #dededa), color-mix(in srgb, #ffb84d 55%, #2c2e33))',
+  badLine: 'light-dark(color-mix(in srgb, #b8231a 55%, #dededa), color-mix(in srgb, #ff7066 55%, #2c2e33))',
+  infoLine: 'light-dark(color-mix(in srgb, #4743c4 45%, #dededa), color-mix(in srgb, #aaa8ff 45%, #2c2e33))',
+  // the one panel that asks for the person's click
+  accentLine: 'light-dark(color-mix(in srgb, #0060c7 55%, #dededa), color-mix(in srgb, #5aabff 55%, #2c2e33))',
   // a backdrop over content that stays readable through it
-  veil: 'light-dark(color-mix(in srgb, #e4e3de 88%, transparent), color-mix(in srgb, #0e1013 88%, transparent))',
+  veil: 'light-dark(color-mix(in srgb, #ebebe8 88%, transparent), color-mix(in srgb, #0a0a0c 88%, transparent))',
   onFill: '#ffffff', // text on a coloured fill
   paper: '#ffffff', // white in dark mode too, so QR codes scan
-  // panels sit on hairlines, not shadows; only things that float (menus, dialogs, toasts) cast one
+  // content sits on hairlines, not shadows; only glass (menus, sheets, toasts) casts one
   shadow: 'none',
   hoverShadow: 'none',
   popShadow:
-    '0 16px 40px light-dark(rgba(20,20,18,.2), rgba(0,0,0,.6)), 0 0 0 1px light-dark(rgba(20,20,18,.08), rgba(255,255,255,.04))',
-  overlay: 'light-dark(rgba(24,24,22,.35), rgba(0,0,0,.6))',
+    '0 16px 40px light-dark(rgba(20,20,18,.18), rgba(0,0,0,.6)), 0 0 0 0.5px light-dark(rgba(20,20,18,.1), rgba(255,255,255,.06))',
+  overlay: 'light-dark(rgba(24,24,22,.3), rgba(0,0,0,.55))',
 });
 
+// series colours, each at least 3:1 on a panel in its theme
 export const chart = stylex.defineVars({
-  c1: '#8fb3d9',
-  c2: '#6fcf97',
-  c3: '#f2a93b',
-  c4: '#b39ddb',
-  c5: '#ff6b57',
-  c6: '#4fb3a9',
-  c7: '#e88fb0',
-  c8: '#8b929c',
+  c1: 'light-dark(#2f6fb0, #8fb3d9)',
+  c2: 'light-dark(#22834a, #6fcf97)',
+  c3: 'light-dark(#a66300, #f2a93b)',
+  c4: 'light-dark(#7357b8, #b39ddb)',
+  c5: 'light-dark(#c4392a, #ff6b57)',
+  c6: 'light-dark(#1f7f77, #4fb3a9)',
+  c7: 'light-dark(#b8467a, #e88fb0)',
+  c8: 'light-dark(#6b717a, #8b929c)',
 });
 
 /** Set per agent with hueTheme() (theme/hues.ts). */
@@ -78,29 +82,32 @@ export const space = stylex.defineVars({
   giant: '32px',
 });
 
+const PHONE = '@media (max-width: 899.98px)';
+
+/** Desktop is dense; a phone reads at iOS sizes. */
 export const text = stylex.defineVars({
-  xxs: '11px',
-  xs: '12px',
-  sm: '12.5px',
-  md: '13px',
-  base: '13.5px',
-  body: '14px',
-  lg: '16px',
-  xl: '19px',
-  xxl: '24px',
-  display: '30px',
+  xxs: { default: '12px', [PHONE]: '12px' },
+  xs: { default: '12px', [PHONE]: '13px' },
+  sm: { default: '13px', [PHONE]: '14px' },
+  md: { default: '13px', [PHONE]: '15px' },
+  base: { default: '14px', [PHONE]: '15px' },
+  body: { default: '14px', [PHONE]: '16px' },
+  lg: { default: '16px', [PHONE]: '17px' },
+  xl: { default: '19px', [PHONE]: '20px' },
+  xxl: { default: '24px', [PHONE]: '24px' },
+  display: { default: '30px', [PHONE]: '34px' },
   hero: '38px',
 });
 
-/** Nearly square: an instrument, not a toy. */
+/** Content is rounded like the glass around it; pills are capsules. */
 export const radius = stylex.defineVars({
-  xs: '2px',
-  sm: '2px',
-  md: '3px',
-  lg: '4px',
-  xl: '4px',
-  xxl: '6px',
-  pill: '3px',
+  xs: '4px',
+  sm: '6px',
+  md: '8px',
+  lg: '10px',
+  xl: '14px',
+  xxl: '20px',
+  pill: '999px',
 });
 
 export const motion = stylex.defineConsts({
@@ -108,15 +115,20 @@ export const motion = stylex.defineConsts({
   still: '@media (prefers-reduced-motion: reduce)',
 });
 
+// `nav` is the liquid-glass-ui kit's phone: below 900px the sidebar gives way to the phone's bar
 export const media = stylex.defineConsts({
-  nav: '@media (max-width: 900px)',
+  nav: '@media (max-width: 899.98px)',
+  wide: '@media (min-width: 900px)',
   narrow: '@media (max-width: 760px)',
   table: '@media (max-width: 720px)',
   phone: '@media (max-width: 640px)',
+  coarse: '@media (pointer: coarse)',
 });
 
+// the system's own faces (SF Pro on Apple devices): nothing to download
 export const font = stylex.defineVars({
-  sans: '"IBM Plex Sans", ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif',
-  display: '"IBM Plex Sans Condensed", "IBM Plex Sans", ui-sans-serif, sans-serif',
-  mono: '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  sans: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, system-ui, sans-serif',
+  display:
+    '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Inter, Roboto, system-ui, sans-serif',
+  mono: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace',
 });

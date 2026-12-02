@@ -1,96 +1,19 @@
-import * as stylex from '@stylexjs/stylex';
 import {
-  AlertDialog,
-  AlertDialogBackdrop,
-  AlertDialogClose,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-} from '@ui-sdk/react/alert-dialog';
-import { Dialog as Root, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from '@ui-sdk/react/dialog';
-import { Drawer, DrawerBackdrop, DrawerContent } from '@ui-sdk/react/drawer';
-import type { ReactNode } from 'react';
-import { colors, font, motion, radius, space, text } from '../theme/tokens.stylex';
-import { look } from './Button';
+  ConfirmDialog as KitConfirm,
+  Dialog as Root,
+  DialogActions as KitActions,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  Sheet as KitSheet,
+  SheetContent,
+  SheetTitle,
+} from 'liquid-glass-ui-sdk';
+import { useEffect, type ReactNode } from 'react';
 
-const fading = ':is([data-starting-style], [data-ending-style])';
+const WIDE = { width: 'min(1000px, calc(100vw - 32px))' };
 
-const styles = stylex.create({
-  backdrop: {
-    position: 'fixed',
-    inset: 0,
-    backgroundColor: colors.overlay,
-    transitionProperty: 'opacity',
-    transitionDuration: '160ms',
-    opacity: { default: 1, [fading]: 0 },
-  },
-  // popups sit in the browser's top layer, so no z-index; inset + auto margins centre it
-  popup: {
-    position: 'fixed',
-    inset: 0,
-    margin: 'auto',
-    height: 'fit-content',
-    width: 'min(560px, calc(100vw - 32px))',
-    maxHeight: 'calc(100dvh - 48px)',
-    overflow: 'auto',
-    backgroundColor: colors.panel,
-    color: colors.fg,
-    borderRadius: radius.xxl,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line2,
-    boxShadow: colors.popShadow,
-    padding: space.xxxl,
-    display: 'grid',
-    gap: space.xl,
-    outline: 'none',
-    transitionProperty: 'opacity, transform',
-    transitionDuration: '160ms',
-    transitionTimingFunction: motion.settle,
-    opacity: { default: 1, [fading]: 0 },
-    transform: { default: 'none', [fading]: 'scale(.97)' },
-  },
-  wide: { width: 'min(1000px, calc(100vw - 32px))' },
-  title: { margin: 0, fontFamily: font.display, fontSize: text.xl, fontWeight: 600, letterSpacing: '-.01em' },
-  text: { margin: 0, color: colors.muted, fontSize: text.base },
-  actions: { display: 'flex', justifyContent: 'flex-end', gap: space.sm, flexWrap: 'wrap', alignItems: 'center' },
-  // the drawer slides the sheet and fades the backdrop itself: no translate or opacity here
-  sheetBackdrop: { position: 'fixed', inset: 0, backgroundColor: colors.overlay },
-  sheet: {
-    display: 'flex',
-    flexDirection: 'column',
-    width: '100%',
-    maxHeight: '82dvh',
-    paddingBlockStart: space.sm,
-    borderStartStartRadius: radius.xxl,
-    borderStartEndRadius: radius.xxl,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderStyle: 'solid',
-    borderColor: colors.line2,
-    backgroundColor: colors.panel,
-    color: colors.fg,
-    boxShadow: colors.popShadow,
-    outline: 'none',
-  },
-  grabber: {
-    flexShrink: 0,
-    width: 36,
-    height: 4,
-    borderRadius: radius.xs,
-    backgroundColor: colors.line2,
-    marginInline: 'auto',
-    marginBlockEnd: space.md,
-  },
-  sheetBody: {
-    minHeight: 0,
-    flexGrow: 1,
-    overflowY: 'auto',
-    paddingBlockEnd: `max(${space.xxl}, env(safe-area-inset-bottom))`,
-    paddingInline: space.lg,
-  },
-});
-
+/** A centred glass dialog; `wide` for a document (a review) rather than a form. */
 export function Dialog({
   open,
   onClose,
@@ -113,40 +36,41 @@ export function Dialog({
         if (!o) onClose();
       }}
     >
-      <DialogBackdrop {...stylex.props(styles.backdrop)} />
-      <DialogContent {...stylex.props(styles.popup, wide && styles.wide)}>
-        <DialogTitle {...stylex.props(styles.title)}>{title}</DialogTitle>
-        {text && <DialogDescription {...stylex.props(styles.text)}>{text}</DialogDescription>}
+      <DialogContent style={wide ? WIDE : undefined}>
+        <DialogTitle>{title}</DialogTitle>
+        {text && <DialogDescription>{text}</DialogDescription>}
         {children}
       </DialogContent>
     </Root>
   );
 }
 
-export function ConfirmDialog({ text, onAnswer }: { text: string | null; onAnswer: (ok: boolean) => void }) {
-  return (
-    <AlertDialog
-      open={text !== null}
-      onOpenChange={(o, details) => {
-        if (!o) onAnswer(details.returnValue === 'confirm');
-      }}
-    >
-      <AlertDialogBackdrop {...stylex.props(styles.backdrop)} />
-      <AlertDialogContent {...stylex.props(styles.popup)}>
-        <AlertDialogTitle {...stylex.props(styles.title)}>Are you sure?</AlertDialogTitle>
-        <AlertDialogDescription {...stylex.props(styles.text)}>{text}</AlertDialogDescription>
-        <DialogActions>
-          <AlertDialogClose {...look({ label: 'Cancel' })}>Cancel</AlertDialogClose>
-          <AlertDialogClose {...look({ label: 'Continue', variant: 'primary' })} value="confirm" data-agent-confirm={text ?? ''}>
-            Continue
-          </AlertDialogClose>
-        </DialogActions>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
+// The kit's ConfirmDialog (v0.2.0) can't yet mark its confirm button for the agent bridge, so it is marked here once
+// the dialog shows: a step on it then needs a person. Goes when the kit takes `confirmProps` (v0.2.1).
+function useMarkConfirm(text: string | null) {
+  useEffect(() => {
+    if (text === null) return;
+    let frame = 0;
+    const mark = () => {
+      const buttons = document.querySelectorAll<HTMLElement>('[role="alertdialog"] button');
+      const confirm = buttons[buttons.length - 1];
+      if (confirm) confirm.dataset.agentConfirm = text;
+      else frame = requestAnimationFrame(mark);
+    };
+    mark();
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [text]);
 }
 
-/** A modal sheet from the bottom edge (focus trap, Esc, outside press, swipe down): the phone menu. */
+/** Asks before an action: focus starts on Cancel, and only a person can confirm. */
+export function ConfirmDialog({ text, onAnswer }: { text: string | null; onAnswer: (ok: boolean) => void }) {
+  useMarkConfirm(text);
+  return <KitConfirm open={text !== null} title="Are you sure?" text={text} onAnswer={onAnswer} />;
+}
+
+/** A glass sheet from the bottom edge (focus trap, Esc, outside press, swipe down), titled by `label`. */
 export function Sheet({
   open,
   onOpenChange,
@@ -159,14 +83,14 @@ export function Sheet({
   children: ReactNode;
 }) {
   return (
-    <Drawer open={open} onOpenChange={onOpenChange} side="bottom">
-      <DrawerBackdrop {...stylex.props(styles.sheetBackdrop)} />
-      <DrawerContent {...stylex.props(styles.sheet)} aria-label={label}>
-        <div {...stylex.props(styles.grabber)} aria-hidden />
-        <div {...stylex.props(styles.sheetBody)}>{children}</div>
-      </DrawerContent>
-    </Drawer>
+    // a form: open at full height, so its buttons are in reach
+    <KitSheet open={open} onOpenChange={onOpenChange} snapPoints={[1]}>
+      <SheetContent>
+        <SheetTitle>{label}</SheetTitle>
+        {children}
+      </SheetContent>
+    </KitSheet>
   );
 }
 
-export const DialogActions = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.actions)}>{children}</div>;
+export const DialogActions = KitActions;

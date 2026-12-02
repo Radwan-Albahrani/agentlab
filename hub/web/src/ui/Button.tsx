@@ -1,85 +1,30 @@
 import * as stylex from '@stylexjs/stylex';
 import { Button as ButtonRoot } from '@ui-sdk/react/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
-import type { ComponentProps, ReactNode } from 'react';
+import { buttonLook, pressRef, Tooltip, usePressRef, type ButtonVariant } from 'liquid-glass-ui-sdk';
+import { cloneElement, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { colors, radius, space, text } from '../theme/tokens.stylex';
+import { colors, media } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
 
+/** The hub's four kinds, drawn as the kit's buttons: default (grey), primary (filled), quiet (text) and danger. */
 export type Variant = 'default' | 'primary' | 'quiet' | 'danger';
 
-const fading = ':is([data-starting-style], [data-ending-style])';
-// a busy button is disabled too; it shows as busy, not unavailable
-const pending = ':is([data-pending], [aria-busy="true"])';
-const off = ':is([data-disabled]:not([aria-busy="true"]))';
+const KIT: Record<Variant, ButtonVariant> = { default: 'tinted', primary: 'filled', quiet: 'plain', danger: 'tinted' };
 
 const styles = stylex.create({
-  btn: {
-    appearance: 'none',
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: { default: colors.line2, ':hover': colors.faint },
-    backgroundColor: { default: colors.raised, ':hover': colors.hover },
+  // the kit's tinted button in grey: a control that acts, not the one this page asks for
+  default: {
+    backgroundColor: { default: colors.idleSoft, ':hover': colors.hover },
     color: colors.fg,
-    borderRadius: radius.md,
-    paddingBlock: space.xs,
-    paddingInline: space.lg,
-    minHeight: 32,
-    fontSize: text.md,
-    fontWeight: 500,
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.sm,
-    cursor: { default: 'pointer', [pending]: 'default', [off]: 'not-allowed' },
-    whiteSpace: 'nowrap',
-    lineHeight: 1.3,
-    transitionProperty: 'background-color, border-color, opacity',
-    transitionDuration: '120ms',
-    opacity: { default: 1, ':active': 0.85, [pending]: 0.55, [off]: 0.45 },
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: 2,
   },
-  primary: {
-    backgroundColor: { default: colors.accent, ':hover': `color-mix(in srgb, ${colors.accent} 88%, ${colors.fg})` },
-    borderColor: { default: colors.accent, ':hover': colors.accent },
-    color: colors.accentFg,
-    fontWeight: 600,
-  },
-  quiet: {
-    borderColor: { default: 'transparent', ':hover': 'transparent' },
-    backgroundColor: { default: 'transparent', ':hover': colors.hover },
-    color: { default: colors.muted, ':hover': colors.fg },
-  },
-  danger: {
-    color: colors.bad,
-    backgroundColor: { default: 'transparent', ':hover': colors.badSoft },
-    borderColor: { default: 'transparent', ':hover': colors.badLine },
-  },
-  default: {},
-  sm: { paddingBlock: space.xxs, paddingInline: space.md, minHeight: 28, fontSize: text.sm, borderRadius: radius.sm },
-  iconOnly: { paddingBlock: space.xxs, paddingInline: space.xs, justifyContent: 'center', minWidth: 28 },
-  tip: {
-    margin: 0,
-    maxWidth: 'min(320px, calc(100vw - 32px))',
-    paddingBlock: space.xxs,
-    paddingInline: space.sm,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line2,
-    backgroundColor: colors.raised,
-    color: colors.fg,
-    boxShadow: colors.popShadow,
-    fontSize: text.sm,
-    fontWeight: 500,
-    lineHeight: 1.35,
-    pointerEvents: 'none',
-    transformOrigin: 'var(--transform-origin)',
-    transitionProperty: 'opacity, transform',
-    transitionDuration: { default: '120ms', ':is([data-instant])': '0s' },
-    opacity: { default: 1, [fading]: 0 },
-    transform: { default: 'none', [fading]: 'scale(.97)' },
-  },
+  primary: {},
+  quiet: { color: { default: colors.muted, ':hover': colors.fg } },
+  danger: { backgroundColor: { default: colors.badSoft, ':hover': colors.badSoft }, color: colors.bad },
+  // a thumb's target where a finger is the pointer
+  sm: { minHeight: { default: null, [media.coarse]: 40 } },
+  iconOnly: { paddingInline: 0, aspectRatio: '1', minWidth: { default: null, [media.coarse]: 40 } },
+  // a busy button is disabled too; it shows as busy, not unavailable
+  busy: { cursor: 'progress' },
 });
 
 export interface ButtonLook {
@@ -90,9 +35,15 @@ export interface ButtonLook {
   iconOnly?: boolean; // the label becomes the tooltip
 }
 
-export const look = ({ variant = 'default', small, iconOnly }: ButtonLook) =>
-  stylex.props(styles.btn, styles[variant], small && styles.sm, iconOnly && styles.iconOnly);
+/** The kit's button look for a UI SDK part that isn't a Button (a menu, dialog or collapsible trigger). */
+export const look = ({ variant = 'default', small, iconOnly }: ButtonLook, busy?: boolean) =>
+  buttonLook({
+    variant: KIT[variant],
+    size: small ? 'sm' : 'md',
+    extra: [styles[variant], small && styles.sm, iconOnly && styles.iconOnly, busy && styles.busy],
+  });
 
+// none of the four is glass, so the kit's ButtonFace would add nothing
 const inner = ({ icon, label, iconOnly, small }: ButtonLook) => (
   <>
     {icon && <Icon name={icon} size={small ? 16 : 17} />}
@@ -111,27 +62,25 @@ export function Hint({
 }: {
   tip: string;
   names: boolean;
-  render: ComponentProps<typeof TooltipTrigger>['render'];
-  children: ReactNode;
+  render: ReactElement;
+  children?: ReactNode;
 }) {
+  // the control it names or describes is what an agent finds; the tip would only repeat its name
   return (
-    <Tooltip type={names ? 'label' : 'description'}>
-      <TooltipTrigger render={render}>{children}</TooltipTrigger>
-      {/* the control it names or describes is what an agent finds; the tip would only repeat its name */}
-      <TooltipContent sideOffset={6} data-agent-hidden {...stylex.props(styles.tip)}>
-        {tip}
-      </TooltipContent>
+    <Tooltip type={names ? 'label' : 'description'} tip={<span data-agent-hidden>{tip}</span>}>
+      {children === undefined ? render : cloneElement(render, undefined, children)}
     </Tooltip>
   );
 }
 
-function WithTip({ tip, names, props, children }: { tip?: string; names: boolean; props: RootProps; children: ReactNode }) {
-  if (!tip) return <ButtonRoot {...props}>{children}</ButtonRoot>;
-  return (
-    <Hint tip={tip} names={names} render={<ButtonRoot {...props} />}>
+function Pressed({ tip, names, props, children }: { tip?: string; names: boolean; props: RootProps; children: ReactNode }) {
+  const ref = usePressRef<HTMLButtonElement>(pressRef);
+  const root = (
+    <ButtonRoot {...props} ref={ref}>
       {children}
-    </Hint>
+    </ButtonRoot>
   );
+  return tip ? <Hint tip={tip} names={names} render={root} /> : root;
 }
 
 const external = (href: string) => /^(https?:|t3code:|slack:)/.test(href);
@@ -146,13 +95,13 @@ export function LinkButton({ to, ...l }: ButtonLook & { to: string }) {
       )
     : (props) => <Link {...props} to={to} />;
   return (
-    <WithTip
+    <Pressed
       tip={l.iconOnly ? l.label : undefined}
       names
       props={{ ...look(l), render: link, 'aria-label': l.iconOnly ? l.label : undefined }}
     >
       {inner(l)}
-    </WithTip>
+    </Pressed>
   );
 }
 
@@ -172,11 +121,11 @@ export function Button({
 }) {
   const tip = hint ?? (l.iconOnly ? l.label : undefined);
   return (
-    <WithTip
+    <Pressed
       tip={tip}
       names={!hint}
       props={{
-        ...look(l),
+        ...look(l, busy),
         type,
         // a returned promise keeps the button pending, so it can't run twice
         onClick,
@@ -188,7 +137,7 @@ export function Button({
       }}
     >
       {inner(l)}
-    </WithTip>
+    </Pressed>
   );
 }
 

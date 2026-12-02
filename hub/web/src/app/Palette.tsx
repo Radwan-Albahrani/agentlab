@@ -1,32 +1,13 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useNowBoard } from '../api/queries';
 import { useScheme } from '../theme/mode';
-import { CommandPalette, type CommandEntry } from '../ui/Command';
 import { Icon } from '../ui/Icon';
+import { Search, type SearchEntry } from '../ui/Search';
 import { Badge } from '../ui/status';
 import type { Menu } from './menu';
 
-// open/closed lives outside React so the sidebar, the phone bar and the shortcut all reach it
-let open = false;
-const listeners = new Set<() => void>();
-const set = (v: boolean) => {
-  open = v;
-  listeners.forEach((l) => {
-    l();
-  });
-};
-export const openPalette = () => {
-  set(true);
-};
-const subscribe = (l: () => void) => {
-  listeners.add(l);
-  return () => {
-    listeners.delete(l);
-  };
-};
-
-interface Command extends CommandEntry {
+interface Command extends SearchEntry {
   run: () => void;
 }
 
@@ -102,15 +83,15 @@ const typing = (e: globalThis.KeyboardEvent) => {
 // "/" belongs to a page's own search box when it has one (ui/inputs SearchInput)
 const pageSearch = () => !!document.querySelector('main input[type="search"]');
 
-/** Ctrl/⌘+K (or / when not typing) opens a search over every page, agent and action. */
-export function Palette({ menu }: { menu: Menu }) {
-  const shown = useSyncExternalStore(subscribe, () => open);
+/** Search over every page, agent and action; Ctrl/⌘+K (or / when not typing) puts the cursor in it. */
+export function SiteSearch({ menu, phone }: { menu: Menu; phone: boolean }) {
   const commands = useCommands(menu);
+  const [focusOn, setFocusOn] = useState(0);
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing(e) && !open && !pageSearch())) {
+      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing(e) && !pageSearch())) {
         e.preventDefault();
-        set(!open);
+        setFocusOn((n) => n + 1);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -119,17 +100,14 @@ export function Palette({ menu }: { menu: Menu }) {
     };
   }, []);
   return (
-    <CommandPalette
-      open={shown}
-      onOpenChange={set}
-      label="Search"
-      placeholder="Search pages, agents, chats…"
+    <Search
       entries={commands}
       rank={rank}
       onRun={(c) => {
-        set(false);
         c.run();
       }}
+      phone={phone}
+      focusOn={focusOn}
     />
   );
 }
