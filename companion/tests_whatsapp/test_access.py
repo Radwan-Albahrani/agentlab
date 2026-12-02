@@ -74,6 +74,19 @@ def test_nothing_else_of_theirs_is_a_call(gowa, agent):
     assert not agent.started and not gowa.sends() and not wa._logs and not wa._meta['guests']
 
 
+@pytest.mark.usefixtures('allowed')
+def test_only_their_reply_to_its_message_follows_up_without_the_trigger(gowa, agent):
+    theirs('/leafy when is the invoice due?')
+    _, task = only_task()
+    sent = next(e['id'] for e in wa._logs[FRIEND] if e['me'])  # its 'Thinking…'
+    theirs('and the one from March?')  # plain: nothing, even while their task runs
+    theirs('the March one', replied_to_id='SOMEONE_ELSES')  # a reply, but not to it
+    assert not agent.sent and len(agent.started) == 1
+    theirs('and the one from March?', replied_to_id=sent)
+    assert len(agent.started) == 1 and 'and the one from March?' in agent.sent[-1][1]
+    assert len(state.state['tasks']) == 1 and machine.running(task)
+
+
 def test_without_access_their_trigger_is_dropped_unanswered(gowa, agent):
     theirs('/leafy do my homework')
     theirs('/leafy hi', chat=STRANGER, sender=STRANGER)

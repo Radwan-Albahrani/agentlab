@@ -31,7 +31,7 @@ def messages(gowa, chat_id=None):
 
 
 def test_self_chat_message_starts_task_and_answers_there(gowa, agent, monkeypatch):
-    p = say('summarise the open invoices')
+    p = say('/leafy summarise the open invoices')
     [(_project, _title, prompt)] = agent.started
     assert 'summarise the open invoices' in prompt and 'a DM with you' in prompt
     k, task = only_task()
@@ -119,6 +119,20 @@ def test_follow_up_by_quoting_companion_message(gowa, agent, monkeypatch):
     say('and the dead letters?', chat=GROUP, replied_to_id=reply_id)
     assert len(agent.started) == 1 and 'and the dead letters?' in agent.sent[-1][1]
     assert len(state.state['tasks']) == 1
+
+
+def test_without_the_trigger_only_a_reply_to_its_message_reaches_it(gowa, agent, monkeypatch):
+    say('+966553809779')  # a note in the self chat
+    assert not agent.started and not gowa.sends() and not state.state['tasks']
+    say('/leafy check the queue', chat=GROUP)
+    _, task = only_task()
+    say('and the dead letters?', chat=GROUP)  # its task runs, but this was not written to it
+    say('see the pinned one', chat=GROUP, replied_to_id='SOMEONE_ELSES')
+    assert not agent.sent and len(agent.started) == 1
+    finish(task, monkeypatch, 'The queue is empty.')
+    answer = next(wid for (c, wid) in wa._ts if c == GROUP and wid in wa._sent)
+    say('and the dead letters?', chat=GROUP, replied_to_id=answer)
+    assert len(agent.started) == 1 and 'and the dead letters?' in agent.sent[-1][1]
 
 
 def test_edit_adding_trigger_calls_once(gowa, agent):
@@ -349,9 +363,9 @@ def test_a_relink_with_another_number_forgets_the_calls(gowa, agent, monkeypatch
 
 
 def test_the_self_chat_by_its_hidden_id_is_the_self_chat(gowa, agent, monkeypatch):
-    say('note to self', chat_lid=OWNER_LID)
+    say('/leafy note to self', chat_lid=OWNER_LID)
     assert wa._meta['owner_lid'] == OWNER_LID
-    say('one more', chat=OWNER_LID)
+    say('/leafy one more', chat=OWNER_LID)
     assert {t['channel'] for t in state.state['tasks'].values()} == {OWNER}
 
 
@@ -407,11 +421,12 @@ def test_the_channel_states_follow_the_link(gowa):
 
 def test_replay_hands_on_only_what_came_after_the_last_message_it_heard(gowa, agent):
     stale = {'id': 'OLD', 'timestamp': '2026-12-02T05:00:00Z', 'is_from_me': True, 'content': 'an old note'}
-    missed = {'id': 'NEW', 'timestamp': '2099-12-02T05:00:00Z', 'is_from_me': True, 'content': 'do this'}
-    gowa.history[OWNER] = [stale, missed]
+    missed = {'id': 'NEW', 'timestamp': '2099-12-02T05:00:00Z', 'is_from_me': True, 'content': '/leafy do this'}
+    note = {'id': 'NOTE', 'timestamp': '2099-12-02T05:00:01Z', 'is_from_me': True, 'content': 'just a note'}
+    gowa.history[OWNER] = [stale, missed, note]
     wa.replay(OWNER)
     assert not agent.started  # never heard a message: nothing can have been missed
-    say('first', timestamp='2026-12-02T05:01:00Z')
+    say('/leafy first', timestamp='2026-12-02T05:01:00Z')
     wa.replay(OWNER)
     assert [t for _p, t, _m in agent.started] == ['first', 'do this']
 

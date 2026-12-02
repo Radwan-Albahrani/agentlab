@@ -4,8 +4,9 @@ out.
 
 The rule this module owns: the account is the owner's, so what it writes reads as theirs.
 - Calls are the owner's own messages (is_from_me), and in a 1:1 chat with someone the owner gave access to (the
-  `access` setting: the owner's "/leafy /allow" in that chat, or the hub), that person's messages starting with the
-  trigger word; never in a group. Nobody else's message reaches routing, gets an answer or even a refusal (a refusal
+  `access` setting: the owner's "/leafy /allow" in that chat, or the hub), that person's messages; never theirs in a
+  group. Either way only a message starting with the trigger word, or a WhatsApp reply to one of its own messages in
+  that chat; anything else, the owner's notes in their self chat too, is not for it. Nobody else's message reaches routing, gets an answer or even a refusal (a refusal
   would be the owner's account writing to a stranger).
 - It writes only in the owner's self chat ("Message yourself"), or in a chat where the owner called it within
   CALL_WINDOW: by starting a message with the trigger word (/leafy), or by quoting one of its messages; or in the 1:1
@@ -705,9 +706,9 @@ def _caption_of(p: Json) -> str:
 
 
 def _on_message(p: Json, at: float | None = None) -> Callable[[], None] | None:
-    """A message -> the job handing it on, only when it is a call: the owner's own (is_from_me), in a person's or a
-    group's chat, not one it sent, and in the self chat, starting with the trigger, or quoting one of its messages; or
-    a guest's (_guest_call). The owner's /allow and /deny in a 1:1 chat are done here and are no call. Anything else is
+    """A message -> the job handing it on, only when it is a call: the owner's own (is_from_me), in any chat (the self
+    chat too), not one it sent, starting with the trigger or replying to one of its messages (_quotes_it); or a
+    guest's (_guest_call). The owner's /allow and /deny in a 1:1 chat are done here and are no call. Anything else is
     dropped here, unrecorded. at: when it was written (a replay's; else now)."""
     if p.get('is_from_me') is not True:
         return _guest_call(p, at)
@@ -728,14 +729,19 @@ def _on_message(p: Json, at: float | None = None) -> Callable[[], None] | None:
         with _lock:
             _remember(_seen, wid)
         return (lambda: _command(chat_, command[1].lower(), wid)) if _person_chat(chat_) or own else None
-    follow = bool(quoted) and quoted in _sent and (chat_, quoted) in _ts
-    if not (own or trigger or follow):
+    if not (trigger or _quotes_it(chat_, quoted)):  # the self chat too: the owner's notes there are no call
         return None
     if p.get('from_name'):
         with _lock:
             _meta['names'][str(_meta['owner'])] = str(p['from_name'])
-    msg = _record(chat_, wid, quoted, raw, _files_of(p, chat_, wid), own, trigger or follow, at=at)
+    msg = _record(chat_, wid, quoted, raw, _files_of(p, chat_, wid), own, True, at=at)
     return lambda: _deliver(msg)
+
+
+def _quotes_it(chat_: str, quoted: str) -> bool:
+    """A WhatsApp reply to one of its own messages in this chat (an answer, status or question): a follow-up of that
+    message's task, trigger or not."""
+    return bool(quoted) and quoted in _sent and (chat_, quoted) in _ts
 
 
 def _person_chat(chat_: str) -> bool:
@@ -745,7 +751,7 @@ def _person_chat(chat_: str) -> bool:
 
 def _guest_call(p: Json, at: float | None = None) -> Callable[[], None] | None:
     """Someone else's message is a call only in their 1:1 chat with the owner, from them, while they have access, and
-    starting with the trigger word; then it runs as their request (routing: has_access). Never in a group. at: when
+    starting with the trigger word or replying to one of its messages there; then it runs as their request (routing: has_access). Never in a group. at: when
     they called (a replay's; else now), the start of their chat's CALL_WINDOW."""
     chat_, wid = str(p.get('chat_id') or ''), str(p.get('id') or '')
     if not _meta['owner'] or not wid or not _person_chat(chat_) or p.get('chat_lid') in _self_chats():
@@ -754,7 +760,9 @@ def _guest_call(p: Json, at: float | None = None) -> Callable[[], None] | None:
     sender = {c for c in (_bare(str(p.get('from') or '')), str(p.get('from_lid') or '')) if c}
     who = next((c for c in sorted(them) if c in sender and has_access(c) and c not in _self_chats()), '')
     raw = str(p.get('body') or '') or _caption_of(p)
-    if not who or not _triggered(raw) or wid in _seen or wid in _sent or raw.startswith(fmt.signature(NAME)):
+    quoted = str(p.get('replied_to_id') or '')
+    called = _triggered(raw) or _quotes_it(chat_, quoted)
+    if not who or not called or wid in _seen or wid in _sent or raw.startswith(fmt.signature(NAME)):
         return None
     with _lock:
         # GOWA's sender_display_name is the name the owner saved for them, else their own (from_name)
@@ -764,7 +772,7 @@ def _guest_call(p: Json, at: float | None = None) -> Callable[[], None] | None:
         last = float((_meta['guests'].get(chat_) or {}).get('at') or 0)
         _meta['guests'][chat_] = {'who': who, 'at': max(last, time.time() if at is None else at)}
         _dirty.add('meta')
-    msg = _record(chat_, wid, '', raw, _files_of(p, chat_, wid), False, True, who, at)
+    msg = _record(chat_, wid, quoted, raw, _files_of(p, chat_, wid), False, True, who, at)
     return lambda: _deliver(msg)
 
 
