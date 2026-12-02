@@ -75,22 +75,28 @@ export function ConfirmDialog({ ask, onAnswer }: { ask: Confirm | null; onAnswer
   );
 }
 
-/** A glass sheet from the bottom edge (focus trap, Esc, outside press, swipe down), titled by `label`. */
+// a side panel: the whole height, beside the page rather than over its middle
+const SIDE = { width: 'min(480px, calc(100vw - 32px))', height: 'calc(100dvh - 16px)', margin: 8 };
+
+/** A glass sheet from the bottom edge (focus trap, Esc, outside press, swipe down), titled by `label`; `side` makes it
+ * a panel from the right edge instead (a desktop's detail beside its list). */
 export function Sheet({
   open,
   onOpenChange,
   label,
+  side,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;
+  side?: boolean;
   children: ReactNode;
 }) {
   return (
     // a form: open at full height, so its buttons are in reach
-    <KitSheet open={open} onOpenChange={onOpenChange} snapPoints={[1]}>
-      <SheetContent>
+    <KitSheet open={open} onOpenChange={onOpenChange} snapPoints={[1]} side={side ? 'right' : undefined}>
+      <SheetContent style={side ? SIDE : undefined}>
         <SheetTitle>{label}</SheetTitle>
         {children}
       </SheetContent>

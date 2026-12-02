@@ -130,6 +130,7 @@ export function TextArea({
   editor,
   prose,
   onKeyDown,
+  onBlur,
   areaRef,
   label,
   look,
@@ -145,6 +146,7 @@ export function TextArea({
   editor?: boolean;
   prose?: boolean;
   onKeyDown?: React.KeyboardEventHandler<HTMLTextAreaElement>;
+  onBlur?: () => void; // e.g. save a field edited in place
   areaRef?: React.Ref<HTMLTextAreaElement>;
 }) {
   return (
@@ -155,6 +157,7 @@ export function TextArea({
       readOnly={readOnly}
       onValueChange={(v) => onChange?.(v)}
       onKeyDown={onKeyDown}
+      onBlur={onBlur}
       placeholder={placeholder}
       spellCheck={spellCheck ?? !!prose}
       autoComplete="off"

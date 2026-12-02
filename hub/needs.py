@@ -272,6 +272,17 @@ def _accounts(summaries: dict[str, Any]) -> Iterator[Need]:
             yield _item(f'profile.{name}', 'info', 'github', f'{name} is not signed in to GitHub', why, open_accounts)
 
 
+def _docket(summaries: dict[str, Any]) -> Iterator[Need]:
+    """Docket cards that wait on their owner (a plan, a merge, a start, a question): the owner's alone."""
+    for name, s in summaries.items():
+        n = ((s or {}).get('docket') or {}).get('waits_on_you') or 0
+        if n:
+            why = 'A plan, a merge, a card to start or a question from the agent.'
+            title = f'{name}: {n} Docket card{"s" if n != 1 else ""} wait{"" if n != 1 else "s"} on you'
+            open_docket = link('Open Docket', f'/agents/{name}/docket', 'arrow')
+            yield _item(f'own.{name}', 'warn', 'alert', title, why, [open_docket], count=n, to=open_docket['href'])
+
+
 def _t3_updates(summaries: dict[str, Any]) -> Iterator[Need]:
     for name, s in summaries.items():
         w = (s or {}).get('t3Update')
@@ -298,6 +309,7 @@ def needs(summaries: dict[str, Any], comps: list[Companion], chats: Asking) -> l
         *_containers(),
         *_accounts(summaries),
         *_t3_updates(summaries),
+        *_docket(summaries),
     ]
     return sorted((i for about, i in items if scope.shown(about)), key=lambda i: TONE_ORDER[i['tone']])
 

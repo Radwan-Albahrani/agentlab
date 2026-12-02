@@ -1303,6 +1303,7 @@ test('every button and link sits fully inside the screen and its card', async ({
 });
 
 test('phone and tablet: every button and link sits fully inside the screen and its card @phone', async ({ page }) => {
+  test.slow(); // every screen at four widths: about a minute on a loaded machine, the default timeout
   await guard(page);
   // 320: the width WCAG's reflow (1.4.10) is defined at
   for (const width of [320, 360, 390, 768]) {

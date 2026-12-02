@@ -24,6 +24,7 @@ const Agents = page(() => import('./screens/Agents'), 'Agents');
 const Agent = page(() => import('./screens/Agent'), 'Agent');
 const Accounts = page(() => import('./screens/accounts'), 'Accounts');
 const Onboarding = page(() => import('./screens/accounts/Onboarding'), 'Onboarding');
+const Docket = page(() => import('./screens/docket'), 'Docket');
 const Companion = page(() => import('./screens/companion'), 'Companion');
 const Companions = page(() => import('./screens/Sections'), 'Companions');
 const System = page(() => import('./screens/Sections'), 'System');
@@ -48,6 +49,7 @@ export function App() {
           <Route path="/agents/:name" element={<Agent />} />
           <Route path="/agents/:name/accounts" element={<Accounts />} />
           <Route path="/agents/:name/onboarding" element={<Onboarding />} />
+          <Route path="/agents/:name/docket/*" element={<Docket />} />
           <Route path="/agents/:profile/:name" element={<Companion />} />
           <Route path="/agents/:profile/:name/*" element={<Companion />} />
         </Route>

@@ -958,3 +958,120 @@ export interface Found {
   hint: string;
   to: string;
 }
+
+/** Docket, an agent's kanban board (GET /api/agents/<id>/docket, its owner's alone; image/accounts/docketapi.py). */
+export type DocketColumnId = 'backlog' | 'ready' | 'working' | 'review' | 'done';
+export type DocketStage =
+  | ''
+  | 'queued'
+  | 'planning'
+  | 'plan_ok'
+  | 'working'
+  | 'pr_open'
+  | 'reviewing'
+  | 'fixing'
+  | 'merge_ok'
+  | 'merging'
+  | 'merged'
+  | 'blocked'
+  | 'stopped'
+  | 'failed';
+export type DocketWaits = '' | 'you' | 'someone' | 'stuck';
+
+export interface DocketAsk {
+  kind: 'plan' | 'merge' | 'start' | 'stop' | 'project';
+  text: string;
+  at: number;
+  yes: string;
+  no: string;
+  merge_at: number; // > now while a merge OK can still be taken back
+}
+
+export interface DocketCard {
+  id: string;
+  title: string;
+  body: string;
+  column: DocketColumnId;
+  position: number;
+  priority: 0 | 1 | 2 | 3 | 4; // Linear's: 0 none, 1 urgent … 4 low
+  labels: string[];
+  project: string;
+  agent: boolean; // assigned to the agent
+  author: string; // '' : the owner
+  author_owner: boolean;
+  origin: 'hub' | 'linear' | 'agent';
+  stage: DocketStage;
+  ask: DocketAsk | null;
+  note: string;
+  risk: '' | 'low' | 'normal' | 'high';
+  reasons: string[];
+  plan: { text: string; done: boolean }[];
+  thread: string;
+  thread_link: string;
+  branch: string;
+  pr: string;
+  pr_url: string;
+  verdict: '' | 'approve' | 'changes';
+  rounds: number;
+  ci: '' | 'passing' | 'failing' | 'running';
+  live: number;
+  linear_key: string;
+  linear_url: string;
+  created: number;
+  updated: number;
+  entered: number;
+  waits_on: DocketWaits;
+  synced: 'ok' | 'pending' | 'error';
+  sync_note: string;
+}
+
+export interface DocketSettings {
+  pickup: 'auto' | 'ask' | 'off';
+  pickup_all: boolean;
+  wip: number;
+  plans: 'always' | 'risky' | 'never';
+  merge: 'ask' | 'low_risk' | 'never';
+  rounds: number;
+  linear_team: string;
+  linear_label: string; // the effective label
+  linear_comments: boolean;
+}
+
+export interface Docket {
+  agent: string;
+  settings: DocketSettings;
+  linear: {
+    key: boolean;
+    state: 'off' | 'setup' | 'ok' | 'error';
+    note: string;
+    team: string;
+    at: number;
+    teams: { key: string; name: string }[];
+  };
+  columns: { id: DocketColumnId; label: string; done_means: string; count: number; limit: number | null }[];
+  cards: DocketCard[];
+  paused_until: number | null;
+  projects: string[];
+}
+
+export interface DocketLogEntry {
+  at: number;
+  kind: string;
+  by: string;
+  from: string;
+  to: string;
+  detail: string;
+}
+
+export interface DocketCounts {
+  ready: number;
+  working: number;
+  review: number;
+  waits_on_you: number;
+}
+
+export interface DocketReply {
+  ok: boolean;
+  message: string;
+  card?: DocketCard;
+}

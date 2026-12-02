@@ -22,7 +22,7 @@ const COMPANION_PAGE_PARENT: Record<string, { hash: string; label: string }> = {
 };
 
 // an agent's own pages (its sign-ins and first setup) sit under it, not among its companions
-const AGENT_PAGES = new Set(['accounts', 'onboarding']);
+const AGENT_PAGES = new Set(['accounts', 'onboarding', 'docket']);
 
 export function sectionOf(pathname: string): SectionKey {
   if (pathname === '/' || pathname === '/status') return 'needs';

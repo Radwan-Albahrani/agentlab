@@ -22,8 +22,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     [],
   );
   const undoable = useCallback(
-    (msg: string, until: number, undo: () => Promise<string>) => {
-      const left = () => `Goes out in ${Math.max(1, Math.ceil((until - Date.now()) / 1000))} s`;
+    (msg: string, until: number, undo: () => Promise<string>, lead = 'Goes out in') => {
+      const left = () => `${lead} ${Math.max(1, Math.ceil((until - Date.now()) / 1000))} s`;
       let tick = 0;
       const id = toaster(msg, {
         description: left(),

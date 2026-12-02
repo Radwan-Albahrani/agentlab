@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
 
+import fake_docket
+
 Json = dict[str, Any]
 NOW: float | None = None  # the unit tests pin it to fixtures.NOW, so the golden screens never drift by a second
 
@@ -124,6 +126,7 @@ def summary(agent: str) -> Json:
         't3Update': {'installed': '0.1.10', 'running': '0.1.9', 'since': (NOW or time.time()) - 7 * 3600}
         if agent == 'lab'
         else None,
+        **({'docket': fake_docket.board(agent).counts()} if fake_docket.IN_SUMMARY else {}),
     }
 
 
@@ -223,6 +226,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({'devices': DEVICES.get(agent, [])})
         if path == '/api/nudges':
             return self.reply({'nudges': list(NUDGES.get(agent, {}).values())})
+        if path.startswith('/api/docket'):
+            status, out = fake_docket.answer(agent, 'GET', path)
+            return self.reply(out, status)
         return self.reply({'error': 'not found'}, 404)
 
     def body(self) -> Json:
@@ -231,6 +237,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         agent, path = self.split()
         body = self.body()
+        if path.startswith('/api/docket'):
+            status, out = fake_docket.answer(agent, 'POST', path, body)
+            return self.reply(out, status)
         if path == '/api/onboarding/finish':
             ONBOARDED.add(agent)
             return self.reply({'ok': True, 'error': None, **onboarding(agent)})
@@ -269,6 +278,7 @@ def answer_logs(watch: str) -> None:
 
 
 if __name__ == '__main__':
+    fake_docket.IN_SUMMARY = True
     if len(sys.argv) > 2:
         threading.Thread(target=answer_logs, args=(sys.argv[2],), daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0', int(sys.argv[1]) if len(sys.argv) > 1 else 8791), Handler).serve_forever()

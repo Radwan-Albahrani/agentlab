@@ -70,6 +70,31 @@ def _nudges(m: Groups, q: Json, host: str) -> Json:
     return {'nudges': [{**n, 'link': notify.t3.thread_link(m[0], n['thread'])} for n in out.get('nudges') or []]}
 
 
+def _docket_links(agent: str, card: Json) -> Json:
+    """A Docket card with the link that opens its chat in the T3 app."""
+    return {**card, 'thread_link': notify.t3.thread_link(agent, card['thread']) if card.get('thread') else ''}
+
+
+def _docket(m: Groups, q: Json, host: str) -> Json:
+    """The agent's Docket (image/accounts/docket.py): its owner's alone, like the agent's sign-ins."""
+    out = _agent(m[0], '/api/docket')
+    return {**out, 'cards': [_docket_links(m[0], c) for c in out.get('cards') or []]}
+
+
+def _docket_card(m: Groups, q: Json, host: str) -> Json:
+    out = _agent(m[0], f'/api/docket/cards/{m[1]}')
+    if not out.get('card'):
+        raise NotFoundError
+    return {**out, 'card': _docket_links(m[0], out['card'])}
+
+
+def _docket_act(m: Groups, b: Json, host: str) -> Json:
+    out = _agent(m[0], '/api/docket/act', b)
+    if out.get('ok') is False:
+        raise ValueError(out.get('error') or 'That did not work.')
+    return {**out, 'card': _docket_links(m[0], out['card'])} if out.get('card') else out
+
+
 def _agent_page(m: Groups, q: Json, host: str) -> Json:
     return screens.accounts(host, m[0], _agent(m[0], '/api/page'))
 
@@ -181,6 +206,10 @@ GET: list[Route] = [
     (r'/api/agents/([\w-]+)/onboarding', ('profile.{0}', 'own.{0}'), _agent_get('/api/onboarding')),
     (r'/api/agents/([\w-]+)/devices', ('profile.{0}', 'own.{0}', 'agent.pairing'), _agent_get('/api/devices')),
     (r'/api/agents/([\w-]+)/nudges', ('profile.{0}', 'own.{0}'), _nudges),
+    (r'/api/agents/([\w-]+)/docket', ('profile.{0}', 'own.{0}'), _docket),
+    (r'/api/agents/([\w-]+)/docket/cards/([\w-]+)', ('profile.{0}', 'own.{0}'), _docket_card),
+    # an admin sees how much is on someone's Docket, never what
+    (r'/api/agents/([\w-]+)/docket/counts', 'profile.{0}', _agent_get('/api/docket/counts')),
     (r'/api/companions/([\w-]+)', 'companion.{0}', lambda m, q, host: screens.companion(m[0])),
     (
         r'/api/companions/([\w-]+)/secrets',
@@ -262,6 +291,7 @@ POST: list[Route] = [
         ('profile.{0}', 'own.{0}'),
         _agent_post('/api/nudges/now', ('run',), 'Said continue.'),
     ),
+    (r'/api/agents/([\w-]+)/docket/act', ('profile.{0}', 'own.{0}'), _docket_act),
     (
         r'/api/agents/([\w-]+)/devices/revoke',
         ('profile.{0}', 'own.{0}', 'agent.pairing'),

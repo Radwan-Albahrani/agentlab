@@ -10,6 +10,8 @@ import { AgentDot, Badge, CompanionAvatar, Dot } from '../ui/status';
 const styles = stylex.create({
   // one row of the agent and its companions; it scrolls sideways on a phone rather than wrapping
   bar: {
+    // what sits out of flow inside (a dot's hidden word) scrolls with the row instead of widening the page
+    position: 'relative',
     display: 'flex',
     gap: space.xs,
     overflowX: 'auto',
@@ -79,6 +81,12 @@ function AgentNav({ profile }: { profile: string }) {
         <Item to={`/agents/${profile}/accounts`} here={here}>
           <Icon name="key" size={14} />
           Sign-ins
+        </Item>
+      )}
+      {agent?.mine && (
+        <Item to={`/agents/${profile}/docket`} here={here}>
+          <Icon name="board" size={14} />
+          Docket
         </Item>
       )}
       {companions.map((c) => (

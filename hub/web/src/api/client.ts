@@ -88,4 +88,9 @@ export const api = {
   secretVersions: (name: string) => get<{ versions: string[] }>(`/api/secrets/versions?${q({ name })}`),
   notifications: () => get<T.Notifications>('/api/notifications'),
   display: () => get<T.DisplaySettings>('/api/display'),
+  docket: (agent: string) => get<T.Docket>(`/api/agents/${agent}/docket`),
+  docketCard: (agent: string, card: string) =>
+    get<{ card: T.DocketCard; log: T.DocketLogEntry[] }>(`/api/agents/${agent}/docket/cards/${encodeURIComponent(card)}`),
+  docketCounts: (agent: string) => get<T.DocketCounts>(`/api/agents/${agent}/docket/counts`),
+  docketAct: (agent: string, body: Record<string, unknown>) => postFor<T.DocketReply>(`/api/agents/${agent}/docket/act`, body),
 };
