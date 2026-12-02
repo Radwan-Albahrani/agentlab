@@ -1,21 +1,23 @@
-"""Writes what the hub shows (tables.py): heartbeat, task cards, open pull requests."""
+"""Writes what the hub shows (tables.py): heartbeat, each chat app's connection, task cards, open pull requests."""
 
 import copy
 import re
 import threading
 import time
 
-from tables import CardRow, DecisionRow, ItemRow, PollRow, PullRow, TaskStatus
+from tables import CardRow, ChannelData, ChannelState, DecisionRow, ItemRow, PollRow, PullRow, TaskStatus
 
-from . import chat, decisions, ledger, machine, mirror, polls, reviews, t3
+from . import chat, config, decisions, ledger, machine, mirror, polls, reviews, t3
 from .config import COMP, MODES, is_owner, mode
-from .fsm import POLL
+from .fsm import CHANNEL, POLL
 from .shapes import Phase, Task
 from .state import lock, review_of, state
 
 _last = 0.0
 _writing = threading.Lock()
 _mode: str | None = None
+_channel_rows: dict[str, ChannelData] = {}  # each app's connection as the last beat left it
+DOWN_AFTER = 60  # seconds an app may take to connect before it counts as down
 
 STATUS: dict[Phase, TaskStatus] = {  # the hub's coarse status of each phase (machine.PHASES)
     'working': 'working',
@@ -116,6 +118,7 @@ def _publish() -> None:
     """The heartbeat first, on its own (its mtime is the container's healthcheck, so a row that fails to build never
     stops it); then the rows, gathered under the state lock and written outside it."""
     _heartbeat()
+    COMP.channels(_channels(time.time()))
     with lock:
         cards, items, poll_cards, decision_rows, pulls = _gather()
     COMP.tasks(cards)
@@ -146,6 +149,34 @@ def _heartbeat() -> None:
             'agent_up': t3.agent_up(),  # the hub shows whether it reaches the agent's T3 ('agent' is its name)
         }
     )
+
+
+def _channels(now: float) -> list[ChannelData]:
+    """Each chat app's connection, moved through CHANNEL from where it stood on the last beat: the apps it runs, then
+    those waiting for their secrets."""
+    for app in (*chat.APP_IDS, *config.NEEDS_SETUP):
+        row = _channel_rows.get(app) or ChannelData(
+            app=app, state='needs_setup' if app in config.NEEDS_SETUP else 'connecting', detail='', since=now, link=''
+        )
+        want, row['detail'] = _channel_state(app, row, now)
+        if want != row['state']:
+            # a lost connection comes back through connecting (CHANNEL): a later beat moves it on
+            step = want if CHANNEL.can(row['state'], want) else 'connecting'
+            row['state'], row['since'] = CHANNEL.to(row['state'], step), now
+        row['link'] = chat.workspace(app) if app in chat.APP_IDS else ''
+        _channel_rows[app] = row
+    return [_channel_rows[a] for a in (*chat.APP_IDS, *config.NEEDS_SETUP)]
+
+
+def _channel_state(app: str, old: ChannelData, now: float) -> tuple[ChannelState, str]:
+    """Where an app stands now, and why ('' when all is well)."""
+    if app in config.NEEDS_SETUP:
+        return 'needs_setup', ''
+    if chat.connected(app):
+        return ('live', '') if chat.paired(app) else ('pairing', '')
+    why = chat.connection_error(app)
+    was_up = old['state'] in ('live', 'pairing', 'down')
+    return ('down' if was_up or now - old['since'] > DOWN_AFTER else 'connecting'), why
 
 
 def _gather() -> tuple[list[CardRow], list[ItemRow], list[PollRow], list[DecisionRow], list[PullRow]]:

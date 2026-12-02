@@ -6,10 +6,11 @@ from contextlib import contextmanager
 
 import pytest
 from conftest import COMPANION_DIR, ROUTE, set_settings
-from sqlalchemy import func, select
+from sqlalchemy import Column, MetaData, Table, Text, func, insert, select
 
 from bot import config, ledger, machine, projects, prompts, publish, state
-from tables import Decision, Event, Item, Pull, Stored, TaskCard
+from companion import Companion, engine_for
+from tables import ChannelRow, Decision, Event, Item, Pull, Stored, TaskCard
 
 
 def test_save_writes_only_the_task_that_changed():
@@ -358,6 +359,71 @@ def test_heartbeat_refreshes_when_a_card_raises(monkeypatch):
     with pytest.raises(KeyError):
         publish.tick()
     assert os.path.getmtime(path) > 1
+
+
+@pytest.fixture
+def beat(monkeypatch):
+    """Each app's connection as the bot sees it ({app: connected}, the unpaired ones), and a beat that publishes it."""
+    seen = {'connected': {'slack': True}, 'unpaired': set()}
+    monkeypatch.setattr(publish, '_channel_rows', {})
+    monkeypatch.setattr(publish.chat, 'connected', lambda app=None: seen['connected'].get(app, False))
+    monkeypatch.setattr(publish.chat, 'paired', lambda app: app not in seen['unpaired'])
+    monkeypatch.setattr(publish.chat, 'connection_error', lambda app: '' if seen['connected'].get(app) else 'refused')
+
+    def run(at):
+        return {r['app']: (r['state'], r['detail'], r['since']) for r in publish._channels(at)}
+
+    seen['run'] = run
+    return seen
+
+
+def test_each_app_is_live_once_connected_and_paired(beat):
+    publish.now()
+    with config.COMP.session() as s:
+        assert [(r.app, r.state) for r in s.scalars(select(ChannelRow))] == [('slack', 'live')]
+    assert beat['run'](1000.0) == {'slack': ('live', '', publish._channel_rows['slack']['since'])}
+    beat['unpaired'].add('slack')  # as Telegram before the owner pressed Start
+    assert beat['run'](1001.0)['slack'] == ('pairing', '', 1001.0)
+
+
+def test_a_lost_connection_is_down_since_it_went_and_comes_back_through_connecting(beat):
+    beat['run'](1000.0)
+    beat['connected']['slack'] = False
+    assert beat['run'](1005.0)['slack'] == ('down', 'refused', 1005.0)
+    assert beat['run'](1100.0)['slack'] == ('down', 'refused', 1005.0)  # since when, not since the last beat
+    beat['connected']['slack'] = True
+    beat['unpaired'].add('slack')
+    assert beat['run'](1200.0)['slack'][0] == 'connecting'  # down never jumps straight to pairing
+    assert beat['run'](1205.0)['slack'][0] == 'pairing'
+
+
+def test_an_app_that_never_connects_is_down_after_a_minute(beat):
+    beat['connected']['slack'] = False
+    assert beat['run'](1000.0)['slack'][0] == 'connecting'
+    assert beat['run'](1000.0 + publish.DOWN_AFTER + 1)['slack'][0] == 'down'
+
+
+def test_an_app_waiting_for_its_secrets_needs_setup(beat, monkeypatch):
+    monkeypatch.setattr(config, 'NEEDS_SETUP', ('telegram',))
+    rows = beat['run'](1000.0)
+    assert rows == {'slack': ('live', '', 1000.0), 'telegram': ('needs_setup', '', 1000.0)}
+    monkeypatch.setattr(config, 'NEEDS_SETUP', ())
+    assert set(beat['run'](1001.0)) == {'slack'}  # its secrets came with a restart: the table is replaced whole
+
+
+def test_an_older_database_gains_the_channels_table_and_keeps_its_rows(tmp_path):
+    tasks = Table('tasks', MetaData(), Column('id', Text, primary_key=True), Column('title', Text))
+    engine = engine_for(str(tmp_path / 'companion.db'))
+    tasks.create(engine)
+    with engine.begin() as con:
+        con.execute(insert(tasks).values(id='t1', title='Old'))
+    comp = Companion('x', 'agent', str(tmp_path))
+    comp.channels([{'app': 'slack', 'state': 'live', 'detail': '', 'since': 1.0, 'link': 'https://example'}])
+    with comp.session() as s:
+        assert s.get_one(TaskCard, 't1').title == 'Old'
+        assert [(r.app, r.state, r.link) for r in s.scalars(select(ChannelRow))] == [
+            ('slack', 'live', 'https://example')
+        ]
 
 
 def test_settings_and_receipts_keep_their_bytes():

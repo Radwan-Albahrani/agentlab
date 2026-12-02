@@ -231,6 +231,7 @@ Where things are:
 | A conversation followed from the owner's DM (cases): its copy and its private thread, rendered from the ledger | `bot/cases.py`, the copy in `bot/mirror.py` (Slack layout: `bot/slack_mirror.py`) |
 | Buttons | `chat.on_action('<id>', handler)` next to the feature (e.g. the end of `bot/errands.py`) |
 | Settings the owner sees on the hub | `SCHEMA` in `bot/config.py`, read with `COMP.setting('<key>')` |
+| Each chat app's connection as the hub shows it (needs setup, pairing, connecting, live, down) | the `channels` table, written by `publish._channels` through `bot/fsm.py` `CHANNEL` |
 | Pull request review and QA | `bot/reviews.py` (Slack and hub side), `reviewer/` (GitHub side, the review brief in `reviewer/prompt.py`) |
 | The poll loop (anything periodic) | `bot/main.py` |
 

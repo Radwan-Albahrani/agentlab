@@ -4,7 +4,7 @@ import pytest
 from conftest import ROUTE
 
 from bot import machine, state
-from bot.fsm import ASK, DRAFT, POLL, IllegalStateError, Machine
+from bot.fsm import ASK, CHANNEL, DRAFT, POLL, IllegalStateError, Machine
 
 
 def test_a_move_the_machine_does_not_list_is_refused():
@@ -69,3 +69,16 @@ def test_only_a_running_turn_pauses_and_the_pause_is_the_phase():
     machine.pause(t, 1.0, 99.0, 'run')
     assert t['phase'] == 'paused' and machine.paused(t)['resumes_at'] == 99.0
     assert machine.unpause(t) and t['phase'] == 'working' and not machine.unpause(t)
+
+
+def test_a_channel_starts_from_any_state_and_never_jumps_to_live_unseen():
+    for s in CHANNEL.moves:
+        for start in ('needs_setup', 'paused', 'connecting'):
+            assert s == start or CHANNEL.can(s, start), (s, start)
+    for frm, to in (('paused', 'live'), ('needs_setup', 'live'), ('down', 'pairing')):
+        with pytest.raises(IllegalStateError):
+            CHANNEL.to(frm, to)
+    s = CHANNEL.first('connecting')
+    for to in ('pairing', 'live', 'down', 'connecting', 'live'):
+        s = CHANNEL.to(s, to)
+    assert s == 'live'

@@ -57,7 +57,8 @@ Capabilities (bools) let shared code skip what a transport can't do:
   PUBLIC_BOT     anyone can find the bot and write to it (Telegram): a stranger is refused once, wherever they write,
                  and never told who the owner is
   TOPICS         a private chat has topics, each a task's thread (Telegram): a message in one without a task starts one
-Optional functions (getattr below): keep(channel, thread), sent_at(msg), channel_ref(channel).
+Optional functions (getattr below): keep(channel, thread), sent_at(msg), channel_ref(channel), paired() (the owner
+has opened the bot: Telegram's Start), connection_error() (why its connection is down).
 """
 
 import re
@@ -198,6 +199,18 @@ def connected(app: str | None = None) -> bool:
     if app:
         return bool(_on(app=app).connected())
     return all(t.connected() for t in _transports.values())
+
+
+def paired(app: str) -> bool:
+    """Has the owner opened the bot in this app (Telegram: pressed Start)? An app without that step always has."""
+    fn = getattr(_on(app=app), 'paired', None)
+    return bool(fn()) if fn else True
+
+
+def connection_error(app: str) -> str:
+    """Why an app's connection is down, as its transport last saw it ('' when it doesn't say)."""
+    fn = getattr(_on(app=app), 'connection_error', None)
+    return str(fn()) if fn else ''
 
 
 def connections() -> dict[str, bool]:

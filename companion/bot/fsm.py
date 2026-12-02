@@ -7,7 +7,7 @@ the companion's lifecycle state."""
 
 from collections.abc import Mapping
 
-from tables import DecisionState
+from tables import ChannelState, DecisionState
 
 from .shapes import AskState, CopyState, DraftState, FileState, PollState, RetryState, ReviewState, StackState
 
@@ -83,6 +83,21 @@ DECISION: Machine[DecisionState] = Machine(
         'declined': (),
         'stale': (),
         'failed': (),
+    },
+)
+
+# A chat app's connection (publish.py, the channels table; tables.ChannelState says what each state means). An app
+# starts in needs_setup, paused or connecting, and every state reaches those; the rest is the beat's. A paused or unset
+# app is never live at once, and a lost connection comes back through connecting, never straight to pairing.
+CHANNEL: Machine[ChannelState] = Machine(
+    'channel',
+    {
+        'needs_setup': ('connecting', 'paused'),
+        'connecting': ('pairing', 'live', 'down', 'needs_setup', 'paused'),
+        'pairing': ('live', 'down', 'connecting', 'needs_setup', 'paused'),
+        'live': ('down', 'pairing', 'connecting', 'needs_setup', 'paused'),
+        'down': ('live', 'connecting', 'needs_setup', 'paused'),
+        'paused': ('connecting', 'needs_setup'),
     },
 )
 

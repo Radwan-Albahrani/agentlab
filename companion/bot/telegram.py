@@ -109,6 +109,7 @@ _dirty: set[Any] = set()
 _gone: set[tuple[str, str]] = set()
 _flushed = [0.0]
 _last_ok = [0.0]
+_poll_error = ['']  # why the last getUpdates failed; '' once one succeeds
 _loaded = [False]
 _stop = threading.Event()
 _failed = threading.local()  # why the last send on this thread failed, for last_error()
@@ -508,6 +509,7 @@ def serve() -> None:
             else:
                 log('telegram polling failed:', e)
                 wait = min(wait * 2, 30)
+            _poll_error[0] = _scrub(e)[:200]  # the hub shows it while the channel is down
             _stop.wait(wait)
         except Exception as e:
             log('telegram update failed:', _scrub(e))
@@ -524,6 +526,7 @@ def _poll_once(timeout: int = POLL_SECONDS) -> None:
         _timeout=timeout + 15,
     )
     _last_ok[0] = time.time()
+    _poll_error[0] = ''
     for u in ups or []:
         try:
             job = _ingest(u)
@@ -553,6 +556,15 @@ def handle_update(update: Json) -> None:
 
 def connected() -> bool:
     return bool(_last_ok[0]) and time.time() - _last_ok[0] < 2 * POLL_SECONDS + 30
+
+
+def connection_error() -> str:
+    return _poll_error[0]
+
+
+def paired() -> bool:
+    """Has the owner pressed Start on the bot? Until then it can't write to them (Telegram bots never write first)."""
+    return bool((_people.get(owner_in('telegram')) or {}).get('dm'))
 
 
 def replay(channel: str) -> None:

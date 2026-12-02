@@ -308,6 +308,12 @@ def test_channels_and_membership_from_updates(api):
     assert tg.dm_owner() == OWNER and tg.avatar(OWNER) == ''
 
 
+def test_paired_once_the_owner_pressed_start(api):
+    assert not tg.paired()  # connect looked the owner up, but they never wrote to the bot
+    tg.handle_update(message('/start', mid=105))
+    assert tg.paired()
+
+
 def test_open_dm_only_after_the_person_started_the_bot(api):
     assert tg.open_dm(OWNER) == OWNER
     tg.handle_update(message('hello', frm=user(5, 'Ali'), chat=private(5), mid=110))

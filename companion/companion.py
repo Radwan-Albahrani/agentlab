@@ -22,6 +22,8 @@ from settings_rule import dumps, normalise
 from tables import (
     Base,
     CardRow,
+    ChannelData,
+    ChannelRow,
     Decision,
     DecisionRow,
     Event,
@@ -257,6 +259,17 @@ class Companion:
                 for r in rows
             )
         self._cards['decisions'] = rows
+
+    def channels(self, rows: Sequence[ChannelData]) -> None:
+        """Replace each chat app's connection if anything changed."""
+        rows = copy.deepcopy(list(rows))  # snapshot before the write (see _changed)
+        if self._cards.get('channels') == rows:
+            return
+        now = time.time()
+        with self.session() as s:
+            s.execute(delete(ChannelRow))
+            s.add_all(ChannelRow(**r, updated=now) for r in rows)
+        self._cards['channels'] = rows
 
     def pulls(self, pulls: Sequence[PullRow]) -> None:
         """Replace the pull request list if anything changed: id, repo, number, updated as columns, the rest as data."""

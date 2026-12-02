@@ -704,6 +704,11 @@ RULES: tuple[Rule, ...] = (
         ('companion/bot/buttons.py',),
         'an owner button is registered through buttons.owner_only (or owner_action), the one gate on who pressed it',
     ),
+    OnlyIn(
+        r'\bCHANNEL\.to\(',
+        ('companion/bot/publish.py',),
+        "a chat app's connection state moves on the beat alone (publish._channels), from what the transports say",
+    ),
     # A state record kept by one module is read through it (drafts.waiting, inbox.asks).
     OnlyIn(
         r"state(\[|\.get\(|\.setdefault\(|\.pop\()['\"]_?drafts(_retry)?['\"]",

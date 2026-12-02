@@ -12,6 +12,8 @@ companion.db  SQLite (WAL); bot writes, hub reads only; never trimmed. Its table
   polls(id, task, open, closes, data, updated)   upserted; data: the rest of PollRow
   pulls(id, repo, number, updated, data)   replaced on each re-read; data: the rest of PullRow
   decisions(id, kind, state, at, data)   replaced when changed; data: the rest of DecisionRow
+  channels(app, state, detail, since, link, updated)   replaced when changed: one row per chat app it runs or waits
+    to set up, and its connection (ChannelState, bot/fsm.py CHANNEL)
   store(key, value, updated)   bot's own state as JSON; hub ignores it
 heartbeat.json        Heartbeat: written every few seconds (its mtime is the container's healthcheck)
 settings-schema.json  [Field]: the settings the hub renders. people: a list of user ids; links: [{"github": login,
@@ -45,6 +47,10 @@ DecisionKind = Literal['approval', 'reply', 'post', 'edit', 'login', 'request', 
 # waiting: on the owner; deciding: the hub answered and the companion is acting on it; approved, declined: done;
 # stale: it was no longer waiting (decided in the chat app, replaced, withdrawn); failed: acting on it failed
 DecisionState = Literal['waiting', 'deciding', 'approved', 'declined', 'stale', 'failed']
+# A chat app's connection (bot/fsm.py CHANNEL): needs_setup: its required secrets are missing; pairing: waiting for
+# the owner (Telegram: press Start on the bot); connecting: starting or reconnecting; live; down: lost, retrying;
+# paused: the owner turned it off
+ChannelState = Literal['needs_setup', 'pairing', 'connecting', 'live', 'down', 'paused']
 
 
 class Base(DeclarativeBase):
@@ -162,6 +168,29 @@ class DecisionRow(TypedDict):
     yes: str  # the buttons' words, as in the chat app
     no: str
     result: str  # how a hub answer turned out
+
+
+class ChannelRow(Base):
+    """One chat app of the companion and its connection (bot/publish.py): replaced when changed."""
+
+    __tablename__ = 'channels'
+
+    app: Mapped[str] = mapped_column(Text, primary_key=True)
+    state: Mapped[ChannelState] = mapped_column(Text)  # stored as text; only Companion.channels writes it
+    detail: Mapped[str] = mapped_column(Text, default='')
+    since: Mapped[float] = mapped_column(Float)
+    link: Mapped[str] = mapped_column(Text, default='')
+    updated: Mapped[float | None] = mapped_column(Float)
+
+
+class ChannelData(TypedDict):
+    """A chat app's connection as the hub shows it (bot/publish.py)."""
+
+    app: str
+    state: ChannelState
+    detail: str  # why it is down or connecting, as the app said ('' when it didn't)
+    since: float  # when it entered this state
+    link: str  # the bot's own address (https://t.me/<bot>, the Slack workspace), '' before it connected
 
 
 class Poll(Base):
