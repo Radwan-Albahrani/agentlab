@@ -273,6 +273,33 @@ class Watch(unittest.TestCase):
         self.assertFalse(good)
         self.assertIn('no place', why)
 
+    def test_a_secret_for_a_companion_not_created_yet_is_pending_and_a_failed_restart_is_not(self):
+        rule = {'restart': 'companion-{companion}'}
+        uuid = 'ubyyrvuyar5mwgwhnwfyl4ls'
+        # Coolify names the container <service>-<uuid>; the inventory tags it with its stack by its Compose project
+        rows = {'items': [{'name': f'companion-{uuid}', 'stack': 'agentlab-companion-helper'}]}
+        calls = []
+
+        def run(cmd, **_kw):
+            calls.append(cmd)
+            return (restart_rc, 'Error: cannot restart')
+
+        with mock.patch.object(store, 'load', return_value=rows), mock.patch.object(secrets.host, 'run', run):
+            restart_rc = 0
+            self.assertEqual(
+                secrets.apply('x', rule, {'companion': 'helper'}), (True, 'restarted agentlab-companion-helper')
+            )
+            self.assertIn(['docker', 'restart', f'companion-{uuid}'], calls)
+            # a new companion (waiting for its setup) has no container: it reads the key when it starts
+            self.assertEqual(
+                secrets.apply('x', rule, {'companion': 'zubda'}), (True, 'applies when agentlab-companion-zubda starts')
+            )
+            restart_rc = 1
+            self.assertEqual(
+                secrets.apply('x', rule, {'companion': 'helper'}),
+                (False, 'restarting agentlab-companion-helper failed: Error: cannot restart'),
+            )
+
     def test_extra_secrets_apply_only_their_narrow_rules(self):
         home = f'{TMP}/agents/sara/home/.config'
         os.makedirs(home, exist_ok=True)

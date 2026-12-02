@@ -1,5 +1,6 @@
 """What needs the owner's decision or a fix, most urgent first."""
 
+import re
 import time
 from collections.abc import Iterable, Iterator
 from typing import Any, Literal
@@ -213,18 +214,45 @@ def _watcher() -> Iterator[Need]:
         yield _item('page.services', 'bad', 'clock', 'The host watcher is not running', why)
 
 
+UP = re.compile(r'Up (\d+|an?|about an?|less than an?) (second|minute|hour|day|week)', re.IGNORECASE)
+UNIT = {'second': 1, 'minute': 60, 'hour': 3600, 'day': DAY, 'week': 7 * DAY}
+
+
+def _started_after(stack: str, at: float) -> bool:
+    """A container of the stack runs and (re)started after `at`, so it has read the secrets written by then (each
+    reads its own at start: a companion its agent-key.txt and tokens)."""
+    seen = store.watch.containers()
+    for r in seen.get('items') or []:
+        up = UP.match(str(r.get('status') or '')) if r.get('stack') == stack and r.get('state') == 'running' else None
+        if up:
+            n = int(up[1]) if up[1].isdigit() else 1
+            if (seen.get('at') or time.time()) - n * UNIT[up[2].lower()] > at:
+                return True
+    return False
+
+
 def _secrets() -> Iterator[Need]:
-    for e in store.watch.events({'secret'}, 20):
-        if not e.get('ok', True) and time.time() - e['at'] < DAY:
-            open_secrets = [link('Secrets', '/secrets', 'arrow')]
-            yield _item(
-                'page.secrets',
-                'bad',
-                'key',
-                f'Secret change not applied: {e["title"]}',
-                e.get('detail', ''),
-                open_secrets,
-            )
+    """Secret changes that failed to apply in the last day and still have not: a restart that failed is fixed once
+    that stack's container starts again. A container that does not exist yet (a new companion waiting for its setup)
+    reads the secret when it starts: pending, not a problem (the watcher says "applies when … starts"; its older events
+    said "no running …"). A companion that should run and does not is its own item (offline)."""
+    events = store.watch.events({'secret'}, 20)
+    for e in events:
+        if e.get('ok', True) or time.time() - e['at'] >= DAY:
+            continue
+        failed = [p[2:] for p in str(e.get('detail') or '').split(' · ') if p.startswith('✗ ')]
+        failed = [f for f in failed if not f.startswith('no running agentlab-')]
+        stacks = {s for f in failed for s in re.findall(r'restarting (agentlab-[\w-]+) failed', f)}
+        later = ' '.join(str(x.get('detail') or '') for x in events if x['at'] > e['at'])
+        if (not failed and e.get('detail')) or (
+            stacks and all(_started_after(s, e['at']) or f'✓ restarted {s}' in later for s in stacks)
+        ):
+            continue
+        what = e['title'].rsplit(' ', 1)[0]
+        todo = 'Restart its container from Services so it reads the new value, or save the secret again to retry.'
+        why = f'{"; ".join(failed) or "It failed"}. {todo}'
+        actions = [link('Services', '/services', 'arrow'), link('Secrets', '/secrets', 'key')]
+        yield _item('page.secrets', 'bad', 'key', f'Secret not applied: {what}', why, actions)
 
 
 def _containers() -> Iterator[Need]:

@@ -121,10 +121,10 @@ def _copy(name: str, dst: str, _names: dict[str, str]) -> Result:
 def _restart(_name: str, target: str, _names: dict[str, str]) -> Result:
     stack = f'agentlab-{target}'
     names = [c['name'] for c in store.load('containers.json', {}).get('items') or [] if c.get('stack') == stack]
-    if not names:
-        return False, f'no running {stack}'
+    if not names:  # not created yet (a new companion waiting for its setup): it reads the secret when it starts
+        return True, f'applies when {stack} starts'
     rc, out = host.run(['docker', 'restart', *names])
-    return rc == 0, f'restarted {stack}' if rc == 0 else out[-200:]
+    return rc == 0, f'restarted {stack}' if rc == 0 else f'restarting {stack} failed: {out[-200:]}'
 
 
 def _redeploy(_name: str, target: str, _names: dict[str, str]) -> Result:

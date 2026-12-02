@@ -53,6 +53,7 @@ import cluster  # noqa: E402
 import display  # noqa: E402
 import domains  # noqa: E402
 import hub  # noqa: E402
+import needs  # noqa: E402
 import notify  # noqa: E402
 import policy  # noqa: E402
 import proof  # noqa: E402
@@ -827,6 +828,37 @@ class Screens(unittest.TestCase):
         )
         as_person('sara@example.com')  # sara's own view: scout is not hers, so none of its decisions
         self.assertFalse([n for n in scouts() if 'decisions' in n])
+
+    def test_a_secret_waiting_for_its_container_to_start_is_pending_not_a_problem(self) -> None:
+        added = 'companions/zubda/agent-key.txt added'
+        pending: list[dict[str, Any]] = [  # the watcher's words before and after it called this pending
+            {'detail': '✓ installed for the agent (bridge-key) · ✗ no running agentlab-companion-zubda', 'ok': False},
+            {'detail': '✓ installed for the agent (bridge-key) · ✓ applies when agentlab-companion-zubda starts'},
+        ]
+        failed = {
+            'detail': '✓ installed for the agent (bridge-key) · ✗ restarting agentlab-companion-zubda failed: Error',
+            'ok': False,
+        }
+        for e in pending:
+            with mock.patch.object(store.watch, 'events', return_value=[{'at': time.time(), 'title': added, **e}]):
+                self.assertEqual(list(needs._secrets()), [])
+
+        def zubda(status: str) -> Any:
+            row = {'name': 'companion-ubyy', 'stack': 'agentlab-companion-zubda', 'state': 'running', 'status': status}
+            return mock.patch.object(store.watch, 'containers', return_value={'at': time.time(), 'items': [row]})
+
+        event = {'at': time.time() - 60, 'title': added, **failed}
+        with mock.patch.object(store.watch, 'events', return_value=[event]):
+            with zubda('Up 2 hours (healthy)'):  # running since before the change: it has not read it
+                [(_, item)] = list(needs._secrets())
+            with zubda('Up 5 seconds'):  # started since: it read the new key at start
+                self.assertEqual(list(needs._secrets()), [])
+        token = {'at': time.time(), 'title': 'companions/zubda/bot-token.txt changed', 'ok': True}
+        token['detail'] = '✓ restarted agentlab-companion-zubda'  # a later change's restart loaded it too
+        with mock.patch.object(store.watch, 'events', return_value=[token, event]), zubda('Up 2 hours'):
+            self.assertEqual(list(needs._secrets()), [])
+        self.assertEqual(item['title'], 'Secret not applied: companions/zubda/agent-key.txt')
+        self.assertTrue(item['detail'].startswith('restarting agentlab-companion-zubda failed: Error. Restart its'))
 
     def test_companion_not_set_up(self) -> None:
         c = screens.companion('helper')
