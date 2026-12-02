@@ -46,6 +46,16 @@ def companion(name: str, what: str, b: Json) -> str:
         if what == 'connect':
             return f'Adding {label} to {cluster.display_name(name)}; it restarts with it in about a minute.'
         return f'Taking {label} off {cluster.display_name(name)}; it restarts without it in about a minute.'
+    if what == 'whatsapp-link':  # the account linked becomes the owner's: only the person it works for links it
+        if not scope.current().owns_companion(name):
+            raise ValueError('Only the person this companion works for links their WhatsApp.')
+        phone = str(b.get('phone') or '')
+        store.companions.whatsapp_link(name, phone)
+        return (
+            'Asking WhatsApp for a code; it shows here in a few seconds.'
+            if phone
+            else 'The QR code shows here in a few seconds.'
+        )
     if what == 'home':
         app = str(b.get('app') or '')
         store.companion_config.set_home(name, app, scope.current().email)

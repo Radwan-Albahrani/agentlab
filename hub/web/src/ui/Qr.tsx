@@ -8,10 +8,23 @@ const styles = stylex.create({
   img: (size: number) => ({ width: size, height: size }),
 });
 
-export function Qr({ text, size = 96, label = '' }: { text: string; size?: number; label?: string }) {
-  const [src, setSrc] = useState('');
+/** A QR code drawn from `text`, or one given as a picture (`image`: a data URI, such as the one WhatsApp makes to link a
+ * phone). */
+export function Qr({
+  text = '',
+  image,
+  size = 96,
+  label = '',
+}: {
+  text?: string;
+  image?: string;
+  size?: number;
+  label?: string;
+}) {
+  const [drawn, setDrawn] = useState('');
   useEffect(() => {
-    void QRCode.toDataURL(text, { width: size * 2.5, margin: 1 }).then(setSrc);
-  }, [text, size]);
+    if (!image) void QRCode.toDataURL(text, { width: size * 2.5, margin: 1 }).then(setDrawn);
+  }, [text, image, size]);
+  const src = image ?? drawn;
   return <div {...stylex.props(styles.frame)}>{src && <img {...stylex.props(styles.img(size))} src={src} alt={label} />}</div>;
 }

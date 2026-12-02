@@ -19,6 +19,7 @@ import { List, Row } from '../../ui/Row';
 import { Pill, Tag } from '../../ui/status';
 import { Text } from '../../ui/text';
 import { AddChannel, appsToAdd } from './AddChannel';
+import { LinkWhatsApp } from './LinkWhatsApp';
 import { type Secret, SecretList } from './Upkeep';
 
 const styles = stylex.create({
@@ -157,6 +158,7 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
           {secretList}
         </div>
       )}
+      {a.state === 'pairing' && app.pairing === 'device' && <LinkWhatsApp d={d} a={a} />}
       {a.state === 'pairing' && app.pairing === 'bot' && (
         <div {...stylex.props(styles.pairing)}>
           {a.link && <Qr text={a.link} label={`${app.name} link to ${d.display}`} />}

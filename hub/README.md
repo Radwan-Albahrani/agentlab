@@ -15,6 +15,12 @@ the email into a viewer (admin from `auth.admins`, owned agents by `owner`); eve
 someone else's agent or companion is never sent and its routes answer 403. With `auth.mode = "none"` the hub only
 answers when started with `HUB_ALLOW_NONE=1` (local testing).
 
+Linking a WhatsApp companion to a phone is its owner's alone, never an admin's: the account linked is whom it acts
+as. `POST /api/companions/<name>/whatsapp-link` (`{phone}` for a pairing code, none for a QR code) drops a
+`whatsapp_link` ask, and `GET /api/companions/<name>/whatsapp` hands the owner what the companion wrote back
+(`whatsapp-link.json`: the QR code as a PNG data URI, the code, or why WhatsApp refused). The hub never talks to the
+companion's WhatsApp bridge.
+
 ## What it reads
 
 | Env | Default | What |

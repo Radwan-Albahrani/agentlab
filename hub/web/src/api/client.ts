@@ -68,6 +68,7 @@ export const api = {
   companionRoutingTry: (name: string, example: Record<string, unknown>) =>
     postFor<T.Destination>(`/api/companions/${name}/routing/try`, example),
   companionLogs: (name: string) => get<{ text: string; at: number }>(`/api/companions/${name}/logs`),
+  whatsappLink: (name: string) => get<{ link: T.WhatsappLink | null }>(`/api/companions/${name}/whatsapp`),
   services: () => get<T.Services>('/api/services'),
   logs: (name: string) => get<{ text: string; at: number }>(`/api/logs?${q({ name })}`),
   configs: () => get<T.Configs>('/api/configs'),

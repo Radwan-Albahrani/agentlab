@@ -1,6 +1,7 @@
 """What companion bots publish (the contract: companion_tables.py), read-only except settings.json and asks/."""
 
 import os
+import re
 import time
 import uuid
 from collections.abc import Iterator, Sequence
@@ -20,6 +21,7 @@ from . import companion_config
 from . import secrets as store_secrets
 from .companion_tables import (
     CARD,
+    WHATSAPP_LINK,
     Channel,
     ChannelData,
     ChannelRow,
@@ -36,6 +38,7 @@ from .companion_tables import (
     RunnerStatus,
     TaskCard,
     ThreadLine,
+    WhatsappLink,
 )
 from .files import read_json, write_json, write_text
 from .settings_rule import dumps, normalise
@@ -560,6 +563,30 @@ def test(name: str, app: str) -> None:
 
 def channels_refresh(name: str) -> None:
     _drop(name, {'type': 'channels', 'at': time.time()})
+
+
+PHONE = re.compile(r'^\+?\d{7,15}$')  # international, digits only once spaces and dashes are gone
+
+
+def whatsapp_link(name: str, phone: str) -> None:
+    """Ask the companion to link its owner's WhatsApp: a QR code to scan, or with `phone` a pairing code."""
+    if 'whatsapp' not in cluster.apps(name):
+        raise ValueError(f'{cluster.display_name(name)} is not on WhatsApp.')
+    digits = re.sub(r'[\s().-]', '', phone or '')
+    if digits and not PHONE.match(digits):
+        raise ValueError('Type your number with its country code, e.g. +49 170 1234567.')
+    _drop(name, {'type': 'whatsapp_link', 'phone': digits.lstrip('+'), 'at': time.time()})
+
+
+def whatsapp_card(name: str) -> WhatsappLink | None:
+    """What the companion wrote for linking its owner's phone (a QR code or a code, or why it failed) while it still
+    holds: a QR or code that expired, or a failure older than ten minutes, reads as None."""
+    link: WhatsappLink = read_json(os.path.join(_folder(name), WHATSAPP_LINK), {})
+    if not link:
+        return None
+    if link.get('state') == 'failed':
+        return link if time.time() - link.get('at', 0) < 600 else None
+    return link if link.get('expires', 0) > time.time() else None
 
 
 def _pull(name: str, pr_id: str) -> Record | None:

@@ -1500,6 +1500,37 @@ class Routes(unittest.TestCase):
         with self.assertRaises(ValueError):
             actions.companion('scout', 'test', {'app': 'telegram'})  # not on it
 
+    def test_linking_whatsapp_is_the_owners_alone_and_the_card_shows_only_whats_still_good(self) -> None:
+        folder = store.companions._folder('scout')
+        card = Path(folder, 'whatsapp-link.json')
+        self.addCleanup(card.unlink, missing_ok=True)
+        with self.assertRaisesRegex(ValueError, 'not on WhatsApp'):
+            actions.companion('scout', 'whatsapp-link', {})
+        with mock.patch.object(cluster, 'apps', lambda name: ['slack', 'whatsapp']):
+            self.assertIn('QR code', actions.companion('scout', 'whatsapp-link', {}))
+            self.assertIn('code', actions.companion('scout', 'whatsapp-link', {'phone': '+49 (170) 123-4567'}))
+            with self.assertRaisesRegex(ValueError, 'country code'):
+                actions.companion('scout', 'whatsapp-link', {'phone': '12'})
+            asked = [json.loads(Path(folder, 'asks', f).read_text()) for f in os.listdir(Path(folder, 'asks'))]
+            links = [a.get('phone') for a in asked if a.get('type') == 'whatsapp_link']
+            self.assertEqual(sorted(links), ['', '491701234567'])
+            handler, groups = routes.resolve(routes.GET, '/api/companions/scout/whatsapp')
+            self.assertEqual(handler(groups, {}, ''), {'link': None})
+            card.write_text(json.dumps({'state': 'qr', 'qr': 'data:image/png;base64,AA', 'expires': time.time() + 30}))
+            self.assertEqual(handler(groups, {}, '')['link']['state'], 'qr')
+            card.write_text(json.dumps({'state': 'qr', 'qr': 'data:image/png;base64,AA', 'expires': time.time() - 1}))
+            self.assertEqual(handler(groups, {}, ''), {'link': None})  # expired: the card offers the buttons again
+            card.write_text(json.dumps({'state': 'failed', 'error': 'no websocket', 'at': time.time()}))
+            self.assertEqual(handler(groups, {}, '')['link']['error'], 'no websocket')
+            scope.use(scope.Viewer('boss@example.com', True, frozenset()))  # an admin sees it, but isn't its owner
+            try:
+                with self.assertRaises(routes.ForbiddenError):
+                    handler(groups, {}, '')
+                with self.assertRaisesRegex(ValueError, 'Only the person'):
+                    actions.companion('scout', 'whatsapp-link', {})
+            finally:
+                scope.use(scope.ADMIN)
+
     def test_companion_restart_finds_its_container(self) -> None:
         actions.companion('scout', 'restart', {})
         self.assertTrue(os.path.exists(f'{ROOT}/watch/requests/restart~companion-scout'))

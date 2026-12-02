@@ -94,6 +94,13 @@ describe('architecture', () => {
     expect(offenders(/'(?:Slack|Telegram|WhatsApp)'|\[\s*'(?:slack|telegram|whatsapp)'\s*,/, allowed)).toEqual([]);
   });
 
+  it('links a WhatsApp phone in one place: LinkWhatsApp, through useWhatsappLink', () => {
+    // whoever links their phone is whom the companion acts as: one card asks for the link and shows it
+    const card = (path: string) => path === 'screens/companion/LinkWhatsApp.tsx';
+    expect(offenders(/\buseWhatsappLink\(/, (path) => card(path) || path === 'api/queries.ts')).toEqual([]);
+    expect(offenders(/\/whatsapp-link\b/, card)).toEqual([]);
+  });
+
   it('keeps every agent page inside AgentLayout, so each shows the agent and companion bar', () => {
     const app = files.find(({ path }) => path === 'App.tsx')?.text ?? '';
     const [, inside = ''] = /<Route element=\{<AgentLayout \/>\}>([\s\S]*?)<\/Route>/.exec(app) ?? [];

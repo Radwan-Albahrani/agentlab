@@ -109,6 +109,14 @@ def _companion_secret_value(m: Groups, q: Json, host: str) -> Json:
         raise NotFoundError from None
 
 
+def _whatsapp_card(m: Groups, q: Json, host: str) -> Json:
+    """The QR code or pairing code that links the owner's phone: theirs alone, never an admin's (whoever links it is
+    whom the companion acts as)."""
+    if not scope.current().owns_companion(m[0]):
+        raise ForbiddenError
+    return {'link': store.companions.whatsapp_card(m[0])}
+
+
 def _logs(m: Groups, q: Json, host: str) -> Json:
     text, at = store.watch.logs(q.get('name', ''))
     return {'text': text, 'at': at}
@@ -130,6 +138,7 @@ GET: list[Route] = [
     (r'/api/companions/([\w-]+)/cases', 'companion.{0}', _companion_cases),
     (r'/api/companions/([\w-]+)/secrets/value', 'companion.{0}', _companion_secret_value),
     (r'/api/companions/([\w-]+)/logs', 'companion.{0}', lambda m, q, host: screens.companion_logs(m[0])),
+    (r'/api/companions/([\w-]+)/whatsapp', ('companion.{0}', 'companion.settings'), _whatsapp_card),
     (
         r'/api/companions/([\w-]+)/routing',
         ('companion.{0}', 'companion.settings'),
@@ -194,7 +203,11 @@ POST: list[Route] = [
     (r'/api/companions/([\w-]+)/(poll)', ('companion.{0}', 'companion.polls'), _companion),
     (r'/api/companions/([\w-]+)/(pulls|review)', ('companion.{0}', 'companion.pulls'), _companion),
     (r'/api/companions/([\w-]+)/(secret)', ('companion.{0}', 'companion.settings'), _companion),
-    (r'/api/companions/([\w-]+)/(channels|home|pause|test)', ('companion.{0}', 'companion.settings'), _companion),
+    (
+        r'/api/companions/([\w-]+)/(channels|home|pause|test|whatsapp-link)',
+        ('companion.{0}', 'companion.settings'),
+        _companion,
+    ),
     (
         r'/api/companions/([\w-]+)/(notice|rule|rule-delete|rule-move|instructions|feature)',
         ('companion.{0}', 'companion.settings'),

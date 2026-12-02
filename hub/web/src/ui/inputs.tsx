@@ -56,7 +56,7 @@ interface InputProps {
   label?: string; // its name when no Field labels it; else the placeholder names it
   onChange: (v: string) => void;
   placeholder?: string;
-  type?: 'text' | 'password' | 'number' | 'datetime-local';
+  type?: 'text' | 'password' | 'number' | 'datetime-local' | 'tel'; // tel: a phone's number pad
   width?: 'grow' | 'short' | 'number' | 'datetime';
   mono?: boolean;
   readOnly?: boolean;

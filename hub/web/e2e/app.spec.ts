@@ -24,7 +24,7 @@ const SCREENS = [
   '/display',
 ];
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|notice|rule|rule-delete|rule-move|instructions|feature)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|notice|rule|rule-delete|rule-move|instructions|feature)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
 const shots = process.env.SHOTS;
 
 async function guard(page: Page) {
@@ -531,6 +531,81 @@ test('channels: one waiting for setup shows its steps; one waiting for you shows
   await expect(waiting).toContainText('Waiting for you');
   await expect(waiting.getByRole('img', { name: 'Telegram link to Helper' })).toBeVisible();
   await expect(waiting.getByRole('link', { name: 'Open the bot' })).toHaveAttribute('href', 'https://t.me/helper_example_bot');
+});
+
+// Scout on Slack and on WhatsApp, its phone not linked yet; what the card's link query answers comes from `link()`
+async function whatsappScout(page: Page, link: () => object | null, asked: unknown[]) {
+  await page.route('**/api/companions/scout', async (route) => {
+    const body = (await (await route.fetch()).json()) as { apps: object[] };
+    const pairing = { state: 'pairing', detail: asked.length ? 'linking' : 'not linked', since: null, link: '' };
+    body.apps = [
+      ...body.apps,
+      { id: 'whatsapp', name: 'WhatsApp', connected: true, home: false, paused: false, features: [], ...pairing },
+    ];
+    await route.fulfill({ json: body });
+  });
+  await page.route('**/api/companions/scout/whatsapp', (route) => route.fulfill({ json: { link: link() } }));
+  await page.route('**/api/companions/scout/whatsapp-link', async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: '(test) asked' } });
+  });
+}
+
+// a tiny PNG standing for the QR code WhatsApp gives
+const QR_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+async function linkWhatsappByQr(page: Page) {
+  await guard(page);
+  const asked: unknown[] = [];
+  let link: object | null = null;
+  await whatsappScout(page, () => link, asked);
+  await page.goto('/agents/admin/scout#channels');
+  await settled(page);
+  const wa = page.getByRole('region', { name: 'WhatsApp' });
+  await expect(wa).toContainText('Waiting for you');
+  await expect(wa.getByRole('img')).toHaveCount(0);
+  link = { state: 'qr', qr: QR_PNG, expires: Date.now() / 1000 + 50 };
+  await wa.getByRole('button', { name: 'Show a QR code' }).click();
+  await expect(wa.getByRole('img', { name: 'WhatsApp code to link Scout' })).toBeVisible();
+  await expect(wa).toContainText('Linked devices → Link a device');
+  expect(asked).toEqual([{}]);
+  return wa;
+}
+
+async function linkWhatsappByCode(page: Page) {
+  await guard(page);
+  const asked: unknown[] = [];
+  let link: object | null = null;
+  await whatsappScout(page, () => link, asked);
+  await page.goto('/agents/admin/scout#channels');
+  await settled(page);
+  const wa = page.getByRole('region', { name: 'WhatsApp' });
+  await wa.getByRole('button', { name: 'Link with a code' }).click();
+  await wa.getByRole('textbox', { name: /country code/ }).fill('+49 170 1234567');
+  link = { state: 'code', code: 'ABCD-EFGH', expires: Date.now() / 1000 + 160 };
+  await wa.getByRole('button', { name: 'Get a code' }).click();
+  await expect(wa).toContainText('ABCD-EFGH');
+  await expect(wa).toContainText('Link with phone number instead');
+  expect(asked).toEqual([{ phone: '+49 170 1234567' }]);
+  return wa;
+}
+
+test('channels: link WhatsApp by a QR code, or with a code on the phone itself (intercepted)', async ({ page }) => {
+  await linkWhatsappByQr(page);
+  await linkWhatsappByCode(page);
+  await page.unrouteAll({ behavior: 'ignoreErrors' }); // the companion's polling must not outlive the test
+});
+
+test('channels: linking WhatsApp fits a phone, by QR code or by code (intercepted) @phone', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const link of [linkWhatsappByQr, linkWhatsappByCode]) {
+    const wa = await link(page);
+    const box = await wa.boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= 375).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
 });
 
 // a companion on Slack and Telegram with nothing set yet (or these rules): what GET .../routing answers

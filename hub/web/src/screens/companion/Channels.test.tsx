@@ -1,11 +1,20 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import type { Companion, CompanionApp } from '../../api/types';
+import type { Companion, CompanionApp, WhatsappLink } from '../../api/types';
 import { Channels } from './Channels';
 
-vi.mock('../../api/queries', () => ({ useCompanionSecrets: () => ({ data: { items: [] } }) }));
-vi.mock('../../api/useAct', () => ({ useAct: () => () => Promise.resolve(true) }));
+const mocks = vi.hoisted(() => ({ link: null as WhatsappLink | null, asked: [] as unknown[] }));
+vi.mock('../../api/queries', () => ({
+  useCompanionSecrets: () => ({ data: { items: [] } }),
+  useWhatsappLink: (_name: string, on: boolean) => ({ data: on ? { link: mocks.link } : undefined, isError: false }),
+}));
+vi.mock('../../api/useAct', () => ({
+  useAct: () => (url: string, body: unknown) => {
+    mocks.asked.push([url, body]);
+    return Promise.resolve(true);
+  },
+}));
 vi.mock('../../ui/Qr', () => ({ Qr: ({ label }: { label: string }) => <img alt={label} /> })); // jsdom draws no canvas
 
 const app = (over: Partial<CompanionApp>): CompanionApp => ({
@@ -96,6 +105,42 @@ describe('companion Channels', () => {
   });
 
   const whatsapp = (over: Partial<CompanionApp>) => app({ id: 'whatsapp', name: 'WhatsApp', state: 'pairing', ...over });
+
+  it('links WhatsApp by a QR code from the card, shown only once the companion has it', async () => {
+    mocks.link = null;
+    mocks.asked.length = 0;
+    show([app({ home: true }), whatsapp({ detail: 'not linked' })]);
+    const wa = card('WhatsApp');
+    expect(within(wa).getByText('Waiting for you')).toBeTruthy();
+    expect(within(wa).queryByRole('img')).toBeNull();
+    mocks.link = { state: 'qr', qr: 'data:image/png;base64,AA', expires: Date.now() / 1000 + 50 };
+    await userEvent.click(within(wa).getByRole('button', { name: 'Show a QR code' }));
+    expect(mocks.asked).toEqual([['/api/companions/leafy/whatsapp-link', {}]]);
+    expect(await within(wa).findByRole('img', { name: 'WhatsApp code to link Leafy' })).toBeTruthy();
+    expect(within(wa).getByText(/Linked devices → Link a device/)).toBeTruthy();
+  });
+
+  it('links WhatsApp with a code typed on the phone itself', async () => {
+    mocks.link = null;
+    mocks.asked.length = 0;
+    show([app({ home: true }), whatsapp({ detail: 'logged out' })]);
+    const wa = card('WhatsApp');
+    expect(within(wa).getByText(/removed from your phone's Linked devices/)).toBeTruthy();
+    await userEvent.click(within(wa).getByRole('button', { name: 'Link with a code' }));
+    await userEvent.type(within(wa).getByRole('textbox', { name: /country code/ }), '+49 170 1234567');
+    mocks.link = { state: 'code', code: 'ABCD-EFGH', expires: Date.now() / 1000 + 120 };
+    await userEvent.click(within(wa).getByRole('button', { name: 'Get a code' }));
+    expect(mocks.asked).toEqual([['/api/companions/leafy/whatsapp-link', { phone: '+49 170 1234567' }]]);
+    expect(await within(wa).findByText('ABCD-EFGH')).toBeTruthy();
+    expect(within(wa).getByText(/Link with phone number instead/)).toBeTruthy();
+  });
+
+  it('says why WhatsApp refused to link, with the buttons to try again', () => {
+    mocks.link = { state: 'failed', error: 'phone number must be in international format' };
+    show([app({ home: true }), whatsapp({ detail: 'linking' })]);
+    expect(within(card('WhatsApp')).getByText('phone number must be in international format')).toBeTruthy();
+    expect(within(card('WhatsApp')).getByRole('button', { name: 'Show a QR code' })).toBeTruthy();
+  });
 
   it('tells a live WhatsApp channel how to call it and lets you change the word', () => {
     const word = { key: 'trigger', label: 'Word that calls it', help: 'A slash word.', type: 'text', value: '/leafy' };

@@ -462,6 +462,17 @@ export interface CompanionApp {
   features: ChannelFeature[]; // what its app can do that you turn on or off ([] until the companion says)
 }
 
+/** What links your phone to a WhatsApp companion (companion/tables.py WhatsappLink): a QR code to scan, a code to
+ * type on the phone, or why WhatsApp refused. Yours alone: the hub shows it only to the person it works for. */
+export interface WhatsappLink {
+  state: 'qr' | 'code' | 'failed';
+  qr?: string; // a PNG data URI
+  code?: string;
+  expires?: number; // epoch s: the QR is renewed by then, the code is good until then
+  error?: string;
+  at?: number;
+}
+
 /** A feature of one channel (companion/bot/config.py FEATURES), with your choice. */
 export interface ChannelFeature {
   key: string;
