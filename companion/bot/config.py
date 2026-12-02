@@ -29,6 +29,8 @@ ID = os.environ.get('COMPANION_ID', NAME.lower())
 APP_IDS: tuple[str, ...] = tuple(  # chat.AppId values, checked there
     a.strip().lower() for a in (os.environ.get('COMPANION_APPS') or 'slack').split(',') if a.strip()
 ) or ('slack',)
+# The companion's other chat apps, still missing required secrets (base/run.py leaves them out of COMPANION_APPS).
+NEEDS_SETUP: tuple[str, ...] = tuple(a for a in (os.environ.get('COMPANION_NEEDS_SETUP') or '').split(',') if a)
 # Each app's secrets, by file: Slack's kept their first names; every other app's start with its own.
 OWNER_FILES = {'slack': 'owner.txt', 'telegram': 'telegram-owner.txt'}
 TOKEN_FILES = {'slack': 'bot-token.txt', 'telegram': 'telegram-bot-token.txt'}

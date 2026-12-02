@@ -399,6 +399,7 @@ ENV: dict[str, tuple[str, ...]] = {
     'COMPANION_ID': ('cli/agentlab/render.py',),
     'COMPANION_AGENT': ('cli/agentlab/render.py',),
     'COMPANION_APPS': ('cli/agentlab/render.py',),
+    'COMPANION_NEEDS_SETUP': ('companion/base/run.py',),  # the apps it left out of its child's COMPANION_APPS
     'GATE_SECRETS': ('cli/agentlab/render.py',),
     'GATE_ALLOW_NONE': ('cli/agentlab/render.py',),
     'HUB_CONFIG': ('cli/agentlab/render.py',),

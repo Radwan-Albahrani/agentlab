@@ -507,3 +507,4 @@ class RunnerStatus(TypedDict, total=False):
     version: str
     error: str
     updated: float
+    waiting: list[str]  # its chat apps still missing required secrets: the bot runs without them

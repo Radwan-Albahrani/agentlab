@@ -35,6 +35,7 @@ status: dict[str, Any] = {
     'heartbeat': None,
     'version': '',
     'error': '',
+    'waiting': [],
 }
 log = logging.getLogger('companion')
 
@@ -93,16 +94,21 @@ def required() -> list[str]:
     return [name for app in APP_IDS for name in REQUIRED_BY_APP.get(app, ())] + ['agent-key.txt']
 
 
+def is_set(name: str) -> bool:
+    try:
+        with open(os.path.join(SECRETS, name)) as f:
+            return bool(f.read().strip())
+    except OSError:
+        return False
+
+
 def missing_secrets() -> list[str]:
-    out = []
-    for name in required():
-        try:
-            with open(os.path.join(SECRETS, name)) as f:
-                if not f.read().strip():
-                    out.append(name)
-        except OSError:
-            out.append(name)
-    return out
+    return [name for name in required() if not is_set(name)]
+
+
+def ready_apps() -> list[str]:
+    """The apps whose required secrets are all set, in COMPANION_APPS' order: the bot starts on these alone."""
+    return [app for app in APP_IDS if all(is_set(name) for name in REQUIRED_BY_APP.get(app, ()))]
 
 
 def sha256(path: str) -> str:
@@ -153,11 +159,15 @@ def main() -> int:
     setup_logs()
     write_status(state='starting', version=version())
     missing = missing_secrets()
-    if missing:
+    ready = ready_apps()
+    if not ready or 'agent-key.txt' in missing:
         msg = f'not configured: missing {", ".join(missing)} (add them on the hub, then restart)'
         say(msg)
         write_status(state='not configured', error=msg)
         return 0
+    waiting = [app for app in APP_IDS if app not in ready]
+    if waiting:
+        say(f'waiting for setup: {", ".join(waiting)} (missing {", ".join(missing)}); starting on {", ".join(ready)}')
     try:
         py = python()
     except RuntimeError as e:
@@ -165,8 +175,15 @@ def main() -> int:
         write_status(state='failed', error=str(e))
         return 1
     say(f'starting {ID} at {status["version"] or "an unversioned checkout"}')
-    write_status(state='running', error='')
-    env = dict(os.environ, PYTHONPATH=APP, PYTHONDONTWRITEBYTECODE='1', PYTHONUNBUFFERED='1')
+    write_status(state='running', error='', waiting=waiting)
+    env = dict(
+        os.environ,
+        COMPANION_APPS=','.join(ready),
+        COMPANION_NEEDS_SETUP=','.join(waiting),
+        PYTHONPATH=APP,
+        PYTHONDONTWRITEBYTECODE='1',
+        PYTHONUNBUFFERED='1',
+    )
     proc = subprocess.Popen(
         [py, '-u', '-m', 'bot'], cwd=APP, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
     )

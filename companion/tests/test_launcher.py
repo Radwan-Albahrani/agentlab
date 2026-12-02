@@ -52,6 +52,45 @@ def test_telegram_needs_no_app_token(launcher, monkeypatch):
     assert run.missing_secrets() == ['owner.txt', 'bot-token.txt', 'app-token.txt']
 
 
+def test_an_app_missing_its_secrets_waits_while_the_others_start(launcher, monkeypatch):
+    monkeypatch.setattr(run, 'APP_IDS', ['slack', 'telegram'])
+    for name in ('owner.txt', 'bot-token.txt', 'app-token.txt', 'agent-key.txt'):
+        (launcher / 'secrets' / name).write_text('x')
+    started = {}
+
+    class Proc:
+        stdout = iter(['hello\n'])
+
+        def __init__(self, cmd, env, **kw):
+            started.update(env)
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(run.subprocess, 'Popen', Proc)
+    assert run.ready_apps() == ['slack']
+    assert run.main() == 0
+    assert started['COMPANION_APPS'] == 'slack' and started['COMPANION_NEEDS_SETUP'] == 'telegram'
+    status = json.loads((launcher / 'files' / 'helper' / 'status.json').read_text())
+    assert status['state'] == 'stopped' and status['waiting'] == ['telegram']
+    log = (launcher / 'files' / 'helper' / 'logs' / 'companion.log').read_text()
+    assert 'waiting for setup: telegram (missing telegram-owner.txt, telegram-bot-token.txt)' in log
+
+
+def test_without_any_ready_app_it_is_not_configured_as_before(launcher, monkeypatch):
+    monkeypatch.setattr(run, 'APP_IDS', ['slack', 'telegram'])
+    (launcher / 'secrets' / 'owner.txt').write_text('U1')
+    (launcher / 'secrets' / 'agent-key.txt').write_text('k')
+    assert run.ready_apps() == []
+    assert run.main() == 0
+    status = json.loads((launcher / 'files' / 'helper' / 'status.json').read_text())
+    assert status['state'] == 'not configured'
+    assert status['error'] == (
+        'not configured: missing bot-token.txt, app-token.txt, telegram-owner.txt, telegram-bot-token.txt'
+        ' (add them on the hub, then restart)'
+    )
+
+
 def test_version_is_the_checkouts_commit(launcher):
     git = launcher / 'app' / '.git'
     (git / 'refs' / 'heads').mkdir(parents=True)

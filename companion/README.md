@@ -83,12 +83,14 @@ Slack (Socket Mode, outbound only) ──► companion ──► http://agent-<i
 code that runs is the owner's agent's git checkout of this folder, so the agent can change its companion. On start
 the launcher:
 
-- stays down quietly (exit 0, status "not configured") while a required Slack secret is missing;
+- stays down quietly (exit 0, status "not configured") while `agent-key.txt` or every chat app's required secrets
+  are missing; an app whose own required secrets are missing waits for setup (status `waiting`) while the bot runs
+  on the others (it narrows the bot's `COMPANION_APPS` and lists the rest in `COMPANION_NEEDS_SETUP`);
 - installs a changed `requirements.txt` into `/data/venv` (on top of the image's packages); a failed install exits 1
   and the container's on-failure restart policy backs off;
 - runs `python -m bot`, writing its output to `docker logs` and to `/files/<name>/logs/companion.log` (5 MB x 3), and
   keeps `/files/<name>/status.json` current: `state` (starting, installing, running, not configured, failed,
-  stopped), `heartbeat`, `version` (the checkout's commit) and `error`.
+  stopped), `heartbeat`, `version` (the checkout's commit), `error` and `waiting`.
 
 `tables.py` is the contract with the hub (database tables, heartbeat, settings, asks; `settings_rule.py` checks each
 setting) and `companion.py` the bot's side of it. Any bot that writes that
@@ -103,6 +105,7 @@ folder shows up on the hub.
 | `COMPANION_AGENT` | `agent` | The agent it lives in. |
 | `COMPANION_BRIDGE` | `http://agent-<agent>:8790` | That agent's Accounts bridge. |
 | `COMPANION_APPS` | `slack` | Its chat apps, comma-separated, home app first. |
+| `COMPANION_NEEDS_SETUP` | empty | Set by the launcher for the bot: its other chat apps, still missing required secrets. |
 | `COMPANION_SECRETS`, `COMPANION_DATA`, `COMPANION_FILES`, `COMPANION_T3` | `/secrets`, `/data`, `/files`, `/t3` | Mount points. |
 
 ### Secrets (`<data>/secrets/companions/<name>/`, mounted read-only at `/secrets`)
