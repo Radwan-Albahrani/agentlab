@@ -234,7 +234,7 @@ POST: list[Route] = [
     ),
     (r'/api/companions/([\w-]+)/(secret)', ('companion.{0}', 'owncompanion.{0}', 'companion.settings'), _companion),
     (
-        r'/api/companions/([\w-]+)/(channels|home|pause|test|whatsapp-link)',
+        r'/api/companions/([\w-]+)/(channels|home|pause|test|whatsapp-link|whatsapp-allow|whatsapp-deny)',
         ('companion.{0}', 'owncompanion.{0}', 'companion.settings'),
         _companion,
     ),

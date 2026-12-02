@@ -1,9 +1,9 @@
 import * as stylex from '@stylexjs/stylex';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useContext, useState } from 'react';
 import { useChannelsRefresh } from '../../api/queries';
 import { useFeedback } from '../../lib/feedback';
 import { useRawHash } from '../../lib/useHashTab';
-import type { Channel, GithubPerson, SettingField, SettingGroup } from '../../api/types';
+import type { Channel, ChatAppId, GithubPerson, SettingField, SettingGroup } from '../../api/types';
 import { ActButton } from '../../ui/actions';
 import { Select } from '../../ui/Select';
 import { Disclosure, RadioCards, Switch } from '../../ui/controls';
@@ -15,9 +15,11 @@ import { Empty } from '../../ui/page';
 import { Picker } from '../../ui/Picker';
 import { Setting, Settings } from '../../ui/Settings';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
-import { useChatApp } from './chatApp';
+import { ChatAppContext, useChatApp } from './chatApp';
 import { Avatar } from '../../ui/status';
 import { CompanionSecrets } from './Upkeep';
+import { WhatsAppPeople } from './WhatsAppPeople';
+import { whoByChannel } from '../../lib/who';
 
 const styles = stylex.create({
   groups: { display: 'grid', gap: space.lg, maxWidth: 860, minWidth: 0 },
@@ -139,6 +141,7 @@ export function CompanionSettings({
   github = [],
   repos = [],
   channels = [],
+  apps = [],
 }: {
   name: string;
   display: string;
@@ -147,15 +150,27 @@ export function CompanionSettings({
   github?: GithubPerson[];
   repos?: string[];
   channels?: Channel[];
+  apps?: ChatAppId[];
 }) {
   const act = useAct();
+  const pageApp = useContext(ChatAppContext);
   const set = (key: string, value: unknown) => act(`/api/companions/${name}/settings`, { key, value });
+  // people one at a time: each app's group shows its own, and the bot changes them too (WhatsApp's /allow)
+  const setPerson = (f: SettingField, v: unknown) => {
+    const was = Array.isArray(f.value) ? (f.value as string[]) : [];
+    const now = Array.isArray(v) ? (v as string[]) : [];
+    const person = now.find((p) => !was.includes(p)) ?? was.find((p) => !now.includes(p));
+    return person && act(`/api/companions/${name}/settings`, { key: f.key, person, on: now.includes(person) });
+  };
   const [open, setOpen] = useState<string | null>(useRawHash() === 'secrets' ? 'connection' : null);
   const values = Object.fromEntries(fields.map((f) => [f.key, String(f.value)]));
   const shown = fields.filter((f) => Object.entries(f.when ?? {}).every(([k, ok]) => ok.includes(values[k] ?? '')));
-  const groups = GROUPS.map((g) => ({ ...g, fields: shown.filter((f) => (f.group ?? 'advanced') === g.key) })).filter(
-    (g) => g.fields.length,
-  );
+  const groups = GROUPS.flatMap<{ key: string; title: string; app?: ChatAppId; byNumber?: boolean; fields: SettingField[] }>(
+    (g) => {
+      const mine = shown.filter((f) => (f.group ?? 'advanced') === g.key);
+      return g.key === 'who' && apps.length ? whoByChannel(mine, apps) : [{ ...g, fields: mine }];
+    },
+  ).filter((g) => g.fields.length);
   const toggle = (key: string) => {
     setOpen((o) => (o === key ? null : key));
   };
@@ -181,21 +196,29 @@ export function CompanionSettings({
             toggle(g.key);
           }}
         >
-          <Settings>
-            {g.fields.map((f) => (
-              <Setting key={f.key} label={f.label} help={f.help || undefined}>
-                <Control
-                  name={name}
-                  field={f}
-                  onChange={(v) => set(f.key, v)}
-                  authors={authors}
-                  github={github}
-                  repos={repos}
-                  channels={channels}
-                />
-              </Setting>
-            ))}
-          </Settings>
+          <ChatAppContext.Provider value={g.app ?? pageApp}>
+            <Settings>
+              {g.fields.map((f) =>
+                g.byNumber && f.type === 'people' ? (
+                  <Setting key={f.key} label="People who can call it in your chat with them">
+                    <WhatsAppPeople name={name} field={f} />
+                  </Setting>
+                ) : (
+                  <Setting key={f.key} label={f.label} help={f.help || undefined}>
+                    <Control
+                      name={name}
+                      field={f}
+                      onChange={(v) => (f.type === 'people' ? setPerson(f, v) : set(f.key, v))}
+                      authors={authors}
+                      github={github}
+                      repos={repos}
+                      channels={channels}
+                    />
+                  </Setting>
+                ),
+              )}
+            </Settings>
+          </ChatAppContext.Provider>
         </Group>
       ))}
       <Group

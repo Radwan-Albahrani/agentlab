@@ -509,6 +509,14 @@ def set_setting(name: str, key: str, value: Any) -> Json:
     return field
 
 
+def set_person(name: str, key: str, person: str, on: bool) -> Json:
+    """Add one person to a people setting, or take them off, in the file as it is now: the bot changes it too (the
+    owner's "/allow" on WhatsApp), so a page shown before brings no one back and drops no one it didn't show."""
+    stored = read_json(os.path.join(_folder(name), 'settings.json'), {}).get(key)
+    people = [p for p in stored if p != person] if isinstance(stored, list) else []
+    return set_setting(name, key, [*people, person] if on else people)
+
+
 def channels(name: str) -> list[Channel] | None:
     """[{id, name, member}] the bot offers for asks, or None when it takes no asks."""
     return _heartbeat(name).get('channels')
@@ -585,6 +593,25 @@ def whatsapp_link(name: str, phone: str) -> None:
     if digits and not PHONE.match(digits):
         raise ValueError('Type your number with its country code, e.g. +49 170 1234567.')
     _drop(name, {'type': 'whatsapp_link', 'phone': digits.lstrip('+'), 'at': time.time()})
+
+
+def whatsapp_person(phone: str) -> str:
+    """A number with its country code (+49 170 1234567, 0049...) -> that person's WhatsApp id."""
+    digits = re.sub(r'[\s().-]', '', phone or '')
+    digits = '+' + digits[2:] if digits.startswith('00') else digits
+    if not PHONE.match(digits) or digits.lstrip('+').startswith('0'):
+        raise ValueError('Type their number with its country code, e.g. +49 170 1234567.')
+    return f'{digits.lstrip("+")}@s.whatsapp.net'
+
+
+def set_whatsapp_access(name: str, person: str, on: bool) -> None:
+    """Give one WhatsApp person access, or take it back, in the one `access` setting (the bot's "/allow" and "/deny"
+    write it too)."""
+    if 'whatsapp' not in cluster.apps(name):
+        raise ValueError(f'{cluster.display_name(name)} is not on WhatsApp.')
+    if not person.endswith(('@s.whatsapp.net', '@lid')):
+        raise ValueError('That is not a WhatsApp person.')
+    set_person(name, 'access', person, on)
 
 
 def whatsapp_card(name: str) -> WhatsappLink | None:

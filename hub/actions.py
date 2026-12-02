@@ -56,6 +56,15 @@ def companion(name: str, what: str, b: Json) -> str:
             if phone
             else 'The QR code shows here in a few seconds.'
         )
+    if what in ('whatsapp-allow', 'whatsapp-deny'):  # the routes are its owner's alone
+        on = what == 'whatsapp-allow'
+        person = store.companions.whatsapp_person(str(b.get('phone') or '')) if on else str(b.get('person') or '')
+        store.companions.set_whatsapp_access(name, person, on)
+        return (
+            f'+{person.split("@")[0]} can call {cluster.display_name(name)} in your WhatsApp chat with them.'
+            if on
+            else f'Taken back: they can no longer call {cluster.display_name(name)}.'
+        )
     if what == 'home':
         app = str(b.get('app') or '')
         store.companion_config.set_home(name, app, scope.current().email)
@@ -128,7 +137,10 @@ def companion(name: str, what: str, b: Json) -> str:
         app = _channel_app(name, channel) if channel else store.companion_config.read(name)['home']
         where = store.companions.DMS.get(app, store.companions.DMS['slack'])
         return f'Sent. {cluster.display_name(name)} is on it; follow along in your {where}.'
-    f = store.companions.set_setting(name, b.get('key', ''), b.get('value'))
+    if b.get('person'):  # one person added or taken off a people setting
+        f = store.companions.set_person(name, b.get('key', ''), str(b['person']), b.get('on') is True)
+    else:
+        f = store.companions.set_setting(name, b.get('key', ''), b.get('value'))
     return f'{f["label"]} saved. {cluster.display_name(name)} picks it up within seconds.'
 
 

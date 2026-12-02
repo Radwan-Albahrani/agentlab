@@ -226,6 +226,7 @@ function CompanionView({ d }: { d: Data }) {
           github={d.pulls?.github.people ?? []}
           repos={d.pulls?.github.repos ?? []}
           channels={d.channels ?? []}
+          apps={d.apps.map((a) => a.id)}
         />
       ),
     });
