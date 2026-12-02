@@ -1,6 +1,6 @@
 """People the owner gave access on WhatsApp: in their 1:1 chat with the owner, their messages that start with the trigger
 word call it as their request; nowhere else, nobody else. The owner gives and takes access with "/leafy /allow" and
-"/leafy /deny" in that chat, confirmed only in the self chat."""
+"/leafy /deny" in that chat, confirmed there and in the self chat."""
 
 import datetime
 import re
@@ -247,8 +247,10 @@ def test_a_call_made_while_it_was_down_is_handled_once_in_order_after_restarts(g
     assert len(agent.started) == 3
     # their chat's window counts from their call's time, not from the replay
     assert wa._meta['guests'][FRIEND]['at'] == pytest.approx(time.time() - 600, abs=5)
-    # in their chat, until the agent answers: 👀 and a status message for each of their calls, nothing for the owner's
-    assert in_their_chat(gowa) == [('react', '👀'), ('send', 'Thinking…')] * 2
+    # in their chat, until the agent answers: 👀 and a status message for each of their calls, 👀 for the owner's (its
+    # status waits STATUS_DELAY for an answer)
+    seen, theirs_, owners = in_their_chat(gowa), [('react', '👀'), ('send', 'Thinking…')], [('react', '👀')]
+    assert seen == theirs_ + owners + theirs_
 
 
 @pytest.mark.usefixtures('down_an_hour')

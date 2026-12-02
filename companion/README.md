@@ -171,9 +171,11 @@ them share (no port, no route; the agent can't reach it). So it acts as the owne
   after that goes to the owner's self chat instead, saying why.
   It never starts a chat, never writes to anyone it was not called by, sends at most three messages per answer
   (longer: a file), paced, and every message starts with its name (`*Leafy:*`). Thinking lines, reactions and edits
-  happen only in the self chat, but for a person's call: 👀 on it and one status message, edited only to say how long
-  it has been working ("Thinking…", "Working on it…", "Still working… (5 min)", "Done."), never what, so nothing of
-  the owner's side (approvals, pauses, their private talk with it) shows; edits stop after WhatsApp's ~15 minutes.
+  happen only in the self chat, but for a call anywhere else (the owner's or a person's): 👀 on it at once and one
+  status message, edited only to say how long it has been working ("Thinking…", "Working on it…", "Still working…
+  (5 min)", "Done."), never what, so nothing of the owner's side (approvals, pauses, their private talk with it)
+  shows; edits stop after WhatsApp's ~15 minutes. The owner's own call gets the status message only when its answer
+  takes over 5 seconds: a quick one gets 👀 and the answer alone.
   `_send` is the one caller of the bridge's send routes and asks `_may_send` first
   (`scripts/archcheck.py` checks it); a refused send says why, like any app's refusal;
 - calls made while it was down (a restart, a deploy) are read from the bridge's store when it is back: the self chat,

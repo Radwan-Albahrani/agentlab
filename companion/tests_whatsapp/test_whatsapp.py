@@ -14,8 +14,9 @@ from http.server import ThreadingHTTPServer
 import pytest
 from conftest import agent_sends, finish, hear, only_task, say
 from fake_gowa import FRIEND, GROUP, OWNER, OWNER_LID, event, payload, signature
+from test_access import STATUS, in_their_chat
 
-from bot import chat, config, ledger, notices, publish, state
+from bot import chat, config, ledger, notices, publish, state, t3, t3db, tasks
 from bot import whatsapp as wa
 from bot import whatsapp_format as fmt
 
@@ -419,3 +420,43 @@ def test_a_notice_reaches_the_owner_in_their_self_chat(gowa):
     notices.test('whatsapp')
     [m] = messages(gowa)
     assert m['phone'] == OWNER and 'A test from the hub' in m['message']
+
+
+@pytest.mark.parametrize('where', [FRIEND, GROUP], ids=['their 1:1 chat', 'a group'])
+def test_the_owners_quick_call_elsewhere_gets_eyes_at_once_then_only_the_answer(gowa, agent, monkeypatch, where):
+    p = say('/leafy what is up', chat=where)
+    assert in_their_chat(gowa, where) == [('react', '👀')]
+    assert gowa.sends(where)[0][0] == f'/message/{p["id"]}/reaction'
+    _, task = only_task()
+    finish(task, monkeypatch, 'Not much.')
+    for fn, arg in gowa.due:  # its STATUS_DELAY passes after the answer: no status message
+        fn(arg)
+    seen = in_their_chat(gowa, where)
+    assert [k for k, _w in seen] == ['react', 'send'] and seen[1][1].startswith('Not much.')
+
+
+@pytest.mark.parametrize('where', [FRIEND, GROUP], ids=['their 1:1 chat', 'a group'])
+def test_the_owners_slow_call_elsewhere_gets_one_status_in_neutral_words(gowa, agent, monkeypatch, where):
+    say('/leafy sort my invoices', chat=where)
+    _, task = only_task()
+    for fn, arg in gowa.due:  # STATUS_DELAY passes without an answer
+        fn(arg)
+    [status] = [e for e in wa._logs[where] if e.get('status')]
+    running = {'running': True, 'last_status': 'running', 'last_done': '', 'requests': [], 'prs': [], 'workers': []}
+    for minutes in (2, 5):
+        status['at'] = status['shown'] = time.time() - minutes * 60
+        task.update(last_status='', last_status_at=0)
+        snap = {**running, 'messages': [('m1', t3db.stamp(), 'Reading invoices.pdf')]}
+        monkeypatch.setattr(t3, 'snapshot', lambda tid, since, snap=snap: snap)
+        tasks.tick(task)
+    finish(task, monkeypatch, 'Sorted.')
+    seen = in_their_chat(gowa, where)
+    assert seen[:-1] == [
+        ('react', '👀'),
+        ('send', 'Thinking…'),
+        ('edit', 'Working on it…'),
+        ('edit', 'Still working… (5 min)'),
+        ('edit', 'Done.'),
+    ]
+    assert all(STATUS.fullmatch(w) for _k, w in seen[1:-1]) and seen[-1][1].startswith('Sorted.')
+    assert not any('invoices.pdf' in str(b) for _p, b in gowa.sends(where))

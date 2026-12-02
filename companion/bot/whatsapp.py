@@ -10,8 +10,9 @@ The rule this module owns: the account is the owner's, so what it writes reads a
 - It writes only in the owner's self chat ("Message yourself"), or in a chat where the owner called it within
   CALL_WINDOW: by starting a message with the trigger word (/leafy), or by quoting one of its messages; or in the 1:1
   chat of a person with access, within CALL_WINDOW of their last call and while they still have it. Never anywhere
-  else, never to start a chat, never in bulk (paced, at most fmt.MESSAGES messages per answer). A person's call gets
-  only 👀 and one status message edited in neutral words (_status_message) before its answer: no edits elsewhere.
+  else, never to start a chat, never in bulk (paced, at most fmt.MESSAGES messages per answer). A call outside the
+  self chat (a person's, or the owner's when its answer is slow) gets only 👀 and one status message edited in neutral
+  words (_status_message) before its answer: no edits elsewhere.
   The owner's /allow or /deny in a 1:1 chat gets ✅ and one line there (they said it openly), for COMMAND_REPLY.
 - _send is the only caller of GOWA's send and change routes, and asks _may_send first; _call refuses any route not in
   ENDPOINTS. Every message starts with the companion's name (fmt.signature), so people see who writes.
@@ -82,6 +83,7 @@ CALL_WINDOW = 24 * 3600  # a call opens its chat for a day; each new call there 
 STATUS_GAP, STATUS_EDITABLE = 45, 14 * 60
 DONE = 'Done.'
 COMMAND_REPLY = 60  # the owner's /allow or /deny in a 1:1 chat opens it this long, for its answer there
+STATUS_DELAY = 5  # the owner's call outside the self chat shows a status message only when its answer takes longer
 STATUS_EVERY = 30  # seconds between reads of the link's state
 RECONNECT = 60  # a bridge that just started has this long to restore a linked session before it counts as unlinked
 LINK_FOR, LINK_POLL = 300, 2  # a hub ask to link shows its QR or code this long; checked this often
@@ -141,6 +143,7 @@ _sent: list[str] = []  # message ids it sent (newest last): never a call
 _seen: list[str] = []  # message ids already handed on: GOWA retries a webhook, a replay reads them again
 _groups: Json = {'at': 0.0, 'names': {}}  # group JID -> subject, re-read hourly
 _link: Json = {'gen': 0, 'until': 0.0}  # the hub's link ask under way
+_due: dict[str, Json] = {}  # a thinking line's ts -> {chat, thread, done}: the owner's call's status, not sent yet
 _handlers: list[Callable[[Message], None]] = []
 _watchers: list[Callable[[str, str], None]] = []
 _actions: list[tuple[str | re.Pattern[str], Callable[[Action], None]]] = []
@@ -1191,25 +1194,54 @@ def post(
 
 
 def note_only(channel: str, thread: str | None, line: str) -> str | None:
-    """A small line (thinking, progress): in the self chat as it is; for a call of a person with access, their one
-    status message (_status_message); elsewhere nothing, so the owner's account posts no status chatter in front of
-    others."""
+    """A small line (thinking, progress): in the self chat as it is; for a call anywhere else, its one status message
+    (_status_message): a person's at once, the owner's only once its answer takes over STATUS_DELAY s (the ts handed
+    back stands for it meanwhile, _due); elsewhere nothing, so the owner's account posts no status chatter."""
     if channel in _self_chats():
         return _post(channel, thread, fmt.render('', line))
     _failed.why = ''
-    return _status_message(channel, thread) if thread and _guest_entry(channel, thread) else None
+    e = _call_entry(channel, thread) if thread else None
+    if e is None or not thread:
+        return None
+    if e['user'] != _meta['owner'] or _status_of(channel, thread):
+        return _status_message(channel, thread)
+    ts = next((k for k, d in _due.items() if (d['chat'], d['thread']) == (channel, thread)), '')
+    if not ts:
+        ts = _mint()
+        _due[ts] = {'chat': channel, 'thread': thread, 'done': False}
+        while len(_due) > LOG_CHATS:
+            _due.pop(next(iter(_due)))
+        _later(STATUS_DELAY, _status_due, ts)
+    return ts
 
 
-# A person's call gets 👀 and one status message, edited as the work goes on, in these words only: how long, never
-# what (no step, no file, nothing of the owner's side such as approvals or pauses), so it shows nothing of the owner
-# talking to the companion privately. It says DONE when the answer comes or the turn ends with nothing for the owner.
+# A call outside the self chat gets 👀 and one status message, edited as the work goes on, in these words only: how
+# long, never what (no step, no file, nothing of the owner's side such as approvals or pauses), so it shows nothing of
+# the owner talking to the companion privately. It says DONE when the answer comes or the turn ends with nothing for
+# the owner. The owner's own call shows it only when the answer is slow: a quick one gets 👀 and the answer alone.
 
 
-def _guest_entry(chat_: str, ts: str) -> Json | None:
-    """The call `ts` in a 1:1 chat, when it is the call of the person with access there."""
+def _later(seconds: float, fn: Callable[[str], None], arg: str) -> None:
+    timer = threading.Timer(seconds, jobs.guarded, ('whatsapp status', fn, arg))
+    timer.daemon = True
+    timer.start()
+
+
+def _status_due(ts: str) -> None:
+    """STATUS_DELAY after the owner's call: its status message, unless the answer came or the turn ended."""
+    d = _due.get(ts)
+    if d and not d['done']:
+        _status_message(d['chat'], d['thread'])
+
+
+def _call_entry(chat_: str, ts: str) -> Json | None:
+    """The call `ts` outside the self chat: the owner's (by the trigger or a quote), or the person's with access in
+    their 1:1 chat."""
     e = _entry(chat_, ts)
+    if e is None or e['me'] or chat_ in _self_chats():
+        return None
     who = (_meta['guests'].get(chat_) or {}).get('who')
-    return e if e and not e['me'] and _person_chat(chat_) and e['user'] == who else None
+    return e if e['user'] == _meta['owner'] or (_person_chat(chat_) and e['user'] == who) else None
 
 
 def _status_word(since: float) -> str:
@@ -1254,21 +1286,35 @@ def _set_status(chat_: str, e: Json, word: str) -> None:
 
 
 def _status_done(chat_: str, thread: str | None) -> None:
-    """The answer to a call goes out: its status message says DONE first."""
-    e = _status_of(chat_, thread) if thread and _person_chat(chat_) else None
+    """The answer to a call goes out: its status message says DONE first (one still due is never sent)."""
+    if not thread or chat_ in _self_chats():
+        return
+    for d in _due.values():
+        if (d['chat'], d['thread']) == (chat_, thread):
+            d['done'] = True
+    e = _status_of(chat_, thread)
     if e:
         _set_status(chat_, e, DONE)
 
 
+def _status_at(channel: str, ts: str) -> Json | None:
+    """The status message a thinking line's ts stands for (one still due has none yet)."""
+    d = _due.get(ts)
+    e = _status_of(channel, d['thread']) if d else _entry(channel, ts)
+    return e if e is not None and e.get('status') else None
+
+
 def end_line(channel: str, ts: str, text: str, note: str, waiting: bool) -> None:
-    """A turn's thinking line closes: in the self chat as it says; a person's status message says DONE, unless the
-    turn waits for the owner (it then keeps saying how long, as if still working)."""
-    e = _entry(channel, ts)
-    if e is not None and e.get('status'):
+    """A turn's thinking line closes: in the self chat as it says; a call's status message says DONE (one still due
+    is never sent), unless the turn waits for the owner (it then keeps saying how long, as if still working)."""
+    e, d = _status_at(channel, ts), _due.get(ts)
+    if d and not waiting:
+        d['done'] = True
+    if e is not None:
         if not waiting:
             _set_status(channel, e, DONE)
-        return
-    update(channel, ts, text, note=note)
+    elif not d:
+        update(channel, ts, text, note=note)
 
 
 def _own(channel: str, ts: str, where: str) -> Json | str:
@@ -1290,11 +1336,12 @@ def update(
     note: str | None = None,
     buttons: list[Button] | None = None,
 ) -> bool:
-    """Edit one of its own messages in the self chat (WhatsApp allows it for about 15 minutes); a person's status
+    """Edit one of its own messages in the self chat (WhatsApp allows it for about 15 minutes); a call's status
     message only to say how long it has been working (_set_status), whatever the text."""
-    status = _entry(channel, ts)
-    if status is not None and status.get('status'):
+    status = _status_at(channel, ts)
+    if status is not None:
         _set_status(channel, status, _status_word(float(status['at'])))
+    if status is not None or ts in _due:
         return True
     e = _own(channel, ts, 'self chat')
     if isinstance(e, str):
@@ -1312,11 +1359,11 @@ def update(
 
 
 def react(channel: str, ts: str, emoji: str, remove: bool = False) -> None:
-    """A reaction (Slack shortcode name) on a message of the self chat, and 👀 on the call of a person with access (it
-    read it, never taken back); elsewhere none, nobody else sees the owner's account react to their own message."""
+    """A reaction (Slack shortcode name) on a message of the self chat, and 👀 on a call anywhere else (it read it,
+    never taken back); nothing else outside the self chat."""
     e = _entry(channel, ts)
     sign = EMOJI.get(str(emoji).strip(':'), '')
-    seen = sign == EMOJI['eyes'] and not remove and _guest_entry(channel, ts) is not None  # it stays: it read it
+    seen = sign == EMOJI['eyes'] and not remove and _call_entry(channel, ts) is not None  # it stays: it read it
     if e is None or not sign or not (channel in _self_chats() or seen):
         return
     _send('/message/{id}/reaction', channel, {'phone': channel, 'emoji': '' if remove else sign}, msg=e['id'])

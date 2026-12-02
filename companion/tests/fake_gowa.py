@@ -152,6 +152,9 @@ def install(monkeypatch, wa, config, store_class):
     monkeypatch.setattr(wa, '_groups', {'at': 0.0, 'names': {}})
     monkeypatch.setattr(wa, '_link', {'gen': 0, 'until': 0.0})
     monkeypatch.setattr(wa, '_bad_signatures', [0])
+    monkeypatch.setattr(wa, '_due', {})
+    fake.due = []  # what the transport asked to run later: (fn, arg), run by the test when its time has come
+    monkeypatch.setattr(wa, '_later', lambda seconds, fn, arg: fake.due.append((fn, arg)))
     monkeypatch.setattr(wa, '_dirty', set())
     monkeypatch.setattr(wa, '_gone', set())
     monkeypatch.setattr(wa, '_loaded', [True])
