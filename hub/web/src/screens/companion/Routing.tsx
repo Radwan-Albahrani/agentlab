@@ -3,8 +3,8 @@ import { api } from '../../api/client';
 import { useCompanionRouting } from '../../api/queries';
 import type { Companion, Destination, Match, NoticeKind, Routing as Data, Rule, RuleAction, Work } from '../../api/types';
 import { useAct } from '../../api/useAct';
-import { CHAT_APPS } from '../../lib/companion';
-import { FROM, NOTICE_KINDS, WORKS, destinations, sentence } from '../../lib/routing';
+import { CHAT_APPS, chatApp } from '../../lib/companion';
+import { FROM, NOTICE_KINDS, WORKS, destinations, sentence as ruleSentence } from '../../lib/routing';
 import { Button } from '../../ui/Button';
 import { Switch } from '../../ui/controls';
 import { Sheet } from '../../ui/Dialog';
@@ -70,6 +70,7 @@ function Rules({ d, r }: { d: Companion; r: Data }) {
   const act = useAct();
   const [editing, setEditing] = useState<Rule | 'new' | null>(null);
   const url = (what: string) => `/api/companions/${d.name}/${what}`;
+  const sentence = (rule: Rule) => ruleSentence(rule, channelName(d));
   return (
     <Section
       title="Rules"
@@ -168,6 +169,12 @@ function Rules({ d, r }: { d: Companion; r: Data }) {
   );
 }
 
+/** How a channel id reads in a rule: its app's mark and name ('#general'), else the id. */
+const channelName = (d: Companion) => (id: string) => {
+  const c = d.channels?.find((ch) => ch.id === id);
+  return c ? `${chatApp(c.app).channelMark}${c.name}` : id;
+};
+
 interface Draft {
   cameIn: string;
   work: string;
@@ -177,6 +184,7 @@ interface Draft {
   do: RuleAction['do'];
   to: string;
   text: string;
+  channel: string;
   note: string;
 }
 
@@ -189,6 +197,7 @@ const draftOf = (rule: Rule | null, home: string): Draft => ({
   do: rule?.action.do ?? 'notify',
   to: rule?.action.do === 'notify' ? rule.action.to : home,
   text: rule?.action.do === 'instructions' ? rule.action.text : '',
+  channel: rule?.action.do === 'post' ? rule.action.channel : '',
   note: rule?.note ?? '',
 });
 
@@ -208,7 +217,9 @@ function ruleOf(x: Draft): Pick<Rule, 'match' | 'action' | 'note'> {
       ? { do: 'notify', to: x.to }
       : x.do === 'instructions'
         ? { do: 'instructions', text: x.text }
-        : { do: 'approval' };
+        : x.do === 'post'
+          ? { do: 'post', channel: x.channel }
+          : { do: 'approval' };
   return { match, action, note: x.note.trim() };
 }
 
@@ -269,10 +280,21 @@ function RuleSheet({ d, r, rule, onClose }: { d: Companion; r: Data; rule: Rule 
               { value: 'notify', label: 'Send its notices to' },
               { value: 'instructions', label: 'Run with extra instructions' },
               { value: 'approval', label: 'Every post waits for my approval' },
+              { value: 'post', label: 'Offer its result to a channel' },
             ]}
             onChange={set('do')}
           />
         </Field>
+        {x.do === 'post' && (
+          <Field label="Channel">
+            <Select
+              label="Channel"
+              value={x.channel}
+              options={(d.channels ?? []).filter((c) => c.member).map((c) => ({ value: c.id, label: channelName(d)(c.id) }))}
+              onChange={set('channel')}
+            />
+          </Field>
+        )}
         {x.do === 'notify' && (
           <Field label="Notices go to">
             <Select
@@ -292,7 +314,7 @@ function RuleSheet({ d, r, rule, onClose }: { d: Companion; r: Data; rule: Rule 
           <TextInput value={x.note} onChange={set('note')} placeholder="Reviews from Slack (optional)" />
         </Field>
         <Text tone="muted" size="md">
-          {sentence(ruleOf(x))}
+          {ruleSentence(ruleOf(x), channelName(d))}
         </Text>
         <Inline end>
           <Button label="Cancel" variant="quiet" onClick={onClose} />

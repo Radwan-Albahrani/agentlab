@@ -487,7 +487,8 @@ export interface Match {
 }
 
 /** What a rule does (policy.Action). */
-export type RuleAction = { do: 'notify'; to: string } | { do: 'instructions'; text: string } | { do: 'approval' };
+export type RuleAction =
+  { do: 'notify'; to: string } | { do: 'instructions'; text: string } | { do: 'approval' } | { do: 'post'; channel: string };
 
 export interface Rule {
   id: string;
@@ -635,6 +636,7 @@ export interface Channel {
   id: string;
   name: string;
   member: boolean; // the companion can post there
+  app?: ChatAppId; // its chat app (a companion older than it doesn't say)
 }
 
 export interface Services {

@@ -820,6 +820,7 @@ class Screens(unittest.TestCase):
             for bad, why in (
                 ({'match': {'came_in_on': 'whatsapp'}, 'action': {'do': 'approval'}}, 'does not run'),
                 ({'match': {}, 'action': {'do': 'shout'}}, 'then must be'),
+                ({'match': {}, 'action': {'do': 'post'}}, 'a post needs a channel'),
                 ({'match': {}, 'action': {'do': 'instructions', 'text': 'x' * 4001}}, 'longer than 4000'),
             ):
                 with self.subTest(why), self.assertRaisesRegex(ValueError, why):

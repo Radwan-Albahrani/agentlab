@@ -114,7 +114,8 @@ def test_each_match_part(match, yes, no):
     ('raw', 'why'),
     [
         ({'match': {'came_in_on': 'signal'}, 'action': {'do': 'approval'}}, 'it came in on an app it does not run'),
-        ({'match': {}, 'action': {'do': 'shout'}}, 'then must be one of notify, instructions, approval'),
+        ({'match': {}, 'action': {'do': 'shout'}}, 'then must be one of notify, instructions, approval, post'),
+        ({'match': {}, 'action': {'do': 'post', 'channel': ' '}}, 'a post needs a channel'),
         ({'match': {'words': ['  ']}, 'action': {'do': 'approval'}}, 'words needs at least one word'),
         ({'match': {}, 'action': {'do': 'notify', 'to': 'signal'}}, 'notices go home or to an app it runs'),
         (

@@ -16,7 +16,7 @@ Work = Literal['task', 'review', 'errand', 'post', 'poll']
 WORKS: tuple[Work, ...] = get_args(Work)
 From = Literal['owner', 'person', 'access']  # you, someone else, anyone you gave access (you included)
 FROMS: tuple[From, ...] = get_args(From)
-Do = Literal['notify', 'instructions', 'approval']
+Do = Literal['notify', 'instructions', 'approval', 'post']
 DOS: tuple[Do, ...] = get_args(Do)
 ORIGIN, HOME = 'origin', 'home'
 MAX_TEXT = 4000  # characters of instructions
@@ -48,6 +48,7 @@ class Action(TypedDict, total=False):
     do: Do
     to: str  # notify: an app id or 'home'
     text: str  # instructions: added to the prompt
+    channel: str  # post: the channel (an id) a turn's result is offered to, previewed like any post
 
 
 class Rule(TypedDict):
@@ -129,6 +130,12 @@ def rule(raw: Mapping[str, Any], apps: Collection[str]) -> tuple[Rule | None, li
             action = {'do': 'instructions', 'text': text.strip()}
     elif do == 'approval':
         action = {'do': 'approval'}
+    elif do == 'post':
+        channel = a.get('channel')
+        if isinstance(channel, str) and re.fullmatch(r'-?[\w-]{1,64}', channel.strip()):
+            action = {'do': 'post', 'channel': channel.strip()}
+        else:
+            why.append('a post needs a channel')
     else:
         why.append('then must be one of ' + ', '.join(DOS))
     note = raw.get('note', '')

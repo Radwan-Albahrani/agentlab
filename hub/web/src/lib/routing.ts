@@ -47,11 +47,14 @@ function when(m: Match): string {
   return parts.join(' ');
 }
 
-function then(a: RuleAction): string {
+function then(a: RuleAction, channelName: (id: string) => string): string {
   if (a.do === 'notify') return `notices go to ${appName(a.to)}`;
   if (a.do === 'instructions') return `run with extra instructions: "${a.text.length > 60 ? `${a.text.slice(0, 60)}…` : a.text}"`;
+  if (a.do === 'post') return `its result is offered to ${channelName(a.channel)}, for your preview`;
   return 'every post waits for your approval';
 }
 
-/** A rule read as one sentence: "Reviews that came in on Slack: notices go to Telegram". */
-export const sentence = (r: Pick<Rule, 'match' | 'action'>) => `${when(r.match)}: ${then(r.action)}`;
+/** A rule read as one sentence: "Reviews that came in on Slack: notices go to Telegram". channelName: how a post
+ * rule's channel id reads ('#general'). */
+export const sentence = (r: Pick<Rule, 'match' | 'action'>, channelName: (id: string) => string = (id) => id) =>
+  `${when(r.match)}: ${then(r.action, channelName)}`;

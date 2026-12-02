@@ -256,6 +256,25 @@ def test_an_approval_rule_makes_even_a_post_in_the_tasks_own_channel_wait(apps, 
     assert [m for m in bot.messages if m['text'] == 'Post this?']
 
 
+def test_a_post_rule_offers_the_turns_result_to_its_channel_for_the_owners_preview(
+    apps, agent, notices_to, monkeypatch
+):
+    bot, _ = apps
+    notices_to({})
+    rule = {'id': 'a', 'position': 0, 'match': {'words': ['release']}, 'action': {'do': 'post', 'channel': 'C_RANDOM'}}
+    monkeypatch.setattr(config, 'rules', lambda: [rule])
+    monkeypatch.setattr(bot, 'conversations_history', lambda **kw: {'messages': []})
+    on_slack(bot, 'C_TECH', '500.1', SLACK_OWNER, '<@BCOMPANION> ship the release notes', mentioned=True)
+    [(_, task)] = state.state['tasks'].items()
+    tasks.reply(task, 'The release notes are out.', outcome='asked you')  # a question: nothing to post
+    assert not [m for m in bot.messages if m['text'] == 'Post this?']
+    tasks.reply(task, 'The release notes are out.')
+    [card] = [m for m in bot.messages if m['text'] == 'Post this?']
+    assert 'The release notes are out.' in json.dumps(card) and card['channel'] == 'C_TECH'
+    assert not [m for m in bot.messages if m['channel'] == 'C_RANDOM']  # it waits for the owner
+    assert ledger.items(task)[-1]['state'] == 'awaiting_owner'
+
+
 def test_each_channel_offers_the_features_its_app_can_do_and_the_owners_choice_gates_them(apps, monkeypatch):
     bot, _ = apps
     assert [f['key'] for f in chat.features('slack')] == ['errands']  # Slack with the owner's token

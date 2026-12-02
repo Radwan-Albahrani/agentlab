@@ -507,6 +507,22 @@ def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered
         text=_clip(md, 2900),
         question=asked,
     )
+    if kind == 'finished' and outcome != 'stopped':
+        _post_by_rule(task, md)
+
+
+def _post_by_rule(task: Task, md: str) -> None:
+    """A post rule that matches this work: the turn's result is offered to its channel too, as a ledger message the
+    owner previews like any post elsewhere (posts.offer)."""
+    rule = policy.first(notices.event(task), notices.rules(), 'post')
+    if not rule:
+        return
+    channel = rule['action'].get('channel', '')
+    if chat.app_of(channel) not in chat.APP_IDS:  # its app was taken off since
+        log('post rule left out: no app for', channel)
+        return
+    it = ledger.add(task, 'message', to='channel', label=chat.channel_ref(channel), text=_clip(md, 2900), files=[])
+    posts.offer(task, it)
 
 
 def _clip(md: str, limit: int) -> str:
