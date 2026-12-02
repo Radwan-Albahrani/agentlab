@@ -131,8 +131,7 @@ def test_two_posts_wait_side_by_side_and_each_card_decides_its_own(started, fres
 @pytest.mark.parametrize(
     ('item', 'why'),
     [
-        ({'to': '#ask-tech', 'text': 'x'}, '"type" must be one of'),
-        ({'type': 'message', 'text': 'x'}, '"to" is required'),
+        ({'to': '#ask-tech', 'text': 'x'}, '"type" is missing'),
         ({'type': 'message', 'to': '#ask-tech'}, 'no text and no files'),
         ({'type': 'approval', 'details': 'x'}, 'needs an "action"'),
         ({'type': 'edit', 'id': '9', 'text': 'x'}, 'names no message this task sent'),

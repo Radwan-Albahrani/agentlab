@@ -200,7 +200,8 @@ def sending(box: str, owner: str, recipients: Iterable[str], more: str = '') -> 
     """The outbox (outbox.py): one file, typed items, an explicit "to", and receipts to check."""
     return (
         f'\n\n## Sending\nYou never post, send, email or upload anything yourself: {NAME} does, from {box}/send.json'
-        ' (one item, or a list). Every item has a "type", and a message says who it is "to"; nothing has a default.'
+        ' (one item object, or a JSON list of them; never wrapped in another object). Every item has one of the'
+        ' "type"s below, and a message says who it is "to".'
         '\n- {"type": "message", "to": "<who>", "text": "<standard markdown>", "files": ["<names>"]}. "to" is one of:'
         + ''.join(f'\n  - {r}' for r in recipients)
         + f'\nFiles: any message can carry them, whoever it is to. Save each file in {box}/ first, then list just'

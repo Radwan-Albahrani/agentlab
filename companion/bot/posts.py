@@ -3,7 +3,7 @@ owner unless they go to the task's own channel or review is off. Each preview ca
 
 from datetime import datetime
 
-from . import attachments, buttons, cases, chat, ledger, machine, notices, polls
+from . import attachments, buttons, cases, chat, gate, ledger, machine, notices, polls
 from .config import COMP, NAME, log
 from .shapes import Item, Json, PollSpec, Post, Task
 from .state import key_of
@@ -152,6 +152,8 @@ def offer(task: Task, it: Item) -> None:
     files = attachments.ready(it)
     post, problem = _target(task, it, bool(files))
     if problem or post is None:
+        if it['kind'] == 'message' and it['to'] == 'people' and not isinstance(it.get('raw_to'), list):
+            problem += f' ({gate.TO_HELP})'
         ledger.move(task, it, 'refused', note=problem)
         return
     it['post'] = post

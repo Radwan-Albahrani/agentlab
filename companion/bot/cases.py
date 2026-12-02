@@ -206,6 +206,17 @@ def note(task: Task, md: str, text: str | None = None) -> None:
     chat.post(*owner_place(task), text or first_sentence(no_emoji(md), 150) or 'Update', md=md)
 
 
+def _tell_owner(task: Task, md: str) -> None:
+    """`md` for the owner only: the case's private thread, the task's thread when it is the owner's DM, else the
+    owner's DM with a link to the thread (never a thread others read)."""
+    if of(task) or task['channel'] == (dm := chat.dm_owner(task['channel'])):
+        note(task, md)
+        return
+    link = chat.permalink(task['channel'], task['thread_ts'])
+    note_md = md + (f' · [the thread]({link})' if link else '')
+    chat.post(dm, None, first_sentence(no_emoji(md), 150) or 'Update', md=note_md)
+
+
 def at(ch: str, thread_ts: str) -> tuple[Task, Thread] | None:
     """The task whose case thread (or a card waiting on the owner) is `thread_ts` in `ch`, and which thread it is;
     a case with one thread for both is its private thread. An errand's thread is its task's own, found by its key."""
@@ -274,10 +285,18 @@ def _render(task: Task, it: Item, old: str | None) -> None:
     """Warnings into the case's private thread: what was said is in the copy (mirror.py), so this adds only what it
     can't show (refused or failed items, files that stayed behind)."""
     kind, st = it['kind'], it['state']
+    why = it.get('note') or 'no reason given'
+    if st == 'refused' and kind not in ('in', 'final'):
+        # the agent reads why in receipts.json and fixes it; the owner hears of it once per task
+        if not any(
+            i['state'] == 'refused' and i['kind'] not in ('in', 'final') for i in ledger.items(task) if i is not it
+        ):
+            _tell_owner(task, f'{NAME} wrote an item it can fix and resend (it was told how): {why}')
+        return
     if st in ('refused', 'failed', 'lost'):
         what = {'in': 'A message', 'final': 'The reply'}.get(kind, f"{NAME}'s {kind.replace('_', ' ')}")
         to = f' to {it["label"]}' if it.get('label') else ''
-        note(task, f':warning: {what}{to} was {ledger.LABELS[st]}: {it.get("note") or "no reason given"}')
+        _tell_owner(task, f':warning: {what}{to} was {ledger.LABELS[st]}: {why}')
         return
     behind = [a for a in it.get('attachments') or [] if not ATTACHMENT.is_(a['state'], 'sent')]
     if kind == 'message' and st == 'sent' and behind and task.get('case'):

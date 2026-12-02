@@ -1,11 +1,12 @@
 import json
 import os
+import re
 import time
 
 import pytest
 from conftest import ROUTE, agent_sends, click, receipts
 
-from bot import attachments, config, ledger, machine, notices, outbox, posts, prompts, slack, state, tasks
+from bot import attachments, config, gate, ledger, machine, notices, outbox, posts, prompts, slack, state, tasks
 from companion import no_config
 
 
@@ -145,6 +146,96 @@ def test_in_a_colleagues_case_thread_means_nothing_name_them(fresh_bot):
     agent_sends(t, {'type': 'message', 'to': 'thread', 'text': 'x'})
     (it,) = ledger.items(t)
     assert it['state'] == 'refused' and 'write their name as "to"' in it['note']
+
+
+CERTS = ['claims-print.pdf', 'claims.zip', 'claims-links.csv']
+WRAPPED = {'messages': [{'to': 'thread', 'text': 'Claim certificates, ready to print.', 'files': CERTS}]}  # live #4
+LIVE_THIS_THREAD = {'type': 'message', 'to': 'this thread', 'text': 'Claim certificates.', 'files': CERTS}  # live #5
+
+
+def in_thread(bot, t):
+    return [m for m in bot.messages if (m['channel'], m.get('thread_ts')) == (t['channel'], t['thread_ts'])]
+
+
+def test_the_refused_live_items_now_go_or_say_exactly_how_to_fix_them(fresh_bot):
+    t = task_in()
+    put(t, *CERTS)
+    box = agent_sends(t, raw=WRAPPED)
+    (r,) = receipts(box)
+    assert r['state'] == 'refused' and 'not wrapped in an object' in r['note'] and '"type": "message"' in r['note']
+    assert not fresh_bot.uploads and not in_thread(fresh_bot, t)  # nothing in the thread others read
+    agent_sends(t, LIVE_THIS_THREAD)
+    (up,) = fresh_bot.uploads
+    assert (up['channel'], up['thread_ts']) == ('C_TECH', '300.1') and ledger.items(t)[-1]['state'] == 'sent'
+    assert receipts(box)[-1]['to'] == 'thread'  # never the label "this thread", which the agent copied back
+
+
+@pytest.mark.parametrize('to', ['thread', 'here', '@here', 'this thread', 'This Thread', 'the thread', '', None])
+def test_words_for_this_thread_mean_the_tasks_own_thread_never_a_person(fresh_bot, monkeypatch, to):
+    monkeypatch.setattr(slack, 'find_user', lambda n: pytest.fail(f'looked up a person called {n!r}'))
+    t = task_in()
+    agent_sends(t, {'type': 'message', 'text': 'Hi'} | ({} if to is None else {'to': to}))
+    (it,) = ledger.items(t)
+    assert (it['to'], it['state']) == ('thread', 'sent') and len(in_thread(fresh_bot, t)) == 1
+
+
+@pytest.mark.parametrize('to', ['this thread', '', None])
+def test_in_a_colleagues_case_no_word_or_silence_guesses_where_to_send(fresh_bot, to):
+    t = task_in(guest='U_SALAH')
+    agent_sends(t, {'type': 'message', 'text': 'x'} | ({} if to is None else {'to': to}))
+    (it,) = ledger.items(t)
+    assert it['state'] == 'refused' and it['to'] == '' and not in_thread(fresh_bot, t)
+
+
+@pytest.mark.parametrize('said', ['reply', 'post', 'send', 'dm', 'Message', 'MESSAGE'])
+def test_a_synonym_of_message_is_a_message(fresh_bot, said):
+    t = task_in()
+    agent_sends(t, {'type': said, 'to': 'thread', 'text': 'Hi'})
+    assert ledger.items(t)[-1]['state'] == 'sent'
+
+
+@pytest.mark.parametrize(
+    ('item', 'why'),
+    [({'to': 'thread', 'text': 'x'}, '"type" is missing'), ({'type': 'shout'}, '"type" "shout" is unknown')],
+)
+def test_a_bad_type_is_refused_with_the_valid_ones_and_an_example(fresh_bot, item, why):
+    t = task_in()
+    (r,) = receipts(agent_sends(t, item))
+    assert why in r['note'] and ', '.join(gate.ITEM_TYPES) in r['note'] and gate.EXAMPLE in r['note']
+
+
+def test_a_person_nobody_is_called_is_refused_with_what_to_may_be(fresh_bot):
+    t = task_in()
+    (r,) = receipts(agent_sends(t, {'type': 'message', 'to': 'Nobody Here', 'text': 'x'}))
+    assert 'Nobody in Slack is called' in r['note'] and '"thread"' in r['note']
+
+
+def test_refusals_reach_the_owner_alone_and_once_per_task(fresh_bot):
+    t = task_in()
+    agent_sends(t, {'type': 'shout'})
+    agent_sends(t, raw=WRAPPED)
+    agent_sends(t, {'type': 'message', 'to': 'Nobody Here', 'text': 'x'})
+    assert [i['state'] for i in ledger.items(t)] == ['refused'] * 3
+    assert not in_thread(fresh_bot, t)  # colleagues read that thread
+    (told,) = [m for m in fresh_bot.messages if m['channel'] == 'D_OWNER']
+    assert 'it was told how' in json.dumps(told) and ':warning:' not in json.dumps(told)
+
+
+def test_the_prompts_name_only_types_and_thread_words_the_outbox_takes(fresh_bot):
+    texts = [
+        prompts.task('x', 'Radwan', 'Slack channel C1', [], [], 'f', 'C1', [], 'p1: Lunch?'),
+        prompts.task('x', 'Radwan', 'Slack channel C1', [], [], 'f', 'C1', [], '', 'Salah'),
+        prompts.errand('Salah', 'Slack', 'Radwan', 'send the invoice', [], [], 'f'),
+        prompts.ask('x', 'Radwan', 'C1', [], 'f', True, 'p1: Lunch?'),
+    ]
+    named = {k for p in texts for k in re.findall(r'"type": "(\w+)"', p)}
+    assert named == set(gate.ITEM_TYPES)  # every type described is taken, and every type taken is described
+    assert all('never wrapped in another object' in p for p in texts)
+    assert gate.item_type(json.loads(gate.EXAMPLE)) == ('message', '')  # the fix-it example passes itself
+    t = task_in()
+    for word in re.findall(r'"(\w+)": this thread', texts[0]):
+        assert outbox.resolve(t, word)[0] == 'thread'
+    assert outbox.resolve(t, 'owner')[0] == 'owner'
 
 
 def test_a_colleagues_task_says_who_hears_what_and_what_needs_approval():

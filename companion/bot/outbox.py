@@ -2,9 +2,11 @@
 checked here, recorded in the ledger (ledger.py) and handed to the one module that acts on their type. What became of
 each one is written back to outbox/<task>/receipts.json.
 
-send.json: one item or a list. Every item names its "type", and a message its "to"; nothing has a default:
+send.json: one item or a list. Every item names its "type" (gate.ITEM_TYPES, or a synonym of the same meaning in
+gate.TYPE_ALIASES), and a message its "to"; the one default is the owner's own task's thread, for a message with no "to":
   {"type": "message", "to": "<who>", "text": "...", "files": [...], "poll": {...}}
-       to: the colleague's or requester's name | "owner" | "thread" | "#channel" | a person's name | [names]
+       to: the colleague's or requester's name | "owner" | "thread" (gate.THREAD_WORDS) | "#channel" | a person's
+       name | [names]
   {"type": "edit", "id": "<a message's id from receipts.json>", "text": "<the complete new text>"}
   {"type": "approval", "action": "...", "details": "...", "reply": "<errands: for the requester once done>",
    "files": [...]}
@@ -20,13 +22,12 @@ import re
 import time
 from typing import Any
 
-from . import attachments, cases, chat, errands, ledger, machine, polls, posts, reviews
+from . import attachments, cases, chat, errands, gate, ledger, machine, polls, posts, reviews
 from .config import FILES, OWNER, log
 from .shapes import Item, ItemFields, Task
 from .state import review_of
 
 OUTBOX = os.path.join(FILES, 'outbox')
-TYPES = ('message', 'edit', 'approval', 'withdraw', 'credential', 'poll_change', 'review')
 CHANNEL_ID = re.compile(r'[CG][A-Z0-9]{6,}')
 
 
@@ -69,8 +70,10 @@ def resolve(task: Task, to: object) -> tuple[str, str, str]:
         names = [str(x).strip() for x in to if str(x).strip()]
         return ('people', ', '.join(names), '') if names else ('', '', '"to" is an empty list')
     t = str(to or '').strip()
+    if not t and p['kind'] == 'owner':
+        t = 'thread'  # the owner's own task: its thread is where the reply goes anyway
     if not t:
-        return '', '', '"to" is required: the person, "owner", "thread", or "#channel"'
+        return '', '', f'{gate.TO_HELP}; it is required'
     low = t.lstrip('@').lower()
     if low == 'owner' or low == chat.name(OWNER).lower():
         return 'owner', chat.name(OWNER), ''
@@ -78,7 +81,7 @@ def resolve(task: Task, to: object) -> tuple[str, str, str]:
         return 'colleague', chat.name(p['user']), ''
     if p['kind'] == 'errand' and low in ('requester', chat.name(p['user']).lower()):
         return 'requester', chat.name(p['user']), ''
-    if low in ('thread', 'here'):
+    if low in gate.THREAD_WORDS:
         if p['kind'] == 'colleague' and machine.case_mode(task) == 'private':
             return '', '', f'"thread" is {chat.name(p["user"])}\'s thread here: write their name as "to"'
         return 'thread', 'this thread', ''
@@ -92,15 +95,9 @@ def take(task: Task, box: str, raw: object) -> None:
     if not isinstance(raw, dict):
         ledger.add(task, 'message', 'refused', note='an item must be a JSON object')
         return
-    kind = str(raw.get('type') or '').strip().replace('-', '_')
-    if kind not in TYPES:
-        ledger.add(
-            task,
-            'message',
-            'refused',
-            text=str(raw.get('text') or '')[:300],
-            note=f'"type" must be one of {", ".join(TYPES)}',
-        )
+    kind, problem = gate.item_type(raw)
+    if problem:
+        ledger.add(task, 'message', 'refused', text=str(raw.get('text') or '')[:300], note=problem)
         return
     if kind == 'withdraw':
         errands.withdraw(task, str(raw.get('why') or '').strip()[:300])

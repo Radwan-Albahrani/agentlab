@@ -187,6 +187,13 @@ def _changed(task: Task, it: Item, old: str | None) -> None:
     save()
 
 
+def _to_written(i: Item) -> object:
+    """An item's "to" as the agent may write it again (never a display label like "this thread")."""
+    if i.get('to') == 'thread':
+        return 'thread'
+    return i.get('raw_to') or i.get('label') or i.get('to') or ''
+
+
 def receipts(task: Task) -> None:
     """outbox/<task>/receipts.json: what became of everything the agent handed over, for the agent to read."""
     if not task.get('outbox'):
@@ -196,7 +203,7 @@ def receipts(task: Task) -> None:
         {
             'id': i['id'],
             'type': i['kind'],
-            'to': i.get('label') or i.get('to') or '',
+            'to': _to_written(i),
             'state': i['state'],
             'meaning': LABELS[i['state']],
             'note': i.get('note', ''),
