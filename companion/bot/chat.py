@@ -64,6 +64,8 @@ Capabilities (bools) let shared code skip what a transport can't do:
   OWN_ACCOUNT    it is the owner's own account (WhatsApp, a linked device of their number): what it writes reads as
                  theirs, so it writes only in their self chat and in a chat they just called it in (the transport
                  enforces that), and only the owner's messages ever reach it
+  REPLIES_ONLY   only a message with the trigger word or a reply to one of its messages reaches it (WhatsApp): its
+                 prompts say "Reply to this message" (reply_here)
 Optional functions (getattr below): keep(channel, thread), sent_at(msg), channel_ref(channel), paired() (the owner
 has opened the bot: Telegram's Start; WhatsApp: linked their phone), pairing_detail() (what pairing still waits for),
 connection_error() (why its connection is down).
@@ -180,6 +182,17 @@ def public_bot(where: str) -> bool:
 def topics(where: str) -> bool:
     """Is a private chat's thread in this conversation's app a topic, each a task's own (Telegram)?"""
     return bool(_on(where).TOPICS)
+
+
+def replies_only(where: str) -> bool:
+    """Does only a reply to one of its messages (or the trigger word) reach it in this conversation's app (WhatsApp)?"""
+    return bool(getattr(_on(where), 'REPLIES_ONLY', False))
+
+
+def reply_here(where: str, usual: str) -> str:
+    """How a prompt in `where` says to answer it: "Reply to this message" where only that reaches it (replies_only),
+    elsewhere `usual` ("Reply here", "Reply in this thread")."""
+    return 'Reply to this message' if replies_only(where) else usual
 
 
 def own_account(where: str) -> bool:

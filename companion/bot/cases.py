@@ -79,7 +79,7 @@ def _open_threads(task: Task, ask: str, where: str, card: str | None) -> tuple[D
             return None
         copy = {'ch': dm, 'ts': ts, 'md': md}
     md = _private_md(task, ask, (copy['ch'], copy['ts']))
-    note = f'Reply here to steer {NAME}; {who(task)} sees nothing of it'
+    note = f'{chat.reply_here(dm, "Reply here")} to steer {NAME}; {who(task)} sees nothing of it'
     ts, _ = chat.start_thread(dm, f'🔒 {who(task)}', f"You and {NAME} about {who(task)}'s request", md=md, note=note)
     if not ts:
         log('case private head not posted', key_of(task))

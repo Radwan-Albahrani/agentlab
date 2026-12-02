@@ -534,7 +534,8 @@ def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered
         nothing = (
             ''
             if told
-            else f'\n_Nothing was sent to {cases.who(task)} this turn. Reply here to tell {NAME} what to send._'
+            else f'\n_Nothing was sent to {cases.who(task)} this turn. '
+            f'{chat.reply_here(cases.owner_place(task)[0], "Reply here")} to tell {NAME} what to send._'
         )
         cases.note(task, f'**{NAME} → you:**\n{_clip(md, 2900)}{nothing}', f'{NAME} to you about {cases.who(task)}')
         at = cases.owner_place(task)
@@ -810,8 +811,11 @@ def handing_on(task: Task, now: float) -> bool:
 
 
 def how_to_answer(task: Task, opts: dict[str, str]) -> str:
-    dm = chat.is_dm(task['channel'])
-    if opts:
+    ch = task['channel']
+    dm = chat.is_dm(ch)
+    if chat.replies_only(ch):
+        how = 'Reply to this message ' + ('with a number or in your own words.' if opts else 'to answer.')
+    elif opts:
         how = 'Reply with a number or in your own words.' if dm else 'Tag me with a number or your own words.'
     else:
         how = 'Reply in this thread.' if dm else 'Tag me in this thread to answer.'

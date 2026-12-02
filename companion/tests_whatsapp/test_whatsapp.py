@@ -135,6 +135,18 @@ def test_without_the_trigger_only_a_reply_to_its_message_reaches_it(gowa, agent,
     assert len(agent.started) == 1 and 'and the dead letters?' in agent.sent[-1][1]
 
 
+def test_a_question_says_to_reply_to_its_message(gowa, agent, monkeypatch):
+    say('/leafy which invoices?')
+    _, task = only_task()
+    item = {'questions': [{'question': 'Which one?', 'options': [{'label': 'March'}, {'label': 'April'}]}]}
+    done = {'running': False, 'last_status': 'completed', 'last_done': t3db.stamp(), 'requests': [], 'workers': []}
+    done |= {'messages': [('m1', t3db.stamp(), 'Which month?')], 'prs': [], 'asked': [item]}
+    monkeypatch.setattr(t3, 'snapshot', lambda tid, since: done)
+    tasks.tick(task)
+    [question] = [m['message'] for m in messages(gowa) if 'Which month?' in m['message']]
+    assert 'Reply to this message with a number or in your own words.' in question
+
+
 def test_edit_adding_trigger_calls_once(gowa, agent):
     p = say('fix the build', chat=GROUP)
     assert not agent.started

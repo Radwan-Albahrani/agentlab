@@ -86,7 +86,7 @@ def _show(a: Ask) -> None:
     head = f':inbox_tray: **{a["name"]}** asked in {chat.channel_ref(a["ch"])}\n' + quote(a['text'])
     k = key(a['ch'], a['ts'])
     if ASK.is_(a.get('status'), 'pending'):
-        note = 'Reply in this thread to message them.'
+        note = f'{chat.reply_here(_dm(a), "Reply in this thread")} to message them.'
         buttons: list[Button] = [('inbox_approve', 'Approve', k, 'primary'), ('inbox_decline', 'Decline', k, 'danger')]
         chat.update(_dm(a), a['card'], f'{a["name"]} asked', md=head, note=note, buttons=buttons)
     else:

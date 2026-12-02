@@ -73,6 +73,7 @@ KNOWS_DELETIONS = False  # its log is capped: a message missing from it is only 
 PUBLIC_BOT = False  # only the owner's own messages ever reach it
 TOPICS = False
 OWN_ACCOUNT = True  # it is the owner's account: see the module docstring
+REPLIES_ONLY = True  # only the trigger word or a reply to its own message reaches it (_on_message)
 TRIGGER = True  # the owner picks the word that calls it (config.FEATURES)
 GONE = ('not found', 'too old')  # GOWA's errors meaning the message to change is gone or can't be changed any more
 

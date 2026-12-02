@@ -95,8 +95,9 @@ def _edit(st: Draft, text_md: str) -> str:
     return p['channel']
 
 
-def _buttons(key: str, rev: int, st: Draft, video: bool = False) -> tuple[str, str, list[Button]]:
-    """(head, foot, buttons) of the message that posts or discards the draft; the foot goes under the buttons."""
+def _buttons(key: str, rev: int, st: Draft, video: bool = False, dm: str = '') -> tuple[str, str, list[Button]]:
+    """(head, foot, buttons) of the message that posts or discards the draft in `dm`; the foot goes under the
+    buttons."""
     if DRAFT.is_(st.get('status'), 'editing'):
         ch = st['posted']['channel'] if 'posted' in st else publish_channel()
         head, go, stop = (
@@ -105,14 +106,14 @@ def _buttons(key: str, rev: int, st: Draft, video: bool = False) -> tuple[str, s
             'Keep it as it is',
         )
         kept = 'the attachments (screenshots or video) stay' if video else 'the screenshots stay'
-        foot = f'Updates the text in place; {kept} as posted. Reply here to change something.'
+        foot = f'Updates the text in place; {kept} as posted. {chat.reply_here(dm, "Reply here")} to change something.'
     else:
         head, go, stop = (
             f'**Draft for {chat.channel_ref(publish_channel())}** · revision {rev}',
             'Post to the channel',
             'Discard',
         )
-        foot = 'Reply in this thread to change something.'
+        foot = f'{chat.reply_here(dm, "Reply in this thread")} to change something.'
     return head, foot, [('draft_post', go, key, 'primary'), ('draft_discard', stop, key, None)]
 
 
@@ -177,7 +178,7 @@ def tick() -> None:
                 'Replaced by a newer revision',
                 note=f'Revision {st["revision"]}: replaced by revision {rev}.',
             )
-        head_md, foot, choices = _buttons(key, rev, st, has_video(images))
+        head_md, foot, choices = _buttons(key, rev, st, has_video(images), dm)
         ts = chat.must(
             chat.post(
                 dm,
