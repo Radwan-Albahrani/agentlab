@@ -5,13 +5,28 @@ import { expect, test, type Page } from '@playwright/test';
 // today's numbers (agents share the machine) and well under what each regression looked like.
 
 const COMPANION = '/agents/admin/scout';
+// layout reads a scroll frame may make: about 45 now, 1,600 before the glass measured text a line at a time
+const READS = 300;
 const IPHONE =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 
-// Counts React commits (the devtools hook works in production builds) and frames in which an animation-frame
-// callback asked for another: a loop asks every frame.
+// Counts React commits (the devtools hook works in production builds), layout reads, and frames in which an
+// animation-frame callback asked for another: a loop asks every frame.
 function probe() {
-  const seen = { commits: 0, frames: 0, chained: 0, on: false };
+  const seen = { commits: 0, frames: 0, chained: 0, reads: 0, on: false };
+  // layout read back by script: what the glass's WebKit drawing did per letter and per frame
+  for (const [proto, name] of [
+    [Range.prototype, 'getClientRects'],
+    [Element.prototype, 'getBoundingClientRect'],
+  ] as const) {
+    const read = proto[name] as (this: unknown) => unknown;
+    Object.defineProperty(proto, name, {
+      value(this: unknown) {
+        if (seen.on) seen.reads++;
+        return read.call(this);
+      },
+    });
+  }
   Object.assign(window, { __perf: seen });
   Object.assign(window, {
     __REACT_DEVTOOLS_GLOBAL_HOOK__: {
@@ -61,33 +76,47 @@ async function settle(page: Page, path: string) {
   await page.waitForTimeout(5000);
 }
 
-async function idle(page: Page, ms: number) {
-  await page.evaluate(() =>
-    Object.assign((window as unknown as { __perf: object }).__perf, { commits: 0, frames: 0, chained: 0, on: true }),
+interface Seen {
+  commits: number;
+  frames: number;
+  chained: number;
+  reads: number;
+  on: boolean;
+}
+
+const start = (page: Page) =>
+  page.evaluate(() =>
+    Object.assign((window as unknown as { __perf: Seen }).__perf, { commits: 0, frames: 0, chained: 0, reads: 0, on: true }),
   );
-  await page.waitForTimeout(ms);
-  return page.evaluate(() => {
-    const s = (window as unknown as { __perf: { commits: number; frames: number; chained: number; on: boolean } }).__perf;
+const stop = (page: Page) =>
+  page.evaluate(() => {
+    const s = (window as unknown as { __perf: Seen }).__perf;
     s.on = false;
     return { ...s };
   });
-}
 
 test('idle: no animation-frame loop, few renders, and the page itself is never filtered', async ({ page }, info) => {
   test.skip(info.project.name !== 'dark', 'once is enough');
   await settle(page, COMPANION);
-  const s = await idle(page, 6000);
-  // a loop chains every frame; a rehearsal or a count easing in chains a few dozen at most
-  expect(s.chained / Math.max(1, s.frames), JSON.stringify(s)).toBeLessThan(0.5);
+  // a loop chains every frame, for good; a rehearsal or a count easing in stops, however slowly a loaded machine draws
+  let s: Seen | undefined;
+  await expect(async () => {
+    await start(page);
+    await page.waitForTimeout(3000);
+    s = await stop(page);
+    expect(s.chained / Math.max(1, s.frames), JSON.stringify(s)).toBeLessThan(0.2);
+  }).toPass({ timeout: 45_000 });
   // polls, clocks and counters: about one a second; a render per frame would be sixty
-  expect(s.commits / 6, JSON.stringify(s)).toBeLessThan(5);
+  expect(s!.commits / 3, JSON.stringify(s)).toBeLessThan(5);
   // Chromium bends what's behind glass at the glass's own size: a filter on the whole page redraws all of it per frame
   await page.mouse.wheel(0, 600);
   await page.waitForTimeout(500);
   expect(await page.locator('main').evaluate((m) => getComputedStyle(m).filter)).toBe('none');
 });
 
-test('a slowed phone scrolls the companion page at a usable frame rate @phone', async ({ browser }, info) => {
+test('a slowed phone scrolling the companion page reads its layout back only a little each frame @phone', async ({
+  browser,
+}, info) => {
   test.skip(info.project.name !== 'phone-dark', 'once is enough');
   // Safari's user agent, so the glass takes the paths it takes on an iPhone
   const context = await browser.newContext({
@@ -102,6 +131,7 @@ test('a slowed phone scrolls the companion page at a usable frame rate @phone', 
   await settle(page, COMPANION);
   const cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await start(page);
   const gaps = await page.evaluate(
     () =>
       new Promise<number[]>((done) => {
@@ -117,10 +147,13 @@ test('a slowed phone scrolls the companion page at a usable frame rate @phone', 
         requestAnimationFrame(step);
       }),
   );
+  const s = await stop(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   await context.close();
   gaps.sort((a, b) => a - b);
   const median = gaps[Math.floor(gaps.length / 2)] ?? 0;
-  // about 33ms here now; before the fixes over 300ms
-  expect(median, JSON.stringify(gaps.slice(-10))).toBeLessThan(100);
+  // a count, not a time, so a loaded machine doesn't fail it
+  expect(s.reads / Math.max(1, gaps.length), JSON.stringify({ ...s, median })).toBeLessThan(READS);
+  // and no frame stalls outright (wall time: kept loose for a loaded machine)
+  expect(median, JSON.stringify(gaps.slice(-10))).toBeLessThan(1000);
 });
