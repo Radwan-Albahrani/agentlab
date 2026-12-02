@@ -12,7 +12,10 @@
     "./link": "./src/link.ts",
     "./fastify": "./src/fastify.ts",
     "./host": "./src/host.ts",
-    "./hub-companion": "./src/hub-companion.ts"
+    "./hub-companion": "./src/hub-companion.ts",
+    "./accounts": "./src/accounts.ts",
+    "./mcp": "./src/mcp.ts",
+    "./docket-steer": "./src/docket-steer.ts"
   },
   "dependencies": {
     "@agentlab/cluster": "workspace:*",
