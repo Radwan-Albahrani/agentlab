@@ -874,6 +874,9 @@ def _post_milestones(task: Task, s: t3.Snapshot) -> None:
             )
 
 
+CANCEL_GRACE = 90  # seconds a cancelled run gets to be carried on (T3 restarted) before the turn counts as stopped
+
+
 def restarting(task: Task, s: t3.Snapshot, now: float) -> bool:
     """The agent is restarting or T3 has yet to resume what a restart cut off: nothing is over yet."""
     if not t3.agent_up():
@@ -882,6 +885,8 @@ def restarting(task: Task, s: t3.Snapshot, now: float) -> bool:
             return True
     else:
         task.pop('down_since', None)
+    if s['last_status'] == 'cancelled' and now - epoch(s['last_done']) < CANCEL_GRACE:
+        return True  # a restart of T3 leaves its run cancelled and carries on in a new one some seconds later
     cut = s.get('interrupted_at')
     return bool(cut) and now - epoch(cut) < RESUME_GRACE
 

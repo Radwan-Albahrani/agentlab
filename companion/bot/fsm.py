@@ -109,11 +109,11 @@ ASK: Machine[AskState] = Machine('ask', {'pending': ('approved', 'declined'), 'a
 #   waiting    the chat asked the owner         paused     the chat waits out a usage limit
 #   asked      the run ended on a question      approved | changes  the review was published
 #   failed     it couldn't start, or ended without publishing           stopped  someone stopped it
-# asked and failed reopen when the chat runs again (answered, or resumed), or end otherwise after all; a published
-# review publishes again when its chat is re-run.
+# asked, failed and stopped reopen when the chat runs again (answered, resumed, or carried on after a restart), or end
+# otherwise after all, its verdict too when it published one; a published review publishes again when re-run.
 _LIVE: tuple[ReviewState, ...] = ('reviewing', 'waiting', 'paused')
 REVIEW_ENDS: tuple[ReviewState, ...] = ('approved', 'changes', 'failed', 'stopped', 'asked')  # it has a verdict
-_REOPENS: tuple[ReviewState, ...] = (*_LIVE, 'asked', 'failed')
+_REOPENS: tuple[ReviewState, ...] = (*_LIVE, 'asked', 'failed', 'stopped')
 REVIEW: Machine[ReviewState] = Machine(
     'review',
     {
@@ -121,7 +121,6 @@ REVIEW: Machine[ReviewState] = Machine(
         **{s: tuple(x for x in _LIVE + REVIEW_ENDS if x != s) for s in _REOPENS},
         'approved': ('approved', 'changes'),
         'changes': ('approved', 'changes'),
-        'stopped': (),
     },
 )
 

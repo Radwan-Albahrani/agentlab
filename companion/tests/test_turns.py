@@ -1,3 +1,5 @@
+import time
+
 import pytest
 from conftest import OWNER, ROUTE, agent_sends, set_settings
 
@@ -386,6 +388,24 @@ def test_a_task_too_big_for_the_fast_model_moves_once_to_the_default_model_in_th
     assert 'escalated' not in t
     agent_sends(t, {'type': 'escalate', 'why': 'again'})  # already on the default model: nothing happens
     assert switched == ['T1'] and len(sent) == 1
+
+
+def test_a_run_a_t3_restart_cancelled_holds_the_turn_until_t3_carries_on(monkeypatch, t3_quiet, fresh_bot):
+    t = task()
+    monkeypatch.setattr(t3, 'snapshot', snapshot('cancelled'))
+    tasks.tick(t)
+    assert machine.running(t) and 'Stopped' not in fresh_bot.text()
+    monkeypatch.setattr(t3, 'snapshot', snapshot('completed', 'Carried on and done.'))
+    tasks.tick(t)
+    assert machine.outcome(t) == 'answered' and 'Carried on and done.' in fresh_bot.text()
+
+
+def test_a_cancelled_run_nothing_carries_on_ends_the_turn_as_stopped(monkeypatch, t3_quiet, fresh_bot):
+    t = task()
+    long_ago = t3db.stamp(time.time() - tasks.CANCEL_GRACE - 1)
+    monkeypatch.setattr(t3, 'snapshot', lambda tid, since: {**snapshot('cancelled')(tid, since), 'last_done': long_ago})
+    tasks.tick(t)
+    assert machine.outcome(t) == 'stopped' and 'Stopped' in fresh_bot.text()
 
 
 def mid_turn(typed, status=None, answer=None):

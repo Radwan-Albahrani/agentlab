@@ -1402,6 +1402,60 @@ def reviewing():
     return [t for t in state.state['tasks'].values() if t.get('review')]
 
 
+def test_a_review_stopped_then_carried_on_publishes_its_verdict(gh, told, fresh_bot):
+    started(gh, told, 5923)  # a batch of two: it goes on while one is stopped
+    task = started(gh, told)
+    e = state.state['review_batch']['prs'][-1]
+    ended(task, 'stopped')  # a restart cut its run, and the turn ended as stopped
+    reviews.tick()
+    assert e['state'] == 'stopped'
+    machine.begin_turn(task, 't3', 't3')  # T3 carried the chat on
+    reviews.tick()
+    assert e['state'] == 'reviewing'
+    finish(task, CLEAN)
+    assert e['state'] == 'approved' and 'approved' in fresh_bot.text().lower()
+
+
+def test_a_verdict_published_on_a_review_the_batch_had_as_stopped_is_recorded(gh, told, fresh_bot):
+    task = started(gh, told)
+    [e] = state.state['review_batch']['prs']
+    ended(task, 'answered')  # the live shape: published (counts set), then refused as stopped
+    task['review'].update(summary='1 finding · QA partly verified', url=f'https://github.com/{REPO}/pull/5922#r1')
+    e.update(state='stopped', counts={'findings': 1, 'blocking': 0, 'open': 0, 'open_blocking': 0, 'qa': 'partial'})
+    reviews.tick()
+    assert e['state'] == 'approved' and e['link'].endswith('#r1') and e['detail'].startswith('1 finding')
+    assert f'Review of {REPO}#5922: approved' in fresh_bot.text()
+
+
+def test_a_slow_publish_holds_neither_the_poll_nor_the_review_open_meanwhile(gh, told, t3_quiet, monkeypatch):
+    task = started(gh, told)
+    [e] = state.state['review_batch']['prs']
+    posting, posted = threading.Event(), threading.Event()
+    real = reviews.pulls.thumbs_up
+
+    def slow_thumbs_up(app, f):
+        posting.set()
+        assert posted.wait(10)
+        real(app, f)
+
+    monkeypatch.setattr(reviews.pulls, 'thumbs_up', slow_thumbs_up)
+    monkeypatch.setattr(jobs, 'run_later', lambda fn, *args: threading.Thread(target=fn, args=args).start())
+    with open(os.path.join(box_of(task), 'review.json'), 'w') as f:
+        json.dump(CLEAN, f)
+    ended(task, 'answered')
+    took = time.monotonic()
+    main.poll_once()
+    assert posting.wait(5) and time.monotonic() - took < 3
+    main.poll_once()  # its turn is over, but its verdict is on the way: not a failure, no reminder
+    assert e['state'] == 'reviewing' and not e.get('nudged')
+    posted.set()
+    for _ in range(100):
+        if not reviews._publishing:
+            break
+        time.sleep(0.05)
+    assert e['state'] == 'approved'
+
+
 def test_a_queued_review_the_queue_lost_is_queued_again_and_runs(gh, told):
     assert reviews.request(REPO, 5922) == ''
     state.state['review_queue'].clear()  # a restart mid-start, before start kept its item queued

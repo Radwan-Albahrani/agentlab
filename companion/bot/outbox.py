@@ -61,7 +61,7 @@ def tick(task: Task) -> None:
         take(task, box, one)
     r = _take(box, 'review.json') if review_of(task) else None
     if r is not None:
-        reviews.publish(task, box, r)
+        reviews.hand_over(task, box, r)
 
 
 def resolve(task: Task, to: object) -> tuple[str, str, str]:

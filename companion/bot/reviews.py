@@ -1008,7 +1008,7 @@ def _follow_reruns() -> None:
     reruns = state.get('review_reruns') or []
     for e in list(reruns):
         t = state['tasks'].get(e.get('task') or '')
-        if t and (machine.running(t) or _remind(e, t)):
+        if t and (e.get('task') in _publishing or machine.running(t) or _remind(e, t)):
             continue
         reruns.remove(e)
         if t:
@@ -1024,6 +1024,17 @@ def _rerun_of(k: str) -> ReviewEntry | None:
     return e
 
 
+def _finish_published(e: ReviewEntry, t: Task) -> None:
+    """A review its batch had as stopped that went on and published its verdict anyway (publish set its counts, then
+    refused the verdict): the verdict stands, and the card, the thread, who asked and the author hear it now."""
+    r = review_of(t)
+    verdict = _verdict(e['counts'])
+    askers = {a['user'] for a in _askers(e)}
+    _finish(e, verdict, r.get('summary', ''), r.get('url', ''))
+    _tell_author(r, verdict, r.get('url', ''), askers)
+    log('review verdict recorded after a stop:', e['id'], verdict)
+
+
 def _settle(queue: list[ReviewQueued]) -> None:
     """Follow the batch's reviews to their end; once all are done, one message saying so."""
     b = _batch()
@@ -1032,12 +1043,16 @@ def _settle(queue: list[ReviewQueued]) -> None:
     changed = False
     for e in b['prs']:
         t = state['tasks'].get(e.get('task') or '')
-        if REVIEW.is_(e.get('state'), 'asked', 'failed') and t and machine.running(t):  # answered, or resumed after all
+        if REVIEW.is_(e.get('state'), 'asked', 'failed', 'stopped') and t and machine.running(t):  # it runs again
             e['state'] = REVIEW.to(e.get('state'), 'reviewing')
             e.pop('detail', None)
             e.pop('link', None)
             changed = True
-        if verdict_of(e) or not e.get('task'):
+        stopped = REVIEW.is_(e.get('state'), 'stopped')
+        if stopped and e.get('counts') and t and not machine.running(t) and machine.outcome(t) != 'stopped':
+            _finish_published(e, t)  # its verdict reached GitHub, but the state machine used to refuse it here
+            continue
+        if verdict_of(e) or not e.get('task') or e['task'] in _publishing:
             continue
         if t and machine.running(t):
             paused = machine.paused(t)
@@ -1211,8 +1226,32 @@ def _open_chat(item: ReviewQueued, e: ReviewEntry) -> None:
     COMP.event('started', title, task=k, detail=f'{pr_id} at {f["head"][:7]}')
 
 
+_publishing: set[str] = set()  # review tasks whose review.json publish() is posting, off the poll; under lock
+
+
+def hand_over(task: Task, box: str, data: Json) -> None:
+    """A review's review.json, taken by the outbox in the poll: published on a thread of its own (a GitHub call takes
+    seconds, a review with QA dozens), its end left alone (_settle, _follow_reruns) until it is recorded."""
+    _publishing.add(key_of(task))
+    jobs.run_later(publish, task, box, data)
+
+
 def publish(task: Task, box: str, data: Json) -> None:
-    """review.json -> GitHub as the App; failures are reported in the thread."""
+    try:
+        _publish(task, box, data)
+    finally:
+        with lock:
+            _publishing.discard(key_of(task))
+
+
+def _verdict(counts: Counts) -> ReviewState:
+    blocked = counts['blocking'] or counts['open_blocking'] or counts['qa'] == 'fail'
+    return 'changes' if blocked else 'approved'
+
+
+def _publish(task: Task, box: str, data: Json) -> None:
+    """review.json -> GitHub as the App, without the state lock; then recorded under it. Failures are reported in the
+    thread."""
     r, ch, tts = review_of(task), task['channel'], task['thread_ts']
     a = app()
     if not a:
@@ -1272,26 +1311,26 @@ def publish(task: Task, box: str, data: Json) -> None:
         'qa': qa.get('verdict', ''),
     }
     detail = _detail(r['repo'], head, findings, files, qa, qa_text, qa_url, url)
-    r.update({'published': head, 'summary': summary, 'url': link, 'counts': counts, 'detail': detail})
-    task['closed'] = note
-    blocked = counts['blocking'] or held or counts['qa'] == 'fail'
-    verdict: ReviewState = 'changes' if blocked else 'approved'
-    said = summary + (' · :warning: trouble with ' + '; '.join(problems) if problems else '')
-    k = key_of(task)
-    e: ReviewEntry | None = next((x for x in reversed(_run()) if x.get('task') == k), None)
-    askers = {a['user'] for a in _askers(e or {})}
-    if e:
-        e['counts'] = counts
-        _finish(e, verdict, said, link)
-    else:  # a re-run from the thread after its batch ended
-        rerun = _rerun_of(k) or {'id': r['id'], 'url': r['url'], 'title': r.get('title', ''), 'task': k}
-        _finish(rerun, verdict, said, link, (ch, tts))
     with_token = os.path.join(box, '.token')
     if os.path.exists(with_token):
         os.remove(with_token)
-    COMP.event('sent', f'Review of {r["id"]}: {summary}', task=k, to=r['id'], ok=not problems)
-    _tell_author(r, verdict, link, askers)
-    save()
+    verdict = _verdict(counts)
+    said = summary + (' · :warning: trouble with ' + '; '.join(problems) if problems else '')
+    k = key_of(task)
+    with lock:
+        r.update({'published': head, 'summary': summary, 'url': link, 'counts': counts, 'detail': detail})
+        task['closed'] = note
+        e: ReviewEntry | None = next((x for x in reversed(_run()) if x.get('task') == k), None)
+        askers = {a['user'] for a in _askers(e or {})}
+        if e:
+            e['counts'] = counts
+            _finish(e, verdict, said, link)
+        else:  # a re-run from the thread after its batch ended
+            rerun = _rerun_of(k) or {'id': r['id'], 'url': r['url'], 'title': r.get('title', ''), 'task': k}
+            _finish(rerun, verdict, said, link, (ch, tts))
+        COMP.event('sent', f'Review of {r["id"]}: {summary}', task=k, to=r['id'], ok=not problems)
+        _tell_author(r, verdict, link, askers)
+        save()
 
 
 def _tell_author(r: Review, verdict: str, link: str, askers: Collection[str] = ()) -> None:
