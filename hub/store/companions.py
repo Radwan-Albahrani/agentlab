@@ -184,6 +184,7 @@ class Board(NamedTuple):
     polls: list[Record]
     pulls: list[Record]
     channels: dict[str, ChannelData]  # {app: its connection}
+    asks: int  # requests and drafts waiting on the owner's OK with no task of their own
 
 
 TemplateUpdate = TypedDict(
@@ -203,6 +204,7 @@ class Companion(TypedDict):
     heartbeat: Heartbeat
     state: State
     tasks: list[Task]
+    asks: int  # requests and drafts waiting on the owner's OK with no task of their own
     events: list[EventRow]
     polls: list[Record]
     pulls: list[Record]
@@ -319,6 +321,11 @@ def _events(s: Session) -> list[EventRow]:
     ]
 
 
+def _asks(s: Session) -> int:
+    rows = s.scalars(select(Decision).where(Decision.state.in_(('waiting', 'deciding'))))
+    return sum(1 for r in rows if not r.data.get('task'))
+
+
 def _polls(s: Session) -> list[Record]:
     """Open polls first, then the latest closed ones."""
     rows = s.scalars(select(Poll).order_by(Poll.open.desc(), Poll.closes.desc()).limit(POLLS_SHOWN))
@@ -393,8 +400,9 @@ def _read_db(name: str, detail: bool) -> Board:
                 _polls(db.s) if 'polls' in db.tables else [],
                 _pulls(db.s) if 'pulls' in db.tables else [],
                 _channels(db.s) if 'channels' in db.tables else {},
+                _asks(db.s) if 'decisions' in db.tables else 0,
             )
-    return Board([], [], [], [], {})
+    return Board([], [], [], [], {}, 0)
 
 
 def status(name: str) -> RunnerStatus:
@@ -424,7 +432,7 @@ def companion(name: str, detail: bool = False) -> Companion:
     """What the companion's files say. List screens read it without `detail`: its tasks without their ledger items
     and conversation, the bulk of the database."""
     heartbeat = _heartbeat(name)
-    tasks, events, polls, pulls, channels = _read_db(name, detail)
+    tasks, events, polls, pulls, channels, asks = _read_db(name, detail)
     st = status(name)
     state: State = 'unconfigured' if st.get('state') == 'not configured' else _state(heartbeat)
     owners = cluster.companions()
@@ -440,6 +448,7 @@ def companion(name: str, detail: bool = False) -> Companion:
         'heartbeat': heartbeat,
         'state': state,
         'tasks': tasks,
+        'asks': asks,
         'events': events,
         'polls': polls,
         'pulls': pulls,

@@ -14,7 +14,8 @@ const kitColors = stylex.createTheme(kit, {
   muted: colors.muted,
   faint: colors.faint,
   line: colors.line,
-  line2: colors.line2,
+  // the kit draws only its checkbox and radio rings in line2: they are control edges
+  line2: colors.control,
   accent: colors.accent,
   accentFill: colors.accent,
   onAccent: colors.accentFg,

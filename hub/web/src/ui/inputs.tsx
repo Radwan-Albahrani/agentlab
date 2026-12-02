@@ -18,7 +18,7 @@ const styles = stylex.create({
     fontSize: text.body,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: { default: colors.line2, ':hover': colors.faint, ':focus': colors.accent },
+    borderColor: { default: colors.control, ':hover': colors.muted, ':focus': colors.accent },
     backgroundColor: { default: colors.sunk, ':focus': colors.panel },
     color: colors.fg,
     outline: 'none',

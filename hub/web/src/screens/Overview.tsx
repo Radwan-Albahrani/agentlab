@@ -23,10 +23,11 @@ import { Meter } from '../ui/status';
 import { When } from '../ui/When';
 
 const styles = stylex.create({
+  // blue: the one panel that asks for the person's decision (red once something in it is broken)
   attention: {
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: colors.warnLine,
+    borderColor: colors.accentLine,
     borderRadius: radius.xl,
     backgroundColor: colors.panel,
     overflow: 'hidden',
@@ -38,12 +39,13 @@ const styles = stylex.create({
     gap: space.sm,
     paddingBlock: space.sm,
     paddingInline: space.xxl,
-    fontSize: text.xs,
-    color: colors.warn,
-    backgroundColor: colors.warnSoft,
+    fontSize: text.sm,
+    fontWeight: 600,
+    color: colors.accent,
+    backgroundColor: colors.accentSoft,
     borderBottomWidth: 1,
     borderBottomStyle: 'solid',
-    borderBottomColor: colors.warnLine,
+    borderBottomColor: colors.accentLine,
   },
   attentionHeadBad: {
     color: colors.bad,
@@ -133,7 +135,7 @@ function Head({ d, running, waiting }: { d: Data; running: number; waiting: numb
   );
 }
 
-function Strip({ t, agents, waiting }: { t: NonNullable<Data['tiles']>; agents?: NowAgent[]; waiting: number }) {
+function Strip({ t, agents }: { t: NonNullable<Data['tiles']>; agents?: NowAgent[] }) {
   const running = sum(agents, 'running');
   const busy = agents?.filter((a) => a.running + a.background > 0).length ?? 0;
   return (
@@ -144,7 +146,6 @@ function Strip({ t, agents, waiting }: { t: NonNullable<Data['tiles']>; agents?:
         sub={running ? `across ${plural(busy, 'agent')}` : 'all idle'}
         tone={running ? 'info' : 'idle'}
       />
-      <Stat label="Need you" value={waiting} sub={waiting ? 'listed below' : 'all clear'} tone={waiting ? 'warn' : 'idle'} />
       <Stat
         label="Agents online"
         value={t.agents.online}
@@ -207,8 +208,38 @@ function Strip({ t, agents, waiting }: { t: NonNullable<Data['tiles']>; agents?:
   );
 }
 
-function Needs({ needs }: { needs: NonNullable<Data['needs']> }) {
-  if (!needs.length)
+/** Each item, with what it says and what to do about it. */
+function NeedRows({ needs }: { needs: NeedItem[] }) {
+  return (
+    <List>
+      {needs.map((n, i) => (
+        <Row
+          key={`${n.title}-${i}`}
+          icon={n.icon}
+          tone={n.tone}
+          title={n.title}
+          detail={
+            <>
+              {n.detail}
+              {n.since ? (
+                <>
+                  {' '}
+                  · {n.icon === 'bot' ? 'last heartbeat ' : 'started '}
+                  {ago(n.since)}
+                </>
+              ) : null}
+            </>
+          }
+          actions={n.actions.length ? <Actions actions={n.actions} /> : undefined}
+        />
+      ))}
+    </List>
+  );
+}
+
+/** What waits on you: the hub's one "needs you" count (the menu's), and its items. */
+function Needs({ needs, count }: { needs: NeedItem[]; count: number }) {
+  if (!count)
     return (
       <div {...stylex.props(styles.clear)}>
         <i {...stylex.props(styles.clearMark)} />
@@ -219,33 +250,10 @@ function Needs({ needs }: { needs: NonNullable<Data['needs']> }) {
   return (
     <section {...stylex.props(styles.attention, bad && styles.attentionBad)} aria-label="Needs you">
       <div {...stylex.props(styles.attentionHead, bad && styles.attentionHeadBad)}>
-        <Icon name="alert" size={14} />
-        {needs.length} {needs.length === 1 ? 'thing needs' : 'things need'} you
+        <Icon name="inbox" size={15} />
+        {count} {count === 1 ? 'thing needs' : 'things need'} you
       </div>
-      <List>
-        {needs.map((n, i) => (
-          <Row
-            key={`${n.title}-${i}`}
-            accent={n.tone}
-            icon={n.icon}
-            tone={n.tone}
-            title={n.title}
-            detail={
-              <>
-                {n.detail}
-                {n.since ? (
-                  <>
-                    {' '}
-                    · {n.icon === 'bot' ? 'last heartbeat ' : 'started '}
-                    {ago(n.since)}
-                  </>
-                ) : null}
-              </>
-            }
-            actions={n.actions.length ? <Actions actions={n.actions} /> : undefined}
-          />
-        ))}
-      </List>
+      <NeedRows needs={needs} />
     </section>
   );
 }
@@ -301,27 +309,24 @@ function Health({ stacks }: { stacks: NonNullable<Data['stacks']> }) {
   );
 }
 
-/** T3 chats asking you (a question or an approval), one item per agent: listed with the server's items so the
- * headline's count and the list are the same thing. */
-const asking = (agents: NowAgent[] = []): NeedItem[] =>
-  agents
-    .filter((a) => a.waiting > 0)
-    .map((a) => ({
-      tone: 'warn',
-      icon: 'chat',
-      title: `${a.name}: ${plural(a.waiting, 'chat')} asking you`,
-      detail: 'T3 waits for your answer or approval.',
-      actions: [{ type: 'link', label: 'Open T3', href: a.chat, icon: 'arrow', primary: true }],
-    }));
-
 function OverviewView({ d, agents }: { d: Data; agents?: NowAgent[] }) {
   const running = sum(agents, 'running');
-  const needs = [...asking(agents), ...(d.needs ?? [])];
+  // the hub counts what waits on you (hub/needs.py): the rest is worth a look but waits on no one
+  const asks = (d.needs ?? []).filter((n) => n.count > 0);
+  const notices = (d.needs ?? []).filter((n) => n.count === 0);
+  const count = asks.reduce((n, a) => n + a.count, 0);
   return (
     <>
-      <Head d={d} running={running} waiting={needs.length} />
-      {d.tiles && <Strip t={d.tiles} agents={agents} waiting={needs.length} />}
-      {(d.needs !== undefined || needs.length > 0) && <Needs needs={needs} />}
+      <Head d={d} running={running} waiting={count} />
+      {d.needs !== undefined && <Needs needs={asks} count={count} />}
+      {d.tiles && <Strip t={d.tiles} agents={agents} />}
+      {notices.length > 0 && (
+        <Section title="Worth a look" sub="Not waiting on you, but not right either.">
+          <Card>
+            <NeedRows needs={notices} />
+          </Card>
+        </Section>
+      )}
       {agents && agents.length > 0 && (
         <Section title="Your agents, now" sub="live · refreshes every 3 s">
           <NowBoard agents={agents} />

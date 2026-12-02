@@ -36,7 +36,7 @@ const styles = stylex.create({
     fontSize: text.body,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: { default: colors.line2, ':focus': colors.accent },
+    borderColor: { default: colors.control, ':focus': colors.accent },
     backgroundColor: colors.sunk,
     color: colors.fg,
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },

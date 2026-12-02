@@ -5,7 +5,7 @@ import { useNav } from '../api/queries';
 import { hueTheme } from '../theme/hues';
 import { colors, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from '../ui/Icon';
-import { Badge, CompanionAvatar } from '../ui/status';
+import { Badge, CompanionAvatar, Dot } from '../ui/status';
 
 const styles = stylex.create({
   // one row of the agent and its companions; it scrolls sideways on a phone rather than wrapping
@@ -39,9 +39,6 @@ const styles = stylex.create({
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
   },
   current: { color: colors.fg, backgroundColor: colors.raised, fontWeight: 600 },
-  dot: { width: 7, height: 7, borderRadius: '50%', flexShrink: 0 },
-  live: { backgroundColor: colors.ok },
-  down: { backgroundColor: colors.bad },
   waiting: {
     minWidth: 18,
     paddingInline: space.xs,
@@ -76,9 +73,7 @@ function AgentNav({ profile }: { profile: string }) {
           <Badge name={profile} size="xs" />
         </span>
         {profile}
-        {agent && (
-          <span {...stylex.props(styles.dot, agent.up ? styles.live : styles.down)} aria-label={agent.up ? 'running' : 'down'} />
-        )}
+        {agent && <Dot ok={agent.up} />}
       </Item>
       <Item to={`/agents/${profile}/accounts`} here={here}>
         <Icon name="key" size={14} />
@@ -90,7 +85,7 @@ function AgentNav({ profile }: { profile: string }) {
             <CompanionAvatar profile={profile} size="sm" />
           </span>
           {c.display}
-          <span {...stylex.props(styles.dot, c.live ? styles.live : styles.down)} aria-label={c.live ? 'live' : 'offline'} />
+          <Dot ok={c.live} />
           {c.waiting > 0 && (
             <span {...stylex.props(styles.waiting)} aria-label={`${c.waiting} need you`}>
               {c.waiting}

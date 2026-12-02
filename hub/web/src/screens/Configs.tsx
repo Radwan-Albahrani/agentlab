@@ -15,7 +15,7 @@ import { useAct } from '../api/useAct';
 import { useFeedback } from '../lib/feedback';
 import { FeedSection } from '../ui/Feed';
 import { Icon } from '../ui/Icon';
-import { Tile, Tiles } from '../ui/layout';
+import { ScrollRegion, Tile, Tiles } from '../ui/layout';
 import { Appear } from '../ui/motion';
 import { PageHead, Section, Stat } from '../ui/page';
 import { IconBox } from '../ui/Row';
@@ -283,7 +283,7 @@ function FileRow({ s, i }: { s: ConfigRow; i: number }) {
   return (
     <Appear i={i}>
       <div {...stylex.props(styles.file)}>
-        <Link to={`/config/${s.id}`} {...stylex.props(styles.fileLink)} aria-label={`View ${s.label}`}>
+        <Link to={`/config/${s.id}`} {...stylex.props(styles.fileLink)}>
           {s.profile ? <StackLead stack={s} /> : <IconBox icon="layers" />}
           <div {...stylex.props(styles.fileText)}>
             <div>{s.profile ? <StackName stack={s} /> : <b>{s.label}</b>}</div>
@@ -411,7 +411,7 @@ function Viewer({ d }: { d: ConfigFile }) {
           <CopyButton text={d.text} />
           <Button label="Deploy" icon="send" variant="primary" small onClick={deploy} />
         </div>
-        <div {...stylex.props(styles.code)}>
+        <ScrollRegion look={styles.code} label={`${d.label} file`}>
           <div {...stylex.props(styles.gutter)} aria-hidden="true">
             {lines.map((_, i) => i + 1).join('\n')}
           </div>
@@ -423,7 +423,7 @@ function Viewer({ d }: { d: ConfigFile }) {
               </Fragment>
             ))}
           </pre>
-        </div>
+        </ScrollRegion>
         <div {...stylex.props(styles.foot)}>
           <span {...stylex.props(styles.footIcon)}>
             <Icon name="sliders" size={15} />

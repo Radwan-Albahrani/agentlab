@@ -27,7 +27,7 @@ import { Appear, Blink, LiveLine } from '../../ui/motion';
 import { Empty, Section } from '../../ui/page';
 import { Pager } from '../../ui/Pager';
 import { IconBox, List, Row } from '../../ui/Row';
-import { Count, Pill } from '../../ui/status';
+import { Pill } from '../../ui/status';
 import { Table, Td, Th, Tr } from '../../ui/Table';
 import { When } from '../../ui/When';
 import { Select } from '../../ui/Select';
@@ -38,43 +38,20 @@ import { Mono } from '../../ui/text';
 const PAGE = 12;
 
 const styles = stylex.create({
-  // the one amber-edged panel: what waits on you, each with the button that takes you there
+  // what waits on you, each with the button that takes you there (edged like the decision cards above it)
   attention: {
     overflow: 'hidden',
     borderRadius: radius.xl,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: colors.warnLine,
+    borderColor: colors.accentLine,
     backgroundColor: colors.panel,
-  },
-  attentionHead: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.md,
-    flexWrap: 'wrap',
-    paddingBlock: space.md,
-    paddingInline: space.xxl,
-    fontSize: text.xs,
-    fontWeight: 600,
-    color: colors.warn,
-    backgroundColor: colors.warnSoft,
-    borderBottomWidth: 1,
-    borderBottomStyle: 'solid',
-    borderBottomColor: colors.warnLine,
-  },
-  hint: {
-    marginInlineStart: 'auto',
-    fontFamily: font.sans,
-    fontSize: text.sm,
-    fontWeight: 400,
-    letterSpacing: 0,
-    textTransform: 'none',
-    color: colors.muted,
   },
   live: {
     position: 'relative',
     display: 'grid',
-    gridTemplateColumns: '32px minmax(0, 1fr) auto auto',
+    // on a phone the title takes the row and the timer and links drop under it
+    gridTemplateColumns: { default: '32px minmax(0, 1fr) auto auto', [media.phone]: '32px minmax(0, 1fr) auto' },
     gap: space.md,
     alignItems: 'center',
     paddingBlock: space.md,
@@ -86,8 +63,26 @@ const styles = stylex.create({
     transitionProperty: 'background-color',
     transitionDuration: '140ms',
   },
-  liveTitle: { fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  liveMeta: { fontSize: text.sm, color: colors.faint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  liveBody: { minWidth: 0, gridColumn: { default: null, [media.phone]: '2 / -1' } },
+  liveTitle: {
+    fontWeight: 500,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: { default: 'nowrap', [media.phone]: 'normal' },
+    overflowWrap: 'anywhere',
+    display: { default: null, [media.phone]: '-webkit-box' },
+    WebkitLineClamp: { default: null, [media.phone]: 2 },
+    WebkitBoxOrient: { default: null, [media.phone]: 'vertical' },
+  },
+  liveMeta: {
+    fontSize: text.sm,
+    color: colors.faint,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: { default: 'nowrap', [media.phone]: 'normal' },
+    overflowWrap: 'anywhere',
+  },
+  liveTime: { gridColumn: { default: null, [media.phone]: '2' }, justifySelf: 'start' },
   timer: {
     display: 'inline-flex',
     alignItems: 'center',
@@ -150,20 +145,14 @@ function TaskLinks({ t, primary = false, compact = false }: { t: Task; primary?:
   );
 }
 
-/** Status first: each task that needs a decision, with the button that takes you there. */
-/** Tasks waiting on the owner; `shown`: the tasks whose decision is already a card above (Approvals). */
+/** Tasks waiting on the owner that are answered in the chat app (questions), under the Needs you heading
+ * (Approvals); `shown`: the tasks whose decision is already a card there. */
 export function WaitingTasks({ tasks, shown }: { tasks: Task[]; shown?: Set<string> }) {
   const now = useNow(15_000);
-  const app = useChatApp();
   const waiting = tasks.filter((t) => t.status === 'waiting' && !shown?.has(t.id));
   if (!waiting.length) return null;
   return (
-    <section {...stylex.props(styles.attention)} aria-label="Waiting on you">
-      <div {...stylex.props(styles.attentionHead)}>
-        <Count n={waiting.length} />
-        {waiting.length === 1 ? 'One task waits on you' : `${waiting.length} tasks wait on you`}
-        <span {...stylex.props(styles.hint)}>Decide in {app.name}; this page updates by itself.</span>
-      </div>
+    <section {...stylex.props(styles.attention)} aria-label="Answered in the chat app">
       <List>
         {waiting.map((t, i) => (
           <Appear key={t.id} i={i}>
@@ -201,7 +190,7 @@ export function WorkingTasks({ tasks, name }: { tasks: Task[]; name: string }) {
               <Appear key={t.id} i={i}>
                 <div {...stylex.props(styles.live)}>
                   <IconBox icon={t.poll ? 'poll' : (KIND_ICON[t.kind] ?? 'bot')} tone={t.status === 'paused' ? 'warn' : 'info'} />
-                  <div>
+                  <div {...stylex.props(styles.liveBody)}>
                     <div {...stylex.props(styles.liveTitle)} title={t.title}>
                       {t.title}
                     </div>
@@ -210,12 +199,15 @@ export function WorkingTasks({ tasks, name }: { tasks: Task[]; name: string }) {
                     </div>
                   </div>
                   {t.status === 'paused' ? (
-                    <span {...stylex.props(styles.paused)} title="Stopped by the usage limit; T3 picks it up again on its own">
+                    <span
+                      {...stylex.props(styles.paused, styles.liveTime)}
+                      title="Stopped by the usage limit; T3 picks it up again on its own"
+                    >
                       <Icon name="clock" size={14} />
                       Paused · {resumesLabel(t.resumesAt, now)}
                     </span>
                   ) : (
-                    <span {...stylex.props(styles.timer)} title="Running for">
+                    <span {...stylex.props(styles.timer, styles.liveTime)} title="Running for">
                       {t.startedAt ? elapsed(now - t.startedAt) : ''}
                       <Blink />
                     </span>

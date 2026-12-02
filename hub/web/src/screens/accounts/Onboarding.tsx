@@ -25,10 +25,12 @@ const styles = stylex.create({
   page: { display: 'grid', gap: space.giant, maxWidth: 820, width: '100%', marginInline: 'auto', minWidth: 0 },
   head: { display: 'grid', gap: space.xxl },
   // one cell per step on a hairline strip, a 2px edge in its state's colour
+  // on a phone the number sits over the label, which wraps instead of cutting off
   cell: {
     display: 'flex',
-    alignItems: 'baseline',
-    gap: space.sm,
+    flexDirection: { default: 'row', [media.phone]: 'column' },
+    alignItems: { default: 'baseline', [media.phone]: 'flex-start' },
+    gap: { default: space.sm, [media.phone]: space.xxxs },
     paddingBlock: space.md,
     paddingInline: space.lg,
     boxShadow: `inset 0 2px 0 ${colors.line2}`,
@@ -41,7 +43,12 @@ const styles = stylex.create({
   cellCode: { fontFamily: font.mono, fontSize: text.xs, fontWeight: 600, color: colors.faint },
   cellCodeNow: { color: colors.accent },
   cellCodeDone: { color: colors.ok },
-  cellLabel: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  cellLabel: {
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: { default: 'nowrap', [media.phone]: 'normal' },
+    overflowWrap: 'anywhere',
+  },
 
   steps: { display: 'grid' },
   step: {
@@ -160,12 +167,9 @@ function Step({
   children: ReactNode;
 }) {
   return (
-    <section {...stylex.props(styles.step)} aria-label={title}>
+    <section {...stylex.props(styles.step)} aria-label={done ? `${title}, done` : `Step ${n}: ${title}`}>
       <div {...stylex.props(styles.rail)}>
-        <span
-          {...stylex.props(styles.mark, now && !done && styles.markNow, done && styles.markDone)}
-          aria-label={done ? 'done' : `step ${n}`}
-        >
+        <span {...stylex.props(styles.mark, now && !done && styles.markNow, done && styles.markDone)} aria-hidden>
           {done ? <Icon name="check" size={16} /> : code(n)}
         </span>
         {!last && <span {...stylex.props(styles.line, done && styles.lineDone)} />}

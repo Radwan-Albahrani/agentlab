@@ -34,6 +34,11 @@ def shown_companions(profile: str | None = None) -> list[Companion]:
     ]
 
 
+def asking_chats() -> needs.Asking:
+    """The viewer's own agents' T3 chats asking them something (counts only, as the live board shows them)."""
+    return {p: (notify.live(p)['waiting'], chat_link(p)) for p in shown_profiles() if scope.current().owns(p)}
+
+
 def nav() -> Json:
     items = store.watch.containers().get('items') or []
     profiles, comps = shown_profiles(), shown_companions()
@@ -45,7 +50,7 @@ def nav() -> Json:
                 'name': c['name'],
                 'display': c['display'],
                 'live': c['state'] == 'live',
-                'waiting': sum(1 for t in c['tasks'] if t['status'] == 'waiting'),
+                'waiting': needs.waiting(c),
             }
             for c in comps
             if c['profile'] == p
@@ -72,7 +77,7 @@ def nav() -> Json:
             entry['note'] = f'{100 * disk["used"] / disk["size"]:.0f}%'
         system.append(entry)
     return {
-        'attention': needs.count(comps),
+        'attention': needs.count(comps, asking_chats()),
         'agents': agents,
         'colors': {p: a['color'] for p, a in cluster.agents().items() if p in profiles and a.get('color')},
         'allAgents': scope.shown('page.agents'),
@@ -97,7 +102,7 @@ def overview() -> Json:
             tiles['companions'] = {
                 'live': sum(1 for c in comps if c['state'] == 'live'),
                 'total': len(comps),
-                'waiting': sum(1 for c in comps for t in c['tasks'] if t['status'] == 'waiting'),
+                'waiting': sum(needs.waiting(c) for c in comps),
                 'link': store.companions.url(comps[0]['name']),
                 'apps': sorted({a['name'] for c in comps for a in c['apps'] if a['connected'] is not False}),
                 # the apps they are on, for their icons (not the paused ones)
@@ -113,7 +118,7 @@ def overview() -> Json:
             }
         out['tiles'] = tiles
     if scope.shown('overview.needs'):
-        out['needs'] = needs.needs(sums, comps)
+        out['needs'] = needs.needs(sums, comps, asking_chats())
     if scope.shown('overview.activity'):
         activity: list[Json] = [
             {**e, 'source': c['name']} for c in comps for e in c['events'][:40] if e.get('kind') != 'live'
@@ -266,7 +271,7 @@ def agent(host: str, prof: str) -> Json:
                 'state': c['state'],
                 'tasks': len(c['tasks']),
                 'working': sum(1 for t in c['tasks'] if t['status'] == 'working'),
-                'waiting': sum(1 for t in c['tasks'] if t['status'] == 'waiting'),
+                'waiting': needs.waiting(c),
             }
             for c in comps
         ],
@@ -366,6 +371,7 @@ def companion(name: str) -> Json:
         'problem': c['problem'],
         'profile': c['profile'],
         'state': c['state'],
+        'needsYou': needs.waiting(c),  # the menu's count for it: tasks and requests waiting on the owner
         'since': hb.get('since'),
         'seen': hb.get('at'),
         'mode': mode,

@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
+import { ScrollArea, ScrollAreaViewport } from '@ui-sdk/react/scroll-area';
 import type { ReactNode } from 'react';
-import { colors, radius, space } from '../theme/tokens.stylex';
+import { colors, media, radius, space } from '../theme/tokens.stylex';
 
 type Gap = 'xxs' | 'xs' | 'sm' | 'md' | 'lg' | 'xxl';
 
@@ -21,7 +22,12 @@ const styles = stylex.create({
   top: { alignItems: 'flex-start' },
   split: { display: 'flex', justifyContent: 'space-between', gap: space.md, alignItems: 'center', flexWrap: 'wrap' },
   baseline: { alignItems: 'baseline' },
-  grid2: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: space.xxl, alignItems: 'start' },
+  grid2: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))',
+    gap: space.xxl,
+    alignItems: 'start',
+  },
   // cells on hairlines: each cell draws a 1px ring into the 1px gap, so neighbours share a line and a leftover slot
   // stays clear
   tiles: {
@@ -34,7 +40,9 @@ const styles = stylex.create({
   // a strip stretches its cells over the row; a list keeps them one width and leaves the last row's rest empty
   strip: (min: number) => ({ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${min}px), 1fr))` }),
   list: (min: number) => ({ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${min}px), 1fr))` }),
-  cols: (n: number) => ({ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }),
+  cols: (n: number, phone: number) => ({
+    gridTemplateColumns: { default: `repeat(${n}, minmax(0, 1fr))`, [media.phone]: `repeat(${phone}, minmax(0, 1fr))` },
+  }),
   // its one child fills it and may shrink below its content's width, as a grid cell of its own would
   tile: {
     display: 'grid',
@@ -76,11 +84,23 @@ export const Split = ({ baseline, children }: { baseline?: boolean; children: Re
 
 export const Grid2 = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.grid2)}>{children}</div>;
 /**
- * A grid of cells on shared hairlines (Stat, Tile). `cols` fixes the column count; otherwise cells are at least `min`
- * wide, stretched over the row, or one width when `list` (a list of like items).
+ * A grid of cells on shared hairlines (Stat, Tile). `cols` fixes the column count (`phoneCols` on a phone); otherwise
+ * cells are at least `min` wide, stretched over the row, or one width when `list` (a list of like items).
  */
-export function Tiles({ min = 160, cols, list, children }: { min?: number; cols?: number; list?: boolean; children: ReactNode }) {
-  const columns = cols ? styles.cols(cols) : list ? styles.list(min) : styles.strip(min);
+export function Tiles({
+  min = 160,
+  cols,
+  phoneCols = cols,
+  list,
+  children,
+}: {
+  min?: number;
+  cols?: number;
+  phoneCols?: number;
+  list?: boolean;
+  children: ReactNode;
+}) {
+  const columns = cols ? styles.cols(cols, phoneCols ?? cols) : list ? styles.list(min) : styles.strip(min);
   return <div {...stylex.props(styles.tiles, columns)}>{children}</div>;
 }
 
@@ -92,4 +112,13 @@ export const Tile = ({ tone, span, children }: { tone?: 'warn' | 'bad'; span?: b
 );
 export const Grow = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.grow)}>{children}</div>;
 export const HScroll = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.scroll)}>{children}</div>;
+
+/** A box that scrolls on its own (UI SDK's scroll area): a keyboard can tab to it and scroll it, and it's a named region. */
+export const ScrollRegion = ({ label, look, children }: { label: string; look: stylex.StyleXStyles; children: ReactNode }) => (
+  <ScrollArea>
+    <ScrollAreaViewport {...stylex.props(look)} render={(props) => <section {...props} />} aria-label={label}>
+      {children}
+    </ScrollAreaViewport>
+  </ScrollArea>
+);
 export const Spacer = () => <span {...stylex.props(styles.grow)} />;

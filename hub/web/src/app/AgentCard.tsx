@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import type { AgentCard as Data } from '../api/types';
 import { capitalize, gbFromMB, pct } from '../lib/format';
 import { hueTheme } from '../theme/hues';
-import { colors, font, radius, space, text } from '../theme/tokens.stylex';
+import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { LinkButton, Pressable } from '../ui/Button';
 import { Brand, Icon } from '../ui/Icon';
 import { Inline, Split, Stack, Tile, Tiles } from '../ui/layout';
@@ -45,7 +45,7 @@ const styles = stylex.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: space.xs,
-    minHeight: 34,
+    minHeight: { default: 34, [media.coarse]: 44 },
     borderWidth: 0,
     backgroundColor: { default: colors.raised, ':hover': colors.hover },
     color: { default: colors.fg, ':hover': colors.accent },
@@ -59,7 +59,7 @@ const styles = stylex.create({
   },
   tileOff: { color: { default: colors.faint, ':hover': colors.faint }, cursor: 'not-allowed' },
   // what most people come for: the T3 app on their phone or computer
-  pairTile: { minHeight: 40, fontWeight: 600 },
+  pairTile: { minHeight: { default: 40, [media.coarse]: 44 }, fontWeight: 600 },
 });
 
 function readiness(a: Data): string {
@@ -88,7 +88,7 @@ function Way({ to, icon, label }: { to: string | null; icon: string; label: stri
  *  the live browser view. */
 export function Launch({ agent, links }: { agent: string; links: NonNullable<Data['links']> }) {
   return (
-    <Tiles cols={4}>
+    <Tiles cols={4} phoneCols={2}>
       <Tile span>
         <Link to={`/agents/${agent}#devices`} {...stylex.props(styles.tile, styles.pairTile)}>
           <Icon name="phone" size={15} />

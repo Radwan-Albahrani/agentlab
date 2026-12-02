@@ -107,7 +107,15 @@ const styles = stylex.create({
     transitionProperty: 'opacity',
     transitionDuration: '120ms',
   },
-  cellBad: { backgroundColor: colors.bad, opacity: 1 },
+  // down is a hollow square, so it reads without the colour
+  cellBad: {
+    boxSizing: 'border-box',
+    backgroundColor: 'transparent',
+    borderWidth: 2,
+    borderStyle: 'solid',
+    borderColor: colors.bad,
+    opacity: 1,
+  },
   // incidents: coral-edged, on top, with their actions in reach
   incident: {
     borderRadius: radius.xl,
@@ -267,6 +275,8 @@ function Health({ d, all }: { d: Data; all: Stack[] }) {
   const containers = all.flatMap((s) => s.containers);
   const bad = containers.filter((c) => !c.healthy).length;
   const downStacks = all.filter(isDown).length;
+  const downNames = all.flatMap((s) => s.containers.filter((c) => !c.healthy).map((c) => `${s.label} · ${c.service}`));
+  const shown = downNames.slice(0, 4).join(', ') + (downNames.length > 4 ? ` and ${downNames.length - 4} more` : '');
   return (
     <section {...stylex.props(styles.health)} aria-label="Health">
       <div {...stylex.props(styles.verdict)}>
@@ -277,7 +287,7 @@ function Health({ d, all }: { d: Data; all: Stack[] }) {
           <p {...stylex.props(styles.headline)}>{bad ? `${plural(bad, 'container')} down` : 'Everything is healthy'}</p>
           <p {...stylex.props(styles.sentence)}>
             {bad
-              ? `${plural(downStacks, 'stack')} affected · the rest are running normally`
+              ? `Down: ${shown} · ${plural(downStacks, 'stack')} affected, the rest are running normally`
               : `${plural(containers.length, 'container')} in ${plural(all.length, 'stack')}, all answering their health checks`}
           </p>
         </div>
@@ -394,7 +404,7 @@ function StackTile({ stack: s }: { stack: Stack }) {
               )}
             </div>
           </div>
-          <i {...stylex.props(styles.beacon)} title="Healthy" />
+          <i aria-hidden {...stylex.props(styles.beacon)} />
         </div>
         {only ? (
           <div {...stylex.props(styles.tileFoot)}>

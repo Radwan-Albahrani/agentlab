@@ -9,7 +9,8 @@ const styles = stylex.create({
   // inline in its line of text: no outer margins, blocks spaced by the gap
   root: { display: 'grid', gap: space.sm, minWidth: 0, overflowWrap: 'anywhere', lineHeight: 1.5 },
   p: { margin: 0 },
-  a: { color: colors.accent, textDecoration: { default: 'none', ':hover': 'underline' } },
+  // underlined: a link inside text is told apart by more than its colour
+  a: { color: colors.accent, textDecoration: 'underline', textUnderlineOffset: 2 },
   strong: { fontWeight: 700 },
   code: {
     fontFamily: font.mono,

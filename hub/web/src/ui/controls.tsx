@@ -37,7 +37,7 @@ const styles = stylex.create({
     display: 'inline-flex',
     alignItems: 'center',
     gap: space.xxs,
-    minHeight: 32,
+    minHeight: { default: 32, [media.coarse]: 44 },
     paddingInline: space.sm,
     borderWidth: 0,
     borderRadius: radius.pill,
@@ -61,6 +61,11 @@ const styles = stylex.create({
   foldPanel: { borderTopWidth: 1, borderTopStyle: 'solid', borderTopColor: colors.line },
   contents: { display: 'contents' },
   radios: { display: 'grid', gap: space.sm },
+  // a thumb's target where a finger is the pointer
+  tipTrigger: {
+    minWidth: { default: null, [media.coarse]: 44 },
+    minHeight: { default: null, [media.coarse]: 44 },
+  },
 });
 
 // the kit's segmented control is as wide as its segments; the strip around it scrolls
@@ -163,7 +168,7 @@ export function Switch({ on, label, onToggle }: { on: boolean; label: string; on
 export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
   return (
     <Popover>
-      <PopoverTrigger variant="plain" size="sm" aria-label={label}>
+      <PopoverTrigger variant="plain" size="sm" aria-label={label} {...stylex.props(styles.tipTrigger)}>
         <Icon name="info" size={16} />
       </PopoverTrigger>
       <PopoverContent align="start" aria-label={label}>

@@ -13,7 +13,7 @@ import { Button } from '../../ui/Button';
 import { Empty } from '../../ui/page';
 import { Picker } from '../../ui/Picker';
 import { Setting, Settings } from '../../ui/Settings';
-import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
+import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { useChatApp } from './chatApp';
 import { Avatar } from '../../ui/status';
 import { CompanionSecrets } from './Upkeep';
@@ -67,7 +67,10 @@ const styles = stylex.create({
     backgroundColor: colors.raised,
   },
   name: { minWidth: 0, fontWeight: 500, fontSize: text.md, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  // its hit area reaches past the 22px it draws: 24px, or 44px under a finger
   remove: {
+    position: 'relative',
+    '::after': { content: '""', position: 'absolute', inset: { default: -1, [media.coarse]: -11 } },
     appearance: 'none',
     borderWidth: 0,
     padding: space.xxs,
@@ -239,7 +242,8 @@ function Group({
           <h3 {...stylex.props(styles.groupTitle)}>{title}</h3>
           {summary && <span {...stylex.props(styles.groupSummary)}>{summary}</span>}
         </div>
-        <Button label={open ? 'Done' : 'Edit'} small variant={open ? 'primary' : undefined} onClick={onToggle} />
+        {/* changes save as they are made: closing saves nothing */}
+        <Button label={open ? 'Close' : 'Edit'} small variant={open ? 'quiet' : undefined} onClick={onToggle} />
       </div>
       {open && <div {...stylex.props(styles.groupBody)}>{children}</div>}
     </section>

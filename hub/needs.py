@@ -35,8 +35,10 @@ def _item(
     detail: str,
     actions: Iterable[Json] = (),
     since: float | None = None,
+    count: int = 0,
 ) -> Need:
-    """`about` is the display key the item concerns; it is dropped when that key is hidden."""
+    """`about` is the display key the item concerns; it is dropped when that key is hidden. `count`: how many things
+    waiting on the owner it stands for (see `count`); 0 for what is worth a look but waits on no one."""
     return about, {
         'tone': tone,
         'icon': icon,
@@ -44,7 +46,34 @@ def _item(
         'detail': detail,
         'since': since,
         'actions': list(actions),
+        'count': count,
     }
+
+
+def _loose(c: Companion) -> int:
+    """Requests and drafts waiting on the owner's OK with no task of their own; only the owner sees them."""
+    return c['asks'] if scope.current().owns_companion(c['name']) else 0
+
+
+def waiting(c: Companion) -> int:
+    """What waits on the owner at a companion: its tasks waiting on them, and its loose decisions."""
+    return sum(1 for t in c['tasks'] if t['status'] == 'waiting') + _loose(c)
+
+
+def _down(c: Companion) -> bool:
+    return c['state'] not in ('live', 'unconfigured')
+
+
+# each of the viewer's own agents: how many T3 chats ask them something, and where to answer
+Asking = dict[str, tuple[int, str]]
+
+
+def _asking(chats: Asking) -> Iterator[Need]:
+    for name, (n, chat) in chats.items():
+        if n:
+            title = f'{name}: {n} chat{"s" if n > 1 else ""} asking you'
+            why = 'T3 waits for your answer or approval.'
+            yield _item(f'profile.{name}', 'warn', 'chat', title, why, [link('Open T3', chat, 'arrow', True)], count=n)
 
 
 def _companions(comps: list[Companion]) -> Iterator[Need]:
@@ -55,7 +84,7 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
             why = f'Its {app} {made} or secrets are missing. Your agent can set it up: ask it in T3.'
             settings = link('Secrets', f'{c["url"]}#secrets', 'key')
             yield _item(about, 'info', 'bot', f'{nice} is not set up yet', why, [settings])
-        elif c['state'] != 'live':
+        elif _down(c):
             down = ' and '.join(a['name'] for a in c['apps'] if a['state'] == 'down') or app
             where = 'offline' if c['state'] == 'offline' else f'disconnected from {down}'
             restart = post('Restart', f'/api/companions/{c["name"]}/restart', 'power')
@@ -67,6 +96,7 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
                 'It cannot take or finish tasks.',
                 [restart],
                 c['heartbeat'].get('at'),
+                count=1,
             )
         else:
             for a in c['apps']:
@@ -94,6 +124,14 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
                 f'{nice}{who}',
                 [*here, *open_slack],
                 epoch(t['started']),
+                count=1,
+            )
+        loose = _loose(c)
+        if loose:
+            title = f'{nice}: {loose} request{"s" if loose > 1 else ""} for your OK'
+            decide = link('Decide here', f'{c["url"]}#work', 'check')
+            yield _item(
+                about, 'warn', 'alert', title, 'Requests and drafts with no task of their own.', [decide], count=loose
             )
 
 
@@ -102,7 +140,8 @@ def _full(pool: Json, about: str, title: str) -> Iterator[Need]:
     if pct >= 80:
         free = f'{pool["avail"] / 2**30:.1f} GB left of {pool["size"] / 2**30:.0f} GB.'
         actions = [post('Clean up now', '/api/storage/cleanup', 'broom'), link('Storage', '/storage', 'arrow')]
-        yield _item(about, 'bad' if pct >= 90 else 'warn', 'disk', f'{title} {pct:.0f}% full', free, actions)
+        tone: Tone = 'bad' if pct >= 90 else 'warn'
+        yield _item(about, tone, 'disk', f'{title} {pct:.0f}% full', free, actions, count=1)
 
 
 def _storage() -> Iterator[Need]:
@@ -182,8 +221,9 @@ def _t3_updates(summaries: dict[str, Any]) -> Iterator[Need]:
         )
 
 
-def needs(summaries: dict[str, Any], comps: list[Companion]) -> list[Json]:
+def needs(summaries: dict[str, Any], comps: list[Companion], chats: Asking) -> list[Json]:
     items = [
+        *_asking(chats),
         *_companions(comps),
         *_storage(),
         *_watcher(),
@@ -195,12 +235,14 @@ def needs(summaries: dict[str, Any], comps: list[Companion]) -> list[Json]:
     return sorted((i for about, i in items if scope.shown(about)), key=lambda i: TONE_ORDER[i['tone']])
 
 
-def count(comps: list[Companion]) -> int:
-    """Menu badge count from the cheap sources only (no calls to the agents)."""
-    waiting = sum(1 for c in comps for t in c['tasks'] if t['status'] == 'waiting')
-    down = sum(1 for c in comps if c['state'] not in ('live', 'unconfigured'))
+def count(comps: list[Companion], chats: Asking) -> int:
+    """The one "needs you" number (menu, phone title, status, Overview headline): companion tasks and requests waiting
+    on the owner, T3 chats asking them, companions down and disks filling. The cheap sources only (no calls to the
+    agents), so it is the sum of the counted items `needs` lists."""
+    asks = sum(waiting(c) for c in comps) + sum(n for n, _ in chats.values())
+    down = sum(1 for c in comps if _down(c))
     usage = store.watch.usage()
     disks = [(usage.get('pool'), 'storage.manage')] if cluster.storage_mode() == 'shared' else []
     disks += [(d, f'person.{email}') for email, d in store.watch.people().items()]
     full = sum(1 for d, about in disks if d and d['used'] / d['size'] >= 0.8 and scope.shown(about))
-    return waiting + down + full
+    return asks + down + full

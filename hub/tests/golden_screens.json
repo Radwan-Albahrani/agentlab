@@ -84,7 +84,7 @@
      "name": "scout",
      "state": "live",
      "tasks": 4,
-     "waiting": 1,
+     "waiting": 2,
      "working": 1
     }
    ],
@@ -1717,6 +1717,7 @@
    "mine": false,
    "mode": "",
    "name": "helper",
+   "needsYou": 0,
    "problem": "",
    "profile": "sara",
    "seen": "NOW+1000000",
@@ -1968,6 +1969,7 @@
    "mine": true,
    "mode": "Review before sending",
    "name": "scout",
+   "needsYou": 2,
    "polls": [
     {
      "channel": "general",
@@ -2823,7 +2825,7 @@
        "display": "Scout",
        "live": true,
        "name": "scout",
-       "waiting": 1
+       "waiting": 2
       }
      ],
      "name": "admin",
@@ -2848,7 +2850,7 @@
     }
    ],
    "allAgents": true,
-   "attention": 2,
+   "attention": 4,
    "colors": {
     "sara": "green"
    },
@@ -3029,6 +3031,23 @@
     {
      "actions": [
       {
+       "href": "https://agents.example.com/_agentlab/view/admin?next=/",
+       "icon": "arrow",
+       "label": "Open T3",
+       "primary": true,
+       "type": "link"
+      }
+     ],
+     "count": 1,
+     "detail": "T3 waits for your answer or approval.",
+     "icon": "chat",
+     "since": null,
+     "title": "admin: 1 chat asking you",
+     "tone": "warn"
+    },
+    {
+     "actions": [
+      {
        "href": "/agents/admin/scout#work",
        "icon": "check",
        "label": "Decide here",
@@ -3043,10 +3062,28 @@
        "type": "link"
       }
      ],
+     "count": 1,
      "detail": "Scout \u00b7 started by Sara",
      "icon": "alert",
      "since": "NOW-900",
      "title": "Approve a change: Draft the release notes",
+     "tone": "warn"
+    },
+    {
+     "actions": [
+      {
+       "href": "/agents/admin/scout#work",
+       "icon": "check",
+       "label": "Decide here",
+       "primary": false,
+       "type": "link"
+      }
+     ],
+     "count": 1,
+     "detail": "Requests and drafts with no task of their own.",
+     "icon": "alert",
+     "since": null,
+     "title": "Scout: 1 request for your OK",
      "tone": "warn"
     },
     {
@@ -3068,6 +3105,7 @@
        "type": "link"
       }
      ],
+     "count": 1,
      "detail": "10.0 GB left of 60 GB.",
      "icon": "disk",
      "since": null,
@@ -3084,6 +3122,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "It still runs 0.1.9 after 7 h, past the automatic restart, so the updater may be down. Restarting the agent's container from Services also restarts T3.",
      "icon": "clock",
      "since": "NOW-25200",
@@ -3100,6 +3139,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "Its Telegram bot or secrets are missing. Your agent can set it up: ask it in T3.",
      "icon": "bot",
      "since": null,
@@ -3116,6 +3156,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,
@@ -3132,6 +3173,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,
@@ -3311,7 +3353,7 @@
      "link": "/agents/admin/scout",
      "live": 1,
      "total": 2,
-     "waiting": 1
+     "waiting": 2
     },
     "memory": {
      "poolMB": 98304,
@@ -3405,7 +3447,7 @@
      "name": "scout",
      "state": "live",
      "tasks": 4,
-     "waiting": 1,
+     "waiting": 2,
      "working": 1
     }
    ],
@@ -5040,6 +5082,7 @@
    "mine": true,
    "mode": "",
    "name": "helper",
+   "needsYou": 0,
    "polls": [],
    "problem": "",
    "profile": "sara",
@@ -5293,6 +5336,7 @@
    "mine": true,
    "mode": "Review before sending",
    "name": "scout",
+   "needsYou": 2,
    "polls": [
     {
      "channel": "general",
@@ -6148,7 +6192,7 @@
        "display": "Scout",
        "live": true,
        "name": "scout",
-       "waiting": 1
+       "waiting": 2
       }
      ],
      "name": "admin",
@@ -6173,7 +6217,7 @@
     }
    ],
    "allAgents": true,
-   "attention": 2,
+   "attention": 4,
    "colors": {
     "sara": "green"
    },
@@ -6354,6 +6398,23 @@
     {
      "actions": [
       {
+       "href": "https://agents.example.com/_agentlab/view/admin?next=/",
+       "icon": "arrow",
+       "label": "Open T3",
+       "primary": true,
+       "type": "link"
+      }
+     ],
+     "count": 1,
+     "detail": "T3 waits for your answer or approval.",
+     "icon": "chat",
+     "since": null,
+     "title": "admin: 1 chat asking you",
+     "tone": "warn"
+    },
+    {
+     "actions": [
+      {
        "href": "/agents/admin/scout#work",
        "icon": "check",
        "label": "Decide here",
@@ -6368,10 +6429,28 @@
        "type": "link"
       }
      ],
+     "count": 1,
      "detail": "Scout \u00b7 started by Sara",
      "icon": "alert",
      "since": "NOW-900",
      "title": "Approve a change: Draft the release notes",
+     "tone": "warn"
+    },
+    {
+     "actions": [
+      {
+       "href": "/agents/admin/scout#work",
+       "icon": "check",
+       "label": "Decide here",
+       "primary": false,
+       "type": "link"
+      }
+     ],
+     "count": 1,
+     "detail": "Requests and drafts with no task of their own.",
+     "icon": "alert",
+     "since": null,
+     "title": "Scout: 1 request for your OK",
      "tone": "warn"
     },
     {
@@ -6393,6 +6472,7 @@
        "type": "link"
       }
      ],
+     "count": 1,
      "detail": "10.0 GB left of 60 GB.",
      "icon": "disk",
      "since": null,
@@ -6409,6 +6489,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "It still runs 0.1.9 after 7 h, past the automatic restart, so the updater may be down. Restarting the agent's container from Services also restarts T3.",
      "icon": "clock",
      "since": "NOW-25200",
@@ -6425,6 +6506,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "Its Telegram bot or secrets are missing. Your agent can set it up: ask it in T3.",
      "icon": "bot",
      "since": null,
@@ -6441,6 +6523,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,
@@ -6457,6 +6540,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,
@@ -6636,7 +6720,7 @@
      "link": "/agents/admin/scout",
      "live": 1,
      "total": 2,
-     "waiting": 1
+     "waiting": 2
     },
     "memory": {
      "poolMB": 98304,
@@ -7139,6 +7223,7 @@
    "mine": true,
    "mode": "",
    "name": "helper",
+   "needsYou": 0,
    "polls": [],
    "problem": "",
    "profile": "sara",
@@ -7212,6 +7297,7 @@
        "type": "link"
       }
      ],
+     "count": 1,
      "detail": "10.0 GB left of 60 GB.",
      "icon": "disk",
      "since": null,
@@ -7228,6 +7314,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "It still runs 0.1.9 after 7 h, past the automatic restart, so the updater may be down. Restarting the agent's container from Services also restarts T3.",
      "icon": "clock",
      "since": "NOW-25200",
@@ -7244,6 +7331,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "Its Telegram bot or secrets are missing. Your agent can set it up: ask it in T3.",
      "icon": "bot",
      "since": null,
@@ -7260,6 +7348,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,
@@ -7276,6 +7365,7 @@
        "type": "link"
       }
      ],
+     "count": 0,
      "detail": "It cannot open pull requests until you do.",
      "icon": "github",
      "since": null,

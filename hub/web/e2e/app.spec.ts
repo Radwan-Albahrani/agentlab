@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 // Only reads, a logs request and display settings may reach the server; intercept anything else.
@@ -24,6 +25,7 @@ const SCREENS = [
   '/secrets',
   '/notifications',
   '/display',
+  '/manage',
 ];
 const MUTATIONS =
   /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|notice|rule|rule-delete|rule-move|instructions|feature)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
@@ -725,8 +727,8 @@ test('approvals: decide here instead of in Slack, and the card follows the compa
   });
   await page.goto('/agents/admin/scout');
   await settled(page);
-  const approvals = page.getByRole('region', { name: 'Approvals' });
-  await expect(approvals).toContainText('2 things wait on your OK');
+  const approvals = page.getByRole('region', { name: 'Needs you' });
+  await expect(approvals).toContainText('2 things need you'); // the menu's count for Scout: its task and request
   const post = approvals.getByRole('article', { name: 'Post this?' });
   await expect(post).toContainText('Postmortem summary');
   await expect(post).toContainText('for Sara');
@@ -841,7 +843,8 @@ test('every button and link sits fully inside the screen and its card', async ({
 
 test('phone and tablet: every button and link sits fully inside the screen and its card @phone', async ({ page }) => {
   await guard(page);
-  for (const width of [360, 390, 768]) {
+  // 320: the width WCAG's reflow (1.4.10) is defined at
+  for (const width of [320, 360, 390, 768]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await clippedControls(page), `${width}px`).toEqual([]);
   }
@@ -849,13 +852,40 @@ test('phone and tablet: every button and link sits fully inside the screen and i
 
 test('phone layout never scrolls sideways @phone', async ({ page }, info) => {
   await guard(page);
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const path of SCREENS) {
+      await page.goto(path);
+      await settled(page);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(wide, `${path} at ${width}px`).toBeLessThanOrEqual(0);
+      if (shots && width === 390) await page.screenshot({ path: shotName(info, path), fullPage: true });
+    }
+  }
+});
+
+test('the main screens have no serious or critical accessibility problems @phone', async ({ page }) => {
+  await guard(page);
+  const found: string[] = [];
   for (const path of SCREENS) {
     await page.goto(path);
     await settled(page);
-    const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(wide, path).toBeLessThanOrEqual(0);
-    if (shots) await page.screenshot({ path: shotName(info, path), fullPage: true });
+    // cards fade in: a half-faded one would fail contrast; looping marks (live lines, blinks) never end
+    await page.waitForFunction(() =>
+      document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity),
+    );
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze();
+    for (const v of violations.filter((x) => x.impact === 'serious' || x.impact === 'critical'))
+      found.push(
+        `${path}: ${v.id} (${v.impact}) ${v.nodes
+          .map((n) => n.target.join(' '))
+          .slice(0, 3)
+          .join(', ')}`,
+      );
   }
+  expect(found).toEqual([]);
 });
 
 // A broken token silently turns pills and hovers colourless.
@@ -1058,7 +1088,7 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
   await expect(page.getByRole('heading', { name: 'Set up sara' })).toBeVisible();
   for (const step of ['Sign in to an AI', 'Connect your tools', 'GitHub'])
     await expect(page.getByRole('region', { name: step })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Sign in to an AI' }).getByLabel('done')).toBeVisible();
+  await expect(page.getByRole('region', { name: /Sign in to an AI, done$/ })).toBeVisible();
   await page.getByRole('button', { name: 'Finish setup' }).click(); // intercepted: the agent keeps its state
   await page.route(/\/api\/agents\/sara\/accounts$/, async (route) => {
     const response = await route.fetch();

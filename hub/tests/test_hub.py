@@ -677,7 +677,17 @@ class Screens(unittest.TestCase):
         stuck = needs['lab: T3 0.1.10 is waiting to start']
         self.assertEqual(stuck['tone'], 'warn')
         self.assertIn('still runs 0.1.9 after 7 h', stuck['detail'])
-        self.assertFalse([t for t in needs if t.startswith(('admin:', 'sara:'))])
+        self.assertFalse([t for t in needs if t.startswith(('admin:', 'sara:')) and 'T3 ' in t])
+
+    def test_one_needs_you_number_is_the_sum_of_the_counted_items(self) -> None:
+        needs = screens.overview()['needs']
+        asking = next(n for n in needs if n['title'] == 'admin: 1 chat asking you')
+        self.assertEqual((asking['count'], asking['icon']), (1, 'chat'))
+        self.assertEqual(screens.nav()['attention'], sum(n['count'] for n in needs))
+        self.assertEqual(
+            screens.companion('scout')['needsYou'],
+            next(c['waiting'] for a in screens.nav()['agents'] for c in a['companions'] if c['name'] == 'scout'),
+        )
 
     def test_companion_not_set_up(self) -> None:
         c = screens.companion('helper')

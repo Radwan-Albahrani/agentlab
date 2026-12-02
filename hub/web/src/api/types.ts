@@ -62,6 +62,7 @@ export interface NeedItem {
   detail: string;
   since?: number;
   actions: Action[];
+  count: number; // how many things waiting on you it stands for (hub/needs.py); 0: worth a look, waits on no one
 }
 
 export interface Overview {
@@ -541,6 +542,7 @@ export interface Companion {
   problem: string;
   profile: string;
   state: CompanionState;
+  needsYou: number; // its tasks and requests waiting on you: the menu's count for it
   since?: number;
   seen?: number;
   mode: string;

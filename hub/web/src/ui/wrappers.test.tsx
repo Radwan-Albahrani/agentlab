@@ -9,7 +9,7 @@ import { ConfirmDialog, Dialog } from './Dialog';
 import { Expandable } from './Expandable';
 import { Feed } from './Feed';
 import { Field, SearchInput, TextArea, TextInput } from './inputs';
-import { Tiles } from './layout';
+import { ScrollRegion, Tiles } from './layout';
 import { MoreMenu, PickMenu } from './Menu';
 import { Blink, LiveLine, PulseDot } from './motion';
 import { Callout, Hero, Section, Stat } from './page';
@@ -17,7 +17,7 @@ import { Pager } from './Pager';
 import { Picker } from './Picker';
 import { Row } from './Row';
 import { Select } from './Select';
-import { Badge, Count, Faces, Meter } from './status';
+import { Badge, Count, Dot, Faces, Meter } from './status';
 import { Tabs } from './Tabs';
 import { Kbd } from './text';
 
@@ -545,6 +545,26 @@ describe('Pager and Meter', () => {
   });
 });
 
+describe('ScrollRegion', () => {
+  it('is a region named by its label', () => {
+    render(
+      <ScrollRegion label="cluster.yml file" look={null}>
+        text
+      </ScrollRegion>,
+    );
+    expect(screen.getByRole('region', { name: 'cluster.yml file' }).textContent).toBe('text');
+  });
+});
+
+describe('Dot', () => {
+  it('says up or down in words a screen reader reads', () => {
+    const { container, rerender } = render(<Dot ok />);
+    expect(container.textContent).toBe(' up');
+    rerender(<Dot ok={false} />);
+    expect(container.textContent).toBe(' down');
+  });
+});
+
 describe('Feed', () => {
   it('shows each event with who received it', () => {
     render(
@@ -556,6 +576,12 @@ describe('Feed', () => {
     expect(to.tagName).toBe('B');
     expect(to.parentElement?.textContent).toBe('Message to Heba → Heba');
     expect(screen.getByText('just now')).toBeTruthy();
+    expect(screen.getByText('Sent')).toBeTruthy();
+  });
+
+  it('writes a failure as a word, not only in red', () => {
+    render(<Feed events={[{ at: Date.now() / 1000, kind: 'sent', title: 'Message to Heba', ok: false }]} />);
+    expect(screen.getByText('Failed')).toBeTruthy();
   });
 
   it('says so when there is nothing yet', () => {

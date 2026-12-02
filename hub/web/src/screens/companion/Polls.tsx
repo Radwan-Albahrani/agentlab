@@ -5,7 +5,7 @@ import { pollSummary } from '../../lib/companion';
 import { fromLocalInput, pct, plural, toLocalInput } from '../../lib/format';
 import { colors, font, media, motion, radius, space, text } from '../../theme/tokens.stylex';
 import { ActButton } from '../../ui/actions';
-import { LinkButton } from '../../ui/Button';
+import { Button, LinkButton } from '../../ui/Button';
 import { Disclosure, Segments } from '../../ui/controls';
 import { useAct } from '../../api/useAct';
 import { Icon } from '../../ui/Icon';
@@ -235,6 +235,7 @@ function Controls({ name, p }: { name: string; p: Poll }) {
   const act = useAct();
   const [closes, setCloses] = useState(toLocalInput(p.closes));
   const url = `/api/companions/${name}/poll`;
+  const saveCloses = () => act(url, { poll: p.id, closes: fromLocalInput(closes) });
   return (
     <>
       <Segments
@@ -246,11 +247,13 @@ function Controls({ name, p }: { name: string; p: Poll }) {
       <TextInput
         type="datetime-local"
         width="datetime"
+        label="Closing time"
         value={closes}
         onChange={setCloses}
-        onEnter={() => act(url, { poll: p.id, closes: fromLocalInput(closes) })}
-        title="Closing time: press Enter to save"
+        onEnter={saveCloses}
       />
+      {/* a phone's date picker has no Enter: the change is saved by this button */}
+      {closes !== toLocalInput(p.closes) && <Button label="Save closing time" small variant="primary" onClick={saveCloses} />}
       <Spacer />
       <ActButton
         label="Close the poll now"

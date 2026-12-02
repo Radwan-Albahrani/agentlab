@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useReducer, useState, type ReactNode } from 'react';
 import { useDecide } from '../../api/queries';
 import type { Decision } from '../../api/types';
 import { ago } from '../../lib/format';
@@ -18,19 +18,8 @@ const styles = stylex.create({
   section: { display: 'grid', gap: space.md, minWidth: 0 },
   head: { display: 'flex', alignItems: 'center', gap: space.md, flexWrap: 'wrap', fontWeight: 600 },
   hint: { fontWeight: 400, fontSize: text.xs, color: colors.muted },
-  empty: {
-    display: 'flex',
-    alignItems: 'baseline',
-    gap: space.sm,
-    paddingBlock: space.md,
-    paddingInline: space.lg,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: colors.line2,
-    fontSize: text.md,
-    color: colors.muted,
-  },
+  empty: { display: 'flex', alignItems: 'center', gap: space.sm, fontSize: text.md, color: colors.muted },
+  done: { color: colors.ok, display: 'inline-flex' },
   list: { display: 'grid', gap: space.md },
   card: {
     display: 'grid',
@@ -40,7 +29,7 @@ const styles = stylex.create({
     borderRadius: radius.xl,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: colors.warnLine,
+    borderColor: colors.accentLine,
     backgroundColor: colors.panel,
     minWidth: 0,
   },
@@ -118,36 +107,58 @@ function reduce(phase: Phase, e: Event): Phase {
   return seen; // decided elsewhere (another tab, the chat app): the companion's record wins over this tab's view
 }
 
-/** What waits on the owner's yes or no, answered here instead of in the chat app (the chat card updates too). */
-export function Approvals({ name, display, decisions }: { name: string; display: string; decisions: Decision[] }) {
+/** What waits on the owner, under one heading with the hub's count for this companion: the decisions answered here
+ * instead of in the chat app (the chat card updates too), then `children`, what is answered in the chat app. */
+export function Approvals({
+  name,
+  display,
+  decisions,
+  count,
+  children,
+}: {
+  name: string;
+  display: string;
+  decisions: Decision[];
+  count: number;
+  children?: ReactNode;
+}) {
   const app = useChatApp();
   const open = decisions.filter((d) => d.state === 'waiting' || d.state === 'deciding');
   const settled = decisions.filter((d) => d.state !== 'waiting' && d.state !== 'deciding').reverse();
   return (
-    <section {...stylex.props(styles.section)} aria-label="Approvals">
-      {open.length > 0 ? (
+    <section {...stylex.props(styles.section)} aria-label="Needs you">
+      {count > 0 ? (
         <div {...stylex.props(styles.head)}>
-          <Count n={open.length} />
-          {open.length === 1 ? 'One thing waits on your OK' : `${open.length} things wait on your OK`}
-          <span {...stylex.props(styles.hint)}>Decide here or in {app.name}; either updates the other.</span>
+          <Count n={count} />
+          {count === 1 ? 'One thing needs you' : `${count} things need you`}
+          <span {...stylex.props(styles.hint)}>
+            Decide here or in {app.name}; either updates the other. Questions are answered in {app.name}.
+          </span>
         </div>
       ) : (
-        // always there, so it's clear where approvals land once there are some
         <div {...stylex.props(styles.empty)}>
-          <Icon name="check" size={14} />
-          <span>
-            <b>Approvals:</b> nothing waits on your OK. When {display} needs your yes to send, post or change something, it shows
-            up here and in {app.name}.
+          <span {...stylex.props(styles.done)}>
+            <Icon name="check" size={14} />
           </span>
+          Nothing needs you.
         </div>
       )}
       <div {...stylex.props(styles.list)}>
-        {[...open, ...settled.slice(0, 3)].map((d, i) => (
+        {open.map((d, i) => (
           <Appear key={d.id} i={i}>
             <DecisionCard name={name} display={display} d={d} />
           </Appear>
         ))}
+        {children}
       </div>
+      {settled.length > 0 && (
+        <div {...stylex.props(styles.list)}>
+          <div {...stylex.props(styles.hint)}>Decided lately</div>
+          {settled.slice(0, 3).map((d) => (
+            <DecisionCard key={d.id} name={name} display={display} d={d} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

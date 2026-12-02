@@ -18,7 +18,7 @@ export const colors = stylex.defineVars({
   line: 'light-dark(#dededa, #2c2e33)',
   line2: 'light-dark(#c9c9c4, #3d4046)',
   // the edge of a field, switch or checkbox: 3:1 against what it sits on
-  control: 'light-dark(#878a91, #6f747c)',
+  control: 'light-dark(#808389, #6f747c)',
   accent: 'light-dark(#0060c7, #5aabff)',
   accentFg: 'light-dark(#ffffff, #03213f)',
   accentSoft: 'light-dark(#e3eefc, #102438)',

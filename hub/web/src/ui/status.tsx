@@ -27,9 +27,18 @@ const styles = stylex.create({
     backgroundColor: colors.accent,
     color: colors.accentFg,
   },
-  dot: { width: 7, height: 7, flexShrink: 0, display: 'inline-block' },
+  // up is a filled dot, down a hollow ring: the shape says it, not just the colour
+  dot: { width: 8, height: 8, flexShrink: 0, display: 'inline-block', borderRadius: '50%', boxSizing: 'border-box' },
   dotOk: { backgroundColor: colors.ok },
-  dotBad: { backgroundColor: colors.bad },
+  dotBad: { borderWidth: 2, borderStyle: 'solid', borderColor: colors.bad },
+  hidden: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    overflow: 'hidden',
+    clipPath: 'inset(50%)',
+    whiteSpace: 'nowrap',
+  },
   meter: {
     height: 6,
     borderRadius: radius.xs,
@@ -142,7 +151,12 @@ export function Pill({ tone = 'idle', dot, children }: { tone?: Tone; dot?: bool
 
 export const Count = ({ n }: { n: number }) => <span {...stylex.props(styles.count)}>{n}</span>;
 
-export const Dot = ({ ok }: { ok: boolean }) => <i {...stylex.props(styles.dot, ok ? styles.dotOk : styles.dotBad)} />;
+export const Dot = ({ ok }: { ok: boolean }) => (
+  <>
+    <i aria-hidden {...stylex.props(styles.dot, ok ? styles.dotOk : styles.dotBad)} />
+    <span {...stylex.props(styles.hidden)}>{ok ? ' up' : ' down'}</span>
+  </>
+);
 
 /** `share`: a part of a whole (e.g. votes), so it never turns warn / bad when full. */
 /** `label` names it for screen readers; the text beside it usually says the same. */

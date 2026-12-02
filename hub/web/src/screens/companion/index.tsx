@@ -33,23 +33,39 @@ import { TaskTable, WaitingTasks, WorkingTasks } from './Tasks';
 import { CompanionLogs } from './Upkeep';
 
 const styles = stylex.create({
-  // the health rail beside the work; on a phone it stacks above it, its details folded away
-  layout: { display: 'flex', flexWrap: 'wrap', gap: space.huge, alignItems: 'flex-start' },
+  // the health rail beside the work; on a phone the work comes first: a compact identity, the work, then health
+  layout: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    flexDirection: { default: 'row', [media.nav]: 'column' },
+    gap: { default: space.huge, [media.nav]: space.xl },
+    alignItems: { default: 'flex-start', [media.nav]: 'stretch' },
+  },
   rail: {
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: '300px',
     maxWidth: { default: 360, [media.narrow]: 'none' },
-    display: 'grid',
+    // on a phone its two cards take their own places around the work
+    display: { default: 'grid', [media.nav]: 'contents' },
     gap: space.xl,
     minWidth: 0,
   },
-  main: { flexGrow: 999, flexShrink: 1, flexBasis: '560px', minWidth: 0, display: 'grid', gap: space.xl },
+  main: {
+    flexGrow: 999,
+    flexShrink: 1,
+    flexBasis: { default: '560px', [media.nav]: 'auto' },
+    order: { default: null, [media.nav]: 1 },
+    minWidth: 0,
+    display: 'grid',
+    gap: space.xl,
+  },
+  railLast: { order: { default: null, [media.nav]: 2 } },
   card: {
     display: 'grid',
-    gap: space.lg,
-    paddingBlock: space.xxl,
-    paddingInline: space.xxl,
+    gap: { default: space.lg, [media.nav]: space.md },
+    paddingBlock: { default: space.xxl, [media.nav]: space.xl },
+    paddingInline: { default: space.xxl, [media.nav]: space.xl },
     borderRadius: radius.xl,
     borderWidth: 1,
     borderStyle: 'solid',
@@ -67,6 +83,14 @@ const styles = stylex.create({
     overflowWrap: 'anywhere',
   },
   kicker: { fontSize: text.xs, color: colors.muted },
+  // on a phone the state and the actions share one line
+  footer: {
+    display: { default: 'contents', [media.nav]: 'flex' },
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+    flexWrap: 'wrap',
+  },
   stateLine: { display: 'flex', alignItems: 'center', gap: space.sm, flexWrap: 'wrap', fontSize: text.md },
   faint: { color: colors.muted },
   actions: { display: 'flex', gap: space.sm, flexWrap: 'wrap' },
@@ -157,7 +181,7 @@ export function Companion() {
 
 function CompanionView({ d }: { d: Data }) {
   const now = useNow(5000);
-  const waiting = waitingOnYou(d);
+  const waiting = d.needsYou;
   const tabs: TabItem[] = [
     {
       value: 'work',
@@ -263,22 +287,24 @@ function Identity({ d, now }: { d: Data; now: number }) {
           </div>
         </div>
       </div>
-      <div {...stylex.props(styles.stateLine)}>
-        <Pill tone={tone} dot>
-          {label}
-        </Pill>
-        {d.state !== 'offline' && d.since ? <span {...stylex.props(styles.faint)}>up {duration(now - d.since)}</span> : null}
-        {d.state === 'offline' && d.seen ? <span {...stylex.props(styles.faint)}>last seen {ago(d.seen, now)}</span> : null}
-      </div>
-      <div {...stylex.props(styles.actions)}>
-        <ActButton
-          label="Restart"
-          icon="power"
-          small
-          url={`/api/companions/${d.name}/restart`}
-          confirm={`Restart ${d.display}? Running tasks continue in T3 and are picked up again.`}
-        />
-        <LinkButton label={`${d.profile} agent`} icon="arrow" small to={`/agents/${d.profile}`} />
+      <div {...stylex.props(styles.footer)}>
+        <div {...stylex.props(styles.stateLine)}>
+          <Pill tone={tone} dot>
+            {label}
+          </Pill>
+          {d.state !== 'offline' && d.since ? <span {...stylex.props(styles.faint)}>up {duration(now - d.since)}</span> : null}
+          {d.state === 'offline' && d.seen ? <span {...stylex.props(styles.faint)}>last seen {ago(d.seen, now)}</span> : null}
+        </div>
+        <div {...stylex.props(styles.actions)}>
+          <ActButton
+            label="Restart"
+            icon="power"
+            small
+            url={`/api/companions/${d.name}/restart`}
+            confirm={`Restart ${d.display}? Running tasks continue in T3 and are picked up again.`}
+          />
+          <LinkButton label={`${d.profile} agent`} icon="arrow" small to={`/agents/${d.profile}`} />
+        </div>
       </div>
     </section>
   );
@@ -300,17 +326,28 @@ export function Health({ d, now, go }: { d: Data; now: number; go: (tab: string)
   const h = d.health;
   const t = d.templateUpdate;
   const host = h.workspace.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  // what an offline companion last said about its connections is stale: it says nothing now
+  const offline = d.state === 'offline';
+  const stale: [string, Tone] = ['Unknown while offline', 'idle'];
   const rows: [string, string, Tone][] = [
     [
       app,
-      h.connected === undefined ? 'Unknown' : h.connected ? `Connected${host ? ` · ${host}` : ''}` : 'Not connected',
-      h.connected ? 'ok' : h.connected === false ? 'bad' : 'idle',
+      ...(offline
+        ? stale
+        : ([
+            h.connected === undefined ? 'Unknown' : h.connected ? `Connected${host ? ` · ${host}` : ''}` : 'Not connected',
+            h.connected ? 'ok' : h.connected === false ? 'bad' : 'idle',
+          ] as [string, Tone])),
     ],
-    ['Heartbeat', d.seen ? ago(d.seen, now) : 'none yet', d.state === 'offline' ? 'bad' : 'idle'],
+    ['Heartbeat', d.seen ? ago(d.seen, now) : 'none yet', offline ? 'bad' : 'idle'],
     [
       'Agent (T3)',
-      h.agentUp == null ? 'Unknown' : h.agentUp ? 'Reaching it' : 'Not reaching it',
-      h.agentUp ? 'ok' : h.agentUp === false ? 'bad' : 'idle',
+      ...(offline
+        ? stale
+        : ([
+            h.agentUp == null ? 'Unknown' : h.agentUp ? 'Reaching it' : 'Not reaching it',
+            h.agentUp ? 'ok' : h.agentUp === false ? 'bad' : 'idle',
+          ] as [string, Tone])),
     ],
     [
       'Template',
@@ -327,7 +364,13 @@ export function Health({ d, now, go }: { d: Data; now: number; go: (tab: string)
   // the headline is how it is now; a past error (it is live again) is a quiet line below, never the headline
   const worst = rows.find((r) => r[2] === 'bad') ?? rows.find((r) => r[2] === 'warn');
   const live = d.state === 'live';
-  const summary = worst ? `${worst[0]}: ${worst[1]}` : live ? 'All good' : `Not running (${d.state})`;
+  const summary = offline
+    ? `Offline: no heartbeat ${d.seen ? `since ${ago(d.seen, now)}` : 'yet'}`
+    : worst
+      ? `${worst[0]}: ${worst[1]}`
+      : live
+        ? 'All good'
+        : `Not running (${d.state})`;
   const list = (
     <>
       {rows.map(([k, v, tone]) => (
@@ -345,10 +388,10 @@ export function Health({ d, now, go }: { d: Data; now: number; go: (tab: string)
     </>
   );
   return (
-    <section {...stylex.props(styles.card)} aria-label="Health">
+    <section {...stylex.props(styles.card, styles.railLast)} aria-label="Health">
       <h2 {...stylex.props(styles.h2)}>Health</h2>
       <div {...stylex.props(styles.row)}>
-        <span {...stylex.props(worst ? styles[worst[2]] : styles.ok)}>{summary}</span>
+        <span {...stylex.props(offline ? styles.bad : worst ? styles[worst[2]] : styles.ok)}>{summary}</span>
       </div>
       <div {...stylex.props(styles.rowsWide)}>{list}</div>
       <div {...stylex.props(styles.phoneOnly)}>
@@ -398,7 +441,7 @@ function Metric({
 
 /** The four numbers that matter, each opening its view. */
 function Numbers({ d, now, go }: { d: Data; now: number; go: (tab: string) => void }) {
-  const waiting = waitingOnYou(d);
+  const waiting = d.needsYou;
   const working = d.tasks.filter((t) => t.status === 'working').length;
   const s = weekStats(d.tasks, d.sentThisWeek, now);
   const reviewing =
@@ -459,8 +502,9 @@ function Work({ d }: { d: Data }) {
   const open = (d.decisions ?? []).filter((x) => x.state === 'waiting' || x.state === 'deciding');
   return (
     <>
-      {d.decisions && <Approvals name={d.name} display={d.display} decisions={d.decisions} />}
-      <WaitingTasks tasks={d.tasks} shown={new Set(open.map((x) => x.task).filter(Boolean))} />
+      <Approvals name={d.name} display={d.display} decisions={d.decisions ?? []} count={d.needsYou}>
+        <WaitingTasks tasks={d.tasks} shown={new Set(open.map((x) => x.task).filter(Boolean))} />
+      </Approvals>
       {d.channels ? (
         <div {...stylex.props(styles.split)}>
           <AskBox name={d.name} display={d.display} channels={d.channels} />
@@ -510,10 +554,4 @@ function authorsOf(d: Data) {
     by.set(p.author, a);
   }
   return [...by.values()].filter((a) => a.login !== d.pulls?.me).sort((a, b) => b.prs - a.prs);
-}
-
-/** What waits on the owner: tasks waiting on them, plus requests and drafts (decisions with no task of their own). */
-function waitingOnYou(d: Data) {
-  const loose = (d.decisions ?? []).filter((x) => !x.task && (x.state === 'waiting' || x.state === 'deciding'));
-  return d.tasks.filter((t) => t.status === 'waiting').length + loose.length;
 }
