@@ -15,7 +15,7 @@ import { useAct } from '../api/useAct';
 import { useFeedback } from '../lib/feedback';
 import { FeedSection } from '../ui/Feed';
 import { Icon } from '../ui/Icon';
-import { StatGrid } from '../ui/layout';
+import { Tile, Tiles } from '../ui/layout';
 import { Appear } from '../ui/motion';
 import { PageHead, Section, Stat } from '../ui/page';
 import { IconBox } from '../ui/Row';
@@ -93,18 +93,6 @@ const styles = stylex.create({
     display: { default: null, [media.phone]: 'none' },
   },
   chevron: { display: 'flex', color: colors.faint },
-  // settings shortcuts as cells of one hairline strip
-  links: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
-    gap: 1,
-    backgroundColor: colors.line,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line,
-    borderRadius: radius.xl,
-    overflow: 'hidden',
-  },
   linkTile: {
     display: 'flex',
     alignItems: 'center',
@@ -236,7 +224,7 @@ function ConfigsView({ d }: { d: Data }) {
         title="Configs"
         sub="The compose file of every stack, each agent with its companions. agentctl renders them from cluster.toml; deploying one only recreates the services whose definition changed."
       />
-      <StatGrid>
+      <Tiles>
         <Stat
           label="Compose files"
           value={all.length}
@@ -244,7 +232,7 @@ function ConfigsView({ d }: { d: Data }) {
         />
         <Stat label="Agents" value={d.domains.length} sub={plural(companions, 'companion')} />
         <Stat label="Last rendered" value={latest ? ago(latest.modified) : '—'} sub={latest?.label} />
-      </StatGrid>
+      </Tiles>
       <Section title="Stacks" icon="files" sub="Open one to read it and deploy it.">
         <div {...stylex.props(styles.files)}>
           {d.domains.map((x, n) => (
@@ -277,14 +265,14 @@ function ConfigsView({ d }: { d: Data }) {
       </Section>
       {(canSee('/secrets') || canSee('/notifications')) && (
         <Section title="Other settings" icon="key">
-          <div {...stylex.props(styles.links)}>
+          <Tiles min={280}>
             {canSee('/secrets') && (
               <LinkTile to="/secrets" icon="key" title="Secrets" sub="Tokens and passwords, applied where they are used" />
             )}
             {canSee('/notifications') && (
               <LinkTile to="/notifications" icon="bell" title="Notifications" sub="Phone pushes through Bark (optional)" />
             )}
-          </div>
+          </Tiles>
         </Section>
       )}
     </>
@@ -325,16 +313,18 @@ function FileRow({ s, i }: { s: ConfigRow; i: number }) {
 
 function LinkTile({ to, icon, title, sub }: { to: string; icon: string; title: string; sub: string }) {
   return (
-    <Link to={to} {...stylex.props(styles.linkTile)}>
-      <IconBox icon={icon} />
-      <div {...stylex.props(styles.linkText)}>
-        <b>{title}</b>
-        <div {...stylex.props(styles.linkSub)}>{sub}</div>
-      </div>
-      <span {...stylex.props(styles.chevron)}>
-        <Icon name="arrow" size={17} />
-      </span>
-    </Link>
+    <Tile>
+      <Link to={to} {...stylex.props(styles.linkTile)}>
+        <IconBox icon={icon} />
+        <div {...stylex.props(styles.linkText)}>
+          <b>{title}</b>
+          <div {...stylex.props(styles.linkSub)}>{sub}</div>
+        </div>
+        <span {...stylex.props(styles.chevron)}>
+          <Icon name="arrow" size={17} />
+        </span>
+      </Link>
+    </Tile>
   );
 }
 

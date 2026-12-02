@@ -8,7 +8,7 @@ import { Screen } from '../app/Screen';
 import { StackBlock } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
 import { CHAT_APPS, COMING_APP, statePill } from '../lib/companion';
-import { gb, pct, plural } from '../lib/format';
+import { gb, gbFromMB, pct, plural } from '../lib/format';
 import { media, space } from '../theme/tokens.stylex';
 import { Devices } from './accounts/Devices';
 import { Nudges } from './accounts/Nudges';
@@ -114,8 +114,8 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
                   <Ring
                     label="Memory"
                     pct={pct(r.usedMB, r.limitMB || 1)}
-                    value={`${(r.usedMB / 1024).toFixed(1)} GB`}
-                    sub={`of ${((r.limitMB || 0) / 1024).toFixed(0)} GB${r.running.length ? ` · ${r.running.length} heavy running` : ''}`}
+                    value={`${gbFromMB(r.usedMB)} GB`}
+                    sub={`of ${gbFromMB(r.limitMB || 0, 0)} GB${r.running.length ? ` · ${r.running.length} heavy running` : ''}`}
                   />
                 )}
                 {d.disk && (

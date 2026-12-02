@@ -6,12 +6,11 @@ import { Screen } from '../../app/Screen';
 import { hueTheme } from '../../theme/hues';
 import { space } from '../../theme/tokens.stylex';
 import { LinkButton } from '../../ui/Button';
-import { StatGrid } from '../../ui/layout';
-import { Hero, Section, Stat } from '../../ui/page';
+import { Tiles } from '../../ui/layout';
+import { Callout, Hero, Section, Stat } from '../../ui/page';
 import { Badge, Pill } from '../../ui/status';
 import { AddConnector, ConnectorGrid, ConnectorTile } from './Connectors';
 import { EnvVars } from './EnvVars';
-import { Callout } from './flow';
 import { PoolSection, poolSummary } from './Pool';
 import { ProviderGrid, SignIn } from './SignIn';
 
@@ -66,7 +65,7 @@ function AccountsView({ agent, d }: { agent: string; d: AccountsPage }) {
           Sign in to Claude or Codex below; the agent can&apos;t work without one.
         </Callout>
       )}
-      <StatGrid>
+      <Tiles>
         <Stat
           label="AI accounts"
           value={d.ai.filter((f) => f.signedIn).length}
@@ -91,7 +90,7 @@ function AccountsView({ agent, d }: { agent: string; d: AccountsPage }) {
           tone={waiting ? 'warn' : ready ? 'ok' : 'idle'}
           to="#connectors"
         />
-      </StatGrid>
+      </Tiles>
       <Section id="ai" icon="bot" title="AI accounts" sub="One is enough: Claude or Codex.">
         <ProviderGrid>
           {d.ai.map((f) => (

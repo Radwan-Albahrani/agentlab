@@ -8,11 +8,10 @@ import { Dialog, DialogActions } from '../ui/Dialog';
 import { useAct } from '../api/useAct';
 import { Icon } from '../ui/Icon';
 import { Spacer } from '../ui/layout';
+import { LiveLine } from '../ui/motion';
 import { When } from '../ui/When';
 
 const GIVE_UP_MS = 45_000;
-
-const run = stylex.keyframes({ to: { backgroundPosition: '20px 0' } });
 
 const styles = stylex.create({
   console: {
@@ -67,19 +66,6 @@ const styles = stylex.create({
     color: colors.fg,
   },
   waiting: { color: colors.faint },
-  // the running dashed line under the bar while the watcher fetches
-  live: {
-    position: 'absolute',
-    insetInline: 0,
-    bottom: -1,
-    height: 1,
-    backgroundImage: `repeating-linear-gradient(90deg, ${colors.info} 0 6px, transparent 6px 10px)`,
-    backgroundSize: '20px 1px',
-    animationName: run,
-    animationDuration: '1s',
-    animationTimingFunction: 'linear',
-    animationIterationCount: 'infinite',
-  },
 });
 
 interface Request {
@@ -167,7 +153,7 @@ function Tail({ request }: { request: Request }) {
         ) : (
           <span>{gaveUp ? 'no answer' : 'fetching'}</span>
         )}
-        {!fresh && !gaveUp && <span {...stylex.props(styles.live)} />}
+        {!fresh && !gaveUp && <LiveLine />}
       </div>
       <pre ref={pre} {...stylex.props(styles.pre, !fresh && styles.waiting)} data-logs>
         {shown}

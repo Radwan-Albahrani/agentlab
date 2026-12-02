@@ -11,6 +11,8 @@ import { Button } from '../../ui/Button';
 import { useAct } from '../../api/useAct';
 import { useFeedback } from '../../lib/feedback';
 import { Icon } from '../../ui/Icon';
+import { Tile, Tiles } from '../../ui/layout';
+import { Hero } from '../../ui/page';
 import { Badge } from '../../ui/status';
 import { AddConnector, ConnectorGrid, ConnectorTile } from './Connectors';
 import { ProviderGrid, SignIn } from './SignIn';
@@ -22,41 +24,13 @@ const code = (n: number) => String(n).padStart(2, '0');
 const styles = stylex.create({
   page: { display: 'grid', gap: space.giant, maxWidth: 820, width: '100%', marginInline: 'auto', minWidth: 0 },
   head: { display: 'grid', gap: space.xxl },
-  headMain: { display: 'flex', alignItems: 'center', gap: space.xl, minWidth: 0 },
-  kicker: {
-    fontSize: text.xs,
-    color: colors.faint,
-    fontVariantNumeric: 'tabular-nums',
-  },
-  title: {
-    marginBlockStart: space.xxs,
-    marginBlockEnd: space.xs,
-    marginInline: 0,
-    fontFamily: font.display,
-    fontSize: { default: text.display, [media.phone]: text.xxl },
-    fontWeight: 600,
-    lineHeight: 1.1,
-    letterSpacing: '-.01em',
-    textWrap: 'balance',
-  },
-  lede: { margin: 0, color: colors.muted, fontSize: text.body, maxWidth: '62ch', textWrap: 'pretty' },
   // one cell per step on a hairline strip, a 2px edge in its state's colour
-  strip: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-    gap: 1,
-    backgroundColor: colors.line,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line,
-  },
   cell: {
     display: 'flex',
     alignItems: 'baseline',
     gap: space.sm,
     paddingBlock: space.md,
     paddingInline: space.lg,
-    backgroundColor: colors.panel,
     boxShadow: `inset 0 2px 0 ${colors.line2}`,
     fontSize: text.md,
     color: colors.muted,
@@ -77,7 +51,7 @@ const styles = stylex.create({
   },
   rail: { display: 'flex', flexDirection: 'column', alignItems: 'center' },
   line: { flex: '1', width: 1, marginBlock: space.sm, backgroundColor: colors.line2 },
-  lineDone: { backgroundColor: `color-mix(in srgb, ${colors.ok} 60%, ${colors.line2})` },
+  lineDone: { backgroundColor: colors.okLine },
   mark: {
     width: 32,
     height: 32,
@@ -101,7 +75,7 @@ const styles = stylex.create({
   markNow: { color: colors.accentFg, borderColor: colors.accent, backgroundColor: colors.accent },
   markDone: {
     color: colors.ok,
-    borderColor: `color-mix(in srgb, ${colors.ok} 40%, transparent)`,
+    borderColor: colors.okLine,
     backgroundColor: colors.okSoft,
   },
   body: { display: 'grid', gap: space.lg, minWidth: 0, paddingBottom: space.giant },
@@ -137,7 +111,7 @@ const styles = stylex.create({
   },
   // ready to finish: the one panel that asks for the person's click
   finishReady: {
-    borderColor: `color-mix(in srgb, ${colors.accent} 55%, ${colors.line})`,
+    borderColor: colors.accentLine,
     backgroundColor: colors.accentSoft,
   },
   finishWaiting: { borderStyle: 'dashed', borderColor: colors.line2, backgroundColor: 'transparent' },
@@ -227,26 +201,24 @@ function OnboardingView({ agent, d }: { agent: string; d: AccountsPage }) {
   const count = marks.filter(Boolean).length;
   return (
     <div {...stylex.props(hueTheme(agent), styles.page)}>
-      <header {...stylex.props(styles.head)}>
-        <div {...stylex.props(styles.headMain)}>
-          <Badge name={agent} size="xl" />
-          <div>
-            <div {...stylex.props(styles.kicker)}>
-              {`Setup · ${agent} · `}
-              {count === marks.length ? 'Every step complete' : `${count} of ${marks.length} steps complete`}
-            </div>
-            <h1 {...stylex.props(styles.title)}>{d.onboarding.done ? `${agent} is ready` : `Set up ${agent}`}</h1>
-            <p {...stylex.props(styles.lede)}>
-              Your own agent, with your own accounts. Nothing here is shared with anyone else&apos;s agent.
-            </p>
-          </div>
+      <div {...stylex.props(styles.head)}>
+        <Hero
+          profile={agent}
+          avatar={<Badge name={agent} size="xl" />}
+          eyebrow={`Setup · ${agent} · ${count === marks.length ? 'Every step complete' : `${count} of ${marks.length} steps complete`}`}
+          title={d.onboarding.done ? `${agent} is ready` : `Set up ${agent}`}
+          sub="Your own agent, with your own accounts. Nothing here is shared with anyone else's agent."
+        />
+        <div aria-hidden="true">
+          <Tiles cols={3}>
+            {marks.map((m, i) => (
+              <Tile key={STEPS[i]}>
+                <StepCell n={i} now={now === i} done={m} />
+              </Tile>
+            ))}
+          </Tiles>
         </div>
-        <div {...stylex.props(styles.strip)} aria-hidden="true">
-          {marks.map((m, i) => (
-            <StepCell key={STEPS[i]} n={i} now={now === i} done={m} />
-          ))}
-        </div>
-      </header>
+      </div>
       <div {...stylex.props(styles.steps)}>
         <Step
           n={1}

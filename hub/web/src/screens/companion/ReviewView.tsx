@@ -1,20 +1,19 @@
 import * as stylex from '@stylexjs/stylex';
 import type { Pull, ReviewDetail } from '../../api/types';
 import { resumesLabel } from '../../lib/companion';
-import { ago, plural } from '../../lib/format';
+import { ago, plural, thousands } from '../../lib/format';
 import { outdated } from '../../lib/pulls';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { LinkButton } from '../../ui/Button';
 import { Dialog } from '../../ui/Dialog';
 import { Icon } from '../../ui/Icon';
 import { Markdown } from '../../ui/Markdown';
+import { Text } from '../../ui/text';
 
 const styles = stylex.create({
   body: { display: 'grid', gap: space.xxl, minWidth: 0 },
   meta: { display: 'flex', flexWrap: 'wrap', columnGap: space.sm, rowGap: space.xxs, color: colors.muted, fontSize: text.md },
   num: { fontFamily: font.mono, fontVariantNumeric: 'tabular-nums' },
-  plus: { color: colors.ok },
-  minus: { color: colors.bad },
   verdict: {
     display: 'flex',
     alignItems: 'center',
@@ -198,8 +197,7 @@ export function ReviewView({ p, onClose }: { p: Pull | null; onClose: () => void
             <span>{p.repo}</span>
             <span>·</span>
             <span {...stylex.props(styles.num)}>
-              <span {...stylex.props(styles.plus)}>+{p.additions.toLocaleString()}</span>{' '}
-              <span {...stylex.props(styles.minus)}>−{p.deletions.toLocaleString()}</span>
+              <Text tone="ok">+{thousands(p.additions)}</Text> <Text tone="bad">−{thousands(p.deletions)}</Text>
             </span>
             <span>·</span>
             <span>updated {ago(Date.parse(p.updated) / 1000)}</span>

@@ -6,8 +6,6 @@ import { Disclosure } from '../../ui/controls';
 import { Brand, Icon } from '../../ui/Icon';
 import { Note } from '../../ui/text';
 
-const run = stylex.keyframes({ to: { backgroundPosition: '20px 0' } });
-
 const styles = stylex.create({
   // the brand's mark on a square tile
   mark: {
@@ -42,7 +40,7 @@ const styles = stylex.create({
   step: { display: 'grid', gridTemplateColumns: '28px minmax(0, 1fr)', columnGap: space.lg },
   rail: { display: 'flex', flexDirection: 'column', alignItems: 'center' },
   line: { flex: '1', width: 1, minHeight: space.lg, marginBlock: space.xxs, backgroundColor: colors.line2 },
-  lineDone: { backgroundColor: `color-mix(in srgb, ${colors.ok} 60%, ${colors.line2})` },
+  lineDone: { backgroundColor: colors.okLine },
   num: {
     width: 28,
     height: 28,
@@ -63,7 +61,7 @@ const styles = stylex.create({
   },
   // amber: the one step waiting on the person
   numNow: { color: colors.accentFg, borderColor: colors.accent, backgroundColor: colors.accent },
-  numDone: { color: colors.ok, borderColor: `color-mix(in srgb, ${colors.ok} 40%, transparent)`, backgroundColor: colors.okSoft },
+  numDone: { color: colors.ok, borderColor: colors.okLine, backgroundColor: colors.okSoft },
   stepBody: { display: 'grid', gap: space.sm, minWidth: 0, paddingTop: 4, paddingBottom: space.xxl },
   stepBodyLast: { paddingBottom: 0 },
   title: { fontWeight: 600, fontSize: text.body, lineHeight: 1.35 },
@@ -110,52 +108,6 @@ const styles = stylex.create({
   result: { display: 'inline-flex', alignItems: 'center', gap: space.xs, fontWeight: 600, fontSize: text.md },
   resultOk: { color: colors.ok },
   resultBad: { color: colors.bad },
-
-  // the running dashed line from Row: work in progress
-  live: {
-    position: 'absolute',
-    insetInline: 0,
-    top: 0,
-    height: 2,
-    backgroundImage: `repeating-linear-gradient(90deg, ${colors.info} 0 6px, transparent 6px 10px)`,
-    backgroundSize: '20px 2px',
-    animationName: run,
-    animationDuration: '1s',
-    animationTimingFunction: 'linear',
-    animationIterationCount: 'infinite',
-    pointerEvents: 'none',
-  },
-
-  callout: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.xl,
-    flexWrap: { default: 'nowrap', [media.phone]: 'wrap' },
-    paddingBlock: space.lg,
-    paddingInline: space.xxl,
-    borderRadius: radius.xs,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    minWidth: 0,
-  },
-  calloutWarn: { borderColor: `color-mix(in srgb, ${colors.warn} 55%, ${colors.line})`, backgroundColor: colors.warnSoft },
-  calloutInfo: { borderColor: `color-mix(in srgb, ${colors.info} 45%, ${colors.line})`, backgroundColor: colors.panel },
-  calloutIcon: {
-    width: 32,
-    height: 32,
-    flexShrink: 0,
-    display: 'grid',
-    placeItems: 'center',
-    borderRadius: radius.xs,
-    borderWidth: 1,
-    borderStyle: 'solid',
-  },
-  calloutIconWarn: { color: colors.warn, borderColor: `color-mix(in srgb, ${colors.warn} 45%, transparent)` },
-  calloutIconInfo: { color: colors.info, borderColor: `color-mix(in srgb, ${colors.info} 40%, transparent)` },
-  calloutText: { flex: '1', minWidth: 0, display: 'grid', gap: space.xxxs },
-  calloutTitle: { fontWeight: 600 },
-  calloutBody: { color: colors.muted, fontSize: text.md },
-  calloutAction: { display: 'flex', gap: space.sm, flexWrap: 'wrap' },
 });
 
 /** A provider's logo on a square tile. */
@@ -168,9 +120,6 @@ export function BrandMark({ name, label, size = 'md' }: { name: string; label?: 
     </span>
   );
 }
-
-/** A dashed line running along the top edge of its (relatively positioned) parent. */
-export const LiveEdge = () => <span {...stylex.props(styles.live)} aria-hidden="true" />;
 
 export const FlowBox = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.box)}>{children}</div>;
 
@@ -264,34 +213,5 @@ export function Result({ ok, children }: { ok: boolean; children: ReactNode }) {
       <Icon name={ok ? 'check' : 'alert'} size={16} />
       {children}
     </span>
-  );
-}
-
-/** A toned panel for what needs the person's attention, with its action. */
-export function Callout({
-  tone,
-  icon,
-  title,
-  children,
-  action,
-}: {
-  tone: 'warn' | 'info';
-  icon: string;
-  title: ReactNode;
-  children?: ReactNode;
-  action?: ReactNode;
-}) {
-  const warn = tone === 'warn';
-  return (
-    <div {...stylex.props(styles.callout, warn ? styles.calloutWarn : styles.calloutInfo)}>
-      <span {...stylex.props(styles.calloutIcon, warn ? styles.calloutIconWarn : styles.calloutIconInfo)}>
-        <Icon name={icon} size={17} />
-      </span>
-      <div {...stylex.props(styles.calloutText)}>
-        <div {...stylex.props(styles.calloutTitle)}>{title}</div>
-        {children && <div {...stylex.props(styles.calloutBody)}>{children}</div>}
-      </div>
-      {action && <div {...stylex.props(styles.calloutAction)}>{action}</div>}
-    </div>
   );
 }

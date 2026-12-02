@@ -5,8 +5,9 @@ import { colors, font, media, radius, space, text } from '../../theme/tokens.sty
 import { Button } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
 import { InlineForm, SubmitField, TextInput } from '../../ui/inputs';
+import { LiveLine } from '../../ui/motion';
 import { Pill } from '../../ui/status';
-import { BrandMark, FlowBox, FlowEnd, LiveEdge, OpenSignInStep, Result, Step, Steps, Terminal } from './flow';
+import { BrandMark, FlowBox, FlowEnd, OpenSignInStep, Result, Step, Steps, Terminal } from './flow';
 import { useAccountAct } from './useAccountAct';
 
 const styles = stylex.create({
@@ -115,7 +116,7 @@ export function ConnectorTile({ agent, c }: { agent: string; c: Connector }) {
   }
   return (
     <div {...stylex.props(styles.cell, styles.tile, !c.added && styles.idle, f?.active && styles.active)}>
-      {f?.active && <LiveEdge />}
+      {f?.active && <LiveLine top />}
       <div {...stylex.props(styles.head)}>
         <BrandMark name={c.key} label={c.name} />
         {state}

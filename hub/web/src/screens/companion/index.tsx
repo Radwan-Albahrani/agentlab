@@ -14,8 +14,9 @@ import { ActButton } from '../../ui/actions';
 import { Button, LinkButton, Pressable } from '../../ui/Button';
 import { Disclosure } from '../../ui/controls';
 import { FeedSection } from '../../ui/Feed';
-import { Num } from '../../ui/motion';
-import { CompanionAvatar, Pill } from '../../ui/status';
+import { Blink, Num } from '../../ui/motion';
+import { Callout } from '../../ui/page';
+import { CompanionAvatar, Pill, type Tone } from '../../ui/status';
 import { type TabItem, Tabs } from '../../ui/Tabs';
 import { Approvals } from './Approvals';
 import { AskBox } from './AskBox';
@@ -24,7 +25,6 @@ import { Channels } from './Channels';
 import { ChatAppContext } from './chatApp';
 import { CompanionSettings } from './CompanionSettings';
 import { Delivered } from './Delivered';
-import { Blink, Notice } from './parts';
 import { Polls } from './Polls';
 import { PullRequests } from './PullRequests';
 import { TaskTable, WaitingTasks, WorkingTasks } from './Tasks';
@@ -84,9 +84,11 @@ const styles = stylex.create({
   rowValue: { textAlign: 'end', color: colors.fg, overflowWrap: 'anywhere' },
   // one line, its time first: an old error stays readable without shouting
   errLine: { color: colors.faint, fontSize: text.sm, lineHeight: 1.45, overflowWrap: 'anywhere' },
-  good: { color: colors.ok, fontWeight: 600 },
+  ok: { color: colors.ok, fontWeight: 600 },
   warn: { color: colors.warn, fontWeight: 600 },
   bad: { color: colors.bad, fontWeight: 600 },
+  info: { color: colors.info, fontWeight: 600 },
+  idle: {},
   // the numbers that matter, each opening its view
   strip: {
     display: 'grid',
@@ -110,7 +112,7 @@ const styles = stylex.create({
     backgroundColor: { default: colors.panel, ':hover': colors.hover },
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
   },
-  metricWarn: { borderColor: `color-mix(in srgb, ${colors.warn} 35%, ${colors.line})`, backgroundColor: colors.warnSoft },
+  metricWarn: { borderColor: colors.warnLine, backgroundColor: colors.warnSoft },
   metricValue: {
     display: 'flex',
     alignItems: 'center',
@@ -206,7 +208,7 @@ function CompanionView({ d }: { d: Data }) {
   return (
     <>
       {d.state === 'unconfigured' && (
-        <Notice
+        <Callout
           tone="warn"
           icon="key"
           action={
@@ -225,7 +227,7 @@ function CompanionView({ d }: { d: Data }) {
         >
           <b>{d.display} is not set up yet.</b> Its {chatApp(d.app).name} {chatApp(d.app).made} or tokens are missing: type{' '}
           <b>/companion</b> in the agent&apos;s T3 and it sets everything up with you.
-        </Notice>
+        </Callout>
       )}
       <div {...stylex.props(styles.layout)}>
         <aside {...stylex.props(styles.rail)} aria-label={`${d.display} status`}>
@@ -286,11 +288,8 @@ const OLD_TABS: Record<string, string> = {
   secrets: 'settings',
 };
 
-type Tone = 'good' | 'warn' | 'bad' | 'plain';
-const toneStyle = (t: Tone) => (t === 'plain' ? null : styles[t]);
-
 /** Whether it's connected, reaching the agent and current: one line on a phone, the rows on wider screens. */
-function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => void }) {
+export function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => void }) {
   const app = chatApp(d.app).name;
   const h = d.health;
   const t = d.templateUpdate;
@@ -299,13 +298,13 @@ function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => voi
     [
       app,
       h.connected === undefined ? 'Unknown' : h.connected ? `Connected${host ? ` · ${host}` : ''}` : 'Not connected',
-      h.connected ? 'good' : h.connected === false ? 'bad' : 'plain',
+      h.connected ? 'ok' : h.connected === false ? 'bad' : 'idle',
     ],
-    ['Heartbeat', d.seen ? ago(d.seen, now) : 'none yet', d.state === 'offline' ? 'bad' : 'plain'],
+    ['Heartbeat', d.seen ? ago(d.seen, now) : 'none yet', d.state === 'offline' ? 'bad' : 'idle'],
     [
       'Agent (T3)',
       h.agentUp == null ? 'Unknown' : h.agentUp ? 'Reaching it' : 'Not reaching it',
-      h.agentUp ? 'good' : h.agentUp === false ? 'bad' : 'plain',
+      h.agentUp ? 'ok' : h.agentUp === false ? 'bad' : 'idle',
     ],
     [
       'Template',
@@ -316,7 +315,7 @@ function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => voi
           : t.state === 'reverted'
             ? 'Last update reverted'
             : 'Update waiting',
-      t?.state === 'conflict' || t?.state === 'reverted' ? 'warn' : 'plain',
+      t?.state === 'conflict' || t?.state === 'reverted' ? 'warn' : 'idle',
     ],
   ];
   // the headline is how it is now; a past error (it is live again) is a quiet line below, never the headline
@@ -328,7 +327,7 @@ function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => voi
       {rows.map(([k, v, tone]) => (
         <div key={k} {...stylex.props(styles.row)}>
           <span {...stylex.props(styles.rowLabel)}>{k}</span>
-          <span {...stylex.props(styles.rowValue, toneStyle(tone))}>{v}</span>
+          <span {...stylex.props(styles.rowValue, styles[tone])}>{v}</span>
         </div>
       ))}
       {d.problem && (
@@ -343,7 +342,7 @@ function Health({ d, now, go }: { d: Data; now: number; go: (tab: string) => voi
     <section {...stylex.props(styles.card)} aria-label="Health">
       <h2 {...stylex.props(styles.h2)}>Health</h2>
       <div {...stylex.props(styles.row)}>
-        <span {...stylex.props(worst ? toneStyle(worst[2]) : styles.good)}>{summary}</span>
+        <span {...stylex.props(worst ? styles[worst[2]] : styles.ok)}>{summary}</span>
       </div>
       <div {...stylex.props(styles.rowsWide)}>{list}</div>
       <div {...stylex.props(styles.phoneOnly)}>

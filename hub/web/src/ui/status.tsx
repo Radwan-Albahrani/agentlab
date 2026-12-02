@@ -2,13 +2,14 @@ import * as stylex from '@stylexjs/stylex';
 import { Meter as MeterRoot, MeterIndicator, MeterTrack } from '@ui-sdk/react/meter';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
+import type { Tone as HubTone } from '../api/types';
 import { hueTheme } from '../theme/hues';
 import { agent, colors, font, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
+import { PulseDot } from './motion';
 
-export type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'idle';
-
-const blink = stylex.keyframes({ '50%': { opacity: 0.3 } });
+/** The hub's tones (api/types), less its '' for "none". */
+export type Tone = Exclude<HubTone, ''>;
 
 const styles = stylex.create({
   count: {
@@ -39,21 +40,11 @@ const styles = stylex.create({
     backgroundColor: colors.idleSoft,
     color: colors.muted,
   },
-  ok: { backgroundColor: colors.okSoft, color: colors.ok, borderColor: `color-mix(in srgb, ${colors.ok} 30%, transparent)` },
-  warn: {
-    backgroundColor: colors.warnSoft,
-    color: colors.warn,
-    borderColor: `color-mix(in srgb, ${colors.warn} 35%, transparent)`,
-  },
-  bad: { backgroundColor: colors.badSoft, color: colors.bad, borderColor: `color-mix(in srgb, ${colors.bad} 35%, transparent)` },
-  info: {
-    backgroundColor: colors.infoSoft,
-    color: colors.info,
-    borderColor: `color-mix(in srgb, ${colors.info} 30%, transparent)`,
-  },
+  ok: { backgroundColor: colors.okSoft, color: colors.ok },
+  warn: { backgroundColor: colors.warnSoft, color: colors.warn },
+  bad: { backgroundColor: colors.badSoft, color: colors.bad },
+  info: { backgroundColor: colors.infoSoft, color: colors.info },
   idle: {},
-  pillDot: { width: 6, height: 6, backgroundColor: 'currentColor' },
-  pulsing: { animationName: blink, animationDuration: '1.6s', animationIterationCount: 'infinite' },
   dot: { width: 7, height: 7, flexShrink: 0, display: 'inline-block' },
   dotOk: { backgroundColor: colors.ok },
   dotBad: { backgroundColor: colors.bad },
@@ -150,12 +141,31 @@ const styles = stylex.create({
   },
   chipWarn: { backgroundColor: colors.warnSoft, borderColor: 'transparent', color: colors.warn },
   chipAvatar: { paddingBlock: space.xxs, paddingInlineStart: space.xxs, paddingInlineEnd: space.md, gap: space.sm },
+  face: {
+    display: 'inline-grid',
+    placeItems: 'center',
+    flexShrink: 0,
+    borderRadius: '50%',
+    objectFit: 'cover',
+    fontFamily: font.mono,
+    fontWeight: 600,
+    color: colors.muted,
+    backgroundColor: colors.raised,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line2,
+  },
+  faceSize: (px: number) => ({ width: `${px}px`, height: `${px}px`, fontSize: `${Math.round(px * 0.45)}px` }),
+  faceRing: { boxShadow: `0 0 0 2px ${colors.panel}` },
+  faces: { display: 'inline-flex', alignItems: 'center', flexShrink: 0 },
+  overlap: { marginInlineStart: { default: -6, ':first-child': 0 } },
+  more: { fontSize: text.xxs, letterSpacing: '-.02em' },
 });
 
 export function Pill({ tone = 'idle', dot, children }: { tone?: Tone; dot?: boolean; children: ReactNode }) {
   return (
     <span {...stylex.props(styles.pill, styles[tone])}>
-      {dot && <i {...stylex.props(styles.pillDot, tone === 'info' && styles.pulsing)} />}
+      {dot && <PulseDot steady={tone !== 'info'} />}
       {children}
     </span>
   );
@@ -191,6 +201,45 @@ export function CompanionAvatar({ profile, size = '' }: { profile: string; size?
       <span {...stylex.props(styles.badge, styles.badgePin, size === 'lg' && styles.badgePinLg)}>
         {profile.charAt(0).toUpperCase()}
       </span>
+    </span>
+  );
+}
+
+/** A person's round picture (people are round, agents square), or their initial when there is none. */
+export function Avatar({ name, src, size = 22, ring }: { name: string; src?: string; size?: number; ring?: boolean }) {
+  const look = stylex.props(styles.face, styles.faceSize(size), ring && styles.faceRing);
+  return src ? (
+    <img {...look} src={src} alt="" title={name} loading="lazy" />
+  ) : (
+    <span {...look} title={name} aria-hidden="true">
+      {name.charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+/** Overlapping faces, at most `max`, then "+n". */
+export function Faces({
+  people,
+  max = 5,
+  size = 22,
+}: {
+  people: { name: string; avatar?: string }[];
+  max?: number;
+  size?: number;
+}) {
+  const extra = people.length - max;
+  return (
+    <span {...stylex.props(styles.faces)} title={people.map((p) => p.name).join(', ')}>
+      {people.slice(0, max).map((p, i) => (
+        <span key={`${p.name}-${i}`} {...stylex.props(styles.overlap)}>
+          <Avatar name={p.name} src={p.avatar} size={size} ring />
+        </span>
+      ))}
+      {extra > 0 && (
+        <span {...stylex.props(styles.overlap)}>
+          <span {...stylex.props(styles.face, styles.faceSize(size), styles.faceRing, styles.more)}>+{extra}</span>
+        </span>
+      )}
     </span>
   );
 }

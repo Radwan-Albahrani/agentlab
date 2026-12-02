@@ -8,6 +8,7 @@ import { colors, font, media, motion, radius, space, text } from '../theme/token
 import { ActButton } from '../ui/actions';
 import { FeedSection } from '../ui/Feed';
 import { Icon } from '../ui/Icon';
+import { Tile, Tiles } from '../ui/layout';
 import { Appear, Num, useTween } from '../ui/motion';
 import { Empty, EmptyCard, PageHead, Section } from '../ui/page';
 import { Ring } from '../ui/Ring';
@@ -130,24 +131,13 @@ const styles = stylex.create({
   cleanupText: { margin: 0, fontSize: text.md, color: colors.muted },
   cleanupLast: { fontFamily: font.mono, fontSize: text.xs, color: colors.faint, fontVariantNumeric: 'tabular-nums' },
   cleanupFreed: { color: colors.ok },
-  // one hairline grid: each cell rings itself into the 1px gap, so neighbours share a line and empty slots stay clear
-  people: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))',
-    gap: 1,
-    padding: 1,
-  },
   person: {
     display: 'grid',
     gap: space.xs,
     paddingBlock: space.lg,
     paddingInline: space.xxl,
-    backgroundColor: colors.panel,
-    boxShadow: `0 0 0 1px ${colors.line}`,
     minWidth: 0,
   },
-  personWarn: { backgroundColor: colors.warnSoft },
-  personBad: { backgroundColor: colors.badSoft },
   personHead: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0 },
   email: {
     fontFamily: font.mono,
@@ -313,13 +303,13 @@ function StorageView({ d }: { d: Data }) {
           )}
           {!shared && d.people.length > 0 && (
             <Section title="Disks" icon="disk" sub="One per person, shared by their agents.">
-              <div {...stylex.props(styles.people)}>
+              <Tiles list min={300}>
                 {d.people.map((p, i) => (
                   <Appear key={p.email} i={i}>
                     <PersonTile p={p} />
                   </Appear>
                 ))}
-              </div>
+              </Tiles>
             </Section>
           )}
           <Breakdown scan={d.scan} />
@@ -434,32 +424,28 @@ function PersonTile({ p }: { p: PersonDisk }) {
   const used = mounted(p) ? pct(p.used, p.size) : 0;
   const tone = toneFor(used);
   return (
-    <div
-      {...stylex.props(
-        styles.person,
-        (!mounted(p) || tone === 'warn') && styles.personWarn,
-        mounted(p) && tone === 'bad' && styles.personBad,
-      )}
-    >
-      <div {...stylex.props(styles.personHead)}>
-        <span {...stylex.props(styles.email)} title={p.email}>
-          {p.email}
-        </span>
-        <span {...stylex.props(styles.badges)}>
-          {p.agents.map((a) => (
-            <Badge key={a} name={a} size="xs" />
-          ))}
-        </span>
-      </div>
-      {mounted(p) ? (
-        <Ring bare pct={used} label="Used" value={gb(p.used)} sub={`of ${gb(p.size, 0)} · ${gb(p.avail)} free`} />
-      ) : (
-        <div {...stylex.props(styles.missing)}>
-          <Icon name="alert" size={18} />
-          Disk not mounted: their agents cannot start without it.
+    <Tile tone={!mounted(p) || tone === 'warn' ? 'warn' : tone === 'bad' ? 'bad' : undefined}>
+      <div {...stylex.props(styles.person)}>
+        <div {...stylex.props(styles.personHead)}>
+          <span {...stylex.props(styles.email)} title={p.email}>
+            {p.email}
+          </span>
+          <span {...stylex.props(styles.badges)}>
+            {p.agents.map((a) => (
+              <Badge key={a} name={a} size="xs" />
+            ))}
+          </span>
         </div>
-      )}
-    </div>
+        {mounted(p) ? (
+          <Ring bare pct={used} label="Used" value={gb(p.used)} sub={`of ${gb(p.size, 0)} · ${gb(p.avail)} free`} />
+        ) : (
+          <div {...stylex.props(styles.missing)}>
+            <Icon name="alert" size={18} />
+            Disk not mounted: their agents cannot start without it.
+          </div>
+        )}
+      </div>
+    </Tile>
   );
 }
 

@@ -15,6 +15,7 @@ import { useMemo, type ReactNode } from 'react';
 import { hueTheme } from '../theme/hues';
 import { colors, font, media, motion, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
+import { Kbd } from './text';
 
 const fading = ':is([data-starting-style], [data-ending-style])';
 
@@ -73,19 +74,6 @@ const styles = stylex.create({
     fontSize: text.lg,
     color: colors.fg,
     '::placeholder': { color: colors.faint },
-  },
-  kbd: {
-    fontFamily: font.mono,
-    fontSize: text.xxs,
-    fontWeight: 500,
-    color: colors.faint,
-    paddingBlock: 1,
-    paddingInline: space.xs,
-    borderRadius: radius.xs,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line2,
-    backgroundColor: colors.sunk,
   },
   list: { maxHeight: 'min(60vh, 460px)', overflowY: 'auto', padding: space.xs, scrollPaddingBlock: space.xs },
   group: {
@@ -230,7 +218,7 @@ function Search<E extends CommandEntry>({ label, placeholder, entries, rank, onR
       <div {...stylex.props(styles.field)}>
         <Icon name="search" size={20} />
         <CommandInput {...stylex.props(styles.input)} placeholder={placeholder} aria-label={label} />
-        <kbd {...stylex.props(styles.kbd)}>Esc</kbd>
+        <Kbd>Esc</Kbd>
       </div>
       <CommandEmpty {...stylex.props(styles.empty)}>{(s) => `Nothing matches “${s.query}”.`}</CommandEmpty>
       {/* the list's own state.items: the ranked hits, or the groups while nothing is typed */}
@@ -252,14 +240,14 @@ function Search<E extends CommandEntry>({ label, placeholder, entries, rank, onR
       </CommandList>
       <div {...stylex.props(styles.foot)}>
         <span {...stylex.props(styles.footItem)}>
-          <kbd {...stylex.props(styles.kbd)}>↑</kbd>
-          <kbd {...stylex.props(styles.kbd)}>↓</kbd> move
+          <Kbd>↑</Kbd>
+          <Kbd>↓</Kbd> move
         </span>
         <span {...stylex.props(styles.footItem)}>
-          <kbd {...stylex.props(styles.kbd)}>Enter</kbd> open
+          <Kbd>Enter</Kbd> open
         </span>
         <span {...stylex.props(styles.footItem)}>
-          <kbd {...stylex.props(styles.kbd)}>Ctrl K</kbd> anywhere
+          <Kbd>Ctrl K</Kbd> anywhere
         </span>
       </div>
     </Command>

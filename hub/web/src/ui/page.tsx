@@ -6,6 +6,7 @@ import { colors, font, media, radius, space, text } from '../theme/tokens.stylex
 import { Icon } from './Icon';
 import { Card } from './Card';
 import { Num } from './motion';
+import type { Tone } from './status';
 
 const pulse = stylex.keyframes({ '50%': { opacity: 0.45 } });
 
@@ -79,7 +80,7 @@ const styles = stylex.create({
     gap: space.md,
     flexWrap: 'wrap',
   },
-  // a cell of a number strip (StatGrid draws the hairlines between cells)
+  // a cell of a number strip (Tiles draws the hairlines between cells)
   stat: {
     position: 'relative',
     backgroundColor: colors.panel,
@@ -123,7 +124,38 @@ const styles = stylex.create({
     borderStyle: 'dashed',
     borderColor: colors.line2,
   },
-  emptyOk: { color: colors.ok, borderStyle: 'solid', borderColor: `color-mix(in srgb, ${colors.ok} 40%, transparent)` },
+  emptyOk: { color: colors.ok, borderStyle: 'solid', borderColor: colors.okLine },
+  callout: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.lg,
+    flexWrap: 'wrap',
+    paddingBlock: space.lg,
+    paddingInline: space.xxl,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    backgroundColor: colors.panel,
+    minWidth: 0,
+  },
+  calloutWarn: { borderColor: colors.warnLine },
+  calloutBad: { borderColor: colors.badLine },
+  calloutInfo: { borderColor: colors.infoLine },
+  calloutIcon: { width: 32, height: 32, flexShrink: 0, display: 'grid', placeItems: 'center', borderRadius: radius.lg },
+  calloutIconWarn: { backgroundColor: colors.warnSoft, color: colors.warn },
+  calloutIconBad: { backgroundColor: colors.badSoft, color: colors.bad },
+  calloutIconInfo: { backgroundColor: colors.infoSoft, color: colors.info },
+  calloutText: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 260,
+    minWidth: 0,
+    display: 'grid',
+    gap: space.xxxs,
+    overflowWrap: 'anywhere',
+  },
+  calloutTitle: { fontWeight: 600 },
+  calloutBody: { color: colors.muted, fontSize: text.md },
   emptyTitle: { color: colors.fg, fontWeight: 600 },
   emptyText: { marginBlockStart: space.xxxs, marginBlockEnd: '0', marginInline: 0, fontSize: text.md },
   loading: { display: 'grid', gap: space.xxl },
@@ -180,12 +212,18 @@ export function PageHead({
   );
 }
 
+/**
+ * A titled part of a page. `lead` (e.g. an agent's Badge) stands before the title in place of an `icon`; `named` makes
+ * it a landmark named by its title.
+ */
 export function Section({
   title,
   sub,
   right,
   id,
   icon,
+  lead,
+  named,
   children,
 }: {
   title: string;
@@ -193,13 +231,15 @@ export function Section({
   right?: ReactNode;
   id?: string;
   icon?: string;
+  lead?: ReactNode;
+  named?: boolean;
   children: ReactNode;
 }) {
   return (
-    <section {...stylex.props(styles.section)} id={id}>
+    <section {...stylex.props(styles.section)} id={id} aria-label={named ? title : undefined}>
       <div {...stylex.props(styles.sectionHead)}>
         <div {...stylex.props(styles.sectionTitle)}>
-          {icon && <Icon name={icon} size={14} />}
+          {lead ?? (icon && <Icon name={icon} size={14} />)}
           <h2 {...stylex.props(styles.h2)}>{title}</h2>
         </div>
         {sub && <p {...stylex.props(styles.sub)}>{sub}</p>}
@@ -211,15 +251,18 @@ export function Section({
   );
 }
 
+/** An agent's page head in its colour; `eyebrow` is a quiet line above the title. */
 export function Hero({
   profile,
   avatar,
+  eyebrow,
   title,
   sub,
   actions,
 }: {
   profile: string;
   avatar: ReactNode;
+  eyebrow?: ReactNode;
   title: ReactNode;
   sub: ReactNode;
   actions?: ReactNode;
@@ -228,6 +271,7 @@ export function Hero({
     <header {...stylex.props(hueTheme(profile), styles.hero)}>
       {avatar}
       <div {...stylex.props(styles.heroText)}>
+        {eyebrow && <div {...stylex.props(styles.kicker)}>{eyebrow}</div>}
         <h1 {...stylex.props(styles.heroTitle)}>{title}</h1>
         <p {...stylex.props(styles.lede)}>{sub}</p>
       </div>
@@ -236,9 +280,7 @@ export function Hero({
   );
 }
 
-type StatTone = 'ok' | 'warn' | 'bad' | 'info' | 'idle';
-
-/** A cell of a number strip (put several in a StatGrid). `of` adds a quieter "/ total" or unit after the number. */
+/** A cell of a number strip (put several in Tiles). `of` adds a quieter "/ total" or unit after the number. */
 export function Stat({
   label,
   value,
@@ -251,7 +293,7 @@ export function Stat({
   value: ReactNode;
   of?: ReactNode;
   sub?: ReactNode;
-  tone?: StatTone;
+  tone?: Tone;
   to?: string | null;
 }) {
   const inner = (
@@ -273,6 +315,48 @@ export function Stat({
     </Link>
   ) : (
     <div {...stylex.props(styles.stat)}>{inner}</div>
+  );
+}
+
+const CALLOUT = {
+  warn: [styles.calloutWarn, styles.calloutIconWarn],
+  bad: [styles.calloutBad, styles.calloutIconBad],
+  info: [styles.calloutInfo, styles.calloutIconInfo],
+} as const;
+
+/** A hairline banner in its tone for what needs the person's look, with its action at the end. Without a `title`
+ * the children are the message; with one they are a quieter line under it. */
+export function Callout({
+  tone,
+  icon,
+  title,
+  action,
+  children,
+}: {
+  tone: keyof typeof CALLOUT;
+  icon: string;
+  title?: ReactNode;
+  action?: ReactNode;
+  children?: ReactNode;
+}) {
+  const [box, tile] = CALLOUT[tone];
+  return (
+    <div {...stylex.props(styles.callout, box)}>
+      <span {...stylex.props(styles.calloutIcon, tile)}>
+        <Icon name={icon} size={17} />
+      </span>
+      <div {...stylex.props(styles.calloutText)}>
+        {title ? (
+          <>
+            <div {...stylex.props(styles.calloutTitle)}>{title}</div>
+            {children && <div {...stylex.props(styles.calloutBody)}>{children}</div>}
+          </>
+        ) : (
+          <div>{children}</div>
+        )}
+      </div>
+      {action && <div {...stylex.props(styles.actions)}>{action}</div>}
+    </div>
   );
 }
 

@@ -14,14 +14,14 @@ import { useAct } from '../../api/useAct';
 import { useFeedback } from '../../lib/feedback';
 import { Icon } from '../../ui/Icon';
 import { SubmitField } from '../../ui/inputs';
+import { Tile, Tiles } from '../../ui/layout';
 import { Appear } from '../../ui/motion';
-import { Empty, Section } from '../../ui/page';
+import { Callout, Empty, Section } from '../../ui/page';
 import { Qr } from '../../ui/Qr';
 import { IconBox, List, Row } from '../../ui/Row';
 import { Pill } from '../../ui/status';
 import { Eyebrow, Note } from '../../ui/text';
 import { When } from '../../ui/When';
-import { Callout } from './flow';
 
 const seconds = (iso: string) => (iso ? Date.parse(iso) / 1000 : null);
 const count = (n: number) => (n === 1 ? '1 device' : `${n} devices`);
@@ -70,22 +70,11 @@ const styles = stylex.create({
     borderColor: colors.line2,
   },
   how: { display: 'grid', gap: space.lg, minWidth: 0 },
-  // two cells on one hairline
-  ways: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))',
-    gap: 1,
-    backgroundColor: colors.line,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line,
-  },
   way: {
     display: 'grid',
     gap: space.xxs,
     alignContent: 'start',
     padding: space.lg,
-    backgroundColor: colors.panel,
     fontSize: text.md,
     color: colors.muted,
   },
@@ -207,26 +196,30 @@ function NewLink({ link, onDone }: { link: PairLink; onDone: () => void }) {
           </div>
         </div>
         <div {...stylex.props(styles.how)}>
-          <div {...stylex.props(styles.ways)}>
-            <div {...stylex.props(styles.way)}>
-              <span {...stylex.props(styles.wayHead)}>
-                <span {...stylex.props(styles.wayIcon)}>
-                  <Icon name="phone" size={14} />
+          <Tiles min={200}>
+            <Tile>
+              <div {...stylex.props(styles.way)}>
+                <span {...stylex.props(styles.wayHead)}>
+                  <span {...stylex.props(styles.wayIcon)}>
+                    <Icon name="phone" size={14} />
+                  </span>
+                  Phone
                 </span>
-                Phone
-              </span>
-              <span>In T3, Settings → Environments → Add, then scan this code.</span>
-            </div>
-            <div {...stylex.props(styles.way)}>
-              <span {...stylex.props(styles.wayHead)}>
-                <span {...stylex.props(styles.wayIcon)}>
-                  <Icon name="browser" size={14} />
+                <span>In T3, Settings → Environments → Add, then scan this code.</span>
+              </div>
+            </Tile>
+            <Tile>
+              <div {...stylex.props(styles.way)}>
+                <span {...stylex.props(styles.wayHead)}>
+                  <span {...stylex.props(styles.wayIcon)}>
+                    <Icon name="browser" size={14} />
+                  </span>
+                  Computer
                 </span>
-                Computer
-              </span>
-              <span>Settings → Connections → Add environment, then paste the link.</span>
-            </div>
-          </div>
+                <span>Settings → Connections → Add environment, then paste the link.</span>
+              </div>
+            </Tile>
+          </Tiles>
           <div {...stylex.props(styles.url)}>{link.url}</div>
           <div {...stylex.props(styles.bar)}>
             <CopyButton text={link.url} label="Copy link" />

@@ -1,7 +1,20 @@
-import type { CaseItem, ChatAppId, ConversationLine, Event, ItemState, Phase, Poll, Route, RouteBy, Task } from '../api/types';
-import { clock, duration, plural } from './format';
+import type {
+  CaseItem,
+  ChatAppId,
+  ConversationLine,
+  Event,
+  ItemState,
+  Phase,
+  Poll,
+  Route,
+  RouteBy,
+  Task,
+  Tone,
+} from '../api/types';
+import { clock, duration, plural, timeOfDay } from './format';
 
-type Tone = 'info' | 'warn' | 'ok' | 'bad' | 'idle';
+/** A label and its tone, as a Pill shows it. */
+type Pill = [string, Exclude<Tone, ''>];
 
 /** Why a chat started in its project (companion/bot/projects.py BY). */
 export const ROUTE_BY: Record<RouteBy, string> = {
@@ -19,7 +32,7 @@ export const ROUTE_BY: Record<RouteBy, string> = {
 export const routeLine = (r: Route) => `${r.project.replace(/^\/workspace\//, '')} · ${ROUTE_BY[r.by]}`;
 
 /** Where a task stands (companion/bot/machine.py), as a pill. */
-export const PHASE_PILL: Record<Phase, [string, Tone]> = {
+export const PHASE_PILL: Record<Phase, Pill> = {
   working: ['Working', 'info'],
   waiting_owner: ['Needs you', 'warn'],
   waiting_answer: ['Asked a question', 'warn'],
@@ -31,7 +44,7 @@ export const PHASE_PILL: Record<Phase, [string, Tone]> = {
 };
 
 /** What became of an item (companion/bot/ledger.py), as a pill. */
-export const ITEM_PILL: Record<ItemState, [string, Tone]> = {
+export const ITEM_PILL: Record<ItemState, Pill> = {
   received: ['Received', 'idle'],
   awaiting_owner: ['Waiting for you', 'warn'],
   approved: ['Approved', 'ok'],
@@ -49,12 +62,7 @@ export const ITEM_PILL: Record<ItemState, [string, Tone]> = {
 
 /** "received 9:58 AM → waiting for you → approved 10:02 AM": how an item got where it is. */
 export const itemHistory = (it: CaseItem) =>
-  it.history
-    .map(([s, at]) => {
-      const time = new Date(at * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-      return `${ITEM_PILL[s][0].toLowerCase()} ${time}`;
-    })
-    .join(' → ');
+  it.history.map(([s, at]) => `${ITEM_PILL[s][0].toLowerCase()} ${timeOfDay(at)}`).join(' → ');
 
 /** A case: a conversation someone other than you has with the companion (a colleague, or an errand's requester). */
 
@@ -185,14 +193,6 @@ export function delivery(e: Event): Delivery {
   return { where, to, link, what, note: detail.trim() || summary };
 }
 
-/** Today, Yesterday, or the date, for grouping deliveries by day. */
-export function dayLabel(t: number, now = Date.now() / 1000): string {
-  const day = (s: number) => new Date(s * 1000).toDateString();
-  if (day(t) === day(now)) return 'Today';
-  if (day(t) === day(now - 86400)) return 'Yesterday';
-  return new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-}
-
 /** Companion text in pieces: plain strings and {url, label} for [label](url), <url|label> and <url> links (http(s) only). */
 export function slackParts(s: string): (string | { url: string; label: string })[] {
   const out: (string | { url: string; label: string })[] = [];
@@ -268,7 +268,7 @@ export const WAITING: Record<string, { label: string; icon: string }> = {
   answer: { label: 'Answer a question', icon: 'chat' },
 };
 
-export const TASK_PILL: Record<string, [string, 'info' | 'warn' | 'ok' | 'bad' | 'idle']> = {
+export const TASK_PILL: Record<string, Pill> = {
   working: ['Working', 'info'],
   waiting: ['Needs you', 'warn'],
   paused: ['Paused', 'warn'],
@@ -280,8 +280,7 @@ export const TASK_PILL: Record<string, [string, 'info' | 'warn' | 'ok' | 'bad' |
 /** "resumes 1:50 AM" (with the day when it's further off) for work paused by a usage limit. */
 export function resumesLabel(at: number | null | undefined, now = Date.now() / 1000): string {
   if (!at) return 'resumes when the limit resets';
-  const time = new Date(at * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-  return `resumes ${Math.abs(at - now) > 86400 ? clock(at) : time}`;
+  return `resumes ${Math.abs(at - now) > 86400 ? clock(at) : timeOfDay(at)}`;
 }
 
 /** The chat app a companion lives in, as the hub names and draws it. */

@@ -6,7 +6,7 @@ import { Reviews } from '../app/Reviews';
 import { Screen } from '../app/Screen';
 import { WATCHER_PENDING } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
-import { ago, gb, pct, plural } from '../lib/format';
+import { ago, dateLabel, gb, gbFromMB, pct, plural } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import { hueTheme } from '../theme/hues';
 import { agent, colors, media, radius, space, text } from '../theme/tokens.stylex';
@@ -15,7 +15,7 @@ import { LinkButton } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Feed } from '../ui/Feed';
 import { Icon } from '../ui/Icon';
-import { StatGrid } from '../ui/layout';
+import { Tiles } from '../ui/layout';
 import { Empty, PageHead, Section, Stat } from '../ui/page';
 import { List, Row } from '../ui/Row';
 import { Meter } from '../ui/status';
@@ -25,12 +25,12 @@ const styles = stylex.create({
   attention: {
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: `color-mix(in srgb, ${colors.warn} 45%, ${colors.line})`,
+    borderColor: colors.warnLine,
     borderRadius: radius.xl,
     backgroundColor: colors.panel,
     overflow: 'hidden',
   },
-  attentionBad: { borderColor: `color-mix(in srgb, ${colors.bad} 50%, ${colors.line})` },
+  attentionBad: { borderColor: colors.badLine },
   attentionHead: {
     display: 'flex',
     alignItems: 'center',
@@ -42,12 +42,12 @@ const styles = stylex.create({
     backgroundColor: colors.warnSoft,
     borderBottomWidth: 1,
     borderBottomStyle: 'solid',
-    borderBottomColor: `color-mix(in srgb, ${colors.warn} 30%, ${colors.line})`,
+    borderBottomColor: colors.warnLine,
   },
   attentionHeadBad: {
     color: colors.bad,
     backgroundColor: colors.badSoft,
-    borderBottomColor: `color-mix(in srgb, ${colors.bad} 30%, ${colors.line})`,
+    borderBottomColor: colors.badLine,
   },
   clear: {
     display: 'flex',
@@ -121,7 +121,7 @@ const sum = (agents: NowAgent[] | undefined, key: 'running' | 'waiting') =>
 function Head({ d, running, waiting }: { d: Data; running: number; waiting: number }) {
   const t = useNow(30_000);
   const down = d.stacks?.rows.filter((s) => s.containers.some((c) => !c.healthy)).length ?? 0;
-  const date = new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const date = dateLabel(t);
   return (
     <PageHead
       eyebrow={`${date} · ${down ? `${plural(down, 'stack')} down` : 'all systems nominal'}`}
@@ -134,7 +134,7 @@ function Strip({ t, agents, waiting }: { t: NonNullable<Data['tiles']>; agents?:
   const running = sum(agents, 'running');
   const busy = agents?.filter((a) => a.running + a.background > 0).length ?? 0;
   return (
-    <StatGrid>
+    <Tiles>
       <Stat
         label="Running now"
         value={running}
@@ -169,12 +169,12 @@ function Strip({ t, agents, waiting }: { t: NonNullable<Data['tiles']>; agents?:
       {t.memory && (
         <Stat
           label="Agent memory"
-          value={(t.memory.usedMB / 1024).toFixed(1)}
+          value={gbFromMB(t.memory.usedMB)}
           of=" GB"
           sub={
             <span {...stylex.props(styles.meterCell)}>
               <Meter pct={pct(t.memory.usedMB, t.memory.poolMB)} />
-              {`of ${(t.memory.poolMB / 1024).toFixed(0)} GB shared`}
+              {`of ${gbFromMB(t.memory.poolMB, 0)} GB shared`}
             </span>
           }
         />
@@ -193,7 +193,7 @@ function Strip({ t, agents, waiting }: { t: NonNullable<Data['tiles']>; agents?:
           to="/storage"
         />
       )}
-    </StatGrid>
+    </Tiles>
   );
 }
 

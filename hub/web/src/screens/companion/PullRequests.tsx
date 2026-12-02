@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useCompanionPoll, usePullsRefresh } from '../../api/queries';
 import type { Ci, Pull, PullReview, Pulls } from '../../api/types';
 import { resumesLabel, slackPlain } from '../../lib/companion';
-import { ago, plural } from '../../lib/format';
+import { ago, plural, thousands } from '../../lib/format';
 import { arrange, FILTERS, grouped, outdated, type PullFilter, type PullSort, SORTS } from '../../lib/pulls';
 import { usePages } from '../../lib/usePages';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
@@ -16,10 +16,10 @@ import { Icon } from '../../ui/Icon';
 import { SearchInput } from '../../ui/inputs';
 import { Spacer } from '../../ui/layout';
 import { PickMenu } from '../../ui/Menu';
-import { Appear } from '../../ui/motion';
+import { Appear, Blink, LiveLine } from '../../ui/motion';
 import { Empty, EmptyCard, Section } from '../../ui/page';
 import { Pager } from '../../ui/Pager';
-import { Blink, LiveLine } from './parts';
+import { Text } from '../../ui/text';
 import { ReviewView } from './ReviewView';
 
 const PAGE = 10;
@@ -147,8 +147,6 @@ const styles = stylex.create({
     fontSize: text.sm,
     color: colors.muted,
   },
-  plus: { color: `color-mix(in srgb, ${colors.ok} 75%, ${colors.muted})` },
-  minus: { color: `color-mix(in srgb, ${colors.bad} 75%, ${colors.muted})` },
   review: {
     display: 'flex',
     alignItems: 'center',
@@ -406,9 +404,8 @@ function PullRow({ p, name }: { p: Pull; name: string }) {
           <Sep />
           <span>updated {ago(Date.parse(p.updated) / 1000)}</span>
           <Sep />
-          <span {...stylex.props(styles.num)} title={`${(p.additions + p.deletions).toLocaleString()} lines changed`}>
-            <span {...stylex.props(styles.plus)}>+{p.additions.toLocaleString()}</span>{' '}
-            <span {...stylex.props(styles.minus)}>−{p.deletions.toLocaleString()}</span>
+          <span {...stylex.props(styles.num)} title={`${thousands(p.additions + p.deletions)} lines changed`}>
+            <Text tone="ok">+{thousands(p.additions)}</Text> <Text tone="bad">−{thousands(p.deletions)}</Text>
           </span>
         </div>
       </div>

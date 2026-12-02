@@ -3,8 +3,9 @@ import {
   askedBy,
   askers,
   chatApp,
-  dayLabel,
   ITEM_PILL,
+  PHASE_PILL,
+  TASK_PILL,
   itemHistory,
   lineOf,
   waitingOnYou,
@@ -272,12 +273,45 @@ describe('deliveries', () => {
       note: 'Approved · clean',
     });
   });
+});
 
-  it('groups by Today, Yesterday, then the date', () => {
-    const noon = new Date(2026, 10, 16, 12).getTime() / 1000;
-    expect(dayLabel(noon - 3600, noon)).toBe('Today');
-    expect(dayLabel(noon - 86400, noon)).toBe('Yesterday');
-    expect(dayLabel(noon - 4 * 86400, noon)).not.toMatch(/Today|Yesterday/);
+describe('pill tones', () => {
+  const tones = (t: Record<string, [string, string]>) => Object.fromEntries(Object.entries(t).map(([k, [, tone]]) => [k, tone]));
+
+  it('map each state to the shared tones', () => {
+    expect(tones(PHASE_PILL)).toEqual({
+      working: 'info',
+      waiting_owner: 'warn',
+      waiting_answer: 'warn',
+      paused: 'warn',
+      answered: 'ok',
+      nothing_to_do: 'ok',
+      stopped: 'idle',
+      failed: 'bad',
+    });
+    expect(tones(ITEM_PILL)).toEqual({
+      received: 'idle',
+      awaiting_owner: 'warn',
+      approved: 'ok',
+      sent: 'ok',
+      silent: 'idle',
+      applied: 'ok',
+      refused: 'bad',
+      rejected: 'idle',
+      replaced: 'idle',
+      withdrawn: 'idle',
+      failed: 'bad',
+      dry_run: 'idle',
+      lost: 'bad',
+    });
+    expect(tones(TASK_PILL)).toEqual({
+      working: 'info',
+      waiting: 'warn',
+      paused: 'warn',
+      done: 'ok',
+      failed: 'bad',
+      stopped: 'idle',
+    });
   });
 });
 

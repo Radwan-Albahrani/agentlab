@@ -4,8 +4,7 @@ import type { NowAgent } from '../api/types';
 import { hueTheme } from '../theme/hues';
 import { agent, colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from '../ui/Icon';
-
-const blink = stylex.keyframes({ '50%': { opacity: 0.25 } });
+import { Blink } from '../ui/motion';
 
 const styles = stylex.create({
   list: {
@@ -47,14 +46,6 @@ const styles = stylex.create({
   live: { color: colors.info },
   asks: { color: colors.warn },
   bad: { color: colors.bad },
-  block: {
-    width: 5,
-    height: 12,
-    backgroundColor: colors.info,
-    animationName: blink,
-    animationDuration: '1s',
-    animationIterationCount: 'infinite',
-  },
   open: {
     display: 'inline-flex',
     alignItems: 'center',
@@ -76,7 +67,7 @@ function Count({ n, label, tone }: { n: number; label: string; tone?: 'live' | '
           n > 0 && tone === 'bad' && styles.bad,
         )}
       >
-        {n > 0 && tone === 'live' && <i {...stylex.props(styles.block)} />}
+        {n > 0 && tone === 'live' && <Blink />}
         {n}
       </span>
       <span {...stylex.props(styles.label)}>{label}</span>

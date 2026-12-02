@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ReactNode } from 'react';
-import { radius, space } from '../theme/tokens.stylex';
+import { colors, radius, space } from '../theme/tokens.stylex';
 
 type Gap = 'xxs' | 'xs' | 'sm' | 'md' | 'lg' | 'xxl';
 
@@ -22,15 +22,30 @@ const styles = stylex.create({
   split: { display: 'flex', justifyContent: 'space-between', gap: space.md, alignItems: 'center', flexWrap: 'wrap' },
   baseline: { alignItems: 'baseline' },
   grid2: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: space.xxl, alignItems: 'start' },
-  // one strip of cells on hairlines: each cell draws a 1px ring into the 1px gap, so a leftover slot stays clear
-  stats: {
+  // cells on hairlines: each cell draws a 1px ring into the 1px gap, so neighbours share a line and a leftover slot
+  // stays clear
+  tiles: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
     gap: 1,
     padding: 1,
     borderRadius: radius.xl,
     overflow: 'hidden',
   },
+  // a strip stretches its cells over the row; a list keeps them one width and leaves the last row's rest empty
+  strip: (min: number) => ({ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${min}px), 1fr))` }),
+  list: (min: number) => ({ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${min}px), 1fr))` }),
+  cols: (n: number) => ({ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }),
+  // its one child fills it and may shrink below its content's width, as a grid cell of its own would
+  tile: {
+    display: 'grid',
+    gridTemplateColumns: 'minmax(0, 1fr)',
+    minWidth: 0,
+    backgroundColor: colors.panel,
+    boxShadow: `0 0 0 1px ${colors.line}`,
+  },
+  tileWarn: { backgroundColor: colors.warnSoft },
+  tileBad: { backgroundColor: colors.badSoft },
+  span: { gridColumnStart: 1, gridColumnEnd: -1 },
   grow: { flex: '1', minWidth: 0 },
   scroll: { overflowX: 'auto' },
 });
@@ -60,7 +75,21 @@ export const Split = ({ baseline, children }: { baseline?: boolean; children: Re
 );
 
 export const Grid2 = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.grid2)}>{children}</div>;
-export const StatGrid = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.stats)}>{children}</div>;
+/**
+ * A grid of cells on shared hairlines (Stat, Tile). `cols` fixes the column count; otherwise cells are at least `min`
+ * wide, stretched over the row, or one width when `list` (a list of like items).
+ */
+export function Tiles({ min = 160, cols, list, children }: { min?: number; cols?: number; list?: boolean; children: ReactNode }) {
+  const columns = cols ? styles.cols(cols) : list ? styles.list(min) : styles.strip(min);
+  return <div {...stylex.props(styles.tiles, columns)}>{children}</div>;
+}
+
+/** One cell of Tiles; its child fills it. `span` takes a whole row. */
+export const Tile = ({ tone, span, children }: { tone?: 'warn' | 'bad'; span?: boolean; children: ReactNode }) => (
+  <div {...stylex.props(styles.tile, tone === 'warn' && styles.tileWarn, tone === 'bad' && styles.tileBad, span && styles.span)}>
+    {children}
+  </div>
+);
 export const Grow = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.grow)}>{children}</div>;
 export const HScroll = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.scroll)}>{children}</div>;
 export const Spacer = () => <span {...stylex.props(styles.grow)} />;

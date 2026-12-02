@@ -53,7 +53,7 @@ const styles = stylex.create({
   danger: {
     color: colors.bad,
     backgroundColor: { default: 'transparent', ':hover': colors.badSoft },
-    borderColor: { default: 'transparent', ':hover': `color-mix(in srgb, ${colors.bad} 40%, transparent)` },
+    borderColor: { default: 'transparent', ':hover': colors.badLine },
   },
   default: {},
   sm: { paddingBlock: space.xxs, paddingInline: space.md, minHeight: 28, fontSize: text.sm, borderRadius: radius.sm },

@@ -9,6 +9,7 @@ import { useAct } from '../api/useAct';
 import { Appear } from '../ui/motion';
 import { PageHead, Section } from '../ui/page';
 import { List, Row } from '../ui/Row';
+import { Kbd } from '../ui/text';
 
 const MODES: { value: DisplayMode; label: string }[] = [
   { value: 'show', label: 'Show' },
@@ -44,7 +45,7 @@ const styles = stylex.create({
   },
   // presenting changes what everyone sees: the whole panel turns amber-edged
   heroOn: {
-    borderColor: `color-mix(in srgb, ${colors.accent} 55%, ${colors.line})`,
+    borderColor: colors.accentLine,
     backgroundColor: colors.accentSoft,
   },
   control: { display: 'grid', gap: space.lg, alignContent: 'start' },
@@ -58,20 +59,6 @@ const styles = stylex.create({
   stateOn: { color: colors.accent },
   explain: { margin: 0, color: colors.muted, fontSize: text.base, maxWidth: '52ch' },
   keys: { display: 'flex', alignItems: 'center', gap: space.xs, flexWrap: 'wrap', fontSize: text.sm, color: colors.faint },
-  kbd: {
-    fontFamily: font.mono,
-    fontSize: text.xs,
-    fontWeight: 500,
-    color: colors.fg,
-    paddingBlock: 1,
-    paddingInline: space.sm,
-    borderRadius: radius.xs,
-    backgroundColor: colors.raised,
-    borderWidth: 1,
-    borderBottomWidth: 2,
-    borderStyle: 'solid',
-    borderColor: colors.line2,
-  },
   // the preview: small multiples, one square per item, lit when it is on screen right now
   preview: {
     display: 'grid',
@@ -152,11 +139,11 @@ const styles = stylex.create({
     transitionProperty: 'background-color, color',
     transitionDuration: '160ms',
   },
-  show: { backgroundColor: colors.okSoft, color: colors.ok, borderColor: `color-mix(in srgb, ${colors.ok} 30%, transparent)` },
+  show: { backgroundColor: colors.okSoft, color: colors.ok, borderColor: colors.okLine },
   present: {
     backgroundColor: colors.warnSoft,
     color: colors.warn,
-    borderColor: `color-mix(in srgb, ${colors.warn} 35%, transparent)`,
+    borderColor: colors.warnLine,
   },
   hide: { backgroundColor: colors.idleSoft, color: colors.faint },
   svg: { width: 16, height: 16 },
@@ -222,8 +209,7 @@ function DisplayView({ d }: { d: DisplaySettings }) {
               : 'Everything is visible to you. Turn it on before sharing your screen.'}
           </p>
           <div {...stylex.props(styles.keys)}>
-            <kbd {...stylex.props(styles.kbd)}>Alt</kbd>+<kbd {...stylex.props(styles.kbd)}>Shift</kbd>+
-            <kbd {...stylex.props(styles.kbd)}>P</kbd>
+            <Kbd>Alt</Kbd>+<Kbd>Shift</Kbd>+<Kbd>P</Kbd>
             <span>from any page, or triple-click the logo</span>
           </div>
         </div>

@@ -76,7 +76,7 @@ const styles = stylex.create({
   tick: { display: 'flex', color: colors.accent },
 });
 
-export interface SelectOption {
+interface SelectOption {
   value: string;
   label: string;
   help?: string; // one line under the label, in the list only

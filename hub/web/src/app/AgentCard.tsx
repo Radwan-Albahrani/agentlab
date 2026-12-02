@@ -1,12 +1,12 @@
 import * as stylex from '@stylexjs/stylex';
 import { Link } from 'react-router';
 import type { AgentCard as Data } from '../api/types';
-import { capitalize, pct } from '../lib/format';
+import { capitalize, gbFromMB, pct } from '../lib/format';
 import { hueTheme } from '../theme/hues';
 import { colors, font, radius, space, text } from '../theme/tokens.stylex';
 import { LinkButton, Pressable } from '../ui/Button';
 import { Brand, Icon } from '../ui/Icon';
-import { Inline, Split, Stack } from '../ui/layout';
+import { Inline, Split, Stack, Tile, Tiles } from '../ui/layout';
 import { IconBox, List, Row } from '../ui/Row';
 import { Badge, Chip, CompanionAvatar, Dot, Meter, Pill } from '../ui/status';
 import { Eyebrow, Text } from '../ui/text';
@@ -40,18 +40,6 @@ const styles = stylex.create({
   note: { fontFamily: font.mono, fontSize: text.xs, color: colors.faint },
   open: { marginInlineStart: 'auto', color: colors.faint, display: 'flex' },
   body: { display: 'grid', gap: space.xl, paddingBlock: space.xl, paddingInline: space.xxl },
-  // the four ways into the agent, as one segmented strip
-  launch: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-    gap: 1,
-    backgroundColor: colors.line,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line,
-    borderRadius: radius.md,
-    overflow: 'hidden',
-  },
   tile: {
     display: 'flex',
     alignItems: 'center',
@@ -71,7 +59,7 @@ const styles = stylex.create({
   },
   tileOff: { color: { default: colors.faint, ':hover': colors.faint }, cursor: 'not-allowed' },
   // what most people come for: the T3 app on their phone or computer
-  pairTile: { gridColumnStart: 1, gridColumnEnd: -1, minHeight: 40, fontWeight: 600 },
+  pairTile: { minHeight: 40, fontWeight: 600 },
 });
 
 function readiness(a: Data): string {
@@ -80,7 +68,7 @@ function readiness(a: Data): string {
   return ai.length ? `Ready · ${ai.join(' + ')}${signed('github') ? '' : ' · no GitHub'}` : 'No AI account yet';
 }
 
-function Tile({ to, icon, label }: { to: string | null; icon: string; label: string }) {
+function Way({ to, icon, label }: { to: string | null; icon: string; label: string }) {
   if (!to)
     return (
       <Pressable look={[styles.tile, styles.tileOff]} disabled title="No browser open: the view starts when the agent opens one">
@@ -100,16 +88,26 @@ function Tile({ to, icon, label }: { to: string | null; icon: string; label: str
  *  the live browser view. */
 export function Launch({ agent, links }: { agent: string; links: NonNullable<Data['links']> }) {
   return (
-    <div {...stylex.props(styles.launch)}>
-      <Link to={`/agents/${agent}#devices`} {...stylex.props(styles.tile, styles.pairTile)}>
-        <Icon name="phone" size={15} />
-        Pair a device
-      </Link>
-      <Tile to={links.chat} icon="chat" label="Web chat" />
-      <Tile to={links.terminal} icon="terminal" label="Terminal" />
-      <Tile to={links.files} icon="files" label="Files" />
-      <Tile to={links.browser} icon="browser" label="Browser" />
-    </div>
+    <Tiles cols={4}>
+      <Tile span>
+        <Link to={`/agents/${agent}#devices`} {...stylex.props(styles.tile, styles.pairTile)}>
+          <Icon name="phone" size={15} />
+          Pair a device
+        </Link>
+      </Tile>
+      <Tile>
+        <Way to={links.chat} icon="chat" label="Web chat" />
+      </Tile>
+      <Tile>
+        <Way to={links.terminal} icon="terminal" label="Terminal" />
+      </Tile>
+      <Tile>
+        <Way to={links.files} icon="files" label="Files" />
+      </Tile>
+      <Tile>
+        <Way to={links.browser} icon="browser" label="Browser" />
+      </Tile>
+    </Tiles>
   );
 }
 
@@ -157,7 +155,7 @@ function Details({ a, full }: { a: Data; full: boolean }) {
         <Stack gap="xs">
           <Split>
             <Text tone="muted" size="md">
-              <b>{(r.usedMB / 1024).toFixed(1)}</b> of {((r.limitMB || 0) / 1024).toFixed(0)} GB memory
+              <b>{gbFromMB(r.usedMB)}</b> of {gbFromMB(r.limitMB || 0, 0)} GB memory
             </Text>
             <Text tone="faint" size="md">
               {jobs}

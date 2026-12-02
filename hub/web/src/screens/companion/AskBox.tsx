@@ -1,13 +1,14 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import type { Channel } from '../../api/types';
-import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
+import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { Switch } from '../../ui/controls';
 import { useAct } from '../../api/useAct';
 import { Section } from '../../ui/page';
 import { TextArea } from '../../ui/inputs';
 import { Picker, type PickItem } from '../../ui/Picker';
+import { Kbd } from '../../ui/text';
 import { useChatApp } from './chatApp';
 
 const styles = stylex.create({
@@ -60,18 +61,6 @@ const styles = stylex.create({
   },
   send: { marginInlineStart: 'auto' },
   hint: { marginBlock: 0, marginInline: space.xxs, fontSize: text.xs, color: colors.faint },
-  kbd: {
-    fontFamily: font.mono,
-    fontSize: text.xxs,
-    fontWeight: 500,
-    paddingInline: space.xxs,
-    borderRadius: radius.xs,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line2,
-    backgroundColor: colors.sunk,
-    color: colors.muted,
-  },
 });
 
 const PLACEHOLDER = 'Announce that staging is frozen on Thursday…\nor paste a list and say “make a poll, ends at 2pm”';
@@ -148,7 +137,7 @@ export function AskBox({ name, display, channels }: { name: string; display: str
         {review
           ? `${nice} shows you the post in ${app.dm}; it goes out when you tap Post it. `
           : 'It goes out as soon as it is ready. '}
-        <kbd {...stylex.props(styles.kbd)}>Ctrl</kbd> + <kbd {...stylex.props(styles.kbd)}>Enter</kbd> sends.
+        <Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd> sends.
       </p>
     </Section>
   );

@@ -2,17 +2,16 @@ import * as stylex from '@stylexjs/stylex';
 import { type ReactNode, useState } from 'react';
 import { useParams } from 'react-router';
 import type { ConversationLine, Task } from '../../api/types';
-import { chatApp, dayLabel, fraction } from '../../lib/companion';
-import { plural } from '../../lib/format';
+import { chatApp, fraction } from '../../lib/companion';
+import { dayLabel, plural, timeOfDay } from '../../lib/format';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { ActButton } from '../../ui/actions';
 import { Button, LinkButton } from '../../ui/Button';
-import { FoldRow } from '../../ui/controls';
+import { Disclosure } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
-import { Meter } from '../../ui/status';
+import { Avatar, Meter } from '../../ui/status';
 import { emojify } from 'node-emoji';
 import { Markdown } from '../../ui/Markdown';
-import { Avatar } from './parts';
 
 const SHOWN = 40; // the newest messages first shown; older ones a tap away
 const RUN = 300; // seconds: one person's messages this close together read as one block, as in Slack
@@ -149,8 +148,6 @@ const styles = stylex.create({
   privateFirst: { flexGrow: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   privateBody: { paddingTop: space.sm, fontSize: text.md },
 });
-
-const time = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /** The agent's summary of a long case: what was asked, what was done, where it stands, what waits on you. */
 export function CaseSummary({ t, me }: { t: Task; me: string }) {
@@ -301,20 +298,20 @@ function PrivateLine({ l, me }: { l: ConversationLine; me: string }) {
       .find((s) => s && !/^\S+ → \S+:$/.test(s)) ?? '';
   return (
     <div {...stylex.props(styles.private)}>
-      <FoldRow
-        summary={
+      <Disclosure
+        label={
           <span {...stylex.props(styles.privateRow)}>
             <Icon name="key" size={12} />
             <span {...stylex.props(styles.privateWho)}>{fromYou ? `You → ${me}` : `${me} → you`}</span>
             <span {...stylex.props(styles.privateFirst)}>{first}</span>
-            <span {...stylex.props(styles.time)}>{time(l.at)}</span>
+            <span {...stylex.props(styles.time)}>{timeOfDay(l.at)}</span>
           </span>
         }
       >
         <div {...stylex.props(styles.privateBody)}>
           <Markdown text={l.text} slack={l.app === 'slack' && l.link !== ''} />
         </div>
-      </FoldRow>
+      </Disclosure>
     </div>
   );
 }
@@ -350,11 +347,11 @@ function Message({ l, run }: { l: ConversationLine; run: boolean }) {
   return (
     <article
       {...stylex.props(styles.msg, !run && styles.first, l.kind === 'companion' && styles.ours)}
-      aria-label={`${l.who} at ${time(l.at)}`}
+      aria-label={`${l.who} at ${timeOfDay(l.at)}`}
     >
       <div {...stylex.props(styles.gutter)}>
         {run ? (
-          <span {...stylex.props(styles.stamp)}>{time(l.at).replace(/\s?[AP]M$/i, '')}</span>
+          <span {...stylex.props(styles.stamp)}>{timeOfDay(l.at).replace(/\s?[AP]M$/i, '')}</span>
         ) : (
           <Avatar name={l.who} src={l.avatar} size={36} />
         )}
@@ -366,10 +363,10 @@ function Message({ l, run }: { l: ConversationLine; run: boolean }) {
             {bot && <span {...stylex.props(styles.app)}>APP</span>}
             {l.link ? (
               <a href={l.link} target="_blank" rel="noreferrer" {...stylex.props(styles.time)}>
-                {time(l.at)}
+                {timeOfDay(l.at)}
               </a>
             ) : (
-              <span {...stylex.props(styles.time)}>{time(l.at)}</span>
+              <span {...stylex.props(styles.time)}>{timeOfDay(l.at)}</span>
             )}
             {l.state === 'edited' && <span {...stylex.props(styles.edited)}>edited</span>}
           </div>

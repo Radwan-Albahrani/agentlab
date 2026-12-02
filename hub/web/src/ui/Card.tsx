@@ -16,9 +16,9 @@ const styles = stylex.create({
   },
   open: { overflow: 'visible' },
   // a whole border in the tone, not a stripe down one edge
-  warn: { borderColor: `color-mix(in srgb, ${colors.warn} 55%, ${colors.line})`, backgroundColor: colors.warnSoft },
-  bad: { borderColor: `color-mix(in srgb, ${colors.bad} 55%, ${colors.line})`, backgroundColor: colors.badSoft },
-  info: { borderColor: `color-mix(in srgb, ${colors.info} 45%, ${colors.line})` },
+  warn: { borderColor: colors.warnLine, backgroundColor: colors.warnSoft },
+  bad: { borderColor: colors.badLine, backgroundColor: colors.badSoft },
+  info: { borderColor: colors.infoLine },
   agentTop: {},
   agentLeft: {
     display: 'flex',

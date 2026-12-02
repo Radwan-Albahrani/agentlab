@@ -1,7 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import type { Event } from '../../api/types';
-import { SENT_FILTERS, dayLabel, delivery, sentTo, slackPlain, type SentTo } from '../../lib/companion';
+import { SENT_FILTERS, delivery, sentTo, slackPlain, type SentTo } from '../../lib/companion';
+import { dayLabel, timeOfDay } from '../../lib/format';
 import { usePages } from '../../lib/usePages';
 import { colors, font, media, space, text } from '../../theme/tokens.stylex';
 import { Card } from '../../ui/Card';
@@ -138,9 +139,7 @@ function Row({ e }: { e: Event }) {
         {failed ? <span {...stylex.props(styles.bad)}>Not sent: {d.what}</span> : d.what}
         {d.note && <span {...stylex.props(styles.note, failed && styles.bad)}> · {d.note}</span>}
       </span>
-      <span {...stylex.props(styles.when)}>
-        {new Date(e.at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-      </span>
+      <span {...stylex.props(styles.when)}>{timeOfDay(e.at)}</span>
     </div>
   );
 }

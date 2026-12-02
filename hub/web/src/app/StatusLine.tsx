@@ -1,13 +1,12 @@
 import * as stylex from '@stylexjs/stylex';
 import { Link } from 'react-router';
 import { useNav, useNowBoard } from '../api/queries';
-import { plural } from '../lib/format';
+import { dateLabel, plural, wallClock } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import { colors, font, media, space, text } from '../theme/tokens.stylex';
 import { openPalette } from './Palette';
 import { Pressable } from '../ui/Button';
-
-const blink = stylex.keyframes({ '50%': { opacity: 0.2 } });
+import { PulseDot } from '../ui/motion';
 
 const styles = stylex.create({
   bar: {
@@ -31,15 +30,6 @@ const styles = stylex.create({
     overflow: 'hidden',
   },
   item: { display: 'inline-flex', alignItems: 'center', gap: space.xs },
-  dot: {
-    width: 6,
-    height: 6,
-    backgroundColor: colors.ok,
-    animationName: blink,
-    animationDuration: '2s',
-    animationIterationCount: 'infinite',
-  },
-  lost: { backgroundColor: colors.warn, animationName: 'none' },
   run: { color: colors.info },
   act: { color: colors.accent },
   link: { color: { default: 'inherit', ':hover': colors.fg } },
@@ -68,16 +58,14 @@ export function StatusLine() {
   // things literally waiting on an answer: chats asking a question, companion tasks awaiting approval
   const companions = nav.data?.agents.reduce((n, a) => n + a.companions.reduce((m, c) => m + c.waiting, 0), 0) ?? 0;
   const waiting = agents.reduce((n, a) => n + a.waiting, 0) + companions;
-  const date = new Date(now * 1000);
   return (
     <div {...stylex.props(styles.bar)} aria-label="Status">
       <span {...stylex.props(styles.item)}>
-        <i {...stylex.props(styles.dot, lost && styles.lost)} />
+        <PulseDot tone={lost ? 'warn' : 'ok'} steady={lost} />
         {lost ? 'reconnecting' : 'live'}
       </span>
       <span>
-        {date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}{' '}
-        {date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+        {dateLabel(now)} {wallClock(now)}
       </span>
       <span {...stylex.props(running > 0 && styles.run)}>{plural(running, 'chat')} running</span>
       <Link to="/" {...stylex.props(styles.link, waiting > 0 && styles.act)}>

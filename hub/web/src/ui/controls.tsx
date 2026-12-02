@@ -74,33 +74,6 @@ const styles = stylex.create({
     backgroundColor: colors.onFill,
     transition: 'left .14s',
   },
-  cards: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: space.sm },
-  card: {
-    display: 'grid',
-    gap: space.xxs,
-    textAlign: 'left',
-    alignContent: 'start',
-    paddingBlock: space.lg,
-    paddingInline: space.lg,
-    borderRadius: radius.lg,
-    cursor: 'pointer',
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: { default: colors.line2, ':hover': colors.faint },
-    backgroundColor: { default: colors.panel, ':hover': colors.hover },
-    color: colors.fg,
-    transitionProperty: 'background-color, border-color',
-    transitionDuration: '120ms',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: 2,
-  },
-  cardOn: {
-    borderColor: { default: colors.accent, ':hover': colors.accent },
-    backgroundColor: { default: colors.accentSoft, ':hover': colors.accentSoft },
-    color: colors.accent,
-  },
-  cardTitle: { fontSize: text.base, fontWeight: 600 },
-  cardHelp: { fontSize: text.sm, color: colors.muted, lineHeight: 1.4 },
   infoTrigger: {
     width: 18,
     height: 18,
@@ -147,21 +120,8 @@ const styles = stylex.create({
     opacity: { default: 1, [fading]: 0 },
     transform: { default: 'none', [fading]: 'scale(.97)' },
   },
-  disclosure: {
-    cursor: 'pointer',
-    color: { default: colors.muted, ':hover': colors.fg },
-    fontSize: text.md,
-    backgroundColor: 'transparent',
-    borderWidth: 0,
-    padding: 0,
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.xs,
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: 2,
-  },
   // a whole-width row that opens what it folds away
-  fold: {
+  disclosure: {
     cursor: 'pointer',
     width: '100%',
     display: 'flex',
@@ -176,6 +136,34 @@ const styles = stylex.create({
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: 2,
   },
+  foldTrigger: {
+    appearance: 'none',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.xxs,
+    paddingBlock: space.xxs,
+    paddingInline: space.sm,
+    borderWidth: 0,
+    borderRadius: radius.sm,
+    backgroundColor: { default: 'transparent', ':hover': colors.hover },
+    color: { default: colors.muted, ':hover': colors.fg },
+    fontSize: text.sm,
+    fontWeight: 500,
+    cursor: 'pointer',
+    transitionProperty: 'background-color, color',
+    transitionDuration: '120ms',
+    opacity: { default: 1, ':active': 0.85 },
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: 2,
+  },
+  chevron: {
+    display: 'flex',
+    transitionProperty: 'transform',
+    transitionDuration: '160ms',
+    transitionTimingFunction: motion.settle,
+  },
+  chevronOpen: { transform: 'rotate(180deg)' },
+  foldPanel: { borderTopWidth: 1, borderTopStyle: 'solid', borderTopColor: colors.line },
   count: {
     marginInlineStart: space.xs,
     fontFamily: font.mono,
@@ -332,37 +320,6 @@ export function ChipFilter({
   );
 }
 
-export function ChoiceCards({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: string;
-  options: { value: string; label: string; help?: string }[];
-  onChange: (v: string) => unknown;
-  label: string;
-}) {
-  return (
-    <ToggleGroup
-      value={[value]}
-      onValueChange={(v) => {
-        if (v[0]) void onChange(v[0]);
-      }}
-      deselectable={false}
-      aria-label={label}
-      {...stylex.props(styles.cards)}
-    >
-      {options.map((o) => (
-        <Toggle key={o.value} value={o.value} className={(s) => cls(styles.card, s.pressed && styles.cardOn)}>
-          <span {...stylex.props(styles.cardTitle)}>{o.label}</span>
-          {o.help && <span {...stylex.props(styles.cardHelp)}>{o.help}</span>}
-        </Toggle>
-      ))}
-    </ToggleGroup>
-  );
-}
-
 export function Switch({ on, label, onToggle }: { on: boolean; label: string; onToggle: () => unknown }) {
   const [saving, setSaving] = useState(false);
   return (
@@ -404,31 +361,15 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
   );
 }
 
-export function Disclosure({ label, children }: { label: string; children: ReactNode }) {
+/** Folds its content away under a row: `label` (a few words or a whole summary line) is the row, a tap opens it. */
+export function Disclosure({ label, defaultOpen, children }: { label: ReactNode; defaultOpen?: boolean; children: ReactNode }) {
   return (
-    <Collapsible>
+    <Collapsible defaultOpen={defaultOpen}>
       <CollapsibleTrigger {...stylex.props(styles.disclosure)}>
         {(s) => (
           <>
             <span {...stylex.props(styles.caret, s.open && styles.caretOpen)}>▶</span>
             {label}
-          </>
-        )}
-      </CollapsibleTrigger>
-      <CollapsiblePanel {...stylex.props(styles.panel)}>{children}</CollapsiblePanel>
-    </Collapsible>
-  );
-}
-
-/** A row that folds its content away: `summary` is the row, a tap opens what is under it. */
-export function FoldRow({ summary, children, defaultOpen }: { summary: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
-  return (
-    <Collapsible defaultOpen={defaultOpen}>
-      <CollapsibleTrigger {...stylex.props(styles.fold)}>
-        {(s) => (
-          <>
-            <span {...stylex.props(styles.caret, s.open && styles.caretOpen)}>▶</span>
-            {summary}
           </>
         )}
       </CollapsibleTrigger>
@@ -473,7 +414,7 @@ export function RadioCards<V extends string>({
   );
 }
 
-/** A controlled disclosure whose trigger and panel sit apart; it adds no box of its own. */
+/** A controlled disclosure whose trigger and panel sit apart (FoldTrigger, FoldPanel); it adds no box of its own. */
 export function Fold({
   open,
   onOpenChange,
@@ -496,10 +437,23 @@ export function Fold({
   );
 }
 
-export function FoldTrigger({ look, children }: { look: stylex.StyleXStyles; children: ReactNode }) {
-  return <CollapsibleTrigger {...stylex.props(look)}>{children}</CollapsibleTrigger>;
+/** A small quiet button with a chevron that turns as its Fold opens. */
+export function FoldTrigger({ children }: { children: ReactNode }) {
+  return (
+    <CollapsibleTrigger {...stylex.props(styles.foldTrigger)}>
+      {(s) => (
+        <>
+          {children}
+          <span {...stylex.props(styles.chevron, s.open && styles.chevronOpen)}>
+            <Icon name="chevron" size={15} />
+          </span>
+        </>
+      )}
+    </CollapsibleTrigger>
+  );
 }
 
-export function FoldPanel({ look, children }: { look: stylex.StyleXStyles; children: ReactNode }) {
-  return <CollapsiblePanel {...stylex.props(look)}>{children}</CollapsiblePanel>;
-}
+/** What a Fold opens, under a hairline. */
+export const FoldPanel = ({ children }: { children: ReactNode }) => (
+  <CollapsiblePanel {...stylex.props(styles.foldPanel)}>{children}</CollapsiblePanel>
+);

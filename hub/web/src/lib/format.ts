@@ -50,6 +50,12 @@ export function elapsed(sec: number): string {
 
 export const gb = (bytes: number | null | undefined, digits = 1) => `${((bytes || 0) / 2 ** 30).toFixed(digits)} GB`;
 
+/** Megabytes (the hub's memory figures) as gigabytes, the number alone: 1536 -> "1.5". */
+export const gbFromMB = (mb: number, digits = 1) => (mb / 1024).toFixed(digits);
+
+/** 12,345 in the reader's locale. */
+export const thousands = (n: number) => n.toLocaleString();
+
 export const pct = (part: number, whole: number) => (whole ? (100 * part) / whole : 0);
 
 export const toneFor = (p: number) => (p >= 90 ? 'bad' : p >= 75 ? 'warn' : 'ok');
@@ -67,6 +73,26 @@ export const containerLabel = (name: string) => name.replace(/-[a-z0-9]{24}$/, '
 /** "Thu 2:00 PM" */
 export const clock = (t: number) =>
   new Date(t * 1000).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
+
+/** "2:00 PM" */
+export const timeOfDay = (t: number) =>
+  new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+
+/** "14:00:05" in the reader's locale: the status line's clock. */
+export const wallClock = (t: number) =>
+  new Date(t * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+/** "Thu, Oct 28" in the reader's locale. */
+export const dateLabel = (t: number) =>
+  new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+
+/** Today, Yesterday, or the date, for grouping by day. */
+export function dayLabel(t: number, now = Date.now() / 1000): string {
+  const day = (s: number) => new Date(s * 1000).toDateString();
+  if (day(t) === day(now)) return 'Today';
+  if (day(t) === day(now - 86400)) return 'Yesterday';
+  return dateLabel(t);
+}
 
 /** Epoch seconds <-> a datetime-local input's value. */
 export const toLocalInput = (t: number) => {

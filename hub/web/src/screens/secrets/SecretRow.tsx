@@ -31,7 +31,7 @@ const styles = stylex.create({
   lockWarn: {
     color: colors.warn,
     backgroundColor: colors.warnSoft,
-    borderColor: `color-mix(in srgb, ${colors.warn} 35%, transparent)`,
+    borderColor: colors.warnLine,
   },
   name: { minWidth: 0 },
   // a squared mono tag, tinted by what a change does
@@ -51,14 +51,14 @@ const styles = stylex.create({
   info: {
     backgroundColor: colors.infoSoft,
     color: colors.info,
-    borderColor: `color-mix(in srgb, ${colors.info} 30%, transparent)`,
+    borderColor: colors.infoLine,
   },
-  ok: { backgroundColor: colors.okSoft, color: colors.ok, borderColor: `color-mix(in srgb, ${colors.ok} 30%, transparent)` },
+  ok: { backgroundColor: colors.okSoft, color: colors.ok, borderColor: colors.okLine },
   idle: { backgroundColor: colors.idleSoft, color: colors.muted, borderColor: colors.line2 },
   warn: {
     backgroundColor: colors.warnSoft,
     color: colors.warn,
-    borderColor: `color-mix(in srgb, ${colors.warn} 35%, transparent)`,
+    borderColor: colors.warnLine,
   },
   effect: { marginBlockStart: space.xxs, fontSize: text.md, color: colors.muted },
   when: { fontFamily: font.mono, fontSize: text.xs, fontVariantNumeric: 'tabular-nums' },

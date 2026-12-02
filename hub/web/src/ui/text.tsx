@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { Fragment, type ReactNode } from 'react';
-import { colors, font, space, text } from '../theme/tokens.stylex';
+import { colors, font, radius, space, text } from '../theme/tokens.stylex';
 
 const styles = stylex.create({
   base: { margin: 0, overflowWrap: 'anywhere' },
@@ -16,18 +16,28 @@ const styles = stylex.create({
   lg: { fontSize: text.lg },
   semibold: { fontWeight: 600 },
   bold: { fontWeight: 700 },
-  mono: { fontFamily: font.mono, fontSize: text.sm },
+  mono: { fontFamily: font.mono, fontSize: text.sm, fontVariantNumeric: 'tabular-nums' },
   eyebrow: {
     fontSize: text.xxs,
     fontWeight: 500,
     color: colors.faint,
     margin: 0,
   },
-  big: { fontFamily: font.mono, fontSize: text.display, fontWeight: 500, letterSpacing: '-.03em', lineHeight: 1.2 },
-  mid: { fontFamily: font.mono, fontSize: text.xl, fontWeight: 500 },
   right: { textAlign: 'right' },
   block: { display: 'block' },
-  steps: { margin: 0, paddingInlineStart: space.xxl, color: colors.faint, fontSize: text.md },
+  kbd: {
+    fontFamily: font.mono,
+    fontSize: text.xxs,
+    fontWeight: 500,
+    paddingBlock: 1,
+    paddingInline: space.xs,
+    borderRadius: radius.xs,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line2,
+    backgroundColor: colors.sunk,
+    color: colors.muted,
+  },
   keyValues: {
     display: 'grid',
     gridTemplateColumns: 'auto 1fr',
@@ -74,18 +84,11 @@ export const Note = ({ children }: { children: ReactNode }) => (
     {children}
   </Text>
 );
+/** Numbers, times, ids and commands. */
 export const Mono = ({ children }: { children: ReactNode }) => <Text mono>{children}</Text>;
 export const Eyebrow = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.eyebrow)}>{children}</div>;
-export const BigNumber = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.big)}>{children}</div>;
-export const MidNumber = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.mid)}>{children}</div>;
-
-export const HelpSteps = ({ steps }: { steps: ReactNode[] }) => (
-  <ol {...stylex.props(styles.steps)}>
-    {steps.map((s, i) => (
-      <li key={i}>{s}</li>
-    ))}
-  </ol>
-);
+/** A key to press: <Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd>. */
+export const Kbd = ({ children }: { children: ReactNode }) => <kbd {...stylex.props(styles.kbd)}>{children}</kbd>;
 
 export const KeyValues = ({ items }: { items: [string, ReactNode][] }) => (
   <dl {...stylex.props(styles.keyValues)}>

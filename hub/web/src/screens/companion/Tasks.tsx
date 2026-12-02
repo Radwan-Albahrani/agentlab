@@ -23,7 +23,7 @@ import { Card } from '../../ui/Card';
 import { Segments } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
 import { HScroll, Inline } from '../../ui/layout';
-import { Appear } from '../../ui/motion';
+import { Appear, Blink, LiveLine } from '../../ui/motion';
 import { Empty, Section } from '../../ui/page';
 import { Pager } from '../../ui/Pager';
 import { IconBox, List, Row } from '../../ui/Row';
@@ -33,7 +33,7 @@ import { When } from '../../ui/When';
 import { Select } from '../../ui/Select';
 import { useChatApp } from './chatApp';
 import { Markdown } from '../../ui/Markdown';
-import { Blink, LiveLine, Mono } from './parts';
+import { Mono } from '../../ui/text';
 
 const PAGE = 12;
 
@@ -44,7 +44,7 @@ const styles = stylex.create({
     borderRadius: radius.xl,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: `color-mix(in srgb, ${colors.warn} 55%, ${colors.line})`,
+    borderColor: colors.warnLine,
     backgroundColor: colors.panel,
   },
   attentionHead: {
@@ -60,7 +60,7 @@ const styles = stylex.create({
     backgroundColor: colors.warnSoft,
     borderBottomWidth: 1,
     borderBottomStyle: 'solid',
-    borderBottomColor: `color-mix(in srgb, ${colors.warn} 30%, ${colors.line})`,
+    borderBottomColor: colors.warnLine,
   },
   hint: {
     marginInlineStart: 'auto',

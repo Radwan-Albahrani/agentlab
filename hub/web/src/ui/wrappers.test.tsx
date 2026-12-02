@@ -1,17 +1,25 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router';
 import { Button } from './Button';
 import { CommandPalette, type CommandEntry } from './Command';
-import { ChipFilter, Disclosure, InfoTip, RadioCards, Segments, Switch } from './controls';
+import { ChipFilter, Disclosure, Fold, FoldPanel, FoldTrigger, InfoTip, RadioCards, Segments, Switch } from './controls';
 import { ConfirmDialog, Dialog } from './Dialog';
-import { Field, TextInput } from './inputs';
+import { Expandable } from './Expandable';
+import { Feed } from './Feed';
+import { Field, SearchInput, TextArea, TextInput } from './inputs';
+import { Tiles } from './layout';
 import { MoreMenu, PickMenu } from './Menu';
+import { Blink, LiveLine, PulseDot } from './motion';
+import { Callout, Hero, Section, Stat } from './page';
 import { Pager } from './Pager';
 import { Picker } from './Picker';
+import { Row } from './Row';
 import { Select } from './Select';
-import { Meter } from './status';
+import { Badge, Count, Faces, Meter } from './status';
 import { Tabs } from './Tabs';
+import { Kbd } from './text';
 
 const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
 
@@ -561,5 +569,247 @@ describe('Pager and Meter', () => {
     const meter = screen.getByRole('meter', { name: 'Disk used' });
     expect(meter.getAttribute('aria-valuenow')).toBe('91.3');
     expect(meter.getAttribute('aria-valuetext')).toMatch(/^91(\.3)?%$/);
+  });
+});
+
+describe('Feed', () => {
+  it('shows each event with who received it', () => {
+    render(
+      <Feed
+        events={[{ at: Date.now() / 1000 - 30, kind: 'sent', title: 'Message to Heba', to: 'Heba', detail: 'Your login' }]}
+      />,
+    );
+    const to = screen.getByText('Heba');
+    expect(to.tagName).toBe('B');
+    expect(to.parentElement?.textContent).toBe('Message to Heba → Heba');
+    expect(screen.getByText('just now')).toBeTruthy();
+  });
+
+  it('says so when there is nothing yet', () => {
+    render(<Feed events={[]} empty="No pushes yet." />);
+    expect(screen.getByText('No pushes yet.')).toBeTruthy();
+  });
+});
+
+describe('Button', () => {
+  it('names an icon-only button by its label', () => {
+    render(<Button label="Refresh" icon="refresh" iconOnly />);
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
+  });
+
+  it('stays pending while its action runs', async () => {
+    const user = userEvent.setup();
+    let finish: () => void = () => undefined;
+    let runs = 0;
+    render(
+      <Button
+        label="Save"
+        onClick={() => {
+          runs++;
+          return new Promise<void>((done) => {
+            finish = done;
+          });
+        }}
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'Save' });
+    await user.click(button);
+    await user.click(button);
+    expect(runs).toBe(1);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    await act(async () => {
+      finish();
+      await Promise.resolve();
+    });
+    expect(button.getAttribute('aria-busy')).toBeNull();
+  });
+
+  it('a busy button ignores presses', async () => {
+    const user = userEvent.setup();
+    let runs = 0;
+    render(<Button label="Send" busy onClick={() => runs++} />);
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(runs).toBe(0);
+  });
+});
+
+describe('inputs', () => {
+  it('a field names its text field', async () => {
+    // the field links its label once the control mounts
+    render(
+      <Field label="Name">
+        <TextInput value="" onChange={() => undefined} />
+      </Field>,
+    );
+    await settle();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeTruthy();
+  });
+
+  it('a read-only text area stays read-only', () => {
+    render(<TextArea value="secret" readOnly />);
+    expect(screen.getByRole('textbox').hasAttribute('readonly')).toBe(true);
+  });
+
+  it('search reports typing and clears on Escape', async () => {
+    const user = userEvent.setup();
+    function Search() {
+      const [q, setQ] = useState('');
+      return <SearchInput label="Search secrets" value={q} onChange={setQ} />;
+    }
+    render(<Search />);
+    const box = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search secrets' });
+    await user.type(box, 'scout');
+    expect(box.value).toBe('scout');
+    await user.keyboard('{Escape}');
+    expect(box.value).toBe('');
+  });
+});
+
+describe('Callout', () => {
+  it.each(['warn', 'bad', 'info'] as const)('a %s callout says its message and offers its action', (tone) => {
+    render(
+      <Callout tone={tone} icon="alert" title="No AI account yet" action={<Button label="Sign in" small />}>
+        Sign in to Claude or Codex.
+      </Callout>,
+    );
+    expect(screen.getByText('No AI account yet')).toBeTruthy();
+    expect(screen.getByText('Sign in to Claude or Codex.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('without a title its children are the message', () => {
+    render(
+      <Callout tone="warn" icon="key">
+        <b>Leafy is not set up yet.</b> Its tokens are missing.
+      </Callout>,
+    );
+    expect(screen.getByText('Leafy is not set up yet.').parentElement?.textContent).toBe(
+      'Leafy is not set up yet. Its tokens are missing.',
+    );
+  });
+});
+
+describe('folding', () => {
+  it('a disclosure can start open and takes a whole summary line as its label', () => {
+    render(
+      <Disclosure
+        defaultOpen
+        label={
+          <span>
+            You → Leafy <i>2:05 PM</i>
+          </span>
+        }
+      >
+        The full message
+      </Disclosure>,
+    );
+    const trigger = screen.getByRole('button', { name: /You → Leafy/ });
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('The full message')).toBeTruthy();
+  });
+
+  it('an expandable keeps its aside outside the trigger', async () => {
+    const user = userEvent.setup();
+    render(
+      <Expandable summary="Case with Sara" aside={<Button label="Archive" small />}>
+        The thread
+      </Expandable>,
+    );
+    const trigger = screen.getByRole('button', { name: /Case with Sara/ });
+    const aside = screen.getByRole('button', { name: 'Archive' });
+    expect(trigger.contains(aside)).toBe(false);
+    await user.click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('The thread')).toBeTruthy();
+  });
+
+  it('a fold opens from its trigger, its panel sitting apart', async () => {
+    const user = userEvent.setup();
+    function Containers() {
+      const [open, setOpen] = useState(false);
+      return (
+        <Fold open={open} onOpenChange={setOpen}>
+          <div>
+            <FoldTrigger>{open ? 'Fold' : 'Containers'}</FoldTrigger>
+          </div>
+          <FoldPanel>web · db</FoldPanel>
+        </Fold>
+      );
+    }
+    render(<Containers />);
+    await user.click(screen.getByRole('button', { name: 'Containers' }));
+    const trigger = screen.getByRole('button', { name: 'Fold' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('web · db')).toBeTruthy();
+  });
+});
+
+describe('page and status pieces', () => {
+  it('a stat with a destination is a link', () => {
+    render(
+      <MemoryRouter>
+        <Tiles>
+          <Stat label="Need you" value="3" to="/approvals" tone="warn" />
+          <Stat label="Agents" value="2" />
+        </Tiles>
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole('link', { name: /Need you/ });
+    expect(link.getAttribute('href')).toBe('/approvals');
+    expect(screen.queryByRole('link', { name: /Agents/ })).toBeNull();
+  });
+
+  it('a hero says its eyebrow over the one heading; a section can lead with a badge and be a landmark', () => {
+    render(
+      <>
+        <Hero
+          profile="scout"
+          avatar={<Badge name="scout" />}
+          eyebrow="Setup · scout"
+          title="Set up scout"
+          sub="Your own agent."
+        />
+        <Section named title="scout" lead={<Badge name="scout" size="xs" />} sub="2 stacks">
+          cells
+        </Section>
+      </>,
+    );
+    expect(screen.getByRole('heading', { level: 1, name: 'Set up scout' })).toBeTruthy();
+    expect(screen.getByText('Setup · scout')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'scout' }).textContent).toContain('cells');
+  });
+
+  it('live motion is decoration only', () => {
+    const { container } = render(
+      <>
+        <Row title="Deploying" live />
+        <LiveLine top />
+        <Blink />
+        <PulseDot tone="ok" />
+      </>,
+    );
+    const marks = container.querySelectorAll('[aria-hidden="true"]');
+    expect(marks).toHaveLength(4);
+    marks.forEach((m) => {
+      expect(m.textContent).toBe('');
+    });
+  });
+
+  it('a count shows its number; keys read as keys', () => {
+    render(
+      <>
+        <Count n={7} />
+        <Kbd>Ctrl K</Kbd>
+      </>,
+    );
+    expect(screen.getByText('7')).toBeTruthy();
+    expect(screen.getByText('Ctrl K').tagName).toBe('KBD');
+  });
+
+  it('faces show at most five, then how many more', () => {
+    const people = ['Ali', 'Sara', 'Heba', 'Omar', 'Lina', 'Nour', 'Zaid'].map((name) => ({ name }));
+    render(<Faces people={people} />);
+    expect(screen.getByText('+2')).toBeTruthy();
+    expect(screen.getByTitle(people.map((p) => p.name).join(', '))).toBeTruthy();
   });
 });

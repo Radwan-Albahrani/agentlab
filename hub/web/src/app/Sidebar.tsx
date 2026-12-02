@@ -6,13 +6,13 @@ import { useNow } from '../lib/useNow';
 import { hueTheme } from '../theme/hues';
 import { agent, colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from '../ui/Icon';
+import { Blink, PulseDot } from '../ui/motion';
 import { Badge, Count, Dot } from '../ui/status';
+import { Kbd } from '../ui/text';
 import { isActive, type Menu, type MenuItem } from './menu';
 import { openPalette } from './Palette';
 import { ThemeToggle } from './ThemeToggle';
 import { Pressable } from '../ui/Button';
-
-const blink = stylex.keyframes({ '50%': { opacity: 0.2 } });
 
 const styles = stylex.create({
   side: {
@@ -105,15 +105,6 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: space.sm,
   },
-  liveDot: {
-    width: 7,
-    height: 7,
-    backgroundColor: colors.ok,
-    animationName: blink,
-    animationDuration: '2s',
-    animationIterationCount: 'infinite',
-  },
-  lostDot: { backgroundColor: colors.warn, animationName: 'none' },
   search: {
     display: 'flex',
     alignItems: 'center',
@@ -134,18 +125,7 @@ const styles = stylex.create({
     transitionDuration: '120ms',
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
   },
-  kbd: {
-    marginInlineStart: 'auto',
-    fontFamily: font.mono,
-    fontSize: text.xxs,
-    paddingBlock: 1,
-    paddingInline: space.xs,
-    borderRadius: radius.xs,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line2,
-    backgroundColor: colors.panel,
-  },
+  kbdEnd: { marginInlineStart: 'auto', display: 'flex' },
   // running: a steel count beside a blinking block; waiting on you: an amber count
   busy: {
     display: 'inline-flex',
@@ -155,26 +135,18 @@ const styles = stylex.create({
     fontSize: text.xs,
     color: colors.info,
   },
-  block: {
-    width: 6,
-    height: 10,
-    backgroundColor: colors.info,
-    animationName: blink,
-    animationDuration: '1s',
-    animationIterationCount: 'infinite',
-  },
 });
 
 type Activity = Partial<Record<string, { running: number; waiting: number }>>;
 
-/** Whether the page still hears from the hub: a blinking block, or a warning once answers stop. */
+/** Whether the page still hears from the hub: a breathing light, or a steady warning once answers stop. */
 function Live() {
   const { isError, dataUpdatedAt } = useNav();
   const now = useNow(10_000);
   const lost = isError || (dataUpdatedAt > 0 && now * 1000 - dataUpdatedAt > 60_000);
   return (
     <output {...stylex.props(styles.foot)}>
-      <i {...stylex.props(styles.liveDot, lost && styles.lostDot)} />
+      <PulseDot tone={lost ? 'warn' : 'ok'} steady={lost} />
       <span>{lost ? 'Reconnecting…' : 'Live'}</span>
     </output>
   );
@@ -203,7 +175,7 @@ function Trailing({ item, live }: { item: MenuItem; live?: { running: number; wa
     return (
       <span {...stylex.props(styles.end)} title={`${live.running} running`}>
         <span {...stylex.props(styles.busy)}>
-          <i {...stylex.props(styles.block)} />
+          <Blink />
           {live.running}
         </span>
       </span>
@@ -272,7 +244,9 @@ export function Sidebar({ menu, onLogo }: { menu: Menu; onLogo: (e: MouseEvent) 
       <Pressable look={styles.search} onClick={openPalette}>
         <Icon name="search" size={15} />
         Search
-        <kbd {...stylex.props(styles.kbd)}>Ctrl K</kbd>
+        <span {...stylex.props(styles.kbdEnd)}>
+          <Kbd>Ctrl K</Kbd>
+        </span>
       </Pressable>
       <nav {...stylex.props(styles.nav)} aria-label="Main">
         <Group items={menu.main} activity={activity} />

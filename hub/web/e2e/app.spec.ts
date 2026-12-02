@@ -45,7 +45,8 @@ test('every screen loads without errors', async ({ page }, info) => {
   for (const path of SCREENS) {
     await page.goto(path);
     await settled(page);
-    await expect(page.locator('h1').first(), path).toBeVisible();
+    await expect(page.locator('h1'), path).toHaveCount(1); // one page heading, from ui/page (or the companion's card)
+    await expect(page.locator('h1'), path).toBeVisible();
     await expect(page.getByText("There's nothing here"), path).toHaveCount(0);
     if (shots) await page.screenshot({ path: shotName(info, path), fullPage: true });
   }

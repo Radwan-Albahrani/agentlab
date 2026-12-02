@@ -7,9 +7,10 @@ import { filterSecrets } from '../../lib/secretFilter';
 import { ago, plural } from '../../lib/format';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
+import { Card, DomainHead } from '../../ui/Card';
 import { FeedSection } from '../../ui/Feed';
 import { Icon } from '../../ui/Icon';
-import { HScroll, StatGrid } from '../../ui/layout';
+import { HScroll, Tiles } from '../../ui/layout';
 import { Appear } from '../../ui/motion';
 import { PageHead, Stat } from '../../ui/page';
 import { Table, Th } from '../../ui/Table';
@@ -21,26 +22,6 @@ import { useSecretFilter } from './useSecretFilter';
 import { VersionsDialog } from './VersionsDialog';
 
 const styles = stylex.create({
-  vault: {
-    overflow: 'hidden',
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line,
-    backgroundColor: colors.panel,
-    minWidth: 0,
-  },
-  vaultHead: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.sm,
-    paddingBlock: space.md,
-    paddingInline: space.xxl,
-    backgroundColor: colors.raised,
-    borderBottomWidth: 1,
-    borderBottomStyle: 'solid',
-    borderBottomColor: colors.line,
-  },
   vaultIcon: { display: 'flex', color: colors.faint },
   vaultTitle: {
     margin: 0,
@@ -133,7 +114,7 @@ function SecretsView({ d }: { d: Data }) {
           />
         }
       />
-      <StatGrid>
+      <Tiles>
         <Stat label="Secrets" value={d.items.length} sub={latest ? `last changed ${ago(latest.modified)}` : undefined} />
         <Stat label="Restart a service" value={count(d.items, 'restart')} sub="on change" />
         <Stat label="Copied into agents" value={count(d.items, 'copy')} sub="on change" />
@@ -143,51 +124,53 @@ function SecretsView({ d }: { d: Data }) {
           sub={unmapped ? 'applied nowhere yet' : 'every file is used'}
           tone={unmapped ? 'warn' : 'ok'}
         />
-      </StatGrid>
+      </Tiles>
       <SecretFilters items={d.items} filter={filter} onChange={setFilter} />
       {shown.length ? (
         groups(shown, d.items).map(([group, items, total], n) => (
           <Appear key={group} i={n}>
-            <section {...stylex.props(styles.vault)} aria-label={group || 'Cluster secrets'}>
-              <div {...stylex.props(styles.vaultHead)}>
-                <span {...stylex.props(styles.vaultIcon)}>
-                  <Icon name={group ? 'bot' : 'key'} size={14} />
-                </span>
-                <h2 {...stylex.props(styles.vaultTitle)}>{group || 'Cluster secrets'}</h2>
-                <span {...stylex.props(styles.vaultCount)}>
-                  {items.length === total ? plural(total, 'file') : `${items.length} of ${plural(total, 'file')}`}
-                </span>
-              </div>
-              <HScroll>
-                <Table
-                  head={
-                    <>
-                      <Th>Secret</Th>
-                      <Th wide>Used by · on change</Th>
-                      <Th wide fit>
-                        Updated
-                      </Th>
-                      <Th fit />
-                    </>
-                  }
-                >
-                  {items.map((s) => (
-                    <SecretRow
-                      key={s.name}
-                      s={s}
-                      onView={() => {
-                        setOpened({ mode: 'view', name: s.name });
-                      }}
-                      onEdit={() => {
-                        setOpened({ mode: 'edit', name: s.name });
-                      }}
-                      onHistory={() => {
-                        setHistory(s.name);
-                      }}
-                    />
-                  ))}
-                </Table>
-              </HScroll>
+            <section aria-label={group || 'Cluster secrets'}>
+              <Card>
+                <DomainHead>
+                  <span {...stylex.props(styles.vaultIcon)}>
+                    <Icon name={group ? 'bot' : 'key'} size={14} />
+                  </span>
+                  <h2 {...stylex.props(styles.vaultTitle)}>{group || 'Cluster secrets'}</h2>
+                  <span {...stylex.props(styles.vaultCount)}>
+                    {items.length === total ? plural(total, 'file') : `${items.length} of ${plural(total, 'file')}`}
+                  </span>
+                </DomainHead>
+                <HScroll>
+                  <Table
+                    head={
+                      <>
+                        <Th>Secret</Th>
+                        <Th wide>Used by · on change</Th>
+                        <Th wide fit>
+                          Updated
+                        </Th>
+                        <Th fit />
+                      </>
+                    }
+                  >
+                    {items.map((s) => (
+                      <SecretRow
+                        key={s.name}
+                        s={s}
+                        onView={() => {
+                          setOpened({ mode: 'view', name: s.name });
+                        }}
+                        onEdit={() => {
+                          setOpened({ mode: 'edit', name: s.name });
+                        }}
+                        onHistory={() => {
+                          setHistory(s.name);
+                        }}
+                      />
+                    ))}
+                  </Table>
+                </HScroll>
+              </Card>
             </section>
           </Appear>
         ))

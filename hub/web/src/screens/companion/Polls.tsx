@@ -14,8 +14,7 @@ import { Spacer } from '../../ui/layout';
 import { Appear } from '../../ui/motion';
 import { Section } from '../../ui/page';
 import { IconBox } from '../../ui/Row';
-import { Pill, Tag } from '../../ui/status';
-import { Faces } from './parts';
+import { Faces, Pill, Tag } from '../../ui/status';
 import { useChatApp } from './chatApp';
 
 const styles = stylex.create({
@@ -32,7 +31,7 @@ const styles = stylex.create({
     backgroundColor: colors.panel,
     minWidth: 0,
   },
-  cardOpen: { borderColor: `color-mix(in srgb, ${colors.info} 45%, ${colors.line})` },
+  cardOpen: { borderColor: colors.infoLine },
   head: { display: 'flex', alignItems: 'flex-start', gap: space.lg, flexWrap: 'wrap' },
   headText: { flexGrow: 1, flexShrink: 1, flexBasis: 260, minWidth: 0 },
   question: {

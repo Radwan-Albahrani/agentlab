@@ -146,32 +146,6 @@ export function ConfirmDialog({ text, onAnswer }: { text: string | null; onAnswe
   );
 }
 
-/** A bare modal layer (focus trap, Esc, outside click) for popups styled by their caller. */
-export function Overlay({
-  open,
-  onOpenChange,
-  label,
-  backdrop,
-  popup,
-  children,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  label: string;
-  backdrop: stylex.StyleXStyles;
-  popup: stylex.StyleXStyles;
-  children: ReactNode;
-}) {
-  return (
-    <Root open={open} onOpenChange={onOpenChange}>
-      <DialogBackdrop {...stylex.props(backdrop)} />
-      <DialogContent {...stylex.props(popup)} aria-label={label}>
-        {children}
-      </DialogContent>
-    </Root>
-  );
-}
-
 /** A modal sheet from the bottom edge (focus trap, Esc, outside press, swipe down): the phone menu. */
 export function Sheet({
   open,

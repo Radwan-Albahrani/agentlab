@@ -10,12 +10,12 @@ import { useAct } from '../../api/useAct';
 import { SubmitField } from '../../ui/inputs';
 import { Empty, Section } from '../../ui/page';
 import { IconBox, List, Row } from '../../ui/Row';
-import { Appear } from '../../ui/motion';
+import { Appear, LiveLine } from '../../ui/motion';
 import { Pill } from '../../ui/status';
-import { Note } from '../../ui/text';
+import { Mono, Note } from '../../ui/text';
 import { When } from '../../ui/When';
 import { CHAT_APPS } from '../../lib/companion';
-import { LiveLine, Mono } from './parts';
+import { thousands } from '../../lib/format';
 
 const styles = stylex.create({
   open: { backgroundColor: colors.raised },
@@ -231,7 +231,7 @@ export function CompanionLogs({ name }: { name: string }) {
           <div {...stylex.props(styles.bar)}>
             <i {...stylex.props(styles.dot)} />
             <span {...stylex.props(styles.file)}>Live log</span>
-            <span {...stylex.props(styles.count)}>{lines.length.toLocaleString()} lines</span>
+            <span {...stylex.props(styles.count)}>{thousands(lines.length)} lines</span>
             <LiveLine />
           </div>
           <pre

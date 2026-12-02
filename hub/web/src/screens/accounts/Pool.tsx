@@ -5,9 +5,10 @@ import { useNow } from '../../lib/useNow';
 import { colors, font, media, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { MoreMenu } from '../../ui/Menu';
+import { LiveLine } from '../../ui/motion';
 import { Meter, Pill } from '../../ui/status';
 import { Note } from '../../ui/text';
-import { BrandMark, LiveEdge } from './flow';
+import { BrandMark } from './flow';
 import { SignInSteps } from './SignIn';
 import { useAccountAct } from './useAccountAct';
 
@@ -164,7 +165,7 @@ export function PoolSection({ agent, pool, keys }: { agent: string; pool: Accoun
         ))}
         {signing ? (
           <article {...stylex.props(styles.card, styles.wide)} aria-label={`Add a ${signing.name} account`}>
-            <LiveEdge />
+            <LiveLine top />
             <div {...stylex.props(styles.nameLine)}>
               <BrandMark name={signing.key.replace('pool-', '')} label={signing.name} size="md" />
               <span {...stylex.props(styles.name)}>{`Add a ${signing.name} account`}</span>

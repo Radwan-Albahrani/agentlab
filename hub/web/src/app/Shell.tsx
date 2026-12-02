@@ -3,7 +3,8 @@ import type { ReactNode } from 'react';
 import { useLocation } from 'react-router';
 import { useNav } from '../api/queries';
 import { setAgentColors } from '../theme/hues';
-import { media, motion, space } from '../theme/tokens.stylex';
+import { media, space } from '../theme/tokens.stylex';
+import { Appear } from '../ui/motion';
 import { Loading } from '../ui/page';
 import { buildMenu } from './menu';
 import { Palette } from './Palette';
@@ -11,8 +12,6 @@ import { PhoneNav } from './PhoneNav';
 import { Sidebar } from './Sidebar';
 import { StatusLine } from './StatusLine';
 import { usePresentingSwitch } from './usePresentingSwitch';
-
-const enter = stylex.keyframes({ from: { opacity: 0, transform: 'translateY(3px)' } });
 
 const styles = stylex.create({
   app: { display: 'grid', gridTemplateColumns: { default: '236px minmax(0, 1fr)', [media.nav]: '1fr' }, minHeight: '100vh' },
@@ -27,15 +26,12 @@ const styles = stylex.create({
       [media.nav]: `max(${space.xxl}, env(safe-area-inset-left))`,
     },
   },
-  // keyed by the page: each page change eases in
+  // keyed by the page (Appear): each page change eases in
   inner: {
     maxWidth: 1280,
     marginInline: 'auto',
     display: 'grid',
     gap: space.huge,
-    animationName: enter,
-    animationDuration: '180ms',
-    animationTimingFunction: motion.settle,
   },
 });
 
@@ -53,9 +49,9 @@ export function Shell({ children }: { children: ReactNode }) {
         <StatusLine />
         <main {...stylex.props(styles.main)}>
           {/* pages wait for the menu: it carries the agents' colours, which pages read as they render */}
-          <div key={pathname} {...stylex.props(styles.inner)}>
-            {nav ? children : <Loading />}
-          </div>
+          <Appear key={pathname}>
+            <div {...stylex.props(styles.inner)}>{nav ? children : <Loading />}</div>
+          </Appear>
         </main>
       </div>
       <Palette menu={menu} />

@@ -7,9 +7,10 @@ import { Button } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
 import { SubmitField } from '../../ui/inputs';
 import { Inline } from '../../ui/layout';
+import { LiveLine } from '../../ui/motion';
 import { Pill } from '../../ui/status';
 import { Note } from '../../ui/text';
-import { BrandMark, DeviceCode, FlowBox, FlowEnd, LiveEdge, OpenSignInStep, Result, Step, Steps, Terminal } from './flow';
+import { BrandMark, DeviceCode, FlowBox, FlowEnd, OpenSignInStep, Result, Step, Steps, Terminal } from './flow';
 import { useAccountAct } from './useAccountAct';
 
 type Keys = AccountsPage['keys'];
@@ -66,7 +67,7 @@ const styles = stylex.create({
     borderRadius: radius.xs,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: `color-mix(in srgb, ${colors.ok} 30%, transparent)`,
+    borderColor: colors.okLine,
     color: colors.ok,
     backgroundColor: colors.okSoft,
   },
@@ -132,7 +133,7 @@ export function SignIn({ agent, f, keys, next }: { agent: string; f: Flow; keys:
   }
   return (
     <article {...stylex.props(styles.card, f.active && styles.active)} aria-label={f.name}>
-      {f.active && <LiveEdge />}
+      {f.active && <LiveLine top />}
       <div {...stylex.props(styles.head)}>
         <BrandMark name={f.key} label={f.name} size="lg" />
         <div {...stylex.props(styles.who)}>

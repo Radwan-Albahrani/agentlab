@@ -5,8 +5,7 @@ import { FILTERS } from '../lib/pulls';
 import { hueTheme } from '../theme/hues';
 import { agent, colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from '../ui/Icon';
-
-const blink = stylex.keyframes({ '50%': { opacity: 0.25 } });
+import { Blink } from '../ui/motion';
 
 const styles = stylex.create({
   panel: {
@@ -38,14 +37,6 @@ const styles = stylex.create({
   batch: { display: 'grid', gap: space.xs },
   batchLine: { display: 'flex', alignItems: 'center', gap: space.sm, flexWrap: 'wrap', fontSize: text.md, minWidth: 0 },
   now: { color: colors.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: '1' },
-  block: {
-    width: 5,
-    height: 12,
-    backgroundColor: colors.info,
-    animationName: blink,
-    animationDuration: '1s',
-    animationIterationCount: 'infinite',
-  },
   track: { height: 3, borderRadius: radius.xs, backgroundColor: colors.sunk, overflow: 'hidden' },
   fill: (pct: number) => ({
     display: 'block',
@@ -105,7 +96,7 @@ function Item({ r }: { r: ReviewSummary }) {
       {b && (
         <div {...stylex.props(styles.batch)}>
           <div {...stylex.props(styles.batchLine)}>
-            {b.done < b.of && <i {...stylex.props(styles.block)} />}
+            {b.done < b.of && <Blink />}
             <span>
               {b.done < b.of ? 'Reviewing' : 'Reviewed'} <span {...stylex.props(styles.num)}>{b.of}</span> ·{' '}
               <span {...stylex.props(styles.num)}>{b.done}</span> done

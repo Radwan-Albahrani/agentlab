@@ -8,7 +8,7 @@ import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { ActButton } from '../../ui/actions';
 import { Button } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
-import { StatGrid } from '../../ui/layout';
+import { Tiles } from '../../ui/layout';
 import { Appear } from '../../ui/motion';
 import { EmptyCard, PageHead, Section, Stat } from '../../ui/page';
 import { Ring } from '../../ui/Ring';
@@ -34,7 +34,7 @@ const styles = stylex.create({
     borderRadius: radius.xl,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: `color-mix(in srgb, ${colors.warn} 55%, ${colors.line})`,
+    borderColor: colors.warnLine,
     backgroundColor: colors.warnSoft,
   },
   warnIcon: { display: 'flex', flexShrink: 0, color: colors.warn },
@@ -136,7 +136,7 @@ function ManageView({ d }: { d: Data }) {
           </div>
         </div>
       )}
-      <StatGrid>
+      <Tiles>
         <Stat
           label="Agents running"
           value={up}
@@ -155,7 +155,7 @@ function ManageView({ d }: { d: Data }) {
           tone={active.length ? 'info' : 'idle'}
           sub={active.length ? `${plural(active.length, 'change')} in progress` : 'nothing running'}
         />
-      </StatGrid>
+      </Tiles>
       <ActiveJobs jobs={d.jobs} />
       <Section title="Agents" icon="agents" sub={`${plural(d.agents.length, 'agent')} on this server.`}>
         <div {...stylex.props(styles.tiles)}>

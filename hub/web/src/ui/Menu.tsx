@@ -70,7 +70,7 @@ const styles = stylex.create({
   tick: { width: 16, display: 'inline-flex', color: colors.accent },
 });
 
-export interface MenuEntry {
+interface MenuEntry {
   label: string;
   icon?: string;
   hint?: string;

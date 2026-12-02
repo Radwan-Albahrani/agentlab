@@ -5,10 +5,10 @@ import { useNow } from '../../lib/useNow';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { Button, Pressable } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
+import { Tile, Tiles } from '../../ui/layout';
 import { MoreMenu } from '../../ui/Menu';
+import { LiveLine } from '../../ui/motion';
 import { Badge, Meter, Pill } from '../../ui/status';
-
-const run = stylex.keyframes({ to: { backgroundPosition: '20px 0' } });
 
 const styles = stylex.create({
   tile: {
@@ -25,8 +25,8 @@ const styles = stylex.create({
     transitionDuration: '140ms',
   },
   // a whole border in the tone, never a stripe down one edge
-  busy: { borderColor: { default: `color-mix(in srgb, ${colors.info} 45%, ${colors.line})`, ':hover': colors.info } },
-  down: { borderColor: { default: `color-mix(in srgb, ${colors.bad} 50%, ${colors.line})`, ':hover': colors.bad } },
+  busy: { borderColor: { default: colors.infoLine, ':hover': colors.info } },
+  down: { borderColor: { default: colors.badLine, ':hover': colors.bad } },
   head: {
     display: 'flex',
     alignItems: 'center',
@@ -50,20 +50,7 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
   },
   body: { display: 'grid', gap: space.lg, paddingBlock: space.lg, paddingInline: space.xxl },
-  // a hairline number strip
-  stats: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-    gap: 1,
-    backgroundColor: colors.line,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line,
-    borderRadius: radius.md,
-    overflow: 'hidden',
-  },
   stat: {
-    backgroundColor: colors.panel,
     paddingBlock: space.sm,
     paddingInline: space.md,
     display: 'grid',
@@ -108,7 +95,7 @@ const styles = stylex.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: `color-mix(in srgb, ${colors.info} 30%, transparent)`,
+    borderColor: colors.infoLine,
     fontSize: text.md,
     fontWeight: 500,
     color: colors.info,
@@ -117,19 +104,6 @@ const styles = stylex.create({
   },
   jobTitle: { flex: '1', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   jobTime: { fontFamily: font.mono, fontVariantNumeric: 'tabular-nums', fontSize: text.xs },
-  // the running dashed line: work in progress
-  jobBar: {
-    position: 'absolute',
-    insetInline: 0,
-    bottom: 0,
-    height: 1,
-    backgroundImage: `repeating-linear-gradient(90deg, ${colors.info} 0 6px, transparent 6px 10px)`,
-    backgroundSize: '20px 1px',
-    animationName: run,
-    animationDuration: '1s',
-    animationTimingFunction: 'linear',
-    animationIterationCount: 'infinite',
-  },
   foot: {
     display: 'flex',
     alignItems: 'center',
@@ -190,14 +164,16 @@ export function size(v: string): [string, string] {
 
 function Stat({ label, value, unit, custom }: { label: string; value: string; unit?: string; custom?: boolean }) {
   return (
-    <div {...stylex.props(styles.stat)}>
-      <span {...stylex.props(styles.label)}>{label}</span>
-      <span {...stylex.props(styles.value)}>
-        {value}
-        {unit && <span {...stylex.props(styles.unit)}>{unit}</span>}
-      </span>
-      <span {...stylex.props(styles.custom)}>{custom ? 'custom' : ''}</span>
-    </div>
+    <Tile>
+      <div {...stylex.props(styles.stat)}>
+        <span {...stylex.props(styles.label)}>{label}</span>
+        <span {...stylex.props(styles.value)}>
+          {value}
+          {unit && <span {...stylex.props(styles.unit)}>{unit}</span>}
+        </span>
+        <span {...stylex.props(styles.custom)}>{custom ? 'custom' : ''}</span>
+      </div>
+    </Tile>
   );
 }
 
@@ -219,7 +195,7 @@ function JobStrip({ job }: { job: Job }) {
       <Icon name={running ? 'refresh' : 'clock'} size={14} />
       <span {...stylex.props(styles.jobTitle)}>{job.title}</span>
       <span {...stylex.props(styles.jobTime)}>{running ? elapsed(now - (job.started ?? now)) : 'queued'}</span>
-      {running && <span {...stylex.props(styles.jobBar)} />}
+      {running && <LiveLine />}
     </div>
   );
 }
@@ -252,11 +228,11 @@ export function AgentTile({
         {STATE[a.state]}
       </div>
       <div {...stylex.props(styles.body)}>
-        <div {...stylex.props(styles.stats)}>
+        <Tiles cols={3}>
           <Stat label="Memory" value={mem} unit={memUnit} custom={a.customMemory} />
           <Stat label="CPUs" value={String(a.cpus)} custom={a.customCpus} />
           <Stat label="Files" value={files} unit={a.used ? 'GB' : undefined} />
-        </div>
+        </Tiles>
         {a.disk && a.disk.size > 0 && (
           <div {...stylex.props(styles.disk)}>
             <Meter pct={pct(a.disk.used, a.disk.size)} />

@@ -17,12 +17,13 @@ import {
 import { useCanSee } from '../app/useCanSee';
 import { plural } from '../lib/format';
 import { hueTheme } from '../theme/hues';
-import { colors, font, media, motion, radius, space, text } from '../theme/tokens.stylex';
+import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { LinkButton } from '../ui/Button';
 import { Fold, FoldPanel, FoldTrigger } from '../ui/controls';
 import { Icon } from '../ui/Icon';
+import { Tile, Tiles } from '../ui/layout';
 import { Appear } from '../ui/motion';
-import { PageHead, Stat } from '../ui/page';
+import { PageHead, Section, Stat } from '../ui/page';
 import { Badge } from '../ui/status';
 
 const styles = stylex.create({
@@ -56,17 +57,18 @@ const styles = stylex.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: `color-mix(in srgb, ${colors.ok} 35%, ${colors.line})`,
+    borderColor: colors.okLine,
     color: colors.ok,
     backgroundColor: colors.okSoft,
   },
   markBad: {
-    borderColor: `color-mix(in srgb, ${colors.bad} 40%, ${colors.line})`,
+    borderColor: colors.badLine,
     color: colors.bad,
     backgroundColor: colors.badSoft,
   },
   headline: { margin: 0, fontFamily: font.display, fontSize: text.xl, fontWeight: 600, lineHeight: 1.2 },
   sentence: { margin: 0, color: colors.muted, fontSize: text.md },
+  // the Stats ring themselves into the gaps, so the map beside them needs no line of its own
   strip: {
     display: 'grid',
     gridTemplateColumns: {
@@ -74,7 +76,6 @@ const styles = stylex.create({
       [media.narrow]: 'repeat(3, minmax(0, 1fr))',
     },
     gap: 1,
-    backgroundColor: colors.line,
   },
   // small multiples: a group of squares per stack, one square per container
   map: {
@@ -113,7 +114,7 @@ const styles = stylex.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: `color-mix(in srgb, ${colors.bad} 55%, ${colors.line})`,
+    borderColor: colors.badLine,
     backgroundColor: colors.panel,
   },
   incidentHead: {
@@ -130,7 +131,7 @@ const styles = stylex.create({
   incidentStack: {
     borderTopWidth: 1,
     borderTopStyle: 'solid',
-    borderTopColor: `color-mix(in srgb, ${colors.bad} 25%, ${colors.line})`,
+    borderTopColor: colors.badLine,
   },
   incidentWho: {
     display: 'flex',
@@ -142,32 +143,7 @@ const styles = stylex.create({
     paddingInline: space.xxl,
   },
   incidentCount: { fontFamily: font.mono, fontSize: text.xs, color: colors.bad, fontVariantNumeric: 'tabular-nums' },
-  // a domain: a mono label on a hairline rule, its stacks as cells of one grid under it
-  group: { display: 'grid', gap: space.lg, minWidth: 0 },
-  groupHead: { display: 'flex', alignItems: 'center', gap: space.md, flexWrap: 'wrap', minHeight: 30 },
-  groupIcon: { display: 'flex', color: colors.faint },
-  groupName: {
-    margin: 0,
-    fontSize: text.xs,
-    fontWeight: 600,
-  },
-  groupSub: { fontSize: text.sm, color: colors.faint },
-  groupRule: { flex: '1', minWidth: space.xxl, height: 1, backgroundColor: colors.line },
-  // every cell rings itself with a hairline into the 1px gap, so neighbours share one line and empty slots stay clear
-  tiles: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 272px), 1fr))',
-    gap: 1,
-    padding: 1,
-  },
-  tile: {
-    display: 'flex',
-    flexDirection: 'column',
-    minWidth: 0,
-    backgroundColor: colors.panel,
-    boxShadow: `0 0 0 1px ${colors.line}`,
-  },
-  tileOpen: { gridColumnStart: 1, gridColumnEnd: -1 },
+  tile: { display: 'flex', flexDirection: 'column', minWidth: 0 },
   tileTop: {
     flex: '1',
     display: 'flex',
@@ -219,34 +195,6 @@ const styles = stylex.create({
     backgroundColor: colors.sunk,
   },
   chipDot: { width: 6, height: 6, backgroundColor: colors.ok },
-  toggle: {
-    appearance: 'none',
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.xxs,
-    paddingBlock: space.xxs,
-    paddingInline: space.sm,
-    borderWidth: 0,
-    borderRadius: radius.sm,
-    backgroundColor: { default: 'transparent', ':hover': colors.hover },
-    color: { default: colors.muted, ':hover': colors.fg },
-    fontSize: text.sm,
-    fontWeight: 500,
-    cursor: 'pointer',
-    transitionProperty: 'background-color, color',
-    transitionDuration: '120ms',
-    opacity: { default: 1, ':active': 0.85 },
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
-    outlineOffset: 2,
-  },
-  caret: {
-    display: 'flex',
-    transitionProperty: 'transform',
-    transitionDuration: '160ms',
-    transitionTimingFunction: motion.settle,
-  },
-  caretOpen: { transform: 'rotate(180deg)' },
-  detail: { borderTopWidth: 1, borderTopStyle: 'solid', borderTopColor: colors.line },
 });
 
 export function Services() {
@@ -297,7 +245,7 @@ function ServicesView({ d }: { d: Data }) {
                 right={<LinkButton label="Open" icon="arrow" variant="quiet" small to={`/agents/${x.profile}`} />}
               >
                 {up.map((s) => (
-                  <Tile key={s.id} stack={s} />
+                  <StackTile key={s.id} stack={s} />
                 ))}
               </Group>
             );
@@ -305,7 +253,7 @@ function ServicesView({ d }: { d: Data }) {
           {otherUp.length > 0 && (
             <Group title="Infrastructure" sub="the hub, its gateway and any other stacks on the server">
               {otherUp.map((s) => (
-                <Tile key={s.id} stack={s} />
+                <StackTile key={s.id} stack={s} />
               ))}
             </Group>
           )}
@@ -406,84 +354,77 @@ function Group({
   children: ReactNode;
 }) {
   return (
-    <section {...stylex.props(styles.group)} aria-label={title}>
-      <div {...stylex.props(styles.groupHead)}>
-        {profile ? (
-          <Badge name={profile} size="xs" />
-        ) : (
-          <span {...stylex.props(styles.groupIcon)}>
-            <Icon name="layers" size={14} />
-          </span>
-        )}
-        <h2 {...stylex.props(styles.groupName)}>{title}</h2>
-        <span {...stylex.props(styles.groupSub)}>{sub}</span>
-        <span {...stylex.props(styles.groupRule)} />
-        {right}
-      </div>
-      <div {...stylex.props(styles.tiles)}>{children}</div>
-    </section>
+    <Section
+      named
+      title={title}
+      sub={sub}
+      right={right}
+      icon="layers"
+      lead={profile ? <Badge name={profile} size="xs" /> : undefined}
+    >
+      <Tiles list min={272}>
+        {children}
+      </Tiles>
+    </Section>
   );
 }
 
 /** A healthy stack, compact: one container shows its actions; several fold out into rows. */
-function Tile({ stack: s }: { stack: Stack }) {
+function StackTile({ stack: s }: { stack: Stack }) {
   const [open, setOpen] = useState(false);
   const only = s.containers.length === 1 ? s.containers[0] : undefined;
   const status = only ? readStatus(only) : null;
   return (
-    <div {...stylex.props(hueTheme(s.profile), styles.tile, open && styles.tileOpen)}>
-      <div {...stylex.props(styles.tileTop)}>
-        <StackLead stack={s} />
-        <div {...stylex.props(styles.tileText)}>
-          <div {...stylex.props(styles.tileName)}>
-            <StackName stack={s} />
+    <Tile span={open}>
+      <div {...stylex.props(hueTheme(s.profile), styles.tile)}>
+        <div {...stylex.props(styles.tileTop)}>
+          <StackLead stack={s} />
+          <div {...stylex.props(styles.tileText)}>
+            <div {...stylex.props(styles.tileName)}>
+              <StackName stack={s} />
+            </div>
+            <div {...stylex.props(styles.tileSub)}>
+              {only && status ? (
+                <>
+                  {status.uptime}
+                  <HealthTag c={only} />
+                </>
+              ) : (
+                `${plural(s.containers.length, 'container')} · all healthy`
+              )}
+            </div>
           </div>
-          <div {...stylex.props(styles.tileSub)}>
-            {only && status ? (
-              <>
-                {status.uptime}
-                <HealthTag c={only} />
-              </>
-            ) : (
-              `${plural(s.containers.length, 'container')} · all healthy`
-            )}
-          </div>
+          <i {...stylex.props(styles.beacon)} title="Healthy" />
         </div>
-        <i {...stylex.props(styles.beacon)} title="Healthy" />
-      </div>
-      {only ? (
-        <div {...stylex.props(styles.tileFoot)}>
-          <ContainerActions stack={s} c={only} />
-          <span {...stylex.props(styles.spacer)} />
-          <ConfigLink stack={s} iconOnly />
-        </div>
-      ) : (
-        <Fold open={open} onOpenChange={setOpen}>
+        {only ? (
           <div {...stylex.props(styles.tileFoot)}>
-            {!open && (
-              <span {...stylex.props(styles.chips)}>
-                {s.containers.map((c) => (
-                  <span key={c.name} {...stylex.props(styles.chip)}>
-                    <i {...stylex.props(styles.chipDot)} />
-                    {c.service}
-                  </span>
-                ))}
-              </span>
-            )}
+            <ContainerActions stack={s} c={only} />
             <span {...stylex.props(styles.spacer)} />
             <ConfigLink stack={s} iconOnly />
-            <FoldTrigger look={styles.toggle}>
-              {open ? 'Fold' : 'Containers'}
-              <span {...stylex.props(styles.caret, open && styles.caretOpen)}>
-                <Icon name="chevron" size={15} />
-              </span>
-            </FoldTrigger>
           </div>
-          <FoldPanel look={styles.detail}>
-            <ContainerRows stack={s} />
-          </FoldPanel>
-        </Fold>
-      )}
-    </div>
+        ) : (
+          <Fold open={open} onOpenChange={setOpen}>
+            <div {...stylex.props(styles.tileFoot)}>
+              {!open && (
+                <span {...stylex.props(styles.chips)}>
+                  {s.containers.map((c) => (
+                    <span key={c.name} {...stylex.props(styles.chip)}>
+                      <i {...stylex.props(styles.chipDot)} />
+                      {c.service}
+                    </span>
+                  ))}
+                </span>
+              )}
+              <span {...stylex.props(styles.spacer)} />
+              <ConfigLink stack={s} iconOnly />
+              <FoldTrigger>{open ? 'Fold' : 'Containers'}</FoldTrigger>
+            </div>
+            <FoldPanel>
+              <ContainerRows stack={s} />
+            </FoldPanel>
+          </Fold>
+        )}
+      </div>
+    </Tile>
   );
 }

@@ -3,9 +3,8 @@ import type { ReactNode } from 'react';
 import { hueTheme } from '../theme/hues';
 import { colors, media, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
+import { LiveLine } from './motion';
 import type { Tone } from './status';
-
-const run = stylex.keyframes({ to: { backgroundPosition: '20px 0' } });
 
 const styles = stylex.create({
   // every row draws its own top hairline (wrappers like Appear break :first-child); the list hides the first one
@@ -33,19 +32,6 @@ const styles = stylex.create({
   info: {},
   // a companion under its agent: indented on a neutral structural hairline
   nested: { marginInlineStart: space.huge, borderLeftWidth: 1, borderLeftStyle: 'solid', borderLeftColor: colors.line },
-  // a dashed line running along the bottom edge: work in progress
-  liveBar: {
-    position: 'absolute',
-    insetInline: 0,
-    bottom: -1,
-    height: 1,
-    backgroundImage: `repeating-linear-gradient(90deg, ${colors.info} 0 6px, transparent 6px 10px)`,
-    backgroundSize: '20px 1px',
-    animationName: run,
-    animationDuration: '1s',
-    animationTimingFunction: 'linear',
-    animationIterationCount: 'infinite',
-  },
   grow: { flex: '1', minWidth: 0 },
   title: { fontWeight: 500, overflowWrap: 'anywhere' },
   detail: { color: colors.muted, fontSize: text.md, overflowWrap: 'anywhere' },
@@ -117,7 +103,7 @@ export function Row({ icon, tone, lead, title, detail, meta, actions, accent, ne
       </div>
       {meta && <div {...stylex.props(styles.meta)}>{meta}</div>}
       {actions && <div {...stylex.props(styles.actions)}>{actions}</div>}
-      {live && <span {...stylex.props(styles.liveBar)} />}
+      {live && <LiveLine />}
     </div>
   );
 }

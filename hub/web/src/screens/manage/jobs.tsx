@@ -7,13 +7,10 @@ import { useNow } from '../../lib/useNow';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
-import { Appear } from '../../ui/motion';
+import { Appear, Blink, LiveLine, PulseDot } from '../../ui/motion';
 import { Section } from '../../ui/page';
 import { Badge, Pill } from '../../ui/status';
 import { When } from '../../ui/When';
-
-const run = stylex.keyframes({ to: { backgroundPosition: '20px 0' } });
-const blink = stylex.keyframes({ '50%': { opacity: 0.2 } });
 
 const styles = stylex.create({
   live: {
@@ -22,7 +19,7 @@ const styles = stylex.create({
     borderRadius: radius.xl,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: `color-mix(in srgb, ${colors.info} 45%, ${colors.line})`,
+    borderColor: colors.infoLine,
     backgroundColor: colors.panel,
   },
   liveHead: {
@@ -35,17 +32,6 @@ const styles = stylex.create({
     paddingInline: space.xxl,
     backgroundColor: colors.raised,
   },
-  // a small blinking block: working
-  working: {
-    width: 8,
-    height: 14,
-    flexShrink: 0,
-    backgroundColor: colors.info,
-    animationName: blink,
-    animationDuration: '1s',
-    animationTimingFunction: 'steps(1)',
-    animationIterationCount: 'infinite',
-  },
   waitIcon: { display: 'flex', color: colors.faint },
   liveText: { flex: '1', minWidth: 0 },
   liveTitle: { fontFamily: font.display, fontWeight: 600, fontSize: text.lg, overflowWrap: 'anywhere' },
@@ -57,19 +43,6 @@ const styles = stylex.create({
     letterSpacing: '-.02em',
     fontVariantNumeric: 'tabular-nums',
     color: colors.info,
-  },
-  // the running dashed line: work in progress
-  bar: {
-    position: 'absolute',
-    insetInline: 0,
-    bottom: 0,
-    height: 1,
-    backgroundImage: `repeating-linear-gradient(90deg, ${colors.info} 0 6px, transparent 6px 10px)`,
-    backgroundSize: '20px 1px',
-    animationName: run,
-    animationDuration: '1s',
-    animationTimingFunction: 'linear',
-    animationIterationCount: 'infinite',
   },
   liveBody: {
     display: 'grid',
@@ -104,14 +77,6 @@ const styles = stylex.create({
     borderBottomColor: colors.line,
   },
   following: { marginInlineStart: 'auto', display: 'inline-flex', alignItems: 'center', gap: space.xs, color: colors.info },
-  followDot: {
-    width: 6,
-    height: 6,
-    backgroundColor: colors.info,
-    animationName: blink,
-    animationDuration: '1.4s',
-    animationIterationCount: 'infinite',
-  },
   log: {
     margin: 0,
     maxHeight: 320,
@@ -154,14 +119,14 @@ const styles = stylex.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: `color-mix(in srgb, ${colors.ok} 30%, transparent)`,
+    borderColor: colors.okLine,
     color: colors.ok,
     backgroundColor: colors.okSoft,
   },
   markBad: {
     color: colors.bad,
     backgroundColor: colors.badSoft,
-    borderColor: `color-mix(in srgb, ${colors.bad} 35%, transparent)`,
+    borderColor: colors.badLine,
   },
   rowTitle: { display: 'flex', alignItems: 'center', gap: space.sm, fontWeight: 500, overflowWrap: 'anywhere' },
   rowMeta: { fontFamily: font.mono, fontSize: text.xs, color: colors.faint, fontVariantNumeric: 'tabular-nums' },
@@ -217,7 +182,7 @@ function JobCard({ job }: { job: Job }) {
     <div {...stylex.props(styles.live)}>
       <div {...stylex.props(styles.liveHead)}>
         {running ? (
-          <span {...stylex.props(styles.working)} />
+          <Blink />
         ) : (
           <span {...stylex.props(styles.waitIcon)}>
             <Icon name="clock" size={16} />
@@ -242,7 +207,7 @@ function JobCard({ job }: { job: Job }) {
         ) : (
           <Pill tone="idle">queued</Pill>
         )}
-        {running && <span {...stylex.props(styles.bar)} />}
+        {running && <LiveLine />}
       </div>
       {running && (
         <div {...stylex.props(styles.liveBody)}>
@@ -310,7 +275,7 @@ function Log({ id, live: following }: { id: string; live: boolean }) {
         Log
         {following && (
           <span {...stylex.props(styles.following)}>
-            <i {...stylex.props(styles.followDot)} />
+            <PulseDot />
             following
           </span>
         )}

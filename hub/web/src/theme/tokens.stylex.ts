@@ -28,11 +28,20 @@ export const colors = stylex.defineVars({
   bad: 'light-dark(#bf3626, #ff6b57)',
   badSoft: 'light-dark(#f6ddd8, #2f1714)',
   idleSoft: 'light-dark(#e3e2dc, #1d2126)',
+  // a whole hairline in a tone (a toned panel, badge or tile): the tone mixed into `line`. Vars can't read vars, so
+  // these and `veil` repeat the literals above; src/test/architecture.test.ts keeps them in step.
+  okLine: 'light-dark(color-mix(in srgb, #1b7843 40%, #d4d3cc), color-mix(in srgb, #6fcf97 40%, #2a2e35))',
+  warnLine: 'light-dark(color-mix(in srgb, #a35d00 55%, #d4d3cc), color-mix(in srgb, #f2a93b 55%, #2a2e35))',
+  badLine: 'light-dark(color-mix(in srgb, #bf3626 55%, #d4d3cc), color-mix(in srgb, #ff6b57 55%, #2a2e35))',
+  infoLine: 'light-dark(color-mix(in srgb, #2d6394 45%, #d4d3cc), color-mix(in srgb, #8fb3d9 45%, #2a2e35))',
+  // the one panel that asks for the person's click (amber = act, not warn)
+  accentLine: 'light-dark(color-mix(in srgb, #a35d00 55%, #d4d3cc), color-mix(in srgb, #f2a93b 55%, #2a2e35))',
+  // a backdrop over content that stays readable through it
+  veil: 'light-dark(color-mix(in srgb, #e4e3de 88%, transparent), color-mix(in srgb, #0e1013 88%, transparent))',
   onFill: '#ffffff', // text on a coloured fill
   paper: '#ffffff', // white in dark mode too, so QR codes scan
   // panels sit on hairlines, not shadows; only things that float (menus, dialogs, toasts) cast one
   shadow: 'none',
-  liftShadow: 'none',
   hoverShadow: 'none',
   popShadow:
     '0 16px 40px light-dark(rgba(20,20,18,.2), rgba(0,0,0,.6)), 0 0 0 1px light-dark(rgba(20,20,18,.08), rgba(255,255,255,.04))',
@@ -96,7 +105,6 @@ export const radius = stylex.defineVars({
 
 export const motion = stylex.defineConsts({
   settle: 'cubic-bezier(0.2, 0, 0, 1)',
-  spring: 'cubic-bezier(0.2, 0, 0, 1)',
   still: '@media (prefers-reduced-motion: reduce)',
 });
 
@@ -105,7 +113,6 @@ export const media = stylex.defineConsts({
   narrow: '@media (max-width: 760px)',
   table: '@media (max-width: 720px)',
   phone: '@media (max-width: 640px)',
-  wide: '@media (min-width: 1280px)',
 });
 
 export const font = stylex.defineVars({

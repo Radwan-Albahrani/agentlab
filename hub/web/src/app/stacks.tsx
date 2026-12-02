@@ -7,14 +7,13 @@ import { colors, font, radius, space, text } from '../theme/tokens.stylex';
 import { ActButton } from '../ui/actions';
 import { Button, LinkButton } from '../ui/Button';
 import { Card, DomainHead } from '../ui/Card';
+import { PulseDot } from '../ui/motion';
 import { EmptyCard } from '../ui/page';
 import { IconBox, List, Row } from '../ui/Row';
 import { Badge, CompanionAvatar, Tag } from '../ui/status';
 import { Mono, Text } from '../ui/text';
 import { useLogs } from './logs';
 import { useCanSee } from './useCanSee';
-
-const blink = stylex.keyframes({ '50%': { opacity: 0.3 } });
 
 const styles = stylex.create({
   head: {
@@ -62,15 +61,7 @@ const styles = stylex.create({
     borderColor: colors.line,
     backgroundColor: colors.raised,
   },
-  wellBad: { backgroundColor: colors.badSoft, borderColor: `color-mix(in srgb, ${colors.bad} 40%, ${colors.line})` },
-  light: { width: 8, height: 8, backgroundColor: colors.ok },
-  lightBad: {
-    backgroundColor: colors.bad,
-    animationName: blink,
-    animationDuration: '1.2s',
-    animationTimingFunction: 'steps(1)',
-    animationIterationCount: 'infinite',
-  },
+  wellBad: { backgroundColor: colors.badSoft, borderColor: colors.badLine },
   health: {
     marginInlineStart: space.sm,
     fontSize: text.xxs,
@@ -80,7 +71,7 @@ const styles = stylex.create({
     borderRadius: radius.xs,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: `color-mix(in srgb, ${colors.ok} 30%, transparent)`,
+    borderColor: colors.okLine,
     verticalAlign: 1,
     backgroundColor: colors.okSoft,
     color: colors.ok,
@@ -88,7 +79,7 @@ const styles = stylex.create({
   healthBad: {
     backgroundColor: colors.badSoft,
     color: colors.bad,
-    borderColor: `color-mix(in srgb, ${colors.bad} 35%, transparent)`,
+    borderColor: colors.badLine,
   },
   healthIdle: { backgroundColor: colors.idleSoft, color: colors.muted, borderColor: colors.line2 },
   name: { fontFamily: font.display, fontWeight: 600, fontSize: text.body },
@@ -137,7 +128,7 @@ export function StackName({ stack }: { stack: { label: string; profile: string |
 
 export const StatusLight = ({ ok }: { ok: boolean }) => (
   <span {...stylex.props(styles.well, !ok && styles.wellBad)}>
-    <i {...stylex.props(styles.light, !ok && styles.lightBad)} />
+    <PulseDot tone={ok ? 'ok' : 'bad'} steady={ok} />
   </span>
 );
 

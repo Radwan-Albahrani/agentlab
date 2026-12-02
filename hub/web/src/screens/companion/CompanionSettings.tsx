@@ -15,7 +15,7 @@ import { Picker } from '../../ui/Picker';
 import { Setting, Settings } from '../../ui/Settings';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { useChatApp } from './chatApp';
-import { Avatar } from './parts';
+import { Avatar } from '../../ui/status';
 import { CompanionSecrets } from './Upkeep';
 
 const styles = stylex.create({

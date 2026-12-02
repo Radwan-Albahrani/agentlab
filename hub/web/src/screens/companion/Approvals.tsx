@@ -9,11 +9,10 @@ import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { useFeedback } from '../../lib/feedback';
 import { Icon } from '../../ui/Icon';
-import { Appear } from '../../ui/motion';
+import { Appear, Blink } from '../../ui/motion';
 import { Count } from '../../ui/status';
 import { useChatApp } from './chatApp';
 import { Markdown } from '../../ui/Markdown';
-import { Blink } from './parts';
 
 const styles = stylex.create({
   section: { display: 'grid', gap: space.md, minWidth: 0 },
@@ -41,7 +40,7 @@ const styles = stylex.create({
     borderRadius: radius.xl,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: `color-mix(in srgb, ${colors.warn} 45%, ${colors.line})`,
+    borderColor: colors.warnLine,
     backgroundColor: colors.panel,
     minWidth: 0,
   },

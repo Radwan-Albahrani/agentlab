@@ -17,16 +17,15 @@ import {
 import { plural } from '../../lib/format';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button, LinkButton } from '../../ui/Button';
-import { FoldRow, Segments } from '../../ui/controls';
+import { Disclosure, Segments } from '../../ui/controls';
 import { Expandable } from '../../ui/Expandable';
 import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
 import { Empty, Loading, Section } from '../../ui/page';
-import { Badge, Pill } from '../../ui/status';
+import { Avatar, Badge, Pill } from '../../ui/status';
 import { When } from '../../ui/When';
 import { useChatApp } from './chatApp';
 import { CaseSummary, Conversation, privateTalk, theirs } from './Conversation';
-import { Avatar } from './parts';
 import { Markdown } from '../../ui/Markdown';
 
 const PAGE = 25; // cases shown at first, and per "Show more"
@@ -199,12 +198,12 @@ function Item({ it, who, me, asked }: { it: CaseItem; who: string; me: string; a
     return (
       <div {...stylex.props(styles.event)} aria-label={d.what(it)}>
         {it.details || it.note ? (
-          <FoldRow summary={head}>
+          <Disclosure label={head}>
             <div {...stylex.props(styles.eventMore)}>
               {it.details && <Markdown text={it.details} />}
               {it.note && <span {...stylex.props(styles.note)}>{it.note}</span>}
             </div>
-          </FoldRow>
+          </Disclosure>
         ) : (
           head
         )}
