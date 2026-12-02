@@ -69,7 +69,9 @@ const styles = stylex.create({
     backgroundColor: agent.hue,
     flexShrink: 0,
   },
+  badgeXxs: { width: 16, height: 16, fontSize: 10, borderRadius: radius.xs },
   badgeXs: { width: 20, height: 20, fontSize: text.xxs, borderRadius: radius.xs },
+  badgeColor: (color: string) => ({ backgroundColor: color }),
   badgeSm: { width: 24, height: 24, fontSize: text.xs, borderRadius: radius.sm },
   badgeXl: { width: 56, height: 56, fontSize: text.xxl, borderRadius: radius.xxl },
   badgePin: {
@@ -182,10 +184,13 @@ export function Meter({ pct, big, share, label = 'Used' }: { pct: number; big?: 
   );
 }
 
-const BADGE_SIZE = { '': null, xs: styles.badgeXs, sm: styles.badgeSm, xl: styles.badgeXl };
+const BADGE_SIZE = { '': null, xxs: styles.badgeXxs, xs: styles.badgeXs, sm: styles.badgeSm, xl: styles.badgeXl };
 
-export const Badge = ({ name, size = '' }: { name: string; size?: keyof typeof BADGE_SIZE }) => (
-  <span {...stylex.props(hueTheme(name), styles.badge, BADGE_SIZE[size])}>{name.charAt(0).toUpperCase()}</span>
+/** An agent's square with its initial, in its colour; `color` gives a companion's own (Docket's personas). */
+export const Badge = ({ name, size = '', color }: { name: string; size?: keyof typeof BADGE_SIZE; color?: string }) => (
+  <span {...stylex.props(hueTheme(name), styles.badge, BADGE_SIZE[size], color !== undefined && styles.badgeColor(color))}>
+    {name.charAt(0).toUpperCase()}
+  </span>
 );
 
 export function CompanionAvatar({ profile, size = '' }: { profile: string; size?: '' | 'sm' | 'lg' }) {

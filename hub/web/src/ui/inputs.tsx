@@ -56,7 +56,7 @@ interface InputProps {
   label?: string; // its name when no Field labels it; else the placeholder names it
   onChange: (v: string) => void;
   placeholder?: string;
-  type?: 'text' | 'password' | 'number' | 'datetime-local' | 'tel'; // tel: a phone's number pad
+  type?: 'text' | 'password' | 'number' | 'datetime-local' | 'date' | 'tel'; // tel: a phone's number pad
   width?: 'grow' | 'short' | 'number' | 'datetime';
   mono?: boolean;
   readOnly?: boolean;
@@ -135,6 +135,7 @@ export function TextArea({
   label,
   look,
   spellCheck,
+  more,
 }: {
   value: string;
   label?: string; // its name when no Field labels it
@@ -148,9 +149,23 @@ export function TextArea({
   onKeyDown?: React.KeyboardEventHandler<HTMLTextAreaElement>;
   onBlur?: () => void; // e.g. save a field edited in place
   areaRef?: React.Ref<HTMLTextAreaElement>;
+  // an editor's own events and ARIA
+  more?: Pick<
+    React.ComponentProps<'textarea'>,
+    | 'rows'
+    | 'onPaste'
+    | 'onInput'
+    | 'onSelect'
+    | 'role'
+    | 'aria-expanded'
+    | 'aria-controls'
+    | 'aria-autocomplete'
+    | 'aria-activedescendant'
+  >;
 }) {
   return (
     <Textarea
+      {...more}
       ref={areaRef}
       {...stylex.props(...(look ? [look] : [styles.input, styles.area, editor && styles.editor, prose && styles.prose]))}
       value={value}

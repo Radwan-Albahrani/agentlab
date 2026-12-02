@@ -1,6 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible';
 import {
+  Checkbox,
+  CheckboxRow,
   ChipGroup,
   Disclosure as KitDisclosure,
   Popover,
@@ -172,6 +174,33 @@ export function Switch({ on, label, onToggle }: { on: boolean; label: string; on
       aria-busy={saving || undefined}
     />
   );
+}
+
+/** The kit's round checkbox. With `children` the whole row (box and text) toggles it; alone, `label` names it.
+ * `onToggle` hears whether Shift was held (a range select). */
+export function Check({
+  on,
+  label,
+  onToggle,
+  children,
+}: {
+  on: boolean;
+  label: string;
+  onToggle: (shift: boolean) => unknown;
+  children?: ReactNode;
+}) {
+  const [shift, setShift] = useState(false);
+  const props = {
+    checked: on,
+    onPointerDown: (e: { shiftKey: boolean }) => {
+      setShift(e.shiftKey);
+    },
+    onCheckedChange: () => {
+      void onToggle(shift);
+      setShift(false);
+    },
+  };
+  return children ? <CheckboxRow {...props}>{children}</CheckboxRow> : <Checkbox {...props} aria-label={label} />;
 }
 
 /** An "i" that opens a glass card of explanation. */

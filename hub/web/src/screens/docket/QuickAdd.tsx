@@ -1,6 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
-import type { DocketColumnId } from '../../api/types';
 import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button, Pressable } from '../../ui/Button';
 import { Switch } from '../../ui/controls';
@@ -47,18 +46,28 @@ const focusFirst = (el: HTMLDivElement | null) => {
   el?.querySelector('input')?.focus();
 };
 
-/** "Add a card" at the top of Backlog and Ready: one line for the title, "Also in Linear" (on by default when a team
- * is set) and "Assign to the agent". Stays open after adding, for the next one. */
+export interface QuickCard {
+  title: string;
+  status: string;
+  linear: boolean;
+  agent: boolean;
+}
+
+/** "Add an issue" at the top of a status that is not started: one line for the title, "Also in Linear" (on by default
+ * when a team is set) and "Assign to the agent"; "More…" takes the title on to the whole new-issue dialog. Stays open
+ * after adding, for the next one. */
 export function QuickAdd({
-  column,
+  status,
   label,
   team,
   onAdd,
+  onMore,
 }: {
-  column: DocketColumnId;
+  status: string;
   label: string;
   team: string;
-  onAdd: (card: { title: string; column: DocketColumnId; linear: boolean; agent: boolean }) => Promise<boolean>;
+  onAdd: (card: QuickCard) => Promise<boolean>;
+  onMore?: (title: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState('');
@@ -72,22 +81,22 @@ export function QuickAdd({
         onClick={() => {
           setOpen(true);
         }}
-        label={`Add a card to ${label}`}
+        label={`Add an issue to ${label}`}
       >
         <Icon name="plus" size={15} />
-        Add a card
+        Add an issue
       </Pressable>
     );
   const submit = async () => {
     if (!title.trim() || busy) return;
     setBusy(true);
-    if (await onAdd({ title: title.trim(), column, linear: !!team && linear, agent })) setTitle('');
+    if (await onAdd({ title: title.trim(), status, linear: !!team && linear, agent })) setTitle('');
     setBusy(false);
   };
   return (
     <div {...stylex.props(styles.form)} ref={focusFirst}>
       <InlineForm onSubmit={submit}>
-        <TextInput value={title} onChange={setTitle} label={`New card in ${label}`} placeholder="What needs doing?" />
+        <TextInput value={title} onChange={setTitle} label={`New issue in ${label}`} placeholder="What needs doing?" />
       </InlineForm>
       <div {...stylex.props(styles.options)}>
         {team && (
@@ -113,6 +122,19 @@ export function QuickAdd({
           Assign to the agent
         </span>
         <span {...stylex.props(styles.buttons)}>
+          {onMore && (
+            <Button
+              label="More…"
+              variant="quiet"
+              small
+              hint="Write it whole: description, priority, assignee, labels"
+              onClick={() => {
+                onMore(title.trim());
+                setOpen(false);
+                setTitle('');
+              }}
+            />
+          )}
           <Button
             label="Cancel"
             variant="quiet"

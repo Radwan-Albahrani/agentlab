@@ -76,6 +76,12 @@ export const timeOfDay = (t: number) => TIME.format(at(t));
 export const dateLabel = (t: number) =>
   new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
+/** A day without a time (YYYY-MM-DD, a due date) as "Dec 5" in the reader's locale. */
+export function dayMonth(day: string): string {
+  const [y = 0, m = 1, d = 1] = day.split('-').map(Number);
+  return MONTH_DAY.format(new Date(y, m - 1, d));
+}
+
 /** Today, Yesterday, or the date, for grouping by day. */
 export function dayLabel(t: number, now = Date.now() / 1000): string {
   const day = (s: number) => new Date(s * 1000).toDateString();

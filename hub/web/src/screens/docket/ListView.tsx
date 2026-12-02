@@ -1,11 +1,19 @@
 import * as stylex from '@stylexjs/stylex';
-import type { DocketColumnId } from '../../api/types';
-import { atLimit, groupCards, type GroupBy, type SortBy } from '../../lib/docket';
+import { useMemo } from 'react';
+import type { DocketCard } from '../../api/types';
+import { atLimit, groupCards, isClosedType, type GroupBy, type SortBy } from '../../lib/docket';
+import { useWide } from '../../lib/useMedia';
 import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
+import { Button } from '../../ui/Button';
 import { ContextMenu } from '../../ui/Menu';
-import type { BoardProps } from './BoardView';
+import { WindowRows } from '../../ui/VirtualRows';
+import { quickAdds, type BoardProps } from './BoardView';
 import { CardRow, cardMenu } from './CardFace';
+import { StatusMark } from './pickers';
 import { QuickAdd } from './QuickAdd';
+
+// a group this long is drawn only near the view
+const LONG = 80;
 
 const styles = stylex.create({
   list: { display: 'grid', gap: space.lg, minWidth: 0 },
@@ -25,19 +33,29 @@ const styles = stylex.create({
     top: { default: 0, [media.nav]: 52 },
     zIndex: 2,
     display: 'flex',
-    alignItems: 'baseline',
+    alignItems: 'center',
     gap: space.sm,
-    paddingBlock: space.sm,
-    paddingInline: space.lg,
+    minHeight: 40,
+    paddingBlock: space.xxs,
+    paddingInlineStart: space.lg,
+    paddingInlineEnd: space.xs,
     backgroundColor: colors.raised,
-    margin: 0,
-    fontSize: text.sm,
-    fontWeight: 600,
   },
+  title: { display: 'flex', alignItems: 'center', gap: space.sm, margin: 0, fontSize: text.sm, fontWeight: 600, minWidth: 0 },
   count: { color: colors.faint, fontWeight: 500, fontVariantNumeric: 'tabular-nums' },
   full: { color: colors.warn, fontWeight: 600 },
-  means: { marginInlineStart: 'auto', color: colors.faint, fontWeight: 400, fontSize: text.xs, textAlign: 'end' },
+  means: {
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    color: colors.faint,
+    fontSize: text.xs,
+    display: { default: 'block', [media.phone]: 'none' },
+  },
   rows: { margin: 0, padding: 0, listStyle: 'none' },
+  // a long group lays out and paints only the rows near the view
+  item: { contentVisibility: 'auto', containIntrinsicSize: { default: 'auto 41px', [media.phone]: 'auto 73px' } },
   add: { padding: space.sm, borderTopWidth: 1, borderTopStyle: 'solid', borderTopColor: colors.line },
   empty: {
     margin: 0,
@@ -49,58 +67,111 @@ const styles = stylex.create({
     color: colors.faint,
     fontSize: text.sm,
   },
+  grow: { flexGrow: 1 },
 });
 
-const EMPTY: Record<DocketColumnId, string> = {
-  backlog: 'Nothing waiting.',
-  ready: 'Nothing ready to start.',
-  working: 'The agent is not working on anything.',
-  review: 'No pull requests in review.',
-  done: 'Nothing done yet.',
-};
-
-/** Dense rows, grouped by column (each with its add line), by status or by priority, and sorted; like Linear's list. */
+/** Dense rows like Linear's list, grouped by status (each open status with its add line), priority, assignee or
+ * label, and sorted. */
 export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; sort: SortBy }) {
-  const groups = groupCards(p.cards, group, sort, p.names);
+  const groups = useMemo(() => groupCards(p.cards, group, sort, p.statuses), [p.cards, group, sort, p.statuses]);
+  const statusOf = useMemo(() => new Map(p.d.statuses.map((s) => [s.id, s])), [p.d.statuses]);
+  const wide = useWide();
+  // a phone's rows show their boxes, as there is no hover; a desktop's once anything is selected
+  const showPick = !wide || p.selected.length > 0;
+  const row = (card: DocketCard) => {
+    const selected = p.selected.includes(card.id);
+    return (
+      <ContextMenu
+        entries={cardMenu(card, p.statuses, {
+          open: () => {
+            p.onOpen(card.id);
+          },
+          move: (st) => p.onMove(card.id, st, null),
+          assign: () => p.onAssign(card),
+          select: p.onSelect && (() => p.onSelect?.(card.id, false)),
+          selected,
+        })}
+      >
+        <CardRow
+          d={p.d}
+          card={card}
+          status={statusOf.get(card.status)}
+          now={p.now}
+          onOpen={p.onOpen}
+          onAssign={p.onAssign}
+          onSelect={p.onSelect}
+          selected={selected}
+          showPick={showPick}
+        />
+      </ContextMenu>
+    );
+  };
   return (
     <div {...stylex.props(styles.list)}>
       {groups.map((g) => {
-        const col = group === 'column' ? (g.key as DocketColumnId) : null;
-        const limit = col ? (p.d.columns.find((c) => c.id === col)?.limit ?? null) : null;
+        const s = g.status;
+        const limit = s?.limit ?? null;
         const full = atLimit(g.cards.length, limit);
-        const means = col ? p.d.columns.find((c) => c.id === col)?.done_means : '';
         return (
-          <section key={g.key} {...stylex.props(styles.group)} aria-labelledby={`docket-group-${g.key}`}>
-            <h2 {...stylex.props(styles.head)} id={`docket-group-${g.key}`}>
-              {g.label}
-              <span {...stylex.props(styles.count, full && styles.full)}>
-                {limit === null ? g.cards.length : `${g.cards.length}/${limit}`}
-              </span>
-              {means && <span {...stylex.props(styles.means)}>{means}</span>}
-            </h2>
-            {(col === 'backlog' || col === 'ready') && (
+          <section key={g.key} {...stylex.props(styles.group)} aria-labelledby={`docket-group-${g.key || 'none'}`}>
+            <div {...stylex.props(styles.head)}>
+              <h2 {...stylex.props(styles.title)} id={`docket-group-${g.key || 'none'}`}>
+                {s && <StatusMark status={s} decorative />}
+                {g.label}
+                <span {...stylex.props(styles.count, full && styles.full)}>
+                  {limit === null ? g.cards.length : `${g.cards.length}/${limit}`}
+                </span>
+              </h2>
+              <span {...stylex.props(styles.grow)} />
+              {s?.means && <span {...stylex.props(styles.means)}>{s.means}</span>}
+              {s && !isClosedType(s.type) && (
+                <Button
+                  label={`New issue in ${s.name}`}
+                  icon="plus"
+                  iconOnly
+                  variant="quiet"
+                  small
+                  onClick={() => {
+                    p.onCreate({ status: s.id });
+                  }}
+                />
+              )}
+            </div>
+            {s && quickAdds(s) && (
               <div {...stylex.props(styles.add)}>
-                <QuickAdd column={col} label={p.names[col]} team={p.d.settings.linear_team} onAdd={p.onAdd} />
+                <QuickAdd
+                  status={s.id}
+                  label={s.name}
+                  team={p.d.settings.linear_team}
+                  onAdd={p.onAdd}
+                  onMore={(title) => {
+                    p.onCreate({ status: s.id, title });
+                  }}
+                />
               </div>
             )}
-            {g.cards.length === 0 && col && <p {...stylex.props(styles.empty)}>{p.filtered ? 'No cards match.' : EMPTY[col]}</p>}
-            <ul {...stylex.props(styles.rows)} aria-label={g.label}>
-              {g.cards.map((card) => (
-                <li key={card.id} data-card={card.id}>
-                  <ContextMenu
-                    entries={cardMenu(card, p.names, {
-                      open: () => {
-                        p.onOpen(card.id);
-                      },
-                      move: (c) => p.onMove(card.id, c, null),
-                      assign: () => p.onAssign(card),
-                    })}
-                  >
-                    <CardRow card={card} now={p.now} onOpen={p.onOpen} onAssign={p.onAssign} />
-                  </ContextMenu>
-                </li>
-              ))}
-            </ul>
+            {g.cards.length === 0 && (
+              <p {...stylex.props(styles.empty)}>{p.filtered ? 'No issues match.' : `Nothing in ${g.label}.`}</p>
+            )}
+            {g.cards.length > LONG ? (
+              <WindowRows
+                label={g.label}
+                keys={g.cards.map((c) => c.id)}
+                estimate={wide ? 41 : 73}
+                row={(i) => {
+                  const card = g.cards[i];
+                  return card && row(card);
+                }}
+              />
+            ) : (
+              <ul {...stylex.props(styles.rows)} aria-label={g.label}>
+                {g.cards.map((card) => (
+                  <li key={card.id} data-card={card.id} {...stylex.props(styles.item)}>
+                    {row(card)}
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         );
       })}

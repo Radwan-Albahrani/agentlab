@@ -90,7 +90,8 @@ export const api = {
   display: () => get<T.DisplaySettings>('/api/display'),
   docket: (agent: string) => get<T.Docket>(`/api/agents/${agent}/docket`),
   docketCard: (agent: string, card: string) =>
-    get<{ card: T.DocketCard; log: T.DocketLogEntry[] }>(`/api/agents/${agent}/docket/cards/${encodeURIComponent(card)}`),
+    get<T.DocketIssue>(`/api/agents/${agent}/docket/cards/${encodeURIComponent(card)}`),
   docketCounts: (agent: string) => get<T.DocketCounts>(`/api/agents/${agent}/docket/counts`),
+  docketMcp: (agent: string) => get<T.DocketMcp>(`/api/agents/${agent}/docket/mcp`),
   docketAct: (agent: string, body: Record<string, unknown>) => postFor<T.DocketReply>(`/api/agents/${agent}/docket/act`, body),
 };

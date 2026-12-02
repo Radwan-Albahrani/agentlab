@@ -1,19 +1,33 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { useDocket, useDocketAct, useDocketCounts } from '../../api/docket';
-import type { Docket as DocketData, DocketCard, DocketColumnId } from '../../api/types';
+import type { Docket as DocketData, DocketCard } from '../../api/types';
 import { useTitle } from '../../app/pageTitle';
 import { Screen } from '../../app/Screen';
 import {
-  COLUMN_IDS,
+  ALL_ISSUES,
+  assigneeName,
+  bulkShown,
+  MINE,
+  MY_ISSUES,
+  sameFilters,
+  savedFilters,
+  selectRange,
+  targetsOf,
+  toggleIn,
+  viewFilters,
+  type BulkValues,
+  columnCards,
   filtersOn,
+  findCard,
   groupCards,
-  labelsOf,
+  isClosedType,
   matches,
   moveCard,
   NO_FILTERS,
+  orderStatuses,
   placeOf,
   PRIORITIES,
   PRIORITY_LABEL,
@@ -29,21 +43,29 @@ import { useNow } from '../../lib/useNow';
 import { colors, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
-import { Segments } from '../../ui/controls';
-import { Dialog } from '../../ui/Dialog';
+import { Disclosure, Segments, Switch } from '../../ui/controls';
 import { SearchInput } from '../../ui/inputs';
 import { PickMenu } from '../../ui/Menu';
 import { Callout, Empty, PageHead } from '../../ui/page';
 import { DeskBoard, PhoneBoard, type BoardProps } from './BoardView';
-import { CardSheet } from './CardSheet';
+import { CreateIssue, type IssuePreset } from './CreateIssue';
+import { IssuePanel } from './IssuePanel';
 import { ListView } from './ListView';
 import { usePref } from './prefs';
 import { QuickAdd } from './QuickAdd';
 import { SettingsSheet } from './SettingsSheet';
+import { ViewMenu, SaveView, viewList } from './Views';
+import { BulkBar, BulkPicker, type PickKind } from './Bulk';
+import { CommandBar, commands } from './CommandBar';
+import { revealRow } from '../../ui/VirtualRows';
 
 const styles = stylex.create({
   page: { display: 'grid', gap: space.xl, minWidth: 0 },
+  // room under the last row for the floating bar of the selected issues
+  selecting: { paddingBlockEnd: 72 },
   bar: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, minWidth: 0 },
+  filterBar: { display: 'grid', gap: space.sm, minWidth: 0 },
+  option: { display: 'inline-flex', alignItems: 'center', gap: space.xs, fontSize: text.sm, color: colors.muted },
   welcome: {
     display: 'grid',
     gap: space.lg,
@@ -57,7 +79,6 @@ const styles = stylex.create({
   },
   welcomeTitle: { margin: 0, fontSize: text.lg, fontWeight: 650 },
   welcomeText: { margin: 0, color: colors.muted, fontSize: text.body, lineHeight: 1.5 },
-  moves: { display: 'grid', gap: space.sm },
 });
 
 export function Docket() {
@@ -94,53 +115,100 @@ function NotYours({ agent }: { agent: string }) {
 }
 
 const VIEWS = ['board', 'list'] as const;
-const GROUPS = ['column', 'status', 'priority'] as const;
-const SORTS = ['manual', 'priority', 'updated', 'age'] as const;
+const GROUPS = ['status', 'priority', 'assignee', 'label'] as const;
+const SORTS = ['manual', 'priority', 'updated', 'created', 'due'] as const;
 const SORT_LABEL: Record<SortBy, string> = {
   manual: 'Board order',
   priority: 'Priority',
   updated: 'Last changed',
-  age: 'Longest in column',
+  created: 'Newest',
+  due: 'Due date',
 };
-const GROUP_LABEL: Record<GroupBy, string> = { column: 'Column', status: 'Status', priority: 'Priority' };
+const GROUP_LABEL: Record<GroupBy, string> = { status: 'Status', priority: 'Priority', assignee: 'Assignee', label: 'Label' };
 
 const typing = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+
+// a dialog still fading out after a pick does not hold the keys back
+const dialogOpen = () => !!document.querySelector('[role="dialog"][data-open]:not([data-ending-style])');
+
+// Linear's keys for a property of the selected issues, or the focused one (M, v1's move, is S)
+const KEY_PICKS: Partial<Record<string, PickKind>> = { s: 'status', m: 'status', p: 'priority', a: 'assignee', l: 'labels' };
 
 function DocketView({ agent, d }: { agent: string; d: DocketData }) {
   const wide = useWide();
   const now = useNow(30_000);
   const act = useDocketAct(agent);
-  const { undoable } = useFeedback();
-  // a phone reads the list better (every column in one scroll); a desktop has room for the board
+  const { undoable, confirm } = useFeedback();
+  // a phone reads the list better (every status in one scroll); a desktop has room for the board
   const [view, setView] = usePref('view', VIEWS, wide ? 'board' : 'list');
-  const [group, setGroup] = usePref('group', GROUPS, 'column');
+  const [group, setGroup] = usePref('group', GROUPS, 'status');
   const [sort, setSort] = usePref('sort', SORTS, 'manual');
-  const [column, setColumn] = useState<DocketColumnId>(() => (d.cards.some((c) => c.column === 'working') ? 'working' : 'ready'));
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
-  // an open card is in the address (/agents/<id>/docket/<card>), so a link from Linear or Needs you opens it
-  // a card's own address (/agents/<id>/docket/<card>) opens it; opening one here only writes the address, as the
-  // shell draws a new page for a new route and the board would lose its scroll
-  const [open, setShown] = useState<string | null>(useParams()['*'] || null);
-  const setOpen = (id: string | null) => {
-    setShown(id);
-    window.history.replaceState(window.history.state, '', `/agents/${agent}/docket${id ? `/${encodeURIComponent(id)}` : ''}`);
-  };
-  const [moving, setMoving] = useState<string | null>(null);
-  const [settings, setSettings] = useState(false);
-  const names = useMemo(
-    () => Object.fromEntries(d.columns.map((c) => [c.id, c.label])) as Record<DocketColumnId, string>,
-    [d.columns],
+  const [canceled, setCanceled] = usePref('canceled', ['hide', 'show'] as const, 'hide');
+  const ordered = useMemo(() => orderStatuses(d.statuses), [d.statuses]);
+  // Done shows as a column; Canceled only when asked for
+  const statuses = useMemo(() => ordered.filter((s) => s.type !== 'canceled' || canceled === 'show'), [ordered, canceled]);
+  const workingId = ordered.find((s) => s.role === 'working')?.id ?? '';
+  const [column, setColumn] = useState<string>(() =>
+    d.cards.some((c) => c.status === workingId)
+      ? workingId
+      : (ordered.find((s) => s.role === 'ready')?.id ?? ordered[0]?.id ?? ''),
   );
-  const cards = d.cards.filter((c) => matches(c, filters));
+  // the view picked (All issues, My issues or a saved one) sets the filters; the filters change on top of it
+  const views = d.settings.views;
+  const [viewId, setViewId] = usePref(
+    'saved-view',
+    useMemo(() => viewList(views).map((v) => v.id), [views]),
+    ALL_ISSUES,
+  );
+  const viewOf = (id: string) => views.find((v) => v.id === id);
+  const filtersOfView = (id: string) =>
+    id === MY_ISSUES ? MINE : id === ALL_ISSUES ? NO_FILTERS : viewFilters(viewOf(id)?.filters);
+  const [filters, setFilters] = useState<Filters>(() => filtersOfView(viewId));
+  const pickView = (id: string) => {
+    setViewId(id);
+    setFilters(filtersOfView(id));
+    const v = viewOf(id);
+    if (v?.layout) setView(v.layout);
+    const g = GROUPS.find((x) => x === v?.group);
+    if (g) setGroup(g);
+    const s = SORTS.find((x) => x === v?.sort);
+    if (s) setSort(s);
+  };
+  const [savingView, setSavingView] = useState(false);
+  // a new view's id is made here, so the page can switch to it once the agent kept it
+  const saveView = async (name: string, id = crypto.randomUUID().slice(0, 10)) => {
+    const reply = await act({ op: 'view', view: { id, name, filters: savedFilters(filters), group, sort, layout: view } });
+    if (!reply) return;
+    setSavingView(false);
+    setViewId(id);
+  };
+  // an open issue is in the address (/agents/<id>/docket/<ENG-12>), so a link from Linear or Needs you opens it; opening
+  // one here only writes the address, as the shell draws a new page for a new route and the board would lose its scroll
+  const [open, setShown] = useState<string | null>(useParams()['*'] || null);
+  const setOpen = useCallback(
+    (id: string | null) => {
+      const ref = id === null ? null : (findCard(d.cards, id)?.identifier ?? id);
+      setShown(ref);
+      window.history.replaceState(window.history.state, '', `/agents/${agent}/docket${ref ? `/${encodeURIComponent(ref)}` : ''}`);
+    },
+    [agent, d.cards],
+  );
+  const [creating, setCreating] = useState<IssuePreset | null>(null);
+  const [settings, setSettings] = useState(false);
+  const shownStatuses = useMemo(() => new Set(statuses.map((s) => s.id)), [statuses]);
+  const cards = useMemo(
+    () => d.cards.filter((c) => shownStatuses.has(c.status) && matches(c, filters)),
+    [d.cards, shownStatuses, filters],
+  );
   const filtered = filtersOn(filters) > 0 || !!filters.q.trim();
+  const statusName = (id: string) => d.statuses.find((s) => s.id === id)?.name ?? id;
 
-  const move = async (id: string, to: DocketColumnId, before: string | null) => {
+  const move = async (id: string, to: string, before: string | null) => {
     const from = placeOf(d.cards, id);
-    const card = d.cards.find((c) => c.id === id);
-    if (!from || !card) return;
+    if (!from) return;
     const reply = await act(
-      { op: 'move', card: id, column: to, before },
+      { op: 'move', card: id, status: to, before },
       { shown: (x) => ({ ...x, cards: moveCard(x.cards, id, to, before, Date.now() / 1000) }), quiet: true },
     );
     if (!reply) return;
@@ -149,92 +217,185 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
       Date.now() + 5000,
       async () => {
         const back = await act(
-          { op: 'move', card: id, column: from.column, before: from.before },
+          { op: 'move', card: id, status: from.status, before: from.before },
           {
-            shown: (x) => ({ ...x, cards: moveCard(x.cards, id, from.column, from.before, Date.now() / 1000) }),
+            shown: (x) => ({ ...x, cards: moveCard(x.cards, id, from.status, from.before, Date.now() / 1000) }),
             quiet: true,
             rethrow: true,
           },
         );
-        return back ? `Put back in ${names[from.column]}.` : 'Put back.';
+        return back ? `Put back in ${statusName(from.status)}.` : 'Put back.';
       },
       'Undo for',
     );
   };
-  const assign = (card: DocketCard) =>
+  const assign = (card: DocketCard, on = !card.agent, persona = '') =>
     act(
-      { op: 'assign', card: card.id, on: !card.agent },
-      { shown: (x) => ({ ...x, cards: x.cards.map((c) => (c.id === card.id ? { ...c, agent: !card.agent } : c)) }) },
+      { op: 'assign', card: card.id, on, persona },
+      {
+        shown: (x) => ({
+          ...x,
+          cards: x.cards.map((c) => (c.id === card.id ? { ...c, agent: on, persona: on ? persona : '' } : c)),
+        }),
+      },
     );
   const add: BoardProps['onAdd'] = async (c) => !!(await act({ op: 'create', ...c }));
 
   // the order the cards show in, for j and k
   const shownOrder = (): string[] => {
-    if (view === 'list') return groupCards(cards, group, sort, names).flatMap((g) => g.cards.map((c) => c.id));
-    if (!wide)
-      return cards
-        .filter((c) => c.column === column)
-        .sort((a, b) => a.position - b.position)
-        .map((c) => c.id);
-    return COLUMN_IDS.flatMap((col) =>
-      cards
-        .filter((c) => c.column === col)
-        .sort((a, b) => a.position - b.position)
-        .map((c) => c.id),
-    );
+    if (view === 'list') return groupCards(cards, group, sort, statuses).flatMap((g) => g.cards.map((c) => c.id));
+    if (!wide) return columnCards(cards, column).map((c) => c.id);
+    return statuses.flatMap((s) => columnCards(cards, s.id).map((c) => c.id));
   };
   const focused = () => (document.activeElement?.closest('[data-card]') as HTMLElement | null)?.dataset.card ?? null;
-  const keys = { shownOrder, focused, assign, cards: d.cards, setMoving };
+
+  // what is selected (X, Shift, the row's box) and what a picker or the bar changes
+  const [selected, setSelected] = useState<string[]>([]);
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [picking, setPicking] = useState<{ kind: PickKind; ids: string[] } | null>(null);
+  const [commanding, setCommanding] = useState(false);
+  // a selected issue that left the board (archived, filtered out) is no longer selected
+  const shownIds = useMemo(() => new Set(cards.map((c) => c.id)), [cards]);
+  const picked = selected.filter((id) => shownIds.has(id));
+  const select = (id: string, shift: boolean) => {
+    setSelected(shift ? selectRange(shownOrder(), picked, anchor, id) : toggleIn(picked, id));
+    setAnchor(id);
+  };
+  const pick = (kind: PickKind, ids = targetsOf(picked, focused())) => {
+    if (!ids.length) return;
+    // a picker opened while the last one still fades out would lose its focus to it and close: it waits that out
+    const fading = document.querySelector('[role="dialog"][data-ending-style]');
+    if (!fading) setPicking({ kind, ids });
+    else
+      setTimeout(() => {
+        setPicking({ kind, ids });
+      }, 300);
+  };
+  const bulk = (ids: string[], values: BulkValues) =>
+    act(
+      { op: 'bulk', cards: ids, values },
+      { shown: (x) => ({ ...x, cards: bulkShown(x.cards, ids, values, Date.now() / 1000) }) },
+    );
+  const archive = async (ids: string[]) => {
+    const what = ids.length === 1 ? 'this issue' : `these ${ids.length} issues`;
+    if (!(await confirm(`Archive ${what}? It leaves the board; Linear keeps its copy.`, { action: 'Archive', danger: true })))
+      return;
+    if (await bulk(ids, { archive: true })) setSelected([]);
+  };
+
+  const keys = { shownOrder, focused, picked, anchor, select, pick, setSelected, setAnchor, setCreating, setCommanding };
   const latest = useLatest(keys);
   useEffect(() => {
+    const focusCard = (id: string) => {
+      const go = () => {
+        (document.querySelector(`[data-open="${id}"]`)?.closest('button') as HTMLButtonElement | null)?.focus();
+        document.querySelector(`[data-card="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+      };
+      // a long list draws the row once it has scrolled there
+      if (document.querySelector(`[data-open="${id}"]`) || !revealRow(id)) go();
+      else
+        requestAnimationFrame(() => {
+          requestAnimationFrame(go);
+        });
+    };
+    // Cmd+K is Docket's command bar here, before the hub's own search hears it
+    const onCommand = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || dialogOpen()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      latest.current.setCommanding(true);
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector('[role="dialog"]')) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || dialogOpen()) return;
       const k = latest.current;
       const here = k.focused();
-      if (e.key === 'j' || e.key === 'k') {
-        const next = stepFocus(k.shownOrder(), here, e.key === 'j' ? 1 : -1);
+      const key = e.key.toLowerCase();
+      if (key === 'j' || key === 'k') {
+        const next = stepFocus(k.shownOrder(), here, key === 'j' ? 1 : -1);
         if (!next) return;
         e.preventDefault();
-        (document.querySelector(`[data-open="${next}"]`)?.closest('button') as HTMLButtonElement | null)?.focus();
-        document.querySelector(`[data-card="${next}"]`)?.scrollIntoView({ block: 'nearest' });
-      } else if (e.key === 'm' && here) {
+        // Shift+J/K takes the cards passed over into the selection
+        if (e.shiftKey) {
+          if (here && !k.picked.includes(here)) k.select(here, false);
+          k.setSelected((s) => (s.includes(next) ? s : [...s, next]));
+          k.setAnchor(next);
+        }
+        focusCard(next);
+      } else if (key === 'x' && here) {
         e.preventDefault();
-        k.setMoving(here);
-      } else if (e.key === 'a' && here) {
-        const card = k.cards.find((c) => c.id === here);
-        if (card) void k.assign(card);
+        k.select(here, e.shiftKey);
+      } else if (e.key === 'Escape' && k.picked.length) {
+        k.setSelected([]);
+      } else if (key === 'c' && !e.shiftKey) {
+        e.preventDefault();
+        k.setCreating({});
+      } else if (key in KEY_PICKS) {
+        const kind = KEY_PICKS[key];
+        if (kind && (k.picked.length || here)) {
+          e.preventDefault();
+          k.pick(kind);
+        }
       }
     };
+    window.addEventListener('keydown', onCommand, true);
     window.addEventListener('keydown', onKey);
     return () => {
+      window.removeEventListener('keydown', onCommand, true);
       window.removeEventListener('keydown', onKey);
     };
   }, [latest]);
 
-  const props: BoardProps = { d, cards, now, names, filtered, onMove: move, onAdd: add, onOpen: setOpen, onAssign: assign };
+  const props: BoardProps = {
+    d,
+    cards,
+    statuses,
+    now,
+    filtered,
+    selected: picked,
+    onSelect: select,
+    onMove: move,
+    onAdd: add,
+    onOpen: setOpen,
+    onAssign: assign,
+    onCreate: setCreating,
+  };
+  const closed = new Set(d.statuses.filter((s) => isClosedType(s.type)).map((s) => s.id));
   const waiting = d.cards.filter((c) => c.waits_on === 'you').length;
-  const working = d.cards.filter((c) => c.column === 'working').length;
+  const working = d.cards.filter((c) => c.status === workingId).length;
   const sub = [
-    plural(d.cards.filter((c) => c.column !== 'done').length, 'open card'),
+    plural(d.cards.filter((c) => !closed.has(c.status)).length, 'open issue'),
     working ? `${working} working` : '',
     waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you` : '',
   ]
     .filter(Boolean)
     .join(' · ');
-  const movingCard = d.cards.find((c) => c.id === moving);
+  const pickedCards = picking ? d.cards.filter((c) => picking.ids.includes(c.id)) : [];
+  const settingsButton = (
+    <Button
+      label="Docket settings"
+      icon="sliders"
+      iconOnly
+      onClick={() => {
+        setSettings(true);
+      }}
+    />
+  );
   return (
-    <div {...stylex.props(styles.page)}>
+    <div {...stylex.props(styles.page, picked.length > 0 && styles.selecting)}>
       <PageHead
         title="Docket"
         sub={d.cards.length ? sub : `${agent}'s board of work`}
         right={
-          d.cards.length === 0 && (
+          d.cards.length === 0 ? (
+            settingsButton
+          ) : (
             <Button
-              label="Docket settings"
-              icon="sliders"
-              iconOnly
+              label="New issue"
+              icon="plus"
+              variant="primary"
+              small
               onClick={() => {
-                setSettings(true);
+                setCreating({});
               }}
             />
           )
@@ -242,7 +403,7 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
       />
       {d.paused_until && (
         <Callout tone="info" icon="clock" title={`Pickup waits until ${clock(d.paused_until)}`}>
-          The agent hit a usage limit; cards already running go on.
+          The agent hit a usage limit; issues already running go on.
         </Callout>
       )}
       {d.linear.state === 'error' && (
@@ -283,8 +444,26 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
             sort={sort}
             onGroup={setGroup}
             onSort={setSort}
+            onSave={
+              filtered && !sameFilters(filters, filtersOfView(viewId))
+                ? () => {
+                    setSavingView(true);
+                  }
+                : undefined
+            }
             lead={
               <>
+                <ViewMenu
+                  saved={views}
+                  value={viewId}
+                  changed={!sameFilters(filters, filtersOfView(viewId))}
+                  act={act}
+                  onPick={pickView}
+                  onUpdate={() => {
+                    const own = viewOf(viewId);
+                    return own && saveView(own.name, own.id);
+                  }}
+                />
                 <Segments
                   label="View"
                   value={view}
@@ -295,14 +474,30 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
                   onChange={setView}
                 />
                 <Button
-                  label="Docket settings"
-                  icon="sliders"
+                  label="Command bar"
+                  icon="search"
                   iconOnly
+                  hint="Command bar (⌘K)"
                   onClick={() => {
-                    setSettings(true);
+                    setCommanding(true);
                   }}
                 />
+                {settingsButton}
               </>
+            }
+            tail={
+              d.statuses.some((s) => s.type === 'canceled') && (
+                <span {...stylex.props(styles.option)}>
+                  <Switch
+                    on={canceled === 'show'}
+                    label="Show canceled"
+                    onToggle={() => {
+                      setCanceled(canceled === 'show' ? 'hide' : 'show');
+                    }}
+                  />
+                  Canceled
+                </span>
+              )
             }
           />
           {view === 'list' ? (
@@ -314,41 +509,86 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
           )}
         </>
       )}
-      <CardSheet
+      <IssuePanel
         agent={agent}
         d={d}
-        id={open}
+        issue={open}
         side={wide}
-        names={names}
         act={act}
         onMove={move}
         onAssign={assign}
+        onOpen={setOpen}
+        onCreate={setCreating}
         onClose={() => {
           setOpen(null);
         }}
       />
-      <Dialog
-        open={!!movingCard}
+      <CreateIssue
+        d={d}
+        open={creating !== null}
+        preset={creating ?? {}}
+        act={act}
         onClose={() => {
-          setMoving(null);
+          setCreating(null);
         }}
-        title="Move to…"
-        text={movingCard?.title}
-      >
-        <div {...stylex.props(styles.moves)}>
-          {COLUMN_IDS.map((c) => (
-            <Button
-              key={c}
-              label={names[c]}
-              disabled={movingCard?.column === c}
-              onClick={() => {
-                if (movingCard) void move(movingCard.id, c, null);
-                setMoving(null);
-              }}
-            />
-          ))}
-        </div>
-      </Dialog>
+      />
+      <BulkPicker
+        d={d}
+        kind={picking?.kind ?? null}
+        cards={pickedCards}
+        onChange={(values) => picking && bulk(picking.ids, values)}
+        onClose={(kind) => {
+          setPicking((p) => (p?.kind === kind ? null : p));
+        }}
+        onOpen={(kind) => {
+          if (picking) setPicking({ kind, ids: picking.ids });
+        }}
+        onArchive={() => picking && archive(picking.ids)}
+      />
+      <BulkBar
+        count={picked.length}
+        onPick={(kind) => {
+          pick(kind, picked);
+        }}
+        onClear={() => {
+          setSelected([]);
+        }}
+      />
+      <CommandBar
+        open={commanding}
+        onOpenChange={setCommanding}
+        list={commands({
+          d,
+          targets: d.cards.filter((c) => targetsOf(picked, focused()).includes(c.id)),
+          views: viewList(views),
+          layout: view,
+          onPick: (kind) => {
+            pick(kind);
+          },
+          onCreate: () => {
+            setCreating({});
+          },
+          onOpen: setOpen,
+          onLayout: setView,
+          onView: pickView,
+          onSaveView: () => {
+            setSavingView(true);
+          },
+          onSettings: () => {
+            setSettings(true);
+          },
+          onSelectAll: () => {
+            setSelected(shownOrder());
+          },
+        })}
+      />
+      <SaveView
+        open={savingView}
+        onClose={() => {
+          setSavingView(false);
+        }}
+        onSave={(name) => saveView(name)}
+      />
       <SettingsSheet
         d={d}
         open={settings}
@@ -392,30 +632,41 @@ function FilterBar({
   onGroup,
   onSort,
   lead,
+  tail,
+  onSave,
 }: {
   d: DocketData;
   f: Filters;
   onChange: (f: Filters) => void;
+  onSave?: () => void; // the filters differ from the view's: they can be kept as a view
   view: 'board' | 'list';
   group: GroupBy;
   sort: SortBy;
   onGroup: (g: GroupBy) => void;
   onSort: (s: SortBy) => void;
   lead: ReactNode; // the view switch and settings, beside the search
+  tail: ReactNode; // what the view shows (canceled issues)
 }) {
-  const labels = labelsOf(d.cards);
   const agentLabel = AGENT_OPTIONS.find((o) => o.value === f.agent)?.label ?? 'Anyone';
   const waitsLabel = WAITS_OPTIONS.find((o) => o.value === f.waits)?.label ?? 'Anyone';
-  return (
+  const person = d.people.find((p) => p.id === f.assignee);
+  const wide = useWide();
+  const on = filtersOn(f);
+  const filters = (
     <div {...stylex.props(styles.bar)}>
-      <SearchInput
-        value={f.q}
-        onChange={(q) => {
-          onChange({ ...f, q });
+      <PickMenu
+        label={f.assignee ? (f.assignee === 'none' ? 'No assignee' : person ? assigneeName(person) : 'Assignee') : 'Assignee'}
+        icon="user"
+        value={f.assignee}
+        options={[
+          { value: '', label: 'Anyone' },
+          ...d.people.map((p) => ({ value: p.id, label: p.me ? `Me (${p.name})` : p.name })),
+          { value: 'none', label: 'No assignee' },
+        ]}
+        onChange={(assignee) => {
+          onChange({ ...f, assignee });
         }}
-        label="Search cards"
       />
-      {lead}
       <PickMenu
         label={f.agent ? agentLabel : 'Agent'}
         icon="bot"
@@ -425,12 +676,12 @@ function FilterBar({
           onChange({ ...f, agent });
         }}
       />
-      {labels.length > 0 && (
+      {d.labels.length > 0 && (
         <PickMenu
           label={f.label || 'Label'}
-          icon="filter"
+          icon="tag"
           value={f.label}
-          options={[{ value: '', label: 'Any label' }, ...labels.map((l) => ({ value: l, label: l }))]}
+          options={[{ value: '', label: 'Any label' }, ...d.labels.map((l) => ({ value: l.name, label: l.name }))]}
           onChange={(label) => {
             onChange({ ...f, label });
           }}
@@ -475,7 +726,9 @@ function FilterBar({
           />
         </>
       )}
-      {(filtersOn(f) > 0 || f.q) && (
+      {tail}
+      {onSave && <Button label="Save as a view" icon="plus" variant="quiet" small onClick={onSave} />}
+      {(on > 0 || f.q) && (
         <Button
           label="Clear"
           variant="quiet"
@@ -487,9 +740,25 @@ function FilterBar({
       )}
     </div>
   );
+  return (
+    <div {...stylex.props(styles.filterBar)}>
+      <div {...stylex.props(styles.bar)}>
+        <SearchInput
+          value={f.q}
+          onChange={(q) => {
+            onChange({ ...f, q });
+          }}
+          label="Search issues"
+        />
+        {lead}
+      </div>
+      {/* a phone keeps the filters folded, so the issues start near the top */}
+      {wide ? filters : <Disclosure label={on ? `Filters · ${on} on` : 'Filters and grouping'}>{filters}</Disclosure>}
+    </div>
+  );
 }
 
-/** An empty Docket: what it is, how the first card gets here, and that Linear is optional. */
+/** An empty Docket: what it is, how the first issue gets here, and that Linear is optional. */
 function Welcome({
   agent,
   d,
@@ -501,14 +770,15 @@ function Welcome({
   onAdd: BoardProps['onAdd'];
   onSettings: () => void;
 }) {
+  const ready = d.statuses.find((s) => s.role === 'ready') ?? d.statuses[0];
   return (
     <section {...stylex.props(styles.welcome)} aria-label="Start your Docket">
-      <h2 {...stylex.props(styles.welcomeTitle)}>Work for {agent}, one card at a time</h2>
+      <h2 {...stylex.props(styles.welcomeTitle)}>Work for {agent}, one issue at a time</h2>
       <p {...stylex.props(styles.welcomeText)}>
-        Write what needs doing as a card. Put it in Ready and assign it to the agent: it plans, asks for your OK when the plan is
-        risky, opens a pull request, has it reviewed and waits for your OK to merge.
+        Write what needs doing as an issue. Put it in Ready and assign it to the agent: it plans, asks for your OK when the plan
+        is risky, opens a pull request, has it reviewed and waits for your OK to merge.
       </p>
-      <QuickAdd column="ready" label="Ready" team={d.settings.linear_team} onAdd={onAdd} />
+      {ready && <QuickAdd status={ready.id} label={ready.name} team={d.settings.linear_team} onAdd={onAdd} />}
       <p {...stylex.props(styles.welcomeText)}>
         Linear is optional: add your key in settings and issues assigned to you there show up here.
       </p>

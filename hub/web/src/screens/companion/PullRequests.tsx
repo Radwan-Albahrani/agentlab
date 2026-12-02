@@ -295,7 +295,16 @@ export function PullRequests({ name, pulls, title = 'Pull requests' }: { name: s
 function Batch({ items }: { items: Pull[] }) {
   const run = items.flatMap((p) =>
     p.review?.run
-      ? [{ ...p.review.run, status: p.review.status, resumes: p.review.resumes_at, number: p.number, title: p.title }]
+      ? [
+          {
+            ...p.review.run,
+            status: p.review.status,
+            outcome: p.review.outcome,
+            resumes: p.review.resumes_at,
+            number: p.number,
+            title: p.title,
+          },
+        ]
       : [],
   );
   if (run.length < 2) return null;
@@ -304,6 +313,7 @@ function Batch({ items }: { items: Pull[] }) {
   const all = done === run.length;
   const current = run.find((r) => !r.done && (r.status === 'working' || r.status === 'waiting'));
   const paused = run.filter((r) => !r.done && r.status === 'paused');
+  const next = run.find((r) => !r.done && r.status === 'queued'); // its outcome says what it really waits for
   const resumes = Math.max(0, ...paused.map((r) => r.resumes ?? 0));
   return (
     <section {...stylex.props(styles.batch)} aria-label="Review batch">
@@ -338,7 +348,11 @@ function Batch({ items }: { items: Pull[] }) {
             <Peek tip={current.title} look={styles.batchNow}>{`now #${current.number} ${current.title}`}</Peek>
           ) : (
             <span {...stylex.props(styles.batchNow)}>
-              {paused.length ? 'waiting for the usage limit to reset' : 'waiting for a free slot'}
+              {paused.length
+                ? 'waiting for the usage limit to reset'
+                : next
+                  ? `#${next.number}: ${next.outcome.toLowerCase()}`
+                  : 'starting the next review'}
             </span>
           )}
         </>

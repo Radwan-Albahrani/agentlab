@@ -959,8 +959,22 @@ export interface Found {
   to: string;
 }
 
-/** Docket, an agent's kanban board (GET /api/agents/<id>/docket, its owner's alone; image/accounts/docketapi.py). */
-export type DocketColumnId = 'backlog' | 'ready' | 'working' | 'review' | 'done';
+/** Docket, an agent's issue tracker (GET /api/agents/<id>/docket, its owner's alone; image/accounts/docketapi.py). */
+export type DocketStatusType = 'backlog' | 'unstarted' | 'started' | 'completed' | 'canceled';
+export type DocketRole = '' | 'backlog' | 'ready' | 'working' | 'review' | 'done' | 'canceled';
+export interface DocketStatus {
+  id: string;
+  name: string;
+  type: DocketStatusType;
+  color: string; // #rrggbb, Linear's
+  position: number;
+  role: DocketRole; // the pipeline's role it carries ('' : none)
+  linear: string; // the Linear state it maps to ('' : by type)
+  means: string; // what the role means, for its column's header
+  count: number;
+  limit: number | null; // the WIP limit on the working role's status
+}
+export type DocketPriority = 0 | 1 | 2 | 3 | 4; // Linear's: 0 none, 1 urgent, 2 high, 3 medium, 4 low
 export type DocketStage =
   | ''
   | 'queued'
@@ -987,19 +1001,64 @@ export interface DocketAsk {
   merge_at: number; // > now while a merge OK can still be taken back
 }
 
+/** A person who can be assigned and @mentioned: the owner (id 'owner', me) or a Linear team member. */
+export interface DocketPerson {
+  id: string;
+  name: string;
+  handle: string;
+  me: boolean;
+  url?: string;
+}
+
+// a tool a companion may be given: a Docket MCP tool's name (move_issue), or an older board change (status)
+export type DocketTool = string;
+/** A companion: a role the owner wrote, run by the agent when @mentioned (image/accounts/mentions.py). */
+export interface DocketPersona {
+  id: string;
+  name: string;
+  handle: string;
+  role: string;
+  prompt: string;
+  model: 'default' | 'fast';
+  tools: DocketTool[];
+  connectors: string[]; // the agent's connectors it is told it may use (guidance in its prompt, not enforced yet)
+  color: string;
+  container: string; // its companion bot's container ('' : it lives only in Docket)
+  apps?: string[]; // the chat apps its bot is on
+  created: number;
+}
+
+/** Docket's MCP tools and who may call which (GET /api/agents/<id>/docket/mcp, the owner's alone). */
+export interface DocketMcp {
+  tools: { name: string; title: string; description: string; writes: boolean }[];
+  connectors: { name: string; what: string }[];
+  default: string[]; // the tools of the agent's own chats
+  companions: DocketPersona[];
+}
+
 export interface DocketCard {
   id: string;
+  number: number;
+  identifier: string; // ENG-123 from Linear, else the board's own (ADM-12)
   title: string;
-  body: string;
-  column: DocketColumnId;
+  body: string; // Markdown
+  status: string; // a DocketStatus id
   position: number;
-  priority: 0 | 1 | 2 | 3 | 4; // Linear's: 0 none, 1 urgent … 4 low
+  priority: DocketPriority;
   labels: string[];
   project: string;
-  agent: boolean; // assigned to the agent
+  assignee: { id: string; name: string } | null; // a person; id 'owner' is the owner
+  agent: boolean; // the agent works it (Linear's delegate)
+  persona: string; // the companion whose role it works in ('' : the agent itself)
+  estimate: number | null;
+  due: string; // YYYY-MM-DD or ''
+  parent: string; // the issue it is under ('' : none)
+  children: [number, number]; // sub-issues [done, all]
+  comments: number;
+  blocked: boolean; // an open issue blocks it
   author: string; // '' : the owner
   author_owner: boolean;
-  origin: 'hub' | 'linear' | 'agent';
+  origin: 'hub' | 'linear' | 'agent' | 'companion';
   stage: DocketStage;
   ask: DocketAsk | null;
   note: string;
@@ -1035,6 +1094,37 @@ export interface DocketSettings {
   linear_team: string;
   linear_label: string; // the effective label
   linear_comments: boolean;
+  prefix: string; // the effective prefix of the board's own identifiers
+  estimates: 'off' | 'linear' | 'fibonacci' | 'exponential' | 'tshirt';
+  owner_handle: string; // how the owner is @mentioned
+  statuses: Omit<DocketStatus, 'means' | 'count' | 'limit'>[];
+  labels: DocketLabel[]; // the owner's own label colours
+  views: DocketView[];
+}
+
+export interface DocketLabel {
+  name: string;
+  color: string;
+}
+
+/** A saved view: what the list or board shows, kept on the agent so every device has it. */
+export interface DocketView {
+  id: string;
+  name: string;
+  filters?: Record<string, unknown>;
+  group?: string;
+  sort?: string;
+  layout?: 'board' | 'list';
+}
+
+export interface DocketNotice {
+  id: number;
+  card: string;
+  at: number;
+  kind: 'mention' | 'reply' | 'asked';
+  comment: string;
+  who: string;
+  read: boolean;
 }
 
 export interface Docket {
@@ -1047,11 +1137,67 @@ export interface Docket {
     team: string;
     at: number;
     teams: { key: string; name: string }[];
+    states: { id: string; name: string; type: string; color: string; position: number }[];
+    estimates: string;
   };
-  columns: { id: DocketColumnId; label: string; done_means: string; count: number; limit: number | null }[];
+  statuses: DocketStatus[];
   cards: DocketCard[];
+  labels: DocketLabel[];
+  people: DocketPerson[];
+  personas: DocketPersona[];
+  estimates: number[]; // the board's scale ([] : estimates are off)
+  notices: { unread: number; items: DocketNotice[] };
   paused_until: number | null;
   projects: string[];
+  tools: DocketTool[];
+  reactions: string[];
+}
+
+export interface DocketComment {
+  id: string;
+  parent: string; // the thread's first comment ('' : it starts one)
+  body: string;
+  author: { kind: 'owner' | 'person' | 'persona' | 'agent'; id: string; name: string };
+  created: number;
+  edited: number;
+  deleted: boolean;
+  reactions: { emoji: string; people: { id: string; name: string }[] }[];
+  mentions: string[];
+  local: boolean; // only in Docket (a companion's or the agent's words): Share sends it to Linear
+  run: string;
+  synced: '' | 'local' | 'pending' | 'linear';
+  sync_note: string;
+}
+
+export interface DocketRun {
+  id: string;
+  persona: string;
+  name: string;
+  handle: string;
+  state: 'queued' | 'running' | 'done' | 'failed';
+  asked: number;
+  ended: number;
+  note: string;
+  thread: string;
+  link: string;
+  comment: string;
+  root: string;
+}
+
+export interface DocketRelation {
+  id: string;
+  type: 'blocks' | 'blocked_by' | 'related' | 'duplicate' | 'duplicated_by';
+  card: string;
+}
+
+/** One issue whole (GET /api/agents/<id>/docket/cards/<id or identifier>). */
+export interface DocketIssue {
+  card: DocketCard;
+  comments: DocketComment[];
+  log: DocketLogEntry[];
+  runs: DocketRun[];
+  relations: DocketRelation[];
+  children: string[];
 }
 
 export interface DocketLogEntry {
@@ -1068,6 +1214,8 @@ export interface DocketCounts {
   working: number;
   review: number;
   waits_on_you: number;
+  mentions: number;
+  mention_at: number;
 }
 
 export interface DocketReply {

@@ -1,7 +1,9 @@
 import * as stylex from '@stylexjs/stylex';
+import { createContext, useContext, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
+import { taskIndexAt } from '../lib/editing';
 import { fromSlack, tidy } from '../lib/markdown';
 import { colors, font, radius, space, text } from '../theme/tokens.stylex';
 
@@ -37,6 +39,17 @@ const styles = stylex.create({
     color: colors.muted,
   },
   list: { margin: 0, paddingInlineStart: space.xl, display: 'grid', gap: space.xxs },
+  tasks: { paddingInlineStart: space.xxs, listStyle: 'none' },
+  task: { display: 'block' },
+  box: {
+    width: 15,
+    height: 15,
+    margin: 0,
+    marginInlineEnd: space.sm,
+    verticalAlign: '-2px',
+    accentColor: colors.accent,
+    cursor: { default: 'pointer', ':disabled': 'default' },
+  },
   heading: { margin: 0, fontSize: text.base, fontWeight: 700 },
   tableWrap: { overflowX: 'auto' },
   table: { borderCollapse: 'collapse', fontSize: text.sm },
@@ -51,6 +64,36 @@ const styles = stylex.create({
   hr: { width: '100%', borderWidth: 0, height: 1, backgroundColor: colors.line },
 });
 
+// the text as shown and what ticks a box in it; null: the boxes only show
+const TaskToggle = createContext<{ source: string; toggle: (n: number) => unknown } | null>(null);
+const TaskIndex = createContext(-1);
+
+function TaskItem({ offset, children }: { offset: number; children: ReactNode }) {
+  const tasks = useContext(TaskToggle);
+  return (
+    <li {...stylex.props(styles.task)}>
+      <TaskIndex.Provider value={tasks ? taskIndexAt(tasks.source, offset) : -1}>{children}</TaskIndex.Provider>
+    </li>
+  );
+}
+
+function TaskBox({ checked }: { checked: boolean }) {
+  const tasks = useContext(TaskToggle);
+  const n = useContext(TaskIndex);
+  return (
+    <input
+      type="checkbox"
+      checked={checked}
+      disabled={!tasks}
+      aria-label={checked ? 'Done' : 'To do'}
+      onChange={() => {
+        void tasks?.toggle(n);
+      }}
+      {...stylex.props(styles.box)}
+    />
+  );
+}
+
 const components: Components = {
   p: ({ children }) => <p {...stylex.props(styles.p)}>{children}</p>,
   a: ({ href, children }) => (
@@ -63,7 +106,16 @@ const components: Components = {
     className ? <code>{children}</code> : <code {...stylex.props(styles.code)}>{children}</code>,
   pre: ({ children }) => <pre {...stylex.props(styles.pre)}>{children}</pre>,
   blockquote: ({ children }) => <blockquote {...stylex.props(styles.quote)}>{children}</blockquote>,
-  ul: ({ children }) => <ul {...stylex.props(styles.list)}>{children}</ul>,
+  ul: ({ children, className }) => (
+    <ul {...stylex.props(styles.list, className?.includes('contains-task-list') && styles.tasks)}>{children}</ul>
+  ),
+  li: ({ children, className, node }) =>
+    className?.includes('task-list-item') ? (
+      <TaskItem offset={node?.position?.start.offset ?? 0}>{children}</TaskItem>
+    ) : (
+      <li>{children}</li>
+    ),
+  input: ({ checked, type }) => (type === 'checkbox' ? <TaskBox checked={!!checked} /> : null),
   ol: ({ children }) => <ol {...stylex.props(styles.list)}>{children}</ol>,
   h1: ({ children }) => <p {...stylex.props(styles.heading)}>{children}</p>,
   h2: ({ children }) => <p {...stylex.props(styles.heading)}>{children}</p>,
@@ -84,12 +136,26 @@ const inlineComponents: Components = { ...components, p: ({ children }) => <>{ch
 
 /** Text as it was meant to look: Markdown (tables, lists, code, links, :emoji:), line breaks as written, never raw
  * HTML. `slack`: written in Slack's own markup (a message copied from Slack), read as Markdown first. `inline`: a
- * line inside a sentence, no block around it. */
-export function Markdown({ text, slack, inline }: { text: string; slack?: boolean; inline?: boolean }) {
+ * line inside a sentence, no block around it. `onToggleTask`: a task list's boxes can be ticked, each by its place
+ * among the text's tasks (0, 1, …). */
+export function Markdown({
+  text,
+  slack,
+  inline,
+  onToggleTask,
+}: {
+  text: string;
+  slack?: boolean;
+  inline?: boolean;
+  onToggleTask?: (n: number) => unknown;
+}) {
+  const shown = tidy(slack ? fromSlack(text) : text);
   const body = (
-    <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={inline ? inlineComponents : components}>
-      {tidy(slack ? fromSlack(text) : text)}
-    </ReactMarkdown>
+    <TaskToggle.Provider value={onToggleTask ? { source: shown, toggle: onToggleTask } : null}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={inline ? inlineComponents : components}>
+        {shown}
+      </ReactMarkdown>
+    </TaskToggle.Provider>
   );
   return inline ? <span>{body}</span> : <div {...stylex.props(styles.root)}>{body}</div>;
 }

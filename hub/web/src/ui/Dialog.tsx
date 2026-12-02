@@ -13,6 +13,7 @@ import { useState, type ComponentProps, type ReactNode } from 'react';
 import type { Confirm } from '../lib/feedback';
 
 const WIDE = { width: 'min(1000px, calc(100vw - 32px))' };
+const FORM = { width: 'min(720px, calc(100vw - 32px))' };
 
 /** A centred glass dialog; `wide` for a document (a review) rather than a form. */
 export function Dialog({
@@ -27,7 +28,7 @@ export function Dialog({
   onClose: () => void;
   title: ReactNode;
   text?: ReactNode;
-  wide?: boolean;
+  wide?: boolean | 'form'; // 'form': a roomy form (a new issue)
   children?: ReactNode;
 }) {
   return (
@@ -37,7 +38,7 @@ export function Dialog({
         if (!o) onClose();
       }}
     >
-      <DialogContent style={wide ? WIDE : undefined}>
+      <DialogContent style={wide === 'form' ? FORM : wide ? WIDE : undefined}>
         <DialogTitle>{title}</DialogTitle>
         {text && <DialogDescription>{text}</DialogDescription>}
         {children}
@@ -77,26 +78,30 @@ export function ConfirmDialog({ ask, onAnswer }: { ask: Confirm | null; onAnswer
 
 // a side panel: the whole height, beside the page rather than over its middle
 const SIDE = { width: 'min(480px, calc(100vw - 32px))', height: 'calc(100dvh - 16px)', margin: 8 };
+const SIDE_WIDE = { ...SIDE, width: 'min(940px, calc(100vw - 32px))' };
 
 /** A glass sheet from the bottom edge (focus trap, Esc, outside press, swipe down), titled by `label`; `side` makes it
- * a panel from the right edge instead (a desktop's detail beside its list). */
+ * a panel from the right edge instead (a desktop's detail beside its list), 'wide' one with room for a side rail.
+ * `snapPoints` lets a short list (a picker) open part way. */
 export function Sheet({
   open,
   onOpenChange,
   label,
   side,
+  snapPoints = [1],
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;
-  side?: boolean;
+  side?: boolean | 'wide';
+  snapPoints?: number[];
   children: ReactNode;
 }) {
   return (
     // a form: open at full height, so its buttons are in reach
-    <KitSheet open={open} onOpenChange={onOpenChange} snapPoints={[1]} side={side ? 'right' : undefined}>
-      <SheetContent style={side ? SIDE : undefined}>
+    <KitSheet open={open} onOpenChange={onOpenChange} snapPoints={snapPoints} side={side ? 'right' : undefined}>
+      <SheetContent style={side === 'wide' ? SIDE_WIDE : side ? SIDE : undefined}>
         <SheetTitle>{label}</SheetTitle>
         {children}
       </SheetContent>

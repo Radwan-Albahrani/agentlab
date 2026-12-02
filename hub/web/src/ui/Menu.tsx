@@ -65,12 +65,12 @@ export function PickMenu<V extends string>({
 }
 
 /** A row's or page's other actions behind ⋯. */
-export function MoreMenu({ label, entries }: { label: string; entries: MenuEntry[] }) {
+export function MoreMenu({ label, entries, icon = 'more' }: { label: string; entries: MenuEntry[]; icon?: string }) {
   return (
     <Menu>
       {/* no tooltip: the agent bridge would read it as a second component of the same name */}
       <MenuTrigger variant="plain" size="sm" aria-label={label}>
-        <Icon name="more" size={16} />
+        <Icon name={icon} size={16} />
       </MenuTrigger>
       <MenuContent align="end">{menuItems(entries)}</MenuContent>
     </Menu>

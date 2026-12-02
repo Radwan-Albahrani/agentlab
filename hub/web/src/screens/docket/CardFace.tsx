@@ -1,13 +1,26 @@
 import * as stylex from '@stylexjs/stylex';
-import type { DocketCard, DocketColumnId } from '../../api/types';
-import { ageIn, COLUMN_IDS, isRunning, PRIORITY_LABEL, stageLabel, stageTone, WAITS_LABEL } from '../../lib/docket';
-import { ago } from '../../lib/format';
+import type { Docket, DocketCard, DocketStatus } from '../../api/types';
+import {
+  ageIn,
+  assigneeName,
+  dueState,
+  isRunning,
+  PRIORITY_LABEL,
+  stageLabel,
+  stageTone,
+  WAITS_LABEL,
+  ymd,
+} from '../../lib/docket';
+import { ago, dayMonth } from '../../lib/format';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Pressable } from '../../ui/Button';
+import { Check } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
+import { LabelPill, PriorityIcon } from '../../ui/marks';
 import type { MenuEntry } from '../../ui/Menu';
 import { LiveLine } from '../../ui/motion';
-import { Chip } from '../../ui/status';
+import { Avatar, Badge } from '../../ui/status';
+import { StatusMark } from './pickers';
 
 const styles = stylex.create({
   card: {
@@ -25,14 +38,30 @@ const styles = stylex.create({
     overflow: 'hidden',
     transitionProperty: 'border-color',
     transitionDuration: '120ms',
+    // a long column lays out and paints only the cards near the view
+    contentVisibility: 'auto',
+    containIntrinsicSize: 'auto 96px',
   },
   // what needs you is framed in amber, whole; never a stripe or a fill
   cardYou: { borderColor: { default: colors.warnLine, ':hover': colors.warn } },
   cardStuck: { borderColor: { default: colors.badLine, ':hover': colors.bad } },
-  top: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0, fontSize: text.xs, color: colors.faint },
-  key: { fontFamily: font.mono, fontSize: text.xxs, color: colors.muted, whiteSpace: 'nowrap' },
+  top: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.sm,
+    minWidth: 0,
+    minHeight: 22,
+    fontSize: text.xs,
+    color: colors.faint,
+  },
+  key: {
+    fontFamily: font.mono,
+    fontSize: text.xxs,
+    color: colors.faint,
+    whiteSpace: 'nowrap',
+    fontVariantNumeric: 'tabular-nums',
+  },
   grow: { flexGrow: 1, minWidth: 0 },
-  age: { whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
   // the title opens the card; its ::after stretches over the whole card so a tap anywhere opens it
   open: {
     appearance: 'none',
@@ -59,8 +88,39 @@ const styles = stylex.create({
     outlineOffset: 2,
   },
   spoken: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' },
-  chips: { display: 'flex', flexWrap: 'wrap', gap: space.xxs, minWidth: 0 },
-  // what it waits on, its run and its PR wrap onto more lines rather than cut off; the agent's mark stays at the end
+  // its marks: priority, labels, sub-issues, comments and the due date, wrapping rather than cut off
+  marks: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: space.sm,
+    rowGap: space.xxs,
+    minWidth: 0,
+    fontSize: text.xs,
+    color: colors.faint,
+  },
+  meta: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.xxs,
+    whiteSpace: 'nowrap',
+    fontVariantNumeric: 'tabular-nums',
+  },
+  due: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.xxs,
+    height: 22,
+    paddingInline: space.sm,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    whiteSpace: 'nowrap',
+  },
+  dueOverdue: { color: colors.bad, borderColor: colors.badLine },
+  dueSoon: { color: colors.warn, borderColor: colors.warnLine },
+  // what it waits on, its run and its PR wrap onto more lines rather than cut off
   foot: {
     display: 'flex',
     flexWrap: 'wrap',
@@ -72,7 +132,7 @@ const styles = stylex.create({
     color: colors.muted,
   },
   // controls on a card sit over the stretched title
-  above: { position: 'relative', zIndex: 1, marginInlineStart: 'auto' },
+  above: { position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: space.xs, flexShrink: 0 },
   status: { display: 'inline-flex', alignItems: 'center', gap: space.xxs, minWidth: 0, whiteSpace: 'nowrap' },
   statusText: { whiteSpace: 'normal' },
   // a PR's number, verdict and CI break between them in a narrow column
@@ -85,15 +145,17 @@ const styles = stylex.create({
   bad: { color: colors.bad },
   warn: { color: colors.warn },
   idle: { color: colors.muted },
-  // the agent's mark: a chip when the card is the agent's, a faint outline offering it when not
+  // the agent's mark: its badge and name when the card is the agent's, a faint offer to assign when not
   agent: {
     appearance: 'none',
     display: 'inline-flex',
     alignItems: 'center',
-    gap: space.xxs,
+    gap: space.xs,
     flexShrink: 0,
-    minHeight: { default: 26, [media.coarse]: 32 },
-    paddingInline: space.sm,
+    minHeight: { default: 24, [media.coarse]: 32 },
+    minWidth: { default: 24, [media.coarse]: 32 },
+    justifyContent: 'center',
+    paddingInline: space.xs,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderStyle: 'solid',
@@ -104,38 +166,23 @@ const styles = stylex.create({
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: 1,
   },
-  agentOn: { borderColor: colors.line2, backgroundColor: colors.raised, color: colors.fg },
+  agentOn: { borderColor: colors.line2, backgroundColor: colors.raised, color: colors.fg, paddingInlineEnd: space.sm },
   agentOff: {
     borderColor: { default: 'transparent', ':hover': colors.line },
     backgroundColor: 'transparent',
     color: { default: colors.faint, ':hover': colors.fg },
   },
-  // priority: bars that fill as it rises, urgent a filled square with a mark
-  bars: { display: 'inline-flex', alignItems: 'flex-end', gap: 1.5, height: 11, flexShrink: 0 },
-  bar: { width: 3, borderRadius: 1, backgroundColor: colors.line2 },
-  barOn: { backgroundColor: colors.muted },
-  barHeight: (n: number) => ({ height: 4 + n * 2.5 }),
-  urgent: {
-    display: 'inline-grid',
-    placeItems: 'center',
-    width: 13,
-    height: 13,
-    borderRadius: 3,
-    flexShrink: 0,
-    fontSize: 10,
-    fontWeight: 800,
-    lineHeight: 1,
-    color: colors.onFill,
-    backgroundColor: colors.bad,
-  },
   // a list row: one line on a desktop, the title over its marks on a phone
   row: {
     position: 'relative',
     display: 'grid',
-    gridTemplateColumns: { default: 'auto auto minmax(0, 1fr) auto auto auto', [media.phone]: 'auto minmax(0, 1fr)' },
+    gridTemplateColumns: {
+      default: '22px 16px 14px 64px minmax(0, 1fr) auto auto',
+      [media.phone]: '22px 16px minmax(0, 1fr)',
+    },
     gridTemplateAreas: {
-      default: '"prio key title chips status meta"',
-      [media.phone]: '"prio title" ". foot"',
+      default: '"pick prio status key title marks meta"',
+      [media.phone]: '"pick status title" ". . foot"',
     },
     alignItems: 'center',
     columnGap: space.md,
@@ -149,68 +196,58 @@ const styles = stylex.create({
     backgroundColor: { default: 'transparent', ':hover': colors.hover },
     minWidth: 0,
   },
-  rowPrio: { gridArea: 'prio', display: 'flex', alignItems: 'center', width: 13 },
-  // one width for every row's key, so the titles line up down the list
-  rowKey: { gridArea: 'key', width: 62, display: { default: 'block', [media.phone]: 'none' } },
-  rowTitle: {
-    gridArea: 'title',
-    WebkitLineClamp: { default: 1, [media.phone]: 2 },
-    fontSize: text.body,
-  },
-  rowChips: { gridArea: 'chips', display: { default: 'flex', [media.phone]: 'none' }, gap: space.xxs },
-  rowStatus: {
-    gridArea: 'status',
-    display: 'flex',
-    flexWrap: 'wrap',
+  rowPrio: { gridArea: 'prio', display: { default: 'flex', [media.phone]: 'none' }, alignItems: 'center' },
+  rowStatus: { gridArea: 'status', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  rowKey: { gridArea: 'key', display: { default: 'block', [media.phone]: 'none' } },
+  rowTitle: { gridArea: 'title', WebkitLineClamp: { default: 1, [media.phone]: 2 }, fontSize: text.body },
+  rowMarks: {
+    gridArea: 'marks',
+    display: { default: 'flex', [media.phone]: 'none' },
     alignItems: 'center',
-    columnGap: space.md,
-    rowGap: space.xxs,
+    gap: space.xxs,
     minWidth: 0,
-    fontSize: text.xs,
+    maxWidth: 260,
+    overflow: 'hidden',
   },
   rowMeta: {
     gridArea: 'meta',
     display: 'flex',
     alignItems: 'center',
+    justifyContent: { default: 'flex-end', [media.phone]: 'flex-start' },
+    flexWrap: 'wrap',
     gap: space.sm,
-    marginInlineStart: { default: null, [media.phone]: 'auto' },
     fontSize: text.xs,
     color: colors.faint,
   },
-  // a desktop's status and meta are cells of the row; a phone's share one line under the title
+  // a desktop's marks and meta are cells of the row; a phone's share one line under the title
   rowFoot: {
     display: { default: 'contents', [media.phone]: 'flex' },
     gridArea: 'foot',
     flexWrap: 'wrap',
     alignItems: 'center',
-    columnGap: space.md,
+    columnGap: space.sm,
     rowGap: space.xxs,
     minWidth: 0,
   },
-  rowPhoneKey: { display: { default: 'none', [media.phone]: 'inline' } },
+  rowPhoneOnly: { display: { default: 'none', [media.phone]: 'inline-flex' } },
+  rowPick: { gridArea: 'pick', display: 'flex', alignItems: 'center' },
+  // above the stretched title, so a press on the box selects rather than opens
+  pick: {
+    position: 'relative',
+    zIndex: 1,
+    display: 'inline-flex',
+    opacity: {
+      default: 0,
+      ':focus-within': 1,
+      [stylex.when.ancestor(':hover')]: 1,
+      [stylex.when.ancestor(':focus-within')]: 1,
+    },
+    transitionProperty: 'opacity',
+    transitionDuration: '120ms',
+  },
+  pickShown: { opacity: 1 },
+  cardPicked: { borderColor: { default: colors.accent, ':hover': colors.accent } },
 });
-
-export function PriorityMark({ priority }: { priority: DocketCard['priority'] }) {
-  if (priority === 0) return null;
-  const name = PRIORITY_LABEL[priority];
-  const on = 5 - priority; // high 3, medium 2, low 1
-  return (
-    <>
-      {priority === 1 ? (
-        <span {...stylex.props(styles.urgent)} aria-hidden>
-          !
-        </span>
-      ) : (
-        <span {...stylex.props(styles.bars)} aria-hidden>
-          {[1, 2, 3].map((n) => (
-            <span key={n} {...stylex.props(styles.bar, styles.barHeight(n), n <= on && styles.barOn)} />
-          ))}
-        </span>
-      )}
-      <SpokenOnly>{`${name} priority`}</SpokenOnly>
-    </>
-  );
-}
 
 /** Text for a screen reader alone, where a mark says it to the eye. */
 export const SpokenOnly = ({ children }: { children: string }) => <span {...stylex.props(styles.spoken)}>{children}</span>;
@@ -266,40 +303,154 @@ export function PrLine({ card }: { card: DocketCard }) {
   );
 }
 
-/** The agent's mark, which is also its switch: "Agent" when the card is assigned to it, an offer to assign when not. */
-export function AgentToggle({ card, onToggle }: { card: DocketCard; onToggle: () => unknown }) {
+/** The agent's mark, which is also its switch: its badge (in the companion's colour when it works as one) and name
+ * when the card is assigned to it, a faint offer to assign when not. */
+export function AgentToggle({ d, card, onToggle }: { d: Docket; card: DocketCard; onToggle: () => unknown }) {
+  const persona = d.personas.find((p) => p.id === card.persona);
   return (
-    <span {...stylex.props(styles.above)}>
-      <Pressable
-        look={[styles.agent, card.agent ? styles.agentOn : styles.agentOff]}
-        onClick={onToggle}
-        label={card.agent ? `Assigned to the agent: take “${card.title}” off it` : `Assign “${card.title}” to the agent`}
-      >
-        <Icon name="bot" size={14} />
-        {card.agent ? 'Agent' : null}
-      </Pressable>
+    <Pressable
+      look={[styles.agent, card.agent ? styles.agentOn : styles.agentOff]}
+      onClick={onToggle}
+      label={card.agent ? `Assigned to the agent: take “${card.title}” off it` : `Assign “${card.title}” to the agent`}
+    >
+      {card.agent ? <Badge name={persona?.name ?? d.agent} size="xxs" color={persona?.color} /> : <Icon name="bot" size={14} />}
+      {card.agent ? (persona?.name ?? 'Agent') : null}
+    </Pressable>
+  );
+}
+
+/** Its Linear sync when not settled: "syncing" or "not synced" (`short`: the icon alone, the word for a screen
+ * reader, where the card's top row has no room). */
+function SyncMark({ card, short }: { card: DocketCard; short?: boolean }) {
+  if (card.synced === 'ok') return null;
+  const pending = card.synced === 'pending';
+  const word = pending ? 'syncing' : 'not synced';
+  return (
+    <span {...stylex.props(styles.status, pending ? styles.idle : styles.bad)} title={card.sync_note || word}>
+      <Icon name={pending ? 'refresh' : 'alert'} size={12} />
+      {short ? <SpokenOnly>{word}</SpokenOnly> : word}
     </span>
+  );
+}
+
+/** The due date as a small chip: red once it has passed, amber when it is close. */
+export function DueChip({ due, now }: { due: string; now: number }) {
+  if (!due) return null;
+  const state = dueState(due, ymd(new Date(now * 1000)));
+  return (
+    <span {...stylex.props(styles.due, state === 'overdue' && styles.dueOverdue, state === 'soon' && styles.dueSoon)}>
+      <Icon name="calendar" size={12} />
+      {dayMonth(due)}
+      {state === 'overdue' && <SpokenOnly>, overdue</SpokenOnly>}
+    </span>
+  );
+}
+
+/** Its smaller marks: sub-issues done of all, comments, the due date. */
+function Counts({ card, now }: { card: DocketCard; now: number }) {
+  const [done, all] = card.children;
+  return (
+    <>
+      {all > 0 && (
+        <span {...stylex.props(styles.meta)} title="Sub-issues done">
+          <Icon name="layers" size={12} />
+          {done}/{all}
+          <SpokenOnly> sub-issues done</SpokenOnly>
+        </span>
+      )}
+      {card.comments > 0 && (
+        <span {...stylex.props(styles.meta)}>
+          <Icon name="chat" size={12} />
+          {card.comments}
+          <SpokenOnly>{card.comments === 1 ? ' comment' : ' comments'}</SpokenOnly>
+        </span>
+      )}
+      {card.blocked && (
+        <span {...stylex.props(styles.meta, styles.bad)}>
+          <Icon name="alert" size={12} />
+          Blocked
+        </span>
+      )}
+      <DueChip due={card.due} now={now} />
+    </>
   );
 }
 
 export interface CardHandlers {
   onOpen: (id: string) => void;
   onAssign: (card: DocketCard) => unknown;
+  onSelect?: (id: string, shift: boolean) => void;
 }
 
-/** A card on the board: its key, priority and age; the title (two lines); labels; where its run stands and whom it
- * waits on; the agent's mark. A running card has the live line along its foot. */
-export function CardFace({ card, now, onOpen, onAssign }: { card: DocketCard; now: number } & CardHandlers) {
-  const running = isRunning(card) && card.waits_on === '';
+/** Whether a card is selected, and whether its box shows without a hover (something is selected, or a phone's list). */
+export interface Picking {
+  selected?: boolean;
+  showPick?: boolean;
+}
+
+/** The card's selection box: it shows on hover or focus, and always once picking has begun. */
+function PickBox({ card, selected, showPick, onSelect }: { card: DocketCard } & Picking & Pick<CardHandlers, 'onSelect'>) {
+  if (!onSelect) return null;
   return (
-    <div {...stylex.props(styles.card, card.waits_on === 'you' && styles.cardYou, card.waits_on === 'stuck' && styles.cardStuck)}>
+    <span {...stylex.props(styles.pick, (selected === true || showPick === true) && styles.pickShown)}>
+      <Check
+        on={selected === true}
+        label={`Select “${card.title}”`}
+        onToggle={(shift) => {
+          onSelect(card.id, shift);
+        }}
+      />
+    </span>
+  );
+}
+
+const colorOf = (d: Docket, name: string) => d.labels.find((l) => l.name.toLowerCase() === name.toLowerCase())?.color ?? '';
+
+function Assignee({ d, card }: { d: Docket; card: DocketCard }) {
+  const a = card.assignee;
+  if (!a) return null;
+  const name = assigneeName(a);
+  return (
+    <span title={name}>
+      <Avatar name={d.people.find((p) => p.id === a.id)?.name ?? (a.name || name)} size={20} />
+      <SpokenOnly>{`Assigned to ${name}`}</SpokenOnly>
+    </span>
+  );
+}
+
+/** A card on the board, like Linear's: its identifier, the person on it and the agent's mark; the title (two
+ * lines); priority, labels, sub-issues, comments and the due date; where its run stands and whom it waits on. A
+ * running card has the live line along its foot. */
+export function CardFace({
+  d,
+  card,
+  now,
+  onOpen,
+  onAssign,
+  onSelect,
+  selected,
+  showPick,
+}: { d: Docket; card: DocketCard; now: number } & CardHandlers & Picking) {
+  const running = isRunning(card) && card.waits_on === '';
+  const pipeline = !!(card.waits_on || card.stage || card.pr);
+  return (
+    <div
+      {...stylex.props(
+        stylex.defaultMarker(),
+        styles.card,
+        card.waits_on === 'you' && styles.cardYou,
+        card.waits_on === 'stuck' && styles.cardStuck,
+        selected === true && styles.cardPicked,
+      )}
+    >
       <div {...stylex.props(styles.top)}>
-        <PriorityMark priority={card.priority} />
-        {card.linear_key && <span {...stylex.props(styles.key)}>{card.linear_key}</span>}
-        {card.synced !== 'ok' && <SyncMark card={card} />}
+        {(showPick === true || selected === true) && <PickBox card={card} selected={selected} showPick onSelect={onSelect} />}
+        <span {...stylex.props(styles.key)}>{card.identifier}</span>
+        <SyncMark card={card} short />
         <span {...stylex.props(styles.grow)} />
-        <span {...stylex.props(styles.age)} title="In this column">
-          {ageIn(card, now)}
+        <span {...stylex.props(styles.above)}>
+          <Assignee d={d} card={card} />
+          <AgentToggle d={d} card={card} onToggle={() => onAssign(card)} />
         </span>
       </div>
       <Pressable
@@ -310,45 +461,53 @@ export function CardFace({ card, now, onOpen, onAssign }: { card: DocketCard; no
       >
         <span data-open={card.id}>{card.title}</span>
       </Pressable>
-      {card.labels.length > 0 && (
-        <div {...stylex.props(styles.chips)}>
-          {card.labels.map((l) => (
-            <Chip key={l}>{l}</Chip>
-          ))}
+      <div {...stylex.props(styles.marks)}>
+        {card.priority > 0 && (
+          <PriorityIcon priority={card.priority} label={`${PRIORITY_LABEL[card.priority]} priority`} size={14} />
+        )}
+        {card.labels.map((l) => (
+          <LabelPill key={l} name={l} color={colorOf(d, l) || 'currentColor'} />
+        ))}
+        <Counts card={card} now={now} />
+      </div>
+      {pipeline && (
+        <div {...stylex.props(styles.foot)}>
+          <Waits card={card} />
+          {card.waits_on !== 'you' && card.waits_on !== 'stuck' && <RunLine card={card} now={now} />}
+          {card.pr && <PrLine card={card} />}
         </div>
       )}
-      <div {...stylex.props(styles.foot)}>
-        <Waits card={card} />
-        {card.waits_on !== 'you' && card.waits_on !== 'stuck' && <RunLine card={card} now={now} />}
-        {card.pr && card.column === 'review' && <PrLine card={card} />}
-        <span {...stylex.props(styles.grow)} />
-        <AgentToggle card={card} onToggle={() => onAssign(card)} />
-      </div>
       {running && <LiveLine />}
     </div>
   );
 }
 
-function SyncMark({ card }: { card: DocketCard }) {
-  const pending = card.synced === 'pending';
-  return (
-    <span {...stylex.props(styles.status, pending ? styles.idle : styles.bad)} title={card.sync_note || undefined}>
-      <Icon name={pending ? 'refresh' : 'alert'} size={12} />
-      {pending ? 'syncing' : 'not synced'}
-    </span>
-  );
-}
-
-/** A card as one dense row of the list: priority, key, title, labels, status and age (the title over its status on a
- * phone). */
-export function CardRow({ card, now, onOpen, onAssign }: { card: DocketCard; now: number } & CardHandlers) {
+/** A card as one dense row of the list: priority, status, identifier, title, labels, then its marks, run, person and
+ * the agent's mark (the title over them on a phone). */
+export function CardRow({
+  d,
+  card,
+  status,
+  now,
+  onOpen,
+  onAssign,
+  onSelect,
+  selected,
+  showPick,
+}: { d: Docket; card: DocketCard; status: DocketStatus | undefined; now: number } & CardHandlers & Picking) {
   const running = isRunning(card) && card.waits_on === '';
   return (
-    <div {...stylex.props(styles.row)}>
-      <span {...stylex.props(styles.rowPrio)}>
-        <PriorityMark priority={card.priority} />
+    <div {...stylex.props(stylex.defaultMarker(), styles.row)}>
+      <span {...stylex.props(styles.rowPick)}>
+        <PickBox card={card} selected={selected} showPick={showPick} onSelect={onSelect} />
       </span>
-      <span {...stylex.props(styles.key, styles.rowKey)}>{card.linear_key}</span>
+      <span {...stylex.props(styles.rowPrio)}>
+        <PriorityIcon priority={card.priority} label={`${PRIORITY_LABEL[card.priority]} priority`} size={14} />
+      </span>
+      <span {...stylex.props(styles.rowStatus)}>
+        <StatusMark status={status} />
+      </span>
+      <span {...stylex.props(styles.key, styles.rowKey)}>{card.identifier}</span>
       <Pressable
         look={[styles.open, styles.rowTitle]}
         onClick={() => {
@@ -357,22 +516,29 @@ export function CardRow({ card, now, onOpen, onAssign }: { card: DocketCard; now
       >
         <span data-open={card.id}>{card.title}</span>
       </Pressable>
-      <span {...stylex.props(styles.rowChips)}>
+      <span {...stylex.props(styles.rowMarks)}>
         {card.labels.map((l) => (
-          <Chip key={l}>{l}</Chip>
+          <LabelPill key={l} name={l} color={colorOf(d, l) || 'currentColor'} />
         ))}
       </span>
       <span {...stylex.props(styles.rowFoot)}>
-        <span {...stylex.props(styles.rowStatus)}>
+        <span {...stylex.props(styles.rowMeta)}>
+          <span {...stylex.props(styles.key, styles.rowPhoneOnly)}>{card.identifier}</span>
+          {card.priority > 0 && (
+            <span {...stylex.props(styles.rowPhoneOnly)}>
+              <PriorityIcon priority={card.priority} label={`${PRIORITY_LABEL[card.priority]} priority`} size={14} />
+            </span>
+          )}
           <Waits card={card} />
           {card.waits_on !== 'you' && card.waits_on !== 'stuck' && <RunLine card={card} now={now} />}
           {card.pr && <PrLine card={card} />}
-          {card.synced !== 'ok' && <SyncMark card={card} />}
-          {card.linear_key && <span {...stylex.props(styles.key, styles.rowPhoneKey)}>{card.linear_key}</span>}
-        </span>
-        <span {...stylex.props(styles.rowMeta)}>
-          <span {...stylex.props(styles.age)}>{ageIn(card, now)}</span>
-          <AgentToggle card={card} onToggle={() => onAssign(card)} />
+          <SyncMark card={card} />
+          <Counts card={card} now={now} />
+          <span title="In this status">{ageIn(card, now)}</span>
+          <span {...stylex.props(styles.above)}>
+            <Assignee d={d} card={card} />
+            <AgentToggle d={d} card={card} onToggle={() => onAssign(card)} />
+          </span>
         </span>
       </span>
       {running && <LiveLine />}
@@ -383,18 +549,21 @@ export function CardRow({ card, now, onOpen, onAssign }: { card: DocketCard; now
 /** What a long press (or right-click) on a card offers: moving it without a drag, and its quick actions. */
 export function cardMenu(
   card: DocketCard,
-  names: Record<DocketColumnId, string>,
-  act: { open: () => void; move: (column: DocketColumnId) => void; assign: () => void },
+  statuses: DocketStatus[],
+  act: { open: () => void; move: (status: string) => void; assign: () => void; select?: () => void; selected?: boolean },
 ): MenuEntry[] {
   return [
     { label: 'Open', icon: 'arrow', onSelect: act.open },
-    ...COLUMN_IDS.filter((c) => c !== card.column).map((c) => ({
-      label: `Move to ${names[c]}`,
-      icon: 'next',
-      onSelect: () => {
-        act.move(c);
-      },
-    })),
+    ...(act.select ? [{ label: act.selected ? 'Deselect' : 'Select', icon: 'multiple', onSelect: act.select }] : []),
+    ...statuses
+      .filter((s) => s.id !== card.status)
+      .map((s) => ({
+        label: `Move to ${s.name}`,
+        icon: 'next',
+        onSelect: () => {
+          act.move(s.id);
+        },
+      })),
     { label: card.agent ? 'Take off the agent' : 'Assign to the agent', icon: 'bot', onSelect: act.assign },
   ];
 }
