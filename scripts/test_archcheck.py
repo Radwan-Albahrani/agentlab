@@ -130,8 +130,19 @@ class ArchCheck(unittest.TestCase):
         (self.repo / path).write_text(text.replace(old, new, 1), encoding='utf-8')
 
     def test_a_chat_app_missing_in_one_part_fails(self):
-        self.replace('image/companion', "APPS = ('slack', 'telegram')", "APPS = ('slack', 'telegram', 'irc')")
-        self.fails(r"chat app ids differ .*image/companion APPS: \['irc', 'slack', 'telegram'\]")
+        self.replace(
+            'image/companion',
+            "APPS = ('slack', 'telegram', 'whatsapp')",
+            "APPS = ('slack', 'telegram', 'whatsapp', 'irc')",
+        )
+        self.fails(r"chat app ids differ .*image/companion APPS: \['irc', 'slack', 'telegram', 'whatsapp'\]")
+
+    def test_only_the_one_enforcing_function_sends_on_whatsapp(self):
+        self.append(
+            'companion/bot/whatsapp.py',
+            "\n\ndef shout(chat_):\n    return _call('POST', '/send/message', body={'phone': chat_, 'message': 'hi'})\n",
+        )
+        self.fails(r'WhatsApp sends: companion/bot/whatsapp.py:\d+ shout calls _call for a send: only _send may')
 
     def test_the_secrets_map_rules_the_companions_secret_files(self):
         self.replace('companion/base/run.py', "'telegram': ('telegram-owner.txt', ", "'telegram': (")

@@ -177,7 +177,7 @@ def _channel_state(app: str, old: ChannelData, now: float) -> tuple[ChannelState
     if app in chat.PAUSED:
         return 'paused', ''
     if chat.connected(app):
-        return ('live', '') if chat.paired(app) else ('pairing', '')
+        return ('live', '') if chat.paired(app) else ('pairing', chat.pairing_detail(app))
     why = chat.connection_error(app)
     was_up = old['state'] in ('live', 'pairing', 'down')
     return ('down' if was_up or now - old['since'] > DOWN_AFTER else 'connecting'), why

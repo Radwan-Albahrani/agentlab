@@ -64,9 +64,10 @@ part_companion() {  # mypy first: every function in the bot is typed (companion/
   py companion "$(img companion)" '-r companion/requirements.txt' '
     cd companion && mypy
     python -m pytest -q -rfE -p no:cacheprovider tests
-    # the apps (COMPANION_APPS) are fixed at import: Telegram alone, and Slack with Telegram, each run in their own pytest
+    # the apps (COMPANION_APPS) are fixed at import: Telegram alone, WhatsApp alone, and all three, each its own pytest
     COMPANION_APPS=telegram python -m pytest -q -rfE -p no:cacheprovider tests_telegram
-    COMPANION_APPS=slack,telegram python -m pytest -q -rfE -p no:cacheprovider tests_apps'
+    COMPANION_APPS=whatsapp python -m pytest -q -rfE -p no:cacheprovider tests_whatsapp
+    COMPANION_APPS=slack,telegram,whatsapp python -m pytest -q -rfE -p no:cacheprovider tests_apps'
 }
 part_image() {  # gcc (in the image) for the emulator's non-dumpable preload; git for cloned worktrees; mypy for T3 readers
   py image "$AGENT_PY" '' '

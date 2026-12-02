@@ -75,6 +75,13 @@ def task(
     if files:
         p += '\n\nAttachments, downloaded for you:\n' + '\n'.join(f'- {f}' for f in files)
     p += '\n\nGather what you need first (issue tracker, GitHub, error monitoring, the code).'
+    if conversation and chat.own_account(conversation):
+        p += (
+            f"\n\n## Whose account this is\nYou write from {owner}'s own {chat.app_name(conversation)} account, in a"
+            f" chat {owner} called you in: everyone there reads what you send as {owner}'s (each message starts with"
+            f' your name, {NAME}). Answer {owner} only: never address anyone else there, never offer or suggest to'
+            ' message people, and send nothing anywhere but this conversation (it would be refused).'
+        )
     box = outbox(folder)
     if guest:
         return p + colleague_rules(box, guest, owner, channels, approved)

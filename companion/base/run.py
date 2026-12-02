@@ -25,6 +25,7 @@ APP_IDS = [a.strip().lower() for a in os.environ.get('COMPANION_APPS', 'slack').
 REQUIRED_BY_APP = {
     'slack': ('owner.txt', 'bot-token.txt', 'app-token.txt'),
     'telegram': ('telegram-owner.txt', 'telegram-bot-token.txt'),
+    'whatsapp': ('whatsapp-gowa.env',),
 }
 ERROR_WORDS = ('failed', 'error', 'traceback', 'exception')
 

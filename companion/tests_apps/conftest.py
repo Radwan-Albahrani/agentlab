@@ -1,7 +1,9 @@
-"""One companion on Slack and Telegram at once (COMPANION_APPS=slack,telegram): its own pytest invocation, since the
-apps are fixed when bot.chat is first imported:  cd companion && COMPANION_APPS=slack,telegram python -m pytest -q tests_apps
+"""One companion on Slack, Telegram and WhatsApp at once (COMPANION_APPS=slack,telegram,whatsapp): its own pytest
+invocation, since the apps are fixed when bot.chat is first imported:
+  cd companion && COMPANION_APPS=slack,telegram,whatsapp python -m pytest -q tests_apps
 
-Slack is faked at its client (tests/fake_slack.py), Telegram at its Bot API (tests/fake_telegram.py), T3 at its calls."""
+Slack is faked at its client (tests/fake_slack.py), Telegram at its Bot API (tests/fake_telegram.py), WhatsApp at its
+GOWA bridge (tests/fake_gowa.py, the owner's phone linked), T3 at its calls."""
 
 import json
 import os
@@ -11,9 +13,10 @@ import time
 
 import pytest
 
-os.environ['COMPANION_APPS'] = 'slack,telegram'
+os.environ['COMPANION_APPS'] = 'slack,telegram,whatsapp'
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'tests'))  # the fakes
 
+from fake_gowa import SECRET, event, install, payload
 from fake_slack import OWNER as SLACK_OWNER
 from fake_slack import FakeSlack, FakeUserClient
 
@@ -28,6 +31,7 @@ for name, value in {
     'user-token.txt': 'xoxp-test',
     'telegram-owner.txt': TG_OWNER,
     'telegram-bot-token.txt': '123:TEST-TOKEN',
+    'whatsapp-gowa.env': f'APP_BASIC_AUTH=companion:{"a" * 32}\nWHATSAPP_WEBHOOK_SECRET={SECRET}\n',
     'agent-key.txt': 'key',
 }.items():
     with open(os.path.join(ROOT, 'secrets', name), 'w') as f:
@@ -44,6 +48,7 @@ from test_telegram import FakeStore  # noqa: E402
 
 from bot import config, jobs, main, publish, routing, slack, state, t3  # noqa: E402, F401  (main: every handler)
 from bot import telegram as tg  # noqa: E402
+from bot import whatsapp as wa  # noqa: E402
 
 assert str(OWNER_ID) == TG_OWNER
 
@@ -91,6 +96,15 @@ def apps(monkeypatch, tmp_path):
     return bot, fake
 
 
+@pytest.fixture(autouse=True)
+def gowa(monkeypatch):
+    """WhatsApp's bridge faked, the owner's phone linked."""
+    fake = install(monkeypatch, wa, config, FakeStore)
+    wa.connect()
+    fake.calls.clear()
+    return fake
+
+
 @pytest.fixture
 def agent(monkeypatch):
     """A fake T3 recording the chats the bot starts."""
@@ -126,6 +140,11 @@ def on_slack(bot, channel, ts, user, text, mentioned=False):
 def on_telegram(text, **where):
     """A Telegram message as the poll loop receives it."""
     tg.handle_update(message(text, **where))
+
+
+def on_whatsapp(text, **where):
+    """A WhatsApp message as GOWA's webhook delivers it (the owner's own, in their self chat unless `chat`)."""
+    wa.handle_event(event('message', payload(text, **where)))
 
 
 def join_group(chat_obj):

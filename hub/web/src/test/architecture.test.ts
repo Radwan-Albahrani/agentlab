@@ -91,7 +91,7 @@ describe('architecture', () => {
 
   it('names the chat apps in lib/companion only', () => {
     const allowed = (path: string) => path === 'lib/companion.ts';
-    expect(offenders(/'(?:Slack|Telegram)'|\[\s*'(?:slack|telegram)'\s*,/, allowed)).toEqual([]);
+    expect(offenders(/'(?:Slack|Telegram|WhatsApp)'|\[\s*'(?:slack|telegram|whatsapp)'\s*,/, allowed)).toEqual([]);
   });
 
   it('keeps every agent page inside AgentLayout, so each shows the agent and companion bar', () => {
@@ -105,7 +105,7 @@ describe('architecture', () => {
 
   it('lets no screen pick a chat app by its id: what an app does differently is CHAT_APPS', () => {
     const screen = (path: string) => path.startsWith('screens/');
-    expect(offenders(/'(?:slack|telegram)'/, (path) => !screen(path))).toEqual([]);
+    expect(offenders(/'(?:slack|telegram|whatsapp)'/, (path) => !screen(path))).toEqual([]);
   });
 
   it('uses every ui export somewhere else', () => {

@@ -265,7 +265,7 @@ export interface AccountsPage {
 
 export type CompanionState = 'live' | 'disconnected' | 'offline' | 'unconfigured';
 /** The chat app a companion lives in (absent from older hubs: Slack). */
-export type ChatAppId = 'slack' | 'telegram';
+export type ChatAppId = 'slack' | 'telegram' | 'whatsapp';
 // paused: stopped by a usage limit; T3 resumes it when the limit resets
 export type TaskStatus = 'working' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped';
 

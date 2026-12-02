@@ -316,10 +316,12 @@ describe('pill tones', () => {
 });
 
 describe('the chat app a companion lives in', () => {
-  it('is Slack unless it says Telegram', () => {
+  it('is the app it names, else Slack', () => {
     expect(chatApp(undefined).name).toBe('Slack');
+    expect(chatApp('irc').name).toBe('Slack');
     expect(chatApp('slack').icon).toBe('slack');
-    expect(chatApp('telegram')).toMatchObject({ name: 'Telegram', icon: 'telegram', made: 'bot' });
+    expect(chatApp('telegram')).toMatchObject({ name: 'Telegram', icon: 'telegram', made: 'bot', pairing: 'bot' });
+    expect(chatApp('whatsapp')).toMatchObject({ name: 'WhatsApp', icon: 'whatsapp', pairing: 'device' });
   });
   it('names its app when disconnected', () => {
     expect(statePill('disconnected', 'telegram')).toEqual(['Telegram disconnected', 'warn']);

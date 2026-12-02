@@ -29,6 +29,12 @@ def tick() -> None:
                 jobs.run_later(decide, str(ask.get('decision') or ''), ask.get('approve') is True)
             case 'test':
                 jobs.run_later(notices.test, str(ask.get('app') or ''))
+            case 'whatsapp_link':
+                wa = chat.whatsapp_module()
+                if wa:
+                    jobs.run_later(wa.link_device, str(ask.get('phone') or ''))
+                else:
+                    COMP.event('failed', 'Not linked', detail='It does not run WhatsApp now', ok=False)
             case 'review':
                 with lock:
                     problem = reviews.request(str(ask.get('repo') or ''), int(ask.get('number') or 0))

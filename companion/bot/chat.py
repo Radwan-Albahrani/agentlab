@@ -1,4 +1,5 @@
-"""The chat apps the companion lives in: one interface, a transport per app (bot/slack.py; bot/telegram.py).
+"""The chat apps the companion lives in: one interface, a transport per app (bot/slack.py; bot/telegram.py;
+bot/whatsapp.py).
 
 COMPANION_APPS (config.APP_IDS, read once) lists the apps it runs, its main app first; each id routes to its own app's
 transport (see "the apps" below). Everything outside the transport modules talks to the chat apps only through this module: no Slack SDK calls, Block Kit, `<@U..>`
@@ -7,19 +8,22 @@ features reach the Slack transport through slack_module() (None on other apps); 
 Slack-only modules, and slack_mirror.py renders the mirror's copies on Slack.
 
 A transport is a module providing every function this module calls on a transport, with the same signatures, plus the
-constants APP ('Slack' | 'Telegram': the app's name in messages and prompts), ACTS_AS_OWNER, HISTORY,
+constants APP ('Slack' | 'Telegram' | 'WhatsApp': the app's name in messages and prompts), ACTS_AS_OWNER, HISTORY,
 KNOWS_DELETIONS and GONE (the texts of its errors that mean a message is gone, for gone()). Optional ones (getattr
 below) fall back as documented. It must not raise from a send (post, update, note_only, react): it logs, returns
 None/False, and keeps the app's reason for last_error(); upload and update_caption raise instead. A caller that can't
 go on without a send wraps it in must(), which raises RefusedError with that reason.
 
 Ids are opaque strings, whatever the transport:
-  channel  a conversation (Slack channel/DM id; Telegram chat id as a string)
+  channel  a conversation (Slack channel/DM id; Telegram chat id as a string; WhatsApp chat JID, `...@s.whatsapp.net`
+           or `...@g.us`: every WhatsApp id holds an @, no other app's does)
   thread   a conversation inside a channel (Slack thread_ts; Telegram: a topic's message_thread_id in the bot's private
-           chat, or the root message id of a reply chain in a group). None = the channel itself.
-  ts       one message (Slack ts; Telegram message_id as a string). (channel, ts) identifies a message. Code compares
-           ts values with float(), so a transport's ts must parse as a number that grows with time.
-  user     a person (Slack U..; Telegram numeric user id as a string)
+           chat, or the root message id of a reply chain in a group; WhatsApp: the ts of a reply chain's root). None =
+           the channel itself.
+  ts       one message (Slack ts; Telegram message_id as a string; WhatsApp: minted by the transport, since its message
+           ids are not numbers). (channel, ts) identifies a message. Code compares ts values with float(), so a
+           transport's ts must parse as a number that grows with time.
+  user     a person (Slack U..; Telegram numeric user id as a string; WhatsApp phone JID)
 State keys stay `key(channel, thread)` (bot/state.py); persisted field names (thread_ts, status_ts, ts...) are unchanged.
 
 Text: `md` is plain Markdown (CommonMark + tables). No Slack markup: mention people with mention(uid), link with
@@ -57,8 +61,12 @@ Capabilities (bools) let shared code skip what a transport can't do:
   PUBLIC_BOT     anyone can find the bot and write to it (Telegram): a stranger is refused once, wherever they write,
                  and never told who the owner is
   TOPICS         a private chat has topics, each a task's thread (Telegram): a message in one without a task starts one
+  OWN_ACCOUNT    it is the owner's own account (WhatsApp, a linked device of their number): what it writes reads as
+                 theirs, so it writes only in their self chat and in a chat they just called it in (the transport
+                 enforces that), and only the owner's messages ever reach it
 Optional functions (getattr below): keep(channel, thread), sent_at(msg), channel_ref(channel), paired() (the owner
-has opened the bot: Telegram's Start), connection_error() (why its connection is down).
+has opened the bot: Telegram's Start; WhatsApp: linked their phone), pairing_detail() (what pairing still waits for),
+connection_error() (why its connection is down).
 """
 
 import re
@@ -77,16 +85,16 @@ OnAction = Callable[[Action], None]
 
 # --- the apps ------------------------------------------------------------------------------------------------------
 # A companion runs every app it has a connection for (config.APP_IDS, its main app first), each through its transport.
-# Routing is explicit: a call about a conversation, a message or a person goes to that id's app (app_of: Slack ids are
-# letters and digits, Telegram's are numbers), so an answer goes back only where its message came in, never to the
-# other apps. A call about none (the owner's DM with no task behind it, the bot's own name) takes `app`, else the home
-# app (home(): the one the owner made home on the hub).
+# Routing is explicit: a call about a conversation, a message or a person goes to that id's app (app_of: WhatsApp ids
+# hold an @, Telegram's are numbers, Slack's letters and digits), so an answer goes back only where its message came
+# in, never to the other apps. A call about none (the owner's DM with no task behind it, the bot's own name) takes
+# `app`, else the home app (home(): the one the owner made home on the hub).
 
-AppId = Literal['slack', 'telegram']
+AppId = Literal['slack', 'telegram', 'whatsapp']
 APP_IDS = cast(tuple[AppId, ...], config.APP_IDS)  # each checked below
 MAIN_APP: AppId = APP_IDS[0]  # served on the main thread; its name is APP
 _transports: dict[str, ModuleType] = {}
-if TYPE_CHECKING:  # the types are Slack's; Telegram's transport provides the same functions (tests/test_chat_slack.py)
+if TYPE_CHECKING:  # the types are Slack's; the others provide the same functions (tests/test_chat_slack.py)
     from . import slack as _t
 else:
     for _app in APP_IDS:
@@ -98,8 +106,12 @@ else:
             from . import telegram as _telegram
 
             _transports['telegram'] = _telegram
+        elif _app == 'whatsapp':
+            from . import whatsapp as _whatsapp
+
+            _transports['whatsapp'] = _whatsapp
         else:
-            raise SystemExit(f'COMPANION_APPS: {_app!r} is not slack or telegram')
+            raise SystemExit(f'COMPANION_APPS: {_app!r} is not slack, telegram or whatsapp')
     _t = _transports[MAIN_APP]
 
 
@@ -116,10 +128,12 @@ def home() -> AppId:
 
 
 def app_of(ident: str | None) -> AppId:
-    """The app a channel, message thread or person id belongs to: Telegram's are numbers (a group's negative), Slack's
-    letters and digits (C.., D.., U..); none at all means the home app."""
+    """The app a channel, message thread or person id belongs to: WhatsApp's are JIDs (with an @), Telegram's numbers (a
+    group's negative), Slack's letters and digits (C.., D.., U..); none at all means the home app."""
     if not ident:
         return home()
+    if '@' in ident:
+        return 'whatsapp'
     return 'telegram' if ident.lstrip('-').isdigit() else 'slack'
 
 
@@ -143,7 +157,8 @@ def acts_as_owner(where: str) -> bool:
 
 
 def app_name(where: str | None = None) -> str:
-    """'Slack' | 'Telegram': the name of the app a conversation (or person) is in, for messages and prompts."""
+    """'Slack' | 'Telegram' | 'WhatsApp': the name of the app a conversation (or person) is in, for messages and
+    prompts."""
     return str(_on(where).APP)
 
 
@@ -165,6 +180,16 @@ def public_bot(where: str) -> bool:
 def topics(where: str) -> bool:
     """Is a private chat's thread in this conversation's app a topic, each a task's own (Telegram)?"""
     return bool(_on(where).TOPICS)
+
+
+def own_account(where: str) -> bool:
+    """Is it the owner's own account in this conversation's app (WhatsApp), so what it writes there reads as theirs?"""
+    return bool(getattr(_on(where), 'OWN_ACCOUNT', False))
+
+
+def whatsapp_module() -> ModuleType | None:
+    """The WhatsApp transport, for linking the owner's phone from the hub (asks.py); None when it doesn't run it."""
+    return _transports.get('whatsapp')
 
 
 def slack_module(where: str | None = None) -> ModuleType | None:
@@ -198,8 +223,8 @@ def check_setup() -> list[Problem]:
 
 
 def serve() -> None:
-    """Receive every app's events until the process ends (Slack Socket Mode, Telegram long polling), each app on a
-    thread of its own; the main app's on this one. A paused app is not served. Blocks."""
+    """Receive every app's events until the process ends (Slack Socket Mode, Telegram long polling, WhatsApp's
+    webhook), each app on a thread of its own; the main app's on this one. A paused app is not served. Blocks."""
     for app, t in _transports.items():
         if app != MAIN_APP and app not in PAUSED:
             threading.Thread(target=t.serve, name=f'serve-{app}', daemon=True).start()
@@ -219,6 +244,12 @@ def paired(app: str) -> bool:
     """Has the owner opened the bot in this app (Telegram: pressed Start)? An app without that step always has."""
     fn = getattr(_on(app=app), 'paired', None)
     return bool(fn()) if fn else True
+
+
+def pairing_detail(app: str) -> str:
+    """What pairing still waits for, in the app's own words (WhatsApp: not linked, logged out); '' when it doesn't say."""
+    fn = getattr(_on(app=app), 'pairing_detail', None)
+    return str(fn()) if fn else ''
 
 
 def reachable(app: str) -> bool:
@@ -288,8 +319,9 @@ def replay(channel: str) -> None:
 
 
 def owner(where: str | None = None, app: str | None = None) -> str:
-    """The owner's user id in the app of `where` (a conversation or person; or `app`; else the home app)."""
-    return config.OWNERS[app or app_of(where)]
+    """The owner's user id in the app of `where` (a conversation or person; or `app`; else the home app); '' on WhatsApp
+    before they linked it."""
+    return config.owner_in(app or app_of(where))
 
 
 def bot_user(app: str | None = None) -> str:
@@ -543,7 +575,9 @@ def find_upload(channel: str, since: str | float) -> str | None:
 
 
 def _file_app(file: Json) -> str:
-    """The app a message's file came from: Telegram's carry a file_id, Slack's a private URL."""
+    """The app a message's file came from: WhatsApp's carry a wa_id, Telegram's a file_id, Slack's a private URL."""
+    if file.get('wa_id'):
+        return 'whatsapp'
     return 'telegram' if file.get('file_id') else 'slack'
 
 

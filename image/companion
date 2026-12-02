@@ -6,13 +6,16 @@
   companion logs <name> [-f]                      its log (-f follows it)
   companion test <name>                           run the checkout's tests here, in a venv (before every restart)
   companion restart|stop|start <name>             restart also picks up code and dependency changes
-  companion create <name> [--display-name X] [--app slack|telegram]...
+  companion create <name> [--display-name X] [--app slack|telegram|whatsapp]...
                                                   a new companion; prints its checkout and how to set up its bot
-                                                  (Slack: the app link; Telegram: the @BotFather steps). --app again
+                                                  (Slack: the app link; Telegram: the @BotFather steps;
+                                                  WhatsApp: link the phone on the hub). --app again
                                                   for each app it lives in; the first is its home app (default slack)
-  companion connect <name> <slack|telegram>       one companion, one more app: reachable there too, and it answers
+  companion connect <name> <slack|telegram|whatsapp>
+                                                  one companion, one more app: reachable there too, and it answers
                                                   each message in the app it came from; prints that app's setup
-  companion disconnect <name> <slack|telegram>    take an app off it (not its last one)
+  companion disconnect <name> <slack|telegram|whatsapp>
+                                                  take an app off it (not its last one)
   companion manifest <name> [--display-name X]    a Slack companion's app: the one-click link and the YAML to paste
   companion remove <name>                         stop it and remove it from the cluster (its checkout stays)
   companion secret <name> <key>                   set a secret; the value is read from stdin, never the command line
@@ -41,7 +44,7 @@ WAIT_S = 60
 CREATE_WAIT_S = 300
 NAME_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$')  # the host's rule (names.COMPANION_NAME; archcheck)
 ACTIONS = ('restart', 'stop', 'start')
-APPS = ('slack', 'telegram')
+APPS = ('slack', 'telegram', 'whatsapp')
 TELEGRAM_SETUP = """Telegram bot: the person does this in Telegram (their phone or desktop app):
   1. Open @BotFather, send /newbot, pick a name ("{display_name}") and a username ending in "bot".
      BotFather answers with the bot token (123456:ABC...): telegram-bot-token.txt.
@@ -51,6 +54,11 @@ TELEGRAM_SETUP = """Telegram bot: the person does this in Telegram (their phone 
      user id (from.id), so you don't ask for it: telegram-owner.txt (the companion skill has the exact steps).
   4. Once it runs, they message it again, and add it to any group it should post in (privacy mode can
      stay on: it sees messages that mention it or reply to it)."""
+WHATSAPP_SETUP = """WhatsApp: nothing to create and no secret to set (agentctl makes its bridge and the bridge's keys).
+  It becomes a linked device of the person's own WhatsApp number, so it acts as them: it answers only them, in their
+  "Message yourself" chat or in a chat where they start a message with /{name}, and never writes to anyone else.
+  The person links their phone on the hub: {display_name}'s page -> Channels -> WhatsApp -> Show a QR code (scan it
+  in WhatsApp -> Settings -> Linked devices) or Link with a code (on the phone itself)."""
 SLACK_NEW_APP = 'https://api.slack.com/apps?new_app=1&manifest_yaml='
 
 
@@ -92,10 +100,18 @@ def secrets_of(apps, shared=True):
     return per_app + ([f for f, e in own.items() if 'companion_apps' not in e] if shared else [])
 
 
+def generated(key):
+    """A secret agentctl writes itself (secrets-map.json "generated"): nothing for the person to set."""
+    with open(SECRETS_MAP, encoding='utf-8') as f:
+        return bool(json.load(f).get(f'companions/{{companion}}/{key}', {}).get('generated'))
+
+
 def setup_steps(name, display_name, app):
-    """How the person sets up the bot of one app: Slack's app link, Telegram's @BotFather steps."""
+    """How the person sets up the bot of one app: Slack's app link, Telegram's @BotFather steps, WhatsApp's link."""
     if app == 'telegram':
         return '\n' + TELEGRAM_SETUP.format(display_name=display_name)
+    if app == 'whatsapp':
+        return '\n' + WHATSAPP_SETUP.format(name=name, display_name=display_name)
     link = slack_link(name, display_name)
     return (
         f'\nSlack app: the person opens this link, picks their workspace and creates the app:\n{link}' if link else ''
@@ -259,8 +275,9 @@ def cmd_connect(name, app, display_name=''):
         sys.exit(f'companion: {name} is already on {app}')
     request('connect', name, {'app': app}, wait_s=CREATE_WAIT_S)
     print(setup_steps(name, display_name or name.replace('-', ' ').title(), app))
-    keys = ', '.join(secrets_of([app], shared=False))
-    print(f'\nNext: set {keys} with `companion secret {name} <key>`, then `companion restart {name}`.')
+    keys = ', '.join(k for k in secrets_of([app], shared=False) if not generated(k))
+    if keys:
+        print(f'\nNext: set {keys} with `companion secret {name} <key>`, then `companion restart {name}`.')
     print('It answers each message in the app it came from, never on the others.')
 
 
@@ -327,8 +344,12 @@ def cmd_test(name):
     env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
     pytest = [py, '-m', 'pytest', '-q', '-p', 'no:cacheprovider']
     code = subprocess.run(pytest, cwd=src, env=env, check=False).returncode
-    # the apps are fixed at import: Telegram alone, and Slack with Telegram, each in their own run
-    for folder, apps in (('tests_telegram', 'telegram'), ('tests_apps', 'slack,telegram')):
+    # the apps are fixed at import: Telegram alone, WhatsApp alone, and all three, each in their own run
+    for folder, apps in (
+        ('tests_telegram', 'telegram'),
+        ('tests_whatsapp', 'whatsapp'),
+        ('tests_apps', 'slack,telegram,whatsapp'),
+    ):
         if os.path.isdir(os.path.join(src, folder)):
             run_env = {**env, 'COMPANION_APPS': apps}
             code = subprocess.run([*pytest, folder], cwd=src, env=run_env, check=False).returncode or code

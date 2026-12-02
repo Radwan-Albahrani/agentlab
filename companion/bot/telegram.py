@@ -31,6 +31,7 @@ from . import config, jobs
 from . import telegram_format as fmt
 from .config import AGENT_FILES, COMP, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, owner_in, secret
 from .shapes import Action, Button, Json, Message, ThreadMessage
+from .text import emoji, split
 from .when import say
 
 APP = 'Telegram'
@@ -915,7 +916,7 @@ def _keyboard(buttons: list[Button] | None) -> list[list[Json]] | None:
         return None
     items: list[Json] = []
     for action, label, value, style in buttons:
-        b: Json = {'text': (fmt.emoji(label).strip() or '·')[:60], 'callback_data': _data(action, value)}
+        b: Json = {'text': (emoji(label).strip() or '·')[:60], 'callback_data': _data(action, value)}
         if style in ('primary', 'danger'):
             b['style'] = style
         items.append(b)
@@ -1127,7 +1128,7 @@ def readable(text: str | None) -> str:
 
 def _create_topic(channel: str, title: str) -> str | None:
     """A new topic in the private chat, or None."""
-    topic = (fmt.emoji(title or '').strip() or 'Chat')[:128]
+    topic = (emoji(title or '').strip() or 'Chat')[:128]
     try:
         thread = str(call('createForumTopic', chat_id=int(channel), name=topic)['message_thread_id'])
     except (TelegramError, KeyError, ValueError) as e:
@@ -1225,7 +1226,7 @@ def _rich_split(text: str, note: str | None = None) -> list[str]:
     """Pieces of Markdown whose escaped form (plus the footer) fits a rich message."""
     limit = RICH_LIMIT
     while True:
-        chunks = fmt.split(text, limit)
+        chunks = split(text, limit)
         if limit < 500 or all(len(_rich(c, note)['markdown']) <= RICH_MAX for c in chunks):
             return chunks
         limit = limit * 3 // 4
@@ -1269,10 +1270,10 @@ def _send_one(route: Json, chunk: str, note: str | None, rich: bool, extra: Json
             raise
         log('telegram: rich message refused, sending HTML instead:', e)
     ids: list[str] = []
-    pieces = fmt.split(chunk, HTML_LIMIT) or ['']
+    pieces = split(chunk, HTML_LIMIT) or ['']
     for i, piece in enumerate(pieces):
         last = i == len(pieces) - 1
-        body = fmt.to_html(piece) + (f'\n\n<i>{fmt.inline_html(fmt.emoji(note))}</i>' if note and last else '')
+        body = fmt.to_html(piece) + (f'\n\n<i>{fmt.inline_html(emoji(note))}</i>' if note and last else '')
         r = call(
             'sendMessage',
             text=body.strip() or '·',
@@ -1302,7 +1303,7 @@ def _send(
     if not (rich or text):
         return []
     route = _route(channel, thread)
-    chunks = _rich_split(fmt.emoji(md or ''), note) if rich else fmt.split(fmt.emoji(text), PLAIN_LIMIT)
+    chunks = _rich_split(emoji(md or ''), note) if rich else split(emoji(text), PLAIN_LIMIT)
     ids: list[str] = []
     _failed.why = ''
     try:
@@ -1349,7 +1350,7 @@ def _edit(channel: str, ts: str, text: str, *, md: str | None = None, note: str 
     cid = str(channel)
     base: Json = {'chat_id': _chat_id(channel), 'message_id': int(ts), 'reply_markup': {'inline_keyboard': kb or []}}
     rich = bool(md or note)
-    body = fmt.emoji(md or '') if rich else fmt.emoji(text or '')
+    body = emoji(md or '') if rich else emoji(text or '')
     try:
         if rich:
             try:
@@ -1360,7 +1361,7 @@ def _edit(channel: str, ts: str, text: str, *, md: str | None = None, note: str 
                 log('telegram: rich edit refused, editing as HTML instead:', e)
                 html_body = fmt.to_html(fmt.truncate(body, HTML_LIMIT))
                 if note:
-                    html_body += f'\n\n<i>{fmt.inline_html(fmt.emoji(note))}</i>'
+                    html_body += f'\n\n<i>{fmt.inline_html(emoji(note))}</i>'
                 call('editMessageText', text=html_body, parse_mode='HTML', **base)
         else:
             call('editMessageText', text=fmt.truncate(body, PLAIN_LIMIT) or '·', **base)
@@ -1443,7 +1444,7 @@ def _caption(comment: str | None) -> Json | None:
     """Markdown -> caption params (HTML), or None when it is too long for a caption (1024 characters)."""
     if not comment:
         return None
-    html_text = fmt.to_html(fmt.emoji(comment)).strip()
+    html_text = fmt.to_html(emoji(comment)).strip()
     return {'caption': html_text, 'parse_mode': 'HTML'} if len(html_text) <= CAPTION_LIMIT else None
 
 
@@ -1535,7 +1536,7 @@ def update_caption(channel: str, ts: str, md: str) -> None:
         entry = _entry(cid, str(ts))
     as_text = entry is not None and not entry.get('upload')
     if not as_text:
-        text = fmt.emoji(md or '')
+        text = emoji(md or '')
         html_text, limit = fmt.to_html(text).strip(), len(text)
         if len(html_text) > CAPTION_LIMIT:
             while len(html_text) > CAPTION_LIMIT and limit > 40:

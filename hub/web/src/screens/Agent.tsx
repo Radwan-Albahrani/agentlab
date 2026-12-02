@@ -1,13 +1,13 @@
 import * as stylex from '@stylexjs/stylex';
 import { useParams } from 'react-router';
 import { useAgent, useNowBoard } from '../api/queries';
-import type { AgentPage, ChatAppId } from '../api/types';
+import type { AgentPage } from '../api/types';
 import { AgentCard, Launch } from '../app/AgentCard';
 import { NowBoard } from '../app/NowBoard';
 import { Screen } from '../app/Screen';
 import { StackBlock } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
-import { CHANNEL_STATE, CHAT_APPS, COMING_APP, statePill } from '../lib/companion';
+import { CHANNEL_STATE, CHAT_APPS, statePill } from '../lib/companion';
 import { gb, gbFromMB, pct, plural } from '../lib/format';
 import { media, space } from '../theme/tokens.stylex';
 import { Devices } from './accounts/Devices';
@@ -19,12 +19,6 @@ import { Empty, Hero, Section } from '../ui/page';
 import { Ring } from '../ui/Ring';
 import { Badge, CompanionAvatar, Pill, Tag } from '../ui/status';
 import { Text } from '../ui/text';
-
-// every chat app a companion can live in, set up or not, so the agent page says what's there and what isn't
-const CHANNELS: { id: ChatAppId | 'whatsapp'; name: string; about: string; soon?: boolean }[] = [
-  ...Object.values(CHAT_APPS),
-  { id: 'whatsapp', ...COMING_APP, soon: true },
-];
 
 const styles = stylex.create({
   grid: {
@@ -131,7 +125,7 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
           )}
           <Section title="Channels" sub="Where people reach this agent">
             <Stack>
-              {CHANNELS.map((app) => {
+              {Object.values(CHAT_APPS).map((app) => {
                 const mine = d.companions.filter((c) => c.apps.some((a) => a.id === app.id));
                 // a companion can be on more than one app: each says where it stands there
                 const [only, ...more] = d.companions;
@@ -162,19 +156,17 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
                     <CardBody>
                       <Split>
                         <Grow>
-                          <Text weight="semibold">{app.name}</Text> <Tag>{app.soon ? 'coming' : 'not set up'}</Tag>
+                          <Text weight="semibold">{app.name}</Text> <Tag>not set up</Tag>
                           <Text block tone="muted" size="md">
                             {app.about}
-                            {!app.soon &&
-                              (only
-                                ? ` Add it to ${add} and set it up right here.`
-                                : ' Type /companion in the agent’s chat and it sets one up with you.')}
+                            {only
+                              ? ` Add it to ${add} and set it up right here.`
+                              : ' Type /companion in the agent’s chat and it sets one up with you.'}
                           </Text>
                         </Grow>
-                        {!app.soon && only ? (
+                        {only ? (
                           <LinkButton label={`Add to ${add}`} icon="plus" small to={`/agents/${name}/${only.name}#channels`} />
                         ) : (
-                          !app.soon &&
                           d.agent.links?.chat && <LinkButton label="Open the chat" icon="chat" small to={d.agent.links.chat} />
                         )}
                       </Split>

@@ -34,7 +34,7 @@ This page is the contract every part of the repo follows. Change it first, then 
 | agent image | `image/` | One image for every agent: T3, Claude Code, Codex, gh, Chrome + noVNC, ttyd terminal, its own Docker on demand, Android emulator on demand, the Accounts page, throttle shims. |
 | gate | `gate/` | Traefik forwardAuth service: who the person is (per access mode), which agent they get, onboarding redirects. Also serves the `/_agentlab/` menu and picker. |
 | hub | `hub/` | Dashboard (Python backend + React web), scoped per person; admins also get the cluster screens. |
-| companion | `companion/` | Companion template (a Slack or Telegram bot) + base image; each companion runs its agent's own checkout. |
+| companion | `companion/` | Companion template (a Slack or Telegram bot, or a linked device of the owner's WhatsApp) + base image; each companion runs its agent's own checkout. |
 | host | `host/` | Host-side services: throttle broker, watcher (hub requests), pool janitor, backups, systemd units, install steps. |
 | skill | `skills/agentlab/` | Instructions for an AI agent that installs and operates a cluster over SSH. |
 
@@ -231,9 +231,12 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   root, and a checkout or `.git` that is a symlink is skipped. Results: `<data>/state/companions-template.json`,
   `<data>/companions/<name>/template.json` (the hub's `templateUpdate`), `update.json`, `agentctl status`.
 - **The companion runs that code.** `agentlab/companion` is a base image (Python + the template's dependencies); the
-  container mounts the checkout read-only at `/app` and runs it. Its `apps` (`slack`, the default, `telegram`, or both; the
-  first is its home app) are the chat apps it lives in, passed as `COMPANION_APPS`: one bot, a transport per app, each outbound only
-  (Slack Socket Mode, Telegram long polling). The launcher's required secrets and the hub's wording, secrets and
+  container mounts the checkout read-only at `/app` and runs it. Its `apps` (`slack`, the default, `telegram`,
+  `whatsapp`, or several; the first is its home app) are the chat apps it lives in, passed as `COMPANION_APPS`: one bot, a
+  transport per app (Slack Socket Mode, Telegram long polling, both outbound only; WhatsApp through GOWA, a bridge
+  agentctl runs beside it in the companion's stack on a network only the two share, which posts its webhook to the
+  companion; the bridge is a linked device of the owner's own number, so the companion writes only in their self chat
+  or a chat they called it in: `companion/README.md`, "WhatsApp"). The launcher's required secrets and the hub's wording, secrets and
   Slack-only settings (errands, team mode, dry run: they need the owner's Slack user token) follow it; the bot's
   `heartbeat.json` says `apps` too. One agent can have a Slack and a Telegram companion side by side: each has its own
   container, secrets folder and state. If the checkout has `requirements.txt` changes, they

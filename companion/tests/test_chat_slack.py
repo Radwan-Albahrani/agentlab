@@ -12,6 +12,7 @@ from test_settings import Granted
 
 from bot import asks, chat, config, drafts, posts, prompts, publish, requests, routing, slack, t3, tasks
 from bot import telegram as tg
+from bot import whatsapp as wa
 
 BOT = os.path.dirname(os.path.dirname(__file__)) + '/bot'
 SLACK_ONLY = {'slack.py', 'slack_mirror.py', 'requests.py', 'errands.py', 'chat.py'}
@@ -20,7 +21,7 @@ BLOCK_KIT = re.compile(r"""['"]type['"]\s*:\s*['"](section|context|actions|markd
 
 def shared_modules():
     names = [os.path.basename(p) for p in glob.glob(f'{BOT}/*.py')]
-    return [n for n in names if n not in SLACK_ONLY and not n.startswith('telegram')]
+    return [n for n in names if n not in SLACK_ONLY and not n.startswith(('telegram', 'whatsapp'))]
 
 
 def test_shared_modules_never_touch_slack_itself():
@@ -41,7 +42,16 @@ def called_by_chat() -> set[str]:
     """The transport functions chat.py calls."""
     with open(f'{BOT}/chat.py') as f:
         called = set(re.findall(r'\b(?:_t|t|_on\([^()]*\))\.(\w+)', f.read()))
-    return called - {'APP', 'ACTS_AS_OWNER', 'HISTORY', 'KNOWS_DELETIONS', 'GONE', 'PUBLIC_BOT', 'TOPICS'}
+    return called - {
+        'APP',
+        'ACTS_AS_OWNER',
+        'HISTORY',
+        'KNOWS_DELETIONS',
+        'GONE',
+        'PUBLIC_BOT',
+        'TOPICS',
+        'OWN_ACCOUNT',
+    }
 
 
 def test_slack_implements_everything_chat_calls():
@@ -69,12 +79,13 @@ def shape(fn) -> list[tuple[str, inspect._ParameterKind, bool]]:
     ]
 
 
-def test_telegram_implements_what_chat_calls_with_slacks_parameters():
+@pytest.mark.parametrize('other', [tg, wa], ids=['telegram', 'whatsapp'])
+def test_other_transports_implement_what_chat_calls_with_slacks_parameters(other):
     called = called_by_chat()
     assert {'post', 'upload', 'replies', 'on_change', 'thread_messages'} <= called
     differ = []
     for name in sorted(called):
-        theirs, ours = getattr(slack, name, None), getattr(tg, name, None)
+        theirs, ours = getattr(slack, name, None), getattr(other, name, None)
         assert callable(ours), name
         if not callable(theirs):
             continue
@@ -83,8 +94,8 @@ def test_telegram_implements_what_chat_calls_with_slacks_parameters():
         if got != want[: len(got)] or not all(has_default for _, _, has_default in extra):
             differ.append((name, got, want))
     assert not differ
-    assert all(isinstance(t.GONE, tuple) and t.GONE for t in (slack, tg))  # each app's own "gone" error texts
-    assert chat.APP_IDS == ('slack',)  # the Telegram transport is imported here, not run
+    assert all(isinstance(t.GONE, tuple) and t.GONE for t in (slack, other))  # each app's own "gone" error texts
+    assert chat.APP_IDS == ('slack',)  # the other transports are imported here, not run
 
 
 def test_slack_transport_methods_take_their_options_by_keyword():

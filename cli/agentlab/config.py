@@ -17,7 +17,7 @@ Deploy = Literal['coolify', 'compose']
 Isolation = Literal['sysbox', 'unconfined']
 StorageMode = Literal['shared', 'per-person']
 Filesystem = Literal['btrfs', 'ext4']  # an agent disk image's (disks.py): btrfs clones worktrees and resizes live
-CompanionApp = Literal['slack', 'telegram']
+CompanionApp = Literal['slack', 'telegram', 'whatsapp']
 
 
 class AgentCfg(TypedDict):
@@ -299,7 +299,11 @@ AGENT_KEYS = {'id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', '
 COLORS = ('green', 'pink', 'violet', 'amber', 'sky', 'red', 'teal', 'indigo')
 PUBLISHABLE = ('t3', 'accounts', 'browser', 'terminal', 'files')
 COMPANION_KEYS = {'name', 'agent', 'apps', 'display_name'}
-COMPANION_APPS: tuple[CompanionApp, ...] = ('slack', 'telegram')  # the container gets its list as COMPANION_APPS
+COMPANION_APPS: tuple[CompanionApp, ...] = (
+    'slack',
+    'telegram',
+    'whatsapp',
+)  # the container gets its list as COMPANION_APPS
 PROJECT = re.compile(r'^[a-z0-9][a-z0-9_-]*$')  # what Docker Compose accepts as a project name
 PRIVATE = ('cloudflare', 'coolify', 'images', 'tinyauth', 'person_sizes', 'seed', 'bark')
 

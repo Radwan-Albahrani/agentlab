@@ -33,7 +33,17 @@ PARTS = {
     'hub': ('hub',),
     'image': ('image', 'image/accounts', 'image/throttle'),
 }
-SKIP = {'tests', 'tests_apps', 'tests_telegram', 'web', 'node_modules', '__pycache__', '.ruff_cache', '.mypy_cache'}
+SKIP = {
+    'tests',
+    'tests_apps',
+    'tests_telegram',
+    'tests_whatsapp',
+    'web',
+    'node_modules',
+    '__pycache__',
+    '.ruff_cache',
+    '.mypy_cache',
+}
 
 
 class Copy(NamedTuple):
@@ -190,7 +200,7 @@ def required_by_app(repo: Path) -> list[str]:
 def companion_secret_literals(repo: Path) -> list[str]:
     """Every secret file the companion opens by name is a companion secret of the map."""
     known = set(companion_secrets(repo))
-    found = re.compile(r"['\"]([\w.-]+\.(?:txt|pem))['\"]|secret\(\s*['\"]([^'\"]+)['\"]")
+    found = re.compile(r"['\"]([\w.-]+\.(?:txt|pem|env))['\"]|secret\(\s*['\"]([^'\"]+)['\"]")
     problems = []
     for path in sorted((repo / 'companion').rglob('*.py')):
         rel = path.relative_to(repo).as_posix()
@@ -373,6 +383,41 @@ def chat_transports(repo: Path) -> set[str]:
     return set(re.findall(r"_app == '(\w+)'", (repo / 'companion/bot/chat.py').read_text(encoding='utf-8')))
 
 
+WHATSAPP = 'companion/bot/whatsapp.py'
+
+
+def whatsapp_sends(repo: Path) -> list[str]:
+    """In the WhatsApp transport, _send is the one function that calls GOWA's send and change routes, and it asks
+    _may_send first: every other _call names a read route of ENDPOINTS, _send's route is its parameter, and only
+    _call and _static (a GET of GOWA's files) make requests (_http)."""
+    tree = ast.parse((repo / WHATSAPP).read_bytes())
+    endpoints = {r for _m, r in ast.literal_eval(assigned(repo, WHATSAPP, 'ENDPOINTS').args[0])}
+    reads = {r for r in endpoints if not r.startswith(('/send/', '/message/')) or r.endswith('/download')}
+    problems = []
+    for fn in [f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)]:
+        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+        if fn.name == '_send' and '_may_send' not in {c.func.id for c in calls}:
+            problems.append(f'{WHATSAPP}: _send must ask _may_send before it sends')
+        for call in calls:
+            first = call.args[0] if call.args else None
+            route = call.args[1] if len(call.args) > 1 else None
+            if call.func.id == '_http' and not (
+                fn.name == '_call'
+                or (fn.name == '_static' and isinstance(first, ast.Constant) and first.value == 'GET')
+            ):
+                problems.append(
+                    f'{WHATSAPP}:{call.lineno} {fn.name} requests GOWA itself: only _call (and _static) may'
+                )
+            if call.func.id != '_call':
+                continue
+            if fn.name == '_send':
+                if not (isinstance(route, ast.Name) and route.id == 'route'):
+                    problems.append(f'{WHATSAPP}:{call.lineno} _send calls _call with a route of its own')
+            elif not (isinstance(route, ast.Constant) and route.value in reads):
+                problems.append(f'{WHATSAPP}:{call.lineno} {fn.name} calls _call for a send: only _send may')
+    return problems
+
+
 def literal_of(path: str, name: str) -> Callable[[Path], set[str]]:
     return lambda repo: set(strings(assigned(repo, path, name)))
 
@@ -496,12 +541,14 @@ RULES: tuple[Rule, ...] = (
     Late('companion', 'bot.mirror', 'bot.slack_mirror', 'Slack only: it imports the Slack transport'),
     Only(
         'companion',
-        ('bot.chat', 'bot.slack', 'bot.telegram'),
+        ('bot.chat', 'bot.slack', 'bot.telegram', 'bot.whatsapp'),
         (
             'bot.chat',
             'bot.slack',
             'bot.telegram',
             'bot.telegram_format',
+            'bot.whatsapp',
+            'bot.whatsapp_format',
             'bot.config',
             'bot.jobs',
             'bot.shapes',
@@ -568,11 +615,12 @@ RULES: tuple[Rule, ...] = (
         "which app a chat id belongs to: chat.app_of; the hub reads a channel's app from the heartbeat",
     ),
     OnlyIn(
-        r"[=!]=\s*['\"](slack|telegram)['\"]|['\"](slack|telegram)['\"]\s*([=!]=|in\b|not in\b)",
+        r"[=!]=\s*['\"](slack|telegram|whatsapp)['\"]|['\"](slack|telegram|whatsapp)['\"]\s*([=!]=|in\b|not in\b)",
         (
             'companion/bot/chat.py',
             'companion/bot/slack.py',
             'companion/bot/telegram.py',
+            WHATSAPP,
             COMPANION_CONFIG,
         ),
         'what an app does differently is a transport capability asked through chat (public_bot, topics, history...)',
@@ -580,7 +628,7 @@ RULES: tuple[Rule, ...] = (
     ),
     OnlyIn(
         r"['\"](owner|bot-token|app-token|user-token|telegram-owner|telegram-bot-token|github-app-id)\.txt['\"]"
-        r"|['\"]github-app-key\.pem['\"]",
+        r"|['\"]github-app-key\.pem['\"]|['\"]whatsapp-gowa\.env['\"]",
         (COMPANION_CONFIG, 'companion/bot/slack.py', 'companion/bot/reviews.py', 'companion/base/run.py'),
         f"which secret files a companion has is {SECRETS_MAP}'s: agentctl, the watcher, the hub and the agent read it",
     ),
@@ -594,6 +642,8 @@ RULES: tuple[Rule, ...] = (
             ('companion/bot/chat.py AppId', literal_of('companion/bot/chat.py', 'AppId')),
             ('companion/bot/chat.py transports', chat_transports),
             ('hub/store/companions.py APPS', literal_of('hub/store/companions.py', 'APPS')),
+            ('hub/store/companions.py DMS', literal_of('hub/store/companions.py', 'DMS')),
+            ('hub/cluster.py CHAT_APPS', literal_of('hub/cluster.py', 'CHAT_APPS')),
             ('image/companion APPS', literal_of('image/companion', 'APPS')),
             ('hub/web/src/api/types.ts ChatAppId', chat_ids_ts),
         ),
@@ -601,6 +651,12 @@ RULES: tuple[Rule, ...] = (
     ),
     Contract('companion names', companion_name_rule, 'a name the agent may type is one the host answers'),
     Contract('required secrets', required_by_app, 'the launcher waits for the files the map says the bot needs'),
+    Contract(
+        'WhatsApp sends',
+        whatsapp_sends,
+        "on WhatsApp the companion is the owner's own account: one function decides where it may write (_may_send),"
+        ' and nothing reaches the send routes but through it',
+    ),
     Contract('companion secret files', companion_secret_literals, 'the bot reads only secret files the map describes'),
     Contract('agent bridge API', bridge_api, "the companion calls the agent's Accounts bridge with what it reads"),
     Contract('agent requests', agent_requests, 'the companion command writes the requests the host watcher answers'),
@@ -608,7 +664,11 @@ RULES: tuple[Rule, ...] = (
     # Identity: the gate checks every sign-in; behind it, one proof (proof.py and its copy) is all anyone checks.
     OnlyIn(
         r'\bhmac\.new\(',
-        ('gate/gate/proof.py', 'hub/proof.py'),
+        (
+            'gate/gate/proof.py',
+            'hub/proof.py',
+            WHATSAPP,  # GOWA's webhook signature, checked where the webhook arrives (whatsapp.signed)
+        ),
         'keys and MACs are derived in proof.py alone (the gate signs, the hub checks; cookie keys use proof.derive)',
     ),
     OnlyIn(
@@ -678,6 +738,7 @@ RULES: tuple[Rule, ...] = (
             'companion/reviewer/github.py',  # GitHub's token expiry
             'cli/agentlab/backup.py',  # a backup folder's date
             'cli/agentlab/deploy.py',  # Docker's nanosecond times
+            WHATSAPP,  # GOWA's RFC 3339 times
         ),
         "T3's times are read with t3schema.epoch and written with t3schema.stamp",
     ),
@@ -729,6 +790,7 @@ RULES: tuple[Rule, ...] = (
             'companion/bot/chat.py',  # the interface, and each transport's own
             'companion/bot/slack.py',
             'companion/bot/telegram.py',
+            WHATSAPP,
             'companion/bot/notices.py',  # where an owner notice goes: the policy's answer
             'companion/bot/cases.py',  # a case's threads live in its conversation's app
             'companion/bot/polls.py',  # a poll's replies go about that conversation, in its app

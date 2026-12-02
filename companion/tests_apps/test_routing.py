@@ -1,11 +1,13 @@
-"""Explicit routing: one companion on Slack and Telegram answers only in the app a message came in on."""
+"""Explicit routing: one companion on Slack, Telegram and WhatsApp answers only in the app a message came in on."""
 
 import json
 import os
 import time
 
 import pytest
-from conftest import COMPANION_DIR, SLACK_OWNER, TG_OWNER, join_group, on_slack, on_telegram, set_settings
+from conftest import COMPANION_DIR, SLACK_OWNER, TG_OWNER, join_group, on_slack, on_telegram, on_whatsapp, set_settings
+from fake_gowa import GROUP as WA_GROUP
+from fake_gowa import OWNER as WA_OWNER
 from fake_telegram import group, user
 
 from bot import asks, cases, chat, config, drafts, inbox, ledger, notices, outbox, publish, routing, slack, state, tasks
@@ -15,19 +17,21 @@ def telegram_sends(fake):
     return [p for m, p, _ in fake.calls if m.startswith(('send', 'edit', 'createForumTopic'))]
 
 
-def test_it_runs_both_apps_with_the_first_as_home():
-    assert chat.APP_IDS == ('slack', 'telegram') and chat.MAIN_APP == 'slack' and chat.APP == 'Slack'
+def test_it_runs_every_app_with_the_first_as_home():
+    assert chat.APP_IDS == ('slack', 'telegram', 'whatsapp') and chat.MAIN_APP == 'slack' and chat.APP == 'Slack'
     assert chat.home() == 'slack'  # no home set on the hub
     assert chat.app_of('C123') == chat.app_of('U_OWNER') == 'slack'
     assert chat.app_of('-100777') == chat.app_of(TG_OWNER) == 'telegram' and chat.app_of('') == 'slack'
+    assert chat.app_of(WA_OWNER) == chat.app_of(WA_GROUP) == 'whatsapp'
 
 
 def test_the_owner_is_known_in_each_app_by_that_apps_id():
-    assert config.OWNERS == {'slack': SLACK_OWNER, 'telegram': TG_OWNER}
+    assert config.OWNERS == {'slack': SLACK_OWNER, 'telegram': TG_OWNER, 'whatsapp': WA_OWNER}  # the linked account
     assert config.is_owner(SLACK_OWNER) and config.is_owner(TG_OWNER) and not config.is_owner('2002')
     assert config.owner_in('slack') == SLACK_OWNER and config.owner_in('telegram') == TG_OWNER
     assert chat.owner('C1') == SLACK_OWNER and chat.owner('-100777') == TG_OWNER and chat.owner() == SLACK_OWNER
     assert chat.dm_owner('C1') == 'D_OWNER' and chat.dm_owner('-100777') == TG_OWNER
+    assert chat.owner(WA_GROUP) == WA_OWNER and chat.dm_owner(WA_GROUP) == WA_OWNER  # their self chat
     assert chat.dm_owner() == 'D_OWNER'  # nothing to go by: the home app
 
 
@@ -38,7 +42,7 @@ def test_the_hubs_test_message_goes_to_the_owners_dm_on_that_app(apps):
     asks.tick()
     [sent] = telegram_sends(fake)
     assert str(sent['chat_id']) == TG_OWNER and 'A test from the hub' in json.dumps(sent) and not bot.messages
-    notices.test('whatsapp')  # an app it doesn't run: recorded, nothing sent
+    notices.test('signal')  # an app it doesn't run: recorded, nothing sent
     assert len(telegram_sends(fake)) == 1 and not bot.messages
 
 
@@ -58,7 +62,7 @@ def test_the_home_the_hub_sets_takes_what_belongs_to_no_conversation(monkeypatch
     monkeypatch.setattr(config.COMP, '_config', (time.time(), {'home': 'telegram', 'paused': []}))
     assert chat.home() == 'telegram' and chat.dm_owner() == TG_OWNER and chat.owner() == TG_OWNER
     assert chat.dm_owner('C1') == 'D_OWNER'  # a conversation still decides for itself
-    monkeypatch.setattr(config.COMP, '_config', (time.time(), {'home': 'whatsapp', 'paused': []}))  # it doesn't run it
+    monkeypatch.setattr(config.COMP, '_config', (time.time(), {'home': 'signal', 'paused': []}))  # it doesn't run it
     assert chat.home() == 'slack'
     monkeypatch.setattr(config.COMP, '_config', (time.time(), {'home': 'telegram', 'paused': []}))
     monkeypatch.setattr(chat, 'PAUSED', frozenset({'telegram'}))  # the hub refuses this; the bot never uses it
@@ -142,8 +146,8 @@ def test_the_heartbeat_lists_each_app_and_its_connection(apps):
     publish.now()
     with open(os.path.join(COMPANION_DIR, 'heartbeat.json')) as f:
         hb = json.load(f)
-    assert hb['app'] == 'slack' and hb['apps'] == ['slack', 'telegram']
-    assert set(hb['connections']) == {'slack', 'telegram'}
+    assert hb['app'] == 'slack' and hb['apps'] == ['slack', 'telegram', 'whatsapp']
+    assert set(hb['connections']) == {'slack', 'telegram', 'whatsapp'}
     assert {'id': '-100777', 'name': 'Team', 'member': True, 'app': 'telegram'} in hb['channels']  # the hub reads app
     assert all(c['app'] == chat.app_of(c['id']) for c in hb['channels'])
 
@@ -279,6 +283,7 @@ def test_each_channel_offers_the_features_its_app_can_do_and_the_owners_choice_g
     bot, _ = apps
     assert [f['key'] for f in chat.features('slack')] == ['errands']  # Slack with the owner's token
     assert [f['key'] for f in chat.features('telegram')] == ['topics']
+    assert [f['key'] for f in chat.features('whatsapp')] == ['trigger']
     noticed = []
     monkeypatch.setattr(routing.requests, 'notice', noticed.append)
     on_slack(bot, 'C_TECH', '400.1', 'U_SALAH', '<@U_OWNER> can you look at this?')
@@ -309,3 +314,25 @@ def test_work_from_the_hub_for_a_telegram_group_reaches_the_owner_on_telegram(ap
     assert task['channel'] == TG_OWNER and task['audit']['by'] == TG_OWNER and not bot.messages
     asks.start({'text': 'Announce it here too', 'channel': 'C_TECH'})
     assert {t['channel'] for t in state.state['tasks'].values()} == {TG_OWNER, 'D_OWNER'}
+
+
+def test_a_whatsapp_call_is_answered_on_whatsapp_only_and_the_others_never_send_there(apps, agent, gowa, monkeypatch):
+    bot, fake = apps
+    on_whatsapp('/companion what is on the board', chat=WA_GROUP)
+    [(_, task)] = state.state['tasks'].items()
+    assert task['channel'] == WA_GROUP and task['party'] == {'kind': 'owner', 'user': WA_OWNER}
+    assert {b['phone'] for _p, b in gowa.sends()} <= {WA_GROUP} and not bot.messages and not telegram_sends(fake)
+    gowa.calls.clear()
+    on_telegram('please summarise the open invoices')
+    monkeypatch.setattr(bot, 'conversations_history', lambda **kw: {'messages': []})
+    on_slack(bot, 'C_TECH', '700.1', SLACK_OWNER, '<@BCOMPANION> check the queue', mentioned=True)
+    assert len(agent.started) == 3 and not gowa.sends()
+
+
+def test_work_from_the_hub_reaches_whatsapps_self_chat_when_it_is_home(apps, agent, gowa, monkeypatch):
+    bot, fake = apps
+    monkeypatch.setattr(config.COMP, '_config', (time.time(), {**config.COMP.config(), 'home': 'whatsapp'}))
+    asks.start({'text': 'Announce the release'})
+    [(_, task)] = state.state['tasks'].items()
+    assert task['channel'] == WA_OWNER and not bot.messages and not telegram_sends(fake)
+    assert {b['phone'] for _p, b in gowa.sends()} == {WA_OWNER}

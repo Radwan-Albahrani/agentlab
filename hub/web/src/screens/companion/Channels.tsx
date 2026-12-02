@@ -10,12 +10,14 @@ import { ActButton } from '../../ui/actions';
 import { Button, LinkButton } from '../../ui/Button';
 import { Disclosure, Switch } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
-import { Inline } from '../../ui/layout';
+import { SubmitField } from '../../ui/inputs';
+import { Inline, Stack } from '../../ui/layout';
 import { Markdown } from '../../ui/Markdown';
 import { Section } from '../../ui/page';
 import { Qr } from '../../ui/Qr';
 import { List, Row } from '../../ui/Row';
 import { Pill, Tag } from '../../ui/status';
+import { Text } from '../../ui/text';
 import { AddChannel, appsToAdd } from './AddChannel';
 import { type Secret, SecretList } from './Upkeep';
 
@@ -51,6 +53,11 @@ const STEPS: Record<ChatAppId, (display: string) => string> = {
     [
       `1. Slack needs an app made from ${display}'s manifest: type \`/companion\` in the agent's chat and ask it to add Slack; it hands you the manifest link.`,
       '2. Install the app to your workspace, then paste its tokens and your member ID below.',
+    ].join('\n'),
+  whatsapp: (display) =>
+    [
+      `1. Nothing to create: agentctl gives ${display} its own WhatsApp bridge and writes the bridge's keys. They are missing, so the bridge isn't set up yet: ask an admin to run \`agentctl apply\`.`,
+      `2. Once it runs, link your phone here: ${display} becomes a linked device of your own number.`,
     ].join('\n'),
 };
 
@@ -108,6 +115,7 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
   const url = (what: string) => `/api/companions/${d.name}/${what}`;
   // the home and the last app still on can't be paused (the hub refuses it too)
   const canPause = !a.home && d.apps.some((o) => o.id !== a.id && !o.paused);
+  const word = a.features.find((f) => f.type === 'text'); // the word that calls it (WhatsApp)
   return (
     <section {...stylex.props(styles.card)} aria-label={app.name}>
       <div {...stylex.props(styles.head)}>
@@ -149,7 +157,7 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
           {secretList}
         </div>
       )}
-      {a.state === 'pairing' && (
+      {a.state === 'pairing' && app.pairing === 'bot' && (
         <div {...stylex.props(styles.pairing)}>
           {a.link && <Qr text={a.link} label={`${app.name} link to ${d.display}`} />}
           <div {...stylex.props(styles.steps)}>
@@ -170,7 +178,35 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
           <Disclosure label="Its secrets">{secretList}</Disclosure>
         </>
       )}
-      {a.features.length > 0 && (
+      {a.state === 'live' && app.pairing === 'device' && (
+        <Inline>
+          <Text size="md">
+            Message yourself, or start a message with <b>{typeof word?.value === 'string' ? word.value : ''}</b> in any chat. Only
+            you can call it.
+          </Text>
+          {a.link && <LinkButton label="Open your own chat" icon="arrow" small to={a.link} />}
+        </Inline>
+      )}
+      {a.features
+        .filter((f) => f.type === 'text')
+        .map((f) => (
+          <Stack key={f.key} gap="xs">
+            <Text weight="semibold" size="md">
+              {f.label}
+            </Text>
+            <Text tone="muted" size="md">
+              {f.help}
+            </Text>
+            <SubmitField
+              initial={typeof f.value === 'string' ? f.value : ''}
+              keep
+              primary={false}
+              button="Save"
+              onSubmit={(value) => act(url('feature'), { app: a.id, key: f.key, value })}
+            />
+          </Stack>
+        ))}
+      {a.features.some((f) => f.type === 'bool') && (
         <List>
           {a.features
             .filter((f) => f.type === 'bool')
@@ -226,7 +262,12 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
               void act(
                 url('disconnect'),
                 { app: a.id },
-                { confirm: `Take ${app.name} off ${d.display}? It stops answering there; its secrets are kept.` },
+                {
+                  confirm:
+                    app.pairing === 'device'
+                      ? `Take ${app.name} off ${d.display}? It is unlinked from your phone and stops answering there.`
+                      : `Take ${app.name} off ${d.display}? It stops answering there; its secrets are kept.`,
+                },
               );
             }}
           />

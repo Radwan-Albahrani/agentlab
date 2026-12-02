@@ -503,7 +503,7 @@ test('channels: add one from a sheet, and a live one sends you a test (intercept
   await slack.getByRole('button', { name: 'Send me a test' }).click();
   await page.getByRole('button', { name: 'Add a channel' }).click();
   const sheet = page.getByRole('dialog', { name: 'Add a channel' });
-  await expect(sheet).toContainText('WhatsApp is coming');
+  await expect(sheet.getByText('WhatsApp', { exact: true })).toBeVisible();
   await sheet.getByText('Telegram', { exact: true }).click();
   await sheet.getByRole('button', { name: 'Add Telegram' }).click();
   await expect(page.getByRole('region', { name: 'Telegram' })).toContainText('Adding…');
@@ -1050,10 +1050,10 @@ test('a person sees only their own agents and companions', async ({ browser, req
   await page.goto('/agents/sara/helper');
   await settled(page);
   await expect(page.getByText('Helper is not set up yet.')).toBeVisible();
-  // the agent page lists every app: Helper is on Telegram, and Slack offers to add it there too
+  // the agent page lists every app: Helper is on Telegram, and Slack and WhatsApp offer to add it there too
   await page.goto('/agents/sara');
   await settled(page);
-  await expect(page.getByText('Add it to Helper and set it up right here.')).toBeVisible();
+  await expect(page.getByText('Add it to Helper and set it up right here.')).toHaveCount(2);
   await context.close();
 });
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ChatAppId, Companion } from '../../api/types';
 import { useAct } from '../../api/useAct';
-import { CHAT_APPS, COMING_APP } from '../../lib/companion';
+import { CHAT_APPS } from '../../lib/companion';
 import { Button } from '../../ui/Button';
 import { RadioCards } from '../../ui/controls';
 import { Sheet } from '../../ui/Dialog';
@@ -41,9 +41,6 @@ export function AddChannel({
             onChange={setPick}
           />
         )}
-        <Text tone="muted" size="md">
-          {COMING_APP.name} is coming: {COMING_APP.about}
-        </Text>
         <Text tone="muted" size="md">
           {d.display} restarts with the new app (about a minute), then its card here walks you through the setup. For a separate
           companion instead, type /companion in the agent&apos;s chat.

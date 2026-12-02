@@ -137,10 +137,13 @@ def companions() -> dict[str, str]:
     return {c['name']: c.get('agent', '') for c in load().get('companions') or [] if c.get('name')}
 
 
+CHAT_APPS = ('slack', 'telegram', 'whatsapp')  # every chat app a companion can run (agentctl's COMPANION_APPS)
+
+
 def apps(name: str) -> list[str]:
-    """The chat apps a companion runs ('slack', 'telegram'), in agentctl's order."""
+    """The chat apps a companion runs (of CHAT_APPS), in agentctl's order."""
     c: dict[str, Any] = next((c for c in load().get('companions') or [] if c.get('name') == name), {})
-    return [a for a in c.get('apps') or [] if a in ('slack', 'telegram')] or ['slack']
+    return [a for a in c.get('apps') or [] if a in CHAT_APPS] or ['slack']
 
 
 def app(name: str) -> str:

@@ -33,12 +33,13 @@ APP_IDS: tuple[str, ...] = tuple(  # chat.AppId values, checked there
 ) or ('slack',)
 # The companion's other chat apps, still missing required secrets (base/run.py leaves them out of COMPANION_APPS).
 NEEDS_SETUP: tuple[str, ...] = tuple(a for a in (os.environ.get('COMPANION_NEEDS_SETUP') or '').split(',') if a)
-# Each app's secrets, by file: Slack's kept their first names; every other app's start with its own.
+# Each app's secrets, by file: Slack's kept their first names; every other app's start with its own. WhatsApp has no
+# owner file: the account linked to it is the owner's own (learn_owner).
 OWNER_FILES = {'slack': 'owner.txt', 'telegram': 'telegram-owner.txt'}
-TOKEN_FILES = {'slack': 'bot-token.txt', 'telegram': 'telegram-bot-token.txt'}
+TOKEN_FILES = {'slack': 'bot-token.txt', 'telegram': 'telegram-bot-token.txt', 'whatsapp': 'whatsapp-gowa.env'}
 # The owner's user id in each app it runs: the only person it works for, whichever app they write from.
-OWNERS: dict[str, str] = {app: secret(OWNER_FILES[app]) for app in APP_IDS}
-OWNER = OWNERS[APP_IDS[0]]  # in its first app (chat.MAIN_APP)
+OWNERS: dict[str, str] = {app: secret(OWNER_FILES[app]) for app in APP_IDS if app in OWNER_FILES}
+OWNER = OWNERS.get(APP_IDS[0], '')  # in its first app (chat.MAIN_APP); '' for WhatsApp until a restart after linking
 
 
 def is_owner(uid: str | None) -> bool:
@@ -47,8 +48,16 @@ def is_owner(uid: str | None) -> bool:
 
 
 def owner_in(app: str) -> str:
-    """The owner's user id in `app`, or '' when the companion doesn't run it."""
+    """The owner's user id in `app`, or '' when the companion doesn't run it (or, on WhatsApp, before linking)."""
     return OWNERS.get(app, '')
+
+
+def learn_owner(app: str, uid: str) -> None:
+    """The owner's id in an app where it is whoever linked their account to the companion (WhatsApp)."""
+    if uid:
+        OWNERS[app] = uid
+    else:
+        OWNERS.pop(app, None)
 
 
 AGENT = os.environ.get('COMPANION_AGENT', 'agent')
@@ -251,6 +260,13 @@ FEATURES: dict[str, Field] = {
         'help': 'Each task gets a topic of its own in your private chat.',
         'type': 'bool',
         'default': True,
+    },
+    'TRIGGER': {
+        'key': 'trigger',
+        'label': 'Word that calls it',
+        'help': f'In any chat, a message of yours that starts with it calls {NAME} there (a slash, then 1-30 letters).',
+        'type': 'text',
+        'default': f'/{ID}',
     },
 }
 

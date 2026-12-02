@@ -44,7 +44,9 @@ ROOT = os.environ.get('COMPANIONS_DIR', '/companions')
 LOG_TAIL = 200_000  # bytes
 LIVE_WITHIN = 45  # s
 TASKS_SHOWN, EVENTS_SHOWN, POLLS_SHOWN, LINES_SHOWN = 300, 600, 20, 400
-APPS = {'slack': 'Slack', 'telegram': 'Telegram'}
+APPS = {'slack': 'Slack', 'telegram': 'Telegram', 'whatsapp': 'WhatsApp'}
+# where its owner talks to it one to one, in each app
+DMS = {'slack': 'Slack DM', 'telegram': 'Telegram chat with it', 'whatsapp': 'WhatsApp "Message yourself" chat'}
 # Choices that act as the owner (their Slack user token) or need Slack's workspace: errands and team mode
 # (mode), dry run, and "everyone on the team" review requests. Telegram has neither.
 SLACK_ONLY_CHOICES = {'mode': {'team', 'owner'}, 'review_requests': {'team'}}

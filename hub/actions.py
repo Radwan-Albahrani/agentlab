@@ -42,9 +42,10 @@ def companion(name: str, what: str, b: Json) -> str:
         if what == 'disconnect' and (app not in has or len(has) == 1):
             raise ValueError(f'{cluster.display_name(name)} needs at least one app.')
         store.watch.request(f'{what}~companion~{name}~{app}')
+        label = store.companions.APPS[app]
         if what == 'connect':
-            return f'Adding {app.capitalize()} to {cluster.display_name(name)}; it restarts with it in about a minute.'
-        return f'Taking {app.capitalize()} off {cluster.display_name(name)}; it restarts without it in about a minute.'
+            return f'Adding {label} to {cluster.display_name(name)}; it restarts with it in about a minute.'
+        return f'Taking {label} off {cluster.display_name(name)}; it restarts without it in about a minute.'
     if what == 'home':
         app = str(b.get('app') or '')
         store.companion_config.set_home(name, app, scope.current().email)
@@ -115,7 +116,7 @@ def companion(name: str, what: str, b: Json) -> str:
         store.companions.ask(name, str(b.get('text') or ''), channel, bool(b.get('review', True)))
         # it works in your DM in the app it posts to, else its home app
         app = _channel_app(name, channel) if channel else store.companion_config.read(name)['home']
-        where = 'Slack DM' if app == 'slack' else 'Telegram chat with it'
+        where = store.companions.DMS.get(app, store.companions.DMS['slack'])
         return f'Sent. {cluster.display_name(name)} is on it; follow along in your {where}.'
     f = store.companions.set_setting(name, b.get('key', ''), b.get('value'))
     return f'{f["label"]} saved. {cluster.display_name(name)} picks it up within seconds.'

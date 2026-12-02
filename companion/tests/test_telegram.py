@@ -22,7 +22,7 @@ from fake_telegram import (
     user,
 )
 
-from bot import config
+from bot import config, text
 from bot import telegram as tg
 from bot import telegram_format as fmt
 
@@ -501,12 +501,12 @@ def test_long_text_is_split_across_messages(api):
 
 def test_split_keeps_code_fences_balanced():
     code = '```py\n' + '\n'.join(f'line {i}' for i in range(200)) + '\n```'
-    parts = fmt.split('intro\n' + code, 400)
+    parts = text.split('intro\n' + code, 400)
     assert len(parts) > 2
     assert all(p.count('```') % 2 == 0 for p in parts)
     assert all(len(p) <= 400 for p in parts)
-    assert fmt.split('short', 400) == ['short']
-    assert all(len(p) <= 50 for p in fmt.split('x' * 500, 50))
+    assert text.split('short', 400) == ['short']
+    assert all(len(p) <= 50 for p in text.split('x' * 500, 50))
 
 
 def test_update_edits_rich_and_removes_buttons(api):
@@ -534,10 +534,10 @@ def test_update_truncates_over_long_text(api):
 
 
 def test_emoji_mapping():
-    assert fmt.emoji(':white_check_mark: ok :unknown_thing: x') == '✅ ok x'
-    assert fmt.emoji('at 10:30:45 and :eyes:') == 'at 10:30:45 and 👀'
-    assert fmt.emoji('`:eyes:` :eyes:') == '`:eyes:` 👀'
-    assert fmt.emoji(':hourglass_flowing_sand: :+1:') == '⏳ 👍'
+    assert text.emoji(':white_check_mark: ok :unknown_thing: x') == '✅ ok x'
+    assert text.emoji('at 10:30:45 and :eyes:') == 'at 10:30:45 and 👀'
+    assert text.emoji('`:eyes:` :eyes:') == '`:eyes:` 👀'
+    assert text.emoji(':hourglass_flowing_sand: :+1:') == '⏳ 👍'
 
 
 def test_every_shortcode_the_bot_uses_is_mapped():
@@ -545,7 +545,7 @@ def test_every_shortcode_the_bot_uses_is_mapped():
     for f in pathlib.Path(tg.__file__).parent.glob('*.py'):
         if 'telegram' not in f.name and f.name != 'chat.py':
             used |= set(re.findall(r'(?<![\w:]):([a-z][a-z_0-9]+):(?![\w:])', f.read_text()))
-    assert used - {'name', 'mrkdwn'} <= set(fmt.EMOJI) | {'a', 'b'}, used - set(fmt.EMOJI)
+    assert used - {'name', 'mrkdwn'} <= set(text.EMOJI) | {'a', 'b'}, used - set(text.EMOJI)
 
 
 def test_react_maps_names_or_noops(api):

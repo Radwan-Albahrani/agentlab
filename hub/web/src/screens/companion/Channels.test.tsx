@@ -78,7 +78,7 @@ describe('companion Channels', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add a channel' }));
     expect(await screen.findByRole('button', { name: 'Add Slack' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add Telegram' })).toBeNull();
-    expect(screen.getByText(/WhatsApp is coming/)).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /WhatsApp/ })).toBeTruthy();
   });
 
   it('shows a switch for each feature its app can do, as you set it', () => {
@@ -91,7 +91,19 @@ describe('companion Channels', () => {
   });
 
   it('has nothing to add once it is on every app', () => {
-    show([app({ home: true }), app({ id: 'telegram', name: 'Telegram' })]);
+    show([app({ home: true }), app({ id: 'telegram', name: 'Telegram' }), app({ id: 'whatsapp', name: 'WhatsApp' })]);
     expect(screen.queryByRole('button', { name: 'Add a channel' })).toBeNull();
+  });
+
+  const whatsapp = (over: Partial<CompanionApp>) => app({ id: 'whatsapp', name: 'WhatsApp', state: 'pairing', ...over });
+
+  it('tells a live WhatsApp channel how to call it and lets you change the word', () => {
+    const word = { key: 'trigger', label: 'Word that calls it', help: 'A slash word.', type: 'text', value: '/leafy' };
+    show([app({ home: true }), whatsapp({ state: 'live', link: 'https://wa.me/491701234567', features: [word] })]);
+    const wa = card('WhatsApp');
+    expect(within(wa).getByText('/leafy')).toBeTruthy();
+    expect(within(wa).getByRole('link', { name: 'Open your own chat' }).getAttribute('href')).toBe('https://wa.me/491701234567');
+    expect(within(wa).getByRole<HTMLInputElement>('textbox').value).toBe('/leafy');
+    expect(within(wa).queryByRole('button', { name: 'Show a QR code' })).toBeNull();
   });
 });

@@ -25,10 +25,12 @@ config.db             SQLite (rollback journal, not WAL: the bot opens it read-o
 heartbeat.json        Heartbeat: written every few seconds (its mtime is the container's healthcheck)
 settings-schema.json  [Field]: the settings the hub renders. people: a list of user ids; links: [{"github": login,
                       "slack": user id}]. All ids (channels, people) are strings in the chat app's own format (Slack
-                      C0123/U0123, Telegram numeric chat and user ids); the hub treats them as opaque.
+                      C0123/U0123, Telegram numeric chat and user ids, WhatsApp JIDs); the hub treats them as opaque.
 settings.json         {key: value}: written by the hub (and the host for an agent's request, the bot when a channel is
                       renamed), all in settings_rule.dumps' format; each value checked by settings_rule.normalise
 asks/<id>.json        HubAsk: written by the hub, removed by Companion.take_asks
+whatsapp-link.json    WhatsappLink (0600): what the hub shows the owner to link their phone, while a hub ask to link it
+                      runs (Companion.whatsapp_link); removed once linked or given up
 The runner's status.json (<agent workspace>/.companion/<name>/, base/run.py) is RunnerStatus."""
 
 from typing import Any, Literal, NotRequired, TypedDict
@@ -55,8 +57,9 @@ DecisionKind = Literal['approval', 'reply', 'post', 'edit', 'login', 'request', 
 # stale: it was no longer waiting (decided in the chat app, replaced, withdrawn); failed: acting on it failed
 DecisionState = Literal['waiting', 'deciding', 'approved', 'declined', 'stale', 'failed']
 # A chat app's connection (bot/fsm.py CHANNEL): needs_setup: its required secrets are missing; pairing: waiting for
-# the owner (Telegram: press Start on the bot); connecting: starting or reconnecting; live; down: lost, retrying;
-# paused: the owner turned it off
+# the owner (Telegram: press Start on the bot; WhatsApp: link their phone, its detail says why: not linked, linking,
+# logged out); connecting: starting or reconnecting; live; down: lost, retrying (WhatsApp: also banned, locked, or its
+# bridge not answering); paused: the owner turned it off
 ChannelState = Literal['needs_setup', 'pairing', 'connecting', 'live', 'down', 'paused']
 
 
@@ -285,7 +288,7 @@ class LineData(TypedDict):
     who: str
     kind: LineKind
     avatar: str  # a picture URL, or ''
-    app: str  # 'slack' | 'telegram'
+    app: str  # 'slack' | 'telegram' | 'whatsapp'
     where: str  # '#agentify-demo', 'DM with Leafy'
     text: str  # Markdown, mentions as @Name
     files: list[str]  # file names
@@ -540,8 +543,9 @@ class Field(TypedDict):
 
 # poll: change an open poll; pulls: re-read open pull requests; channels: re-read the chat app's channels; review:
 # review and QA a pull request; decide: the owner's yes or no on a DecisionRow; remirror: copy a case's thread again;
-# test: send the owner a test message on one chat app
-AskType = Literal['poll', 'pulls', 'channels', 'review', 'decide', 'remirror', 'test']
+# test: send the owner a test message on one chat app; whatsapp_link: link the owner's phone (a QR code, or with
+# `phone` a pairing code)
+AskType = Literal['poll', 'pulls', 'channels', 'review', 'decide', 'remirror', 'test', 'whatsapp_link']
 
 
 class HubAsk(TypedDict, total=False):
@@ -562,6 +566,25 @@ class HubAsk(TypedDict, total=False):
     approve: bool  # decide: the owner's yes or no
     task: str  # remirror: the case's task key
     app: str  # test: the chat app to send it on
+    phone: str  # whatsapp_link: the owner's number in international digits, for a pairing code ('' for a QR code)
+
+
+# qr: a QR code to scan (a PNG data URI); code: an 8-character code to type on the phone; failed: why not (`error`)
+WhatsappLinkState = Literal['qr', 'code', 'failed']
+
+
+class WhatsappLink(TypedDict, total=False):
+    """whatsapp-link.json: what the hub shows the owner to link their phone to the companion."""
+
+    state: WhatsappLinkState
+    qr: str  # qr: data:image/png;base64,...
+    code: str  # code: as WhatsApp gave it
+    expires: float  # epoch: the QR is renewed before then; the code is good until then
+    error: str  # failed: what GOWA or WhatsApp said
+    at: float  # when it was written
+
+
+WHATSAPP_LINK = 'whatsapp-link.json'
 
 
 class Channel(TypedDict):
@@ -603,7 +626,7 @@ class Heartbeat(TypedDict, total=False):
     at: float
     since: float  # when the bot started
     connected: bool  # every chat app's connection is up
-    app: str  # its home chat app: 'slack' | 'telegram' (the hub reads the config's)
+    app: str  # its home chat app: 'slack' | 'telegram' | 'whatsapp' (the hub reads the config's)
     apps: list[str]  # every app it runs on
     connections: dict[str, bool]  # {app: connected}
     mode: str

@@ -134,11 +134,21 @@ for it as a `.pem` file attachment in the chat instead, store it with
 Telegram has no app-level or user token, so errands and team mode need Slack among its apps; on a Telegram-only
 companion the `mode` setting's team and dry-run choices do nothing.
 
+### WhatsApp
+
+On WhatsApp the companion is not a bot: it becomes a linked device of the person's own number (like WhatsApp Web), so
+it acts as them. It answers only them, in their "Message yourself" chat or in a chat where they start a message with
+`/<name>`, and never writes to anyone else. There is nothing to create and no secret to set: agentctl runs its bridge
+and writes the bridge's keys (`whatsapp-gowa.env`; never ask for it). After `companion connect <name> whatsapp` (or
+`--app whatsapp`), the person links their phone themselves on the hub: the companion's page → Channels → WhatsApp →
+**Show a QR code** (scan it from another screen) or **Link with a code** (on the phone itself). Say so in a card; you
+can't do it for them, and only they see the code.
+
 ## Add a channel to a companion it already has
 
 When the person wants their companion reachable in another app too (e.g. "put Leafy on Telegram"), it stays one
 companion with one memory: `companion list`, pick it (ask in a card only if there are several), then
-1. `companion connect <name> <slack|telegram>`: the host adds the app and prints its setup.
+1. `companion connect <name> <slack|telegram|whatsapp>`: the host adds the app and prints its setup.
 2. That app's steps above, with that app's secrets only (Slack: `bot-token.txt`, `app-token.txt`, `owner.txt`;
    Telegram: `telegram-bot-token.txt`, `telegram-owner.txt`), each through a `request_secret` card and checked as you
    store it. Nothing of the other app is asked again.

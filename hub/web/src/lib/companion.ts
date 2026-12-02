@@ -301,6 +301,8 @@ export interface ChatApp {
   markup: 'slack' | 'markdown';
   /** What goes before a channel's name ('#' on Slack; Telegram groups have none). */
   channelMark: string;
+  /** How the owner pairs with it once it runs: open the bot and press Start, or link it to their phone as a device. */
+  pairing: 'bot' | 'device';
 }
 
 /** Every chat app a companion can live in, in the order the hub lists them. */
@@ -315,6 +317,7 @@ export const CHAT_APPS: Record<ChatAppId, ChatApp> = {
     about: "A bot in your workspace's channels and DMs.",
     markup: 'slack',
     channelMark: '#',
+    pairing: 'bot',
   },
   telegram: {
     id: 'telegram',
@@ -326,16 +329,27 @@ export const CHAT_APPS: Record<ChatAppId, ChatApp> = {
     about: 'A bot in your private chat (a topic per task) and any groups you add it to.',
     markup: 'markdown',
     channelMark: '',
+    pairing: 'bot',
+  },
+  whatsapp: {
+    id: 'whatsapp',
+    name: 'WhatsApp',
+    icon: 'whatsapp',
+    made: 'bridge',
+    dm: 'your "Message yourself" chat',
+    noPeople: 'On WhatsApp it answers only you, so there is nobody to pick.',
+    about:
+      'Your own number, linked like WhatsApp Web: it answers only you, in your "Message yourself" chat or where you start a message with its word, and never writes to anyone else.',
+    markup: 'markdown',
+    channelMark: '',
+    pairing: 'device',
   },
 };
-
-/** The chat app that is coming, shown next to the others so people see it's planned. */
-export const COMING_APP = { name: 'WhatsApp', about: 'Your own account, answering only when you type /leafy.' };
 
 /** Is a conversation line written in Slack's own markup? Lines saved before they said: their app's. */
 export const inSlackMarkup = (l: ConversationLine) => (l.markup ?? chatApp(l.app).markup) === 'slack';
 
-export const chatApp = (app?: string): ChatApp => CHAT_APPS[app === 'telegram' ? 'telegram' : 'slack'];
+export const chatApp = (app?: string): ChatApp => (app && app in CHAT_APPS ? CHAT_APPS[app as ChatAppId] : CHAT_APPS.slack);
 
 /** Where a channel stands (the hub derives it), as a pill. */
 export const CHANNEL_STATE: Record<ChannelState, Pill> = {

@@ -121,6 +121,7 @@ companion can't start without, and what the hub, the watcher, agentctl and the a
 | `app-token.txt` | App-level token with `connections:write` (`xapp-…`), for Socket Mode. |
 | `user-token.txt` | The owner's user token (`xoxp-…`), read-only scopes. Optional: without it, tags in the owner's own DMs and team mode don't work. |
 | `telegram-owner.txt`, `telegram-bot-token.txt` | On Telegram: the owner's numeric user id and the bot's token from @BotFather. |
+| `whatsapp-gowa.env` | On WhatsApp: written by agentctl, never by a person: `APP_BASIC_AUTH=companion:<random>` (its password with its own bridge) and `WHATSAPP_WEBHOOK_SECRET=<random>` (the key the bridge signs its webhook with). The bridge reads the same file as its `.env`. No owner file: the account linked is the owner's. |
 | `agent-key.txt` | Shared key for the agent's bridge; the same value must be in the agent's `~/.config/agent/bridge-key`. |
 | `github-app-id.txt`, `github-app-key.pem` | Optional, for pull request reviews. Read when used, so they can be added later without a restart. |
 | `work-tools.md` | Optional. Prompt text describing the owner's work tools for errands (e.g. a read-only mail search CLI, a password vault CLI in the agent). Without it, errands use only the browser's logins. |
@@ -145,6 +146,30 @@ code checkout. Then invite it to the channels it should post in (`/invite @Compa
 
 The manifest is [`slack-manifest.yml`](slack-manifest.yml) if you'd rather create the app by hand (rename "Companion"
 first).
+
+### WhatsApp (the owner's own account)
+
+On WhatsApp the companion is not a bot: it is a linked device of the owner's own number, through GOWA
+(go-whatsapp-web-multidevice), a bridge agentctl runs beside it in the companion's stack, on a network only the two of
+them share (no port, no route; the agent can't reach it). So it acts as the owner, and `bot/whatsapp.py` keeps one rule:
+
+- only the owner's own messages can call it: in their "Message yourself" chat every message is a call; anywhere else a
+  message that starts with the trigger (`/<companion id>`, or the word the owner sets on its Channels card), or one
+  that quotes its message. Nobody else's message is read, answered or refused;
+- it writes only in the self chat, or in a chat the owner called it in during the last 24 hours (each call renews it).
+  It never starts a chat, never writes to anyone it was not called by, sends at most three messages per answer
+  (longer: a file), paced, and every message starts with its name (`*Leafy:*`). Thinking lines, 👀 and edits happen
+  only in the self chat. `_send` is the one caller of the bridge's send routes and asks `_may_send` first
+  (`scripts/archcheck.py` checks it); a refused send says why, like any app's refusal.
+
+Linking: on the hub, the companion's Channels → WhatsApp → **Show a QR code** (scan it in WhatsApp → Settings → Linked
+devices → Link a device) or **Link with a code** (on the phone itself: type the number, then the 8-character code in
+WhatsApp → Linked devices → Link a device → Link with phone number instead). The hub drops a `whatsapp_link` ask; the
+companion asks the bridge and writes `whatsapp-link.json` for the hub (only the companion's owner sees it) until the
+phone is linked. The channel stays `pairing` until then, and its detail says `not linked`, `linking` or `logged out`;
+a ban or a locked number shows as `down` with WhatsApp's reason, and sends wait until it is lifted. The session lives
+in `<data>/whatsapp/<name>`, outside the folder the hub reads; taking WhatsApp off a companion logs the device out and
+archives it.
 
 ### Pull request reviews (optional)
 
@@ -223,7 +248,7 @@ Where things are:
 | Persona, wording of everything it tells you (the agent) | `bot/prompts.py` |
 | Its name | `COMPANION_NAME` (set by the cluster config; ask the owner) |
 | The company name, the default project | settings `org` and `default_project`: `companion settings <name> '{"org": "..."}'` or the hub |
-| The chat app itself (Slack; Telegram): one interface, ids, buttons, what comes in | `bot/chat.py` (the contract), `bot/slack.py` |
+| The chat app itself (Slack; Telegram; WhatsApp): one interface, ids, buttons, what comes in | `bot/chat.py` (the contract), `bot/slack.py`, `bot/telegram.py`, `bot/whatsapp.py` (and where WhatsApp may write: `_may_send`) |
 | Which message goes where (tags, DMs, threads) | `bot/routing.py`, then `bot/requests.py` for the owner's tags on other people's messages (Slack) |
 | A task: chat thread <-> T3 chat, progress lines, retries | `bot/tasks.py` (T3 access in `bot/t3.py`) |
 | What the agent hands over (send.json: messages, polls, edits, approvals, logins) and its receipts | `bot/outbox.py` (intake), then `bot/posts.py`, `bot/polls.py`, `bot/errands.py`, `bot/cases.py` |
@@ -236,7 +261,7 @@ Where things are:
 | Where a notice to the owner goes (an approval card, a question, a turn's end, a review batch; answers always stay where they were asked), and the owner's DM when no conversation says (work from the hub, the hub's "Send me a test") | `bot/notices.py`, asking `policy.py` with what the owner set on the hub (`config.db` `notice_prefs` and `routing_rules`: a matching notify rule beats the kind's preference; none set: where the work started). An `approval` rule makes every post of matching work wait for the owner's preview (`notices.needs_approval`, read by `tasks.start` and `asks.start`); a `post` rule offers a finished turn's result to its channel as a ledger message the owner previews (`tasks._post_by_rule`, then `posts.offer`) |
 | What the owner sets on the hub (the home app, paused apps) | `config.db`, written by the hub only, read through `COMP.config()`; `chat.home()`, `chat.PAUSED` (read at start: pausing restarts it; a paused app is not served and `chat` refuses every send to it) |
 | The owner's standing instructions (the companion's, each app's, an `instructions` rule's), labelled at the end of new work's first prompt | `config.db` `instructions`, read by `config.instructions`; `tasks.instructions_for` (tasks, hub asks, errands) and `prompts.instructions` |
-| A channel's features the owner turns on or off on its hub card (errands from the owner's Slack conversations, Telegram topics as task threads) | `config.FEATURES`, by the transport capability that makes each possible; `chat.features(app)` (written to the `channels` row), `config.feature(app, key)` (the owner's choice in `config.db` `channel_features`, else the default) |
+| A channel's features the owner turns on or off on its hub card (errands from the owner's Slack conversations, Telegram topics as task threads, the word that calls it on WhatsApp) | `config.FEATURES`, by the transport capability that makes each possible; `chat.features(app)` (written to the `channels` row), `config.feature(app, key)` (the owner's choice in `config.db` `channel_features`, else the default) |
 | Pull request review and QA | `bot/reviews.py` (Slack and hub side), `reviewer/` (GitHub side, the review brief in `reviewer/prompt.py`) |
 | The poll loop (anything periodic) | `bot/main.py` |
 

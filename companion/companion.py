@@ -7,7 +7,7 @@ import os
 import threading
 import time
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any, TypeVar
 
 from alembic.autogenerate import compare_metadata
@@ -22,6 +22,7 @@ from sqlalchemy.pool import NullPool
 
 from settings_rule import dumps, normalise
 from tables import (
+    WHATSAPP_LINK,
     Base,
     CardRow,
     ChannelData,
@@ -48,6 +49,7 @@ from tables import (
     Stored,
     TaskCard,
     ThreadLine,
+    WhatsappLink,
 )
 
 with_config(ConfigDict(extra='forbid'))(HubAsk)  # an ask with a key it doesn't name is not taken
@@ -217,6 +219,16 @@ class Companion:
             os.path.join(self.dir, 'heartbeat.json'),
             {'name': self.name, 'agent': self.agent, 'at': time.time(), 'since': self.since, **beat},
         )
+
+    def whatsapp_link(self, link: WhatsappLink | None) -> None:
+        """What the hub shows the owner to link their phone (a QR code or a pairing code), private to root and the bot;
+        None removes it (linked, or given up)."""
+        path = os.path.join(self.dir, WHATSAPP_LINK)
+        if link is None:
+            with suppress(FileNotFoundError):
+                os.remove(path)
+            return
+        write_atomic(path, json.dumps({**link, 'at': time.time()}), 0o600)
 
     def _changed(self, prefix: str, rows: Sequence[Row]) -> list[Row]:
         """Deep copies, taken before the write: the bot changes rows in place from other threads, so what is
