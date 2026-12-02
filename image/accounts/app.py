@@ -150,6 +150,7 @@ def main():
     threading.Thread(target=pool.sync, daemon=True).start()
     threading.Thread(target=codemode.supervise, daemon=True).start()
     threading.Thread(target=resumer.loop, daemon=True).start()  # chats a usage limit stopped go on after the reset
+    threading.Thread(target=docketapi.loop, daemon=True).start()  # Docket's Linear sync and pipeline
     for flow in signin.FLOWS:
         threading.Thread(target=signin.refresh, args=(flow,), daemon=True).start()
     ThreadingHTTPServer(('0.0.0.0', PORT), Handler).serve_forever()

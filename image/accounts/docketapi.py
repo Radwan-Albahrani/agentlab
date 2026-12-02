@@ -2,14 +2,17 @@
 it, one card with its history, counts for anyone who sees the agent, and the owner's actions."""
 
 import os
+import time
 from collections.abc import Callable
 from typing import Any
 
 import docket
+import linear
 from util import AGENT_ID
 
 Json = dict[str, Any]
 WORKSPACE = '/workspace'
+TICK_S = 5
 
 
 def projects(root: str = WORKSPACE) -> list[str]:
@@ -109,6 +112,14 @@ def _settings(b: Json) -> tuple[str, None]:
     return 'Saved.', None
 
 
+def _linear_key(b: Json) -> tuple[str, None]:
+    return linear.save_key(str(b.get('key') or '')), None
+
+
+def _retry(b: Json) -> tuple[str, docket.Card]:
+    return 'Syncing it with Linear again.', linear.retry(_need(b, 'card'))
+
+
 ACTS: dict[str, Callable[[Json], tuple[str, docket.Card | None]]] = {
     'create': _create,
     'edit': _edit,
@@ -116,6 +127,8 @@ ACTS: dict[str, Callable[[Json], tuple[str, docket.Card | None]]] = {
     'assign': _assign,
     'archive': _archive,
     'settings': _settings,
+    'linear_key': _linear_key,
+    'retry': _retry,
 }
 
 
@@ -132,8 +145,24 @@ def act(body: Json) -> tuple[int, Json]:
 
 
 def _linear_view() -> Json:
-    return {'key': False, 'state': 'off', 'note': '', 'team': docket.settings()['linear_team'], 'at': 0, 'teams': []}
+    return linear.status()
 
 
 def _paused_until() -> float | None:
     return None
+
+
+def tick(now: float) -> None:
+    """One beat: the Linear sync pushes and pulls."""
+    busy = any(c['stage'] in docket.RUNNING for c in docket.cards())
+    linear.tick(now, busy)
+
+
+def loop() -> None:
+    """Docket's own beat, every TICK_S."""
+    while True:
+        try:
+            tick(time.time())
+        except Exception as e:  # keep going: the next pass may work
+            print(f'docket: {type(e).__name__}: {e}', flush=True)
+        time.sleep(TICK_S)

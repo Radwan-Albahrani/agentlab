@@ -897,6 +897,12 @@ RULES: tuple[Rule, ...] = (
         within='image/accounts/',
     ),
     OnlyIn(
+        r'api\.linear\.app|linear-key\b',
+        ('image/accounts/linear.py',),
+        "one module talks to Linear and reads the owner's key: the sync is deterministic code, never the model",
+        within='image/accounts/',
+    ),
+    OnlyIn(
         r"open\([^\n]*events\.jsonl[^\n]*['\"][aw]['\"]",
         ('host/watch/store.py', 'cli/agentlab/convert.py'),
         "the host appends to the hub's event feed through watch.store.event; agentctl (convert) has its own, as it "

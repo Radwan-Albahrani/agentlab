@@ -134,6 +134,9 @@ CARD: Card = {  # every field and its default; a stored card is read over these
     'rounds': 0,
     'ci': '',
     'live': 0.0,  # the run's last sign of life
+    'chat_open': False,  # a chat of this card may still run: stopped and failed runs stop it once
+    'reminded': '',  # the hand-over the pipeline reminded the chat of (once per step and attempt)
+    'attached': '',  # the line Linear's attachment shows now
     'linear_wanted': False,  # made on the hub with "Also in Linear": the sync creates the issue
     'linear_id': '',
     'linear_key': '',
