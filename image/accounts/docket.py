@@ -139,6 +139,7 @@ CARD: Card = {  # every field and its default; a stored card is read over these
     'attached': '',  # the line Linear's attachment shows now
     'review_by': '',  # who reviews this attempt: companion (as its GitHub App) | agent (its own review chat)
     'review_asked': 0.0,  # when the companion was handed the review
+    'merge_asked': 0.0,  # when the companion was handed the merge
     'linear_wanted': False,  # made on the hub with "Also in Linear": the sync creates the issue
     'linear_id': '',
     'linear_key': '',

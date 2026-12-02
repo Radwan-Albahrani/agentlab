@@ -6,7 +6,8 @@ walks docket.STAGES through T3 chats in this agent:
   -> working (the same chat: a worktree on the card's branch, commits, tests, a draft PR) -> pr_open -> reviewing (a
   review chat writes its verdict; the owner's companion reviews instead when it has one: reviewhandoff) -> fixing (the
   findings go back to the work chat, at most `rounds` times) -> merge_ok (the owner's OK, with an Undo) -> merging
-  (`gh pr merge --squash` as the agent's GitHub sign-in) -> merged, Done.
+  (as the companion's GitHub App when it reviewed the PR, else `gh pr merge --squash` as the agent's GitHub sign-in;
+  neither can -> "merge it on GitHub", and Docket follows the merge) -> merged, Done.
 
 Facts move cards, never the agent's word: a stage follows from a chat that ended and the file it handed over
 (HANDOFF/<card>/card.json, review.json), or from the PR's state on GitHub. Nothing merges without the owner's OK
@@ -30,6 +31,7 @@ HANDOFF = os.path.join(HOME, '.local', 'state', 'agent', 'docket', 'runs')
 WORKSPACE = '/workspace'
 COMPANIONS = '/workspace/.companion'  # each of the owner's companions' files folder (the companion's /files)
 COMPANION_S = 3 * 3600  # a review the companion has not handed back by then is done by the agent itself
+MERGE_WAIT_S = 600  # likewise a merge
 WORKTREES = '/workspace/worktrees'
 ACTIVE = ('planning', 'working', 'reviewing', 'fixing')  # a chat runs: these count against the WIP limit
 RISKY = re.compile(r'migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission', re.I)
@@ -314,6 +316,8 @@ def advance(card: docket.Card, running: set[str], now: float) -> None:
         _reviewed(card, now)
     elif stage == 'merge_ok':
         _merge_gate(card, now)
+    elif stage == 'merging':
+        _merging(card, now)
 
 
 def _ask_or_remind(card: docket.Card, step: str, then: str) -> None:
@@ -568,7 +572,37 @@ def _merge_gate(card: docket.Card, now: float) -> None:
 
 
 def _merge(card: docket.Card) -> None:
+    """The owner said yes (or auto-merge's gate passed): the companion's GitHub App merges when it reviewed the PR,
+    else the agent's own GitHub sign-in."""
     docket.set_stage(card, 'merging')
+    m, box = PR.match(card['pr']), companion_box()
+    if box and m and card['review_by'] == 'companion':
+        request = {'repo': m.group(1), 'number': int(m.group(2)), 'card': card['id']}
+        write_atomic(os.path.join(box, f'merge-{card["id"]}.json'), json.dumps(request))
+        docket.update(card, merge_asked=time.time())
+        return
+    _merge_self(card)
+
+
+def _merging(card: docket.Card, now: float) -> None:
+    """The companion's answer to a merge it was handed; refused or none in MERGE_WAIT_S: the agent tries itself."""
+    path = os.path.join(companion_box() or '/nonexistent', f'merge-{card["id"]}.result.json')
+    got = read_json(path, {})
+    if not isinstance(got, dict) or not got:
+        if now - card['merge_asked'] < MERGE_WAIT_S:
+            return
+        got = {'state': 'refused', 'problem': 'no answer from the companion'}
+    if os.path.exists(path):
+        os.remove(path)
+    if got.get('state') == 'done':
+        docket.log(card, 'stage', 'companion', detail='merged as its GitHub App')
+        _merged(card)
+        return
+    docket.log(card, 'stage', 'companion', detail=f'its GitHub App did not merge it: {got.get("problem")}'[:300])
+    _merge_self(card)
+
+
+def _merge_self(card: docket.Card) -> None:
     m = PR.match(card['pr'])
     code, out = gh('pr', 'merge', m.group(2), '-R', m.group(1), '--squash') if m else (1, 'no pull request')
     if code:  # no right to merge (the GitHub sign-in can't), or GitHub refused: the owner merges, Docket follows

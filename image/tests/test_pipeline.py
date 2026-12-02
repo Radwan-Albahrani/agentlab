@@ -375,3 +375,34 @@ def test_a_companion_that_cannot_review_leaves_it_to_the_agents_own_review_chat(
     c = get(c)
     assert c['review_by'] == 'agent' and c['review_thread'] == 't2' and world.started[-1][2].startswith('Review ')
     assert any('GitHub App is not set up' in e['detail'] for e in docket.history(c['id']))
+
+
+def test_with_a_companion_the_merge_goes_through_its_github_app_and_a_refusal_falls_back_to_the_agents_sign_in(world):
+    os.makedirs(os.path.join(pipeline.COMPANIONS, 'leafy'))
+    docket.set_settings({'wip': 2})
+    a, b = card('A'), card('B')
+    tick()  # both start: A in t1, B in t2
+    for c, chat in ((a, 't1'), (b, 't2')):
+        world.end(chat, 'card.json', PLAN, c)
+    tick()
+    for c, chat in ((a, 't1'), (b, 't2')):
+        world.end(chat, 'card.json', {'pr': 'acme/app#12', 'pr_url': 'https://github.com/acme/app/pull/12'}, c)
+    tick()
+    tick()
+    for c in (a, b):
+        companion_says(c, {'state': 'done', 'verdict': 'approve', 'summary': 'good', 'findings': []})
+    tick()
+    for c in (a, b):
+        pipeline.decide(c['id'], True)
+    pipeline.tick(time.time() + 7)
+    box = pipeline.companion_box()
+    with open(os.path.join(box, f'merge-{a["id"]}.json')) as f:
+        assert json.load(f) == {'repo': 'acme/app', 'number': 12, 'card': a['id']}
+    assert get(a)['stage'] == 'merging' and ('pr', 'merge') not in world.gh_calls
+    for c, said in ((a, {'state': 'done'}), (b, {'state': 'refused', 'problem': 'GitHub 403: no Contents write'})):
+        with open(os.path.join(box, f'merge-{c["id"]}.result.json'), 'w') as f:
+            json.dump(said, f)
+    tick()
+    assert get(a)['stage'] == 'merged' and world.gh_calls.count(('pr', 'merge')) == 1  # only B, as the agent
+    assert get(b)['stage'] == 'merged'
+    assert any('no Contents write' in e['detail'] for e in docket.history(b['id']))
