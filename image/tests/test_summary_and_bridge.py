@@ -99,3 +99,38 @@ def test_release_needs_a_chat_and_does_nothing_when_t3_cannot_say(monkeypatch):
     bridge._release('lead')
     assert calls == [['agent-t3', 'worktrees-of', 'lead']]
     assert bridge.handle('/api/t3/release', {}) == (500, {'ok': False, 'result': 'no thread'})
+
+
+def _t3_settings(tmp_path, monkeypatch, **settings):
+    path = tmp_path / 'settings.json'
+    path.write_text(json.dumps(settings))
+    monkeypatch.setattr(bridge, 'T3_SETTINGS', str(path))
+
+
+def test_a_fast_start_runs_on_t3s_quick_model_at_low_effort(tmp_path, monkeypatch):
+    opus, haiku = {'instanceId': 'claudeAgent', 'model': 'opus'}, {'instanceId': 'claudeAgent', 'model': 'haiku'}
+    _t3_settings(tmp_path, monkeypatch, defaultModelSelection=opus, textGenerationModelSelection=haiku)
+    calls = []
+    monkeypatch.setattr(
+        bridge.subprocess,
+        'run',
+        lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, '{"threadId": "t1"}', ''),
+    )
+    assert bridge.handle('/api/t3/start', {'project': '/p', 'message': 'hi', 'tier': 'fast'})[0] == 200
+    assert calls[-1][2:8] == ['start', '--json', '--provider', 'claudeAgent', '--model', 'haiku']
+    assert calls[-1][8:] == ['--option', 'effort=low', '/p', '-']
+    bridge.handle('/api/t3/start', {'project': '/p', 'message': 'hi'})
+    assert calls[-1][2:] == ['start', '--json', '/p', '-']  # no tier: the default model
+
+
+def test_no_fast_model_on_another_provider_and_escalate_sets_the_default(tmp_path, monkeypatch):
+    opus = {'instanceId': 'claudeAgent', 'model': 'opus'}
+    _t3_settings(
+        tmp_path, monkeypatch, defaultModelSelection=opus, textGenerationModelSelection={'instanceId': 'codex'}
+    )
+    assert bridge.fast_model() is None and bridge._fast_args() == []
+    set_to = []
+    monkeypatch.setattr(bridge.t3tools, 'configure', lambda thread, sel: set_to.append((thread, sel)) or (True, {}))
+    assert bridge.handle('/api/t3/escalate', {'thread': 't1'}) == (200, {'ok': True, 'result': {}})
+    assert set_to == [('t1', opus)]
+    assert bridge.handle('/api/t3/escalate', {}) == (500, {'ok': False, 'result': 'no thread'})

@@ -1,4 +1,4 @@
-"""Calls T3's own MCP tools with a short-lived token for what `t3 thread` can't do (answer, interrupt, archive)."""
+"""Calls T3's own MCP tools with a short-lived token for what `t3 thread` can't do (answer, interrupt, model...)."""
 
 import json
 import os
@@ -137,6 +137,14 @@ def answer(thread, message):
 
 def interrupt(thread):
     return with_tools('companion stop', lambda t3: (True, t3.call('t3_thread_interrupt', {'threadId': thread})))
+
+
+def configure(thread, selection):
+    """Set the chat's model (T3 modelSelection); its next turn runs on it, with the same conversation."""
+    return with_tools(
+        'companion model',
+        lambda t3: (True, t3.call('t3_thread_configure', {'threadId': thread, 'modelSelection': selection})),
+    )
 
 
 def archive(thread):

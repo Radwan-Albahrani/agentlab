@@ -22,8 +22,11 @@ ROUTES = (
     '/api/t3/archive',
     '/api/t3/release',
     '/api/t3/triage',
+    '/api/t3/escalate',
 )
 T3_SETTINGS = os.path.join(HOME, '.t3', 'userdata', 'settings.json')
+CLAUDE_SETTINGS = os.path.join(HOME, '.claude', 'settings.json')
+LOW_EFFORT = {'claudeAgent': 'effort=low', 'codex': 'reasoningEffort=low'}  # by provider driver
 _releasing: set[str] = set()
 _lock = threading.Lock()
 
@@ -49,9 +52,12 @@ def handle(path: str, body: Json) -> Reply:
         return _result(*t3tools.archive(str(body.get('thread', ''))))
     if path == '/api/t3/release':
         return _result(*release(str(body.get('thread', ''))))
+    if path == '/api/t3/escalate':
+        return _result(*escalate(str(body.get('thread', ''))))
     if path == '/api/t3/start':
         title = ['--title', str(body['title'])[:120]] if body.get('title') else []
-        return _thread_cli(['start', '--json', *title, str(body.get('project') or '/workspace'), '-'], body)
+        model = _fast_args() if body.get('tier') == 'fast' else []
+        return _thread_cli(['start', '--json', *title, *model, str(body.get('project') or '/workspace'), '-'], body)
     return _thread_cli(['send', '--json', str(body.get('thread', '')), '-'], body)
 
 
@@ -124,12 +130,55 @@ def _remove(paths: list[str]) -> str:
     return (p.stdout.strip().splitlines() or [p.stderr.strip()[-300:]])[-1]
 
 
-def default_model() -> str:
+def _t3_settings() -> Json:
     try:
         with open(T3_SETTINGS) as f:
-            return json.load(f).get('defaultModelSelection', {}).get('model', '')
+            return json.load(f)
     except (OSError, ValueError):
-        return ''
+        return {}
+
+
+def default_model() -> str:
+    return _t3_settings().get('defaultModelSelection', {}).get('model', '')
+
+
+def fast_model() -> Json | None:
+    """T3's quick text model when it runs on the default model's provider and is another model (a chat can switch
+    models within its provider only), else None."""
+    s = _t3_settings()
+    default, fast = s.get('defaultModelSelection') or {}, s.get('textGenerationModelSelection') or {}
+    same = fast.get('instanceId') and fast.get('instanceId') == default.get('instanceId')
+    return fast if same and fast.get('model') and fast.get('model') != default.get('model') else None
+
+
+def _fast_args() -> list[str]:
+    """`t3 thread start` flags for the fast model at low effort; [] (the default model) when there is none."""
+    fast = fast_model()
+    if not fast:
+        return []
+    instance = fast['instanceId']
+    driver = (_t3_settings().get('providerInstances', {}).get(instance) or {}).get('driver', instance)
+    effort = ['--option', LOW_EFFORT[driver]] if driver in LOW_EFFORT else []
+    return ['--provider', instance, '--model', fast['model'], *effort]
+
+
+def escalate(thread: str) -> tuple[bool, str | Json]:
+    """The chat's next turns run on the default model (it keeps its whole conversation) -> (ok, detail)."""
+    selection = _t3_settings().get('defaultModelSelection')
+    if not thread or not selection:
+        return False, 'no thread' if not thread else 'no default model'
+    return t3tools.configure(thread, selection)
+
+
+def _claude_env() -> dict[str, str]:
+    """The environment for a bare `claude` call: Claude's own settings env (the account pool's address), which
+    --setting-sources '' leaves out."""
+    try:
+        with open(CLAUDE_SETTINGS) as f:
+            extra = json.load(f).get('env') or {}
+    except (OSError, ValueError):
+        extra = {}
+    return {**os.environ, **{str(k): str(v) for k, v in extra.items()}}
 
 
 def triage(prompt: str) -> tuple[bool, str]:
@@ -137,13 +186,28 @@ def triage(prompt: str) -> tuple[bool, str]:
     out = f'/tmp/triage-{os.getpid()}-{threading.get_ident()}.txt'
     try:
         if default_model().startswith('claude'):
+            # no MCP servers, settings, tools or saved session: about 2 s instead of 4-7
             p = subprocess.run(
-                ['claude', '-p', '--model', 'haiku', '--max-turns', '1'],
+                [
+                    'claude',
+                    '-p',
+                    '--model',
+                    'haiku',
+                    '--max-turns',
+                    '1',
+                    '--strict-mcp-config',
+                    '--setting-sources',
+                    '',
+                    '--tools',
+                    '',
+                    '--no-session-persistence',
+                ],
                 input=prompt,
                 capture_output=True,
                 text=True,
                 timeout=120,
                 cwd='/tmp',
+                env=_claude_env(),
                 check=False,
             )
             return p.returncode == 0 and bool(p.stdout.strip()), p.stdout.strip() or p.stderr[-300:]
