@@ -445,11 +445,18 @@ export interface CompanionHealth {
   agentUp?: boolean | null; // null: a companion too old to say
 }
 
-/** A chat app a companion runs on; connected is null until the bot says. */
+/** Where a channel's connection stands (companion/tables.py ChannelState), derived once by the hub. */
+export type ChannelState = 'needs_setup' | 'pairing' | 'connecting' | 'live' | 'down' | 'paused';
+
+/** A chat app a companion runs on (a channel); connected is null until the bot says. */
 export interface CompanionApp {
   id: ChatAppId;
   name: string;
   connected: boolean | null;
+  state: ChannelState;
+  detail: string; // why it is down, connecting or waiting ('' when all is well)
+  since: number | null; // when it entered that state
+  link: string; // the bot's own address (https://t.me/<bot>, the Slack workspace), or ''
 }
 
 export interface Companion {

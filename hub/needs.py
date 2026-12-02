@@ -56,7 +56,7 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
             settings = link('Secrets', f'{c["url"]}#secrets', 'key')
             yield _item(about, 'info', 'bot', f'{nice} is not set up yet', why, [settings])
         elif c['state'] != 'live':
-            down = ' and '.join(a['name'] for a in c['apps'] if a['connected'] is False) or app
+            down = ' and '.join(a['name'] for a in c['apps'] if a['state'] == 'down') or app
             where = 'offline' if c['state'] == 'offline' else f'disconnected from {down}'
             restart = post('Restart', f'/api/companions/{c["name"]}/restart', 'power')
             yield _item(
@@ -68,6 +68,15 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
                 [restart],
                 c['heartbeat'].get('at'),
             )
+        else:
+            for a in c['apps']:
+                channels = link('Channels', f'{c["url"]}#channels', 'chat')
+                if a['state'] == 'needs_setup':
+                    why = f'It works on its other apps meanwhile ({a["detail"]}).'
+                    yield _item(about, 'info', 'bot', f'{nice} waits for its {a["name"]} setup', why, [channels])
+                elif a['state'] == 'pairing':
+                    why = f'Open your {a["name"]} bot and press Start: until then it cannot write to you there.'
+                    yield _item(about, 'info', 'bot', f'{nice} waits for you on {a["name"]}', why, [channels])
         for t in c['tasks']:
             if t['status'] != 'waiting':
                 continue

@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, ClassVar, get_args
+from typing import Any, ClassVar, cast, get_args
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -646,7 +646,18 @@ class Screens(unittest.TestCase):
         )
         self.assertEqual(screens.overview()['tiles']['companions']['apps'], ['Slack', 'Telegram'])
         self.assertEqual(
-            screens.companion('helper')['apps'], [{'id': 'telegram', 'name': 'Telegram', 'connected': True}]
+            screens.companion('helper')['apps'],
+            [
+                {
+                    'id': 'telegram',
+                    'name': 'Telegram',
+                    'connected': True,
+                    'state': 'needs_setup',  # its token is missing, so it is not configured
+                    'detail': 'missing telegram-bot-token.txt',
+                    'since': None,
+                    'link': '',
+                }
+            ],
         )
         for name in ('helper', 'scout'):
             os.makedirs(f'{ROOT}/companions/{name}/asks', exist_ok=True)  # the bot makes it
@@ -656,13 +667,12 @@ class Screens(unittest.TestCase):
     def test_one_companion_on_two_apps_shows_each_and_its_secrets(self) -> None:
         with self.both_on_admin(apps={'scout': ['slack', 'telegram']}):
             self.assertEqual(cluster.apps('scout'), ['slack', 'telegram'])
+            slack, telegram = screens.companion('scout')['apps']
             self.assertEqual(
-                screens.companion('scout')['apps'],
-                [
-                    {'id': 'slack', 'name': 'Slack', 'connected': True},
-                    {'id': 'telegram', 'name': 'Telegram', 'connected': None},  # the bot hasn't said yet
-                ],
+                (slack['id'], slack['state'], slack['link']), ('slack', 'live', 'https://example.slack.com/')
             )
+            # just added: the bot hasn't said yet, and its secrets aren't there
+            self.assertEqual((telegram['connected'], telegram['state']), (None, 'needs_setup'))
             groups = {s['file']: s['group'] for s in screens.companion_secrets('scout')['items']}
             self.assertEqual(
                 groups,
@@ -693,6 +703,27 @@ class Screens(unittest.TestCase):
                 self.assertIn('your Slack DM', actions.companion('scout', 'ask', {'text': 'hi', 'channel': 'C_OLD'}))
             finally:
                 hb.write_text(saved)
+
+    def test_a_channels_state_is_the_bots_row_else_what_heartbeat_runner_and_secrets_say(self) -> None:
+        def states(
+            beat: dict[str, Any], runner: dict[str, Any], rows: dict[str, Any], name: str = 'scout'
+        ) -> list[tuple[str, str]]:
+            out = store.companions.apps(name, cast(Any, beat), cast(Any, runner), rows)
+            return [(a['state'], a['detail']) for a in out]
+
+        fresh = {'at': time.time(), 'connected': True}
+        running = {'state': 'running'}
+        row = {'slack': {'app': 'slack', 'state': 'pairing', 'detail': '', 'since': 5.0, 'link': ''}}
+        with mock.patch.object(store.secrets, 'missing_required', lambda name, app: []):
+            self.assertEqual(states(fresh, running, row), [('pairing', '')])
+            # a bot older than the channels table (M7): the heartbeat's connections, as before
+            self.assertEqual(states({**fresh, 'connections': {'slack': True}}, running, {}), [('live', '')])
+            self.assertEqual(states({**fresh, 'connections': {'slack': False}}, running, {}), [('down', '')])
+            self.assertEqual(states(fresh, running, {}), [('connecting', '')])  # it hasn't said yet
+            # a stopped companion's last row is stale: down, with the runner's reason
+            stale = {'at': time.time() - 3600}
+            self.assertEqual(states(stale, {'state': 'failed', 'error': 'boom'}, row), [('down', 'boom')])
+        self.assertEqual(states(fresh, running, {}, 'helper'), [('needs_setup', 'missing telegram-bot-token.txt')])
 
     @contextlib.contextmanager
     def both_on_admin(self, apps: dict[str, list[str]] | None = None) -> Iterator[None]:
@@ -950,6 +981,7 @@ class CompanionDb(unittest.TestCase):
             ('Decision', 'state'): tables.DecisionState,
             ('CaseItem', 'kind'): tables.ItemKind,
             ('Attachment', 'state'): tables.FileState,
+            ('ChannelState', ''): tables.ChannelState,
         }.items():
             with self.subTest(name=name, field=field):
                 self.assertEqual(union(name, field), set(get_args(literal)))

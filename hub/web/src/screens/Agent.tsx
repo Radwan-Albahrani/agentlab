@@ -7,7 +7,7 @@ import { NowBoard } from '../app/NowBoard';
 import { Screen } from '../app/Screen';
 import { StackBlock } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
-import { CHAT_APPS, COMING_APP, statePill } from '../lib/companion';
+import { CHANNEL_STATE, CHAT_APPS, COMING_APP, statePill } from '../lib/companion';
 import { gb, gbFromMB, pct, plural } from '../lib/format';
 import { media, space } from '../theme/tokens.stylex';
 import { Devices } from './accounts/Devices';
@@ -133,14 +133,13 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
             <Stack>
               {CHANNELS.map((app) => {
                 const mine = d.companions.filter((c) => c.apps.some((a) => a.id === app.id));
-                // a companion can be on more than one app: each says whether it's connected there
+                // a companion can be on more than one app: each says where it stands there
                 const [only, ...more] = d.companions;
                 const add = only && !more.length ? only.display : 'your companion';
                 return mine.length ? (
                   mine.map((c) => {
                     const here = c.apps.find((a) => a.id === app.id);
-                    const state = c.state === 'live' && here?.connected === false ? 'disconnected' : c.state;
-                    const [label, tone] = statePill(state, app.id);
+                    const [label, tone] = here ? CHANNEL_STATE[here.state] : statePill(c.state);
                     return (
                       <AgentLinkCard key={`${app.id}-${c.name}`} profile={name} to={`/agents/${name}/${c.name}`}>
                         <CompanionAvatar profile={name} />

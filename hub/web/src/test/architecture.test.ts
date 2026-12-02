@@ -94,6 +94,11 @@ describe('architecture', () => {
     expect(offenders(/'(?:Slack|Telegram)'|\[\s*'(?:slack|telegram)'\s*,/, allowed)).toEqual([]);
   });
 
+  it('lets no screen pick a chat app by its id: what an app does differently is CHAT_APPS', () => {
+    const screen = (path: string) => path.startsWith('screens/');
+    expect(offenders(/'(?:slack|telegram)'/, (path) => !screen(path))).toEqual([]);
+  });
+
   it('uses every ui export somewhere else', () => {
     const exported = files
       .filter(({ path }) => inUi(path))

@@ -159,7 +159,7 @@ function PollCard({ name, p }: { name: string; p: Poll }) {
           <h3 {...stylex.props(styles.question)}>{p.question}</h3>
           <p {...stylex.props(styles.summary)}>
             <span {...stylex.props(styles.channel)}>
-              {app.id === 'slack' ? '#' : ''}
+              {app.channelMark}
               {p.channel}
             </span>{' '}
             · {pollSummary(p)}

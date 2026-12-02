@@ -20,6 +20,9 @@ from . import secrets as store_secrets
 from .companion_tables import (
     CARD,
     Channel,
+    ChannelData,
+    ChannelRow,
+    ChannelState,
     Decision,
     DecisionRow,
     Event,
@@ -48,11 +51,15 @@ State = Literal['live', 'disconnected', 'offline', 'unconfigured']
 
 
 class AppLink(TypedDict):
-    """One chat app a companion runs on, and whether it is connected there now (None: the bot has not said)."""
+    """One chat app a companion runs on (a channel), and where its connection stands: derived once, here."""
 
     id: str
     name: str
-    connected: bool | None
+    connected: bool | None  # the heartbeat's word (None: the bot has not said)
+    state: ChannelState
+    detail: str  # why it is down, connecting or waiting ('' when all is well)
+    since: float | None  # when it entered that state (None: unknown)
+    link: str  # the bot's own address (https://t.me/<bot>, the Slack workspace), or ''
 
 
 def app(name: str) -> str:
@@ -65,10 +72,28 @@ def app_name(name: str) -> str:
     return APPS[app(name)]
 
 
-def apps(name: str, heartbeat: Heartbeat) -> list[AppLink]:
-    """Every app it runs on (home first), each with its connection from the bot's heartbeat."""
+def apps(name: str, heartbeat: Heartbeat, runner: RunnerStatus, rows: dict[str, ChannelData]) -> list[AppLink]:
+    """Every app it runs on (agentctl's list, home first), each in its channel state: the bot's own row while it is
+    running; else, or from a bot older than the channels table, what the secrets, the runner and the heartbeat say."""
     conns = heartbeat.get('connections') or {}
-    return [{'id': a, 'name': APPS[a], 'connected': conns.get(a)} for a in cluster.apps(name)]
+    running = _state(heartbeat) != 'offline' and runner.get('state') != 'not configured'
+    out: list[AppLink] = []
+    for a in cluster.apps(name):
+        link = AppLink(id=a, name=APPS[a], connected=conns.get(a), state='connecting', detail='', since=None, link='')
+        row = rows.get(a)
+        missing = store_secrets.missing_required(name, a)
+        if running and row:
+            link['state'], link['detail'], link['since'] = row['state'], row['detail'], row['since']
+            link['link'] = row['link']
+        elif missing:
+            link['state'], link['detail'] = 'needs_setup', f'missing {", ".join(missing)}'
+        elif not running:
+            link['state'], link['detail'] = 'down', runner.get('error') or 'the companion is not running'
+            link['since'] = heartbeat.get('at')
+        elif conns.get(a) is not None:
+            link['state'] = 'live' if conns[a] else 'down'
+        out.append(link)
+    return out
 
 
 Record = dict[str, Any]  # a row's columns over its JSON `data` (keys the bot decides: ledger items, polls, pulls)
@@ -123,6 +148,7 @@ class Board(NamedTuple):
     events: list[EventRow]
     polls: list[Record]
     pulls: list[Record]
+    channels: dict[str, ChannelData]  # {app: its connection}
 
 
 TemplateUpdate = TypedDict(
@@ -273,6 +299,14 @@ def _pull_record(p: Pull) -> Record:
     return {**p.data, 'id': p.id, 'repo': p.repo, 'number': p.number, 'updated': p.updated}
 
 
+def _channels(s: Session) -> dict[str, ChannelData]:
+    """{app: its connection} as the bot last wrote it."""
+    return {
+        r.app: ChannelData(app=r.app, state=r.state, detail=r.detail, since=r.since, link=r.link)
+        for r in s.scalars(select(ChannelRow))
+    }
+
+
 def decisions(name: str) -> list[DecisionRow]:
     """What waits for the owner's yes or no (and how the hub's answers turned out), oldest first; a bot older than
     the table has none."""
@@ -318,8 +352,9 @@ def _read_db(name: str, detail: bool) -> Board:
                 _events(db.s) if 'events' in db.tables else [],
                 _polls(db.s) if 'polls' in db.tables else [],
                 _pulls(db.s) if 'pulls' in db.tables else [],
+                _channels(db.s) if 'channels' in db.tables else {},
             )
-    return Board([], [], [], [])
+    return Board([], [], [], [], {})
 
 
 def status(name: str) -> RunnerStatus:
@@ -349,7 +384,7 @@ def companion(name: str, detail: bool = False) -> Companion:
     """What the companion's files say. List screens read it without `detail`: its tasks without their ledger items
     and conversation, the bulk of the database."""
     heartbeat = _heartbeat(name)
-    tasks, events, polls, pulls = _read_db(name, detail)
+    tasks, events, polls, pulls, channels = _read_db(name, detail)
     st = status(name)
     state: State = 'unconfigured' if st.get('state') == 'not configured' else _state(heartbeat)
     owners = cluster.companions()
@@ -357,7 +392,7 @@ def companion(name: str, detail: bool = False) -> Companion:
         'name': name,
         'app': app(name),
         'app_name': app_name(name),
-        'apps': apps(name, heartbeat),
+        'apps': apps(name, heartbeat, st, channels),
         'profile': owners[name] if name in owners else str(heartbeat.get('agent', '')),
         'display': cluster.display_name(name),
         'url': url(name),

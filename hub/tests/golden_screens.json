@@ -69,8 +69,12 @@
      "apps": [
       {
        "connected": true,
+       "detail": "",
        "id": "slack",
-       "name": "Slack"
+       "link": "https://example.slack.com/",
+       "name": "Slack",
+       "since": "NOW-86400",
+       "state": "live"
       }
      ],
      "display": "Scout",
@@ -274,8 +278,12 @@
      "apps": [
       {
        "connected": true,
+       "detail": "missing telegram-bot-token.txt",
        "id": "telegram",
-       "name": "Telegram"
+       "link": "",
+       "name": "Telegram",
+       "since": null,
+       "state": "needs_setup"
       }
      ],
      "display": "Helper",
@@ -1675,8 +1683,12 @@
    "apps": [
     {
      "connected": true,
+     "detail": "missing telegram-bot-token.txt",
      "id": "telegram",
-     "name": "Telegram"
+     "link": "",
+     "name": "Telegram",
+     "since": null,
+     "state": "needs_setup"
     }
    ],
    "caseCounts": {
@@ -1712,8 +1724,12 @@
    "apps": [
     {
      "connected": true,
+     "detail": "",
      "id": "slack",
-     "name": "Slack"
+     "link": "https://example.slack.com/",
+     "name": "Slack",
+     "since": "NOW-86400",
+     "state": "live"
     }
    ],
    "caseCounts": {
@@ -3359,8 +3375,12 @@
      "apps": [
       {
        "connected": true,
+       "detail": "",
        "id": "slack",
-       "name": "Slack"
+       "link": "https://example.slack.com/",
+       "name": "Slack",
+       "since": "NOW-86400",
+       "state": "live"
       }
      ],
      "display": "Scout",
@@ -3564,8 +3584,12 @@
      "apps": [
       {
        "connected": true,
+       "detail": "missing telegram-bot-token.txt",
        "id": "telegram",
-       "name": "Telegram"
+       "link": "",
+       "name": "Telegram",
+       "since": null,
+       "state": "needs_setup"
       }
      ],
      "display": "Helper",
@@ -4965,8 +4989,12 @@
    "apps": [
     {
      "connected": true,
+     "detail": "missing telegram-bot-token.txt",
      "id": "telegram",
-     "name": "Telegram"
+     "link": "",
+     "name": "Telegram",
+     "since": null,
+     "state": "needs_setup"
     }
    ],
    "caseCounts": {
@@ -5003,8 +5031,12 @@
    "apps": [
     {
      "connected": true,
+     "detail": "",
      "id": "slack",
-     "name": "Slack"
+     "link": "https://example.slack.com/",
+     "name": "Slack",
+     "since": "NOW-86400",
+     "state": "live"
     }
    ],
    "caseCounts": {
@@ -6828,8 +6860,12 @@
      "apps": [
       {
        "connected": true,
+       "detail": "missing telegram-bot-token.txt",
        "id": "telegram",
-       "name": "Telegram"
+       "link": "",
+       "name": "Telegram",
+       "since": null,
+       "state": "needs_setup"
       }
      ],
      "display": "Helper",
@@ -7037,8 +7073,12 @@
    "apps": [
     {
      "connected": true,
+     "detail": "missing telegram-bot-token.txt",
      "id": "telegram",
-     "name": "Telegram"
+     "link": "",
+     "name": "Telegram",
+     "since": null,
+     "state": "needs_setup"
     }
    ],
    "caseCounts": {

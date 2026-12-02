@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the hub's modules
 from notify.t3schema import Base as T3Base
 from notify.t3schema import Project, Request, Run, Thread
-from store.companion_tables import Base, Decision, Event, Item, Poll, Pull, TaskCard, ThreadLine
+from store.companion_tables import Base, ChannelRow, Decision, Event, Item, Poll, Pull, TaskCard, ThreadLine
 
 EXAMPLE = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'cluster.example.json'
@@ -497,6 +497,7 @@ def companion_db(path: str) -> None:
         p['updated'] = iso(NOW - hours * 3600)
         rows.append(Pull(id=f'example/app#{number}', repo='example/app', number=number, updated=p['updated'], data=p))
     rows += decisions()
+    rows.append(ChannelRow(app='slack', state='live', detail='', since=NOW - 86400, link='https://example.slack.com/'))
     engine = create_engine(f'sqlite:///{path}')
     Base.metadata.create_all(engine)
     with Session(engine) as s:

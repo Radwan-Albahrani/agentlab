@@ -82,6 +82,25 @@ def companion_groups() -> dict[str, str]:
     }
 
 
+def missing_required(name: str, app: str) -> list[str]:
+    """The files a companion can't run `app` without (the map's required entries of that app) that are unset."""
+    prefix = 'companions/{companion}/'
+    files = [
+        k[len(prefix) :]
+        for k, v in read_json(MAP, {}).items()
+        if k.startswith(prefix) and v.get('required') and app in (v.get('companion_apps') or ())
+    ]
+    out = []
+    for file in files:
+        try:
+            unset = not Path(_path(f'companions/{name}/{file}')).read_text(encoding='utf-8').strip()
+        except OSError, ValueError:  # missing, or a companion the cluster doesn't list
+            unset = True
+        if unset:
+            out.append(file)
+    return out
+
+
 def secrets_map() -> dict[str, Any]:
     """{file name: what it is}, with {companion} entries expanded per companion."""
     out: dict[str, Any] = {}

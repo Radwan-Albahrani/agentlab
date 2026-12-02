@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { type ReactNode, useState } from 'react';
 import { useParams } from 'react-router';
 import type { ConversationLine, Task } from '../../api/types';
-import { chatApp, fraction } from '../../lib/companion';
+import { chatApp, fraction, inSlackMarkup } from '../../lib/companion';
 import { dayLabel, plural, timeOfDay } from '../../lib/format';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
 import { ActButton } from '../../ui/actions';
@@ -309,7 +309,7 @@ function PrivateLine({ l, me }: { l: ConversationLine; me: string }) {
         }
       >
         <div {...stylex.props(styles.privateBody)}>
-          <Markdown text={l.text} slack={l.app === 'slack' && l.link !== ''} />
+          <Markdown text={l.text} slack={inSlackMarkup(l) && l.link !== ''} />
         </div>
       </Disclosure>
     </div>
@@ -375,8 +375,7 @@ function Message({ l, run }: { l: ConversationLine; run: boolean }) {
           <span {...stylex.props(styles.gone)}>This message was deleted.</span>
         ) : (
           <div {...stylex.props(styles.text)}>
-            {/* lines saved before they said their markup: Slack's own when read from Slack */}
-            <Markdown text={l.text} slack={(l.markup ?? (l.app === 'slack' ? 'slack' : 'markdown')) === 'slack'} />
+            <Markdown text={l.text} slack={inSlackMarkup(l)} />
             {run && l.state === 'edited' && <span {...stylex.props(styles.edited)}>edited</span>}
           </div>
         )}

@@ -1,5 +1,6 @@
 import type {
   CaseItem,
+  ChannelState,
   ChatAppId,
   ConversationLine,
   Event,
@@ -296,6 +297,10 @@ export interface ChatApp {
   noPeople: string;
   /** What the companion is there, on the agent page and the companion's Channels. */
   about: string;
+  /** How text read from it is written: Slack's own mrkdwn, or Markdown. */
+  markup: 'slack' | 'markdown';
+  /** What goes before a channel's name ('#' on Slack; Telegram groups have none). */
+  channelMark: string;
 }
 
 /** Every chat app a companion can live in, in the order the hub lists them. */
@@ -308,6 +313,8 @@ export const CHAT_APPS: Record<ChatAppId, ChatApp> = {
     dm: 'your Slack DM',
     noPeople: 'Waiting for the Slack member list…',
     about: "A bot in your workspace's channels and DMs.",
+    markup: 'slack',
+    channelMark: '#',
   },
   telegram: {
     id: 'telegram',
@@ -317,13 +324,28 @@ export const CHAT_APPS: Record<ChatAppId, ChatApp> = {
     dm: 'your Telegram chat with it',
     noPeople: 'People show up once they write in a group you added the bot to, or once you give them access…',
     about: 'A bot in your private chat (a topic per task) and any groups you add it to.',
+    markup: 'markdown',
+    channelMark: '',
   },
 };
 
 /** The chat app that is coming, shown next to the others so people see it's planned. */
 export const COMING_APP = { name: 'WhatsApp', about: 'Your own account, answering only when you type /leafy.' };
 
+/** Is a conversation line written in Slack's own markup? Lines saved before they said: their app's. */
+export const inSlackMarkup = (l: ConversationLine) => (l.markup ?? chatApp(l.app).markup) === 'slack';
+
 export const chatApp = (app?: string): ChatApp => CHAT_APPS[app === 'telegram' ? 'telegram' : 'slack'];
+
+/** Where a channel stands (the hub derives it), as a pill. */
+export const CHANNEL_STATE: Record<ChannelState, Pill> = {
+  needs_setup: ['To set up', 'warn'],
+  pairing: ['Waiting for you', 'warn'],
+  connecting: ['Connecting…', 'info'],
+  live: ['Live', 'ok'],
+  down: ['Down', 'bad'],
+  paused: ['Paused', 'idle'],
+};
 
 const STATE_PILL: Record<string, [string, 'ok' | 'warn' | 'bad']> = {
   live: ['Live', 'ok'],
