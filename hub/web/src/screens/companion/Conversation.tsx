@@ -443,11 +443,18 @@ function FoldedLine({ l, me, audience }: { l: ConversationLine; me: string; audi
   );
 }
 
+/** An errand's saved thread is the one in your DM (companion/bot/errands.py), whatever side its lines say: all of it
+ *  is yours, and what its person saw (their ask, what was sent to them) is the ledger's. */
+const errandDm = (t: Task) => t.party === 'errand';
+
 /** The colleague's thread (lines saved before there was a side are the thread's). */
-export const theirs = (t: Task) => t.conversation.filter((l) => l.side !== 'private');
+export const theirs = (t: Task) => (errandDm(t) ? [] : t.conversation.filter((l) => l.side !== 'private'));
 
 /** Your private thread with the companion about the case, kept in its database (two-thread cases only). */
-export const privateTalk = (t: Task) => t.conversation.filter((l) => l.side === 'private');
+export const privateTalk = (t: Task) =>
+  errandDm(t)
+    ? t.conversation.map((l) => ({ ...l, side: 'private' as const }))
+    : t.conversation.filter((l) => l.side === 'private');
 
 /** How your DM copy is doing: being copied, an old copy being removed, or up to date (nothing shown). */
 function CopyState({ t, app }: { t: Task; app: string }) {

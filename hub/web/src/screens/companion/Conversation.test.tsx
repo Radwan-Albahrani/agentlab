@@ -1,9 +1,9 @@
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { vi } from 'vitest';
-import type { CaseItem, Faces, Task } from '../../api/types';
+import type { CaseItem, ConversationLine, Faces, Task } from '../../api/types';
 import { ledgerLines } from '../../lib/companion';
-import { Conversation } from './Conversation';
+import { Conversation, privateTalk, theirs } from './Conversation';
 
 // pictures as plain elements: jsdom never loads an image, so the kit's Avatar would only ever show initials
 vi.mock('../../ui/status', async (real) => ({
@@ -87,6 +87,49 @@ describe('a case timeline', () => {
     // no icon saved for the companion: its own mark, never a bare "L"
     expect(faces('Leafy')).toHaveLength(0);
     expect(faces('companion').map((f) => f.getAttribute('data-profile'))).toEqual(['scout', 'scout', 'scout']);
+  });
+
+  it("keeps an errand's saved thread (in your DM) as yours: only what was sent to her reads as hers", () => {
+    // the live case: Leafy's report and the approval went to your DM, never to Reem's thread
+    const dm = (ts: number, text: string): ConversationLine => ({
+      ts: String(now + ts * 60),
+      who: 'Leafy',
+      kind: 'companion',
+      avatar: '',
+      app: 'slack',
+      where: 'DM with Leafy',
+      text,
+      files: [],
+      state: 'said',
+      link: '',
+      side: 'thread',
+      at: now + ts * 60,
+    });
+    const saved = {
+      ...errand,
+      conversation: [
+        dm(2, "I didn't change anything for Reem. Decision for you: grant it?"),
+        dm(3, 'Approve? Grant Reem access'),
+      ],
+    };
+    // as the case page picks them: the saved threads when there are, else the ledger
+    const ledger = ledgerLines(saved, 'Reem', 'Leafy', 'slack');
+    expect(theirs(saved)).toEqual([]);
+    const lines = ledger.thread;
+    const talk = privateTalk(saved);
+    render(
+      <MemoryRouter>
+        <Conversation t={saved} lines={lines} talk={talk} agent={[]} events={[]} me="Leafy" who="Reem" link="" profile="scout" />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/Reem saw 2 of 4 messages/)).toBeTruthy();
+    expect(screen.getAllByText('In the thread with Reem')).toHaveLength(2); // her ask and the reply to her
+    expect(within(row(/^Leafy at/)).getByText('Done: you have access now.')).toBeTruthy();
+    const mine = screen.getAllByRole('article', { name: 'Leafy → you · Only you' });
+    expect(mine.map((r) => r.textContent)).toEqual([
+      expect.stringContaining("I didn't change anything for Reem"),
+      expect.stringContaining('Approve? Grant Reem access'),
+    ]);
   });
 
   it("uses the companion's own icon once the chat app has one", () => {
