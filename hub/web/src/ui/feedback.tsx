@@ -49,7 +49,13 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     },
     [toaster, toast],
   );
-  const value = useMemo(() => ({ toast, confirm, undoable }), [toast, confirm, undoable]);
+  const offer = useCallback(
+    (msg: string, label: string, run: () => void, id: string) => {
+      toaster(msg, { id, duration: Infinity, action: { label, onAction: run } });
+    },
+    [toaster],
+  );
+  const value = useMemo(() => ({ toast, confirm, undoable, offer }), [toast, confirm, undoable, offer]);
   const answer = (ok: boolean) => {
     ask?.resolve(ok);
     setAsk(null);

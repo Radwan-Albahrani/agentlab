@@ -15,6 +15,8 @@ export interface Feedback {
   /** `msg` with a countdown to `until` (ms) and an Undo; `undo` resolves to what to say, or rejects with why not.
    * `lead` starts the countdown's line ("Goes out in" 4 s). */
   undoable: (msg: string, until: number, undo: () => Promise<string>, lead?: string) => void;
+  /** `msg` with one action (`label`), kept until it is pressed or dismissed; `id` shows it once. */
+  offer: (msg: string, label: string, run: () => void, id: string) => void;
 }
 
 export const FeedbackContext = createContext<Feedback | null>(null);

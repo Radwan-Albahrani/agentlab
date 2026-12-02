@@ -2,9 +2,11 @@
 """The hub server (port 8080): the web app (static/) and its JSON API (routes.py), scoped to the signed-in person."""
 
 import gzip
+import hashlib
 import json
 import mimetypes
 import os
+import re
 import sys
 import threading
 import time
@@ -27,6 +29,20 @@ mimetypes.add_type('application/manifest+json', '.webmanifest')  # the installab
 EVENTS_EVERY = 2.5  # s between looks for changes on /api/events
 EVENTS_FOR = 300  # s a stream lasts before the browser reconnects (and the gate checks the sign-in again)
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
+
+
+def build_id() -> str:
+    """The web app's build, from the meta tag vite.config.ts writes into index.html: an open page that sees another one
+    on /api/events or X-Hub-Build knows a newer app is out."""
+    try:
+        html = Path(STATIC, 'index.html').read_text()
+    except OSError:
+        return ''  # no app built (tests, a backend run on its own)
+    m = re.search(r'<meta name="hub-build" content="([^"]+)"', html)
+    return m[1] if m else hashlib.sha256(html.encode()).hexdigest()[:12]
+
+
+BUILD = build_id()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -54,6 +70,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', cache)
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('X-Hub-Build', BUILD)  # the polling page's way to see a newer app
         self.end_headers()
         self.wfile.write(body)
 
@@ -113,8 +130,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def events(self) -> None:
         """Server-sent change notices: every EVENTS_EVERY s, the names of the viewer's screens that changed
-        (screens.changes), so the page refetches only those; a comment line keeps quiet connections open. It ends
-        after EVENTS_FOR, and the browser reconnects, so the sign-in is checked again."""
+        (screens.changes), so the page refetches only those; a comment line keeps quiet connections open. The first
+        notice names the app's build (BUILD). It ends after EVENTS_FOR, and the browser reconnects, so the sign-in is
+        checked again."""
         self.close_connection = True
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
@@ -124,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         seen: dict[str, str] = {}
         end = time.monotonic() + EVENTS_FOR
         try:
-            self.wfile.write(b'retry: 3000\n\n')
+            self.wfile.write(f'retry: 3000\n\ndata: {json.dumps({"changed": [], "build": BUILD})}\n\n'.encode())
             while time.monotonic() < end:
                 now = screens.changes()
                 changed = [k for k, v in now.items() if seen.get(k) != v] if seen else []

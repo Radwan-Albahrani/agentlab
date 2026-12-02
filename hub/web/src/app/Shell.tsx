@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useNav, useNowBoard } from '../api/queries';
+import { useNewVersion } from '../lib/newVersion';
 import { useWide } from '../lib/useMedia';
 import { useNow } from '../lib/useNow';
 import { setAgentColors } from '../theme/hues';
@@ -65,6 +66,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [scheme, toggleScheme] = useScheme();
   const [solid, setSolid] = useSolidSurfaces();
   const { lost, line } = useConnection();
+  useNewVersion();
   const hues = setAgentColors(nav?.colors); // must run before children render
   const menu = nav ? buildMenu(nav) : { main: [], agents: [], system: [] };
 

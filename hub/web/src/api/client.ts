@@ -1,3 +1,4 @@
+import { seenBuild } from '../lib/newVersion';
 import type * as T from './types';
 
 export class ApiError extends Error {
@@ -11,6 +12,7 @@ export class ApiError extends Error {
 
 async function request<R>(url: string, init?: RequestInit): Promise<R> {
   const r = await fetch(url, init);
+  seenBuild(r.headers.get('X-Hub-Build'));
   let body: { error?: string } & Record<string, unknown> = {};
   try {
     body = (await r.json()) as typeof body;

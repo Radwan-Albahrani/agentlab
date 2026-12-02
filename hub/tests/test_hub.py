@@ -663,7 +663,27 @@ class Screens(unittest.TestCase):
         ):
             kind, body = r.headers['Content-Type'], r.read().decode()
         self.assertEqual(kind, 'text/event-stream')
-        self.assertTrue(body.startswith('retry: 3000\n\n: quiet\n\n'))
+        first = f'data: {json.dumps({"changed": [], "build": hub.BUILD})}\n\n'
+        self.assertTrue(body.startswith(f'retry: 3000\n\n{first}: quiet\n\n'))
+
+    def test_the_build_comes_from_the_apps_index_and_goes_out_on_every_reply(self) -> None:
+        static = tempfile.mkdtemp(prefix='hub-static-')
+        with mock.patch.object(hub, 'STATIC', static):
+            self.assertEqual(hub.build_id(), '')  # no app built
+            Path(static, 'index.html').write_text('<head><meta name="hub-build" content="b1c2" /></head>')
+            self.assertEqual(hub.build_id(), 'b1c2')
+            Path(static, 'index.html').write_text('<head></head>')  # an older build without the tag: its hash
+            self.assertRegex(hub.build_id(), r'^[0-9a-f]{12}$')
+        server = ThreadingHTTPServer(('127.0.0.1', 0), hub.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f'http://127.0.0.1:{server.server_port}/api/nav'
+        with (
+            mock.patch.object(hub, 'BUILD', 'b1c2'),
+            urllib.request.urlopen(urllib.request.Request(url, headers=proved())) as r,
+        ):
+            self.assertEqual(r.headers['X-Hub-Build'], 'b1c2')
 
     def test_a_snoozed_inbox_row_is_the_persons_own_and_comes_back(self) -> None:
         key = 'scout/item|t2|4'

@@ -1226,6 +1226,71 @@ test('live updates: a change notice from the hub refetches only the screen it na
   expect(count('/api/nav')).toBe(navs); // the menu did not change: not asked again
 });
 
+test.describe('a new hub build', () => {
+  // the stream names `build` (none: a quiet one) and ends, so the page reconnects for the next word every half second
+  async function fakeBuild(page: Page) {
+    const said = { build: '' };
+    await page.route(/\/api\/events$/, (route) =>
+      route.fulfill({
+        headers: { 'Content-Type': 'text/event-stream' },
+        body: `retry: 500\n\n${said.build ? `data: {"changed":[],"build":"${said.build}"}` : ': quiet'}\n\n`,
+      }),
+    );
+    return said;
+  }
+  const setVisibility = (page: Page, state: 'hidden' | 'visible') =>
+    page.evaluate((s) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+  const mark = (page: Page) => page.evaluate(() => Object.assign(window, { sameLoad: true }));
+  const sameLoad = (page: Page) => page.evaluate(() => 'sameLoad' in window);
+
+  test('coming back to the app reloads it quietly, where it was (intercepted) @one-theme', async ({ page }) => {
+    await guard(page);
+    const said = await fakeBuild(page);
+    await page.goto('/agents/admin/scout#cases');
+    await settled(page);
+    const url = page.url();
+    await mark(page);
+    await setVisibility(page, 'hidden');
+    said.build = 'newer';
+    const loaded = page.waitForEvent('load');
+    await setVisibility(page, 'visible');
+    await loaded;
+    expect(await sameLoad(page)).toBe(false);
+    expect(page.url()).toBe(url);
+  });
+
+  test('mid-typing it never reloads: a toast offers it once, and keeps the focus where it is (intercepted) @one-theme', async ({
+    page,
+  }) => {
+    await guard(page);
+    const said = await fakeBuild(page);
+    await page.goto('/');
+    await settled(page);
+    await mark(page);
+    const field = await openSearch(page);
+    await field.pressSequentially('scou');
+    said.build = 'newer';
+    // the toast itself, not the screen reader's copy of its words
+    const offer = page.locator('[data-slot="toast"]', { hasText: 'A new version of the hub is ready' });
+    await expect(offer).toBeVisible();
+    await expect(field).toBeFocused();
+    await setVisibility(page, 'hidden'); // coming back while still typing: still no reload
+    await setVisibility(page, 'visible');
+    await page.waitForTimeout(1500); // a few more notices of the same build
+    await expect(offer).toHaveCount(1);
+    expect(await sameLoad(page)).toBe(true);
+    await expect(field).toHaveValue('scou');
+    said.build = '';
+    const loaded = page.waitForEvent('load');
+    await page.getByRole('button', { name: 'Reload' }).click();
+    await loaded;
+    expect(await sameLoad(page)).toBe(false);
+  });
+});
+
 test('sent: an old #sent link opens it under History, and DMs to people filter out @one-theme', async ({ page }, info) => {
   await guard(page);
   await page.goto('/agents/admin/scout#sent');

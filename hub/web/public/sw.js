@@ -6,6 +6,7 @@ margin:0;padding:16px;text-align:center;color-scheme:light dark"><div><h1 style=
 <p>Check your connection; it opens again by itself.</p><button onclick="location.reload()" style="font:inherit;padding:10px 18px">
 Try again</button></div><script>addEventListener('online',()=>location.reload())</script>`;
 
+// a changed worker takes over at once and reloads nothing: only a new app build does (src/lib/newVersion.ts)
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 

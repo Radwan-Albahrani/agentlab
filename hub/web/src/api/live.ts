@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { seenBuild } from '../lib/newVersion';
 
 // While the hub's change stream is open the pages poll only as a safety net; without it, at their own pace.
 const SAFETY_MS = 60_000;
@@ -42,7 +43,8 @@ export function startLive(qc: QueryClient) {
       open = false; // the browser retries on its own; the queries poll meanwhile
     };
     source.onmessage = (e: MessageEvent<string>) => {
-      const { changed } = JSON.parse(e.data) as { changed: string[] };
+      const { changed, build } = JSON.parse(e.data) as { changed: string[]; build?: string };
+      seenBuild(build);
       for (const key of changed.flatMap(keysFor)) void qc.invalidateQueries({ queryKey: key });
     };
   };
