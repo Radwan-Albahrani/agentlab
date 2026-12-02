@@ -1,5 +1,9 @@
 import type { AgentOnline, Nav } from '../api/types';
 
+/** What the host agent is called wherever the hub names it, and what it is. */
+export const HOST_AGENT = 'Host agent';
+export const HOST_AGENT_NOTE = 'Root on this machine';
+
 type Mark = { icon: string } | { agent: string } | { companionOf: string };
 
 export interface MenuItem {
@@ -16,6 +20,7 @@ export interface MenuItem {
 
 export interface Menu {
   main: MenuItem[];
+  host: MenuItem[]; // the host agent, its own group above the people's agents (admins only)
   agents: MenuItem[];
   system: MenuItem[];
 }
@@ -33,7 +38,17 @@ const SYSTEM_ICONS: Record<string, string> = {
 export function buildMenu(nav: Nav): Menu {
   const agents: MenuItem[] = [];
   if (nav.allAgents) agents.push({ to: '/agents', label: 'All agents', short: 'Agents', exact: true, mark: { icon: 'agents' } });
-  for (const a of nav.agents) {
+  const host: MenuItem[] = nav.agents
+    .filter((a) => a.host)
+    .map((a) => ({
+      to: `/agents/${a.name}`,
+      label: HOST_AGENT,
+      exact: true,
+      mark: { agent: a.name },
+      dot: a.state === 'online',
+      state: a.state,
+    }));
+  for (const a of nav.agents.filter((x) => !x.host)) {
     // green only when the agent answers, not when its container merely runs
     agents.push({
       to: `/agents/${a.name}`,
@@ -63,7 +78,7 @@ export function buildMenu(nav: Nav): Menu {
   }));
   if (nav.display) system.push({ to: '/display', label: 'Display', mark: { icon: 'eye' } });
   const home: MenuItem = { to: '/', label: 'Needs you', exact: true, mark: { icon: 'inbox' }, count: nav.attention };
-  return { main: [home], agents, system };
+  return { main: [home], host, agents, system };
 }
 
 export const isActive = (item: MenuItem, pathname: string) =>

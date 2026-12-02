@@ -128,7 +128,16 @@ class Access(unittest.TestCase):
             answering = cluster.summary('admin')
             self.assertTrue(answering)
             with mock.patch.object(cluster, 'summary', return_value=answering):
-                self.assertTrue(screens.agent('h', 'host')['up'])
+                page = screens.agent('h', 'host')
+                self.assertTrue(page['up'])
+                # the web tells it apart and shows none of a container agent's parts
+                self.assertTrue(page['agent']['host'])
+                self.assertNotIn('host', screens.agent('h', 'admin')['agent'])
+                self.assertNotIn('containers', page)
+                self.assertIsNone(page['disk'])
+                nav = {a['name']: a for a in screens.nav()['agents']}
+                self.assertTrue(nav['host']['host'])
+                self.assertNotIn('host', nav['admin'])
                 # its way in is its own T3 port; no terminal, files or browser behind the gate
                 cluster.use_host('homebox.tail.ts.net:7190')
                 links = screens.agent('h', 'host')['agent']['links']

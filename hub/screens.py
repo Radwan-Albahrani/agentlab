@@ -78,7 +78,10 @@ def nav() -> Json:
             if c['profile'] == p
         ]
         # mine: the viewer's own agent (an admin sees others' too, without their insides)
-        agents.append({'name': p, 'up': up, 'state': states[p], 'companions': mine, 'mine': scope.current().owns(p)})
+        row: Json = {'name': p, 'up': up, 'state': states[p], 'companions': mine, 'mine': scope.current().owns(p)}
+        if cluster.is_host_agent(p):
+            row['host'] = True  # root on the machine, above the people's agents
+        agents.append(row)
     disk, _ = my_disk()
     system = []
     for key, path, label in (
@@ -111,6 +114,13 @@ def nav() -> Json:
     }
 
 
+def pool_used(sums: dict[str, Json | None]) -> int:
+    """The agents' shared memory in use: the host agent's memory is the machine's, not the pool's."""
+    return sum(
+        (s.get('resources') or {}).get('usedMB') or 0 for n, s in sums.items() if s and not cluster.is_host_agent(n)
+    )
+
+
 def overview() -> Json:
     sums = cluster.summaries(shown_profiles())
     states = agent_states(sums)
@@ -140,7 +150,7 @@ def overview() -> Json:
             tiles['disk'], tiles['diskLabel'] = disk, label
         if scope.shown('agent.resources'):
             tiles['memory'] = {
-                'usedMB': sum((s.get('resources') or {}).get('usedMB') or 0 for s in sums.values() if s),
+                'usedMB': pool_used(sums),
                 'poolMB': cluster.pool_mb(),
             }
         out['tiles'] = tiles
@@ -387,8 +397,9 @@ def review_summary(c: Companion) -> Json | None:
 
 def agent_card(n: str, s: Json | None, comps: list[Companion]) -> Json:
     """`comps`: the viewer's companions (shown_companions); the card lists this agent's."""
+    host = {'host': True} if cluster.is_host_agent(n) else {}
     if s is None:
-        return {'name': n, 'online': False}
+        return {'name': n, 'online': False} | host
     links = cluster.links(n)
     r = s.get('resources') or {}
     card = {
@@ -400,7 +411,7 @@ def agent_card(n: str, s: Json | None, comps: list[Companion]) -> Json:
         'connectors': [{'key': k, **c} for k, c in s['connectors'].items()],
         # the host agent is reached by its T3 alone: no terminal, files or browser view behind the gate
         'links': {'chat': chat_link(n)}
-        if cluster.is_host_agent(n)
+        if host
         else {
             'chat': chat_link(n),
             'terminal': links['terminal'],
@@ -418,7 +429,7 @@ def agent_card(n: str, s: Json | None, comps: list[Companion]) -> Json:
             for c in comps
             if c['profile'] == n
         ],
-    }
+    } | host
     if scope.shown('agent.resources') and r.get('usedMB') is not None:
         card['resources'] = {
             'usedMB': r['usedMB'],
@@ -436,7 +447,7 @@ def agents(host: str) -> Json:
     out: Json = {'agents': [agent_card(n, s, comps) | {'state': states[n]} for n, s in sums.items()]}
     if scope.shown('agent.resources'):
         out['memory'] = {
-            'usedMB': sum((s.get('resources') or {}).get('usedMB') or 0 for s in sums.values() if s),
+            'usedMB': pool_used(sums),
             'poolMB': cluster.pool_mb(),
         }
     return out
@@ -468,10 +479,13 @@ def agent(host: str, prof: str) -> Json:
             for c in comps
         ],
     }
-    if scope.shown('agent.containers'):
+    on_host = cluster.is_host_agent(prof)
+    # the host agent has no container stack and no person's disk: its owner's disk is their container agent's
+    if scope.shown('agent.containers') and not on_host:
         out['containers'] = [_with_state(domains.stack(sid, groups[sid]), states) for sid in sids]
-    out['disk'] = store.watch.people().get(cluster.owner(prof)) if cluster.storage_mode() == 'per-person' else None
-    out['convert'] = next(iter(converts(prof)), None)
+    per_person = cluster.storage_mode() == 'per-person' and not on_host
+    out['disk'] = store.watch.people().get(cluster.owner(prof)) if per_person else None
+    out['convert'] = None if on_host else next(iter(converts(prof)), None)
     out['owner'] = (cluster.agents().get(prof) or {}).get('owner', '')
     out['mine'] = scope.current().owns(prof)  # as the routes' own.{0} gate decides it
     return out

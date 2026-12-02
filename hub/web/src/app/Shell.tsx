@@ -5,7 +5,7 @@ import { useNav, useNowBoard } from '../api/queries';
 import { useNewVersion } from '../lib/newVersion';
 import { useWide } from '../lib/useMedia';
 import { useNow } from '../lib/useNow';
-import { setAgentColors } from '../theme/hues';
+import { setAgentColors, setHostAgent } from '../theme/hues';
 import { useScheme, useSolidSurfaces } from '../theme/mode';
 import { space } from '../theme/tokens.stylex';
 import { backdropMark, DeskBar, MoreCircle, PhoneBar, ScrollEdges, SectionTabs, type Back } from '../ui/chrome';
@@ -67,8 +67,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const [solid, setSolid] = useSolidSurfaces();
   const { lost, line } = useConnection();
   useNewVersion();
+  setHostAgent(nav?.agents.find((a) => a.host)?.name);
   const hues = setAgentColors(nav?.colors); // must run before children render
-  const menu = nav ? buildMenu(nav) : { main: [], agents: [], system: [] };
+  const menu = nav ? buildMenu(nav) : { main: [], host: [], agents: [], system: [] };
 
   // the page's own h1 is the large title the phone's bar collapses as you scroll
   const large = useRef<HTMLElement | null>(null);

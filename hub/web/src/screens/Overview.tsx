@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { useDecide, useNowBoard, useOverview, useSnooze, useUndo } from '../api/queries';
-import type { Decision, Event, NeedItem, NowAgent, Overview as Data } from '../api/types';
+import { useDecide, useNav, useNowBoard, useOverview, useSnooze, useUndo } from '../api/queries';
+import type { Decision, Event, Nav, NeedItem, NowAgent, Overview as Data } from '../api/types';
+import { HOST_AGENT, HOST_AGENT_NOTE } from '../app/menu';
 import { Screen } from '../app/Screen';
 import { agentState, ONLINE } from '../lib/agentState';
 import { useFeedback } from '../lib/feedback';
@@ -21,7 +22,8 @@ import { Inline, Stack } from '../ui/layout';
 import { PageHead, Section } from '../ui/page';
 import { List, Row } from '../ui/Row';
 import { StateLine } from '../ui/StateLine';
-import { Avatar, Badge } from '../ui/status';
+import { isHostAgent } from '../theme/hues';
+import { Avatar, Badge, Pill } from '../ui/status';
 import { DecisionCard, UNDO_MS } from './companion/Approvals';
 import { ChatAppContext } from './companion/chatApp';
 
@@ -342,9 +344,39 @@ function Recent({ events }: { events: Event[] }) {
   );
 }
 
+/** The host agent on its own, above the people's agents: how it is and, while it works, what it is doing. Admins
+ *  only (the nav lists it to them alone). */
+function ThisMachine({ host, live }: { host: Nav['agents'][number]; live?: NowAgent }) {
+  const off = host.state !== 'online' ? ONLINE[host.state] : null;
+  const busy = live && agentState(live);
+  return (
+    <Section title="This machine">
+      <LinkList
+        label="This machine"
+        rows={[
+          {
+            to: `/agents/${host.name}`,
+            title: HOST_AGENT,
+            detail: busy && busy.state !== 'done' ? <StateLine {...busy} /> : `${HOST_AGENT_NOTE} · manages the cluster`,
+            icon: <Badge name={host.name} size="sm" />,
+            end: off ? (
+              <Pill tone={off.tone} dot>
+                {off.label}
+              </Pill>
+            ) : undefined,
+          },
+        ]}
+      />
+    </Section>
+  );
+}
+
 /** Your agents that are not idle, each in its state (counts only, never what the chats are about). */
 function AtWork({ agents }: { agents: NowAgent[] }) {
-  const busy = agents.map((a) => ({ a, s: agentState(a) })).filter(({ s }) => s.state !== 'done');
+  const busy = agents
+    .filter((a) => !isHostAgent(a.name))
+    .map((a) => ({ a, s: agentState(a) }))
+    .filter(({ s }) => s.state !== 'done');
   if (!busy.length) return null;
   return (
     <LinkList
@@ -366,6 +398,7 @@ function OverviewView({ d, agents }: { d: Data; agents?: NowAgent[] }) {
   // the hub counts what waits on you (hub/needs.py): the rest is worth a look but waits on no one
   const count = (d.needs ?? []).reduce((n, a) => n + a.count, 0);
   const notices = worthALook(d.needs ?? []);
+  const host = useNav().data?.agents.find((a) => a.host);
   return (
     <>
       <PageHead
@@ -381,6 +414,7 @@ function OverviewView({ d, agents }: { d: Data; agents?: NowAgent[] }) {
           </Card>
         </Section>
       )}
+      {host && <ThisMachine host={host} live={agents?.find((a) => a.name === host.name)} />}
       {agents && <AtWork agents={agents} />}
       <StatusRow d={d} now={now} />
       {!!d.activity?.length && <Recent events={d.activity} />}

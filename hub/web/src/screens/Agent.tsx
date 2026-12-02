@@ -23,12 +23,13 @@ import { Callout, Empty, Hero, Section } from '../ui/page';
 import { Ring } from '../ui/Ring';
 import { StateLine } from '../ui/StateLine';
 import { Badge, CompanionAvatar, Count, Pill, type Tone } from '../ui/status';
+import { HOST_AGENT, HOST_AGENT_NOTE } from '../app/menu';
 
 export function Agent() {
   const { name = '' } = useParams();
   const query = useAgent(name);
   return (
-    <Screen title={name} query={query}>
+    <Screen title={query.data?.agent.host ? HOST_AGENT : name} query={query}>
       {(d) => <AgentView name={name} d={d} />}
     </Screen>
   );
@@ -70,7 +71,7 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
         <Callout
           tone="info"
           icon="bot"
-          title={`Finish setting up ${name}`}
+          title={`Finish setting up ${d.agent.host ? 'the host agent' : name}`}
           action={<LinkButton label="Set up" icon="arrow" variant="primary" small to={`/agents/${name}/onboarding`} />}
         >
           Sign in to Claude Code or Codex; the chat opens once that is done.
@@ -99,17 +100,19 @@ function Head({ name, d }: { name: string; d: AgentPage }) {
         : d.agent.onboarded === false
           ? ['Setting up', 'warn']
           : ['Ready', 'ok'];
+  const host = d.agent.host;
   return (
     <Hero
       profile={name}
       avatar={<Badge name={name} size="xl" />}
-      title={name}
+      eyebrow={host && 'This machine'}
+      title={host ? HOST_AGENT : name}
       sub={
         <>
           <Pill tone={tone} dot>
             {state}
           </Pill>
-          {d.owner && !d.mine ? ` · ${d.owner}` : ''}
+          {host ? ` · ${HOST_AGENT_NOTE}` : d.owner && !d.mine ? ` · ${d.owner}` : ''}
         </>
       }
       actions={d.mine && d.agent.links && <Launch agent={name} links={d.agent.links} />}
@@ -120,7 +123,8 @@ function Head({ name, d }: { name: string; d: AgentPage }) {
 function Companions({ name, d }: { name: string; d: AgentPage }) {
   // one row per companion, its chat apps in it; adding an app is on the companion's own Channels page
   const only = d.companions[0];
-  if (!only && !d.mine) return null;
+  // companions are the people's agents': the host agent has none to set up
+  if (!only && (!d.mine || d.agent.host)) return null;
   return (
     <Section title="Companions" sub="Who answers for this agent in your chat apps">
       <LinkList
@@ -208,19 +212,21 @@ function Manage({ name, d, parts }: { name: string; d: AgentPage; parts: Record<
       icon: <Icon name="disk" size={18} />,
       tile: true,
       detail: [
-        r && `${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB memory`,
+        r && `${gbFromMB(r.usedMB)} of ${gbFromMB(r.limitMB || 0, 0)} GB memory${a.host ? ' on this machine' : ''}`,
         d.disk && `${gb(d.disk.avail, 0)} disk free`,
         fsLine(d.disk, d.convert),
       ]
         .filter(Boolean)
         .join(' · '),
     },
-    canSee('/config') && {
-      to: `/config/agentlab-agent-${name}`,
-      title: 'Config',
-      icon: <Icon name="sliders" size={18} />,
-      tile: true,
-    },
+    // the host agent's settings are [host_agent] in cluster.toml, not a stack's config
+    canSee('/config') &&
+      !a.host && {
+        to: `/config/agentlab-agent-${name}`,
+        title: 'Config',
+        icon: <Icon name="sliders" size={18} />,
+        tile: true,
+      },
   ].filter((row) => !!row);
   return rows.length > 0 && <LinkList label={`${name}'s settings`} rows={rows} />;
 }
@@ -261,7 +267,7 @@ function Resources({ d }: { d: AgentPage }) {
             label="Memory"
             pct={pct(r.usedMB, r.limitMB || 1)}
             value={`${gbFromMB(r.usedMB)} GB`}
-            sub={`of ${gbFromMB(r.limitMB || 0, 0)} GB${r.running.length ? ` · ${r.running.length} heavy running` : ''}`}
+            sub={`of ${gbFromMB(r.limitMB || 0, 0)} GB${d.agent.host ? ' on this machine' : ''}${r.running.length ? ` · ${r.running.length} heavy running` : ''}`}
           />
         )}
         {d.disk && (

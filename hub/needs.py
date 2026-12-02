@@ -263,13 +263,14 @@ def _accounts(summaries: dict[str, Any]) -> Iterator[Need]:
         if s is None:
             continue
         a = s['accounts']
+        who = 'The host agent' if cluster.is_host_agent(name) else name
         open_accounts = [link('Open', f'/agents/{name}/accounts', 'arrow')]
         if not (a['claude']['signedIn'] or a['codex']['signedIn']):
             why = 'Sign in to Claude or Codex; the agent cannot work without one.'
-            yield _item(f'profile.{name}', 'warn', 'key', f'{name} has no AI account', why, open_accounts)
+            yield _item(f'profile.{name}', 'warn', 'key', f'{who} has no AI account', why, open_accounts)
         elif not a['github']['signedIn']:
             why = 'It cannot open pull requests until you do.'
-            yield _item(f'profile.{name}', 'info', 'github', f'{name} is not signed in to GitHub', why, open_accounts)
+            yield _item(f'profile.{name}', 'info', 'github', f'{who} is not signed in to GitHub', why, open_accounts)
 
 
 def _docket(summaries: dict[str, Any]) -> Iterator[Need]:

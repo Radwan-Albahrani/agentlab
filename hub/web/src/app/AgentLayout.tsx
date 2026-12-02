@@ -6,6 +6,7 @@ import { hueTheme } from '../theme/hues';
 import { colors, media, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from '../ui/Icon';
 import { AgentDot, Badge, CompanionAvatar, Dot } from '../ui/status';
+import { HOST_AGENT } from './menu';
 
 const styles = stylex.create({
   // one row of the agent and its companions; it scrolls sideways on a phone rather than wrapping
@@ -74,7 +75,7 @@ function AgentNav({ profile }: { profile: string }) {
         <span aria-hidden>
           <Badge name={profile} size="xs" />
         </span>
-        {profile}
+        {agent?.host ? HOST_AGENT : profile}
         {agent && <AgentDot state={agent.state} />}
       </Item>
       {agent?.mine && (
@@ -83,7 +84,8 @@ function AgentNav({ profile }: { profile: string }) {
           Sign-ins
         </Item>
       )}
-      {agent?.mine && (
+      {/* Docket is the people's agents': the host agent has none of its own */}
+      {agent?.mine && !agent.host && (
         <Item to={`/agents/${profile}/docket`} here={here}>
           <Icon name="board" size={14} />
           Docket

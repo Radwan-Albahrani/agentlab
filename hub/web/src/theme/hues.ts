@@ -37,5 +37,16 @@ export const setAgentColors = (colors: Record<string, string> | undefined) => {
   return version;
 };
 
+let hostAgent = '';
+
+/** Takes the host agent's name (the nav's agent marked `host`; admins only) so every badge of it draws the machine's
+ * glyph; must run before setAgentColors, whose number then changes with it. */
+export const setHostAgent = (name: string | undefined) => {
+  if ((name ?? '') !== hostAgent) version += 1;
+  hostAgent = name ?? '';
+};
+
+export const isHostAgent = (name: string | null | undefined) => !!name && name === hostAgent;
+
 /** Spread into stylex.props(...) to give an element and its children an agent's colour. */
 export const hueTheme = (profile: string | null | undefined) => (profile ? themeOf(chosen, profile) : undefined);

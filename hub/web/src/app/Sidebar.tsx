@@ -65,7 +65,8 @@ function Trailing({ item, live }: { item: MenuItem; live?: { running: number; wa
   return null;
 }
 
-/** The wide screen's glass sidebar: home, every agent with its companions under it, then the system pages. */
+/** The wide screen's glass sidebar: home, the host agent on its own, every agent with its companions under it, then
+ *  the system pages. */
 export function Sidebar({ menu, onLogo }: { menu: Menu; onLogo: (e: MouseEvent) => void }) {
   const { pathname } = useLocation();
   const activity: Activity = Object.fromEntries(
@@ -93,6 +94,7 @@ export function Sidebar({ menu, onLogo }: { menu: Menu; onLogo: (e: MouseEvent) 
       }
       groups={[
         { items: links(menu.main) },
+        ...(menu.host.length ? [{ title: 'This machine', items: links(menu.host) }] : []),
         { title: 'Agents', items: links(menu.agents) },
         { title: 'System', items: links(menu.system) },
       ]}

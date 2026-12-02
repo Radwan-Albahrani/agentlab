@@ -1,6 +1,7 @@
 import type { Section } from '../ui/chrome';
 import { capitalize } from '../lib/format';
-import type { Menu } from './menu';
+import { isHostAgent } from '../theme/hues';
+import { HOST_AGENT, type Menu } from './menu';
 
 /** The phone's four jobs, each a section with a first page: the tab bar along the foot switches between them, and so does the large title's menu. */
 export type SectionKey = 'needs' | 'agents' | 'companions' | 'system';
@@ -39,7 +40,8 @@ export function parentOf(pathname: string): { to: string; label: string } | null
   if (isSectionRoot(pathname)) return null;
   const parts = pathname.split('/').filter(Boolean);
   const section = sectionOf(pathname);
-  if (section === 'agents' && parts.length > 2) return { to: `/${parts[0]}/${parts[1]}`, label: parts[1] ?? 'Agent' };
+  if (section === 'agents' && parts.length > 2)
+    return { to: `/${parts[0]}/${parts[1]}`, label: isHostAgent(parts[1]) ? HOST_AGENT : (parts[1] ?? 'Agent') };
   // a companion's own pages go back to the list they were opened from
   if (parts[0] === 'agents' && parts.length > 3) {
     const page = `/${parts.slice(0, 3).join('/')}`;
@@ -55,7 +57,7 @@ export function parentOf(pathname: string): { to: string; label: string } | null
 export function sections(menu: Menu): Section[] {
   const companions = menu.agents.filter((i) => 'companionOf' in i.mark).reduce((n, i) => n + (i.count ?? 0), 0);
   // agents: those offline or not answering (one starting is on its way)
-  const down = menu.agents.filter((i) => i.state === 'offline' || i.state === 'not answering').length;
+  const down = [...menu.host, ...menu.agents].filter((i) => i.state === 'offline' || i.state === 'not answering').length;
   const count: Record<SectionKey, number | undefined> = {
     needs: menu.main[0]?.count,
     agents: down || undefined,

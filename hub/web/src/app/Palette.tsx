@@ -123,7 +123,7 @@ function useCommands(menu: Menu, query: string): Command[] {
         icon: icon('sliders'),
         run: go(`${i.to}/settings/${page}`),
       });
-  for (const i of [...menu.main, ...menu.agents, ...menu.system]) {
+  for (const i of [...menu.main, ...menu.host, ...menu.agents, ...menu.system]) {
     const m = i.mark;
     const agent = 'agent' in m ? m.agent : undefined;
     const name = 'icon' in m ? m.icon : 'companionOf' in m ? 'bot' : undefined;

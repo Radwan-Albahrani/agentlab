@@ -45,6 +45,7 @@ export interface Nav {
     up: boolean; // its container runs (state says whether the agent answers)
     state: AgentOnline;
     mine: boolean; // the viewer's own: false when an admin sees someone else's
+    host?: boolean; // the host agent: root on the machine, not a container (admins only)
     companions: { name: string; display: string; live: boolean; waiting: number }[];
   }[];
   colors?: Record<string, string>;
@@ -148,6 +149,7 @@ export interface AgentCard {
   online: boolean; // it answered: its details are here
   state?: AgentOnline;
   mine?: boolean; // the viewer's own (absent while it is offline)
+  host?: boolean; // the host agent: root on the machine, not a container (admins only)
   onboarded?: boolean;
   accounts?: Account[];
   connectors?: { key: string; name: string; added: boolean; signedIn: boolean }[];

@@ -11,6 +11,7 @@ import { Inline, Split, Stack } from '../ui/layout';
 import { IconBox, List, Row } from '../ui/Row';
 import { Badge, Chip, CompanionAvatar, Dot, Meter, Pill } from '../ui/status';
 import { Eyebrow, Text } from '../ui/text';
+import { HOST_AGENT, HOST_AGENT_NOTE } from './menu';
 
 const styles = stylex.create({
   card: {
@@ -80,8 +81,11 @@ export function AgentCard({ a }: { a: Data }) {
       <Link to={`/agents/${a.name}`} {...stylex.props(styles.head)}>
         <Badge name={a.name} />
         <div>
-          <div {...stylex.props(styles.name)}>{a.name}</div>
-          <div {...stylex.props(styles.note)}>{a.online ? readiness(a) : off.label}</div>
+          <div {...stylex.props(styles.name)}>{a.host ? HOST_AGENT : a.name}</div>
+          <div {...stylex.props(styles.note)}>
+            {a.host && `${HOST_AGENT_NOTE} · `}
+            {a.online ? readiness(a) : off.label}
+          </div>
         </div>
         <span {...stylex.props(styles.open)}>
           {a.online ? <Icon name="arrow" size={18} /> : <Pill tone={off.tone}>{off.label}</Pill>}
@@ -108,7 +112,7 @@ function Details({ a }: { a: Data }) {
         <Stack gap="xs">
           <Split>
             <Text tone="muted" size="md">
-              <b>{gbFromMB(r.usedMB)}</b> of {gbFromMB(r.limitMB || 0, 0)} GB memory
+              <b>{gbFromMB(r.usedMB)}</b> of {gbFromMB(r.limitMB || 0, 0)} GB memory{a.host && ' on this machine'}
             </Text>
             <Text tone="faint" size="md">
               {jobs}

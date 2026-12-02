@@ -1,12 +1,13 @@
 import * as stylex from '@stylexjs/stylex';
 import { Link } from 'react-router';
 import type { NowAgent } from '../api/types';
-import { hueTheme } from '../theme/hues';
+import { hueTheme, isHostAgent } from '../theme/hues';
 import { agent, colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { agentState } from '../lib/agentState';
 import { Icon } from '../ui/Icon';
 import { StateLine } from '../ui/StateLine';
 import { Blink } from '../ui/motion';
+import { HOST_AGENT } from './menu';
 
 const styles = stylex.create({
   list: {
@@ -87,10 +88,10 @@ export function AgentNow({ a, linked = true }: { a: NowAgent; linked?: boolean }
           <i {...stylex.props(styles.swatch)} />
           {linked ? (
             <Link to={`/agents/${a.name}`} {...stylex.props(styles.nameLink)}>
-              {a.name}
+              {isHostAgent(a.name) ? HOST_AGENT : a.name}
             </Link>
           ) : (
-            <span>{a.name}</span>
+            <span>{isHostAgent(a.name) ? HOST_AGENT : a.name}</span>
           )}
         </div>
         <StateLine state={agentState(a).state} />

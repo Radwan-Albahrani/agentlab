@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { AgentOnline, Tone as HubTone } from '../api/types';
 import { ONLINE } from '../lib/agentState';
-import { hueTheme } from '../theme/hues';
+import { hueTheme, isHostAgent } from '../theme/hues';
 import { agent, colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { Peek } from './Button';
 import { Icon } from './Icon';
@@ -72,6 +72,8 @@ const styles = stylex.create({
   badgeXxs: { width: 16, height: 16, fontSize: 10, borderRadius: radius.xs },
   badgeXs: { width: 20, height: 20, fontSize: text.xxs, borderRadius: radius.xs },
   badgeColor: (color: string) => ({ backgroundColor: color }),
+  // the host agent's: ink on paper, inverted in dark, so no agent's colour can be mistaken for it
+  hostBadge: { color: colors.bg, backgroundColor: colors.fg },
   badgeSm: { width: 24, height: 24, fontSize: text.xs, borderRadius: radius.sm },
   badgeXl: { width: 56, height: 56, fontSize: text.xxl, borderRadius: radius.xxl },
   badgePin: {
@@ -186,12 +188,32 @@ export function Meter({ pct, big, share, label = 'Used' }: { pct: number; big?: 
 
 const BADGE_SIZE = { '': null, xxs: styles.badgeXxs, xs: styles.badgeXs, sm: styles.badgeSm, xl: styles.badgeXl };
 
-/** An agent's square with its initial, in its colour; `color` gives a companion's own (Docket's personas). */
-export const Badge = ({ name, size = '', color }: { name: string; size?: keyof typeof BADGE_SIZE; color?: string }) => (
-  <span {...stylex.props(hueTheme(name), styles.badge, BADGE_SIZE[size], color !== undefined && styles.badgeColor(color))}>
-    {name.charAt(0).toUpperCase()}
-  </span>
-);
+const HOST_GLYPH = { '': 20, xxs: 11, xs: 13, sm: 15, xl: 30 };
+
+/** An agent's square with its initial, in its colour; `color` gives a companion's own (Docket's personas). The host
+ *  agent's is the machine's: ink with a server glyph, set apart from the people's coloured initials. */
+export const Badge = ({ name, size = '', color }: { name: string; size?: keyof typeof BADGE_SIZE; color?: string }) =>
+  isHostAgent(name) && color === undefined ? (
+    <span {...stylex.props(styles.badge, BADGE_SIZE[size], styles.hostBadge)}>
+      <svg
+        width={HOST_GLYPH[size]}
+        height={HOST_GLYPH[size]}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M5 3.5h14A1.5 1.5 0 0 1 20.5 5v4.5A1.5 1.5 0 0 1 19 11H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5zM5 13h14a1.5 1.5 0 0 1 1.5 1.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19v-4.5A1.5 1.5 0 0 1 5 13zM7.5 7.25h.5M7.5 16.75h.5M11.5 7.25h5M11.5 16.75h5" />
+      </svg>
+    </span>
+  ) : (
+    <span {...stylex.props(hueTheme(name), styles.badge, BADGE_SIZE[size], color !== undefined && styles.badgeColor(color))}>
+      {name.charAt(0).toUpperCase()}
+    </span>
+  );
 
 export function CompanionAvatar({ profile, size = '' }: { profile: string; size?: '' | 'sm' | 'lg' }) {
   return (

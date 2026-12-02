@@ -5,7 +5,7 @@ import { Screen } from '../app/Screen';
 import { gbFromMB, pct } from '../lib/format';
 import { Grid2 } from '../ui/layout';
 import { Appear } from '../ui/motion';
-import { PageHead } from '../ui/page';
+import { PageHead, Section } from '../ui/page';
 import { Ring } from '../ui/Ring';
 
 export function Agents() {
@@ -18,9 +18,35 @@ export function Agents() {
 }
 
 function AgentsView({ d }: { d: Data }) {
+  const host = d.agents.filter((a) => a.host);
+  const people = d.agents.filter((a) => !a.host);
   return (
     <>
       <PageHead icon="agents" title="Agents" sub="Sign-ins, connectors and the ways into every agent." />
+      {host.length > 0 && (
+        <Section
+          title="This machine"
+          sub="Runs as root on the host, outside the containers, and manages the cluster. Only admins see it."
+        >
+          {host.map((a) => (
+            <AgentCard key={a.name} a={a} />
+          ))}
+        </Section>
+      )}
+      {host.length > 0 ? (
+        <Section title="People's agents" sub="One container per person.">
+          <People d={d} people={people} />
+        </Section>
+      ) : (
+        <People d={d} people={people} />
+      )}
+    </>
+  );
+}
+
+function People({ d, people }: { d: Data; people: Data['agents'] }) {
+  return (
+    <>
       {d.memory && (
         <Ring
           label="Shared agent memory"
@@ -30,7 +56,7 @@ function AgentsView({ d }: { d: Data }) {
         />
       )}
       <Grid2>
-        {d.agents.map((a, i) => (
+        {people.map((a, i) => (
           <Appear key={a.name} i={i}>
             <AgentCard a={a} />
           </Appear>
