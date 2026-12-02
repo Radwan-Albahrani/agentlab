@@ -19,10 +19,17 @@
 - 🔑 **Your own AI accounts.** Sign in with your Claude or Codex subscription; connect GitHub, Linear, Notion…
 - 🛠️ **A real workshop.** A browser you can watch, Docker, a terminal, a file manager and an Android emulator.
 - 🗂️ **As many agents as you want.** Work, side projects, experiments: each with its own files and logins.
-- 🌱 **A Slack or Telegram companion.** A bot that works with your agent, and that your agent can change on request.
-- 📊 **One dashboard.** Usage, devices and bots; heavy jobs queue up and old work gets cleaned for you.
+- 🌱 **Companions in Slack, Telegram and WhatsApp.** One bot in the apps you use: it hands work to your agent,
+  reviews pull requests as its own GitHub App, and only acts for you where you called it. Your agent can change it on
+  request.
+- 📋 **Docket, a board per agent.** Issues with statuses, comments and mentions, synced both ways with Linear. Assign
+  one to your agent and it plans, opens a draft PR, gets it reviewed and merges after your OK.
+- 📱 **A hub you can install.** One app for what needs you, live work, usage, devices, storage and settings; push
+  notifications on your phone; light and dark, built on [Liquid Glass UI](https://github.com/Radwan-Albahrani/liquid-glass-ui).
+- ⚡ **Code mode, if you want it.** Your agent can script its connectors in one go; anything that needs your OK still
+  asks first.
 - 🔄 **Keeps itself up to date.** T3, Claude and Codex update inside each agent; agentlab updates itself nightly,
-  never mid-task.
+  never mid-task. Disks move to btrfs on their own, with progress on the hub.
 
 ## 🤝 Share it safely
 
@@ -30,7 +37,8 @@
   certificate and nothing to install on devices, or a sign-in page with Google, Microsoft or an email code) or a
   **Google login**.
 - 🚪 Everyone gets their own sealed-off agents: no peeking at each other's files, chats or logins.
-- 👀 Whoever runs the machine can see everything, so they can help. Make sure everyone knows who that is.
+- 👀 Admins see everyone's status, never their chats, devices or companion insides. Whoever runs the machine itself
+  can still reach everything, so make sure everyone knows who that is.
 
 ## 🚀 Get started
 

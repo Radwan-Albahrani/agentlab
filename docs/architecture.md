@@ -299,10 +299,17 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
 - **People** see only their own agent (status, usage, disk, sign-ins, paired devices, onboarding) and their own
   companions (tasks, polls, PRs, settings, secrets, logs, restart). The hub enforces this server-side on every API
   from `X-Agentlab-User` / `X-Agentlab-Agent` (pass 2 headers), never from the client.
-- **Admins** additionally see every agent and companion, and the cluster screens (Services, Configs, Storage,
-  Secrets of the cluster, Notifications).
-- The Overview leads with what needs you and a live board of every chat each agent is running, waiting on an answer,
-  or just finished (read from each agent's T3 database every few seconds; subagents count towards their chat).
+- **Admins** additionally see every agent's and companion's status (online, health, counts) and the cluster screens
+  (Services, Configs, Storage, Secrets of the cluster, Notifications). They never pair devices on, or open the insides
+  of, someone else's agent or companion: those routes are owner-only (`own.<agent>`, `owncompanion.<name>` scopes).
+- Home leads with what needs you, then recent activity and the agents at work (read from each agent's T3 database;
+  subagents count towards their chat). Live updates come over `/api/events`, with polling as the fallback.
+- It is an installable app (an offline-only service worker) with web push per person: one notification per case,
+  never the message itself.
+- **Docket**, each agent's board, lives in the agent's own Accounts service (`image/accounts/docket.py`); the hub
+  only proxies it on owner-only routes, and admins get its counts.
+- **Storage** shows each disk's real filesystem and size, live btrfs conversion progress, and disk images no agent
+  uses (look inside, archive or delete, admins only; the same as `agentctl disk`).
 - The gate allows any verified user with an agent onto `hub_domain` (admins always); `coolify_domain` stays admins only.
 
 ## Config: `cluster.toml`
@@ -394,7 +401,7 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 See [`cli/README.md`](../cli/README.md) for the full list (`agentctl --help`). In short: `setup` (the guided way:
 questions or flags, cluster.toml, then everything below in order), `secret set|list`, `init`, `doctor`, `install`,
 `apply [--dry-run] [--stack S]`, `agent add|remove|list|adopt`, `companion create|connect|disconnect|remove`, `cloudflare setup`,
-`backup run|list|restore`, `images build|pull`, `status`, `config [edit]`.
+`backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `status`, `config [edit]`.
 
 Privileges: commands that change the host re-run themselves through sudo (`sudo -n` without a terminal or with
 `--json`; refused → exit 2, `result.needs = "sudo"`). Read-only ones run as the caller: members of the `agentlab`
