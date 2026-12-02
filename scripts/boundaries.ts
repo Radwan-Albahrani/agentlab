@@ -1,0 +1,149 @@
+// The TypeScript workspace's architecture rules (what scripts/archcheck.py checks for the Python parts): who may import
+// whom, and which code lives in one place only. Usage: bun scripts/boundaries.ts [root]
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+
+interface Member {
+  name: string; // @agentlab/<x>
+  dir: string; // repo-relative, e.g. packages/queue
+  kind: 'package' | 'app';
+  deps: Set<string>; // the @agentlab/* it lists
+}
+
+interface OnlyIn {
+  pattern: RegExp;
+  allowed: string[]; // globs of repo-relative paths
+  why: string;
+}
+
+const ONLY_IN: OnlyIn[] = [
+  {
+    pattern: /\bcreateHmac\(/,
+    allowed: ['packages/scope/**'],
+    why: 'keys and MACs are derived in @agentlab/scope alone',
+  },
+  {
+    pattern: /\brenameSync\(/,
+    allowed: ['packages/files/**'],
+    why: 'files are replaced through @agentlab/files (atomic, secrets 0600 from creation)',
+  },
+  {
+    pattern: /\bnew (Queue|Worker|FlowProducer|QueueEvents)\(/,
+    allowed: ['packages/queue/**'],
+    why: 'queues and workers come from @agentlab/queue, so every job gets the same retries and stalled-job recovery',
+  },
+  {
+    pattern: /creationSource|relationshipToParent/,
+    allowed: ['packages/t3db/**'],
+    why: "which chat is a worker or a subagent: @agentlab/t3db's isWorker, isSubagent",
+  },
+  {
+    pattern: /from ['"]bun:sqlite['"]/,
+    allowed: ['packages/t3db/**', 'packages/companion-store/**', 'apps/*/src/db/**'],
+    why: 'a database is opened by the package or db module that owns its schema',
+  },
+];
+
+// A job's data is kept in its queue's append-only file: no secret value may be part of it.
+const JOB_SECRET = /\b(value|token|password|secret)\s*:\s*z\./;
+
+function readJsonFile(path: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+}
+
+function members(root: string): Member[] {
+  const out: Member[] = [];
+  for (const kind of ['package', 'app'] as const) {
+    const top = kind === 'package' ? 'packages' : 'apps';
+    if (!existsSync(join(root, top))) continue;
+    for (const entry of readdirSync(join(root, top)).sort()) {
+      const manifest = join(root, top, entry, 'package.json');
+      if (!existsSync(manifest)) continue;
+      const pkg = readJsonFile(manifest);
+      const listed = {
+        ...(pkg['dependencies'] as object | undefined),
+        ...(pkg['devDependencies'] as object | undefined),
+      };
+      const deps = new Set(Object.keys(listed).filter((d) => d.startsWith('@agentlab/')));
+      out.push({ name: String(pkg['name']), dir: `${top}/${entry}`, kind, deps });
+    }
+  }
+  return out;
+}
+
+function sources(root: string, dir: string): string[] {
+  const out: string[] = [];
+  const walk = (abs: string): void => {
+    for (const entry of readdirSync(abs)) {
+      if (entry === 'node_modules' || entry === 'dist') continue;
+      const path = join(abs, entry);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (/\.(ts|tsx)$/.test(entry)) out.push(path);
+    }
+  };
+  walk(join(root, dir));
+  return out.sort();
+}
+
+function cycles(list: Member[]): string[] {
+  const byName = new Map(list.map((m) => [m.name, m]));
+  const problems: string[] = [];
+  const done = new Set<string>();
+  const visit = (name: string, path: string[]): void => {
+    if (path.includes(name)) {
+      problems.push(`package cycle: ${[...path.slice(path.indexOf(name)), name].join(' -> ')}`);
+      return;
+    }
+    if (done.has(name)) return;
+    for (const dep of byName.get(name)?.deps ?? []) visit(dep, [...path, name]);
+    done.add(name);
+  };
+  for (const m of list) visit(m.name, []);
+  return problems;
+}
+
+export function check(root: string): string[] {
+  const list = members(root);
+  const byName = new Map(list.map((m) => [m.name, m]));
+  const transpiler = new Bun.Transpiler({ loader: 'tsx' });
+  const problems = cycles(list.filter((m) => m.kind === 'package'));
+  for (const m of list) {
+    for (const dep of m.deps) {
+      const target = byName.get(dep);
+      if (!target) problems.push(`${m.dir}/package.json: ${dep} is not in the workspace`);
+      else if (m.kind === 'package' && target.kind === 'app')
+        problems.push(`${m.dir}: a package depends on app ${dep}`);
+      else if (m.kind === 'app' && target.kind === 'app') problems.push(`${m.dir}: an app depends on app ${dep}`);
+    }
+    for (const file of sources(root, m.dir)) {
+      const rel = relative(root, file).split(sep).join('/');
+      const code = readFileSync(file, 'utf8');
+      for (const { path } of transpiler.scanImports(code)) {
+        if (path.startsWith('@agentlab/')) {
+          const name = path.split('/').slice(0, 2).join('/');
+          if (name !== m.name && !m.deps.has(name))
+            problems.push(`${rel}: imports ${name}, which ${m.dir} does not list`);
+        } else if (path.startsWith('.')) {
+          const target = relative(join(root, m.dir), resolve(dirname(file), path));
+          if (target.startsWith('..')) problems.push(`${rel}: ${path} reaches outside ${m.dir}; import its package`);
+        }
+      }
+      for (const rule of ONLY_IN) {
+        if (rule.pattern.test(code) && !rule.allowed.some((g) => new Bun.Glob(g).match(rel))) {
+          problems.push(`${rel}: ${rule.pattern.source} belongs only in ${rule.allowed.join(', ')}: ${rule.why}`);
+        }
+      }
+      if (code.includes('defineJob(') && JOB_SECRET.test(code)) {
+        problems.push(`${rel}: a job schema names a secret field; secrets never enter a queue`);
+      }
+    }
+  }
+  return problems;
+}
+
+if (import.meta.main) {
+  const problems = check(resolve(process.argv[2] ?? join(import.meta.dir, '..')));
+  for (const p of problems) process.stderr.write(`${p}\n`);
+  process.stdout.write(problems.length ? `boundaries: ${problems.length} problem(s)\n` : 'boundaries ok\n');
+  process.exit(problems.length ? 1 : 0);
+}

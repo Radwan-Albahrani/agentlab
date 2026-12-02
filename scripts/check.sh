@@ -1,14 +1,16 @@
 #!/bin/bash
 # Lint and test every part of the repo in pinned containers, so only Docker is needed and every machine (and CI)
-# checks with the same tools. Usage: scripts/check.sh [part ...]   parts: lint cli host gate companion image shell hub
-# FIX=1 lets ruff fix and format first, and copies each source over its copy (scripts/archcheck.py). The hub's own
-# script also builds its web app (hub/test.sh check).
+# checks with the same tools. Usage: scripts/check.sh [part ...]   parts: lint cli host gate companion image shell hub ts
+# FIX=1 lets ruff fix and format first, copies each source over its copy (scripts/archcheck.py) and formats the
+# TypeScript workspace. The hub's own script also builds its web app (hub/test.sh check).
 # Parts run side by side (lint first: with FIX it rewrites files); each prints its output when done, in order.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 HOST_PY=python:3.12.8  # agentctl and the host programs run on the host's own python3 (Ubuntu 24.04), not in an image
 AGENT_PY=python:3.11.18-bookworm  # the agent image's Debian bookworm python3 is 3.11 (it has no venv module to test in)
 SHELLCHECK=koalaman/shellcheck-alpine:v0.10.0
+BUN_IMAGE=oven/bun:$(cat "$REPO/.bun-version")  # the floor every target runs; the dependency job moves it
+VALKEY_IMAGE=$(sed -n "s/^export const VALKEY_IMAGE = '\(.*\)';$/\1/p" "$REPO/packages/queue/src/server.ts")
 
 img() {  # img <dir>: the Python image <dir>/Dockerfile runs, as its full variant (git and gcc are in it)
   sed -n 's/^FROM \(python:[0-9.]*\).*/\1/p' "$REPO/$1/Dockerfile" | head -1
@@ -35,6 +37,9 @@ part_lint() {  # per part: each folder is its own import root (first-party modul
   local fix=''
   # shellcheck disable=SC2016  # $files expands in the container
   [ -n "${FIX:-}" ] && fix='ruff check --fix -q $files; ruff format -q $files;'
+  if [ -n "${FIX:-}" ]; then  # Bun's own formatter needs no installed packages
+    docker run --label agentlab.check=1 --rm -v "$REPO:/repo" -w /repo "$BUN_IMAGE" bun run format >/dev/null || return 1
+  fi
   py lint "$(img hub)" '' "
     for d in cli host gate companion image hub scripts; do
       (cd \$d && files=. && $fix ruff check --output-format concise . && ruff format --check -q .) || exit 1
@@ -89,9 +94,34 @@ part_shell() {
     'shellcheck -x -P SCRIPTDIR "$@" && echo "shellcheck ok ($# scripts)"' _ "${files[@]}"
 }
 part_hub() { "$REPO/hub/test.sh" check; }
+part_ts() {  # the TypeScript workspace: types, lint, format, tests, boundaries; queue tests on a real Valkey of its own
+  local run="agentlab-check-ts-$$-$RANDOM" rc
+  docker volume create "$run" >/dev/null
+  docker run -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
+    valkey-server --port 0 --unixsocket /data/valkey.sock --unixsocketperm 777 --save '' --appendonly no >/dev/null
+  # the workspace is copied in (without the Python parts): bun install writes node_modules next to it
+  docker run --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -v "$run:/queue" -v agentlab-check-ts-cache:/cache \
+    -e BUN_INSTALL_CACHE_DIR=/cache -e AGENTLAB_TEST_QUEUE=/queue/valkey.sock "$BUN_IMAGE" bash -c '
+      set -eo pipefail
+      mkdir /work && cd /repo
+      cp -r package.json bun.lock bunfig.toml tsconfig.json .oxlintrc.json .bun-version packages apps scripts /work/
+      cd /work && bun install --frozen-lockfile >/dev/null
+      for _ in $(seq 50); do [ -S /queue/valkey.sock ] && break; sleep 0.1; done
+      bun run typecheck
+      echo "types ok"
+      bun run lint
+      bun run format:check
+      echo "format ok"
+      bun test packages apps scripts 2>&1
+      bun run boundaries'
+  rc=$?
+  docker rm -f "$run" >/dev/null 2>&1
+  docker volume rm "$run" >/dev/null 2>&1
+  return $rc
+}
 
 parts=("$@")
-[ ${#parts[@]} -eq 0 ] && parts=(lint cli host gate companion image shell hub)
+[ ${#parts[@]} -eq 0 ] && parts=(lint cli host gate companion image shell hub ts)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 failed=()
