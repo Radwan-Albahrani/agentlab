@@ -24,7 +24,7 @@ const SCREENS = [
   '/display',
 ];
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|notice|rule|rule-delete|rule-move|instructions)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|poll|pulls|review|secret|home|pause|connect|disconnect|test|notice|rule|rule-delete|rule-move|instructions|feature)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
 const shots = process.env.SHOTS;
 
 async function guard(page: Page) {
@@ -533,13 +533,19 @@ test('channels: one waiting for setup shows its steps; one waiting for you shows
   await expect(waiting.getByRole('link', { name: 'Open the bot' })).toHaveAttribute('href', 'https://t.me/helper_example_bot');
 });
 
+// a companion on Slack and Telegram with nothing set yet (or these rules): what GET .../routing answers
+const routing = (rules: object[] = []) => ({
+  notices: { approval: 'origin', question: 'origin', finished: 'origin', failed: 'origin', review: 'origin' },
+  rules,
+  broken: [],
+  apps: ['slack', 'telegram'],
+  home: 'slack',
+});
+
 test('routing: each kind of notice goes where you pick (intercepted)', async ({ page }) => {
   await guard(page);
   const asked: unknown[] = [];
-  await page.route('**/api/companions/scout/routing', async (route) => {
-    const body = (await (await route.fetch()).json()) as { apps: string[] };
-    await route.fulfill({ json: { ...body, apps: ['slack', 'telegram'] } });
-  });
+  await page.route('**/api/companions/scout/routing', (route) => route.fulfill({ json: routing() }));
   await page.route('**/api/companions/scout/notice', async (route) => {
     asked.push(route.request().postDataJSON());
     await route.fulfill({ json: { message: '(test) not sent' } });
@@ -565,12 +571,8 @@ test('routing rules: add one, move one up, and Try it says where a notice goes (
     match: { work: ['review'], came_in_on: 'slack' },
     action: { do: 'notify', to: 'telegram' },
   });
-  await page.route('**/api/companions/scout/routing', async (route) => {
-    const body = (await (await route.fetch()).json()) as object;
-    await route.fulfill({
-      json: { ...body, apps: ['slack', 'telegram'], rules: [rule('a1', 0, 'First'), rule('b2', 1, 'Reviews from Slack')] },
-    });
-  });
+  const saved = [rule('a1', 0, 'First'), rule('b2', 1, 'Reviews from Slack')];
+  await page.route('**/api/companions/scout/routing', (route) => route.fulfill({ json: routing(saved) }));
   for (const what of ['rule', 'rule-move']) {
     await page.route(`**/api/companions/scout/${what}`, async (route) => {
       asked.push([what, route.request().postDataJSON()]);

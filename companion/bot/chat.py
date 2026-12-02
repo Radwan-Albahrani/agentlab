@@ -67,7 +67,7 @@ from collections.abc import Callable, Iterable
 from types import ModuleType
 from typing import TYPE_CHECKING, Literal, cast, overload
 
-from tables import Channel
+from tables import Channel, Field
 
 from . import config
 from .shapes import Action, Button, Json, Message, ThreadMessage
@@ -224,6 +224,12 @@ def paired(app: str) -> bool:
 def reachable(app: str) -> bool:
     """Can a message reach the owner on this app now: it runs here, isn't paused, is connected and paired?"""
     return app in _transports and app not in PAUSED and connected(app) and paired(app)
+
+
+def features(app: str) -> list[Field]:
+    """The features the owner can turn on or off for this app: config.FEATURES whose capability its transport has."""
+    t = _transports.get(app)
+    return [f for cap, f in config.FEATURES.items() if t is not None and getattr(t, cap, False)]
 
 
 def connection_error(app: str) -> str:

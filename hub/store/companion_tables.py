@@ -12,8 +12,8 @@ companion.db  SQLite (WAL); bot writes, hub reads only; never trimmed. Its table
   polls(id, task, open, closes, data, updated)   upserted; data: the rest of PollRow
   pulls(id, repo, number, updated, data)   replaced on each re-read; data: the rest of PullRow
   decisions(id, kind, state, at, data)   replaced when changed; data: the rest of DecisionRow
-  channels(app, state, detail, since, link, updated)   replaced when changed: one row per chat app it runs or waits
-    to set up, and its connection (ChannelState, bot/fsm.py CHANNEL)
+  channels(app, state, detail, since, link, updated, features)   replaced when changed: one row per chat app it runs
+    or waits to set up, its connection (ChannelState, bot/fsm.py CHANNEL) and the features its app can do ([Field])
   store(key, value, updated)   bot's own state as JSON; hub ignores it
 config.db             SQLite (rollback journal, not WAL: the bot opens it read-only); hub writes
                       (hub/store/companion_config.py), bot reads only (Companion.config). Its tables are ConfigBase's:
@@ -21,6 +21,7 @@ config.db             SQLite (rollback journal, not WAL: the bot opens it read-o
   notice_prefs(kind, dest, updated, by)   where each kind of notice to the owner goes (policy.py)
   routing_rules(id, position, enabled, match, action, note, updated, by)   ordered when/then rules (policy.Rule)
   instructions(scope, text, updated, by)   the owner's instructions: 'companion' (everywhere) or one app's
+  channel_features(app, feature, value, updated, by)   a feature the owner turned on or off for one app
 heartbeat.json        Heartbeat: written every few seconds (its mtime is the container's healthcheck)
 settings-schema.json  [Field]: the settings the hub renders. people: a list of user ids; links: [{"github": login,
                       "slack": user id}]. All ids (channels, people) are strings in the chat app's own format (Slack
@@ -187,6 +188,7 @@ class ChannelRow(Base):
     since: Mapped[float] = mapped_column(Float)
     link: Mapped[str] = mapped_column(Text, default='')
     updated: Mapped[float | None] = mapped_column(Float)
+    features: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)  # [Field]; None: written by an older bot
 
 
 class ChannelData(TypedDict):
@@ -197,6 +199,7 @@ class ChannelData(TypedDict):
     detail: str  # why it is down or connecting, as the app said ('' when it didn't)
     since: float  # when it entered this state
     link: str  # the bot's own address (https://t.me/<bot>, the Slack workspace), '' before it connected
+    features: list[Field]  # what the owner can turn on or off for it: the features its app can do (bot/chat.py)
 
 
 class Poll(Base):
@@ -491,6 +494,18 @@ class Instructions(ConfigBase):
     by: Mapped[str] = mapped_column(Text, default='')
 
 
+class ChannelFeature(ConfigBase):
+    """A feature of one app's channel as the owner set it (its Field is in that app's channels row)."""
+
+    __tablename__ = 'channel_features'
+
+    app: Mapped[str] = mapped_column(Text, primary_key=True)
+    feature: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON)
+    updated: Mapped[float] = mapped_column(Float)
+    by: Mapped[str] = mapped_column(Text, default='')
+
+
 class ConfigSnapshot(TypedDict):
     """config.db as the bot reads it (Companion.config); a missing file or table reads as these defaults."""
 
@@ -499,6 +514,7 @@ class ConfigSnapshot(TypedDict):
     notices: dict[str, str]  # {notice kind: destination} as stored; policy.prefs checks them
     rules: list[dict[str, Any]]  # routing_rules rows as stored (id, position, enabled, match, action, note)
     instructions: dict[str, str]  # {'companion' or an app id: text}
+    features: dict[str, dict[str, Any]]  # {app: {feature: value}} as stored; settings_rule.normalise checks each
 
 
 class Choice(TypedDict):

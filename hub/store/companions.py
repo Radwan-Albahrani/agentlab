@@ -27,6 +27,7 @@ from .companion_tables import (
     Decision,
     DecisionRow,
     Event,
+    Field,
     Heartbeat,
     HubAsk,
     Item,
@@ -63,6 +64,11 @@ class AppLink(TypedDict):
     link: str  # the bot's own address (https://t.me/<bot>, the Slack workspace), or ''
     home: bool  # where what belongs to no conversation reaches the owner (store.companion_config)
     paused: bool  # the owner turned it off
+    features: list[Feature]  # what its app can do that the owner turns on or off ([] until the bot says)
+
+
+class Feature(Field):
+    value: Any  # the owner's choice, else the default
 
 
 def app(name: str) -> str:
@@ -83,8 +89,11 @@ def apps(name: str, heartbeat: Heartbeat, runner: RunnerStatus, rows: dict[str, 
     conns = heartbeat.get('connections') or {}
     running = _state(heartbeat) != 'offline' and runner.get('state') != 'not configured'
     config = companion_config.read(name)
+    chosen = companion_config.features(name)
     out: list[AppLink] = []
     for a in cluster.apps(name):
+        row = rows.get(a)
+        fields = (row.get('features') or []) if row else []
         link = AppLink(
             id=a,
             name=APPS[a],
@@ -95,8 +104,10 @@ def apps(name: str, heartbeat: Heartbeat, runner: RunnerStatus, rows: dict[str, 
             link='',
             home=a == config['home'],
             paused=a in config['paused'],
+            features=[
+                Feature(**f, value=normalise(f, chosen.get(a, {}).get(f['key'], f['default']))[0]) for f in fields
+            ],
         )
-        row = rows.get(a)
         missing = store_secrets.missing_required(name, a)
         if link['paused']:
             link['state'] = 'paused'
@@ -319,11 +330,16 @@ def _pull_record(p: Pull) -> Record:
 
 
 def _channels(s: Session) -> dict[str, ChannelData]:
-    """{app: its connection} as the bot last wrote it."""
-    return {
-        r.app: ChannelData(app=r.app, state=r.state, detail=r.detail, since=r.since, link=r.link)
-        for r in s.scalars(select(ChannelRow))
-    }
+    """{app: its connection} as the bot last wrote it; a bot older than the features column says none."""
+    cols = [ChannelRow.app, ChannelRow.state, ChannelRow.detail, ChannelRow.since, ChannelRow.link]
+    has_features = 'features' in {c['name'] for c in inspect(s.connection()).get_columns('channels')}
+    out: dict[str, ChannelData] = {}
+    for r in s.execute(select(*cols, *([ChannelRow.features] if has_features else []))):
+        features = cast(list[Field], (r.features if has_features else None) or [])
+        out[r.app] = ChannelData(
+            app=r.app, state=r.state, detail=r.detail, since=r.since, link=r.link, features=features
+        )
+    return out
 
 
 def decisions(name: str) -> list[DecisionRow]:

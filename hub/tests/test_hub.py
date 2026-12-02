@@ -660,6 +660,7 @@ class Screens(unittest.TestCase):
                     'link': '',
                     'home': True,
                     'paused': False,
+                    'features': [],  # its bot hasn't said what Telegram can do there yet
                 }
             ],
         )
@@ -870,6 +871,48 @@ class Screens(unittest.TestCase):
                 store.companion_config.instructions('scout'),
                 {'companion': 'Be brief.', 'slack': '', 'telegram': 'Answer in German.'},
             )
+
+    def test_a_channels_features_are_the_ones_its_bot_names_and_the_owner_turns_them_on_or_off(self) -> None:
+        path = Path(f'{ROOT}/companions/scout/config.db')
+        self.addCleanup(path.unlink, missing_ok=True)
+        errands = {'key': 'errands', 'label': 'Errands', 'help': '', 'type': 'bool', 'default': True}
+        row = {'app': 'slack', 'state': 'live', 'detail': '', 'since': 1.0, 'link': '', 'features': [errands]}
+        beat = {'at': time.time(), 'connected': True}
+        with mock.patch.object(store.secrets, 'missing_required', lambda name, app: []):
+            [slack] = store.companions.apps('scout', cast(Any, beat), {'state': 'running'}, cast(Any, {'slack': row}))
+            self.assertEqual(slack['features'], [{**errands, 'value': True}])  # its default until the owner says
+            with mock.patch.object(store.companions, 'companion', return_value={'apps': [slack]}):
+                self.assertIn(
+                    'Errands: off',
+                    actions.companion('scout', 'feature', {'app': 'slack', 'key': 'errands', 'value': False}),
+                )
+                for bad, why in (
+                    ({'app': 'slack', 'key': 'topics', 'value': True}, 'no such feature'),
+                    ({'app': 'slack', 'key': 'errands', 'value': 'yes'}, 'on or off'),
+                ):
+                    with self.subTest(why), self.assertRaisesRegex(ValueError, why):
+                        actions.companion('scout', 'feature', bad)
+            [slack] = store.companions.apps('scout', cast(Any, beat), {'state': 'running'}, cast(Any, {'slack': row}))
+            self.assertEqual(slack['features'][0]['value'], False)
+        ro = create_engine(f'sqlite:///file:{path}?mode=ro&uri=true')
+        with ro.connect() as con:
+            rows = con.exec_driver_sql('select app, feature, value from channel_features').all()
+        ro.dispose()
+        self.assertEqual([tuple(r) for r in rows], [('slack', 'errands', 'false')])
+
+    def test_a_channels_table_from_an_older_bot_reads_without_features(self) -> None:
+        engine = create_engine('sqlite://')
+        old = Table(
+            'channels',
+            MetaData(),
+            *(Column(c, Text) for c in ('app', 'state', 'detail', 'link')),
+            Column('since', Float),
+        )
+        old.create(engine)
+        with engine.begin() as con:
+            con.execute(insert(old).values(app='slack', state='live', detail='', link='', since=1.0))
+        with Session(engine) as s:
+            self.assertEqual(store.companions._channels(s)['slack']['features'], [])
 
     def test_a_new_config_is_seeded_with_the_first_app(self) -> None:
         path = Path(f'{ROOT}/companions/helper/config.db')

@@ -158,13 +158,14 @@ def _channels(now: float) -> list[ChannelData]:
         start: ChannelState = (
             'needs_setup' if app in config.NEEDS_SETUP else 'paused' if app in chat.PAUSED else 'connecting'
         )
-        row = _channel_rows.get(app) or ChannelData(app=app, state=start, detail='', since=now, link='')
+        row = _channel_rows.get(app) or ChannelData(app=app, state=start, detail='', since=now, link='', features=[])
         want, row['detail'] = _channel_state(app, row, now)
         if want != row['state']:
             # a lost connection comes back through connecting (CHANNEL): a later beat moves it on
             step = want if CHANNEL.can(row['state'], want) else 'connecting'
             row['state'], row['since'] = CHANNEL.to(row['state'], step), now
         row['link'] = chat.workspace(app) if app in chat.APP_IDS else ''
+        row['features'] = chat.features(app)
         _channel_rows[app] = row
     return [_channel_rows[a] for a in (*chat.APP_IDS, *config.NEEDS_SETUP)]
 

@@ -2,7 +2,7 @@
 owner and people they gave access give work, anyone else gets one refusal."""
 
 from . import cases, chat, drafts, inbox, jobs, machine, requests, reviews, tasks
-from .config import COMP, dry_run, has_access, is_owner, requests_channel
+from .config import COMP, dry_run, feature, has_access, is_owner, requests_channel
 from .shapes import Message
 from .state import key, save, state
 
@@ -83,7 +83,7 @@ def route(msg: Message) -> None:
         jobs.run_later(requests.tagged_in_thread, ev)
         return
     if not (mentioned or (in_dm and _own_dm(ch))):
-        if chat.acts_as_owner(ch):
+        if chat.acts_as_owner(ch) and feature(chat.app_of(ch), 'errands'):  # the owner can turn errands off
             requests.notice(ev)
         return
     if (

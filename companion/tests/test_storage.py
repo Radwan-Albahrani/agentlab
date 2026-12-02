@@ -6,13 +6,14 @@ from contextlib import contextmanager
 
 import pytest
 from conftest import COMPANION_DIR, ROUTE, set_settings
-from sqlalchemy import Column, MetaData, Table, Text, create_engine, func, insert, select
+from sqlalchemy import Column, Float, MetaData, Table, Text, create_engine, func, insert, select
 from sqlalchemy.orm import Session
 
 import companion
 from bot import config, ledger, machine, projects, prompts, publish, state
 from companion import Companion, engine_for, no_config
 from tables import (
+    ChannelFeature,
     ChannelRow,
     ChannelSetting,
     ConfigBase,
@@ -447,10 +448,38 @@ def test_an_older_database_gains_the_channels_table_and_keeps_its_rows(tmp_path)
         ]
 
 
+def test_an_older_channels_table_gains_the_features_column(tmp_path):
+    old = Table(
+        'channels',
+        MetaData(),
+        *(Column(c, Text) for c in ('app', 'state', 'detail', 'link')),
+        Column('since', Float),
+        Column('updated', Float),
+    )
+    engine = engine_for(str(tmp_path / 'companion.db'))
+    old.create(engine)
+    with engine.begin() as con:
+        con.execute(insert(old).values(app='slack', state='live', detail='', link='', since=1.0, updated=1.0))
+    comp = Companion('x', 'agent', str(tmp_path))
+    with comp.session() as s:
+        assert [(r.app, r.features) for r in s.scalars(select(ChannelRow))] == [('slack', None)]
+    field = config.FEATURES['TOPICS']
+    comp.channels([{'app': 'telegram', 'state': 'live', 'detail': '', 'since': 2.0, 'link': '', 'features': [field]}])
+    with comp.session() as s:
+        assert [(r.app, r.features) for r in s.scalars(select(ChannelRow))] == [('telegram', [field])]
+
+
 def test_the_hubs_config_reads_as_defaults_until_the_hub_writes_it(tmp_path, monkeypatch):
     comp = Companion('x', 'agent', str(tmp_path))
     monkeypatch.setattr(companion, 'CONFIG_EVERY', 0)  # read the file every time
-    assert comp.config() == {'home': '', 'paused': [], 'notices': {}, 'rules': [], 'instructions': {}}  # no config.db
+    assert comp.config() == {
+        'home': '',
+        'paused': [],
+        'notices': {},
+        'rules': [],
+        'instructions': {},
+        'features': {},
+    }  # no config.db: an older hub
     engine = create_engine(f'sqlite:///{tmp_path}/config.db')
     with engine.begin() as con:
         con.exec_driver_sql('create table unrelated (x)')
@@ -463,15 +492,18 @@ def test_the_hubs_config_reads_as_defaults_until_the_hub_writes_it(tmp_path, mon
         s.add(NoticePref(kind='approval', dest='telegram', updated=1.0, by='owner@example.com'))
         s.add(RoutingRule(**rule, updated=1.0, by='owner@example.com'))
         s.add(Instructions(scope='companion', text='Be brief.', updated=1.0, by='owner@example.com'))
+        s.add(ChannelFeature(app='telegram', feature='topics', value=False, updated=1.0, by='owner@example.com'))
     full = {
         'home': 'telegram',
         'paused': ['slack'],
         'notices': {'approval': 'telegram'},
         'rules': [rule],
         'instructions': {'companion': 'Be brief.'},
+        'features': {'telegram': {'topics': False}},
     }
     assert comp.config() == full
     for table, default in (
+        ('channel_features', {'features': {}}),
         ('instructions', {'instructions': {}}),
         ('routing_rules', {'rules': []}),
         ('notice_prefs', {'notices': {}}),

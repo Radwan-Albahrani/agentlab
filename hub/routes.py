@@ -196,7 +196,7 @@ POST: list[Route] = [
     (r'/api/companions/([\w-]+)/(secret)', ('companion.{0}', 'companion.settings'), _companion),
     (r'/api/companions/([\w-]+)/(channels|home|pause|test)', ('companion.{0}', 'companion.settings'), _companion),
     (
-        r'/api/companions/([\w-]+)/(notice|rule|rule-delete|rule-move|instructions)',
+        r'/api/companions/([\w-]+)/(notice|rule|rule-delete|rule-move|instructions|feature)',
         ('companion.{0}', 'companion.settings'),
         _companion,
     ),

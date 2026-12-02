@@ -25,6 +25,7 @@ from tables import (
     Base,
     CardRow,
     ChannelData,
+    ChannelFeature,
     ChannelRow,
     ChannelSetting,
     ConfigSnapshot,
@@ -98,8 +99,8 @@ def engine_for(path: str) -> Engine:
 
 def no_config() -> ConfigSnapshot:
     """config.db before the hub wrote anything: home the first app, nothing paused, every notice where its work began,
-    no rules, no instructions."""
-    return ConfigSnapshot(home='', paused=[], notices={}, rules=[], instructions={})
+    no rules, no instructions, every feature at its default."""
+    return ConfigSnapshot(home='', paused=[], notices={}, rules=[], instructions={}, features={})
 
 
 def migrate(engine: Engine) -> None:
@@ -178,6 +179,9 @@ class Companion:
                             ]
                         if 'instructions' in tables:
                             snap['instructions'] = {i.scope: i.text for i in s.scalars(select(Instructions))}
+                        if 'channel_features' in tables:
+                            for f in s.scalars(select(ChannelFeature)):
+                                snap['features'].setdefault(f.app, {})[f.feature] = f.value
                 finally:
                     engine.dispose()
         except SQLAlchemyError:

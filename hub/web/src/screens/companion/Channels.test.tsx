@@ -18,6 +18,7 @@ const app = (over: Partial<CompanionApp>): CompanionApp => ({
   link: '',
   home: false,
   paused: false,
+  features: [],
   ...over,
 });
 
@@ -78,6 +79,15 @@ describe('companion Channels', () => {
     expect(await screen.findByRole('button', { name: 'Add Slack' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add Telegram' })).toBeNull();
     expect(screen.getByText(/WhatsApp is coming/)).toBeTruthy();
+  });
+
+  it('shows a switch for each feature its app can do, as you set it', () => {
+    const topics = { key: 'topics', label: 'Topics as task threads', help: 'A topic per task.', type: 'bool', value: false };
+    show([app({ home: true }), app({ id: 'telegram', name: 'Telegram', features: [topics] })]);
+    expect(within(card('Telegram')).getByRole('switch', { name: 'Topics as task threads' }).getAttribute('aria-checked')).toBe(
+      'false',
+    );
+    expect(within(card('Slack')).queryByRole('switch')).toBeNull();
   });
 
   it('has nothing to add once it is on every app', () => {

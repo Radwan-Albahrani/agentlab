@@ -8,12 +8,13 @@ import { colors, radius, space, text } from '../../theme/tokens.stylex';
 import { useAct } from '../../api/useAct';
 import { ActButton } from '../../ui/actions';
 import { Button, LinkButton } from '../../ui/Button';
-import { Disclosure } from '../../ui/controls';
+import { Disclosure, Switch } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
 import { Inline } from '../../ui/layout';
 import { Markdown } from '../../ui/Markdown';
 import { Section } from '../../ui/page';
 import { Qr } from '../../ui/Qr';
+import { List, Row } from '../../ui/Row';
 import { Pill, Tag } from '../../ui/status';
 import { AddChannel, appsToAdd } from './AddChannel';
 import { type Secret, SecretList } from './Upkeep';
@@ -168,6 +169,28 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
           </span>
           <Disclosure label="Its secrets">{secretList}</Disclosure>
         </>
+      )}
+      {a.features.length > 0 && (
+        <List>
+          {a.features
+            .filter((f) => f.type === 'bool')
+            .map((f) => (
+              <Row
+                key={f.key}
+                flat
+                wrap
+                title={f.label}
+                detail={f.help}
+                actions={
+                  <Switch
+                    on={f.value === true}
+                    label={f.label}
+                    onToggle={() => act(url('feature'), { app: a.id, key: f.key, value: f.value !== true })}
+                  />
+                }
+              />
+            ))}
+        </List>
       )}
       {a.state === 'live' && (
         <Inline>

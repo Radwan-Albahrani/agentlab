@@ -66,6 +66,14 @@ def companion(name: str, what: str, b: Json) -> str:
         new = not b.get('id')
         store.companion_config.save_rule(name, b, scope.current().email)
         return f'Rule {"added" if new else "saved"}. {cluster.display_name(name)} follows it within seconds.'
+    if what == 'feature':
+        app, key = str(b.get('app') or ''), str(b.get('key') or '')
+        link = next((a for a in store.companions.companion(name)['apps'] if a['id'] == app), None)
+        field = next((f for f in link['features'] if f['key'] == key), None) if link else None
+        if not field:
+            raise ValueError(f'{cluster.display_name(name)} has no such feature there.')
+        value = store.companion_config.set_feature(name, app, field, b.get('value'), scope.current().email)
+        return f'{field["label"]}: {"on" if value is True else "off" if value is False else value}.'
     if what == 'instructions':
         layer = str(b.get('scope') or '')
         store.companion_config.set_instructions(name, layer, str(b.get('text') or ''), scope.current().email)

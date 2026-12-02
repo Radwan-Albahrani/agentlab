@@ -5,6 +5,7 @@ import time
 from typing import Any
 
 from companion import Companion
+from settings_rule import normalise
 from tables import Choice, Field
 
 SECRETS = os.environ.get('COMPANION_SECRETS', '/secrets')
@@ -232,6 +233,34 @@ def notice_prefs() -> dict[str, str]:
 def rules() -> list[dict[str, Any]]:
     """The routing rules as the owner saved them on the hub, unchecked (notices.py checks each with policy)."""
     return COMP.config()['rules']
+
+
+# Each channel's features, by the transport capability that makes them possible (chat.features: those its app has).
+# The hub shows each as a switch on that channel's card and stores the owner's choice (COMP.config()['features']).
+FEATURES: dict[str, Field] = {
+    'ACTS_AS_OWNER': {
+        'key': 'errands',
+        'label': 'Errands from your own conversations',
+        'help': f'{NAME} notices what people ask you directly and offers to handle it as you.',
+        'type': 'bool',
+        'default': True,
+    },
+    'TOPICS': {
+        'key': 'topics',
+        'label': 'Topics as task threads',
+        'help': 'Each task gets a topic of its own in your private chat.',
+        'type': 'bool',
+        'default': True,
+    },
+}
+
+
+def feature(app: str, key: str) -> Any:
+    """A feature's value on one app's channel: the owner's, checked with its Field, else its default."""
+    field = next(f for f in FEATURES.values() if f['key'] == key)
+    stored = COMP.config()['features'].get(app, {})
+    value, _refused = normalise(field, stored.get(key, field['default']))
+    return value
 
 
 def instructions(scope: str) -> str:

@@ -256,6 +256,20 @@ def test_an_approval_rule_makes_even_a_post_in_the_tasks_own_channel_wait(apps, 
     assert [m for m in bot.messages if m['text'] == 'Post this?']
 
 
+def test_each_channel_offers_the_features_its_app_can_do_and_the_owners_choice_gates_them(apps, monkeypatch):
+    bot, _ = apps
+    assert [f['key'] for f in chat.features('slack')] == ['errands']  # Slack with the owner's token
+    assert [f['key'] for f in chat.features('telegram')] == ['topics']
+    noticed = []
+    monkeypatch.setattr(routing.requests, 'notice', noticed.append)
+    on_slack(bot, 'C_TECH', '400.1', 'U_SALAH', '<@U_OWNER> can you look at this?')
+    assert len(noticed) == 1  # errands on: the default
+    chosen = {'slack': {'errands': False}}
+    monkeypatch.setattr(config.COMP, '_config', (time.time(), {**config.COMP.config(), 'features': chosen}))
+    on_slack(bot, 'C_TECH', '400.2', 'U_SALAH', '<@U_OWNER> and this?')
+    assert len(noticed) == 1 and config.feature('telegram', 'topics') is True
+
+
 def test_an_inbox_ask_card_on_telegram_still_relays_the_owners_reply(apps, notices_to):
     bot, _ = apps
     notices_to({'approval': 'telegram'})

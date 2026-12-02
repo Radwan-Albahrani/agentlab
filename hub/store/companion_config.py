@@ -15,7 +15,16 @@ import cluster
 import policy
 from policy import NoticeKind
 
-from .companion_tables import ChannelSetting, ConfigBase, Instructions, NoticePref, RoutingRule
+from .companion_tables import (
+    ChannelFeature,
+    ChannelSetting,
+    ConfigBase,
+    Field,
+    Instructions,
+    NoticePref,
+    RoutingRule,
+)
+from .settings_rule import normalise
 
 ROOT = os.environ.get('COMPANIONS_DIR', '/companions')
 
@@ -178,6 +187,35 @@ def set_instructions(name: str, scope: str, text: str, by: str) -> None:
         row = s.get(Instructions, scope) or Instructions(scope=scope)
         row.text, row.updated, row.by = text.strip(), time.time(), by
         s.add(row)
+
+
+def features(name: str) -> dict[str, dict[str, Any]]:
+    """{app: {feature: value}} as the owner set them (unchecked: each is read against its Field)."""
+    out: dict[str, dict[str, Any]] = {}
+    path = _path(name)
+    if os.path.isfile(path):
+        with Session(_engine(path)) as s:
+            if 'channel_features' in inspect(s.connection()).get_table_names():
+                for f in s.scalars(select(ChannelFeature)):
+                    out.setdefault(f.app, {})[f.feature] = f.value
+    return out
+
+
+def set_feature(name: str, app: str, field: Field, value: Any, by: str) -> Any:
+    """Turn one of an app's features (`field`, as its bot described it) on or off: checked with settings_rule as the
+    bot reads it; refused whole if any of it is refused. The value saved."""
+    if app not in cluster.apps(name):
+        raise ValueError(f'{cluster.display_name(name)} is not on that app.')
+    if field['type'] == 'bool' and not isinstance(value, bool):
+        raise ValueError('Say on or off.')
+    kept, refused = normalise(field, value)
+    if refused:
+        raise ValueError(' '.join(refused))
+    with Session(open_config(name)) as s, s.begin():
+        row = s.get(ChannelFeature, (app, field['key'])) or ChannelFeature(app=app, feature=field['key'])
+        row.value, row.updated, row.by = kept, time.time(), by
+        s.add(row)
+    return kept
 
 
 def set_home(name: str, app: str, by: str) -> None:

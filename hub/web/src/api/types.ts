@@ -459,6 +459,16 @@ export interface CompanionApp {
   link: string; // the bot's own address (https://t.me/<bot>, the Slack workspace), or ''
   home: boolean; // where what belongs to no conversation reaches you
   paused: boolean; // you turned it off
+  features: ChannelFeature[]; // what its app can do that you turn on or off ([] until the companion says)
+}
+
+/** A feature of one channel (companion/bot/config.py FEATURES), with your choice. */
+export interface ChannelFeature {
+  key: string;
+  label: string;
+  help: string;
+  type: string;
+  value: unknown;
 }
 
 /** A kind of notice to the owner (companion/policy.py NoticeKind); an answer is never one. */

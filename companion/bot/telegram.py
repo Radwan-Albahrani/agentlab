@@ -434,11 +434,12 @@ def _ensure_me() -> None:
 
 
 def _topics_on() -> bool:
-    """Does the bot have topic mode in private chats? (re-read hourly: @BotFather can switch it)"""
+    """Does the bot have topic mode in private chats (re-read hourly: @BotFather can switch it), and does the owner
+    want topics as task threads (the channel's feature on the hub)?"""
     if time.time() - _me.get('at', 0) > 3600:
         with contextlib.suppress(Exception):
             _fetch_me()
-    return bool(_me.get('topics'))
+    return bool(_me.get('topics')) and bool(config.feature('telegram', 'topics'))
 
 
 def connect() -> str:

@@ -70,6 +70,7 @@
       {
        "connected": true,
        "detail": "",
+       "features": [],
        "home": true,
        "id": "slack",
        "link": "https://example.slack.com/",
@@ -281,6 +282,7 @@
       {
        "connected": true,
        "detail": "missing telegram-bot-token.txt",
+       "features": [],
        "home": true,
        "id": "telegram",
        "link": "",
@@ -1688,6 +1690,7 @@
     {
      "connected": true,
      "detail": "missing telegram-bot-token.txt",
+     "features": [],
      "home": true,
      "id": "telegram",
      "link": "",
@@ -1731,6 +1734,7 @@
     {
      "connected": true,
      "detail": "",
+     "features": [],
      "home": true,
      "id": "slack",
      "link": "https://example.slack.com/",
@@ -3388,6 +3392,7 @@
       {
        "connected": true,
        "detail": "",
+       "features": [],
        "home": true,
        "id": "slack",
        "link": "https://example.slack.com/",
@@ -3599,6 +3604,7 @@
       {
        "connected": true,
        "detail": "missing telegram-bot-token.txt",
+       "features": [],
        "home": true,
        "id": "telegram",
        "link": "",
@@ -5006,6 +5012,7 @@
     {
      "connected": true,
      "detail": "missing telegram-bot-token.txt",
+     "features": [],
      "home": true,
      "id": "telegram",
      "link": "",
@@ -5050,6 +5057,7 @@
     {
      "connected": true,
      "detail": "",
+     "features": [],
      "home": true,
      "id": "slack",
      "link": "https://example.slack.com/",
@@ -6885,6 +6893,7 @@
       {
        "connected": true,
        "detail": "missing telegram-bot-token.txt",
+       "features": [],
        "home": true,
        "id": "telegram",
        "link": "",
@@ -7100,6 +7109,7 @@
     {
      "connected": true,
      "detail": "missing telegram-bot-token.txt",
+     "features": [],
      "home": true,
      "id": "telegram",
      "link": "",
