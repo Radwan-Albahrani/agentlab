@@ -424,15 +424,20 @@ def serve() -> None:
 
 
 def register() -> str:
-    """The `docket` server in Claude Code (user scope) and Codex, through the relay -> '' or what went wrong."""
-    write_codex()
+    """The `docket` server in Claude Code (user scope) and Codex, through the relay -> '' or what went wrong. The relay
+    ships in the agent image only: without it (the host agent, which has no Docket of its own) the server is removed."""
+    here = os.path.exists(RELAY)
+    write_codex(here)
     run(f'claude mcp remove {NAME} -s user')
+    if not here:
+        return ''
     rc, out = run(f'claude mcp add-json {NAME} {sh_quote(json.dumps({"type": "stdio", "command": RELAY}))} -s user')
     return f'Claude Code did not take the docket tools: {out[:200]}' if rc else ''
 
 
-def write_codex() -> None:
-    """Our block in Codex's config; T3 hands a stdio server the chat's T3CODE_THREAD_ID, as the relay needs."""
+def write_codex(add: bool = True) -> None:
+    """Our block in Codex's config (or none); T3 hands a stdio server the chat's T3CODE_THREAD_ID, as the relay
+    needs."""
     text = ''
     if os.path.exists(CODEX):
         with open(CODEX) as f:
@@ -441,6 +446,11 @@ def write_codex() -> None:
     if start != -1 and end != -1:
         text = text[:start] + text[end + len(CODEX_END) :]
     block = f'{CODEX_BEGIN}\n[mcp_servers.{NAME}]\ncommand = {json.dumps(RELAY)}\nstartup_timeout_sec = 60\n{CODEX_END}'
-    text = (text.strip() + '\n\n' if text.strip() else '') + block + '\n'
+    if add:
+        text = (text.strip() + '\n\n' if text.strip() else '') + block + '\n'
+    elif start == -1:
+        return
+    else:
+        text = text.strip() + '\n' if text.strip() else ''
     tomllib.loads(text)  # never write a config Codex can't read
     write_atomic(CODEX, text)

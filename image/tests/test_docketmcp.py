@@ -214,11 +214,20 @@ def test_a_companion_bots_chat_speaks_for_its_record_and_one_without_a_record_st
 def test_registration_puts_the_relay_in_claude_code_and_codex(monkeypatch, board):
     ran = []
     monkeypatch.setattr(docketmcp, 'run', lambda cmd, timeout=20: ran.append(cmd) or (0, ''))
+    relay = board / 'docket-mcp'
+    relay.write_text('')
+    monkeypatch.setattr(docketmcp, 'RELAY', str(relay))
     (board / 'codex').mkdir()
     (board / 'codex' / 'config.toml').write_text('model = "o3"\n\n[mcp_servers.linear]\nurl = "https://x"\n')
     assert docketmcp.register() == '' and docketmcp.register() == ''
     text = (board / 'codex' / 'config.toml').read_text()
     assert text.count(docketmcp.CODEX_BEGIN) == 1
     codex = tomllib.loads(text)
-    assert codex['mcp_servers']['docket']['command'] == '/usr/local/bin/docket-mcp' and codex['model'] == 'o3'
-    assert ran[-1].startswith('claude mcp add-json docket ') and '"command": "/usr/local/bin/docket-mcp"' in ran[-1]
+    assert codex['mcp_servers']['docket']['command'] == str(relay) and codex['model'] == 'o3'
+    assert ran[-1].startswith('claude mcp add-json docket ') and f'"command": "{relay}"' in ran[-1]
+    # no relay (the host agent): the server comes out of both, the rest of Codex's config stays
+    relay.unlink()
+    assert docketmcp.register() == ''
+    codex = tomllib.loads((board / 'codex' / 'config.toml').read_text())
+    assert 'docket' not in codex['mcp_servers'] and codex['mcp_servers']['linear'] and codex['model'] == 'o3'
+    assert ran[-1] == 'claude mcp remove docket -s user'
