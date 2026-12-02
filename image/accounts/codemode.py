@@ -1,5 +1,5 @@
 """Code mode, opt-in per agent (a switch on the hub's Sign-ins page, off by default): one more MCP server, `code`, in
-front of this agent's own connectors, so the model can run many read-only tool calls as one TypeScript script in
+front of this agent's own connectors, so the model can run many tool calls as one TypeScript script in
 pctx's Deno sandbox (no files, environment, network or processes: only the connectors' functions). The direct tools
 stay. This module owns the switch: the setting, the `code` server in Claude Code and Codex, the service that serves
 it (codeservice.py, supervisord's `code-mode`) and the notes that say when to use it.

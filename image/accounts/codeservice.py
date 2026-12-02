@@ -2,8 +2,9 @@
 one pctx for the whole agent on 127.0.0.1:PORT, which Claude Code and Codex reach over HTTP, in front of one copy of
 each of the agent's connectors.
 
-Each connector runs once here and is offered to pctx through its own unix socket, with only its read-only tools
-(read_only): a change can't be made from a script, so it stays a direct tool call that shows. A connector is offered
+Each connector runs once here and is offered to pctx through its own unix socket, with all its tools but those that
+need the owner's OK (needs_owner): those are left out and refused, so they stay direct tool calls, asked first. A
+connector is offered
 once it answered the MCP handshake and its tool list (within PROBE_SECONDS, each in parallel); one that didn't is left
 out, named in the server's instructions, and tried again every RETRY_SECONDS, so it never stops the others."""
 
@@ -30,23 +31,27 @@ TICK_SECONDS = 10
 CALL_SECONDS = 600
 AUTH_VAR = 'CODE_MODE_AUTH'  # a token connector's Authorization header, handed to its mcp-remote
 DESCRIPTION = (
-    "Your owner's connectors (GitHub, Linear, Sentry, ...) as TypeScript functions, read-only, for work that needs "
-    'many calls. Find them with list_functions and get_function_details, then write ONE script for '
-    'execute_typescript: define `async function run()`, await each `Namespace.function({...})`, filter in code and '
-    'return only what you need. Use it for loops, bulk reads and joining results across services. For one or two '
-    "calls, and for every change (scripts can't make any), call the connector's own tool directly."
+    "Your owner's connectors (GitHub, Linear, Sentry, ...) as TypeScript functions, for work that needs many calls. "
+    'Find them with list_functions and get_function_details, then write ONE script for execute_typescript: define '
+    '`async function run()`, await each `Namespace.function({...})`, filter in code and return only what you need. '
+    "Scripts may read and change things for the work your owner asked for. Tools that need your owner's OK "
+    '(merging, deleting, closing, messages and comments to people, sharing and access, deploys, money) are not '
+    'offered here: ask your owner first, then call the tool directly.'
 )
-# A tool is read-only when its name has no changing word and either the connector marks it so (the MCP annotation
-# readOnlyHint) or, unmarked, its name has a reading word (words split at _, -, spaces and camelCase).
+# What needs the owner's OK (the agent's notes and the companion's approval rules: merges, deletes, closing issues or
+# PRs, messages to people, access, live deploys, money) as the verbs a tool's name says it with. A tool needs it when
+# its name has one of them and no reading word (get_comment only reads), or the connector marks it destructive; one
+# the connector marks read-only never does. Words split at _, -, spaces and camelCase.
+OWNER_WORDS = {
+    'merge', 'delete', 'remove', 'destroy', 'purge', 'erase', 'close', 'force',
+    'send', 'email', 'message', 'reply', 'comment', 'post', 'publish', 'notify',
+    'invite', 'share', 'grant', 'revoke',
+    'deploy', 'rollback', 'promote',
+    'pay', 'charge', 'refund', 'transfer', 'payout', 'purchase',
+}  # fmt: skip
 READ_WORDS = {
     'get', 'list', 'search', 'find', 'fetch', 'read', 'query', 'describe', 'show', 'view', 'count', 'lookup',
     'retrieve', 'whoami',
-}  # fmt: skip
-WRITE_WORDS = {
-    'create', 'update', 'delete', 'remove', 'merge', 'comment', 'add', 'set', 'post', 'send', 'close', 'reopen',
-    'edit', 'write', 'upload', 'assign', 'unassign', 'archive', 'rename', 'execute', 'trigger', 'cancel', 'approve',
-    'submit', 'push', 'fork', 'publish', 'deploy', 'invite', 'resolve', 'dismiss', 'enable', 'disable', 'toggle',
-    'replace', 'patch', 'put', 'save', 'insert', 'upsert', 'transfer', 'revert', 'rerun', 'mutate',
 }  # fmt: skip
 
 
@@ -54,12 +59,12 @@ def words(name):
     return [w.lower() for w in re.findall(r'[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])', name)]
 
 
-def read_only(tool):
-    hint = (tool.get('annotations') or {}).get('readOnlyHint')
-    w = set(words(tool.get('name', '')))
-    if w & WRITE_WORDS or hint is False:
+def needs_owner(tool):
+    hints = tool.get('annotations') or {}
+    if hints.get('readOnlyHint') is True:
         return False
-    return hint is True or bool(w & READ_WORDS)
+    w = set(words(tool.get('name', '')))
+    return hints.get('destructiveHint') is True or bool(w & OWNER_WORDS and not w & READ_WORDS)
 
 
 def specs():
@@ -84,7 +89,7 @@ class Connector:
         self.proc = None
         self.server = None
         self.info = {}
-        self.tools = []  # the read-only ones
+        self.tools = []  # all but those that need the owner's OK
         self.error = ''
         self.tried = 0.0
         self._ids = 0
@@ -129,7 +134,7 @@ class Connector:
             self.stop()
             self.error = str(e) or type(e).__name__
             return False
-        self.info, self.tools = init, [t for t in tools if read_only(t)]
+        self.info, self.tools = init, [t for t in tools if not needs_owner(t)]
         self._listen()
         return True
 
@@ -192,7 +197,7 @@ class Connector:
 
     def answer(self, msg):
         """pctx's request -> our answer (None for a notification): the handshake and tool list as cached, a call of a
-        read-only tool passed on, anything else refused."""
+        tool it offers passed on, anything else refused."""
         method, ident, params = msg.get('method'), msg.get('id'), msg.get('params') or {}
         if ident is None:
             return None
@@ -216,7 +221,7 @@ class Connector:
     def call(self, params):
         name = params.get('name')
         if name not in {t['name'] for t in self.tools}:
-            text = f'{name} is not a read-only tool: make that change as a direct tool call, not from a script.'
+            text = f"{name} needs your owner's OK: ask your owner first, then call it directly (not from a script)."
             return {'content': [{'type': 'text', 'text': text}], 'isError': True}
         try:
             return self.request('tools/call', params, CALL_SECONDS)
@@ -303,7 +308,7 @@ def serve():
             t.start()
         for c, t in probes:
             t.join()
-            log(f'{c.key}: offered, {len(c.tools)} read-only tools' if c.up else f'{c.key}: left out ({c.error})')
+            log(f'{c.key}: offered, {len(c.tools)} tools' if c.up else f'{c.key}: left out ({c.error})')
         up = [c for c in running.values() if c.up]
         config = pctx_config(up, [c.key for c in running.values() if not c.up])
         if config != offered or (pctx and pctx.poll() is not None):

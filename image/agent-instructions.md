@@ -62,20 +62,25 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
 
 <!-- code-mode -->
 ### Code mode: many connector calls as one script
-- The `code` MCP server offers your connectors' read-only tools (GitHub, Linear, Sentry, ...) as TypeScript
-  functions: `list_functions` and `get_function_details` show them, `execute_typescript` runs one script that calls
-  them. The script runs in a sandbox without files, network or a shell; only what it returns or logs comes back to you.
-- Use it when a task needs many connector calls: loops over issues or PRs, bulk reads, joining results from several
-  services, or cutting big results down before you read them. For example (`list_functions` has the real names):
+- The `code` MCP server offers your connectors' tools (GitHub, Linear, Sentry, ...) as TypeScript functions:
+  `list_functions` and `get_function_details` show them, `execute_typescript` runs one script that calls them. The
+  script runs in a sandbox without files, network or a shell; only what it returns or logs comes back to you.
+- Use it when a task needs many connector calls: loops over issues or PRs, bulk reads and updates, joining results
+  from several services, or cutting big results down before you read them. Scripts may read and change things freely
+  for the work your owner asked for. For example (`list_functions` has the real names):
   ```ts
   async function run() {
     const issues = await Linear.listIssues({ team: 'WEB', state: 'open' });
     return issues.filter((i) => i.priority === 1).map((i) => i.identifier);
   }
   ```
-- Don't use it for one or two calls: call the tool directly. Scripts can't change anything (only read-only tools are
-  offered): make every change as a direct tool call, one at a time, so each one shows and your owner's approvals
-  apply.
+- Don't use it for one or two calls: call the tool directly.
+- Anything that needs your owner's decision is asked first, then done as a direct tool call, never from a script:
+  merges, deleting or closing shared things, messages and comments to people, sharing and access, deploys, money, and
+  anything irreversible outside the task. The `code` server doesn't offer the tools that do these (known by the verb in
+  their name, such as merge, delete, close, send, comment, invite, deploy or pay, or marked destructive by their
+  connector) and refuses a script that calls one.
+- A script that failed part way may already have changed something: read the state back before you run it again.
 - A connector that isn't answering is left out; the `code` server's instructions name it. Use its direct tools, and
   if the `code` tools are missing altogether, use the direct tools and tell your owner (the log is
   `~/logs/code-mode.log`).

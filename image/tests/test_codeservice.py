@@ -8,15 +8,16 @@ import codeservice
 import connectors
 import pytest
 
-# A connector: three tools only reading (one by its name, one marked so, one paged in later), three changing ones.
+# A connector: reads and changes a script may make (one paged in later), and three that need the owner's OK.
 FAKE = textwrap.dedent("""
     import json, sys
     TOOLS = [
         {'name': 'list_issues', 'inputSchema': {'type': 'object'}},
-        {'name': 'issue', 'annotations': {'readOnlyHint': True}, 'inputSchema': {'type': 'object'}},
-        {'name': 'delete_issue', 'inputSchema': {'type': 'object'}},
-        {'name': 'get_and_close', 'annotations': {'readOnlyHint': True}, 'inputSchema': {'type': 'object'}},
-        {'name': 'get_flag', 'annotations': {'readOnlyHint': False}, 'inputSchema': {'type': 'object'}},
+        {'name': 'update_issue', 'inputSchema': {'type': 'object'}},
+        {'name': 'merge_pull_request', 'inputSchema': {'type': 'object'}},
+        {'name': 'get_comment', 'inputSchema': {'type': 'object'}},
+        {'name': 'add_comment', 'inputSchema': {'type': 'object'}},
+        {'name': 'wipe', 'annotations': {'destructiveHint': True}, 'inputSchema': {'type': 'object'}},
     ]
     LATER = [{'name': 'searchDocs', 'inputSchema': {'type': 'object'}}]
     for line in sys.stdin:
@@ -67,23 +68,32 @@ def ask(path, *msgs):
 @pytest.mark.parametrize(
     ('tool', 'expected'),
     [
-        ({'name': 'list_issues'}, True),
-        ({'name': 'get_pull_request_reviews'}, True),
-        ({'name': 'notion-search'}, True),
-        ({'name': 'searchEvents'}, True),
+        # what a script may do: read, and change things for the task
+        ({'name': 'list_issues'}, False),
+        ({'name': 'notion-search'}, False),
         ({'name': 'create_issue'}, False),
         ({'name': 'update_issue'}, False),
-        ({'name': 'merge_pull_request'}, False),
-        ({'name': 'add_comment_to_issue'}, False),
-        ({'name': 'get_or_create_project'}, False),
-        ({'name': 'analyze_issue'}, False),  # no reading word: left out unless marked read-only
-        ({'name': 'analyze_issue', 'annotations': {'readOnlyHint': True}}, True),
-        ({'name': 'list_issues', 'annotations': {'readOnlyHint': False}}, False),
-        ({'name': 'delete_issue', 'annotations': {'readOnlyHint': True}}, False),  # a changing word outweighs the mark
+        ({'name': 'add_labels'}, False),
+        ({'name': 'create_pull_request'}, False),
+        ({'name': 'get_comment'}, False),  # a reading word: it only reads
+        ({'name': 'list_messages'}, False),
+        # what needs the owner's OK
+        ({'name': 'merge_pull_request'}, True),
+        ({'name': 'delete_issue'}, True),
+        ({'name': 'remove_member'}, True),
+        ({'name': 'close_issue'}, True),
+        ({'name': 'add_comment_to_issue'}, True),
+        ({'name': 'createComment'}, True),
+        ({'name': 'slack_send_message'}, True),
+        ({'name': 'invite_user'}, True),
+        ({'name': 'deploy_project'}, True),
+        ({'name': 'create_refund'}, True),
+        ({'name': 'anything', 'annotations': {'destructiveHint': True}}, True),
+        ({'name': 'post_summary', 'annotations': {'readOnlyHint': True}}, False),  # the connector says it only reads
     ],
 )
-def test_read_only(tool, expected):
-    assert codeservice.read_only(tool) is expected
+def test_needs_owner(tool, expected):
+    assert codeservice.needs_owner(tool) is expected
 
 
 def test_each_connector_runs_through_mcp_remote_and_only_once_it_can_answer(monkeypatch, tmp_path):
@@ -103,21 +113,24 @@ def test_each_connector_runs_through_mcp_remote_and_only_once_it_can_answer(monk
     }
 
 
-def test_pctx_sees_only_the_read_only_tools_and_cannot_call_the_others(fake):
+def test_pctx_gets_every_tool_but_those_that_need_the_owners_ok(fake):
+    offered = ['list_issues', 'update_issue', 'get_comment', 'searchDocs']
     assert fake.start() and fake.up
-    assert [t['name'] for t in fake.tools] == ['list_issues', 'issue', 'searchDocs']
-    init, listed, read, write = ask(
+    assert [t['name'] for t in fake.tools] == offered
+    init, listed, read, change, merge = ask(
         fake.socket,
         {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18'}},
         {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
         {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'},
         {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'list_issues', 'arguments': {}}},
-        {'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call', 'params': {'name': 'delete_issue', 'arguments': {}}},
+        {'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call', 'params': {'name': 'update_issue', 'arguments': {}}},
+        {'jsonrpc': '2.0', 'id': 5, 'method': 'tools/call', 'params': {'name': 'merge_pull_request'}},
     )
     assert init['result']['serverInfo'] == {'name': 'fake', 'version': '1'}  # pctx needs a version
-    assert [t['name'] for t in listed['result']['tools']] == ['list_issues', 'issue', 'searchDocs']
+    assert [t['name'] for t in listed['result']['tools']] == offered
     assert read['result']['content'][0]['text'] == 'called list_issues'
-    assert write['result']['isError'] and 'direct tool call' in write['result']['content'][0]['text']
+    assert change['result']['content'][0]['text'] == 'called update_issue'
+    assert merge['result']['isError'] and 'ask your owner first' in merge['result']['content'][0]['text']
 
 
 def test_one_copy_serves_every_session(fake):
@@ -125,9 +138,9 @@ def test_one_copy_serves_every_session(fake):
     pid = fake.proc.pid
     for ident in (1, 2):
         (answer,) = ask(
-            fake.socket, {'jsonrpc': '2.0', 'id': ident, 'method': 'tools/call', 'params': {'name': 'issue'}}
+            fake.socket, {'jsonrpc': '2.0', 'id': ident, 'method': 'tools/call', 'params': {'name': 'list_issues'}}
         )
-        assert answer['result']['content'][0]['text'] == 'called issue'
+        assert answer['result']['content'][0]['text'] == 'called list_issues'
     assert fake.proc.pid == pid
 
 

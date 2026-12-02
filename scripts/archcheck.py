@@ -876,9 +876,10 @@ RULES: tuple[Rule, ...] = (
         within='image/',
     ),
     OnlyIn(
-        r'\bread_only\(',
+        r'\bneeds_owner\(',
         ('image/accounts/codeservice.py',),
-        'which connector tools a script may call (read-only ones) is decided in one place: codeservice.read_only',
+        "which connector tools a script may not call (they need the owner's OK) is decided in one place:"
+        ' codeservice.needs_owner',
         within='image/',
     ),
     OnlyIn(
