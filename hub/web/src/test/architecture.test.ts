@@ -94,6 +94,15 @@ describe('architecture', () => {
     expect(offenders(/'(?:Slack|Telegram)'|\[\s*'(?:slack|telegram)'\s*,/, allowed)).toEqual([]);
   });
 
+  it('keeps every agent page inside AgentLayout, so each shows the agent and companion bar', () => {
+    const app = files.find(({ path }) => path === 'App.tsx')?.text ?? '';
+    const [, inside = ''] = /<Route element=\{<AgentLayout \/>\}>([\s\S]*?)<\/Route>/.exec(app) ?? [];
+    const agentRoutes = (text: string) => [...text.matchAll(/<Route\b[^>]*\bpath="\/agents\/[^"]*"/g)].map((m) => m[0]);
+    expect(agentRoutes(inside).length).toBeGreaterThan(3);
+    expect(agentRoutes(app)).toEqual(agentRoutes(inside));
+    expect(offenders(/<Route\b[^>]*\bpath="\/agents\//, (path) => path === 'App.tsx')).toEqual([]);
+  });
+
   it('lets no screen pick a chat app by its id: what an app does differently is CHAT_APPS', () => {
     const screen = (path: string) => path.startsWith('screens/');
     expect(offenders(/'(?:slack|telegram)'/, (path) => !screen(path))).toEqual([]);

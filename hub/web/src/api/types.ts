@@ -67,7 +67,7 @@ export interface NeedItem {
 export interface Overview {
   tiles?: {
     agents: { online: number; total: number; link: boolean };
-    companions?: { live: number; total: number; waiting: number; link: string; apps?: string[] };
+    companions?: { live: number; total: number; waiting: number; link: string; apps?: string[]; appIds?: ChatAppId[] };
     disk?: Pool | null;
     diskLabel?: string;
     memory?: { usedMB: number; poolMB: number };

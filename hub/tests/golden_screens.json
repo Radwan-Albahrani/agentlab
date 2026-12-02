@@ -3297,6 +3297,10 @@
      "total": 3
     },
     "companions": {
+     "appIds": [
+      "slack",
+      "telegram"
+     ],
      "apps": [
       "Slack",
       "Telegram"
@@ -6612,6 +6616,10 @@
      "total": 3
     },
     "companions": {
+     "appIds": [
+      "slack",
+      "telegram"
+     ],
      "apps": [
       "Slack",
       "Telegram"
@@ -7271,6 +7279,9 @@
      "total": 2
     },
     "companions": {
+     "appIds": [
+      "telegram"
+     ],
      "apps": [
       "Telegram"
      ],

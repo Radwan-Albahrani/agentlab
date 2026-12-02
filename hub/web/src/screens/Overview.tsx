@@ -6,6 +6,7 @@ import { Reviews } from '../app/Reviews';
 import { Screen } from '../app/Screen';
 import { WATCHER_PENDING } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
+import { CHAT_APPS } from '../lib/companion';
 import { ago, dateLabel, gb, gbFromMB, pct, plural } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import { hueTheme } from '../theme/hues';
@@ -65,6 +66,7 @@ const styles = stylex.create({
   },
   clearMark: { width: 7, height: 7, backgroundColor: colors.ok },
   meterCell: { display: 'grid', gap: space.xs, paddingBlockStart: space.xxs },
+  apps: { display: 'inline-flex', alignItems: 'center', gap: space.xs },
   split: {
     display: 'grid',
     gridTemplateColumns: { default: 'minmax(0, 1.3fr) minmax(0, 1fr)', [media.narrow]: '1fr' },
@@ -156,11 +158,18 @@ function Strip({ t, agents, waiting }: { t: NonNullable<Data['tiles']>; agents?:
           value={t.companions.live}
           of={`/${t.companions.total}`}
           sub={
-            t.companions.live === t.companions.total
-              ? t.companions.apps?.length
-                ? `live in ${t.companions.apps.join(' and ')}`
-                : 'all live'
-              : 'some offline'
+            t.companions.live === t.companions.total ? (
+              <span {...stylex.props(styles.apps)}>
+                live
+                {(t.companions.appIds ?? []).map((id) => (
+                  <span key={id} title={CHAT_APPS[id].name}>
+                    <Icon name={CHAT_APPS[id].icon} size={14} />
+                  </span>
+                ))}
+              </span>
+            ) : (
+              'some offline'
+            )
           }
           tone={t.companions.live === t.companions.total ? 'ok' : 'bad'}
           to={t.companions.link}

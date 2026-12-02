@@ -645,6 +645,7 @@ class Screens(unittest.TestCase):
             (store.companions.app_name('scout'), store.companions.app_name('helper')), ('Slack', 'Telegram')
         )
         self.assertEqual(screens.overview()['tiles']['companions']['apps'], ['Slack', 'Telegram'])
+        self.assertEqual(screens.overview()['tiles']['companions']['appIds'], ['slack', 'telegram'])  # their icons
         self.assertEqual(
             screens.companion('helper')['apps'],
             [
