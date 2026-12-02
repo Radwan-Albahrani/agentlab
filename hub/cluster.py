@@ -138,13 +138,14 @@ def companions() -> dict[str, str]:
 
 
 def apps(name: str) -> list[str]:
-    """The chat apps a companion runs ('slack', 'telegram'), its home app first."""
+    """The chat apps a companion runs ('slack', 'telegram'), in agentctl's order."""
     c: dict[str, Any] = next((c for c in load().get('companions') or [] if c.get('name') == name), {})
     return [a for a in c.get('apps') or [] if a in ('slack', 'telegram')] or ['slack']
 
 
 def app(name: str) -> str:
-    """A companion's home app: where what belongs to no conversation reaches its owner."""
+    """The first app in a companion's list (agentctl's order): the home until the owner picks one
+    (store.companion_config)."""
     return apps(name)[0]
 
 

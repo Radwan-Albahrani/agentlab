@@ -656,6 +656,7 @@ class Screens(unittest.TestCase):
                     'detail': 'missing telegram-bot-token.txt',
                     'since': None,
                     'link': '',
+                    'home': True,
                 }
             ],
         )
@@ -724,6 +725,35 @@ class Screens(unittest.TestCase):
             stale = {'at': time.time() - 3600}
             self.assertEqual(states(stale, {'state': 'failed', 'error': 'boom'}, row), [('down', 'boom')])
         self.assertEqual(states(fresh, running, {}, 'helper'), [('needs_setup', 'missing telegram-bot-token.txt')])
+
+    def test_the_home_is_the_first_app_until_the_owner_picks_another(self) -> None:
+        path = Path(f'{ROOT}/companions/scout/config.db')
+        self.addCleanup(path.unlink, missing_ok=True)
+
+        def homes() -> list[str]:
+            return [a['id'] for a in screens.companion('scout')['apps'] if a['home']]
+
+        with self.both_on_admin(apps={'scout': ['slack', 'telegram']}):
+            self.assertEqual((homes(), path.exists()), (['slack'], False))  # read without making config.db
+            self.assertIn('Telegram is home', actions.companion('scout', 'home', {'app': 'telegram'}))
+            self.assertEqual(homes(), ['telegram'])
+            store.companion_config.open_config('scout')  # a second open seeds nothing (M2)
+            for refused in ('whatsapp', ''):
+                with self.subTest(refused), self.assertRaises(ValueError):
+                    actions.companion('scout', 'home', {'app': refused})
+            ro = create_engine(f'sqlite:///file:{path}?mode=ro&uri=true')
+            with ro.connect() as con:
+                rows = con.exec_driver_sql('select app, home, by from channel_settings order by app').all()
+            ro.dispose()
+            self.assertEqual([tuple(r) for r in rows], [('slack', 0, 'local'), ('telegram', 1, 'local')])  # who
+        with self.both_on_admin():  # telegram taken off: the first app is home again, as the bot reads it
+            self.assertEqual(store.companion_config.read('scout'), {'home': 'slack'})
+
+    def test_a_new_config_is_seeded_with_the_first_app(self) -> None:
+        path = Path(f'{ROOT}/companions/helper/config.db')
+        self.addCleanup(path.unlink, missing_ok=True)
+        store.companion_config.open_config('helper')
+        self.assertEqual(store.companion_config.read('helper'), {'home': 'telegram'})
 
     @contextlib.contextmanager
     def both_on_admin(self, apps: dict[str, list[str]] | None = None) -> Iterator[None]:

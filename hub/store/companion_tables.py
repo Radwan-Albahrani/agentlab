@@ -15,6 +15,9 @@ companion.db  SQLite (WAL); bot writes, hub reads only; never trimmed. Its table
   channels(app, state, detail, since, link, updated)   replaced when changed: one row per chat app it runs or waits
     to set up, and its connection (ChannelState, bot/fsm.py CHANNEL)
   store(key, value, updated)   bot's own state as JSON; hub ignores it
+config.db             SQLite (rollback journal, not WAL: the bot opens it read-only); hub writes
+                      (hub/store/companion_config.py), bot reads only (Companion.config). Its tables are ConfigBase's:
+  channel_settings(app, home, paused, updated, by)   what the owner set per chat app; one home at most
 heartbeat.json        Heartbeat: written every few seconds (its mtime is the container's healthcheck)
 settings-schema.json  [Field]: the settings the hub renders. people: a list of user ids; links: [{"github": login,
                       "slack": user id}]. All ids (channels, people) are strings in the chat app's own format (Slack
@@ -26,7 +29,7 @@ The runner's status.json (<agent workspace>/.companion/<name>/, base/run.py) is 
 
 from typing import Any, Literal, NotRequired, TypedDict
 
-from sqlalchemy import JSON, Boolean, Float, Index, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Float, Index, Integer, String, Text, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # The task's state machine (bot/machine.py PHASES)
@@ -429,6 +432,29 @@ class PullRow(OpenPull):
 
 
 # The files beside companion.db.
+
+
+class ConfigBase(DeclarativeBase):
+    """config.db's tables, apart from companion.db's (Base): the hub writes them, the bot reads them."""
+
+
+class ChannelSetting(ConfigBase):
+    """What the owner set for one chat app on the hub (a row exists once something was set)."""
+
+    __tablename__ = 'channel_settings'
+    __table_args__ = (Index('channel_settings_home', 'home', unique=True, sqlite_where=text('home = 1')),)
+
+    app: Mapped[str] = mapped_column(Text, primary_key=True)
+    home: Mapped[bool] = mapped_column(Boolean, default=False)  # where what belongs to no conversation goes
+    paused: Mapped[bool] = mapped_column(Boolean, default=False)  # the owner turned it off
+    updated: Mapped[float] = mapped_column(Float)
+    by: Mapped[str] = mapped_column(Text, default='')  # who set it on the hub
+
+
+class ConfigSnapshot(TypedDict):
+    """config.db as the bot reads it (Companion.config); a missing file or table reads as these defaults."""
+
+    home: str  # the app the owner made home ('': none set, so its first app)
 
 
 class Choice(TypedDict):

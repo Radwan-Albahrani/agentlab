@@ -36,7 +36,7 @@ OWNER_FILES = {'slack': 'owner.txt', 'telegram': 'telegram-owner.txt'}
 TOKEN_FILES = {'slack': 'bot-token.txt', 'telegram': 'telegram-bot-token.txt'}
 # The owner's user id in each app it runs: the only person it works for, whichever app they write from.
 OWNERS: dict[str, str] = {app: secret(OWNER_FILES[app]) for app in APP_IDS}
-OWNER = OWNERS[APP_IDS[0]]  # in the home app
+OWNER = OWNERS[APP_IDS[0]]  # in its first app (chat.MAIN_APP)
 
 
 def is_owner(uid: str | None) -> bool:
@@ -211,6 +211,11 @@ COMP = Companion(ID, AGENT, DATA, SCHEMA)
 
 def mode() -> str:
     return COMP.setting('mode')
+
+
+def home() -> str:
+    """The app the owner made home on the hub ('' when none is set: chat.home() then takes its first app)."""
+    return COMP.config()['home']
 
 
 def dry_run() -> bool:

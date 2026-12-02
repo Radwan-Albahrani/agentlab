@@ -45,6 +45,10 @@ def companion(name: str, what: str, b: Json) -> str:
         if what == 'connect':
             return f'Adding {app.capitalize()} to {cluster.display_name(name)}; it restarts with it in about a minute.'
         return f'Taking {app.capitalize()} off {cluster.display_name(name)}; it restarts without it in about a minute.'
+    if what == 'home':
+        app = str(b.get('app') or '')
+        store.companion_config.set_home(name, app, scope.current().email)
+        return f'{store.companions.APPS[app]} is home: what belongs to no conversation reaches you there.'
     if what == 'remirror':
         store.companions.remirror(name, str(b.get('task') or ''))
         return f'Copying the conversation again. {cluster.display_name(name)} removes the old copy as it goes.'
@@ -71,7 +75,7 @@ def companion(name: str, what: str, b: Json) -> str:
         channel = str(b.get('channel') or '')
         store.companions.ask(name, str(b.get('text') or ''), channel, bool(b.get('review', True)))
         # it works in your DM in the app it posts to, else its home app
-        app = _channel_app(name, channel) if channel else cluster.app(name)
+        app = _channel_app(name, channel) if channel else store.companion_config.read(name)['home']
         where = 'Slack DM' if app == 'slack' else 'Telegram chat with it'
         return f'Sent. {cluster.display_name(name)} is on it; follow along in your {where}.'
     f = store.companions.set_setting(name, b.get('key', ''), b.get('value'))

@@ -16,6 +16,7 @@ from sqlalchemy.pool import NullPool
 import cluster
 from shapes import Json
 
+from . import companion_config
 from . import secrets as store_secrets
 from .companion_tables import (
     CARD,
@@ -60,26 +61,38 @@ class AppLink(TypedDict):
     detail: str  # why it is down, connecting or waiting ('' when all is well)
     since: float | None  # when it entered that state (None: unknown)
     link: str  # the bot's own address (https://t.me/<bot>, the Slack workspace), or ''
+    home: bool  # where what belongs to no conversation reaches the owner (store.companion_config)
 
 
 def app(name: str) -> str:
-    """'slack' or 'telegram': the companion's home app (agentctl's config)."""
+    """'slack' or 'telegram': the first app in agentctl's list, what the hub's wording names it by (the home the owner
+    picks is companion_config's)."""
     return cluster.app(name)
 
 
 def app_name(name: str) -> str:
-    """The home app as people read it: 'Slack' or 'Telegram'."""
+    """The first app as people read it: 'Slack' or 'Telegram'."""
     return APPS[app(name)]
 
 
 def apps(name: str, heartbeat: Heartbeat, runner: RunnerStatus, rows: dict[str, ChannelData]) -> list[AppLink]:
-    """Every app it runs on (agentctl's list, home first), each in its channel state: the bot's own row while it is
-    running; else, or from a bot older than the channels table, what the secrets, the runner and the heartbeat say."""
+    """Every app it runs on (agentctl's list), each in its channel state: the bot's own row while it is running; else,
+    or from a bot older than the channels table, what the secrets, the runner and the heartbeat say."""
     conns = heartbeat.get('connections') or {}
     running = _state(heartbeat) != 'offline' and runner.get('state') != 'not configured'
+    home = companion_config.read(name)['home']
     out: list[AppLink] = []
     for a in cluster.apps(name):
-        link = AppLink(id=a, name=APPS[a], connected=conns.get(a), state='connecting', detail='', since=None, link='')
+        link = AppLink(
+            id=a,
+            name=APPS[a],
+            connected=conns.get(a),
+            state='connecting',
+            detail='',
+            since=None,
+            link='',
+            home=a == home,
+        )
         row = rows.get(a)
         missing = store_secrets.missing_required(name, a)
         if running and row:
@@ -158,7 +171,7 @@ TemplateUpdate = TypedDict(
 
 class Companion(TypedDict):
     name: str
-    app: str  # its home app: 'slack' or 'telegram'
+    app: str  # its first app: 'slack' or 'telegram'
     app_name: str  # 'Slack' or 'Telegram'
     apps: list[AppLink]
     profile: str

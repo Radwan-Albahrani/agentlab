@@ -6,11 +6,13 @@ from contextlib import contextmanager
 
 import pytest
 from conftest import COMPANION_DIR, ROUTE, set_settings
-from sqlalchemy import Column, MetaData, Table, Text, func, insert, select
+from sqlalchemy import Column, MetaData, Table, Text, create_engine, func, insert, select
+from sqlalchemy.orm import Session
 
+import companion
 from bot import config, ledger, machine, projects, prompts, publish, state
 from companion import Companion, engine_for
-from tables import ChannelRow, Decision, Event, Item, Pull, Stored, TaskCard
+from tables import ChannelRow, ChannelSetting, ConfigBase, Decision, Event, Item, Pull, Stored, TaskCard
 
 
 def test_save_writes_only_the_task_that_changed():
@@ -424,6 +426,22 @@ def test_an_older_database_gains_the_channels_table_and_keeps_its_rows(tmp_path)
         assert [(r.app, r.state, r.link) for r in s.scalars(select(ChannelRow))] == [
             ('slack', 'live', 'https://example')
         ]
+
+
+def test_the_hubs_config_reads_as_defaults_until_the_hub_writes_it(tmp_path, monkeypatch):
+    comp = Companion('x', 'agent', str(tmp_path))
+    monkeypatch.setattr(companion, 'CONFIG_EVERY', 0)  # read the file every time
+    assert comp.config() == {'home': ''}  # no config.db: an older hub
+    engine = create_engine(f'sqlite:///{tmp_path}/config.db')
+    with engine.begin() as con:
+        con.exec_driver_sql('create table unrelated (x)')
+    assert comp.config() == {'home': ''}  # no channel_settings table yet
+    ConfigBase.metadata.create_all(engine)
+    with Session(engine) as s, s.begin():
+        s.add(ChannelSetting(app='telegram', home=True, updated=1.0, by='owner@example.com'))
+    assert comp.config() == {'home': 'telegram'}
+    engine.dispose()
+    assert not os.path.exists(f'{tmp_path}/config.db-wal')  # read-only: the bot never writes it
 
 
 def test_settings_and_receipts_keep_their_bytes():

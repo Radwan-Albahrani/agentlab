@@ -138,7 +138,7 @@ def _heartbeat() -> None:
     COMP.heartbeat(
         {
             'connected': chat.connected(),
-            'app': chat.HOME,
+            'app': chat.home(),
             'apps': list(chat.APP_IDS),
             'connections': chat.connections(),
             'mode': m,

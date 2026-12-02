@@ -14,6 +14,7 @@ const app = (over: Partial<CompanionApp>): CompanionApp => ({
   detail: '',
   since: null,
   link: '',
+  home: false,
   ...over,
 });
 
@@ -49,6 +50,13 @@ describe('companion Channels', () => {
     expect(within(card('Slack')).queryByRole('button', { name: 'Restart' })).toBeNull();
     expect(within(card('Telegram')).getByText('To set up')).toBeTruthy();
     expect(within(card('Telegram')).getByText(/BotFather/)).toBeTruthy();
+  });
+
+  it('marks the home, and offers Make home on another live channel only', () => {
+    show([app({ home: true }), app({ id: 'telegram', name: 'Telegram' })]);
+    expect(within(card('Slack')).getByText('Home')).toBeTruthy();
+    expect(within(card('Slack')).queryByRole('button', { name: 'Make home' })).toBeNull();
+    expect(within(card('Telegram')).getByRole('button', { name: 'Make home' })).toBeTruthy();
   });
 
   it('offers the apps it is not on yet', () => {

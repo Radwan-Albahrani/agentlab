@@ -1,5 +1,5 @@
 """The bot's side of the bot <-> hub contract (the files and their types: tables.py): writes companion.db and
-heartbeat.json, reads settings.json and the hub's asks."""
+heartbeat.json, reads settings.json, config.db and the hub's asks."""
 
 import copy
 import json
@@ -14,9 +14,11 @@ from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from pydantic import ConfigDict, TypeAdapter, with_config
-from sqlalchemy import Column, Engine, create_engine, delete, event, select
+from sqlalchemy import Column, Engine, create_engine, delete, event, inspect, select
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from settings_rule import dumps, normalise
 from tables import (
@@ -24,6 +26,8 @@ from tables import (
     CardRow,
     ChannelData,
     ChannelRow,
+    ChannelSetting,
+    ConfigSnapshot,
     Decision,
     DecisionRow,
     Event,
@@ -44,6 +48,7 @@ from tables import (
 
 with_config(ConfigDict(extra='forbid'))(HubAsk)  # an ask with a key it doesn't name is not taken
 HUB_ASK: TypeAdapter[HubAsk] = TypeAdapter(HubAsk)
+CONFIG_EVERY = 2  # seconds a read of config.db is reused
 Row = TypeVar('Row', CardRow, ItemRow, PollRow, LineRow)
 
 
@@ -107,6 +112,7 @@ class Companion:
         self._settings: dict[str, Any] = {}
         self._mtime: float | None = None
         self._cards: dict[str, object] = {}  # id -> the row last written, to skip unchanged ones
+        self._config: tuple[float, ConfigSnapshot] = (0.0, ConfigSnapshot(home=''))  # (read at, what it said)
         self._lock = threading.Lock()
         self.asks_dir = os.path.join(folder, 'asks')
         os.makedirs(self.asks_dir, exist_ok=True)
@@ -136,6 +142,28 @@ class Companion:
             raise KeyError(key)
         value, _refused = normalise(field, self._settings.get(key, field['default']))
         return value
+
+    def config(self) -> ConfigSnapshot:
+        """What the owner set on the hub (config.db, read-only, re-read at most every CONFIG_EVERY s). A missing file
+        or table (an older hub) reads as the defaults; a read that fails keeps the last one."""
+        at, last = self._config
+        if time.time() - at < CONFIG_EVERY:
+            return last
+        path = os.path.join(self.dir, 'config.db')
+        snap = ConfigSnapshot(home='')
+        try:
+            if os.path.isfile(path):
+                engine = create_engine(f'sqlite:///file:{path}?mode=ro&uri=true', poolclass=NullPool)
+                try:
+                    with Session(engine) as s:
+                        if 'channel_settings' in inspect(s.connection()).get_table_names():
+                            snap['home'] = s.scalar(select(ChannelSetting.app).where(ChannelSetting.home)) or ''
+                finally:
+                    engine.dispose()
+        except SQLAlchemyError:
+            snap = last
+        self._config = (time.time(), snap)
+        return snap
 
     def set_settings(self, values: Mapping[str, Any]) -> None:
         """Write values into settings.json (the hub's file: read, merge, replace whole), keeping the others."""

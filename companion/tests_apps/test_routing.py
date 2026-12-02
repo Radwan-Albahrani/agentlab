@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 
 import pytest
 from conftest import COMPANION_DIR, SLACK_OWNER, TG_OWNER, join_group, on_slack, on_telegram
@@ -15,7 +16,8 @@ def telegram_sends(fake):
 
 
 def test_it_runs_both_apps_with_the_first_as_home():
-    assert chat.APP_IDS == ('slack', 'telegram') and chat.HOME == 'slack' and chat.APP == 'Slack'
+    assert chat.APP_IDS == ('slack', 'telegram') and chat.MAIN_APP == 'slack' and chat.APP == 'Slack'
+    assert chat.home() == 'slack'  # no home set on the hub
     assert chat.app_of('C123') == chat.app_of('U_OWNER') == 'slack'
     assert chat.app_of('-100777') == chat.app_of(TG_OWNER) == 'telegram' and chat.app_of('') == 'slack'
 
@@ -27,6 +29,14 @@ def test_the_owner_is_known_in_each_app_by_that_apps_id():
     assert chat.owner('C1') == SLACK_OWNER and chat.owner('-100777') == TG_OWNER and chat.owner() == SLACK_OWNER
     assert chat.dm_owner('C1') == 'D_OWNER' and chat.dm_owner('-100777') == TG_OWNER
     assert chat.dm_owner() == 'D_OWNER'  # nothing to go by: the home app
+
+
+def test_the_home_the_hub_sets_takes_what_belongs_to_no_conversation(monkeypatch):
+    monkeypatch.setattr(config.COMP, '_config', (time.time(), {'home': 'telegram'}))
+    assert chat.home() == 'telegram' and chat.dm_owner() == TG_OWNER and chat.owner() == TG_OWNER
+    assert chat.dm_owner('C1') == 'D_OWNER'  # a conversation still decides for itself
+    monkeypatch.setattr(config.COMP, '_config', (time.time(), {'home': 'whatsapp'}))  # an app it doesn't run
+    assert chat.home() == 'slack'
 
 
 def test_a_task_from_telegram_is_answered_on_telegram_only(apps, agent):

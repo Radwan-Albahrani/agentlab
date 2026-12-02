@@ -1,6 +1,6 @@
 """The chat apps the companion lives in: one interface, a transport per app (bot/slack.py; bot/telegram.py).
 
-COMPANION_APPS (config.APP_IDS, read once) lists the apps it runs, its home app first; each id routes to its own app's
+COMPANION_APPS (config.APP_IDS, read once) lists the apps it runs, its main app first; each id routes to its own app's
 transport (see "the apps" below). Everything outside the transport modules talks to the chat apps only through this module: no Slack SDK calls, Block Kit, `<@U..>`
 or `<#C..>` markup, Slack id shapes (a DM is not "starts with D") or Telegram Bot API calls anywhere else. Slack-only
 features reach the Slack transport through slack_module() (None on other apps); requests.py and errands.py are the
@@ -76,15 +76,15 @@ Problem = tuple[str, str]  # (what is wrong, how to fix it), shown on the hub
 OnAction = Callable[[Action], None]
 
 # --- the apps ------------------------------------------------------------------------------------------------------
-# A companion runs every app it has a connection for (config.APP_IDS, its home app first), each through its transport.
+# A companion runs every app it has a connection for (config.APP_IDS, its main app first), each through its transport.
 # Routing is explicit: a call about a conversation, a message or a person goes to that id's app (app_of: Slack ids are
 # letters and digits, Telegram's are numbers), so an answer goes back only where its message came in, never to the
 # other apps. A call about none (the owner's DM with no task behind it, the bot's own name) takes `app`, else the home
-# app.
+# app (home(): the one the owner made home on the hub).
 
 AppId = Literal['slack', 'telegram']
 APP_IDS = cast(tuple[AppId, ...], config.APP_IDS)  # each checked below
-HOME: AppId = APP_IDS[0]
+MAIN_APP: AppId = APP_IDS[0]  # served on the main thread; its name is APP
 _transports: dict[str, ModuleType] = {}
 if TYPE_CHECKING:  # the types are Slack's; Telegram's transport provides the same functions (tests/test_chat_slack.py)
     from . import slack as _t
@@ -100,14 +100,21 @@ else:
             _transports['telegram'] = _telegram
         else:
             raise SystemExit(f'COMPANION_APPS: {_app!r} is not slack or telegram')
-    _t = _transports[HOME]
+    _t = _transports[MAIN_APP]
+
+
+def home() -> AppId:
+    """Where what belongs to no conversation reaches the owner: the app they made home on the hub while it runs here,
+    else the main app."""
+    made = config.home()
+    return cast(AppId, made) if made in _transports else MAIN_APP
 
 
 def app_of(ident: str | None) -> AppId:
     """The app a channel, message thread or person id belongs to: Telegram's are numbers (a group's negative), Slack's
     letters and digits (C.., D.., U..); none at all means the home app."""
     if not ident:
-        return HOME
+        return home()
     return 'telegram' if ident.lstrip('-').isdigit() else 'slack'
 
 
@@ -120,7 +127,7 @@ def _on(ident: str | None = None, app: str | None = None) -> ModuleType:
     return t
 
 
-APP: str = _t.APP  # the home app's name; app_name(where) names the app a conversation is in
+APP: str = _t.APP  # the main app's name; app_name(where) names the app a conversation is in
 # reading as the owner (errands, team mode) needs Slack's user token
 ACTS_AS_OWNER: bool = bool(getattr(_transports.get('slack'), 'ACTS_AS_OWNER', False))
 
@@ -167,17 +174,17 @@ def slack_module(where: str | None = None) -> ModuleType | None:
 
 
 def connect() -> str:
-    """Verify each app's bot token and learn who the bot is; returns the home app's workspace/bot URL ('' if none)."""
+    """Verify each app's bot token and learn who the bot is; returns the main app's workspace/bot URL ('' if none)."""
     out = ''
     for app, t in _transports.items():
         url = t.connect()
-        out = url if app == HOME else out
+        out = url if app == MAIN_APP else out
     return out
 
 
 def workspace(app: str | None = None) -> str:
     """The URL connect() learned for an app (the home app's by default; '' before it, or when the app has none)."""
-    return str(_on(app=app or HOME).workspace())
+    return str(_on(app=app or home()).workspace())
 
 
 def check_setup() -> list[Problem]:
@@ -187,9 +194,9 @@ def check_setup() -> list[Problem]:
 
 def serve() -> None:
     """Receive every app's events until the process ends (Slack Socket Mode, Telegram long polling), each app on a
-    thread of its own; the home app's on this one. Blocks."""
+    thread of its own; the main app's on this one. Blocks."""
     for app, t in _transports.items():
-        if app != HOME:
+        if app != MAIN_APP:
             threading.Thread(target=t.serve, name=f'serve-{app}', daemon=True).start()
     _t.serve()
 
@@ -268,7 +275,7 @@ def owner(where: str | None = None, app: str | None = None) -> str:
 
 
 def bot_user(app: str | None = None) -> str:
-    return str(_on(app=app or HOME).bot_user())
+    return str(_on(app=app or home()).bot_user())
 
 
 def name(uid: str) -> str:

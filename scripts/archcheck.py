@@ -705,6 +705,16 @@ RULES: tuple[Rule, ...] = (
         'an owner button is registered through buttons.owner_only (or owner_action), the one gate on who pressed it',
     ),
     OnlyIn(
+        r'config\.db',
+        (
+            'hub/store/companion_config.py',  # its one writer
+            'companion/companion.py',  # its one reader, Companion.config
+            'companion/tables.py',  # the contract, and its hub copy
+            'hub/store/companion_tables.py',
+        ),
+        "what the owner sets on the hub has one writer and one reader; companion.db stays the bot's alone",
+    ),
+    OnlyIn(
         r'\bCHANNEL\.to\(',
         ('companion/bot/publish.py',),
         "a chat app's connection state moves on the beat alone (publish._channels), from what the transports say",

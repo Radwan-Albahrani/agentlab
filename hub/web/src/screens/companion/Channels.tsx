@@ -12,7 +12,7 @@ import { Disclosure } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
 import { Markdown } from '../../ui/Markdown';
 import { Section } from '../../ui/page';
-import { Pill } from '../../ui/status';
+import { Pill, Tag } from '../../ui/status';
 import { type Secret, SecretList } from './Upkeep';
 
 const styles = stylex.create({
@@ -129,7 +129,18 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
         <Pill tone={tone} dot={a.state === 'live' || a.state === 'connecting'}>
           {label}
         </Pill>
+        {a.home && d.apps.length > 1 && <Tag>Home</Tag>}
         <span {...stylex.props(styles.actions)}>
+          {a.state === 'live' && !a.home && (
+            <ActButton
+              label="Make home"
+              icon="home"
+              small
+              url={`/api/companions/${d.name}/home`}
+              body={{ app: a.id }}
+              confirm={`Make ${app.name} home? What belongs to no conversation (work you start here, its own notices) reaches you there.`}
+            />
+          )}
           {a.state === 'down' && (
             <ActButton
               label="Restart"

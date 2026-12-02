@@ -104,7 +104,7 @@ folder shows up on the hub.
 | `COMPANION_ID` | `NAME` lowercased | The companion's id on the hub. |
 | `COMPANION_AGENT` | `agent` | The agent it lives in. |
 | `COMPANION_BRIDGE` | `http://agent-<agent>:8790` | That agent's Accounts bridge. |
-| `COMPANION_APPS` | `slack` | Its chat apps, comma-separated, home app first. |
+| `COMPANION_APPS` | `slack` | Its chat apps, comma-separated; the first is home until the owner picks one on the hub. |
 | `COMPANION_NEEDS_SETUP` | empty | Set by the launcher for the bot: its other chat apps, still missing required secrets. |
 | `COMPANION_SECRETS`, `COMPANION_DATA`, `COMPANION_FILES`, `COMPANION_T3` | `/secrets`, `/data`, `/files`, `/t3` | Mount points. |
 
@@ -232,6 +232,7 @@ Where things are:
 | Buttons | `chat.on_action('<id>', handler)` next to the feature (e.g. the end of `bot/errands.py`) |
 | Settings the owner sees on the hub | `SCHEMA` in `bot/config.py`, read with `COMP.setting('<key>')` |
 | Each chat app's connection as the hub shows it (needs setup, pairing, connecting, live, down) | the `channels` table, written by `publish._channels` through `bot/fsm.py` `CHANNEL` |
+| What the owner sets on the hub (the home app) | `config.db`, written by the hub only, read through `COMP.config()`; `chat.home()` |
 | Pull request review and QA | `bot/reviews.py` (Slack and hub side), `reviewer/` (GitHub side, the review brief in `reviewer/prompt.py`) |
 | The poll loop (anything periodic) | `bot/main.py` |
 

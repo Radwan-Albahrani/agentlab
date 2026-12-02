@@ -457,6 +457,7 @@ export interface CompanionApp {
   detail: string; // why it is down, connecting or waiting ('' when all is well)
   since: number | null; // when it entered that state
   link: string; // the bot's own address (https://t.me/<bot>, the Slack workspace), or ''
+  home: boolean; // where what belongs to no conversation reaches you
 }
 
 export interface Companion {
