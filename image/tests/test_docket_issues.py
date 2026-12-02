@@ -96,6 +96,7 @@ def test_relations_show_both_ways_and_an_open_blocker_marks_the_issue_blocked():
     docket.move(a['id'], 'done', 'owner')
     assert {x['title']: x['blocked'] for x in docketapi.view()['cards']}['B'] is False
     rel = docketapi.card(b['id'])['relations'][0]
+    assert refused(op='unrelate', card=c['id'], relation=rel['id']) == 'No such relation.'  # not C's
     act(op='unrelate', card=b['id'], relation=rel['id'])
     assert docketapi.card(b['id'])['relations'] == []
 
@@ -103,6 +104,10 @@ def test_relations_show_both_ways_and_an_open_blocker_marks_the_issue_blocked():
 def test_bulk_edits_change_every_picked_issue_or_none():
     a, b = docket.new_card('A', by='owner', labels=['x']), docket.new_card('B', by='owner')
     assert refused(op='bulk', cards=[a['id'], 'nope'], values={'priority': 1}) == 'No such issue.'
+    assert 'Priority' in refused(op='bulk', cards=[a['id'], b['id']], values={'status': 'ready', 'priority': 9})
+    assert docket.must(a['id'])['status'] == 'backlog'  # nothing moved before the bad value was seen
+    act(op='edit', card='AGE-2', priority=3)  # an identifier works wherever an id does
+    assert docket.must(b['id'])['priority'] == 3
     act(op='bulk', cards=[a['id'], b['id']], values={'status': 'ready', 'priority': 2, 'add_labels': ['y'],
                                                       'remove_labels': ['X']})  # fmt: skip
     got = [(c['status'], c['priority'], c['labels']) for c in (docket.must(a['id']), docket.must(b['id']))]

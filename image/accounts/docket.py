@@ -320,7 +320,8 @@ def get(card_id: str) -> Card | None:
 
 
 def must(card_id: str) -> Card:
-    card = get(card_id)
+    """A card by id, or by its identifier (the hub's addresses use either)."""
+    card = get(card_id) or (find(card_id) if '-' in card_id and len(card_id) < 20 else None)
     if card is None:
         raise DocketError('No such issue.')
     return card
@@ -846,10 +847,11 @@ def relate(card_id: str, kind: str, other: str, by: str) -> Card:
 
 def unrelate(card_id: str, relation_id: str, by: str) -> Card:
     with _lock:
+        card = must(card_id)
         holder = next((c for c in cards(True) if any(r['id'] == relation_id for r in c['relations'])), None)
-        if holder is None:
+        gone = next((r for r in (holder or {}).get('relations', []) if r['id'] == relation_id), None)
+        if holder is None or gone is None or card['id'] not in (holder['id'], gone['to']):
             raise DocketError('No such relation.')
-        gone = next(r for r in holder['relations'] if r['id'] == relation_id)
         holder['relations'] = [r for r in holder['relations'] if r['id'] != relation_id]
         log(holder, 'unrelated', by, gone['type'], gone['to'])
         save(holder)
@@ -1132,7 +1134,14 @@ def bulk(card_ids: list[str], values: Json, by: str) -> list[Card]:
     if not card_ids or len(card_ids) > 500:
         raise DocketError('Pick the issues first.')
     for cid in card_ids:
-        must(cid)
+        card = must(cid)
+        if 'status' in values and status(str(values['status'])) is None:
+            raise DocketError('Not a status.')
+        for key in ('priority', 'assignee', 'estimate', 'due', 'project'):
+            if key in values:
+                _edited(key, values[key], card)
+        if values.get('agent') is True and values.get('persona'):
+            _edited('persona', values['persona'], card)
     out = []
     for cid in card_ids:
         card = must(cid)

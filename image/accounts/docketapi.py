@@ -88,13 +88,11 @@ def card(card_id: str) -> Json:
     if found is None or found['archived']:
         return {'card': None}
     every = docket.cards(True)
+    said = docket.comments(found['id'], include_deleted=True)
+    threads = {c['parent'] for c in said if not c['deleted']}
     return {
         'card': docket.shown(found),
-        'comments': [
-            docket.shown_comment(c)
-            for c in docket.comments(found['id'], include_deleted=True)
-            if not c['deleted'] or any(r['parent'] == c['id'] for r in docket.comments(found['id']))
-        ],
+        'comments': [docket.shown_comment(c) for c in said if not c['deleted'] or c['id'] in threads],
         'log': docket.history(found['id']),
         'runs': [mentions.summary_of(r) for r in docket.runs(found['id'])],
         'relations': docket.relations_of(found, every),
