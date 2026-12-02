@@ -26,7 +26,8 @@ SHAPE: TypeAdapter[State] = TypeAdapter(State)
 
 def _load() -> State:
     """The stored records, checked against shapes.State: one that doesn't fit stops the companion here."""
-    mine = {k: v for k, v in COMP.store_all().items() if not k.startswith('tg:')}  # Telegram owns tg:* rows
+    # the transports keep their own rows in the same store: Telegram tg:*, WhatsApp wa:*
+    mine = {k: v for k, v in COMP.store_all().items() if not k.startswith(('tg:', 'wa:'))}
     raw: Json = {'refused': [], 'drafts': {}, 'polls': {}}
     raw.update((k, v) for k, v in mine.items() if not k.startswith('task:'))
     raw['tasks'] = {k[5:]: v for k, v in mine.items() if k.startswith('task:')}

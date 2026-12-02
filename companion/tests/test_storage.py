@@ -132,9 +132,10 @@ def test_where_the_owner_works_and_the_default_project_are_live_settings(monkeyp
 
 
 def test_transport_rows_survive_a_restart(monkeypatch):
-    """Telegram keeps its tg:* rows in the same store (bot/telegram.py): a restart loads past them, save() keeps them."""
+    """Telegram keeps tg:* rows and WhatsApp wa:* rows in the same store: a restart loads past them, save() keeps them."""
     state.new_task('C1', '6.1', 'T6', 'Kept', 'f6', '6.1', None, ROUTE)
-    config.COMP.store_put({'tg:meta': {'offset': 7}, 'tg:log:1:': [{'text': 'hi'}]})
+    wa = {'wa:meta': {'owner': '1@s.whatsapp.net'}, 'wa:sent': ['3EB0'], 'wa:seen': [], 'wa:log:1@s.whatsapp.net': []}
+    config.COMP.store_put({'tg:meta': {'offset': 7}, 'tg:log:1:': [{'text': 'hi'}], **wa})
     try:
         monkeypatch.setattr(state, '_written', {})
         restarted = state._load()
@@ -144,9 +145,10 @@ def test_transport_rows_survive_a_restart(monkeypatch):
         state.save()
         rows = config.COMP.store_all()
         assert rows['tg:meta'] == {'offset': 7} and rows['tg:log:1:'] == [{'text': 'hi'}]
+        assert {k: rows[k] for k in wa} == wa
         assert rows['task:C1:6.1']['title'] == 'Kept, renamed'
     finally:
-        config.COMP.store_delete(['tg:meta', 'tg:log:1:'])
+        config.COMP.store_delete(['tg:meta', 'tg:log:1:', *wa])
 
 
 def test_state_save_writes_changed_keys_and_deletes_gone_tasks():
