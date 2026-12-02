@@ -85,7 +85,9 @@ def _docket_card(m: Groups, q: Json, host: str) -> Json:
     out = _agent(m[0], f'/api/docket/cards/{m[1]}')
     if not out.get('card'):
         raise NotFoundError
-    return {**out, 'card': _docket_links(m[0], out['card'])}
+    runs = [{**r, 'link': notify.t3.thread_link(m[0], r['thread']) if r.get('thread') else ''}
+            for r in out.get('runs') or []]  # fmt: skip
+    return {**out, 'card': _docket_links(m[0], out['card']), 'runs': runs}
 
 
 def _docket_act(m: Groups, b: Json, host: str) -> Json:

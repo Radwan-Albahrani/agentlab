@@ -275,12 +275,19 @@ def _accounts(summaries: dict[str, Any]) -> Iterator[Need]:
 def _docket(summaries: dict[str, Any]) -> Iterator[Need]:
     """Docket cards that wait on their owner (a plan, a merge, a start, a question): the owner's alone."""
     for name, s in summaries.items():
-        n = ((s or {}).get('docket') or {}).get('waits_on_you') or 0
+        d = (s or {}).get('docket') or {}
+        n = d.get('waits_on_you') or 0
+        open_docket = link('Open Docket', f'/agents/{name}/docket', 'arrow')
         if n:
-            why = 'A plan, a merge, a card to start or a question from the agent.'
-            title = f'{name}: {n} Docket card{"s" if n != 1 else ""} wait{"" if n != 1 else "s"} on you'
-            open_docket = link('Open Docket', f'/agents/{name}/docket', 'arrow')
+            why = 'A plan, a merge, an issue to start or a question from the agent.'
+            title = f'{name}: {n} Docket issue{"s" if n != 1 else ""} wait{"" if n != 1 else "s"} on you'
             yield _item(f'own.{name}', 'warn', 'alert', title, why, [open_docket], count=n, to=open_docket['href'])
+        m = d.get('mentions') or 0
+        if m:  # someone @mentioned the owner, or a companion answered them: counts only, the text stays on Docket
+            why = 'Someone mentioned you, or a companion answered you.'
+            title = f'{name}: {m} new on Docket for you'
+            yield _item(f'own.{name}', 'info', 'chat', title, why, [open_docket], d.get('mention_at') or None,
+                        to=f'/agents/{name}/docket?inbox=1')  # fmt: skip
 
 
 def _t3_updates(summaries: dict[str, Any]) -> Iterator[Need]:

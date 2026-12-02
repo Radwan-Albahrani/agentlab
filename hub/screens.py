@@ -294,6 +294,16 @@ def waiting_cases(person: str) -> dict[str, Json]:
                     'body': f'{d["who"]} is waiting' if d['who'] else 'Open it to decide',
                     'url': f'/?decision={urllib.parse.quote(key, safe="")}',
                 }
+        for name in shown_profiles():  # the owner's Docket: a new mention or reply, one push each (never the text)
+            if not scope.shown(f'own.{name}'):
+                continue
+            counts = (cluster.summary(name) or {}).get('docket') or {}
+            if counts.get('mentions'):
+                out[f'docket/{name}/{counts.get("mention_at") or 0}'] = {
+                    'title': f'Docket on {name}',
+                    'body': 'Someone mentioned you, or a companion answered you',
+                    'url': f'/agents/{name}/docket?inbox=1',
+                }
         return out
     finally:
         scope.use(scope.ADMIN)
