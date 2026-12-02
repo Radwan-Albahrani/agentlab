@@ -35,6 +35,16 @@ RUN apt-get update \
  && curl -fsSL -o /usr/local/bin/ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
  && chmod 755 /usr/local/bin/ttyd
 
+# pctx: code mode's MCP server (accounts/codemode.py), pinned by version and checksum; its Deno sandbox is built in.
+ARG PCTX_VERSION=1.0.0
+ARG PCTX_SHA256=5bf1dc5d6931a16078bdaefb8586f37b332bb1ce9ccd4086916608f523e0373d
+RUN curl -fsSL -o /tmp/pctx.tar.gz \
+      "https://github.com/portofcontext/pctx/releases/download/v${PCTX_VERSION}/pctx-x86_64-unknown-linux-gnu.tar.gz" \
+ && echo "${PCTX_SHA256}  /tmp/pctx.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/pctx.tar.gz -C /tmp pctx-x86_64-unknown-linux-gnu/pctx \
+ && install -m 755 /tmp/pctx-x86_64-unknown-linux-gnu/pctx /usr/local/bin/pctx \
+ && rm -rf /tmp/pctx.tar.gz /tmp/pctx-x86_64-unknown-linux-gnu && pctx --version
+
 # Per-agent Docker engine: root via sudo under Sysbox, rootless when unconfined (see agent-dockerd).
 RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker.gpg \
  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/docker.gpg] https://download.docker.com/linux/debian bookworm stable" \

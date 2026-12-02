@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Per-start configuration the entrypoint delegates:
 agent-config codex <config.toml> <command>   register the browser tool in Codex's config, replacing any older form
-agent-config notes <agent id> [--android]    environment notes for the agents (CLAUDE.md / AGENTS.md belong to them)
+agent-config notes <agent id>                environment notes for the agents (CLAUDE.md / AGENTS.md belong to them)
 agent-config skills                          install our skills for Claude Code and Codex (only our own folders)"""
 
 import importlib.machinery
 import importlib.util
+import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tomllib
 
 INSTRUCTIONS = '/etc/agent/agent-instructions.md'
+SETTINGS = os.path.join('.config', 'agent', 'settings.json')  # in the home; the Accounts app's codemode.py writes it
 BUILTIN_BEGIN = '# BEGIN agent-builtin (written by the container entrypoint on every start)'
 ALREADY_TOLD = ('agent-environment', 'Your environment (agent:', 'Your environment (agent profile')
 # Our span of CLAUDE.md / AGENTS.md; every byte outside it belongs to the agent.
@@ -80,10 +83,18 @@ def _raw(path):
         return None
 
 
+def code_mode(home):
+    """Whether the owner turned code mode on (the Sign-ins page)."""
+    try:
+        return json.loads(read(os.path.join(home, SETTINGS)) or '{}').get('code_mode') is True
+    except ValueError:
+        return False
+
+
 def write_notes(agent, home, android=False, companions=()):
     """Write environment.md and refresh (or append once) our block in CLAUDE.md (@import) and AGENTS.md (text)."""
     text = read(INSTRUCTIONS).replace('{{AGENT_ID}}', agent).replace('{{COMPANIONS}}', ', '.join(companions))
-    text = sections(text, {'android': android, 'companions': bool(companions)})
+    text = sections(text, {'android': android, 'companions': bool(companions), 'code-mode': code_mode(home)})
     own = read(os.path.join(home, '.config', 'agent', 'notes.md')).strip()  # the owner's: their tools, their rules
     if own:
         text += f'\n\n## From your owner\n\n{own}'
@@ -145,9 +156,9 @@ def main():
     match sys.argv[1:]:
         case ['codex', path, command]:
             write_codex(path, command)
-        case ['notes', agent, *flags] if set(flags) <= {'--android'}:
-            home = os.path.expanduser('~')
-            write_notes(agent, home, android='--android' in flags, companions=companion_names())
+        case ['notes', agent]:
+            android = subprocess.run(['android-emulator', 'available'], check=False).returncode == 0
+            write_notes(agent, os.path.expanduser('~'), android=android, companions=companion_names())
         case ['skills']:
             for path in install_skills(SKILLS, os.path.expanduser('~')):
                 print(f'skill not installed: {path} exists and is not ours', file=sys.stderr)

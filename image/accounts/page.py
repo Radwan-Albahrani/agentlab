@@ -1,5 +1,6 @@
 """/api/page (everything the hub's Accounts page shows) and /api/act (its buttons)."""
 
+import codemode
 import connectors
 import envfile
 import onboarding
@@ -50,6 +51,7 @@ def page():
         'onboarding': onboarding.state(),
         'env': envfile.masked(),
         'browserUp': browser_up(),
+        'codeMode': codemode.on(),
     }
 
 
@@ -60,6 +62,8 @@ def act(body):
     def text(key):
         return str(body.get(key) or '').strip()
 
+    if action == 'code-mode':
+        return codemode.turn(bool(body.get('on')))
     if action == 'token' and target == 'github':
         return signin.save_github_token(text('token'))
     if action.startswith('pool-'):

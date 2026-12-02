@@ -862,6 +862,19 @@ RULES: tuple[Rule, ...] = (
         "the hub reaches an agent's Accounts app through routes._agent, its one reachability check",
         within='hub/routes.py',
     ),
+    # Code mode is opt-in per agent: one module starts pctx, and only while the owner has it on.
+    OnlyIn(
+        r'\bpctx\b',
+        ('image/accounts/codemode.py',),
+        'pctx is configured and started by codemode.py alone, which serves only while code_mode is on',
+        within='image/',
+    ),
+    OnlyIn(
+        r"['\"]code_mode['\"]",
+        ('image/accounts/codemode.py', 'image/agent-config'),
+        'the code_mode setting has one writer (codemode.turn) and one other reader (the notes say when to use it)',
+        within='image/',
+    ),
     OnlyIn(
         r"open\([^\n]*events\.jsonl[^\n]*['\"][aw]['\"]",
         ('host/watch/store.py', 'cli/agentlab/convert.py'),

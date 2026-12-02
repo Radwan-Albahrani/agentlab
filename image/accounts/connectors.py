@@ -40,7 +40,7 @@ CATALOG = {
     },
 }
 NAME_RE = re.compile(r'^[a-z][a-z0-9-]{1,30}$')
-RESERVED = {'playwright', 'github'}
+RESERVED = {'playwright', 'github', 'code'}  # code: code mode's server (codemode.py)
 URL_RE = re.compile(r'https://\S+')
 LOCAL_CALLBACK_RE = re.compile(r'^(https?://)?(localhost|127\.0\.0\.1):\d+/\S+$')
 
@@ -175,7 +175,9 @@ def servers():
 def add_custom(name, url):
     """-> error message, or '' on success."""
     if not NAME_RE.match(name) or name in RESERVED or name in CATALOG:
-        return 'Name: 2-31 lowercase letters, digits or dashes, starting with a letter (not playwright/github).'
+        return (
+            'Name: 2-31 lowercase letters, digits or dashes, starting with a letter (not playwright, github or code).'
+        )
     if not re.match(r'^https://\S+$', url):
         return 'The address must start with https://'
     ok, out = add_shared(name, url)

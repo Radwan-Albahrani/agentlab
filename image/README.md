@@ -53,6 +53,14 @@ Accounts API (the hub draws the UI): sign-ins and connectors (`/api/page`, `/api
 `POST /api/pair {kind: browser|app, label}` (one-time T3 pairing link), `GET /api/devices`, `POST /api/devices/revoke
 {id}`, `/api/summary`, and the companion bridge.
 
+Code mode (opt-in per agent, off by default; the Sign-ins page's switch, `/api/act {action: code-mode, on}`) adds one
+more MCP server, `code`, to Claude Code and Codex: [pctx](https://github.com/portofcontext/pctx) (pinned in the
+Dockerfile by version and checksum), in front of the agent's own connectors, so the model can run many connector calls
+as one TypeScript script in pctx's Deno sandbox (no files, environment, network or processes). The direct tools stay.
+`accounts/codemode.py` owns it: the setting (`~/.config/agent/settings.json`), the two registrations, and `serve`, which
+writes `~/.config/agent/pctx.json` (0600) from the connectors that are ready and execs pctx, only while it is on. The
+notes tell the agent when to use it (`<!-- code-mode -->` in `agent-instructions.md`).
+
 Claude Code, Codex, T3, herdr, Playwright MCP, mcp-remote, the EAS CLI, Cyrus and TeamClaude are installed into the home
 volume on first start and kept on their latest versions by `updater` (`tools.sh`), so the image itself rarely changes.
 The npm-published ones come from Bun (`bun add -g`, in `~/.bun`; Bun itself is updated with them); `~/.npm-global`

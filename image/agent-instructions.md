@@ -60,6 +60,26 @@ and yours to change. Use the `companion` skill for how (test, commit, restart, l
 - Other services (Linear, Sentry, PostHog, Notion, ...) are available as MCP tools once your owner
   connects them on the Accounts page. If a tool you need is missing, tell them which connector to add.
 
+<!-- code-mode -->
+### Code mode: many connector calls as one script
+- The `code` MCP server offers your connectors (GitHub, Linear, Sentry, ...) as TypeScript functions: `list_functions`
+  and `get_function_details` show them, `execute_typescript` runs one script that calls them. The script runs in a
+  sandbox without files, network or a shell; only what it returns or logs comes back to you.
+- Use it when a task needs many connector calls: loops over issues or PRs, bulk reads, joining results from several
+  services, or cutting big results down before you read them. For example (`list_functions` has the real names):
+  ```ts
+  async function run() {
+    const issues = await Linear.listIssues({ team: 'WEB', state: 'open' });
+    return issues.filter((i) => i.priority === 1).map((i) => i.identifier);
+  }
+  ```
+- Don't use it for one or two calls (call the tool directly), or for changes that need your owner's OK: make those
+  as direct tool calls, one at a time, so each one shows. A script that failed part way may already have written
+  something: read the state back before you run it again.
+- If the `code` tools are missing or fail to start, a connector's sign-in may have lapsed: use the direct tools and
+  tell your owner.
+<!-- /code-mode -->
+
 ### Disk space (one disk for all your work: keep it lean)
 - For parallel work on a repository, use worktrees (`git worktree add /workspace/worktrees/<repo>/<name> <branch>` from
   the repository), never full copies or fresh clones: a copy brings its own `node_modules` and build caches (gigabytes

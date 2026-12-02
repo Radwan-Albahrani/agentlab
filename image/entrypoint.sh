@@ -27,9 +27,7 @@ mkdir -p "${HOME}"/{.local/bin,.npm-global,logs,.codex,.chrome-profile,.agentlab
 wait_for_final_network
 install_missing_tools
 register_browser_tool
-android=()
-android-emulator available && android=(--android)
-agent-config notes "${AGENT_ID:?set by the compose file}" "${android[@]}"
+agent-config notes "${AGENT_ID:?set by the compose file}"
 agent-config skills
 clear_stale_state
 exec supervisord -n -c /etc/agent-supervisord.conf
