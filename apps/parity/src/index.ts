@@ -7,5 +7,6 @@ export * from './process.ts';
 export * from './http.ts';
 export * from './tree.ts';
 export * from './fixtures.ts';
+export * from './fakes.ts';
 export * from './python.ts';
 export * from './ts.ts';
