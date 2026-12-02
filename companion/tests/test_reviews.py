@@ -135,7 +135,10 @@ def test_four_run_at_a_time_and_the_rest_wait(gh, told):
     assert len(told) == 4 and [q['number'] for q in state.state['review_queue']] == [5926]
     assert 'already being reviewed' in reviews.request(REPO, 5926)
     state.state['pulls'] = [{'id': f'{REPO}#5926', 'repo': REPO, 'number': 5926}]
-    assert reviews.rows(lambda k, t: {})[0]['review']['status'] == 'queued'
+    [row] = reviews.rows(lambda k, t: {})
+    assert row['review']['status'] == 'queued' and row['review']['outcome'] == 'Waiting for a free slot'
+    ended(review(5922))  # a slot is free: it starts at the next poll, and says so
+    assert reviews.rows(lambda k, t: {})[0]['review']['outcome'] == 'Starting'
 
 
 def test_a_repo_without_a_project_here_is_cloned_into_the_review_folder(gh, told, monkeypatch):
@@ -1397,3 +1400,33 @@ def test_a_slow_review_start_does_not_hold_up_other_tasks(gh, fresh_bot, t3_quie
 
 def reviewing():
     return [t for t in state.state['tasks'].values() if t.get('review')]
+
+
+def test_a_queued_review_the_queue_lost_is_queued_again_and_runs(gh, told):
+    assert reviews.request(REPO, 5922) == ''
+    state.state['review_queue'].clear()  # a restart mid-start, before start kept its item queued
+    [e] = state.state['review_batch']['prs']
+    assert e['state'] == 'queued' and 'task' not in e  # the live shape (netzerosa/platform#6805)
+    reviews.tick()
+    [task] = reviewing()
+    assert machine.running(task) and e['task'] and len(told) == 1 and not state.state['review_queue']
+    reviews.tick()
+    assert len(told) == 1  # once
+
+
+def test_a_start_t3_refused_stays_queued_and_is_tried_again_then_fails_with_the_reason(gh, monkeypatch):
+    tries = []
+    monkeypatch.setattr(t3, 'start_thread', lambda *a, **kw: tries.append(1) or (None, 'Could not reach T3'))
+    assert reviews.request(REPO, 5922) == ''
+    monkeypatch.setitem(state.state, 'pulls', [{'id': f'{REPO}#5922', 'repo': REPO, 'number': 5922}])
+    reviews.tick()
+    [e] = state.state['review_batch']['prs']
+    assert e['state'] == 'queued' and e['tries'] == 1 and [q['number'] for q in state.state['review_queue']] == [5922]
+    assert 'trying again at' in reviews.rows(lambda k, t: {})[0]['review']['outcome']
+    reviews.tick()
+    assert len(tries) == 1  # not before its time
+    for _ in range(reviews.START_TRIES - 1):
+        e['retry_at'] = 0
+        reviews.tick()
+    assert len(tries) == reviews.START_TRIES and e['state'] == 'failed' and 'Could not reach T3' in e['detail']
+    assert not state.state['review_queue']

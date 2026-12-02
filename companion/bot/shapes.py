@@ -437,6 +437,8 @@ ReviewEntry = TypedDict(
         'paused': float,
         'counts': Counts,
         'nudged': bool,  # its chat was told once to post after a turn ended without a review (reviews.NUDGE)
+        'tries': int,  # starts that failed for a passing reason (reviews.start)
+        'retry_at': float,  # when the next of those tries may start
     },
     total=False,
 )

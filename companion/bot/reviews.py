@@ -165,7 +165,7 @@ def rows(card: Callable[[str, Task], CardRow]) -> list[PullRow]:
         k, t = newest.get(p['id'], (None, None))
         review: PullReview | None = None
         if p['id'] in queued:
-            review = {'status': 'queued', 'outcome': 'Waiting for a free slot', 'task': '', 'head': '', 'at': ''}
+            review = {'status': 'queued', 'outcome': _queued_why(p['id']), 'task': '', 'head': '', 'at': ''}
         elif t and k is not None:
             c = card(k, t)
             r = review_of(t)
@@ -188,6 +188,14 @@ def rows(card: Callable[[str, Task], CardRow]) -> list[PullRow]:
             review['run'] = run[p['id']]
         out.append({**p, 'review': review})
     return out
+
+
+def _queued_why(pr_id: str) -> str:
+    """What a queued review waits for, as it really is: a try again after T3 or GitHub failed, a slot, or nothing."""
+    again = (_entry(pr_id) or {}).get('retry_at', 0)
+    if again > time.time():
+        return f"T3 or GitHub didn't answer: trying again at {say(again)}"
+    return 'Waiting for a free slot' if _busy() >= review_slots() else 'Starting'
 
 
 def request(repo: str, number: int, origin: Origin | None = None) -> str:
@@ -649,14 +657,37 @@ def prune_tick() -> None:
 
 
 _starting: set[str] = set()  # queued reviews whose chat start() is opening, off the poll; read and changed under lock
+START_TRIES = 3  # a start that failed for a passing reason (T3 or GitHub down) is tried this often before it fails
+START_AGAIN = 60  # seconds before its next try, doubling each time
+
+
+def _busy() -> int:
+    """Review slots taken: running reviews and those starting."""
+    return sum(1 for t in state['tasks'].values() if review_of(t) and machine.running(t)) + len(_starting)
+
+
+def _requeue_lost(queue: list[ReviewQueued]) -> None:
+    """A batch entry still queued, with no chat and no longer in the queue, goes back in line: a restart in the middle
+    of its start lost it (before start kept its item queued until recorded), and nothing would ever start it."""
+    queued = {q['id'] for q in queue}
+    for e in _run():
+        if not REVIEW.is_(e.get('state'), 'queued') or e.get('task') or e['id'] in queued | _starting:
+            continue
+        repo, number = e['id'].rsplit('#', 1)
+        queue.append({'id': e['id'], 'repo': repo, 'number': int(number), 'origin': None})
+        queued.add(e['id'])
+        log('review back in the queue:', e['id'])
+        save()
 
 
 def tick() -> None:
     _stacks_tick()  # first: a stack's next PR starts in this same poll
-    queue = state.get('review_queue') or []
+    queue = state.setdefault('review_queue', [])
     _tidy()
-    running = sum(1 for t in state['tasks'].values() if review_of(t) and machine.running(t)) + len(_starting)
-    for item in [q for q in queue if q['id'] not in _starting][: max(0, review_slots() - running)]:
+    _requeue_lost(queue)
+    now = time.time()
+    ready = [q for q in queue if q['id'] not in _starting and (_entry(q['id']) or {}).get('retry_at', 0) <= now]
+    for item in ready[: max(0, review_slots() - _busy())]:
         e = _entry(item['id']) or _join(item)  # queued by a version without a run
         save()
         _starting.add(item['id'])
@@ -1064,19 +1095,31 @@ def _wrap_up(b: ReviewBatch) -> None:
 
 def start(item: ReviewQueued, e: ReviewEntry) -> None:
     """Open a queued review's chat, on its own thread (tick): GitHub and T3 take seconds each, so the state lock is
-    held only to read and record. It stays queued until recorded; a restarting agent leaves it for the next poll."""
+    held only to read and record. It stays queued until recorded; a restarting agent leaves it for the next poll, and
+    T3 or GitHub failing gets START_TRIES tries, START_AGAIN apart, doubling, before the review fails."""
     try:
         if t3.agent_up():
             _open_chat(item, e)
     except Exception as ex:
         with lock:
-            _unqueue(item)
-            log('review start failed:', item['id'], ex)
-            _finish(e, 'failed', f"Couldn't start: {str(ex)[:200]}")
-            COMP.event('failed', f'Could not review {item["id"]}', detail=str(ex)[:300], ok=False)
+            tries = e.get('tries', 0) + 1
+            passing = isinstance(ex, (StartFailedError, OSError)) or (isinstance(ex, GitHubError) and ex.status >= 500)
+            if passing and tries < START_TRIES:
+                e['tries'], e['retry_at'] = tries, time.time() + START_AGAIN * 2 ** (tries - 1)
+                log(f'review start failed (try {tries} of {START_TRIES}), trying again:', item['id'], ex)
+                save()
+            else:
+                _unqueue(item)
+                log('review start failed:', item['id'], ex)
+                _finish(e, 'failed', f"Couldn't start: {str(ex)[:200]}")
+                COMP.event('failed', f'Could not review {item["id"]}', detail=str(ex)[:300], ok=False)
     finally:
         with lock:
             _starting.discard(item['id'])
+
+
+class StartFailedError(RuntimeError):
+    """T3 didn't start a review's chat (it may be restarting): worth another try."""
 
 
 def _unqueue(item: ReviewQueued) -> None:
@@ -1125,7 +1168,7 @@ def _open_chat(item: ReviewQueued, e: ReviewEntry) -> None:
     k = f'{key(ch, tts)}:{folder}'  # several reviews share the batch thread
     tid, err = t3.start_thread(where_to['project'], title, message)
     if not tid:
-        raise GitHubError(0, f"T3 didn't start the chat: {err}")
+        raise StartFailedError(f"T3 didn't start the chat: {err}")
     origin = item['origin']
     how = (
         tasks.audit(origin.get('by') or chat.owner(origin['channel']), origin['via'], origin.get('approved_by'))
@@ -1161,6 +1204,7 @@ def _open_chat(item: ReviewQueued, e: ReviewEntry) -> None:
         )
         machine.begin_turn(t, 'system', 'thread')
         e.update({'task': k, 'title': f['title'], 'url': f['url'], 'rereview': rereview, 'began': time.time()})
+        e.pop('retry_at', None)
         e['state'] = REVIEW.to(e.get('state'), 'reviewing')
         _show()
     log('review started', pr_id, tid)
