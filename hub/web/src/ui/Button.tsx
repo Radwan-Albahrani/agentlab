@@ -46,8 +46,15 @@ const styles = stylex.create({
     outlineOffset: 2,
   },
   // a row of round actions under a name, as iOS draws a contact's Message and Call
-  // they wrap in a narrow card; on a phone they share the row
-  quick: { display: 'flex', flexWrap: { default: 'wrap', [media.phone]: 'nowrap' }, gap: space.sm, minWidth: 0 },
+  // they wrap in a narrow card; on a phone they share the row, on the smallest phones three to a row
+  quick: {
+    display: { default: 'flex', [media.tiny]: 'grid' },
+    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+    flexWrap: { default: 'wrap', [media.phone]: 'nowrap' },
+    gap: space.sm,
+    rowGap: { default: space.sm, [media.tiny]: space.lg },
+    minWidth: 0,
+  },
   quickItem: {
     flex: { default: '0 0 72px', [media.phone]: '1 1 0' },
     display: 'grid',

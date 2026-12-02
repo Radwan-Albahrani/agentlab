@@ -122,6 +122,7 @@ export const media = stylex.defineConsts({
   narrow: '@media (max-width: 760px)',
   table: '@media (max-width: 720px)',
   phone: '@media (max-width: 640px)',
+  tiny: '@media (max-width: 379.98px)',
   coarse: '@media (pointer: coarse)',
 });
 
