@@ -5,6 +5,7 @@ import { z } from 'zod';
 // team: shared with the members it lists; private: one person's own (admins see its counts, never its contents)
 export const BOARD_KINDS = ['team', 'private'] as const;
 export const BoardKind = z.enum(BOARD_KINDS);
+export type BoardKind = z.infer<typeof BoardKind>;
 
 // owner: members, settings, Linear, deleting; member: edits issues; viewer: reads and comments
 export const BOARD_ROLES = ['owner', 'member', 'viewer'] as const;
@@ -18,6 +19,37 @@ export function roleAtLeast(role: BoardRole | undefined, needed: BoardRole): boo
 // Every status of a board plays one of these roles; the pipeline moves issues by role, never by a status's name.
 export const STATUS_ROLES = ['backlog', 'ready', 'working', 'review', 'done', 'canceled'] as const;
 export const StatusRole = z.enum(STATUS_ROLES);
+export type StatusRole = z.infer<typeof StatusRole>;
+
+// A status's type, as Linear's workflow states have them; a role sits on a status of its type.
+export const STATUS_TYPES = ['backlog', 'unstarted', 'started', 'completed', 'canceled'] as const;
+export const StatusType = z.enum(STATUS_TYPES);
+export type StatusType = z.infer<typeof StatusType>;
+export const ROLE_TYPE: Record<StatusRole, StatusType> = {
+  backlog: 'backlog',
+  ready: 'unstarted',
+  working: 'started',
+  review: 'started',
+  done: 'completed',
+  canceled: 'canceled',
+};
+
+export const PRIORITIES = [0, 1, 2, 3, 4] as const; // Linear's: 0 none, 1 urgent, 2 high, 3 medium, 4 low
+// The estimate scales Linear offers (t-shirt sizes are kept as 1, 2, 3, 5, 8, as Linear does).
+export const ESTIMATES = {
+  off: [],
+  linear: [1, 2, 3, 4, 5],
+  fibonacci: [1, 2, 3, 5, 8],
+  exponential: [1, 2, 4, 8, 16],
+  tshirt: [1, 2, 3, 5, 8],
+} as const satisfies Record<string, readonly number[]>;
+export const EstimateScale = z.enum(Object.keys(ESTIMATES) as [keyof typeof ESTIMATES, ...(keyof typeof ESTIMATES)[]]);
+export type EstimateScale = z.infer<typeof EstimateScale>;
+
+// Kept on the issue that blocks, or that is the duplicate; shown both ways.
+export const RELATIONS = ['blocks', 'related', 'duplicate'] as const;
+export const Relation = z.enum(RELATIONS);
+export const REACTIONS = ['👍', '👎', '❤️', '🎉', '😄', '😕', '👀', '🚀'] as const;
 
 // The Docket MCP server's tools; a person turns them on per companion and for their agent's own chats. Merging,
 // archiving, deleting and stopping are never tools.
@@ -61,9 +93,39 @@ export function canMove(from: Stage, to: Stage): boolean {
   return (STAGES[from] as readonly string[]).includes(to);
 }
 
-// What a run asks its agent's owner before it goes on.
-export const ASKS = ['plan', 'merge', 'start', 'stop'] as const;
+// A run in one of these is still going (a stopped, failed or merged one is over).
+export const RUNNING: readonly Stage[] = [
+  'queued',
+  'planning',
+  'plan_ok',
+  'working',
+  'pr_open',
+  'reviewing',
+  'fixing',
+  'merge_ok',
+  'merging',
+  'blocked',
+];
+
+// The status role a stage puts its issue in (blocked, stopped and failed leave it where it is).
+export const ROLE_OF_STAGE: Partial<Record<Stage, StatusRole>> = {
+  queued: 'working',
+  planning: 'working',
+  plan_ok: 'working',
+  working: 'working',
+  pr_open: 'review',
+  reviewing: 'review',
+  fixing: 'review',
+  merge_ok: 'review',
+  merging: 'review',
+  merged: 'done',
+};
+
+// What a run asks its agent's owner before it goes on; question: a blocked run's question, answered in words.
+export const ASKS = ['plan', 'merge', 'start', 'stop', 'question'] as const;
 export const Ask = z.enum(ASKS);
+export type Ask = z.infer<typeof Ask>;
+export const UNDO_MS = 6000; // a merge's yes waits this long for an Undo
 
 export const AGENT_ID = /^[a-z][a-z0-9-]{0,30}$/;
 export const HANDLE = /^[a-z][a-z0-9_-]{1,29}$/;
@@ -84,6 +146,12 @@ export type Actor = z.infer<typeof Actor>;
 // Who an issue is for: a person, or a person's agent (optionally working it in a companion's role).
 export const Assignee = Actor;
 export type Assignee = Actor;
+
+// One string per actor, for keys and comparisons: person:<email>, agent:<id>, agent:<id>/<companion>.
+export function actorKey(actor: Actor): string {
+  if (actor.kind === 'person') return `person:${actor.email}`;
+  return actor.companion ? `agent:${actor.agent}/${actor.companion}` : `agent:${actor.agent}`;
+}
 
 const MENTION = /(?<![\w@/.])@([A-Za-z][\w.-]{0,40})/g;
 

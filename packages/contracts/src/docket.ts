@@ -1,0 +1,407 @@
+// Hub -> Docket service: what people see and do on Docket. The hub forwards /api/docket/* with the gate's proof; the
+// service finds the viewer itself and scopes every call to the boards they belong to (admins get counts only).
+import {
+  Actor,
+  Ask,
+  Assignee,
+  BoardKind,
+  BoardRole,
+  EstimateScale,
+  Relation,
+  Stage,
+  StatusRole,
+  StatusType,
+  Tool,
+} from '@agentlab/docket';
+import { z } from 'zod';
+import { JobView } from './jobs.ts';
+import { call } from './rpc.ts';
+
+const Id = z.string().min(1).max(100);
+const Ref = z.string().trim().min(1).max(100); // an issue's id or its identifier (ENG-12)
+const BoardRef = z.string().trim().min(1).max(100); // a board's id or its key (ENG)
+const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+export const BoardKey = z
+  .string()
+  .trim()
+  .regex(/^[A-Z][A-Z0-9]{0,9}$/, 'A key is 1 to 10 capital letters and digits, starting with a letter.');
+
+// --- what people see ---------------------------------------------------------------------------------------------
+
+export const Counts = z.object({
+  open: z.number().int(),
+  ready: z.number().int(),
+  working: z.number().int(),
+  review: z.number().int(),
+  waiting: z.number().int(), // issues whose run waits on its agent's owner
+});
+export type Counts = z.infer<typeof Counts>;
+
+export const BoardSummary = z.object({
+  id: Id,
+  key: z.string(),
+  name: z.string(),
+  kind: BoardKind,
+  role: BoardRole,
+  counts: Counts,
+  linear: z.boolean(),
+});
+
+// A board an admin is not on: how much is on it, never what (a private board is named by its person only).
+export const BoardCounts = z.object({ id: Id, kind: BoardKind, label: z.string(), counts: Counts });
+
+export const Status = z.object({
+  id: Id,
+  name: z.string(),
+  type: StatusType,
+  color: Color,
+  position: z.number(),
+  role: StatusRole.nullable(),
+  linear: z.string(), // the Linear state it follows ('' : by type)
+});
+export type Status = z.infer<typeof Status>;
+export const StatusInput = Status.partial({ id: true, position: true, linear: true, role: true }).extend({
+  color: Color.default('#bec2c8'),
+});
+
+export const Label = z.object({ name: z.string().min(1).max(60), color: Color });
+export const Project = z.object({ id: Id, name: z.string().min(1).max(80), repo: z.string().max(200) });
+export const View = z.object({
+  id: Id,
+  name: z.string().min(1).max(40),
+  shared: z.boolean(), // the board's members see it; else only its maker
+  filters: z.record(z.string(), z.unknown()).default({}),
+  group: z.string().max(40).default(''),
+  sort: z.string().max(40).default(''),
+  layout: z.enum(['board', 'list']).default('board'),
+});
+
+export const Pipeline = z.object({
+  on: z.boolean(),
+  start: z.enum(['auto', 'ask']), // ask: each start waits for the agent owner's Start
+  plans: z.enum(['always', 'risky', 'never']),
+  merge: z.enum(['ask', 'low_risk', 'never']),
+  rounds: z.number().int().min(0).max(10),
+  wip: z.number().int().min(1).max(10), // runs at once per agent on this board
+  repo: z.string().max(200), // the default repository ('' : each issue's project says)
+});
+export type Pipeline = z.infer<typeof Pipeline>;
+
+export const LinearState = z.object({
+  state: z.enum(['off', 'setup', 'ok', 'error']),
+  team: z.string(),
+  label: z.string(),
+  comments: z.boolean(),
+  note: z.string(),
+  at: z.number(), // the last sync
+  teams: z.array(z.object({ id: z.string(), key: z.string(), name: z.string() })),
+});
+
+export const Person = z.object({ email: z.string(), handle: z.string(), name: z.string() });
+export const Member = Person.extend({ role: BoardRole });
+export const Grant = z.object({ agent: z.string(), owner: z.string(), level: z.enum(['read', 'work']) });
+
+// Whom an issue can be assigned to on this board: its members and their agents (each in its companions' roles).
+export const Assignable = z.object({
+  assignee: Assignee,
+  name: z.string(),
+  handle: z.string(),
+});
+
+export const Companion = z.object({
+  agent: z.string(),
+  handle: z.string(),
+  name: z.string(),
+  tools: z.array(Tool),
+  bot: z.string(),
+});
+
+export const AskView = z.object({
+  kind: Ask,
+  text: z.string(),
+  at: z.number(),
+  to: z.string(), // the agent owner it waits on
+  mergeAt: z.number(), // > now while a merge's yes can still be undone
+});
+
+export const IssueCard = z.object({
+  id: Id,
+  board: Id,
+  identifier: z.string(),
+  number: z.number().int(),
+  title: z.string(),
+  status: Id,
+  position: z.number(),
+  priority: z.number().int().min(0).max(4),
+  labels: z.array(z.string()),
+  project: z.string(), // a project id ('' : none)
+  assignee: Assignee.nullable(),
+  assigneeName: z.string(),
+  estimate: z.number().nullable(),
+  due: z.string(),
+  parent: z.string(),
+  children: z.tuple([z.number().int(), z.number().int()]), // [done, all]
+  comments: z.number().int(),
+  blocked: z.boolean(), // an open issue blocks it
+  creator: Actor,
+  stage: Stage.nullable(),
+  ask: AskView.nullable(),
+  pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).nullable(),
+  note: z.string(), // where its run stands, in a line
+  waitsOn: z.enum(['', 'you', 'someone', 'stuck']),
+  linear: z.object({ key: z.string(), url: z.string(), synced: z.enum(['', 'ok', 'pending', 'error']) }),
+  archived: z.boolean(),
+  created: z.number(),
+  updated: z.number(),
+  entered: z.number(), // when it came into its status
+});
+export type IssueCard = z.infer<typeof IssueCard>;
+
+export const Board = z.object({
+  board: z.object({
+    id: Id,
+    key: z.string(),
+    name: z.string(),
+    kind: BoardKind,
+    description: z.string(),
+    role: BoardRole,
+    estimates: EstimateScale,
+    pipeline: Pipeline,
+    linear: LinearState,
+  }),
+  statuses: z.array(Status.extend({ count: z.number().int() })),
+  labels: z.array(Label),
+  projects: z.array(Project),
+  views: z.array(View),
+  members: z.array(Member),
+  invites: z.array(z.object({ email: z.string(), by: z.string(), at: z.number() })),
+  grants: z.array(Grant),
+  assignable: z.array(Assignable),
+  companions: z.array(Companion), // the viewer's own, the ones their @mentions reach
+  issues: z.array(IssueCard),
+  scale: z.array(z.number()),
+  reactions: z.array(z.string()),
+});
+export type Board = z.infer<typeof Board>;
+
+export const CommentAuthor = z.union([
+  Actor,
+  z.object({ kind: z.literal('linear'), id: z.string(), name: z.string() }),
+]);
+export const CommentView = z.object({
+  id: Id,
+  parent: z.string(),
+  body: z.string(),
+  author: CommentAuthor,
+  authorName: z.string(),
+  created: z.number(),
+  edited: z.number(),
+  deleted: z.boolean(),
+  reactions: z.array(z.object({ emoji: z.string(), people: z.array(z.string()) })),
+  mentions: z.array(z.string()),
+  linear: z.boolean(), // Linear has it
+});
+
+export const HistoryEntry = z.object({
+  at: z.number(),
+  kind: z.string(),
+  by: z.string(),
+  from: z.string(),
+  to: z.string(),
+  detail: z.string(),
+});
+
+export const MentionRun = z.object({
+  id: Id,
+  agent: z.string(),
+  companion: z.string(),
+  comment: z.string(),
+  state: z.enum(['queued', 'started', 'answered', 'failed']),
+  thread: z.string(),
+  reason: z.string(),
+  asked: z.number(),
+  ended: z.number(),
+});
+
+export const Issue = z.object({
+  issue: IssueCard.extend({ body: z.string(), subscribed: z.boolean() }),
+  comments: z.array(CommentView),
+  history: z.array(HistoryEntry),
+  relations: z.array(
+    z.object({
+      id: Id,
+      type: z.enum(['blocks', 'blocked_by', 'related', 'duplicate', 'duplicated_by']),
+      issue: z.string(),
+    }),
+  ),
+  children: z.array(Id),
+  mentions: z.array(MentionRun),
+  jobs: z.array(JobView), // the calls to agents about it, live: waiting, retrying ("not reachable"), failed
+});
+export type Issue = z.infer<typeof Issue>;
+
+export const Notice = z.object({
+  id: z.number().int(),
+  issue: z.string(), // identifier
+  board: z.string(),
+  kind: z.enum(['mention', 'reply', 'assigned', 'ask', 'invite']),
+  by: z.string(),
+  comment: z.string(),
+  at: z.number(),
+  read: z.boolean(),
+});
+
+// --- what people do ----------------------------------------------------------------------------------------------
+
+export const Acted = z.object({ message: z.string(), issue: IssueCard.nullable() });
+export type Acted = z.infer<typeof Acted>;
+
+const IssueFields = z.object({
+  title: z.string().max(300),
+  body: z.string().max(50_000),
+  priority: z.number().int().min(0).max(4),
+  labels: z.array(z.string().max(60)).max(30),
+  assignee: Assignee.nullable(),
+  estimate: z.number().nullable(),
+  due: z.union([Day, z.literal('')]),
+  parent: z.string().max(100), // an issue ('' : none)
+  project: z.string().max(100), // a project id ('' : none)
+});
+
+const act = <I extends z.ZodType>(path: string, input: I) =>
+  call({ method: 'POST', path: `/api/docket/${path}`, input, output: Acted });
+
+export const docket = {
+  boards: call({
+    method: 'GET',
+    path: '/api/docket/boards',
+    input: z.object({}),
+    output: z.object({ boards: z.array(BoardSummary), others: z.array(BoardCounts), me: Person }),
+  }),
+  board: call({ method: 'GET', path: '/api/docket/board', input: z.object({ board: BoardRef }), output: Board }),
+  issue: call({ method: 'GET', path: '/api/docket/issue', input: z.object({ ref: Ref }), output: Issue }),
+  inbox: call({
+    method: 'GET',
+    path: '/api/docket/inbox',
+    input: z.object({}),
+    output: z.object({ unread: z.number().int(), items: z.array(Notice) }),
+  }),
+  // Home's Needs-you rows: numbers and the newest time only
+  needs: call({
+    method: 'GET',
+    path: '/api/docket/needs',
+    input: z.object({}),
+    output: z.object({
+      waiting: z.number().int(),
+      unread: z.number().int(),
+      unreadAt: z.number().nullable(),
+      failed: z.number().int(),
+    }),
+  }),
+  // the MCP tools, and the sets the viewer's agents and companions have (each agent sends its own)
+  tools: call({
+    method: 'GET',
+    path: '/api/docket/tools',
+    input: z.object({}),
+    output: z.object({
+      tools: z.array(z.object({ name: Tool, title: z.string(), description: z.string(), writes: z.boolean() })),
+      agents: z.array(z.object({ agent: z.string(), own: z.array(Tool), linked: z.boolean() })),
+      companions: z.array(Companion),
+    }),
+  }),
+
+  createBoard: act(
+    'create-board',
+    z.object({ key: BoardKey, name: z.string().trim().min(1).max(60), kind: BoardKind.default('team') }),
+  ),
+  editBoard: act(
+    'edit-board',
+    z.object({
+      board: BoardRef,
+      key: BoardKey.optional(),
+      name: z.string().trim().min(1).max(60).optional(),
+      description: z.string().max(2000).optional(),
+      estimates: EstimateScale.optional(),
+    }),
+  ),
+  archiveBoard: act('archive-board', z.object({ board: BoardRef })),
+  setMember: act('set-member', z.object({ board: BoardRef, email: z.string(), role: BoardRole })),
+  removeMember: act('remove-member', z.object({ board: BoardRef, email: z.string() })),
+  answerInvite: act(
+    'answer-invite',
+    z.object({ board: BoardRef, email: z.string(), accept: z.boolean(), role: BoardRole.default('member') }),
+  ),
+  setGrant: act('set-grant', z.object({ board: BoardRef, agent: z.string(), level: z.enum(['none', 'read', 'work']) })),
+  setStatuses: act('set-statuses', z.object({ board: BoardRef, statuses: z.array(StatusInput).min(6).max(40) })),
+  setLabels: act('set-labels', z.object({ board: BoardRef, labels: z.array(Label).max(200) })),
+  setProjects: act(
+    'set-projects',
+    z.object({ board: BoardRef, projects: z.array(Project.partial({ id: true })).max(100) }),
+  ),
+  saveView: act('save-view', z.object({ board: BoardRef, view: View.partial({ id: true, shared: true }) })),
+  deleteView: act('delete-view', z.object({ board: BoardRef, view: Id })),
+  setPipeline: act('set-pipeline', z.object({ board: BoardRef, pipeline: Pipeline.partial() })),
+  setHandle: act('set-handle', z.object({ handle: z.string(), name: z.string().max(60).optional() })),
+
+  linearKey: act('linear-key', z.object({ board: BoardRef, key: z.string().trim().max(200) })), // '' removes it
+  linearSettings: act(
+    'linear-settings',
+    z.object({
+      board: BoardRef,
+      on: z.boolean(),
+      team: z.string().max(60).default(''),
+      label: z.string().max(60).default(''),
+      comments: z.boolean().default(true),
+    }),
+  ),
+  linearStates: act('linear-states', z.object({ board: BoardRef })), // statuses follow the team's workflow
+
+  createIssue: act(
+    'create-issue',
+    IssueFields.partial().extend({
+      board: BoardRef,
+      title: z.string().max(300),
+      status: Id.optional(),
+      linear: z.boolean().default(false), // also make it in Linear
+    }),
+  ),
+  editIssue: act('edit-issue', IssueFields.partial().extend({ issue: Ref })),
+  moveIssue: act('move-issue', z.object({ issue: Ref, status: Id, before: Ref.optional() })),
+  bulk: act(
+    'bulk',
+    z.object({
+      issues: z.array(Ref).min(1).max(500),
+      values: IssueFields.pick({ priority: true, assignee: true, estimate: true, due: true, project: true })
+        .partial()
+        .extend({
+          status: Id.optional(),
+          addLabels: z.array(z.string().max(60)).optional(),
+          removeLabels: z.array(z.string().max(60)).optional(),
+          archive: z.literal(true).optional(),
+        }),
+    }),
+  ),
+  relate: act('relate', z.object({ issue: Ref, type: z.union([Relation, z.literal('blocked_by')]), to: Ref })),
+  unrelate: act('unrelate', z.object({ issue: Ref, relation: Id })),
+  archiveIssue: act('archive-issue', z.object({ issue: Ref })),
+  subscribe: act('subscribe', z.object({ issue: Ref, on: z.boolean() })),
+
+  comment: act(
+    'comment',
+    z.object({ issue: Ref, body: z.string().max(20_000), parent: Id.optional(), id: Id.optional() }),
+  ),
+  editComment: act('edit-comment', z.object({ comment: Id, body: z.string().max(20_000) })),
+  deleteComment: act('delete-comment', z.object({ comment: Id })),
+  react: act('react', z.object({ comment: Id, emoji: z.string().min(1).max(16) })),
+
+  // the run, for its agent's owner
+  start: act('start', z.object({ issue: Ref })),
+  stop: act('stop', z.object({ issue: Ref })),
+  decide: act('decide', z.object({ issue: Ref, yes: z.boolean(), text: z.string().max(2000).default('') })),
+  undo: act('undo', z.object({ issue: Ref })),
+
+  readInbox: act('read-inbox', z.object({ issue: Ref.optional() })),
+  retryJob: act('retry-job', z.object({ issue: Ref, job: Id })),
+} as const;

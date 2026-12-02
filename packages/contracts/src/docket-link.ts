@@ -7,6 +7,7 @@ import { call, Done } from './rpc.ts';
 
 export const LINK_PATH = '/api/docket/link';
 export const KEY_HEADER = 'x-docket-key'; // ~/.config/agent/docket-link-key, compared in constant time
+export const REFUSED = 4401; // the close code an agent answers a wrong key with: the service stops dialling it
 
 const Handle = z.string().regex(/^[a-z][a-z0-9_-]{1,29}$/);
 const Id = z.string().min(1).max(100);
@@ -81,7 +82,8 @@ export const toAgent = {
     path: 'run-mention',
     input: z.object({
       mentionId: Id,
-      companion: Handle,
+      companion: Handle.optional(), // none: the agent itself answers, with its own chats' tools
+      root: Id.optional(), // the thread's first comment: a run with the same root and companion goes on in its chat
       issue: IssueBrief,
       comment: z.object({ id: Id, body: z.string(), by: Actor, byName: z.string() }),
     }),
@@ -108,7 +110,8 @@ export const toAgent = {
   decide: call({
     method: 'POST',
     path: 'decide',
-    input: z.object({ runId: Id, ask: Ask, yes: z.boolean(), by: z.string() }),
+    // text: the owner's words (a changed plan, the answer to a question)
+    input: z.object({ runId: Id, ask: Ask, yes: z.boolean(), by: z.string(), text: z.string().max(2000).optional() }),
     output: Done,
   }),
   stopRun: call({ method: 'POST', path: 'stop-run', input: z.object({ runId: Id, by: z.string() }), output: Done }),
