@@ -3,9 +3,10 @@
 import re
 import time
 from collections.abc import Callable
-from typing import Literal
 
-from . import cases, chat, jobs, ledger, limits, machine, polls, posts, projects, prompts, t3
+from policy import NoticeKind
+
+from . import cases, chat, jobs, ledger, limits, machine, notices, polls, posts, projects, prompts, t3
 from .config import (
     AGENT,
     AGENT_DOWN_LIMIT,
@@ -79,12 +80,13 @@ def start(
     text: str,
     elsewhere: tuple[str, list[ThreadMessage]] | None = None,
     guest: str | None = None,
-    approved: str | Literal[False] = False,
+    approved: str | bool = False,
     via: str | None = None,
 ) -> None:
     """elsewhere: (where, messages) of a conversation the bot can't post in; guest: who asked, if not the owner;
-    approved: the ts of the owner's approval card for the guest's ask (requests channel): the thread is mirrored
-    under it, and follow-ups that leave the ask come back to the owner; via: how it came, for the audit."""
+    approved: the owner approved the guest's ask (requests channel); the ts of that approval card when the thread is
+    mirrored under it (it is in the case's app), and follow-ups that leave the ask come back to the owner; via: how it
+    came, for the audit."""
     fresh = not elsewhere and thread_ts == trigger_ts
     chat.react(channel, trigger_ts, 'eyes')
     folder = f'{channel}-{thread_ts.replace(".", "")}'
@@ -160,7 +162,8 @@ def start(
         before = [m for m in msgs if float(m['ts']) < float(trigger_ts) and m not in lead] if threaded else []
         trigger = next((m for m in msgs if m['ts'] == trigger_ts), None)
         where_from = f'in {elsewhere[0]}' if elsewhere else how['via']
-        cases.open_case(task, ask, where_from, approved or None, before, trigger['files'] if trigger else ())
+        card = approved if isinstance(approved, str) else None
+        cases.open_case(task, ask, where_from, card, before, trigger['files'] if trigger else ())
     save()
     log('started', k, tid, 'for', guest or 'owner')
     COMP.event('started', title, task=k, detail=f'task from {asker} in ' + (f'#{chan}' if chan else 'a DM'))
@@ -467,12 +470,17 @@ def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered
             else f'\n_Nothing was sent to {cases.who(task)} this turn. Reply here to tell {NAME} what to send._'
         )
         cases.note(task, f'**{NAME} → you:**\n{_clip(md, 2900)}{nothing}', f'{NAME} to you about {cases.who(task)}')
+        at = cases.owner_place(task)
     else:
         r = review_of(task)
         if r:  # reviews of a batch share its thread
             md = f':mag: **[{r["id"]}]({r["url"]})**\n{md}'
         _close_line(task, f'{outcome} ↓')
-        chat.post(*answer_place(task), first_sentence(no_emoji(md), 300) or 'Reply', md=md, note=note)
+        at = answer_place(task)
+        chat.post(*at, first_sentence(no_emoji(md), 300) or 'Reply', md=md, note=note)
+    asked = outcome in ('asked you', 'needs approval')
+    kind: NoticeKind = 'question' if asked else 'failed' if outcome == 'failed' else 'finished'
+    notices.point(kind, task, at, f'{NAME}: {first_sentence(task.get("title") or "your task", 80)} · {outcome}')
     ledger.add(
         task,
         'final',
@@ -480,7 +488,7 @@ def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered
         to=dest,
         label='you' if dest == 'case' else '',
         text=_clip(md, 2900),
-        question=outcome in ('asked you', 'needs approval'),
+        question=asked,
     )
 
 

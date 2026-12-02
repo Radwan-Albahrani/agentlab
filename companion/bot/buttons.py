@@ -47,8 +47,8 @@ def update_card(task: Task, it: Item, card: str, text: str, line: str) -> bool:
     if chat.update(it['card']['ch'], card, text, md=it['md'], note=line):
         return True
     log('could not update the card', key_of(task), it['id'], chat.last_error() or '')
-    chat.note_only(
-        *cases.owner_place(task),
-        f":warning: Couldn't update the card above, so its buttons are still there. {line}"[:300],
-    )
+    at: tuple[str, str | None] = cases.owner_place(task)
+    if it['card']['ch'] != at[0]:  # the card went to another app (notices.place): the warning goes beside it
+        at = (it['card']['ch'], None)
+    chat.note_only(*at, f":warning: Couldn't update the card above, so its buttons are still there. {line}"[:300])
     return False

@@ -3,7 +3,7 @@ owner unless they go to the task's own channel or review is off. Each preview ca
 
 from datetime import datetime
 
-from . import attachments, buttons, cases, chat, ledger, machine, polls
+from . import attachments, buttons, cases, chat, ledger, machine, notices, polls
 from .config import COMP, NAME, log
 from .shapes import Item, Json, PollSpec, Post, Task
 from .state import key_of
@@ -165,7 +165,7 @@ def offer(task: Task, it: Item) -> None:
         md += f'\n:no_entry: Held back: {held}'
     if machine.party(task)['kind'] != 'owner':
         md += f'\n\nAsked by **{chat.name(machine.party(task)["user"])}**'
-    at, at_thread = cases.owner_place(task)
+    at, at_thread = notices.place('approval', task)
     edit = bool(post.get('edit'))
     card = chat.post(
         at,
@@ -253,7 +253,9 @@ def send(task: Task, it: Item) -> None:
     line = f':white_check_mark: {what} {sent}' + (f' · [open]({link})' if link else '')
     if post.get('poll'):
         line += f' · closes {say(post["poll"]["closes"], "day")}'
-        dm, dm_thread = (chat.dm_owner(task['channel']), None) if in_channel(task) else cases.owner_place(task)
+        dm, dm_thread = (
+            notices.place('finished', where=task['channel']) if in_channel(task) else notices.place('finished', task)
+        )
         chat.post(  # the close button: the owner's only
             dm,
             dm_thread,

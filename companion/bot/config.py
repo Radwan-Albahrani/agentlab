@@ -223,6 +223,11 @@ def paused() -> list[str]:
     return COMP.config()['paused']
 
 
+def notice_prefs() -> dict[str, str]:
+    """{notice kind: destination} as the owner set them on the hub, unchecked (notices.py checks them with policy)."""
+    return COMP.config()['notices']
+
+
 def dry_run() -> bool:
     """Dry-run mode (stored as 'owner'): the owner plays the colleague and nothing goes to anyone else."""
     return mode() == 'owner'

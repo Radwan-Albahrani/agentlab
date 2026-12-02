@@ -221,6 +221,11 @@ def paired(app: str) -> bool:
     return bool(fn()) if fn else True
 
 
+def reachable(app: str) -> bool:
+    """Can a message reach the owner on this app now: it runs here, isn't paused, is connected and paired?"""
+    return app in _transports and app not in PAUSED and connected(app) and paired(app)
+
+
 def connection_error(app: str) -> str:
     """Why an app's connection is down, as its transport last saw it ('' when it doesn't say)."""
     fn = getattr(_on(app=app), 'connection_error', None)

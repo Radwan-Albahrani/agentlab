@@ -4,7 +4,7 @@ An approved ask runs as the colleague's task in its thread (a pull request link:
 is told so. The card is the ask's case (see cases.py): while it is pending the owner's replies under it go to the
 colleague; once taken on they are the owner talking to the companion, privately."""
 
-from . import buttons, chat, jobs, machine, requests, reviews, tasks
+from . import buttons, chat, jobs, machine, notices, requests, reviews, tasks
 from .config import COMP, dry_run, is_owner, log
 from .fsm import ASK
 from .shapes import Ask, Button, Message
@@ -51,8 +51,9 @@ def ask(msg: Message) -> None:
     text = chat.ask(msg['raw_text']).strip()
     who, owner = chat.name(user), chat.name(chat.owner(ch))
     link = chat.permalink(ch, ts)
+    dm, _ = notices.place('approval', where=ch)
     card, _ = chat.start_thread(
-        chat.dm_owner(ch),
+        dm,
         f'📥 {who}',
         f'{who} asked: {first_sentence(text, 120)}',
         md=f':inbox_tray: **{who}** asked in {chat.channel_ref(ch)}'
@@ -63,7 +64,7 @@ def ask(msg: Message) -> None:
     if not card:
         chat.post(ch, ts, 'Not sent', md=f":warning: I couldn't pass this on to {owner}. Try again later.")
         return
-    a: Ask = {'ch': ch, 'ts': ts, 'user': user, 'name': who, 'text': text, 'card': card}
+    a: Ask = {'ch': ch, 'ts': ts, 'user': user, 'name': who, 'text': text, 'card': card, 'dm': dm}
     a['status'] = ASK.first('pending')
     with lock:
         asks()[key(ch, ts)] = a
@@ -75,6 +76,11 @@ def ask(msg: Message) -> None:
     COMP.event('noticed', f'{who} asked: {first_sentence(text, 80)}', detail='waiting for your approval')
 
 
+def _dm(a: Ask) -> str:
+    """The owner's DM its card is in (an ask recorded before cards could move: the requests channel's app)."""
+    return a.get('dm') or notices.dm(a['ch'])
+
+
 def _show(a: Ask) -> None:
     """The owner's card: the ask with Approve / Decline while pending, its outcome after."""
     head = f':inbox_tray: **{a["name"]}** asked in {chat.channel_ref(a["ch"])}\n' + quote(a['text'])
@@ -82,7 +88,7 @@ def _show(a: Ask) -> None:
     if ASK.is_(a.get('status'), 'pending'):
         note = 'Reply in this thread to message them.'
         buttons: list[Button] = [('inbox_approve', 'Approve', k, 'primary'), ('inbox_decline', 'Decline', k, 'danger')]
-        chat.update(chat.dm_owner(a['ch']), a['card'], f'{a["name"]} asked', md=head, note=note, buttons=buttons)
+        chat.update(_dm(a), a['card'], f'{a["name"]} asked', md=head, note=note, buttons=buttons)
     else:
         note = {
             'approved': ':white_check_mark: Approved: working on it in their thread',
@@ -93,7 +99,7 @@ def _show(a: Ask) -> None:
             if ASK.is_(a.get('status'), 'approved')
             else ''
         )
-        chat.update(chat.dm_owner(a['ch']), a['card'], f'{a["name"]} asked', md=head, note=note + tail)
+        chat.update(_dm(a), a['card'], f'{a["name"]} asked', md=head, note=note + tail)
 
 
 def _added(a: Ask, text: str) -> None:
@@ -106,7 +112,7 @@ def _added(a: Ask, text: str) -> None:
         _show(a)
         save()
     chat.post(
-        chat.dm_owner(a['ch']),
+        _dm(a),
         a['card'],
         f'{a["name"]} added: {more[:100]}',
         md=f'**{a["name"]}** added:\n' + quote(more),
@@ -132,14 +138,14 @@ def decide(k: str, approve: bool) -> None:
     if not reviews.from_slack(
         a['ch'], a['ts'], a['ts'], a['text'], by=a['user'], any_words=True, approved_by=chat.owner(a['ch']), via=via
     ):
-        tasks.start(a['ch'], a['ts'], a['ts'], a['text'], guest=a['user'], approved=a['card'], via=via)
+        # its card holds the case's copy, unless the card went to another app than the case's (notices.place)
+        card = a['card'] if _dm(a) == notices.dm(a['ch']) else True
+        tasks.start(a['ch'], a['ts'], a['ts'], a['text'], guest=a['user'], approved=card, via=via)
 
 
 def card_of(channel: str, thread_ts: str) -> Ask | None:
     """The ask whose card is this message in the owner's DM, or None."""
-    if channel != chat.dm_owner(channel):
-        return None
-    return next((a for a in asks().values() if a['card'] == thread_ts), None)
+    return next((a for a in asks().values() if a['card'] == thread_ts and _dm(a) == channel), None)
 
 
 def relay(a: Ask, text: str, ts: str) -> None:
@@ -151,7 +157,7 @@ def relay(a: Ask, text: str, ts: str) -> None:
         f'{chat.name(chat.owner(a["ch"]))}: {said[:100]}',
         md=f'**{chat.name(chat.owner(a["ch"]))}:** {said}',
     ):
-        chat.react(chat.dm_owner(a['ch']), ts, 'white_check_mark')
+        chat.react(_dm(a), ts, 'white_check_mark')
 
 
 chat.on_action('inbox_approve', buttons.owner_only(lambda a: decide(a['value'], True)))

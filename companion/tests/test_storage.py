@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 
 import companion
 from bot import config, ledger, machine, projects, prompts, publish, state
-from companion import Companion, engine_for
-from tables import ChannelRow, ChannelSetting, ConfigBase, Decision, Event, Item, Pull, Stored, TaskCard
+from companion import Companion, engine_for, no_config
+from tables import ChannelRow, ChannelSetting, ConfigBase, Decision, Event, Item, NoticePref, Pull, Stored, TaskCard
 
 
 def test_save_writes_only_the_task_that_changed():
@@ -437,16 +437,23 @@ def test_an_older_database_gains_the_channels_table_and_keeps_its_rows(tmp_path)
 def test_the_hubs_config_reads_as_defaults_until_the_hub_writes_it(tmp_path, monkeypatch):
     comp = Companion('x', 'agent', str(tmp_path))
     monkeypatch.setattr(companion, 'CONFIG_EVERY', 0)  # read the file every time
-    assert comp.config() == {'home': '', 'paused': []}  # no config.db: an older hub
+    assert comp.config() == {'home': '', 'paused': [], 'notices': {}}  # no config.db: an older hub
     engine = create_engine(f'sqlite:///{tmp_path}/config.db')
     with engine.begin() as con:
         con.exec_driver_sql('create table unrelated (x)')
-    assert comp.config() == {'home': '', 'paused': []}  # no channel_settings table yet
+    assert comp.config() == no_config()  # none of its tables yet
     ConfigBase.metadata.create_all(engine)
     with Session(engine) as s, s.begin():
         s.add(ChannelSetting(app='telegram', home=True, updated=1.0, by='owner@example.com'))
         s.add(ChannelSetting(app='slack', paused=True, updated=1.0, by='owner@example.com'))
-    assert comp.config() == {'home': 'telegram', 'paused': ['slack']}
+        s.add(NoticePref(kind='approval', dest='telegram', updated=1.0, by='owner@example.com'))
+    full = {'home': 'telegram', 'paused': ['slack'], 'notices': {'approval': 'telegram'}}
+    assert comp.config() == full
+    for table, default in (('notice_prefs', {'notices': {}}), ('channel_settings', {'home': '', 'paused': []})):
+        with engine.begin() as con:  # an older hub's file, one table short each time
+            con.exec_driver_sql(f'drop table {table}')
+        full |= default
+        assert comp.config() == full
     engine.dispose()
     assert not os.path.exists(f'{tmp_path}/config.db-wal')  # read-only: the bot never writes it
 

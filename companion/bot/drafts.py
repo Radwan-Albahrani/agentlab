@@ -7,7 +7,7 @@ import re
 import time
 from collections.abc import Iterable
 
-from . import buttons, chat, projects, prompts, t3
+from . import buttons, chat, notices, projects, prompts, t3
 from .config import AGENT_FILES, COMP, FILES, NAME, OWNER, log, publish_channel
 from .fsm import DRAFT
 from .shapes import Button, Draft, Json, Posted
@@ -142,7 +142,8 @@ def tick() -> None:
         if st and rev <= st['revision']:
             rev = st['revision'] + 1
         text_md, images = _files(d, meta)
-        dm = chat.dm_owner(publish_channel() or None)  # in the app it posts to
+        # a draft's thread stays where it began; a new one goes where approvals go, from the app it posts to
+        dm = st['dm'] if st else notices.place('approval', where=publish_channel() or None)[0]
         if problem := _too_big(images):
             if _refused.get(key) != mtime:
                 _refused[key] = mtime

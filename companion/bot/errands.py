@@ -6,7 +6,7 @@ credentials) serve every task with a colleague, on any chat app, through chat.""
 
 from typing import Any
 
-from . import attachments, buttons, cases, chat, gate, jobs, ledger, machine, projects, prompts, t3, tasks
+from . import attachments, buttons, cases, chat, gate, jobs, ledger, machine, notices, projects, prompts, t3, tasks
 from .config import COMP, NAME, dry_run, log, owner_in
 from .shapes import Button, Item, Json, Outcome, Request, Route, Task
 from .state import key, key_of, new_task, save
@@ -161,7 +161,7 @@ def ask_approval(task: Task, it: Item, box: str | None = None) -> None:
         + (f'\n\n**Then reply to {who}:**\n' + quote(it['reply']) if it.get('reply') else '')
         + (f"\n\n[Open {who}'s thread]({link})" if link else '')
     )
-    ch, tts = cases.owner_place(task)
+    ch, tts = notices.place('approval', task)
     ts = _card(
         ch,
         tts,
@@ -389,7 +389,7 @@ def ask_credential(task: Task, raw: Json) -> None:
         + f'Username: `{c["username"]}`\nPassword: hidden'
         + (f'\n_{c["note"]}_' if c['note'] else '')
     )
-    ch, tts = cases.owner_place(task)
+    ch, tts = notices.place('approval', task)
     ts = _card(
         ch,
         tts,

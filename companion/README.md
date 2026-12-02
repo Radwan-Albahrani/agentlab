@@ -93,7 +93,8 @@ the launcher:
   stopped), `heartbeat`, `version` (the checkout's commit), `error` and `waiting`.
 
 `tables.py` is the contract with the hub (database tables, heartbeat, settings, asks; `settings_rule.py` checks each
-setting) and `companion.py` the bot's side of it. Any bot that writes that
+setting; `policy.py` decides where a notice to the owner goes, and the hub runs a copy of it) and `companion.py` the
+bot's side of it. Any bot that writes that
 folder shows up on the hub.
 
 ### Environment
@@ -232,7 +233,7 @@ Where things are:
 | Buttons | `chat.on_action('<id>', handler)` next to the feature (e.g. the end of `bot/errands.py`) |
 | Settings the owner sees on the hub | `SCHEMA` in `bot/config.py`, read with `COMP.setting('<key>')` |
 | Each chat app's connection as the hub shows it (needs setup, pairing, connecting, live, down) | the `channels` table, written by `publish._channels` through `bot/fsm.py` `CHANNEL` |
-| Where a message to the owner goes when no conversation says (work from the hub, the hub's "Send me a test") | `bot/notices.py` |
+| Where a notice to the owner goes (an approval card, a question, a turn's end, a review batch; answers always stay where they were asked), and the owner's DM when no conversation says (work from the hub, the hub's "Send me a test") | `bot/notices.py`, asking `policy.py` with what the owner set on the hub (`config.db` `notice_prefs`; none set: where the work started) |
 | What the owner sets on the hub (the home app, paused apps) | `config.db`, written by the hub only, read through `COMP.config()`; `chat.home()`, `chat.PAUSED` (read at start: pausing restarts it; a paused app is not served and `chat` refuses every send to it) |
 | Pull request review and QA | `bot/reviews.py` (Slack and hub side), `reviewer/` (GitHub side, the review brief in `reviewer/prompt.py`) |
 | The poll loop (anything periodic) | `bot/main.py` |

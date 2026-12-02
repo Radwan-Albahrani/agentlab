@@ -389,6 +389,7 @@ class Ask(TypedDict, total=False):
     name: str
     text: str
     card: str
+    dm: str  # the owner's DM the card is in (an older ask has none: the requests channel's app, inbox._dm)
     status: AskState
     ack: str | None
 

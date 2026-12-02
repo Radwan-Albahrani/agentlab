@@ -18,6 +18,7 @@ companion.db  SQLite (WAL); bot writes, hub reads only; never trimmed. Its table
 config.db             SQLite (rollback journal, not WAL: the bot opens it read-only); hub writes
                       (hub/store/companion_config.py), bot reads only (Companion.config). Its tables are ConfigBase's:
   channel_settings(app, home, paused, updated, by)   what the owner set per chat app; one home at most
+  notice_prefs(kind, dest, updated, by)   where each kind of notice to the owner goes (policy.py)
 heartbeat.json        Heartbeat: written every few seconds (its mtime is the container's healthcheck)
 settings-schema.json  [Field]: the settings the hub renders. people: a list of user ids; links: [{"github": login,
                       "slack": user id}]. All ids (channels, people) are strings in the chat app's own format (Slack
@@ -451,11 +452,23 @@ class ChannelSetting(ConfigBase):
     by: Mapped[str] = mapped_column(Text, default='')  # who set it on the hub
 
 
+class NoticePref(ConfigBase):
+    """Where one kind of notice to the owner goes (policy.py; no row: where the work started)."""
+
+    __tablename__ = 'notice_prefs'
+
+    kind: Mapped[str] = mapped_column(Text, primary_key=True)  # policy.NoticeKind
+    dest: Mapped[str] = mapped_column(Text)  # 'origin', 'home' or an app id
+    updated: Mapped[float] = mapped_column(Float)
+    by: Mapped[str] = mapped_column(Text, default='')
+
+
 class ConfigSnapshot(TypedDict):
     """config.db as the bot reads it (Companion.config); a missing file or table reads as these defaults."""
 
     home: str  # the app the owner made home ('': none set, so its first app)
     paused: list[str]  # the apps the owner turned off
+    notices: dict[str, str]  # {notice kind: destination} as stored; policy.prefs checks them
 
 
 class Choice(TypedDict):

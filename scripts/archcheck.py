@@ -484,6 +484,7 @@ RULES: tuple[Rule, ...] = (
     Copy('companion/tables.py', 'hub/store/companion_tables.py', "the hub reads the companions' databases"),
     Copy('companion/settings_rule.py', 'hub/store/settings_rule.py', 'the hub writes the settings the companion reads'),
     Copy('companion/settings_rule.py', 'host/watch/settings_rule.py', "the host writes an agent's settings request"),
+    Copy('companion/policy.py', 'hub/policy.py', "the hub's dry run decides where a notice goes as the bot does"),
     Copy('companion/bot/limits.py', 'image/limits.py', 'the agent reads the usage limits the companion reads'),
     Copy('companion/bot/limits.py', 'hub/notify/limits.py', 'the hub reads the usage limits the companion reads'),
     Copy('host/fsm.py', 'cli/agentlab/fsm.py', 'the same Machine; the host programs and agentctl ship apart'),
@@ -533,9 +534,16 @@ RULES: tuple[Rule, ...] = (
     Forbid('cli', ('agentlab.disks',), ('agentlab.convert',), 'apply starts the conversions disks.ensure names'),
     Forbid(
         'companion',
-        ('tables', 'settings_rule', 't3schema', 'companion', 'reviewer', 'reviewer.*'),
+        ('tables', 'settings_rule', 'policy', 't3schema', 'companion', 'reviewer', 'reviewer.*'),
         ('bot', 'bot.*'),
-        'the contract, the settings rule, the T3 reader, the template tool and the reviewer stand without the bot',
+        'the contract, the settings rule, the notice policy, the T3 reader, the template tool and the reviewer stand'
+        ' without the bot',
+    ),
+    OnlyFrom(
+        'companion',
+        'policy',
+        ('bot.notices', 'bot.tasks'),
+        'one place asks the policy where a notice goes (notices); tasks names the kind of its turn-end notice',
     ),
     Forbid('companion', ('base.run',), ('*',), 'the launcher is baked into the image alone'),
     Forbid(
@@ -553,6 +561,7 @@ RULES: tuple[Rule, ...] = (
     StdlibOnly('cli', ('agentlab', 'agentlab.*', 'agentctl'), 'agentctl runs on the bare host python3'),
     StdlibOnly('host', ('*',), 'the host programs run on the bare host python3'),
     StdlibOnly('companion', ('base.run',), "the launcher runs before the companion's packages are installed"),
+    StdlibOnly('companion', ('policy',), 'the notice policy is pure: no IO, so the hub runs the same decision'),
     OnlyIn(
         r"\.lstrip\(['\"]-['\"]\)\.isdigit\(\)",
         ('companion/bot/chat.py',),
@@ -713,6 +722,21 @@ RULES: tuple[Rule, ...] = (
             'hub/store/companion_tables.py',
         ),
         "what the owner sets on the hub has one writer and one reader; companion.db stays the bot's alone",
+    ),
+    OnlyIn(
+        r'\bdm_owner\(',
+        (
+            'companion/bot/chat.py',  # the interface, and each transport's own
+            'companion/bot/slack.py',
+            'companion/bot/telegram.py',
+            'companion/bot/notices.py',  # where an owner notice goes: the policy's answer
+            'companion/bot/cases.py',  # a case's threads live in its conversation's app
+            'companion/bot/polls.py',  # a poll's replies go about that conversation, in its app
+            'companion/bot/requests.py',  # Slack-only owner-token features about the owner's own Slack conversations
+            'companion/bot/errands.py',
+        ),
+        'where a message to the owner goes is notices.place (the policy); no other module picks the DM itself',
+        within='companion/bot/',
     ),
     OnlyIn(
         r'\bconfig\.paused\(',

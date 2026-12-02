@@ -97,6 +97,17 @@ def test_the_owners_reply_under_the_card_reaches_their_thread(fresh_bot, channel
     assert told['blocks'][0]['text'] == '**Sam:** not this week'
 
 
+def test_an_ask_recorded_before_cards_could_move_keeps_its_card_in_the_requests_channels_app(fresh_bot, channel):
+    asked()
+    a = state['inbox'][key('C_REQ', '90.1')]
+    assert a.pop('dm') == 'D_OWNER'  # as an older companion saved it
+    c = fresh_bot.messages.index(card(fresh_bot)) + 1
+    receive({'channel': 'D_OWNER', 'ts': '91.1', 'thread_ts': f'{c}.0', 'user': OWNER, 'text': 'not this week'}, False)
+    assert fresh_bot.messages[-1]['blocks'][0]['text'] == '**Sam:** not this week'  # relayed
+    inbox.decide(key('C_REQ', '90.1'), False)
+    assert last_card(fresh_bot)['channel'] == 'D_OWNER' and 'Declined' in json.dumps(last_card(fresh_bot)['blocks'])
+
+
 def test_more_from_them_while_pending_joins_the_ask(fresh_bot, channel):
     asked()
     asked(ts='90.2', text='on mobile too', thread='90.1')

@@ -14,7 +14,7 @@ from reviewer.pulls import Target, Thread
 from reviewer.report import Finding
 from tables import CardRow, Counts, Detail, GithubBeat, GithubStatus, PullReview, PullRow, RunPos
 
-from . import chat, machine, projects, prompts, t3, tasks
+from . import chat, machine, notices, projects, prompts, t3, tasks
 from .config import (
     COMP,
     FILES,
@@ -708,7 +708,7 @@ def _join(item: ReviewQueued) -> ReviewEntry:
         ch, thread = (
             (origin['channel'], origin['thread_ts'])
             if origin and not by
-            else (chat.dm_owner(origin['channel'] if origin else None), None)
+            else notices.place('review', where=origin['channel'] if origin else None)
         )
         b = state['review_batch'] = {'channel': ch, 'thread': thread, 'card': None, 'prs': []}
     e: ReviewEntry = {
