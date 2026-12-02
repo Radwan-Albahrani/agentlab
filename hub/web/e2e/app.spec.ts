@@ -989,6 +989,9 @@ test('needs you: one inbox across companions, what keeps a colleague waiting fir
   await expect(rows.nth(1)).toContainText('Post this?');
   await expect(rows.nth(1)).toContainText('For Sara · Scout');
   await expect(rows.nth(2)).toContainText('Omar asks');
+  // people by their chat app picture (Omar has one), else their initial (Sara)
+  await expect(rows.nth(2).locator('img')).toHaveAttribute('src', /^data:image/);
+  await expect(rows.nth(1).locator('img')).toHaveCount(0);
   await expect(inbox.getByRole('link', { name: /Draft the release notes/ })).toHaveAttribute('href', '/agents/admin/scout#work');
   // how everything is doing: one row below, the dashboard a tap away
   await expect(page.getByRole('link', { name: /^Status/ })).toHaveAttribute('href', '/status');
@@ -1034,6 +1037,7 @@ test('decision sheet: Change it… sends one line back to the companion (interce
   await settled(page);
   await page.getByRole('region', { name: 'Needs you' }).getByRole('button', { name: 'Omar asks' }).click();
   await expect(dialog(page)).toContainText('Omar asked');
+  await expect(dialog(page).locator('img')).toHaveAttribute('src', /^data:image/); // his picture by "Who"
   await expect(dialog(page).getByRole('button', { name: 'Change it…' })).toHaveCount(0); // a companion says where it takes one
   await page.goto('/?decision=scout%2Fitem%7Ct2%7C4');
   await dialog(page).getByRole('button', { name: 'Change it…' }).click();

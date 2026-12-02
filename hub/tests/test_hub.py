@@ -882,6 +882,9 @@ class Screens(unittest.TestCase):
                 'ask|C0REQ:7.1': (1, '/agents/admin/scout#work', 'Omar'),
             },
         )
+        # each with the asker's picture from the companion's people (initials on the page when there is none)
+        faces = {d['who']: d['avatar'] for n in scouts() for d in n.get('decisions', [])}
+        self.assertEqual(faces, {'Sara': '', 'Omar': fixtures.OMAR})
         task = next(n for n in scouts() if n['title'].endswith('Draft the release notes'))
         self.assertEqual(
             (task['count'], task['to'], task['companion']['app']), (1, '/agents/admin/scout#work', 'slack')

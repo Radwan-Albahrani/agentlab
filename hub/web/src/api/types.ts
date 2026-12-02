@@ -455,6 +455,7 @@ export interface Decision {
   no: string;
   result: string;
   change?: boolean; // it takes a one-line "change it" instruction (a companion that says so)
+  avatar?: string; // in the inbox: who it is for or from, their picture in the chat app ('' when none)
 }
 
 /** Whether the companion is reaching its chat app and the agent. */

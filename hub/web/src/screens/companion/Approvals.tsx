@@ -53,6 +53,7 @@ const styles = stylex.create({
   },
   title: { margin: 0, fontSize: text.body, fontWeight: 600, overflowWrap: 'anywhere' },
   why: { margin: 0, fontSize: text.md, color: colors.muted },
+  who: { display: 'inline-flex', alignItems: 'center', gap: space.sm },
   label: { fontSize: text.xs, fontWeight: 600, color: colors.muted },
   body: {
     margin: 0,
@@ -304,7 +305,17 @@ export function DecisionCard({
           <p {...stylex.props(styles.why)}>{WHY[d.kind]}</p>
           <KeyValues
             items={[
-              ['Who', askedBy(d) || display],
+              [
+                'Who',
+                d.who ? (
+                  <span {...stylex.props(styles.who)}>
+                    <Avatar name={d.who} src={face} size={22} />
+                    {askedBy(d)}
+                  </span>
+                ) : (
+                  display
+                ),
+              ],
               ['Where', `${display} on ${app.name}`],
               ['Waiting', d.at > 0 ? ago(d.at, now) : '—'],
             ]}

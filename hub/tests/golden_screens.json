@@ -3221,6 +3221,7 @@
      "decisions": [
       {
        "at": "NOW-60",
+       "avatar": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E",
        "body": "Can someone rotate the staging database password before Friday?",
        "change": false,
        "id": "ask|C0REQ:7.1",
@@ -3261,6 +3262,7 @@
      "decisions": [
       {
        "at": "NOW-100",
+       "avatar": "",
        "body": "**To #incidents:**\n> Postmortem summary: alerts at 09:12, on-call step at 09:31, fixed at 09:40.",
        "change": true,
        "id": "item|t2|4",
@@ -6804,6 +6806,7 @@
      "decisions": [
       {
        "at": "NOW-60",
+       "avatar": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E",
        "body": "Can someone rotate the staging database password before Friday?",
        "change": false,
        "id": "ask|C0REQ:7.1",
@@ -6844,6 +6847,7 @@
      "decisions": [
       {
        "at": "NOW-100",
+       "avatar": "",
        "body": "**To #incidents:**\n> Postmortem summary: alerts at 09:12, on-call step at 09:31, fixed at 09:40.",
        "change": true,
        "id": "item|t2|4",

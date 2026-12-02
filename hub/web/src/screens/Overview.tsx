@@ -98,7 +98,7 @@ function Inbox({ rows }: { rows: InboxRow[] }) {
             ]
               .filter(Boolean)
               .join(' · '),
-            icon: who ? <Avatar name={who} size={30} /> : <Icon name={r.need.icon} size={18} />,
+            icon: who ? <Avatar name={who} src={r.d?.avatar} size={30} /> : <Icon name={r.need.icon} size={18} />,
             tile: who ? undefined : r.need.tone === 'bad' ? 'bad' : true,
           };
         })}
@@ -123,7 +123,14 @@ function DecisionSheet({ row, onClose }: { row?: InboxRow; onClose: () => void }
   if (!shown?.d || !c) return null;
   const card = (
     <ChatAppContext.Provider value={c.app}>
-      <DecisionCard key={shown.d.id} name={c.name} display={c.display} d={shown.d} alone={{ onDone: onClose }} />
+      <DecisionCard
+        key={shown.d.id}
+        name={c.name}
+        display={c.display}
+        d={shown.d}
+        alone={{ onDone: onClose }}
+        face={shown.d.avatar}
+      />
     </ChatAppContext.Provider>
   );
   return wide ? (

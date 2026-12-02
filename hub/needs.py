@@ -128,6 +128,7 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
                     why = f'Open your {a["name"]} bot and press Start: until then it cannot write to you there.'
                     yield _item(about, 'info', 'bot', f'{nice} waits for you on {a["name"]}', why, [channels], to=to)
         decisions = _open_decisions(c)
+        faces = {p['name']: p.get('avatar') or '' for p in c['heartbeat'].get('people') or []}
         for t in c['tasks']:
             if t['status'] != 'waiting':
                 continue
@@ -152,6 +153,7 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
                     companion=c,
                 ),
                 [d for d in decisions if d['task'] == t['id']],
+                faces,
             )
         loose = _loose(c)
         if loose:
@@ -161,6 +163,7 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
             yield _with_decisions(
                 _item(about, 'warn', 'alert', title, why, [decide], count=loose, to=decide['href'], companion=c),
                 [d for d in decisions if not d['task']],
+                faces,
             )
         waiting_tasks = {t['id'] for t in c['tasks'] if t['status'] == 'waiting'}
         ahead = [d for d in decisions if d['task'] and d['task'] not in waiting_tasks]
@@ -169,14 +172,15 @@ def _companions(comps: list[Companion]) -> Iterator[Need]:
             decide = link('Decide here', f'{c["url"]}#work', 'check')
             title = f'{nice}: {len(ahead)} more for your OK'
             yield _with_decisions(
-                _item(about, 'warn', 'alert', title, why, [decide], to=decide['href'], companion=c), ahead
+                _item(about, 'warn', 'alert', title, why, [decide], to=decide['href'], companion=c), ahead, faces
             )
 
 
-def _with_decisions(need: Need, decisions: list[ShownDecision]) -> Need:
-    """A counted item with the decisions it stands for, each its own row in the inbox (the count stays the item's)."""
+def _with_decisions(need: Need, decisions: list[ShownDecision], faces: dict[str, str]) -> Need:
+    """A counted item with the decisions it stands for, each its own row in the inbox (the count stays the item's),
+    each with the picture of whom it is for or from (`faces`: the chat app's people by name; '' when none)."""
     if decisions:
-        need[1]['decisions'] = decisions
+        need[1]['decisions'] = [{**d, 'avatar': faces.get(d['who'], '')} for d in decisions]
     return need
 
 
