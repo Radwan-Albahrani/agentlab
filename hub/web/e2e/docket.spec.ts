@@ -30,7 +30,7 @@ const card = (page: Page, title: string) => page.getByRole('button', { name: tit
 const column = (page: Page, name: string) => page.getByRole('region', { name });
 const sheet = (page: Page) => page.getByRole('dialog');
 
-test('the board: five columns, the WIP limit, a drag between columns with Undo', async ({ page }) => {
+test('the board: five columns, the WIP limit, a drag between columns with Undo @one-theme', async ({ page }) => {
   const errors = await fresh(page);
   await open(page, 'board');
   for (const name of ['Backlog', 'Ready', 'Working', 'Review', 'Done']) await expect(column(page, name)).toBeVisible();
@@ -59,7 +59,7 @@ test('the board: five columns, the WIP limit, a drag between columns with Undo',
   expect(errors).toEqual([]);
 });
 
-test('assign, decide a plan, and take back a merge OK', async ({ page }) => {
+test('assign, decide a plan, and take back a merge OK @one-theme', async ({ page }) => {
   await fresh(page);
   await open(page, 'board');
   await page.getByRole('button', { name: 'Assign “Dark mode for the settings page” to the agent' }).click();
@@ -85,7 +85,7 @@ test('assign, decide a plan, and take back a merge OK', async ({ page }) => {
   await expect(sheet(page).getByRole('button', { name: 'Merge', exact: true })).toBeVisible();
 });
 
-test('a link to a card opens the board with its sheet, and closing it keeps the board', async ({ page }) => {
+test('a link to a card opens the board with its sheet, and closing it keeps the board @one-theme', async ({ page }) => {
   await fresh(page);
   await page.goto(`${BOARD}/c7`);
   await expect(sheet(page).getByRole('textbox', { name: 'Title' })).toHaveValue('Rate-limit sign-in attempts');
@@ -94,7 +94,7 @@ test('a link to a card opens the board with its sheet, and closing it keeps the 
   await expect(page).toHaveURL(/\/agents\/admin\/docket$/);
 });
 
-test('quick add, filters and search, and the list with its groups', async ({ page }) => {
+test('quick add, filters and search, and the list with its groups @one-theme', async ({ page }) => {
   await fresh(page);
   await open(page, 'board');
   await column(page, 'Ready').getByRole('button', { name: 'Add a card to Ready' }).click();
@@ -123,7 +123,7 @@ test('quick add, filters and search, and the list with its groups', async ({ pag
   await expect(page.getByRole('list', { name: 'Needs you' })).toBeVisible(); // the view and grouping are kept
 });
 
-test('keyboard: j and k move, a assigns, m moves, Enter opens', async ({ page }) => {
+test('keyboard: j and k move, a assigns, m moves, Enter opens @one-theme', async ({ page }) => {
   await fresh(page);
   await open(page, 'board');
   await page.keyboard.press('j');
@@ -173,7 +173,9 @@ for (const width of [390, 320])
     expect(errors).toEqual([]);
   });
 
-test('an empty Docket says what it is and how to start; an admin sees counts only of someone else’s', async ({ browser }) => {
+test('an empty Docket says what it is and how to start; an admin sees counts only of someone else’s @one-theme', async ({
+  browser,
+}) => {
   const sara = await browser.newContext({ extraHTTPHeaders: { 'X-Agentlab-User': 'sara@example.com' } });
   const page = await sara.newPage();
   await page.goto('/agents/lab/docket');

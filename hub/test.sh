@@ -6,15 +6,18 @@
 #   build [tag]      build agentlab/hub:<tag> (default: test); check it first with `check`
 #   instance start|stop   a throwaway hub on 127.0.0.1:7189 over the example data (tests/fixtures.py), with fake
 #                    agents, sign-in off (auth.mode "none" + HUB_ALLOW_NONE) and no phone pushes
-#   e2e [url]        Playwright click-through (default: the throwaway hub; SHOTS=<dir> saves screenshots)
-#   browser          build, start the throwaway hub, e2e, stop it (when `check` already ran, e.g. in scripts/check.sh)
+#                    (HUBS=<n>: n of them, on 7189 and up; SLOT=<k>: a separate set, on 7189+100k)
+#   e2e [url,...]    Playwright click-through, a worker per hub (default: the throwaway hubs; SHOTS=<dir> saves screenshots)
+#   browser          build, start throwaway hubs in a free slot, e2e, stop them (when `check` already ran, e.g. in
+#                    scripts/check.sh); runs side by side with others (HUBS=<n>, default 6)
 #   all              check, then browser
 set -uo pipefail
 HUB=$(cd "$(dirname "$0")" && pwd)
 TAG=agentlab/hub
-TEST_PORT=7189
-AGENTS_PORT=7188
-DATA=/tmp/agentlab-hub-test
+SLOT=${SLOT:-0}
+TEST_PORT=$((7189 + 100 * SLOT))   # hub i answers on TEST_PORT+i, its fake agents on TEST_PORT+50+i
+NAME=agentlab-hub-test-${SLOT}
+DATA=/tmp/agentlab-hub-test-${SLOT}
 PY=$(sed -n 's/^FROM \(python:[^ ]*\).*/\1/p' "${HUB}/Dockerfile")      # the Python and Bun the image ships
 BUN=$(sed -n 's/^FROM \(oven\/bun:[^ ]*\).*/\1/p' "${HUB}/Dockerfile")
 BUN_GLIBC=${BUN%-alpine}         # the same Bun for the Playwright image (glibc, not musl)
@@ -60,32 +63,40 @@ cmd_build() {
 }
 
 cmd_instance() {
+  local image=${IMAGE:-${TAG}:test} i
   case "${1:-}" in
     start)
       cmd_instance stop >/dev/null
-      # the example databases are built with the hub's own models, so in its image
-      docker run --label agentlab.check=1 --rm -v "${HUB}/..:/repo:ro" -v "${DATA%/*}:${DATA%/*}" "${TAG}:test" python3 /repo/hub/tests/fixtures.py "${DATA}"
-      docker run --label agentlab.check=1 -d --name agentlab-hub-agents --network host -v "${HUB}/tests:/tests:ro" -v "${DATA}:/data" "${PY}" \
-        python3 /tests/fake_agent.py "${AGENTS_PORT}" /data/watch >/dev/null
-      docker run --label agentlab.check=1 -d --name agentlab-hub-test --network host -e HUB_PORT=${TEST_PORT} -e HUB_ALLOW_NONE=1 \
-        -e HUB_CONFIG=/data/cluster.json -e HUB_AGENT_URL="http://127.0.0.1:${AGENTS_PORT}/{id}" \
-        -e WATCH_DIR=/data/watch -e RENDERED_DIR=/data/rendered -e COMPANIONS_DIR=/data/companions \
-        -e SECRETS_DIR=/data/secrets -e NOTIFY_DATA=/data/data -e AGENTS_DIR=/data/agents -e NOTIFY_T3='/data/agents/{id}/home/.t3/userdata' \
-        -v "${DATA}:/data" "${TAG}:test" >/dev/null || return 1
-      local up=''
-      for _ in $(seq 20); do
-        curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:${TEST_PORT}/health" && { up=1; break; }
-        [ "$(docker inspect -f '{{.State.Running}}' agentlab-hub-test 2>/dev/null)" = true ] || break   # it exited
-        sleep 0.5
+      # the example databases are built with the hub's own models, so in its image; then a copy per hub
+      docker run --label agentlab.check=1 --rm -v "${HUB}/..:/repo:ro" -v "${DATA%/*}:${DATA%/*}" "${image}" sh -c \
+        "python3 /repo/hub/tests/fixtures.py ${DATA}/0 && for i in \$(seq 1 $((${HUBS:-1} - 1))); do cp -a ${DATA}/0 ${DATA}/\$i; done" || return 1
+      # each hub with its own fake agents (Accounts app, logs, Docket), in one container
+      for i in $(seq 0 $((${HUBS:-1} - 1))); do
+        docker run --label agentlab.check=1 -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) -e HUB_ALLOW_NONE=1 \
+          -e HUB_CONFIG=/data/cluster.json -e HUB_AGENT_URL="http://127.0.0.1:$((TEST_PORT + 50 + i))/{id}" \
+          -e WATCH_DIR=/data/watch -e RENDERED_DIR=/data/rendered -e COMPANIONS_DIR=/data/companions \
+          -e SECRETS_DIR=/data/secrets -e NOTIFY_DATA=/data/data -e AGENTS_DIR=/data/agents -e NOTIFY_T3='/data/agents/{id}/home/.t3/userdata' \
+          -v "${HUB}/tests:/tests:ro" -v "${DATA}/${i}:/data" "${image}" \
+          sh -c "python3 /tests/fake_agent.py $((TEST_PORT + 50 + i)) /data/watch & exec python3 -I /app/hub.py" >/dev/null &
       done
-      if [ -z "${up}" ]; then
-        echo "error: the throwaway hub is not answering; its last log lines:" >&2
-        docker logs --tail 30 agentlab-hub-test >&2
-        return 1
-      fi
-      echo "throwaway hub on http://127.0.0.1:${TEST_PORT}" ;;
+      wait
+      for i in $(seq 0 $((${HUBS:-1} - 1))); do
+        local up=''
+        for _ in $(seq 60); do
+          curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:$((TEST_PORT + i))/health" && { up=1; break; }
+          [ "$(docker inspect -f '{{.State.Running}}' "${NAME}-${i}" 2>/dev/null)" = true ] || break   # it exited
+          sleep 0.5
+        done
+        if [ -z "${up}" ]; then
+          echo "error: throwaway hub ${i} is not answering; its last log lines:" >&2
+          docker logs --tail 30 "${NAME}-${i}" >&2
+          return 1
+        fi
+      done
+      echo "throwaway hubs on http://127.0.0.1:${TEST_PORT} to $((TEST_PORT + ${HUBS:-1} - 1))" ;;
     stop)
-      docker rm -f agentlab-hub-test agentlab-hub-agents >/dev/null 2>&1
+      # every hub of this slot, however many the last start made
+      docker ps -aq --filter "name=^${NAME}-" | xargs -r docker rm -f >/dev/null 2>&1
       docker run --label agentlab.check=1 --rm -v "${DATA%/*}:${DATA%/*}" "${PY}" rm -rf "${DATA}"   # the containers wrote it as root
       echo stopped ;;
     *) die "usage: test.sh instance start|stop" ;;
@@ -94,11 +105,15 @@ cmd_instance() {
 
 # shellcheck disable=SC2120  # the URL is optional: `all` tests the throwaway hub
 cmd_e2e() {
-  local base=${1:-http://127.0.0.1:${TEST_PORT}} rc
+  local base=${1:-} rc i
+  [ -n "${base}" ] || for i in $(seq 0 $((${HUBS:-1} - 1))); do base+=${base:+,}http://127.0.0.1:$((TEST_PORT + i)); done
   # Playwright needs its own image (browsers and their libraries) and runs on Node; Bun installs its packages
-  docker run --label agentlab.check=1 --rm -v agentlab-hub-bun-bin:/out "${BUN_GLIBC}" cp /usr/local/bin/bun /out/bun
+  # once per Bun version, and never over a copy another run is executing
+  local bin=agentlab-hub-bun-${BUN_GLIBC##*:}
+  docker run --label agentlab.check=1 --rm -v "${bin}:/out" "${BUN_GLIBC}" \
+    sh -c '[ -x /out/bun ] || { cp /usr/local/bin/bun /out/bun.$$ && mv /out/bun.$$ /out/bun; }'
   docker run --label agentlab.check=1 --rm --network host --ipc host -e BASE_URL="${base}" -e SHOTS="${SHOTS:+/shots}" \
-    -v agentlab-hub-bun-bin:/opt/bun:ro -v "${HUB}/web/e2e:/e2e" -v agentlab-hub-e2e-modules:/e2e/node_modules \
+    -v "${bin}:/opt/bun:ro" -v "${HUB}/web/e2e:/e2e" -v agentlab-hub-e2e-modules:/e2e/node_modules \
     ${SHOTS:+-v "${SHOTS}:/shots"} -w /e2e "${PLAYWRIGHT}" \
     sh -c '/opt/bun/bun install --frozen-lockfile --silent && /opt/bun/bun x playwright test "$@"' _ "${@:2}"
   rc=$?
@@ -108,10 +123,22 @@ cmd_e2e() {
 
 cmd_browser() {
   local rc
-  cmd_build || die "build failed"
-  cmd_instance start || die "the throwaway hub did not start"
-  cmd_e2e; rc=$?
+  # the image by its ID and a slot of its own (claimed by a container name, which Docker hands out once), so runs
+  # side by side never share a tag, a port or data
+  IMAGE=$(docker build -q "${HUB}") || die "build failed"
+  local claimed='' listening
+  HUBS=${HUBS:-6}
+  listening=$(ss -Hltn | awk '{print $4}' | sed 's/.*://')
+  for SLOT in $(seq 1 30); do
+    # a slot whose ports something else listens on is skipped
+    seq $((7189 + 100 * SLOT)) $((7239 + 100 * SLOT + HUBS - 1)) | grep -qxF "${listening}" && continue
+    docker create --label agentlab.check=1 --name "agentlab-hub-test-${SLOT}" "${PY}" true >/dev/null 2>&1 && { claimed=1; break; }
+  done
+  [ -n "${claimed}" ] || die "no free slot: docker ps -a --filter label=agentlab.check=1"
+  TEST_PORT=$((7189 + 100 * SLOT)) NAME=agentlab-hub-test-${SLOT} DATA=/tmp/agentlab-hub-test-${SLOT}
+  if cmd_instance start; then cmd_e2e "" "$@"; rc=$?; else echo "error: the throwaway hubs did not start" >&2; rc=1; fi
   cmd_instance stop >/dev/null
+  docker rm -f "${NAME}" >/dev/null
   return "${rc}"
 }
 
@@ -122,5 +149,5 @@ cmd_all() {
 
 cmd=${1:-}; shift || true
 cmd=cmd_${cmd//-/_}
-declare -F "${cmd}" >/dev/null || { sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+declare -F "${cmd}" >/dev/null || { sed -n '3,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 "${cmd}" "$@"

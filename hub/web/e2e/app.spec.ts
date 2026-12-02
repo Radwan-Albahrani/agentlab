@@ -67,6 +67,7 @@ const shotName = (info: TestInfo, path: string) => `${shots}/${info.project.name
 const dialog = (page: Page) => page.getByRole('dialog');
 
 test('every screen loads without errors', async ({ page }, info) => {
+  test.slow(); // every screen, on a loaded machine
   const errors = await guard(page);
   for (const path of SCREENS) {
     await page.goto(path);
@@ -79,7 +80,8 @@ test('every screen loads without errors', async ({ page }, info) => {
   expect(errors).toEqual([]);
 });
 
-test('no button in the page links to the page it is on', async ({ page }) => {
+test('no button in the page links to the page it is on @one-theme', async ({ page }) => {
+  test.slow(); // every screen, on a loaded machine
   await guard(page);
   for (const path of SCREENS) {
     await page.goto(path);
@@ -88,7 +90,7 @@ test('no button in the page links to the page it is on', async ({ page }) => {
   }
 });
 
-test('an agent card offers the live browser view, enabled only while a browser is open', async ({ page }) => {
+test('an agent card offers the live browser view, enabled only while a browser is open @one-theme', async ({ page }) => {
   await guard(page);
   for (const path of ['/agents', '/agents/admin']) {
     await page.goto(path);
@@ -141,7 +143,7 @@ test('tell the companion: pick a channel by typing, write, send (intercepted)', 
   await expect(toast).toHaveCount(0);
 });
 
-test('cases: every message with its state, your private exchange, and what waits on you', async ({ page }, info) => {
+test('cases: every message with its state, your private exchange, and what waits on you @one-theme', async ({ page }, info) => {
   await guard(page);
   await page.goto('/agents/admin/scout#cases');
   await settled(page);
@@ -220,7 +222,9 @@ test('cases: every message with its state, your private exchange, and what waits
   }
 });
 
-test('cases: the thread as it stands in Slack, people and apps, edits and deletions, the summary on top', async ({ page }) => {
+test('cases: the thread as it stands in Slack, people and apps, edits and deletions, the summary on top @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   await page.goto('/agents/admin/scout#cases');
   await settled(page);
@@ -250,7 +254,7 @@ test('cases: the thread as it stands in Slack, people and apps, edits and deleti
   await expect(thread.getByRole('button', { name: 'Copy again' })).toBeVisible();
 });
 
-test('companion polls: results with voters, and the open ones can be changed (intercepted)', async ({ page }) => {
+test('companion polls: results with voters, and the open ones can be changed (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const sent: Record<string, unknown>[] = [];
   await page.route(/\/api\/companions\/scout\/poll$/, (route) => {
@@ -304,7 +308,7 @@ async function withPulls(page: Page, github: Record<string, unknown>, items: Rec
   });
 }
 
-test('pull requests: mine first, searchable, and Review sends the agent (intercepted)', async ({ page }) => {
+test('pull requests: mine first, searchable, and Review sends the agent (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const asked: Record<string, unknown>[] = [];
   let refreshed = 0;
@@ -375,7 +379,7 @@ test('pull requests: mine first, searchable, and Review sends the agent (interce
   await page.unrouteAll({ behavior: 'ignoreErrors' }); // the page keeps polling while it starts
 });
 
-test('pull requests: without a GitHub App the page says how to connect one', async ({ page }) => {
+test('pull requests: without a GitHub App the page says how to connect one @one-theme', async ({ page }) => {
   await guard(page);
   await withPulls(page, { ready: false, bot: '', accounts: [], at: 0, error: 'not set up' }, []);
   await page.goto('/agents/admin/scout#pulls');
@@ -396,7 +400,7 @@ test('companion tabs: switching tabs leaves the page where it is', async ({ page
   }
 });
 
-test('companion tabs: each view has its own URL and Back returns', async ({ page }) => {
+test('companion tabs: each view has its own URL and Back returns @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/agents/admin/scout');
   await settled(page);
@@ -440,7 +444,7 @@ test('companion tabs: each view has its own URL and Back returns', async ({ page
   await expect(page.getByRole('combobox', { name: 'Outcome' })).toHaveCount(0);
 });
 
-test('companion tabs: old links land in their new place', async ({ page }) => {
+test('companion tabs: old links land in their new place @one-theme', async ({ page }) => {
   await guard(page);
   for (const [hash, url, inside] of [
     ['#overview', /scout#overview$/, page.getByRole('tab', { name: /Work/, selected: true })],
@@ -475,7 +479,7 @@ test('companion tabs: three that fit a phone, never a strip that scrolls sideway
   }
 });
 
-test('long lists come a page at a time', async ({ page }) => {
+test('long lists come a page at a time @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/agents/admin/scout');
   await settled(page);
@@ -489,7 +493,7 @@ test('long lists come a page at a time', async ({ page }) => {
   }
 });
 
-test('logs open with text', async ({ page }) => {
+test('logs open with text @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/services');
   await settled(page);
@@ -501,7 +505,7 @@ test('logs open with text', async ({ page }) => {
   await expect(dialog(page)).toHaveCount(0);
 });
 
-test('a secret opens read-only and closes', async ({ page }) => {
+test('a secret opens read-only and closes @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/secrets');
   await settled(page);
@@ -513,7 +517,7 @@ test('a secret opens read-only and closes', async ({ page }) => {
   await expect(dialog(page)).toHaveCount(0);
 });
 
-test('a secret explains itself', async ({ page }) => {
+test('a secret explains itself @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/secrets');
   await settled(page);
@@ -525,7 +529,7 @@ test('a secret explains itself', async ({ page }) => {
   await page.keyboard.press('Escape');
 });
 
-test('task filters', async ({ page }) => {
+test('task filters @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/agents/admin/scout#tasks');
   await settled(page);
@@ -556,7 +560,7 @@ test('task filters: a phone has one segmented row, the page tabs @phone', async 
   await expect(rows).toContainText('Review example/app#12');
 });
 
-test('restart asks first and goes nowhere in tests', async ({ page }) => {
+test('restart asks first and goes nowhere in tests @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/services');
   await settled(page);
@@ -568,7 +572,7 @@ test('restart asks first and goes nowhere in tests', async ({ page }) => {
   await expect(confirm).toHaveCount(0);
 });
 
-test('a restart the hub took shows as restarting on its container (intercepted)', async ({ page }) => {
+test('a restart the hub took shows as restarting on its container (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/services');
   await settled(page);
@@ -577,7 +581,7 @@ test('a restart the hub took shows as restarting on its container (intercepted)'
   await expect(page.getByText('Restarting…').first()).toBeVisible();
 });
 
-test('a phone says so when the hub stops answering @phone', async ({ page }) => {
+test('a phone says so when the hub stops answering @phone @one-theme', async ({ page }) => {
   await guard(page);
   await page.route(/\/api\/events$/, (route) => route.abort()); // no live stream: the pages poll
   await page.setViewportSize({ width: 390, height: 844 });
@@ -588,7 +592,9 @@ test('a phone says so when the hub stops answering @phone', async ({ page }) => 
   await expect(page.locator('output').getByText('Reconnecting…')).toBeVisible({ timeout: 30_000 });
 });
 
-test('companion settings: the QA repository is picked from the private repos the App sees, not typed', async ({ page }) => {
+test('companion settings: the QA repository is picked from the private repos the App sees, not typed @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   let saved: Record<string, unknown> | null = null;
   await page.route(/\/api\/companions\/scout\/settings$/, (route) => {
@@ -613,7 +619,7 @@ test('companion settings: the QA repository is picked from the private repos the
   await expect.poll(() => saved).toMatchObject({ key: 'qa_evidence_repo', value: 'example/qa-evidence' });
 });
 
-test('companion settings: who can use it is one card, a folding section per chat app, WhatsApp people added by number', async ({
+test('companion settings: who can use it is one card, a folding section per chat app, WhatsApp people added by number @one-theme', async ({
   page,
 }) => {
   await guard(page);
@@ -640,7 +646,7 @@ test('companion settings: who can use it is one card, a folding section per chat
   await expect(page.getByRole('combobox', { name: 'Add a person' })).toBeVisible();
 });
 
-test('tasks: filter by who asked, and Slack links read as links', async ({ page }) => {
+test('tasks: filter by who asked, and Slack links read as links @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/agents/admin/scout#tasks');
   await settled(page);
@@ -666,7 +672,7 @@ test('no tab bar sticks: the only bar over the page is the shell’s', async ({ 
   expect(sticky).toBe(0);
 });
 
-test('channels: add one from a sheet, and a live one sends you a test (intercepted)', async ({ page }) => {
+test('channels: add one from a sheet, and a live one sends you a test (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const asked: unknown[] = [];
   for (const what of ['connect', 'test']) {
@@ -770,7 +776,7 @@ async function linkWhatsappByCode(page: Page) {
   return wa;
 }
 
-test('channels: link WhatsApp by a QR code, or with a code on the phone itself (intercepted)', async ({ page }) => {
+test('channels: link WhatsApp by a QR code, or with a code on the phone itself (intercepted) @one-theme', async ({ page }) => {
   await linkWhatsappByQr(page);
   await linkWhatsappByCode(page);
   await page.unrouteAll({ behavior: 'ignoreErrors' }); // the companion's polling must not outlive the test
@@ -796,7 +802,7 @@ const routing = (rules: object[] = []) => ({
   home: 'slack',
 });
 
-test('routing: each kind of notice goes where you pick (intercepted)', async ({ page }) => {
+test('routing: each kind of notice goes where you pick (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const asked: unknown[] = [];
   await page.route('**/api/companions/scout/routing', (route) => route.fulfill({ json: routing() }));
@@ -839,7 +845,7 @@ async function routeRules(page: Page, asked: unknown[]) {
   });
 }
 
-test('routing rules: a token saves in place, a drag moves a rule, a right-click duplicates one, and a new one is added (intercepted)', async ({
+test('routing rules: a token saves in place, a drag moves a rule, a right-click duplicates one, and a new one is added (intercepted) @one-theme', async ({
   page,
 }) => {
   await guard(page);
@@ -861,7 +867,11 @@ test('routing rules: a token saves in place, a drag moves a rule, a right-click 
   for (const y of [handle.y - 10, top.y + 20, top.y + 4]) await page.mouse.move(handle.x + handle.width / 2, y, { steps: 6 });
   await page.mouse.up();
   await expect.poll(() => asked.length).toBe(2);
-  await rules.getByText('Reviews from Slack').click({ button: 'right' });
+  // the dropped rule still settles into place: a right-click before then can miss its menu
+  await expect(async () => {
+    await rules.getByText('Reviews from Slack').click({ button: 'right' });
+    await expect(page.getByRole('menuitem', { name: 'Duplicate' })).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
   await page.getByRole('menuitem', { name: 'Duplicate' }).click();
   await rules.getByRole('button', { name: 'Add a rule' }).click();
   await rules.getByRole('button', { name: 'What it does: send its notices' }).last().click();
@@ -901,7 +911,7 @@ test('routing rules: on a phone a rule opens in a sheet and saves together (inte
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test('instructions: a line in both boxes is pointed out, and keeping it in one saves that box (intercepted)', async ({
+test('instructions: a line in both boxes is pointed out, and keeping it in one saves that box (intercepted) @one-theme', async ({
   page,
 }) => {
   await guard(page);
@@ -944,7 +954,7 @@ test('one bar moves between an agent and its companions, and marks where you are
   await expect(bar.getByRole('link', { name: /^Scout/ })).toBeVisible();
 });
 
-test('approvals: decide here instead of in Slack, and the card follows the companion', async ({ page }) => {
+test('approvals: decide here instead of in Slack, and the card follows the companion @one-theme', async ({ page }) => {
   await guard(page);
   const asked: Record<string, unknown>[] = [];
   await page.route(/\/api\/companions\/scout\/decide$/, (route) => {
@@ -979,7 +989,9 @@ async function decisions(page: Page) {
   return asked;
 }
 
-test('needs you: one inbox across companions, what keeps a colleague waiting first, each row opens', async ({ page }) => {
+test('needs you: one inbox across companions, what keeps a colleague waiting first, each row opens @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   await page.goto('/');
   await settled(page);
@@ -1018,7 +1030,7 @@ test('needs you: one inbox across companions, what keeps a colleague waiting fir
   await expect(page).not.toHaveURL(/decision=/);
 });
 
-test('decision sheet: Approve goes after 6 s unless undone, Decline at once (intercepted)', async ({ page }) => {
+test('decision sheet: Approve goes after 6 s unless undone, Decline at once (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const asked = await decisions(page);
   await page.goto('/?decision=scout%2Fitem%7Ct2%7C4');
@@ -1041,7 +1053,7 @@ test('decision sheet: Approve goes after 6 s unless undone, Decline at once (int
   await expect(undo).toHaveCount(0);
 });
 
-test('decision sheet: Change it… sends one line back to the companion (intercepted) @phone', async ({ page }) => {
+test('decision sheet: Change it… sends one line back to the companion (intercepted) @phone @one-theme', async ({ page }) => {
   await guard(page);
   const asked = await decisions(page);
   await page.goto('/');
@@ -1070,7 +1082,9 @@ async function overviewWith(page: Page, edit: (d: Record<string, unknown>) => vo
 
 type Need = { decisions?: { id: string; who: string; title: string }[] };
 
-test('later: a row put off waits under Later; a swipe left only ever snoozes (intercepted) @phone', async ({ page }) => {
+test('later: a row put off waits under Later; a swipe left only ever snoozes (intercepted) @phone @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   const asked: unknown[] = [];
   await page.route(/\/api\/inbox\/snooze$/, (route) => {
@@ -1108,7 +1122,7 @@ test('later: a row put off waits under Later; a swipe left only ever snoozes (in
   await expect.poll(() => asked.length).toBe(2);
 });
 
-test('later: a row put off sits under Later with when it comes back, and Back now returns it', async ({ page }) => {
+test('later: a row put off sits under Later with when it comes back, and Back now returns it @one-theme', async ({ page }) => {
   await guard(page);
   await overviewWith(page, (d) => {
     d.snoozed = { 'scout/ask|C0REQ:7.1': Date.now() / 1000 + 3600 };
@@ -1121,7 +1135,9 @@ test('later: a row put off sits under Later with when it comes back, and Back no
   await expect(inbox.getByRole('button', { name: /Post this\?/ })).toBeVisible();
 });
 
-test('approve all from one person: a confirm lists what goes, then each is approved with one Undo', async ({ page }) => {
+test('approve all from one person: a confirm lists what goes, then each is approved with one Undo @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   await overviewWith(page, (d) => {
     const need = (d.needs as Need[]).find((n) => n.decisions?.some((x) => x.who === 'Omar'));
@@ -1148,9 +1164,15 @@ test('approve all from one person: a confirm lists what goes, then each is appro
 
 test.describe('installable', () => {
   test.use({ serviceWorkers: 'allow' });
-  test('a manifest from the favicon set, and a service worker that never caches what the hub says', async ({ page, request }) => {
+  test('a manifest from the favicon set, and a service worker that never caches what the hub says @one-theme', async ({
+    page,
+    request,
+  }) => {
     await guard(page);
-    const manifest = (await (await request.get('/manifest.webmanifest')).json()) as { display: string; icons: { src: string }[] };
+    const manifest = (await (await request.get('/manifest.webmanifest')).json()) as {
+      display: string;
+      icons: { src: string }[];
+    };
     expect(manifest.display).toBe('standalone');
     expect(manifest.icons.map((i) => i.src)).toEqual(['/favicon.svg', '/apple-touch-icon.png', '/favicon-32.png']);
     const worker = await (await request.get('/sw.js')).text();
@@ -1168,7 +1190,7 @@ test.describe('in an iPhone Safari tab', () => {
     userAgent:
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
   });
-  test('notifications say they need the Home Screen, and offer no switch', async ({ page }) => {
+  test('notifications say they need the Home Screen, and offer no switch @one-theme', async ({ page }) => {
     await guard(page);
     await page.goto('/notifications');
     await settled(page);
@@ -1178,7 +1200,9 @@ test.describe('in an iPhone Safari tab', () => {
   });
 });
 
-test('live updates: a change notice from the hub refetches only the screen it names (intercepted)', async ({ page }) => {
+test('live updates: a change notice from the hub refetches only the screen it names (intercepted) @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   let release = () => {};
   const held = new Promise<void>((r) => {
@@ -1202,7 +1226,7 @@ test('live updates: a change notice from the hub refetches only the screen it na
   expect(count('/api/nav')).toBe(navs); // the menu did not change: not asked again
 });
 
-test('sent: an old #sent link opens it under History, and DMs to people filter out', async ({ page }, info) => {
+test('sent: an old #sent link opens it under History, and DMs to people filter out @one-theme', async ({ page }, info) => {
   await guard(page);
   await page.goto('/agents/admin/scout#sent');
   await settled(page);
@@ -1226,7 +1250,7 @@ test('sent: an old #sent link opens it under History, and DMs to people filter o
   await expect(sent).not.toContainText('2 findings');
 });
 
-test('display settings: three states per item', async ({ page }) => {
+test('display settings: three states per item @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/display');
   await settled(page);
@@ -1242,7 +1266,7 @@ test('display settings: three states per item', async ({ page }) => {
   await expect(modes().getByRole('radio', { name: 'Show', exact: true })).toHaveAttribute('aria-checked', 'true');
 });
 
-test('presenting by shortcut hides infrastructure and leaves no trace', async ({ page, request }) => {
+test('presenting by shortcut hides infrastructure and leaves no trace @one-theme', async ({ page, request }) => {
   await guard(page);
   await page.goto('/services');
   await settled(page);
@@ -1261,11 +1285,13 @@ test('presenting by shortcut hides infrastructure and leaves no trace', async ({
 // A control pushed past the edge of its card (clipped) or the screen can't be tapped; only deliberate scrollers may.
 const CLIP_PATHS = [...SCREENS, '/agents/admin/scout#pulls', '/agents/admin/scout#tasks', '/agents/admin/scout#polls'];
 
-async function clippedControls(page: Page) {
+/** `also` checks more on each screen while it is open: a load per screen is most of what these tests cost. */
+async function clippedControls(page: Page, also?: (path: string) => Promise<void>) {
   const found: string[] = [];
   for (const path of CLIP_PATHS) {
     await page.goto(path);
     await settled(page);
+    await also?.(path);
     const bad = await page.evaluate(() => {
       const out: string[] = [];
       const width = document.documentElement.clientWidth;
@@ -1298,58 +1324,62 @@ async function clippedControls(page: Page) {
 }
 
 test('every button and link sits fully inside the screen and its card', async ({ page }) => {
+  test.slow(); // every screen, on a loaded machine
   await guard(page);
   expect(await clippedControls(page)).toEqual([]);
 });
 
-test('phone and tablet: every button and link sits fully inside the screen and its card @phone', async ({ page }) => {
-  test.slow(); // every screen at four widths: about a minute on a loaded machine, the default timeout
-  await guard(page);
-  // 320: the width WCAG's reflow (1.4.10) is defined at
-  for (const width of [320, 360, 390, 768]) {
+// 320: the width WCAG's reflow (1.4.10) is defined at; a phone layout never scrolls sideways
+const SIDEWAYS = [320, 390];
+for (const width of [320, 360, 390, 768])
+  test(`phone and tablet at ${width}: every button and link sits fully inside the screen and its card${
+    SIDEWAYS.includes(width) ? ', and nothing scrolls sideways' : ''
+  } @phone`, async ({ page }, info) => {
+    test.slow(); // every screen, on a loaded machine
+    await guard(page);
     await page.setViewportSize({ width, height: 844 });
-    expect(await clippedControls(page), `${width}px`).toEqual([]);
-  }
-});
+    const wide: string[] = [];
+    const clipped = await clippedControls(page, async (path) => {
+      if (!SIDEWAYS.includes(width)) return;
+      const by = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      if (by > 0) wide.push(`${path} at ${width}px: ${by}px too wide`);
+      if (shots && width === 390 && SCREENS.includes(path)) await page.screenshot({ path: shotName(info, path), fullPage: true });
+    });
+    expect(clipped, `${width}px`).toEqual([]);
+    expect(wide).toEqual([]);
+  });
 
-test('phone layout never scrolls sideways @phone', async ({ page }, info) => {
-  await guard(page);
-  for (const width of [320, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    for (const path of SCREENS) {
+// every other screen in each, run side by side: an axe pass per screen made it the longest test
+for (const half of [0, 1])
+  test(`the main screens (${half + 1} of 2) have no serious or critical accessibility problems @phone`, async ({ page }) => {
+    test.setTimeout(240_000); // an axe pass per screen, on a loaded machine
+    await guard(page);
+    const found: string[] = [];
+    for (const path of SCREENS.filter((_, i) => i % 2 === half)) {
       await page.goto(path);
       await settled(page);
-      const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      expect(wide, `${path} at ${width}px`).toBeLessThanOrEqual(0);
-      if (shots && width === 390) await page.screenshot({ path: shotName(info, path), fullPage: true });
-    }
-  }
-});
-
-test('the main screens have no serious or critical accessibility problems @phone', async ({ page }) => {
-  test.setTimeout(240_000); // an axe pass per screen, on a loaded machine
-  await guard(page);
-  const found: string[] = [];
-  for (const path of SCREENS) {
-    await page.goto(path);
-    await settled(page);
-    // cards fade in: a half-faded one would fail contrast; looping marks (live lines, blinks) never end
-    await page.waitForFunction(() =>
-      document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity),
-    );
-    const { violations } = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-      .analyze();
-    for (const v of violations.filter((x) => x.impact === 'serious' || x.impact === 'critical'))
-      found.push(
-        `${path}: ${v.id} (${v.impact}) ${v.nodes
-          .map((n) => n.target.join(' '))
-          .slice(0, 3)
-          .join(', ')}`,
+      // cards fade in: a half-faded one would fail contrast; looping marks (live lines, blinks) never end
+      await page.waitForFunction(
+        () =>
+          document
+            .getAnimations()
+            .every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity),
+        undefined,
+        { polling: 100 }, // not every frame: six browsers share the machine
       );
-  }
-  expect(found).toEqual([]);
-});
+      const { violations } = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+        .analyze();
+      for (const v of violations.filter((x) => x.impact === 'serious' || x.impact === 'critical'))
+        found.push(
+          `${path}: ${v.id} (${v.impact}) ${v.nodes
+            .map((n) => n.target.join(' '))
+            .slice(0, 3)
+            .join(', ')}`,
+        );
+    }
+    expect(found).toEqual([]);
+  });
 
 // A broken token silently turns pills and hovers colourless.
 const PALETTE = {
@@ -1384,7 +1414,7 @@ test('colour tokens resolve: pills, the active menu item and hovers are coloured
   await expect.poll(() => css(services, 'backgroundColor')).toBe(p.hover); // it eases in
 });
 
-test('the live board counts chats per agent and never shows what they are about', async ({ page }) => {
+test('the live board counts chats per agent and never shows what they are about @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/status');
   await settled(page);
@@ -1398,7 +1428,7 @@ test('the live board counts chats per agent and never shows what they are about'
   await expect(page.getByRole('option', { name: /Migrate billing/ })).toHaveCount(0);
 });
 
-test('search: Ctrl+K finds a page by a few letters and Enter goes there', async ({ page }, info) => {
+test('search: Ctrl+K finds a page by a few letters and Enter goes there @one-theme', async ({ page }, info) => {
   await guard(page);
   await page.goto('/');
   await settled(page);
@@ -1419,7 +1449,7 @@ test('search: Ctrl+K finds a page by a few letters and Enter goes there', async 
   await expect(results).toBeHidden();
 });
 
-test('search finds cases, people and settings, and keeps what you opened', async ({ page }) => {
+test('search finds cases, people and settings, and keeps what you opened @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/');
   await settled(page);
@@ -1428,6 +1458,7 @@ test('search finds cases, people and settings, and keeps what you opened', async
   await field.fill('incident');
   await results.getByRole('option', { name: /Summarise the incident thread/ }).click();
   await expect(page).toHaveURL(/\/agents\/admin\/scout\/cases\/t2$/);
+  await expect(results).toBeHidden(); // closed by the click: typing before then races the close
   await field.fill('routing');
   await expect(results.getByRole('option', { name: /Notifications & routing/ }).first()).toBeVisible();
   await field.fill('');
@@ -1534,7 +1565,9 @@ test('phone tab bar: the four sections along the foot, in a Safari tab too, with
   await expect(tabs.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true');
 });
 
-test('reviews: an Overview count opens the list filtered to it, and a pull request opens its review', async ({ page }) => {
+test('reviews: an Overview count opens the list filtered to it, and a pull request opens its review @one-theme', async ({
+  page,
+}) => {
   await guard(page);
   await page.goto('/status');
   await settled(page);
@@ -1562,7 +1595,7 @@ test('reviews: an Overview count opens the list filtered to it, and a pull reque
   await expect(page).not.toHaveURL(/pr=/);
 });
 
-test('pull requests: a batch of reviews shows how far along it is', async ({ page }) => {
+test('pull requests: a batch of reviews shows how far along it is @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/agents/admin/scout#pulls');
   await settled(page);
@@ -1593,7 +1626,7 @@ test('the theme toggle switches to the other look and is remembered', async ({ p
   await expect(page.getByRole('menuitemcheckbox', { name: 'Dark' })).toHaveAttribute('aria-checked', String(other === 'dark'));
 });
 
-test('secrets: search and filters narrow the list and live in the URL', async ({ page }) => {
+test('secrets: search and filters narrow the list and live in the URL @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/secrets');
   await settled(page);
@@ -1603,6 +1636,9 @@ test('secrets: search and filters narrow the list and live in the URL', async ({
   await expect(rows).not.toHaveCount(total);
   for (const text of await rows.allInnerTexts()) expect(text.toLowerCase()).toContain('scout');
   await page.getByRole('searchbox', { name: 'Search secrets' }).fill('');
+  // the cleared search is in the URL before a filter is picked
+  await expect(rows).toHaveCount(total);
+  await expect(page).not.toHaveURL(/[?&]q=/);
   await page
     .getByRole('radiogroup', { name: 'On change' })
     .getByRole('radio', { name: /^Restarts a service/ })
@@ -1620,7 +1656,7 @@ test('secrets: search and filters narrow the list and live in the URL', async ({
   await expect(page.getByText('No secrets match')).toBeVisible();
 });
 
-test('secrets: every row has the same one-line actions and a ⋯ menu', async ({ page }) => {
+test('secrets: every row has the same one-line actions and a ⋯ menu @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/secrets');
   await settled(page);
@@ -1651,7 +1687,7 @@ test('secrets: actions stay usable on phones @phone', async ({ page }) => {
   }
 });
 
-test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (intercepted)', async ({ page }) => {
+test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   await page.route(/\/api\/agents\/sara\/pair$/, (route) =>
     route.fulfill({
@@ -1681,7 +1717,7 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
   await expect(page).toHaveURL('https://agents.example.com/pair#token=t');
 });
 
-test('pair the T3 app: a QR code and link, or why it cannot (intercepted)', async ({ page }) => {
+test('pair the T3 app: a QR code and link, or why it cannot (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   let answer: Record<string, unknown> = {
     available: true,
@@ -1707,7 +1743,7 @@ test('pair the T3 app: a QR code and link, or why it cannot (intercepted)', asyn
   await expect(devices.getByText('No pair_domain on this cluster.')).toBeVisible();
 });
 
-test('a person sees only their own agents and companions', async ({ browser, request }) => {
+test('a person sees only their own agents and companions @one-theme', async ({ browser, request }) => {
   const sara = { 'X-Agentlab-User': 'sara@example.com' };
   const nav = (await (await request.get('/api/nav', { headers: sara })).json()) as { agents: { name: string }[] };
   expect(nav.agents.map((a) => a.name)).toEqual(['sara', 'lab']);
@@ -1740,7 +1776,7 @@ test('a person sees only their own agents and companions', async ({ browser, req
   await context.close();
 });
 
-test('an admin sees how someone else’s agent and companion are, never their insides', async ({ browser }) => {
+test('an admin sees how someone else’s agent and companion are, never their insides @one-theme', async ({ browser }) => {
   const context = await browser.newContext({ extraHTTPHeaders: { 'X-Agentlab-User': 'admin@example.com' } });
   const page = await context.newPage();
   const errors = await guard(page);
@@ -1762,7 +1798,7 @@ test('an admin sees how someone else’s agent and companion are, never their in
   await context.close();
 });
 
-test('companion secrets can be set, never read back; logs show (intercepted)', async ({ page }) => {
+test('companion secrets can be set, never read back; logs show (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const sent: Record<string, unknown>[] = [];
   await page.route(/\/api\/companions\/scout\/secret$/, (route) => {
