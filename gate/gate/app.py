@@ -3,13 +3,15 @@
 import logging
 import os
 import re
+from email.message import Message
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from . import landing, oidc
-from .config import NONE, host_of, port_of
-from .tokens import TokenError, email_of
+from .config import NONE, Config, host_of, port_of
+from .onboarding import Onboarding
+from .tokens import Keys, TokenError, email_of
 
 log = logging.getLogger('gate')
 LOCAL = 'local@localhost'
@@ -17,13 +19,15 @@ VIEW = 'agentlab_view'
 T3_OPEN = 'agentlab_t3'  # set once T3 was opened in this browser session: the main domain's / is T3 again
 VIEW_PATH = re.compile(r'^/_agentlab/view/([a-z0-9-]+)/?$')
 
+Extra = dict[str, str] | list[tuple[str, str]]  # response headers; a list when one repeats (Set-Cookie)
 
-def none_allowed():
+
+def none_allowed() -> bool:
     return os.environ.get('GATE_ALLOW_NONE') == '1'
 
 
-def cookie(headers, name):
-    jar = cookies.SimpleCookie()
+def cookie(headers: Message, name: str) -> str:
+    jar: cookies.SimpleCookie = cookies.SimpleCookie()
     try:
         jar.load(headers.get('Cookie') or '')
     except cookies.CookieError:
@@ -32,14 +36,14 @@ def cookie(headers, name):
     return c.value if c else ''
 
 
-def _header_email(headers, name):
+def _header_email(headers: Message, name: str) -> str:
     email = (headers.get(name) or '').strip().lower()
     if '@' not in email:
         raise TokenError(f'no {name}')
     return email
 
 
-def identify(cfg, keys, headers, on_domain):
+def identify(cfg: Config, keys: Keys, headers: Message, on_domain: bool) -> str:
     """The caller's verified email per auth mode, or TokenError."""
     if cfg.mode == 'none':
         if not none_allowed():
@@ -59,22 +63,22 @@ def identify(cfg, keys, headers, on_domain):
     return email
 
 
-def is_t3_path(uri):
+def is_t3_path(uri: str | None) -> bool:
     path = urlsplit(uri or '/').path or '/'
     return not (path == '/_agentlab' or path.startswith('/_agentlab/'))
 
 
-def safe_path(nxt):
+def safe_path(nxt: str) -> str:
     """A same-site path only, never `//host` or `/\\host` (open redirect); else '/'."""
     ok = nxt.startswith('/') and not nxt.startswith(('//', '/\\')) and not any(c < ' ' or c == '\\' for c in nxt)
     return nxt if ok else '/'
 
 
-def safe_next(query):
+def safe_next(query: str) -> str:
     return safe_path((parse_qs(query).get('next') or ['/'])[0])
 
 
-def wants_page(headers):
+def wants_page(headers: Message) -> bool:
     """A browser navigation (sent to sign in) rather than a script (told 401); GET/HEAD only."""
     if (headers.get('X-Forwarded-Method') or 'GET').upper() not in ('GET', 'HEAD'):
         return False
@@ -84,13 +88,26 @@ def wants_page(headers):
     return 'text/html' in (headers.get('Accept') or '')
 
 
+class Server(ThreadingHTTPServer):
+    """The gate's HTTP server and what every request reads: the config, the Access keys, onboarding, the sign-in."""
+
+    daemon_threads = True
+
+    def __init__(
+        self, config: Config, keys: Keys, onboarding: Onboarding, port: int, signin: oidc.SignIn | None
+    ) -> None:
+        super().__init__(('0.0.0.0', port), Handler)
+        self.config, self.keys, self.onboarding, self.signin = config, keys, onboarding, signin
+
+
 class Handler(BaseHTTPRequestHandler):
+    server: Server
     server_version = 'agentlab-gate'
     sys_version = ''
     protocol_version = 'HTTP/1.1'
     timeout = 30
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         path = urlsplit(self.path).path
         if path == '/health':
             return self._send(200, 'text/plain', b'ok\n')
@@ -98,37 +115,37 @@ class Handler(BaseHTTPRequestHandler):
             return self._verify()
         return self._page()
 
-    def do_HEAD(self):
+    def do_HEAD(self) -> None:
         self.do_GET()
 
-    def _other_method(self):
+    def _other_method(self) -> None:
         # forwardAuth may keep the original method, so /verify answers them all
         if urlsplit(self.path).path == '/verify':
             return self._verify()
         return self._send(405, 'text/plain', b'Method not allowed\n')
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         self._other_method()
 
-    def do_PUT(self):
+    def do_PUT(self) -> None:
         self._other_method()
 
-    def do_PATCH(self):
+    def do_PATCH(self) -> None:
         self._other_method()
 
-    def do_DELETE(self):
+    def do_DELETE(self) -> None:
         self._other_method()
 
-    def do_OPTIONS(self):
+    def do_OPTIONS(self) -> None:
         self._other_method()
 
     # ------------------------------------------------------------ pass 1
-    def _verify(self):
+    def _verify(self) -> None:
         cfg = self.server.config.fresh()
         host = self.headers.get('X-Forwarded-Host')
         port = port_of(host, self.headers.get('X-Forwarded-Port'))
         place = cfg.where(host, port, self.headers.get('X-Agentlab-Site'))
-        signin = self.server.signin if cfg.https else None
+        signin = self.server.signin
         email = None
         if cfg.https and place:
             proto = (self.headers.get('X-Forwarded-Proto') or '').split(',')[0].strip().lower()
@@ -157,11 +174,13 @@ class Handler(BaseHTTPRequestHandler):
         if front:
             return self._send(302, 'text/plain', b'', front)
         extra = {'X-Agentlab-User': email, 'X-Agentlab-Admin': '1' if admin else '0', 'X-Agentlab-Agent': agent}
-        if signin is not None and signin.ready():
-            extra['X-Agentlab-Proof'] = signin.proof(email, extra['X-Agentlab-Admin'], agent)
+        # every signed-in mode: the hub trusts this answer only with the proof (no session key, no proof)
+        signature = signin.proof(email, extra['X-Agentlab-Admin'], agent) if signin is not None else ''
+        if signature:
+            extra['X-Agentlab-Proof'] = signature
         return self._send(200, 'text/plain', b'ok\n', extra)
 
-    def _front_door(self, cfg, place):
+    def _front_door(self, cfg: Config, place: str) -> dict[str, str] | None:
         """The main domain's bare / is the hub: a browser landing there goes to it; `/?t3` (the hub's and the menu's
         T3 links) opens T3 and marks the session, so T3's home still reloads as T3. Other paths are T3 as before."""
         uri = urlsplit(self.headers.get('X-Forwarded-Uri') or '/')
@@ -174,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return {'Location': f'{cfg.hub_url()}/'}
 
-    def _oidc(self, cfg, host):
+    def _oidc(self, cfg: Config, host: str) -> str | None:
         """The person signed in on this host over HTTPS, or None once this answered the request itself."""
         signin = self.server.signin
         if signin is None or not signin.ready():
@@ -222,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     # ------------------------------------------------------------ pass 2
-    def _page(self):
+    def _page(self) -> None:
         cfg = self.server.config.fresh()
         host = self.headers.get('Host')
         email = (self.headers.get('X-Agentlab-User') or '').strip().lower()
@@ -252,17 +271,17 @@ class Handler(BaseHTTPRequestHandler):
         page = landing.menu(cfg, email, admin, current, pending)
         return self._send(200, 'text/html; charset=utf-8', page.encode())
 
-    def _redirect(self, to, set_cookie):
+    def _redirect(self, to: str, set_cookie: str) -> None:
         self._send(303, 'text/plain', b'', {'Location': to, 'Set-Cookie': set_cookie})
 
-    def _deny(self, host, email, why):
+    def _deny(self, host: str | None, email: str, why: str) -> None:
         log.warning('deny host=%s email=%s why=%s', host_of(host) or '-', email, why)
         if 'text/html' in (self.headers.get('Accept') or ''):
             self._send(403, 'text/html; charset=utf-8', landing.denied().encode())
         else:
             self._send(403, 'text/plain', b'Forbidden: not signed in, or not yours.\n')
 
-    def _send(self, status, ctype, body, extra=None):
+    def _send(self, status: int, ctype: str, body: bytes, extra: Extra | None = None) -> None:
         self.send_response(status)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
@@ -274,12 +293,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != 'HEAD':
             self.wfile.write(body)
 
-    def log_message(self, fmt, *args):
+    def log_message(self, fmt: str, *args: object) -> None:
         pass  # decisions are logged in _deny
 
 
-def serve(config, keys, onboarding, port, signin=None):
-    server = ThreadingHTTPServer(('0.0.0.0', port), Handler)
-    server.daemon_threads = True
-    server.config, server.keys, server.onboarding, server.signin = config, keys, onboarding, signin
-    return server
+def serve(config: Config, keys: Keys, onboarding: Onboarding, port: int, signin: oidc.SignIn | None = None) -> Server:
+    return Server(config, keys, onboarding, port, signin)

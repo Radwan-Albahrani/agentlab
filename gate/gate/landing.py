@@ -3,7 +3,7 @@
 from html import escape
 from urllib.parse import quote
 
-from .config import NONE
+from .config import NONE, Config
 
 TOOLS = (
     ('/?t3', 'Chats', 'T3: your agent chats'),
@@ -44,7 +44,7 @@ a.app span{font-size:13px;color:var(--muted)}
 """
 
 
-def _doc(title, body):
+def _doc(title: str, body: str) -> str:
     return (
         f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
         f'content="width=device-width,initial-scale=1,viewport-fit=cover"><title>{escape(title)}</title>'
@@ -52,7 +52,7 @@ def _doc(title, body):
     )
 
 
-def _rows(ids, current):
+def _rows(ids: list[str], current: str) -> str:
     return ''.join(
         f'<div class="row"><span>{escape(i)}</span>'
         + ('<span class="sub">Current</span>' if i == current else f'<a href="/_agentlab/view/{quote(i)}">Open</a>')
@@ -61,7 +61,7 @@ def _rows(ids, current):
     )
 
 
-def menu(cfg, email, admin, current, pending=False):
+def menu(cfg: Config, email: str, admin: bool, current: str, pending: bool = False) -> str:
     """The picker and switcher; `current` is the agent this domain reaches now, or NONE."""
     hub, own = cfg.hub_url(), cfg.owned(email)
     out = ' &middot; <a href="/_agentlab/oidc/logout">Sign out</a>' if cfg.https else ''
@@ -104,7 +104,7 @@ def menu(cfg, email, admin, current, pending=False):
     return _doc(f'{cfg.name} agents', body)
 
 
-def denied():
+def denied() -> str:
     return _doc(
         'Not available',
         '<h1>Not available</h1><p class="who">You\'re not signed in, or this isn\'t yours. '
@@ -112,7 +112,7 @@ def denied():
     )
 
 
-def signin_failed():
+def signin_failed() -> str:
     return _doc(
         'Sign-in did not finish',
         '<h1>Sign-in did not finish</h1><p class="who">It took too long or was interrupted. '

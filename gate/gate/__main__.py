@@ -11,7 +11,7 @@ from .onboarding import Onboarding
 from .tokens import Keys
 
 
-def main():
+def main() -> int:
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s', stream=sys.stdout)
     log = logging.getLogger('gate')
     config = Config(os.environ.get('GATE_CONFIG', '/etc/agentlab/cluster.json')).fresh()
@@ -24,6 +24,8 @@ def main():
         log.warning('auth.cloudflare.team / audience missing: every request will be denied until cluster.json has them')
     folder = os.environ.get('GATE_SECRETS', '')
     signin = SignIn(folder) if folder else None
+    if config.mode != 'none' and not (signin and signin.secrets.get('key')):
+        log.warning('no session key in GATE_SECRETS: the hub trusts no answer of the gate until agentctl apply ran')
     if config.https and not (signin and signin.ready()):
         log.warning('HTTPS sign-in has no client yet: HTTPS requests are refused until agentctl cloudflare setup ran')
     port = int(os.environ.get('GATE_PORT', '8080'))

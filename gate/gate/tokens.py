@@ -5,6 +5,8 @@ import logging
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
+from typing import Any
 
 import jwt
 
@@ -16,7 +18,7 @@ class TokenError(Exception):
     pass
 
 
-def fetch_keys(team):
+def fetch_keys(team: str) -> Any:
     url = f'https://{team}.cloudflareaccess.com/cdn-cgi/access/certs'
     with urllib.request.urlopen(url, timeout=10) as r:
         return json.load(r)['keys']
@@ -27,25 +29,25 @@ class Keys:
 
     max_age = 3600
 
-    def __init__(self, fetch=fetch_keys, gap=30):
+    def __init__(self, fetch: Callable[[str], Any] = fetch_keys, gap: float = 30) -> None:
         self._fetch = fetch
         self.gap = gap
         self._lock = threading.Lock()
-        self._team = None
-        self._keys = {}
+        self._team: str | None = None
+        self._keys: dict[str, Any] = {}
         self._at = float('-inf')
 
-    def get(self, team, kid):
+    def get(self, team: str, kid: str | None) -> Any:
         with self._lock:
             age = time.monotonic() - self._at
             if team != self._team or age > self.max_age or (kid not in self._keys and age > self.gap):
                 self._load(team)
-            key = self._keys.get(kid)
+            key = self._keys.get(kid) if kid is not None else None
         if key is None:
             raise TokenError('unknown signing key')
         return key
 
-    def _load(self, team):
+    def _load(self, team: str) -> None:
         self._at = time.monotonic()
         if team != self._team:
             self._team, self._keys = team, {}
@@ -64,7 +66,7 @@ class Keys:
         self._keys = keys
 
 
-def email_of(token, team, audience, keys):
+def email_of(token: str, team: str, audience: str, keys: Keys) -> str:
     if not token:
         raise TokenError('no token')
     if not team or not audience:

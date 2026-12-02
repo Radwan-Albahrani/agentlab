@@ -12,55 +12,42 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
+from typing import Any
 
 import jwt
 from cryptography.fernet import Fernet, InvalidToken
+
+from . import proof
 
 log = logging.getLogger('gate')
 CALLBACK, LOGOUT = '/_agentlab/oidc/callback', '/_agentlab/oidc/logout'
 SESSION, PENDING = '__Host-agentlab_session', '__Host-agentlab_oidc'  # __Host-: Secure, Path=/, this host only
 SESSION_TTL = 12 * 3600
 PENDING_TTL = 600
-PROOF_TTL = 120
 LEEWAY = 30
 FILES = {'client_id': 'oidc-client-id', 'client_secret': 'oidc-client-secret', 'key': 'session.key'}
 LIVE = 'https-live'  # agentctl writes it once Access covers 443; plain HTTP is then redirected
+
+Json = dict[str, Any]
+Fetch = Callable[[str], Any]
+Post = Callable[[str, dict[str, str], dict[str, str]], Any]
 
 
 class SignInError(Exception):
     pass
 
 
-def _b64(raw):
+def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b'=').decode()
 
 
-def derive(key, label):
-    """A separate key per use, so a cookie key can never verify a proof or the reverse."""
-    return hmac.new(key, label.encode(), hashlib.sha256).digest()
-
-
-def key_bytes(text):
-    text = text.strip()
-    try:
-        return bytes.fromhex(text)
-    except ValueError:
-        return text.encode()
-
-
-def proof(key, user, admin, agent, now=None):
-    """X-Agentlab-Proof '<expiry>.<HMAC>'; the hub checks it, so keep the format in sync."""
-    exp = int(now if now is not None else time.time()) + PROOF_TTL
-    msg = f'{user}\n{admin}\n{agent}\n{exp}'.encode()
-    return f'{exp}.{_b64(hmac.new(derive(key, "agentlab proof v1"), msg, hashlib.sha256).digest())}'
-
-
-def get_json(url):
+def get_json(url: str) -> Any:
     with urllib.request.urlopen(url, timeout=10) as r:
         return json.load(r)
 
 
-def post_form(url, form, headers):
+def post_form(url: str, form: dict[str, str], headers: dict[str, str]) -> Any:
     data = urllib.parse.urlencode(form).encode()
     req = urllib.request.Request(url, data=data, method='POST', headers=headers)
     try:
@@ -73,11 +60,11 @@ def post_form(url, form, headers):
 class Secrets:
     """The secrets folder's files, re-read when they change."""
 
-    def __init__(self, folder):
+    def __init__(self, folder: str) -> None:
         self.folder = folder
-        self._seen = {}
+        self._seen: dict[str, tuple[int, str]] = {}
 
-    def get(self, name):
+    def get(self, name: str) -> str:
         path = os.path.join(self.folder, FILES.get(name, name))
         try:
             mtime = os.stat(path).st_mtime_ns
@@ -94,10 +81,10 @@ class Secrets:
         self._seen[path] = (mtime, value)
         return value
 
-    def ready(self):
+    def ready(self) -> bool:
         return all(self.get(k) for k in FILES)
 
-    def live(self):
+    def live(self) -> bool:
         return os.path.exists(os.path.join(self.folder, LIVE))
 
 
@@ -106,17 +93,20 @@ class Provider:
 
     max_age = 3600
 
-    def __init__(self, fetch=get_json, post=post_form, gap=30):
+    def __init__(self, fetch: Fetch = get_json, post: Post = post_form, gap: float = 30) -> None:
         self._fetch, self._post, self.gap = fetch, post, gap
         self._lock = threading.Lock()
-        self._conf, self._conf_at, self._conf_for = {}, float('-inf'), None
-        self._keys, self._keys_at = {}, float('-inf')
+        self._conf: Json = {}
+        self._conf_at = float('-inf')
+        self._conf_for: str | None = None
+        self._keys: dict[str, Any] = {}
+        self._keys_at = float('-inf')
 
     @staticmethod
-    def issuer(team, client_id):
+    def issuer(team: str, client_id: str) -> str:
         return f'https://{team}.cloudflareaccess.com/cdn-cgi/access/sso/oidc/{client_id}'
 
-    def config(self, team, client_id):
+    def config(self, team: str, client_id: str) -> Json:
         issuer = self.issuer(team, client_id)
         with self._lock:
             if self._conf_for == issuer and time.monotonic() - self._conf_at < self.max_age:
@@ -136,7 +126,7 @@ class Provider:
             self._keys, self._keys_at = {}, float('-inf')
         return conf
 
-    def key(self, conf, kid):
+    def key(self, conf: Json, kid: str | None) -> Any:
         with self._lock:
             age = time.monotonic() - self._keys_at
             if age > self.max_age or (kid not in self._keys and age > self.gap):
@@ -155,12 +145,14 @@ class Provider:
                             except jwt.PyJWTError:
                                 continue
                     self._keys = keys
-            key = self._keys.get(kid)
+            key = self._keys.get(kid) if kid is not None else None
         if key is None:
             raise SignInError('unknown signing key')
         return key
 
-    def exchange(self, conf, client_id, client_secret, code, verifier, redirect_uri):
+    def exchange(
+        self, conf: Json, client_id: str, client_secret: str, code: str, verifier: str, redirect_uri: str
+    ) -> str:
         """The code for an ID token at the token endpoint (client secret by HTTP Basic unless only POST is offered)."""
         form = {
             'grant_type': 'authorization_code',
@@ -185,7 +177,7 @@ class Provider:
             raise SignInError('no ID token in the answer')
         return token
 
-    def verify(self, conf, client_id, token, nonce):
+    def verify(self, conf: Json, client_id: str, token: str, nonce: str) -> str:
         """The lowercased email in a valid ID token for this application and sign-in, or SignInError."""
         try:
             header = jwt.get_unverified_header(token)
@@ -218,28 +210,29 @@ class Provider:
 
 
 class SignIn:
-    def __init__(self, folder, provider=None):
+    def __init__(self, folder: str, provider: Provider | None = None) -> None:
         self.secrets = Secrets(folder)
         self.provider = provider or Provider()
 
-    def _fernet(self, label):
-        return Fernet(base64.urlsafe_b64encode(derive(key_bytes(self.secrets.get('key')), label)))
+    def _fernet(self, label: str) -> Fernet:
+        return Fernet(base64.urlsafe_b64encode(proof.derive(proof.key_bytes(self.secrets.get('key')), label)))
 
-    def ready(self):
+    def ready(self) -> bool:
         return self.secrets.ready()
 
-    def live(self):
+    def live(self) -> bool:
         return self.ready() and self.secrets.live()
 
-    def proof(self, user, admin, agent):
+    def proof(self, user: str, admin: str, agent: str) -> str:
+        """X-Agentlab-Proof for this answer; '' without a session key."""
         key = self.secrets.get('key')
-        return proof(key_bytes(key), user, admin, agent) if key else ''
+        return proof.proof(proof.key_bytes(key), user, admin, agent) if key else ''
 
     # ---- cookies
-    def _seal(self, label, data):
+    def _seal(self, label: str, data: Json) -> str:
         return self._fernet(label).encrypt(json.dumps(data, separators=(',', ':')).encode()).decode()
 
-    def _open(self, label, value, ttl):
+    def _open(self, label: str, value: str, ttl: int) -> Json | None:
         if not value or not self.secrets.get('key'):
             return None
         try:
@@ -248,12 +241,12 @@ class SignIn:
             return None
         return data if isinstance(data, dict) else None
 
-    def session_cookie(self, email, host, now=None):
+    def session_cookie(self, email: str, host: str, now: float | None = None) -> str:
         exp = int(now if now is not None else time.time()) + SESSION_TTL
         value = self._seal('agentlab session v1', {'e': email, 'h': host, 'x': exp})
         return f'{SESSION}={value}; Path=/; Max-Age={SESSION_TTL}; HttpOnly; Secure; SameSite=Lax'
 
-    def session_email(self, value, host):
+    def session_email(self, value: str, host: str) -> str:
         """The person a session cookie names, if it is ours, for this host and not expired; else ''."""
         data = self._open('agentlab session v1', value, SESSION_TTL)
         if not data or data.get('h') != host or not isinstance(data.get('x'), int) or data['x'] < time.time():
@@ -262,7 +255,7 @@ class SignIn:
         return email if isinstance(email, str) and '@' in email else ''
 
     # ---- the flow
-    def start(self, team, host, nxt):
+    def start(self, team: str, host: str, nxt: str) -> tuple[str, str]:
         """(authorization URL, Set-Cookie for the pending sign-in)."""
         conf = self.provider.config(team, self.secrets.get('client_id'))
         state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
@@ -283,7 +276,7 @@ class SignIn:
         cookie = f'{PENDING}={pending}; Path=/; Max-Age={PENDING_TTL}; HttpOnly; Secure; SameSite=Lax'
         return f'{conf["authorization_endpoint"]}?{query}', cookie
 
-    def finish(self, team, host, query, pending_value):
+    def finish(self, team: str, host: str, query: str, pending_value: str) -> tuple[str, str]:
         """(email, where to go next) for the callback's query string, or SignInError."""
         q = urllib.parse.parse_qs(query)
         pending = self._open('agentlab pending v1', pending_value, PENDING_TTL)
@@ -305,5 +298,5 @@ class SignIn:
         return self.provider.verify(conf, client_id, token, pending['n']), pending.get('r') or '/'
 
 
-def cleared(name):
+def cleared(name: str) -> str:
     return f'{name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'

@@ -45,8 +45,9 @@ it doesn't recognise is a 403. See `docs/architecture.md` ("Access modes", "Edge
 
 Allowed requests get `X-Agentlab-User`, `X-Agentlab-Admin` (`0`/`1`) and `X-Agentlab-Agent` (an agent id, `gate`, or
 `none` on hub/Coolify without a chosen agent). The edge copies them onto the request (`authResponseHeaders`) and pass 2
-routes on `X-Agentlab-Agent`. With HTTPS sign-in they also get `X-Agentlab-Proof`, an HMAC over the three (two
-minutes), which the hub checks in place of the Access token.
+routes on `X-Agentlab-Agent`. In every signed-in mode they also get `X-Agentlab-Proof`, an HMAC over the three (two
+minutes) with `session.key` in `GATE_SECRETS` (`gate/proof.py`, copied to `hub/proof.py`). The gate is the only place
+a sign-in is checked; the hub trusts nothing but that proof, and without the key nobody gets in.
 
 ## Pass 2: pages (main domain only)
 

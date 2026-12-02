@@ -55,7 +55,11 @@ part_host() {  # git (in the image) for the janitor's worktree tests
     cd host && mypy && mypy --scripts-are-modules bin/agentlab-mount-storage
     python -m unittest discover -q -s tests'
 }
-part_gate() { py gate "$(img gate)" '-r gate/requirements.txt' 'cd gate && python -m unittest discover -q -s tests -t .'; }
+part_gate() {  # mypy first: every function in the gate is typed (gate/mypy.ini)
+  py gate "$(img gate)" '-r gate/requirements.txt' '
+    cd gate && mypy
+    python -m unittest discover -q -s tests -t .'
+}
 part_companion() {  # mypy first: every function in the bot is typed (companion/mypy.ini)
   py companion "$(img companion)" '-r companion/requirements.txt' '
     cd companion && mypy

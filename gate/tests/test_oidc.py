@@ -2,7 +2,6 @@
 
 import base64
 import hashlib
-import hmac
 import os
 import time
 import urllib.error
@@ -11,11 +10,13 @@ import urllib.request
 
 import jwt
 
+from gate import proof
 from gate.oidc import PENDING, SESSION, Provider, SignIn
 
 from .test_gate import DOMAIN, HUB, JWK1, KEY1, KEY2, TEAM, Base, NoRedirect, cluster, token
 
 CLIENT, SECRET = 'cid-123', 'shh'
+GOLDEN_PROOF = '1700000120.voQ8HSUKZ4MMvP-VyHa5zA1FiD23o22vO6YejBhCJ2c'
 ISSUER = f'https://{TEAM}.cloudflareaccess.com/cdn-cgi/access/sso/oidc/{CLIENT}'
 
 
@@ -130,12 +131,23 @@ class Oidc(Base):
         status, headers = self.call('/somewhere', {SESSION: self.jar(headers)[SESSION]})  # bare / is the hub's door
         self.assertEqual(status, 200)
         self.assertEqual((headers['X-Agentlab-User'], headers['X-Agentlab-Agent']), ('sara@example.com', 'sara'))
-        # mirrors hub/access.py proof_ok
-        exp, _, mac = headers['X-Agentlab-Proof'].partition('.')
-        sub = hmac.new(bytes.fromhex('ab' * 32), b'agentlab proof v1', hashlib.sha256).digest()
-        msg = f'sara@example.com\n0\nsara\n{exp}'.encode()
-        want = base64.urlsafe_b64encode(hmac.new(sub, msg, hashlib.sha256).digest()).rstrip(b'=').decode()
-        self.assertEqual(mac, want)
+        key = proof.key_bytes('ab' * 32)
+        self.assertTrue(proof.check(key, headers['X-Agentlab-Proof'], 'sara@example.com', '0', 'sara'))
+
+    def test_the_proof_format_is_pinned(self):
+        # hub/tests/test_hub.py pins the same literal: the hub checks what the gate signs
+        key = proof.key_bytes('ab' * 32)
+        self.assertEqual(proof.proof(key, 'sara@example.com', '0', 'sara', now=1_700_000_000), GOLDEN_PROOF)
+        self.assertTrue(proof.check(key, GOLDEN_PROOF, 'sara@example.com', '0', 'sara', now=1_700_000_120))
+        for value, user, agent, now in (
+            (GOLDEN_PROOF, 'sara@example.com', 'sara', 1_700_000_121),  # expired
+            (GOLDEN_PROOF, 'omar@example.com', 'sara', 1_700_000_000),  # someone else
+            (GOLDEN_PROOF, 'sara@example.com', 'omar', 1_700_000_000),  # another agent
+            ('x.' + GOLDEN_PROOF.split('.')[1], 'sara@example.com', 'sara', 1_700_000_000),
+            ('', 'sara@example.com', 'sara', 1_700_000_000),
+        ):
+            self.assertFalse(proof.check(key, value, user, '0', agent, now=now), (value, user, agent, now))
+        self.assertFalse(proof.check(b'', GOLDEN_PROOF, 'sara@example.com', '0', 'sara', now=1_700_000_000))
 
     def test_scripts_get_401_not_a_redirect(self):
         self.assertEqual(self.call('/api/x', navigate=False)[0], 401)

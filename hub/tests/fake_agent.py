@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 Json = dict[str, Any]
+NOW: float | None = None  # the unit tests pin it to fixtures.NOW, so the golden screens never drift by a second
 
 
 def flow(key: str, name: str, signed_in: bool = True) -> Json:
@@ -121,7 +122,7 @@ def summary(agent: str) -> Json:
         'onboarded': agent in ONBOARDED,
         'resources': {'usedMB': 3100, 'limitMB': 12288, 'running': ['bun test'], 'waiting': [], 'paused': 0},
         'browserUp': browser,
-        't3Update': {'installed': '0.1.10', 'running': '0.1.9', 'since': time.time() - 7 * 3600}
+        't3Update': {'installed': '0.1.10', 'running': '0.1.9', 'since': (NOW or time.time()) - 7 * 3600}
         if agent == 'lab'
         else None,
     }

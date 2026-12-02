@@ -83,8 +83,7 @@ private names by identity, but can't add `Cf-Access-Jwt-Assertion` to an encrypt
   page load, 401 for anything else; the callback checks state, exchanges the code, verifies the ID token (RS256 with
   the application's JWKS, `iss`, `aud`, `exp`, `nonce`, `email`) and sets `__Host-agentlab_session` (Fernet:
   encrypted and signed, bound to the host, 12 hours, HttpOnly, Secure, SameSite=Lax);
-- the gate adds `X-Agentlab-Proof` (HMAC over its answer, two minutes) and the hub accepts that instead of the Access
-  JWT, so a request that reached the hub some other way still can't name someone;
+- the gate adds `X-Agentlab-Proof` (HMAC over its answer, two minutes) as in every signed-in mode (below);
 - every agent gets a private name from `pair_domain` (`<id>-t3.<zone>`): routed over the tunnel, an alias on the edge,
   served on 443 straight to its T3 (T3's pairing protects it, no gate), and covered by the Access application.
 Make before break: the Access application keeps port 80 only until the edge serves a trusted certificate (checked
@@ -105,7 +104,7 @@ The edge (Traefik) routes in two passes so identity-based routing works in every
 1. **Pass 1, entrypoint `ingress`** (container `:8088`, published `127.0.0.1:8088`; `public` ingress also binds
    `:80/:443`). Per host (`domain`, `hub_domain`, `coolify_domain`): a `headers` middleware deletes every client-sent
    `X-Agentlab-*` header (and `Remote-*` in tinyauth mode) and stamps `X-Agentlab-Site: agent|hub|coolify` → tinyauth forwardAuth (tinyauth mode only) → **gate
-   forwardAuth** `/verify` with `authResponseHeaders: [X-Agentlab-User, X-Agentlab-Admin, X-Agentlab-Agent]` →
+   forwardAuth** `/verify` with `authResponseHeaders: [X-Agentlab-User, X-Agentlab-Admin, X-Agentlab-Agent, X-Agentlab-Proof]` →
    service `http://127.0.0.1:8089` (the edge itself, pass 2), Host header kept.
 2. **Pass 2, entrypoint `routed`** bound to `127.0.0.1:8089` inside the edge container, so only pass 1 can reach it.
    Routers match `Header(X-Agentlab-Site, agent) && Header(X-Agentlab-Agent, <id>)` plus the paths below (the site
@@ -128,7 +127,10 @@ naming an agent you may not open is ignored.
    `cloudflared` or `tailscale serve` on the host reach it. Agent containers publish no host ports.
 2. **Identity is checked on the server**, never taken from the client: in pass 1 the gate verifies the Access JWT
    (cloudflare) or reads a header that `tailscale serve` / tinyauth set and that pass 1 deleted from the client
-   request first. Pass 2 is unreachable from outside the edge container.
+   request first. Pass 2 is unreachable from outside the edge container. The gate is the only place a sign-in is
+   checked: it signs its answer with `X-Agentlab-Proof` (an HMAC with `<data>/secrets/gate/session.key`, which `apply`
+   creates in every mode but `none`; `gate/gate/proof.py`, copied to `hub/proof.py`), and the hub trusts
+   `X-Agentlab-User` only with a valid proof, so a request that reached the hub some other way can't name someone.
 3. **Agents can't see each other or open connections to shared services.** Each agent sits alone on its own Docker
    network `agentlab-<id>` with a fixed subnet; the edge, gate, hub and its companions join it. `agentctl install`
    writes nftables rules (table `agentlab`): an agent container may not open NEW connections to anything on its

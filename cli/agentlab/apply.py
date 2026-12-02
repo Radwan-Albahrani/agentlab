@@ -120,8 +120,8 @@ def core_files(cfg: Cluster, plan: Plan) -> None:
             plan.do('create the tinyauth session secret', fn=lambda: _secret_file(path, secrets.token_hex(16)))
     if config.private_network(cfg):
         tunnel_token_copy(cfg, plan)
-    if config.private_https(cfg) and not cloudflare.gate_secret(cfg, 'key'):
-        # rotating it signs everyone out
+    if cfg['auth']['mode'] != 'none' and not cloudflare.gate_secret(cfg, 'key'):
+        # before the core deploys: without it the hub lets nobody in; rotating it signs everyone out
         plan.do(
             "create the gate's session key",
             fn=lambda: cloudflare.save_gate_secret(cfg, 'key', secrets.token_hex(32)),

@@ -52,6 +52,8 @@ def test_bridge_runs_the_t3_of_the_running_server(tmp_path):
 def test_bridge_key(tmp_path, monkeypatch):
     monkeypatch.setattr(bridge, 'KEY_FILE', str(tmp_path / 'bridge-key'))
     assert bridge.authorized('anything') == (False, 'bridge disabled')
+    (tmp_path / 'bridge-key').write_text('\n')
+    assert bridge.authorized('') == (False, 'bad key')  # an empty key file opens nothing
     (tmp_path / 'bridge-key').write_text('s3cret\n')
     assert bridge.authorized('s3cret') == (True, '')
     assert bridge.authorized('nope') == (False, 'bad key')

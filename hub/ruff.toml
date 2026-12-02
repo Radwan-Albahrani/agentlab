@@ -9,3 +9,4 @@ target-version = "py315"
 "store/companion_tables.py" = "py315"  # companion/tables.py
 "store/settings_rule.py" = "py312"  # companion/settings_rule.py: also host/watch/settings_rule.py
 "names.py" = "py312"  # cli/agentlab/names.py: also host/names.py
+"proof.py" = "py315"  # gate/gate/proof.py

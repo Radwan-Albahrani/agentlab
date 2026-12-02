@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Accounts JSON API for one agent; no login of its own: only the edge gate and the hub can reach it."""
+"""Accounts JSON API for one agent. No login of its own: every route but the bridge trusts network position (only the
+edge, behind the gate, and the hub reach the agent's network); the companion's bridge routes also need its key."""
 
 import json
 import threading

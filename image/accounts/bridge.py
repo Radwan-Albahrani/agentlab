@@ -1,12 +1,17 @@
 """Companion bridge into this agent's T3, keyed by ~/.config/agent/bridge-key (no file = bridge off)."""
 
+import hmac
 import json
 import os
 import subprocess
 import threading
+from typing import Any
 
 import t3tools
 from util import HOME, agent_t3
+
+Json = dict[str, Any]
+Reply = tuple[int, Json]  # (HTTP status, JSON body)
 
 KEY_FILE = os.path.join(HOME, '.config', 'agent', 'bridge-key')
 ROUTES = (
@@ -23,16 +28,17 @@ _releasing: set[str] = set()
 _lock = threading.Lock()
 
 
-def authorized(key):
+def authorized(key: str) -> tuple[bool, str]:
+    """(ok, why not) for the companion's X-Agent-Key; compared in constant time, so timing never leaks the key."""
     try:
         with open(KEY_FILE) as f:
             want = f.read().strip()
     except OSError:
         return False, 'bridge disabled'
-    return (True, '') if want and key == want else (False, 'bad key')
+    return (True, '') if want and hmac.compare_digest(key.encode(), want.encode()) else (False, 'bad key')
 
 
-def handle(path, body):
+def handle(path: str, body: Json) -> Reply:
     if path == '/api/t3/triage':
         return _result(*triage(str(body.get('message', ''))[:20000]))
     if path == '/api/t3/respond':
@@ -49,11 +55,11 @@ def handle(path, body):
     return _thread_cli(['send', '--json', str(body.get('thread', '')), '-'], body)
 
 
-def _result(ok, out):
+def _result(ok: bool, out: object) -> Reply:
     return (200 if ok else 500), {'ok': ok, 'result': out}
 
 
-def _thread_cli(args, body):
+def _thread_cli(args: list[str], body: Json) -> Reply:
     try:
         p = subprocess.run(
             [t3tools.binary(), 'thread', *args],
@@ -73,7 +79,7 @@ def _thread_cli(args, body):
     return (200 if p.returncode == 0 else 500), {'ok': p.returncode == 0, 'result': out, 'stderr': p.stderr[-1000:]}
 
 
-def release(thread):
+def release(thread: str) -> tuple[bool, str | Json]:
     """A finished PR review: the worktrees of its chat and its workers are dropped now, in the background (they only
     read the code, so nothing in them is kept) -> (ok, detail)."""
     if not thread:
@@ -85,7 +91,7 @@ def release(thread):
     return True, {'releasing': thread}
 
 
-def _release(thread):
+def _release(thread: str) -> None:
     try:
         trees = [w for w in _worktrees_of(thread) or {} if os.path.exists(w)]
         if trees:
@@ -95,13 +101,13 @@ def _release(thread):
             _releasing.discard(thread)
 
 
-def _worktrees_of(thread):
+def _worktrees_of(thread: str) -> dict[str, float | None] | None:
     """{worktree: finished at | None while a chat on it runs} for the chat and its workers; None if T3 can't say."""
     got = agent_t3('worktrees-of', thread)
     return got if isinstance(got, dict) else None
 
 
-def _remove(paths):
+def _remove(paths: list[str]) -> str:
     """agent-worktree-remove, keeping nothing -> its summary line."""
     try:
         p = subprocess.run(
@@ -118,7 +124,7 @@ def _remove(paths):
     return (p.stdout.strip().splitlines() or [p.stderr.strip()[-300:]])[-1]
 
 
-def default_model():
+def default_model() -> str:
     try:
         with open(T3_SETTINGS) as f:
             return json.load(f).get('defaultModelSelection', {}).get('model', '')
@@ -126,7 +132,7 @@ def default_model():
         return ''
 
 
-def triage(prompt):
+def triage(prompt: str) -> tuple[bool, str]:
     """One quick read-only model call on the T3 default provider -> (ok, text)."""
     out = f'/tmp/triage-{os.getpid()}-{threading.get_ident()}.txt'
     try:

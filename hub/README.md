@@ -8,8 +8,9 @@ Display). See [docs/architecture.md](../docs/architecture.md) → "Your hub".
 ## How it decides who you are
 
 The edge's second pass sets `X-Agentlab-User` after the gate checked the sign-in (and strips any client copy first).
-`access.py` trusts that header and, with Cloudflare Access, also verifies the `Cf-Access-Jwt-Assertion` token itself
-(RS256 against the team's keys, audience, issuer, expiry) and requires it to name the same person. `scope.py` turns
+In every signed-in mode `access.py` trusts that header only together with a valid `X-Agentlab-Proof`: the gate's
+HMAC over User/Admin/Agent, good for two minutes (`proof.py`, a copy of `gate/gate/proof.py`), checked with the gate's
+`session.key` at `HUB_GATE_KEY` (default `/secrets/gate/session.key`). Without that key nobody gets in. `scope.py` turns
 the email into a viewer (admin from `auth.admins`, owned agents by `owner`); every route and screen asks it, so
 someone else's agent or companion is never sent and its routes answer 403. With `auth.mode = "none"` the hub only
 answers when started with `HUB_ALLOW_NONE=1` (local testing).

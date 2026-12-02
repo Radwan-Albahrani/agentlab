@@ -1,13 +1,9 @@
 """Hub backend tests; run from hub/: python3 -m unittest discover -s tests"""
 
-import base64
 import contextlib
-import hashlib
-import hmac
 import json
 import os
 import re
-import secrets
 import stat
 import sys
 import tempfile
@@ -33,7 +29,7 @@ threading.Thread(target=AGENTS.serve_forever, daemon=True).start()
 os.environ.update(
     HUB_CONFIG=f'{ROOT}/cluster.json',
     HUB_AGENT_URL=f'http://127.0.0.1:{AGENTS.server_port}/{{id}}',
-    HUB_ACCESS_CERTS_URL=f'file://{ROOT}/certs-{{team}}.json',
+    HUB_GATE_KEY=f'{ROOT}/gate-session.key',
     WATCH_DIR=f'{ROOT}/watch',
     RENDERED_DIR=f'{ROOT}/rendered',
     COMPANIONS_DIR=f'{ROOT}/companions',
@@ -46,6 +42,7 @@ os.environ.update(
 import fixtures  # noqa: E402
 
 fixtures.main(ROOT)
+fake_agent.NOW = fixtures.NOW
 from sqlalchemy import Column, Float, MetaData, Table, Text, create_engine, insert  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
@@ -56,6 +53,7 @@ import display  # noqa: E402
 import domains  # noqa: E402
 import hub  # noqa: E402
 import notify  # noqa: E402
+import proof  # noqa: E402
 import routes  # noqa: E402
 import scope  # noqa: E402
 import screens  # noqa: E402
@@ -70,48 +68,6 @@ REPO = Path(HERE).parent.parent
 SETTINGS_TABLE = json.loads((REPO / 'companion' / 'tests' / 'settings_table.json').read_text(encoding='utf-8'))
 
 
-def _prime(bits: int) -> int:
-    while True:
-        n = secrets.randbits(bits) | (1 << (bits - 1)) | 1
-        if all(pow(a, n - 1, n) == 1 for a in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)):
-            return n
-
-
-def _key() -> tuple[int, int, int]:
-    e = 65537
-    while True:
-        p, q = _prime(512), _prime(512)
-        phi = (p - 1) * (q - 1)
-        if p != q and phi % e:
-            return p * q, e, pow(e, -1, phi)
-
-
-N, E, D = _key()
-SIZE = (N.bit_length() + 7) // 8
-
-
-def b64(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).rstrip(b'=').decode()
-
-
-def token(
-    claims: dict[str, Any] | None = None, head: dict[str, Any] | None = None, key: tuple[int, int] = (N, D)
-) -> str:
-    head = {'alg': 'RS256', 'kid': 'k1', **(head or {})}
-    body = {
-        'aud': ['aud-example'],
-        'iss': 'https://example.cloudflareaccess.com',
-        'exp': time.time() + 600,
-        'email': 'admin@example.com',
-        **(claims or {}),
-    }
-    signed = f'{b64(json.dumps(head).encode())}.{b64(json.dumps(body).encode())}'
-    t = access.SHA256_PREFIX + hashlib.sha256(signed.encode()).digest()
-    em = b'\x00\x01' + b'\xff' * (SIZE - len(t) - 3) + b'\x00' + t
-    sig = pow(int.from_bytes(em, 'big'), key[1], key[0]).to_bytes(SIZE, 'big')
-    return f'{signed}.{b64(sig)}'
-
-
 def use_access(mode: str = 'cloudflare-access') -> None:
     path = f'{ROOT}/cluster.json'
     conf = json.loads(Path(path).read_text())
@@ -121,12 +77,24 @@ def use_access(mode: str = 'cloudflare-access') -> None:
     cluster.load()
 
 
-def signed(email: str = 'admin@example.com', **claims: Any) -> dict[str, str]:
-    return {'X-Agentlab-User': email, 'Cf-Access-Jwt-Assertion': token({'email': email, **claims})}
+GATE_KEY = proof.key_bytes('ab' * 32)  # the gate's session.key (HUB_GATE_KEY)
+Path(access.GATE_KEY).write_text('ab' * 32)
+# the gate's X-Agentlab-Proof for sara (admin '0', agent 'sara') under GATE_KEY, made at 1_700_000_000;
+# gate/tests/test_oidc.py pins the same literal
+GOLDEN_PROOF = '1700000120.voQ8HSUKZ4MMvP-VyHa5zA1FiD23o22vO6YejBhCJ2c'
 
 
-jwks = {'keys': [{'kty': 'RSA', 'kid': 'k1', 'n': b64(N.to_bytes(SIZE, 'big')), 'e': b64(E.to_bytes(3, 'big'))}]}
-Path(f'{ROOT}/certs-example.json').write_text(json.dumps(jwks))
+def proved(
+    user: str = 'admin@example.com', admin: str = '0', agent: str = '', now: float | None = None
+) -> dict[str, str]:
+    """The headers the gate sends after a sign-in: who, and its proof over them (it lowercases the email)."""
+    signature = proof.proof(GATE_KEY, user.strip().lower(), admin, agent, now)
+    return {
+        'X-Agentlab-User': user,
+        'X-Agentlab-Admin': admin,
+        'X-Agentlab-Agent': agent,
+        'X-Agentlab-Proof': signature,
+    }
 
 
 class Access(unittest.TestCase):
@@ -137,87 +105,54 @@ class Access(unittest.TestCase):
         use_access('none')
 
     def test_admin(self) -> None:
-        who = access.viewer(signed())
+        who = access.viewer(proved(admin='1', agent='admin'))
         self.assertEqual((who.email, who.admin, who.agents), ('admin@example.com', True, {'admin'}))
 
     def test_owner(self) -> None:
-        who = access.viewer(signed('Sara@example.com'))
+        who = access.viewer(proved('Sara@example.com', agent='sara'))
         self.assertEqual((who.email, who.admin, who.agents), ('sara@example.com', False, {'sara', 'lab'}))
 
-    def test_cookie(self) -> None:
-        headers = {'X-Agentlab-User': 'admin@example.com', 'Cookie': f'a=b; CF_Authorization={token()}'}
-        self.assertTrue(access.viewer(headers).admin)
-
     def test_refused(self) -> None:
-        other = (N + 2, D)
-
-        def tok(claims: dict[str, Any] | None = None, **kw: Any) -> dict[str, str]:
-            return {'X-Agentlab-User': 'admin@example.com', 'Cf-Access-Jwt-Assertion': token(claims, **kw)}
-
+        sara = proved('sara@example.com', agent='sara')
         cases = {
             'no headers': {},
-            'no user header': {'Cf-Access-Jwt-Assertion': token()},
-            'no token': {'X-Agentlab-User': 'admin@example.com'},
-            'header and token disagree': {
-                'X-Agentlab-User': 'admin@example.com',
-                'Cf-Access-Jwt-Assertion': token({'email': 'sara@example.com'}),
+            'no user header': {k: v for k, v in sara.items() if k != 'X-Agentlab-User'},
+            'no proof': {'X-Agentlab-User': 'sara@example.com'},
+            "an Access token is the gate's to check": {
+                'X-Agentlab-User': 'sara@example.com',
+                'Cf-Access-Jwt-Assertion': 'a.b.c',
             },
-            'nobody with an agent': signed('stranger@example.com'),
-            'wrong audience': tok({'aud': ['other']}),
-            'wrong issuer': tok({'iss': 'https://evil.cloudflareaccess.com'}),
-            'expired': tok({'exp': time.time() - 3600}),
-            'not yet': tok({'nbf': time.time() + 3600}),
-            'alg none': tok(head={'alg': 'none'}),
-            'unknown key': tok(head={'kid': 'k9'}),
-            'forged': tok(key=other),
-            'tampered': {'X-Agentlab-User': 'admin@example.com', 'Cf-Access-Jwt-Assertion': token()[:-6] + 'AAAAAA'},
-            'garbage': {'X-Agentlab-User': 'admin@example.com', 'Cf-Access-Jwt-Assertion': 'a.b'},
+            'someone else': {**sara, 'X-Agentlab-User': 'admin@example.com'},
+            'expired': proved('sara@example.com', agent='sara', now=time.time() - proof.TTL - 1),
+            'tampered': {**sara, 'X-Agentlab-Agent': 'lab'},
+            'garbage': {**sara, 'X-Agentlab-Proof': 'a.b'},
+            'nobody with an agent': proved('stranger@example.com'),
         }
         for why, headers in cases.items():
             with self.subTest(why), self.assertRaises(access.DeniedError):
                 access.viewer(headers)
-
-    def test_https_takes_the_gates_proof_instead_of_a_token(self) -> None:
-        path = f'{ROOT}/cluster.json'
-        conf = json.loads(Path(path).read_text())
-        conf['auth']['cloudflare']['https'] = True
-        Path(path).write_text(json.dumps(conf))
-        os.utime(path, (time.time() + 2, time.time() + 2))
-        cluster.load()
-        key = Path(f'{ROOT}/gate-session.key')
-        key.write_text('ab' * 32)
-        sub = hmac.new(bytes.fromhex('ab' * 32), b'agentlab proof v1', hashlib.sha256).digest()
-
-        def proved(
-            user: str = 'sara@example.com',
-            admin: str = '0',
-            agent: str = 'sara',
-            exp: int | None = None,
-            mac_user: str | None = None,
-        ) -> dict[str, str]:
-            exp = int(time.time()) + 60 if exp is None else exp
-            msg = f'{mac_user or user}\n{admin}\n{agent}\n{exp}'.encode()
-            mac = base64.urlsafe_b64encode(hmac.new(sub, msg, hashlib.sha256).digest()).rstrip(b'=').decode()
-            return {
-                'X-Agentlab-User': user,
-                'X-Agentlab-Admin': admin,
-                'X-Agentlab-Agent': agent,
-                'X-Agentlab-Proof': f'{exp}.{mac}',
-            }
-
-        with mock.patch.object(access, 'GATE_KEY', str(key)):
-            self.assertEqual(access.viewer(proved()).email, 'sara@example.com')
-            self.assertTrue(access.viewer(signed()).admin)
-            for why, headers in {
-                'someone else': proved('admin@example.com', mac_user='sara@example.com'),
-                'expired': proved(exp=int(time.time()) - 1),
-                'tampered': {**proved(), 'X-Agentlab-Agent': 'lab'},
-                'no proof': {'X-Agentlab-User': 'sara@example.com'},
-            }.items():
-                with self.subTest(why), self.assertRaises(access.DeniedError):
-                    access.viewer(headers)
         with mock.patch.object(access, 'GATE_KEY', f'{ROOT}/missing.key'), self.assertRaises(access.DeniedError):
-            access.viewer(proved())
+            access.viewer(sara)  # no session key: nobody gets in
+
+    def test_the_gates_proof_format_is_pinned(self) -> None:
+        self.assertEqual(proof.proof(GATE_KEY, 'sara@example.com', '0', 'sara', now=1_700_000_000), GOLDEN_PROOF)
+        headers = {'X-Agentlab-Admin': '0', 'X-Agentlab-Agent': 'sara', 'X-Agentlab-Proof': GOLDEN_PROOF}
+        self.assertTrue(access.proof_ok(headers, 'sara@example.com', now=1_700_000_000))
+        self.assertFalse(access.proof_ok(headers, 'sara@example.com', now=1_700_000_121))
+
+    def test_tailscale_mode_needs_the_gates_proof(self) -> None:
+        use_access('tailscale')
+        with self.assertRaises(access.DeniedError):
+            access.viewer({'X-Agentlab-User': 'sara@example.com'})
+        self.assertEqual(access.viewer(proved('sara@example.com')).email, 'sara@example.com')
+
+    def test_every_signed_in_mode_takes_only_the_gates_proof(self) -> None:
+        for mode in access.MODES:
+            use_access(mode)
+            with self.subTest(mode):
+                self.assertTrue(access.viewer(proved()).admin)
+                with self.assertRaises(access.DeniedError):
+                    access.viewer({'X-Agentlab-User': 'admin@example.com', 'Remote-Email': 'admin@example.com'})
 
     def test_published_port_one_owner(self) -> None:
         os.environ['HUB_PUBLISHED_OWNER'] = 'Sara@example.com'
@@ -258,13 +193,13 @@ class Access(unittest.TestCase):
             for path in ('/api/nav', '/', '/agents'):
                 with self.subTest(path):
                     self.assertEqual(status(path)[0], 403)
-            code, nav = status('/api/nav', signed())
+            code, nav = status('/api/nav', proved())
             self.assertEqual((code, [a['name'] for a in nav['agents']]), (200, ['admin', 'sara', 'lab']))
-            code, nav = status('/api/nav', signed('sara@example.com'))
+            code, nav = status('/api/nav', proved('sara@example.com'))
             self.assertEqual((code, [a['name'] for a in nav['agents']]), (200, ['sara', 'lab']))
             for path in ('/api/agents/admin', '/api/companions/scout', '/api/services', '/api/secrets'):
                 with self.subTest(path):
-                    self.assertEqual(status(path, signed('sara@example.com'))[0], 403)
+                    self.assertEqual(status(path, proved('sara@example.com'))[0], 403)
         finally:
             server.shutdown()
             server.server_close()

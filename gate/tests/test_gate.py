@@ -20,9 +20,10 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from gate import __main__ as gate_main
-from gate import onboarding
+from gate import onboarding, proof
 from gate.app import safe_next, serve
 from gate.config import Config, host_of, port_of
+from gate.oidc import SignIn
 from gate.onboarding import Onboarding
 from gate.tokens import Keys
 
@@ -405,6 +406,38 @@ class Tinyauth(Base):
     def test_remote_email_required(self):
         self.assertEqual(self.verify(login='omar@example.com')[0], 403)
         self.assertEqual(self.verify(remote='not-an-email')[0], 403)
+
+
+class Proof(Base):
+    """Every signed-in mode: the gate signs its answer with the session key, the one sign-in the hub trusts."""
+
+    def setUp(self):
+        super().setUp()
+        folder = os.path.join(self.dir, 'gate-secrets')
+        os.makedirs(folder)
+        self.key_file = os.path.join(folder, 'session.key')
+        with open(self.key_file, 'w') as f:
+            f.write('ab' * 32)
+        self.server.signin = SignIn(folder)
+
+    def test_each_mode_signs_its_answer(self):
+        key = proof.key_bytes('ab' * 32)
+        for mode, identity in (
+            ('cloudflare-access', {'tok': token()}),
+            ('tailscale', {'login': 'Sara@example.com'}),
+            ('tinyauth', {'remote': 'sara@example.com'}),
+        ):
+            with self.subTest(mode):
+                self.write(cluster(mode=mode))
+                status, headers, _ = self.verify(**identity)
+                self.assertEqual(status, 200)
+                self.assertTrue(proof.check(key, headers['X-Agentlab-Proof'], 'sara@example.com', '0', 'sara'))
+
+    def test_no_session_key_no_proof(self):
+        os.remove(self.key_file)
+        status, headers, _ = self.verify(tok=token())
+        self.assertEqual(status, 200)
+        self.assertNotIn('X-Agentlab-Proof', headers)
 
 
 class ModeNone(Base):

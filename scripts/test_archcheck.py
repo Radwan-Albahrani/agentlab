@@ -175,6 +175,15 @@ class ArchCheck(unittest.TestCase):
         self.replace('gate/gate/oidc.py', "'key': 'session.key'", "'key': 'session-key'")
         self.fails(r'gate sign-in files: gate/gate/oidc.py FILES')
 
+    def test_identity_is_one_proof_behind_the_gate(self):
+        self.append('hub/display.py', "\n\ndef late(k):\n    return hmac.new(k, b'x', 'sha256')\n")
+        self.append('hub/access.py', '\nimport urllib.request  # noqa\n')
+        self.replace('image/accounts/bridge.py', 'hmac.compare_digest(key.encode(), want.encode())', 'key == want')
+        self.fails(r'hub/display.py: .*hmac.* belongs only in gate/gate/proof.py, hub/proof.py')
+        self.fails(r'hub/access.py: .*urllib.* belongs only in')
+        self.fails(r'agent bridge key: image/accounts/bridge.py authorized\(\) does not use hmac.compare_digest')
+        self.fails(r'agent bridge key: image/accounts/bridge.py:\d+ authorized\(\) compares with == or !=')
+
     def test_an_unknown_or_removed_environment_variable_fails(self):
         self.append('hub/display.py', "\nNEW = os.environ.get('HUB_SOMETHING', '')\n")
         self.append('image/README.md', '\n| `HUB_PUSHES` | | old |\n')

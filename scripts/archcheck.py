@@ -329,6 +329,24 @@ def gate_files(repo: Path) -> list[str]:
     return [] if gate == cli else [f'gate/gate/oidc.py FILES {gate} != cli/agentlab/cloudflare.py GATE_FILES {cli}']
 
 
+def bridge_key_check(repo: Path) -> list[str]:
+    """The agent's bridge compares the companion's key with hmac.compare_digest, never with == or !=."""
+    path = 'image/accounts/bridge.py'
+    check = functions(ast.parse((repo / path).read_bytes()))['authorized']
+    calls = {
+        f'{n.func.value.id}.{n.func.attr}'
+        for n in ast.walk(check)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)
+    }
+    plain = [
+        n
+        for n in ast.walk(check)
+        if isinstance(n, ast.Compare) and any(isinstance(o, ast.Eq | ast.NotEq) for o in n.ops)
+    ]
+    problems = [] if 'hmac.compare_digest' in calls else [f'{path} authorized() does not use hmac.compare_digest']
+    return problems + [f'{path}:{n.lineno} authorized() compares with == or !=' for n in plain]
+
+
 def companion_name_rule(repo: Path) -> list[str]:
     """The agent's companion command takes the names the host takes (it has no copy of names.py)."""
 
@@ -402,7 +420,6 @@ ENV: dict[str, tuple[str, ...]] = {
     'RENDERED_DIR': ('hub/test.sh',),
     'WATCH_DIR': ('hub/test.sh',),
     'HUB_GATE_KEY': (),
-    'HUB_ACCESS_CERTS_URL': (),
     'GATE_CONFIG': (),
     'GATE_PORT': (),
     'COMPANION_SECRETS': (),
@@ -421,7 +438,8 @@ ENV: dict[str, tuple[str, ...]] = {
     'WSL_DISTRO_NAME': (),
 }
 ENV_READ = re.compile(r"\b(?:environ(?:\.get\(|\[)|getenv\()\s*['\"]([A-Z][A-Z0-9_]*)['\"]")
-DEAD_ENV = ('AGENTLAB_COMPANIONS', 'AGENTLAB_MODE', 'HUB_PUSHES')  # removed: nothing set or read them any more
+# removed: nothing set or read them any more (HUB_ACCESS_CERTS_URL: the gate alone checks Access tokens)
+DEAD_ENV = ('AGENTLAB_COMPANIONS', 'AGENTLAB_MODE', 'HUB_PUSHES', 'HUB_ACCESS_CERTS_URL')
 TEXT_SUFFIXES = ('.py', '.sh', '.md', '.toml', '.json', '.service', '.ts', '.tsx', '.yml', '.conf', '')
 
 
@@ -471,6 +489,7 @@ RULES: tuple[Rule, ...] = (
     Copy('cli/agentlab/names.py', 'host/names.py', "the host checks the names agents' requests carry"),
     Copy('cli/agentlab/names.py', 'hub/names.py', 'the hub checks the names its forms take'),
     Copy(SECRETS_MAP, 'image/secrets-map.json', "the agent's companion command says which secrets a companion has"),
+    Copy('gate/gate/proof.py', 'hub/proof.py', 'the hub checks the X-Agentlab-Proof the gate signs'),
     # No Cycle rows: every part's imports are acyclic, and a new cycle fails.
     Late('companion', 'bot.mirror', 'bot.slack_mirror', 'Slack only: it imports the Slack transport'),
     Only(
@@ -576,10 +595,21 @@ RULES: tuple[Rule, ...] = (
     Contract('agent bridge API', bridge_api, "the companion calls the agent's Accounts bridge with what it reads"),
     Contract('agent requests', agent_requests, 'the companion command writes the requests the host watcher answers'),
     Contract('gate sign-in files', gate_files, 'agentctl writes the files the gate signs people in with'),
-    Contract('environment', env_inventory, 'every variable read is set somewhere, or known to come from outside'),
-    Contract(
-        'removed variables', dead_env, 'AGENTLAB_COMPANIONS, AGENTLAB_MODE and HUB_PUSHES had no reader or writer'
+    # Identity: the gate checks every sign-in; behind it, one proof (proof.py and its copy) is all anyone checks.
+    OnlyIn(
+        r'\bhmac\.new\(',
+        ('gate/gate/proof.py', 'hub/proof.py'),
+        'keys and MACs are derived in proof.py alone (the gate signs, the hub checks; cookie keys use proof.derive)',
     ),
+    OnlyIn(
+        r'\burllib\b',
+        (),
+        "the hub verifies no sign-in itself (no Access keys to fetch): it checks the gate's proof",
+        within='hub/access.py',
+    ),
+    Contract('agent bridge key', bridge_key_check, "a plain comparison leaks the companion's key through timing"),
+    Contract('environment', env_inventory, 'every variable read is set somewhere, or known to come from outside'),
+    Contract('removed variables', dead_env, 'the removed variables (DEAD_ENV) have no reader or writer'),
     # One atomic writer per part: a file written in place can be read half-written, and a secret's tmp made before
     # its chmod is readable for a moment. The parts' helpers first, then the reasoned exceptions.
     OnlyIn(

@@ -31,7 +31,7 @@ AGENTLAB_NET = '10.207.0.0/16'
 
 # Pass-1 entrypoints: `ingress` (cloudflared / tailscale serve), `hubingress` (tailscale hub port), `websecure` (443).
 INGRESS_PORT, HUB_INGRESS_PORT, ROUTED = 8088, 8090, '127.0.0.1:8089'
-# X-Agentlab-Proof: the gate's signature over the other three, which the hub checks in private HTTPS mode
+# X-Agentlab-Proof: the gate's signature over the other three, which the hub checks in every signed-in mode
 IDENTITY = ['X-Agentlab-User', 'X-Agentlab-Admin', 'X-Agentlab-Agent', 'X-Agentlab-Proof']
 CLIENT_HEADERS = [*IDENTITY, 'X-Agentlab-Site', 'X-Agentlab-Target']
 TINYAUTH_HEADERS = ['Remote-User', 'Remote-Email', 'Remote-Name', 'Remote-Groups']
@@ -229,7 +229,7 @@ def core(cfg: Cluster) -> Doc:
     if none:
         gate_env['GATE_ALLOW_NONE'] = '1'  # local testing only: the edge is loopback-bound either way
     gate_mounts = mounts
-    if config.private_https(cfg):
+    if not none:  # the session key signs X-Agentlab-Proof, the only sign-in the hub trusts; HTTPS adds its client
         gate_mounts = [*mounts, f'{data}/{GATE_SECRETS_DIR}:{GATE_SECRETS}:ro']
         gate_env['GATE_SECRETS'] = GATE_SECRETS
     services: dict[str, Doc] = {

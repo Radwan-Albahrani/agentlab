@@ -5,25 +5,26 @@ import logging
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 
 log = logging.getLogger('gate')
 NOT_DONE_TTL = 10
 TIMEOUT = 2
 
 
-def fetch_done(upstream):
+def fetch_done(upstream: str) -> bool:
     with urllib.request.urlopen(f'{upstream.rstrip("/")}:8790/api/onboarding', timeout=TIMEOUT) as r:
         return bool(json.load(r).get('done'))
 
 
 class Onboarding:
-    def __init__(self, fetch=fetch_done):
+    def __init__(self, fetch: Callable[[str], bool] = fetch_done) -> None:
         self._fetch = fetch
         self._lock = threading.Lock()
-        self._done = set()
-        self._not_done = {}  # agent id -> monotonic time we learned it
+        self._done: set[str] = set()
+        self._not_done: dict[str, float] = {}  # agent id -> monotonic time we learned it
 
-    def pending(self, agent_id, upstream):
+    def pending(self, agent_id: str, upstream: str) -> bool:
         with self._lock:
             if agent_id in self._done:
                 return False

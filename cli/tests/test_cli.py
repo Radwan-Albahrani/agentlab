@@ -822,7 +822,7 @@ google_client_secret_file = "/s/secret"
         with mock.patch.object(config, 'load_state', return_value={'companions': [], 'seeded': []}):
             cfg = config.resolve(example)
         core = render.core(cfg)['services']
-        self.assertEqual(sorted(core['gate']['environment']), ['AGENTLAB_CLUSTER', 'TZ'])
+        self.assertEqual(sorted(core['gate']['environment']), ['AGENTLAB_CLUSTER', 'GATE_SECRETS', 'TZ'])
         self.assertEqual(sorted(core['hub']['environment']), ['HUB_CONFIG', 'PYTHONUNBUFFERED', 'TZ'])
         self.assertEqual(
             sorted(render.agent(cfg, cfg['agents'][0])['services']['agent']['environment']),
@@ -3380,7 +3380,23 @@ class PrivateHttps(unittest.TestCase):
         self.assertNotIn('--entrypoints.websecure.address=:443', edge['command'])
         self.assertNotIn('environment', edge)
         self.assertNotIn('tls', render.edge(cfg)['http']['routers']['in-agent'])
-        self.assertNotIn('GATE_SECRETS', render.core(cfg)['services']['gate']['environment'])
+
+    def test_every_signed_in_mode_gives_the_gate_its_session_key(self):
+        # the gate signs X-Agentlab-Proof with it, and the hub trusts nothing else
+        gate = render.core(resolve(BASE))['services']['gate']
+        self.assertEqual(gate['environment']['GATE_SECRETS'], render.GATE_SECRETS)
+        self.assertIn(f'/srv/agentlab/secrets/gate:{render.GATE_SECRETS}:ro', gate['volumes'])
+        local = resolve(BASE.replace('mode = "cloudflare-access"', 'mode = "none"'))
+        self.assertNotIn('GATE_SECRETS', render.core(local)['services']['gate']['environment'])
+
+        def creates_the_key(cfg):
+            util.OUT.changes.clear()
+            with contextlib.redirect_stdout(io.StringIO()):
+                apply.core_files(cfg, util.Plan(True))
+            return "create the gate's session key" in [c['change'] for c in util.OUT.changes]
+
+        self.assertTrue(creates_the_key(resolve(BASE)))
+        self.assertFalse(creates_the_key(local))
 
     def test_setup_writes_https_and_the_t3_names_for_private(self):
         from agentlab import setup as guided  # noqa: PLC0415
