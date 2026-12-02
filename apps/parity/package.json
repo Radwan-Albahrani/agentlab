@@ -1,5 +1,13 @@
 {
   "name": "@agentlab/parity",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@agentlab/cluster": "workspace:*",
+    "@agentlab/contracts": "workspace:*",
+    "@agentlab/scope": "workspace:*"
+  }
 }
