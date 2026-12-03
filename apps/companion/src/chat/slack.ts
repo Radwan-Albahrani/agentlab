@@ -563,6 +563,19 @@ export class SlackTransport implements Transport {
     return Promise.resolve(true);
   }
 
+  // Guest mode is Telegram's: no chat here is a guest chat, and no turn's end changes a reply.
+  isGuest(): boolean {
+    return false;
+  }
+
+  guestPrivate(): boolean {
+    return false;
+  }
+
+  turnEnded(): Promise<void> {
+    return Promise.resolve();
+  }
+
   // The turn this message started is over: the 👀 comes off.
   async reactDone(channel: string, ts: string): Promise<void> {
     await this.react(channel, ts, 'eyes', true);

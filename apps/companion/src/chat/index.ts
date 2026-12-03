@@ -172,9 +172,27 @@ export function features(app: string): Field[] {
     .map(([, f]) => f);
 }
 
-// A group whose colleagues' asks stay in it (config.FEATURES group_direct): no case in the owner's private chat.
+// A chat whose colleagues' asks stay in it, with no case in the owner's private chat: a group (config.FEATURES
+// group_direct), or always a guest mention in someone's private chat (the owner doesn't see others' private talk).
 export function groupDirect(channel: string | null | undefined): boolean {
-  return Boolean(channel) && !isDm(channel ?? '') && featureOn(appOf(channel), 'group_direct');
+  if (!channel) return false;
+  return (!isDm(channel) && featureOn(appOf(channel), 'group_direct')) || guestPrivate(channel);
+}
+
+// A chat the app only answers in as a guest (Telegram guest mode); false where the app has none.
+export function isGuest(channel: string): boolean {
+  return on(channel).isGuest(channel);
+}
+
+// A guest chat from a private chat between two people; false where the app has none.
+export function guestPrivate(channel: string): boolean {
+  return on(channel).guestPrivate(channel);
+}
+
+// The turn a message started is over: where the app answers a guest mention with one reply, it shows the final one.
+export async function turnEnded(channel: string, ts: string, md: string, outcome: string): Promise<void> {
+  if (isPaused(channel)) return;
+  await on(channel).turnEnded(channel, ts, md, outcome);
 }
 
 // Is this feature on for the app's channels: its transport has the capability and the owner turned it on?

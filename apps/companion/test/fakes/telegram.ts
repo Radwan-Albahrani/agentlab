@@ -101,12 +101,29 @@ export class FakeTelegram {
         };
       case 'sendMessage':
       case 'sendRichMessage':
-      case 'sendPhoto':
-      case 'sendDocument':
-      case 'sendVideo':
         return this.message(p['chat_id']);
+      // a sent file comes back with the file ids Telegram would give it (a photo in two sizes, the larger last)
+      case 'sendPhoto': {
+        const m = this.message(p['chat_id']);
+        const n = String(m['message_id']);
+        return { ...m, photo: [{ file_id: `small-${n}` }, { file_id: `photo-${n}` }] };
+      }
+      case 'sendVideo': {
+        const m = this.message(p['chat_id']);
+        return { ...m, video: { file_id: `video-${String(m['message_id'])}` } };
+      }
+      case 'sendDocument': {
+        const m = this.message(p['chat_id']);
+        return { ...m, document: { file_id: `doc-${String(m['message_id'])}` } };
+      }
       case 'sendMediaGroup':
-        return (p['media'] as unknown[]).map(() => this.message(p['chat_id']));
+        return (p['media'] as { type: string }[]).map((item) => {
+          const m = this.message(p['chat_id']);
+          const id = `${item.type}-${String(m['message_id'])}`;
+          return { ...m, [item.type]: item.type === 'photo' ? [{ file_id: id }] : { file_id: id } };
+        });
+      case 'answerGuestQuery':
+        return { inline_message_id: `IM-${String(p['guest_query_id'])}` };
       case 'getChat': {
         const id = p['chat_id'];
         if (typeof id === 'number' && id > 0)
@@ -189,6 +206,27 @@ export function message(
     ...extra,
   };
   return { update_id: next() + 10_000, message: m };
+}
+
+// An update carrying a guest mention (Bot API 10.0): someone mentioned the bot in a chat it is not a member of.
+export function guestMessage(
+  text: string,
+  opts: { chat?: Json; frm?: Json; qid?: string; mid?: number } & Json = {},
+): Json {
+  const { chat, frm, qid, mid, ...extra } = opts;
+  const n = next();
+  return {
+    update_id: 50_000 + n,
+    guest_message: {
+      message_id: mid ?? 700 + n,
+      date: 1_700_000_000 + n,
+      chat: chat ?? group(-100777, 'Family'),
+      from: frm ?? user(),
+      text,
+      guest_query_id: qid ?? `GQ${n}`,
+      ...extra,
+    },
+  };
 }
 
 // An update carrying a button press.

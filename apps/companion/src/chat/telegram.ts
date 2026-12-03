@@ -31,7 +31,7 @@ export const MAX_UPLOAD = 50 * 1024 * 1024;
 export const POLL_SECONDS = 50;
 export const GROUPS_PER_PERSON = 20;
 export const GROUP_WAIT = 1.0; // seconds to collect the photos of an album into one message
-export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member'];
+export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'guest_message'];
 const MEMBER = ['member', 'administrator', 'creator', 'restricted'];
 // The caps of what is kept (oldest first out; a topic's kind is never evicted). A mirrored thread is read back whole:
 // keep it long. The message -> thread index is kept apart from the logs so that old replies still find their task.
@@ -71,6 +71,29 @@ export const REACTIONS: Readonly<Record<string, string>> = {
   trophy: '🏆',
   handshake: '🤝',
   robot_face: '👾',
+};
+
+// Guest mode (Bot API 10.0, on in @BotFather): someone mentions the bot, or replies to its message, in a chat it isn't a
+// member of. Its store rows (pruned after GUEST_KEEP):
+const GUEST_PREFIX = 'tg:guest:';
+const GUEST_STATE = 'tg:guest:chat:'; // a guest chat (guest_...) -> its reply to the latest mention and the turn's state
+const GUEST_CONV = 'tg:guest:conv:'; // a conversation in a chat the bot is a guest in -> the message that started its task
+const GUEST_MSG = 'tg:guest:msg:'; // a mention (chat:message) -> its conversation
+const GUEST_LAST = 'tg:guest:last:'; // a chat -> its latest conversation (a reply to the bot's own reply continues it)
+const GUEST_KEEP = 14 * 86400;
+const GUEST_CH = 'guest_'; // a guest conversation is a chat of its own: guest_<chat>_<conversation>
+const RICH_MEDIA_MAX = 50; // per rich message
+const RICH_LINK: Readonly<Record<string, string>> = {
+  photo: 'photo',
+  video: 'video',
+  animation: 'video',
+  audio: 'audio',
+  document: 'document',
+};
+const GUEST_ENDS: Readonly<Record<string, string>> = {
+  failed: ':x: That failed.',
+  stopped: 'Stopped.',
+  asked: 'I need a word with my owner first; the answer comes here.',
 };
 
 const NO_FALLBACK =
@@ -153,6 +176,7 @@ interface Entry {
   files: Json[];
   mentioned?: boolean;
   upload?: boolean;
+  file?: Json; // a guest reply's file already on Telegram: {kind, id}
   edited?: boolean;
   keep?: boolean;
 }
@@ -220,6 +244,31 @@ function unpair(key: string): [string, string] {
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// A sent message's file as rich media can reuse it: {kind, id} (the largest photo size), or null.
+function fileRef(m: Json): Json | null {
+  const photo = arr(m['photo']).at(-1);
+  if (photo) return { kind: 'photo', id: photo['file_id'] };
+  for (const kind of ['video', 'animation', 'audio', 'document']) {
+    const d = rec(m[kind]);
+    if (d['file_id']) return { kind, id: d['file_id'] };
+  }
+  return null;
+}
+
+// Rich Markdown for files already on Telegram -> [the InputRichMessageMedia list, the blocks that show them].
+function mediaBlocks(all: readonly Json[]): [Json[], string] {
+  const files = all.filter((f) => f['id'] && RICH_LINK[str(f['kind'])]).slice(0, RICH_MEDIA_MAX);
+  const media = files.map((f, i) => ({ id: `m${i}`, media: { type: f['kind'], media: f['id'] } }));
+  const visual: string[] = [];
+  const rest: string[] = [];
+  files.forEach((f, i) => {
+    const kind = str(f['kind']);
+    (['photo', 'video', 'animation'].includes(kind) ? visual : rest).push(`![](tg://${RICH_LINK[kind]}?id=m${i})`);
+  });
+  const shown = visual.length > 1 ? `<tg-collage>\n${visual.join('\n')}\n</tg-collage>` : visual.join('\n');
+  return [media, [shown, ...rest].filter(Boolean).join('\n\n')];
 }
 
 function kindOf(path: string): 'photo' | 'video' | 'document' {
@@ -319,6 +368,13 @@ export class TelegramTransport implements Transport {
   private liveIds = (Math.floor(Date.now() / 1000) % 1_000_000) * 1000;
   private liveLoop: ReturnType<typeof setInterval> | null = null;
   private lineOf: (ts: string) => { thread: string | null } | null = () => null; // a task still showing this line
+  // Seconds a guest query is held for the answer itself; past it a bare "…" answers it and the answer replaces that.
+  // Telegram does not say how long a query stays answerable. A negative value holds it until the answer.
+  guestHold = Number(process.env['COMPANION_GUEST_HOLD'] ?? 8);
+  private readonly guests = new Map<string, Json>(); // guest chat -> {qid | inline, where, at, posted, answered, private}
+  private readonly guestLines = new Map<string, string>(); // a thinking line's ts -> its guest chat
+  private guestLastTs = 0;
+  private guestChain: Promise<unknown> = Promise.resolve(); // one change to a guest reply at a time
 
   constructor(opts: TelegramOptions = {}) {
     this.caller = opts.call ?? null;
@@ -340,6 +396,9 @@ export class TelegramTransport implements Transport {
       m.clear();
     for (const s of [this.kept, this.mine, this.looking, this.dirty, this.gone]) s.clear();
     this.groups.clear();
+    this.guests.clear();
+    this.guestLines.clear();
+    this.guestChain = Promise.resolve();
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
     this.saved.clear();
@@ -928,6 +987,7 @@ export class TelegramTransport implements Transport {
       await this.onMember(rec(u['my_chat_member']));
       return null;
     }
+    if ('guest_message' in u) return this.onGuest(rec(u['guest_message']));
     if ('edited_message' in u) return this.onEdit(rec(u['edited_message']));
     const m = u['message'] === undefined || u['message'] === null ? null : rec(u['message']);
     if (m && (m['migrate_to_chat_id'] || m['migrate_from_chat_id'])) {
@@ -1257,6 +1317,397 @@ export class TelegramTransport implements Transport {
     return this.message(cid, mid, thread, uid, raw, files, mentioned, priv, Boolean(frm['is_bot']));
   }
 
+  // --- guest mode ---------------------------------------------------------------------------------------------------------
+  // Someone with access mentions the bot (or replies to its message) in a chat it isn't a member of: one guest_message,
+  // answered once (answerGuestQuery) as an inline message the bot keeps editing. Each conversation there (a mention, and
+  // later ones replying to it or to the bot's reply, or in the same forum topic) is a chat of its own here,
+  // `guest_<chat>_<conversation>`, with one task and one T3 chat. Nothing goes to the owner's private chat: the query is
+  // held until the task says something (guestHold), which is the reply; what it says later replaces it; no progress is
+  // shown; files ride in it as rich media (uploaded silently to the owner's chat for a file id, then deleted at once),
+  // reactions are skipped. Its ts are milliseconds, so they order with the bot's own posts.
+
+  isGuest(channel: string): boolean {
+    return String(channel).startsWith(GUEST_CH);
+  }
+
+  // A guest chat that came from a private chat between two people: it stays between them, and nothing of it is copied
+  // into the owner's chat with the bot.
+  guestPrivate(channel: string): boolean {
+    return this.isGuest(channel) && Boolean(this.guestState(String(channel))['private']);
+  }
+
+  private guestTs(): string {
+    this.guestLastTs = Math.max(this.guestLastTs + 1, Date.now());
+    return String(this.guestLastTs);
+  }
+
+  private guestState(channel: string): Json {
+    let st = this.guests.get(channel);
+    if (!st) {
+      try {
+        st = { ...rec(this.store.storeAll()[`${GUEST_STATE}${channel}`]) };
+      } catch {
+        st = {};
+      }
+      this.guests.set(channel, st);
+    }
+    return st;
+  }
+
+  private guestSave(channel: string, st: Json): void {
+    this.guests.set(channel, st);
+    try {
+      this.store.storePut({ [`${GUEST_STATE}${channel}`]: st });
+    } catch {
+      // the state is kept in memory
+    }
+  }
+
+  // One change to a guest reply at a time, in the order asked.
+  private guestExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const mine = this.guestChain.catch(() => undefined).then(fn);
+    this.guestChain = mine.catch(() => undefined);
+    return mine;
+  }
+
+  private guestWhere(m: Json): string {
+    const chat = rec(m['chat']);
+    let title = str(chat['title']) || str(chat['username']);
+    if (!title && chat['type'] === 'private')
+      title = [str(chat['first_name']), str(chat['last_name'])].filter(Boolean).join(' ') || 'a private chat';
+    return title || 'a chat';
+  }
+
+  // The ask as the task reads it: the words first (the task's title comes from them), then where it came from and the
+  // message it replied to.
+  private guestAsk(m: Json, where: string): string {
+    const lines = [
+      this.clean(str(m['text']) || str(m['caption'])) || '(no words)',
+      '',
+      `(Asked in ${where} as a guest mention: every message you send here replaces the one reply there.)`,
+    ];
+    const r = rec(m['reply_to_message']);
+    const quoted = str(r['text']) || str(r['caption']);
+    if (quoted || Object.keys(r).length) {
+      const frm = rec(r['from']);
+      const who = [str(frm['first_name']), str(frm['last_name'])].filter(Boolean).join(' ') || str(frm['username']);
+      lines.push(
+        '',
+        `Replying to ${who || 'a message'}:`,
+        `> ${(this.readable(quoted) || '(no text)').replaceAll('\n', '\n> ')}`,
+      );
+    }
+    return lines.join('\n');
+  }
+
+  // The one reply a guest query allows -> its inline_message_id (null when refused). Rich (with `files`, already on
+  // Telegram), else rich without them, else plain text.
+  private async guestAnswer(qid: string, text: string, files: readonly Json[] = []): Promise<string | null> {
+    const answer = (content: Json): Promise<unknown> =>
+      this.call('answerGuestQuery', {
+        guest_query_id: qid,
+        result: {
+          type: 'article',
+          id: randomUUID().replaceAll('-', '').slice(0, 32),
+          title: NAME,
+          input_message_content: content,
+        },
+      });
+    const body = emoji(text);
+    let r: unknown;
+    try {
+      try {
+        r = await answer({ rich_message: this.rich(this.richFit(body, null), null, files) });
+      } catch (error) {
+        if (!files.length || !(error instanceof TelegramError) || error.code !== 400) throw error;
+        log.warn('telegram: guest reply refused its media, sending the text alone:', this.scrub(error));
+        r = await answer({ rich_message: this.rich(this.richFit(body, null), null) });
+      }
+    } catch (error) {
+      if (!(error instanceof TelegramError) || error.code !== 400) {
+        log.warn('telegram: guest reply refused:', this.scrub(error));
+        return null;
+      }
+      try {
+        // a client or chat without rich messages: plain text
+        r = await answer({
+          message_text: fmt.toHtml(fmt.truncate(body, HTML_LIMIT)).trim() || '·',
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+        });
+      } catch (again) {
+        log.warn('telegram: guest reply refused:', this.scrub(again));
+        return null;
+      }
+    }
+    return str(rec(r)['inline_message_id']) || null;
+  }
+
+  private async guestEdit(inline: string, md: string, files: readonly Json[] = []): Promise<void> {
+    const body = emoji(md);
+    const edit = (extra: Json): Promise<unknown> =>
+      this.call('editMessageText', { inline_message_id: inline, ...extra });
+    const modified = (error: unknown): boolean =>
+      error instanceof TelegramError && error.description.includes('not modified');
+    try {
+      try {
+        try {
+          await edit({ rich_message: this.rich(this.richFit(body, null), null, files) });
+        } catch (error) {
+          if (!files.length || !(error instanceof TelegramError) || error.code !== 400 || modified(error)) throw error;
+          log.warn('telegram: guest reply refused its media, sending the text alone:', this.scrub(error));
+          await edit({ rich_message: this.rich(this.richFit(body, null), null) });
+        }
+      } catch (error) {
+        if (!(error instanceof TelegramError) || error.code !== 400 || modified(error)) throw error;
+        await edit({
+          text: fmt.toHtml(fmt.truncate(body, HTML_LIMIT)),
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+        });
+      }
+    } catch (error) {
+      if (!modified(error)) log.warn('telegram: guest reply not updated:', this.scrub(error));
+    }
+  }
+
+  // Show this in the reply to the latest mention: its first content answers the held query, later ones edit it.
+  private async guestShow(channel: string, md: string, files: readonly Json[] = []): Promise<void> {
+    await this.guestExclusive(async () => {
+      const st = this.guestState(channel);
+      const inline = str(st['inline']);
+      if (inline) {
+        await this.guestEdit(inline, md || '·', files);
+      } else if (st['qid']) {
+        const qid = str(st['qid']);
+        delete st['qid'];
+        st['inline'] = await this.guestAnswer(qid, md || '·', files);
+        this.guestSave(channel, st);
+      }
+    });
+  }
+
+  // Nothing to say yet and the query can't wait longer: a bare "…" holds the reply until the answer replaces it.
+  async guestHoldOver(channel: string, qid: string): Promise<void> {
+    await this.guestExclusive(async () => {
+      const st = this.guestState(channel);
+      if (st['qid'] !== qid) return; // answered already
+      delete st['qid'];
+      st['inline'] = await this.guestAnswer(qid, '…');
+      this.guestSave(channel, st);
+    });
+  }
+
+  // A message of the bot's in a guest chat's log (its files as {kind, id} for the reply to carry).
+  private async guestLog(
+    channel: string,
+    thread: string | null,
+    text: string,
+    files: readonly Json[] = [],
+  ): Promise<string> {
+    const ts = this.guestTs();
+    const me = await this.ensureMe();
+    const mine = { user: me.id, name: me.name || NAME, bot: true, me: true, at: now(), files: [] };
+    const [first, ...more] = files;
+    this.logAdd(channel, thread, { id: ts, ...mine, text, ...(first ? { upload: true, file: first } : {}) });
+    for (const f of more)
+      this.logAdd(channel, thread, { id: this.guestTs(), ...mine, text: '[file]', upload: true, file: f });
+    this.flush();
+    return ts;
+  }
+
+  // A message to a guest chat: it replaces the reply to the latest mention.
+  private async guestPost(
+    channel: string,
+    thread: string | null,
+    md: string,
+    note: string | null | undefined,
+  ): Promise<string> {
+    const st = this.guestState(channel);
+    const body = md || (note ? emoji(note) : '');
+    const ts = await this.guestLog(channel, thread, body);
+    await this.guestShow(channel, body, this.turnFiles(channel));
+    Object.assign(st, { posted: true, shown: body });
+    this.guestSave(channel, st);
+    return ts;
+  }
+
+  // Files for a guest chat: each is sent silently to the owner's chat for a Telegram file id and deleted at once, then
+  // the reply shows them (with the comment, or what it showed).
+  private async guestUpload(
+    channel: string,
+    thread: string | null,
+    paths: string[],
+    comment: string | null,
+  ): Promise<string | null> {
+    const refs: Json[] = [];
+    const method = { photo: 'sendPhoto', video: 'sendVideo', document: 'sendDocument' } as const;
+    const owner = int(ownerIn('telegram'));
+    for (const p of paths) {
+      let r: Json;
+      try {
+        if (statSync(p).size > MAX_UPLOAD) {
+          log.warn('telegram: file too big to send (50 MB limit):', basename(p));
+          continue;
+        }
+        const kind = kindOf(p);
+        r = rec(
+          await this.call(
+            method[kind],
+            { chat_id: owner, disable_notification: true },
+            { files: { [kind]: [basename(p), new Uint8Array(readFileSync(p))] }, timeout: 180 },
+          ),
+        );
+      } catch (error) {
+        log.warn('telegram: file not staged for a guest reply:', basename(p), this.scrub(error));
+        continue;
+      }
+      const ref = fileRef(r);
+      try {
+        await this.call('deleteMessage', { chat_id: owner, message_id: int(idOf(r['message_id'])) });
+      } catch (error) {
+        log.warn('telegram: a file staged for a guest reply stayed in the private chat:', this.scrub(error));
+      }
+      if (ref) refs.push(ref);
+    }
+    if (!refs.length && !comment) throw new Error("Telegram didn't accept the files");
+    const ts = await this.guestLog(channel, thread, comment || '[files]', refs);
+    const st = this.guestState(channel);
+    if (comment) st['shown'] = comment;
+    await this.guestShow(channel, comment || str(st['shown']), this.turnFiles(channel));
+    st['posted'] = true;
+    this.guestSave(channel, st);
+    return ts;
+  }
+
+  // The files sent to this guest chat since its latest mention (this turn), as {kind, id}.
+  private turnFiles(channel: string): Json[] {
+    const since = Number(this.guestState(channel)['at'] || 0);
+    const entries: Entry[] = [];
+    for (const [k, list] of this.logs) if (unpair(k)[0] === channel) entries.push(...list);
+    return entries
+      .filter((e) => e.file && e.at >= since)
+      .sort((a, b) => a.at - b.at || Number(a.id) - Number(b.id))
+      .map((e) => e.file as Json);
+  }
+
+  // The conversation a guest mention belongs to in its chat: an earlier one when it replies to an earlier mention or to
+  // the bot's reply, or is in the same forum topic; else a new one, named after this message.
+  private async guestConv(m: Json, rows: Record<string, unknown>): Promise<string> {
+    const cid = idOf(rec(m['chat'])['id']);
+    const r = rec(m['reply_to_message']);
+    if (r['message_id']) {
+      const hit = rec(rows[`${GUEST_MSG}${cid}:${idOf(r['message_id'])}`]);
+      if (hit['conv']) return str(hit['conv']);
+      const me = await this.ensureMe();
+      const by = new Set([idOf(rec(r['from'])['id']), idOf(rec(r['via_bot'])['id'])]);
+      const last = rec(rows[`${GUEST_LAST}${cid}`]);
+      if (by.has(me.id) && last['conv']) return str(last['conv']);
+    }
+    if (m['is_topic_message'] && m['message_thread_id']) return `${cid}:t${idOf(m['message_thread_id'])}`;
+    return `${cid}:m${idOf(m['message_id'])}`;
+  }
+
+  private onGuest(m: Json): Job | null {
+    const frm = rec(m['from']);
+    const qid = str(m['guest_query_id']);
+    const chat = rec(m['chat']);
+    const r = rec(m['reply_to_message']);
+    log.info(
+      `telegram: guest mention from ${idOf(frm['id'])} in a ${str(chat['type'])} chat`,
+      m['is_topic_message'] ? `topic ${idOf(m['message_thread_id'])}` : '',
+      r['message_id'] ? `replying to ${idOf(r['message_id'])}` : '',
+      qid ? '' : '(no query id)',
+    );
+    if (!qid || !m['from'] || frm['is_bot']) return null;
+    const uid = idOf(frm['id']);
+    if (!config.hasAccess(uid)) {
+      log.info('telegram: guest mention ignored: no access');
+      return null; // a stranger's mention gets no answer at all
+    }
+    return async () => {
+      const where = this.guestWhere(m);
+      const files = [...this.filesOf(m), ...this.filesOf(r)];
+      const cid = idOf(chat['id']);
+      const rows = this.store.storeAll();
+      const conv = await this.guestConv(m, rows);
+      const channel = GUEST_CH + conv.replace(/[^0-9A-Za-z-]/g, '_');
+      const known = rec(rows[`${GUEST_CONV}${conv}`]);
+      const first = known['first'] ? str(known['first']) : null;
+      const before = this.guestState(channel);
+      if (first && !before['answered']) {
+        // the turn it waited on now answers the newest mention
+        if (before['inline']) await this.guestEdit(str(before['inline']), 'Continued below.');
+        else if (before['qid']) await this.guestAnswer(str(before['qid']), 'Continued below.');
+      }
+      const text = this.guestAsk(m, where);
+      this.see(frm);
+      const ts = this.guestTs();
+      const at = now();
+      this.logAdd(channel, first, {
+        id: ts,
+        user: uid,
+        name: this.people.get(uid)?.name ?? uid,
+        bot: false,
+        me: false,
+        text,
+        at,
+        files,
+        mentioned: true,
+      });
+      this.flush();
+      this.guestSave(channel, {
+        qid,
+        where,
+        at,
+        posted: false,
+        answered: false,
+        private: chat['type'] === 'private', // someone's private chat with another person
+      });
+      if (this.guestHold >= 0) {
+        const t = setTimeout(() => {
+          this.timers.delete(t);
+          later('telegram guest hold', () => this.guestHoldOver(channel, qid));
+        }, this.guestHold * 1000);
+        this.timers.add(t);
+      }
+      this.store.storePut({
+        [`${GUEST_CONV}${conv}`]: { first: first ?? ts, at },
+        [`${GUEST_MSG}${cid}:${idOf(m['message_id'])}`]: { conv, at },
+        [`${GUEST_LAST}${cid}`]: { conv, at },
+      });
+      log.info('telegram: guest mention', first ? 'continues' : 'starts', channel);
+      await this.deliver(this.message(channel, ts, first, uid, text, files, true, false, false));
+    };
+  }
+
+  // A guest chat's turn is over: the reply shows the answer (or how it ended) and the files sent this turn.
+  async turnEnded(channel: string, _ts: string, md: string, outcome: string): Promise<void> {
+    if (!this.isGuest(channel)) return;
+    const cid = String(channel);
+    const said = md.trim();
+    const text =
+      ['answered', 'nothing_to_do', 'silent', 'asked'].includes(outcome) && said
+        ? md
+        : (GUEST_ENDS[outcome] ?? 'Done.') + (outcome === 'failed' && said ? `\n\n${md}` : '');
+    await this.guestShow(cid, text, this.turnFiles(cid));
+    const st = this.guestState(cid);
+    st['answered'] = true;
+    this.guestSave(cid, st);
+    this.guestPrune();
+  }
+
+  private guestPrune(): void {
+    try {
+      const old = Object.entries(this.store.storeAll())
+        .filter(([k, v]) => k.startsWith(GUEST_PREFIX) && now() - Number(rec(v)['at'] ?? 0) > GUEST_KEEP)
+        .map(([k]) => k);
+      if (old.length) this.store.storeDelete(old);
+    } catch {
+      // pruning is housekeeping
+    }
+  }
+
   // --- buttons --------------------------------------------------------------------------------------------------------
 
   // callback_data (max 64 bytes): 'action|value', or '#id' for a stored (action, value) when it doesn't fit.
@@ -1420,7 +1871,7 @@ export class TelegramTransport implements Transport {
   // the safer guard.
   async isAdmin(channel: string, user: string): Promise<boolean> {
     const cid = String(channel);
-    if (user === ownerIn('telegram') || this.isDm(cid)) return true;
+    if (user === ownerIn('telegram') || this.isDm(cid) || this.guestPrivate(cid)) return true;
     const team = str(config.feature('telegram', 'team_groups'))
       .split(',')
       .map((g) => g.trim());
@@ -1444,7 +1895,7 @@ export class TelegramTransport implements Transport {
   }
 
   isDm(channel: string): boolean {
-    return Boolean(channel) && !String(channel).startsWith('-');
+    return Boolean(channel) && !String(channel).startsWith('-') && !this.isGuest(channel);
   }
 
   channels(): Channel[] {
@@ -1496,6 +1947,7 @@ export class TelegramTransport implements Transport {
   }
 
   channelName(channel: string): string {
+    if (this.isGuest(channel)) return str(this.guestState(String(channel))['where']);
     if (this.isDm(channel)) return '';
     return this.chatInfo(channel)?.name ?? '';
   }
@@ -1509,6 +1961,7 @@ export class TelegramTransport implements Transport {
   }
 
   botIn(channel: string): boolean {
+    if (this.isGuest(channel)) return true; // it answers there as a guest
     if (this.isDm(channel)) return channel === ownerIn('telegram') || Boolean(this.people.get(channel)?.dm);
     const info = this.chatInfo(channel);
     return Boolean(info?.member && info.trusted);
@@ -1519,7 +1972,7 @@ export class TelegramTransport implements Transport {
     const cid = String(channel || '');
     const id = String(ts || '');
     const user = this.me?.username;
-    if (!cid || !id || !user) return '';
+    if (!cid || !id || !user || this.isGuest(cid)) return '';
     if (this.isDm(cid)) {
       const thread = this.index.get(pair(cid, id)) ?? (this.kinds.get(`${cid}:${id}`) === 'topic' ? id : '');
       return thread && this.kinds.get(`${cid}:${thread}`) === 'topic' ? `https://t.me/${user}/${thread}` : '';
@@ -1673,9 +2126,15 @@ export class TelegramTransport implements Transport {
   // --- sending --------------------------------------------------------------------------------------------------------
 
   // The rich_message for untrusted Markdown: `<` and `&` become entities (the footer is built from escaped HTML).
-  private rich(body: string, note: string | null | undefined): { markdown: string } {
+  private rich(
+    body: string,
+    note: string | null | undefined,
+    files: readonly Json[] = [],
+  ): Json & { markdown: string } {
     const safe = fmt.safeMd(body);
-    return { markdown: safe + (safe && note ? '\n\n' : '') + (note ? fmt.footer(note) : '') };
+    const [media, blocks] = mediaBlocks(files); // files already on Telegram follow the text
+    const markdown = [safe, blocks, note ? fmt.footer(note) : ''].filter(Boolean).join('\n\n');
+    return { markdown, ...(media.length ? { media } : {}) };
   }
 
   // Pieces of Markdown whose escaped form (plus the footer) fits a rich message.
@@ -1803,6 +2262,10 @@ export class TelegramTransport implements Transport {
     let md = opts.md;
     let note = opts.note ?? null;
     if (!(md || note) && MENTION_LINK.test(text)) md = text; // a mention in the fallback text is Markdown
+    if (this.isGuest(channel)) {
+      this.failedWhy = '';
+      return [await this.guestPost(String(channel), thread, emoji(md || text || ''), note)];
+    }
     if (this.native(channel)) {
       note = null; // a member's message has no grey footer, and mentions people by name
       md = md ? this.mentions(String(channel), md) : md;
@@ -1909,6 +2372,14 @@ export class TelegramTransport implements Transport {
     opts: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'> = {},
   ): Promise<boolean> {
     this.failedWhy = '';
+    if (this.isGuest(channel)) {
+      if (!this.guestLines.has(ts)) {
+        const body = emoji(opts.md || text || '');
+        await this.guestShow(String(channel), body, this.turnFiles(String(channel)));
+        this.logText(String(channel), String(ts), body);
+      } // progress is not shown in a guest reply: only what the task says
+      return true;
+    }
     if (this.isLive(ts)) return this.liveUpdate(channel, ts, opts.note || text);
     try {
       let md = opts.md;
@@ -1928,6 +2399,10 @@ export class TelegramTransport implements Transport {
   }
 
   async endLine(channel: string, ts: string, text: string, note: string): Promise<void> {
+    if (this.isGuest(channel)) {
+      this.guestLines.delete(ts);
+      return;
+    }
     if (this.isLive(ts)) {
       this.live.delete(ts); // a sent message ends a draft or typing status on its own
       return;
@@ -2013,6 +2488,12 @@ export class TelegramTransport implements Transport {
   }
 
   async noteOnly(channel: string, thread: string | null, line: string): Promise<string | null> {
+    if (this.isGuest(channel)) {
+      // progress is not shown in a guest reply: the line only has a ts for the task to hold
+      const ts = `guestline:${++this.liveIds}`;
+      this.guestLines.set(ts, String(channel));
+      return ts;
+    }
     if (line.startsWith(THINKING)) return this.liveStart(channel, thread, line);
     if (this.native(channel) && line.startsWith(':jigsaw:')) return null; // helpers are the agent's business
     return this.post(channel, thread, line.replace(/:[a-z0-9_+-]+:\s*/g, ''), { note: line });
@@ -2025,7 +2506,7 @@ export class TelegramTransport implements Transport {
 
   async react(channel: string, ts: string, name: string, remove = false): Promise<void> {
     const sign = REACTIONS[String(name).replace(/^:+|:+$/g, '')];
-    if (!sign) return;
+    if (!sign || this.isGuest(channel)) return;
     try {
       await this.call('setMessageReaction', {
         chat_id: this.chatId(channel),
@@ -2039,6 +2520,7 @@ export class TelegramTransport implements Transport {
 
   // Delete one of the bot's own messages; false when Telegram refuses it (it allows deleting for 48 hours).
   async delete(channel: string, ts: string): Promise<boolean> {
+    if (this.isGuest(channel)) return this.guestLines.delete(ts); // a reply to a guest mention can't be taken back
     if (this.isLive(ts)) {
       this.live.delete(ts); // a status is no message
       return true;
@@ -2136,6 +2618,7 @@ export class TelegramTransport implements Transport {
     comment: string | null = null,
     _find = false,
   ): Promise<string | null> {
+    if (this.isGuest(channel)) return this.guestUpload(String(channel), thread, paths, comment);
     await this.ensureMe();
     const route = this.route(channel, thread);
     const groups: Record<'photo' | 'video' | 'document', [string, Uint8Array][]> = {
@@ -2177,6 +2660,13 @@ export class TelegramTransport implements Transport {
   // fit (and logged). Throws when Telegram refuses.
   async updateCaption(channel: string, ts: string, md: string): Promise<void> {
     const cid = String(channel);
+    if (this.isGuest(cid)) {
+      const st = this.guestState(cid);
+      st['shown'] = md;
+      await this.guestShow(cid, md, this.turnFiles(cid));
+      this.guestSave(cid, st);
+      return;
+    }
     const id = this.headOf(cid, ts);
     const e = this.entry(cid, id);
     let asText = e !== null && !e.upload;
