@@ -15,7 +15,7 @@ import * as config from '../config.ts';
 import { AGENT_FILES, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, ownerIn, secret } from '../config.ts';
 import { guarded, later } from '../later.ts';
 import type { Action, Button, Json, Message, ThreadMessage } from '../shapes.ts';
-import { emoji, split } from '../text.ts';
+import { cap, emoji, freeName, split } from '../text.ts';
 import { say } from '../when.ts';
 import * as fmt from './telegram-format.ts';
 import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
@@ -205,24 +205,6 @@ function unpair(key: string): [string, string] {
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-// Drop the oldest entries of a map (it keeps insertion order) down to `limit`. Exported for tests.
-export function cap(m: Map<string, unknown>, limit: number): void {
-  for (const k of m.keys()) {
-    if (m.size <= limit) break;
-    m.delete(k);
-  }
-}
-
-// fname, or fname_2, fname_3... when this name is taken (files must not overwrite each other).
-function freeName(fname: string, taken: Set<string>): string {
-  const ext = extname(fname);
-  const stem = fname.slice(0, fname.length - ext.length);
-  let name = fname;
-  for (let n = 2; taken.has(name); n++) name = `${stem}_${n}${ext}`;
-  taken.add(name);
-  return name;
 }
 
 function kindOf(path: string): 'photo' | 'video' | 'document' {

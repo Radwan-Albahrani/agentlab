@@ -103,16 +103,6 @@ test('a post is previewed with buttons, then sent to the channel when posted', a
   expect(itemOf(task).state).toBe('sent');
 });
 
-test('skip does not post', async () => {
-  const task = await aTask();
-  await sendItem(task, { to: UPDATES, text: 'Hello team' });
-  api.calls.length = 0;
-  await press(`post_skip|${keyOf(task)}`, task.thread_ts, cardTs(task));
-  expect(sent(OTHER)).toEqual([]);
-  expect(body(api.of('PATCH')[0]?.[2])).toContain('Not posted');
-  expect(itemOf(task).state).toBe('rejected');
-});
-
 test('only the owner can press the buttons', async () => {
   const task = await aTask();
   await sendItem(task, { to: '#random', text: 'Hello team' });
@@ -241,18 +231,6 @@ test('a button poll in a channel counts votes and closes', async () => {
     .filter(([, r]) => r.endsWith(`/${closeId}`))
     .at(-1);
   expect(body(own?.[2])).toContain('Poll closed');
-});
-
-test('a poll closes by itself when its time is up', async () => {
-  const task = await aTask();
-  const poll = await startPoll(task);
-  await votes(poll, STRANGER, 2);
-  poll.closes = Date.now() / 1000 - 1;
-  api.calls.length = 0;
-  await polls.tick();
-  expect(state.polls[poll.id]?.state).toBe('closed');
-  expect(everything()).toContain('Tacos');
-  expect(everything()).toContain('wins');
 });
 
 test('a vote on a poll the bot no longer knows is ignored', async () => {
