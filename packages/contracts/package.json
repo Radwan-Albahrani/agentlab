@@ -12,6 +12,7 @@
     "./link": "./src/link.ts",
     "./fastify": "./src/fastify.ts",
     "./host": "./src/host.ts",
+    "./hub": "./src/hub.ts",
     "./hub-companion": "./src/hub-companion.ts",
     "./accounts": "./src/accounts.ts",
     "./mcp": "./src/mcp.ts",
