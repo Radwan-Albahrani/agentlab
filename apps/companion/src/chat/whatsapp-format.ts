@@ -1,7 +1,7 @@
 // Text helpers for the WhatsApp transport, with no network or state: Markdown -> WhatsApp's own markup (*bold*,
 // _italic_, ~strike~, ``` blocks, `code`, > quotes), the signature every message starts with, and cutting an answer
 // into at most MESSAGES messages.
-import { CODE_SPANS, emoji, split } from '../text.ts';
+import { CODE_SPANS, chars, emoji, split } from '../text.ts';
 
 export const LIMIT = 4000; // characters per message (WhatsApp takes more; long ones read badly on a phone)
 export const MESSAGES = 3; // per answer; a longer one goes as a file
@@ -103,5 +103,5 @@ export function pieces(text: string): string[] {
 
 // A file's caption, or null when it is too long for one (it then goes as a message before the files).
 export function caption(text: string): string | null {
-  return text.length <= CAPTION ? text : null;
+  return chars(text) <= CAPTION ? text : null;
 }

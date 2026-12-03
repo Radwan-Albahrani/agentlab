@@ -80,10 +80,28 @@ export function firstSentence(text: string | null | undefined, limit = 180): str
     .trim();
   const m = /^(.+?[.!?])(\s|$)/.exec(t);
   const one = m?.[1] ?? t;
-  if (one.length <= limit) return one;
-  const cut = one.slice(0, limit - 1);
+  if (chars(one) <= limit) return one;
+  const cut = head(one, limit - 1);
   const space = cut.lastIndexOf(' ');
-  return `${space > 0 ? cut.slice(0, space) : cut}…`;
+  return `${space >= 0 ? cut.slice(0, space) : cut}…`;
+}
+
+// Length and head in characters (code points), as Python counts: an emoji is one and is never cut in half.
+export function chars(s: string): number {
+  let n = 0;
+  for (const _ of s) n++;
+  return n;
+}
+
+export function head(s: string, n: number): string {
+  if (n <= 0) return '';
+  let out = '';
+  let i = 0;
+  for (const c of s) {
+    if (i++ >= n) break;
+    out += c;
+  }
+  return out;
 }
 
 // Python's f'{x:.0f}' rounds half to even; Math.round would read 2.5 min as 3.
@@ -97,7 +115,15 @@ export function mins(sec: number): string {
 }
 
 export function quote(text: unknown): string {
-  return `> ${String(text).split(/\r?\n/).join('\n> ')}`;
+  return `> ${splitLines(String(text)).join('\n> ')}`;
+}
+
+// Python's str.splitlines(): every line break it knows, and no empty line after a final one.
+export function splitLines(s: string): string[] {
+  // oxlint-disable-next-line no-control-regex -- \x1c-\x1e are line breaks to Python
+  const lines = s.split(/\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/);
+  if (lines.at(-1) === '') lines.pop();
+  return lines;
 }
 
 // ':seedling: thinking' -> 'thinking'.
@@ -119,14 +145,15 @@ export function emoji(text: string | null | undefined): string {
 
 // Cut text into pieces of at most `limit` characters at line breaks, closing and reopening code fences.
 export function split(text: string, limit: number): string[] {
-  if (text.length <= limit) return [text];
+  if (chars(text) <= limit) return [text];
   const room = limit - 8; // for a closing fence
   const lines: string[] = [];
   for (const raw of text.split('\n')) {
     let line = raw;
-    while (line.length > room) {
-      lines.push(line.slice(0, room));
-      line = line.slice(room);
+    while (chars(line) > room) {
+      const piece = head(line, room);
+      lines.push(piece);
+      line = line.slice(piece.length);
     }
     lines.push(line);
   }
@@ -135,13 +162,13 @@ export function split(text: string, limit: number): string[] {
   let size = 0;
   let fence: string | null = null;
   for (const line of lines) {
-    if (cur.length && size + line.length + 1 > room) {
+    if (cur.length && size + chars(line) + 1 > room) {
       chunks.push(cur.join('\n') + (fence ? '\n```' : ''));
       cur = fence ? [fence] : [];
-      size = fence ? fence.length + 1 : 0;
+      size = fence ? chars(fence) + 1 : 0;
     }
     cur.push(line);
-    size += line.length + 1;
+    size += chars(line) + 1;
     if (line.trimStart().startsWith('```')) fence = fence ? null : line.trim();
   }
   if (cur.length) chunks.push(cur.join('\n'));
@@ -162,8 +189,8 @@ export function toSlack(md: string | null | undefined, limit = 3500): string {
   t = t.replace(/^#{1,6}\s*(.+)$/gm, '*$1*');
   t = t.replace(/\*\*(.+?)\*\*/g, '*$1*');
   t = t.replace(/^(\s*)[-*]\s+/gm, '$1• ');
-  if (t.length <= limit) return t;
-  const cut = t.slice(0, limit);
+  if (chars(t) <= limit) return t;
+  const cut = head(t, limit);
   const nl = cut.lastIndexOf('\n');
   return `${nl >= 0 ? cut.slice(0, nl) : cut}\n…_(the rest is in the T3 chat)_`;
 }

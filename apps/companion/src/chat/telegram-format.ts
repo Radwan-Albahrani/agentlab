@@ -1,6 +1,6 @@
 // Text helpers for the Telegram transport, with no network or state: rich Markdown, the HTML fallback (Bot API
 // parse_mode=HTML) and cutting long text (emoji shortcodes and splitting: text.ts).
-import { CODE_SPANS, emoji } from '../text.ts';
+import { CODE_SPANS, chars, emoji, head } from '../text.ts';
 
 // Plain text -> rich Markdown that shows it verbatim (`<`, `&` and `>` are left for safeMd, which turns them into
 // entities: a backslash before `>` would show up next to the entity).
@@ -91,10 +91,10 @@ export function safeMd(md: string | null | undefined): string {
 }
 
 export function truncate(text: string, limit: number): string {
-  if (text.length <= limit) return text;
-  const head = text.slice(0, limit - 40);
-  const cut = head.lastIndexOf('\n');
-  return `${cut >= 0 ? head.slice(0, cut) : head}\n\n…`;
+  if (chars(text) <= limit) return text;
+  const kept = head(text, limit - 40);
+  const cut = kept.lastIndexOf('\n');
+  return `${cut >= 0 ? kept.slice(0, cut) : kept}\n\n…`;
 }
 
 // --- HTML -----------------------------------------------------------------------------------------------------------
