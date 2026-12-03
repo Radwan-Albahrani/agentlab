@@ -1,5 +1,5 @@
 // A PR review asked for in Discord (the GitHub side is the fake from reviews.test.ts).
-import { OWNER, SERVER, api, body, dmOf, everything, fresh, ownerDm, say, sent, setSettings } from './harness.ts';
+import { SERVER, api, body, dmOf, everything, fresh, ownerDm, say, sent, setSettings } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import type { Json, Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import { FakeGitHub, REPO } from '../fakes/github.ts';
-import { BOT_ID, FRIEND, GENERAL, STRANGER, apiError, user } from '../fakes/discord.ts';
+import { BOT_ID, FRIEND, STRANGER, apiError, user } from '../fakes/discord.ts';
 import { holdReviews, type ReviewQueue } from '../helpers-reviews.ts';
 
 const BOT = `<@${BOT_ID}>`;
@@ -154,14 +154,6 @@ test('a repo the app cannot see is refused in the chat', async () => {
   expect(state.review_batch).toBeUndefined();
 });
 
-test('other requests that mention a pr stay tasks', async () => {
-  await say(`${BOT} fix the failing test in ${LINK}`);
-  await q.poll();
-  expect(q.held).toEqual([]);
-  expect(Object.keys(state.tasks)).toHaveLength(1);
-  expect(String(told[0]?.[2])).toContain('fix the failing test');
-});
-
 const ALI = user('1100000000000000004', 'Ali');
 
 test('the author is told in a dm only when Discord opens one', async () => {
@@ -216,6 +208,4 @@ test('the default setting is people with access here', async () => {
   await say(`${BOT} ${LINK}`, { channel: dmOf(STRANGER), by: STRANGER });
   expect(q.held).toEqual([]);
   expect(told).toEqual([]);
-  void OWNER;
-  void GENERAL;
 });

@@ -17,7 +17,7 @@
 // channel holds a message sent into a thread (so an edit after a restart finds it).
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { basename, extname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { qualify, rawId } from '@agentlab/cluster';
 import type { Channel } from '@agentlab/companion-store';
 import type { Client } from 'discord.js';
@@ -25,12 +25,11 @@ import * as config from '../config.ts';
 import { AGENT_FILES, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, ownerIn, secret } from '../config.ts';
 import { guarded, later } from '../later.ts';
 import type { Action, Button, Json, Message, ThreadMessage } from '../shapes.ts';
-import { EMOJI, head, emoji as shortcodes } from '../text.ts';
+import { EMOJI, cap, freeName, head, emoji as shortcodes } from '../text.ts';
 import { say } from '../when.ts';
 import * as fmt from './discord-format.ts';
 import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
 
-export const API_BASE = 'https://discord.com/api/v10';
 export const MAX_UPLOAD = 10 * 1024 * 1024; // a file in a server without boosts (10 MiB); larger ones are skipped
 export const MAX_DOWNLOAD = 100 * 1024 * 1024;
 export const FILES_PER_MESSAGE = 10;
@@ -213,7 +212,6 @@ interface Chan {
   name: string;
   parent: string; // a thread's channel
   guild: string;
-  position: number;
   overwrites: Json[];
 }
 interface Guild {
@@ -222,7 +220,6 @@ interface Guild {
   owner: string;
   roles: Map<string, bigint>; // role id -> permissions
   mine: string[]; // the bot's roles
-  at: number;
 }
 interface PersonRow {
   id: string;
@@ -249,13 +246,6 @@ function now(): number {
   return Date.now() / 1000;
 }
 
-function cap(m: Map<string, unknown>, limit: number): void {
-  for (const k of m.keys()) {
-    if (m.size <= limit) break;
-    m.delete(k);
-  }
-}
-
 // Snowflake order, exact (strings of different length compare as numbers).
 export function cmp(a: string, b: string): number {
   const x = BigInt(a || '0');
@@ -271,15 +261,6 @@ export function seconds(id: string): number {
 // The smallest snowflake of an epoch time (seconds).
 export function snowflake(sec: number): string {
   return String((BigInt(Math.max(0, Math.round(sec * 1000) - EPOCH)) << 22n) | 0n);
-}
-
-function freeName(fname: string, taken: Set<string>): string {
-  const ext = extname(fname);
-  const stem = fname.slice(0, fname.length - ext.length);
-  let name = fname;
-  for (let n = 2; taken.has(name); n++) name = `${stem}_${n}${ext}`;
-  taken.add(name);
-  return name;
 }
 
 export class DiscordTransport implements Transport {
@@ -673,7 +654,6 @@ export class DiscordTransport implements Transport {
       owner: str(d['owner_id']),
       roles,
       mine: Array.isArray(mine?.['roles']) ? (mine['roles'] as unknown[]).map(str) : (this.guilds.get(id)?.mine ?? []),
-      at: now(),
     });
     for (const c of [...arr(d['channels']), ...arr(d['threads'])]) this.seeChan({ ...c, guild_id: id });
     this.list.at = 0;
@@ -686,7 +666,6 @@ export class DiscordTransport implements Transport {
       name: str(c['name']),
       parent: THREADS.includes(Number(c['type'] ?? 0)) ? str(c['parent_id']) : '',
       guild: str(c['guild_id']),
-      position: Number(c['position'] ?? 0) || 0,
       overwrites: arr(c['permission_overwrites']),
     };
     if (chan.type === DM) this.dms.add(chan.id);
@@ -802,11 +781,16 @@ export class DiscordTransport implements Transport {
     this.dirty.add('people');
   }
 
-  private once(id: string): boolean {
-    if (this.seen.includes(id)) return false;
-    this.seen.push(id);
-    this.seen.splice(0, Math.max(0, this.seen.length - this.limits.seenMax));
+  // First sight of `id` in a bounded list of recent ones.
+  private fresh(list: string[], id: string, max: number): boolean {
+    if (list.includes(id)) return false;
+    list.push(id);
+    list.splice(0, Math.max(0, list.length - max));
     return true;
+  }
+
+  private once(id: string): boolean {
+    return this.fresh(this.seen, id, this.limits.seenMax);
   }
 
   private tags(raw: string, d: Json): boolean {
@@ -897,7 +881,7 @@ export class DiscordTransport implements Transport {
 
   // custom_id (max 100 characters): 'action|value', or '#id' for a stored (action, value) when it doesn't fit.
   data(action: string, value: unknown): string {
-    const val = typeof value === 'string' ? value : str(value);
+    const val = str(value);
     const raw = `${action}|${val}`;
     if (raw.length <= CUSTOM_ID && !raw.startsWith('#')) return raw;
     const key = `#${createHash('sha256').update(raw).digest('base64url').slice(0, 11)}`;
@@ -936,9 +920,7 @@ export class DiscordTransport implements Transport {
   private async onPress(d: Json): Promise<Job | null> {
     if (Number(d['type']) !== 3) return null;
     const id = str(d['id']);
-    if (this.presses.includes(id)) return null;
-    this.presses.push(id);
-    this.presses.splice(0, Math.max(0, this.presses.length - this.limits.pressesMax));
+    if (!this.fresh(this.presses, id, this.limits.pressesMax)) return null;
     const decoded = this.decode(str(rec(d['data'])['custom_id']));
     const msg = rec(d['message']);
     const channelId = str(d['channel_id']) || str(msg['channel_id']);
@@ -1112,7 +1094,6 @@ export class DiscordTransport implements Transport {
       owner: str(info['owner_id']) || this.guilds.get(gid)?.owner || '',
       roles: new Map(roles.map((r) => [str(r['id']), BigInt(str(r['permissions']) || '0')])),
       mine: Array.isArray(member['roles']) ? (member['roles'] as unknown[]).map(str) : [],
-      at: now(),
     };
     this.guilds.set(gid, g);
     return g;
@@ -1424,13 +1405,12 @@ export class DiscordTransport implements Transport {
 
   // Send the files (10 to a message, within what a server takes) with the comment as the first message's text (on its
   // own before them when too long). The ts of the message carrying the comment (the first); throws when Discord took
-  // nothing. `find` is moot: Discord answers with the message at once.
+  // nothing.
   async upload(
     channel: string,
     thread: string | null,
     paths: string[],
     comment: string | null = null,
-    _find = false,
   ): Promise<string | null> {
     const batches: { name: string; data: Uint8Array }[][] = [];
     let cur: { name: string; data: Uint8Array }[] = [];

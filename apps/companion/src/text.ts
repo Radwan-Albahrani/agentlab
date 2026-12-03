@@ -1,3 +1,5 @@
+import { extname } from 'node:path';
+
 // Small text helpers with no chat app or T3 access: emoji shortcodes, splitting long text for the transports that
 // render Markdown themselves (Telegram, WhatsApp), Slack's mrkdwn.
 
@@ -206,4 +208,22 @@ export function str(v: unknown): string {
   if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') return String(v);
   if (v === null || v === undefined) return '';
   return JSON.stringify(v);
+}
+
+// Drop the oldest entries of a map (it keeps insertion order) down to `limit`.
+export function cap(m: Map<string, unknown>, limit: number): void {
+  for (const k of m.keys()) {
+    if (m.size <= limit) break;
+    m.delete(k);
+  }
+}
+
+// fname, or fname_2, fname_3... when this name is taken (files must not overwrite each other); the name is then taken.
+export function freeName(fname: string, taken: Set<string>): string {
+  const ext = extname(fname);
+  const stem = fname.slice(0, fname.length - ext.length);
+  let name = fname;
+  for (let n = 2; taken.has(name); n++) name = `${stem}_${n}${ext}`;
+  taken.add(name);
+  return name;
 }
