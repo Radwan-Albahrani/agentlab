@@ -153,7 +153,7 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       const r = await t3.thread(ctx, ['send', '--json', input.thread, '-'], input.message);
       if (r.timedOut) throw refuse(504, 't3 timed out');
       if (!r.ok) throw refuse(502, `T3 refused it: ${(r.stderr || str(r.out['raw'])).slice(-300)}`);
-      return { ok: true as const };
+      return { ok: true as const, delivery: str(r.out['delivery']) };
     });
     serve(scope, bridge.respond, async (input) => {
       if (!(await t3.answer(ctx, input.thread, input.message).catch(t3Failed)))

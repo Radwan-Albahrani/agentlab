@@ -113,8 +113,14 @@ export async function startThread(
   }
 }
 
+// -> delivery 'queued' when T3 holds it until the chat's current step ends (it can't steer that run).
 export async function send(thread: string, message: string): Promise<Reply> {
-  return done(() => api().send({ thread, message }));
+  try {
+    const { delivery } = await api().send({ thread, message });
+    return { ok: true, delivery };
+  } catch (error) {
+    return { ok: false, error: why(error) };
+  }
 }
 
 // Answer the chat's open question box.

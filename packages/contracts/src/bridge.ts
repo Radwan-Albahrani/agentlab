@@ -19,6 +19,9 @@ export const StartInput = z.object({
   tier: z.enum(['default', 'fast']).default('default'),
 });
 
+// T3's delivery of a sent message: 'queued' when the chat reads it only after its current step ends
+export const Sent = Done.extend({ delivery: z.string().default('') });
+
 export const Handover = z.object({
   id: z.string().min(1), // the run and its attempt: handing the same one back twice is a no-op
   kind: z.enum(['review', 'merge']),
@@ -40,7 +43,7 @@ export const HandBack = z.discriminatedUnion('state', [
 
 export const bridge = {
   start: call({ method: 'POST', path: '/api/t3/start', input: StartInput, output: z.object({ threadId: z.string() }) }),
-  send: call({ method: 'POST', path: '/api/t3/send', input: Message, output: Done }),
+  send: call({ method: 'POST', path: '/api/t3/send', input: Message, output: Sent }),
   respond: call({ method: 'POST', path: '/api/t3/respond', input: Message, output: Done }), // its open question box
   stop: call({ method: 'POST', path: '/api/t3/stop', input: Thread, output: Done }),
   archive: call({ method: 'POST', path: '/api/t3/archive', input: Thread, output: Done }),

@@ -203,3 +203,21 @@ test('reading a chat costs the same queries however many workers it has', () => 
   expect([queries(() => t3.snapshot(LEAD, '9999')), queries(() => t3.digest(LEAD))]).toEqual(few); // none per worker
   expect(few[0]).toBeGreaterThan(0);
 });
+
+test("a send T3 holds until the chat's step ends comes back queued from the agent's bridge", async () => {
+  const sent: unknown[] = [];
+  const agent = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = input instanceof Request ? input.url : input.toString();
+    sent.push([url, new Headers(init?.headers).get('x-agent-key'), init?.body]);
+    return Promise.resolve(Response.json({ ok: true, delivery: 'queued' }));
+  };
+  t3.useFetch(agent as typeof fetch);
+  try {
+    expect(await t3.send('T1', 'and the tests too')).toEqual({ ok: true, delivery: 'queued' });
+    expect(sent).toEqual([
+      ['http://agent-agent:8790/api/t3/send', 'key', JSON.stringify({ thread: 'T1', message: 'and the tests too' })],
+    ]);
+  } finally {
+    t3.useFetch(undefined);
+  }
+});
