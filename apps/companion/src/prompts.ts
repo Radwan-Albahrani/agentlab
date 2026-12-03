@@ -45,6 +45,7 @@ export interface TaskPrompt {
   approved?: boolean;
   history?: readonly string[];
   conversation?: string | null;
+  alone?: boolean; // a new private message that is a task of its own (its own topic): `lines` hold only it
   autoSettle?: boolean; // the owner's toggle (config.FEATURES auto_settle)
 }
 
@@ -52,7 +53,12 @@ export interface TaskPrompt {
 export function task(t: TaskPrompt): string {
   const who = t.guest || t.owner;
   let p: string;
-  if (t.fresh) {
+  if (t.alone) {
+    p =
+      t.ask +
+      `\n\n---\n${who} wrote this in a new message in ${t.where}. It is a task of its own: earlier messages there are` +
+      ' other tasks with their own T3 chats, so leave them alone unless this one points to them.';
+  } else if (t.fresh) {
     const span = !t.channel ? `${Math.floor(RECENT_DM / 86400)} days` : `${Math.floor(RECENT / 60)} minutes`;
     p =
       t.ask +
@@ -67,7 +73,7 @@ export function task(t: TaskPrompt): string {
         ? `The whole thread (use your ${chat.appName(t.conversation)} tools only if you need more):\n`
         : 'The thread as far as I have seen it (in a group I only see the messages addressed to me):\n');
   }
-  p += t.lines.slice(-60).join('\n') || '(no other messages)';
+  if (!t.alone) p += t.lines.slice(-60).join('\n') || '(no other messages)';
   if (t.history?.length) {
     p +=
       `\n\nYour recent work with ${who}, newest last. A short message like "done" or "I fixed them" probably` +

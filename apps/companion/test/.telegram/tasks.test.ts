@@ -2,6 +2,7 @@
 import {
   COMPANION_DIR,
   GROUP,
+  ROUTE,
   OWNER,
   ROOT,
   agent,
@@ -27,6 +28,7 @@ import * as chat from '../../src/chat/index.ts';
 import * as config from '../../src/config.ts';
 import * as machine from '../../src/machine.ts';
 import * as outbox from '../../src/outbox.ts';
+import * as projects from '../../src/projects.ts';
 import * as publish from '../../src/publish.ts';
 import * as requests from '../../src/requests.ts';
 import type { Task } from '../../src/shapes.ts';
@@ -80,6 +82,50 @@ test('a message in the private chat opens a topic and starts the task', async ()
   for (const p of thinking) expect(p['message_thread_id']).toBe(Number(tid));
   expect(body(thinking[0] ?? {})).toContain('thinking');
   expect(api.of('setMessageReaction')[0]?.['reaction']).toEqual([{ type: 'emoji', emoji: '👀' }]);
+});
+
+test('each new private message is its own ask, not merged with earlier ones', async () => {
+  const t3log = agent();
+  await say('make the daily video');
+  await say('are you running on pi?');
+  await say('clean up my email');
+  expect(t3log.started).toHaveLength(3);
+  const ask = (t3log.started[2]?.[2] ?? '').split('\n\n---\n')[0];
+  expect(ask).toBe('clean up my email');
+  expect(String(api.of('createForumTopic')[2]?.['name'])).toContain('clean up my email');
+});
+
+test("a new private message gets none of the earlier tasks' words or files", async () => {
+  const t3log = agent();
+  const given: string[][] = [];
+  const real = chat.transcript.bind(chat);
+  spyOn(chat, 'transcript').mockImplementation((msgs, folder) => {
+    given.push(msgs.map((m) => m.raw_text));
+    return real(msgs, folder);
+  });
+  await say('fix the alrisali app icon');
+  await say('make the daily video');
+  expect(t3log.started).toHaveLength(2);
+  const second = t3log.started[1]?.[2] ?? '';
+  expect(second.split('Your recent work with')[0]).not.toContain('alrisali');
+  expect(second).not.toContain('For context');
+  expect(given[1]).toEqual(['make the daily video']);
+});
+
+test('a new private message is routed by itself, not by earlier asks', async () => {
+  agent();
+  const seen: string[][] = [];
+  spyOn(projects, 'route').mockImplementation((...args) => {
+    seen.push(args.map(String));
+    return { ...ROUTE };
+  });
+  await say('fix the alrisali app icon');
+  await say('is there a tool on GitHub to find trending hashtags on TikTok?');
+  expect(seen).toHaveLength(2);
+  const [, ask, context] = seen[1] ?? [];
+  expect(ask).toContain('trending hashtags');
+  expect(ask).not.toContain('alrisali');
+  expect(context).not.toContain('alrisali');
 });
 
 test('progress and the answer are posted into the topic', async () => {

@@ -306,19 +306,26 @@ export async function start(
   // the quick model's verdict comes while the thread is read (it takes about 2 s)
   const sized = t3.triage(prompts.standardOrDeep(text));
   const folder = `${channel}-${threadTs.replaceAll('.', '')}`;
-  const msgs = elsewhere ? elsewhere[1] : await chat.threadMessages(channel, threadTs, triggerTs);
+  const dm = chat.isDm(channel);
+  const read = elsewhere ? elsewhere[1] : await chat.threadMessages(channel, threadTs, triggerTs);
+  // Telegram: a new private message is its own task in its own topic, so the earlier messages there and their files
+  // belong to other tasks and stay out of this one. (A Slack DM has no topics: the last days are its conversation.)
+  const alone = fresh && dm && chat.appOf(channel) === 'telegram';
+  const msgs = alone ? read.filter((m) => m.ts === triggerTs) : read;
   const [lines, files] = await chat.transcript(msgs, folder);
-  // a reply to its message asks in the reply alone: the words before it were said to the chat
+  // An ask written in parts before the tag only exists where a tag is needed. In a DM every message is its own ask
+  // (and already started its own task), so merging the earlier ones would redo them all. A reply to its message asks
+  // in the reply alone: the words before it were said to the chat.
   const lead =
-    elsewhere || msgs.some((m) => m.quoted) ? [] : chat.leadUp(msgs, guest || chat.owner(channel), triggerTs);
+    elsewhere || dm || msgs.some((m) => m.quoted) ? [] : chat.leadUp(msgs, guest || chat.owner(channel), triggerTs);
   const parts = [...lead.map((m) => m.raw_text), text].map((t) => chat.ask(t, channel).trim()).filter(Boolean);
   const ask = parts.join('\n') || 'Look at this thread and handle it.';
-  const dm = chat.isDm(channel);
   const chan = chat.channelName(channel);
+  // A new private message is its own ask: the earlier ones in the transcript are other tasks, not its thread.
   const whereTo = projects.route(
     'task',
     ask,
-    lines.join('\n'),
+    dm && fresh ? '' : lines.join('\n'),
     chan,
     '',
     chat.featureOn(chat.appOf(channel), 'route_by_name'),
@@ -351,6 +358,7 @@ export async function start(
     approved: Boolean(approved),
     history: fresh ? historyWith(guest || owner) : [],
     conversation: channel,
+    alone,
     autoSettle: chat.featureOn(chat.appOf(channel), 'auto_settle'),
   });
   prompt += instructionsFor(channel, notices.about(channel, 'task', guest, whereTo.project, ask));
