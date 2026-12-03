@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./chat-apps": "./src/chat-apps.ts",
     "./testing": "./src/testing.ts"
   },
   "dependencies": {

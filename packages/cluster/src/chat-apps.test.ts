@@ -28,6 +28,9 @@ describe('chat app registry', () => {
     expect(isPersonId('-100123')).toBe(true);
     expect(isPersonId('491701234567@lid')).toBe(true);
     expect(isPersonId('x@example.com')).toBe(false);
+    for (const old of ['U_OWNER', '-abc_1', '1234567890123456789012345', '491701234567@s.whatsapp.net'])
+      expect(isPersonId(old)).toBe(true); // all that the settings rule's first regex took
+    for (const bad of ['', '1234@lid', 'a b', 'U'.repeat(41)]) expect(isPersonId(bad)).toBe(false);
   });
 
   it('tells a file by the key only its app carries', () => {

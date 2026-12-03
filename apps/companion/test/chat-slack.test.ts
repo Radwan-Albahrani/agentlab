@@ -24,13 +24,14 @@ import * as tasks from '../src/tasks.ts';
 import { knowPeople } from './helpers-routing.ts';
 
 const SRC = join(import.meta.dir, '..', 'src');
-// main.ts: the start, where each app's transport is made
+// main.ts, chat/adapters.ts: the start, where each app's transport is made
 const SLACK_ONLY = new Set([
   'chat/slack.ts',
   'chat/slack-mirror.ts',
   'chat/slack-ref.ts',
   'requests.ts',
   'errands.ts',
+  'chat/adapters.ts',
   'chat/index.ts',
   'main.ts',
 ]);

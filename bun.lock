@@ -159,6 +159,7 @@
     "packages/companion-store": {
       "name": "@agentlab/companion-store",
       "dependencies": {
+        "@agentlab/cluster": "workspace:*",
         "@agentlab/files": "workspace:*",
         "drizzle-orm": "1.0.0-rc.6",
       },

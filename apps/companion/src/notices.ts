@@ -1,6 +1,7 @@
 // Where a message to the owner goes: the one module that picks it for a notice (an approval card, a question, a turn's
 // end, a review batch), by asking the policy with what the owner set on the hub. Answers never come here: they go
 // back where they were asked. Also the owner's DM when no conversation says, and the hub's test message.
+import type { ChatApp } from '@agentlab/cluster';
 import { policy } from '@agentlab/companion-store';
 import * as cases from './cases.ts';
 import * as chat from './chat/index.ts';
@@ -110,7 +111,7 @@ export function dm(where: string | null = null): string {
 
 // The hub's "Send me a test": one message in the owner's DM on `app`, recorded either way.
 export async function test(app: string): Promise<void> {
-  if (!chat.APP_IDS.includes(app as chat.AppId) || chat.PAUSED.has(app)) {
+  if (!chat.APP_IDS.includes(app as ChatApp) || chat.PAUSED.has(app)) {
     COMP.event('failed', 'Test message not sent', {
       detail: `${NAME} does not run ${app || 'that app'} now`,
       ok: false,

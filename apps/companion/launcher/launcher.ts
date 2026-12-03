@@ -18,6 +18,8 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+// The registry's file imports nothing, so the bundle stays self-contained (a checkout still can't break it).
+import { ADAPTERS } from '@agentlab/cluster/chat-apps';
 
 export interface Paths {
   app: string; // the checkout, read-only
@@ -53,11 +55,9 @@ export function pathsFromEnv(): Paths {
 }
 
 // What the bot can't start without, per chat app; Slack's secrets kept their first names, other apps' carry theirs.
-export const REQUIRED_BY_APP: Readonly<Record<string, readonly string[]>> = {
-  slack: ['owner.txt', 'bot-token.txt', 'app-token.txt'],
-  telegram: ['telegram-owner.txt', 'telegram-bot-token.txt'],
-  whatsapp: ['whatsapp-gowa.env'],
-};
+export const REQUIRED_BY_APP: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  ADAPTERS.map((a) => [a.id, a.secrets.required]),
+);
 const ERROR_WORDS = ['failed', 'error', 'traceback', 'exception'];
 const LOG_MAX = 5 * 1024 * 1024;
 const LOG_KEEP = 3;

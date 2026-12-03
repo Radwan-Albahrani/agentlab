@@ -1,11 +1,9 @@
 // What a settings.json value may hold (Field's types), entry by entry, and the file's one format: the companion reads
 // settings with it (keeping the good entries), the hub writes them (refusing the value if anything was refused) and so
 // does the host for an agent's request (naming what it refused).
+import { isPersonId } from '@agentlab/cluster';
 import type { Field } from './tables.ts';
 
-// A person's id in the chat app: Slack U.., Telegram a number (a group's may be negative), WhatsApp a person's JID (by
-// number or hidden id); `_` too, as ids like U_OWNER were always taken.
-export const PERSON_ID = /^(?:-?[A-Za-z0-9_]{1,40}|\d{5,20}@(?:s\.whatsapp\.net|lid))$/;
 export const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
 export interface GithubPair {
@@ -46,7 +44,7 @@ export function normalise(field: Field, value: unknown, app = 'Slack'): [unknown
       return [truthy(value), []];
     case 'people': {
       if (!Array.isArray(value)) return [[], ['Expected a list of people.']];
-      const people = value.map(idOf).filter((p) => PERSON_ID.test(p));
+      const people = value.map(idOf).filter((p) => isPersonId(p));
       const refused = value.filter((u) => !people.includes(idOf(u))).map((u) => `Not a ${app} person: ${shown(u)}`);
       return [people, refused];
     }
@@ -57,7 +55,7 @@ export function normalise(field: Field, value: unknown, app = 'Slack'): [unknown
       for (const pair of value) {
         const login = textOf(pair, 'github');
         const person = textOf(pair, 'slack');
-        if (GITHUB_LOGIN.test(login) && PERSON_ID.test(person)) pairs.push({ github: login, slack: person });
+        if (GITHUB_LOGIN.test(login) && isPersonId(person)) pairs.push({ github: login, slack: person });
         else refused.push(`Each pair needs a GitHub username and a ${app} person.`);
       }
       return [pairs, refused];

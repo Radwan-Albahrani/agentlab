@@ -45,8 +45,8 @@ const SLACK: ChatAdapter = {
   name: 'Slack',
   icon: 'M9.5 3.5a2 2 0 1 0 0 4h2v-2a2 2 0 0 0-2-2zM9.5 9.5h-5a2 2 0 1 0 0 4h5a2 2 0 1 0 0-4zM20.5 9.5a2 2 0 1 0-4 0v2h2a2 2 0 0 0 2-2zM14.5 9.5v-5a2 2 0 1 0-4 0M14.5 20.5a2 2 0 1 0 0-4h-2v2a2 2 0 0 0 2 2zM14.5 14.5h5a2 2 0 1 0 0-4h-5a2 2 0 1 0 0 4zM3.5 14.5a2 2 0 1 0 4 0v-2h-2a2 2 0 0 0-2 2zM9.5 14.5v5a2 2 0 1 0 4 0',
   qualified: false,
-  legacyId: /^[A-Za-z0-9_]{1,40}$/, // U.., C.., D.., G.. (and test ids like U_OWNER)
-  rawId: /^[A-Za-z0-9_]{1,40}$/,
+  legacyId: /^-?[A-Za-z0-9_]{1,40}$/, // U.., C.., D.., G.. (and test ids like U_OWNER)
+  rawId: /^-?[A-Za-z0-9_]{1,40}$/,
   fileKey: '',
   secrets: { owner: 'owner.txt', token: 'bot-token.txt', required: ['owner.txt', 'bot-token.txt', 'app-token.txt'] },
   words: {
@@ -71,7 +71,7 @@ const TELEGRAM: ChatAdapter = {
   icon: 'M21 4 3 11l6 2.5L11 20l3.5-4 4.5 3.5zM9 13.5l8-6-6 7.5',
   qualified: false,
   legacyId: /^-?\d+$/,
-  rawId: /^-?\d{1,20}$/,
+  rawId: /^-?\d{1,40}$/,
   fileKey: 'file_id',
   secrets: {
     owner: 'telegram-owner.txt',
