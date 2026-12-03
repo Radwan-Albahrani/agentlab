@@ -53,6 +53,8 @@ export function clusterOf(
     hub: { publish: 0, extra_stacks: [], extra_secrets: { folder: '', map: '', label: '' } },
     coolify_domain: '',
     pair_domain: '',
+    short_host: '',
+    short_host_set: false,
     agents: agents.map(([id, owner]) => agent(id, owner)),
     defaults: { memory: '8g', cpus: 2 },
     storage: {

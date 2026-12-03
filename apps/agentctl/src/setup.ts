@@ -1,5 +1,5 @@
 // `agentctl setup`: guided setup; re-runnable, stops only where a person must act.
-import { EMAIL, ID, RESERVED } from '@agentlab/cluster';
+import { EMAIL, hubUrls, ID, RESERVED } from '@agentlab/cluster';
 import { readSync } from 'node:fs';
 import { hostname } from 'node:os';
 import * as apply from './apply.ts';
@@ -462,11 +462,9 @@ function hasAnswers(flags: Flags): boolean {
 }
 
 export function where(cfg: Cluster): Where {
-  let hub: string;
-  if (cfg.hub.publish) hub = `http://${cfg.domain}:${cfg.hub.publish}`;
-  else if (cfg.auth.mode === 'tailscale') hub = `https://${cfg.hub_domain}:${cfg.auth.hub_port}`;
-  else hub = `https://${cfg.hub_domain}`;
-  say(`\nDone. Open your dashboard at ${hub} and sign in to Claude or Codex there.`);
+  const { url: hub, full } = hubUrls(cfg);
+  const also = full === hub ? '' : ` (or ${full})`;
+  say(`\nDone. Open your dashboard at ${hub}${also} and sign in to Claude or Codex there.`);
   return { hub };
 }
 

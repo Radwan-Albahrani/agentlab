@@ -5,10 +5,11 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { shortHost } from '../src/actions.ts';
 import { accountsUrl } from '../src/cluster.ts';
 import { agent, nav, overview } from '../src/screens/home.ts';
 import { manage } from '../src/screens/system.ts';
-import { editCluster, GATE_KEY, get, proved, testHub, useMode, viewAs, type TestHub } from './harness.ts';
+import { editCluster, GATE_KEY, get, post, proved, testHub, useMode, viewAs, type TestHub } from './harness.ts';
 
 // the gate's X-Agentlab-Proof for sara (admin '0', agent 'sara') under GATE_KEY, made at 1_700_000_000;
 // gate/tests/test_oidc.py pins the same literal
@@ -144,6 +145,25 @@ describe('the host agent', () => {
     expect(accountsUrl(c, '', 'host')).toBe('http://10.207.0.1:8790');
   });
 
+  test('its links use the short tailnet name when the hub was opened on the full one', async () => {
+    editCluster(t, (conf) => {
+      conf['domain'] = 'homebox.tail.ts.net';
+      conf['short_host'] = 'homebox';
+      conf['host_agent'] = {
+        id: 'host',
+        owner: 'admin@example.com',
+        upstream: 'http://10.207.0.1',
+        publish: { t3: 7181 },
+      };
+    });
+    const v = viewAs(t, 'admin@example.com');
+    const at = async (host: string) =>
+      ((await agent({ ...v, ctx: { ...v.ctx, host } }, 'host')) as { agent: { links: { chat: string } } }).agent.links
+        .chat;
+    expect(await at('homebox.tail.ts.net')).toBe('http://homebox:7181/');
+    expect(await at('192.168.1.11')).toBe('http://192.168.1.11:7181/'); // a host the device already reached
+  });
+
   test('is down when it does not answer', async () => {
     editCluster(t, (conf) => {
       conf['host_agent'] = { id: 'host', owner: 'admin@example.com', upstream: 'http://10.207.0.1', publish: {} };
@@ -152,6 +172,36 @@ describe('the host agent', () => {
     const page = (await agent(viewAs(t, 'admin@example.com'), 'host')) as { up: boolean; agent: object };
     expect(page.up).toBe(false);
     expect(page.agent).toEqual({ name: 'host', online: false, host: true, state: 'offline' });
+  });
+});
+
+describe('the short address', () => {
+  test('is on Manage on a tailnet only, and Change queues agentctl address set', async () => {
+    expect('address' in ((await get(t, '/api/manage', proved())).json as object)).toBe(false);
+    expect((await post(t, '/api/manage/address', { shortHost: 'box' }, proved())).status).toBe(400);
+    editCluster(t, (conf) => {
+      conf['domain'] = 'homebox.tail.ts.net';
+      conf['short_host'] = 'homebox';
+      (conf['auth'] as Record<string, unknown>)['mode'] = 'tailscale';
+      conf['hub'] = { ...(conf['hub'] as object), publish: 7190 };
+    });
+    const v = viewAs(t, 'admin@example.com');
+    expect(((await manage(v)) as { address: unknown }).address).toEqual({
+      short: 'homebox',
+      set: false,
+      full: 'homebox.tail.ts.net',
+      hub: 'http://homebox:7190',
+      hubFull: 'http://homebox.tail.ts.net:7190',
+    });
+    const dotted = await shortHost(t.hub, v.ctx, { shortHost: 'a.b' }).catch((error: unknown) => String(error));
+    expect(dotted).toContain('one name with no dots');
+    const named = await shortHost(t.hub, v.ctx, { shortHost: 'Box' });
+    const found = await shortHost(t.hub, v.ctx, { shortHost: '' });
+    expect([named, found]).toEqual(['Links will use box.', 'Looking for the short address.']);
+    expect(t.up.manageAsked.map((m) => m.job)).toEqual([
+      { op: 'address.set', shortHost: 'box' },
+      { op: 'address.set', shortHost: 'auto' },
+    ]);
   });
 });
 

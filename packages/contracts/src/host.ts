@@ -1,7 +1,7 @@
 // The hub -> host API: a Fastify server of the host's on a unix socket only the hub's group may open
 // (<data>/hub/host.sock). Every input is checked here; no call takes a command line or a path. Long work comes back as a
 // job of the host queue (its state from `jobs` in jobs.ts, served on the same socket).
-import { CHAT_APPS, COMPANION_NAME, EMAIL, ID } from '@agentlab/cluster';
+import { CHAT_APPS, COMPANION_NAME, EMAIL, ID, LABEL } from '@agentlab/cluster';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -47,6 +47,10 @@ export const Manage = z.discriminatedUnion('op', [
       hostReserve: lower(RESERVE, 'the host reserve is a share such as 15% or a size such as 64g').optional(),
     })
     .refine((m) => m.personSize !== undefined || m.hostReserve !== undefined, 'nothing to change'),
+  z.object({
+    op: z.literal('address.set'),
+    shortHost: lower(LABEL, 'the short name is one name with no dots, or auto'), // 'auto' finds it again
+  }),
   z.object({ op: z.enum(['disk.peek', 'disk.remove', 'disk.archive']), disk: Disk }),
   z.object({ op: z.literal('stack.deploy'), stack: z.string().regex(STACK, 'no such stack') }),
   z.object({ op: z.literal('companion.remove'), companion: Companion }),

@@ -1,4 +1,5 @@
 // agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.
+import * as address from './address.ts';
 import * as agents from './agents.ts';
 import * as apply from './apply.ts';
 import { HelpShown, ParseError, parse, type Args, type Command } from './args.ts';
@@ -167,6 +168,17 @@ export const CLI: Command = {
         },
       },
     },
+    address: {
+      help: "the machine's short tailnet name, which links use in place of its full name",
+      sub: {
+        show: { help: 'the short name, where it came from, and the hub on it' },
+        set: {
+          help: 'set [cluster] short_host (a name, or "auto" to find it), then apply',
+          pos: [{ name: 'name' }],
+          opts: [dryRun],
+        },
+      },
+    },
     disk: {
       help: 'the disk images, and those no agent uses',
       sub: {
@@ -293,6 +305,7 @@ export const CHANGES = new Set([
   'apply',
   'agent',
   'storage',
+  'address',
   'disk',
   'companion',
   'update',
@@ -312,7 +325,11 @@ export async function oneAtATime(
   sleep: Sleep = clock.sleep,
   path: string = LOCK,
 ): Promise<number | undefined> {
-  if (!CHANGES.has(args.cmd) || args.flag('dry_run') || ['list', 'adopt', 'convert', 'pair'].includes(args.action)) {
+  if (
+    !CHANGES.has(args.cmd) ||
+    args.flag('dry_run') ||
+    ['list', 'adopt', 'convert', 'pair', 'show'].includes(args.action)
+  ) {
     return undefined;
   }
   const fd = lock.openLock(path);
@@ -408,6 +425,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
   if (cmd === 'storage') {
     return { ...(await sizing.setSizes(path, args.value('person_size'), args.value('host_reserve'), dry)) };
   }
+  if (cmd === 'address' && action === 'set') return { ...(await address.set(path, need(args, 'name'), dry)) };
   if (cmd === 'agent' && action === 'remove') {
     return agents.remove(path, need(args, 'id'), args.flag('keep_data'), args.flag('yes'), dry);
   }
@@ -524,6 +542,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
     };
   }
   if (cmd === 'status') return { ...(await status.show(cfg)) };
+  if (cmd === 'address') return { ...address.show(cfg) };
   if (cmd === 'host-agent' && action === 'setup') {
     return { ...(await hostagent.setup(cfg, { dry, root: args.value('root') ?? '' })) };
   }

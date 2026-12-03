@@ -13,7 +13,7 @@ import {
 } from '@agentlab/cluster';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Failed, isObject, loadJson, stamp, warn, writeIfChanged } from './util.ts';
+import { Failed, isObject, loadJson, run, stamp, warn, writeIfChanged } from './util.ts';
 
 export type Cluster = ClusterConfig;
 export type AgentCfg = Agent;
@@ -64,7 +64,25 @@ export function ramBytes(): number {
   }
 }
 
-export const host = { ramBytes };
+function addresses(name: string): Set<string> {
+  try {
+    const [rc, out] = run(['getent', 'hosts', name], { check: false, timeout: 3 });
+    return new Set(rc ? [] : out.split('\n').map((line) => line.split(/\s+/)[0] ?? ''));
+  } catch {
+    return new Set(); // a lookup that hangs is no answer
+  }
+}
+
+// The first part of a MagicDNS name ('box' for box.tail1234.ts.net) when this machine resolves it to the same address.
+export function tailnetShort(domain: string): string {
+  const name = domain.toLowerCase();
+  const short = name.split('.')[0] ?? '';
+  if (!name.endsWith('.ts.net') || !short) return '';
+  const full = addresses(name);
+  return [...addresses(short)].some((ip) => ip && full.has(ip)) ? short : '';
+}
+
+export const host = { ramBytes, tailnetShort };
 
 export function parseToml(text: string, where = 'cluster.toml'): Record<string, unknown> {
   try {
@@ -89,7 +107,13 @@ export function resolve(
   state?: CompanionState,
 ): Cluster {
   try {
-    return resolveCluster(raw, { previous, ...(state ? { state } : {}), ramBytes: () => host.ramBytes(), warn });
+    return resolveCluster(raw, {
+      previous,
+      ...(state ? { state } : {}),
+      ramBytes: () => host.ramBytes(),
+      shortHost: (domain) => host.tailnetShort(domain),
+      warn,
+    });
   } catch (error) {
     if (error instanceof ConfigProblems) throw new Failed(error.message);
     throw error;

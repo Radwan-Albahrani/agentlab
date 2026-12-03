@@ -73,6 +73,28 @@ describe('Config', () => {
     expect(problems(tailnet.replace('"my-server"', '"my_server"'))).toContain('is not a hostname');
   });
 
+  test('the short tailnet name: set, or found for a MagicDNS domain this machine resolves', () => {
+    const tailnet = BASE.replace('mode = "cloudflare-access"', 'mode = "tailscale"')
+      .replace('domain = "agents.example.com"', 'domain = "box.tail1234.ts.net"')
+      .replace('hub_domain = "agents-hub.example.com"\n', '');
+    const looked: string[] = [];
+    const found = spyOn(config.host, 'tailnetShort').mockImplementation((domain) => {
+      looked.push(domain);
+      return 'box';
+    });
+    try {
+      expect([resolve(tailnet).short_host, resolve(tailnet).short_host_set]).toEqual(['box', false]);
+      expect(looked[0]).toBe('box.tail1234.ts.net');
+      const set = resolve(tailnet, { cluster__short_host: 'Jelly' });
+      expect([set.short_host, set.short_host_set]).toEqual(['jelly', true]);
+      expect(json(set)['short_host']).toBe('jelly');
+    } finally {
+      found.mockRestore();
+    }
+    expect(problems(tailnet, { cluster__short_host: 'box.tail1234' })).toContain('one name with no dots');
+    expect(config.tailnetShort('agents.example.com')).toBe(''); // not a MagicDNS name: nothing is looked up
+  });
+
   test("the access guide's examples resolve", () => {
     const guide = readFileSync(join(REPO, 'skills', 'agentlab', 'references', 'access.md'), 'utf8');
     const justYou = guide.slice(guide.indexOf('### Just you'));

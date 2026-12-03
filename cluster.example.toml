@@ -9,6 +9,8 @@ hub_domain = "agents-hub.example.com"   # the hub: everyone sees their own agent
 coolify_domain = ""                # optional, e.g. "agents-coolify.example.com" (admins)
 pair_domain = ""                   # e.g. "{id}-t3.example.com": where the T3 apps connect (Cloudflare public, or
                                    # private with https)
+short_host = ""                    # tailnet only: the short name links use in place of a MagicDNS domain (e.g.
+                                   # "box" for box.tail1234.ts.net); "" finds it when this machine resolves it
 timezone = "UTC"
 data = "/srv/agentlab"
 deploy = "compose"                 # plain Docker Compose; "coolify" if you'd like Coolify's UI for the stacks

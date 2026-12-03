@@ -1,4 +1,5 @@
 // `agentctl status`: agents, health, memory and disk at a glance, plus the host's jobs and dependencies.
+import { hubUrls } from '@agentlab/cluster';
 import type { JobView } from '@agentlab/contracts';
 import { withAgentFolder } from './agentfolder.ts';
 import * as config from './config.ts';
@@ -203,6 +204,13 @@ function jobLine(j: JobView): string {
   return `${j.state}: ${j.title}`;
 }
 
+// The cluster and where its hub is, on the short tailnet name with the full one beside it.
+export function headline(cfg: Cluster): string {
+  const hub = hubUrls(cfg);
+  const agents = cfg.hub.publish ? '' : `  https://${cfg.domain}`; // published agents are on ports of their own
+  return `${cfg.name}${agents}  hub ${hub.url}${hub.full === hub.url ? '' : `  (full name ${hub.full})`}`;
+}
+
 export async function show(cfg: Cluster): Promise<Status> {
   if (!isRoot() && !privileges.dockerOk()) {
     const e = new Needs(
@@ -212,7 +220,7 @@ export async function show(cfg: Cluster): Promise<Status> {
     throw e;
   }
   const s = collect(cfg);
-  say(`${cfg.name}  https://${cfg.domain}  hub https://${cfg.hub_domain}`);
+  say(headline(cfg));
   say(
     `  core: ${Object.entries(s.core)
       .map(([k, v]) => `${k} ${v}`)

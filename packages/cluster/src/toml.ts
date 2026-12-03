@@ -1,6 +1,6 @@
 // cluster.toml -> the resolved cluster (cluster.json plus agentctl's own keys); validation is strict and names the
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
-import { CHAT_APPS, COMPANION_NAME, EMAIL, ID, RESERVED, type ChatApp } from './names.ts';
+import { CHAT_APPS, COMPANION_NAME, EMAIL, ID, LABEL, RESERVED, type ChatApp } from './names.ts';
 import type { Agent, ClusterJson, Companion } from './schema.ts';
 
 type Table = Record<string, unknown>;
@@ -94,7 +94,6 @@ export const PRIVATE = [
 export const HOST_AGENT_ID = 'host'; // how the hub knows the host agent
 export const HOST_AGENT_ADDRESS = '10.207.0.1'; // the host on agentlab-edge: its Accounts app listens there
 const SUBNET = (n: number): string => `10.207.${n}.0/24`; // agent n's network; 10.207.0.0/24 is the edge's
-const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const PROJECT = /^[a-z0-9][a-z0-9_-]*$/; // what Docker Compose accepts as a project name
 const AGENT_KEYS = new Set(['id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', 'color']);
 const COMPANION_KEYS = new Set(['name', 'agent', 'apps', 'display_name']);
@@ -114,6 +113,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     hub_domain: '',
     coolify_domain: '',
     pair_domain: '',
+    short_host: '', // '' finds it: the first part of a MagicDNS domain, when this machine resolves it
     timezone: 'UTC',
     data: '/srv/agentlab',
     deploy: 'compose',
@@ -630,6 +630,7 @@ export interface ResolveOptions {
   previous?: Record<string, number>; // previousSubnets of the last cluster.json
   state?: CompanionState;
   ramBytes?: () => number; // for total_memory = "auto"
+  shortHost?: (domain: string) => string; // for short_host = "": the domain's short name if this machine resolves it
   warn?: (msg: string) => void;
 }
 
@@ -698,6 +699,12 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       ? hostname(c['hub_domain'] || c['domain'], '[cluster] hub_domain', problems, true, true)
       : hostname(c['hub_domain'], '[cluster] hub_domain', problems, true, local);
   c['coolify_domain'] = hostname(c['coolify_domain'], '[cluster] coolify_domain', problems, false);
+  const shortGiven = str(c['short_host']).trim().toLowerCase();
+  if (shortGiven && !LABEL.test(shortGiven)) {
+    problems.push(
+      `[cluster] short_host ${repr(c['short_host'])} must be one name with no dots, e.g. "box" ("" finds it)`,
+    );
+  }
   let hosts = [str(c['domain']), str(c['coolify_domain']), mode === 'tinyauth' ? str(authTa['domain']) : ''];
   if (mode !== 'tailscale') hosts.push(str(c['hub_domain']));
   hosts = hosts.filter(Boolean);
@@ -940,6 +947,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     },
     coolify_domain: str(c['coolify_domain']),
     pair_domain: str(c['pair_domain']),
+    short_host: shortGiven || (opts.shortHost?.(str(c['domain'])) ?? ''),
+    short_host_set: Boolean(shortGiven),
     agents,
     defaults: { memory: defaultMemory, cpus: defaultCpus },
     storage: {

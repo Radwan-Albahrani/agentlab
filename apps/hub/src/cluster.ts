@@ -1,5 +1,5 @@
 // cluster.json as the hub reads it: agents, companions and their apps, links to agents, sizes.
-import { CHAT_APPS, type ChatApp, type ClusterJson } from '@agentlab/cluster';
+import { CHAT_APPS, shortened, type ChatApp, type ClusterJson } from '@agentlab/cluster';
 import { join } from 'node:path';
 
 export const ACCOUNTS_PORT = 8790;
@@ -146,9 +146,10 @@ export function links(c: ClusterJson, agentId: string, host: string): Links {
       files: ['files', '/_agentlab/files/'],
       browser: ['browser', '/vnc.html?autoconnect=1&resize=remote'],
     } as const;
+    const name = shortened(c, host);
     for (const [key, [tool, path]] of Object.entries(direct) as [keyof typeof direct, readonly [string, string]][]) {
       const port = ports[tool];
-      if (port !== undefined) out[key] = `http://${host}:${port}${path}`;
+      if (port !== undefined) out[key] = `http://${name}:${port}${path}`;
     }
     if (Object.keys(ports).length) out.accounts = `/agents/${quote(agentId, '')}/accounts`;
   }

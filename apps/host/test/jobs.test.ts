@@ -59,6 +59,8 @@ describe('commands', () => {
       '--host-reserve',
       '15%',
     ]);
+    expect(argv({ op: 'address.set', shortHost: 'Box' })).toEqual(['address', 'set', 'box']);
+    expect(argv({ op: 'address.set', shortHost: 'auto' })).toEqual(['address', 'set', 'auto']);
     expect(argv({ op: 'disk.remove', disk: 'a-b' })).toEqual(['disk', 'remove', 'a-b', '--yes']);
     expect(argv({ op: 'disk.archive', disk: 'a-b' })).toEqual(['disk', 'remove', 'a-b', '--yes', '--archive']);
     expect(argv({ op: 'disk.peek', disk: 'a-b' })).toEqual(['disk', 'peek', 'a-b']);
@@ -77,6 +79,8 @@ describe('commands', () => {
       { op: 'agent.remove', id: 'lina', deleteData: 'yes' },
       { op: 'storage.set', personSize: '1g; rm -rf /' },
       { op: 'storage.set' },
+      { op: 'address.set', shortHost: '--config=/x' },
+      { op: 'address.set', shortHost: 'box.tail1.ts.net' },
       { op: 'stack.deploy', stack: 'coolify' },
       { op: 'companion.connect', companion: 'helper', app: 'irc' },
       { op: 'companion.remove', companion: '-rf' },

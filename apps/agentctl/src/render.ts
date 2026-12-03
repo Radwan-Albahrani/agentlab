@@ -1,4 +1,5 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}; pure functions.
+import { hubAddress } from '@agentlab/cluster';
 import { serverArgs } from '@agentlab/queue';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -433,13 +434,6 @@ export function kvmGid(): number | null {
 }
 
 export const host = { kvmGid };
-
-// host[:port] people reach the hub on: its own name, or on Tailscale the shared MagicDNS name on hub_port.
-export function hubAddress(cfg: Cluster): string {
-  if (cfg.auth.ingress === 'tailscale' && cfg.hub_domain === cfg.domain)
-    return `${cfg.hub_domain}:${cfg.auth.hub_port}`;
-  return cfg.hub_domain;
-}
 
 function g(n: number): string {
   return Number.isInteger(n) ? String(n) : String(Number(n.toPrecision(6)));

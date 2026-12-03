@@ -1,5 +1,5 @@
 // What every part of the service works with: the database, the clock, the cluster, and the queue's jobs.
-import type { ClusterJson } from '@agentlab/cluster';
+import { hubUrls, type ClusterJson } from '@agentlab/cluster';
 import type { JobState, JobView } from '@agentlab/contracts/jobs';
 import type { Logger } from '@agentlab/log';
 import type { Db } from './db/index.ts';
@@ -49,7 +49,7 @@ export class DocketError extends Error {
   }
 }
 
+// A hub page as people reach it: its published port on the short tailnet name, else hub_domain over HTTPS.
 export function hubLink(ctx: Ctx, path: string): string {
-  const domain = ctx.cluster().hub_domain;
-  return domain ? `https://${domain}${path}` : path;
+  return `${hubUrls(ctx.cluster()).url}${path}`;
 }

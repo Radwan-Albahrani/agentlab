@@ -42,6 +42,8 @@ export function exampleCluster(): ClusterJson {
     hub: { publish: 0, extra_stacks: [], extra_secrets: { folder: '', map: '', label: 'Other secrets' } },
     coolify_domain: '',
     pair_domain: '{id}-t3.example.com',
+    short_host: '',
+    short_host_set: false,
     agents: [
       agent('sara', 'sara@example.com', 1),
       agent('sara-side', 'Sara@example.com', 2),

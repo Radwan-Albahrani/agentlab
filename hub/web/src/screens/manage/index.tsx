@@ -1,12 +1,14 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import { useManage } from '../../api/queries';
-import type { Job, Manage as Data, ManagedAgent, PersonDisk, Pool } from '../../api/types';
+import type { Addresses, Job, Manage as Data, ManagedAgent, PersonDisk, Pool } from '../../api/types';
 import { Screen } from '../../app/Screen';
 import { gb, pct, plural } from '../../lib/format';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
-import { ActButton } from '../../ui/actions';
+import { ActButton, CopyButton } from '../../ui/actions';
 import { Button, Peek } from '../../ui/Button';
+import { Card } from '../../ui/Card';
+import { List, Row } from '../../ui/Row';
 import { Icon } from '../../ui/Icon';
 import { Tiles } from '../../ui/layout';
 import { Appear } from '../../ui/motion';
@@ -14,7 +16,7 @@ import { EmptyCard, PageHead, Section, Stat } from '../../ui/page';
 import { Ring } from '../../ui/Ring';
 import { Badge } from '../../ui/status';
 import { Mono } from '../../ui/text';
-import { AddDialog, DisksDialog, RemoveDialog, ResizeDialog } from './dialogs';
+import { AddDialog, AddressDialog, DisksDialog, RemoveDialog, ResizeDialog } from './dialogs';
 import { AddTile, AgentTile, size } from './AgentTile';
 import { ActiveJobs, jobAgent, JobHistory } from './jobs';
 
@@ -75,7 +77,8 @@ const styles = stylex.create({
   },
 });
 
-type Opened = { kind: 'add' } | { kind: 'disks' } | { kind: 'resize' | 'remove'; agent: ManagedAgent } | null;
+type Opened =
+  { kind: 'add' } | { kind: 'disks' } | { kind: 'address' } | { kind: 'resize' | 'remove'; agent: ManagedAgent } | null;
 
 export function Manage() {
   const query = useManage();
@@ -194,9 +197,19 @@ function ManageView({ d }: { d: Data }) {
           setOpened({ kind: 'disks' });
         }}
       />
+      {d.address && (
+        <Address
+          a={d.address}
+          disabled={!d.watcher}
+          onEdit={() => {
+            setOpened({ kind: 'address' });
+          }}
+        />
+      )}
       <JobHistory jobs={d.jobs} />
       <AddDialog open={opened?.kind === 'add'} d={d} onClose={close} />
       <DisksDialog open={opened?.kind === 'disks'} d={d} onClose={close} />
+      {d.address && <AddressDialog open={opened?.kind === 'address'} a={d.address} onClose={close} />}
       <ResizeDialog agent={opened?.kind === 'resize' ? opened.agent : null} d={d} onClose={close} />
       <RemoveDialog agent={opened?.kind === 'remove' ? opened.agent : null} onClose={close} />
     </>
@@ -230,6 +243,41 @@ function Disks({ d, onEdit }: { d: Data; onEdit: () => void }) {
           <PersonDiskTile key={p.email} p={p} />
         ))}
       </div>
+    </Section>
+  );
+}
+
+/** The short tailnet name links use (http://box:7190), with the full name for a device that can't reach it. */
+function Address({ a, disabled, onEdit }: { a: Addresses; disabled: boolean; onEdit: () => void }) {
+  const how = a.set ? 'Set by you' : 'Found on this machine';
+  return (
+    <Section
+      title="Address"
+      icon="link"
+      sub={
+        a.short
+          ? "Links in the hub use this machine's short tailnet name, which your devices on the tailnet reach."
+          : "Links in the hub use this machine's full tailnet name until it has a short one."
+      }
+      right={<Button label="Change" icon="edit" small disabled={disabled} onClick={onEdit} />}
+    >
+      <Card>
+        <List>
+          <Row
+            icon="link"
+            tone={a.short ? 'ok' : 'warn'}
+            title={a.short ? <Mono>{a.hub}</Mono> : 'No short name'}
+            detail={a.short ? how : 'None found on this machine. Set one with Change.'}
+            actions={a.short && <CopyButton text={a.hub} />}
+          />
+          <Row
+            icon="ext"
+            title={<Mono>{a.hubFull}</Mono>}
+            detail={a.short ? "The full name, for a device that can't reach the short one" : 'The full name'}
+            actions={<CopyButton text={a.hubFull} />}
+          />
+        </List>
+      </Card>
     </Section>
   );
 }

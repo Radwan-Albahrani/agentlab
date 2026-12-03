@@ -38,6 +38,8 @@
   },
   "coolify_domain": "",
   "pair_domain": "",
+  "short_host": "",
+  "short_host_set": false,
   "agents": [
     {
       "id": "admin",

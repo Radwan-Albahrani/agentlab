@@ -65,6 +65,9 @@ export const ClusterJson = z.object({
   }),
   coolify_domain: z.string(),
   pair_domain: z.string(),
+  // the machine's short tailnet name ('box' for box.tail1234.ts.net), set in cluster.toml or found by agentctl; '' none
+  short_host: z.string().default(''),
+  short_host_set: z.boolean().default(false), // set in cluster.toml rather than found
   agents: z.array(Agent),
   defaults: z.object({ memory: z.string(), cpus: z.number() }),
   storage: z.object({
@@ -94,6 +97,29 @@ export const ClusterJson = z.object({
   }),
 });
 export type ClusterJson = z.infer<typeof ClusterJson>;
+
+type Addressed = Pick<ClusterJson, 'domain' | 'short_host' | 'hub_domain' | 'hub' | 'auth'>;
+
+// The host for a plain-http link: the short tailnet name in place of the machine's full one, any other host as it is.
+export function shortened(c: Pick<ClusterJson, 'domain' | 'short_host'>, host: string): string {
+  const name = host.toLowerCase();
+  if (!c.short_host || !name) return host;
+  const full = name === c.domain.toLowerCase() || (name.startsWith(`${c.short_host}.`) && name.endsWith('.ts.net'));
+  return full ? c.short_host : host;
+}
+
+// host[:port] people reach the hub on: its own name, or on Tailscale the shared MagicDNS name on hub_port.
+export function hubAddress(c: Addressed): string {
+  if (c.auth.ingress === 'tailscale' && c.hub_domain === c.domain) return `${c.hub_domain}:${c.auth.hub_port}`;
+  return c.hub_domain;
+}
+
+// The hub's address (on the short name when it is on a published port) and the same on the full name; HTTPS stays
+// on the full name, which its certificate names.
+export function hubUrls(c: Addressed): { url: string; full: string } {
+  if (!c.hub.publish) return { url: `https://${hubAddress(c)}`, full: `https://${hubAddress(c)}` };
+  return { url: `http://${c.short_host || c.domain}:${c.hub.publish}`, full: `http://${c.domain}:${c.hub.publish}` };
+}
 
 // The agent a companion belongs to, by the companion's name; undefined for no such companion.
 export function companionAgent(cluster: ClusterJson, name: string): string | undefined {

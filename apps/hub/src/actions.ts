@@ -1,5 +1,5 @@
 // The page's button actions: each answers the toast text; a Refusal carries a message for the person.
-import { EMAIL, ID, RESERVED } from '@agentlab/cluster';
+import { EMAIL, ID, LABEL, RESERVED } from '@agentlab/cluster';
 import { policy } from '@agentlab/companion-store';
 import type { Manage } from '@agentlab/contracts/host';
 import { agents, apps, companions, displayName, fixedOwner } from './cluster.ts';
@@ -342,6 +342,16 @@ export async function diskSizes(h: Hub, ctx: Ctx, b: Json): Promise<string> {
     ...(reserve ? { hostReserve: reserve } : {}),
   });
   return 'Resizing disks. Agents on a disk that shrinks stop for a few minutes.';
+}
+
+// The short tailnet name links use: a name, or '' to find it again.
+export async function shortHost(h: Hub, ctx: Ctx, b: Json): Promise<string> {
+  if (ctx.cluster.auth.mode !== 'tailscale') throw new Refusal('A short address is for a cluster on a tailnet.');
+  await needWatcher(h);
+  const name = str(b['shortHost']).trim().toLowerCase();
+  if (name && !LABEL.test(name)) throw new Refusal('The short address is one name with no dots, such as box.');
+  await h.host.manage(ctx.viewer.email, { op: 'address.set', shortHost: name || 'auto' });
+  return name ? `Links will use ${name}.` : 'Looking for the short address.';
 }
 
 export async function storage(h: Hub, what: string): Promise<string> {

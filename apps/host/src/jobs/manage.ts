@@ -31,6 +31,11 @@ export function command(
         ],
         'Change disk sizes',
       ];
+    case 'address.set':
+      return [
+        ['address', 'set', m.shortHost],
+        m.shortHost === 'auto' ? 'Find the short address' : `Use the short address ${m.shortHost}`,
+      ];
     case 'disk.peek':
       return [['disk', 'peek', m.disk], `Look inside the unused ${m.disk} disk`];
     case 'disk.archive':

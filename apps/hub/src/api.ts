@@ -296,6 +296,7 @@ export const POST: readonly Route[] = [
     actions.manage(v.hub, v.ctx, m[0] ?? '', b),
   ),
   route('POST', '/api/manage/disks', 'page.manage', (v, _m, b) => actions.diskSizes(v.hub, v.ctx, b)),
+  route('POST', '/api/manage/address', 'page.manage', (v, _m, b) => actions.shortHost(v.hub, v.ctx, b)),
   route('POST', '/api/host/jobs/(retry|dismiss)', 'page.manage', async (v, m, b) => {
     const ref = { queue: str(b['queue']), id: str(b['id']) };
     await v.hub.host.call(() => (m[0] === 'retry' ? v.hub.host.api.retry(ref) : v.hub.host.api.dismiss(ref)));

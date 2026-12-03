@@ -245,6 +245,11 @@ In `tailscale` mode there is one MagicDNS name: `domain` is served on 443 and th
 8443), each by its own `tailscale serve` mapping onto its own ingress entrypoint; `pair_domain` isn't needed (apps on
 the tailnet carry identity).
 
+Plain-http links (published ports) use the machine's short tailnet name (`http://box:7190` for box.tail1234.ts.net):
+`cluster.short_host`, or when that is empty the MagicDNS domain's first part if the host resolves it to the same
+address (`agentctl address`; the hub's Manage page sets it). The full name stays beside it, and HTTPS keeps the full
+name its certificate names; T3 pairing links keep the address they were made from.
+
 On `cluster.domain`, paths decide the tool:
 
 | Path | Goes to (inside the chosen agent) |
@@ -409,7 +414,8 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
 ```json
 {
   "name": "example", "domain": "agents.example.com", "hub_domain": "agents-hub.example.com",
-  "coolify_domain": "", "pair_domain": "{id}-t3.example.com", "timezone": "UTC", "data": "/srv/agentlab",
+  "coolify_domain": "", "pair_domain": "{id}-t3.example.com", "short_host": "", "short_host_set": false,
+  "timezone": "UTC", "data": "/srv/agentlab",
   "deploy": "coolify", "isolation": "sysbox", "publish_address": "127.0.0.1",
   "auth": {"mode": "cloudflare-access", "ingress": "cloudflared", "admins": ["admin@example.com"], "allow_domains": [],
            "cloudflare": {"team": "example", "audience": "<AUD tag>"}, "tinyauth": {"domain": ""}, "hub_port": 8443},

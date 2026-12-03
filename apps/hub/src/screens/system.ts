@@ -1,4 +1,5 @@
 // The cluster's screens: Services, Configs, Storage, Manage agents, Secrets, Notifications, Display.
+import { hubUrls, type ClusterJson } from '@agentlab/cluster';
 import type { CleanupItem, CleanupRun, Usage } from '@agentlab/contracts/host';
 import type { JobView } from '@agentlab/contracts/jobs';
 import { anyPublished, companions, fixedOwner, isHostAgent, owner, owners } from '../cluster.ts';
@@ -258,7 +259,14 @@ export async function manage(v: View): Promise<Json> {
     jobs: snapshot.jobs.filter((j) => j.state !== 'delayed').map(manageJob),
     watcher: watcherAlive(snapshot),
     access: accessSetup(v.ctx),
+    ...(c.auth.mode === 'tailscale' ? { address: address(c) } : {}),
   };
+}
+
+// The machine's short tailnet name, which plain-http links use, and the full name beside it.
+function address(c: ClusterJson): Json {
+  const hub = hubUrls(c);
+  return { short: c.short_host, set: c.short_host_set, full: c.domain, hub: hub.url, hubFull: hub.full };
 }
 
 // What adding an agent involves here: who it can be for, and how people reach it.

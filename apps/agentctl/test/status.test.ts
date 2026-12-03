@@ -57,6 +57,15 @@ function job(title: string, state: JobView['state'], failedReason: string | null
   };
 }
 
+describe('Headline', () => {
+  test('a published hub on the short tailnet name, the full one beside it; HTTPS stays on its own name', () => {
+    expect(status.headline(cfg)).toBe('test  https://agents.example.com  hub https://agents-hub.example.com');
+    const one = { ...cfg, domain: 'box.tail1234.ts.net', short_host: 'box', hub: { ...cfg.hub, publish: 7190 } };
+    expect(status.headline(one)).toBe('test  hub http://box:7190  (full name http://box.tail1234.ts.net:7190)');
+    expect(status.headline({ ...one, short_host: '' })).toBe('test  hub http://box.tail1234.ts.net:7190');
+  });
+});
+
 describe('Dependencies', () => {
   test('the line says what the last run did and what is held back', () => {
     expect(deps.line(deps.read(cfg))).toBe('not checked yet');

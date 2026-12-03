@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Manage, ManagedAgent } from '../../api/types';
+import type { Addresses, Manage, ManagedAgent } from '../../api/types';
 import { gb } from '../../lib/format';
 import { Button } from '../../ui/Button';
 import { RadioCards } from '../../ui/controls';
@@ -239,6 +239,65 @@ function RemoveForm({ agent, onClose }: { agent: ManagedAgent; onClose: () => vo
         />
       </DialogActions>
     </Stack>
+  );
+}
+
+export function AddressDialog({ open, a, onClose }: { open: boolean; a: Addresses; onClose: () => void }) {
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Short address"
+      text={`The name links use in place of ${a.full}. Your devices on the tailnet reach it by its first part.`}
+    >
+      {open && <AddressForm a={a} onClose={onClose} />}
+    </Dialog>
+  );
+}
+
+const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function AddressForm({ a, onClose }: { a: Addresses; onClose: () => void }) {
+  const [auto, setAuto] = useState(!a.set);
+  const [name, setName] = useState(a.set ? a.short : '');
+  const { busy, send } = useSubmit('/api/manage/address', onClose);
+  const given = name.trim().toLowerCase();
+  const found = !a.set && a.short ? `Found now: ${a.short}.` : 'Nothing found yet.';
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send({ shortHost: auto ? '' : given });
+      }}
+    >
+      <Stack gap="lg">
+        <RadioCards
+          label="Where the short name comes from"
+          value={auto ? 'auto' : 'fixed'}
+          onChange={(v) => {
+            setAuto(v === 'auto');
+          }}
+          options={[
+            {
+              value: 'auto',
+              title: 'Automatic',
+              help: `The first part of the machine's tailnet name, when this machine resolves it. ${found}`,
+            },
+            { value: 'fixed', title: 'This name' },
+          ]}
+        />
+        {!auto && (
+          <Field label="Short name">
+            <TextInput value={name} onChange={setName} label="Short name" placeholder={a.full.split('.')[0]} width="short" />
+          </Field>
+        )}
+        {!auto && given && !LABEL.test(given) && <Note>One name with no dots: letters, digits and dashes.</Note>}
+        <DialogActions>
+          <Button label="Cancel" onClick={onClose} />
+          <Button label="Apply" variant="primary" type="submit" busy={busy} disabled={!auto && !LABEL.test(given)} />
+        </DialogActions>
+      </Stack>
+    </form>
   );
 }
 

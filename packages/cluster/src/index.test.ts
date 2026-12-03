@@ -2,7 +2,16 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ClusterFile, ClusterJson, companionAgent, isAgentId, isCompanionName, readCluster } from './index.ts';
+import {
+  ClusterFile,
+  ClusterJson,
+  companionAgent,
+  hubUrls,
+  isAgentId,
+  isCompanionName,
+  readCluster,
+  shortened,
+} from './index.ts';
 import { exampleCluster } from './testing.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'cluster-'));
@@ -24,6 +33,26 @@ describe('names', () => {
     expect(isCompanionName('leafy')).toBe(true);
     expect(isCompanionName('a')).toBe(false);
     expect(isCompanionName('../x')).toBe(false);
+  });
+});
+
+describe('addresses', () => {
+  test('plain-http links take the short tailnet name in place of the full one, any other host as it is', () => {
+    const c = { ...exampleCluster(), domain: 'box.tail1234.ts.net', short_host: 'box' };
+    expect(shortened(c, 'box.tail1234.ts.net')).toBe('box');
+    expect(shortened(c, 'BOX.tail1234.ts.net')).toBe('box');
+    expect(shortened(c, '100.64.0.7')).toBe('100.64.0.7');
+    expect(shortened(c, 'other.tail1234.ts.net')).toBe('other.tail1234.ts.net');
+    expect(shortened({ ...c, short_host: '' }, 'box.tail1234.ts.net')).toBe('box.tail1234.ts.net');
+  });
+
+  test("the hub's address: published on the short name with the full one kept, HTTPS on its own name", () => {
+    const c = { ...exampleCluster(), domain: 'box.tail1234.ts.net', short_host: 'box' };
+    expect(hubUrls({ ...c, hub: { ...c.hub, publish: 7190 } })).toEqual({
+      url: 'http://box:7190',
+      full: 'http://box.tail1234.ts.net:7190',
+    });
+    expect(hubUrls(c)).toEqual({ url: 'https://agents-hub.example.com', full: 'https://agents-hub.example.com' });
   });
 });
 

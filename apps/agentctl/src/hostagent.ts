@@ -3,6 +3,7 @@
 // supervisord of its own, so the hub shows it like an agent: its Sign-ins page, pool, connectors and pairing work the
 // same way. Its sign-ins live only in its own root-only HOME and nothing it loads comes from a path a container can
 // write. `apply` installs its tools and runs it as a systemd unit; turned off, the unit goes and its files stay.
+import { hubAddress } from '@agentlab/cluster';
 import { serverArgs } from '@agentlab/queue';
 import { Project, readT3 } from '@agentlab/t3db';
 import {
@@ -74,6 +75,7 @@ export interface HostAgentStatus {
   enabled: boolean;
   active: boolean;
   url: string;
+  full_url: string;
   tools: Record<string, boolean>;
   signed_in: Record<string, boolean>;
 }
@@ -113,7 +115,7 @@ export function environment(cfg: Cluster): Record<string, string> {
     AGENT_T3_URL: `http://${ha.address}:${ha.port}`,
     ACCOUNTS_BIND: HOST_AGENT_ADDRESS, // the edge network's side on the host: the hub reaches it there
     AGENTLAB_DOMAIN: cfg.domain,
-    AGENTLAB_HUB_DOMAIN: render.hubAddress(cfg),
+    AGENTLAB_HUB_DOMAIN: hubAddress(cfg),
     AGENTLAB_PUBLISHED: `t3=${ha.port}`,
     AGENTLAB_PUBLISHED_HUB: cfg.hub.publish ? String(cfg.hub.publish) : '',
     AGENTLAB_AUTH_MODE: cfg.auth.mode,
@@ -209,8 +211,14 @@ export function unit(cfg: Cluster): string {
   );
 }
 
+// On the full name: a paired app keeps this address, so it must not depend on the device's search domains.
 export function url(cfg: Cluster): string {
   return `http://${cfg.domain}:${cfg.host_agent.port}`;
+}
+
+// What people are shown: on the short tailnet name when there is one.
+export function shortUrl(cfg: Cluster): string {
+  return `http://${cfg.short_host || cfg.domain}:${cfg.host_agent.port}`;
 }
 
 export function missingTools(home: string): string[] {
@@ -704,7 +712,8 @@ export function collect(cfg: Cluster): HostAgentStatus {
   return {
     enabled: on,
     active: on && host.active(),
-    url: on ? url(cfg) : '',
+    url: on ? shortUrl(cfg) : '',
+    full_url: on ? url(cfg) : '',
     tools: on ? Object.fromEntries(Object.keys(TOOLS).map((name) => [name, !missing.includes(name)])) : {},
     signed_in: on ? signedIn(ha.home) : {},
   };

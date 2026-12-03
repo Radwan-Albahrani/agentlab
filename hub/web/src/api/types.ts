@@ -931,6 +931,16 @@ export interface Manage {
     published: boolean; // agents on their own host ports (a one-person setup)
     fixedOwner: string; // set when every agent here is this person's
   };
+  address?: Addresses; // on a tailnet only
+}
+
+/** The machine's short tailnet name links use ('' when none), and the hub on it and on the full MagicDNS name. */
+export interface Addresses {
+  short: string;
+  set: boolean; // set by the admin rather than found
+  full: string;
+  hub: string;
+  hubFull: string;
 }
 
 export interface GithubPerson {
