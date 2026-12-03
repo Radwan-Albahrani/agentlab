@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -139,6 +140,29 @@ describe('Template', () => {
     if (!r) throw new Error('no result for helper');
     return r;
   }
+
+  test('a Python checkout takes the TypeScript template whole, and its own changes go to its agent to port', async () => {
+    rmSync(co, { recursive: true, force: true });
+    write(`${co}/bot/prompts.py`, 'TOOL_CHOICE = 1\n');
+    write(`${co}/README.md`, 'the Python companion\n');
+    sh(co, 'init', '-q', '-b', 'main');
+    sh(co, 'add', '-A');
+    sh(co, 'commit', '-q', '-m', 'from agentlab seed');
+    sh(co, 'branch', 'template');
+    agentCommits('bot/prompts.py', 'TOOL_CHOICE = 1\nTREEMAP = 2\n', 'feat: the owner prompt');
+    const own = sh(co, 'rev-parse', 'HEAD');
+    const r = await runUpdate();
+    expect(r.result).toBe('merged');
+    expect(r.detail).toContain('moved to TypeScript');
+    expect(r.python_changes).toMatch(/^[0-9a-f]{7}\.\.[0-9a-f]{7}$/);
+    expect(treeBytes(co)).toEqual(treeBytes(src));
+    expect(sh(co, 'status', '--porcelain')).toBe('');
+    // a merge: the owner's Python commit stays in the history, for the agent to port from
+    expect(sh(co, 'rev-parse', 'HEAD^1')).toBe(own);
+    expect(asked).toEqual([['helper', 'bot/prompts.py']]);
+    expect(restarts).toHaveLength(1);
+    expect((await runUpdate()).result).toBe('up-to-date');
+  });
 
   test('up to date is a no-op', async () => {
     const before = sh(co, 'rev-parse', 'HEAD');

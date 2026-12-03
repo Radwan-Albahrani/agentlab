@@ -195,7 +195,7 @@ export class Launcher {
       // an image without a prebuilt install
     }
     if (want && want === base && existsSync(this.p.baseModules)) {
-      symlinkSync(this.p.baseModules, join(dir, 'node_modules'));
+      linkModules(this.p.baseModules, dir);
       return dir;
     }
     this.say('bun.lock differs from the template: installing');
@@ -293,6 +293,22 @@ export class Launcher {
       this.say('removed the Python virtualenv /data/venv');
     }
   }
+}
+
+// dir/node_modules from the image's: each installed package linked, but @agentlab/* linked to the checkout's own
+// packages/, which the agent may have changed (Bun follows links to their real place, so a link to the image's whole
+// node_modules would run the image's copies of them).
+export function linkModules(base: string, dir: string): void {
+  const modules = join(dir, 'node_modules');
+  mkdirSync(modules);
+  for (const name of readdirSync(base)) {
+    if (name !== '@agentlab') symlinkSync(join(base, name), join(modules, name));
+  }
+  const ours = join(dir, 'packages');
+  if (!existsSync(ours)) return;
+  mkdirSync(join(modules, '@agentlab'));
+  for (const name of readdirSync(ours))
+    symlinkSync(join('..', '..', 'packages', name), join(modules, '@agentlab', name));
 }
 
 export function sha256(path: string): string {

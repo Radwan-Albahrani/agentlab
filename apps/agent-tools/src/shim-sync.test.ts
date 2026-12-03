@@ -17,7 +17,7 @@ import { heavyTools, nextChange, sync, type Options } from './shim-sync.ts';
 
 const IMAGE = join(import.meta.dir, '..', '..', '..', 'image');
 const SHIM = join(IMAGE, 'throttle', 'shim');
-const CASES = join(IMAGE, 'tests', 'shim_expected.txt');
+const CASES = join(import.meta.dir, 'shim-expected.txt');
 
 let dir = '';
 let o: Options;

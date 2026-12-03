@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016  # the installers run in a child bash (attempt ... bash -c), which expands them
-# Home-volume CLI installers, sourced by the entrypoint (missing only) and agent-updater (everything).
+# Home-volume CLI installers, sourced by the entrypoint (missing only) and agent-worker's updates (everything).
 
 # Global CLIs installed and kept on latest with Bun (in ~/.bun, bins in ~/.bun/bin), and the commands they provide.
 BUN_TOOLS=(@openai/codex@latest @playwright/mcp@latest mcp-remote@latest eas-cli@latest @karpeleslab/teamclaude@latest)
@@ -130,7 +130,7 @@ install_missing_tools() {
   fi
 }
 
-# Everything to latest in place; a running T3 keeps its version until agent-updater restarts it.
+# Everything to latest in place; a running T3 keeps its version until agent-worker's update restarts it.
 update_tools() {
   write_curlrc
   log "updating Bun, Codex, Playwright MCP, mcp-remote, EAS CLI, TeamClaude, T3 Code, herdr, Claude Code"

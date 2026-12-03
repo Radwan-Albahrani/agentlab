@@ -230,7 +230,7 @@ test('sudo allows exactly one command', () => {
   const rules = [...dockerfile.matchAll(/echo '(agent [^']*)' > \/etc\/sudoers\.d\//g)].map((m) => m[1]);
   expect(rules).toEqual(['agent ALL=(root) NOPASSWD: /usr/local/sbin/agent-dockerd-root ""']); // "": no arguments
   expect(dockerfile).toContain('usermod -aG docker agent');
-  expect(dockerfile).toContain('COPY --chmod=755 agent-dockerd-root /usr/local/sbin/');
+  expect(dockerfile).toContain('COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/');
 });
 
 test('supervisord starts the engine through the wrapper', () => {

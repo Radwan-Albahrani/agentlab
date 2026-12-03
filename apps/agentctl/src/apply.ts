@@ -195,6 +195,13 @@ export async function docketFiles(cfg: Cluster, plan: Plan): Promise<void> {
         unlinkSync(join(links, name));
       });
   }
+  // the service checks the gate's proofs itself: a copy of the session key it can read (the gate's is its uid's only)
+  const gateKey = cloudflare.gateSecret(cfg, 'key');
+  const copy = `${secrets}/${render.DOCKET_GATE_KEY}`;
+  if (gateKey && read(copy) !== gateKey)
+    await plan.do("copy the gate's session key for Docket", null, () => {
+      secretFile(copy, gateKey, render.DOCKET_UID);
+    });
 }
 
 // The agent's copy of its Docket link key, read without following the agent's links; '' when it has none.

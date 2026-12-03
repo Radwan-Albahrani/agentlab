@@ -3,7 +3,8 @@
 // the companion its thread is granted to (or for the agent); that goes along with the message over the Docket link,
 // and the service offers and allows only that companion's tools (or the agent's own chats' set).
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { RELAY_PORT, THREAD_HEADER, UNREACHABLE } from '@agentlab/contracts/mcp';
 import { writeSecret } from '@agentlab/files';
@@ -25,6 +26,7 @@ export function ensureKey(ctx: Ctx): string {
   const found = (readText(ctx.paths.docketMcpKey) ?? '').trim();
   if (found) return found;
   const made = randomBytes(32).toString('hex');
+  mkdirSync(dirname(ctx.paths.docketMcpKey), { recursive: true, mode: 0o700 }); // a new agent's first start
   writeSecret(ctx.paths.docketMcpKey, made);
   return made;
 }

@@ -1,3 +1,23 @@
+# The agent image. Built by agentctl with the repo root as context: docker build -f image/Dockerfile . (with the Bun
+# the release names and the Valkey agentctl built from host/valkey/Dockerfile).
+ARG BUN_VERSION=1.4.5
+ARG VALKEY_IMAGE=agentlab/valkey:9.2.0
+FROM oven/bun:${BUN_VERSION} AS bun
+FROM ${VALKEY_IMAGE} AS valkey
+
+# Our programs: the Accounts app (run from its source, with its dependencies) and one bundle per agent command.
+FROM oven/bun:${BUN_VERSION}-slim AS tools
+WORKDIR /app
+COPY package.json bun.lock bunfig.toml ./
+COPY packages/ packages/
+COPY apps/ apps/
+RUN bun install --frozen-lockfile --production --silent --filter @agentlab/accounts --filter @agentlab/agent-tools \
+ && bun apps/agent-tools/src/build.ts /out/bin >/dev/null \
+ && mkdir -p /out/app/apps \
+ && cp -a package.json node_modules packages /out/app/ \
+ && cp -a apps/accounts /out/app/apps/ \
+ && rm -rf /out/app/apps/accounts/test
+
 # A current git, built here: Debian ships 2.39 and the git project publishes source only. 2.48+ links worktrees by
 # relative paths, so git run on a repository from another path (the host's) never takes its worktrees for gone.
 FROM node:26.13.1-bookworm AS git
@@ -35,7 +55,7 @@ RUN apt-get update \
  && curl -fsSL -o /usr/local/bin/ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
  && chmod 755 /usr/local/bin/ttyd
 
-# pctx: code mode's MCP server (accounts/codemode.py), pinned by version and checksum; its Deno sandbox is built in.
+# pctx: code mode's MCP server (apps/accounts/src/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.
 ARG PCTX_VERSION=1.0.0
 ARG PCTX_SHA256=5bf1dc5d6931a16078bdaefb8586f37b332bb1ce9ccd4086916608f523e0373d
 RUN curl -fsSL -o /tmp/pctx.tar.gz \
@@ -67,7 +87,7 @@ RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
 RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
  && install -d -o agent -g agent /workspace /home/linuxbrew /usr/local/lib/agent-shims \
  && install -d -m 755 /etc/agent /etc/claude-code /opt/android-sdk \
- && install -d -o agent -g agent -m 700 /run/user/1000 \
+ && install -d -o agent -g agent -m 700 /run/user/1000 /run/agent \
  && echo 'agent:100000:65536' > /etc/subuid && echo 'agent:100000:65536' > /etc/subgid \
  && usermod -aG docker agent \
  && echo 'agent ALL=(root) NOPASSWD: /usr/local/sbin/agent-dockerd-root ""' > /etc/sudoers.d/agent-dockerd \
@@ -77,39 +97,35 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
  && printf '%s\n' '<!doctype html><meta http-equiv="refresh" content="0; url=vnc.html?autoconnect=1&resize=scale&path=_agentlab/browser/websockify">' \
       > /usr/share/novnc/index.html
 
-# Typed T3 database reads (agent-t3, agent-updater): SQLAlchemy in a venv of its own (Debian's Python is
-# externally managed); the .pth puts /usr/local/lib/agent-t3 (t3schema.py, t3state.py) on its path.
-RUN python3 -m venv /opt/agent-t3 \
- && /opt/agent-t3/bin/pip install -q --no-cache-dir --disable-pip-version-check SQLAlchemy==2.1.9 \
- && echo /usr/local/lib/agent-t3 \
-      > "$(/opt/agent-t3/bin/python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/agent-t3.pth"
-
-COPY t3schema.py t3state.py limits.py /usr/local/lib/agent-t3/
-COPY --chmod=755 entrypoint.sh /usr/local/bin/agent-entrypoint
-COPY --chmod=755 agent-config agent-terminal agent-janitor browser-idle-reaper browser-mcp-lazy chrome-on-demand \
-     docker-on-demand agent-dockerd android-emulator adb companion agent-updater agent-teamclaude agent-t3 \
-     agent-worktree-remove docket-mcp /usr/local/bin/
-COPY --chmod=755 agent-dockerd-root /usr/local/sbin/
+# Our programs run on Bun of their own (root-owned; the agent's ~/.bun is for its CLIs): the Accounts app from its
+# source, each command a bundle (agent-t3, agent-config, companion, docket-mcp, agent-worker, ...); the agent's queue
+# (Valkey, supervisord's `queue`).
+COPY --from=bun /usr/local/bin/bun /opt/agentlab/bun/bun
+COPY --from=tools /out/app/ /opt/agentlab/app/
+COPY --from=tools /out/bin/ /usr/local/bin/
+COPY --from=valkey /valkey-server /valkey-cli /usr/local/bin/
+COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
+COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/agent-dockerd \
+     image/android-emulator image/adb image/agent-teamclaude image/agent-worktree-remove /usr/local/bin/
+COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
 # T3 chats delegate to T3 child threads (tracked and shown in T3), not built-in subagents
-COPY --chmod=755 use-t3-threads /usr/local/bin/
+COPY --chmod=755 image/use-t3-threads /usr/local/bin/
 # The current git (built above) ahead of Debian's, linking worktrees by relative paths; its shim, first on PATH, sends
 # `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).
 COPY --from=git /out/usr/local/ /usr/local/
 RUN git config --system worktree.useRelativePaths true && git --version
-COPY --chmod=755 agent-git-worktree /usr/local/bin/
-COPY --chmod=755 agent-git /usr/local/lib/agent-shims/git
-COPY --chmod=644 claude-managed-settings.json /etc/claude-code/managed-settings.json
-COPY --chmod=644 profile.sh /etc/profile.d/zz-agent.sh
-COPY --chmod=644 playwright-mcp.json agent-instructions.md load-env.sh tools.sh secrets-map.json /etc/agent/
-COPY --chmod=644 supervisord.conf /etc/agent-supervisord.conf
-COPY skills /etc/agent/skills
-COPY accounts /opt/accounts
-COPY throttle /usr/local/lib/agent-throttle
-COPY nodump.c /tmp/
+COPY --chmod=755 image/agent-git /usr/local/lib/agent-shims/git
+COPY --chmod=644 image/claude-managed-settings.json /etc/claude-code/managed-settings.json
+COPY --chmod=644 image/profile.sh /etc/profile.d/zz-agent.sh
+COPY --chmod=644 image/playwright-mcp.json image/agent-instructions.md image/load-env.sh image/tools.sh /etc/agent/
+COPY --chmod=644 image/supervisord.conf /etc/agent-supervisord.conf
+COPY image/skills /etc/agent/skills
+COPY --chmod=755 image/throttle/shim /usr/local/lib/agent-throttle/shim
+COPY image/nodump.c /tmp/
 RUN gcc -shared -fPIC -O2 -o /usr/local/lib/agent-nodump.so /tmp/nodump.c && rm /tmp/nodump.c
 # The build context may be on a Windows drive (everything 777).
-RUN chmod -R u=rwX,go=rX /opt/accounts /usr/local/lib/agent-throttle /usr/local/lib/agent-t3 /etc/agent/skills \
- && chmod 755 /usr/local/lib/agent-throttle/shim /usr/local/lib/agent-throttle/shim-sync
+RUN chmod -R u=rwX,go=rX /opt/agentlab /etc/agent/skills \
+ && /opt/agentlab/bun/bun --version >/dev/null && valkey-server --version >/dev/null
 
 USER agent
 ENV HOME=/home/agent \

@@ -48,7 +48,8 @@ export interface Result {
   template_to: string;
   result: Outcome;
   detail: string;
-  files?: string; // conflict only, dropped before saving
+  files?: string; // conflict, or the Python files a move to TypeScript left to port; dropped before saving
+  python_changes?: string; // the move to TypeScript: the checkout's own Python commits (from..to) for its agent to port
   asked_agent?: string;
   at?: string;
 }
@@ -57,7 +58,7 @@ export const BRANCH = 'template';
 export const APP = join(REPO, 'apps', 'companion');
 export const PREBUILT = join(REPO, 'dist', 'companion-template'); // the release build's copy, with its bun.lock
 // What of the template a checkout never gets
-export const IGNORED = new Set(['node_modules', '.git', 'dist', '__pycache__', '.pytest_cache', 'ruff.toml']);
+export const IGNORED = new Set(['node_modules', '.git', 'dist', 'Dockerfile']);
 export const START_TIMEOUT_S = 300; // a changed lock means an install before the bot starts
 export const SETTLE_S = 20; // running this long after the restart without failing counts as started
 export const POLL_S = 3;
@@ -65,7 +66,7 @@ export const AUTHOR = ['-c', 'user.name=agentlab', '-c', 'user.email=agentlab@lo
 
 function keep(src: string): boolean {
   const name = basename(src);
-  return !IGNORED.has(name) && !name.endsWith('.pyc');
+  return !IGNORED.has(name);
 }
 
 export function copyTree(src: string, dst: string): void {
@@ -96,7 +97,24 @@ export function writeTemplate(dst: string): void {
     copyTree(PREBUILT, dst);
     return;
   }
+  assemble(dst);
+}
+
+// The release's prebuilt template (the launcher builds it with the release): the assembled tree plus its bun.lock, cut
+// from the repo's own lock so it holds the same versions. The companion image installs from this same lock, so a
+// checkout that keeps it runs on the image's node_modules.
+export function prebuild(dst: string): void {
+  rmSync(dst, { recursive: true, force: true });
+  assemble(dst);
+  cpSync(join(REPO, 'bun.lock'), join(dst, 'bun.lock'));
+  const [rc, out] = run([process.execPath, 'install', '--lockfile-only', '--silent'], { check: false, cwd: dst });
+  if (rc) throw new Error(`the companion template's bun.lock: ${out.trim().slice(-300)}`);
+}
+
+// apps/companion at the root, the packages it imports under packages/, one workspace with the repo's install settings.
+function assemble(dst: string): void {
   copyTree(APP, dst);
+  cpSync(join(REPO, 'bunfig.toml'), join(dst, 'bunfig.toml'));
   for (const dir of workspaceDeps(join(APP, 'package.json')))
     copyTree(join(REPO, 'packages', dir), join(dst, 'packages', dir));
   const manifest = join(dst, 'package.json');
@@ -141,6 +159,10 @@ export class Checkout {
   rev(ref: string): string {
     const [rc, out] = this.git(['rev-parse', '--verify', '-q', ref], false);
     return rc === 0 ? out.trim() : '';
+  }
+
+  has(rev: string, file: string): boolean {
+    return this.git(['cat-file', '-e', `${rev}:${file}`], false)[0] === 0;
   }
 
   root(): string {
@@ -345,6 +367,8 @@ async function update(
       detail: 'uncommitted changes in the checkout; merged on a later update once they are committed',
     };
   }
+  if (!co.has('HEAD', 'package.json') && co.has(tip, 'package.json'))
+    return toTypeScript(cfg, comp, co, path, result, frm, tip);
   const pre = co.rev('HEAD');
   let [rc, text] = co.git(
     ['merge', '--no-ff', '--no-edit', '-m', `chore: merge agentlab template ${short(frm)}..${short(tip)}`, BRANCH],
@@ -393,6 +417,37 @@ async function update(
   };
 }
 
+// The move from the Python template to the TypeScript one. The companion image runs only TypeScript now, so the
+// checkout takes the template's tree whole (as a merge, its history kept) rather than stopping at a conflict; the
+// checkout's own Python changes since the template (frm..HEAD) are left for its agent to port, and nothing is reverted,
+// since the Python code could not run any more.
+async function toTypeScript(
+  cfg: Cluster,
+  comp: CompanionCfg,
+  co: Checkout,
+  path: string,
+  result: Result,
+  frm: string,
+  tip: string,
+): Promise<Result> {
+  const pre = co.rev('HEAD');
+  const own = co.git(['diff', '--name-only', frm, pre], false)[1].split('\n').filter(Boolean);
+  co.git(['merge', '--no-ff', '--no-commit', '-s', 'ours', BRANCH]);
+  co.git(['read-tree', '-u', '--reset', tip]);
+  co.git(['commit', '--no-edit', '-m', `chore: agentlab template ${short(frm)}..${short(tip)}, in TypeScript`]);
+  const moved = `moved to TypeScript as ${short(co.rev('HEAD'))}`;
+  say(`  ${comp.name}: ${moved}`);
+  const port = own.length ? { files: own.join(', '), python_changes: `${short(frm)}..${short(pre)}` } : {};
+  const left = own.length ? `; its own Python changes (${own.join(', ')}) are its agent's to port` : '';
+  const since = clock.now();
+  if (!host.restart(cfg, comp))
+    return { ...result, ...port, result: 'merged', detail: `${moved}; not running, nothing to restart${left}` };
+  const why = await cameUp(cfg, comp, since);
+  if (!why) return { ...result, ...port, result: 'merged', detail: `${moved}; restarted and running${left}` };
+  warn(`${comp.name}: did not start on the TypeScript template: ${why}; look at ${path}`);
+  return { ...result, ...port, result: 'merged', detail: `${moved} but the companion failed to start: ${why}${left}` };
+}
+
 // Conflicted files whose template version already holds every change the checkout made since `base`.
 function alreadyInTemplate(co: Checkout, base: string, ours: string, files: string[]): string[] {
   const found: string[] = [];
@@ -433,8 +488,20 @@ export function mergeAsk(name: string, files: string): string {
   );
 }
 
-// Start a chat in the companion's agent asking it to merge; true once started.
-export function askAgent(cfg: Cluster, comp: CompanionCfg, files: string): boolean {
+export function portAsk(name: string, files: string, changes: string): string {
+  return (
+    `agentlab's companion template moved from Python to TypeScript, and ${name}'s checkout in /workspace/companions/${name}\n` +
+    `now runs the TypeScript one. Your own changes to the Python version are not in it yet: \`git diff ${changes.replace('..', ' ')}\`\n` +
+    `shows them (in: ${files}). Port each to the TypeScript code (src/ and packages/) so the companion behaves as it did,\n` +
+    `leaving the template's code as it is otherwise. Then \`companion test ${name}\`, commit, \`companion restart ${name}\`, and\n` +
+    `check \`companion status ${name}\` and \`companion logs ${name}\`. If a change needs a decision only the person can make, stop\n` +
+    'and ask them.'
+  );
+}
+
+// Start a chat in the companion's agent asking it to merge (or, with `changes`, to port its Python changes to the
+// TypeScript template); true once started.
+export function askAgent(cfg: Cluster, comp: CompanionCfg, files: string, changes = ''): boolean {
   const agent = render.agentOf(cfg, comp);
   const first = deploy.containers(cfg, `agentlab-agent-${agent.id}`, 'agent')[0];
   if (!first) return false;
@@ -446,9 +513,19 @@ export function askAgent(cfg: Cluster, comp: CompanionCfg, files: string): boole
   const model = defaultModel(first);
   const pick = model ? ['--provider', model[0], '--model', model[1]] : [];
   const [rc, out] = run(
-    [...t3, 'thread', 'start', '--json', ...pick, '--title', `Merge the ${comp.name} template update`, where, '-'],
+    [
+      ...t3,
+      'thread',
+      'start',
+      '--json',
+      ...pick,
+      '--title',
+      changes ? `Port ${comp.name}'s changes to TypeScript` : `Merge the ${comp.name} template update`,
+      where,
+      '-',
+    ],
     {
-      input: mergeAsk(comp.name, files),
+      input: changes ? portAsk(comp.name, files, changes) : mergeAsk(comp.name, files),
       check: false,
       timeout: 120,
     },
@@ -514,6 +591,12 @@ export async function updateAll(cfg: Cluster, plan: Plan): Promise<Record<string
       if (asked === r.template_to) {
         r.asked_agent = asked;
         r.detail += `; its agent was asked to merge it (${render.agentOf(cfg, comp).id})`;
+      }
+    }
+    if (r.result === 'merged' && r.python_changes && r.files) {
+      if (host.askAgent(cfg, comp, r.files, r.python_changes)) {
+        r.asked_agent = r.template_to;
+        r.detail += `; its agent was asked to port them (${render.agentOf(cfg, comp).id})`;
       }
     }
     delete r.files;

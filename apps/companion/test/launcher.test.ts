@@ -1,7 +1,7 @@
 // The base image's launcher (tests/test_launcher.py): secrets per app, status.json for the hub, the run copy and its
 // install, the version from .git.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'bun:test';
@@ -130,11 +130,16 @@ test("the template's lock runs on the image's node_modules, from a copy without 
   templateLock();
   mkdirSync(join(root, 'app', '.git'));
   writeFileSync(join(root, 'app', 'main.ts'), '');
+  mkdirSync(join(root, 'app', 'packages', 'files'), { recursive: true });
+  mkdirSync(join(root, 'modules', 'zod'));
+  mkdirSync(join(root, 'modules', '@agentlab', 'files'), { recursive: true });
   const l = new Launcher(paths);
   l.status.version = 'abc';
   const dir = l.prepare();
   expect(dir).toBe(join(root, 'data', 'run', 'abc'));
-  expect(lstatSync(join(dir, 'node_modules')).isSymbolicLink()).toBe(true);
+  expect(readlinkSync(join(dir, 'node_modules', 'zod'))).toBe(join(root, 'modules', 'zod'));
+  // the checkout's own packages, never the image's copies of them
+  expect(realpathSync(join(dir, 'node_modules', '@agentlab', 'files'))).toBe(join(dir, 'packages', 'files'));
   expect(existsSync(join(dir, '.git'))).toBe(false);
   expect(existsSync(join(dir, 'main.ts'))).toBe(true);
 });

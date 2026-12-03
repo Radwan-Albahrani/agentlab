@@ -54,6 +54,7 @@ export const DOCKET_SUBNET = '10.207.255.0/24'; // inside 10.207/16: agents may 
 export const DOCKET_UID = 10002;
 export const DOCKET_SECRETS_DIR = 'secrets/docket';
 export const DOCKET_LINK_KEY = '.config/agent/docket-link-key'; // in the agent's home, the agent's own copy
+export const DOCKET_GATE_KEY = 'gate.key'; // in its secrets: its copy of the gate's session key, to check proofs
 
 // Every stack's queue: Valkey on a unix socket in a folder of the stack's own, mounted at /queue, no network at all.
 export const QUEUE_MOUNT = '/queue';
@@ -321,7 +322,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     HUB_CONFIG: '/etc/agentlab/cluster.json',
     TZ: cfg.timezone,
     AGENTLAB_QUEUE: QUEUE_SOCKET,
-    HUB_DOCKET: 'http://docket:8080',
+    HUB_DOCKET_URL: 'http://docket:8080',
     ...(none ? { HUB_ALLOW_NONE: '1' } : {}),
   };
   const hubVolumes = [
@@ -329,6 +330,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     `${data}/rendered:/rendered:ro`,
     `${data}/hub/data:/data`,
     `${data}/hub/watch:/watch`,
+    `${data}/hub:/host:ro`, // the host API's socket (host.sock), which the watcher makes again on each start
     `${data}/companions:/companions`,
     `${data}/secrets:/secrets`,
     `${queueDir(cfg, 'hub')}:${QUEUE_MOUNT}`,
@@ -404,7 +406,10 @@ export function docket(cfg: Cluster): Doc {
           AGENTLAB_QUEUE: QUEUE_SOCKET,
           DOCKET_DATA: '/data',
           DOCKET_SECRETS: '/secrets',
-          DOCKET_HUB: 'http://hub:8080',
+          DOCKET_GATE_KEY: `/secrets/${DOCKET_GATE_KEY}`,
+          DOCKET_HUB: 'http://hub:8081', // the hub's notices port, on this network only
+          ...(cfg.auth.mode === 'none' ? { DOCKET_ALLOW_NONE: '1' } : {}),
+          ...(cfg.hub.publish ? { DOCKET_PUBLISHED_OWNER: cfg.agents[0]?.owner ?? '' } : {}),
           TZ: cfg.timezone,
         },
         volumes: [

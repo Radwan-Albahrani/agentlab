@@ -1,6 +1,7 @@
 #!/bin/bash
-# Throttle shim: heavy commands go through run.py to queue for memory; everything else runs the real tool directly.
-# shellcheck disable=SC2034  # read by shim-sync, which links a shim per installed tool
+# Throttle shim: heavy commands go through agent-throttle-run to queue for memory; everything else runs the real tool
+# directly.
+# shellcheck disable=SC2034  # read by agent-shim-sync, which links a shim per installed tool
 TOOLS="npm pnpm yarn bun npx bunx pnpx tsc vitest jest playwright mocha next vite turbo nx webpack cargo go make gradle mvn pip pip3 pytest docker"
 SHIMS=/usr/local/lib/agent-shims
 SPOOL=${HOME}/.local/state/agent-throttle
@@ -66,7 +67,7 @@ is_heavy() {
   esac
 }
 
-inside_admitted_job() {   # run.py leaves pid-<leader> in the spool
+inside_admitted_job() {   # agent-throttle-run leaves pid-<leader> in the spool
   local pid=${PPID} parent line
   while [[ "${pid}" -gt 1 ]] 2>/dev/null; do
     [[ -e "${SPOOL}/pid-${pid}" ]] && return 0
@@ -84,7 +85,7 @@ main() {
     BASH_ENV='' PATH=$(path_without_shims) exec bash -c '"$@"' bash "${tool}" "$@"
   fi
   if is_heavy "$@" && ! inside_admitted_job; then
-    exec /usr/bin/python3 /usr/local/lib/agent-throttle/run.py "${tool}" "${real}" "$@"
+    exec /usr/local/bin/agent-throttle-run "${tool}" "${real}" "$@"
   fi
   exec "${real}" "$@"
 }

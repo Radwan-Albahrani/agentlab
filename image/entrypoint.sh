@@ -1,5 +1,6 @@
 #!/bin/bash
-# Agent container start: install only missing CLIs (agent-updater updates them), configure, run supervisord.
+# Agent container start: install only missing CLIs (agent-worker's tools-update updates them), configure, run
+# supervisord.
 set -u
 
 BROWSER_TOOL=/usr/local/bin/browser-mcp-lazy
@@ -24,6 +25,8 @@ clear_stale_state() {
 }
 
 mkdir -p "${HOME}"/{.local/bin,.npm-global,logs,.codex,.chrome-profile,.agentlab/requests,.agentlab/results} /workspace
+# the queue's append-only files (supervisord's `queue`); 0700, the agent's alone
+install -d -m 0700 "${HOME}/.local/state/agent/queue"
 wait_for_final_network
 install_missing_tools
 register_browser_tool
