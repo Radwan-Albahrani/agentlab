@@ -139,6 +139,25 @@ export function keyOf(task: Task): string {
   return task.key || key(task.channel, task.thread_ts);
 }
 
+// A task's key before it moved to another thread (a guest mention continued in private) -> its key now. Jobs queued
+// under the old key still find the task through taskAt.
+export function recordMove(from: string, to: string): void {
+  state.moved = { ...state.moved, [from]: to };
+}
+
+// The task a job's key names, whether it still has that key or moved since.
+export function taskAt(k: string): Task | undefined {
+  let at = k;
+  for (let hops = 0; state.moved?.[at] && !state.tasks[at] && hops < 8; hops++) at = state.moved[at] as string;
+  return state.tasks[at];
+}
+
+// Every key the task has had: jobs queued under any of them belong to it.
+export function keysOf(task: Task): string[] {
+  const now = keyOf(task);
+  return [now, ...Object.keys(state.moved ?? {}).filter((k) => taskAt(k) === task && k !== now)];
+}
+
 export function reviewOf(task: Task): Review {
   return task.review ?? {};
 }

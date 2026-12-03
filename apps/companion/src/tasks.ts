@@ -50,7 +50,7 @@ import {
   type ThreadMessage,
   type TurnBy,
 } from './shapes.ts';
-import { key, keyOf, newTask, reviewOf, save, state, taskChat, taskName } from './state.ts';
+import { key, keyOf, newTask, recordMove, reviewOf, save, state, taskAt, taskChat, taskName } from './state.ts';
 import * as t3 from './t3.ts';
 import { firstSentence, mins, noEmoji, str } from './text.ts';
 import { say } from './when.ts';
@@ -196,7 +196,7 @@ async function inTurn<R>(k: string, fn: () => Promise<R>): Promise<R> {
 }
 
 async function runStart(d: StartData, job: Job): Promise<void> {
-  const task = state.tasks[d.task];
+  const task = taskAt(d.task);
   if (!task) return; // dropped meanwhile
   let tid = d.thread || task.thread;
   if (!tid) {
@@ -241,12 +241,12 @@ async function startFailed(task: Task, d: StartData, err: string): Promise<void>
   await chat.react(task.channel, task.trigger_ts, 'eyes', true);
   if (task.line) await chat.del(task.line.ch, task.line.ts);
   COMP.event('failed', `Could not start: ${d.title}`, { task: d.task, detail: err, ok: false });
-  delete state.tasks[d.task];
+  delete state.tasks[keyOf(task)];
   save();
 }
 
 async function runSend(d: SendData, job: Job): Promise<void> {
-  const task = state.tasks[d.task];
+  const task = taskAt(d.task);
   if (!task) return;
   if (!d.sent) {
     let res: t3.Reply = { ok: false, error: '' };
@@ -852,6 +852,7 @@ export async function moveToPrivate(task: Task, it: Item): Promise<void> {
   Object.assign(task, { channel: dm, thread_ts: thread, trigger_ts: ts });
   task.line = await postLine(dm, thread, THINKING);
   state.tasks[keyOf(task)] = task;
+  recordMove(oldKey, keyOf(task)); // the batch's other items are queued under the old key
   save();
   ledger.move(task, it, 'sent', '', { where: 'in a new private thread', msgs: [[dm, ts]] });
   log.info('moved', oldKey, '->', keyOf(task));
@@ -1343,7 +1344,7 @@ export const waitingJob = defineJob({
 
 jobs.register(
   handle(waitingJob, async ({ task: k, waiting }) => {
-    const task = state.tasks[k];
+    const task = taskAt(k);
     if (!task) return;
     if (isOwner(waiting.by)) await cases.ask(task, waiting.text, waiting.files, waiting.ts);
     else await followUp(task, waiting.text, waiting.files, waiting.ts, 'thread', waiting.by);

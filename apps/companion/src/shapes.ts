@@ -480,6 +480,7 @@ export const State = z.strictObject({
   _invite_check: z.number().optional(),
   _drafts_retry: z.number().optional(),
   pending_requests: z.record(z.string(), Request).optional(),
+  moved: z.record(z.string(), z.string()).optional(),
 });
 export type State = z.infer<typeof State>;
 
