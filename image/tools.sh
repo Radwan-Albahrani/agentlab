@@ -38,28 +38,63 @@ attempt() {
   return 1
 }
 
+# Each installer takes an optional version (agent-worker's updater picks one a week old); without it, the latest.
 install_t3() {
-  attempt "T3 Code install" 600 bash -c 'set -o pipefail; curl -fsSL https://t3.codes/install.sh | sh >"${HOME}/logs/t3-install.log" 2>&1' \
-    || log "T3 Code install FAILED"
+  attempt "T3 Code install" 600 bash -c \
+    'set -o pipefail; curl -fsSL https://t3.codes/install.sh | T3CODE_VERSION="${0}" sh >"${HOME}/logs/t3-install.log" 2>&1' \
+    "${1:-}" || { log "T3 Code install FAILED"; return 1; }
 }
 
+# install_herdr [VERSION SHA256]: a version is its release binary, checked against the checksum GitHub lists for it.
 install_herdr() {
-  attempt "herdr install" 600 bash -c 'set -o pipefail; curl -fsSL https://herdr.dev/install.sh | sh >"${HOME}/logs/herdr-install.log" 2>&1' \
-    || log "herdr install FAILED"
+  if [ -z "${1:-}" ]; then
+    attempt "herdr install" 600 bash -c 'set -o pipefail; curl -fsSL https://herdr.dev/install.sh | sh >"${HOME}/logs/herdr-install.log" 2>&1' \
+      || { log "herdr install FAILED"; return 1; }
+    return 0
+  fi
+  local url tmp
+  url="https://github.com/herdrdev/herdr/releases/download/v${1}/herdr-linux-$(uname -m)"
+  tmp=$(mktemp)
+  if ! attempt "herdr download" 600 curl -fsSL -o "${tmp}" "${url}" \
+    || ! echo "${2:-missing}  ${tmp}" | sha256sum -c --quiet - \
+    || ! install -D -m 755 "${tmp}" "${HOME}/.local/bin/herdr"; then
+    rm -f "${tmp}"
+    log "herdr ${1} install FAILED"
+    return 1
+  fi
+  rm -f "${tmp}"
 }
 
 install_bun() {
-  attempt "Bun install" 600 bash -c 'set -o pipefail; curl -fsSL https://bun.sh/install | bash >"${HOME}/logs/bun-install.log" 2>&1' \
-    || log "Bun install FAILED"
+  attempt "Bun install" 600 bash -c 'set -o pipefail; curl -fsSL https://bun.sh/install | bash -s ${0} >"${HOME}/logs/bun-install.log" 2>&1' \
+    "${1:+bun-v${1}}" || { log "Bun install FAILED"; return 1; }
 }
 
-# bun_tools VERB: install or update every Bun tool. Their install scripts are trusted,
-# as npm would run them: we picked these packages.
+# install_claude [VERSION]: Claude Code's native build; its own `install` moves an existing one to VERSION.
+install_claude() {
+  if command -v claude >/dev/null; then
+    attempt "Claude Code install" 900 bash -c 'claude install "${0}" >"${HOME}/logs/claude-update.log" 2>&1' "${1:-latest}" \
+      || { log "Claude Code install FAILED"; return 1; }
+    return 0
+  fi
+  attempt "Claude Code install" 900 bash -c 'set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash -s ${0}' "${1:-}" \
+    || { log "Claude Code install FAILED"; return 1; }
+}
+
+# bun_tools VERB: install every Bun tool at its latest (a fresh home). bun_tool PACKAGE@VERSION: one of them at a
+# version. Their install scripts are trusted, as npm would run them: we picked these packages.
 bun_tools() {
   attempt "bun ${1}" 1200 bash -c '
     "${0}" add -g "$@" >"${HOME}/logs/bun-tools.log" 2>&1 || exit
     "${0}" pm -g trust --all >>"${HOME}/logs/bun-tools.log" 2>&1 || true' "${BUN_BIN}/bun" "${BUN_TOOLS[@]}" \
     || log "bun ${1} failed (see ~/logs/bun-tools.log)"
+}
+
+bun_tool() {
+  attempt "bun add ${1}" 1200 bash -c '
+    "${0}" add -g "${1}" >>"${HOME}/logs/bun-tools.log" 2>&1 || exit
+    "${0}" pm -g trust --all >>"${HOME}/logs/bun-tools.log" 2>&1 || true' "${BUN_BIN}/bun" "${1}" \
+    || { log "bun add ${1} failed (see ~/logs/bun-tools.log)"; return 1; }
 }
 
 missing_bun_tools() {
@@ -111,18 +146,17 @@ install_missing_tools() {
   write_curlrc
   if ! command -v claude >/dev/null; then
     log "installing Claude Code"
-    attempt "Claude Code install" 900 bash -c 'set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash' \
-      || log "Claude Code install FAILED"
+    install_claude ""
   fi
-  [ -x "${BUN_BIN}/bun" ] || install_bun
+  [ -x "${BUN_BIN}/bun" ] || install_bun ""
   if missing_bun_tools; then
     log "installing Codex, Playwright MCP, mcp-remote, EAS CLI, TeamClaude"
     bun_tools install
   fi
   missing_bun_tools || drop_old_npm_copies
   drop_retired_bun_tools
-  command -v t3 >/dev/null || install_t3
-  command -v herdr >/dev/null || install_herdr
+  command -v t3 >/dev/null || install_t3 ""
+  command -v herdr >/dev/null || install_herdr ""
   if [[ ! -x /home/linuxbrew/.linuxbrew/bin/brew && -w /home/linuxbrew ]]; then
     log "installing Homebrew in the background"
     (CURL_HOME="${CURL_HOME_DIR}" NONINTERACTIVE=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" \
@@ -130,23 +164,9 @@ install_missing_tools() {
   fi
 }
 
-# Everything to latest in place; a running T3 keeps its version until agent-worker's update restarts it.
-update_tools() {
-  write_curlrc
-  log "updating Bun, Codex, Playwright MCP, mcp-remote, EAS CLI, TeamClaude, T3 Code, herdr, Claude Code"
-  if [ -x "${BUN_BIN}/bun" ]; then
-    attempt "bun upgrade" 600 bash -c '"${HOME}/.bun/bin/bun" upgrade >"${HOME}/logs/bun-upgrade.log" 2>&1' || log "bun upgrade failed"
-  else
-    install_bun
-  fi
-  bun_tools update
+# Before agent-worker's updater moves each tool to its version (apps/agent-tools/src/tools.ts): what the image no longer
+# ships goes. A running T3 keeps its version until the updater restarts it.
+tidy_tools() {
   missing_bun_tools || drop_old_npm_copies
   drop_retired_bun_tools
-  install_t3
-  install_herdr
-  command -v claude >/dev/null \
-    && { attempt "claude update" 600 bash -c 'claude update >"${HOME}/logs/claude-update.log" 2>&1' || log "claude update failed"; }
-  log "claude $(claude --version 2>/dev/null | head -1) | codex $(codex --version 2>/dev/null | head -1)" \
-      "| t3 $(t3 --version 2>/dev/null | head -1) | herdr $(herdr --version 2>/dev/null | head -1) | eas $(eas --version 2>/dev/null | head -1)" \
-      "| teamclaude $(teamclaude --version 2>/dev/null | head -1) | bun $("${BUN_BIN}/bun" --version 2>/dev/null)"
 }

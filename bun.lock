@@ -41,6 +41,7 @@
         "@agentlab/files": "workspace:*",
         "@agentlab/log": "workspace:*",
         "@agentlab/queue": "workspace:*",
+        "@agentlab/releases": "workspace:*",
         "@agentlab/requests": "workspace:*",
         "@agentlab/t3db": "workspace:*",
         "bullmq": "6.7.10",
@@ -55,8 +56,10 @@
         "@agentlab/contracts": "workspace:*",
         "@agentlab/files": "workspace:*",
         "@agentlab/queue": "workspace:*",
+        "@agentlab/releases": "workspace:*",
         "@agentlab/t3db": "workspace:*",
         "xstate": "5.33.4",
+        "zod": "4.6.7",
       },
     },
     "apps/companion": {
@@ -121,6 +124,7 @@
         "@agentlab/files": "workspace:*",
         "@agentlab/log": "workspace:*",
         "@agentlab/queue": "workspace:*",
+        "@agentlab/releases": "workspace:*",
         "@agentlab/requests": "workspace:*",
         "bullmq": "6.7.10",
         "fastify": "5.12.8",
@@ -194,6 +198,12 @@
         "zod": "4.6.7",
       },
     },
+    "packages/releases": {
+      "name": "@agentlab/releases",
+      "dependencies": {
+        "zod": "4.6.7",
+      },
+    },
     "packages/requests": {
       "name": "@agentlab/requests",
       "dependencies": {
@@ -245,6 +255,8 @@
     "@agentlab/log": ["@agentlab/log@workspace:packages/log"],
 
     "@agentlab/queue": ["@agentlab/queue@workspace:packages/queue"],
+
+    "@agentlab/releases": ["@agentlab/releases@workspace:packages/releases"],
 
     "@agentlab/requests": ["@agentlab/requests@workspace:packages/requests"],
 

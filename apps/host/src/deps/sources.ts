@@ -1,41 +1,43 @@
-// Where newer versions come from, each taken only once it has been published for the grace period (a supply-chain
-// rule: a bad release is usually pulled within days): npm packages (Drizzle on its rc/beta line), Bun from its GitHub
-// releases, Valkey's image from Docker Hub.
-import { z } from 'zod';
+// Where newer versions come from, each taken only once it has been published for the grace period (@agentlab/releases):
+// npm packages (Drizzle on its rc/beta line), Bun from its GitHub releases, and the third-party pins in versions.json:
+// images by their project's GitHub releases (Node's from nodejs.org), each new tag checked to exist in its registry,
+// and what the agent image builds from (git by its tags, ttyd and pctx by their releases).
+import {
+  FEEDS,
+  GRACE_MS,
+  githubReleases,
+  githubTag,
+  newer,
+  nodeVersions,
+  npmVersions,
+  parseImage,
+  pick,
+  registryDigest,
+  shapeOf,
+  tagFor,
+  withTag,
+  type Feeds,
+  type Published,
+} from '@agentlab/releases';
 
-export const GRACE_MS = 7 * 24 * 3600 * 1000;
+export { GRACE_MS };
+export type Sources = Feeds;
+export const SOURCES: Sources = FEEDS;
+
 export const PRERELEASE_LINE = new Set(['drizzle-orm', 'drizzle-kit']); // the owner wants their newest rc/beta
-const VALKEY_TAG = /^(\d+)\.(\d+)\.(\d+)-alpine$/;
 
-export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
-
-export interface Sources {
-  npm: string; // registry base
-  github: string; // api base
-  dockerHub: string; // api base
-  fetch: Fetch;
-}
-
-export const SOURCES: Sources = {
-  npm: 'https://registry.npmjs.org',
-  github: 'https://api.github.com',
-  dockerHub: 'https://hub.docker.com',
-  fetch: (url, init) => fetch(url, init),
+// Each pinned image's project on GitHub, whose releases date its versions; 'node' reads nodejs.org's index.
+export const IMAGE_FEEDS: Record<string, string> = {
+  bark: 'Finb/bark-server',
+  cloudflared: 'cloudflare/cloudflared',
+  filebrowser: 'gtsteffaniak/filebrowser',
+  gowa: 'aldinokemal/go-whatsapp-web-multidevice',
+  node: 'node',
+  tinyauth: 'tinyauthapp/tinyauth',
+  traefik: 'traefik/traefik',
+  valkey: 'valkey-io/valkey',
 };
-
-async function getJson(src: Sources, url: string): Promise<unknown> {
-  const res = await src.fetch(url, { headers: { accept: 'application/json', 'user-agent': 'agentlab-deps' } });
-  if (!res.ok) throw new Error(`${url}: ${res.status} ${res.statusText}`);
-  return res.json();
-}
-
-const newer = (a: string, b: string): boolean => Bun.semver.order(a, b) > 0;
-
-function newest(versions: string[]): string | undefined {
-  return versions.reduce<string | undefined>((best, v) => (best === undefined || newer(v, best) ? v : best), undefined);
-}
-
-const Packument = z.object({ time: z.record(z.string(), z.string()).default({}) });
+export const PCTX_ASSET = 'pctx-x86_64-unknown-linux-gnu.tar.gz';
 
 // The newest version of an npm package past `current` and older than the grace period, or undefined.
 export async function npmCandidate(
@@ -44,46 +46,60 @@ export async function npmCandidate(
   current: string,
   now = Date.now(),
 ): Promise<string | undefined> {
-  const meta = Packument.parse(await getJson(src, `${src.npm}/${name.replace('/', '%2f')}`));
   const line = PRERELEASE_LINE.has(name) ? /^\d+\.\d+\.\d+-(rc|beta)[.\d]*$/ : /^\d+\.\d+\.\d+$/;
-  const aged = Object.entries(meta.time)
-    .filter(([v, at]) => line.test(v) && now - Date.parse(at) >= GRACE_MS && newer(v, current))
-    .map(([v]) => v);
-  return newest(aged);
+  const all = (await npmVersions(src, name)).filter((p) => line.test(p.version));
+  return pick(all, current, now)?.version;
 }
-
-const Releases = z.array(
-  z.object({ tag_name: z.string(), published_at: z.string().nullable(), prerelease: z.boolean(), draft: z.boolean() }),
-);
 
 // The newest Bun release past `current` older than the grace period.
 export async function bunCandidate(src: Sources, current: string, now = Date.now()): Promise<string | undefined> {
-  const releases = Releases.parse(await getJson(src, `${src.github}/repos/oven-sh/bun/releases?per_page=30`));
-  const aged = releases
-    .filter((r) => !r.draft && !r.prerelease && r.published_at && now - Date.parse(r.published_at) >= GRACE_MS)
-    .map((r) => r.tag_name.replace(/^bun-v/, ''))
-    .filter((v) => /^\d+\.\d+\.\d+$/.test(v) && newer(v, current));
-  return newest(aged);
+  return pick(await githubReleases(src, 'oven-sh/bun', { prefix: 'bun-v' }), current, now)?.version;
 }
 
-const Tags = z.object({
-  results: z.array(z.object({ name: z.string(), tag_last_pushed: z.string().nullable().optional() })),
-});
+const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// The newest valkey/valkey:<x.y.z>-alpine past `current` (an image reference) older than the grace period.
-export async function valkeyCandidate(src: Sources, current: string, now = Date.now()): Promise<string | undefined> {
-  const currentTag = current.split(':')[1] ?? '';
-  const page = Tags.parse(
-    await getJson(
-      src,
-      `${src.dockerHub}/v2/repositories/valkey/valkey/tags?page_size=100&name=alpine&ordering=last_updated`,
-    ),
-  );
-  const version = (tag: string): string => tag.replace(/-alpine$/, '');
-  const aged = page.results
-    .filter((t) => VALKEY_TAG.test(t.name) && t.tag_last_pushed && now - Date.parse(t.tag_last_pushed) >= GRACE_MS)
-    .map((t) => version(t.name))
-    .filter((v) => newer(v, version(currentTag)));
-  const best = newest(aged);
-  return best === undefined ? undefined : `${current.split(':')[0] ?? 'valkey/valkey'}:${best}-alpine`;
+// The newest image of `name` past the pinned `ref` and the grace period, in the pin's tag shape (2.0.2-stable moves
+// to 2.1.0-stable, never to a beta), that its registry has; pinned by digest when `ref` is.
+export async function imageCandidate(
+  src: Sources,
+  name: string,
+  ref: string,
+  now = Date.now(),
+): Promise<string | undefined> {
+  const feed = IMAGE_FEEDS[name];
+  const img = parseImage(ref);
+  const shape = shapeOf(img.tag);
+  if (!feed || shape?.parts !== 3) return undefined;
+  const current = /(\d+\.\d+\.\d+)/.exec(img.tag)?.[1] ?? '';
+  const published: Published[] =
+    feed === 'node'
+      ? await nodeVersions(src)
+      : await githubReleases(src, feed, { prefix: `v?`, suffix: shape.suffix ? escape(shape.suffix) : '' });
+  const aged = published
+    .filter((p) => newer(p.version, current) && now - p.at >= GRACE_MS)
+    .sort((a, b) => Bun.semver.order(b.version, a.version));
+  for (const p of aged) {
+    const next = withTag(ref, tagFor(shape, p.version));
+    const digest = await registryDigest(src, next);
+    if (digest) return img.digest ? withTag(ref, tagFor(shape, p.version), digest) : next;
+  }
+  return undefined;
+}
+
+// The newest version of one of the agent image's build pins past `current` (pctx with its archive's checksum).
+export async function buildCandidate(
+  src: Sources,
+  name: string,
+  current: string,
+  now = Date.now(),
+): Promise<string | undefined> {
+  if (name === 'node') return imageCandidate(src, 'node', current, now);
+  if (name === 'git') return (await githubTag(src, 'git/git', current, now))?.version;
+  if (name === 'ttyd') return pick(await githubReleases(src, 'tsl0922/ttyd'), current, now)?.version;
+  if (name === 'pctx') {
+    const [version = ''] = current.split('@');
+    const got = pick(await githubReleases(src, 'portofcontext/pctx', { asset: PCTX_ASSET }), version, now);
+    return got?.digest ? `${got.version}@${got.digest}` : undefined;
+  }
+  return undefined;
 }

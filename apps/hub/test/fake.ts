@@ -165,6 +165,7 @@ export class Upstream {
       resources: { usedMB: 3100, limitMB: 12288, running: ['bun test'], waiting: [], paused: 0 },
       browserUp: agent === 'admin',
       t3Update: agent === 'lab' ? { installed: '0.1.10', running: '0.1.9', since: NOW - 7 * 3600 } : null,
+      toolsHeld: [],
     };
   }
 

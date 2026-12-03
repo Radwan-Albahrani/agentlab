@@ -1,7 +1,9 @@
 # The agent image. Built by agentctl with the repo root as context: docker build -f image/Dockerfile . (with the Bun
-# the release names and the Valkey agentctl built from host/valkey/Dockerfile).
+# the release names, the Valkey agentctl built from host/valkey/Dockerfile and the pins in versions.json, which
+# image/build-args prints for a build by hand).
 ARG BUN_VERSION=1.4.5
-ARG VALKEY_IMAGE=agentlab/valkey:9.2.0
+ARG VALKEY_IMAGE
+ARG NODE_IMAGE
 FROM oven/bun:${BUN_VERSION} AS bun
 FROM ${VALKEY_IMAGE} AS valkey
 
@@ -20,21 +22,24 @@ RUN bun install --frozen-lockfile --production --silent --filter @agentlab/accou
 
 # A current git, built here: Debian ships 2.39 and the git project publishes source only. 2.48+ links worktrees by
 # relative paths, so git run on a repository from another path (the host's) never takes its worktrees for gone.
-FROM node:26.13.1-bookworm AS git
-ARG GIT_VERSION=2.50.1
-RUN apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev \
+FROM ${NODE_IMAGE} AS git
+ARG GIT_VERSION
+RUN test -n "${GIT_VERSION}" && apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev \
  && curl -fsSL "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" | tar -xJ -C /tmp \
  && make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 \
       DESTDIR=/out install >/dev/null
 
 # Node >= 24.22.1 carries the CA list without the distrusted emSign root (see the CA step below).
-FROM node:26.13.1-bookworm
+FROM ${NODE_IMAGE}
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG TTYD_VERSION=1.7.7
+ARG TTYD_VERSION
+# The ISO week agentctl builds in: a new week fetches the system packages below afresh (gh, Chrome, Docker, fixes).
+ARG REFRESH
 
 # Base and dev tools, gh, the browser stack, and the Android emulator's runtime libraries (SDK comes from the host).
-RUN apt-get update \
+RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}" \
+ && apt-get update \
  && apt-get install -y --no-install-recommends \
       git tmux jq ripgrep curl ca-certificates gnupg python3 python3-venv supervisor \
       openssh-client less unzip procps build-essential file \
@@ -56,9 +61,9 @@ RUN apt-get update \
  && chmod 755 /usr/local/bin/ttyd
 
 # pctx: code mode's MCP server (apps/accounts/src/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.
-ARG PCTX_VERSION=1.0.0
-ARG PCTX_SHA256=5bf1dc5d6931a16078bdaefb8586f37b332bb1ce9ccd4086916608f523e0373d
-RUN curl -fsSL -o /tmp/pctx.tar.gz \
+ARG PCTX_VERSION
+ARG PCTX_SHA256
+RUN test -n "${PCTX_VERSION}" && test -n "${PCTX_SHA256}" && curl -fsSL -o /tmp/pctx.tar.gz \
       "https://github.com/portofcontext/pctx/releases/download/v${PCTX_VERSION}/pctx-x86_64-unknown-linux-gnu.tar.gz" \
  && echo "${PCTX_SHA256}  /tmp/pctx.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/pctx.tar.gz -C /tmp pctx-x86_64-unknown-linux-gnu/pctx \

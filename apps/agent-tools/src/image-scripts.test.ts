@@ -132,10 +132,10 @@ test('every installer goes through attempt', () => {
     'Claude Code install',
     'Bun install',
     'bun ${1}',
-    'bun upgrade',
+    'bun add ${1}',
     'T3 Code install',
     'herdr install',
-    'claude update',
+    'herdr download',
   ])
     expect(text).toContain(`attempt "${name}"`);
   for (const line of text.split('\n')) {

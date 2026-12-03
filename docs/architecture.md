@@ -461,11 +461,11 @@ Agent links are always `https://<domain>/...`; to open a specific agent, `https:
 | Container | Image | Networks | Notes |
 |---|---|---|---|
 | `agent-<id>` (alias) | `agentlab/agent` | `agentlab-<id>` | runtime `sysbox-runc` or unconfined opts; `cgroup_parent: agentlab.slice`; mem/cpu limits; `/dev/kvm` when Android is on; env `AGENT_ID`, `AGENT_OWNER`, `AGENTLAB_DOMAIN`, `AGENTLAB_HUB_DOMAIN`, `AGENTLAB_PAIR_HOST` (empty when none), `AGENTLAB_AUTH_MODE`, `AGENTLAB_ISOLATION`, `AGENTLAB_PUBLISHED` (`t3=7101,...`) and `AGENTLAB_PUBLISHED_HUB`, `ANDROID_ENABLED`, `ANDROID_SYSTEM_IMAGE`; `/dev/net/tun` in both modes; fixed IP `.2` in its subnet; the image has its own HEALTHCHECK; `[agents.publish]` (one-person setups) maps host ports |
-| `files-<id>` | `gtstef/filebrowser:2.0.2-stable` | `agentlab-<id>` | in the agent's stack; uid 1000; mounts only that agent's `workspace` (and `home` read-only); config in `<data>/files/<id>` (not on the agent's disk); noauth behind the gate; heavy folders excluded from indexing only |
-| `edge` | `traefik:v3.3.4` | `agentlab-edge` (fixed `10.207.0.2`) + every `agentlab-<id>` | entrypoints `ingress` :8088 (:80 for private names; published `127.0.0.1:8088`; public ingress adds :80/:443; private HTTPS adds :443, container only), `routed` 127.0.0.1:8089; file provider `<data>/rendered/edge/` |
-| `cloudflared` | `cloudflare/cloudflared` (pinned) | `agentlab-edge` | private names only: the tunnel, next to the edge; no host ports; `tunnel --protocol` from `[cloudflare] protocol` (default `http2`: QUIC needs outbound UDP 7844, which some networks drop, and cloudflared then retries QUIC without falling back; agentlab's traffic is all TCP to the edge, so nothing needs QUIC) |
+| `files-<id>` | `gtstef/filebrowser` (pinned in `versions.json`) | `agentlab-<id>` | in the agent's stack; uid 1000; mounts only that agent's `workspace` (and `home` read-only); config in `<data>/files/<id>` (not on the agent's disk); noauth behind the gate; heavy folders excluded from indexing only |
+| `edge` | `traefik` (pinned in `versions.json`) | `agentlab-edge` (fixed `10.207.0.2`) + every `agentlab-<id>` | entrypoints `ingress` :8088 (:80 for private names; published `127.0.0.1:8088`; public ingress adds :80/:443; private HTTPS adds :443, container only), `routed` 127.0.0.1:8089; file provider `<data>/rendered/edge/` |
+| `cloudflared` | `cloudflare/cloudflared` (pinned in `versions.json`) | `agentlab-edge` | private names only: the tunnel, next to the edge; no host ports; `tunnel --protocol` from `[cloudflare] protocol` (default `http2`: QUIC needs outbound UDP 7844, which some networks drop, and cloudflared then retries QUIC without falling back; agentlab's traffic is all TCP to the edge, so nothing needs QUIC) |
 | `gate` | `agentlab/gate` | `agentlab-edge` + every `agentlab-<id>` | `:8080`, reads `cluster.json`; asks agents for onboarding state |
-| `tinyauth` | `ghcr.io/tinyauthapp/tinyauth:v5.1.3` (≥ 5.1.3: fixes CVE-2026-77560) | `agentlab-edge` | tinyauth mode only |
+| `tinyauth` | `ghcr.io/tinyauthapp/tinyauth` (pinned in `versions.json`; `[auth.tinyauth] image` overrides, ≥ 5.1.3: fixes CVE-2026-77560) | `agentlab-edge` | tinyauth mode only |
 | `docket` | `agentlab/docket` | `agentlab-docket` (with the hub) + every `agentlab-<id>` | `:8080`; uid 10002; its stack `agentlab-docket` with its own queue (service `queue`, no network); data `<data>/docket`, secrets `<data>/secrets/docket` (each agent's link key, the gate key's copy, boards' Linear keys) |
 | `hub` | `agentlab/hub` | `agentlab-edge` + `agentlab-docket` + every `agentlab-<id>` | `:8080` (web and API), `:8081` (Docket's notices, its network only); mounts `rendered/` ro, the host API socket (`hub/host.sock`), `companions/`, `secrets/`, each agent's `path` at `/agents/<id>`, its state `<data>/hub/data` at `/data` (phone-push keys, display settings); optional `[hub] bark_url` / `bark_public` turn phone pushes on; `[hub] publish` (one-person setups) maps a host port and sets `HUB_PUBLISHED_OWNER`; `[hub] extra_secrets` mounts another host folder of secrets (admins only, its own group, its own map) |
 | `companion-<name>` | `agentlab/companion` (base) | `agentlab-<agent id>` | runs the agent's checkout `/workspace/companions/<name>` mounted ro at `/app`; talks to its agent's Accounts bridge; its API on `:8792` takes the hub's key only; its stack's own queue (service `queue`, no network) |
@@ -496,7 +496,7 @@ The host programs run on Bun from the current release (`/opt/agentlab/releases/c
 | `janitor` | twice a day, and at once when an agent's disk passes 90 %: finished worktrees, package caches, agents' Docker leftovers |
 | `backup` | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled` |
 | `update` | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"` |
-| `deps-upgrade` | daily: the workspace's packages, Bun and Valkey moved to versions at least 7 days old, checked, kept only when they pass (the next `update` builds a release with them) |
+| `deps-upgrade` | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, checked, kept only when they pass (the next `update` builds a release with them) |
 
 ## agentctl commands
 
@@ -520,12 +520,34 @@ delete and need `--yes`.
 
 Two layers, both of which never cut off a running T3 turn by default:
 
-- **Inside each agent**, the `agent-worker` program's `update` schedule (in the agent's own queue) re-runs the
-  entrypoint's installers
-  (`image/tools.sh`) every `updates.agent_tools_hours` (env `AGENTLAB_UPDATE_HOURS`). The CLIs use new versions on
-  their next run. T3 is a server, so when the installed T3 differs from the running one (its binary path,
-  `~/.t3/runtime/versions/<v>/t3`), only the `t3` supervisord program restarts, and only while no run in T3's
-  database is in progress (no end time and a status other than completed/cancelled/failed/interrupted/rolled_back).
+- **Inside each agent**, the `agent-worker` program's `update` schedule (in the agent's own queue) moves each CLI in
+  the agent's home (Claude Code, T3, herdr, Bun, Codex, Playwright MCP, mcp-remote, EAS CLI, TeamClaude;
+  `apps/agent-tools/src/tools.ts`) every `updates.agent_tools_hours` (env `AGENTLAB_UPDATE_HOURS`) to its newest
+  release that has been out for 7 days (npm's publish time, or the GitHub release's), through `image/tools.sh`'s
+  installers. Each is then checked (it reports that version, and runs); a failed check installs the version before
+  again and holds the new one until a newer release is out. `~/.config/agent/tools.json` keeps the versions and
+  holds; the hub lists the holds. Claude Code's own auto-updater is off (managed settings), so it moves only this way.
+  The CLIs use new versions on their next run. T3 is a server, so when the installed T3 differs from the running one
+  (its binary path, `~/.t3/runtime/versions/<v>/t3`), only the `t3` supervisord program restarts, and only while no
+  run in T3's database is in progress (no end time and a status other than
+  completed/cancelled/failed/interrupted/rolled_back); a T3 that doesn't answer on its port within a minute of that
+  restart goes back to the version before, held.
+- **Third-party versions** (`versions.json`): every stack's images (File Browser, Traefik, cloudflared, Bark, GOWA,
+  Valkey, Tinyauth) and what the agent image builds from (its Node base, git, ttyd, pctx with its checksum). The
+  host's daily `deps-upgrade` moves each to its newest release 7 days old (the project's GitHub release date, Node's
+  from nodejs.org; git's tag date), in the tag shape it runs (`2.0.2-stable` moves to `2.1.0-stable`, never a beta),
+  once its registry has it (pinned by digest when it was); the next `update` deploys them. A stack whose pinned image
+  changed is checked after its deploy (`apps/agentctl/src/rollout.ts`): each changed service must come up (healthy,
+  with a health check) and stay up 30 s without a restart. Otherwise the new version is held
+  (`<data>/state/deps/rolled-back.json`, while the pin still names it), its data folder (File Browser's database,
+  GOWA's store, Bark's) is put back from the copy taken before the deploy, and the stack runs the previous image
+  again. Config files a new version reads are agentctl's renders (`apply` writes them), so they change with the code
+  that needs them.
+- **The agent image** is rebuilt by every `update` with its system packages (gh, Chrome, Docker, Debian's fixes)
+  fetched afresh once a week (`REFRESH`, the ISO week). The image before is kept as `agentlab/agent:previous`; when the
+  build fails, or agents don't come up healthy on the new image, the build pins that changed are held, the previous
+  image is put back and those agents are deployed on it again.
+- Holds show in `agentctl status` / `doctor` (`dependencies`) and on the hub (Overview: "Update held back").
 - **The cluster**: `agentctl update` (by hand, or the watcher's `update` schedule) fast-forwards the repo (never
   merges or discards local changes), builds the release for the new commit (`cli/agentctl`: `git archive`, the
   accepted dependency upgrades, `bun install --frozen-lockfile --production`, the companion template), rebuilds or

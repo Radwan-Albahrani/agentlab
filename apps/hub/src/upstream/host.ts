@@ -2,7 +2,7 @@
 // events), and the host's work the admin starts (restarts, logs, Manage jobs, conversions, cleanups). Screens read a
 // snapshot kept for a moment, so one page (or one look for changes) asks the host once.
 import { client, CallError, type Client, type ClientOptions } from '@agentlab/contracts';
-import { host, type Containers, type Event, type Manage, type Usage } from '@agentlab/contracts/host';
+import { host, type Containers, type Event, type HeldUpdate, type Manage, type Usage } from '@agentlab/contracts/host';
 import { jobs, type JobView } from '@agentlab/contracts/jobs';
 import { Refusal } from '../store/files.ts';
 
@@ -18,6 +18,7 @@ export interface Snapshot {
   containers: Containers;
   events: Event[];
   jobs: JobView[];
+  held: HeldUpdate[]; // updates held back (dependency checks failed, or rolled back after breaking a service)
 }
 
 const EMPTY_CONTAINERS: Containers = { at: 0, items: [], stacks: [] };
@@ -49,11 +50,12 @@ export class Host {
   }
 
   private async read(): Promise<Snapshot> {
-    const [containers, usage, events, list] = await Promise.allSettled([
+    const [containers, usage, events, list, held] = await Promise.allSettled([
       this.api.containers({}),
       this.api.usage({}),
       this.api.events({ limit: 1000 }),
       this.api.list({}),
+      this.api.held({}),
     ]);
     return {
       up: containers.status === 'fulfilled',
@@ -61,6 +63,7 @@ export class Host {
       usage: usage.status === 'fulfilled' ? usage.value : null,
       events: events.status === 'fulfilled' ? events.value.events : [],
       jobs: list.status === 'fulfilled' ? list.value.jobs : [],
+      held: held.status === 'fulfilled' ? held.value.held : [],
     };
   }
 

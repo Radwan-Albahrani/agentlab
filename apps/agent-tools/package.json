@@ -12,6 +12,7 @@
     "@agentlab/files": "workspace:*",
     "@agentlab/log": "workspace:*",
     "@agentlab/queue": "workspace:*",
+    "@agentlab/releases": "workspace:*",
     "@agentlab/requests": "workspace:*",
     "@agentlab/t3db": "workspace:*",
     "bullmq": "6.7.10",

@@ -343,6 +343,41 @@ function* t3Updates(summaries: Map<string, Summary | null>): Generator<Need> {
   }
 }
 
+// The image tag of a held image reference, else the version as is.
+function shortVersion(version: string): string {
+  const named = version.split('@')[0] ?? version;
+  return named.includes(':') ? named.slice(named.lastIndexOf(':') + 1) : named;
+}
+
+// Updates held back on the cluster: rolled back after breaking a service (warn), or failing the dependency job's
+// checks (info). Each is tried again once a newer version is out, so they wait on no one.
+function* heldUpdates(snapshot: Snapshot): Generator<Need> {
+  for (const h of snapshot.held) {
+    const name = h.name.includes(':') ? h.name.slice(h.name.indexOf(':') + 1) : h.name;
+    const what = `${name} ${shortVersion(h.version)}`;
+    const why = h.rolledBack
+      ? `It broke on ${h.check} after the update, so the version before it runs again.`
+      : `It failed the ${h.check} check, so it was not taken.`;
+    yield item('page.manage', h.rolledBack ? 'warn' : 'info', 'refresh', `Update held back: ${what}`, why, [], {
+      since: h.at / 1000,
+      to: '/manage',
+    });
+  }
+}
+
+// An agent's CLI releases the tools updater rolled back: the version before runs until a newer one is out.
+function* toolsHeld(summaries: Map<string, Summary | null>): Generator<Need> {
+  for (const [name, s] of summaries) {
+    for (const h of s?.toolsHeld ?? []) {
+      const back = h.previous ? `, so ${h.previous} runs again` : '';
+      const why = `It failed its ${h.check} check after the update${back}. A newer release is tried when one is out.`;
+      yield item(`own.${name}`, 'info', 'refresh', `${name}: ${h.label} ${h.version} held back`, why, [], {
+        since: h.at / 1000,
+      });
+    }
+  }
+}
+
 // Docket's rows for the viewer: issues whose run waits on their OK (counted), and what is new for them (not counted).
 function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
   if (!d) return;
@@ -444,6 +479,8 @@ export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
     ...containers(ctx.cluster, s.snapshot),
     ...accountNeeds(ctx.cluster, s.summaries),
     ...t3Updates(s.summaries),
+    ...toolsHeld(s.summaries),
+    ...heldUpdates(s.snapshot),
     ...docketNeeds(s.docket),
     ...failedJobs(s.failed, s.comps),
   ];

@@ -81,6 +81,25 @@ export function t3Update(ctx: Ctx): Summary['t3Update'] {
   return Number.isFinite(since) ? { installed: str(w['installed']), running: str(w['running']), since } : null;
 }
 
+// The CLI releases the tools updater rolled back and holds (agent-tools' tools.json), newest first.
+export function toolsHeld(ctx: Ctx): Summary['toolsHeld'] {
+  const state = readJsonLoose(ctx.paths.tools);
+  const held = isRecord(state) && isRecord(state['held']) ? state['held'] : {};
+  const out: Summary['toolsHeld'] = [];
+  for (const [key, h] of Object.entries(held)) {
+    if (!isRecord(h)) continue;
+    const at = Number(h['at']);
+    out.push({
+      label: str(h['label']) || key,
+      version: str(h['version']),
+      previous: str(h['previous'] ?? ''),
+      check: str(h['check']),
+      at: Number.isFinite(at) ? at : 0,
+    });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
 export async function summary(ctx: Ctx, signIns: signin.SignIns): Promise<Summary> {
   const accounts: Summary['accounts'] = {};
   for (const flow of Object.keys(signin.FLOWS)) {
@@ -100,5 +119,6 @@ export async function summary(ctx: Ctx, signIns: signin.SignIns): Promise<Summar
     resources: resources(ctx),
     browserUp: await browserUp(),
     t3Update: t3Update(ctx),
+    toolsHeld: toolsHeld(ctx),
   };
 }

@@ -131,6 +131,16 @@ export const Event = z.object({
 });
 export type Event = z.infer<typeof Event>;
 
+// An update held back: one the dependency job's checks failed, or one rolled back after it broke a service.
+export const HeldUpdate = z.object({
+  name: z.string(), // kind:name: npm:zod, bun:bun, image:filebrowser, build:node
+  version: z.string(),
+  check: z.string(),
+  at: z.number(), // epoch ms
+  rolledBack: z.boolean(),
+});
+export type HeldUpdate = z.infer<typeof HeldUpdate>;
+
 export const SCHEDULES = ['janitor', 'backup', 'update', 'deps-upgrade'] as const;
 export const Schedule = z.object({
   name: z.enum(SCHEDULES),
@@ -148,6 +158,12 @@ export const host = {
   }),
   containers: call({ method: 'GET', path: '/api/host/containers', input: z.object({}), output: Containers }),
   usage: call({ method: 'GET', path: '/api/host/usage', input: z.object({}), output: Usage }),
+  held: call({
+    method: 'GET',
+    path: '/api/host/held',
+    input: z.object({}),
+    output: z.object({ held: z.array(HeldUpdate) }),
+  }),
   // newest first; kinds: comma-separated
   events: call({
     method: 'GET',

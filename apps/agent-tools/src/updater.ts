@@ -1,14 +1,17 @@
-// Keeps T3, Claude Code, Codex and the other CLIs current: re-runs tools.sh's installers every AGENTLAB_UPDATE_HOURS,
-// and moves T3 (and the account pool) onto a newer installed version only while no chat is running. Run as the
-// agent-worker's `tools-update` job.
+// Keeps T3, Claude Code, Codex and the other CLIs current: every AGENTLAB_UPDATE_HOURS each moves to its newest
+// release past the grace period, checked and rolled back on failure (tools.ts); T3 (and the account pool) restart onto
+// a newer installed version only while no chat is running, and a T3 that doesn't answer after it goes back. Run as
+// the agent-worker's `tools-update` job.
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readJson, writeJsonAtomic } from '@agentlab/files';
 import { logger } from '@agentlab/log';
 import { readT3 } from '@agentlab/t3db';
+import { FEEDS, type Feeds } from '@agentlab/releases';
 import { z } from 'zod';
 import { busy, DB } from './t3state.ts';
+import { holdT3, STATE, TOOLS, updateAll, version, type Tool } from './tools.ts';
 
 const HOME = homedir();
 export const STAMP = join(HOME, '.config', 'agent', 'tools-updated');
@@ -58,18 +61,27 @@ export function due(settings: Settings, now = Date.now() / 1000, stamp = STAMP):
   }
 }
 
-export async function updateTools(run: Exec = exec, stamp = STAMP): Promise<void> {
+export async function updateTools(
+  run: Exec = exec,
+  stamp = STAMP,
+  feeds: Feeds = FEEDS,
+  tools: readonly Tool[] = TOOLS,
+  state = STATE,
+): Promise<void> {
   log.info('updating tools');
-  await run(['nice', '-n', '15', 'ionice', '-c3', 'bash', '-c', 'set -u; . /etc/agent/tools.sh; update_tools']);
+  const outcomes = await updateAll(run, feeds, tools, state);
+  log.info(
+    Object.entries(outcomes)
+      .map(([k, o]) => `${k} ${o}`)
+      .join(', '),
+  );
   mkdirSync(dirname(stamp), { recursive: true });
   if (!existsSync(stamp)) writeFileSync(stamp, '');
   const now = new Date();
   utimesSync(stamp, now, now);
 }
 
-export function version(text: string | undefined): string {
-  return /(\d+\.\d+\.\d+[\w.-]*)/.exec(text ?? '')?.[1] ?? '';
-}
+export { version };
 
 export async function installedT3(run: Exec = exec): Promise<string> {
   const p = await run(['bash', '-lc', 't3 --version']);
@@ -114,7 +126,14 @@ export function noteWaiting(have: string, want: string, path = WAITING, now = Da
   writeJsonAtomic(path, { installed: want, running: have, since });
 }
 
-export async function alignT3(run: Exec, ps: string, db = DB, waiting = WAITING): Promise<Aligned> {
+export async function alignT3(
+  run: Exec,
+  ps: string,
+  db = DB,
+  waiting = WAITING,
+  state = STATE,
+  sleep: (ms: number) => Promise<void> = Bun.sleep,
+): Promise<Aligned> {
   const have = runningT3(ps);
   const want = await installedT3(run);
   if (!have || !want) return 'unknown';
@@ -130,7 +149,21 @@ export async function alignT3(run: Exec, ps: string, db = DB, waiting = WAITING)
   log.info(`restarting T3 ${have} -> ${want} (idle)`);
   await run([...SUPERVISOR, 'restart', 't3']);
   noteWaiting('', '', waiting);
+  if (!(await t3Answers(run, sleep))) {
+    log.warn(`T3 ${want} does not answer after the restart; going back to ${have} and holding ${want}`);
+    await holdT3(run, want, have, state);
+    await run([...SUPERVISOR, 'restart', 't3']);
+  }
   return 'restarted';
+}
+
+// T3's server answers on its port within a minute of a restart.
+export async function t3Answers(run: Exec, sleep: (ms: number) => Promise<void> = Bun.sleep): Promise<boolean> {
+  for (let i = 0; i < 12; i++) {
+    if ((await run(['curl', '-fs', '-o', '/dev/null', 'http://localhost:3773/'])).code === 0) return true;
+    await sleep(5000);
+  }
+  return false;
 }
 
 // Restarts t3 mid-turn; T3 resumes cut-off turns itself, so nothing is sent to them.

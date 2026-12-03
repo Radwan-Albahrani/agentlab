@@ -23,6 +23,7 @@ import * as hostsfile from './hostsfile.ts';
 import * as images from './images.ts';
 import * as install from './install.ts';
 import * as render from './render.ts';
+import * as rollout from './rollout.ts';
 import * as template from './template.ts';
 import {
   AGENT_UID,
@@ -555,7 +556,7 @@ export async function apply(
       if (why.deploys()) await plan.do(`deploy ${name}${why.note()}`);
       continue;
     }
-    await deploy.deploy(cfg, name, kind, key, plan, force || name === stack);
+    await rollout.deployStack(cfg, name, kind, key, plan, force || name === stack);
   }
   await companionLists(cfg, plan);
   for (const a of existing) await adopt(a, plan);

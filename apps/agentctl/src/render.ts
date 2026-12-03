@@ -1,5 +1,5 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}; pure functions.
-import { serverArgs, VALKEY_IMAGE } from '@agentlab/queue';
+import { serverArgs } from '@agentlab/queue';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
@@ -15,17 +15,11 @@ import {
 } from './config.ts';
 import type { StackKind } from './coolify.ts';
 import * as images from './images.ts';
+import * as pins from './pins.ts';
 import { dump, type Doc } from './yaml.ts';
 
-export const TRAEFIK = 'traefik:v3.3.4';
-export const CLOUDFLARED = 'cloudflare/cloudflared:2026.10.1';
+// Third-party images (Traefik, cloudflared, File Browser, Bark, GOWA, Valkey, Tinyauth) come from versions.json (pins.ts).
 export const PORTS = { t3: 3773, accounts: 8790, browser: 6080, terminal: 7681 } as const;
-export const FILEBROWSER = 'gtstef/filebrowser:2.0.2-stable';
-export const BARK = 'finab/bark-server:v2.3.9';
-// GOWA, the WhatsApp bridge a companion on WhatsApp runs beside it (go-whatsapp-web-multidevice), pinned by digest
-export const GOWA =
-  'ghcr.io/aldinokemal/go-whatsapp-web-multidevice:v9.11.0' +
-  '@sha256:b895cf042eddee80d819a3245fcdde09ae71e57fc5ab074c6cd81504c4d64e44';
 export const GOWA_UID = 1000; // its storage volume's owner; the image's entrypoint (chown, then su-exec) is skipped
 export const GOWA_NETWORK = 'whatsapp'; // the companion stack's own network: only the companion and its bridge
 export const GOWA_EVENTS =
@@ -112,7 +106,7 @@ export function queueDir(cfg: Cluster, name: string): string {
 // The queue service of a stack: Valkey as `uid`, with no network, its folder at /queue.
 export function queue(cfg: Cluster, name: string, uid: number): Doc {
   return {
-    image: VALKEY_IMAGE,
+    image: pins.image(cfg, 'valkey'),
     restart: 'unless-stopped',
     user: `${uid}:${uid}`,
     network_mode: 'none',
@@ -215,7 +209,7 @@ export function edgeService(cfg: Cluster): Doc {
     volumes.push(`${data}/edge-acme:/acme`, `${cfg.cloudflare.acme_token_file}:${ACME_TOKEN}:ro`);
   }
   const out: Doc = {
-    image: TRAEFIK,
+    image: pins.image(cfg, 'traefik'),
     restart: 'unless-stopped',
     command,
     ports,
@@ -232,7 +226,7 @@ export function edgeService(cfg: Cluster): Doc {
 // The tunnel container for private names; its token comes from a file, never the compose text.
 export function cloudflaredService(cfg: Cluster): Doc {
   return {
-    image: CLOUDFLARED,
+    image: pins.image(cfg, 'cloudflared'),
     restart: 'unless-stopped',
     command: [
       'tunnel',
@@ -276,7 +270,7 @@ export function tinyauthWhitelist(cfg: Cluster): string {
 export function tinyauthService(cfg: Cluster): Doc {
   const t = cfg.tinyauth;
   return {
-    image: t.image,
+    image: t.image || pins.image(cfg, 'tinyauth'),
     restart: 'unless-stopped',
     environment: {
       APP_URL: `https://${t.domain}`,
@@ -527,7 +521,7 @@ export function filesData(cfg: Cluster, a: AgentCfg): string {
 // The agent's File Browser at /_agentlab/files/; no login of its own, the gate already authorized.
 export function files(cfg: Cluster, a: AgentCfg): Doc {
   const svc: Doc = {
-    image: FILEBROWSER,
+    image: pins.image(cfg, 'filebrowser'),
     restart: 'unless-stopped',
     user: '1000:1000',
     environment: { FILEBROWSER_CONFIG: '/home/filebrowser/data/config.yaml', TZ: cfg.timezone },
@@ -568,7 +562,7 @@ export function bark(cfg: Cluster): Doc {
   const priv = Boolean(cfg.bark.hostname);
   const portText = priv ? `127.0.0.1:${cfg.bark.port}` : String(cfg.bark.port);
   const svc: Doc = {
-    image: BARK,
+    image: pins.image(cfg, 'bark'),
     restart: 'unless-stopped',
     ports: [`${portText}:8080`],
     volumes: [`${cfg.data}/bark:/data`, '/etc/ssl/certs:/etc/ssl/certs:ro'],
@@ -610,7 +604,7 @@ export function whatsappSecret(cfg: Cluster, comp: CompanionCfg): string {
 // The companion's WhatsApp bridge: on the stack's own network only, so nothing but the companion can call it.
 export function whatsapp(cfg: Cluster, comp: CompanionCfg): Doc {
   return {
-    image: GOWA,
+    image: pins.image(cfg, 'gowa'),
     restart: 'on-failure',
     user: `${GOWA_UID}:${GOWA_UID}`,
     entrypoint: ['/app/whatsapp'],

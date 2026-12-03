@@ -6,6 +6,7 @@ import * as apply from '../src/apply.ts';
 import * as cloudflare from '../src/cloudflare.ts';
 import * as config from '../src/config.ts';
 import * as coolify from '../src/coolify.ts';
+import * as pins from '../src/pins.ts';
 import * as render from '../src/render.ts';
 import * as tomledit from '../src/tomledit.ts';
 import * as deploy from '../src/deploy.ts';
@@ -124,7 +125,7 @@ describe('Rendering', () => {
 
   test('the file manager sidecar', () => {
     const files = rec(at(agentDoc(cfg, 0), 'services', 'files'));
-    expect(files['image']).toBe(render.FILEBROWSER);
+    expect(files['image']).toBe(pins.versions().images.filebrowser);
     expect(files['user']).toBe('1000:1000');
     expect(Object.keys(rec(files['networks']))).toEqual(['agentlab-sara']);
     expect(strings(files['volumes'])).toContain('/srv/agentlab/agents/sara/home:/home-agent:ro');
@@ -170,7 +171,7 @@ google_client_secret_file = "/s/secret"
     );
     expect(at(e, 'http', 'routers', 'in-agent', 'tls')).toEqual({ certResolver: 'le' });
     const core = render.core(c).services;
-    expect(String(at(core, 'tinyauth', 'image'))).toContain('v5.1.3');
+    expect(String(at(core, 'tinyauth', 'image'))).toBe(pins.versions().images.tinyauth);
     expect(String(at(core, 'tinyauth', 'environment', 'OAUTH_WHITELIST'))).toContain('boss@example.com');
     expect(strings(at(core, 'edge', 'ports'))).toContain('80:80');
     c.auth.allow_domains = ['example.com'];
@@ -368,8 +369,8 @@ google_client_secret_file = "/s/secret"
     expect(at(doc, 'networks', 'whatsapp')).toEqual({}); // the stack's own, not external
     expect(bridge).not.toHaveProperty('ports');
     expect(bridge).not.toHaveProperty('labels');
-    expect(bridge['image']).toBe(render.GOWA);
-    expect(render.GOWA).toMatch(/:v9\.11\.0@sha256:[0-9a-f]{64}$/);
+    expect(bridge['image']).toBe(pins.versions().images.gowa);
+    expect(pins.versions().images.gowa).toMatch(/:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);
     expect([bridge['user'], bridge['entrypoint'], bridge['command']]).toEqual([
       '1000:1000',
       ['/app/whatsapp'],

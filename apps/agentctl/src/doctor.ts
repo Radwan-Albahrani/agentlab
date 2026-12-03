@@ -15,6 +15,7 @@ import * as health from './health.ts';
 import { Checks, type Check } from './health.ts';
 import * as hostagent from './hostagent.ts';
 import * as lock from './lock.ts';
+import * as pins from './pins.ts';
 import * as preflight from './preflight.ts';
 import * as queues from './queues.ts';
 import * as render from './render.ts';
@@ -637,10 +638,11 @@ async function tinyauth(cfg: Cluster, c: Checks): Promise<void> {
         'secret set tinyauth-google-id and agentctl secret set tinyauth-google-secret',
     );
   }
+  const image = t.image || pins.image(cfg, 'tinyauth');
   c.add(
     'tinyauth-version',
-    tinyauthFixed(t.image),
-    `tinyauth image ${t.image}`,
+    tinyauthFixed(image),
+    `tinyauth image ${image}`,
     `use ${config.TINYAUTH_IMAGE} or newer (fixes CVE-2026-77560 and GHSA-r27r-rr9v-vv37)`,
     'warning',
   );
@@ -805,8 +807,9 @@ export function dependencies(cfg: Cluster, c: Checks, now: number = Date.now()):
     c.add(
       `dependency-${h.name}`,
       false,
-      `${deps.shortName(h.name)} ${h.version} held back for ${days} days: it fails ${h.check}`,
-      'see the deps-upgrade job on the hub (Services) for the failing check; it is tried again with a newer version',
+      `${deps.shortName(h.name)} ${deps.shortVersion(h.version)} held back for ${days} days: it fails ${h.check}`,
+      'see the deps-upgrade job (or, for a rollback, agentctl update) on the hub for the failing check; it is tried ' +
+        'again with a newer version',
       days >= deps.HELD_WARN_DAYS ? 'warning' : 'info',
     );
   }

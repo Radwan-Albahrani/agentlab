@@ -1,5 +1,6 @@
-// The daily `deps-upgrade` job: our dependencies, Bun and Valkey's image moved to their newest versions past the grace
-// period, in a scratch copy of the current release; the checks run there in a sandboxed unit, and only what passes is
+// The daily `deps-upgrade` job: our dependencies, Bun and the third-party pins in versions.json (the stacks' images,
+// the agent image's base and tools) moved to their newest versions past the grace period, in a scratch copy of the
+// current release; the checks run there in a sandboxed unit, and only what passes is
 // kept, as the accepted overlay the next `agentctl update` builds a release from. When the whole set fails, each upgrade
 // is tried alone on top of the ones that passed, so one bad package holds back only itself (held.json, with the check
 // that failed and its last lines; tried again once a newer version appears).
@@ -9,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { writeJsonAtomic } from '@agentlab/files';
 import { replaceFile } from '@agentlab/files/safe';
 import type { Host } from '../context.ts';
-import { bunCandidate, npmCandidate, valkeyCandidate, type Sources } from './sources.ts';
+import { buildCandidate, bunCandidate, imageCandidate, npmCandidate, type Sources } from './sources.ts';
 
 export interface DepsEnv {
   release: string; // the current release folder: where every run starts
@@ -19,7 +20,7 @@ export interface DepsEnv {
 }
 
 export interface Candidate {
-  kind: 'npm' | 'bun' | 'valkey';
+  kind: 'npm' | 'bun' | 'image' | 'build';
   name: string;
   from: string;
   to: string;
@@ -36,7 +37,12 @@ type Outcome = { ok: true } | { ok: false; check: string; log: string };
 
 const key = (c: Candidate): string => `${c.kind}:${c.name}`;
 const tail = (text: string): string => text.trim().split('\n').slice(-30).join('\n');
-const VALKEY_LINE = /^export const VALKEY_IMAGE = '(.*)';$/m;
+
+// versions.json: {images: {name: image reference}, builds: {name: version}}.
+export interface Versions {
+  images: Record<string, string>;
+  builds: Record<string, string>;
+}
 
 // The workspace's manifests, relative to its root.
 export function manifests(root: string): string[] {
@@ -77,10 +83,11 @@ export function pinned(root: string): Map<string, string> {
   return out;
 }
 
-export function valkeyOf(root: string): string {
-  if (existsSync(join(root, 'valkey-image'))) return readFileSync(join(root, 'valkey-image'), 'utf8').trim();
-  const server = readFileSync(join(root, 'packages', 'queue', 'src', 'server.ts'), 'utf8');
-  return VALKEY_LINE.exec(server)?.[1] ?? '';
+export function versionsOf(root: string): Versions {
+  const path = join(root, 'versions.json');
+  if (!existsSync(path)) return { images: {}, builds: {} };
+  const got = JSON.parse(readFileSync(path, 'utf8')) as Partial<Versions>;
+  return { images: got.images ?? {}, builds: got.builds ?? {} };
 }
 
 export function bunVersionOf(root: string): string {
@@ -108,12 +115,20 @@ export async function candidates(host: Host, env: DepsEnv, held: Record<string, 
   } catch (error) {
     host.log.warn(`deps: bun: ${String(error)}`);
   }
-  try {
-    const from = valkeyOf(env.release);
-    const to = from ? await valkeyCandidate(env.sources, from) : undefined;
-    if (to) offer({ kind: 'valkey', name: 'valkey', from, to });
-  } catch (error) {
-    host.log.warn(`deps: valkey: ${String(error)}`);
+  const pins = versionsOf(env.release);
+  const lookups: [Candidate['kind'], Record<string, string>, typeof imageCandidate][] = [
+    ['image', pins.images, imageCandidate],
+    ['build', pins.builds, buildCandidate],
+  ];
+  for (const [kind, table, find] of lookups) {
+    for (const [name, from] of Object.entries(table)) {
+      try {
+        const to = await find(env.sources, name, from);
+        if (to) offer({ kind, name, from, to });
+      } catch (error) {
+        host.log.warn(`deps: ${name}: ${String(error)}`);
+      }
+    }
   }
   return out;
 }
@@ -141,10 +156,16 @@ export function prepare(env: DepsEnv, set: readonly Candidate[]): string {
     }
     if (changed) writeFileSync(path, `${JSON.stringify(m, null, 2)}\n`);
   }
+  const pins = versionsOf(scratch);
+  let pinsChanged = false;
   for (const c of set) {
     if (c.kind === 'bun') writeFileSync(join(scratch, '.bun-version'), `${c.to}\n`);
-    if (c.kind === 'valkey') writeFileSync(join(scratch, 'valkey-image'), `${c.to}\n`);
+    if (c.kind === 'image' || c.kind === 'build') {
+      (c.kind === 'image' ? pins.images : pins.builds)[c.name] = c.to;
+      pinsChanged = true;
+    }
   }
+  if (pinsChanged) writeFileSync(join(scratch, 'versions.json'), `${JSON.stringify(pins, null, 2)}\n`);
   return scratch;
 }
 
@@ -266,7 +287,7 @@ export function accept(env: DepsEnv, scratch: string, set: readonly Candidate[])
     ...manifests(scratch),
     'bun.lock',
     '.bun-version',
-    ...(existsSync(join(scratch, 'valkey-image')) ? ['valkey-image'] : []),
+    ...(existsSync(join(scratch, 'versions.json')) ? ['versions.json'] : []),
   ];
   for (const rel of files) {
     mkdirSync(dirname(join(next, rel)), { recursive: true });
@@ -281,7 +302,8 @@ export function accept(env: DepsEnv, scratch: string, set: readonly Candidate[])
     baseLock,
     npm: Object.fromEntries(set.filter((c) => c.kind === 'npm').map((c) => [c.name, c.to])),
     bun: set.find((c) => c.kind === 'bun')?.to ?? null,
-    valkey: set.find((c) => c.kind === 'valkey')?.to ?? null,
+    images: Object.fromEntries(set.filter((c) => c.kind === 'image').map((c) => [c.name, c.to])),
+    builds: Object.fromEntries(set.filter((c) => c.kind === 'build').map((c) => [c.name, c.to])),
   });
   const current = join(env.dir, 'overlay');
   const previous = join(env.dir, 'overlay.prev');

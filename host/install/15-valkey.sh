@@ -4,9 +4,8 @@
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 dest=/opt/agentlab/valkey
-version=$(sed -n "s/^export const VALKEY_IMAGE = 'valkey\/valkey:\([0-9.]*\)-.*';$/\1/p" \
-  "${AGENTLAB_REPO}/packages/queue/src/server.ts")
-[ -n "${version}" ] || { echo "no Valkey version in packages/queue/src/server.ts"; exit 1; }
+version=$("${AGENTLAB_REPO}/image/build-args" valkey)
+[ -n "${version}" ] || { echo "no Valkey version in versions.json"; exit 1; }
 if [ "$(cat "${dest}/VERSION" 2>/dev/null)" = "${version}" ] && [ -x "${dest}/valkey-server" ]; then
   ok "Valkey ${version}"
   exit 0

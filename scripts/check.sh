@@ -12,7 +12,7 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SHELLCHECK=koalaman/shellcheck-alpine:v0.10.0
 BUN_IMAGE=oven/bun:$(cat "$REPO/.bun-version")  # the floor every target runs; the dependency job moves it
-VALKEY_IMAGE=$(sed -n "s/^export const VALKEY_IMAGE = '\(.*\)';$/\1/p" "$REPO/packages/queue/src/server.ts")
+VALKEY_IMAGE=$(sed -n 's/^ *"valkey": *"\([^"]*\)",\{0,1\}$/\1/p' "$REPO/versions.json")
 
 shell_scripts() {  # every shell script: a sh or bash shebang, or a `# shellcheck shell=` line (files that are sourced)
   local f

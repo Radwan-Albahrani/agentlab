@@ -78,7 +78,7 @@ export class ConfigProblems extends Error {}
 
 export const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-export const TINYAUTH_IMAGE = 'ghcr.io/tinyauthapp/tinyauth:v5.1.3'; // >= 5.1.3 for CVE-2026-77560 and GHSA-r27r-rr9v-vv37
+export const TINYAUTH_IMAGE = 'ghcr.io/tinyauthapp/tinyauth:v5.1.3'; // the oldest safe: CVE-2026-77560, GHSA-r27r-rr9v-vv37
 export const COLORS = ['green', 'pink', 'violet', 'amber', 'sky', 'red', 'teal', 'indigo'] as const; // hub/web hues.ts
 export const PUBLISHABLE = ['t3', 'accounts', 'browser', 'terminal', 'files'] as const;
 export const PRIVATE = [
@@ -154,7 +154,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     domain: '',
     google_client_id_file: '',
     google_client_secret_file: '',
-    image: TINYAUTH_IMAGE,
+    image: '', // '' runs agentlab's pin (versions.json), which the dependency upgrade keeps current
   },
   defaults: { memory: '12g', cpus: 4 },
   storage: {

@@ -7,12 +7,15 @@ import type { AgentCfg, Cluster } from './config.ts';
 import type * as convert from './convert.ts';
 import type { StackKind } from './coolify.ts';
 import * as deploy from './deploy.ts';
+import * as health from './health.ts';
 import * as images from './images.ts';
 import * as install from './install.ts';
 import * as lock from './lock.ts';
+import * as pins from './pins.ts';
 import { machine, moveTo, stateOf } from './machine.ts';
 import * as privileges from './privileges.ts';
 import * as render from './render.ts';
+import * as rollout from './rollout.ts';
 import type * as template from './template.ts';
 import {
   CHECKOUT,
@@ -150,7 +153,7 @@ export async function resume(
   plan: Plan,
 ): Promise<string[]> {
   const running = [...new Set(inflight(cfg, agent).map(([, thread]) => thread))].sort();
-  await deploy.deploy(cfg, `agentlab-agent-${agent.id}`, kind, key, plan, true);
+  await rollout.deployStack(cfg, `agentlab-agent-${agent.id}`, kind, key, plan, true);
   return running;
 }
 
@@ -194,7 +197,7 @@ export async function waitForAgents(
       if (!deploy.agentBusy(cfg, a)) {
         say(`  ${a.id} is idle: updating it`);
         const [kind, key] = kindOf(a);
-        await deploy.deploy(cfg, `agentlab-agent-${a.id}`, kind, key, plan, true);
+        await rollout.deployStack(cfg, `agentlab-agent-${a.id}`, kind, key, plan, true);
         step.set(a.id, moveTo(STEP, step.get(a.id), 'updated'));
         went.push(a.id);
       }
@@ -261,11 +264,21 @@ export async function runUpdate(cfg: Cluster, configPath: string, opts: UpdateOp
     frm = process.env['AGENTLAB_UPDATE_FROM'] || head();
     const plan = new Plan(false);
     await install.basePackages(plan); // first: a failing image build leaves apply out
-    if (images.local(cfg)) await images.build(cfg, plan, undefined, true);
+    pins.pruneRolledBack(cfg);
+    const previous = images.keepPrevious(cfg); // the agent image a rollback goes back to
+    if (images.local(cfg)) await rollout.build(cfg, plan, previous);
     else await images.pull(cfg, plan);
-    applied = await apply.apply(cfg, configPath);
-    const [waitHours, onBusy]: [number, OnBusy] = opts.resumeNow ? [0, 'resume'] : [u.wait_hours, u.on_busy];
-    waited = await waitForAgents(cfg, plan, waitHours, onBusy);
+    try {
+      applied = await apply.apply(cfg, configPath);
+      const [waitHours, onBusy]: [number, OnBusy] = opts.resumeNow ? [0, 'resume'] : [u.wait_hours, u.on_busy];
+      waited = await waitForAgents(cfg, plan, waitHours, onBusy);
+      if (waited.updated.length) await health.waitReady(cfg);
+    } catch (error) {
+      if (!(error instanceof Failed) || !previous || !rollout.agentImageChanged(cfg)) throw error;
+      const held = await rollout.rollBackAgentImage(cfg, plan, previous, error.message);
+      const what = held.length ? `, holding ${held.join(', ')}` : '';
+      throw new Failed(`${error.message}; rolled the agent image back to the one before${what}`);
+    }
   } catch (error) {
     if (error instanceof Failed) {
       record(cfg, { scheduled, result: 'failed', error: error.message, commit: safeHead() });

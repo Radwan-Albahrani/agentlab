@@ -72,6 +72,7 @@ export interface Paths {
   codeMode: string;
   throttleStatus: string;
   t3Update: string;
+  tools: string; // the tools updater's state: versions, and the releases it held back
   ghWired: string;
   flash: string;
 }
@@ -111,6 +112,7 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
     codeMode: join(config, 'code-mode'),
     throttleStatus: join(home, '.local', 'state', 'agent-throttle', 'status.json'),
     t3Update: join(config, 't3-update.json'),
+    tools: join(config, 'tools.json'),
     ghWired: '/tmp/gh-post-done',
     flash: '/tmp/accounts-flash',
   };

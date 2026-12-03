@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { FEEDS } from '@agentlab/releases';
 import { setRuns, t3Db } from './db/t3-fixture.ts';
 import {
   alignPool,
@@ -61,6 +62,18 @@ test('restarts T3 when a newer one is installed and nothing runs', async () => {
   expect(r.restarted).toEqual([[...SUPERVISOR, 'restart', 't3']]);
 });
 
+test('a T3 that does not answer after its restart goes back to the version before, which is held', async () => {
+  const r = new Runner();
+  const down: Exec = (cmd) => (cmd[0] === 'curl' ? Promise.resolve({ code: 7, stdout: '' }) : r.run(cmd));
+  const state = join(dir, 'tools.json');
+  const db = runsDb('completed');
+  expect(await alignT3(down, PS_015, db, waiting, state, () => Promise.resolve())).toBe('restarted');
+  expect(r.calls.some((c) => c.at(-1)?.endsWith('install_t3 0.1.5'))).toBe(true);
+  expect(r.restarted).toHaveLength(2);
+  const held = JSON.parse(readFileSync(state, 'utf8')) as { held: Record<string, unknown> };
+  expect(held.held['t3']).toMatchObject({ version: '0.1.6', previous: '0.1.5', check: 'server' });
+});
+
 test('never restarts mid-turn', async () => {
   const r = new Runner();
   expect(await alignT3(r.run, PS_015, runsDb('completed', 'running'), waiting)).toBe('busy');
@@ -118,8 +131,8 @@ test('installs only when due and never when off', async () => {
   const stamp = join(dir, 'stamp');
   expect(due(SIX, Date.now() / 1000, stamp)).toBe(true);
   const r = new Runner();
-  await updateTools(r.run, stamp);
-  expect(r.calls[0]?.at(-1)).toContain('update_tools');
+  await updateTools(r.run, stamp, FEEDS, [], join(dir, 'tools.json'));
+  expect(r.calls[0]?.at(-1)).toContain('tidy_tools');
   expect(r.calls[0]?.slice(0, 2)).toEqual(['nice', '-n']);
   expect(due(SIX, Date.now() / 1000, stamp)).toBe(false);
   expect(due(SIX, Date.now() / 1000 + 6 * 3600 + 1, stamp)).toBe(true);

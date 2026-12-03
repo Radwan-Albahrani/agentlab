@@ -1,8 +1,8 @@
 // The agentlab images: built locally (agentlab/<name>:latest, never pulled) or pulled from the [images] registry. Every
 // image builds with the repo root as its context, on the Bun the release names (.bun-version).
-import { VALKEY_IMAGE } from '@agentlab/queue';
 import { join } from 'node:path';
 import type { Cluster } from './config.ts';
+import * as pins from './pins.ts';
 import { Failed, isDir, isFile, readText, REPO, run, say, type Plan } from './util.ts';
 
 export const IMAGE_NAMES = ['agent', 'gate', 'hub', 'companion', 'docket'] as const;
@@ -39,13 +39,49 @@ export function bunVersion(): string {
 }
 
 // The Valkey version the stacks' image names (the dependency upgrade moves it); the agent image builds the same one.
-export function valkeyVersion(): string {
-  return /:(\d+\.\d+\.\d+)/.exec(VALKEY_IMAGE)?.[1] ?? '';
+export function valkeyVersion(cfg: Cluster): string {
+  return /:(\d+\.\d+\.\d+)/.exec(pins.image(cfg, 'valkey'))?.[1] ?? '';
+}
+
+// The ISO week (2026-W49): the agent image's system packages (gh, Chrome, Docker, Debian's fixes) are fetched afresh
+// once a week, since Docker's layer cache would otherwise keep the first build's forever.
+export function refreshWeek(at = new Date()): string {
+  const d = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const year = d.getUTCFullYear();
+  const week = Math.ceil(((d.getTime() - Date.UTC(year, 0, 1)) / 86_400_000 + 1) / 7);
+  return `${year}-W${String(week).padStart(2, '0')}`;
+}
+
+export const PREVIOUS_AGENT = 'agentlab/agent:previous';
+export const BUILDS_LABEL = 'agentlab.builds';
+
+// The build pins an image was built from (its label), or null for an image without them.
+export function builtFrom(image: string): Record<string, string> | null {
+  const [rc, out] = run(['docker', 'image', 'inspect', '-f', `{{index .Config.Labels "${BUILDS_LABEL}"}}`, image], {
+    check: false,
+  });
+  if (rc !== 0) return null;
+  try {
+    const got = JSON.parse(out.trim()) as unknown;
+    return typeof got === 'object' && got !== null ? (got as Record<string, string>) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Keep the agent image about to be replaced as agentlab/agent:previous (a rollback re-tags it); its build pins.
+export function keepPrevious(cfg: Cluster): Record<string, string> | null {
+  const current = ref(cfg, 'agent');
+  if (!local(cfg) || !present(current)) return null;
+  run(['docker', 'tag', current, PREVIOUS_AGENT]);
+  return builtFrom(PREVIOUS_AGENT) ?? {};
 }
 
 // agentlab/valkey:<version>: Valkey built from source, static (host/valkey/Dockerfile); the agent image copies it.
-export async function buildValkey(plan: Plan): Promise<string> {
-  const version = valkeyVersion();
+export async function buildValkey(cfg: Cluster, plan: Plan): Promise<string> {
+  const version = valkeyVersion(cfg);
   const image = `agentlab/valkey:${version}`;
   if (present(image)) return image;
   await plan.do(`build ${image} from host/valkey/Dockerfile`, [
@@ -78,7 +114,17 @@ export async function build(cfg: Cluster, plan: Plan, names?: ImageName[], force
     const dockerfile = join(REPO, DOCKERFILES[name]);
     if (!isFile(dockerfile)) throw new Failed(`${dockerfile} missing: cannot build ${image}`);
     const args = ['--build-arg', `BUN_VERSION=${bunVersion()}`];
-    if (name === 'agent') args.push('--build-arg', `VALKEY_IMAGE=${await buildValkey(plan)}`);
+    if (name === 'agent') {
+      const b = pins.builds(cfg);
+      args.push(
+        '--build-arg',
+        `VALKEY_IMAGE=${await buildValkey(cfg, plan)}`,
+        '--build-arg',
+        `REFRESH=${refreshWeek()}`,
+      );
+      for (const [k, v] of Object.entries(pins.buildArgs(b))) args.push('--build-arg', `${k}=${v}`);
+      args.push('--label', `${BUILDS_LABEL}=${JSON.stringify(b)}`);
+    }
     if (name === 'companion') await companionTemplate(plan);
     await plan.do(`build ${image} from ${DOCKERFILES[name]}`, [
       'docker',

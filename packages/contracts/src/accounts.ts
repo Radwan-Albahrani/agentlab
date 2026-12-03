@@ -114,6 +114,12 @@ export const Summary = z.object({
   }),
   browserUp: z.boolean(),
   t3Update: z.object({ installed: z.string(), running: z.string(), since: z.number() }).nullable(),
+  // its CLIs' updates that failed their check and were rolled back (default: an agent on an image from before them)
+  toolsHeld: z
+    .array(
+      z.object({ label: z.string(), version: z.string(), previous: z.string(), check: z.string(), at: z.number() }),
+    )
+    .default([]),
 });
 export type Summary = z.infer<typeof Summary>;
 

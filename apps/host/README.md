@@ -45,13 +45,17 @@ twice a day (and at once when a disk passes 90 %), `backup` at `backups.time`,
 `update` at `updates.time` when `updates.agentlab` is `daily`, `deps-upgrade` daily. The hub lists them, runs one now,
 and retries or dismisses failed jobs through the jobs API on the same socket.
 
-`deps-upgrade` (`src/deps/`): every pinned npm package, Bun and Valkey's image moved to the newest version published
-at least 7 days ago (Drizzle on its rc/beta line), in a scratch copy of the current release; install with network, then
+`deps-upgrade` (`src/deps/`): every pinned npm package, Bun and the third-party pins in `versions.json` (the stacks'
+images by their project's GitHub releases, each new tag checked in its registry; the agent image's Node base, git, ttyd
+and pctx) moved to the newest version published at least 7 days ago (Drizzle on its rc/beta line;
+`@agentlab/releases`), in a scratch copy of the current release; install with network, then
 `bun run verify`, `bun test` and hub/web's vitest in a sandboxed unit (no network, a dynamic user, read-only system).
 What passes becomes `<data>/state/deps/overlay/` (the one before kept as `overlay.prev`); when the whole set fails, each
 upgrade is tried alone on the passing set and the ones that fail are held in `held.json` with the check and its last
 lines, tried again once a newer version appears. A new Bun is downloaded from its GitHub release, the checksum list's
-signature checked with `cli/bun-release-key.asc` from the release. `status.json` is what `agentctl status` reports.
+signature checked with `cli/bun-release-key.asc` from the release. `status.json` is what `agentctl status` reports;
+`held.json` and agentctl's `rolled-back.json` (updates that broke a service once deployed) are what the host API's
+`held` call gives the hub.
 
 ## Files
 

@@ -77,9 +77,10 @@ jobs:
           bun="oven/bun:$(cat .bun-version)"
           case "${{ matrix.image }}" in
             image)  # the agent image takes the Valkey built from host/valkey, as agentctl builds it
-              valkey=$(sed -n "s/^export const VALKEY_IMAGE = 'valkey\/valkey:\([0-9.]*\).*/\1/p" packages/queue/src/server.ts)
+              valkey=$(image/build-args valkey)
               docker build -q -t "agentlab/valkey:$valkey" --build-arg "VALKEY_VERSION=$valkey" host/valkey
-              docker build -t agentlab/agent:ci --build-arg "VALKEY_IMAGE=agentlab/valkey:$valkey" -f image/Dockerfile . ;;
+              mapfile -t args < <(image/build-args)
+              docker build -t agentlab/agent:ci "${args[@]}" -f image/Dockerfile . ;;
             apps/companion)  # from the companion template as a release builds it (dist/companion-template)
               docker run --rm -v "$PWD:/repo" -w /repo "$bun" sh -c \
                 'bun install --frozen-lockfile --silent && bun apps/agentctl/src/prebuild.ts'

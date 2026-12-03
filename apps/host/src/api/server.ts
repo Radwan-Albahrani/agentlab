@@ -1,8 +1,9 @@
 // The host API for the hub: contracts/host.ts and the jobs API of the host's queues, on a unix socket only the hub's
 // group may open. Nothing here takes a command line or a path; every name is checked against what the host knows.
-import { chmodSync, chownSync, existsSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, chownSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { Containers, host as calls, Usage } from '@agentlab/contracts/host';
+import { Containers, host as calls, Usage, type HeldUpdate } from '@agentlab/contracts/host';
+import { Holds } from '@agentlab/releases';
 import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
 import { serveJobs } from '@agentlab/queue/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -19,6 +20,28 @@ const EMPTY_USAGE: Usage = { at: 0, disks: {}, people: {}, units: {}, pool: null
 function containers(host: Host): Containers {
   const parsed = Containers.safeParse(host.store.load('containers.json'));
   return parsed.success ? parsed.data : { at: 0, items: [], stacks: [] };
+}
+
+// held.json (the dependency job's) and rolled-back.json (agentctl update's), newest first.
+export function heldUpdates(dir: string): HeldUpdate[] {
+  const out: HeldUpdate[] = [];
+  for (const [file, rolledBack] of [
+    ['held.json', false],
+    ['rolled-back.json', true],
+  ] as const) {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+    } catch {
+      continue;
+    }
+    const parsed = Holds.safeParse(raw);
+    if (!parsed.success) continue;
+    for (const [name, h] of Object.entries(parsed.data)) {
+      out.push({ name, version: h.version, check: h.check, at: h.at, rolledBack });
+    }
+  }
+  return out.sort((a, b) => b.at - a.at);
 }
 
 // A container of one of our stacks (or an extra stack the hub was given); Coolify's own only for its logs.
@@ -44,6 +67,10 @@ export function app(host: Host, queues: Queues): FastifyInstance {
     await Promise.resolve();
     const parsed = Usage.safeParse(host.store.load('usage.json'));
     return parsed.success ? parsed.data : EMPTY_USAGE;
+  });
+  serve(server, calls.held, async () => {
+    await Promise.resolve();
+    return { held: heldUpdates(join(host.paths.state, 'deps')) };
   });
   serve(server, calls.events, async (input) => {
     await Promise.resolve();
