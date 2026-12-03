@@ -15,6 +15,8 @@ const pulse = stylex.keyframes({ '50%': { opacity: 0.45 } });
 const styles = stylex.create({
   head: { display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: space.xl, flexWrap: 'wrap' },
   headMain: { display: 'flex', alignItems: 'center', gap: space.xl, minWidth: 0 },
+  // one round button at the end: the lede wraps rather than the button
+  headMainBeside: { flexGrow: 1, flexBasis: 0 },
   headIcon: {
     width: 44,
     height: 44,
@@ -191,16 +193,18 @@ export function PageHead({
   right,
   eyebrow,
   icon,
+  beside,
 }: {
   title: ReactNode;
   sub?: ReactNode;
   right?: ReactNode;
   eyebrow?: ReactNode;
   icon?: string;
+  beside?: boolean; // `right` stays beside the title, never wrapped under it
 }) {
   return (
     <header {...stylex.props(styles.head)}>
-      <div {...stylex.props(styles.headMain)}>
+      <div {...stylex.props(styles.headMain, beside && styles.headMainBeside)}>
         {icon && (
           <span {...stylex.props(styles.headIcon)}>
             <Icon name={icon} size={22} />

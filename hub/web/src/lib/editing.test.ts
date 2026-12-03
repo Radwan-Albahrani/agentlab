@@ -1,4 +1,4 @@
-import { continueList, indent, link, taskIndexAt, toggleList, toggleTask, wrap } from './editing';
+import { code, continueList, indent, link, mentionAt, taskIndexAt, toggleList, toggleQuote, toggleTask, wrap } from './editing';
 
 // a caret written as | in the text
 const at = (s: string) => ({ value: s.replace('|', ''), start: s.indexOf('|'), end: s.indexOf('|') });
@@ -40,6 +40,17 @@ describe('editing', () => {
     expect(indent('- a', 3, 3, false)).toEqual({ value: '  - a', start: 5, end: 5 });
     expect(indent('  - a', 5, 5, true)).toEqual({ value: '- a', start: 3, end: 3 });
     expect(indent('plain', 2, 2, false)).toBeNull();
+  });
+
+  it('quotes lines and back, code spans and blocks, and starts a mention at the caret', () => {
+    expect(shown(toggleQuote('a\nb', 0, 3))).toBe('> a\n> b|');
+    expect(toggleQuote('> a\n> b', 0, 7).value).toBe('a\nb');
+    expect(shown(code('ab', 1, 1))).toBe('a`|`b');
+    expect(code('run it', 4, 6).value).toBe('run `it`');
+    expect(code('a\nb', 0, 3)).toEqual({ value: '```\na\nb\n```', start: 4, end: 7 });
+    expect(shown(mentionAt('hi', 2, 2))).toBe('hi @|');
+    expect(shown(mentionAt('hi ', 3, 3))).toBe('hi @|');
+    expect(shown(mentionAt('', 0, 0))).toBe('@|');
   });
 
   it('ticks the nth task box, found from where its line starts', () => {

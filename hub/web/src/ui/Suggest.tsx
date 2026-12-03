@@ -125,8 +125,10 @@ export function caretPoint(area: HTMLTextAreaElement, index: number): { top: num
   document.body.append(copy);
   const line = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.4;
   const top = mark.offsetTop - area.scrollTop;
-  // near the foot of the screen (a composer) the list opens above the line
-  const above = area.getBoundingClientRect().top + top + 260 > window.innerHeight;
+  // near the foot of what is in sight (a composer, the keyboard's top) the list opens above the line
+  const v = window.visualViewport;
+  const foot = v ? v.offsetTop + v.height : window.innerHeight;
+  const above = area.getBoundingClientRect().top + top + 260 > foot;
   const point = {
     top: above ? top - 4 : top + line + 4,
     left: Math.max(0, Math.min(mark.offsetLeft, area.clientWidth - 200)),

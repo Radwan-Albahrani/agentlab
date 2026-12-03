@@ -10,12 +10,18 @@ import {
   MenuTrigger,
 } from 'liquid-glass-ui-sdk';
 import type { ReactNode } from 'react';
-import { Hint } from './Button';
+import { Hint, look } from './Button';
 import { Icon } from './Icon';
 
 const styles = stylex.create({
   area: { display: 'block', minWidth: 0 },
 });
+
+// inline, as the kit's trigger reset and the button's own radius would otherwise decide it by stylesheet order
+const roundLook = (label: string) => {
+  const button = look({ label, iconOnly: true });
+  return { ...button, style: { ...button.style, borderRadius: '50%' } };
+};
 
 export interface MenuEntry {
   label: string;
@@ -65,11 +71,22 @@ export function PickMenu<V extends string>({
 }
 
 /** A row's or page's other actions behind ⋯. */
-export function MoreMenu({ label, entries, icon = 'more' }: { label: string; entries: MenuEntry[]; icon?: string }) {
+export function MoreMenu({
+  label,
+  entries,
+  icon = 'more',
+  round,
+}: {
+  label: string;
+  entries: MenuEntry[];
+  icon?: string;
+  round?: boolean; // a grey circle, as the buttons beside it in a sheet's bar
+}) {
   return (
     <Menu>
       {/* no tooltip: the agent bridge would read it as a second component of the same name */}
-      <MenuTrigger variant="plain" size="sm" aria-label={label}>
+      {/* round: the kit's own look off ('none'), the hub's grey button look on, as a circle */}
+      <MenuTrigger {...(round ? { variant: 'none', ...roundLook(label) } : { variant: 'plain', size: 'sm' })} aria-label={label}>
         <Icon name={icon} size={16} />
       </MenuTrigger>
       <MenuContent align="end">{menuItems(entries)}</MenuContent>

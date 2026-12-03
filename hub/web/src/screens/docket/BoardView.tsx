@@ -10,7 +10,7 @@ import { Sortable, SortHandle } from '../../ui/Sortable';
 import { CardFace, cardMenu, type CardHandlers } from './CardFace';
 import type { IssuePreset } from './CreateIssue';
 import { StatusMark } from './pickers';
-import { QuickAdd, type QuickCard } from './QuickAdd';
+import { QuickAdd } from './QuickAdd';
 
 const styles = stylex.create({
   // the columns side by side; a window too narrow for them scrolls them inside this box, never the page
@@ -70,8 +70,8 @@ export interface BoardProps extends CardHandlers {
   filtered: boolean;
   selected: string[];
   onMove: (id: string, status: string, before: string | null) => unknown;
-  onAdd: (card: QuickCard) => Promise<boolean>;
   onCreate: (preset: IssuePreset) => void;
+  onSwipe?: (id: string) => void; // a row swiped left: its status picker
 }
 
 /** Where an issue in this status is added from a line at its top: the ones not started yet. */
@@ -145,12 +145,9 @@ export function DeskBoard(p: BoardProps) {
                 <ColumnHead s={s} count={lists[s.id]?.length ?? 0} onCreate={p.onCreate} />
                 {quickAdds(s) && (
                   <QuickAdd
-                    status={s.id}
                     label={s.name}
-                    team={p.d.settings.linear_team}
-                    onAdd={p.onAdd}
-                    onMore={(title) => {
-                      p.onCreate({ status: s.id, title });
+                    onAdd={() => {
+                      p.onCreate({ status: s.id });
                     }}
                   />
                 )}
@@ -283,17 +280,6 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
       </div>
       <div ref={area} {...stylex.props(styles.phoneColumn)}>
         {status.means && <p {...stylex.props(styles.phoneMeans)}>{status.means}</p>}
-        {quickAdds(status) && (
-          <QuickAdd
-            status={status.id}
-            label={status.name}
-            team={p.d.settings.linear_team}
-            onAdd={p.onAdd}
-            onMore={(title) => {
-              p.onCreate({ status: status.id, title });
-            }}
-          />
-        )}
         {cards.length === 0 && <p {...stylex.props(styles.empty)}>{emptyText(status, p.filtered)}</p>}
         <Sortable
           label={status.name}

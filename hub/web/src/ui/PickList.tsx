@@ -9,6 +9,7 @@ import {
   CommandList,
 } from '@ui-sdk/react/command';
 import { PopoverTrigger } from '@ui-sdk/react/popover';
+import { Toggle } from '@ui-sdk/react/toggle';
 import { Popover, PopoverContent } from 'liquid-glass-ui-sdk';
 import { useState, type ReactNode } from 'react';
 import { useWide } from '../lib/useMedia';
@@ -35,20 +36,22 @@ const lit = ':is([data-highlighted])';
 
 const styles = stylex.create({
   // the triggers: a chip (a row of properties), a row (a property rail) or bare (a mark on a card)
+  // a capsule, as Linear's property chips: filled grey, no frame
   chip: {
     appearance: 'none',
     display: 'inline-flex',
     alignItems: 'center',
+    flexShrink: 0,
     gap: space.xs,
     minWidth: 0,
     maxWidth: '100%',
     minHeight: { default: 28, [media.coarse]: 36 },
-    paddingInline: space.sm,
-    borderRadius: radius.md,
+    paddingInline: { default: space.sm, [media.coarse]: space.lg },
+    borderRadius: radius.pill,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: { default: colors.line, ':hover': colors.line2 },
-    backgroundColor: { default: 'transparent', ':hover': colors.hover },
+    borderColor: { default: 'transparent', ':hover': colors.line2 },
+    backgroundColor: { default: colors.idleSoft, ':hover': colors.hover },
     color: colors.fg,
     fontFamily: 'inherit',
     fontSize: text.sm,
@@ -58,6 +61,7 @@ const styles = stylex.create({
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: 1,
   },
+  chipOn: { borderColor: { default: colors.accentLine, ':hover': colors.accent }, backgroundColor: colors.accentSoft },
   row: {
     appearance: 'none',
     display: 'flex',
@@ -247,6 +251,15 @@ export function PickList(p: PickListProps) {
         </Sheet>
       )}
     </>
+  );
+}
+
+/** A chip that is a switch (Also in Linear), drawn like the pickers' chips beside it. */
+export function ToggleChip({ on, onToggle, children }: { on: boolean; onToggle: (on: boolean) => void; children: ReactNode }) {
+  return (
+    <Toggle pressed={on} onPressedChange={onToggle} {...stylex.props(styles.chip, on && styles.chipOn)}>
+      {children}
+    </Toggle>
   );
 }
 

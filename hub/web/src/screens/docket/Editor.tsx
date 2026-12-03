@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import {
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -9,10 +10,11 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from 'react';
 import type { Docket } from '../../api/types';
 import { insertMention, matchMentions, mentionables, mentionQuery } from '../../lib/docket';
-import { continueList, indent, isUrl, link, toggleList, wrap, type Edit } from '../../lib/editing';
+import { code, continueList, indent, isUrl, link, mentionAt, toggleList, toggleQuote, wrap, type Edit } from '../../lib/editing';
 import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { TextArea } from '../../ui/inputs';
@@ -55,6 +57,10 @@ const styles = stylex.create({
   },
   short: { minHeight: { default: 64, [media.coarse]: 72 }, maxHeight: 320 },
   doc: { minHeight: 140, maxHeight: '60vh' },
+  // in a sheet that scrolls: as tall as what is written
+  sheet: { minHeight: 96, paddingInline: 0, paddingBlock: space.xs },
+  // a phone's composer over the keyboard: one line that grows a little
+  line: { minHeight: 40, maxHeight: 140, paddingBlock: space.sm },
   preview: { paddingBlock: space.md, paddingInline: space.lg, minHeight: 64, fontSize: text.body, overflowWrap: 'anywhere' },
   empty: { color: colors.faint },
   foot: {
@@ -69,7 +75,23 @@ const styles = stylex.create({
   hint: { flexGrow: 1, minWidth: 0, fontSize: text.xs, color: colors.faint },
 });
 
-type Size = 'short' | 'doc';
+type Size = 'short' | 'doc' | 'sheet' | 'line';
+
+export type Format = 'mention' | 'bullet' | 'task' | 'code' | 'quote' | 'link';
+export interface EditorHandle {
+  format: (kind: Format) => void;
+  focus: () => void;
+}
+
+/** The formatting keys of a FormatBar over an Editor (its `handle.format`). */
+export const FORMAT_KEYS: readonly { value: Format; label: string; icon: string }[] = [
+  { value: 'mention', label: 'Mention', icon: 'at' },
+  { value: 'bullet', label: 'Bulleted list', icon: 'list' },
+  { value: 'task', label: 'Checklist', icon: 'multiple' },
+  { value: 'code', label: 'Code', icon: 'code' },
+  { value: 'quote', label: 'Quote', icon: 'quote' },
+  { value: 'link', label: 'Link', icon: 'link' },
+];
 
 /** Markdown written in a plain text area, Linear's way: Cmd+B bold, Cmd+I italic, Cmd+K a link, Cmd+Shift+7 or 8 a
  * numbered or bulleted list, Tab moves a list item in, Enter goes on with the list, a URL pasted over words links
@@ -89,7 +111,11 @@ export function Editor({
   onCancel,
   onBlur,
   actions,
+  handle,
+  plain,
 }: {
+  handle?: Ref<EditorHandle>; // for keys outside it (a FormatBar)
+  plain?: boolean; // no foot: its keys are a FormatBar's
   d: Docket;
   value: string;
   onChange: (value: string) => void;
@@ -153,6 +179,31 @@ export function Editor({
     pending.current = [e.start, e.end];
     onChange(e.value);
   };
+  const format = (kind: Format) => {
+    const el = area.current;
+    if (!el) return;
+    el.focus();
+    const [s, t] = [el.selectionStart, el.selectionEnd];
+    if (kind === 'mention') {
+      apply(mentionAt(el.value, s, t));
+      // the list opens once the @ is in the text and the caret after it
+      requestAnimationFrame(() => {
+        look(el);
+      });
+    } else if (kind === 'code') apply(code(el.value, s, t));
+    else if (kind === 'quote') apply(toggleQuote(el.value, s, t));
+    else if (kind === 'link') apply(link(el.value, s, t));
+    else {
+      const e = toggleList(el.value, s, t, kind);
+      apply({ ...e, start: e.end });
+    }
+  };
+  useImperativeHandle(handle, () => ({
+    format,
+    focus: () => {
+      area.current?.focus();
+    },
+  }));
   const pick = (key: string | undefined) => {
     const m = found.find((x) => `${x.kind}:${x.id}` === key);
     const el = area.current;
@@ -284,36 +335,38 @@ export function Editor({
           onPick={pick}
         />
       )}
-      <div {...stylex.props(styles.foot)}>
-        <span {...stylex.props(styles.hint)}>{hint}</span>
-        {!preview && (
+      {!plain && (
+        <div {...stylex.props(styles.foot)}>
+          <span {...stylex.props(styles.hint)}>{hint}</span>
+          {!preview && (
+            <Button
+              label="Checklist"
+              icon="multiple"
+              iconOnly
+              variant="quiet"
+              small
+              hint="Checklist (⌘⇧9)"
+              onClick={() => {
+                const el = area.current;
+                if (!el) return;
+                apply(toggleList(el.value, el.selectionStart, el.selectionEnd, 'task'));
+                el.focus();
+              }}
+            />
+          )}
           <Button
-            label="Checklist"
-            icon="multiple"
+            label={preview ? 'Write' : 'Preview'}
+            icon={preview ? 'edit' : 'eye'}
             iconOnly
             variant="quiet"
             small
-            hint="Checklist (⌘⇧9)"
             onClick={() => {
-              const el = area.current;
-              if (!el) return;
-              apply(toggleList(el.value, el.selectionStart, el.selectionEnd, 'task'));
-              el.focus();
+              setPreview((v) => !v);
             }}
           />
-        )}
-        <Button
-          label={preview ? 'Write' : 'Preview'}
-          icon={preview ? 'edit' : 'eye'}
-          iconOnly
-          variant="quiet"
-          small
-          onClick={() => {
-            setPreview((v) => !v);
-          }}
-        />
-        {actions}
-      </div>
+          {actions}
+        </div>
+      )}
     </div>
   );
 }

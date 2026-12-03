@@ -166,7 +166,7 @@ export interface Assignment {
 export type AssigneePick =
   { kind: 'person'; person: { id: string; name: string } | null } | { kind: 'agent'; on: boolean; persona: string };
 
-/** The people (the owner first, as "Me"), then the agent: itself and each companion's role ("as QA"). */
+/** The people (the owner first, as "Me"), the agent, then each companion's role it can take ("as QA"). */
 export function AssigneePicker({
   d,
   value,
@@ -174,6 +174,9 @@ export function AssigneePicker({
   ...o
 }: Opening & { d: Docket; value: Assignment; onChange: (pick: AssigneePick) => unknown }) {
   const persona = d.personas.find((p) => p.id === value.persona);
+  // grouped as Linear's: people, then the owner's agent, then the companions' roles it can take
+  const owner = d.people.find((p) => p.me)?.name;
+  const agents = owner ? `${owner}'s agent` : 'Your agent';
   const options: PickOption[] = [
     { value: 'none', label: 'No assignee', icon: <Icon name="user" size={15} />, group: 'People' },
     ...d.people.map((p) => ({
@@ -189,7 +192,7 @@ export function AssigneePicker({
       label: `The agent (${d.agent})`,
       icon: <Badge name={d.agent} size="xxs" />,
       keywords: ['agent', d.agent],
-      group: 'Agent',
+      group: agents,
     },
     ...d.personas.map((p) => ({
       value: `agent:${p.id}`,
@@ -197,11 +200,9 @@ export function AssigneePicker({
       icon: <Badge name={p.name} size="xxs" color={p.color} />,
       hint: `@${p.handle}`,
       keywords: [p.handle, p.role],
-      group: 'Agent',
+      group: 'Companions',
     })),
-    ...(value.agent
-      ? [{ value: 'unagent', label: 'Take off the agent', icon: <Icon name="x" size={15} />, group: 'Agent' }]
-      : []),
+    ...(value.agent ? [{ value: 'unagent', label: 'Take off the agent', icon: <Icon name="x" size={15} />, group: agents }] : []),
   ];
   const selected = [value.assignee ? `person:${value.assignee.id}` : 'none', ...(value.agent ? [`agent:${value.persona}`] : [])];
   const who = value.assignee ? assigneeName(value.assignee) : '';
@@ -218,6 +219,7 @@ export function AssigneePicker({
               <Avatar
                 name={d.people.find((p) => p.id === value.assignee?.id)?.name ?? (value.assignee.name || 'You')}
                 size={18}
+                ring
               />
             )}
             {value.agent && <Badge name={persona?.name ?? d.agent} size="xxs" color={persona?.color} />}
@@ -240,6 +242,41 @@ export function AssigneePicker({
         return p && onChange({ kind: 'person', person: { id: p.id, name: p.name } });
       }}
       placeholder="Assign to…"
+    />
+  );
+}
+
+export interface BoardOption {
+  id: string;
+  name: string;
+  color?: string;
+}
+
+/** Which board a new issue goes on, as Linear's team pill: today the agent's board; team and private boards join it. */
+export function BoardPicker({
+  boards,
+  value,
+  onChange,
+}: {
+  boards: BoardOption[];
+  value: string;
+  onChange: (board: string) => unknown;
+}) {
+  const current = boards.find((b) => b.id === value) ?? boards[0];
+  return (
+    <PickList
+      label="Board"
+      faceLabel={`Board: ${current?.name ?? 'none'}`}
+      face={
+        <>
+          <Badge name={current?.name ?? '?'} size="xxs" color={current?.color} />
+          <span {...stylex.props(styles.name)}>{current?.name}</span>
+        </>
+      }
+      options={boards.map((b) => ({ value: b.id, label: b.name, icon: <Badge name={b.name} size="xxs" color={b.color} /> }))}
+      selected={current ? [current.id] : []}
+      onPick={onChange}
+      placeholder="Move to board…"
     />
   );
 }

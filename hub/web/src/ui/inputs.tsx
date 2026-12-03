@@ -4,7 +4,7 @@ import { Input, InputGroup } from '@ui-sdk/react/input';
 import { useShortcut } from '@ui-sdk/react/shortcuts';
 import { Textarea } from '@ui-sdk/react/textarea';
 import { useRef, useState, type ReactNode, type SubmitEvent } from 'react';
-import { colors, font, radius, space, text } from '../theme/tokens.stylex';
+import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
 import { Button } from './Button';
 import { Icon } from './Icon';
 
@@ -32,8 +32,9 @@ const styles = stylex.create({
   short: { flexGrow: '0', flexShrink: '1', flexBasis: '180px' },
   datetime: { flexGrow: '0', flexShrink: '1', flexBasis: '250px' },
   number: { width: 84, flex: 'none' },
-  mono: { fontFamily: font.mono, fontSize: text.sm },
-  area: { fontFamily: font.mono, fontSize: text.sm, minHeight: 150, resize: 'vertical' },
+  // 16 px where a finger types, so iOS doesn't zoom into the field
+  mono: { fontFamily: font.mono, fontSize: { default: text.sm, [media.coarse]: text.body } },
+  area: { fontFamily: font.mono, fontSize: { default: text.sm, [media.coarse]: text.body }, minHeight: 150, resize: 'vertical' },
   prose: { fontFamily: 'inherit', fontSize: text.body, minHeight: 110, lineHeight: 1.5 },
   editor: { minHeight: '58vh', tabSize: 2 },
   form: { display: 'flex', gap: space.sm, alignItems: 'center', flexWrap: 'wrap', minWidth: 0 },

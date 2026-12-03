@@ -14,6 +14,7 @@ import { ExpandingSearch, Glass, SearchField } from 'liquid-glass-ui-sdk';
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { hueTheme } from '../theme/hues';
 import { colors, font, radius, space, text } from '../theme/tokens.stylex';
+import { useChromeAway, useVisible } from './viewport';
 
 export interface SearchEntry {
   id: string;
@@ -36,6 +37,15 @@ const styles = stylex.create({
     pointerEvents: 'none',
   },
   tabs: { flexShrink: 0, minWidth: 0, pointerEvents: 'auto' },
+  // out of the way of a keyboard or a sheet: slid under the screen's foot
+  away: {
+    visibility: 'hidden',
+    opacity: 0,
+    transform: 'translateY(24px)',
+    transitionProperty: 'opacity, transform, visibility',
+    transitionDuration: '160ms',
+  },
+  back: { transitionProperty: 'opacity, transform', transitionDuration: '200ms' },
   desk: { position: 'relative', width: 260, pointerEvents: 'auto' },
   // the results float as one glass card: above the phone's field (the kit docks them there), under the toolbar's
   panelDesk: {
@@ -110,26 +120,6 @@ const PLAIN_TYPING = {
   enterKeyHint: 'go',
 } as const;
 
-/** How much of the screen's foot Safari's bar (or the keyboard) hides: the closed tab bar and circle sit above it. */
-function useCoveredFoot(on: boolean): number {
-  const [px, setPx] = useState(0);
-  useEffect(() => {
-    const v = window.visualViewport;
-    if (!on || !v) return;
-    const update = () => {
-      setPx(Math.max(0, Math.round(document.documentElement.clientHeight - v.offsetTop - v.height)));
-    };
-    update();
-    v.addEventListener('resize', update);
-    v.addEventListener('scroll', update);
-    return () => {
-      v.removeEventListener('resize', update);
-      v.removeEventListener('scroll', update);
-    };
-  }, [on]);
-  return px;
-}
-
 /** Groups in order of first appearance, so the list never repeats a heading. */
 function byGroup(entries: SearchEntry[]): CommandData {
   const groups = new Map<string, CommandDataItem[]>();
@@ -165,7 +155,9 @@ export function Search<E extends SearchEntry>({
   const [command] = useState(createCommandController);
   const list = useId();
   const box = useRef<HTMLDivElement>(null);
-  const covered = useCoveredFoot(phone);
+  const covered = useVisible(phone).keyboard;
+  const foot = useRef<HTMLDivElement>(null);
+  const away = useChromeAway(foot, phone);
   const byId = useMemo(() => new Map(entries.map((e) => [e.id, e])), [entries]);
   const all = useMemo(() => entries.map(toItem), [entries]);
   const grouped = useMemo(() => byGroup(entries), [entries]);
@@ -280,10 +272,12 @@ export function Search<E extends SearchEntry>({
   if (phone)
     return (
       <div
+        ref={foot}
         // open, the field holds text: no bending (WebKit mirrors the rows behind it into the field)
         data-glisse-refraction={open ? 'off' : undefined}
+        data-away={away || undefined}
         style={{ bottom: `calc(max(${covered}px, env(safe-area-inset-bottom)) + 14px)` }}
-        {...stylex.props(styles.foot)}
+        {...stylex.props(styles.foot, away ? styles.away : styles.back)}
       >
         {tabs && <div {...stylex.props(styles.tabs, open && styles.hidden)}>{tabs}</div>}
         <ExpandingSearch

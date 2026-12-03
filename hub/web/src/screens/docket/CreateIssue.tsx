@@ -1,19 +1,22 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import type { DocketAct } from '../../api/docket';
 import type { Docket, DocketCard, DocketPriority } from '../../api/types';
 import { isClosedType } from '../../lib/docket';
 import { useFeedback } from '../../lib/feedback';
 import { useWide } from '../../lib/useMedia';
-import { colors, font, media, space, text } from '../../theme/tokens.stylex';
+import { colors, font, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
+import { ChipRow, Dock, FormatBar, FullSheet } from '../../ui/Composer';
 import { Switch } from '../../ui/controls';
-import { Dialog, Sheet } from '../../ui/Dialog';
+import { Brand } from '../../ui/Icon';
 import { TextArea } from '../../ui/inputs';
+import { ToggleChip } from '../../ui/PickList';
 import { Kbd } from '../../ui/text';
-import { Editor } from './Editor';
+import { Editor, FORMAT_KEYS, type EditorHandle } from './Editor';
 import {
   AssigneePicker,
+  BoardPicker,
   DuePicker,
   EstimatePicker,
   IssuePicker,
@@ -24,7 +27,8 @@ import {
 } from './pickers';
 
 const styles = stylex.create({
-  form: { display: 'grid', gap: space.md, minWidth: 0 },
+  // the title and description are the page; Cmd+Enter is heard as their keys bubble
+  fields: { display: 'contents' },
   title: {
     width: '100%',
     minWidth: 0,
@@ -42,29 +46,17 @@ const styles = stylex.create({
     outline: 'none',
     '::placeholder': { color: colors.faint },
   },
-  chips: { display: 'flex', flexWrap: 'wrap', gap: space.xs, minWidth: 0 },
   foot: {
     display: 'flex',
-    flexWrap: 'wrap',
     alignItems: 'center',
     gap: space.lg,
-    paddingBlockStart: space.md,
-    borderTopWidth: 1,
-    borderTopStyle: 'solid',
-    borderTopColor: colors.line,
     fontSize: text.sm,
     color: colors.muted,
+    paddingBlockStart: space.xxs,
   },
   option: { display: 'inline-flex', alignItems: 'center', gap: space.xs },
   grow: { flexGrow: 1 },
-  // a touch screen has no keyboard to press them on
-  keys: {
-    display: { default: 'inline-flex', [media.coarse]: 'none' },
-    alignItems: 'center',
-    gap: space.xxs,
-    color: colors.faint,
-    fontSize: text.xs,
-  },
+  keys: { display: 'inline-flex', alignItems: 'center', gap: space.xxs, color: colors.faint, fontSize: text.xs },
 });
 
 /** What a new issue starts with: the column's status, the issue it goes under, a title already typed. */
@@ -76,9 +68,7 @@ export interface IssuePreset {
   labels?: string[];
 }
 
-/** A new issue, Linear's way: a large title, a description with @mentions, and a row of its properties. Cmd+Enter
- * creates it; "Create more" keeps the dialog for the next; Escape asks before it drops what was typed. A sheet on a
- * phone. Open it with a `preset` (the column's +, a sub-issue, the C key). */
+/** A new issue as Linear's app writes one: the whole screen on a phone, a dialog on a desktop (`FullSheet`). */
 export function CreateIssue({
   d,
   open,
@@ -92,58 +82,35 @@ export function CreateIssue({
   preset: IssuePreset;
   act: DocketAct;
   onClose: () => void;
-  onCreated?: (card: DocketCard) => void;
+  onCreated?: (card: DocketCard, message: string, more: boolean) => void;
 }) {
-  const wide = useWide();
-  const { confirm } = useFeedback();
-  const [typed, setTyped] = useState(false);
   // a new form each time it opens, from its preset
   const [round, setRound] = useState(0);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) {
-      setRound((n) => n + 1);
-      setTyped(false);
-    }
+    if (open) setRound((n) => n + 1);
   }
-  const close = async () => {
-    if (typed && !(await confirm('Discard this issue? What you wrote is lost.', { action: 'Discard', danger: true }))) return;
-    onClose();
-  };
-  const form = <Form key={round} d={d} preset={preset} act={act} onTyped={setTyped} onDone={onClose} onCreated={onCreated} />;
-  return wide ? (
-    <Dialog open={open} onClose={() => void close()} title="New issue" wide="form">
-      {form}
-    </Dialog>
-  ) : (
-    <Sheet
-      open={open}
-      onOpenChange={(o) => {
-        if (!o) void close();
-      }}
-      label="New issue"
-    >
-      {form}
-    </Sheet>
-  );
+  return <Form key={round} d={d} open={open} preset={preset} act={act} onClose={onClose} onCreated={onCreated} />;
 }
 
 function Form({
   d,
+  open,
   preset,
   act,
-  onTyped,
-  onDone,
+  onClose,
   onCreated,
 }: {
   d: Docket;
+  open: boolean;
   preset: IssuePreset;
   act: DocketAct;
-  onTyped: (typed: boolean) => void;
-  onDone: () => void;
-  onCreated?: (card: DocketCard) => void;
+  onClose: () => void;
+  onCreated?: (card: DocketCard, message: string, more: boolean) => void;
 }) {
+  const wide = useWide();
+  const { confirm } = useFeedback();
   const firstOpen = d.statuses.find((s) => s.role === 'backlog') ?? d.statuses.find((s) => !isClosedType(s.type));
   const [title, setTitle] = useState(preset.title ?? '');
   const [body, setBody] = useState('');
@@ -156,45 +123,45 @@ function Form({
   const [parent, setParent] = useState(preset.parent ?? '');
   const [linear, setLinear] = useState(!!d.settings.linear_team);
   const [more, setMore] = useState(false);
+  // one board today (the agent's); the pill is its picker, for team and private boards to come
+  const [board, setBoard] = useState(d.agent);
   const [busy, setBusy] = useState(false);
   const titleRef = useRef<HTMLTextAreaElement>(null);
-  // the dialog opens to write its title
-  useEffect(() => {
-    titleRef.current?.focus();
-  }, []);
-  const typing = (t: string, b: string) => {
-    onTyped(!!(t.trim() || b.trim()));
+  const editor = useRef<EditorHandle>(null);
+  const typed = !!(title.trim() || body.trim());
+  const close = async () => {
+    if (typed && !(await confirm('Discard this issue? What you wrote is lost.', { action: 'Discard', danger: true }))) return;
+    onClose();
   };
   const create = async () => {
     if (!title.trim() || busy) return;
     setBusy(true);
-    const reply = await act({
-      op: 'create',
-      title: title.trim(),
-      body,
-      status,
-      priority,
-      labels,
-      ...(who.assignee ? { assignee: who.assignee } : {}),
-      agent: who.agent,
-      persona: who.persona,
-      estimate,
-      due,
-      parent,
-      linear: !!d.settings.linear_team && linear,
-    });
+    const reply = await act(
+      {
+        op: 'create',
+        title: title.trim(),
+        body,
+        status,
+        priority,
+        labels,
+        ...(who.assignee ? { assignee: who.assignee } : {}),
+        agent: who.agent,
+        persona: who.persona,
+        estimate,
+        due,
+        parent,
+        linear: !!d.settings.linear_team && linear,
+      },
+      { quiet: true },
+    );
     setBusy(false);
     if (!reply) return;
-    if (reply.card) onCreated?.(reply.card);
+    if (reply.card) onCreated?.(reply.card, reply.message, more);
     if (more) {
       setTitle('');
       setBody('');
-      typing('', '');
       titleRef.current?.focus();
-    } else {
-      onTyped(false);
-      onDone();
-    }
+    } else onClose();
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -202,86 +169,100 @@ function Form({
       void create();
     }
   };
-  // a form: the keys are the fields' own, Cmd+Enter is caught as they bubble
   return (
-    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions
-    <div {...stylex.props(styles.form)} onKeyDown={onKeyDown}>
-      <TextArea
-        value={title}
-        onChange={(v) => {
-          setTitle(v.replace(/\n/g, ' '));
-          typing(v, body);
-        }}
-        label="Issue title"
-        placeholder="Issue title"
-        look={styles.title}
-        spellCheck
-        areaRef={titleRef}
-        more={{ rows: 1 }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) e.preventDefault();
-        }}
-      />
-      <Editor
-        d={d}
-        value={body}
-        onChange={(v) => {
-          setBody(v);
-          typing(title, v);
-        }}
-        label="Description"
-        placeholder="Add a description…"
-        hint="@ to mention a person or a companion"
-        size="doc"
-        bare
-      />
-      <div {...stylex.props(styles.chips)}>
-        <StatusPicker d={d} value={status} onChange={setStatus} />
-        <PriorityPicker value={priority} onChange={setPriority} />
-        <AssigneePicker
-          d={d}
-          value={who}
-          onChange={(pick) => {
-            setWho((w) =>
-              pick.kind === 'person' ? { ...w, assignee: pick.person } : { ...w, agent: pick.on, persona: pick.persona },
-            );
+    <FullSheet
+      open={open}
+      onClose={close}
+      label="New issue"
+      initialFocus="textarea"
+      center={<BoardPicker boards={[{ id: d.agent, name: d.agent }]} value={board} onChange={setBoard} />}
+      action={
+        <Button label="Create issue" icon="up" iconOnly variant="primary" busy={busy} disabled={!title.trim()} onClick={create} />
+      }
+    >
+      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions */}
+      <div {...stylex.props(styles.fields)} onKeyDown={onKeyDown}>
+        <TextArea
+          value={title}
+          onChange={(v) => {
+            setTitle(v.replace(/\n/g, ' '));
+          }}
+          label="Issue title"
+          placeholder="Issue title"
+          look={styles.title}
+          spellCheck
+          areaRef={titleRef}
+          more={{ rows: 1 }}
+          onKeyDown={(e) => {
+            // Enter goes on to the description, as in Linear
+            if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
+              e.preventDefault();
+              editor.current?.focus();
+            }
           }}
         />
-        <LabelPicker d={d} value={labels} onChange={setLabels} />
-        <EstimatePicker d={d} value={estimate} onChange={setEstimate} />
-        <DuePicker value={due} onChange={setDue} />
-        <IssuePicker d={d} label="Parent issue" value={parent} onChange={setParent} none="No parent" />
+        <Editor
+          d={d}
+          value={body}
+          onChange={setBody}
+          label="Description"
+          placeholder="Description…"
+          size="sheet"
+          bare
+          plain
+          handle={editor}
+        />
       </div>
-      <div {...stylex.props(styles.foot)}>
-        {d.settings.linear_team && (
-          <span {...stylex.props(styles.option)}>
-            <Switch
-              on={linear}
-              label="Also in Linear"
-              onToggle={() => {
-                setLinear((v) => !v);
-              }}
-            />
-            Also in Linear
-          </span>
-        )}
-        <span {...stylex.props(styles.option)}>
-          <Switch
-            on={more}
-            label="Create more"
-            onToggle={() => {
-              setMore((v) => !v);
+      <Dock label="Properties and formatting">
+        <ChipRow label="Properties" wrap={wide}>
+          <StatusPicker d={d} value={status} onChange={setStatus} />
+          <AssigneePicker
+            d={d}
+            value={who}
+            onChange={(pick) => {
+              setWho((w) =>
+                pick.kind === 'person' ? { ...w, assignee: pick.person } : { ...w, agent: pick.on, persona: pick.persona },
+              );
             }}
           />
-          Create more
-        </span>
-        <span {...stylex.props(styles.grow)} />
-        <span {...stylex.props(styles.keys)} aria-hidden>
-          <Kbd>⌘</Kbd>
-          <Kbd>↵</Kbd>
-        </span>
-        <Button label="Create issue" variant="primary" busy={busy} disabled={!title.trim()} onClick={create} />
-      </div>
-    </div>
+          <PriorityPicker value={priority} onChange={setPriority} />
+          <EstimatePicker d={d} value={estimate} onChange={setEstimate} />
+          <LabelPicker d={d} value={labels} onChange={setLabels} />
+          <DuePicker value={due} onChange={setDue} />
+          <IssuePicker d={d} label="Parent issue" value={parent} onChange={setParent} none="No parent" />
+          {d.settings.linear_team && (
+            <ToggleChip on={linear} onToggle={setLinear}>
+              <Brand name="linear" />
+              Also in Linear
+            </ToggleChip>
+          )}
+        </ChipRow>
+        <FormatBar
+          keys={FORMAT_KEYS}
+          onPress={(kind) => {
+            editor.current?.format(kind);
+          }}
+        />
+        {wide && (
+          <div {...stylex.props(styles.foot)}>
+            <span {...stylex.props(styles.option)}>
+              <Switch
+                on={more}
+                label="Create more"
+                onToggle={() => {
+                  setMore((v) => !v);
+                }}
+              />
+              Create more
+            </span>
+            <span {...stylex.props(styles.grow)} />
+            <span {...stylex.props(styles.keys)} aria-hidden>
+              <Kbd>⌘</Kbd>
+              <Kbd>↵</Kbd> to create
+            </span>
+          </div>
+        )}
+      </Dock>
+    </FullSheet>
   );
 }

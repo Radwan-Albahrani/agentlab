@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // Docket over the fake agent's board (hub/tests/fake_docket.py): admin's agent has issues in every status, comments,
 // companions (@qa, @designer, @release) and people (Sam, Maya); lab's board is empty. Each test puts the seeded board
@@ -26,7 +26,7 @@ async function open(page: Page, view?: 'board' | 'list', path = BOARD) {
   await page.goto(path);
   // an issue's address opens its panel, which hides the page under it
   if (path === BOARD) await expect(page.getByRole('heading', { level: 1, name: 'Docket' })).toBeVisible();
-  else await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Title' })).toBeVisible();
+  else await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Title', exact: true })).toBeVisible();
 }
 
 const card = (page: Page, title: string) => page.getByRole('button', { name: title, exact: true });
@@ -79,8 +79,10 @@ test('create an issue with C: a title, a Markdown description with a checklist, 
   await expect(dialog.getByRole('button', { name: 'Labels: docs' })).toBeVisible();
   await dialog.getByRole('textbox', { name: 'Issue title' }).press('ControlOrMeta+Enter');
   await expect(dialog).toHaveCount(0);
-  await card(page, 'Write the upgrade guide').click();
+  // the new issue opens, and can be taken back
   const panel = sheet(page);
+  await expect(panel.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Write the upgrade guide');
+  await expect(page.getByText(/Undo for \d s/).first()).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Priority: High' })).toBeVisible();
   const task = panel.getByRole('region', { name: 'Description' }).getByRole('checkbox');
   await expect(task).not.toBeChecked();
@@ -93,7 +95,7 @@ test('edit an issue in its panel: the title, the priority, the assignee as a com
   await fresh(page);
   await open(page, 'list', `${BOARD}/ENG-128`);
   const panel = sheet(page);
-  const title = panel.getByRole('textbox', { name: 'Title' });
+  const title = panel.getByRole('textbox', { name: 'Title', exact: true });
   await expect(title).toHaveValue('Retry failed webhook deliveries with backoff');
   await title.fill('Retry webhook deliveries with backoff');
   await title.press('Enter');
@@ -193,7 +195,9 @@ test('keyboard: J/K, Enter opens, S changes the status, A assigns, C creates, / 
   await expect(page.getByRole('button', { name: /^Assigned to the agent: take “Try a smaller base image/ })).toBeVisible();
   await card(page, 'Try a smaller base image for the agent').focus();
   await page.keyboard.press('Enter');
-  await expect(sheet(page).getByRole('textbox', { name: 'Title' })).toHaveValue('Try a smaller base image for the agent');
+  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue(
+    'Try a smaller base image for the agent',
+  );
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toHaveCount(0);
   await page.keyboard.press('/');
@@ -239,7 +243,7 @@ test('the command bar, views (My issues, a saved view) and the list grouped by s
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByRole('combobox', { name: 'Command bar' }).fill('ENG-121');
   await page.keyboard.press('Enter');
-  await expect(sheet(page).getByRole('textbox', { name: 'Title' })).toHaveValue('Rate-limit sign-in attempts');
+  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Rate-limit sign-in attempts');
 });
 
 test('assign, decide a plan, and take back a merge OK @one-theme', async ({ page }) => {
@@ -271,7 +275,7 @@ test('assign, decide a plan, and take back a merge OK @one-theme', async ({ page
 test('a link to an issue opens the board with its panel, and closing it keeps the board @one-theme', async ({ page }) => {
   await fresh(page);
   await page.goto(`${BOARD}/eng-121`);
-  await expect(sheet(page).getByRole('textbox', { name: 'Title' })).toHaveValue('Rate-limit sign-in attempts');
+  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Rate-limit sign-in attempts');
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toHaveCount(0);
   await expect(page).toHaveURL(/\/agents\/admin\/docket$/);
@@ -290,7 +294,7 @@ for (const width of [390, 320])
 
     await card(page, 'Cache the pricing table').click();
     const panel = sheet(page);
-    await expect(panel.getByRole('textbox', { name: 'Title' })).toBeVisible();
+    await expect(panel.getByRole('textbox', { name: 'Title', exact: true })).toBeVisible();
     // pressed from the keyboard: a tap while the sheet still rises scrolls it, which it takes as a swipe away
     const status = panel.getByRole('button', { name: /^Status:/ });
     await expect(status).toBeInViewport();
@@ -306,7 +310,9 @@ for (const width of [390, 320])
       await expect(sheet(page)).toHaveCount(0, { timeout: 1000 });
     }).toPass();
 
-    await page.getByRole('checkbox', { name: 'Select “Dark mode for the settings page”' }).click();
+    // a long press selects; the rows show their boxes from then on
+    await card(page, 'Dark mode for the settings page').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Select', exact: true }).click();
     await page.getByRole('checkbox', { name: 'Select “Try a smaller base image for the agent”' }).click();
     const bar = page.getByRole('toolbar', { name: 'Selected issues' });
     await expect(bar).toContainText('2');
@@ -318,11 +324,143 @@ for (const width of [390, 320])
     await expect(page.getByText('Changed 2 issues.').first()).toBeVisible();
     expect(await sideways()).toBeLessThanOrEqual(0);
 
-    await page.getByRole('radio', { name: 'Board' }).click();
+    // the layout and the filters wait in Display, so the issues start under the one row
+    await page.getByRole('button', { name: /^Display/ }).click();
+    // pressed from the keyboard, as the issue's status above: a tap while the sheet rises is a swipe away
+    const boardView = page.getByRole('radio', { name: 'Board' });
+    await expect(boardView).toBeInViewport();
+    await boardView.evaluate((el) => {
+      el.focus({ preventScroll: true });
+    });
+    await page.keyboard.press('Space');
+    await expect(boardView).toBeChecked();
+    await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: /^Working · 2\/1/ })).toBeVisible();
     expect(await sideways()).toBeLessThanOrEqual(0);
     expect(errors).toEqual([]);
   });
+
+// iOS's keyboard as WebKit and Chromium can't draw it: the visual viewport made that much shorter
+const KEYBOARD = 336;
+async function keyboardUp(page: Page, height: number) {
+  await page.evaluate((h) => {
+    const v = window.visualViewport;
+    if (!v) return;
+    Object.defineProperty(v, 'height', { configurable: true, get: () => h });
+    v.dispatchEvent(new Event('resize'));
+  }, height);
+}
+const bottomOf = async (l: Locator) => {
+  const b = await l.boundingBox();
+  return b ? b.y + b.height : Number.NaN;
+};
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: a new issue fills the screen, its chips and keys ride the keyboard, nothing floats over it @phone @keyboard`, async ({
+    page,
+    browserName,
+  }) => {
+    // headless WebKit draws the hub a frame every few seconds at 360 px and under (any page): Chromium covers 320
+    test.skip(browserName === 'webkit' && width < 375, 'headless WebKit barely renders frames this narrow');
+    const errors = await fresh(page);
+    const height = 800;
+    await page.setViewportSize({ width, height });
+    await open(page);
+    const tabs = page.locator('[aria-label="Sections"]');
+    await expect(tabs).toBeVisible();
+    // a text field has the keyboard: the tab bar and the search circle step aside
+    await page.getByRole('button', { name: 'Search issues' }).click();
+    await expect(page.getByRole('searchbox', { name: 'Search issues' })).toBeFocused();
+    await expect(tabs).toBeHidden();
+    await page.getByRole('searchbox', { name: 'Search issues' }).blur();
+    await expect(tabs).toBeVisible();
+
+    await page.getByRole('button', { name: 'New issue', exact: true }).click();
+    const form = page.getByRole('dialog', { name: 'New issue' });
+    await expect(form).toBeVisible();
+    await expect(tabs).toBeHidden();
+    const box = await form.boundingBox();
+    expect(box && [box.x, box.width]).toEqual([0, width]);
+    const submit = form.getByRole('button', { name: 'Create issue' });
+    await expect(submit).toBeDisabled();
+    await form.getByRole('textbox', { name: 'Issue title' }).fill('Write the upgrade guide');
+    await expect(submit).toBeEnabled();
+
+    const keyboardTop = height - KEYBOARD;
+    await keyboardUp(page, keyboardTop);
+    const keys = form.getByRole('toolbar', { name: 'Formatting' });
+    const chips = form.getByRole('group', { name: 'Properties', exact: true });
+    // once the sheet has settled on the keyboard's top
+    await expect
+      .poll(async () => {
+        const bottom = await bottomOf(keys);
+        return bottom > keyboardTop - 24 && bottom <= keyboardTop + 0.5;
+      })
+      .toBe(true);
+    expect(await bottomOf(chips)).toBeLessThanOrEqual(((await keys.boundingBox())?.y ?? 0) + 0.5);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0); // the page never scrolls behind it
+    for (const name of ['Issue title', 'Description']) {
+      const size = await form.getByRole('textbox', { name }).evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+      expect(size).toBeGreaterThanOrEqual(16); // so iOS doesn't zoom into it
+    }
+
+    // the keys write Markdown at the caret; @ opens the mention list
+    // by its label: while it lists mentions the field is a combobox
+    const description = form.getByLabel('Description', { exact: true });
+    await description.fill('Steps');
+    await keys.getByRole('button', { name: 'Checklist' }).click();
+    await expect(description).toHaveValue('- [ ] Steps');
+    await expect(description).toBeFocused();
+    await keys.getByRole('button', { name: 'Mention' }).click();
+    await expect(description).toHaveValue('- [ ] Steps @');
+    await expect(page.getByRole('listbox', { name: 'Mention' })).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(description).toHaveValue(/^- \[ \] Steps @\S+ $/);
+
+    // a chip opens its picker as a sheet with a search
+    await chips.getByRole('button', { name: /^Priority:/ }).click();
+    await page.getByRole('combobox', { name: 'Priority' }).fill('high');
+    await page.keyboard.press('Enter');
+    await expect(chips.getByRole('button', { name: 'Priority: High' })).toBeVisible();
+    await expect(chips).toHaveJSProperty('scrollWidth', await chips.evaluate((el) => el.scrollWidth)); // drawn whole
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+
+    // ↑ creates it, and the new issue shows with Undo
+    await submit.click();
+    await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Write the upgrade guide');
+    await expect(page.getByText(/Undo for \d s/).first()).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+test('a phone’s issue page: back, its properties as chips under the title, the composer on the keyboard @phone @keyboard', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  const height = 800;
+  await page.setViewportSize({ width: 390, height });
+  await open(page, undefined, `${BOARD}/ENG-128`);
+  const panel = sheet(page);
+  const box = await panel.boundingBox();
+  expect(box && [box.x, box.width]).toEqual([0, 390]);
+  await expect(panel.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
+  const chips = panel.getByRole('group', { name: 'Properties', exact: true });
+  await expect(chips.getByRole('button', { name: /^Status:/ })).toBeVisible();
+  await expect(chips.getByRole('button', { name: /^Priority: High/ })).toBeVisible();
+
+  const comment = panel.getByRole('textbox', { name: 'Comment' });
+  await comment.click();
+  await keyboardUp(page, height - KEYBOARD);
+  const dock = panel.getByRole('group', { name: 'Comment' });
+  await expect.poll(() => bottomOf(dock)).toBeLessThanOrEqual(height - KEYBOARD + 0.5);
+  expect(await bottomOf(dock)).toBeGreaterThan(height - KEYBOARD - 24);
+  await comment.fill('Looks right to me.');
+  await expect(dock.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
+  await dock.getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(panel.getByRole('article', { name: 'Comment by You' }).filter({ hasText: 'Looks right to me.' })).toBeVisible();
+  await panel.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(sheet(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
 
 test('an empty Docket says what it is and how to start; an admin sees counts only of someone else’s @one-theme', async ({
   browser,
@@ -330,8 +468,12 @@ test('an empty Docket says what it is and how to start; an admin sees counts onl
   const sara = await browser.newContext({ extraHTTPHeaders: { 'X-Agentlab-User': 'sara@example.com' } });
   const page = await sara.newPage();
   await page.goto('/agents/lab/docket');
-  await expect(page.getByRole('heading', { name: 'Work for lab, one issue at a time' })).toBeVisible();
-  await expect(page.getByText('Linear is optional', { exact: false })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No issues yet' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect Linear' })).toBeVisible();
+  await page.getByRole('button', { name: 'New issue', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'New issue' }).getByRole('textbox', { name: 'Issue title' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'New issue' })).toHaveCount(0);
   await sara.close();
   const admin = await browser.newContext({ extraHTTPHeaders: { 'X-Agentlab-User': 'admin@example.com' } });
   const other = await admin.newPage();

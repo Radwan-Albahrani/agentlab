@@ -91,6 +91,32 @@ export function toggleList(value: string, start: number, end: number, kind: 'bul
   return { value: value.slice(0, from) + body + value.slice(to), start: from, end: from + body.length };
 }
 
+/** Each selected line quoted (`> `), or plain again when all already are. */
+export function toggleQuote(value: string, start: number, end: number): Edit {
+  const from = lineAt(value, start).from;
+  const to = lineAt(value, end).to;
+  const lines = value.slice(from, to).split('\n');
+  const all = lines.every((l) => /^>\s?/.test(l));
+  const body = lines.map((l) => (all ? l.replace(/^>\s?/, '') : `> ${l}`)).join('\n');
+  return { value: value.slice(0, from) + body + value.slice(to), start: from + body.length, end: from + body.length };
+}
+
+/** `code` around a selection on one line; a fenced block around a selection of lines. */
+export function code(value: string, start: number, end: number): Edit {
+  if (!value.slice(start, end).includes('\n')) return wrap(value, start, end, '`');
+  const from = lineAt(value, start).from;
+  const to = lineAt(value, end).to;
+  const body = `\`\`\`\n${value.slice(from, to)}\n\`\`\``;
+  return { value: value.slice(0, from) + body + value.slice(to), start: from + 4, end: from + body.length - 4 };
+}
+
+/** An `@` at the caret, after a space when it would join a word, to start a mention. */
+export function mentionAt(value: string, start: number, end: number): Edit {
+  const insert = start > 0 && /\S/.test(value.charAt(start - 1)) ? ' @' : '@';
+  const at = start + insert.length;
+  return { value: value.slice(0, start) + insert + value.slice(end), start: at, end: at };
+}
+
 /** Tab (or Shift+Tab) in a list item: it moves in (or out) one level. Null outside a list. */
 export function indent(value: string, start: number, end: number, out: boolean): Edit | null {
   const { from, to } = lineAt(value, start);

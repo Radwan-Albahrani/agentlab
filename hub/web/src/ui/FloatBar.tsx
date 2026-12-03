@@ -1,9 +1,11 @@
 import * as stylex from '@stylexjs/stylex';
 import { Glass, Toolbar, ToolbarButton, ToolbarSeparator } from 'liquid-glass-ui-sdk';
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { useWide } from '../lib/useMedia';
 import { colors, media, motion, radius, space, text } from '../theme/tokens.stylex';
 import { Hint } from './Button';
 import { Icon } from './Icon';
+import { useChromeAway } from './viewport';
 
 const rise = stylex.keyframes({
   from: { opacity: 0, transform: 'translateY(12px) scale(0.98)' },
@@ -52,13 +54,16 @@ const styles = stylex.create({
     color: colors.fg,
   },
   word: { display: { default: 'inline', [media.phone]: 'none' } },
+  away: { visibility: 'hidden' },
 });
 
 /** A glass bar floating at the foot of the page for what is picked (a bulk edit): `lead` says what, then its buttons,
  * one tab stop with arrow keys between them. */
 export function FloatBar({ label, lead, children }: { label: string; lead: ReactNode; children: ReactNode }) {
+  const own = useRef<HTMLDivElement>(null);
+  const away = useChromeAway(own, !useWide());
   return (
-    <div {...stylex.props(styles.dock)}>
+    <div ref={own} {...stylex.props(styles.dock, away && styles.away)}>
       <Toolbar aria-label={label} {...stylex.props(styles.bar)}>
         <Glass weight="thick" {...stylex.props(styles.group)}>
           <span {...stylex.props(styles.count)}>{lead}</span>

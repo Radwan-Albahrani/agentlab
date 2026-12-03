@@ -6,6 +6,7 @@ import { useWide } from '../../lib/useMedia';
 import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { ContextMenu } from '../../ui/Menu';
+import { SwipeRows } from '../../ui/Swipe';
 import { WindowRows } from '../../ui/VirtualRows';
 import { quickAdds, type BoardProps } from './BoardView';
 import { CardRow, cardMenu } from './CardFace';
@@ -55,8 +56,14 @@ const styles = stylex.create({
   },
   rows: { margin: 0, padding: 0, listStyle: 'none' },
   // a long group lays out and paints only the rows near the view
-  item: { contentVisibility: 'auto', containIntrinsicSize: { default: 'auto 41px', [media.phone]: 'auto 73px' } },
-  add: { padding: space.sm, borderTopWidth: 1, borderTopStyle: 'solid', borderTopColor: colors.line },
+  item: { contentVisibility: 'auto', containIntrinsicSize: { default: 'auto 41px', [media.phone]: 'auto 49px' } },
+  add: {
+    display: { default: 'block', [media.phone]: 'none' },
+    padding: space.sm,
+    borderTopWidth: 1,
+    borderTopStyle: 'solid',
+    borderTopColor: colors.line,
+  },
   empty: {
     margin: 0,
     paddingBlock: space.md,
@@ -76,8 +83,8 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
   const groups = useMemo(() => groupCards(p.cards, group, sort, p.statuses), [p.cards, group, sort, p.statuses]);
   const statusOf = useMemo(() => new Map(p.d.statuses.map((s) => [s.id, s])), [p.d.statuses]);
   const wide = useWide();
-  // a phone's rows show their boxes, as there is no hover; a desktop's once anything is selected
-  const showPick = !wide || p.selected.length > 0;
+  // the boxes show once anything is selected (a hover shows one on a desktop; a long press selects on a phone)
+  const showPick = p.selected.length > 0;
   const row = (card: DocketCard) => {
     const selected = p.selected.includes(card.id);
     return (
@@ -140,12 +147,9 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
             {s && quickAdds(s) && (
               <div {...stylex.props(styles.add)}>
                 <QuickAdd
-                  status={s.id}
                   label={s.name}
-                  team={p.d.settings.linear_team}
-                  onAdd={p.onAdd}
-                  onMore={(title) => {
-                    p.onCreate({ status: s.id, title });
+                  onAdd={() => {
+                    p.onCreate({ status: s.id });
                   }}
                 />
               </div>
@@ -157,20 +161,27 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
               <WindowRows
                 label={g.label}
                 keys={g.cards.map((c) => c.id)}
-                estimate={wide ? 41 : 73}
+                estimate={wide ? 41 : 49}
                 row={(i) => {
                   const card = g.cards[i];
                   return card && row(card);
                 }}
               />
             ) : (
-              <ul {...stylex.props(styles.rows)} aria-label={g.label}>
-                {g.cards.map((card) => (
-                  <li key={card.id} data-card={card.id} {...stylex.props(styles.item)}>
-                    {row(card)}
-                  </li>
-                ))}
-              </ul>
+              <SwipeRows
+                onSwipe={(i) => {
+                  const card = g.cards[i];
+                  if (card) p.onSwipe?.(card.id);
+                }}
+              >
+                <ul {...stylex.props(styles.rows)} aria-label={g.label}>
+                  {g.cards.map((card) => (
+                    <li key={card.id} data-card={card.id} {...stylex.props(styles.item)}>
+                      {row(card)}
+                    </li>
+                  ))}
+                </ul>
+              </SwipeRows>
             )}
           </section>
         );

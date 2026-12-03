@@ -172,22 +172,22 @@ const styles = stylex.create({
     backgroundColor: 'transparent',
     color: { default: colors.faint, ':hover': colors.fg },
   },
-  // a list row: one line on a desktop, the title over its marks on a phone
+  // a list row, one line as Linear's: on a phone the status, identifier, title, then priority and who has it
   row: {
     position: 'relative',
     display: 'grid',
     gridTemplateColumns: {
       default: '22px 16px 14px 64px minmax(0, 1fr) auto auto',
-      [media.phone]: '22px 16px minmax(0, 1fr)',
+      [media.phone]: '16px auto minmax(0, 1fr) auto',
     },
     gridTemplateAreas: {
       default: '"pick prio status key title marks meta"',
-      [media.phone]: '"pick status title" ". . foot"',
+      [media.phone]: '"status key title meta"',
     },
     alignItems: 'center',
-    columnGap: space.md,
+    columnGap: { default: space.md, [media.phone]: space.sm },
     rowGap: space.xxs,
-    paddingBlock: { default: space.sm, [media.phone]: space.md },
+    paddingBlock: { default: space.sm, [media.phone]: space.xs },
     paddingInline: space.lg,
     minHeight: { default: 40, [media.coarse]: 48 },
     borderTopWidth: 1,
@@ -196,10 +196,18 @@ const styles = stylex.create({
     backgroundColor: { default: 'transparent', ':hover': colors.hover },
     minWidth: 0,
   },
+  // once picking has begun a phone's rows show their boxes too
+  rowPicking: {
+    gridTemplateColumns: { default: null, [media.phone]: '22px 16px auto minmax(0, 1fr) auto' },
+    gridTemplateAreas: { default: null, [media.phone]: '"pick status key title meta"' },
+  },
   rowPrio: { gridArea: 'prio', display: { default: 'flex', [media.phone]: 'none' }, alignItems: 'center' },
   rowStatus: { gridArea: 'status', display: 'flex', alignItems: 'center', justifyContent: 'center' },
-  rowKey: { gridArea: 'key', display: { default: 'block', [media.phone]: 'none' } },
-  rowTitle: { gridArea: 'title', WebkitLineClamp: { default: 1, [media.phone]: 2 }, fontSize: text.body },
+  rowKey: { gridArea: 'key', display: 'block', minWidth: { default: null, [media.phone]: 44 } },
+  // WebKit clamps no button: the title inside it clamps itself
+  clamp: { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' },
+  clampOne: { WebkitLineClamp: 1 },
+  rowTitle: { gridArea: 'title', WebkitLineClamp: 1, fontSize: { default: text.body, [media.phone]: text.base } },
   rowMarks: {
     gridArea: 'marks',
     display: { default: 'flex', [media.phone]: 'none' },
@@ -213,24 +221,16 @@ const styles = stylex.create({
     gridArea: 'meta',
     display: 'flex',
     alignItems: 'center',
-    justifyContent: { default: 'flex-end', [media.phone]: 'flex-start' },
-    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    flexWrap: { default: 'wrap', [media.phone]: 'nowrap' },
     gap: space.sm,
     fontSize: text.xs,
     color: colors.faint,
   },
-  // a desktop's marks and meta are cells of the row; a phone's share one line under the title
-  rowFoot: {
-    display: { default: 'contents', [media.phone]: 'flex' },
-    gridArea: 'foot',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    columnGap: space.sm,
-    rowGap: space.xxs,
-    minWidth: 0,
-  },
-  rowPhoneOnly: { display: { default: 'none', [media.phone]: 'inline-flex' } },
-  rowPick: { gridArea: 'pick', display: 'flex', alignItems: 'center' },
+  rowPhoneOnly: { display: { default: 'none', [media.phone]: 'inline-flex' }, alignItems: 'center' },
+  rowDeskOnly: { display: { default: 'contents', [media.phone]: 'none' } },
+  rowPick: { gridArea: 'pick', display: { default: 'flex', [media.phone]: 'none' }, alignItems: 'center' },
+  rowPickShown: { display: 'flex' },
   // above the stretched title, so a press on the box selects rather than opens
   pick: {
     position: 'relative',
@@ -459,7 +459,9 @@ export function CardFace({
           onOpen(card.id);
         }}
       >
-        <span data-open={card.id}>{card.title}</span>
+        <span data-open={card.id} {...stylex.props(styles.clamp)}>
+          {card.title}
+        </span>
       </Pressable>
       <div {...stylex.props(styles.marks)}>
         {card.priority > 0 && (
@@ -496,9 +498,11 @@ export function CardRow({
   showPick,
 }: { d: Docket; card: DocketCard; status: DocketStatus | undefined; now: number } & CardHandlers & Picking) {
   const running = isRunning(card) && card.waits_on === '';
+  const persona = d.personas.find((p) => p.id === card.persona);
+  const urgent = card.waits_on === 'you' || card.waits_on === 'stuck';
   return (
-    <div {...stylex.props(stylex.defaultMarker(), styles.row)}>
-      <span {...stylex.props(styles.rowPick)}>
+    <div {...stylex.props(stylex.defaultMarker(), styles.row, showPick === true && styles.rowPicking)}>
+      <span {...stylex.props(styles.rowPick, showPick === true && styles.rowPickShown)}>
         <PickBox card={card} selected={selected} showPick={showPick} onSelect={onSelect} />
       </span>
       <span {...stylex.props(styles.rowPrio)}>
@@ -514,31 +518,46 @@ export function CardRow({
           onOpen(card.id);
         }}
       >
-        <span data-open={card.id}>{card.title}</span>
+        <span data-open={card.id} {...stylex.props(styles.clamp, styles.clampOne)}>
+          {card.title}
+        </span>
       </Pressable>
       <span {...stylex.props(styles.rowMarks)}>
         {card.labels.map((l) => (
           <LabelPill key={l} name={l} color={colorOf(d, l) || 'currentColor'} />
         ))}
       </span>
-      <span {...stylex.props(styles.rowFoot)}>
-        <span {...stylex.props(styles.rowMeta)}>
-          <span {...stylex.props(styles.key, styles.rowPhoneOnly)}>{card.identifier}</span>
-          {card.priority > 0 && (
-            <span {...stylex.props(styles.rowPhoneOnly)}>
-              <PriorityIcon priority={card.priority} label={`${PRIORITY_LABEL[card.priority]} priority`} size={14} />
-            </span>
-          )}
+      <span {...stylex.props(styles.rowMeta)}>
+        {urgent && (
+          <span {...stylex.props(styles.rowPhoneOnly, styles[card.waits_on as 'you' | 'stuck'])}>
+            <Icon name={card.waits_on === 'you' ? 'alert' : 'x'} size={15} />
+            <SpokenOnly>{WAITS_LABEL[card.waits_on as 'you' | 'stuck']}</SpokenOnly>
+          </span>
+        )}
+        {card.priority > 0 && (
+          <span {...stylex.props(styles.rowPhoneOnly)}>
+            <PriorityIcon priority={card.priority} label={`${PRIORITY_LABEL[card.priority]} priority`} size={15} />
+          </span>
+        )}
+        <span {...stylex.props(styles.rowDeskOnly)}>
           <Waits card={card} />
-          {card.waits_on !== 'you' && card.waits_on !== 'stuck' && <RunLine card={card} now={now} />}
+          {!urgent && <RunLine card={card} now={now} />}
           {card.pr && <PrLine card={card} />}
           <SyncMark card={card} />
           <Counts card={card} now={now} />
           <span title="In this status">{ageIn(card, now)}</span>
-          <span {...stylex.props(styles.above)}>
-            <Assignee d={d} card={card} />
+        </span>
+        <span {...stylex.props(styles.above)}>
+          <Assignee d={d} card={card} />
+          <span {...stylex.props(styles.rowDeskOnly)}>
             <AgentToggle d={d} card={card} onToggle={() => onAssign(card)} />
           </span>
+          {card.agent && (
+            <span {...stylex.props(styles.rowPhoneOnly)}>
+              <Badge name={persona?.name ?? d.agent} size="xxs" color={persona?.color} />
+              <SpokenOnly>{persona ? `Assigned to the agent as ${persona.name}` : 'Assigned to the agent'}</SpokenOnly>
+            </span>
+          )}
         </span>
       </span>
       {running && <LiveLine />}

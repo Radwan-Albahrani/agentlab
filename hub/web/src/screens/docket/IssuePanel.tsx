@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useDocketCard, type DocketAct } from '../../api/docket';
 import type { Docket, DocketCard, DocketComment, DocketIssue, DocketRelation, DocketRun } from '../../api/types';
 import {
@@ -21,6 +21,7 @@ import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button, LinkButton, Pressable } from '../../ui/Button';
+import { ChipRow, Dock, FormatBar, FullSheet } from '../../ui/Composer';
 import { Sheet } from '../../ui/Dialog';
 import { Icon } from '../../ui/Icon';
 import { SubmitField, TextArea, TextInput } from '../../ui/inputs';
@@ -31,7 +32,7 @@ import { When } from '../../ui/When';
 import { BulkPicker, type PickKind } from './Bulk';
 import { PrLine, RunLine, SpokenOnly, Waits } from './CardFace';
 import type { IssuePreset } from './CreateIssue';
-import { Editor } from './Editor';
+import { Editor, FORMAT_KEYS, type EditorHandle } from './Editor';
 import {
   AssigneePicker,
   DuePicker,
@@ -70,7 +71,6 @@ const styles = stylex.create({
   },
   railRow: { display: 'grid', gridTemplateColumns: '68px minmax(0, 1fr)', alignItems: 'center', gap: space.xs, minWidth: 0 },
   railLabel: { fontSize: text.xs, color: colors.faint },
-  chips: { display: 'flex', flexWrap: 'wrap', gap: space.xs, minWidth: 0 },
   head: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0, color: colors.muted, fontSize: text.sm },
   parentLink: {
     appearance: 'none',
@@ -306,6 +306,8 @@ const styles = stylex.create({
     color: colors.muted,
   },
   actions: { display: 'flex', flexWrap: 'wrap', gap: space.sm },
+  composer: { display: 'flex', alignItems: 'flex-end', gap: space.sm, minWidth: 0 },
+  noHead: { display: 'none' },
 });
 
 const ASK_TITLE = {
@@ -342,6 +344,22 @@ export function IssuePanel({
   const card =
     board ??
     (whole.data?.card ? { ...whole.data.card, children: [0, 0] as [number, number], comments: 0, blocked: false } : undefined);
+  // a phone's issue is a page of its own, as in Linear's app: back, its identifier, its other actions
+  if (!side)
+    return (
+      <FullSheet
+        open={issue !== null}
+        onClose={h.onClose}
+        label={card ? card.identifier : 'Issue'}
+        close={{ label: 'Back', icon: 'back' }}
+        initialFocus="content"
+        action={card && <IssueMenu agent={agent} card={card} />}
+      >
+        {card && issue !== null && (
+          <Body key={card.id} agent={agent} issueRef={issue} card={card} d={d} whole={whole.data} {...h} />
+        )}
+      </FullSheet>
+    );
   return (
     <Sheet
       open={issue !== null}
@@ -349,12 +367,43 @@ export function IssuePanel({
         if (!o) h.onClose();
       }}
       label={card ? card.identifier : 'Issue'}
-      side={side ? 'wide' : undefined}
+      side="wide"
     >
       {card && issue !== null && (
         <Body key={card.id} agent={agent} issueRef={issue} card={card} d={d} whole={whole.data} {...h} />
       )}
     </Sheet>
+  );
+}
+
+const linkTo = (agent: string, card: DocketCard) => `${window.location.origin}/agents/${agent}/docket/${card.identifier}`;
+
+function useCopyLink(agent: string, card: DocketCard) {
+  const { toast } = useFeedback();
+  return async () => {
+    try {
+      await navigator.clipboard.writeText(linkTo(agent, card));
+      toast(`Copied the link to ${card.identifier}.`);
+    } catch {
+      toast('The browser kept the clipboard closed.', true);
+    }
+  };
+}
+
+/** The phone's ⋯ on an issue: its link, and Linear's copy. */
+function IssueMenu({ agent, card }: { agent: string; card: DocketCard }) {
+  const copy = useCopyLink(agent, card);
+  return (
+    <MoreMenu
+      label={`More for ${card.identifier}`}
+      round
+      entries={[
+        { label: 'Copy link', icon: 'link', onSelect: copy },
+        ...(card.linear_url
+          ? [{ label: 'Open in Linear', icon: 'ext', onSelect: () => window.open(card.linear_url, '_blank', 'noopener') }]
+          : []),
+      ]}
+    />
   );
 }
 
@@ -371,8 +420,8 @@ function Body({
   whole,
   ...h
 }: { agent: string; issueRef: string; card: DocketCard; d: Docket; whole: DocketIssue | undefined } & PanelHandlers) {
-  const { toast } = useFeedback();
   const wide = useWide();
+  const copy = useCopyLink(agent, card);
   const [editing, setEditing] = useState(false);
   const edit = (values: Record<string, unknown>) =>
     h.act(
@@ -424,7 +473,6 @@ function Body({
       />,
     ],
   ];
-  const link = `${window.location.origin}/agents/${agent}/docket/${card.identifier}`;
   // S, P, A and L change this issue, as on the board
   const [keyed, setKeyed] = useState<PickKind | null>(null);
   const onKeyDown = (e: KeyboardEvent) => {
@@ -445,89 +493,92 @@ function Body({
     );
   const status = d.statuses.find((s) => s.id === card.status);
   return (
-    // e edits the description from anywhere in the panel, as in Linear
-    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions
-    <div {...stylex.props(styles.layout)} onKeyDown={onKeyDown}>
-      <div {...stylex.props(styles.main)}>
-        <div {...stylex.props(styles.head)}>
-          <StatusMark status={status} />
-          <span>{status?.name}</span>
-          {card.parent && (
-            <Pressable
-              look={styles.parentLink}
-              onClick={() => {
-                h.onOpen(card.parent);
-              }}
-            >
-              in {d.cards.find((c) => c.id === card.parent)?.identifier ?? 'its parent'}
-            </Pressable>
-          )}
-          <span {...stylex.props(styles.grow)} />
-          <Button
-            label="Copy link"
-            icon="link"
-            iconOnly
-            variant="quiet"
-            small
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(link);
-                toast(`Copied the link to ${card.identifier}.`);
-              } catch {
-                toast('The browser kept the clipboard closed.', true);
-              }
-            }}
-          />
-          {card.linear_url && (
-            <LinkButton to={card.linear_url} label="Open in Linear" icon="ext" iconOnly variant="quiet" small />
-          )}
-          <Button label="Close" icon="x" iconOnly variant="quiet" small onClick={h.onClose} />
-        </div>
-        <TitleField key={card.title} title={card.title} onSave={(title) => edit({ title })} />
-        {!wide && <div {...stylex.props(styles.chips)}>{properties('chip').map(([, picker]) => picker)}</div>}
-        <Description d={d} body={card.body} editing={editing} setEditing={setEditing} onSave={(body) => edit({ body })} />
-        {card.ask && <Decision card={card} d={d} act={h.act} />}
-        <Pipeline card={card} d={d} {...h} />
-        <SubIssues card={card} d={d} ids={whole?.children ?? []} {...h} />
-        <Relations card={card} d={d} relations={whole?.relations ?? []} {...h} />
-        <Activity issueRef={issueRef} card={card} d={d} whole={whole} act={h.act} />
-        <BulkPicker
-          d={d}
-          kind={keyed}
-          cards={[card]}
-          onChange={change}
-          onClose={(kind) => {
-            setKeyed((k) => (k === kind ? null : k));
-          }}
-          onOpen={setKeyed}
-          onArchive={() => undefined}
-        />
-      </div>
-      {wide && (
-        <aside {...stylex.props(styles.rail)} aria-label="Properties">
-          {properties('row').map(([name, picker]) => (
-            <div key={name} {...stylex.props(styles.railRow)}>
-              <span {...stylex.props(styles.railLabel)}>{name}</span>
-              {picker}
-            </div>
-          ))}
-          {d.projects.length > 0 && (
-            <div {...stylex.props(styles.railRow)}>
-              <span {...stylex.props(styles.railLabel)}>Repository</span>
-              <PickMenu
-                label={card.project || 'Pick one'}
-                icon="files"
-                value={card.project}
-                options={d.projects.map((p) => ({ value: p, label: p }))}
-                onChange={(project) => {
-                  void edit({ project });
+    <>
+      {/* e edits the description from anywhere in the panel, as in Linear */}
+      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions */}
+      <div {...stylex.props(styles.layout)} onKeyDown={onKeyDown}>
+        <div {...stylex.props(styles.main)}>
+          {/* a phone's status is its first chip: the line is left to a parent */}
+          <div {...stylex.props(styles.head, !wide && !card.parent && styles.noHead)}>
+            {wide && <StatusMark status={status} />}
+            {wide && <span>{status?.name}</span>}
+            {card.parent && (
+              <Pressable
+                look={styles.parentLink}
+                onClick={() => {
+                  h.onOpen(card.parent);
                 }}
-              />
-            </div>
+              >
+                in {d.cards.find((c) => c.id === card.parent)?.identifier ?? 'its parent'}
+              </Pressable>
+            )}
+            <span {...stylex.props(styles.grow)} />
+            {wide && (
+              <>
+                <Button label="Copy link" icon="link" iconOnly variant="quiet" small onClick={copy} />
+                {card.linear_url && (
+                  <LinkButton to={card.linear_url} label="Open in Linear" icon="ext" iconOnly variant="quiet" small />
+                )}
+                <Button label="Close" icon="x" iconOnly variant="quiet" small onClick={h.onClose} />
+              </>
+            )}
+          </div>
+          <TitleField key={card.title} title={card.title} onSave={(title) => edit({ title })} />
+          {!wide && (
+            <ChipRow label="Properties" wrap>
+              {properties('chip').map(([, picker]) => picker)}
+            </ChipRow>
           )}
-        </aside>
+          <Description d={d} body={card.body} editing={editing} setEditing={setEditing} onSave={(body) => edit({ body })} />
+          {card.ask && <Decision card={card} d={d} act={h.act} />}
+          <Pipeline card={card} d={d} {...h} />
+          <SubIssues card={card} d={d} ids={whole?.children ?? []} {...h} />
+          <Relations card={card} d={d} relations={whole?.relations ?? []} {...h} />
+          <Activity issueRef={issueRef} card={card} d={d} whole={whole} act={h.act} composer={wide} />
+          <BulkPicker
+            d={d}
+            kind={keyed}
+            cards={[card]}
+            onChange={change}
+            onClose={(kind) => {
+              setKeyed((k) => (k === kind ? null : k));
+            }}
+            onOpen={setKeyed}
+            onArchive={() => undefined}
+          />
+        </div>
+        {wide && (
+          <aside {...stylex.props(styles.rail)} aria-label="Properties">
+            {properties('row').map(([name, picker]) => (
+              <div key={name} {...stylex.props(styles.railRow)}>
+                <span {...stylex.props(styles.railLabel)}>{name}</span>
+                {picker}
+              </div>
+            ))}
+            {d.projects.length > 0 && (
+              <div {...stylex.props(styles.railRow)}>
+                <span {...stylex.props(styles.railLabel)}>Repository</span>
+                <PickMenu
+                  label={card.project || 'Pick one'}
+                  icon="files"
+                  value={card.project}
+                  options={d.projects.map((p) => ({ value: p, label: p }))}
+                  onChange={(project) => {
+                    void edit({ project });
+                  }}
+                />
+              </div>
+            )}
+          </aside>
+        )}
+      </div>
+      {/* a phone's composer waits on the foot of the page, and rides the keyboard */}
+      {!wide && (
+        <Dock label="Comment">
+          <CommentBox issueRef={issueRef} card={card} d={d} whole={whole} act={h.act} />
+        </Dock>
       )}
-    </div>
+    </>
   );
 }
 
@@ -863,6 +914,7 @@ function IssueLine({ d, c, onOpen, children }: { d: Docket; c: DocketCard; onOpe
 
 /** Its sub-issues with how many are done, and a line to add one (More… opens the whole dialog). */
 function SubIssues({ card, d, ids, act, onOpen, onCreate }: { card: DocketCard; d: Docket; ids: string[] } & PanelHandlers) {
+  const wide = useWide();
   const [title, setTitle] = useState('');
   const kids = ids.map((id) => d.cards.find((c) => c.id === id)).filter((c): c is DocketCard => !!c);
   const done = kids.filter((k) => isClosedType(d.statuses.find((s) => s.id === k.status)?.type ?? 'backlog')).length;
@@ -897,19 +949,33 @@ function SubIssues({ card, d, ids, act, onOpen, onCreate }: { card: DocketCard; 
           ))}
         </ul>
       )}
-      <div {...stylex.props(styles.row)}>
-        <TextInput value={title} onChange={setTitle} label="New sub-issue" placeholder="Add a sub-issue…" onEnter={add} />
-        <Button
-          label="More…"
-          variant="quiet"
-          small
-          hint="Write it whole in the new-issue dialog"
-          onClick={() => {
-            onCreate({ parent: card.id, title: title.trim(), status: statusFor });
-            setTitle('');
-          }}
-        />
-      </div>
+      {wide ? (
+        <div {...stylex.props(styles.row)}>
+          <TextInput value={title} onChange={setTitle} label="New sub-issue" placeholder="Add a sub-issue…" onEnter={add} />
+          <Button
+            label="More…"
+            variant="quiet"
+            small
+            hint="Write it whole in the new-issue dialog"
+            onClick={() => {
+              onCreate({ parent: card.id, title: title.trim(), status: statusFor });
+              setTitle('');
+            }}
+          />
+        </div>
+      ) : (
+        <div>
+          <Button
+            label="Add sub-issue"
+            icon="plus"
+            variant="quiet"
+            small
+            onClick={() => {
+              onCreate({ parent: card.id, status: statusFor });
+            }}
+          />
+        </div>
+      )}
     </section>
   );
 }
@@ -1042,28 +1108,64 @@ function useComments(act: DocketAct, issueRef: string, card: DocketCard, runs: D
   return { send, patch, runs };
 }
 
-function Activity({
-  issueRef,
-  card,
-  d,
-  whole,
-  act,
-}: {
+interface ActivityProps {
   issueRef: string;
   card: DocketCard;
   d: Docket;
   whole: DocketIssue | undefined;
   act: DocketAct;
-}) {
+}
+
+/** A new comment: Cmd+Enter or Comment sends it; on a phone it sits in the page's Dock, its formatting keys over it. */
+function CommentBox({ issueRef, card, d, whole, act }: ActivityProps) {
+  const wide = useWide();
   const [draft, setDraft] = useState('');
+  const editor = useRef<EditorHandle>(null);
   const comments = useComments(act, issueRef, card, whole?.runs ?? []);
-  const entries = useMemo(() => (whole ? timeline(whole, d) : []), [whole, d]);
   const send = async () => {
     const body = draft;
     if (!body.trim()) return;
     setDraft('');
     if (!(await comments.send(body))) setDraft(body);
   };
+  const box = (
+    <Editor
+      d={d}
+      value={draft}
+      onChange={setDraft}
+      label="Comment"
+      placeholder="Leave a comment…"
+      hint="@ to mention a person or a companion"
+      onSubmit={send}
+      size={wide ? 'short' : 'line'}
+      plain={!wide}
+      handle={editor}
+      actions={<Button label="Comment" variant="primary" small disabled={!draft.trim()} onClick={send} />}
+    />
+  );
+  if (wide) return box;
+  return (
+    <>
+      <div {...stylex.props(styles.composer)}>
+        <div {...stylex.props(styles.grow)}>{box}</div>
+        <Button label="Comment" icon="up" iconOnly variant="primary" disabled={!draft.trim()} onClick={send} />
+      </div>
+      {draft && (
+        <FormatBar
+          keys={FORMAT_KEYS}
+          onPress={(kind) => {
+            editor.current?.format(kind);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function Activity({ composer, ...p }: ActivityProps & { composer: boolean }) {
+  const { issueRef, card, d, whole, act } = p;
+  const comments = useComments(act, issueRef, card, whole?.runs ?? []);
+  const entries = useMemo(() => (whole ? timeline(whole, d) : []), [whole, d]);
   return (
     <section {...stylex.props(styles.section)} aria-label="Activity">
       <h3 {...stylex.props(styles.label)}>Activity</h3>
@@ -1087,16 +1189,7 @@ function Activity({
           </li>
         ))}
       </ol>
-      <Editor
-        d={d}
-        value={draft}
-        onChange={setDraft}
-        label="Comment"
-        placeholder="Leave a comment…"
-        hint="@ to mention a person or a companion"
-        onSubmit={send}
-        actions={<Button label="Comment" variant="primary" small disabled={!draft.trim()} onClick={send} />}
-      />
+      {composer && <CommentBox {...p} />}
     </section>
   );
 }

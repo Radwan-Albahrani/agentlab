@@ -40,10 +40,12 @@ import { useFeedback } from '../../lib/feedback';
 import { clock, plural } from '../../lib/format';
 import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
-import { colors, radius, space, text } from '../../theme/tokens.stylex';
+import { colors, font, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
-import { Disclosure, Segments, Switch } from '../../ui/controls';
+import { Segments, Switch } from '../../ui/controls';
+import { Sheet } from '../../ui/Dialog';
+import { Icon } from '../../ui/Icon';
 import { SearchInput } from '../../ui/inputs';
 import { PickMenu } from '../../ui/Menu';
 import { Callout, Empty, PageHead } from '../../ui/page';
@@ -52,7 +54,6 @@ import { CreateIssue, type IssuePreset } from './CreateIssue';
 import { IssuePanel } from './IssuePanel';
 import { ListView } from './ListView';
 import { usePref } from './prefs';
-import { QuickAdd } from './QuickAdd';
 import { SettingsSheet } from './SettingsSheet';
 import { ViewMenu, SaveView, viewList } from './Views';
 import { BulkBar, BulkPicker, type PickKind } from './Bulk';
@@ -66,19 +67,30 @@ const styles = stylex.create({
   bar: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, minWidth: 0 },
   filterBar: { display: 'grid', gap: space.sm, minWidth: 0 },
   option: { display: 'inline-flex', alignItems: 'center', gap: space.xs, fontSize: text.sm, color: colors.muted },
+  // a phone's one row: the view, then round tools at its end
+  phoneBar: { display: 'flex', alignItems: 'center', gap: space.xs, minWidth: 0 },
+  grow: { flexGrow: 1, minWidth: 0 },
+  display: { display: 'grid', gap: space.xl, paddingBlockEnd: space.lg },
+  displayRow: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.sm },
+  // an empty board, calm as Linear's: a mark, one line, the one thing to do
   welcome: {
     display: 'grid',
+    justifyItems: 'center',
     gap: space.lg,
-    padding: space.xxl,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: colors.line,
-    backgroundColor: colors.panel,
-    maxWidth: 640,
+    paddingBlock: 'min(14vh,96px)',
+    paddingInline: space.xxl,
+    textAlign: 'center',
   },
-  welcomeTitle: { margin: 0, fontSize: text.lg, fontWeight: 650 },
-  welcomeText: { margin: 0, color: colors.muted, fontSize: text.body, lineHeight: 1.5 },
+  welcomeIcon: {
+    display: 'grid',
+    placeItems: 'center',
+    width: 56,
+    height: 56,
+    borderRadius: '50%',
+    backgroundColor: colors.idleSoft,
+    color: colors.muted,
+  },
+  welcomeTitle: { margin: 0, fontFamily: font.display, fontSize: text.lg, fontWeight: 600 },
 });
 
 export function Docket() {
@@ -239,7 +251,20 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
         }),
       },
     );
-  const add: BoardProps['onAdd'] = async (c) => !!(await act({ op: 'create', ...c }));
+  // a new issue opens once made (unless more follow), and can be taken back for a few seconds
+  const created = (card: DocketCard, message: string, more: boolean) => {
+    if (!more) setOpen(card.id);
+    undoable(
+      message || `Created ${card.identifier}.`,
+      Date.now() + 6000,
+      async () => {
+        await act({ op: 'archive', card: card.id }, { quiet: true, rethrow: true });
+        if (window.location.pathname.endsWith(`/${encodeURIComponent(card.identifier)}`)) setOpen(null);
+        return `Took ${card.identifier} back.`;
+      },
+      'Undo for',
+    );
+  };
 
   // the order the cards show in, for j and k
   const shownOrder = (): string[] => {
@@ -354,10 +379,12 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
     selected: picked,
     onSelect: select,
     onMove: move,
-    onAdd: add,
     onOpen: setOpen,
     onAssign: assign,
     onCreate: setCreating,
+    onSwipe: (id) => {
+      pick('status', [id]);
+    },
   };
   const closed = new Set(d.statuses.filter((s) => isClosedType(s.type)).map((s) => s.id));
   const waiting = d.cards.filter((c) => c.waits_on === 'you').length;
@@ -385,6 +412,7 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
       <PageHead
         title="Docket"
         sub={d.cards.length ? sub : `${agent}'s board of work`}
+        beside={!wide}
         right={
           d.cards.length === 0 ? (
             settingsButton
@@ -394,6 +422,7 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
               icon="plus"
               variant="primary"
               small
+              iconOnly={!wide}
               onClick={() => {
                 setCreating({});
               }}
@@ -426,9 +455,10 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
       )}
       {d.cards.length === 0 ? (
         <Welcome
-          agent={agent}
           d={d}
-          onAdd={add}
+          onCreate={() => {
+            setCreating({});
+          }}
           onSettings={() => {
             setSettings(true);
           }}
@@ -451,40 +481,42 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
                   }
                 : undefined
             }
-            lead={
-              <>
-                <ViewMenu
-                  saved={views}
-                  value={viewId}
-                  changed={!sameFilters(filters, filtersOfView(viewId))}
-                  act={act}
-                  onPick={pickView}
-                  onUpdate={() => {
-                    const own = viewOf(viewId);
-                    return own && saveView(own.name, own.id);
-                  }}
-                />
-                <Segments
-                  label="View"
-                  value={view}
-                  options={[
-                    { value: 'board', label: 'Board', icon: 'board' },
-                    { value: 'list', label: 'List', icon: 'rows' },
-                  ]}
-                  onChange={setView}
-                />
-                <Button
-                  label="Command bar"
-                  icon="search"
-                  iconOnly
-                  hint="Command bar (⌘K)"
-                  onClick={() => {
-                    setCommanding(true);
-                  }}
-                />
-                {settingsButton}
-              </>
+            views={
+              <ViewMenu
+                saved={views}
+                value={viewId}
+                changed={!sameFilters(filters, filtersOfView(viewId))}
+                act={act}
+                onPick={pickView}
+                onUpdate={() => {
+                  const own = viewOf(viewId);
+                  return own && saveView(own.name, own.id);
+                }}
+              />
             }
+            layout={
+              <Segments
+                label="View"
+                value={view}
+                options={[
+                  { value: 'board', label: 'Board', icon: 'board' },
+                  { value: 'list', label: 'List', icon: 'rows' },
+                ]}
+                onChange={setView}
+              />
+            }
+            command={
+              <Button
+                label="Command bar"
+                icon="search"
+                iconOnly
+                hint="Command bar (⌘K)"
+                onClick={() => {
+                  setCommanding(true);
+                }}
+              />
+            }
+            settings={settingsButton}
             tail={
               d.statuses.some((s) => s.type === 'canceled') && (
                 <span {...stylex.props(styles.option)}>
@@ -531,6 +563,7 @@ function DocketView({ agent, d }: { agent: string; d: DocketData }) {
         onClose={() => {
           setCreating(null);
         }}
+        onCreated={created}
       />
       <BulkPicker
         d={d}
@@ -631,7 +664,10 @@ function FilterBar({
   sort,
   onGroup,
   onSort,
-  lead,
+  views,
+  layout,
+  command,
+  settings,
   tail,
   onSave,
 }: {
@@ -644,9 +680,14 @@ function FilterBar({
   sort: SortBy;
   onGroup: (g: GroupBy) => void;
   onSort: (s: SortBy) => void;
-  lead: ReactNode; // the view switch and settings, beside the search
+  views: ReactNode; // the saved views' menu
+  layout: ReactNode; // board or list
+  command: ReactNode;
+  settings: ReactNode;
   tail: ReactNode; // what the view shows (canceled issues)
 }) {
+  const [searching, setSearching] = useState(false);
+  const [displaying, setDisplaying] = useState(false);
   const agentLabel = AGENT_OPTIONS.find((o) => o.value === f.agent)?.label ?? 'Anyone';
   const waitsLabel = WAITS_OPTIONS.find((o) => o.value === f.waits)?.label ?? 'Anyone';
   const person = d.people.find((p) => p.id === f.assignee);
@@ -740,51 +781,88 @@ function FilterBar({
       )}
     </div>
   );
+  const search = (
+    <SearchInput
+      value={f.q}
+      onChange={(q) => {
+        onChange({ ...f, q });
+      }}
+      label="Search issues"
+    />
+  );
+  if (wide)
+    return (
+      <div {...stylex.props(styles.filterBar)}>
+        <div {...stylex.props(styles.bar)}>
+          {search}
+          {views}
+          {layout}
+          {command}
+          {settings}
+        </div>
+        {filters}
+      </div>
+    );
+  // a phone's one row, as Linear's: the view, then search and display; the issues start right under it
   return (
     <div {...stylex.props(styles.filterBar)}>
-      <div {...stylex.props(styles.bar)}>
-        <SearchInput
-          value={f.q}
-          onChange={(q) => {
-            onChange({ ...f, q });
-          }}
+      <div {...stylex.props(styles.phoneBar)}>
+        {views}
+        <span {...stylex.props(styles.grow)} />
+        <Button
           label="Search issues"
+          icon="search"
+          iconOnly
+          variant={searching || f.q ? 'primary' : 'default'}
+          onClick={() => {
+            setSearching((s) => !s || !!f.q);
+          }}
         />
-        {lead}
+        <Button
+          label={on ? `Display, ${on} filter${on === 1 ? '' : 's'} on` : 'Display'}
+          icon="filter"
+          iconOnly
+          variant={on ? 'primary' : 'default'}
+          onClick={() => {
+            setDisplaying(true);
+          }}
+        />
       </div>
-      {/* a phone keeps the filters folded, so the issues start near the top */}
-      {wide ? filters : <Disclosure label={on ? `Filters · ${on} on` : 'Filters and grouping'}>{filters}</Disclosure>}
+      {(searching || !!f.q) && <AutoFocus>{search}</AutoFocus>}
+      <Sheet open={displaying} onOpenChange={setDisplaying} label="Display" snapPoints={[0.75, 1]}>
+        <div {...stylex.props(styles.display)}>
+          {/* the board's settings live here too: a 320 px row holds the view and two circles, no more */}
+          <div {...stylex.props(styles.displayRow)}>
+            {layout}
+            <span {...stylex.props(styles.grow)} />
+            {settings}
+          </div>
+          {filters}
+        </div>
+      </Sheet>
     </div>
   );
 }
 
-/** An empty Docket: what it is, how the first issue gets here, and that Linear is optional. */
-function Welcome({
-  agent,
-  d,
-  onAdd,
-  onSettings,
-}: {
-  agent: string;
-  d: DocketData;
-  onAdd: BoardProps['onAdd'];
-  onSettings: () => void;
-}) {
-  const ready = d.statuses.find((s) => s.role === 'ready') ?? d.statuses[0];
+/** Puts the cursor in the field inside it as it appears (a search opened from its button). */
+function AutoFocus({ children }: { children: ReactNode }) {
+  const focus = useCallback((el: HTMLDivElement | null) => {
+    el?.querySelector('input')?.focus();
+  }, []);
+  return <div ref={focus}>{children}</div>;
+}
+
+/** An empty Docket, calm as Linear's: one line, New issue, and Linear as the quiet other way in. */
+function Welcome({ d, onCreate, onSettings }: { d: DocketData; onCreate: () => void; onSettings: () => void }) {
+  const linked = d.linear.state !== 'off';
   return (
     <section {...stylex.props(styles.welcome)} aria-label="Start your Docket">
-      <h2 {...stylex.props(styles.welcomeTitle)}>Work for {agent}, one issue at a time</h2>
-      <p {...stylex.props(styles.welcomeText)}>
-        Write what needs doing as an issue. Put it in Ready and assign it to the agent: it plans, asks for your OK when the plan
-        is risky, opens a pull request, has it reviewed and waits for your OK to merge.
-      </p>
-      {ready && <QuickAdd status={ready.id} label={ready.name} team={d.settings.linear_team} onAdd={onAdd} />}
-      <p {...stylex.props(styles.welcomeText)}>
-        Linear is optional: add your key in settings and issues assigned to you there show up here.
-      </p>
-      <div>
-        <Button label="Connect Linear" icon="sliders" small onClick={onSettings} />
-      </div>
+      <span {...stylex.props(styles.welcomeIcon)}>
+        <Icon name="board" size={26} />
+      </span>
+      <h2 {...stylex.props(styles.welcomeTitle)}>No issues yet</h2>
+      <Button label="New issue" icon="plus" variant="primary" onClick={onCreate} />
+      <Button label={linked ? 'Linear settings' : 'Connect Linear'} variant="quiet" small onClick={onSettings} />
     </section>
   );
 }
