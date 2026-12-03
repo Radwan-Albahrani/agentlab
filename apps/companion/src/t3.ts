@@ -151,7 +151,7 @@ export async function triage(prompt: string): Promise<{ ok: boolean; text: strin
   }
 }
 
-export async function handovers(): Promise<{ id: string; kind: 'review' | 'merge'; repo: string; number: number }[]> {
+export async function handovers(): Promise<{ id: string; kind: 'review'; repo: string; number: number }[]> {
   return (await api().handovers({})).items;
 }
 

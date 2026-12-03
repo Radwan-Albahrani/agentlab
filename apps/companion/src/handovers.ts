@@ -1,8 +1,8 @@
 // Docket's reviews by the companion. The owner's agent works its Docket; when a card's pull request is ready for review
 // it hands the PR over through the bridge (t3.handovers), and the companion reviews it like any other, as its GitHub
 // App, then hands the verdict back (t3.handBack: done with approve | changes, its summary and link). Without a GitHub
-// App, or when the review ends without publishing, it answers refused and the agent reviews in its own chat. A merge
-// is always refused: a companion never merges as its App; merges run as the owner, in their own agent.
+// App, or when the review ends without publishing, it answers refused and the agent reviews in its own chat. Only
+// reviews are handed over: a companion never merges as its App; merges run as the owner, in their own agent.
 import { defineJob, handle } from '@agentlab/queue';
 import { stamp } from '@agentlab/t3db';
 import { DelayedError, type Job } from 'bullmq';
@@ -14,12 +14,11 @@ import * as reviews from './reviews.ts';
 import { reviewOf } from './state.ts';
 import * as t3 from './t3.ts';
 
-export const MERGE_REFUSED = "merges run as the owner in their own agent, never as the companion's GitHub App";
 export const FOLLOW_EVERY = 15; // seconds between looks at a handed-over review that is still going
 
 const Handover = z.object({
   id: z.string(),
-  kind: z.enum(['review', 'merge']),
+  kind: z.enum(['review']),
   repo: z.string(),
   number: z.number().int(),
   asked: z.string().optional(), // when its review was asked for (a re-run of the job follows it, never asks again)
@@ -30,7 +29,7 @@ export const handoverJob = defineJob({
   queue: jobs.QUEUES.handovers,
   name: 'handover',
   schema: Handover,
-  title: (d) => `${d.kind === 'merge' ? 'Merge' : 'Review'} ${d.repo}#${d.number} for Docket`,
+  title: (d) => `Review ${d.repo}#${d.number} for Docket`,
 });
 
 // The job id of a hand-over: its own id, without ':'.
@@ -74,10 +73,6 @@ export async function follow(item: Handover, asked: string): Promise<boolean> {
 }
 
 async function run(data: Handover, job: Job): Promise<void> {
-  if (data.kind === 'merge') {
-    await t3.handBack({ id: data.id, state: 'refused', problem: MERGE_REFUSED });
-    return;
-  }
   let asked = data.asked;
   if (!asked) {
     const took = await take(data);

@@ -1,6 +1,7 @@
 // The owner's agent hands a Docket card's PR to the companion and gets its verdict back (tests/test_docket_reviews.py).
 import { fresh } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { Handover } from '@agentlab/contracts/bridge';
 import { stamp } from '@agentlab/t3db';
 import * as handovers from '../src/handovers.ts';
 import * as jobs from '../src/jobs.ts';
@@ -117,11 +118,8 @@ test('a review already going counts for the hand over', async () => {
   expect(await handovers.take(item('card-1'))).toEqual({ asked: '2026-12-01T09:00:00.000Z' });
 });
 
-test('a merge is always refused: merges run as the owner', async () => {
-  waiting = [item('card-1', 12, 'merge')];
-  await handovers.tick();
-  expect(back).toEqual([{ id: 'card-1', state: 'refused', problem: handovers.MERGE_REFUSED }]);
-  expect(asked).toEqual([]);
+test('only reviews are handed over: merges run as the owner, never as the companion', () => {
+  expect(Handover.safeParse({ id: 'card-1', kind: 'merge', repo: 'acme/app', number: 12 }).success).toBe(false);
 });
 
 test('a hand over id becomes a job id without colons', () => {

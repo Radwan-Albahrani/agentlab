@@ -1,5 +1,6 @@
 // Everything a request of the hub reads and writes, made once at start (tests make their own over example data).
 import { ClusterFile, SECRETS, type ClusterJson } from '@agentlab/cluster';
+import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
 import { logger, type Logger } from '@agentlab/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -89,7 +90,11 @@ export function makeHub(env: Env, parts: Parts): Hub {
     webpush: new WebPush(env.data),
     t3: new T3Files(env.t3, (id) => agentDir(cluster(), env.agents, id)),
     background: parts.background,
-    companionApi: new CompanionApi((name) => env.companionUrl.replaceAll('{name}', name), parts.fetch),
+    companionApi: new CompanionApi(
+      (name) => env.companionUrl.replaceAll('{name}', name),
+      (name) => companionKey(env.secrets, name),
+      parts.fetch,
+    ),
     displayFile: displayFile(env.data),
     build: buildId(env.static),
     watcher: null,
@@ -101,6 +106,16 @@ function rawCluster(path: string): unknown {
     return JSON.parse(readFileSync(path, 'utf8'));
   } catch {
     return undefined;
+  }
+}
+
+// The key a companion takes the hub's calls with (agentctl writes it into its secrets folder), read at each call; ''
+// before it exists.
+export function companionKey(secrets: string, name: string): string {
+  try {
+    return readFileSync(join(secrets, 'companions', name, HUB_KEY_FILE), 'utf8').trim();
+  } catch {
+    return '';
   }
 }
 

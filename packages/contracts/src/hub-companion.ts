@@ -7,6 +7,8 @@ import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
 export const COMPANION_PORT = 8792;
+// The key the hub calls a companion's API with (a bearer token), in the companion's secrets folder; agentctl makes it
+export const HUB_KEY_FILE = 'hub-key.txt';
 
 export const HubAsk = z.discriminatedUnion('type', [
   // a task to start: what to do, in which channel ('' for the companion to pick), the owner sees its posts first

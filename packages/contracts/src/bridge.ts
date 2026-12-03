@@ -24,7 +24,7 @@ export const Sent = Done.extend({ delivery: z.string().default('') });
 
 export const Handover = z.object({
   id: z.string().min(1), // the run and its attempt: handing the same one back twice is a no-op
-  kind: z.enum(['review', 'merge']),
+  kind: z.enum(['review']), // merges run as the owner in their own agent, never as the companion's GitHub App
   repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   number: z.number().int().positive(),
 });
@@ -63,8 +63,8 @@ export const bridge = {
     input: z.object({ message: z.string().max(MAX_TRIAGE) }),
     output: z.object({ text: z.string() }),
   }),
-  // Docket's pipeline hands a card's pull request to the companion to review, or (after the owner's yes) to merge, as
-  // its GitHub App; the companion asks for them on its poll and hands each back once
+  // Docket's pipeline hands a card's pull request to the companion to review as its GitHub App; the companion asks for
+  // them on its poll and hands each back once
   handovers: call({
     method: 'GET',
     path: '/api/handovers',

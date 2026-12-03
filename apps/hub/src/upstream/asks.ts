@@ -15,15 +15,22 @@ export interface AskBox {
 
 export class CompanionApi implements AskBox {
   private readonly urlOf: (companion: string) => string;
+  private readonly keyOf: (companion: string) => string;
   private readonly fetcher: typeof fetch | undefined;
 
-  constructor(urlOf: (companion: string) => string, fetcher?: typeof fetch) {
+  constructor(urlOf: (companion: string) => string, keyOf: (companion: string) => string, fetcher?: typeof fetch) {
     this.urlOf = urlOf;
+    this.keyOf = keyOf;
     this.fetcher = fetcher;
   }
 
   private options(companion: string, timeoutMs: number): ClientOptions {
-    return { base: this.urlOf(companion), timeoutMs, ...(this.fetcher ? { fetch: this.fetcher } : {}) };
+    return {
+      base: this.urlOf(companion),
+      headers: { authorization: `Bearer ${this.keyOf(companion)}` },
+      timeoutMs,
+      ...(this.fetcher ? { fetch: this.fetcher } : {}),
+    };
   }
 
   // Throws while the companion can't take it (the job then tries again).

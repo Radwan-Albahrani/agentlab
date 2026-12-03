@@ -1,4 +1,5 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
+import { HUB_KEY_FILE } from '@agentlab/contracts/hub-companion';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -317,6 +318,12 @@ export async function companionFiles(cfg: Cluster, comp: CompanionCfg, plan: Pla
       const key = read(mine) || read(theirs) || token(32);
       secretFile(mine, key, AGENT_UID);
       secretFile(theirs, key, AGENT_UID);
+    });
+  }
+  const hubKey = `${data}/secrets/companions/${name}/${HUB_KEY_FILE}`;
+  if (!exists(hubKey)) {
+    await plan.do(`create the key the hub calls ${name}'s API with`, null, () => {
+      secretFile(hubKey, token(32), AGENT_UID);
     });
   }
   if (comp.apps.includes('whatsapp')) await whatsappFiles(cfg, comp, plan);
