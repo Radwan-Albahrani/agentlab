@@ -191,6 +191,9 @@ export const useCompanionLogs = (name: string) =>
 export const useServices = () => useQuery({ queryKey: ['services'], queryFn: api.services });
 export const useConfigs = () => useQuery({ queryKey: ['configs'], queryFn: api.configs });
 export const useStorage = () => useQuery({ queryKey: ['storage'], queryFn: api.storage });
+/** Quick while a cleanup job waits or runs, so its state drives the page; slow otherwise. */
+export const useCleanup = () =>
+  useQuery({ queryKey: ['cleanup'], queryFn: api.cleanup, refetchInterval: (q) => (q.state.data?.running ? 2000 : 30_000) });
 const working = (m: T.Manage | undefined) => !!m?.jobs.some((j) => j.state === 'queued' || j.state === 'running');
 export const useManage = () =>
   useQuery({ queryKey: ['manage'], queryFn: api.manage, refetchInterval: (q) => (working(q.state.data) ? 1500 : 10_000) });

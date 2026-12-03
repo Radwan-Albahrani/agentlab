@@ -79,6 +79,14 @@ export const janitorJob = defineJob({
   options: { attempts: 3 },
 });
 
+// What a cleanup would do now, changing nothing (the hub's Cleanup page asks for it).
+export const janitorPreviewJob = defineJob({
+  queue: CHORES,
+  name: 'janitor-preview',
+  schema: z.object({}),
+  title: () => 'Cleanup preview',
+});
+
 export const depsJob = defineJob({
   queue: CHORES,
   name: 'deps-upgrade',
@@ -101,4 +109,14 @@ export const joinJob = defineJob({
   title: (d) => (d.connect.length ? `Reconnect ${d.service} to agents` : `Isolate the ${d.agent} agent again`),
 });
 
-export const DEFS = [manageJob, convertJob, updateJob, backupJob, requestJob, janitorJob, depsJob, joinJob] as const;
+export const DEFS = [
+  manageJob,
+  convertJob,
+  updateJob,
+  backupJob,
+  requestJob,
+  janitorJob,
+  janitorPreviewJob,
+  depsJob,
+  joinJob,
+] as const;

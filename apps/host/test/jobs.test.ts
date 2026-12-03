@@ -264,8 +264,16 @@ describe('chores', () => {
     expect(await janitorJob?.run({ why: 'scheduled' }, fakeJob('j-1'))).toEqual(result);
     const [call] = fake.calls;
     expect(call?.cmd.slice(0, 6)).toEqual(['nice', '-n', '10', 'ionice', '-c', '3']);
-    expect(call?.cmd.slice(-2)).toEqual(['/release/apps/host/src/main.ts', 'janitor']);
+    expect(call?.cmd.slice(-4)).toEqual(['/release/apps/host/src/main.ts', 'janitor', '--why', 'scheduled']);
     expect(call?.opts.timeoutMs).toBeGreaterThan(3600_000);
+  });
+
+  test('a cleanup preview runs the same cleanup dry', async () => {
+    const fake = fakeHost();
+    fake.answer = () => ({ code: 0, out: `result: ${JSON.stringify({ report: [], freed: 0, items: [] })}` });
+    const preview = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 'janitor-preview');
+    expect(await preview?.run({}, fakeJob('p-1'))).toEqual({ report: [], freed: 0, items: [] });
+    expect(fake.calls[0]?.cmd.slice(-5)).toEqual(['main.ts', 'janitor', '--dry', '--why', 'preview']);
   });
 
   test('a chore whose process failed fails the try with its last line', async () => {

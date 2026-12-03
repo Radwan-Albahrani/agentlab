@@ -70,13 +70,14 @@ part_types() {
 }
 part_tests() {
   local run="agentlab-check-tests-$$-$RANDOM" rc
-  docker volume create "$run" >/dev/null
+  docker volume create --label agentlab.check=1 "$run" >/dev/null
   docker run -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
     valkey-server --port 0 --unixsocket /data/valkey.sock --unixsocketperm 777 --save '' --appendonly no >/dev/null
-  # shellcheck disable=SC2016  # expanded in the container
+  # shellcheck disable=SC2016  # expanded in the container; a test that builds a whole hub takes seconds under load
+  # (a setDefaultTimeout in a shared helper only reaches the first file that imports it)
   in_ts -v "$run:/queue" -e AGENTLAB_TEST_QUEUE=/queue/valkey.sock -e TESTS="${TESTS:-packages apps scripts}" -- '
     for _ in $(seq 50); do [ -S /queue/valkey.sock ] && break; sleep 0.1; done
-    bun test $TESTS 2>&1'
+    bun test --timeout 30000 $TESTS 2>&1'
   rc=$?
   docker rm -f "$run" >/dev/null 2>&1
   docker volume rm "$run" >/dev/null 2>&1

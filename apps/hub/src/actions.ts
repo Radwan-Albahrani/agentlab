@@ -353,6 +353,16 @@ export async function storage(h: Hub, what: string): Promise<string> {
   return 'Cleanup started; the result shows below.';
 }
 
+// The Cleanup page's: a cleanup now, or a dry one that only says what it would do.
+export async function cleanup(h: Hub, what: string): Promise<string> {
+  if (what === 'preview') {
+    await h.host.call(() => h.host.api.cleanupPreview({}));
+    return 'Looking; the preview shows here in a minute or two.';
+  }
+  await h.host.call(() => h.host.api.runNow({ name: 'janitor' }));
+  return 'Cleanup started.';
+}
+
 export async function convertRetry(h: Hub, ctx: Ctx, disk: string): Promise<string> {
   await needWatcher(h);
   if (!Object.hasOwn((await h.host.snapshot()).usage?.converts ?? {}, disk)) {

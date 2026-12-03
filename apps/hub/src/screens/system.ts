@@ -1,5 +1,5 @@
 // The cluster's screens: Services, Configs, Storage, Manage agents, Secrets, Notifications, Display.
-import type { Usage } from '@agentlab/contracts/host';
+import type { CleanupItem, CleanupRun, Usage } from '@agentlab/contracts/host';
 import { anyPublished, companions, fixedOwner, owner, owners } from '../cluster.ts';
 import { mineSecret, person, shown, type Ctx } from '../ctx.ts';
 import { items as displayItems, modeOf } from '../display.ts';
@@ -325,6 +325,58 @@ export function displaySettings(ctx: Ctx): Json {
     ]);
   }
   return { presenting: ctx.display.presenting, groups: [...groups].map(([name, list]) => ({ name, items: list })) };
+}
+
+const JANITOR_JOBS = ['janitor', 'janitor-preview'];
+
+// What the viewer may read of an item: another person's worktree is only "a worktree" (admins see status, not work).
+function cleanupItem(v: View, i: CleanupItem): CleanupItem {
+  if (i.kind !== 'worktree' || !i.agent || shown(v.ctx, `own.${i.agent}`)) return i;
+  return { ...i, name: 'a worktree', why: i.why.replace(/; saved as \S+/, '; its work saved') };
+}
+
+function cleanupRun(v: View, r: CleanupRun): Json {
+  const count = (o: CleanupItem['outcome']): number => r.items.filter((i) => i.outcome === o).length;
+  return {
+    ...r,
+    items: r.items.map((i) => cleanupItem(v, i)),
+    cleaned: count('cleaned'),
+    skipped: count('skipped'),
+    failed: count('failed'),
+  };
+}
+
+// The Cleanup page: the janitor's schedule, the job under way (its state drives the page), its last failure, the
+// preview and every run kept.
+export async function cleanup(v: View): Promise<Json> {
+  const snapshot = await v.hub.host.snapshot();
+  const [log, schedules] = await Promise.allSettled([v.hub.host.api.cleanup({}), v.hub.host.api.schedules({})]);
+  const jobs = snapshot.jobs.filter((j) => JANITOR_JOBS.includes(j.name)).sort((a, b) => b.createdAt - a.createdAt);
+  const live = jobs.find((j) => ['waiting', 'delayed', 'active', 'retrying'].includes(j.state));
+  const failed = jobs.find((j) => j.state === 'failed');
+  const janitor =
+    schedules.status === 'fulfilled' ? schedules.value.schedules.find((s) => s.name === 'janitor') : undefined;
+  const runs = log.status === 'fulfilled' ? log.value.runs : [];
+  const preview = log.status === 'fulfilled' ? log.value.preview : null;
+  return {
+    reported: snapshot.up && log.status === 'fulfilled',
+    next: janitor?.next ?? null,
+    pattern: janitor?.pattern ?? null,
+    running: live
+      ? {
+          preview: live.name === 'janitor-preview',
+          state: live.state === 'active' ? 'running' : 'queued',
+          since: live.createdAt,
+        }
+      : null,
+    failed:
+      failed && (!runs[0] || failed.createdAt / 1000 > runs[0].at)
+        ? { reason: failed.failedReason ?? '', at: failed.finishedAt }
+        : null,
+    // a preview older than the last run says nothing about now
+    preview: preview && (!runs[0] || preview.at > runs[0].at) ? cleanupRun(v, preview) : null,
+    runs: runs.map((r) => cleanupRun(v, r)),
+  };
 }
 
 // re-exported for the tests' golden screens

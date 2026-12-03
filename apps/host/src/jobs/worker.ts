@@ -8,7 +8,17 @@ import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '../context.ts';
 import { unitActive } from '../run.ts';
 import { applyFix } from '../watch/inventory.ts';
-import { backupJob, convertJob, depsJob, janitorJob, joinJob, manageJob, requestJob, updateJob } from './defs.ts';
+import {
+  backupJob,
+  convertJob,
+  depsJob,
+  janitorJob,
+  janitorPreviewJob,
+  joinJob,
+  manageJob,
+  requestJob,
+  updateJob,
+} from './defs.ts';
 import { command } from './manage.ts';
 import { requestJobRun } from './requests.ts';
 import { agentctlRun, summary } from './units.ts';
@@ -122,7 +132,8 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
       const [ok, message] = await requestJobRun(host, job, data.agent, data.request, data.legacy);
       return { ok, message };
     }),
-    handle(janitorJob, async () => inChild(host, env, ['janitor'], JANITOR_MS)),
+    handle(janitorJob, async (data) => inChild(host, env, ['janitor', '--why', data.why], JANITOR_MS)),
+    handle(janitorPreviewJob, async () => inChild(host, env, ['janitor', '--dry', '--why', 'preview'], JANITOR_MS)),
     handle(depsJob, async () => inChild(host, env, ['deps-upgrade'], DEPS_MS)),
     handle(joinJob, async (data) => {
       await applyFix(host, data);

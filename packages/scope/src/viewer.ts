@@ -18,6 +18,7 @@ export const ADMIN_ONLY: ReadonlySet<string> = new Set([
   'page.config',
   'page.secrets',
   'storage.manage',
+  'page.cleanup',
   'display',
 ]);
 

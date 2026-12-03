@@ -13,7 +13,7 @@ One program, several units (`bun apps/host/src/main.ts <command>`):
 | `throttle`                | the heavy-job admission broker (a live service, not queued: it answers a waiting shim in milliseconds)                                                                                             |
 | `mount-storage`           | boot-time mounts of the storage images (`agentlab-disks.service`)                                                                                                                                  |
 | `scan`                    | the per-folder storage breakdown, run by the watcher in a unit of its own                                                                                                                          |
-| `janitor --dry`           | what a cleanup would remove, for a person at the terminal                                                                                                                                          |
+| `janitor --dry`           | what a cleanup would remove, for a person at the terminal (and the hub's preview job); `--why <reason>` names the run in its record                                                                |
 | `janitor`, `deps-upgrade` | a chore's work, in a process its job starts (`nice -n 10 ionice -c 3`): its walks and copies are synchronous and would stall the watcher; it ends with a `result: <json>` line                     |
 
 Uses: `@agentlab/cluster`, `@agentlab/requests` (it owns the throttle spool format there, `spool.ts`), `@agentlab/files`
@@ -29,7 +29,7 @@ Valkey at `/run/agentlab/queue.sock` (`AGENTLAB_QUEUE`; `agentlab-queue.service`
 | --------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `host`          | 1           | `manage` (the hub's Manage screens), `convert` (a disk to btrfs, progress from agentctl's state file), `update` (`agentctl update --scheduled`), `backup` (`agentctl backup run`) |
 | `host-requests` | 2           | `request` (an agent's companion request: create, remove, connect, disconnect, restart, stop, start)                                                                               |
-| `host-chores`   | 2           | `janitor`, `deps-upgrade`, each in a process of its own                                                                                                                           |
+| `host-chores`   | 2           | `janitor`, `janitor-preview` (the same, dry), `deps-upgrade`, each in a process of its own                                                                                        |
 | `host-network`  | 1           | `join-networks` (core services back on every agent's network, an agent taken off a network Coolify added): never behind a long chore, so it is fixed within a 30 s round          |
 
 Every job that runs agentctl does so in a transient unit (`systemd-run --unit agentlab-job-<job id>-<try>`), its output
@@ -67,7 +67,7 @@ signature checked with `cli/bun-release-key.asc` from the release. `status.json`
 | `src/api/server.ts`                      | `contracts/host.ts` and the jobs API on the unix socket (0660, the hub's group)                                                               |
 | `src/jobs/`                              | job definitions, adding them, the agentctl units, each job's worker, the schedules                                                            |
 | `src/watch/`                             | storage (alerts, usage, conversions, the scan, btrfs stored sizes), secrets, inventory and network fixes, agents' requests, the settings rule |
-| `src/janitor/`                           | the cleanup and the package-file dedupe                                                                                                       |
+| `src/janitor/`                           | the cleanup (its record in `cleanup.json`), orphaned processes in agents, agentlab's leftovers on the host, the package-file dedupe           |
 | `src/throttle/`                          | the broker, its scheduler, learned peaks, live facts, the spool                                                                               |
 | `src/deps/`                              | the dependency upgrade and where versions come from                                                                                           |
 | `src/mount-storage.ts`, `src/migrate.ts` | boot-time mounts; the first start after the Python watcher                                                                                    |

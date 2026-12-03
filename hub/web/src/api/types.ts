@@ -785,6 +785,41 @@ export interface Storage {
   scan?: DiskScan;
 }
 
+export type CleanupKind = 'container' | 'network' | 'volume' | 'process' | 'zombie' | 'worktree' | 'docker' | 'files' | 'temp';
+
+/** One thing a cleanup found (packages/contracts host.ts CleanupItem): cleaned (in a preview: would be), left, or failed. */
+export interface CleanupItem {
+  kind: CleanupKind;
+  agent: string; // '' = the server's own
+  name: string;
+  outcome: 'cleaned' | 'skipped' | 'failed';
+  why: string;
+  bytes: number;
+}
+
+export interface CleanupRun {
+  at: number;
+  took: number; // s
+  dry: boolean;
+  why: string;
+  freed: number; // bytes
+  items: CleanupItem[];
+  cleaned: number;
+  skipped: number;
+  failed: number;
+}
+
+/** The Cleanup page (an admin's): the janitor's schedule, the job under way, the preview and the runs kept. */
+export interface Cleanup {
+  reported: boolean; // the host answered
+  next: number | null; // epoch ms of the next scheduled run
+  pattern: string | null;
+  running: { preview: boolean; state: 'queued' | 'running'; since: number } | null; // since: epoch ms
+  failed: { reason: string; at: number | null } | null;
+  preview: CleanupRun | null;
+  runs: CleanupRun[];
+}
+
 /** A disk image file; one no agent uses is left by its person's last agent's removal (agentctl disk list). */
 export interface DiskImage {
   person: string; // its name: the owner's email as a slug

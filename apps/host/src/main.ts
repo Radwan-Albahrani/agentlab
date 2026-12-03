@@ -1,7 +1,7 @@
 // The host program, one per unit: `watch` (the sensing loops, the host queue's workers and the host API for the hub),
 // `throttle` (the heavy-job broker), `mount-storage` (boot-time disk mounts), `scan` (the storage breakdown, run in a unit
 // of its own by the watcher), `janitor` and `deps-upgrade` (each chore's work, in a process its job starts, ending with
-// its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal).
+// its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal or the hub's preview).
 import { ClusterFile, type ClusterJson } from '@agentlab/cluster';
 import { connection, queueOf, workerOf } from '@agentlab/queue';
 import { logger, type Logger } from '@agentlab/log';
@@ -157,12 +157,13 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'janitor': {
-      if (rest.length && rest[0] !== '--dry') break;
       const dry = rest[0] === '--dry';
+      const [flag, why, ...extra] = dry ? rest.slice(1) : rest;
+      if (extra.length || (flag !== undefined && (flag !== '--why' || !why))) break;
       const log = logger('host-janitor');
-      const done = await janitor(hostOf(await clusterOf(log), log, NO_QUEUE), dry);
+      const done = await janitor(hostOf(await clusterOf(log), log, NO_QUEUE), dry, undefined, why);
       process.stdout.write(`${done.report.join('\n')}\n`);
-      if (!dry) process.stdout.write(`${RESULT}${JSON.stringify(done)}\n`);
+      process.stdout.write(`${RESULT}${JSON.stringify({ report: done.report, freed: done.freed })}\n`);
       return 0;
     }
     case 'deps-upgrade': {
@@ -181,7 +182,9 @@ async function main(argv: string[]): Promise<number> {
     default:
       break;
   }
-  process.stderr.write('usage: host watch | throttle | mount-storage | scan | janitor [--dry] | deps-upgrade\n');
+  process.stderr.write(
+    'usage: host watch | throttle | mount-storage | scan | janitor [--dry] [--why <reason>] | deps-upgrade\n',
+  );
   return 2;
 }
 

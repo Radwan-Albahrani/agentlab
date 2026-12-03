@@ -169,11 +169,15 @@ test("the cleanup reports on the hub's event feed in the same shape", async () =
   const result = await janitor.janitor(host, false, {
     tidy: async () => {
       await Promise.resolve();
-      return [['sara: removed 2 worktrees'], 2 * 10 ** 9];
+      return { lines: ['sara: removed 2 worktrees'], freed: 2 * 10 ** 9, items: [] };
     },
     trim: async () => {
       await Promise.resolve();
       return ['/p/sara: 1 GiB trimmed'];
+    },
+    leftovers: async () => {
+      await Promise.resolve();
+      return [];
     },
   });
   expect(result.freed).toBe(4 * 10 ** 9);

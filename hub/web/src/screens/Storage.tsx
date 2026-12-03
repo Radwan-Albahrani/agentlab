@@ -17,7 +17,7 @@ import { btrfsSummary, fsLine } from '../lib/convert';
 import { ago, gb, pct, plural, toneFor } from '../lib/format';
 import { colors, font, media, motion, radius, space, text } from '../theme/tokens.stylex';
 import { ActButton } from '../ui/actions';
-import { Peek } from '../ui/Button';
+import { LinkButton, Peek } from '../ui/Button';
 import { FeedSection } from '../ui/Feed';
 import { Icon } from '../ui/Icon';
 import { Tile, Tiles } from '../ui/layout';
@@ -146,6 +146,7 @@ const styles = stylex.create({
   cleanupText: { margin: 0, fontSize: text.md, color: colors.muted },
   cleanupLast: { fontFamily: font.mono, fontSize: text.xs, color: colors.faint, fontVariantNumeric: 'tabular-nums' },
   cleanupFreed: { color: colors.ok },
+  cleanupButtons: { display: 'flex', flexWrap: 'wrap', gap: space.sm },
   person: {
     display: 'grid',
     gap: space.xs,
@@ -466,7 +467,8 @@ function Cleanup({ events }: { events: Event[] }) {
           {last.detail && <span {...stylex.props(styles.cleanupFreed)}> · {last.detail}</span>}
         </div>
       )}
-      <div>
+      <div {...stylex.props(styles.cleanupButtons)}>
+        <LinkButton to="/cleanup" label="What it cleaned" variant="quiet" />
         <ActButton
           label="Clean up now"
           icon="broom"

@@ -148,6 +148,42 @@ export const Schedule = z.object({
   next: z.number().nullable(), // epoch ms
 });
 
+// What one cleanup found: each thing it cleaned (in a dry run: would clean), left alone or failed to clean, and why.
+export const CLEANUP_KINDS = [
+  'container',
+  'network',
+  'volume',
+  'process',
+  'zombie',
+  'worktree',
+  'docker',
+  'files',
+  'temp',
+] as const;
+export const CleanupItem = z.object({
+  kind: z.enum(CLEANUP_KINDS),
+  agent: z.string(), // '' = the host's own
+  name: z.string(), // never a command line or a chat's words: a container's name, a program, a worktree
+  outcome: z.enum(['cleaned', 'skipped', 'failed']),
+  why: z.string(),
+  bytes: z.number(), // space it gave back; 0 when not known
+});
+export type CleanupItem = z.infer<typeof CleanupItem>;
+
+export const CleanupRun = z.object({
+  at: z.number(), // epoch s, when it started
+  took: z.number(), // s
+  dry: z.boolean(),
+  why: z.string(),
+  freed: z.number(), // bytes the agents' disks gained
+  items: z.array(CleanupItem),
+});
+export type CleanupRun = z.infer<typeof CleanupRun>;
+
+// The janitor's record (cleanup.json in the watcher's folder): real runs newest first, and the last dry run.
+export const CleanupLog = z.object({ runs: z.array(CleanupRun), preview: CleanupRun.nullable() });
+export type CleanupLog = z.infer<typeof CleanupLog>;
+
 export const host = {
   // the watcher's last look; a hub that can't call this shows "the host watcher is not running"
   health: call({
@@ -225,4 +261,7 @@ export const host = {
     input: z.object({ name: z.enum(SCHEDULES) }),
     output: JobRef,
   }),
+  cleanup: call({ method: 'GET', path: '/api/host/cleanup', input: z.object({}), output: CleanupLog }),
+  // what a cleanup would do now, as a job of its own that changes nothing
+  cleanupPreview: call({ method: 'POST', path: '/api/host/cleanup/preview', input: z.object({}), output: JobRef }),
 } as const;

@@ -60,6 +60,7 @@ export function items(c: ClusterJson): Item[] {
     ['services', 'Services'],
     ['config', 'Configs'],
     ['storage', 'Storage'],
+    ['cleanup', 'Cleanup'],
     ['secrets', 'Secrets'],
     ['notifications', 'Notifications'],
   ];

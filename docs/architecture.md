@@ -493,10 +493,25 @@ The host programs run on Bun from the current release (`/opt/agentlab/releases/c
 
 | Schedule | What |
 |---|---|
-| `janitor` | twice a day, and at once when an agent's disk passes 90 %: finished worktrees, package caches, agents' Docker leftovers |
+| `janitor` | twice a day, and at once when an agent's disk passes 90 %: finished worktrees, package caches, agents' Docker leftovers, orphaned processes in agents, and what agentlab itself left on the host (below) |
 | `backup` | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled` |
 | `update` | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"` |
+| `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) |
 | `deps-upgrade` | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, checked, kept only when they pass (the next `update` builds a release with them) |
+
+**The janitor touches only what agentlab made**, found by agentlab's own labels and names, never by excluding other
+names: containers labelled `agentlab.check` (checks) once finished 6 h, and `agentlab.rendered` (stacks) stopped for a
+day that a newer container of the same service replaced or whose stack left the cluster (a stopped service of a stack
+still in the cluster stays); networks labelled `io.agentlab.cluster` with this cluster's name, of an agent no longer in
+it, once nothing is attached; dangling check volumes (`agentlab.check`, `agentlab-check-tests-*`), never a stack's
+named volume; agentctl's temporary folders (`agentlab-template|objects|merge|peek-*`) untouched 2 days, never one with a
+disk mounted in it. Inside each running agent (read from the host's `/proc`), an orphan (re-parented to the
+container's init and not one of supervisord's programs) is stopped with what it started only when it is a test run, a
+headless browser or node/bun, has lived 2 h, runs as the agent user, and its folder is not a live or just-finished
+chat's worktree (and, outside any worktree, no chat is running); when the agent's T3 or supervisord can't answer,
+nothing is stopped. Zombies are reported (they go when their orphaned parent is stopped). Each run, with every thing
+cleaned, left alone or failed and why, is kept in `<data>/hub/watch/cleanup.json` (the last 30, plus the last dry run)
+and shown on the hub's Cleanup page (admins), where another person's worktree is only "a worktree".
 
 ## agentctl commands
 

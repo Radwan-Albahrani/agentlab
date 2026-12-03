@@ -33,6 +33,7 @@ const Services = page(() => import('./screens/Services'), 'Services');
 const Configs = page(() => import('./screens/Configs'), 'Configs');
 const ConfigEdit = page(() => import('./screens/Configs'), 'ConfigEdit');
 const Storage = page(() => import('./screens/Storage'), 'Storage');
+const Cleanup = page(() => import('./screens/Cleanup'), 'Cleanup');
 const Secrets = page(() => import('./screens/secrets'), 'Secrets');
 const Notifications = page(() => import('./screens/Notifications'), 'Notifications');
 const Display = page(() => import('./screens/Display'), 'Display');
@@ -60,6 +61,7 @@ export function App() {
         <Route path="/config" element={<Configs />} />
         <Route path="/config/*" element={<ConfigEdit />} />
         <Route path="/storage" element={<Storage />} />
+        <Route path="/cleanup" element={<Cleanup />} />
         <Route path="/secrets" element={<Secrets />} />
         <Route path="/notifications" element={<Notifications />} />
         <Route path="/display" element={<Display />} />

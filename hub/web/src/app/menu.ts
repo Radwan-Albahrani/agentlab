@@ -30,6 +30,7 @@ const SYSTEM_ICONS: Record<string, string> = {
   services: 'layers',
   config: 'sliders',
   storage: 'disk',
+  cleanup: 'broom',
   secrets: 'key',
   notifications: 'bell',
   activity: 'history',

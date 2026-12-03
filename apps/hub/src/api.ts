@@ -17,6 +17,7 @@ import {
   companionTasks,
 } from './screens/companion.ts';
 import {
+  cleanup,
   config,
   configs,
   displaySettings,
@@ -156,6 +157,7 @@ export const GET: readonly Route[] = [
     return found;
   }),
   route('GET', '/api/storage', 'page.storage', (v) => storage(v)),
+  route('GET', '/api/cleanup', 'page.cleanup', (v) => cleanup(v)),
   route('GET', '/api/secrets', 'page.secrets', (v) => secrets(v)),
   route('GET', '/api/secrets/value', 'page.secrets', (v, _m, q) => {
     const name = ownSecret(v, str(q['name']));
@@ -312,6 +314,7 @@ export const POST: readonly Route[] = [
   route('POST', '/api/storage/(rescan|cleanup)', ['page.storage', 'storage.manage'], (v, m) =>
     actions.storage(v.hub, m[0] ?? ''),
   ),
+  route('POST', '/api/cleanup/(run|preview)', 'page.cleanup', (v, m) => actions.cleanup(v.hub, m[0] ?? '')),
   route('POST', '/api/storage/convert/([a-z0-9-]+)/retry', ['page.storage', 'storage.manage'], (v, m) =>
     actions.convertRetry(v.hub, v.ctx, m[0] ?? ''),
   ),

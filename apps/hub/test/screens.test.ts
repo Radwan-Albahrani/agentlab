@@ -11,6 +11,7 @@ import { askedIn, companionPage, health, outcome } from '../src/screens/companio
 import { activity, agent, agents, changes, nav, now, overview, search } from '../src/screens/home.ts';
 import {
   biggest,
+  cleanup,
   config,
   configs,
   displaySettings,
@@ -217,6 +218,56 @@ describe('home', () => {
     // an errand's own thread is in your DM: its place is where they asked, never that DM
     expect(askedIn('slack', names)).toBe('');
     expect(askedIn('https://wa.me/123', names)).toBe('');
+  });
+});
+
+describe('cleanup', () => {
+  test("the admin's page: runs, the job under way, and others' worktrees only as status", async () => {
+    const page = (await cleanup(as('admin@example.com'))) as Json & { runs: Json[] };
+    expect(page).toMatchObject({ reported: true, pattern: '0 4,16 * * *', running: null, failed: null, preview: null });
+    const [last] = page.runs as { items: { agent: string; name: string; why: string }[]; cleaned: number }[];
+    expect(last?.cleaned).toBe(6);
+    const trees = last?.items.filter((i) => i.name.includes('/') || i.name === 'a worktree');
+    expect(trees?.map((i) => [i.agent, i.name])).toEqual([
+      ['admin', 'agentlab/t3code-9f2c'], // their own
+      ['sara', 'a worktree'],
+    ]);
+    t.up.hostJobs = [
+      {
+        queue: 'host-chores',
+        id: 'j1',
+        name: 'janitor-preview',
+        title: 'Cleanup preview',
+        state: 'active',
+        attempt: 0,
+        attempts: 1,
+        nextTryAt: null,
+        failedReason: null,
+        progress: null,
+        createdAt: Date.now(),
+        finishedAt: null,
+      },
+    ];
+    t.hub.host.forget();
+    expect((await cleanup(as('admin@example.com')))['running']).toMatchObject({
+      preview: true,
+      state: 'running',
+    });
+    const navPaths = (who: string) =>
+      nav(as(who)).then((n) => (n as { system: { path: string }[] }).system.map((s) => s.path));
+    expect(await navPaths('admin@example.com')).toContain('/cleanup');
+    expect(await navPaths('sara@example.com')).not.toContain('/cleanup');
+  });
+
+  test('run and preview ask the host; only admins may', async () => {
+    expect((await get(t, '/api/cleanup', SARA)).status).toBe(403);
+    expect((await post(t, '/api/cleanup/run', {}, SARA)).status).toBe(403);
+    expect((await post(t, '/api/cleanup/preview', {}, ADMIN)).status).toBe(200);
+    expect((await post(t, '/api/cleanup/run', {}, ADMIN)).status).toBe(200);
+    expect(t.up.hostAsked.map((a) => [a.path, a.body])).toEqual([
+      ['/api/host/cleanup/preview', {}],
+      ['/api/host/schedules/run', { name: 'janitor' }],
+    ]);
   });
 });
 

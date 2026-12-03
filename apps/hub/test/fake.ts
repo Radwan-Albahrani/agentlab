@@ -5,7 +5,7 @@
 import { serve, useContracts } from '@agentlab/contracts/fastify';
 import { accounts, type Flow, type Nudge, type Page, type Summary } from '@agentlab/contracts/accounts';
 import { docket } from '@agentlab/contracts/docket';
-import { host, type Container, type Event, type Manage, type Usage } from '@agentlab/contracts/host';
+import { host, type CleanupLog, type Container, type Event, type Manage, type Usage } from '@agentlab/contracts/host';
 import { jobs, type JobView } from '@agentlab/contracts/jobs';
 import { refuse } from '@agentlab/contracts/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -130,6 +130,85 @@ export class Upstream {
     { at: NOW - 3600, kind: 'cleanup', title: 'Nightly cleanup', detail: 'freed 2.1 GB', ok: true },
   ];
   hostJobs: JobView[] = [];
+  cleanupLog: CleanupLog = {
+    preview: null,
+    runs: [
+      {
+        at: NOW - 3600,
+        took: 74,
+        dry: false,
+        why: 'scheduled',
+        freed: 2.1e9,
+        items: [
+          {
+            kind: 'process',
+            agent: 'admin',
+            name: 'bun test',
+            outcome: 'cleaned',
+            why: 'orphaned, its session gone; running 9 h, with 3 processes it started',
+            bytes: 0,
+          },
+          {
+            kind: 'process',
+            agent: 'sara',
+            name: 'headless browser',
+            outcome: 'skipped',
+            why: "its folder is a live chat's worktree",
+            bytes: 0,
+          },
+          {
+            kind: 'worktree',
+            agent: 'admin',
+            name: 'agentlab/t3code-9f2c',
+            outcome: 'cleaned',
+            why: 'its chats are done',
+            bytes: 0,
+          },
+          {
+            kind: 'worktree',
+            agent: 'sara',
+            name: 'shop/t3code-41aa',
+            outcome: 'skipped',
+            why: '2 uncommitted; removed Dec-05 if untouched',
+            bytes: 0,
+          },
+          {
+            kind: 'container',
+            agent: '',
+            name: 'agentlab-hub-test-3',
+            outcome: 'cleaned',
+            why: "a check's, finished 9 h ago",
+            bytes: 0,
+          },
+          {
+            kind: 'volume',
+            agent: '',
+            name: 'agentlab-check-tests-812-4410',
+            outcome: 'cleaned',
+            why: "a check's, nothing uses it",
+            bytes: 0,
+          },
+          {
+            kind: 'files',
+            agent: 'admin',
+            name: '14 node_modules and Python environments',
+            outcome: 'cleaned',
+            why: 'in scratch folders untouched 7 days',
+            bytes: 1.6e9,
+          },
+          {
+            kind: 'files',
+            agent: 'sara',
+            name: 'package caches',
+            outcome: 'cleaned',
+            why: 'npm, pnpm, pip, uv and build caches',
+            bytes: 0,
+          },
+        ],
+      },
+      { at: NOW - 13 * 3600, took: 51, dry: false, why: 'scheduled', freed: 3e8, items: [] },
+    ],
+  };
   manageAsked: { by: string; job: Manage }[] = [];
   restarted: string[] = [];
   hostAsked: { path: string; body: unknown }[] = [];
@@ -390,6 +469,11 @@ export class Upstream {
     );
     serve(app, host.runNow, (input) => {
       asked(host.runNow.path, input);
+      return Promise.resolve(ref());
+    });
+    serve(app, host.cleanup, () => Promise.resolve(this.cleanupLog));
+    serve(app, host.cleanupPreview, (input) => {
+      asked(host.cleanupPreview.path, input);
       return Promise.resolve(ref());
     });
     serve(app, jobs.list, () => Promise.resolve({ jobs: this.hostJobs }));

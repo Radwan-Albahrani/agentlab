@@ -1,12 +1,19 @@
-// Per-agent tidy, the host queue's `janitor` job (twice a day, at 90 % full, or from the hub): Docker leftovers (old
-// unused volumes too), idle worktrees, rebuildable folders in scratch projects left alone for a week, old Turborepo
-// cache entries, old agent transcripts, shared package files, and caches when storage is full. `dry` only lists.
-import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, statfsSync, statSync } from 'node:fs';
+// The cleanup, the host queue's `janitor` job (twice a day, at 90 % full, or from the hub; `janitor-preview` is the
+// same with `dry`, which only lists). Per agent: orphaned processes (procs.ts), Docker leftovers (old unused volumes
+// too), idle worktrees, rebuildable folders in scratch projects left alone for a week, old Turborepo cache entries, old
+// agent transcripts, shared package files, and caches when storage is full. On the host: agentlab's own leftover
+// containers, networks, volumes and temporary folders (leftovers.ts). Each run is kept in cleanup.json for the hub.
+import { existsSync, lstatSync, readFileSync, rmSync, statfsSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { ClusterJson } from '@agentlab/cluster';
+import { CleanupLog, type CleanupItem, type CleanupRun } from '@agentlab/contracts/host';
 import type { Host } from '../context.ts';
+import type { Store } from '../store.ts';
 import { isMount } from '../watch/storage.ts';
 import { dedupe } from './dedupe.ts';
+import { leftovers } from './leftovers.ts';
+import { sweepProcesses } from './procs.ts';
+import { entries, mtime, newest, rebuildable, size } from './walk.ts';
 
 export const SETTLED_HOURS = 6;
 export const ORPHAN_DAYS = 2;
@@ -47,25 +54,6 @@ rm -rf ~/.cache/node-gyp ~/.cache/go-build; true`;
 // Only when the agent's storage is filling up: caches that cost a download to bring back.
 export const CLEAR_MORE = `rm -rf ~/.cache/huggingface ~/.cache/dotslash ~/.cache/ms-playwright ~/.cache/puppeteer
 command -v cargo >/dev/null && rm -rf ~/.cargo/registry/cache; true`;
-
-interface Entry {
-  name: string;
-  path: string;
-  dir: boolean; // a real folder (a link to one is not)
-  link: boolean;
-}
-
-function entries(dir: string): Entry[] {
-  try {
-    return readdirSync(dir, { withFileTypes: true })
-      .map((e) => ({ name: e.name, path: join(dir, e.name), dir: e.isDirectory(), link: e.isSymbolicLink() }))
-      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  } catch {
-    return [];
-  }
-}
-
-const mtime = (path: string): number => lstatSync(path).mtimeMs / 1000;
 
 // Per worktree path when its last chat finished (null while one is live), from the agent itself (agent-t3 in its image
 // reads its T3 database); undefined when it couldn't answer or has no database yet.
@@ -123,54 +111,6 @@ export async function idleWorktrees(
     }
   }
   return out;
-}
-
-// A folder an install brings back: node_modules, or a Python environment by any name (its pyvenv.cfg says so).
-export function rebuildable(e: Entry): boolean {
-  return (
-    !e.link &&
-    (e.name === 'node_modules' || (existsSync(`${e.path}/pyvenv.cfg`) && statSync(`${e.path}/pyvenv.cfg`).isFile()))
-  );
-}
-
-// The newest modification time under `top`, not looking inside rebuildable folders.
-function newest(top: string): number {
-  let latest = statSync(top).mtimeMs / 1000;
-  const visit = (dir: string): void => {
-    for (const e of entries(dir)) {
-      if (e.dir) {
-        if (!rebuildable(e)) visit(e.path);
-      } else {
-        try {
-          latest = Math.max(latest, mtime(e.path));
-        } catch {
-          continue;
-        }
-      }
-    }
-  };
-  visit(top);
-  return latest;
-}
-
-// Space removing `path` gives back: files linked elsewhere too (bun's store) free nothing.
-function size(path: string): number {
-  let total = 0;
-  const visit = (dir: string): void => {
-    for (const e of entries(dir)) {
-      if (e.dir) visit(e.path);
-      else {
-        try {
-          const st = lstatSync(e.path);
-          if (st.nlink === 1) total += st.blocks * 512;
-        } catch {
-          continue;
-        }
-      }
-    }
-  };
-  visit(path);
-  return total;
 }
 
 // Rebuildable folders (node_modules, Python environments) in the agent's home scratch projects nobody touched for `days`.
@@ -291,15 +231,49 @@ function used(path: string): [number, number] {
 
 const gb = (bytes: number): string => (bytes / 1e9).toFixed(1);
 
-export async function tidy(
-  host: Host,
-  agent: ClusterJson['agents'][number],
-  dry: boolean,
-): Promise<[string[], number]> {
+// The worktrees agent-worktree-remove's last line names: "removed 2 worktrees: app/a app/b (why); kept: app/c (why)".
+export function worktreeItems(agent: string, line: string): CleanupItem[] {
+  const m = /^(?:would remove|removed) \d+ worktrees:(.*?)(?:; kept:(.*))?$/.exec(line.trim());
+  if (!m) return [];
+  const out: CleanupItem[] = [];
+  for (const [list, outcome] of [
+    [m[1] ?? '', 'cleaned'],
+    [m[2] ?? '', 'skipped'],
+  ] as const) {
+    for (const w of list.matchAll(/\s*(\S+)(?: \(([^)]*)\))?/g)) {
+      const name = w[1] ?? '';
+      if (!name || name === 'none') continue;
+      const why = w[2] ?? (outcome === 'cleaned' ? 'its chats are done' : '');
+      out.push({ kind: 'worktree', agent, name, outcome, why, bytes: 0 });
+    }
+  }
+  return out;
+}
+
+export interface Tidied {
+  lines: string[]; // for the activity feed
+  freed: number; // bytes the agent's disk gained
+  items: CleanupItem[];
+}
+
+export async function tidy(host: Host, agent: ClusterJson['agents'][number], dry: boolean): Promise<Tidied> {
   const root = agent.path;
   const unit = agent.storage_unit || root;
-  const cid = await container(host, agent.id);
-  if (!cid || !existsSync(root) || (agent.storage_unit && !isMount(unit))) return [[], 0];
+  const id = agent.id;
+  const cid = await container(host, id);
+  const files = (name: string, outcome: CleanupItem['outcome'], why: string, bytes = 0): CleanupItem => ({
+    kind: 'files',
+    agent: id,
+    name,
+    outcome,
+    why,
+    bytes,
+  });
+  if (!cid) return { lines: [], freed: 0, items: [files('the agent', 'skipped', 'not running')] };
+  const items = await sweepProcesses(host, id, cid, dry, { chats: () => chatsDone(host, cid) });
+  if (!existsSync(root) || (agent.storage_unit && !isMount(unit))) {
+    return { lines: [], freed: 0, items: [...items, files('its folder', 'skipped', 'its disk is not mounted')] };
+  }
   const lines: string[] = [];
   const [before, total] = used(unit);
   const full = total > 0 && (100 * before) / total >= CACHES_AT; // filling up: unused images of any age, more caches
@@ -307,12 +281,10 @@ export async function tidy(
   if (!dry) {
     const age = full ? ['-e', 'IMAGES_AGE=1h'] : [];
     const pruned = (await host.run(['docker', 'exec', ...age, '-u', 'agent', cid, 'sh', '-c', DOCKER_PRUNE], long)).out;
-    lines.push(
-      ...pruned
-        .split('\n')
-        .filter((l) => l.trim())
-        .map((l) => `${agent.id}: ${l}`),
-    );
+    for (const l of pruned.split('\n').filter((x) => x.trim())) {
+      lines.push(`${id}: ${l}`);
+      items.push({ kind: 'docker', agent: id, name: "the agent's Docker", outcome: 'cleaned', why: l, bytes: 0 });
+    }
   }
   const trees = `${(await idleWorktrees(host, cid, root, Date.now() / 1000, full ? 0 : SETTLED_HOURS)).join('\n')}\n`;
   const env = ['-e', `DRY=${dry ? '1' : ''}`, '-e', `NOTICE_DAYS=${NOTICE_DAYS}`];
@@ -322,42 +294,57 @@ export async function tidy(
       stdin: trees,
     })
   ).out;
-  lines.push(`${agent.id}: ${removed ? (removed.split('\n').at(-1) ?? '') : 'no worktrees'}`);
+  const last = removed ? (removed.split('\n').at(-1) ?? '') : 'no worktrees';
+  lines.push(`${id}: ${last}`);
+  items.push(...worktreeItems(id, last));
+  if (!removed)
+    items.push({
+      kind: 'worktree',
+      agent: id,
+      name: 'worktrees',
+      outcome: 'skipped',
+      why: "the agent couldn't say",
+      bytes: 0,
+    });
   const verb = dry ? 'would remove' : 'removed';
   let days = full ? SCRATCH_FULL_DAYS : SCRATCH_DAYS;
   const [gone, freedBuilds] = clear(staleBuilds(root, Date.now() / 1000, days), dry);
   if (gone.length) {
     const folders = [...new Set(gone.map((g) => relative(`${root}/home`, g).split('/')[0] ?? ''))].sort();
     lines.push(
-      `${agent.id}: ${verb} ${gone.length} node_modules/Python environment folders (${gb(freedBuilds)} GB) in scratch ` +
+      `${id}: ${verb} ${gone.length} node_modules/Python environment folders (${gb(freedBuilds)} GB) in scratch ` +
         `folders untouched ${days} days: ${folders.join(', ')}`,
     );
+    const name = `${gone.length} node_modules and Python environments`;
+    items.push(files(name, 'cleaned', `in scratch folders untouched ${days} days`, freedBuilds));
   }
   const [turbo, freedTurbo] = clear(turboEntries(root, Date.now() / 1000, full ? 0 : TURBO_DAYS), dry);
   if (turbo.length) {
     const kept = full ? 'all of them while storage fills' : `${TURBO_DAYS} days old or more`;
-    lines.push(`${agent.id}: ${verb} ${turbo.length} Turborepo cache entries (${gb(freedTurbo)} GB, ${kept})`);
+    lines.push(`${id}: ${verb} ${turbo.length} Turborepo cache entries (${gb(freedTurbo)} GB, ${kept})`);
+    items.push(files(`${turbo.length} Turborepo cache entries`, 'cleaned', kept, freedTurbo));
   }
   days = full ? TRANSCRIPT_FULL_DAYS : TRANSCRIPT_DAYS;
   const [talk, freedTalk] = clear(oldTranscripts(root, Date.now() / 1000, days), dry);
   if (talk.length) {
-    lines.push(
-      `${agent.id}: ${verb} ${talk.length} Claude/Codex session files untouched ${days} days (${gb(freedTalk)} GB)`,
-    );
+    lines.push(`${id}: ${verb} ${talk.length} Claude/Codex session files untouched ${days} days (${gb(freedTalk)} GB)`);
+    items.push(files(`${talk.length} Claude and Codex session files`, 'cleaned', `untouched ${days} days`, freedTalk));
   }
   const [n, saved] = dedupe([`${root}/workspace`, `${root}/home`], dry);
-  if (n) lines.push(`${agent.id}: ${dry ? 'would share' : 'shared'} ${n} identical package files (${gb(saved)} GB)`);
+  if (n) {
+    lines.push(`${id}: ${dry ? 'would share' : 'shared'} ${n} identical package files (${gb(saved)} GB)`);
+    items.push(files(`${n} identical package files`, 'cleaned', 'now one copy on disk', saved));
+  }
   if (!dry) {
     await host.run(
       ['docker', 'exec', '-u', 'agent', cid, 'bash', '-lc', CLEAR_CACHES + (full ? `\n${CLEAR_MORE}` : '')],
       long,
     );
-    lines.push(
-      `${agent.id}: package caches cleared` +
-        (full ? `, downloaded browsers and models too (its storage at ${CACHES_AT} % or more)` : ''),
-    );
+    const more = full ? `, downloaded browsers and models too (its storage at ${CACHES_AT} % or more)` : '';
+    lines.push(`${id}: package caches cleared${more}`);
+    items.push(files('package caches', 'cleaned', `npm, pnpm, pip, uv and build caches${more}`));
   }
-  return [lines, Math.max(0, before - used(unit)[0])];
+  return { lines, freed: Math.max(0, before - used(unit)[0]), items };
 }
 
 // Hands the blocks freed inside each disk image back to the host disk (the images are sparse files).
@@ -381,27 +368,57 @@ export async function trim(
 export interface Parts {
   tidy: typeof tidy;
   trim: typeof trim;
+  leftovers: typeof leftovers;
 }
 
-// The whole cleanup: every agent tidied, every disk trimmed, one closing event on the hub's feed (which the storage
-// breakdown watches to know it is out of date).
+const LOG = 'cleanup.json';
+export const RUNS_KEPT = 30;
+const ITEMS_KEPT = 500;
+
+export function cleanupLog(store: Store): CleanupLog {
+  const parsed = CleanupLog.safeParse(store.load(LOG));
+  return parsed.success ? parsed.data : { runs: [], preview: null };
+}
+
+// A real run joins the history (newest first); a dry one replaces the last preview.
+export function record(store: Store, run: CleanupRun): void {
+  const log = cleanupLog(store);
+  const kept = { ...run, items: run.items.slice(0, ITEMS_KEPT) };
+  store.dump(LOG, run.dry ? { ...log, preview: kept } : { ...log, runs: [kept, ...log.runs].slice(0, RUNS_KEPT) });
+}
+
+// The whole cleanup: every agent tidied, agentlab's leftovers on the host, every disk trimmed, the run recorded, and
+// one closing event on the hub's feed (which the storage breakdown watches to know it is out of date).
 export async function janitor(
   host: Host,
   dry = false,
-  parts: Parts = { tidy, trim },
-): Promise<{ report: string[]; freed: number }> {
+  parts: Parts = { tidy, trim, leftovers },
+  why = 'by hand',
+): Promise<{ report: string[]; freed: number; items: CleanupItem[] }> {
+  const at = Date.now() / 1000;
   const cfg = host.cluster();
   const report: string[] = [];
+  const items: CleanupItem[] = [];
   let freed = 0;
   for (const a of cfg.agents) {
-    const [lines, gone] = await parts.tidy(host, a, dry);
-    report.push(...lines);
-    freed += gone;
+    const done = await parts.tidy(host, a, dry);
+    report.push(...done.lines);
+    items.push(...done.items);
+    freed += done.freed;
   }
-  report.push(...(await parts.trim(host, cfg, dry)));
+  items.push(...(await parts.leftovers(host, dry)));
+  for (const line of await parts.trim(host, cfg, dry)) {
+    report.push(line);
+    items.push({ kind: 'files', agent: '', name: 'disk image', outcome: 'cleaned', why: line, bytes: 0 });
+  }
+  const leftover = new Set(['container', 'network', 'volume', 'process', 'temp']);
+  const removed = items.filter((i) => i.outcome === 'cleaned' && leftover.has(i.kind)).length;
+  if (removed) report.push(`${dry ? 'would stop or remove' : 'stopped or removed'} ${removed} leftovers`);
+  if (dry) freed = items.reduce((n, i) => n + (i.outcome === 'cleaned' ? i.bytes : 0), 0);
+  record(host.store, { at, took: Math.round(Date.now() / 1000 - at), dry, why, freed, items });
   if (!dry) {
     const title = freed >= 5e7 ? `Cleanup freed ${gb(freed)} GB` : 'Cleanup: nothing to free';
     host.store.event('cleanup', title, report.join(' · ').slice(0, 600));
   }
-  return { report, freed };
+  return { report, freed, items };
 }

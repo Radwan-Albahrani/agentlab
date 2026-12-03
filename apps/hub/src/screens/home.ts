@@ -48,6 +48,7 @@ const SYSTEM: [string, string, string][] = [
   ['services', '/services', 'Services'],
   ['config', '/config', 'Configs'],
   ['storage', '/storage', 'Storage'],
+  ['cleanup', '/cleanup', 'Cleanup'],
   ['secrets', '/secrets', 'Secrets'],
   ['notifications', '/notifications', 'Notifications'],
 ];
@@ -83,6 +84,8 @@ export async function nav(v: View): Promise<Json> {
     if (key === 'manage')
       entry['count'] = snapshot.jobs.filter((j) => j.state === 'waiting' || j.state === 'active').length;
     if (key === 'storage' && disk) entry['note'] = `${((100 * disk.used) / disk.size).toFixed(0)}%`;
+    if (key === 'cleanup' && snapshot.jobs.some((j) => j.name.startsWith('janitor') && j.state === 'active'))
+      entry['note'] = 'Running';
     system.push(entry);
   }
   if (shown(v.ctx, 'overview.activity')) system.push({ key: 'activity', path: '/activity', label: 'Activity' });

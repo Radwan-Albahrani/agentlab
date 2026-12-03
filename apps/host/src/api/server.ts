@@ -10,7 +10,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { Host } from '../context.ts';
 import { DEFS } from '../jobs/defs.ts';
 import type { Queues } from '../jobs/enqueue.ts';
-import { listSchedules, runNow } from '../jobs/schedules.ts';
+import { cleanupLog } from '../janitor/janitor.ts';
+import { listSchedules, previewCleanup, runNow } from '../jobs/schedules.ts';
 import { logTail } from '../jobs/units.ts';
 import { JOB_LOG_TAIL, LOG_TAIL_LINES } from '../settings.ts';
 import { startScan } from '../watch/storage.ts';
@@ -132,6 +133,11 @@ export function app(host: Host, queues: Queues): FastifyInstance {
   });
   serve(server, calls.schedules, async () => ({ schedules: await listSchedules(queues, host.cluster()) }));
   serve(server, calls.runNow, async (input) => runNow(queues, host.cluster(), input.name));
+  serve(server, calls.cleanup, async () => {
+    await Promise.resolve();
+    return cleanupLog(host.store);
+  });
+  serve(server, calls.cleanupPreview, async () => previewCleanup(queues));
   return server;
 }
 

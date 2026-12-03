@@ -6,7 +6,7 @@ import { SCHEDULES } from '@agentlab/contracts/host';
 import { add, type JobDef } from '@agentlab/queue';
 import type { Queue } from 'bullmq';
 import type { JobRef } from '../context.ts';
-import { backupJob, CHORES, depsJob, HOST, janitorJob, updateJob } from './defs.ts';
+import { backupJob, CHORES, depsJob, HOST, janitorJob, janitorPreviewJob, updateJob } from './defs.ts';
 import type { Queues } from './enqueue.ts';
 
 export type ScheduleName = (typeof SCHEDULES)[number];
@@ -85,5 +85,11 @@ export async function runNow(queues: Queues, cfg: ClusterJson, name: ScheduleNam
   const job = await add(queues[plan.queue], plan.def, name === 'janitor' ? { why: 'from the hub' } : plan.data, {
     deduplication: { id: name },
   });
+  return { queue: job.queueName, id: job.id ?? '' };
+}
+
+// A dry cleanup now (deduplicated while one waits or runs).
+export async function previewCleanup(queues: Queues): Promise<JobRef> {
+  const job = await add(queues[CHORES], janitorPreviewJob, {}, { deduplication: { id: janitorPreviewJob.name } });
   return { queue: job.queueName, id: job.id ?? '' };
 }
