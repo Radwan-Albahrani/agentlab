@@ -1,6 +1,0 @@
-# The tools every check runs (scripts/check.sh, hub/test.sh), one version each. SQLAlchemy is the companion's
-# version (companion/requirements.txt): agentctl's and the image's tests build databases with it.
-ruff==0.15.22
-mypy==2.4.1
-pytest==9.2.0
-SQLAlchemy==2.1.9

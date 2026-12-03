@@ -1,6 +1,0 @@
-# The backend's packages: the image and test.sh install these. SQLAlchemy is the companion's version.
-SQLAlchemy==2.1.9
-# web push (notify/webpush.py): the VAPID key, its signature and the payload's encryption
-cryptography==50.0.2
-cffi==2.1.1
-typing-extensions==4.16.0

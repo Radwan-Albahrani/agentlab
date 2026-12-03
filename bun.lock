@@ -144,14 +144,6 @@
         "zod": "4.6.7",
       },
     },
-    "apps/parity": {
-      "name": "@agentlab/parity",
-      "dependencies": {
-        "@agentlab/cluster": "workspace:*",
-        "@agentlab/contracts": "workspace:*",
-        "@agentlab/scope": "workspace:*",
-      },
-    },
     "packages/cluster": {
       "name": "@agentlab/cluster",
       "dependencies": {
@@ -250,8 +242,6 @@
     "@agentlab/hub": ["@agentlab/hub@workspace:apps/hub"],
 
     "@agentlab/log": ["@agentlab/log@workspace:packages/log"],
-
-    "@agentlab/parity": ["@agentlab/parity@workspace:apps/parity"],
 
     "@agentlab/queue": ["@agentlab/queue@workspace:packages/queue"],
 

@@ -1,7 +1,0 @@
-# The repo standard (../ruff.toml) on the agent's Python: Debian bookworm's python3 (3.11).
-extend = "../ruff.toml"
-target-version = "py311"
-
-# A copy keeps its source's target (scripts/archcheck.py checks it).
-[per-file-target-version]
-"limits.py" = "py311"  # companion/bot/limits.py
