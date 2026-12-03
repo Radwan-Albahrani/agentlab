@@ -411,7 +411,8 @@ export async function noteOnly(channel: string, thread: string | null, line: str
   return sent(t, await t.noteOnly(channel, thread, line));
 }
 
-// Is `user` an admin of the group `channel` (true where the app can't tell, and in a private chat).
+// Is `user` an admin of the group `channel`: true in a private chat and on apps with no admins; false when Telegram
+// can't say (the safer guard).
 export async function isAdmin(channel: string, user: string): Promise<boolean> {
   return on(channel).isAdmin(channel, user);
 }
