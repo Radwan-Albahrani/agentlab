@@ -103,7 +103,7 @@ export function card(ctx: Ctx, issue: IssueRow, board: BoardRow, viewer: string)
     ask,
     pr: run?.pr ?? null,
     note,
-    waitsOn: waitsOn(ctx, issue, run, viewer),
+    waitsOn: waitsOn(ctx, issue, run, viewer, board),
     linear: { key: issue.linearKey, url: issue.linearUrl, synced: issue.linearSync.state },
     archived: issue.archived,
     created: issue.created,

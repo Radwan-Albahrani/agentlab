@@ -384,3 +384,24 @@ describe('the owner’s word to a working run', () => {
     ]);
   });
 });
+
+describe('a board whose people merge by hand', () => {
+  test('a pull request ready to merge waits on the agent’s owner, on GitHub', async () => {
+    const { w, board, role } = await setup();
+    const byHand = { ...board, pipeline: setPipeline(w.ctx, person(SARA), board.id, { merge: 'never' }) };
+    const issue = await createIssue(w.ctx, person(OMAR), byHand, {
+      title: 'R',
+      assignee: OMARS,
+      status: role('ready'),
+    });
+    for (const s of ['planning', 'working', 'pr_open', 'reviewing'] as const) await say(w, issue.id, s);
+    await say(w, issue.id, 'merge_ok', {
+      pr: { repo: 'acme/app', number: 3, url: 'https://github.com/acme/app/pull/3' },
+    });
+    expect(card(w.ctx, get(w.ctx, issue.id), byHand, OMAR)).toMatchObject({
+      waitsOn: 'you',
+      note: 'Ready to merge: merge it on GitHub (https://github.com/acme/app/pull/3).',
+    });
+    expect(card(w.ctx, get(w.ctx, issue.id), byHand, SARA).waitsOn).toBe('someone');
+  });
+});

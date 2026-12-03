@@ -444,16 +444,19 @@ export async function archived(ctx: Ctx, issue: IssueRow, by: Who): Promise<void
   if (issue.start) setStart(ctx, issue, null);
 }
 
-// The line a card shows about its run, and whom it waits on.
+// The line a card shows about its run, and whom it waits on (a board whose people merge by hand: a PR ready to merge
+// waits on the agent's owner, on GitHub).
 export function waitsOn(
   ctx: Ctx,
   issue: IssueRow,
   run: RunRow | undefined,
   viewer: string,
+  board: BoardRow,
 ): '' | 'you' | 'someone' | 'stuck' {
   const agent = issue.assignee?.kind === 'agent' ? issue.assignee.agent : (run?.agent ?? '');
   const owner = ownerOf(ctx, agent);
-  const asks = issue.start?.state === 'ask' || (isRunning(run) && run.ask !== null);
+  const byHand = run?.stage === 'merge_ok' && board.pipeline.merge === 'never';
+  const asks = issue.start?.state === 'ask' || (isRunning(run) && run.ask !== null) || byHand;
   if (asks) return owner === viewer ? 'you' : 'someone';
   if (run?.stage === 'failed' || issue.linearSync.state === 'error') return 'stuck';
   return '';
