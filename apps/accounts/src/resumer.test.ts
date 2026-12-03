@@ -64,11 +64,16 @@ describe('the nudge', () => {
     expect(await resumer.runResume(ctx, data, () => Promise.resolve([stopped('r1', null)]), send)).toEqual({
       outcome: 'sent',
     });
-    // T3 could not say which chats are stopped: it is sent
-    expect(await resumer.runResume(ctx, data, () => Promise.resolve(undefined), send)).toEqual({ outcome: 'sent' });
+    // T3 could not say which chats are stopped: a scheduled one waits, the hub's "Nudge now" is sent
+    const later = () => Promise.reject(new Error('later'));
+    expect(resumer.runResume(ctx, data, () => Promise.resolve(undefined), send, later)).rejects.toThrow('later');
+    const hub = { ...data, by: 'hub' as const };
+    expect(await resumer.runResume(ctx, hub, () => Promise.resolve(undefined), send, later)).toEqual({
+      outcome: 'sent',
+    });
     expect(sent).toEqual(['t-r1', 't-r1']);
     const refuse = () => Promise.resolve({ ok: false, detail: 'server down' });
-    expect(resumer.runResume(ctx, data, () => Promise.resolve(undefined), refuse)).rejects.toThrow('server down');
+    expect(resumer.runResume(ctx, hub, () => Promise.resolve(undefined), refuse)).rejects.toThrow('server down');
   });
 });
 
@@ -142,7 +147,7 @@ describe.skipIf(!socket)('resume jobs', () => {
           resumer.runResume(
             ctx,
             d,
-            () => Promise.resolve(undefined),
+            () => Promise.resolve([stopped('r1', NOW - 100)]),
             () => Promise.resolve({ ok: false, detail: 'server down' }),
           ),
         ),
@@ -158,6 +163,48 @@ describe.skipIf(!socket)('resume jobs', () => {
     expect([n?.state, n?.tries, n?.note]).toEqual(['gave_up', 5, 'server down']);
     // what is over is shown three days, then forgotten
     expect(await resumer.listing(queue, Date.now() / 1000 + resumer.KEEP_S + 1)).toEqual([]);
+  });
+
+  test('while T3 cannot say which chats are stopped, a due job waits for the next scan without using a try', async () => {
+    const ctx = testCtx();
+    ctx.now = () => NOW;
+    await resumer.scan(ctx, queue, [stopped('r1', NOW - 100)]);
+    const sent: string[] = [];
+    let asked = 0;
+    const worker = workerOf(
+      AGENT,
+      [
+        handle(resume, (d, job) =>
+          resumer.runResume(
+            ctx,
+            d,
+            () => {
+              asked += 1;
+              return Promise.resolve(undefined);
+            },
+            (thread) => {
+              sent.push(thread);
+              return Promise.resolve({ ok: true, detail: '' });
+            },
+            () => resumer.postpone(job),
+          ),
+        ),
+      ],
+      connection(socket),
+    );
+    open.push(worker);
+    await until(
+      () => asked,
+      (n) => n > 0,
+    );
+    const job = await until(
+      () => queue.getJob(resumer.jobId('r1')),
+      (j) => j?.delay !== undefined && j.delay > 0,
+    );
+    await worker.close();
+    expect(await job?.getState()).toBe('delayed');
+    expect([job?.attemptsMade, sent]).toEqual([0, []]);
+    expect((await resumer.listing(queue))[0]?.state).toBe('scheduled');
   });
 
   test("the hub's Nudge now sends a scheduled or failed one at once, and only those", async () => {

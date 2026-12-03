@@ -140,6 +140,14 @@ function maya(ctx: TestCtx, container = '') {
 }
 
 describe('mention runs', () => {
+  test("only the owner's words start a companion here", () => {
+    const ctx = testCtx(); // owned by sara@example.com
+    expect(mentions.fromOwner(ctx, { kind: 'person', email: 'Sara@Example.com' })).toBe(true);
+    expect(mentions.fromOwner(ctx, { kind: 'person', email: 'omar@example.com' })).toBe(false);
+    expect(mentions.fromOwner(ctx, { kind: 'agent', agent: 'sara' })).toBe(false);
+    expect(mentions.fromOwner(testCtx({ owner: '' }), { kind: 'person', email: '' })).toBe(false);
+  });
+
   test('the companion is asked in its role, granted its chat, and its reply goes back as its comment', async () => {
     const w = new World();
     const p = maya(w.ctx, 'maya-bot');

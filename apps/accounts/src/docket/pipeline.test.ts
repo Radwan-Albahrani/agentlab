@@ -520,6 +520,20 @@ describe('the card pipeline', () => {
     expect(w.reports.at(-1)?.report.detail).toContain('Which repository is this for?');
   });
 
+  test('a run that fails stops a chat of it still going', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    await pipeline.stepFailed(w.deps, { runId: 'run1', step: 'plan', attempt: 1 } as pipeline.Step, 'T3 crashed');
+    await step;
+    expect(w.stage()).toBe('failed');
+    expect(w.stopped).toEqual(['t1']);
+  });
+
   test("a run waits while the agent's usage limit holds it", async () => {
     const w = world();
     w.paused = 1;
@@ -564,9 +578,9 @@ describe('with a companion', () => {
     expect(open()).toMatchObject([{ id: 'run1-a1-r0-review', kind: 'review', repo: 'acme/app', number: 12 }]);
     expect(w.facts()?.reviewBy).toBe('companion');
     expect(w.started).toHaveLength(1); // no review chat of its own
-    const answer = (id: string, verdict: 'approve' | 'changes', summary: string) =>
-      w.deps.db.update(handovers).set({ state: 'done', verdict, summary }).where(eq(handovers.id, id)).run();
-    answer('run1-a1-r0-review', 'changes', 'one bug');
+    const answer = (id: string, verdict: 'approve' | 'changes', summary: string, url = '') =>
+      w.deps.db.update(handovers).set({ state: 'done', verdict, summary, url }).where(eq(handovers.id, id)).run();
+    answer('run1-a1-r0-review', 'changes', 'one bug', 'https://github.com/acme/app/pull/12#pullrequestreview-7');
     await step;
     expect(w.stage()).toBe('fixing');
     step = w.next();
@@ -575,6 +589,8 @@ describe('with a companion', () => {
       (n) => n === 2,
     );
     expect(w.sent[1]?.[1]).toContain('one bug');
+    // its findings are in its review on GitHub, which the work chat is pointed at
+    expect(w.sent[1]?.[1]).toContain('https://github.com/acme/app/pull/12#pullrequestreview-7');
     w.end('t1', 'card.json', { pr: 'acme/app#12' });
     await step;
     step = w.next();
