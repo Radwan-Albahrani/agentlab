@@ -14,12 +14,18 @@ const access: SettingField = {
   key: 'access',
   label: 'People who can give it work',
   type: 'people',
-  value: ['U_ALI', '3003', '491701234567@s.whatsapp.net'],
+  value: ['U_ALI', '3003', '491701234567@s.whatsapp.net', 'discord:1093456789012345678'],
   options: [
     { value: 'U_ALI', label: 'Ali' },
     { value: '3003', label: 'Salah (Telegram)' },
+    { value: 'discord:1093456789012345678', label: 'Omar (Discord)' },
   ],
-  app_of: { U_ALI: 'slack', '3003': 'telegram', '491701234567@s.whatsapp.net': 'whatsapp' },
+  app_of: {
+    U_ALI: 'slack',
+    '3003': 'telegram',
+    '491701234567@s.whatsapp.net': 'whatsapp',
+    'discord:1093456789012345678': 'discord',
+  },
 };
 const requests: SettingField = {
   key: 'requests_channel',
@@ -52,6 +58,16 @@ describe('who can use it, by chat app', () => {
     ]);
     const summary = groups[0]!.fields.map((f) => summaryOf(f, [{ id: 'C1', name: 'leafy-requests', member: true }])).join(' · ');
     expect(summary).toBe('Restricted · you + 1 person · Requests: #leafy-requests');
+  });
+
+  it('gives Discord its own people, by their qualified ids', () => {
+    const groups = whoByChannel([mode, access, requests], ['telegram', 'discord']);
+    expect(groups.map((g) => [g.app, g.byNumber, g.fields.map((f) => f.key)])).toEqual([
+      ['telegram', false, ['mode', 'access', 'requests_channel']],
+      ['discord', false, ['access']],
+    ]);
+    const people = groups[1]!.fields[0]!;
+    expect([people.value, people.options?.map((o) => o.label)]).toEqual([['discord:1093456789012345678'], ['Omar (Discord)']]);
   });
 
   it('shows only the apps it is on; without Slack the requests channel is the next app’s', () => {

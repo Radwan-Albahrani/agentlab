@@ -719,6 +719,49 @@ test('channels: one waiting for setup shows its steps; one waiting for you shows
   await expect(waiting.getByRole('link', { name: 'Open the bot' })).toHaveAttribute('href', 'https://t.me/helper_example_bot');
 });
 
+test('channels: Discord from a sheet, its setup steps, then live (intercepted)', async ({ page }, info) => {
+  await guard(page);
+  const asked: unknown[] = [];
+  await page.route('**/api/companions/helper/connect', async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: { message: '(test) adding' } });
+  });
+  await page.goto('/agents/sara/helper#channels');
+  await settled(page);
+  await page.getByRole('button', { name: 'Add a channel' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Add a channel' });
+  await sheet.getByText('Discord', { exact: true }).click();
+  if (shots) await sheet.screenshot({ path: `${shots}/${info.project.name}_discord_add.png` });
+  await sheet.getByRole('button', { name: 'Add Discord' }).click();
+  await expect(page.getByRole('region', { name: 'Discord' })).toContainText('Adding…');
+  expect(asked).toEqual([{ app: 'discord' }]);
+  // agentctl has added it: first it waits for its token and owner, then it runs
+  let state = 'needs_setup';
+  await page.route('**/api/companions/helper', async (route) => {
+    const body = (await (await route.fetch()).json()) as { apps: object[] };
+    const discord = { id: 'discord', name: 'Discord', connected: state === 'live', home: false, paused: false, features: [] };
+    const detail = state === 'live' ? '' : 'missing discord-bot-token.txt';
+    body.apps = [...body.apps, { ...discord, state, detail, since: null, link: 'https://discord.com/channels/@me' }];
+    await route.fulfill({ json: body });
+  });
+  await page.reload();
+  await settled(page);
+  const card = page.getByRole('region', { name: 'Discord' });
+  await expect(card).toContainText('To set up');
+  await expect(card.getByRole('link', { name: 'Developer Portal' })).toHaveAttribute(
+    'href',
+    'https://discord.com/developers/applications',
+  );
+  await expect(card).toContainText('Message Content Intent');
+  if (shots) await card.screenshot({ path: `${shots}/${info.project.name}_discord_setup.png` });
+  state = 'live';
+  await page.reload();
+  await settled(page);
+  await expect(card).toContainText('Live');
+  await expect(card.getByRole('button', { name: 'Send me a test' })).toBeVisible();
+  if (shots) await card.screenshot({ path: `${shots}/${info.project.name}_discord_live.png` });
+});
+
 // Scout on Slack and on WhatsApp, its phone not linked yet; what the card's link query answers comes from `link()`
 async function whatsappScout(page: Page, link: () => object | null, asked: unknown[]) {
   await page.route('**/api/companions/scout', async (route) => {

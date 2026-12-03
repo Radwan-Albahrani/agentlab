@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import type { Companion, CompanionApp, WhatsappLink } from '../../api/types';
@@ -64,6 +64,34 @@ describe('companion Channels', () => {
     expect(within(card('Slack')).queryByRole('button', { name: 'Restart' })).toBeNull();
     expect(within(card('Telegram')).getByText('To set up')).toBeTruthy();
     expect(within(card('Telegram')).getByText(/BotFather/)).toBeTruthy();
+  });
+
+  it('walks Discord from token to live: its steps, what its bot still lacks, then a live card', async () => {
+    mocks.asked.length = 0;
+    show([app({ home: true })]);
+    await userEvent.click(screen.getByRole('button', { name: 'Add a channel' }));
+    await userEvent.click(screen.getByRole('radio', { name: /Discord/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add Discord' }));
+    expect(mocks.asked).toEqual([['/api/companions/leafy/connect', { app: 'discord' }]]);
+    expect(within(card('Discord')).getByText('Adding…')).toBeTruthy();
+    cleanup();
+    const discord = (over: Partial<CompanionApp>) => app({ id: 'discord', name: 'Discord', ...over });
+    show([app({ home: true }), discord({ state: 'needs_setup', detail: 'missing discord-bot-token.txt' })]);
+    const steps = card('Discord');
+    expect(within(steps).getByRole('link', { name: 'Developer Portal' }).getAttribute('href')).toBe(
+      'https://discord.com/developers/applications',
+    );
+    expect(within(steps).getByText('Message Content Intent')).toBeTruthy();
+    expect(within(steps).getByText('Copy User ID')).toBeTruthy();
+    cleanup();
+    const lacks = 'Discord only lets a bot message someone who shares a server with it: add the bot to one of yours.';
+    show([app({ home: true }), discord({ state: 'pairing', detail: lacks, link: 'https://discord.com/channels/@me' })]);
+    expect(within(card('Discord')).getByText(lacks)).toBeTruthy();
+    expect(within(card('Discord')).queryByText(/press/)).toBeNull(); // Telegram's Start isn't Discord's
+    cleanup();
+    show([app({ home: true }), discord({})]);
+    expect(within(card('Discord')).getByText('Live')).toBeTruthy();
+    expect(within(card('Discord')).getByRole('button', { name: 'Send me a test' })).toBeTruthy();
   });
 
   it('marks the home, and offers Make home and Pause on another live channel only', () => {
