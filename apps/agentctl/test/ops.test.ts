@@ -33,7 +33,7 @@ describe('Migration (operations)', () => {
       if (cmd[0] === 'docker' && cmd[1] === 'ps') {
         return [0, cmd.includes('label=com.docker.compose.project=agentlab-agent-sara') ? 'c1' : ''];
       }
-      return [0, JSON.stringify({ 'agentlab-sara': {}, coolifyuuid: {} })];
+      return [0, `running ${JSON.stringify({ 'agentlab-sara': {}, coolifyuuid: {} })}`];
     });
     try {
       await deploy.isolate(cfg, new Plan(true));
@@ -41,6 +41,24 @@ describe('Migration (operations)', () => {
       run.mockRestore();
     }
     expect(OUT.changes.map((c) => c.command)).toEqual([['docker', 'network', 'disconnect', 'coolifyuuid', 'c1']]);
+  });
+
+  test('a container being removed is waited out, and its successor is the one connected', async () => {
+    const cfg = resolve(ONE);
+    let replaced = false;
+    const run = spyOn(util, 'run').mockImplementation((cmd) => {
+      if (cmd[0] === 'docker' && cmd[1] === 'ps') return [0, replaced ? 'new' : 'old'];
+      if (cmd.at(-1) === 'old') {
+        replaced = true;
+        return [0, 'removing {}'];
+      }
+      return [0, 'running {}'];
+    });
+    try {
+      expect(await deploy.serviceNetworks(cfg, 'agentlab-core', 'hub', async () => {})).toEqual([['new', {}]]);
+    } finally {
+      run.mockRestore();
+    }
   });
 
   test("Coolify's plain-text answers", async () => {

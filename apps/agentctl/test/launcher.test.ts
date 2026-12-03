@@ -106,7 +106,7 @@ describe('Launcher', () => {
         expect(again.out).toStartWith('usage: agentctl');
         expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
         expect(existsSync(`${d}/rel/${head}-none/apps/agentctl/src/main.ts`)).toBe(true);
-        expect(readdirSync(`${d}/rel`).sort()).toEqual(['.lock', `${head}-none`, 'b-none', 'c-none', 'current']);
+        expect(readdirSync(`${d}/rel`).sort()).toEqual(['.lock', `${head}-none`, 'b-none', 'c-none', 'current'].sort());
       } finally {
         rmSync(d, { recursive: true, force: true });
       }

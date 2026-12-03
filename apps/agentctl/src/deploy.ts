@@ -457,12 +457,16 @@ export async function serviceNetworks(
     const out: [string, Record<string, unknown>][] = [];
     let stale = false;
     for (const cid of containers(cfg, stack, service)) {
-      const [rc, text] = run(['docker', 'inspect', '-f', '{{json .NetworkSettings.Networks}}', cid], { check: false });
-      if (rc) {
+      const [rc, text] = run(['docker', 'inspect', '-f', '{{.State.Status}} {{json .NetworkSettings.Networks}}', cid], {
+        check: false,
+      });
+      const [status = '', networks = ''] = text.trim().split(/ (.*)/s);
+      // one being removed (Coolify replacing it) can't join a network; wait for its successor
+      if (rc || status === 'removing' || status === 'dead') {
         stale = true;
         break;
       }
-      const parsed: unknown = JSON.parse(text || '{}');
+      const parsed: unknown = JSON.parse(networks || '{}');
       out.push([cid, isObject(parsed) ? parsed : {}]);
     }
     if (!stale) return out;

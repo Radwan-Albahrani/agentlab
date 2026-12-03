@@ -452,7 +452,7 @@ describe('Rendering: queues and Docket', () => {
     // the agents' networks are joined after each deploy, as the edge, gate and hub do
     const run = spyOn(util, 'run').mockImplementation((cmd) => {
       if (cmd[1] === 'ps') return [0, String(cmd).includes('service=docket') ? 'd1' : ''];
-      return [0, JSON.stringify({ 'agentlab-docket': {}, 'agentlab-sara': {} })];
+      return [0, `running ${JSON.stringify({ 'agentlab-docket': {}, 'agentlab-sara': {} })}`];
     });
     try {
       await deploy.connect(cfg, new Plan(true));
