@@ -3,6 +3,7 @@
 // help only.
 import { GROUP, OWNER, agent, agentSends, api, body, fresh, joinGroup, say, sent, setFeatures, tg } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import * as cases from '../../src/cases.ts';
 import * as machine from '../../src/machine.ts';
 import * as mirror from '../../src/mirror.ts';
 import type { Task } from '../../src/shapes.ts';
@@ -190,4 +191,18 @@ test("a poll's close button for the owner's group ask goes to that conversation'
   expect(close).toBeDefined();
   expect(task.owner_dm).toBeTruthy();
   expect(String(close?.[1]['message_thread_id'])).toBe(task.owner_dm);
+});
+
+test('a note about a group conversation that is the first thing the owner hears goes to its thread, not the bare chat', async () => {
+  agent();
+  setFeatures('telegram', { group_access: true, group_direct: true });
+  await joinGroup(GROUP);
+  await say(`${BOT} how many orders today?`, { chat: GROUP, frm: STRANGER });
+  const task = onlyTask();
+  expect(task.owner_dm).toBeUndefined();
+  api.calls.length = 0;
+  await cases.note(task, 'Heads up.');
+  expect(task.owner_dm).toBeTruthy();
+  const note = sent(api, Number(OWNER)).find(([, p]) => body(p).includes('Heads up.'));
+  expect(String(note?.[1]['message_thread_id'])).toBe(task.owner_dm);
 });

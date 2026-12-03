@@ -30,13 +30,16 @@ export function of(task: Task): [string, string] | null {
   return c ? [c.private.ch, c.private.ts] : null;
 }
 
-// Where the owner reads about this task: its case's private thread; a colleague's group task without a case
-// (config.FEATURES group_direct): its own thread in the owner's private chat (ownerDm), for approvals only; else the
-// task's own thread.
-export function ownerPlace(task: Task): [string, string | null] {
-  if (!task.case && machine.isColleague(task) && !chat.isDm(task.channel)) {
-    return [chat.dmOwner(task.channel), task.owner_dm ?? null]; // ensureOwnerDm opened the thread, where it is needed
-  }
+// A colleague's group task without a case (config.FEATURES group_direct): what the owner reads about it is in a thread of
+// its own in their private chat (ownerDm), not in the group.
+function hasOwnerThread(task: Task): boolean {
+  return !task.case && machine.isColleague(task) && !chat.isDm(task.channel);
+}
+
+// Where the owner reads about this task: its case's private thread; a colleague's group task without a case: its own
+// thread in the owner's private chat, opened here on the first note; else the task's own thread.
+export async function ownerPlace(task: Task): Promise<[string, string | null]> {
+  if (hasOwnerThread(task)) return ownerDm(task);
   return of(task) ?? [task.channel, task.thread_ts];
 }
 
@@ -55,11 +58,6 @@ export async function ownerDm(task: Task): Promise<[string, string | null]> {
   task.owner_dm = thread;
   save();
   return [dm, thread];
-}
-
-// Open that thread now when the owner's notes about this task belong in one: a colleague's group task without a case.
-export async function ensureOwnerDm(task: Task): Promise<void> {
-  if (!task.case && machine.isColleague(task) && !chat.isDm(task.channel)) await ownerDm(task);
 }
 
 export function who(task: Task): string {
@@ -232,7 +230,7 @@ machine.onPhase(status);
 
 // Post `md` where the owner follows the task.
 export async function note(task: Task, md: string, text: string | null = null): Promise<void> {
-  const [ch, ts] = ownerPlace(task);
+  const [ch, ts] = await ownerPlace(task);
   await chat.post(ch, ts, text || firstSentence(noEmoji(md), 150) || 'Update', { md });
 }
 
@@ -396,7 +394,7 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   const title = firstSentence(noEmoji(text), 200);
   if (text && !(await chat.post(task.channel, task.thread_ts, title, { md: text }))) {
     const why = chat.lastError() || `${chat.APP()} did not take the message`;
-    const [ch, tts] = ownerPlace(task);
+    const [ch, tts] = await ownerPlace(task);
     if (ch !== task.channel || tts !== task.thread_ts) {
       await chat.post(ch, tts, title, { md: text, note: `:no_entry: Not sent to ${who(task)}: ${why}` });
     }
