@@ -91,13 +91,28 @@ describe('Rendering', () => {
 });
 
 describe('Apply', () => {
-  async function plan(cfg: config.Cluster, unitPath: string, active = false): Promise<string[]> {
+  async function plan(cfg: config.Cluster, unitPath: string, active = false, inside = false): Promise<string[]> {
     quiet();
     hostagent.host.unitPath = unitPath;
     spyOn(hostagent.host, 'active').mockReturnValue(active);
+    spyOn(hostagent.host, 'insideUnit').mockReturnValue(inside);
     await hostagent.ensure(cfg, new Plan(true));
     return OUT.changes.map((c) => c.change);
   }
+
+  test("run from the host agent's own terminal, it restarts the host agent only after agentctl exits", async () => {
+    const [d, done] = tempDir();
+    try {
+      const changes = await plan(on({ cluster__data: d }), `${d}/unit`, true, true);
+      expect(changes.at(-1)).toEndWith('once this agentctl exits');
+      expect(OUT.changes.at(-1)?.command).toEqual(hostagent.restartAfterExit(process.pid));
+      expect(hostagent.restartAfterExit(42).at(-1)).toBe(
+        `while kill -0 42 2>/dev/null; do sleep 1; done; exec systemctl restart ${hostagent.UNIT}`,
+      );
+    } finally {
+      done();
+    }
+  });
 
   test('on, it installs, writes and starts', async () => {
     const [d, done] = tempDir();

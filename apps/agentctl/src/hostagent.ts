@@ -220,6 +220,7 @@ export function signedIn(home: string): Record<string, boolean> {
 export const host = {
   unitPath: UNIT_PATH,
   active: (): boolean => run(['systemctl', 'is-active', '-q', UNIT], { check: false })[0] === 0,
+  insideUnit: (): boolean => inHostAgentCgroup(),
 };
 
 function realpath(p: string): string {
@@ -281,8 +282,40 @@ export async function ensure(cfg: Cluster, plan: Plan): Promise<void> {
     await plan.do(`write ${UNIT}`, null, () => {
       writeUnit(text);
     });
-  if (confChanged || unitChanged || !host.active()) {
-    await plan.do(`start the host agent (T3 on ${ha.address}:${ha.port})`, ['systemctl', 'restart', UNIT]);
+  if (!(confChanged || unitChanged || !host.active())) return;
+  if (host.insideUnit()) {
+    // run from the host agent's own terminal: restarting it now would kill this agentctl before it is done
+    await plan.do(
+      `restart the host agent (T3 on ${ha.address}:${ha.port}) once this agentctl exits`,
+      restartAfterExit(process.pid),
+    );
+    return;
+  }
+  await plan.do(`start the host agent (T3 on ${ha.address}:${ha.port})`, ['systemctl', 'restart', UNIT]);
+}
+
+// A transient unit, outside the host agent's cgroup, that restarts the host agent once process pid is gone.
+export function restartAfterExit(pid: number): string[] {
+  return [
+    'systemd-run',
+    '--collect',
+    '--quiet',
+    `--unit=agentlab-host-agent-restart-${pid}`,
+    '--description=agentlab: restart the host agent after agentctl',
+    'sh',
+    '-c',
+    `while kill -0 ${pid} 2>/dev/null; do sleep 1; done; exec systemctl restart ${UNIT}`,
+  ];
+}
+
+// Whether this process runs in the host agent's unit (its T3 terminal, its Claude Code).
+function inHostAgentCgroup(): boolean {
+  try {
+    return readFileSync('/proc/self/cgroup', 'utf8')
+      .split('\n')
+      .some((line) => line.endsWith(`/${UNIT}`) || line.includes(`/${UNIT}/`));
+  } catch {
+    return false;
   }
 }
 
