@@ -23,7 +23,8 @@ tool() {
     rc=1
   fi
 }
-tool claude .local/bin/claude 'curl -fsSL https://claude.ai/install.sh | bash'
+# the installer refuses root unless told this is meant: the host agent runs as root
+tool claude .local/bin/claude 'curl -fsSL https://claude.ai/install.sh | CLAUDE_INSTALL_ALLOW_SUDO=1 bash'
 tool bun .bun/bin/bun 'curl -fsSL https://bun.sh/install | bash'
 tool codex .bun/bin/codex '"${HOME}/.bun/bin/bun" add -g @openai/codex@latest'
 tool teamclaude .bun/bin/teamclaude '"${HOME}/.bun/bin/bun" add -g @karpeleslab/teamclaude@latest'

@@ -639,6 +639,17 @@ enabled = true
     expect(() => tomledit.setAgentKey(TEXT, 'nobody', 'cpus', 2)).toThrow();
   });
 
+  test("an agent's limit goes in its own block, not in its [agents.publish]", () => {
+    const text = TEXT.replace(
+      'owner = "sara@example.com"\n',
+      'owner = "sara@example.com"\n# its ports\n[agents.publish]\nt3 = 7101\ncpus = 7102\n',
+    );
+    const out = tomledit.setAgentKey(text, 'sara', 'cpus', 2);
+    expect(agentsOf(out)[0]?.['cpus']).toBe(2);
+    expect(agentsOf(out)[0]?.['publish']).toEqual({ t3: 7101, cpus: 7102 });
+    expect(agentsOf(tomledit.setAgentKey(out, 'sara', 'cpus', null))[0]?.['publish']).toEqual({ t3: 7101, cpus: 7102 });
+  });
+
   test('set key keeps the comment', () => {
     const out = tomledit.setKey(TEXT, 'auth.cloudflare', 'audience', 'abc123');
     expect(out).toContain('audience = "abc123"                # filled in by setup');

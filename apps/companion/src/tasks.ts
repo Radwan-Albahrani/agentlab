@@ -37,6 +37,7 @@ import * as projects from './projects.ts';
 import * as prompts from './prompts.ts';
 import {
   PLACES,
+  Queued,
   type Audit,
   type Json,
   type Line,
@@ -1183,14 +1184,43 @@ function nextInLine(task: Task): boolean {
   return true;
 }
 
+// A message that waited for a turn the Python companion had already ended (migrateTurns): it goes as nextInLine sends
+// it, once the chat apps and T3 answer, tried again until then so it can't be lost to a start where they don't yet.
+export const waitingJob = defineJob({
+  queue: jobs.QUEUES.turns,
+  name: 'waiting',
+  schema: z.object({ task: z.string(), waiting: Queued }),
+  title: (d) => `Waiting message for ${d.task}`,
+  options: { attempts: 20, backoff: { type: 'exponential', delay: 30_000 } },
+});
+
+jobs.register(
+  handle(waitingJob, async ({ task: k, waiting }) => {
+    const task = state.tasks[k];
+    if (!task) return;
+    if (isOwner(waiting.by)) await cases.ask(task, waiting.text, waiting.files, waiting.ts);
+    else await followUp(task, waiting.text, waiting.files, waiting.ts, 'thread', waiting.by);
+  }),
+);
+
+// The job id of a task's waiting message: queueing it again is a no-op.
+export function waitingId(taskKey: string, ts: string): string {
+  return `waiting-${safe(taskKey)}-${safe(ts)}`;
+}
+
 // First start after the Python companion: what waited for a turn that had already ended when it stopped (Python sent
-// it on a thread of its own right after the turn's end) goes now, as a turn job. Python kept no record of a start or a
-// send in flight (they were blocking calls), so nothing else is pending. -> the tasks whose waiting message went.
-export function migrateTurns(): Promise<string[]> {
+// it on a thread of its own right after the turn's end) becomes a waiting job, and leaves the task's queue only once
+// that job is queued. Python kept no record of a start or a send in flight (they were blocking calls), so nothing else
+// is pending. -> the tasks whose waiting message went.
+export async function migrateTurns(): Promise<string[]> {
   const moved: string[] = [];
   for (const [k, task] of Object.entries(state.tasks)) {
-    if (machine.running(task) || !task.queue?.length) continue;
-    if (nextInLine(task)) moved.push(k);
+    const waiting = task.queue?.[0];
+    if (machine.running(task) || !waiting) continue;
+    await jobs.enqueue(waitingJob, { task: k, waiting }, { jobId: waitingId(k, waiting.ts) });
+    cases.nextInLine(task); // out of the queue: the job has it
+    save();
+    moved.push(k);
   }
-  return Promise.resolve(moved);
+  return moved;
 }

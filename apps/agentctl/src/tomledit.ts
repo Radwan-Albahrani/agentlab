@@ -83,8 +83,13 @@ export function removeAgent(text: string, agentId: string): string {
 // Set `key = value` in that agent's [[agents]] block, or drop the key when value is null.
 export function setAgentKey(text: string, agentId: string, key: string, val: string | number | null): string {
   const lines = splitLines(text);
-  for (const [start, end] of blocks(lines, 'agents')) {
-    if (value(lines, start, end, 'id') !== agentId) continue;
+  for (const [start, last] of blocks(lines, 'agents')) {
+    if (value(lines, start, last, 'id') !== agentId) continue;
+    // the agent's own keys end where its first sub-table ([agents.publish]) begins, before the lines just above it
+    let end = headers(lines).find(([i]) => i > start && i < last)?.[0] ?? last;
+    while (end > start + 1 && (!(lines[end - 1] ?? '').trim() || (lines[end - 1] ?? '').trimStart().startsWith('#'))) {
+      end--;
+    }
     let at: number | undefined;
     for (let i = start + 1; i < end; i++) {
       if (KEY.exec(lines[i] ?? '')?.[1] === key) {

@@ -117,7 +117,7 @@ describe('first start over the Python hub', () => {
     const inode = statSync(db).ino;
     expect(migrate(t.env)).toEqual([CONFIG_STEP]);
 
-    const copy = join(t.env.companions, 'scout', '.pre-ts', '0000_baseline', 'config.db');
+    const copy = join(t.env.companions, 'scout', '.pre-ts-hub', '0000_baseline', 'config.db');
     expect(rowsOf(copy, 'select app, home, paused from channel_settings order by app')).toEqual(
       rowsOf(
         join(PYTHON, 'companions', 'scout', 'config.db'),

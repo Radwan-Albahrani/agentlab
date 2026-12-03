@@ -19,6 +19,7 @@
 //   {"type": "escalate", "why": "..."}                      a chat on the fast model hands on (tasks.escalate)
 // review.json is a PR review's own hand-over (reviews.ts).
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { writeFileAtomic } from '@agentlab/files';
 import { replaceFile } from '@agentlab/files/safe';
 import { basename, join } from 'node:path';
 import { defineJob, handle } from '@agentlab/queue';
@@ -72,8 +73,16 @@ export async function tick(task: Task): Promise<void> {
   if (!task.outbox) return;
   const box = join(OUTBOX, task.outbox);
   const m = takeFile(box, 'send.json');
-  const raw = m === null ? [] : Array.isArray(m) ? m : [m];
-  for (const one of raw) await take(task, box, one);
+  const raw: unknown[] = m === null ? [] : Array.isArray(m) ? m : [m];
+  for (const [i, one] of raw.entries()) {
+    try {
+      await take(task, box, one);
+    } catch (error) {
+      // what wasn't taken goes back for the next tick, unless the agent wrote a new send.json meanwhile
+      if (!existsSync(join(box, 'send.json'))) writeFileAtomic(join(box, 'send.json'), JSON.stringify(raw.slice(i)));
+      throw error;
+    }
+  }
   const r = Object.keys(reviewOf(task)).length ? takeFile(box, 'review.json') : null;
   if (typeof r === 'object' && r !== null && !Array.isArray(r)) reviews.handOver(task, box, r as Json);
 }

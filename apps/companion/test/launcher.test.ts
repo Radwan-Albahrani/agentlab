@@ -1,7 +1,16 @@
 // The base image's launcher (tests/test_launcher.py): secrets per app, status.json for the hub, the run copy and its
 // install, the version from .git.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'bun:test';
@@ -14,6 +23,7 @@ let paths: Paths;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'launcher-'));
   for (const d of ['app', 'data', 'files', 'secrets', 'modules']) mkdirSync(join(root, d));
+  writeFileSync(join(root, 'app', 'package.json'), '{}');
   paths = {
     app: join(root, 'app'),
     data: join(root, 'data'),
@@ -98,6 +108,21 @@ test('an app missing its secrets waits while the others start', async () => {
   expect(s.waiting).toEqual(['telegram']);
   expect(logText()).toContain('waiting for setup: telegram (missing telegram-owner.txt, telegram-bot-token.txt)');
   expect(logText()).toContain('hello');
+});
+
+test('a checkout still on the Python template is waited for, not run, until agentctl moves it', async () => {
+  for (const name of ['owner.txt', 'bot-token.txt', 'app-token.txt', 'agent-key.txt']) secret(name, 'x');
+  templateLock();
+  rmSync(join(root, 'app', 'package.json'));
+  writeFileSync(join(root, 'app', 'requirements.txt'), 'slack_bolt\n');
+  const l = new Recording(paths);
+  const ran = l.main();
+  await new Promise((done) => setTimeout(done, 300));
+  expect(l.started).toEqual({});
+  expect(logText()).toContain('waiting for agentctl to move it to the TypeScript template');
+  writeFileSync(join(root, 'app', 'package.json'), '{}');
+  expect(await ran).toBe(0);
+  expect(l.started['COMPANION_APPS']).toBe('slack');
 });
 
 test('without any ready app it is not configured as before', async () => {

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as apply from './apply.ts';
 import * as config from './config.ts';
 import * as tomledit from './tomledit.ts';
-import { Needs, needRoot, say, writeIfChanged } from './util.ts';
+import { editKeeping, Needs, needRoot, say } from './util.ts';
 
 export async function setSizes(
   configPath: string,
@@ -23,6 +23,6 @@ export async function setSizes(
   say(`person_size ${cfg.storage.person_size}, host_reserve ${cfg.storage.host_reserve}`);
   if (dry) return apply.apply(cfg, configPath, true);
   needRoot('agentctl storage set');
-  writeIfChanged(configPath, next);
+  editKeeping(configPath, next);
   return apply.apply(cfg, configPath);
 }

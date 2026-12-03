@@ -10,6 +10,7 @@ import * as tomledit from './tomledit.ts';
 import {
   chown,
   clock,
+  editKeeping,
   exists,
   Failed,
   isFile,
@@ -882,7 +883,7 @@ export class Setup {
       next = tomledit.setKey(next, section, key, value);
       await this.plan.do(`wrote [${section}] ${key} into ${configPath}`);
     }
-    if (next !== text) writeIfChanged(configPath, next);
+    if (next !== text) editKeeping(configPath, next);
   }
 
   // Back to public: agentlab's own private hostname routes (by comment) go; anyone else's stay.

@@ -237,6 +237,15 @@ export class Launcher {
         `waiting for setup: ${waiting.join(', ')} (missing ${missing.join(', ')}); starting on ${ready.join(', ')}`,
       );
     }
+    if (!existsSync(join(this.p.app, 'package.json'))) {
+      // still the Python companion's checkout: the update moving it to the TypeScript template comes next
+      this.say('the checkout is the Python companion: waiting for agentctl to move it to the TypeScript template');
+      const stop = (): never => process.exit(0); // PID 1: docker's stop ends the wait at once
+      process.on('SIGTERM', stop);
+      while (!existsSync(join(this.p.app, 'package.json'))) await new Promise((done) => setTimeout(done, 2000));
+      process.off('SIGTERM', stop);
+      this.writeStatus({ version: this.version() });
+    }
     let dir: string;
     try {
       dir = this.prepare();

@@ -60,7 +60,7 @@ Nothing was rewritten: VAPID keys and push subscriptions (`push/`), Bark setting
 (`inbox/`), `display.json`, the secrets and each companion's `settings.json` are read and written in the Python hub's
 bytes, names and modes. Each companion's `config.db` gains Drizzle's journal on the first start (`src/migrate.ts`,
 recorded in `<data>/.migrations.json`), its tables unchanged and the Python file copied first to
-`<companions>/<name>/.pre-ts/<step>/config.db`.
+`<companions>/<name>/.pre-ts-hub/<step>/config.db` (the companion's own `.pre-ts` is its to write).
 
 ## Tests
 

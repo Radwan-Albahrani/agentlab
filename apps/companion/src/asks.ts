@@ -207,15 +207,19 @@ export async function migrateAsks(dir: string = join(COMP.dir, 'asks')): Promise
   for (const name of names) {
     const path = join(dir, name);
     const id = `python-${name.slice(0, -'.json'.length)}`;
+    let ask: HubAsk;
     try {
       const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
       const { at: _at, ...rest } = raw;
       const shaped = 'type' in rest ? rest : { type: 'task', channel: '', ...rest, review: rest['review'] !== false };
-      await take(id, HubAsk.parse(shaped));
-      queued++;
+      ask = HubAsk.parse(shaped);
     } catch (error) {
       COMP.event('failed', `Could not read the hub ask ${name}`, { detail: String(error), ok: false });
+      rmSync(path, { force: true });
+      continue;
     }
+    await take(id, ask); // a queue that can't take it fails the step: the file stays for the next start
+    queued++;
     rmSync(path, { force: true });
   }
   return queued;

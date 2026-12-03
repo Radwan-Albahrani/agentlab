@@ -9,7 +9,7 @@ import * as diskimages from './diskimages.ts';
 import * as disks from './disks.ts';
 import * as render from './render.ts';
 import * as tomledit from './tomledit.ts';
-import { exists, Failed, isDir, Needs, needRoot, Plan, say, warn, writeIfChanged } from './util.ts';
+import { editKeeping, exists, Failed, isDir, Needs, needRoot, Plan, say, warn } from './util.ts';
 
 export interface AgentRow {
   id: string;
@@ -90,7 +90,7 @@ export async function add(
     return apply.apply(cfg, configPath, true);
   }
   needRoot('agentctl agent add');
-  writeIfChanged(configPath, next);
+  editKeeping(configPath, next);
   say(`added ${agentId} (${owner}) to ${configPath}`);
   const out = await apply.apply(cfg, configPath);
   await cloudflareNames(configPath);
@@ -151,7 +151,7 @@ export async function setLimits(
   say(`${agentId}: ${a.memory} memory, ${a.cpus} CPUs`);
   if (dry) return apply.apply(cfg, configPath, true);
   needRoot('agentctl agent set');
-  writeIfChanged(configPath, next);
+  editKeeping(configPath, next);
   return apply.apply(cfg, configPath);
 }
 
@@ -201,7 +201,7 @@ export async function remove(
   const plan = new Plan(false);
   await deploy.remove(cfg, `agentlab-agent-${agentId}`, plan);
   await deploy.removeNetwork(render.network(agentId), plan);
-  writeIfChanged(configPath, next);
+  editKeeping(configPath, next);
   await apply.apply(nextCfg, configPath);
   await cloudflareNames(configPath);
   if (!keepData) await disks.removeAgentFiles(a, plan);

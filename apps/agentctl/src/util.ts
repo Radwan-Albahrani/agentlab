@@ -172,6 +172,16 @@ export function writeIfChanged(path: string, text: string, mode = 0o644): boolea
   return true;
 }
 
+// An edit of a file someone set up (cluster.toml: 0640 root:agentlab): written only when it changes, keeping its mode
+// and owner.
+export function editKeeping(path: string, text: string): boolean {
+  if (!differs(path, text)) return false;
+  const st = statSync(path, { throwIfNoEntry: false });
+  if (!st) return writeIfChanged(path, text);
+  writeAtomic(path, text, st.mode & 0o7777, { uid: st.uid, gid: st.gid });
+  return true;
+}
+
 export function differs(path: string, text: string): boolean {
   try {
     return readFileSync(path, 'utf8') !== text;

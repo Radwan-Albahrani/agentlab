@@ -158,6 +158,25 @@ describe('RemoveNetwork', () => {
   });
 });
 
+describe('ConfigKeeping', () => {
+  test('an edit of cluster.toml keeps its mode and group, so the agentlab group still reads it', () => {
+    const [tmp, done] = tempDir();
+    try {
+      const path = join(tmp, 'cluster.toml');
+      writeFileSync(path, '[cluster]\n');
+      chmodSync(path, 0o640);
+      const before = statSync(path);
+      expect(util.editKeeping(path, '[cluster]\nname = "x"\n')).toBe(true);
+      expect(util.editKeeping(path, '[cluster]\nname = "x"\n')).toBe(false);
+      const after = statSync(path);
+      expect([after.mode & 0o7777, after.uid, after.gid]).toEqual([0o640, before.uid, before.gid]);
+      expect(after.ino).not.toBe(before.ino); // written atomically, never in place
+    } finally {
+      done();
+    }
+  });
+});
+
 describe('HostsFile', () => {
   test('the block is added, replaced and removed, keeping everything else', async () => {
     const [tmp, done] = tempDir();

@@ -144,9 +144,9 @@ async function checkSetup(): Promise<void> {
 export async function run(): Promise<void> {
   for (const d of [DATA, FILES, drafts.DRAFTS, outbox.OUTBOX]) mkdirSync(d, { recursive: true });
   jobs.useQueues(connection());
+  await transports(); // before the migration: what it carries over speaks through them
   await migrate();
   machine.prepareAll(Object.values(state.tasks));
-  await transports();
   log.info(
     `${NAME} for ${AGENT}: owner ${owner()}, bridge ${BRIDGE}, ${Object.keys(state.tasks).length} known threads, mode ${mode()}`,
   );

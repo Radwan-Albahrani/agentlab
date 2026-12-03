@@ -5,7 +5,7 @@
 // push/vapid.pem and push/<person>.json (web push key and subscriptions), notify/<person>.json and .log.json (Bark
 // settings and history), inbox/<person>.json (snoozes), display.json, the secrets, and each companion's settings.json.
 // Changed: each companion's config.db gains drizzle's journal (its tables are the Python hub's, unchanged), a copy of
-// the Python file kept first in <companions>/<name>/.pre-ts/<step>/config.db.
+// the Python file kept first in <companions>/<name>/.pre-ts-hub/<step>/config.db.
 import { writeFileAtomic } from '@agentlab/files';
 import { mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';

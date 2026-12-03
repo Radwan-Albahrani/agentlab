@@ -308,10 +308,11 @@ function upgraded(client: Database, existed: boolean, dir: string): SQLiteBunDat
   return db;
 }
 
-// A copy of the Python hub's config.db before the TypeScript hub first changes it: <dir>/.pre-ts/<step>/config.db.
+// A copy of the Python hub's config.db before the TypeScript hub first changes it: <dir>/.pre-ts-hub/<step>/config.db.
+// Not the companion's own .pre-ts: a folder the hub (root) made there would keep the companion from adding to it.
 function backup(client: Database, dir: string): void {
   const step = CONFIG_MIGRATIONS[0]?.name ?? 'baseline';
-  const folder = join(dir, '.pre-ts', step);
+  const folder = join(dir, '.pre-ts-hub', step);
   const target = join(folder, 'config.db');
   if (existsSync(target)) return;
   mkdirSync(folder, { recursive: true, mode: 0o700 });

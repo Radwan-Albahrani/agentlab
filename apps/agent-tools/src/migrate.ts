@@ -20,7 +20,12 @@ export const STEPS: Step[] = [
     // nothing in it is anyone's, so it is removed rather than kept aside.
     id: '0001-drop-python-test-venvs',
     run: (home) => {
-      rmSync(join(home, '.cache', 'companion-test'), { recursive: true, force: true });
+      try {
+        rmSync(join(home, '.cache', 'companion-test'), { recursive: true, force: true });
+      } catch (error) {
+        // only space is lost when it stays (e.g. a folder root made there): never worth stopping the worker
+        log.warn(`could not remove ~/.cache/companion-test: ${String(error)}`);
+      }
     },
   },
 ];
