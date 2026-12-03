@@ -193,6 +193,11 @@ export function onAction(matcher: Matcher, handler: OnAction): void {
   for (const t of transports.values()) t.onAction(matcher, handler);
 }
 
+// The apps that show a thinking line as a status of their own learn which task still shows each one.
+export function watchLines(showing: (ts: string) => { thread: string | null } | null): void {
+  for (const t of transports.values()) t.watchLines(showing);
+}
+
 export function onChange(fn: OnChange): void {
   for (const t of transports.values()) t.onChange(fn);
 }
@@ -380,6 +385,12 @@ export async function noteOnly(channel: string, thread: string | null, line: str
   if (isPaused(channel)) return null;
   const t = on(channel);
   return sent(t, await t.noteOnly(channel, thread, line));
+}
+
+// The turn a message started is over: its 👀 comes off, or the app marks it done.
+export async function reactDone(channel: string, ts: string): Promise<void> {
+  if (isPaused(channel)) return;
+  await on(channel).reactDone(channel, ts);
 }
 
 export async function react(channel: string, ts: string, emoji: string, remove = false): Promise<void> {

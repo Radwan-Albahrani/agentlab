@@ -1386,6 +1386,14 @@ export class DiscordTransport implements Transport {
   }
 
   // Slack's reaction names -> the emoji; a name that has none is skipped (a reaction is a courtesy).
+  // The turn this message started is over: the 👀 comes off.
+  async reactDone(channel: string, ts: string): Promise<void> {
+    await this.react(channel, ts, 'eyes', true);
+  }
+
+  // Only an app that shows a thinking line as a status of its own needs to know which task shows it.
+  watchLines(): void {}
+
   async react(channel: string, ts: string, name: string, remove = false): Promise<void> {
     const sign = EMOJI[String(name).replace(/^:+|:+$/g, '')];
     if (!sign) return;

@@ -9,6 +9,7 @@ import * as mirror from './mirror.ts';
 import * as polls from './polls.ts';
 import * as posts from './posts.ts';
 import * as routing from './routing.ts';
+import { state } from './state.ts';
 
 let done = false;
 
@@ -22,6 +23,10 @@ export async function wire(): Promise<void> {
     polls.useSlackPolls(slack); // a poll's voters with their pictures
   }
   chat.onChange(mirror.changed);
+  chat.watchLines((ts) => {
+    const task = Object.values(state.tasks).find((t) => t.line?.ts === ts);
+    return task ? { thread: task.thread_ts } : null;
+  });
   posts.register();
   polls.register();
   errands.register();

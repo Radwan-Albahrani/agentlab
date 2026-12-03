@@ -100,6 +100,9 @@ export interface Transport {
   endLine(channel: string, ts: string, text: string, note: string, waiting: boolean): Promise<void>;
   noteOnly(channel: string, thread: string | null, line: string): Promise<string | null>;
   react(channel: string, ts: string, emoji: string, remove?: boolean): Promise<void>;
+  reactDone(channel: string, ts: string): Promise<void>; // a finished ask's mark: the 👀 taken off, or a mark of its own
+  // The apps that show a thinking line as a status of their own ask which task still shows each (wiring.ts).
+  watchLines(showing: (ts: string) => { thread: string | null } | null): void;
   delete(channel: string, ts: string): Promise<boolean>;
   upload(
     channel: string,
