@@ -395,6 +395,8 @@ export const docket = {
   editComment: act('edit-comment', z.object({ comment: Id, body: z.string().max(20_000) })),
   deleteComment: act('delete-comment', z.object({ comment: Id })),
   react: act('react', z.object({ comment: Id, emoji: z.string().min(1).max(16) })),
+  // an agent's (or its companion's) comment its owner sends to Linear
+  shareComment: act('share-comment', z.object({ comment: Id })),
 
   // the run, for its agent's owner
   start: act('start', z.object({ issue: Ref })),

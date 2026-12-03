@@ -1,16 +1,25 @@
 // The Docket service's jobs (queue 'docket'): calls to agents, the merge Undo window, notices to the hub, Linear.
 import { defineJob } from '@agentlab/queue';
 import { toAgent } from '@agentlab/contracts/docket-link';
+import { toAgentSteer } from '@agentlab/contracts/docket-steer';
 import { z } from 'zod';
 
 export const QUEUE = 'docket';
 
-// One call to an agent over its link; retried (with "<agent> is not reachable") until the link delivers it.
+// One call to an agent over its link; retried (with "<agent> is not reachable") until the link delivers it. When every
+// try failed, what it meant shows on its issue (unreached.ts).
 export const DispatchData = z.discriminatedUnion('call', [
   z.object({ call: z.literal('runMention'), agent: z.string(), issue: z.string(), input: toAgent.runMention.input }),
   z.object({ call: z.literal('startRun'), agent: z.string(), issue: z.string(), input: toAgent.startRun.input }),
   z.object({ call: z.literal('decide'), agent: z.string(), issue: z.string(), input: toAgent.decide.input }),
   z.object({ call: z.literal('stopRun'), agent: z.string(), issue: z.string(), input: toAgent.stopRun.input }),
+  z.object({
+    call: z.literal('steer'),
+    agent: z.string(),
+    issue: z.string(),
+    comment: z.string(),
+    input: toAgentSteer.steer.input,
+  }),
 ]);
 export type DispatchData = z.infer<typeof DispatchData>;
 

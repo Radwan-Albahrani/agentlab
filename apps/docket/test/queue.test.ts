@@ -41,6 +41,7 @@ describe.skipIf(!socket)('on a real queue', () => {
   const called: DispatchData[] = [];
   const merged: string[] = [];
   const pushed: string[] = [];
+  const gaveUp: [string, string][] = [];
 
   beforeAll(async () => {
     conn = { ...connection(socket), db: 9 };
@@ -52,6 +53,10 @@ describe.skipIf(!socket)('on a real queue', () => {
         if (refusing.has(d.agent)) return Promise.reject(new CallError(404, `No run ${idOf(d)}.`, ''));
         if (!reachable.has(d.agent)) return Promise.reject(new CallError(0, `${d.agent} is not reachable`, ''));
         called.push(d);
+        return Promise.resolve();
+      },
+      unreached: (d, reason) => {
+        gaveUp.push([idOf(d), reason]);
         return Promise.resolve();
       },
       mergeOk: (runId) => {
@@ -89,6 +94,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       (s) => s === 'completed',
     );
     expect(called.map(idOf)).toEqual(['r1']);
+    expect(gaveUp).toEqual([]); // a try that fails with more to come shows nothing on its issue
   });
 
   test('a refusal no retry changes fails at once, is counted for its agent, retried and dismissed', async () => {
@@ -99,6 +105,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       (v) => v?.state === 'failed',
     );
     expect(failed).toMatchObject({ state: 'failed', attempt: 1, failedReason: '404: No run r2.' });
+    expect(gaveUp).toEqual([['r2', '404: No run r2.']]); // its last try: the issue shows it
     expect(await jobs.failedFor(['sara'])).toBe(1);
     expect(await jobs.failedFor(['omar'])).toBe(0);
     expect((await jobs.list('failed')).map((j) => [j.view.id, j.agent, j.issue])).toEqual([

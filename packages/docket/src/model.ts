@@ -153,13 +153,14 @@ export function actorKey(actor: Actor): string {
   return actor.companion ? `agent:${actor.agent}/${actor.companion}` : `agent:${actor.agent}`;
 }
 
-const MENTION = /(?<![\w@/.])@([A-Za-z][\w.-]{0,40})/g;
+// A word character as Python's re has it (any script's letters and digits), so é@x is no mention and @sára is whole.
+const MENTION = /(?<![\p{L}\p{M}\p{N}_@/.])@([A-Za-z][\p{L}\p{M}\p{N}_.-]{0,40})/gu;
 
-// The handles a text mentions, lowercased, each once, in order.
+// The handles a text mentions, lowercased, each once, in order (a sentence's full stop is not part of one).
 export function handlesIn(text: string): string[] {
   const seen = new Set<string>();
   for (const m of text.matchAll(MENTION)) {
-    const handle = (m[1] ?? '').replace(/[.-]+$/, '').toLowerCase();
+    const handle = (m[1] ?? '').replace(/\.+$/, '').toLowerCase();
     if (handle) seen.add(handle);
   }
   return [...seen];

@@ -10,7 +10,7 @@ import { boardFor, type BoardRow, type IssueRow, type PersonWho } from '../acces
 import { LINEAR_OFF, setLinear, setStatuses, statusById, statusesOf } from '../boards.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
 import { boards, comments, issues, type LinearSettings } from '../db/schema.ts';
-import { log } from '../history.ts';
+import { actorName, log } from '../history.ts';
 import { applyEdit, applyMove, createIssue } from '../issues.ts';
 import { person } from '../people.ts';
 import { insertComment, tellFollowers } from '../thread.ts';
@@ -306,7 +306,31 @@ function inputOf(
   };
 }
 
-// One push: the issue as it is now (made in Linear when it asked to be), then people's comments Linear lacks.
+// The issue's comments Linear lacks: people's, and agents' their owners shared, new, edited or deleted since.
+async function pushComments(ctx: Ctx, api: LinearApi, issue: string, remote: string): Promise<void> {
+  const rows = ctx.db
+    .select()
+    .from(comments)
+    .where(eq(comments.issue, issue))
+    .all()
+    .filter((c) => c.author.kind === 'person' || c.shared)
+    .sort((a, b) => a.created - b.created);
+  for (const c of rows) {
+    const body = `**${c.author.kind === 'linear' ? c.author.name : actorName(ctx, c.author)}:** ${c.body}`;
+    if (!c.linearId && !c.deleted) {
+      const id = await api.createComment(remote, body);
+      ctx.db.update(comments).set({ linearId: id, linearPending: '' }).where(eq(comments.id, c.id)).run();
+    } else if (c.linearPending === 'delete') {
+      await api.deleteComment(c.linearId);
+      ctx.db.update(comments).set({ linearPending: '' }).where(eq(comments.id, c.id)).run();
+    } else if (c.linearPending === 'update' && !c.deleted) {
+      await api.updateComment(c.linearId, body);
+      ctx.db.update(comments).set({ linearPending: '' }).where(eq(comments.id, c.id)).run();
+    }
+  }
+}
+
+// One push: the issue as it is now (made in Linear when it asked to be), then the comments Linear lacks.
 export async function push(ctx: Ctx, deps: LinearDeps, boardId: string, issueId: string): Promise<void> {
   const board = fresh(ctx, boardId);
   const issue = ctx.db.select().from(issues).where(eq(issues.id, issueId)).get();
@@ -331,19 +355,7 @@ export async function push(ctx: Ctx, deps: LinearDeps, boardId: string, issueId:
       })
       .where(eq(issues.id, issue.id))
       .run();
-    if (board.linear.comments) {
-      const unsent = ctx.db
-        .select()
-        .from(comments)
-        .where(and(eq(comments.issue, issue.id), eq(comments.linearId, ''), eq(comments.deleted, false)))
-        .all()
-        .filter((c) => c.author.kind === 'person');
-      for (const c of unsent.sort((a, b) => a.created - b.created)) {
-        const name = c.author.kind === 'person' ? (person(ctx, c.author.email)?.name ?? c.author.email) : '';
-        const id = await api.createComment(remote.id, `**${name}:** ${c.body}`);
-        ctx.db.update(comments).set({ linearId: id }).where(eq(comments.id, c.id)).run();
-      }
-    }
+    if (board.linear.comments) await pushComments(ctx, api, issue.id, remote.id);
   } catch (error) {
     ctx.db
       .update(issues)

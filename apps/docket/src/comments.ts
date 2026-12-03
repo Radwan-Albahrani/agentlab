@@ -1,7 +1,7 @@
 // Comments as people and agents write them: @mentions resolved at write (a person on the board gets a notice, one not
 // on a team board an invitation for its owners to accept; the writer's own companions run on the writer's agent),
 // edits and deletes of one's own, and reactions.
-import { REACTIONS, handlesIn, type Actor } from '@agentlab/docket';
+import { REACTIONS, handlesIn, type Actor, type Stage } from '@agentlab/docket';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import {
   actorOf,
@@ -14,6 +14,7 @@ import {
   type AgentWho,
   type BoardRow,
   type IssueRow,
+  type PersonWho,
   type Who,
 } from './access.ts';
 import { invite } from './boards.ts';
@@ -24,9 +25,11 @@ import { addNotice } from './inbox.ts';
 import { issueFor, subscribe } from './issues.ts';
 import { askCompanion, lastAskedIn } from './mentions.ts';
 import { byHandle } from './people.ts';
+import { runOf } from './runs.ts';
 import { authorKey, commentById, insertComment, tellFollowers, type CommentRow } from './thread.ts';
 
 const MAX_ASKED = 3; // companions one comment may start
+const STEERABLE: readonly Stage[] = ['planning', 'working', 'reviewing', 'fixing']; // a chat of the run is at work
 
 interface Asked {
   agent: string;
@@ -119,16 +122,52 @@ export async function comment(
         by: who.email,
       });
     }
+    if (!asked.length) await steer(ctx, who.email, issue, row);
   }
   await tellFollowers(ctx, issue, board, row, told);
   await pushComment(ctx, board, issue, row);
   return { comment: row, asked: asked.map((a) => a.name) };
 }
 
+// The agent's owner's plain comment on an issue whose run has a chat at work reaches that chat, like a message in it.
+async function steer(ctx: Ctx, email: string, issue: IssueRow, row: CommentRow): Promise<void> {
+  const run = runOf(ctx, issue);
+  if (!run || !STEERABLE.includes(run.stage) || ownerOf(ctx, run.agent) !== email) return;
+  await ctx.jobs.dispatch({
+    call: 'steer',
+    agent: run.agent,
+    issue: issue.id,
+    comment: row.id,
+    input: { runId: run.id, text: row.body, by: `person:${email}` },
+  });
+}
+
 async function pushComment(ctx: Ctx, board: BoardRow, issue: IssueRow, row: CommentRow): Promise<void> {
-  // people's words go to Linear; an agent's or a companion's stay on Docket
-  if (row.author.kind !== 'person' || !board.linear.on || !board.linear.comments || !issue.linearId) return;
+  // people's words go to Linear; an agent's or a companion's stay on Docket until its owner shares them
+  const goes = row.author.kind === 'person' || row.shared;
+  if (!goes || !board.linear.on || !board.linear.comments || !issue.linearId) return;
   await ctx.jobs.linearPush(board.id, issue.id);
+}
+
+// A change Linear has to take: the comment is there already (its edit or delete), or it goes with the next push.
+function linearPending(row: CommentRow, change: 'update' | 'delete'): { linearPending?: 'update' | 'delete' } {
+  return row.linearId ? { linearPending: change } : {};
+}
+
+// The agent's owner sends its (or its companion's) comment to Linear, naming who wrote it.
+export async function shareComment(ctx: Ctx, who: PersonWho, id: string): Promise<IssueRow> {
+  const { row, issue, board } = commentFor(ctx, who, id);
+  if (row.author.kind !== 'agent' || ownerOf(ctx, row.author.agent) !== who.email) {
+    throw new DocketError('Only the agent’s owner shares its comments.', 403);
+  }
+  if (!board.linear.on || !board.linear.comments || !issue.linearId) {
+    throw new DocketError('This issue’s comments don’t go to Linear.');
+  }
+  if (row.shared) throw new DocketError('It is already in Linear.');
+  ctx.db.update(comments).set({ shared: true }).where(eq(comments.id, id)).run();
+  log(ctx, issue.id, 'shared', whoKey(who), '', '', row.body.slice(0, 200));
+  await pushComment(ctx, board, issue, { ...row, shared: true });
+  return issue;
 }
 
 function mine(who: Who, row: CommentRow): boolean {
@@ -150,7 +189,7 @@ export async function editComment(ctx: Ctx, who: Who, id: string, text: string):
   if (body !== row.body) {
     ctx.db
       .update(comments)
-      .set({ body, edited: ctx.now(), mentions: handlesIn(body) })
+      .set({ body, edited: ctx.now(), mentions: handlesIn(body), ...linearPending(row, 'update') })
       .where(eq(comments.id, id))
       .run();
     await pushComment(ctx, board, issue, row);
@@ -161,7 +200,11 @@ export async function editComment(ctx: Ctx, who: Who, id: string, text: string):
 export async function deleteComment(ctx: Ctx, who: Who, id: string): Promise<IssueRow> {
   const { row, issue, board } = commentFor(ctx, who, id);
   if (!mine(who, row)) throw new DocketError('You can delete only your own comments.', 403);
-  ctx.db.update(comments).set({ deleted: true, body: '' }).where(eq(comments.id, id)).run();
+  ctx.db
+    .update(comments)
+    .set({ deleted: true, body: '', ...linearPending(row, 'delete') })
+    .where(eq(comments.id, id))
+    .run();
   log(ctx, issue.id, 'comment_deleted', whoKey(who));
   await pushComment(ctx, board, issue, row);
   return issue;

@@ -57,6 +57,12 @@ export interface PendingStart {
   why: string;
 }
 
+// The title and description as a person last wrote or OK'd them: an agent runs an issue unasked only on its owner's.
+export interface Approved {
+  by: string; // the person's email
+  text: string; // the title, a newline, the description
+}
+
 export interface LinearSync {
   state: '' | 'ok' | 'pending' | 'error';
   note: string;
@@ -169,6 +175,7 @@ export const issues = sqliteTable(
     creator: text({ mode: 'json' }).$type<Actor>().notNull(),
     run: text().notNull().default(''), // its current pipeline run
     start: text({ mode: 'json' }).$type<PendingStart>(), // a run not started yet: why it waits
+    approved: text({ mode: 'json' }).$type<Approved>(),
     archived: integer({ mode: 'boolean' }).notNull().default(false),
     created: integer().notNull(),
     updated: integer().notNull(),
@@ -217,6 +224,8 @@ export const comments = sqliteTable(
     deleted: integer({ mode: 'boolean' }).notNull().default(false),
     mentions: text({ mode: 'json' }).$type<string[]>().notNull(),
     linearId: text().notNull().default(''),
+    linearPending: text().$type<'' | 'update' | 'delete'>().notNull().default(''), // a change Linear lacks yet
+    shared: integer({ mode: 'boolean' }).notNull().default(false), // an agent's words its owner sent to Linear
   },
   (t) => [index('comments_issue').on(t.issue, t.created), index('comments_linear').on(t.linearId)],
 );

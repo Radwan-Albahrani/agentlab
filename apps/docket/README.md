@@ -21,9 +21,14 @@ Docket needs. `image/accounts/linear.py` is half-finished work replaced by `@lin
   run on the mentioning person's own agent. The card pipeline runs in the assignee agent and reports back here; a
   merge waits for the agent owner's OK and a 6 s Undo (a delayed job here, removed by Undo).
 
-Its queue (`docket`): `dispatch` (each call to an agent: mention runs, run starts, decisions, stops; retried until the
-agent has it), `merge-ok` (the 6 s Undo), `notify` (to the hub), `linear-sync` (a scheduler per board with Linear on)
-and `linear-push` (one change).
+Its queue (`docket`): `dispatch` (each call to an agent: mention runs, run starts, decisions, stops, the owner's
+comments to a working run; retried until the agent has it), `merge-ok` (the 6 s Undo), `notify` (to the hub),
+`linear-sync` (a scheduler per board with Linear on) and `linear-push` (one change). A call whose last try failed shows
+on its issue (`unreached.ts`: the run failed, the answer asked again, the mention failed in its thread), and only the
+agent's owner sends it again from the hub, which puts the issue back to waiting on it.
+
+An agent runs an issue without asking only on its owner's words: one a colleague, an agent or Linear wrote (or changed
+since the owner last did or OK'd it) waits for the owner's Start, as the Python board's `approved_text` did.
 
 Uses: `@agentlab/docket` (owns it), `@agentlab/contracts` (owns `docket.ts`, what the hub calls, and the service side
 of `docket-link.ts`), `@agentlab/scope`, `@agentlab/cluster`, `@agentlab/queue`, `@agentlab/files`, `@agentlab/log`.
@@ -44,11 +49,11 @@ Codex, companion bots' chats) is `apps/accounts`' to port; the service side of e
 | test_docketmcp: companion and own tool sets, scope, no merge or archive  | mcp.test.ts                                             |
 | test_mentions: companion mentions, thread replies, owner-only, notices   | comments.test.ts                                        |
 | test_mentions: an answer or a failure comes back                         | comments.test.ts (mentionReport)                        |
-| test_pipeline: colleague start, text changed asks again, start/stop      | runs.test.ts                                            |
+| test_pipeline: colleague start, text changed asks again, start/stop      | runs.test.ts, mcp.test.ts (start_work)                  |
+| test_mentions: the owner's plain comment reaches a working run (steer)   | runs.test.ts                                            |
+| test_linear: edits, deletes and shared companion comments reach Linear   | linear.test.ts                                          |
 | test_pipeline: the whole run with merge Undo, WIP and priority, restarts | runs.test.ts, queue.test.ts (delayed merge-ok, retries) |
 | the link (new): hello, refused key, lost link, removal                   | link.test.ts                                            |
 | Linear (new, replaces image/accounts/linear.py)                          | linear.test.ts                                          |
 
-Gone, with no data to migrate: the v1 board migration, old personas' migration and old cards' default fields. Not
-ported yet: the owner's plain comment reaching a working run (it needs a `steer` call on the link that Accounts
-serves).
+Gone, with no data to migrate: the v1 board migration, old personas' migration and old cards' default fields.

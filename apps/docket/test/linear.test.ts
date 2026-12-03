@@ -7,14 +7,14 @@ import { mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findBoard } from '../src/access.ts';
-import { statusesOf } from '../src/boards.ts';
-import { comment, commentsOf } from '../src/comments.ts';
+import { setGrant, statusesOf } from '../src/boards.ts';
+import { comment, commentsOf, deleteComment, editComment, shareComment } from '../src/comments.ts';
 import { issues } from '../src/db/schema.ts';
 import { historyOf } from '../src/history.ts';
 import { createIssue, editIssue, get } from '../src/issues.ts';
 import type { IssueInput, LinearApi, LinearIssue, LinearStateRow, LinearTeam } from '../src/linear/api.ts';
 import { importStates, linearBoards, pull, push, setKey, setSettings, type LinearDeps } from '../src/linear/sync.ts';
-import { OMAR, SARA, person, refused, teamBoard, world, type World } from './helpers.ts';
+import { OMAR, SARA, agentWho, person, refused, teamBoard, world, type World } from './helpers.ts';
 
 const TEAM: LinearTeam = { id: 'team-1', key: 'LIN', name: 'Linear team' };
 const STATES: LinearStateRow[] = [
@@ -107,6 +107,23 @@ class FakeLinear implements LinearApi {
     const id = `c-${++this.n}`;
     if (found) found.comments.push({ id, body, createdAt: this.stamp(), userName: 'API', userEmail: '' });
     return Promise.resolve(id);
+  }
+  private commentOf(id: string) {
+    return [...this.issues.values()]
+      .flatMap((i) => i.comments.map((c) => ({ issue: i, c })))
+      .find((x) => x.c.id === id);
+  }
+  updateComment(id: string, body: string): Promise<void> {
+    const found = this.commentOf(id);
+    if (!found) return Promise.reject(new Error('Entity not found'));
+    found.c.body = body;
+    return Promise.resolve();
+  }
+  deleteComment(id: string): Promise<void> {
+    const found = this.commentOf(id);
+    if (!found) return Promise.reject(new Error('Entity not found'));
+    found.issue.comments = found.issue.comments.filter((c) => c.id !== id);
+    return Promise.resolve();
   }
 }
 
@@ -249,6 +266,29 @@ describe('pushing', () => {
     const plain = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Docket only' });
     await push(w.ctx, deps, board, plain.id);
     expect([...linear.issues.values()].some((i) => i.title === 'Docket only')).toBe(false);
+  });
+
+  test('an edited or deleted comment follows to Linear; an agent’s goes only when its owner shares it', async () => {
+    const { w, deps, linear, board } = await connected();
+    setGrant(w.ctx, person(OMAR), board, 'omar', 'read');
+    const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours', linear: true });
+    await push(w.ctx, deps, board, made.id);
+    const remote = () => [...linear.issues.values()].at(-1)?.comments.map((c) => c.body);
+    const note = await comment(w.ctx, person(OMAR), made.id, 'First words');
+    const agents = await comment(w.ctx, agentWho('omar', OMAR), made.id, 'The agent’s view');
+    await push(w.ctx, deps, board, made.id);
+    expect(remote()).toEqual(['**Omar:** First words']);
+    await editComment(w.ctx, person(OMAR), note.comment.id, 'Better words');
+    await push(w.ctx, deps, board, made.id);
+    expect(remote()).toEqual(['**Omar:** Better words']);
+    await refused(shareComment(w.ctx, person(SARA), agents.comment.id), 'Only the agent’s owner');
+    await shareComment(w.ctx, person(OMAR), agents.comment.id);
+    await refused(shareComment(w.ctx, person(OMAR), agents.comment.id), 'already in Linear');
+    await push(w.ctx, deps, board, made.id);
+    expect(remote()).toEqual(['**Omar:** Better words', '**omar:** The agent’s view']);
+    await deleteComment(w.ctx, person(OMAR), note.comment.id);
+    await push(w.ctx, deps, board, made.id);
+    expect(remote()).toEqual(['**omar:** The agent’s view']);
   });
 
   test('both sides changed it: the newer change wins and the history says so', async () => {

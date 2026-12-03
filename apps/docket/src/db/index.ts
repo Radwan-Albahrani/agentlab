@@ -18,8 +18,8 @@ function applied(sqlite: Database): number {
 }
 
 // The database at `path` ('' : in memory, for tests), migrated. Before a pending migration of an existing database,
-// a copy goes to <dir>/backups/docket-<time>.db (0600, like the database).
-export function openDb(path: string, now = Date.now()): Db {
+// a copy goes to <dir>/backups/docket-<time>.db (0600, like the database). `migrations`: tests start from older ones.
+export function openDb(path: string, now = Date.now(), migrations = MIGRATIONS): Db {
   if (path) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const existed = path !== '' && existsSync(path);
   const sqlite = new Database(path || ':memory:', { create: true, strict: true });
@@ -27,7 +27,7 @@ export function openDb(path: string, now = Date.now()): Db {
   sqlite.run('pragma journal_mode = wal');
   sqlite.run('pragma foreign_keys = on');
   sqlite.run('pragma busy_timeout = 5000');
-  const pending = readMigrationFiles({ migrationsFolder: MIGRATIONS }).length > applied(sqlite);
+  const pending = readMigrationFiles({ migrationsFolder: migrations }).length > applied(sqlite);
   if (existed && pending) {
     const dir = join(dirname(path), 'backups');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -36,6 +36,6 @@ export function openDb(path: string, now = Date.now()): Db {
     chmodSync(copy, 0o600);
   }
   const db = drizzle({ client: sqlite });
-  migrate(db, { migrationsFolder: MIGRATIONS });
+  migrate(db, { migrationsFolder: migrations });
   return db;
 }

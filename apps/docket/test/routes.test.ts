@@ -140,8 +140,8 @@ describe('jobs', () => {
       createdAt: 1,
       finishedAt: 2,
     });
-    w.jobs.failed.push({ view: view('start-1'), issue: issue.id, agent: 'omar', person: '' });
-    w.jobs.failed.push({ view: view('notify-9'), issue: '', agent: '', person: SARA });
+    w.jobs.failed.push({ view: view('start-1'), issue: issue.id, agent: 'omar', person: '', data: undefined });
+    w.jobs.failed.push({ view: view('notify-9'), issue: '', agent: '', person: SARA, data: undefined });
     const a = app(w);
     const forAda = await get(a, '/api/jobs', as(ADA));
     expect(forAda.body).toEqual({ jobs: [] });
@@ -149,6 +149,11 @@ describe('jobs', () => {
     expect((forOmar.body['jobs'] as { id: string }[]).map((j) => j.id)).toEqual(['start-1']);
     const ref = (id: string) => ({ queue: 'docket', id });
     expect((await post(a, '/api/jobs/retry', as(OMAR), ref('notify-9'))).status).toBe(404);
+    // a call to omar's agent may carry his decision: Sara sees it on her board's issue, only he sends it again
+    expect((await post(a, '/api/jobs/retry', as(SARA), ref('start-1'))).status).toBe(403);
+    const bySara = await post(a, '/api/docket/retry-job', as(SARA), { issue: 'ENG-1', job: 'start-1' });
+    expect(bySara.status).toBe(403);
+    expect(w.jobs.retried).toEqual([]);
     expect((await post(a, '/api/jobs/retry', as(OMAR), ref('start-1'))).status).toBe(200);
     expect(w.jobs.retried).toEqual(['start-1']);
     expect((await post(a, '/api/jobs/dismiss', as(SARA), ref('start-1'))).status).toBe(403); // she sees it, not hers

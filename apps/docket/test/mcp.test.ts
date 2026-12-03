@@ -154,10 +154,10 @@ describe('what the tools do', () => {
     expect(historyOf(w.ctx, issue.id).some((h) => h.by === 'omar' && h.kind === 'edited')).toBe(true);
   });
 
-  test('start_work assigns it to the agent and readies it; the start stays the board’s and the owner’s', async () => {
+  test('start_work on its owner’s issue assigns it to the agent and starts it; again is refused', async () => {
     const { w, board, mcp } = await setup();
     setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
-    await createIssue(w.ctx, person(SARA), board, { title: 'Pick me' });
+    await createIssue(w.ctx, person(OMAR), board, { title: 'Pick me' });
     const chat = new Chat(mcp, agentWho('omar', OMAR), 't-own');
     await chat.open();
     const out = await chat.call('start_work', { issue: 'ENG-1' });
@@ -168,5 +168,26 @@ describe('what the tools do', () => {
     expect(runOf(w.ctx, get(w.ctx, issue?.id ?? ''))?.stage).toBe('queued');
     const again = await chat.call('start_work', { issue: 'ENG-1' });
     expect(again).toMatchObject({ error: true, text: 'An agent is already working on it.' });
+  });
+
+  test('start_work on someone else’s words, or on its own proposal, waits for its owner’s OK of the text', async () => {
+    const { w, board, mcp } = await setup();
+    setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
+    await createIssue(w.ctx, person(SARA), board, { title: 'Sara’s words' });
+    const chat = new Chat(mcp, agentWho('omar', OMAR), 't-own');
+    await chat.open();
+    await chat.call('start_work', { issue: 'ENG-1' });
+    const ready = statusesOf(w.ctx, board.id).find((s) => s.role === 'ready');
+    const sarasIssue = get(w.ctx, findIssue(w.ctx, 'ENG-1')?.id ?? '');
+    expect(sarasIssue.status).toBe(ready?.id ?? '');
+    expect(sarasIssue.start).toMatchObject({ state: 'ask', why: 'Sara wrote it: it runs on this text, as it is now.' });
+    expect(w.jobs.calls('startRun')).toHaveLength(0);
+    await chat.call('create_issue', { title: 'My own idea' });
+    await chat.call('start_work', { issue: 'ENG-2' });
+    expect(get(w.ctx, findIssue(w.ctx, 'ENG-2')?.id ?? '').start).toMatchObject({
+      state: 'ask',
+      why: 'omar wrote it: it runs on this text, as it is now.',
+    });
+    expect(w.jobs.calls('startRun')).toHaveLength(0);
   });
 });

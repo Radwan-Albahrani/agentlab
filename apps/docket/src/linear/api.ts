@@ -58,6 +58,8 @@ export interface LinearApi {
   createIssue(team: string, input: IssueInput): Promise<LinearIssue>;
   updateIssue(id: string, input: IssueInput): Promise<LinearIssue>;
   createComment(issue: string, body: string): Promise<string>;
+  updateComment(id: string, body: string): Promise<void>;
+  deleteComment(id: string): Promise<void>;
 }
 
 const ISSUE = `id identifier url title description priority estimate dueDate updatedAt archivedAt
@@ -165,6 +167,18 @@ export function sdkLinear(apiKey: string): LinearApi {
         { input: { issueId: issue, body } },
       );
       return data.commentCreate.comment.id;
+    },
+    updateComment: async (id, body) => {
+      await ask(
+        'mutation($id: String!, $input: CommentUpdateInput!) { commentUpdate(id: $id, input: $input) { success } }',
+        {
+          id,
+          input: { body },
+        },
+      );
+    },
+    deleteComment: async (id) => {
+      await ask('mutation($id: String!) { commentDelete(id: $id) { success } }', { id });
     },
   };
 }

@@ -2,7 +2,16 @@
 // are when one starts (an issue assigned to an agent comes into a Ready status on a board with the pipeline on), what
 // each report moves (the issue follows its stage), what its agent's owner answers (a merge's yes after a 6 s Undo), and
 // when one stops (moved out, taken off the agent, archived).
-import { canMove, ROLE_OF_STAGE, RUNNING, UNDO_MS, type Ask, type Stage, type StatusRole } from '@agentlab/docket';
+import {
+  actorKey,
+  canMove,
+  ROLE_OF_STAGE,
+  RUNNING,
+  UNDO_MS,
+  type Ask,
+  type Stage,
+  type StatusRole,
+} from '@agentlab/docket';
 import type { toAgent, toDocket } from '@agentlab/contracts/docket-link';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { z } from 'zod';
@@ -133,6 +142,32 @@ export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: s
   return run;
 }
 
+export function textOf(issue: Pick<IssueRow, 'title' | 'body'>): string {
+  return `${issue.title}\n${issue.body}`;
+}
+
+// Why the agent's owner must OK the issue's text before a run: someone else (a colleague, an agent, Linear) wrote it
+// or changed it since they did. '' : the text is theirs.
+export function unapproved(ctx: Ctx, issue: IssueRow, owner: string): string {
+  if (issue.approved?.by === owner && issue.approved.text === textOf(issue)) return '';
+  const writer = issue.approved?.by ? `person:${issue.approved.by}` : issue.linearId ? '' : actorKey(issue.creator);
+  return `${writer ? nameOf(ctx, writer) : 'Someone else'} wrote it: it runs on this text, as it is now.`;
+}
+
+function approve(ctx: Ctx, issue: IssueRow, owner: string): void {
+  ctx.db
+    .update(issues)
+    .set({ approved: { by: owner, text: textOf(issue) } })
+    .where(eq(issues.id, issue.id))
+    .run();
+}
+
+async function askStart(ctx: Ctx, issue: IssueRow, board: BoardRow, owner: string, by: string, why: string) {
+  setStart(ctx, issue, { state: 'ask', by, at: ctx.now(), why });
+  log(ctx, issue.id, 'asked', 'pipeline', '', '', `start: ${why}`);
+  await addNotice(ctx, { person: owner, board, issue, kind: 'ask', by: 'pipeline' });
+}
+
 // An issue assigned to an agent is in a Ready status: it starts, or waits for a free slot or for its owner's Start.
 export async function readied(ctx: Ctx, issue: IssueRow, board: BoardRow, by: Who): Promise<void> {
   if (!board.pipeline.on || issue.assignee?.kind !== 'agent' || isRunning(runOf(ctx, issue))) return;
@@ -144,11 +179,10 @@ export async function readied(ctx: Ctx, issue: IssueRow, board: BoardRow, by: Wh
   let why = '';
   if (!repoOf(ctx, issue, board)) why = 'It needs a project with a repository first.';
   else if (!byOwner) why = `${nameOf(ctx, whoKey(by))} readied it.`;
-  else if (board.pipeline.start === 'ask') why = 'The board starts runs on your Start.';
+  else why = unapproved(ctx, issue, owner);
+  if (!why && board.pipeline.start === 'ask') why = 'The board starts runs on your Start.';
   if (why) {
-    setStart(ctx, issue, { state: 'ask', by: whoKey(by), at: now, why });
-    log(ctx, issue.id, 'asked', 'pipeline', '', '', `start: ${why}`);
-    await addNotice(ctx, { person: owner, board, issue, kind: 'ask', by: 'pipeline' });
+    await askStart(ctx, issue, board, owner, whoKey(by), why);
     return;
   }
   if (activeRuns(ctx, agent, board.id).length >= board.pipeline.wip) {
@@ -164,7 +198,7 @@ export async function readied(ctx: Ctx, issue: IssueRow, board: BoardRow, by: Wh
 }
 
 // A run of `agent` on `board` ended: the next issue waiting for a slot starts (urgent first, then by its place).
-async function nextWaiting(ctx: Ctx, agent: string, board: BoardRow): Promise<void> {
+export async function nextWaiting(ctx: Ctx, agent: string, board: BoardRow): Promise<void> {
   if (activeRuns(ctx, agent, board.id).length >= board.pipeline.wip) return;
   const waiting = ctx.db
     .select()
@@ -173,11 +207,20 @@ async function nextWaiting(ctx: Ctx, agent: string, board: BoardRow): Promise<vo
     .all()
     .filter((i) => i.start?.state === 'wip' && i.assignee?.kind === 'agent' && i.assignee.agent === agent)
     .sort((a, b) => (a.priority || 5) - (b.priority || 5) || a.position - b.position);
-  const next = waiting[0];
-  if (next) await startRun(ctx, next, board, next.start?.by ?? 'pipeline');
+  const owner = ownerOf(ctx, agent) ?? '';
+  for (const next of waiting) {
+    // its text changed while it waited (someone else's edit): its owner OKs it first
+    const why = unapproved(ctx, next, owner);
+    if (why) {
+      await askStart(ctx, next, board, owner, next.start?.by ?? 'pipeline', why);
+      continue;
+    }
+    await startRun(ctx, next, board, next.start?.by ?? 'pipeline');
+    return;
+  }
 }
 
-function boardRow(ctx: Ctx, id: string): BoardRow {
+export function boardRow(ctx: Ctx, id: string): BoardRow {
   const board = ctx.db.select().from(boards).where(eq(boards.id, id)).get();
   if (!board) throw new DocketError('No such board.', 404);
   return board;
@@ -229,6 +272,7 @@ export async function start(ctx: Ctx, who: PersonWho, issue: IssueRow, board: Bo
   mustOwn(ctx, who, issue.assignee.agent);
   if (!board.pipeline.on) throw new DocketError('The pipeline is off on this board.');
   await startRun(ctx, issue, board, `person:${who.email}`);
+  approve(ctx, issue, who.email);
   return 'Started: it plans first.';
 }
 
@@ -282,6 +326,7 @@ export async function decide(
     log(ctx, issue.id, 'decided', by, '', '', `start: ${yes ? 'yes' : 'no'}`);
     if (yes) {
       await startRun(ctx, issue, board, by);
+      approve(ctx, issue, who.email);
       return 'Started: it plans first.';
     }
     setStart(ctx, issue, null);

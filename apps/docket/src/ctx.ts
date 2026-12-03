@@ -27,6 +27,7 @@ export interface JobInfo {
   issue: string;
   agent: string;
   person: string;
+  data: unknown; // the job's own data
 }
 
 export interface Ctx {

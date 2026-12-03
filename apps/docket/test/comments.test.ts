@@ -8,6 +8,7 @@ import { setCompanions } from '../src/companions.ts';
 import { inbox, needs, readInbox } from '../src/inbox.ts';
 import { createIssue } from '../src/issues.ts';
 import { mentionReport, mentionsOf } from '../src/mentions.ts';
+import { retrying, unreached } from '../src/unreached.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
 
 async function setup() {
@@ -208,5 +209,23 @@ describe('mentions of companions', () => {
     const last = commentsOf(w.ctx, issue.id).at(-1);
     expect([last?.authorName, last?.body]).toEqual(['Reviewer', '_I could not answer: usage limit._']);
     expect(mentionsOf(w.ctx, issue.id)[0]).toMatchObject({ state: 'failed', reason: 'usage limit' });
+  });
+
+  test('a mention its agent never took fails in the thread; a retry asks again', async () => {
+    const { w, board, issue } = await setup();
+    setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
+    await comment(w.ctx, person(SARA), issue.id, '@reviewer check');
+    const call = w.jobs.calls('runMention')[0];
+    if (!call) throw new Error('no mention call');
+    await unreached(w.ctx, call, 'sara is not reachable');
+    expect(mentionsOf(w.ctx, issue.id)[0]).toMatchObject({
+      state: 'failed',
+      reason: 'sara did not take it: sara is not reachable',
+    });
+    expect(commentsOf(w.ctx, issue.id).at(-1)?.body).toBe(
+      '_I could not answer: sara did not take it: sara is not reachable._',
+    );
+    retrying(w.ctx, call);
+    expect(mentionsOf(w.ctx, issue.id)[0]?.state).toBe('queued');
   });
 });

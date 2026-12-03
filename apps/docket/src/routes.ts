@@ -21,9 +21,10 @@ import {
   setProjects,
   setStatuses,
 } from './boards.ts';
-import { comment, deleteComment, editComment, react } from './comments.ts';
+import { comment, deleteComment, editComment, react, shareComment } from './comments.ts';
 import { DocketError, type Ctx, type JobInfo } from './ctx.ts';
 import { inbox, needs, readInbox } from './inbox.ts';
+import { DispatchData } from './jobs/defs.ts';
 import {
   archiveIssue,
   bulk,
@@ -43,6 +44,7 @@ import { catalogue } from './mcp/tools.ts';
 import { setHandle } from './people.ts';
 import { decide, start, stop, undo } from './runs.ts';
 import { boardsView, boardView, card, issueView, toolsView } from './shown.ts';
+import { retrying } from './unreached.ts';
 
 export interface RouteDeps {
   trust: () => Trust;
@@ -272,6 +274,13 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       return acted(who, '', get(ctx, row.issue));
     }),
   );
+  serve(app, docket.shareComment, async (i, req) =>
+    guarded(async () => {
+      const who = viewerOf(ctx, deps, req);
+      const issue = await shareComment(ctx, who, i.comment);
+      return acted(who, 'It goes to Linear, naming who wrote it.', issue);
+    }),
+  );
 
   // the run
   const run =
@@ -317,19 +326,39 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       const who = viewerOf(ctx, deps, req);
       const { issue } = issueFor(ctx, who, i.issue, 'read');
       const job = await ctx.jobs.find(i.job);
-      if (job?.issue !== issue.id || !(await ctx.jobs.retry(i.job))) {
+      if (job?.issue !== issue.id || job.view.state !== 'failed') {
         throw new DocketError('No failed job by that id on this issue.', 404);
       }
-      return acted(who, 'Trying it again.', issue);
+      await retryFor(who, job);
+      return acted(who, 'Trying it again.', get(ctx, issue.id));
     }),
   );
 
   // The jobs API every stack serves, scoped: a person sees the jobs about issues they can read, calls to their own
-  // agents and notices to them; they retry what they see, and dismiss calls to their agents and notices to them.
+  // agents and notices to them; they dismiss calls to their agents and notices to them.
   const sees = (who: PersonWho, job: JobInfo): boolean => {
     if (job.person === who.email || agentsOf(ctx, who.email).includes(job.agent)) return true;
     const issue = job.issue ? findIssue(ctx, job.issue) : undefined;
     return issue !== undefined && canRead(ctx, who, issue);
+  };
+  // Who sends a failed job again: a call to an agent only its owner (it may carry their decision, such as a merge's
+  // yes), a notice only whom it is for, a Linear change whoever may change the issue.
+  const retryFor = async (who: PersonWho, job: JobInfo): Promise<void> => {
+    if (job.agent) {
+      if (!agentsOf(ctx, who.email).includes(job.agent)) {
+        throw new DocketError(`Only ${job.agent}’s owner sends its calls again.`, 403);
+      }
+    } else if (job.person) {
+      if (job.person !== who.email) throw new DocketError('Only whom it is for sends it again.', 403);
+    } else {
+      const issue = job.issue ? findIssue(ctx, job.issue) : undefined;
+      if (!issue) throw new DocketError(`No job ${job.view.id}.`, 404);
+      need(ctx, who, issue, 'work');
+    }
+    if (job.view.state !== 'failed') throw new DocketError('Only a failed job can be retried.', 409);
+    const call = job.view.name === 'dispatch' ? DispatchData.safeParse(job.data) : undefined;
+    if (call?.success) retrying(ctx, call.data);
+    if (!(await ctx.jobs.retry(job.view.id))) throw new DocketError('Only a failed job can be retried.', 409);
   };
   serve(app, jobs.list, async (i, req) =>
     guarded(async () => {
@@ -343,7 +372,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       const who = viewerOf(ctx, deps, req);
       const job = await ctx.jobs.find(i.id);
       if (!job || !sees(who, job)) throw new DocketError(`No job ${i.id}.`, 404);
-      if (!(await ctx.jobs.retry(i.id))) throw new DocketError('Only a failed job can be retried.', 409);
+      await retryFor(who, job);
       return { ok: true as const };
     }),
   );

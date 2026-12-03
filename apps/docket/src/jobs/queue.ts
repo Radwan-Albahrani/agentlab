@@ -30,6 +30,8 @@ function idOf(d: DispatchData, now: number): string {
       return `stop-${d.input.runId}`;
     case 'decide':
       return `decide-${d.input.runId}-${d.input.ask}-${now}`;
+    case 'steer':
+      return `steer-${d.comment}`;
   }
 }
 
@@ -64,6 +66,7 @@ async function infoOf(queue: Queue, job: Job): Promise<JobInfo> {
     issue: a.issue ?? '',
     agent: a.agent ?? '',
     person: typeof data['person'] === 'string' ? data['person'] : '',
+    data: job.data,
   };
 }
 
@@ -148,6 +151,7 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
 
 export interface Workers {
   call: (d: DispatchData) => Promise<void>; // over the agent's live link
+  unreached: (d: DispatchData, reason: string) => Promise<void>; // its last try failed
   mergeOk: (runId: string, by: string) => Promise<void>;
   notify: (d: NotifyData) => Promise<void>;
   linearSync: (board: string) => Promise<void>;
@@ -166,11 +170,17 @@ export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers)
   const worker = workerOf(
     QUEUE,
     [
-      handle(dispatch, async (data) => {
+      handle(dispatch, async (data, job) => {
         try {
           await w.call(data);
         } catch (error) {
-          throw final(error);
+          const out = final(error);
+          if (out instanceof UnrecoverableError || job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
+            await w.unreached(data, out instanceof Error ? out.message : String(out)).catch((e: unknown) => {
+              ctx.log.error(`showing the failed ${data.call} on its issue failed:`, e);
+            });
+          }
+          throw out;
         }
       }),
       handle(mergeOk, async (data) => w.mergeOk(data.runId, data.by)),

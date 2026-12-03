@@ -20,7 +20,7 @@ import { DocketError, type Ctx } from './ctx.ts';
 import { companions, issues, relations, subscribers } from './db/schema.ts';
 import { log } from './history.ts';
 import { positionBefore } from './positions.ts';
-import { archived, assigned, isRunning, moved, runOf } from './runs.ts';
+import { archived, assigned, isRunning, moved, runOf, textOf } from './runs.ts';
 
 export const IDENT = /^([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,7})$/;
 
@@ -254,6 +254,7 @@ export async function createIssue(
     creator,
     run: '',
     start: null,
+    approved: null,
     archived: false,
     created: now,
     updated: now,
@@ -265,6 +266,8 @@ export async function createIssue(
     linearWanted: input.linear === true,
     linearSync: { state: '', note: '' },
   };
+  // a person's own words; Linear's may be anyone's
+  if (creator.kind === 'person' && !opts.linearId) row.approved = { by: creator.email, text: textOf(row) };
   ctx.db.insert(issues).values(row).run();
   log(ctx, row.id, 'created', actorKey(creator), '', status.name, row.title);
   if (creator.kind === 'person') subscribe(ctx, row.id, creator.email);
@@ -306,6 +309,9 @@ export async function applyEdit(
     set[f] = value;
   }
   if (!Object.keys(set).length) return issue;
+  if (('title' in set || 'body' in set) && who.kind === 'person' && !fromLinear) {
+    set['approved'] = { by: who.email, text: textOf({ ...issue, ...set }) };
+  }
   ctx.db
     .update(issues)
     .set({ ...set, updated: ctx.now() })

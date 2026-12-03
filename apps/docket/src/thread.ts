@@ -52,6 +52,8 @@ export function insertComment(
     deleted: false,
     mentions: handlesIn(body),
     linearId: opts.linearId ?? '',
+    linearPending: '',
+    shared: false,
   };
   ctx.db.insert(comments).values(row).run();
   const name = author.kind === 'linear' ? author.name : authorKey(author);

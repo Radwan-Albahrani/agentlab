@@ -3,6 +3,7 @@
 // with none, they fail as unreachable and their job tries again.
 import { CallError, type Client } from '@agentlab/contracts';
 import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/contracts/docket-link';
+import { toAgentSteer } from '@agentlab/contracts/docket-steer';
 import { peer, type Channel } from '@agentlab/contracts/link';
 import type { ClusterJson } from '@agentlab/cluster';
 import { readFileSync, statSync } from 'node:fs';
@@ -13,7 +14,9 @@ import type { Mcp } from '../mcp/server.ts';
 import { handlersFor } from './handlers.ts';
 import { linkMachine } from './machine.ts';
 
-export type AgentClient = Client<typeof toAgent>;
+// What an agent serves on the link: the calls of docket-link.ts and the owner's steer of a running issue.
+export const AGENT_CALLS = { ...toAgent, ...toAgentSteer };
+export type AgentClient = Client<typeof AGENT_CALLS>;
 
 export interface LinkOptions {
   secrets: string; // the service's secrets folder: links/<agent>.key
@@ -96,7 +99,7 @@ class Dialer {
     };
     ws.addEventListener('open', () => {
       this.actor.send({ type: 'opened' });
-      const client = peer(channel, toDocket, handlersFor(this.links.ctx, this.links.mcp, this.agent.id), toAgent, {
+      const client = peer(channel, toDocket, handlersFor(this.links.ctx, this.links.mcp, this.agent.id), AGENT_CALLS, {
         timeoutMs: this.links.opts.timeoutMs ?? 120_000,
         onError: (path, error) => {
           this.links.ctx.log.error(`link ${this.agent.id} ${path}:`, error);

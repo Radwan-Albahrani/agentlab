@@ -10,7 +10,9 @@ import type { Workers } from './jobs/queue.ts';
 import type { Links } from './link/dialer.ts';
 import { pull, push, type LinearDeps } from './linear/sync.ts';
 import { registerRoutes, type RouteDeps } from './routes.ts';
+import { log } from './history.ts';
 import { mergeOkRan } from './runs.ts';
+import { unreached } from './unreached.ts';
 
 export function buildApp(ctx: Ctx, deps: RouteDeps, links?: Links): FastifyInstance {
   const app = Fastify({ logger: false, bodyLimit: 1 << 20 });
@@ -21,9 +23,14 @@ export function buildApp(ctx: Ctx, deps: RouteDeps, links?: Links): FastifyInsta
 }
 
 // One call to an agent over its live link (none: unreachable, and the job tries again).
-export async function callAgent(links: Links, d: DispatchData): Promise<void> {
+export async function callAgent(ctx: Ctx, links: Links, d: DispatchData): Promise<void> {
   const agent = links.clientOf(d.agent);
   switch (d.call) {
+    case 'steer': {
+      const { taken } = await agent.steer(d.input);
+      if (taken) log(ctx, d.issue, 'steered', d.input.by, '', '', d.input.text.slice(0, 200));
+      return;
+    }
     case 'runMention':
       await agent.runMention(d.input);
       return;
@@ -41,7 +48,8 @@ export async function callAgent(links: Links, d: DispatchData): Promise<void> {
 
 export function workers(ctx: Ctx, links: Links, linear: LinearDeps, hub: string): Workers {
   return {
-    call: (d) => callAgent(links, d),
+    call: (d) => callAgent(ctx, links, d),
+    unreached: (d, reason) => unreached(ctx, d, reason),
     mergeOk: (runId, by) => mergeOkRan(ctx, runId, by),
     notify: async (d) => {
       await invoke(
