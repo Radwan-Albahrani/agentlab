@@ -249,6 +249,8 @@ export class Launcher {
     this.say(`starting ${this.p.id} at ${this.status.version || 'an unversioned checkout'}`);
     this.writeStatus({ state: 'running', error: '', waiting });
     const proc = this.start(dir, ready, waiting);
+    // PID 1 of the container: docker's stop reaches the bot only through here (its stop closes the queue's workers)
+    for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => proc.kill(sig));
     const timer = setInterval(() => {
       this.writeStatus();
     }, STATUS_EVERY_MS);
