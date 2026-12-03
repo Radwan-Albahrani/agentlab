@@ -1330,6 +1330,11 @@ export class TelegramTransport implements Transport {
     return String(channel).startsWith(GUEST_CH);
   }
 
+  // The chat a channel is in: for a guest conversation (guest_<chat>_<conversation>) the chat the mention came from.
+  private sourceChat(channel: string): string {
+    return /^guest_(-?\d+)_/.exec(String(channel))?.[1] ?? String(channel);
+  }
+
   // A guest chat that came from a private chat between two people: it stays between them, and nothing of it is copied
   // into the owner's chat with the bot.
   guestPrivate(channel: string): boolean {
@@ -1871,7 +1876,7 @@ export class TelegramTransport implements Transport {
   // its person; everyone in a team group (config.FEATURES team_groups) counts as one. When Telegram can't say: false,
   // the safer guard.
   async isAdmin(channel: string, user: string): Promise<boolean> {
-    const cid = String(channel);
+    const cid = this.sourceChat(channel);
     if (user === ownerIn('telegram') || this.isDm(cid) || this.guestPrivate(cid)) return true;
     const team = str(config.feature('telegram', 'team_groups'))
       .split(',')

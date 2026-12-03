@@ -2,13 +2,18 @@
 // conversation (a mention, the mentions replying to it or to the bot's reply, or in the same forum topic) is one task
 // and one T3 chat, and whatever the task says replaces the reply to the latest mention. Nothing reaches the owner's
 // private chat; "to": "private" moves a conversation into a new thread in the asker's own chat with the bot.
-import { OWNER, agent, agentSends, api, feed, fresh, say, setSettings, snapshot } from './harness.ts';
-import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { OWNER, agent, agentSends, api, feed, fresh, say, setFeatures, setSettings, snapshot } from './harness.ts';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { connection } from '@agentlab/queue';
+import type { Worker } from 'bullmq';
 import * as config from '../../src/config.ts';
+import * as jobs from '../../src/jobs.ts';
+import * as ledger from '../../src/ledger.ts';
 import * as machine from '../../src/machine.ts';
+import * as outbox from '../../src/outbox.ts';
 import type { Json, Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
@@ -476,4 +481,63 @@ test('a message to the owner from a guest mention goes to a new thread in their 
   if (!other) throw new Error('no second task');
   await agentSends(other, [{ type: 'message', to: 'owner', text: 'Other.' }]);
   expect(api.of('createForumTopic').filter((p) => String(p['chat_id']) === OWNER)).toHaveLength(2);
+});
+
+// --- continue in private on a real queue -----------------------------------------------------------------------------
+// The batch's other items were queued under the key the task had before the move.
+
+const SOCKET = process.env['AGENTLAB_TEST_QUEUE'];
+
+describe.skipIf(!SOCKET)('on a real queue', () => {
+  let workers: Worker[] = [];
+  beforeEach(() => {
+    jobs.useQueues(connection(SOCKET), `-guest-${process.pid}-${Date.now()}`);
+    workers = jobs.startWorkers();
+  });
+  afterEach(async () => {
+    for (const w of workers) await w.close();
+    for (const q of jobs.queues()) await q.obliterate({ force: true });
+    await jobs.closeQueues();
+  });
+
+  test('the items after a move to private reach the moved task', async () => {
+    agent();
+    await guest('@companion_bot send me the details in private');
+    const task = onlyTask();
+    const oldKey = `${task.channel}:${task.thread_ts}`;
+    await agentSends(task, [
+      { type: 'message', to: 'private', text: 'First item.' },
+      { type: 'message', to: 'thread', text: 'Second item.' },
+    ]);
+    const states = () => ledger.items(task).map((i) => i.state);
+    const end = Date.now() + 10_000;
+    while (states().some((s) => s === 'received') && Date.now() < end) await Bun.sleep(20);
+    expect(states()).toEqual(['sent', 'sent']);
+    expect(task.channel).toBe(OWNER);
+    expect(JSON.stringify(toOwner().map(([, p]) => p))).toContain('Second item.');
+    expect(state.tasks[oldKey]).toBeUndefined();
+    expect(await outbox.delivering(task)).toBe(false);
+  });
+});
+
+// --- who counts as an admin in a guest chat ------------------------------------------------------------------------------
+
+test("a guest chat's admins are those of the chat the mention came from", async () => {
+  agent();
+  await guest('@companion_bot hello');
+  const ch = onlyTask().channel;
+  expect(await tg.isAdmin(ch, String(STRANGER['id']))).toBe(false);
+  api.admins = [Number(STRANGER['id'])];
+  tg.adminsTtl = 0;
+  expect(await tg.isAdmin(ch, String(STRANGER['id']))).toBe(true);
+  expect(api.of('getChatAdministrators').at(-1)?.['chat_id']).toBe(-100777);
+});
+
+test('everyone in a team group counts as an admin of its guest chats', async () => {
+  agent();
+  await guest('@companion_bot hello');
+  setFeatures('telegram', { team_groups: '-100777' });
+  api.calls.length = 0;
+  expect(await tg.isAdmin(onlyTask().channel, String(STRANGER['id']))).toBe(true);
+  expect(api.of('getChatAdministrators')).toEqual([]);
 });
