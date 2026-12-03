@@ -61,6 +61,7 @@ export async function fresh(): Promise<FakeSlack> {
   delete state.review_reruns;
   delete state.review_stacks;
   delete state.pulls;
+  featured = {};
   spyOn(t3, 'agentUp').mockResolvedValue(true);
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'no quick model in tests' });
   spyOn(t3, 'release').mockImplementation((tid: string) => {
@@ -69,6 +70,18 @@ export async function fresh(): Promise<FakeSlack> {
   });
   setSettings({});
   return bot;
+}
+
+// The owner's feature toggles on the hub for one app's channels (config.FEATURES): set on top of what config.db says,
+// and forgotten by the next fresh().
+const realConfig = config.COMP.config.bind(config.COMP);
+let featured: Record<string, Json> = {};
+export function setFeatures(app: string, values: Json): void {
+  featured = { ...featured, [app]: { ...featured[app], ...values } };
+  spyOn(config.COMP, 'config').mockImplementation(() => {
+    const real = realConfig();
+    return { ...real, features: { ...real.features, ...featured } };
+  });
 }
 
 // Idle fake T3; tests override what they need.

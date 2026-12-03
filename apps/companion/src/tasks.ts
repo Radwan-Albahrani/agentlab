@@ -292,7 +292,14 @@ export async function start(
   const ask = parts.join('\n') || 'Look at this thread and handle it.';
   const dm = chat.isDm(channel);
   const chan = chat.channelName(channel);
-  const whereTo = projects.route('task', ask, lines.join('\n'), chan);
+  const whereTo = projects.route(
+    'task',
+    ask,
+    lines.join('\n'),
+    chan,
+    '',
+    chat.featureOn(chat.appOf(channel), 'route_by_name'),
+  );
   log.info('route', whereTo);
   const title = firstSentence(ask, 70).replace(/\.+$/, '');
   if (fresh) threadTs = await chat.threadFor(channel, triggerTs, title); // a new top-level message: maybe a topic

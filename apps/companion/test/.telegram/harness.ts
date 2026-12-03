@@ -21,7 +21,7 @@ import * as t3 from '../../src/t3.ts';
 import { FakeStore, FakeTelegram, group, message } from '../fakes/telegram.ts';
 import { ROOT } from '../env.ts';
 
-export { COMPANION_DIR, ROOT, ROUTE, setSettings, t3Quiet } from '../harness.ts';
+export { COMPANION_DIR, ROOT, ROUTE, setFeatures, setSettings, t3Quiet } from '../harness.ts';
 
 if (chat.APP_IDS.join(',') !== 'telegram' || chat.actsAsOwnerAnywhere())
   throw new Error('the Telegram suite needs COMPANION_APPS=telegram');

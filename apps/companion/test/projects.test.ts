@@ -121,3 +121,17 @@ test('unknown routes and purposes are refused', () => {
   expect(() => projects.made('/workspace/x', 'guess' as never, '')).toThrow();
   expect(() => projects.route('chat' as never)).toThrow();
 });
+
+test('by name only, words a thread or a topic shares with another project do not move the ask there', () => {
+  t3db();
+  const thread = ['task', 'look at this', 'Ali: the frontend build broke', 'general'] as const;
+  expect(projects.route(...thread).by).toBe('thread');
+  expect(projects.route(...thread, '', true)).toEqual(
+    projects.made('/workspace/netzero-platform', 'default', 'nothing named a project'),
+  );
+  const topic = projects.route('task', 'the allocated report is slow again', '', '', '', true);
+  expect(topic.by).toBe('default');
+  // a name in the ask, or in the channel, still routes
+  expect(projects.route('task', 'check the node-api timeout', '', 'general', '', true).by).toBe('named');
+  expect(projects.route('task', 'look at this', '', 'frontend-team', '', true).by).toBe('channel');
+});
