@@ -976,6 +976,7 @@ export async function tick(task: Task): Promise<void> {
   if (handingOn(task, at)) return;
   if (await restarting(task, s, at)) return;
   if ((await holdForLimit(task, s, at)) || (await retryTransient(task, s, at))) return;
+  for (const hold of turnEndHolds) if (await hold(task)) return; // what the agent sent goes out before its last words
   await finishTurn(task, s);
 }
 
@@ -1106,6 +1107,14 @@ const turnEndListeners: TurnEndListener[] = []; // as a turn ends: errands' (err
 
 export function onTurnEnd(fn: TurnEndListener): TurnEndListener {
   turnEndListeners.push(fn);
+  return fn;
+}
+
+export type TurnEndHold = (task: Task) => Promise<boolean>;
+const turnEndHolds: TurnEndHold[] = []; // true holds an ended turn's finish to a later pass: outbox.ts's deliveries
+
+export function holdTurnEnd(fn: TurnEndHold): TurnEndHold {
+  turnEndHolds.push(fn);
   return fn;
 }
 

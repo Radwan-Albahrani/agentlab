@@ -1,5 +1,5 @@
 // The turns and outbox queues on a real Valkey (AGENTLAB_TEST_QUEUE): a start that fails while T3 is down retries and
-// starts one chat, a re-run continues the checkpointed chat, and an item is delivered once.
+// starts one chat, a re-run continues the checkpointed chat, an item is delivered once and before the turn's last words.
 import { bot, fresh, ROUTE, t3Quiet } from './harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
@@ -15,7 +15,7 @@ import type { Task } from '../src/shapes.ts';
 import { keyOf, newTask, state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
-import { agentSends } from './helpers-tasks.ts';
+import { aTask, agentSends, snapshot } from './helpers-tasks.ts';
 
 const SOCKET = process.env['AGENTLAB_TEST_QUEUE'];
 const FAST = { attempts: 3, backoff: { type: 'fixed', delay: 50 } }; // the default backoff waits 15 s and more
@@ -149,6 +149,29 @@ describe.skipIf(!SOCKET)('on a real queue', () => {
     await jobs.enqueue(tasks.turnJob, data, { jobId: tasks.turnId(k, '9.5'), ...FAST }); // the same message again
     await Bun.sleep(200);
     expect(sent).toEqual(['and the dead letters']);
+  });
+
+  test("the turn's last words wait for its items still being delivered, so the chat reads as the agent wrote", async () => {
+    const t = aTask({ extra: { channel: 'C_TECH', thread_ts: '310.1', outbox: 'C_TECH-3101', line: null } });
+    mkdirSync(join(outbox.OUTBOX, t.outbox), { recursive: true });
+    spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'All done: the dead letters are gone.'));
+    const post = bot.chat.postMessage.bind(bot.chat);
+    spyOn(bot.chat, 'postMessage').mockImplementation(async (kw) => {
+      if (String(kw['text']).includes('Purged')) await Bun.sleep(400); // Slack slow on the agent's message
+      return post(kw);
+    });
+    const inThread = () => bot.messages.filter((m) => m['thread_ts'] === '310.1').map((m) => String(m['text']));
+    await agentSends(t, [{ type: 'message', to: 'thread', text: 'Purged 42 dead letters' }]);
+    await Bun.sleep(100);
+    await tasks.tick(t); // the turn ended in T3 while its message is still on its way
+    expect(machine.running(t)).toBe(true);
+    await until('the pass to finish the turn', async () => {
+      await tasks.tick(t);
+      return !machine.running(t);
+    });
+    const said = inThread();
+    expect(said.findIndex((s) => s.includes('Purged'))).toBeGreaterThanOrEqual(0);
+    expect(said.findIndex((s) => s.includes('Purged'))).toBeLessThan(said.findIndex((s) => s.includes('All done')));
   });
 
   test('a deliver job is not sent twice for the same item', async () => {

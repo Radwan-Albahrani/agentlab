@@ -231,6 +231,21 @@ async function runDeliver(d: z.output<typeof DeliverData>, job: Job): Promise<vo
 
 jobs.register(handle(deliverJob, (d, job) => inOrder(d.task, () => runDeliver(d, job))));
 
+// A deliver job of the task still waiting, retrying or running: its turn's last words wait for it, so the chat reads
+// in the order the agent wrote (Python sent the items in the same pass, before it looked at the turn).
+export async function delivering(task: Task): Promise<boolean> {
+  if (!jobs.queues().length) return false; // inline: delivered already
+  const k = keyOf(task);
+  for (const it of ledger.items(task)) {
+    if (!DELIVERED.includes(it.kind) || it.state !== 'received') continue;
+    const st = await jobs.queue(jobs.QUEUES.outbox).getJobState(deliverId(k, it.id));
+    if (st !== 'completed' && st !== 'failed' && st !== 'unknown') return true;
+  }
+  return false;
+}
+
+tasks.holdTurnEnd(delivering);
+
 // A recorded item to the module that acts on its kind.
 async function act(task: Task, box: string, it: Item): Promise<void> {
   if (it.kind === 'message') {
