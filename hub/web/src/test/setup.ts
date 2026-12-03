@@ -1,5 +1,11 @@
 import { cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
+import type { ChatAppInfo } from '../api/types';
+import { setChatApps } from '../lib/companion';
+import registry from './chat-apps.json';
+
+// the hub's /api/chat-apps, as main.tsx reads it before the app renders (apps/hub's contract test keeps it the same)
+setChatApps(registry.apps as ChatAppInfo[]);
 
 declare global {
   var __UI_SDK_STRICT__: boolean | undefined;

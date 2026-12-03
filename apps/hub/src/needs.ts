@@ -1,5 +1,5 @@
 // What needs the owner's decision or a fix, most urgent first.
-import type { ClusterJson } from '@agentlab/cluster';
+import { adapter, type ClusterJson } from '@agentlab/cluster';
 import type { Usage } from '@agentlab/contracts/host';
 import type { JobView } from '@agentlab/contracts/jobs';
 import type { DecisionRow } from '@agentlab/companion-store';
@@ -129,7 +129,7 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
     const about = `companion.${c.name}`;
     const app = c.app_name;
     if (c.state === 'unconfigured') {
-      const made = c.app === 'slack' ? 'app' : 'bot';
+      const made = adapter(c.app).words.made;
       const why = `Its ${app} ${made} or secrets are missing. Your agent can set it up: ask it in T3.`;
       const settings = link('Secrets', `${c.url}#secrets`, 'key');
       yield item(about, 'info', 'bot', `${nice} is not set up yet`, why, [settings], { to: settings.href });

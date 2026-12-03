@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingField } from '../../api/types';
 import { summaryOf } from './CompanionSettings';
-import { appOf, whoByChannel } from '../../lib/who';
+import { whoByChannel } from '../../lib/who';
 
 const mode: SettingField = {
   key: 'mode',
@@ -19,6 +19,7 @@ const access: SettingField = {
     { value: 'U_ALI', label: 'Ali' },
     { value: '3003', label: 'Salah (Telegram)' },
   ],
+  app_of: { U_ALI: 'slack', '3003': 'telegram', '491701234567@s.whatsapp.net': 'whatsapp' },
 };
 const requests: SettingField = {
   key: 'requests_channel',
@@ -29,13 +30,11 @@ const requests: SettingField = {
 };
 
 describe('who can use it, by chat app', () => {
-  it('tells apps apart by their ids', () => {
-    expect(['U1', '-100123', '42', '1@lid', '4917@s.whatsapp.net'].map(appOf)).toEqual([
-      'slack',
-      'telegram',
-      'telegram',
-      'whatsapp',
-      'whatsapp',
+  it("tells apps apart by the hub's app_of, not by their ids", () => {
+    const groups = whoByChannel([{ ...access, app_of: { U_ALI: 'telegram' } }], ['slack', 'telegram']);
+    expect(groups.map((g) => [g.app, g.fields[0]?.value])).toEqual([
+      ['slack', []],
+      ['telegram', ['U_ALI']],
     ]);
   });
 

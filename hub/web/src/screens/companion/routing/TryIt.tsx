@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useRoutingTry } from '../../../api/queries';
 import type { ChatAppId, Companion, NoticeKind, Routing, Work } from '../../../api/types';
-import { CHAT_APPS } from '../../../lib/companion';
+import { chatApp } from '../../../lib/companion';
 import { NOTICE_KINDS, WORK, projectLabel, reason, whereText, type Choice } from '../../../lib/routing';
 import { Card, CardBody } from '../../../ui/Card';
 import { Section } from '../../../ui/page';
@@ -22,7 +22,7 @@ const ASKERS: Choice<Asker>[] = [
 export function TryIt({ d, r }: { d: Companion; r: Routing }) {
   const [work, setWork] = useState<Work>('task');
   const [by, setBy] = useState<Asker>('person');
-  const [origin, setOrigin] = useState<ChatAppId | ''>(r.home);
+  const [origin, setOrigin] = useState<ChatAppId>(r.home); // '': from the hub
   const [words, setWords] = useState('');
   const [project, setProject] = useState('');
   const tried = useRoutingTry(d.name, {
@@ -34,8 +34,8 @@ export function TryIt({ d, r }: { d: Companion; r: Routing }) {
     text: words,
     kind: 'approval',
   });
-  const origins: Choice<ChatAppId | ''>[] = [
-    ...r.apps.map((a) => ({ value: a, label: `in ${CHAT_APPS[a].name}`, about: `It came in on ${CHAT_APPS[a].name}` })),
+  const origins: Choice[] = [
+    ...r.apps.map((a) => ({ value: a, label: `in ${chatApp(a).name}`, about: `It came in on ${chatApp(a).name}` })),
     { value: '', label: 'from the hub', about: 'You sent it from the hub' },
   ];
   return (

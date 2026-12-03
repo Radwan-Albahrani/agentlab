@@ -1,5 +1,5 @@
 import type { Channel, ChatAppId, Match, NoticeKind, Routing, RoutingTry, Rule, RuleAction, Where, Work } from '../api/types';
-import { CHAT_APPS } from './companion';
+import { CHAT_APPS, chatApp } from './companion';
 
 // The Routing tab's words. A rule reads as a sentence of tokens: "When [someone else] asks for [a task] [in Slack]
 // [about anything] [in any folder], then [send its notices] to [Telegram]". Each token is one part of policy.Match or
@@ -51,7 +51,7 @@ export const DO: Choice<RuleAction['do']>[] = [
   { value: 'approval', label: 'hold every post', about: 'Nothing it writes goes out until you say yes' },
 ];
 
-const appName = (a: string) => (a in CHAT_APPS ? CHAT_APPS[a as ChatAppId].name : a);
+const appName = (a: string) => CHAT_APPS[a]?.name ?? a;
 
 /** Where the work came in: any app (the hub too) or one of its apps. */
 export const whereChoices = (apps: ChatAppId[]): Choice[] => [
@@ -113,7 +113,7 @@ export function missing(a: RuleAction): string | null {
   return null;
 }
 
-const mark = (c: Channel) => `${c.app ? CHAT_APPS[c.app].channelMark : '#'}${c.name}`;
+const mark = (c: Channel) => `${c.app ? chatApp(c.app).channelMark : '#'}${c.name}`;
 
 /** The channels it can post in, each read with its app's mark ('#general'). */
 export const postable = (channels: Channel[] | undefined): Choice[] =>

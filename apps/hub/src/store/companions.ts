@@ -1,6 +1,6 @@
 // What a companion publishes (its folder in <data>/companions: heartbeat, companion.db, settings) and what the hub
 // writes for it (settings.json, config.db), as one view per companion.
-import type { ClusterJson } from '@agentlab/cluster';
+import { ADAPTERS, adapter, type ClusterJson } from '@agentlab/cluster';
 import {
   dumps,
   normalise,
@@ -25,16 +25,12 @@ import type { Secrets } from './secrets.ts';
 
 export const LOG_TAIL = 200_000; // bytes
 export const LIVE_WITHIN = 45; // s
-export const APPS: Readonly<Record<string, string>> = { slack: 'Slack', telegram: 'Telegram', whatsapp: 'WhatsApp' };
+export const APPS: Readonly<Record<string, string>> = Object.fromEntries(ADAPTERS.map((a) => [a.id, a.name]));
 // where its owner talks to it one to one, in each app
-export const DMS: Readonly<Record<string, string>> = {
-  slack: 'Slack DM',
-  telegram: 'Telegram chat with it',
-  whatsapp: 'WhatsApp "Message yourself" chat',
-};
-// Choices that act as the owner (their Slack user token) or need Slack's workspace: errands and team mode, dry run, and
-// "everyone on the team" review requests. Telegram and WhatsApp have neither.
-const SLACK_ONLY_CHOICES: Readonly<Record<string, readonly string[]>> = {
+export const DMS: Readonly<Record<string, string>> = Object.fromEntries(ADAPTERS.map((a) => [a.id, a.words.dmShort]));
+// Choices that act as the owner (their Slack user token) or need a workspace: errands and team mode, dry run, and
+// "everyone on the team" review requests. Only an app with `workspace` has them.
+const WORKSPACE_CHOICES: Readonly<Record<string, readonly string[]>> = {
   mode: ['team', 'owner'],
   review_requests: ['team'],
 };
@@ -226,10 +222,10 @@ export class Companions {
     const raw: unknown = readJson(join(this.folder(name), 'settings-schema.json'), []);
     let schema = (Array.isArray(raw) ? raw : []) as Field[];
     const current = readObject(join(this.folder(name), 'settings.json'));
-    if (!this.apps(name).includes('slack')) {
-      // with Slack among its apps, its owner-acting modes work there
-      schema = schema.map(withoutSlackModes);
-      schema = schema.filter((f) => !(Object.hasOwn(SLACK_ONLY_CHOICES, f.key) && (f.options ?? []).length < 2));
+    if (!this.apps(name).some((a) => adapter(a).workspace)) {
+      // with a workspace app among its apps, its owner-acting modes work there
+      schema = schema.map(withoutWorkspaceModes);
+      schema = schema.filter((f) => !(Object.hasOwn(WORKSPACE_CHOICES, f.key) && (f.options ?? []).length < 2));
     }
     return schema.map((f) => [f, Object.hasOwn(current, f.key) ? current[f.key] : f.default]);
   }
@@ -305,7 +301,7 @@ export class Companions {
   // Gives one WhatsApp person access, or takes it back, in the one `access` setting (the companion's "/allow" and
   // "/deny" write it too).
   setWhatsappAccess(name: string, person: string, on: boolean): void {
-    if (!this.apps(name).includes('whatsapp'))
+    if (!this.apps(name).some((a) => adapter(a).byNumber))
       throw new Refusal(`${displayName(this.cluster(), name)} is not on WhatsApp.`);
     if (!person.endsWith('@s.whatsapp.net') && !person.endsWith('@lid'))
       throw new Refusal('That is not a WhatsApp person.');
@@ -318,8 +314,8 @@ export function stateOf(heartbeat: Heartbeat): State {
   return heartbeat.connected ? 'live' : 'disconnected';
 }
 
-function withoutSlackModes(field: Field): Field {
-  const drop = SLACK_ONLY_CHOICES[field.key];
+function withoutWorkspaceModes(field: Field): Field {
+  const drop = WORKSPACE_CHOICES[field.key];
   if (!drop || field.type !== 'choice') return field;
   const options = (field.options ?? []).filter((o) => !drop.includes(o.value));
   const first = options[0];

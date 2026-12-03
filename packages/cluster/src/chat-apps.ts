@@ -36,8 +36,9 @@ export interface ChatAdapter {
   readonly byNumber: boolean; // its people are added by phone number (WhatsApp)
   readonly workspace: boolean; // has a workspace: team mode, errands as the owner, "everyone" review requests (Slack)
   readonly requestsChannel: boolean; // can hold the review-requests channel
-  // The steps agent-tools prints for setting it up (`companion create/connect`).
-  setup(name: string, displayName: string): string;
+  // The steps agent-tools prints for setting it up (`companion create/connect`); `link` is the checkout's one-click
+  // app link where the app has one (Slack's manifest), else ''. '' = nothing to print.
+  setup(name: string, displayName: string, link?: string): string;
 }
 
 const SLACK: ChatAdapter = {
@@ -62,7 +63,8 @@ const SLACK: ChatAdapter = {
   byNumber: false,
   workspace: true,
   requestsChannel: true,
-  setup: () => '', // filled by agent-tools' existing Slack steps (moved here in the registry slice)
+  setup: (_name, _displayName, link = '') =>
+    link ? `Slack app: the person opens this link, picks their workspace and creates the app:\n${link}` : '',
 };
 
 const TELEGRAM: ChatAdapter = {
@@ -91,7 +93,15 @@ const TELEGRAM: ChatAdapter = {
   byNumber: false,
   workspace: false,
   requestsChannel: true,
-  setup: () => '',
+  setup: (_name, displayName) => `Telegram bot: the person does this in Telegram (their phone or desktop app):
+  1. Open @BotFather, send /newbot, pick a name ("${displayName}") and a username ending in "bot".
+     BotFather answers with the bot token (123456:ABC...): telegram-bot-token.txt.
+  2. In @BotFather: /mybots -> the bot -> Bot Settings -> turn on topics for private chats (threaded mode),
+     so each task gets its own topic in the chat with the bot.
+  3. They open the bot and press Start (/start): before the companion runs, its getUpdates shows their numeric
+     user id (from.id), so you don't ask for it: telegram-owner.txt (the companion skill has the exact steps).
+  4. Once it runs, they message it again, and add it to any group it should post in (privacy mode can
+     stay on: it sees messages that mention it or reply to it).`,
 };
 
 const WHATSAPP: ChatAdapter = {
@@ -117,7 +127,14 @@ const WHATSAPP: ChatAdapter = {
   byNumber: true,
   workspace: false,
   requestsChannel: false,
-  setup: () => '',
+  setup: (
+    name,
+    displayName,
+  ) => `WhatsApp: nothing to create and no secret to set (agentctl makes its bridge and the bridge's keys).
+  It becomes a linked device of the person's own WhatsApp number, so it acts as them: it answers only them, in their
+  "Message yourself" chat or in a chat where they start a message with /${name}, and never writes to anyone else.
+  The person links their phone on the hub: ${displayName}'s page -> Channels -> WhatsApp -> Show a QR code (scan it
+  in WhatsApp -> Settings -> Linked devices) or Link with a code (on the phone itself).`,
 };
 
 // Registry order: the hub lists them so, and legacy rules are tried so (Slack's catch-all last among legacy ones).

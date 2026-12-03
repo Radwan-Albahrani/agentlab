@@ -7,7 +7,7 @@ import { Screen } from '../app/Screen';
 import { WATCHER_PENDING } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
 import { ONLINE } from '../lib/agentState';
-import { CHAT_APPS } from '../lib/companion';
+import { chatApp } from '../lib/companion';
 import { gb, gbFromMB, pct, plural } from '../lib/format';
 import { hueTheme } from '../theme/hues';
 import { agent, colors, media, space, text } from '../theme/tokens.stylex';
@@ -111,8 +111,8 @@ function Strip({ t, agents }: { t: NonNullable<Data['tiles']>; agents?: NowAgent
               <span {...stylex.props(styles.apps)}>
                 live
                 {(t.companions.appIds ?? []).map((id) => (
-                  <span key={id} title={CHAT_APPS[id].name}>
-                    <Icon name={CHAT_APPS[id].icon} size={14} />
+                  <span key={id} title={chatApp(id).name}>
+                    <Icon name={chatApp(id).icon} size={14} />
                   </span>
                 ))}
               </span>

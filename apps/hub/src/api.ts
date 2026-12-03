@@ -2,6 +2,7 @@
 // their owner here first); companions' read their files and ask them through the hub's queue; the cluster's call the
 // host API. Docket's routes are the Docket service's own (forwarded in server.ts).
 import * as actions from './actions.ts';
+import { chatApps } from './cluster.ts';
 import { mineCompanion, mineSecret } from './ctx.ts';
 import { Refusal } from './store/files.ts';
 import { route, Forbidden, NotFound, type Json, type Route } from './routes.ts';
@@ -55,6 +56,7 @@ async function nudges(v: View, agentId: string): Promise<Json> {
 
 export const GET: readonly Route[] = [
   route('GET', '/api/nav', null, (v) => nav(v)),
+  route('GET', '/api/chat-apps', null, () => chatApps()),
   route('GET', '/api/overview', null, (v) => overview(v)),
   route('GET', '/api/now', null, (v) => now(v)),
   route('GET', '/api/activity', 'overview.activity', (v, _m, q) =>

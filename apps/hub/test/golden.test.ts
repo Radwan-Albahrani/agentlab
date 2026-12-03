@@ -11,9 +11,10 @@ import { testHub, viewAs, type TestHub } from './harness.ts';
 
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?$/;
 // fields added after the golden was taken, by where they sit: each pull's outcome, each case's open and needsYou, the
-// disk conversions (anywhere)
+// disk conversions (anywhere), a people setting's app_of
 const ADDED: Record<string, string> = {
   outcome: '.pulls.items',
+  app_of: '.settings',
   open: '.cases',
   needsYou: '.cases',
   converts: '',
