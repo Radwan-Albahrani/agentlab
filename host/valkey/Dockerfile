@@ -2,7 +2,7 @@
 # agent container. Built on the oldest C library agentlab supports (Ubuntu 22.04's glibc), so one binary runs on every
 # supported host and in the agent image. Not static: Valkey loads its Lua engine through dlopen, which a static build
 # lacks. The version follows the stacks' Valkey image (versions.json), which the dependency upgrade moves.
-FROM ubuntu:22.04 AS build
+FROM ubuntu:25.10 AS build
 ARG VALKEY_VERSION
 RUN test -n "${VALKEY_VERSION}" \
  && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
