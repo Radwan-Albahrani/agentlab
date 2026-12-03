@@ -1421,11 +1421,15 @@ for (const half of [0, 1])
     await guard(page);
     const found: string[] = [];
     for (const path of SCREENS.filter((_, i) => i % 2 === half)) {
+      // a fresh load: a #hash alone would switch tabs in place, drawn after goto returns, so nothing below waits for it
+      await page.goto('about:blank');
       await page.goto(path);
       await settled(page);
-      // cards fade in: a half-faded one would fail contrast; looping marks (live lines, blinks) never end
+      // cards and tabs fade in (data-starting-style: before the fade starts): a half-faded one would fail contrast;
+      // looping marks (live lines, blinks) never end
       await page.waitForFunction(
         () =>
+          !document.querySelector('[data-starting-style], [data-ending-style]') &&
           document
             .getAnimations()
             .every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity),
