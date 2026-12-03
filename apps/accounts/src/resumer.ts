@@ -213,3 +213,16 @@ export async function nudgeNow(ctx: Ctx, queue: Queue, run: string, waitMs = 100
   }
   return 'it is being sent: look again in a moment';
 }
+
+// The hub's "Nudge all": nudgeNow for every scheduled or failed nudge, side by side; it answers within the hub's 60 s
+// wait, one still being sent then says so.
+export async function nudgeAll(
+  ctx: Ctx,
+  queue: Queue,
+  waitMs = 45_000,
+): Promise<{ continued: number; refused: { run: string; title: string; why: string }[] }> {
+  const open = (await listing(queue)).filter((n) => n.state === 'scheduled' || n.state === 'failed');
+  const whys = await Promise.all(open.map((n) => nudgeNow(ctx, queue, n.run, waitMs)));
+  const refused = open.flatMap((n, i) => (whys[i] ? [{ run: n.run, title: n.title, why: whys[i] }] : []));
+  return { continued: open.length - refused.length, refused };
+}

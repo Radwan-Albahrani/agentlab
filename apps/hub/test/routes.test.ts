@@ -46,12 +46,18 @@ describe('routes', () => {
     expect(Object.fromEntries([...nudges].map(([r, n]) => [String(r), n['state']]))).toEqual({
       r1: 'scheduled',
       r2: 'sent',
+      r3: 'failed',
     });
     expect('link' in (nudges.get('r1') ?? {})).toBe(true);
     expect(said(await post(t, '/api/agents/admin/nudges/now', { run: 'r1', other: 'x' }, ADMIN))).toBe(
       'Said continue.',
     );
     expect((await post(t, '/api/agents/admin/nudges/now', { run: 'r1' }, ADMIN)).status).toBe(400); // already sent
+  });
+
+  test('nudge all says continue to every open one, then has nothing left', async () => {
+    expect(said(await post(t, '/api/agents/admin/nudges/all', {}, ADMIN))).toBe('Said continue to 2 chats.');
+    expect((await post(t, '/api/agents/admin/nudges/all', {}, ADMIN)).status).toBe(400);
   });
 
   test('a deploy is a job for the host', async () => {

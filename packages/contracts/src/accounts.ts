@@ -251,6 +251,16 @@ export const accounts = {
     input: z.object({ run: z.string().min(1) }),
     output: Done,
   }),
+  // every scheduled or failed nudge sent at once: how many chats continued, and why each other one did not
+  nudgeAll: call({
+    method: 'POST',
+    path: '/api/nudges/all',
+    input: z.object({}),
+    output: z.object({
+      continued: z.number().int(),
+      refused: z.array(z.object({ run: z.string(), title: z.string(), why: z.string() })),
+    }),
+  }),
   envValue: call({
     method: 'GET',
     path: '/api/env/value',

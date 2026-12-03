@@ -76,6 +76,7 @@ export class Upstream {
     admin: {
       r1: nudge('r1', 'Contractors self-serve: stage 1 orgs migration', 'scheduled', 1800, 3400),
       r2: nudge('r2', 'Weekly digest', 'sent', 9000, -120),
+      r3: { ...nudge('r3', 'Docket phone screens', 'failed', 2400, -60), note: 'usage limit reached' },
     },
   };
   pairBodies: Record<string, unknown>[] = [];
@@ -288,6 +289,11 @@ export class Upstream {
       if (!n || !['scheduled', 'failed'].includes(n.state)) throw refuse(409, 'nothing is waiting to be nudged there');
       Object.assign(n, { state: 'sent', at: Date.now() / 1000, by: 'hub', tries: n.tries + 1 });
       return Promise.resolve({ ok: true as const });
+    });
+    serve(app, accounts.nudgeAll, () => {
+      const open = Object.values(this.nudges[agent] ?? {}).filter((n) => ['scheduled', 'failed'].includes(n.state));
+      for (const n of open) Object.assign(n, { state: 'sent', at: Date.now() / 1000, by: 'hub', tries: n.tries + 1 });
+      return Promise.resolve({ continued: open.length, refused: [] });
     });
     serve(app, accounts.envValue, () => Promise.resolve({ key: 'EXAMPLE_TOKEN', value: 'example-value' }));
     for (const c of [accounts.envSet, accounts.envDelete, accounts.envImport] as const) {

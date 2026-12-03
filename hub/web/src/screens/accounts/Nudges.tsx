@@ -7,6 +7,7 @@ import { colors, font, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { useAct } from '../../api/useAct';
+import { useFeedback } from '../../lib/feedback';
 import { Section } from '../../ui/page';
 import { IconBox, List, Row } from '../../ui/Row';
 import type { Tone } from '../../ui/status';
@@ -36,6 +37,24 @@ function when(n: Nudge): string {
   return `gave up after ${n.tries} tries · ${n.note}`;
 }
 
+/** "Continue" to every chat still paused, at once, after a confirm; shown while at least `min` are. */
+export function NudgeAll({ agent, min = 2 }: { agent: string; min?: number }) {
+  const open = (useNudges(agent).data?.nudges ?? []).filter((n) => OPEN.includes(n.state)).length;
+  const act = useAct();
+  const { confirm } = useFeedback();
+  const [busy, setBusy] = useState(false);
+  if (open < min && !busy) return null;
+  const label = open > 1 ? `Nudge all ${open}` : 'Nudge now';
+  const go = async () => {
+    const what = open > 1 ? `all ${open} paused chats` : 'the paused chat';
+    if (!(await confirm(`Say "continue" to ${what} now? Any whose limit hasn't reset stops again.`, { action: label }))) return;
+    setBusy(true);
+    await act(`/api/agents/${agent}/nudges/all`);
+    setBusy(false);
+  };
+  return <Button label={label} icon="send" variant="quiet" small busy={busy} disabled={busy} onClick={go} />;
+}
+
 /** The agent's chats a usage limit stopped, and the "continue" each gets a minute after the limit resets. */
 export function Nudges({ agent }: { agent: string }) {
   const { data } = useNudges(agent);
@@ -56,15 +75,20 @@ export function Nudges({ agent }: { agent: string }) {
           : 'Nothing paused now. A chat a usage limit stops gets "continue" a minute after it resets.'
       }
       right={
-        past.length > 0 && (
-          <Button
-            label={showPast ? 'Hide past' : `Show past ${past.length}`}
-            variant="quiet"
-            small
-            onClick={() => {
-              setShowPast((s) => !s);
-            }}
-          />
+        (open.length > 1 || past.length > 0) && (
+          <>
+            <NudgeAll agent={agent} />
+            {past.length > 0 && (
+              <Button
+                label={showPast ? 'Hide past' : `Show past ${past.length}`}
+                variant="quiet"
+                small
+                onClick={() => {
+                  setShowPast((s) => !s);
+                }}
+              />
+            )}
+          </>
         )
       }
     >

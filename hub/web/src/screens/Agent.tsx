@@ -12,7 +12,7 @@ import { CHANNEL_STATE, CHAT_APPS, statePill } from '../lib/companion';
 import { fsLine } from '../lib/convert';
 import { gb, gbFromMB, pct, plural } from '../lib/format';
 import { Devices } from './accounts/Devices';
-import { Nudges } from './accounts/Nudges';
+import { NudgeAll, Nudges } from './accounts/Nudges';
 import { LinkButton } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { LinkList } from '../ui/chrome';
@@ -78,7 +78,11 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
         </Callout>
       )}
       {live && (
-        <Section title="Right now" sub={<StateLine {...agentState(live)} />}>
+        <Section
+          title="Right now"
+          sub={<StateLine {...agentState(live)} />}
+          right={own && live.limited > 0 && <NudgeAll agent={name} min={1} />}
+        >
           <NowBoard agents={[live]} linked={false} />
         </Section>
       )}

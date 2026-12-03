@@ -237,4 +237,35 @@ describe.skipIf(!socket)('resume jobs', () => {
     expect(await resumer.nudgeNow(ctx, queue, 'nope')).toBe('nothing is waiting to be nudged there');
     await worker.close();
   });
+
+  test("the hub's Nudge all sends every open one at once and says which T3 refused", async () => {
+    const ctx = testCtx();
+    ctx.now = () => NOW;
+    await resumer.scan(ctx, queue, [stopped('r1', NOW + 3600), stopped('r2', NOW + 3600), stopped('r3', NOW + 3600)]);
+    const sent: string[] = [];
+    const worker = workerOf(
+      AGENT,
+      [
+        handle(resume, (d) =>
+          resumer.runResume(
+            ctx,
+            d,
+            () => Promise.resolve(undefined),
+            (thread) => {
+              sent.push(thread);
+              return Promise.resolve(thread === 't-r2' ? { ok: false, detail: 'busy' } : { ok: true, detail: '' });
+            },
+          ),
+        ),
+      ],
+      connection(socket),
+    );
+    open.push(worker);
+    expect(await resumer.nudgeAll(ctx, queue)).toEqual({
+      continued: 2,
+      refused: [{ run: 'r2', title: 'Chat r2', why: 'busy' }],
+    });
+    expect(sent.toSorted()).toEqual(['t-r1', 't-r2', 't-r3']);
+    await worker.close();
+  });
 });

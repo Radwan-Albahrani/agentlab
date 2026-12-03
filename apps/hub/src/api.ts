@@ -214,6 +214,17 @@ export const POST: readonly Route[] = [
   route('POST', `/api/agents/${AGENT}/nudges/now`, OWN(), (v, m, b) =>
     agentPost(() => v.hub.agents.post(m[0] ?? '', 'nudgeNow', { run: str(b['run']) }), 'Said continue.'),
   ),
+  route('POST', `/api/agents/${AGENT}/nudges/all`, OWN(), async (v, m) => {
+    const { continued, refused } = await v.hub.agents.post(m[0] ?? '', 'nudgeAll', {});
+    if (!continued && !refused.length) throw new Refusal('Nothing is waiting to be nudged.');
+    const said = `Said continue to ${continued} chat${continued === 1 ? '' : 's'}.`;
+    if (!refused.length) return said;
+    const [first] = refused;
+    const more = refused.length > 1 ? `, and ${refused.length - 1} more` : '';
+    const why = first ? `"${first.title || 'Untitled chat'}": ${first.why}${more}` : '';
+    if (!continued) throw new Refusal(`None continued (${why}).`);
+    return `${said} ${refused.length} didn't (${why}).`;
+  }),
   route('POST', `/api/agents/${AGENT}/devices/revoke`, OWN(['agent.pairing']), (v, m, b) =>
     agentPost(() => v.hub.agents.post(m[0] ?? '', 'revokeDevice', { id: str(b['id']) }), 'Signed out.'),
   ),

@@ -187,6 +187,7 @@ describe('screens and routes', () => {
       ['POST', '/api/agents/sara/accounts/env/set'],
       ['POST', '/api/agents/sara/onboarding/finish'],
       ['POST', '/api/agents/sara/nudges/now'],
+      ['POST', '/api/agents/sara/nudges/all'],
       ['POST', '/api/agents/sara/jobs/retry'],
       ['GET', `/api/companions/${OTHER}/cases`],
       ['GET', `/api/companions/${OTHER}/tasks/t1`],
