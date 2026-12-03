@@ -1,7 +1,16 @@
 // The shell's screens: the menu, Home, the live board, the activity feed, search, the agents and an agent's page.
 // Hidden or out-of-scope things are left out here, never sent to the browser.
 import { createHash } from 'node:crypto';
-import { ACCOUNTS, agents as agentsOf, companions, displayName, links, owner, poolMb } from '../cluster.ts';
+import {
+  ACCOUNTS,
+  agents as agentsOf,
+  companions,
+  displayName,
+  isHostAgent,
+  links,
+  owner,
+  poolMb,
+} from '../cluster.ts';
 import { as, mine, mineCompanion, shown, shownCompanion, type Ctx } from '../ctx.ts';
 import {
   AGENT_STACK,
@@ -50,16 +59,21 @@ export async function nav(v: View): Promise<Json> {
   const comps = shownCompanions(v);
   const [sums, docket] = await Promise.all([v.hub.agents.summaries(profiles), docketNeeds(v)]);
   const states = agentStates(snapshot, sums);
-  const agents = profiles.map((p) => ({
-    name: p,
-    up: items.some((r) => r.stack === `${AGENT_STACK}${p}` && healthy(r)),
-    state: states.get(p),
-    companions: comps
-      .filter((c) => c.profile === p)
-      .map((c) => ({ name: c.name, display: c.display, live: c.state === 'live', waiting: waiting(v.ctx, c) })),
-    // the viewer's own agent (an admin sees others' too, without their insides)
-    mine: mine(v.ctx, p),
-  }));
+  const agents = profiles.map((p) => {
+    const host = isHostAgent(v.ctx.cluster, p);
+    const entry: Json = {
+      name: p,
+      up: host ? states.get(p) === 'online' : items.some((r) => r.stack === `${AGENT_STACK}${p}` && healthy(r)),
+      state: states.get(p),
+      companions: comps
+        .filter((c) => c.profile === p)
+        .map((c) => ({ name: c.name, display: c.display, live: c.state === 'live', waiting: waiting(v.ctx, c) })),
+      // the viewer's own agent (an admin sees others' too, without their insides)
+      mine: mine(v.ctx, p),
+    };
+    if (host) entry['host'] = true; // root on the machine, above the people's agents
+    return entry;
+  });
   const [disk] = myDisk(v, snapshot.usage);
   const system: Json[] = [];
   for (const [key, path, label] of SYSTEM) {
@@ -88,9 +102,10 @@ export async function nav(v: View): Promise<Json> {
   };
 }
 
+// The agents' shared memory in use: the host agent's memory is the machine's, not the pool's.
 function memory(sums: Map<string, Summary | null>, v: View): Json {
   let used = 0;
-  for (const s of sums.values()) used += s?.resources.usedMB ?? 0;
+  for (const [n, s] of sums) if (!isHostAgent(v.ctx.cluster, n)) used += s?.resources.usedMB ?? 0;
   return { usedMB: used, poolMB: poolMb(v.ctx.cluster) };
 }
 
@@ -304,7 +319,8 @@ export async function changes(v: View): Promise<Record<string, string>> {
 
 // `comps`: the viewer's companions; the card lists this agent's.
 export function agentCard(v: View, n: string, s: Summary | null, comps: Companion[]): Json {
-  if (!s) return { name: n, online: false };
+  const host = isHostAgent(v.ctx.cluster, n);
+  if (!s) return host ? { name: n, online: false, host } : { name: n, online: false };
   const l = links(v.ctx.cluster, n, v.ctx.host);
   const r = s.resources;
   const card: Json = {
@@ -314,7 +330,10 @@ export function agentCard(v: View, n: string, s: Summary | null, comps: Companio
     onboarded: s.onboarded,
     accounts: Object.entries(ACCOUNTS).map(([key, label]) => ({ key, label, ...s.accounts[key] })),
     connectors: Object.entries(s.connectors).map(([key, c]) => ({ key, ...c })),
-    links: { chat: chatLink(v, n), terminal: l.terminal, files: l.files, browser: s.browserUp ? l.browser : null },
+    // the host agent is reached by its T3 alone: no terminal, files or browser view behind the gate
+    links: host
+      ? { chat: chatLink(v, n) }
+      : { chat: chatLink(v, n), terminal: l.terminal, files: l.files, browser: s.browserUp ? l.browser : null },
     companions: comps
       .filter((c) => c.profile === n)
       .map((c) => ({
@@ -325,6 +344,7 @@ export function agentCard(v: View, n: string, s: Summary | null, comps: Companio
         live: c.state === 'live',
       })),
   };
+  if (host) card['host'] = true;
   if (shown(v.ctx, 'agent.resources') && r.usedMB !== null) {
     card['resources'] = {
       usedMB: r.usedMB,
@@ -349,6 +369,7 @@ export async function agents(v: View): Promise<Json> {
 export async function agent(v: View, prof: string): Promise<Json> {
   const [s, snapshot] = await Promise.all([v.hub.agents.summary(prof), v.hub.host.snapshot()]);
   const comps = shownCompanions(v, prof);
+  const host = isHostAgent(v.ctx.cluster, prof);
   const states = agentStates(snapshot, new Map([[prof, s]]));
   const groups = byStack(v.ctx.cluster, snapshot.containers.items);
   const sids = [...groups.keys()]
@@ -358,7 +379,7 @@ export async function agent(v: View, prof: string): Promise<Json> {
     );
   const out: Json = {
     agent: { ...agentCard(v, prof, s, comps), state: states.get(prof) },
-    up: sids.length > 0 && sids.every((sid) => (groups.get(sid) ?? []).every(healthy)),
+    up: host ? s !== null : sids.length > 0 && sids.every((sid) => (groups.get(sid) ?? []).every(healthy)),
     companions: comps.map((c) => ({
       name: c.name,
       display: c.display,
@@ -370,12 +391,14 @@ export async function agent(v: View, prof: string): Promise<Json> {
       waiting: waiting(v.ctx, c),
     })),
   };
-  if (shown(v.ctx, 'agent.containers')) {
+  // the host agent has no container stack and no person's disk: its owner's disk is their container agent's
+  if (shown(v.ctx, 'agent.containers') && !host) {
     out['containers'] = sids.map((sid) => withState(stackRow(v.ctx.cluster, sid, groups.get(sid) ?? []), states));
   }
   const people = new Map(Object.entries(snapshot.usage?.people ?? {}).map(([k, d]) => [k.toLowerCase(), d]));
-  out['disk'] = v.ctx.cluster.storage.mode === 'per-person' ? (people.get(owner(v.ctx.cluster, prof)) ?? null) : null;
-  out['convert'] = converts(v, snapshot.usage, prof)[0] ?? null;
+  const perPerson = v.ctx.cluster.storage.mode === 'per-person' && !host;
+  out['disk'] = perPerson ? (people.get(owner(v.ctx.cluster, prof)) ?? null) : null;
+  out['convert'] = host ? null : (converts(v, snapshot.usage, prof)[0] ?? null);
   out['owner'] = agentsOf(v.ctx.cluster).get(prof)?.owner ?? '';
   out['mine'] = mine(v.ctx, prof); // as the routes' own.{0} gate decides it
   return out;

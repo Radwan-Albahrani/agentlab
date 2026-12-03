@@ -3,7 +3,7 @@ import type { ClusterJson } from '@agentlab/cluster';
 import type { Usage } from '@agentlab/contracts/host';
 import type { JobView } from '@agentlab/contracts/jobs';
 import type { DecisionRow } from '@agentlab/companion-store';
-import { owners } from './cluster.ts';
+import { isHostAgent, owners } from './cluster.ts';
 import { mineCompanion, shown, type Ctx } from './ctx.ts';
 import { healthy, stackLabel, uptime } from './domains.ts';
 import { epoch, link, now, post, type Button } from './shapes.ts';
@@ -301,20 +301,21 @@ function* containers(c: ClusterJson, snapshot: Snapshot): Generator<Need> {
   }
 }
 
-function* accountNeeds(summaries: Map<string, Summary | null>): Generator<Need> {
+function* accountNeeds(c: ClusterJson, summaries: Map<string, Summary | null>): Generator<Need> {
   for (const [name, s] of summaries) {
     if (!s) continue;
     const a = s.accounts;
+    const who = isHostAgent(c, name) ? 'The host agent' : name;
     const open = [link('Open', `/agents/${name}/accounts`, 'arrow')];
     if (!(a['claude']?.signedIn || a['codex']?.signedIn)) {
       const why = 'Sign in to Claude or Codex; the agent cannot work without one.';
-      yield item(`profile.${name}`, 'warn', 'key', `${name} has no AI account`, why, open);
+      yield item(`profile.${name}`, 'warn', 'key', `${who} has no AI account`, why, open);
     } else if (!a['github']?.signedIn) {
       yield item(
         `profile.${name}`,
         'info',
         'github',
-        `${name} is not signed in to GitHub`,
+        `${who} is not signed in to GitHub`,
         'It cannot open pull requests until you do.',
         open,
       );
@@ -441,7 +442,7 @@ export function needs(ctx: Ctx, s: NeedSources): NeedItem[] {
     ...watcher(s.snapshot),
     ...secretNeeds(s.snapshot),
     ...containers(ctx.cluster, s.snapshot),
-    ...accountNeeds(s.summaries),
+    ...accountNeeds(ctx.cluster, s.summaries),
     ...t3Updates(s.summaries),
     ...docketNeeds(s.docket),
     ...failedJobs(s.failed, s.comps),

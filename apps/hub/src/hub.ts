@@ -4,7 +4,7 @@ import { logger, type Logger } from '@agentlab/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accountsUrl, agentDir } from './cluster.ts';
+import { accountsUrl, agentDir, withHostAgent } from './cluster.ts';
 import { displayFile } from './display.ts';
 import type { Env } from './env.ts';
 import { Bark } from './notify/bark.ts';
@@ -56,7 +56,16 @@ export function makeHub(env: Env, parts: Parts): Hub {
   const file = new ClusterFile(env.config, (why) => {
     log.error(why);
   });
-  const cluster = (): ClusterJson => file.get();
+  const read = new WeakMap<ClusterJson, ClusterJson>(); // each version read -> it with the host agent
+  const cluster = (): ClusterJson => {
+    const c = file.get();
+    let out = read.get(c);
+    if (!out) {
+      out = withHostAgent(c, rawCluster(env.config));
+      read.set(c, out);
+    }
+    return out;
+  };
   const phones = new PhoneSettings(env.data);
   const secrets = new Secrets(
     env.secrets,
@@ -85,6 +94,14 @@ export function makeHub(env: Env, parts: Parts): Hub {
     build: buildId(env.static),
     watcher: null,
   };
+}
+
+function rawCluster(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return undefined;
+  }
 }
 
 // The web app's build, from the meta tag its build writes into index.html: an open page that sees another one on

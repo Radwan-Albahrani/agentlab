@@ -12,6 +12,46 @@ export function agents(c: ClusterJson): Map<string, Agent> {
   return new Map(c.agents.filter((a) => a.id).map((a) => [a.id, a]));
 }
 
+const HOST_AGENTS = new WeakMap<ClusterJson, string>(); // a cluster read with a host agent -> its id
+
+// The cluster with cluster.json's host_agent (on the host, the first admin's, so only admins see it) listed as one of
+// the agents; `raw` is cluster.json as written (the shared schema keeps only the container agents).
+export function withHostAgent(c: ClusterJson, raw: unknown): ClusterJson {
+  const host = raw && typeof raw === 'object' ? (raw as Record<string, unknown>)['host_agent'] : undefined;
+  if (!host || typeof host !== 'object') return c;
+  const h = host as Record<string, unknown>;
+  const id = typeof h['id'] === 'string' ? h['id'] : '';
+  if (!id || c.agents.some((a) => a.id === id)) return c;
+  const publish: Record<string, number> = {};
+  const given = h['publish'];
+  if (given && typeof given === 'object') {
+    for (const [tool, port] of Object.entries(given)) if (Number.isInteger(port)) publish[tool] = port as number;
+  }
+  const listed: Agent = {
+    id,
+    owner: typeof h['owner'] === 'string' ? h['owner'] : '',
+    memory: '',
+    cpus: 0,
+    upstream: typeof h['upstream'] === 'string' ? h['upstream'] : '',
+    hostname: '',
+    image: '',
+    publish,
+    path: '',
+    storage_unit: '',
+    subnet: '',
+    pair_host: '',
+    color: '',
+  };
+  const out = { ...c, agents: [...c.agents, listed] };
+  HOST_AGENTS.set(out, id);
+  return out;
+}
+
+// The host agent runs on the host, not in a container stack, so it has no containers to be up.
+export function isHostAgent(c: ClusterJson, agentId: string): boolean {
+  return HOST_AGENTS.get(c) === agentId;
+}
+
 export function ids(c: ClusterJson): string[] {
   return c.agents.filter((a) => a.id).map((a) => a.id);
 }
