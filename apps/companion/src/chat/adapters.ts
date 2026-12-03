@@ -12,4 +12,5 @@ export const TRANSPORTS: Record<ChatApp, () => Promise<Transport>> = {
   },
   telegram: async () => new (await import('./telegram.ts')).TelegramTransport(),
   whatsapp: async () => new (await import('./whatsapp.ts')).WhatsappTransport(),
+  discord: async () => new (await import('./discord.ts')).DiscordTransport(),
 };
