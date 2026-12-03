@@ -94,6 +94,7 @@ export function testEnv(root: string, more: Record<string, string> = {}): Env {
     NOTIFY_T3: join(root, 'agents', '{id}', 'home', '.t3', 'userdata'),
     AGENTS_DIR: join(root, 'agents'),
     HUB_ALLOW_NONE: '1',
+    BARK_URL: 'http://bark',
     ...more,
   });
 }
@@ -173,6 +174,16 @@ export function post(
   headers: Record<string, string> = {},
 ): Promise<Answer> {
   return ask(t, 'POST', path, body, headers);
+}
+
+// Why the promise was refused; it throws when it was not.
+export async function refusal(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  throw new Error('it was not refused');
 }
 
 // Changes cluster.json (the hub re-reads it when it changes).

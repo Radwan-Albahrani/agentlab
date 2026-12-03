@@ -17,7 +17,8 @@ export const DAY = 86400;
 export const LEDGER_SHOWN = 40; // the newest tasks the companion page carries whole (open ones always)
 const OPEN = new Set(['working', 'waiting', 'paused']);
 const BUSY = new Set(['queued', 'working', 'waiting', 'paused']); // paused: a usage limit T3 resumes from on its own
-export type Outcome = 'blocking' | 'findings' | 'clean' | 'reviewing' | 'failed' | 'unreviewed' | 'draft';
+export const OUTCOMES = ['blocking', 'findings', 'clean', 'reviewing', 'failed', 'unreviewed', 'draft'] as const;
+export type Outcome = (typeof OUTCOMES)[number];
 const CASE_ITEM = [
   'seq',
   'kind',

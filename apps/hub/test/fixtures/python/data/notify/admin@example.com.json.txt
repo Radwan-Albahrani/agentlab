@@ -1,0 +1,9 @@
+{
+ "device_key": "ExampleDeviceKey",
+ "sound": "multiwayinvitation",
+ "muted": false,
+ "min_minutes": 5,
+ "encrypt": true,
+ "enc_key": "AbCdEfGh12345678",
+ "enc_iv": "IjKlMnOp87654321"
+}

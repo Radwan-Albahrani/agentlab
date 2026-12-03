@@ -1,10 +1,10 @@
 // Databases for the hub's tests and throwaway instance, made as their owners make them: a companion.db with the Python
 // companion's schema, and T3's statev2.sqlite with T3's own DDL and the chats a test describes.
 import { Database } from 'bun:sqlite';
-import { COMPANION_MIGRATIONS } from '@agentlab/companion-store';
-import { Project, Request, Run, Thread } from '@agentlab/t3db';
+import { COMPANION_MIGRATIONS, items, tasks, thread } from '@agentlab/companion-store';
+import { Message, Project, Request, Run, Thread, TurnItem } from '@agentlab/t3db';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 // An open database and its Drizzle handle; close() when done.
@@ -26,6 +26,73 @@ export function emptyCompanionDb(path: string): Opened {
       client.close();
     },
   };
+}
+
+// `n` done tasks newer than `now` in a companion.db, each with ten ledger items and ten thread lines of a long
+// message; their ids, newest first.
+export function addBusyTasks(path: string, n: number, now: number, iso: (at: number) => string): string[] {
+  const said = 'A long message about the release, the incident and what comes next. '.repeat(6);
+  const ids = Array.from({ length: n }, (_, i) => `C0BUSY:${i}.5`);
+  const client = new Database(path);
+  const db = drizzle({ client });
+  try {
+    db.transaction((tx) => {
+      ids.forEach((id, i) => {
+        tx.insert(tasks)
+          .values({
+            id,
+            title: id,
+            kind: 'task',
+            status: 'done',
+            party: 'owner',
+            phase: 'answered',
+            updated: now,
+            started: iso(now + 1000 - i),
+          })
+          .run();
+        for (let s = 1; s <= 10; s++) {
+          tx.insert(items)
+            .values({
+              id: `${id}#${s}`,
+              task: id,
+              seq: s,
+              kind: 'in',
+              state: 'received',
+              at: now + s,
+              data: { text: said },
+            })
+            .run();
+        }
+        for (let s = 0; s < 10; s++) {
+          tx.insert(thread)
+            .values({ id: `${id}|${s}`, task: id, at: now + s, data: { text: said } as never })
+            .run();
+        }
+      });
+    });
+  } finally {
+    client.close();
+  }
+  return ids;
+}
+
+// Every row a query answers, as arrays of values, read-only: what a test reads back from a database the hub wrote.
+export function rowsOf(path: string, query: string): unknown[][] {
+  const client = new Database(path, { readonly: true });
+  try {
+    return client.query(query).values();
+  } finally {
+    client.close();
+  }
+}
+
+// A companion.db from a bot older than the hub's tables: one task, in a table with five of its columns.
+export function olderCompanionDb(path: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const client = new Database(path, { create: true });
+  client.run('create table tasks (id text primary key, title text, status text, started text, updated real)');
+  client.run("insert into tasks (id, title, status, started) values ('t1', 'An old task', 'done', '2026-01-01')");
+  client.close();
 }
 
 // T3's own DDL for the tables the hub reads (more columns than it uses), as T3 makes them.
@@ -53,6 +120,33 @@ export function emptyT3(path: string): Opened {
       client.close();
     },
   };
+}
+
+// Rows of T3's tables as a test describes them, any of each.
+export interface T3Rows {
+  projects?: (typeof Project.$inferInsert)[];
+  threads?: (typeof Thread.$inferInsert)[];
+  runs?: (typeof Run.$inferInsert)[];
+  messages?: (typeof Message.$inferInsert)[];
+  requests?: (typeof Request.$inferInsert)[];
+  turnItems?: (typeof TurnItem.$inferInsert)[];
+}
+
+// Adds rows to the agent's T3 database, made with T3's DDL when it isn't there yet.
+export function addT3(path: string, rows: T3Rows): void {
+  if (!existsSync(path)) emptyT3(path).close();
+  const client = new Database(path);
+  const db = drizzle({ client });
+  try {
+    for (const r of rows.projects ?? []) db.insert(Project).values(r).run();
+    for (const r of rows.threads ?? []) db.insert(Thread).values(r).run();
+    for (const r of rows.runs ?? []) db.insert(Run).values(r).run();
+    for (const r of rows.messages ?? []) db.insert(Message).values(r).run();
+    for (const r of rows.requests ?? []) db.insert(Request).values(r).run();
+    for (const r of rows.turnItems ?? []) db.insert(TurnItem).values(r).run();
+  } finally {
+    client.close();
+  }
 }
 
 // One chat: its row's payload as T3 writes it (who started it, its lead when a subagent), its runs (status, requested

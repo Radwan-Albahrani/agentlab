@@ -1,0 +1,10 @@
+[
+ {
+  "endpoint": "https://web.push.apple.com/QExample",
+  "keys": {
+   "p256dh": "BExamplePublicKeyOfTheBrowserExamplePublicKeyOfTheBrowserExamplePublicKeyOfTheBrowser0",
+   "auth": "ExampleAuthSecret0"
+  },
+  "at": 1764720000.75
+ }
+]

@@ -1,0 +1,5 @@
+{
+  "user": { "creationSource": "user" },
+  "mcp": { "creationSource": "mcp" },
+  "subagent": { "creationSource": "mcp", "lineage": { "relationshipToParent": "subagent", "parentThreadId": "x" } }
+}

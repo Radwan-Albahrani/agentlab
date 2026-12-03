@@ -1,0 +1,6 @@
+{
+ "presenting": true,
+ "items": {
+  "page.secrets": "hide"
+ }
+}

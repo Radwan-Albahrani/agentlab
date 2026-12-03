@@ -1,6 +1,7 @@
 // The hub's upstreams for tests (hub/tests/fake_agent.py ported, plus the host API and the Docket service that replace
 // the watcher's files and the agents' Docket): each served from its contract with Fastify, reached through one fetch
-// the hub is given. URLs: http://agents/<id>/..., http://host/..., http://docket/... (anything else is unreachable).
+// the hub is given. URLs: http://agents/<id>/..., http://host/..., http://docket/..., http://bark/... (anything else
+// is unreachable).
 import { serve, useContracts } from '@agentlab/contracts/fastify';
 import { accounts, type Flow, type Nudge, type Page, type Summary } from '@agentlab/contracts/accounts';
 import { docket } from '@agentlab/contracts/docket';
@@ -79,8 +80,13 @@ export class Upstream {
   };
   pairBodies: Record<string, unknown>[] = [];
   acts: { agent: string; path: string; body: unknown }[] = []; // every change asked of an agent
-  down = new Set<string>(); // agents (or 'host', 'docket') that don't answer
+  down = new Set<string>(); // agents (or 'host-api', 'docket') that don't answer
   agentJobs: Record<string, JobView[]> = {};
+  forced: Record<string, { status: number; body: unknown }> = {}; // an agent answering this to everything
+  // the Bark server: the device keys it gave out, every push it was sent, and what it answers a push
+  barkKeys = new Set<string>();
+  barkPushes: Record<string, unknown>[] = [];
+  barkAnswer: { status: number; body: unknown } = { status: 200, body: { code: 200, message: 'success' } };
   // the host
   usage: Usage = {
     at: NOW,
@@ -230,12 +236,17 @@ export class Upstream {
   private agentApps = new Map<string, FastifyInstance>();
   private hostApp: FastifyInstance | undefined;
   private docketApp: FastifyInstance | undefined;
+  private barkApp: FastifyInstance | undefined;
 
   private agentApp(agent: string): FastifyInstance {
     const made = this.agentApps.get(agent);
     if (made) return made;
     const app = Fastify();
     useContracts(app);
+    app.addHook('onRequest', async (_req, reply) => {
+      const forced = this.forced[agent];
+      if (forced) await reply.code(forced.status).send(forced.body);
+    });
     const did = (path: string, body: unknown): void => {
       this.acts.push({ agent, path, body });
     };
@@ -385,6 +396,24 @@ export class Upstream {
     return app;
   }
 
+  private barkServer(): FastifyInstance {
+    if (this.barkApp) return this.barkApp;
+    const app = Fastify();
+    app.get('/ping', () => ({ code: 200, message: 'pong' }));
+    app.get('/register/:key', (req) => {
+      const { key } = req.params as { key: string };
+      return this.barkKeys.has(key)
+        ? { code: 200, message: 'success' }
+        : { code: 400, message: 'failed to get device' };
+    });
+    app.post('/push', (req, reply) => {
+      this.barkPushes.push(req.body as Record<string, unknown>);
+      return reply.code(this.barkAnswer.status).send(this.barkAnswer.body);
+    });
+    this.barkApp = app;
+    return app;
+  }
+
   private docketService(): FastifyInstance {
     if (this.docketApp) return this.docketApp;
     const app = Fastify();
@@ -416,8 +445,10 @@ export class Upstream {
       app = this.agentApp(agent);
       path = `/${rest.join('/')}${url.search}`;
     } else if (url.host === 'host') {
-      if (this.down.has('host')) throw new TypeError('fetch failed: no such socket');
+      if (this.down.has('host-api')) throw new TypeError('fetch failed: no such socket');
       app = this.host();
+    } else if (url.host === 'bark') {
+      app = this.barkServer();
     } else if (url.host === 'docket') {
       if (this.down.has('docket')) throw new TypeError('fetch failed: connection refused');
       app = this.docketService();
