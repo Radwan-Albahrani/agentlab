@@ -19,12 +19,13 @@ interface OnlyIn {
 const ONLY_IN: OnlyIn[] = [
   {
     pattern: /\bcreateHmac\(/,
-    allowed: ['packages/scope/**'],
+    // GOWA's webhook signature, checked where the webhook arrives (and made by the tests' fake GOWA)
+    allowed: ['packages/scope/**', 'apps/companion/src/chat/whatsapp.ts', 'apps/companion/test/fakes/gowa.ts'],
     why: 'keys and MACs are derived in @agentlab/scope alone',
   },
   {
     pattern: /\brenameSync\(/,
-    allowed: ['packages/files/**'],
+    allowed: ['packages/files/**', 'apps/companion/launcher/**'], // the launcher imports only node:*
     why: 'files are replaced through @agentlab/files (atomic, secrets 0600 from creation)',
   },
   {
