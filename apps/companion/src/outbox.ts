@@ -278,7 +278,12 @@ async function message(task: Task, it: Item): Promise<void> {
   if (to === 'colleague') {
     await cases.deliver(task, it);
   } else if (to === 'owner' || to === 'thread') {
-    const [ch, tts] = to === 'owner' ? cases.ownerPlace(task) : [task.channel, task.thread_ts];
+    let ch = task.channel;
+    let tts: string | null = task.thread_ts;
+    if (to === 'owner') {
+      // the owner's own ask in a group: its thread in their private chat, not the group
+      [ch, tts] = !task.case && !chat.isDm(task.channel) ? await cases.ownerDm(task) : cases.ownerPlace(task);
+    }
     const held = attachments.held(it);
     const text = it.text ?? '';
     const md = text + (held ? `\n:no_entry: Held back: ${held}` : '');

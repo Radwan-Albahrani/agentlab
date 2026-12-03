@@ -176,6 +176,7 @@ export async function offer(task: Task, it: Item): Promise<void> {
   const held = attachments.held(it);
   if (held) md += `\n:no_entry: Held back: ${held}`;
   if (machine.party(task).kind !== 'owner') md += `\n\nAsked by **${chat.name(machine.party(task).user)}**`;
+  await cases.ensureOwnerDm(task);
   const [at, atThread] = notices.place('approval', task);
   const isEdit = Boolean(post.edit);
   const k = keyOf(task);
@@ -267,9 +268,10 @@ export async function send(task: Task, it: Item): Promise<void> {
   let line = `:white_check_mark: ${what} ${sent}${link ? ` · [open](${link})` : ''}`;
   if (post.poll) {
     line += ` · closes ${say(post.poll.closes, 'day')}`;
-    const [dm, dmThread] = inChannel(task)
+    let [dm, dmThread] = inChannel(task)
       ? notices.place('finished', null, task.channel)
       : notices.place('finished', task);
+    if (inChannel(task) && !task.case && dm === chat.dmOwner(task.channel)) [dm, dmThread] = await cases.ownerDm(task);
     await chat.post(dm, dmThread, `Poll in ${dest}`, {
       note: `:bar_chart: ${post.poll.question} · in ${dest}${link ? ` · [open](${link})` : ''}`,
       buttons: [['poll_close', 'Close the poll now', task.poll ?? '', null]],

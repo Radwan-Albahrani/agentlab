@@ -31,10 +31,35 @@ export function of(task: Task): [string, string] | null {
 }
 
 // Where the owner reads about this task: its case's private thread; a colleague's group task without a case
-// (config.FEATURES group_direct): the owner's private chat, for approvals only; else its own thread.
+// (config.FEATURES group_direct): its own thread in the owner's private chat (ownerDm), for approvals only; else the
+// task's own thread.
 export function ownerPlace(task: Task): [string, string | null] {
-  if (!task.case && machine.isColleague(task) && !chat.isDm(task.channel)) return [chat.dmOwner(task.channel), null];
+  if (!task.case && machine.isColleague(task) && !chat.isDm(task.channel)) {
+    return [chat.dmOwner(task.channel), task.owner_dm ?? null]; // ensureOwnerDm opened the thread, where it is needed
+  }
   return of(task) ?? [task.channel, task.thread_ts];
+}
+
+// A group conversation's own thread in the owner's private chat (Telegram: a new topic named after the conversation,
+// not the group), opened on its first note there and reused for that conversation only; the chat itself when the app
+// refuses a thread.
+export async function ownerDm(task: Task): Promise<[string, string | null]> {
+  const dm = chat.dmOwner(task.channel);
+  if (task.owner_dm) return [dm, task.owner_dm];
+  const title = firstSentence(noEmoji(task.title || ''), 120) || `${who(task)}'s conversation`;
+  const where = chat.channelName(task.channel);
+  const link = chat.permalink(task.channel, task.thread_ts);
+  const md = `**${title}**${where ? ` · in ${where}` : ''}${link ? ` · [open](${link})` : ''}`;
+  const [thread] = await chat.startThread(dm, title, title, { md });
+  if (!thread) return [dm, null];
+  task.owner_dm = thread;
+  save();
+  return [dm, thread];
+}
+
+// Open that thread now when the owner's notes about this task belong in one: a colleague's group task without a case.
+export async function ensureOwnerDm(task: Task): Promise<void> {
+  if (!task.case && machine.isColleague(task) && !chat.isDm(task.channel)) await ownerDm(task);
 }
 
 export function who(task: Task): string {

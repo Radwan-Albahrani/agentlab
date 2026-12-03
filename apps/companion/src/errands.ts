@@ -217,6 +217,7 @@ export async function askApproval(task: Task, it: Item, box: string | null = nul
     `:raised_hand: **Approve?** ${action}\n\n${it.details ?? ''}` +
     (it.reply ? `\n\n**Then reply to ${who}:**\n${quote(it.reply)}` : '') +
     (link ? `\n\n[Open ${who}'s thread](${link})` : '');
+  await cases.ensureOwnerDm(task);
   const [ch, tts] = notices.place('approval', task);
   const ts = await card(
     ch,
@@ -471,6 +472,7 @@ export async function askCredential(task: Task, raw: Json): Promise<void> {
     (c.url ? `Sign in: ${c.url}\n` : '') +
     `Username: \`${c.username}\`\nPassword: hidden` +
     (c.note ? `\n_${c.note}_` : '');
+  await cases.ensureOwnerDm(task);
   const [ch, tts] = notices.place('approval', task);
   const ts = await card(ch, tts, `Send ${who} their login?`, md, `Goes to ${who} in a private DM.`, [
     ['cred_send', `Send login to ${who}`, k, 'primary'],
