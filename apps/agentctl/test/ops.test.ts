@@ -110,7 +110,7 @@ describe('Migration (operations)', () => {
     } finally {
       done();
     }
-  });
+  }, 20_000); // the second take may wait its 5 s for the lock
 
   test('reads and dry runs never wait for the lock', async () => {
     for (const argv of [['status'], ['agent', 'list'], ['apply', '--dry-run'], ['storage', 'convert', 'pool']]) {
