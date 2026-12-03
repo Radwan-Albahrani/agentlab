@@ -1,0 +1,13 @@
+# paths (with * wildcards) the update removes, re-modes or rewrites on purpose (each with why)
+# the companion's outbox files and the hub's asks, taken into its queue (verify-companion.sh checks their jobs)
+/opt/homelab/agents/*/workspace/.companion/*/outbox/*/send.json
+/opt/homelab/companions/*/asks/*.json
+# the Python resumer's nudges, now resume jobs (backed up in Accounts' .pre-ts)
+*/.local/state/agent/nudges.json
+# the watcher's queued jobs and pressed buttons, and the agents' old-form requests, taken into the host queue
+/opt/homelab/hub/watch/jobs/queue/*
+/opt/homelab/hub/watch/requests/*
+/opt/homelab/agents/*/home/.agentlab/requests/*
+# each companion's checkout moves to the TypeScript template as a commit in its own git (checks.sh: its old HEAD stays
+# in its history, nothing uncommitted lost)
+/opt/homelab/agents/*/workspace/companions/*

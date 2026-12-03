@@ -1,0 +1,5 @@
+# grep patterns for log lines checks.sh accepts although they look like errors: Slack refusing the fake token (the
+# companion's expected end with fakes, see checks.sh)
+invalid_auth
+WebAPIPlatformError
+slack_webapi_platform_error
