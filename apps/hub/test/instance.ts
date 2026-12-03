@@ -1,0 +1,24 @@
+// A throwaway hub for the browser suite (hub/test.sh instance): the example data (fixtures.ts) in <folder>, the fake
+// upstreams (fake.ts) and an in-memory queue, serving the built web app (HUB_STATIC) on HUB_PORT, sign-in off.
+// Usage: bun apps/hub/test/instance.ts <folder>
+import { logger } from '@agentlab/log';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { makeHub } from '../src/hub.ts';
+import { buildServer } from '../src/server.ts';
+import { Upstream } from './fake.ts';
+import { makeFixtures } from './fixtures.ts';
+import { GATE_KEY_TEXT, MemoryBackground, testEnv } from './harness.ts';
+
+const root = process.argv[2];
+if (!root) throw new Error('usage: bun apps/hub/test/instance.ts <folder>');
+makeFixtures(root);
+writeFileSync(join(root, 'gate-session.key'), GATE_KEY_TEXT);
+const env = testEnv(root, {
+  HUB_PORT: process.env['HUB_PORT'] ?? '7189',
+  HUB_STATIC: process.env['HUB_STATIC'] ?? join(import.meta.dir, '..', 'static'),
+});
+const up = new Upstream();
+const hub = makeHub(env, { background: new MemoryBackground(), fetch: up.fetch, log: logger('hub') });
+await buildServer(hub).listen({ host: '127.0.0.1', port: env.port });
+console.log(`throwaway hub on http://127.0.0.1:${env.port}`);

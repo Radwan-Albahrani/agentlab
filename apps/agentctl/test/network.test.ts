@@ -688,6 +688,8 @@ describe('PrivateHttps', () => {
   });
 
   test('doctor reports the HTTPS pieces', async () => {
+    // the edge is never asked for real: where its address goes nowhere (a container), a probe waits out its timeout
+    const redirect = spyOn(cloudflare.probes, 'edgeRedirect').mockResolvedValue([true, '']);
     const cfg = await runSetup();
     let checks = await checksOf(cfg);
     expect(checks['certificate-agents.example.com']?.[1]).toBe(false);
@@ -701,7 +703,7 @@ describe('PrivateHttps', () => {
     expect(checks['certificate-agents.example.com']?.[1]).toBe(false);
     expect(checks['certificate-agents.example.com']?.[4]).toBe('warning');
     expect(checks['https-port']?.[1] && checks['gate-secrets']?.[1]).toBe(true);
-    const redirect = spyOn(cloudflare.probes, 'edgeRedirect').mockResolvedValue([false, 'HTTP 404 without a redirect']);
+    redirect.mockResolvedValue([false, 'HTTP 404 without a redirect']);
     checks = await checksOf(cfg);
     expect(checks['https-redirect-agents.example.com']?.[1]).toBe(false);
     expect(checks['https-redirect-agents.example.com']?.[2]).toContain('404');

@@ -1,5 +1,5 @@
-// The TypeScript workspace's architecture rules (what scripts/archcheck.py checks for the Python parts): who may import
-// whom, and which code lives in one place only. Usage: bun scripts/boundaries.ts [root]
+// The workspace's architecture rules (archcheck's, from the Python parts' days): who may import whom, and which code
+// lives in one place only. Usage: bun scripts/boundaries.ts [root]
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 

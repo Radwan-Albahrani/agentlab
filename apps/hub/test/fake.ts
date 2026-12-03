@@ -361,7 +361,7 @@ export class Upstream {
     serve(app, host.logs, (input) =>
       Promise.resolve({
         text: `2026-11-02T10:00:00Z ${input.container} started\n2026-11-02T10:00:01Z ${input.container} ready\n`,
-        at: NOW,
+        at: Date.now() / 1000, // read now, as the host reads them: the web app waits for lines newer than its ask
       }),
     );
     serve(app, host.manage, (input) => {

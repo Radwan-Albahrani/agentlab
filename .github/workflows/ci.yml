@@ -1,5 +1,5 @@
-# Every part's lint and tests on each pull request and on main. scripts/check.sh runs them in pinned containers, so
-# the runner only needs Docker.
+# Every check on each pull request and on main. scripts/check.sh runs them in pinned containers, so the runner only
+# needs Docker.
 name: CI
 
 on:
@@ -22,21 +22,46 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [lint, cli, host, gate, companion, image, shell, hub]
+        part: [types, shell, hub]
     steps:
       - uses: actions/checkout@v7.0.1
       - run: scripts/check.sh ${{ matrix.part }}
 
+  # every app and package of the workspace, and the scripts, each tested in a job of its own
+  folders:
+    runs-on: ubuntu-24.04
+    outputs:
+      tests: ${{ steps.list.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: list
+        run: echo "tests=$(ls -d apps/*/ packages/*/ scripts/ | sed 's|/$||' | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+
+  tests:
+    name: tests (${{ matrix.folder }})
+    needs: folders
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        folder: ${{ fromJSON(needs.folders.outputs.tests) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: scripts/check.sh tests
+        env:
+          TESTS: ${{ matrix.folder }}
+
   # The hub built as its image and clicked through in a browser (Playwright) over the example data.
-  e2e:
-    name: hub e2e
+  browser:
+    name: hub browser
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: hub/test.sh all
+      - run: hub/test.sh browser
 
-  # Base image bumps (Dependabot's docker updates) only show their breakage when the images are built.
+  # Base image bumps only show their breakage when the images are built (from the repo root, as agentctl builds them).
   images:
     name: build (${{ matrix.image }})
     runs-on: ubuntu-24.04
@@ -44,7 +69,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [image, gate, hub, companion]
+        image: [image, apps/gate, apps/hub, apps/docket, apps/companion]
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: docker build -t agentlab/${{ matrix.image }}:ci ${{ matrix.image }}
+      - name: build
+        run: |
+          bun="oven/bun:$(cat .bun-version)"
+          case "${{ matrix.image }}" in
+            image)  # the agent image takes the Valkey built from host/valkey, as agentctl builds it
+              valkey=$(sed -n "s/^export const VALKEY_IMAGE = 'valkey\/valkey:\([0-9.]*\).*/\1/p" packages/queue/src/server.ts)
+              docker build -q -t "agentlab/valkey:$valkey" --build-arg "VALKEY_VERSION=$valkey" host/valkey
+              docker build -t agentlab/agent:ci --build-arg "VALKEY_IMAGE=agentlab/valkey:$valkey" -f image/Dockerfile . ;;
+            apps/companion)  # from the companion template as a release builds it (dist/companion-template)
+              docker run --rm -v "$PWD:/repo" -w /repo "$bun" sh -c \
+                'bun install --frozen-lockfile --silent && bun apps/agentctl/src/prebuild.ts'
+              docker build -t agentlab/companion:ci -f apps/companion/Dockerfile . ;;
+            *)
+              docker build -t "agentlab/${{ matrix.image }}:ci" -f "${{ matrix.image }}/Dockerfile" . ;;
+          esac

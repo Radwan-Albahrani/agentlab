@@ -7,12 +7,6 @@ updates:
     commit-message: { prefix: ci }
     groups: { actions: { patterns: ["*"] } }
 
-  - package-ecosystem: pip
-    directories: [/, /gate, /companion, /hub]  # / is requirements-dev.txt: the checks' tools
-    schedule: { interval: weekly }
-    commit-message: { prefix: "chore(deps)" }
-    groups: { python: { patterns: ["*"] } }
-
   - package-ecosystem: bun
     directory: /hub/web
     schedule: { interval: weekly }
@@ -22,7 +16,7 @@ updates:
     groups: { web: { patterns: ["*"], update-types: [minor, patch] } }
 
   - package-ecosystem: docker
-    directories: [/image, /gate, /hub, /companion]
+    directories: [/image, /apps/gate, /apps/hub, /apps/docket, /apps/companion, /host/valkey]
     schedule: { interval: weekly }
     commit-message: { prefix: "chore(deps)" }
     groups: { images: { patterns: ["*"] } }
