@@ -1,0 +1,6 @@
+[
+  { "createdBy": "agent", "creationSource": "mcp", "text": "find his logs" },
+  { "createdBy": "user", "creationSource": "mobile", "text": "Why the PR title change" },
+  { "createdBy": "agent", "creationSource": "server", "text": "Update on pull request #6832" },
+  { "createdBy": "agent", "creationSource": "mcp", "text": "Meanwhile in the Slack thread: deploy" }
+]

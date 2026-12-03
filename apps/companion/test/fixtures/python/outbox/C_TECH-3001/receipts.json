@@ -1,0 +1,12 @@
+[
+  {
+    "id": "1",
+    "type": "message",
+    "to": "thread",
+    "state": "received",
+    "meaning": "received",
+    "note": "",
+    "text": "First, recorded",
+    "files": []
+  }
+]
