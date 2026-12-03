@@ -57,7 +57,9 @@ export function useProfiles(fn: (() => Map<string, Profile>) | null): void {
 }
 
 // The route for a new chat; never throws for a known purpose and never lands outside a work project.
-export function route(purpose: Purpose, ask = '', context = '', channel = '', repo = ''): Route {
+// byName (config.FEATURES route_by_name): only a name in the ask or its channel moves it off the default project; no
+// guesses from words the thread or other chats share.
+export function route(purpose: Purpose, ask = '', context = '', channel = '', repo = '', byName = false): Route {
   let profiles = new Map<string, Profile>();
   let failed = '';
   try {
@@ -72,7 +74,7 @@ export function route(purpose: Purpose, ask = '', context = '', channel = '', re
   }
   if (PURPOSES[purpose].includes('named') && profiles.size) {
     const found = scored(profiles, ask, context, channel);
-    if (found) return found;
+    if (found && !(byName && found.by !== 'named' && found.by !== 'channel')) return found;
   }
   return made(home, 'default', failed ? `T3 unreadable (${failed})` : 'nothing named a project');
 }
