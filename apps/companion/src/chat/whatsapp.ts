@@ -1686,6 +1686,14 @@ export class WhatsappTransport implements Transport {
 
   // A reaction (Slack shortcode name) on a message of the self chat, and 👀 on a call anywhere else (it read it, never
   // taken back); nothing else outside the self chat.
+  // The turn this message started is over: the 👀 comes off.
+  async reactDone(channel: string, ts: string): Promise<void> {
+    await this.react(channel, ts, 'eyes', true);
+  }
+
+  // Only an app that shows a thinking line as a status of its own needs to know which task shows it.
+  watchLines(): void {}
+
   async react(channel: string, ts: string, emoji: string, remove = false): Promise<void> {
     const e = this.entry(channel, ts);
     const sign = EMOJI[emoji.replace(/^:+|:+$/g, '')] ?? '';

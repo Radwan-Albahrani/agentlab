@@ -601,6 +601,14 @@ export class SlackTransport implements Transport {
     return this.post(channel, thread, mrkdwn(line.replace(/:[a-z_]+:\s*/g, '')), { note: line });
   }
 
+  // The turn this message started is over: the 👀 comes off.
+  async reactDone(channel: string, ts: string): Promise<void> {
+    await this.react(channel, ts, 'eyes', true);
+  }
+
+  // Only an app that shows a thinking line as a status of its own needs to know which task shows it.
+  watchLines(): void {}
+
   async react(channel: string, ts: string, emoji: string, remove = false): Promise<void> {
     try {
       if (remove) await this.client.reactions.remove({ channel, timestamp: ts, name: emoji });

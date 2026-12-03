@@ -157,6 +157,20 @@ interface Entry {
   keep?: boolean;
 }
 type Route = Json & { chat_id: number | string };
+
+// A thinking line shown as Telegram's own status (a draft in a private chat, "typing…" in a group), not as a message.
+const LIVE = 'live:'; // the ts of such a line
+const THINKING = ':seedling:'; // what a thinking step starts with
+const TYPING_EVERY = 4; // seconds: a chat action lasts 5
+const DRAFT_EVERY = 20; // seconds: a draft lasts 30
+interface Live {
+  route: Route;
+  thread: string | null;
+  dm: boolean;
+  draftId: number;
+  text: string;
+  sent: number;
+}
 type Job = () => Promise<void>;
 
 function rec(v: unknown): Json {
@@ -298,6 +312,10 @@ export class TelegramTransport implements Transport {
   private wake: (() => void) | null = null;
   private abort = new AbortController();
   private failedWhy = ''; // why the last send failed, for lastError()
+  readonly live = new Map<string, Live>(); // live ts -> the status being shown
+  private liveIds = (Math.floor(Date.now() / 1000) % 1_000_000) * 1000;
+  private liveLoop: ReturnType<typeof setInterval> | null = null;
+  private lineOf: (ts: string) => { thread: string | null } | null = () => null; // a task still showing this line
 
   constructor(opts: TelegramOptions = {}) {
     this.caller = opts.call ?? null;
@@ -330,6 +348,7 @@ export class TelegramTransport implements Transport {
     this.loaded = false;
     this.stopped = false;
     this.failedWhy = '';
+    this.live.clear();
   }
 
   // --- Bot API ------------------------------------------------------------------------------------------------------
@@ -768,6 +787,8 @@ export class TelegramTransport implements Transport {
     await this.ensureMe();
     this.stopped = false;
     this.abort = new AbortController();
+    this.liveLoop ??= setInterval(() => void this.liveTick(), 1000);
+    this.liveLoop.unref();
     let wait = 1;
     while (this.running()) {
       try {
@@ -845,6 +866,8 @@ export class TelegramTransport implements Transport {
 
   close(): Promise<void> {
     this.stopped = true;
+    if (this.liveLoop) clearInterval(this.liveLoop);
+    this.liveLoop = null;
     this.abort.abort();
     this.wake?.();
     for (const t of this.timers) clearTimeout(t);
@@ -1805,6 +1828,7 @@ export class TelegramTransport implements Transport {
     opts: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'> = {},
   ): Promise<boolean> {
     this.failedWhy = '';
+    if (this.isLive(ts)) return this.liveUpdate(channel, ts, opts.note || text);
     try {
       let md = opts.md;
       if (!(md || opts.note) && MENTION_LINK.test(text)) md = text;
@@ -1823,11 +1847,98 @@ export class TelegramTransport implements Transport {
   }
 
   async endLine(channel: string, ts: string, text: string, note: string): Promise<void> {
+    if (this.isLive(ts)) {
+      this.live.delete(ts); // a sent message ends a draft or typing status on its own
+      return;
+    }
     await this.update(channel, ts, text, { note });
   }
 
+  // --- a thinking line as the app's own status -------------------------------------------------------------------------
+
+  isLive(ts: string | null | undefined): boolean {
+    return String(ts ?? '').startsWith(LIVE);
+  }
+
+  // The task (if any) that still shows a status line, by its ts: wired once by the companion (wiring.ts).
+  watchLines(showing: (ts: string) => { thread: string | null } | null): void {
+    this.lineOf = showing;
+  }
+
+  // The step to show: '' for a bare "thinking…" (Telegram shows its own Thinking… placeholder).
+  private liveText(line: string): string {
+    const text = line.replace(/:[a-z0-9_+-]+:\s*/g, '').trim();
+    return text.replace(/[.…]+$/, '').toLowerCase() === 'thinking' ? '' : text;
+  }
+
+  private async liveSend(entry: Live, at = now()): Promise<void> {
+    const where = 'message_thread_id' in entry.route ? { message_thread_id: entry.route['message_thread_id'] } : {};
+    try {
+      if (entry.dm) {
+        await this.call('sendMessageDraft', {
+          chat_id: entry.route.chat_id,
+          draft_id: entry.draftId,
+          text: entry.text,
+          ...where,
+        });
+      } else {
+        await this.call('sendChatAction', { chat_id: entry.route.chat_id, action: 'typing', ...where });
+      }
+    } catch (error) {
+      log.warn('telegram: status not shown:', this.scrub(error));
+    }
+    entry.sent = at;
+  }
+
+  private async liveStart(channel: string, thread: string | null, line: string, ts?: string): Promise<string> {
+    const id = ts ?? `${LIVE}${++this.liveIds}`;
+    const n = id.slice(LIVE.length);
+    const entry: Live = {
+      route: this.route(channel, thread),
+      thread,
+      dm: this.isDm(channel),
+      draftId: /^\d+$/.test(n) ? Number(n) : ++this.liveIds,
+      text: this.liveText(line),
+      sent: 0,
+    };
+    this.live.set(id, entry);
+    await this.liveSend(entry);
+    return id;
+  }
+
+  private async liveUpdate(channel: string, ts: string, line: string): Promise<boolean> {
+    const entry = this.live.get(ts);
+    if (!entry) {
+      // after a restart, or once a note stopped it: show it again in its task's thread
+      await this.liveStart(channel, this.lineOf(ts)?.thread ?? null, line, ts);
+    } else if (line.startsWith(THINKING)) {
+      entry.text = this.liveText(line);
+      await this.liveSend(entry);
+    } else {
+      // not a thinking step (paused, retrying): said once as a message, and the status stops
+      this.live.delete(ts);
+      await this.post(channel, entry.thread, line.replace(/:[a-z0-9_+-]+:\s*/g, ''), { note: line });
+    }
+    return true;
+  }
+
+  // Keep each status showing while a task still shows it: a line dropped without endLine must not type forever.
+  async liveTick(at = now()): Promise<void> {
+    for (const [ts, entry] of this.live) {
+      if (at - entry.sent < (entry.dm ? DRAFT_EVERY : TYPING_EVERY)) continue;
+      if (this.lineOf(ts)) await this.liveSend(entry, at);
+      else this.live.delete(ts);
+    }
+  }
+
   async noteOnly(channel: string, thread: string | null, line: string): Promise<string | null> {
+    if (line.startsWith(THINKING)) return this.liveStart(channel, thread, line);
     return this.post(channel, thread, line.replace(/:[a-z0-9_+-]+:\s*/g, ''), { note: line });
+  }
+
+  // The turn this message started is over: 👀 becomes 👍 (a bot has one reaction per message).
+  async reactDone(channel: string, ts: string): Promise<void> {
+    await this.react(channel, ts, 'white_check_mark');
   }
 
   async react(channel: string, ts: string, name: string, remove = false): Promise<void> {
@@ -1846,6 +1957,10 @@ export class TelegramTransport implements Transport {
 
   // Delete one of the bot's own messages; false when Telegram refuses it (it allows deleting for 48 hours).
   async delete(channel: string, ts: string): Promise<boolean> {
+    if (this.isLive(ts)) {
+      this.live.delete(ts); // a status is no message
+      return true;
+    }
     try {
       await this.call('deleteMessage', { chat_id: this.chatId(channel), message_id: int(ts) });
       return true;

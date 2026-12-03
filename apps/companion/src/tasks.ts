@@ -1255,7 +1255,8 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
     if (!quiet(task)) await reply(task, final || '_(no reply)_', foot);
   }
   for (const fn of turnEndListeners) await fn(task, outcome, status === 'completed'); // unguarded: a failure stops here
-  await chat.react(task.channel, task.trigger_ts, 'eyes', true);
+  if (outcome === 'failed') await chat.react(task.channel, task.trigger_ts, 'eyes', true);
+  else await chat.reactDone(task.channel, task.trigger_ts);
   COMP.event(
     outcome === 'failed' ? 'failed' : 'finished',
     `${(task.title || '').slice(0, 80)}: ${outcome.replaceAll('_', ' ')}`,

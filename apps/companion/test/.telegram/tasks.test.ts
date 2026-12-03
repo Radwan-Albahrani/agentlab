@@ -74,13 +74,13 @@ test('a message in the private chat opens a topic and starts the task', async ()
   expect(k).toBe(`${OWNER}:${tid}`);
   expect(task.thread_ts).toBe(tid);
   expect(task.channel).toBe(OWNER);
-  // the "thinking" line is a rich message posted inside the topic, and the trigger got an eyes reaction
-  const thinking = sent(api)
-    .filter(([m]) => m === 'sendRichMessage')
-    .map(([, p]) => p);
-  expect(thinking.length).toBeGreaterThan(0);
-  for (const p of thinking) expect(p['message_thread_id']).toBe(Number(tid));
-  expect(body(thinking[0] ?? {})).toContain('thinking');
+  // "thinking" is Telegram's own draft placeholder inside the topic (no message), and the trigger got an eyes reaction
+  expect(sent(api).filter(([m]) => m === 'sendRichMessage')).toEqual([]);
+  const drafts = api.of('sendMessageDraft');
+  expect(drafts).toHaveLength(1);
+  expect(drafts[0]).toMatchObject({ chat_id: Number(OWNER), message_thread_id: Number(tid), text: '' });
+  expect(drafts[0]?.['draft_id']).toBeTruthy();
+  expect(tg.isLive(task.line?.ts)).toBe(true);
   expect(api.of('setMessageReaction')[0]?.['reaction']).toEqual([{ type: 'emoji', emoji: '👀' }]);
 });
 
@@ -128,25 +128,25 @@ test('a new private message is routed by itself, not by earlier asks', async () 
   expect(context).not.toContain('alrisali');
 });
 
-test('progress and the answer are posted into the topic', async () => {
+test('progress shows as a draft and the answer is posted into the topic', async () => {
   agent();
   await say('check the queue');
   const tid = Number(topicOf(api));
   const [, task] = onlyTask();
   api.calls.length = 0;
-  // still running: the thinking line is edited in place
+  // still running: the step shows in the draft, nothing is edited
   snap('', null, {
     running: true,
     workers: [['w1', 'Scan logs', true]],
     messages: [['m0', stamp(), 'Reading the queue state.']],
   });
-  task.last_status_at = 0; // the line may be edited now (Python set STATUS_EVERY to 0)
+  task.last_status_at = 0; // the line may be updated now (Python set STATUS_EVERY to 0)
   await tasks.tick(task);
-  const edits = api.of('editMessageText');
-  expect(edits.length).toBeGreaterThan(0);
-  expect(edits.at(-1)?.['message_id']).toBe(Number(task.line?.ts));
-  expect(body(edits.at(-1) ?? {})).toMatch(/worker|Reading/);
-  // finished: the answer is a new rich message in the topic, the thinking line settles
+  expect(api.of('editMessageText')).toEqual([]);
+  const drafts = api.of('sendMessageDraft');
+  expect(drafts.at(-1)?.['message_thread_id']).toBe(tid);
+  expect(String(drafts.at(-1)?.['text'])).toContain('1 worker running');
+  // finished: the answer is a new rich message in the topic, the status stops, 👀 becomes 👍
   api.calls.length = 0;
   task.quiet_since = 1;
   task.workers_said = 0;
@@ -157,8 +157,55 @@ test('progress and the answer are posted into the topic', async () => {
     .map(([, p]) => p);
   expect(answers.at(-1)?.['message_thread_id']).toBe(tid);
   expect(body(answers.at(-1) ?? {})).toContain('The queue is empty. **Nothing** to do.');
+  expect(tg.live.size).toBe(0);
+  expect(task.line).toBeNull();
+  expect(api.of('setMessageReaction').at(-1)?.['reaction']).toEqual([{ type: 'emoji', emoji: '👍' }]);
   expect(machine.outcome(task)).toBe('answered');
   expect(machine.running(task)).toBe(false);
+});
+
+test('in a group the thinking line is the typing status, and a failed turn keeps no 👍', async () => {
+  agent();
+  await joinGroup(GROUP);
+  await say(`${BOT} check the queue`, { chat: GROUP });
+  const [, task] = onlyTask();
+  expect(api.of('sendMessageDraft')).toEqual([]);
+  expect(api.of('sendChatAction')).toEqual([{ chat_id: GROUP['id'], action: 'typing' }]);
+  expect(tg.isLive(task.line?.ts)).toBe(true);
+  api.calls.length = 0;
+  task.quiet_since = 1;
+  snap('failed', 'It broke.');
+  await tasks.tick(task);
+  expect(api.of('setMessageReaction').at(-1)?.['reaction']).toEqual([]); // the 👀 is taken off, not made a 👍
+  expect(tg.live.size).toBe(0);
+});
+
+test('a status is shown again while its task still shows it, and dropped once it does not', async () => {
+  agent();
+  await say('check the queue');
+  const [, task] = onlyTask();
+  tg.watchLines((ts) => (ts === task.line?.ts ? { thread: task.thread_ts } : null));
+  api.calls.length = 0;
+  await tg.liveTick(Date.now() / 1000 + 5); // a draft lasts 30 s: not due yet
+  expect(api.of('sendMessageDraft')).toEqual([]);
+  await tg.liveTick(Date.now() / 1000 + 25);
+  expect(api.of('sendMessageDraft')).toHaveLength(1);
+  task.line = null; // the task let it go without closing it
+  await tg.liveTick(Date.now() / 1000 + 60);
+  expect(tg.live.size).toBe(0);
+});
+
+test('a status line after a restart starts again in its own topic', async () => {
+  agent();
+  await say('check the queue');
+  const tid = Number(topicOf(api));
+  const [, task] = onlyTask();
+  const ts = task.line?.ts ?? '';
+  tg.live.clear(); // the restart forgot it
+  tg.watchLines((t) => (t === ts ? { thread: task.thread_ts } : null));
+  api.calls.length = 0;
+  await tg.update(OWNER, ts, 'thinking…', { note: ':seedling: Reading the logs' });
+  expect(api.of('sendMessageDraft')).toMatchObject([{ message_thread_id: tid, text: 'Reading the logs' }]);
 });
 
 test('a follow-up inside the topic continues the same task', async () => {
@@ -210,14 +257,12 @@ test('without topic mode the task is a reply chain', async () => {
   const [k, task] = onlyTask();
   expect(task.thread_ts).toBe(String(mid));
   expect(k).toBe(`${OWNER}:${mid}`);
-  const posts = sent(api).map(([, p]) => p);
-  expect(posts.length).toBeGreaterThan(0);
-  for (const p of posts) {
-    expect('message_thread_id' in p).toBe(false);
-    expect((p['reply_parameters'] as { message_id: number }).message_id).toBe(mid);
-  }
-  // a follow-up replies to anything in the chain (here: to the bot's thinking line, which maps back to the root)
-  const status = Number(task.line?.ts);
+  expect(sent(api)).toEqual([]); // the thinking status is a draft in the chat, not a message
+  const drafts = api.of('sendMessageDraft');
+  expect(drafts).toHaveLength(1);
+  expect('message_thread_id' in (drafts[0] ?? {})).toBe(false);
+  // a follow-up replies to anything in the chain (here: to the bot's reply, which maps back to the root)
+  const status = Number(await tg.post(OWNER, String(mid), 'on it'));
   api.calls.length = 0;
   await feed(
     message('and the dead letters', {
@@ -250,12 +295,9 @@ test('a mention in a group starts a task in a reply chain', async () => {
   expect(task.thread_ts).toBe(String(mid));
   expect(t3log.started[0]?.[2].startsWith('what is the build status?')).toBe(true); // the ask itself has no @mention
   expect(t3log.started[0]?.[2]).toContain('Telegram channel'); // a group, named for what it is
-  const out = sent(api).map(([, p]) => p);
-  expect(out.length).toBeGreaterThan(0);
-  for (const p of out) {
-    expect(p['chat_id']).toBe(GROUP.id);
-    expect((p['reply_parameters'] as { message_id: number }).message_id).toBe(mid);
-  }
+  expect(sent(api)).toEqual([]);
+  expect(api.of('sendMessageDraft')).toEqual([]); // drafts are for private chats only
+  expect(api.of('sendChatAction')).toEqual([{ chat_id: GROUP.id, action: 'typing' }]);
   // a reply in the chain that does not address the bot is ignored; one that does continues the task
   api.calls.length = 0;
   await feed(message('thanks, and the deploy?', { chat: GROUP, reply_to_message: { message_id: mid, from: user() } }));
@@ -304,9 +346,9 @@ test('a message in a DM topic without a task starts one in that topic', async ()
   const [k, task] = onlyTask();
   expect(k).toBe(`${OWNER}:9500`);
   expect(task.thread_ts).toBe('9500');
-  const out = sent(api).map(([, p]) => p);
-  expect(out.length).toBeGreaterThan(0);
-  for (const p of out) expect(p['message_thread_id']).toBe(9500);
+  const drafts = api.of('sendMessageDraft');
+  expect(drafts).toHaveLength(1);
+  expect(drafts[0]?.['message_thread_id']).toBe(9500);
   // a second message in it continues that task
   await say('and the tests?', { message_thread_id: 9500 });
   expect(Object.keys(state.tasks)).toHaveLength(1);
@@ -447,17 +489,18 @@ test('a usage limit pauses and resumes with plain lines', async () => {
   await tasks.tick(task);
   expect(machine.paused(task)).toBeTruthy();
   expect(task.phase).toBe('paused');
-  const edits = api.of('editMessageText');
-  expect(body(edits.at(-1) ?? {})).toContain("; I'll answer then.");
-  expect(body(edits.at(-1) ?? {})).toContain('Out of usage until');
+  const paused = sent(api).map(([, p]) => p); // said once as a message; the status stops
+  expect(paused).toHaveLength(1);
+  expect(body(paused[0] ?? {})).toContain('Out of usage until');
+  expect(body(paused[0] ?? {})).toContain("; I'll answer then.");
+  expect(tg.live.size).toBe(0);
   // T3 resumes: a run is going again, the pause is lifted
   snap('', null, { running: true });
   task.last_status_at = 0;
   await tasks.tick(task);
   expect(machine.paused(task)).toBeNull();
-  const resumed = body(api.of('editMessageText').at(-1) ?? {});
-  expect(resumed).toContain('🌱');
-  expect(resumed).not.toContain('Paused');
+  expect(tg.live.size).toBe(1); // thinking again: the status is back
+  expect(api.of('sendMessageDraft').length).toBeGreaterThan(0);
 });
 
 test('a busy model notice is plain text with the countdown', async () => {
