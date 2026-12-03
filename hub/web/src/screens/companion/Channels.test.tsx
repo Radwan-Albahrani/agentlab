@@ -100,7 +100,12 @@ describe('companion Channels', () => {
   });
 
   it('has nothing to add once it is on every app', () => {
-    show([app({ home: true }), app({ id: 'telegram', name: 'Telegram' }), app({ id: 'whatsapp', name: 'WhatsApp' })]);
+    show([
+      app({ home: true }),
+      app({ id: 'telegram', name: 'Telegram' }),
+      app({ id: 'whatsapp', name: 'WhatsApp' }),
+      app({ id: 'discord', name: 'Discord' }),
+    ]);
     expect(screen.queryByRole('button', { name: 'Add a channel' })).toBeNull();
   });
 
