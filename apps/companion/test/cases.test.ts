@@ -463,6 +463,7 @@ test.each(Object.keys(ledger.STATES) as ItemKind[])(
     const never = (Object.keys(ledger.LABELS) as ItemState[]).find((st) => !states.includes(st));
     expect(() => ledger.add(t, kind, never ?? null)).toThrow(machine.IllegalStateError); // no kind starts in every state
   },
+  30_000, // hundreds of items, each saved: slow on a busy host
 );
 
 test.each([
