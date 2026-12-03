@@ -21,15 +21,6 @@ simple bar: small, tested, and easy to read.
    TESTS=apps/gate scripts/check.sh tests   # just the tests of what you touched
    FIX=1 scripts/check.sh types       # format first, then check types, lint and boundaries
    ```
-   A change to an upgrade path (agentctl update or apply, cli/agentctl, the host's install steps, an app's first-start
-   migration) also gets the upgrade simulation: `scripts/upgrade-sim.sh` boots a throwaway Ubuntu 24.04 VM (QEMU on
-   KVM, in a container that only gets `/dev/kvm`), installs the last Python release (9ea0337) with a test cluster and
-   fake people's data (`scripts/upgrade-sim/seed-*.sh`), runs `agentctl update --resume` to your HEAD, and checks
-   that every container is healthy with clean logs, the host's units moved over, and nothing was lost or re-moded
-   (`checks.sh`, `verify-*.sh`); it runs the update twice to prove the second is a no-op. About an hour; the report is
-   in `upgrade-sim-out/report.txt`. `--via host-agent` runs the update from inside the host agent's unit, `--here`
-   runs it on a disposable machine with no VM (CI does this nightly: `.github/workflows/upgrade-sim.yml`), and
-   `--save-seeded` / `--use-seeded` keep the seeded disk so the next run starts at the update.
 4. Add or update tests for what you changed. Security-relevant code (gate, hub access, firewall, anything that reads
    files agents control) needs a test for the attack it prevents, not just the happy path.
 5. Open a pull request against `main` and fill in the template. CI must pass; a maintainer reviews and merges.

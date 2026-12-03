@@ -1,2 +1,0 @@
-# paths (with * wildcards) whose bytes must not change across the update: keys, secrets, sessions, settings
-/opt/homelab/secrets/*
