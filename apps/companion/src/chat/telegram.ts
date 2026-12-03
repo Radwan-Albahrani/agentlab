@@ -248,6 +248,12 @@ export class TelegramTransport implements Transport {
   readonly OWN_ACCOUNT = false;
   readonly REPLIES_ONLY = false;
   readonly TRIGGER = false;
+  readonly NATIVE = true;
+  readonly GROUP_DIRECT = true;
+  readonly TEAM_GROUPS = true;
+  readonly GROUP_ACCESS = true;
+  readonly AUTO_SETTLE = true;
+  readonly ROUTE_BY_NAME = true;
   readonly GONE = ['message to edit not found']; // Telegram's errors meaning the message to change no longer exists
 
   readonly limits = { ...LIMITS }; // a test lowers them

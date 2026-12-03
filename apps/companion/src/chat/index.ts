@@ -172,6 +172,11 @@ export function features(app: string): Field[] {
     .map(([, f]) => f);
 }
 
+// Is this feature on for the app's channels: its transport has the capability and the owner turned it on?
+export function featureOn(app: string, key: string): boolean {
+  return features(app).some((f) => f.key === key) && config.feature(app, key) === true;
+}
+
 export function connectionError(app: string): string {
   return on(null, app).connectionError();
 }

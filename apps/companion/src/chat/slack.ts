@@ -81,6 +81,12 @@ export class SlackTransport implements Transport {
   readonly OWN_ACCOUNT = false;
   readonly REPLIES_ONLY = false;
   readonly TRIGGER = false;
+  readonly NATIVE = false;
+  readonly GROUP_DIRECT = false;
+  readonly TEAM_GROUPS = false;
+  readonly GROUP_ACCESS = false;
+  readonly AUTO_SETTLE = true;
+  readonly ROUTE_BY_NAME = true;
   readonly GONE = ['message_not_found', 'cant_update_message', 'edit_window_closed'];
   readonly ACTS_AS_OWNER: boolean;
 

@@ -381,9 +381,21 @@ describe('notices across apps', () => {
 });
 
 test("each channel offers the features its app can do, and the owner's choice gates them", async () => {
-  expect(chat.features('slack').map((f) => f.key)).toEqual(['errands']); // Slack with the owner's token
-  expect(chat.features('telegram').map((f) => f.key)).toEqual(['topics']);
-  expect(chat.features('whatsapp').map((f) => f.key)).toEqual(['trigger']);
+  expect(chat.features('slack').map((f) => f.key)).toEqual([
+    'errands',
+    'auto_settle',
+    'route_by_name',
+  ]); // Slack with the owner's token
+  expect(chat.features('telegram').map((f) => f.key)).toEqual([
+    'topics',
+    'native',
+    'group_direct',
+    'team_groups',
+    'group_access',
+    'auto_settle',
+    'route_by_name',
+  ]);
+  expect(chat.features('whatsapp').map((f) => f.key)).toEqual(['auto_settle', 'route_by_name', 'trigger']);
   const noticed: Json[] = [];
   spyOn(requests, 'notice').mockImplementation((ev) => {
     noticed.push(ev);
