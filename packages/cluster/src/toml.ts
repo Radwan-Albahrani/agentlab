@@ -44,6 +44,19 @@ export interface HostAgentCfg {
   address: string; // the address T3 listens on
   home: string; // its HOME: tools, sign-ins, T3's data
   workspace: string;
+  model: string; // T3's default model for new chats ('' leaves T3's own)
+  runtime_mode: HostAgentRuntimeMode; // T3's default runtime mode; never full access
+  thread_mode: 'local' | 'worktree'; // where T3 runs a new chat: in the project folder, or a worktree of it
+  projects: HostAgentProject[]; // T3 projects it starts with
+  context: string; // a file its Claude Code and Codex read at the start of every session ('' for none)
+}
+
+export const HOST_AGENT_RUNTIME_MODES = ['approval-required', 'auto-accept-edits', 'auto'] as const;
+export type HostAgentRuntimeMode = (typeof HOST_AGENT_RUNTIME_MODES)[number];
+
+export interface HostAgentProject {
+  name: string;
+  path: string;
 }
 
 // How cluster.json lists the host agent when it is on: like an agent of the first admin's, so only admins see it.
@@ -168,7 +181,16 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     on_busy: 'defer',
   },
   companion_policy: { self_service: true, max_per_agent: 0 }, // 0 = no cap
-  host_agent: { enabled: false, port: 0, address: '' },
+  host_agent: {
+    enabled: false,
+    port: 0,
+    address: '',
+    model: '',
+    runtime_mode: 'auto',
+    thread_mode: 'local',
+    projects: [],
+    context: '',
+  },
 };
 const SECTIONS = new Set([
   'cluster',
@@ -358,8 +380,27 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
     address: str(s['address']) || str(c['publish_address']),
     home: `${folder}/home`,
     workspace: `${folder}/workspace`,
+    model: str(s['model']),
+    runtime_mode: 'auto',
+    thread_mode: 'local',
+    projects: [],
+    context: str(s['context']),
   };
   if (typeof s['enabled'] !== 'boolean') problems.push('[host_agent] enabled must be true or false');
+  const runtime = str(s['runtime_mode']);
+  if (runtime === 'full-access') {
+    problems.push('[host_agent] runtime_mode "full-access" is refused: the host agent is root, so never bypass');
+  } else if ((HOST_AGENT_RUNTIME_MODES as readonly string[]).includes(runtime)) {
+    out.runtime_mode = runtime as HostAgentRuntimeMode;
+  } else {
+    problems.push(`[host_agent] runtime_mode must be one of ${HOST_AGENT_RUNTIME_MODES.join(', ')}`);
+  }
+  const thread = str(s['thread_mode']);
+  if (thread === 'local' || thread === 'worktree') out.thread_mode = thread;
+  else problems.push('[host_agent] thread_mode must be "local" or "worktree"');
+  if (typeof s['model'] !== 'string' || /\s/.test(out.model)) problems.push('[host_agent] model must be a model id');
+  if (out.context && !out.context.startsWith('/')) problems.push('[host_agent] context must be an absolute path');
+  out.projects = hostAgentProjects(s['projects'], problems);
   if (!out.enabled) return out;
   out.port = port(s['port'], '[host_agent] port', problems);
   if (mode !== 'tailscale' && mode !== 'none') {
@@ -368,6 +409,30 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
   }
   if (taken.includes(out.port)) problems.push(`[host_agent] port ${out.port} is already a published port`);
   if (!isIp(out.address)) problems.push(`[host_agent] address ${repr(out.address)} must be an IP address`);
+  return out;
+}
+
+// [[host_agent.projects]]: each a name and an absolute path, no path twice.
+function hostAgentProjects(given: unknown, problems: string[]): HostAgentProject[] {
+  if (!Array.isArray(given)) {
+    problems.push('[host_agent] projects must be a list of {name, path}');
+    return [];
+  }
+  const out: HostAgentProject[] = [];
+  given.forEach((p: unknown, i) => {
+    const where = `[host_agent] projects[${i}]`;
+    if (!isTable(p)) {
+      problems.push(`${where} must be a table with name and path`);
+      return;
+    }
+    for (const k of Object.keys(p)) if (k !== 'name' && k !== 'path') problems.push(`${where} unknown key ${repr(k)}`);
+    const name = str(p['name']).trim();
+    const path = str(p['path']).replace(/(.)\/+$/, '$1');
+    if (!name) problems.push(`${where} needs a name`);
+    if (!path.startsWith('/')) problems.push(`${where} path must be an absolute path`);
+    else if (out.some((x) => x.path === path)) problems.push(`${where} path ${repr(path)} is listed twice`);
+    out.push({ name, path });
+  });
   return out;
 }
 

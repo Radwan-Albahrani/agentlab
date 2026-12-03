@@ -55,6 +55,7 @@
         "@agentlab/contracts": "workspace:*",
         "@agentlab/files": "workspace:*",
         "@agentlab/queue": "workspace:*",
+        "@agentlab/t3db": "workspace:*",
         "xstate": "5.33.4",
       },
     },

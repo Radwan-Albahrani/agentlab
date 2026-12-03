@@ -22,6 +22,7 @@ import { DEFS } from './queue.ts';
 import * as resumer from './resumer.ts';
 import * as signin from './signin.ts';
 import { summary } from './summary.ts';
+import { appIds } from './t3.ts';
 
 const NO_BROWSER =
   '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -72,6 +73,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     throw refuse(404, 'no such sign-in');
   });
   serve(app, accounts.summary, () => summary(ctx, signIns));
+  serve(app, accounts.t3App, () => Promise.resolve(appIds(ctx)));
   serve(app, accounts.onboarding, () => onboarding.state(ctx, signIns));
   serve(app, accounts.finishOnboarding, async () => {
     const why = await onboarding.finish(ctx, signIns);

@@ -1,7 +1,7 @@
 // T3's database read-only, with what its rows mean (which run is open, which chat is a worker) and T3's time format.
 // The one reader: the agent, the companion and the hub import it instead of keeping copies.
 import { Database } from 'bun:sqlite';
-import { and, inArray, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { Message, Request, Run, Thread } from './schema.ts';
@@ -92,6 +92,18 @@ export function openT3(path: string, timeoutMs = 5000): { db: T3; close: () => v
       client.close();
     },
   };
+}
+
+// The owner's most recently active chat (one they started, not deleted), or ''.
+export function newestOwnerChat(db: T3): string {
+  const row = db
+    .select({ id: Thread.threadId })
+    .from(Thread)
+    .where(and(isNull(Thread.deletedAt), eq(field(Thread.payload, 'createdBy'), 'user')))
+    .orderBy(desc(Thread.updatedAt))
+    .limit(1)
+    .get();
+  return row?.id ?? '';
 }
 
 export function readT3<T>(path: string, read: (db: T3) => T): T {

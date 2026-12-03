@@ -5,7 +5,7 @@ import { logger, type Logger } from '@agentlab/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accountsUrl, agentDir, withHostAgent } from './cluster.ts';
+import { accountsUrl, agentDir, isHostAgent, withHostAgent } from './cluster.ts';
 import { displayFile } from './display.ts';
 import type { Env } from './env.ts';
 import { Bark } from './notify/bark.ts';
@@ -74,12 +74,13 @@ export function makeHub(env: Env, parts: Parts): Hub {
     { folder: env.extraSecrets, map: env.extraSecretsMap, label: env.extraSecretsLabel },
     cluster,
   );
+  const agents = new Agents((id) => accountsUrl(cluster(), env.agentUrl, id), parts.fetch);
   return {
     env,
     log,
     cluster,
     host: new Host({ base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) }),
-    agents: new Agents((id) => accountsUrl(cluster(), env.agentUrl, id), parts.fetch),
+    agents,
     docket: new Docket(env.docketUrl, parts.fetch),
     secrets,
     companions: new Companions(env.companions, cluster, env.agents, secrets),
@@ -88,7 +89,11 @@ export function makeHub(env: Env, parts: Parts): Hub {
     phones,
     bark: new Bark(env.barkUrl, phones, parts.fetch),
     webpush: new WebPush(env.data),
-    t3: new T3Files(env.t3, (id) => agentDir(cluster(), env.agents, id)),
+    t3: new T3Files(
+      env.t3,
+      (id) => agentDir(cluster(), env.agents, id),
+      (id) => (isHostAgent(cluster(), id) ? () => agents.t3App(id) : null),
+    ),
     background: parts.background,
     companionApi: new CompanionApi(
       (name) => env.companionUrl.replaceAll('{name}', name),

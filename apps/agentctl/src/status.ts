@@ -236,10 +236,10 @@ export async function show(cfg: Cluster): Promise<Status> {
   if (cfg.host_agent.enabled) {
     const h = (s.host_agent = hostagent.collect(cfg));
     const out = Object.entries(h.signed_in)
-      .filter(([, ok]) => !ok)
+      .filter(([name, ok]) => !ok && !(name === 'codex' && hostagent.codexOff(cfg.host_agent.home)))
       .map(([name]) => name);
     const signed = out.length ? `not signed in to ${out.join(', ')}` : 'signed in';
-    say(`  host agent     ${(h.active ? 'running' : 'stopped').padEnd(18)} ${h.url}  ${signed}`);
+    say(`  host agent     ${(h.active ? 'running' : 'stopped').padEnd(18)} ${h.url}  ${signed}  (root on this host)`);
   }
   const last = (s.update = update.last(cfg));
   if (Object.keys(last).length) {

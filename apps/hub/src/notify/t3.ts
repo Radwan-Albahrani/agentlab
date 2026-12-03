@@ -7,6 +7,7 @@ import {
   isSubagent,
   isWorker,
   Message,
+  newestOwnerChat,
   readT3,
   Request,
   Run,
@@ -24,14 +25,53 @@ import { short, lastQuestion, plain } from './text.ts';
 
 export type Json = Record<string, unknown>;
 
+export interface AppIds {
+  environment: string;
+  newest: string;
+}
+
+// For an agent whose T3 files the hub may not read (the host agent): how to ask it for its ids; null for the rest.
+export type AskIds = (profile: string) => (() => Promise<AppIds>) | null;
+
 export class T3Files {
   private readonly template: string; // tests: '<folder>/{id}/...'
   private readonly agentDir: (id: string) => string;
   private readonly newest = new Map<string, [number, string]>(); // agent -> (when looked up, its newest chat)
+  private readonly askIds: AskIds;
+  private readonly asked = new Map<string, [number, AppIds]>(); // agent -> (when answered, its ids)
+  private readonly asking = new Set<string>();
 
-  constructor(template: string, agentDir: (id: string) => string) {
+  constructor(template: string, agentDir: (id: string) => string, askIds: AskIds = () => null) {
     this.template = template;
     this.agentDir = agentDir;
+    this.askIds = askIds;
+  }
+
+  // The asked agent's last answer, asked again behind it once NEWEST_TTL s old (the first look has none yet).
+  private remoteIds(profile: string, ask: () => Promise<AppIds>): AppIds | undefined {
+    const kept = this.asked.get(profile);
+    if ((!kept || performance.now() - kept[0] >= NEWEST_TTL * 1000) && !this.asking.has(profile)) {
+      this.asking.add(profile);
+      void ask()
+        .then(
+          (ids) => {
+            this.asked.set(profile, [performance.now(), ids]);
+          },
+          () => undefined,
+        )
+        .finally(() => this.asking.delete(profile));
+    }
+    return kept?.[1];
+  }
+
+  private environment(profile: string): string {
+    const ask = this.askIds(profile);
+    if (ask) return this.remoteIds(profile, ask)?.environment ?? '';
+    try {
+      return readFileSync(`${this.userdata(profile)}/environment-id`, 'utf8').trim();
+    } catch {
+      return '';
+    }
   }
 
   userdata(profile: string): string {
@@ -49,31 +89,22 @@ export class T3Files {
 
   // A t3code:// link that opens this chat in the T3 iPhone app ('' until the app is paired).
   threadLink(profile: string, tid: string): string {
-    let env = '';
-    try {
-      env = readFileSync(`${this.userdata(profile)}/environment-id`, 'utf8').trim();
-    } catch {
-      return '';
-    }
+    const env = this.environment(profile);
     return env ? `t3code://threads/${encodeURIComponent(env)}/${encodeURIComponent(tid)}` : '';
   }
 
   // Link to the agent's most recent owner-started chat, or '' (looked up at most every NEWEST_TTL s).
   newestChatLink(profile: string): string {
+    const ask = this.askIds(profile);
+    if (ask) {
+      const newest = this.remoteIds(profile, ask)?.newest ?? '';
+      return newest ? this.threadLink(profile, newest) : '';
+    }
     const kept = this.newest.get(profile);
     let tid = kept?.[1] ?? '';
     if (!kept || performance.now() - kept[0] >= NEWEST_TTL * 1000) {
       try {
-        tid = this.read(profile, (db) => {
-          const row = db
-            .select({ id: Thread.threadId })
-            .from(Thread)
-            .where(and(isNull(Thread.deletedAt), eq(field(Thread.payload, 'createdBy'), 'user')))
-            .orderBy(desc(Thread.updatedAt))
-            .limit(1)
-            .get();
-          return row?.id ?? '';
-        });
+        tid = this.read(profile, newestOwnerChat);
       } catch {
         return '';
       }

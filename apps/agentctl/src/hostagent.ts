@@ -4,9 +4,19 @@
 // same way. Its sign-ins live only in its own root-only HOME and nothing it loads comes from a path a container can
 // write. `apply` installs its tools and runs it as a systemd unit; turned off, the unit goes and its files stay.
 import { serverArgs } from '@agentlab/queue';
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, lstatSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type Cluster } from './config.ts';
+import { Project, readT3 } from '@agentlab/t3db';
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+} from 'node:fs';
+import { dirname, join, resolve as resolvePath } from 'node:path';
+import { HOST_AGENT_ADDRESS, HOST_AGENT_ID, type Cluster, type HostAgentProject } from './config.ts';
 import type { Checks } from './health.ts';
 import { BUN, HOST_VALKEY, RELEASE } from './install.ts';
 import * as render from './render.ts';
@@ -18,15 +28,18 @@ import {
   isFile,
   isObject,
   isRoot,
+  type Json,
+  loadObject,
   needRoot,
-  type Plan,
+  OUT,
+  Plan,
+  readText,
   REPO,
   run,
   say,
   str,
   warn,
   writeAtomic,
-  writeIfChanged,
 } from './util.ts';
 
 export const UNIT = 'agentlab-host-agent.service';
@@ -49,6 +62,13 @@ export const POOL_CONFIG = '.config/teamclaude.json';
 // Auto mode, never full permission bypass; written once, the Accounts app only ever edits its own keys after.
 export const CLAUDE_SETTINGS = { permissions: { defaultMode: 'auto' } };
 export const PAIR_TTL = '30m';
+// In its HOME: where its tools read their settings and the context file's pointer.
+export const T3_SETTINGS = '.t3/userdata/settings.json';
+export const T3_DB = '.t3/userdata/statev2.sqlite';
+export const GITCONFIG = '.gitconfig';
+export const CLAUDE_MD = '.claude/CLAUDE.md';
+export const AGENTS_MD = '.codex/AGENTS.md';
+export const APPLIED = 'applied.json'; // in its folder: what agentctl last set in its T3
 
 export interface HostAgentStatus {
   enabled: boolean;
@@ -221,6 +241,25 @@ export const host = {
   unitPath: UNIT_PATH,
   active: (): boolean => run(['systemctl', 'is-active', '-q', UNIT], { check: false })[0] === 0,
   insideUnit: (): boolean => inHostAgentCgroup(),
+  projects: (home: string): LiveProject[] => liveProjects(home),
+  // every container's writable bind mounts (none when Docker doesn't answer)
+  dockerMounts: (): string[] => {
+    const [rc, ids] = run(['docker', 'ps', '-aq'], { check: false });
+    if (rc || !ids.trim()) return [];
+    const format = '{{range .Mounts}}{{if and .RW (eq .Type "bind")}}{{println .Source}}{{end}}{{end}}';
+    const [code, out] = run(['docker', 'inspect', '--format', format, ...ids.split(/\s+/).filter(Boolean)], {
+      check: false,
+    });
+    return code ? [] : out.split('\n').filter((l) => l.startsWith('/'));
+  },
+  // `t3 project add` as the host agent (T3 takes it whether or not its server runs)
+  addProject: (cfg: Cluster, p: HostAgentProject): void => {
+    const ha = cfg.host_agent;
+    run([`${ha.home}/${TOOLS['t3']}`, 'project', 'add', p.path, '--title', p.name], {
+      env: { ...process.env, HOME: ha.home, PATH: path(cfg) },
+      cwd: ha.home,
+    });
+  },
 };
 
 function realpath(p: string): string {
@@ -240,17 +279,257 @@ function lexists(p: string): boolean {
   }
 }
 
-// Make the host match [host_agent]: on, its folders, tools, settings and running unit; off, no unit.
-export async function ensure(cfg: Cluster, plan: Plan): Promise<void> {
+// T3's defaults for new chats as [host_agent] sets them (settings.json keys).
+export function t3Defaults(cfg: Cluster): Json {
+  const ha = cfg.host_agent;
+  const out: Json = {};
+  if (ha.model) out['defaultModelSelection'] = { instanceId: instanceOf(ha.model), model: ha.model };
+  out['defaultRuntimeMode'] = ha.runtime_mode;
+  out['defaultThreadEnvMode'] = ha.thread_mode;
+  return out;
+}
+
+// T3's provider instance for a model id: Claude's models run in Claude Code, the rest in Codex.
+export function instanceOf(model: string): string {
+  return model.startsWith('claude') ? 'claudeAgent' : 'codex';
+}
+
+export interface Merged {
+  settings: Json;
+  set: string[];
+  kept: string[]; // keys the person changed in T3 since agentctl last set them
+}
+
+// The defaults over T3's settings, except a key the person changed since agentctl last set it (`last`); full access
+// is never kept, the host agent being root.
+export function mergeT3(current: Json, desired: Json, last: Json): Merged {
+  const settings: Json = { ...current };
+  const set: string[] = [];
+  const kept: string[] = [];
+  for (const [key, want] of Object.entries(desired)) {
+    const have = current[key];
+    if (Bun.deepEquals(have, want)) continue;
+    const theirs = have !== undefined && !(key in last && Bun.deepEquals(have, last[key]));
+    if (theirs && !(key === 'defaultRuntimeMode' && have === 'full-access')) {
+      kept.push(key);
+      continue;
+    }
+    settings[key] = want;
+    set.push(key);
+  }
+  return { settings, set, kept };
+}
+
+// What agentctl last set in the host agent's T3: its defaults and the projects it added.
+export interface Applied {
+  t3: Json;
+  projects: string[];
+}
+
+export function appliedPath(cfg: Cluster): string {
+  return `${folder(cfg)}/${APPLIED}`;
+}
+
+export function readApplied(cfg: Cluster): Applied {
+  const got = loadObject(appliedPath(cfg));
+  const t3 = isObject(got['t3']) ? got['t3'] : {};
+  const projects = Array.isArray(got['projects']) ? got['projects'].filter((p) => typeof p === 'string') : [];
+  return { t3, projects };
+}
+
+export interface LiveProject {
+  path: string;
+  deleted: boolean;
+}
+
+// The projects in the host agent's T3 (read-only), [] before T3 has a database.
+export function liveProjects(home: string): LiveProject[] {
+  const path = `${home}/${T3_DB}`;
+  if (!isFile(path)) return [];
+  return readT3(path, (db) =>
+    db
+      .select({ path: Project.workspaceRoot, deleted: Project.deletedAt })
+      .from(Project)
+      .all()
+      .map((r) => ({ path: r.path ?? '', deleted: Boolean(r.deleted) })),
+  );
+}
+
+// The host folders a container can write: every rendered mount that isn't read-only, and every running or stopped
+// container's (Coolify's and other stacks' too).
+export function containerWritable(cfg: Cluster): string[] {
+  return [...new Set([...render.writableMounts(cfg), ...host.dockerMounts()])].sort();
+}
+
+// The writable mount `path` is in ('' when none): a path the host agent must never load anything from.
+export function insideWritable(path: string, writable: string[]): string {
+  for (const p of new Set([path, realpath(path)])) {
+    const hit = writable.find((m) => p === m || p.startsWith(m.endsWith('/') ? m : `${m}/`));
+    if (hit) return hit;
+  }
+  return '';
+}
+
+// [host_agent] projects and context a container could write, with the mount that makes them so.
+export function unsafePaths(cfg: Cluster, writable: string[]): [string, string][] {
+  const ha = cfg.host_agent;
+  const paths = [...ha.projects.map((p) => p.path), ...(ha.context ? [ha.context] : [])];
+  return paths.map((p): [string, string] => [p, insideWritable(p, writable)]).filter(([, m]) => m);
+}
+
+function ownedByRoot(path: string): boolean {
+  try {
+    return statSync(path).uid === 0;
+  } catch {
+    return true;
+  }
+}
+
+function modeOf(path: string): number | undefined {
+  try {
+    return statSync(path).mode & 0o7777;
+  } catch {
+    return undefined;
+  }
+}
+
+// A unified diff of the file now against `text`, shown under a dry run's "would write".
+export function diff(path: string, text: string): string {
+  const now = isFile(path) ? path : '/dev/null';
+  const [, out] = run(['diff', '-u', '--label', `${path} (now)`, '--label', `${path} (after)`, now, '-'], {
+    check: false,
+    input: text,
+  });
+  return out;
+}
+
+// Writes `text` when it differs (an existing file keeps its mode); a dry run shows the diff.
+async function write(plan: Plan, what: string, path: string, text: string, mode = 0o600): Promise<boolean> {
+  if (!differs(path, text)) return false;
+  await plan.do(what, null, () => {
+    writeAtomic(path, text, modeOf(path) ?? mode);
+  });
+  if (plan.dry) for (const line of diff(path, text).split('\n')) say(`      ${line}`);
+  return true;
+}
+
+async function chmod(plan: Plan, path: string, mode: number): Promise<void> {
+  const now = modeOf(path);
+  if (now === undefined || now === mode) return;
+  const octal = (n: number): string => n.toString(8).padStart(4, '0');
+  await plan.do(`set ${path} to mode ${octal(mode)} (now ${octal(now)})`, null, () => {
+    chmodSync(path, mode);
+  });
+}
+
+// ~/.claude/CLAUDE.md imports the context file; Codex's AGENTS.md (no imports) says to read it.
+export function claudeMd(current: string | undefined, context: string): string {
+  const line = `@${context}`;
+  if (current === undefined) return `${line}\n`;
+  if (current.split('\n').some((l) => l.trim() === line)) return current;
+  return `${line}\n\n${current}`;
+}
+
+export function agentsMd(current: string | undefined, context: string): string {
+  const line = `At the start of every session read ${context}.`;
+  if (current === undefined) return `# Host agent\n\n${line}\n`;
+  if (current.includes(context)) return current;
+  return `${current.replace(/\n*$/, '\n')}\n${line}\n`;
+}
+
+async function contextFiles(cfg: Cluster, plan: Plan): Promise<void> {
+  const { home, context } = cfg.host_agent;
+  if (!context) return;
+  if (!isFile(context)) warn(`the host agent's context ${context} does not exist yet; its chats start without it`);
+  const claude = `${home}/${CLAUDE_MD}`;
+  await write(plan, `make the host agent's Claude Code read ${context}`, claude, claudeMd(readText(claude), context));
+  const codex = `${home}/${AGENTS_MD}`;
+  await write(plan, `make the host agent's Codex read ${context}`, codex, agentsMd(readText(codex), context));
+}
+
+async function t3Settings(cfg: Cluster, plan: Plan, last: Applied): Promise<void> {
+  const path = `${cfg.host_agent.home}/${T3_SETTINGS}`;
+  const merged = mergeT3(loadObject(path), t3Defaults(cfg), last.t3);
+  for (const key of merged.kept) say(`  the host agent's T3 keeps its own ${key} (changed in T3)`);
+  if (!merged.set.length) return;
+  const text = `${JSON.stringify(merged.settings, null, 2)}\n`;
+  await write(plan, `set the host agent's T3 ${merged.set.join(', ')}`, path, text);
+}
+
+// Adds the configured projects T3 doesn't have; one agentctl added before and the person removed stays removed.
+async function projects(cfg: Cluster, plan: Plan, last: Applied): Promise<string[]> {
+  const ha = cfg.host_agent;
+  const live = host.projects(ha.home);
+  const added: string[] = [];
+  for (const p of ha.projects) {
+    if (live.some((l) => l.path === p.path && !l.deleted)) {
+      added.push(p.path);
+      continue;
+    }
+    if (last.projects.includes(p.path)) {
+      say(`  the host agent's T3 keeps ${p.name} removed (${p.path} was removed in T3)`);
+      added.push(p.path);
+      continue;
+    }
+    if (!isDir(p.path)) {
+      warn(`the host agent's project ${p.name}: ${p.path} is not a folder, so T3 doesn't get it yet`);
+      continue;
+    }
+    await plan.do(`add the project ${p.name} (${p.path}) to the host agent's T3`, null, () => {
+      host.addProject(cfg, p);
+    });
+    added.push(p.path);
+  }
+  return added;
+}
+
+// git refuses a repository root doesn't own (a Windows drive's, another user's) until it is a safe.directory.
+async function safeDirectories(cfg: Cluster, plan: Plan): Promise<void> {
+  const gitconfig = `${cfg.host_agent.home}/${GITCONFIG}`;
+  const [, out] = run(['git', 'config', '--file', gitconfig, '--get-all', 'safe.directory'], { check: false });
+  const trusted = out.split('\n').map((l) => l.trim());
+  for (const p of cfg.host_agent.projects) {
+    if (!exists(`${p.path}/.git`) || ownedByRoot(p.path) || trusted.includes(p.path) || trusted.includes('*')) continue;
+    await plan.do(`let the host agent's git work in ${p.path} (safe.directory)`, [
+      'git',
+      'config',
+      '--file',
+      gitconfig,
+      '--add',
+      'safe.directory',
+      p.path,
+    ]);
+  }
+  await chmod(plan, gitconfig, 0o600);
+}
+
+// Make the host match [host_agent]: on, its folders, tools, settings and running unit; off, no unit. start=false
+// writes everything but never touches systemd (a setup into a throwaway root).
+export async function ensure(cfg: Cluster, plan: Plan, start = true): Promise<void> {
   const ha = cfg.host_agent;
   if (!ha.enabled) {
     if (exists(host.unitPath))
-      await plan.do(`turn the host agent off (its files stay in ${folder(cfg)})`, null, remove);
+      await plan.do(`turn the host agent off (its files stay in ${folder(cfg)})`, null, () => {
+        remove(start);
+      });
     return;
   }
+  const unsafe = ha.projects.length || ha.context ? unsafePaths(cfg, containerWritable(cfg)) : [];
+  for (const [p, mount] of unsafe) {
+    warn(`the host agent leaves out ${p}: a container can write it (through ${mount}), and it runs as root`);
+  }
+  const safe: Cluster = {
+    ...cfg,
+    host_agent: {
+      ...ha,
+      projects: ha.projects.filter((p) => !unsafe.some(([u]) => u === p.path)),
+      context: unsafe.some(([u]) => u === ha.context) ? '' : ha.context,
+    },
+  };
   for (const f of [folder(cfg), ha.home, ha.workspace, `${folder(cfg)}/bin`, `${folder(cfg)}/run`, queueDir(cfg)]) {
     if (!isDir(f)) await plan.do(`create ${f}`, null, () => mkdirSync(f, { recursive: true, mode: 0o700 }));
   }
+  await chmod(plan, ha.home, 0o700);
   for (const name of WRAPPERS) {
     const link = `${folder(cfg)}/bin/${name}`;
     const target = join(REPO, 'image', name);
@@ -269,20 +548,32 @@ export async function ensure(cfg: Cluster, plan: Plan): Promise<void> {
   const settings = `${ha.home}/.claude/settings.json`;
   if (!exists(settings)) {
     const text = `${JSON.stringify(CLAUDE_SETTINGS, null, 2)}\n`;
-    await plan.do("set the host agent's Claude Code to auto mode", null, () => {
-      writeAtomic(settings, text, 0o600);
-    });
+    await write(plan, "set the host agent's Claude Code to auto mode", settings, text);
   }
-  const conf = supervisorConf(cfg);
+  await contextFiles(safe, plan);
+  const last = readApplied(cfg);
+  await t3Settings(safe, plan, last);
+  const added = await projects(safe, plan, last);
+  await safeDirectories(safe, plan);
+  const applied: Applied = { t3: t3Defaults(cfg), projects: added };
+  if (!Bun.deepEquals(readApplied(cfg), applied) || !isFile(appliedPath(cfg))) {
+    await write(
+      plan,
+      'note what agentctl set in the host agent',
+      appliedPath(cfg),
+      `${JSON.stringify(applied, null, 2)}\n`,
+    );
+  }
+  const confChanged = await write(plan, `write ${supervisorConf(cfg)}`, supervisorConf(cfg), supervisord(cfg));
   const text = unit(cfg);
-  const confChanged = differs(conf, supervisord(cfg));
   const unitChanged = differs(host.unitPath, text);
-  if (confChanged) await plan.do(`write ${conf}`, null, () => writeIfChanged(conf, supervisord(cfg), 0o600));
-  if (unitChanged)
-    await plan.do(`write ${UNIT}`, null, () => {
-      writeUnit(text);
+  if (unitChanged) {
+    await plan.do(`write ${host.unitPath}`, null, () => {
+      writeUnit(text, start);
     });
-  if (!(confChanged || unitChanged || !host.active())) return;
+    if (plan.dry) for (const line of diff(host.unitPath, text).split('\n')) say(`      ${line}`);
+  }
+  if (!start || !(confChanged || unitChanged || !host.active())) return;
   if (host.insideUnit()) {
     // run from the host agent's own terminal: restarting it now would kill this agentctl before it is done
     await plan.do(
@@ -319,16 +610,46 @@ function inHostAgentCgroup(): boolean {
   }
 }
 
-function writeUnit(text: string): void {
+function writeUnit(text: string, start: boolean): void {
   writeAtomic(host.unitPath, text);
+  if (!start) return;
   run(['systemctl', 'daemon-reload']);
   run(['systemctl', 'enable', '-q', UNIT]);
 }
 
-function remove(): void {
-  run(['systemctl', 'disable', '-q', '--now', UNIT], { check: false });
+function remove(start: boolean): void {
+  if (start) run(['systemctl', 'disable', '-q', '--now', UNIT], { check: false });
   unlinkSync(host.unitPath);
-  run(['systemctl', 'daemon-reload']);
+  if (start) run(['systemctl', 'daemon-reload']);
+}
+
+export interface SetupOptions {
+  dry: boolean;
+  root: string; // '' for the real host; else a folder everything is written under, with systemd left alone
+}
+
+// `agentctl host-agent setup`: the host agent's part of apply alone. --root writes a fresh setup under a throwaway
+// folder (its home, folders and unit) to inspect, and starts nothing.
+export async function setup(cfg: Cluster, opts: SetupOptions): Promise<{ root: string; changes: number }> {
+  if (!cfg.host_agent.enabled) throw new Failed('the host agent is off: set [host_agent] enabled = true first');
+  if (!opts.dry && !opts.root) needRoot('agentctl host-agent setup');
+  let target = cfg;
+  const root = opts.root ? resolvePath(opts.root) : '';
+  if (root) {
+    const ha = cfg.host_agent;
+    target = { ...cfg, host_agent: { ...ha, home: `${root}${ha.home}`, workspace: `${root}${ha.workspace}` } };
+    host.unitPath = `${root}${UNIT_PATH}`;
+  }
+  const before = OUT.changes.length;
+  say(`${opts.dry ? 'Dry run: ' : ''}the host agent${root ? ` under ${root} (systemd left alone)` : ''}`);
+  try {
+    await ensure(target, new Plan(opts.dry), !root);
+  } finally {
+    host.unitPath = UNIT_PATH;
+  }
+  const changes = OUT.changes.length - before;
+  if (!changes) say('  nothing to change');
+  return { root, changes };
 }
 
 // The vendors' installers into its HOME; a failure is a warning, the rest of apply goes on.
@@ -389,6 +710,13 @@ export function collect(cfg: Cluster): HostAgentStatus {
   };
 }
 
+// Codex turned off in its T3 (Settings → Providers): its sign-in isn't missed.
+export function codexOff(home: string): boolean {
+  const instances = loadObject(`${home}/${T3_SETTINGS}`)['providerInstances'];
+  const codex = isObject(instances) ? instances['codex'] : undefined;
+  return isObject(codex) && codex['enabled'] === false;
+}
+
 export function checks(cfg: Cluster, c: Checks): void {
   const ha = cfg.host_agent;
   if (!ha.enabled) {
@@ -396,31 +724,67 @@ export function checks(cfg: Cluster, c: Checks): void {
       c.add('host-agent', false, `${UNIT} is installed but [host_agent] is off`, 'agentctl apply', 'warning');
     return;
   }
+  const active = host.active();
   c.add(
     'host-agent',
-    host.active(),
-    `host agent: T3 on ${ha.address}:${ha.port}`,
-    `agentctl apply; then journalctl -u ${UNIT}`,
+    active,
+    active ? `host agent: running, T3 on ${ha.address}:${ha.port}` : `host agent: not running (${UNIT})`,
+    `agentctl host-agent setup; then journalctl -u ${UNIT}`,
   );
+  if (ha.projects.length || ha.context) {
+    const unsafe = unsafePaths(cfg, containerWritable(cfg));
+    c.add(
+      'host-agent-paths',
+      !unsafe.length,
+      unsafe.length
+        ? `host agent: left out, a container can write ${unsafe.map(([p, m]) => `${p} (via ${m})`).join(', ')}`
+        : 'host agent: no container can write its projects or context',
+      'move them out of folders containers mount, or drop them from [host_agent]',
+    );
+  }
   if (!isRoot()) {
-    c.sudo('host-agent-home', "the host agent's tools and sign-ins (its home is root's)");
+    c.sudo('host-agent-home', "the host agent's tools, sign-ins and T3 settings (its home is root's)");
     return;
   }
   const missing = missingTools(ha.home);
   c.add(
     'host-agent-tools',
     !missing.length,
-    missing.length ? `host agent misses ${missing.join(', ')}` : 'host agent tools installed',
-    `agentctl apply (installer logs in ${ha.home}/logs)`,
+    missing.length ? `host agent: ${missing.join(', ')} not installed` : 'host agent: tools installed',
+    `agentctl host-agent setup (installer logs in ${ha.home}/logs)`,
   );
   const out = Object.entries(signedIn(ha.home))
-    .filter(([, ok]) => !ok)
+    .filter(([name, ok]) => !ok && !(name === 'codex' && codexOff(ha.home)))
     .map(([name]) => name);
   c.add(
     'host-agent-sign-ins',
     !out.length,
-    out.length ? `host agent is not signed in to ${out.join(', ')}` : 'host agent is signed in',
+    out.length ? `host agent: not signed in to ${out.join(', ')}` : 'host agent: signed in',
     'an admin signs it in on the hub: Agents → host → Sign-ins',
+    'warning',
+  );
+  const settings = loadObject(`${ha.home}/${T3_SETTINGS}`);
+  c.add(
+    'host-agent-bypass',
+    settings['defaultRuntimeMode'] !== 'full-access',
+    settings['defaultRuntimeMode'] === 'full-access'
+      ? "host agent: T3's new chats run with full access, as root"
+      : 'host agent: T3 never defaults to full access',
+    'agentctl host-agent setup',
+  );
+  const due = mergeT3(settings, t3Defaults(cfg), readApplied(cfg).t3).set;
+  const live = host.projects(ha.home);
+  const gone = readApplied(cfg).projects;
+  const absent = ha.projects
+    .filter((p) => !gone.includes(p.path) && !live.some((l) => l.path === p.path && !l.deleted))
+    .map((p) => p.name);
+  c.add(
+    'host-agent-setup',
+    !due.length && !absent.length,
+    due.length || absent.length
+      ? `host agent: T3 lacks ${[...due, ...absent.map((n) => `project ${n}`)].join(', ')} from [host_agent]`
+      : 'host agent: T3 matches [host_agent]',
+    'agentctl host-agent setup --dry-run, then without it',
     'warning',
   );
   if (cfg.auth.mode === 'tailscale') {

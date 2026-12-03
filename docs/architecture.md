@@ -138,6 +138,28 @@ it runs or loads comes from a path a container can write (its tools, settings an
 the Accounts port takes only the edge network, T3's port no container bridge at all (agents are refused any
 connection to the host anyway). Turning it off removes the unit; its folder stays.
 
+Its setup comes from `[host_agent]` alone, so any admin gets the same end state (`agentctl host-agent setup`, also
+part of `apply`; `--dry-run` prints each change with a diff of every file and writes nothing; `--root DIR` writes a
+fresh setup under DIR and starts nothing, to inspect):
+
+- T3's defaults for new chats in its `~/.t3/userdata/settings.json`: `model` (`defaultModelSelection`),
+  `runtime_mode` (`auto` unless set lower; `full-access` is refused, and found in T3 it is put back), `thread_mode`
+  (`local`: chats run in the project folder; `worktree`). Merged into T3's own settings: every other key stays, and a
+  default the admin changed in T3 since agentctl last set it stays theirs (`<data>/hostagent/applied.json` records
+  what agentctl set).
+- T3 projects (`[[host_agent.projects]]`, name and path), added with `t3 project add` when T3 lacks them; one the admin
+  removed in T3 stays removed. A git repository there that root doesn't own (a Windows drive's, another user's) gets a
+  `safe.directory` entry in its `~/.gitconfig`.
+- `context`: a file its Claude Code imports (`@<file>` in `~/.claude/CLAUDE.md`) and its Codex's `AGENTS.md` names.
+- Home and created folders 0700, files it writes 0600 (an existing file keeps its mode).
+
+The trust rule holds for these too: a project or context inside a folder any container mounts writable (agentlab's
+rendered stacks, and every container Docker knows, Coolify's included) is left out with a warning, and `doctor`
+fails on it. The hub never mounts its T3 data (its database holds pairing links and sessions): Web chat's link to
+the newest chat comes from its Accounts app (`/api/t3-app`, its T3 environment id and newest chat id), over the edge
+network path the hub already uses. It has no Docket tools: Docket reaches agents by dialling into their Accounts app
+and can then start and steer chats there, a container driving a root agent, so its MCP server is left out.
+
 ## Edge: two passes
 
 The edge (Traefik) routes in two passes so identity-based routing works in every mode and can't be spoofed:

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addT3, type T3Rows } from '../src/db/testing.ts';
 import type { Ping } from '../src/notify/bark.ts';
-import { requestItem, requestItems, runningChats, workerRuns } from '../src/notify/t3.ts';
+import { requestItem, requestItems, runningChats, T3Files, workerRuns } from '../src/notify/t3.ts';
 import { Watcher } from '../src/notify/watcher.ts';
 import { testHub, type TestHub } from './harness.ts';
 
@@ -267,5 +267,39 @@ describe('T3 reads', () => {
     );
     expect(going).toEqual(want);
     expect(runs).toHaveLength(Object.keys(RUNS).length + 1); // the workers' runs and the subagent's, not the owner's
+  });
+});
+
+describe("the host agent's T3 app links", () => {
+  test('come from asking it, answered behind the first look, never from its files', async () => {
+    let asked = 0;
+    const files = new T3Files(
+      '/nonexistent/{id}',
+      (id) => `/nonexistent/${id}`,
+      (id) =>
+        id === 'host'
+          ? () => {
+              asked += 1;
+              return Promise.resolve({ environment: 'env-h', newest: 'chat-1' });
+            }
+          : null,
+    );
+    expect(files.newestChatLink('host')).toBe(''); // the web page until it has answered
+    await Bun.sleep(0);
+    expect(files.newestChatLink('host')).toBe('t3code://threads/env-h/chat-1');
+    expect(files.threadLink('host', 'other')).toBe('t3code://threads/env-h/other');
+    expect(asked).toBe(1); // kept for NEWEST_TTL
+    expect(files.newestChatLink('lab')).toBe(''); // a container agent's files, none here
+  });
+
+  test('an agent that does not answer leaves the web page', async () => {
+    const files = new T3Files(
+      '/nonexistent/{id}',
+      (id) => id,
+      () => () => Promise.reject(new Error('down')),
+    );
+    expect(files.newestChatLink('host')).toBe('');
+    await Bun.sleep(0);
+    expect(files.newestChatLink('host')).toBe('');
   });
 });

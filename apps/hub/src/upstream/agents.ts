@@ -127,6 +127,11 @@ export class Agents {
     }
   }
 
+  // The ids the T3 app's links need, from the agent itself (the host agent: the hub may not read its T3 files).
+  async t3App(agent: string): Promise<{ environment: string; newest: string }> {
+    return this.api(agent, 10_000).t3App({});
+  }
+
   forget(agent: string): void {
     this.kept.delete(agent);
     this.forgotten.set(agent, performance.now());

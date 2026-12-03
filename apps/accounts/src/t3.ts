@@ -5,10 +5,10 @@ import { accessSync, constants } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { Run, SETTLED, readT3 } from '@agentlab/t3db';
+import { newestOwnerChat, Run, SETTLED, readT3 } from '@agentlab/t3db';
 import { and, eq, notInArray } from 'drizzle-orm';
 import type { Ctx } from './ctx.ts';
-import { isRecord, readJsonLoose, str } from './files.ts';
+import { isRecord, readJsonLoose, readText, str } from './files.ts';
 
 const LOW_EFFORT: Record<string, string> = { claudeAgent: 'effort=low', codex: 'reasoningEffort=low' }; // by driver
 
@@ -116,6 +116,18 @@ export function chatRunning(ctx: Ctx, threadId: string): boolean {
         .all(),
     ).length > 0
   );
+}
+
+// T3's environment id and the owner's newest chat, for links into the T3 app ('' each until there is one).
+export function appIds(ctx: Ctx): { environment: string; newest: string } {
+  const environment = (readText(join(ctx.paths.t3Home, 'userdata', 'environment-id')) ?? '').trim();
+  let newest = '';
+  try {
+    newest = readT3(ctx.paths.t3Db, newestOwnerChat);
+  } catch {
+    newest = ''; // no database yet
+  }
+  return { environment, newest };
 }
 
 // T3's own MCP tools, for what `t3 thread` can't do.

@@ -268,6 +268,17 @@ export const CLI: Command = {
           help: 'a one-time T3 pairing link',
           opts: [{ flag: '--label', kind: 'value', help: "the device's name in T3's list" }],
         },
+        setup: {
+          help: 'its part of apply alone: folders, tools, T3 defaults and projects, git, context, unit',
+          opts: [
+            { ...dryRun, help: 'print every change, with a diff of each file, and write nothing' },
+            {
+              flag: '--root',
+              kind: 'value',
+              help: 'write a fresh setup under this folder instead (its home and unit), starting nothing',
+            },
+          ],
+        },
       },
     },
     status: { help: 'agents, health, memory and disk at a glance' },
@@ -288,6 +299,7 @@ export const CHANGES = new Set([
   'install',
   'backup',
   'cloudflare',
+  'host-agent',
 ]);
 export const LOCK_WAIT_S = 8 * 3600; // longer than any healthy change (an update waits up to wait_hours for idle agents)
 
@@ -300,7 +312,7 @@ export async function oneAtATime(
   sleep: Sleep = clock.sleep,
   path: string = LOCK,
 ): Promise<number | undefined> {
-  if (!CHANGES.has(args.cmd) || args.flag('dry_run') || ['list', 'adopt', 'convert'].includes(args.action)) {
+  if (!CHANGES.has(args.cmd) || args.flag('dry_run') || ['list', 'adopt', 'convert', 'pair'].includes(args.action)) {
     return undefined;
   }
   const fd = lock.openLock(path);
@@ -512,6 +524,9 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
     };
   }
   if (cmd === 'status') return { ...(await status.show(cfg)) };
+  if (cmd === 'host-agent' && action === 'setup') {
+    return { ...(await hostagent.setup(cfg, { dry, root: args.value('root') ?? '' })) };
+  }
   if (cmd === 'host-agent') return hostagent.pair(cfg, args.value('label') ?? 'host agent');
   if (cmd === 'config') {
     if (!OUT.json) process.stdout.write(`${JSON.stringify(cfg, null, 2)}\n`);

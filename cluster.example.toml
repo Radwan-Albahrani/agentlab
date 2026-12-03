@@ -145,7 +145,19 @@ max_per_agent = 0                  # 0 = no cap
 # for the admins: it comes back after reboots on its own, and the hub lists it (admins only) with its own Sign-ins
 # page and pairing. Reached on its own port, so it needs auth.mode "tailscale" or "none". Turning it off removes its
 # unit; its files stay in <data>/hostagent.
+# Its projects and context must be outside every folder a container can write (it runs as root): agentctl leaves
+# such a path out and doctor flags it. `agentctl host-agent setup --dry-run` shows what it would change.
 # [host_agent]
 # enabled = true
 # port = 7181                       # T3's port on the host (not one of the published ports)
 # address = "100.64.0.1"            # where T3 listens (default: [cluster] publish_address), e.g. the tailnet address
+# model = "claude-opus-5-5"         # T3's default model for new chats (default: T3's own)
+# runtime_mode = "auto"             # auto (default), auto-accept-edits or approval-required; never full-access
+# thread_mode = "local"             # new chats run in the project folder (default), or "worktree" for a worktree of it
+# context = "/opt/homelab/hostagent/CONTEXT.md"   # read by its Claude Code and Codex at every session start (optional)
+#
+# T3 projects it starts with; a git repository root doesn't own gets a safe.directory entry. One removed in T3 stays
+# removed, and T3 defaults changed in T3 stay as changed.
+# [[host_agent.projects]]
+# name = "agentlab"
+# path = "/opt/homelab/hostagent/home/src/agentlab"

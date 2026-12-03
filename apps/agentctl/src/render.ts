@@ -907,6 +907,22 @@ export function allFiles(cfg: Cluster): Map<string, string> {
   return out;
 }
 
+// The host folders and files any rendered container mounts writable (named volumes aside).
+export function writableMounts(cfg: Cluster): string[] {
+  const out = new Set<string>();
+  for (const [stack, [kind, key]] of stacks(cfg)) {
+    const services = body(cfg, stack, kind, key)['services'];
+    for (const svc of Object.values(services && typeof services === 'object' ? services : {})) {
+      const volumes: unknown = (svc as Doc)['volumes'];
+      for (const v of Array.isArray(volumes) ? volumes : []) {
+        const [source = '', , mode = ''] = String(v).split(':');
+        if (source.startsWith('/') && !mode.split(',').includes('ro')) out.add(source);
+      }
+    }
+  }
+  return [...out].sort();
+}
+
 function body(cfg: Cluster, stack: string, kind: StackKind, key: string | null): Doc {
   switch (kind) {
     case 'core':

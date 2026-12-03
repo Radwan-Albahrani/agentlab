@@ -15,6 +15,7 @@ import {
   isSubagent,
   isWorker,
   Message,
+  newestOwnerChat,
   parentOf,
   readT3,
   Request,
@@ -151,6 +152,10 @@ describe('the named reads', () => {
 
   test('the database is opened read-only', () => {
     expect(() => readT3(path, (db) => db.update(Run).set({ status: 'x' }).run())).toThrow();
+  });
+
+  test("the newest chat is the owner's own, never a worker or subagent", () => {
+    expect(readT3(path, newestOwnerChat)).toBe('lead');
   });
 });
 

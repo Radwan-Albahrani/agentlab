@@ -192,6 +192,14 @@ export const accounts = {
     output: z.union([Flow, LoginState]),
   }),
   summary: call({ method: 'GET', path: '/api/summary', input: z.object({}), output: Summary }),
+  // what the T3 app's links need: T3's environment id and the owner's newest chat ('' for none); the hub reads these
+  // files itself for container agents, and asks the host agent, whose T3 data no container may mount
+  t3App: call({
+    method: 'GET',
+    path: '/api/t3-app',
+    input: z.object({}),
+    output: z.object({ environment: z.string(), newest: z.string() }),
+  }),
   onboarding: call({ method: 'GET', path: '/api/onboarding', input: z.object({}), output: Onboarding }),
   // 409 until an AI sign-in is there
   finishOnboarding: call({ method: 'POST', path: '/api/onboarding/finish', input: z.object({}), output: Onboarding }),

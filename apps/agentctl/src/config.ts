@@ -26,6 +26,7 @@ export {
   reserved,
   TINYAUTH_IMAGE,
   type HostAgentCfg,
+  type HostAgentProject,
 } from '@agentlab/cluster';
 
 export const DEFAULT_PATH = process.env['AGENTLAB_CONFIG'] ?? '/etc/agentlab/cluster.toml';
