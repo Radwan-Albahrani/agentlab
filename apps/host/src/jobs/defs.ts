@@ -1,7 +1,8 @@
-// The host queue's kinds of job. Three queues, for three kinds of concurrency: `host` runs the admin's changes one at a
+// The host queue's kinds of job. Four queues, for four kinds of concurrency: `host` runs the admin's changes one at a
 // time, oldest first (agentctl also takes one change at a time); `host-requests` answers agents' companion requests;
-// `host-chores` tidies, upgrades and fixes networks beside them.
-import { Manage } from '@agentlab/contracts/host';
+// `host-chores` tidies and upgrades beside them; `host-network` fixes networks at once, never behind a long chore (an
+// agent left on a network Coolify added could reach past its firewall).
+import { DISK, Manage } from '@agentlab/contracts/host';
 import { Request } from '@agentlab/requests';
 import { defineJob } from '@agentlab/queue';
 import { z } from 'zod';
@@ -11,8 +12,14 @@ import { UnitRun } from './units.ts';
 export const HOST = 'host';
 export const REQUESTS = 'host-requests';
 export const CHORES = 'host-chores';
-export const QUEUES = [HOST, REQUESTS, CHORES] as const;
-export const CONCURRENCY: Record<(typeof QUEUES)[number], number> = { [HOST]: 1, [REQUESTS]: 2, [CHORES]: 2 };
+export const NETWORK = 'host-network';
+export const QUEUES = [HOST, REQUESTS, CHORES, NETWORK] as const;
+export const CONCURRENCY: Record<(typeof QUEUES)[number], number> = {
+  [HOST]: 1,
+  [REQUESTS]: 2,
+  [CHORES]: 2,
+  [NETWORK]: 1,
+};
 
 const run = UnitRun.optional(); // the agentctl run under way, while it lasts
 
@@ -28,7 +35,7 @@ export const manageJob = defineJob({
 export const convertJob = defineJob({
   queue: HOST,
   name: 'convert',
-  schema: z.object({ disk: z.string(), by: z.string(), run }),
+  schema: z.object({ disk: z.string().regex(DISK), by: z.string(), run }), // on agentctl's command line: never an option
   title: (d) => `Convert the ${d.disk} disk to btrfs`,
 });
 
@@ -82,7 +89,7 @@ export const depsJob = defineJob({
 });
 
 export const joinJob = defineJob({
-  queue: CHORES,
+  queue: NETWORK,
   name: 'join-networks',
   schema: z.object({
     container: z.string(),

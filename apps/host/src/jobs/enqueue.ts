@@ -5,10 +5,10 @@ import type { Manage } from '@agentlab/contracts/host';
 import { add } from '@agentlab/queue';
 import type { Job, Queue } from 'bullmq';
 import type { Enqueue, JobRef, NetworkFixData } from '../context.ts';
-import { CHORES, convertJob, HOST, janitorJob, joinJob, manageJob, REQUESTS, requestJob } from './defs.ts';
+import { CHORES, convertJob, HOST, janitorJob, joinJob, manageJob, NETWORK, REQUESTS, requestJob } from './defs.ts';
 import type { Request } from '@agentlab/requests';
 
-export type Queues = Record<typeof HOST | typeof REQUESTS | typeof CHORES, Queue>;
+export type Queues = Record<typeof HOST | typeof REQUESTS | typeof CHORES | typeof NETWORK, Queue>;
 
 const ref = (job: Job): JobRef => ({ queue: job.queueName, id: job.id ?? '' });
 
@@ -28,7 +28,7 @@ export function enqueueOf(queues: Queues): Enqueue & {
     janitor: async (why: string) =>
       ref(await add(queues[CHORES], janitorJob, { why }, { deduplication: { id: 'janitor' } })),
     joinNetworks: async (fix: NetworkFixData) =>
-      ref(await add(queues[CHORES], joinJob, fix, { deduplication: { id: `join-${fix.container}` } })),
+      ref(await add(queues[NETWORK], joinJob, fix, { deduplication: { id: `join-${fix.container}` } })),
     request: async (agent: string, request: Request, legacy?: string) =>
       ref(
         await add(

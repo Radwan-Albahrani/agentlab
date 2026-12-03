@@ -1,16 +1,18 @@
 // The host program, one per unit: `watch` (the sensing loops, the host queue's workers and the host API for the hub),
 // `throttle` (the heavy-job broker), `mount-storage` (boot-time disk mounts), `scan` (the storage breakdown, run in a unit
-// of its own by the watcher) and `janitor --dry` (what a cleanup would remove, for a person at the terminal).
+// of its own by the watcher), `janitor` and `deps-upgrade` (each chore's work, in a process its job starts, ending with
+// its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal).
 import { ClusterFile, type ClusterJson } from '@agentlab/cluster';
 import { connection, queueOf, workerOf } from '@agentlab/queue';
 import { logger, type Logger } from '@agentlab/log';
 import type { Worker } from 'bullmq';
 import { app, listen } from './api/server.ts';
 import type { Enqueue, Host } from './context.ts';
-import { CHORES, CONCURRENCY, HOST, QUEUES, REQUESTS } from './jobs/defs.ts';
+import { depsUpgrade } from './deps/upgrade.ts';
+import { CHORES, CONCURRENCY, HOST, NETWORK, QUEUES, REQUESTS } from './jobs/defs.ts';
 import { enqueueOf, type Queues } from './jobs/enqueue.ts';
 import { syncSchedules } from './jobs/schedules.ts';
-import { handlers } from './jobs/worker.ts';
+import { handlers, RESULT } from './jobs/worker.ts';
 import { janitor } from './janitor/janitor.ts';
 import { migrate } from './migrate.ts';
 import { mountStorage } from './mount-storage.ts';
@@ -78,18 +80,13 @@ async function mainWatch(log: Logger): Promise<void> {
     [HOST]: queueOf(HOST, conn),
     [REQUESTS]: queueOf(REQUESTS, conn),
     [CHORES]: queueOf(CHORES, conn),
+    [NETWORK]: queueOf(NETWORK, conn),
   };
   const enqueue = enqueueOf(queues);
   const host = hostOf(file, log, enqueue);
   const ran = await migrate({ host, hostQueue: queues[HOST], request: enqueue.request });
   if (ran.length) log.info(`carried over from the Python watcher: ${ran.join(', ')}`);
-  const deps = {
-    release: CURRENT_RELEASE,
-    dir: join(host.paths.state, 'deps'),
-    sources: SOURCES,
-    bun: process.execPath,
-  };
-  const all = handlers(host, { deps });
+  const all = handlers(host, {});
   const workers: Worker[] = QUEUES.map((name) =>
     workerOf(
       name,
@@ -160,17 +157,31 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'janitor': {
-      if (rest[0] !== '--dry') break;
+      if (rest.length && rest[0] !== '--dry') break;
+      const dry = rest[0] === '--dry';
       const log = logger('host-janitor');
-      const { report } = await janitor(hostOf(await clusterOf(log), log, NO_QUEUE), true);
-      process.stdout.write(`${report.join('\n')}\n`);
+      const done = await janitor(hostOf(await clusterOf(log), log, NO_QUEUE), dry);
+      process.stdout.write(`${done.report.join('\n')}\n`);
+      if (!dry) process.stdout.write(`${RESULT}${JSON.stringify(done)}\n`);
+      return 0;
+    }
+    case 'deps-upgrade': {
+      const log = logger('host-deps');
+      const host = hostOf(await clusterOf(log), log, NO_QUEUE);
+      const env = {
+        release: CURRENT_RELEASE,
+        dir: join(host.paths.state, 'deps'),
+        sources: SOURCES,
+        bun: process.execPath,
+      };
+      process.stdout.write(`${RESULT}${JSON.stringify(await depsUpgrade(host, env))}\n`);
       return 0;
     }
     case undefined:
     default:
       break;
   }
-  process.stderr.write('usage: host watch | throttle | mount-storage | scan | janitor --dry\n');
+  process.stderr.write('usage: host watch | throttle | mount-storage | scan | janitor [--dry] | deps-upgrade\n');
   return 2;
 }
 

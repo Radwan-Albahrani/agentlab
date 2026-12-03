@@ -35,8 +35,20 @@ export function unitName(jobId: string, attempt: number): string {
   return `agentlab-job-${jobId}-${attempt}`;
 }
 
-// Starts `agentctl <argv>` in its unit; throws when systemd-run refused (the job tries again later).
-export async function startAgentctl(host: Host, job: Job, argv: readonly string[]): Promise<UnitRun> {
+// What agentctl in a unit needs from the watcher's own environment: a transient unit starts with systemd's, not ours,
+// and the Python timers' units named the config (--config) too.
+export function agentctlEnv(env: Record<string, string | undefined> = process.env): string[] {
+  return ['AGENTLAB_CONFIG', 'AGENTLAB_CLUSTER'].flatMap((k) => (env[k] ? [`--setenv=${k}=${env[k]}`] : []));
+}
+
+// Starts `agentctl <argv>` in its unit (with `props`, systemd properties); throws when systemd-run refused (the job
+// tries again later).
+export async function startAgentctl(
+  host: Host,
+  job: Job,
+  argv: readonly string[],
+  props: readonly string[] = [],
+): Promise<UnitRun> {
   const id = job.id ?? '';
   const dir = join(host.paths.watch, 'jobs');
   mkdirSync(dir, { recursive: true });
@@ -53,10 +65,12 @@ export async function startAgentctl(host: Host, job: Job, argv: readonly string[
     '--unit',
     unit,
     '--collect',
+    ...agentctlEnv(),
     '-p',
     `StandardOutput=append:${log}`,
     '-p',
     `StandardError=append:${log}`,
+    ...props.flatMap((p) => ['-p', p]),
     '/bin/sh',
     '-c',
     RUN_AND_KEEP_EXIT,
@@ -98,13 +112,19 @@ export async function follow(host: Host, run: UnitRun, pollMs = 2000): Promise<E
 
 // One run of agentctl for a job: started, or re-attached to after the job's worker died, then followed to its end.
 // The job's data holds the run while it lasts, under `run`.
-export async function agentctlRun(host: Host, job: Job, argv: readonly string[], pollMs = 2000): Promise<Ended> {
+export async function agentctlRun(
+  host: Host,
+  job: Job,
+  argv: readonly string[],
+  pollMs = 2000,
+  props: readonly string[] = [],
+): Promise<Ended> {
   const kept = UnitRun.safeParse((job.data as { run?: unknown }).run);
   let run: UnitRun;
   if (kept.success) {
     run = kept.data;
   } else {
-    run = await startAgentctl(host, job, argv);
+    run = await startAgentctl(host, job, argv, props);
     await job.updateData({ ...(job.data as object), run });
   }
   try {

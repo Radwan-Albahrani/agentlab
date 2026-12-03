@@ -10,7 +10,7 @@ import { app, listen } from '../src/api/server.ts';
 import type { Queues } from '../src/jobs/enqueue.ts';
 import { fakeHost, me, write, type Fake } from './helpers.ts';
 
-const noQueues = { host: {}, 'host-requests': {}, 'host-chores': {} } as unknown as Queues;
+const noQueues = { host: {}, 'host-requests': {}, 'host-chores': {}, 'host-network': {} } as unknown as Queues;
 
 function serverOf(): { fake: Fake; server: FastifyInstance } {
   const fake = fakeHost();

@@ -6,8 +6,6 @@ import { companionAgent } from '@agentlab/cluster';
 import { handle, type Handler } from '@agentlab/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '../context.ts';
-import { depsUpgrade, type DepsEnv } from '../deps/upgrade.ts';
-import { janitor } from '../janitor/janitor.ts';
 import { unitActive } from '../run.ts';
 import { applyFix } from '../watch/inventory.ts';
 import { backupJob, convertJob, depsJob, janitorJob, joinJob, manageJob, requestJob, updateJob } from './defs.ts';
@@ -15,19 +13,49 @@ import { command } from './manage.ts';
 import { requestJobRun } from './requests.ts';
 import { agentctlRun, summary } from './units.ts';
 
+export const MAIN = join(import.meta.dir, '..', 'main.ts');
+export const RESULT = 'result: '; // the line a chore's process ends with: its result as JSON
+const JANITOR_MS = 3 * 3600_000;
+const CONVERT_START_MS = 60_000; // agentctl itself waits 10 s for its unit to come up
+const DEPS_MS = 12 * 3600_000; // a bisect installs and checks once per upgrade that failed together
+// as the Python timers' units ran them: below the agents' work
+const IDLE = ['Nice=10', 'IOSchedulingClass=idle'];
+// a stuck backup would hold agentctl's lock and stall every other change, the nightly update included
+const BACKUP_MAX = 'RuntimeMaxSec=3h';
+
 export interface WorkerEnv {
-  deps: DepsEnv;
+  main?: string; // the host program a chore's process runs
   pollMs?: number; // how often a run's unit is looked at
   convertPollMs?: number;
+  convertStartMs?: number; // how long a conversion may say `starting` without its unit
 }
 
 // agentctl in its unit: its summary when it worked, an unrecoverable failure with agentctl's own words when not.
-async function agentctlJob(host: Host, job: Job, argv: string[], pollMs: number | undefined): Promise<string> {
-  const ended = await agentctlRun(host, job, argv, pollMs);
+async function agentctlJob(
+  host: Host,
+  job: Job,
+  argv: string[],
+  pollMs: number | undefined,
+  props: readonly string[] = [],
+): Promise<string> {
+  const ended = await agentctlRun(host, job, argv, pollMs, props);
   const ok = ended.code === 0;
   const message = summary(ended.output, ok);
   if (!ok) throw new UnrecoverableError(message || `agentctl exited ${ended.code}`);
   return message;
+}
+
+// A chore's work in a process of its own at low priority, as the Python janitor's unit ran it: its walks, hashes and
+// copies are synchronous and would otherwise stall the watcher's API, its request intake and its jobs' locks.
+export async function inChild(host: Host, env: WorkerEnv, argv: string[], timeoutMs: number): Promise<unknown> {
+  const program = [process.execPath, env.main ?? MAIN, ...argv];
+  const { code, out } = await host.run(['nice', '-n', '10', 'ionice', '-c', '3', ...program], { timeoutMs });
+  const lines = out.split('\n').filter((l) => l.trim());
+  const result = lines.findLast((l) => l.startsWith(RESULT));
+  if (code !== 0 || result === undefined) {
+    throw new Error(lines.at(-1)?.slice(-300) || `${argv.join(' ')} exited ${code}`);
+  }
+  return JSON.parse(result.slice(RESULT.length)) as unknown;
 }
 
 // A conversion's state, from agentctl's file: done, still going, or stopped with why.
@@ -66,14 +94,17 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
       if (before.state !== 'copying' && before.state !== 'waiting' && before.state !== 'switching') {
         await agentctlJob(host, job, ['storage', 'convert', data.disk, '--start'], env.pollMs);
       }
+      const followed = Date.now();
       for (;;) {
         const now = conversion(host, data.disk);
         await job.updateProgress({ ...now.progress });
         if (now.state === 'done') return { ok: true, message: `the ${data.disk} disk is btrfs now` };
         if (now.state === 'blocked') throw new UnrecoverableError(now.why || 'a tool the conversion needs is missing');
         if (now.state === 'paused' || !now.state) throw new Error(now.why || 'the conversion stopped');
-        // still under way, as long as its unit runs (a unit gone mid-copy leaves the state where it was)
-        if (now.state !== 'starting' && !(await unitActive(host.run, `agentlab-convert-${data.disk}`))) {
+        // still under way, as long as its unit runs (a unit gone mid-copy leaves the state where it was); a unit that
+        // never came up leaves it at starting, which never holds the host queue for good
+        const settling = now.state === 'starting' && Date.now() - followed < (env.convertStartMs ?? CONVERT_START_MS);
+        if (!settling && !(await unitActive(host.run, `agentlab-convert-${data.disk}`))) {
           throw new Error(`the conversion's unit stopped while ${now.state}`);
         }
         await Bun.sleep(env.convertPollMs ?? 15_000);
@@ -81,18 +112,18 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
     }),
     handle(updateJob, async (_data, job) => ({
       ok: true,
-      message: await agentctlJob(host, job, ['update', '--scheduled'], env.pollMs),
+      message: await agentctlJob(host, job, ['update', '--scheduled'], env.pollMs, IDLE),
     })),
     handle(backupJob, async (_data, job) => ({
       ok: true,
-      message: await agentctlJob(host, job, ['backup', 'run'], env.pollMs),
+      message: await agentctlJob(host, job, ['backup', 'run'], env.pollMs, [...IDLE, BACKUP_MAX]),
     })),
     handle(requestJob, async (data, job) => {
       const [ok, message] = await requestJobRun(host, job, data.agent, data.request, data.legacy);
       return { ok, message };
     }),
-    handle(janitorJob, async () => janitor(host)),
-    handle(depsJob, async () => depsUpgrade(host, env.deps)),
+    handle(janitorJob, async () => inChild(host, env, ['janitor'], JANITOR_MS)),
+    handle(depsJob, async () => inChild(host, env, ['deps-upgrade'], DEPS_MS)),
     handle(joinJob, async (data) => {
       await applyFix(host, data);
       return { ok: true };

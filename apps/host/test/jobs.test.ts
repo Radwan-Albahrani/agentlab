@@ -8,8 +8,17 @@ import { UnrecoverableError } from 'bullmq';
 import { manageJob, requestJob } from '../src/jobs/defs.ts';
 import { command } from '../src/jobs/manage.ts';
 import { daily, plans } from '../src/jobs/schedules.ts';
-import { agentctlRun, jsonReply, LOST_AFTER_S, summary, unitName, type UnitRun } from '../src/jobs/units.ts';
+import {
+  agentctlEnv,
+  agentctlRun,
+  jsonReply,
+  LOST_AFTER_S,
+  summary,
+  unitName,
+  type UnitRun,
+} from '../src/jobs/units.ts';
 import { handlers } from '../src/jobs/worker.ts';
+import { run } from '../src/run.ts';
 import { now } from '../src/store.ts';
 import { fakeHost, fakeJob, rejection, type Fake } from './helpers.ts';
 
@@ -209,13 +218,71 @@ describe('a job runs agentctl in its own unit', () => {
   });
 });
 
-const deps = { release: '/nowhere', dir: '/nowhere', sources: undefined as never, bun: 'bun' };
+describe('units', () => {
+  test('a command past its time is killed and not waited for, even with a child holding its output', async () => {
+    const started = Date.now();
+    const ran = await run(['sh', '-c', 'sleep 5 & sleep 5'], { timeoutMs: 300 });
+    expect(ran.code).toBe(1);
+    expect(ran.out).toStartWith('TimeoutExpired:');
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  test("agentctl in a unit gets the watcher's config, which a transient unit would not inherit", () => {
+    expect(agentctlEnv({ AGENTLAB_CONFIG: '/etc/agentlab/x.toml', HOME: '/root' })).toEqual([
+      '--setenv=AGENTLAB_CONFIG=/etc/agentlab/x.toml',
+    ]);
+    expect(agentctlEnv({})).toEqual([]);
+  });
+
+  test('the update and the backup run below the agents, and a stuck backup is stopped', async () => {
+    for (const [name, props] of [
+      ['update', ['Nice=10', 'IOSchedulingClass=idle']],
+      ['backup', ['Nice=10', 'IOSchedulingClass=idle', 'RuntimeMaxSec=3h']],
+    ] as const) {
+      const fake = fakeHost();
+      const u = units(fake);
+      const handler = handlers(fake.host, { pollMs: 5 }).find((h) => h.def.name === name);
+      const running = handler?.run({}, fakeJob(`${name}-1`));
+      await Bun.sleep(20);
+      const cmd = u.started[0] ?? [];
+      const set = cmd.flatMap((c, i) => (cmd[i - 1] === '-p' && !c.startsWith('Standard') ? [c] : []));
+      expect(set).toEqual([...props]);
+      u.finish(0, 'done\n');
+      expect(await running).toMatchObject({ ok: true });
+    }
+  });
+});
+
+describe('chores', () => {
+  test("the cleanup runs in a process of its own at low priority, its result the job's", async () => {
+    const fake = fakeHost();
+    const result = { report: ['sara: no worktrees'], freed: 0 };
+    fake.answer = () => ({ code: 0, out: `sara: no worktrees\nresult: ${JSON.stringify(result)}\n[log] closing` });
+    const janitorJob = handlers(fake.host, { main: '/release/apps/host/src/main.ts' }).find(
+      (h) => h.def.name === 'janitor',
+    );
+    expect(await janitorJob?.run({ why: 'scheduled' }, fakeJob('j-1'))).toEqual(result);
+    const [call] = fake.calls;
+    expect(call?.cmd.slice(0, 6)).toEqual(['nice', '-n', '10', 'ionice', '-c', '3']);
+    expect(call?.cmd.slice(-2)).toEqual(['/release/apps/host/src/main.ts', 'janitor']);
+    expect(call?.opts.timeoutMs).toBeGreaterThan(3600_000);
+  });
+
+  test('a chore whose process failed fails the try with its last line', async () => {
+    const fake = fakeHost();
+    fake.answer = () => ({ code: 1, out: 'walking\nError: EACCES: permission denied' });
+    const deps = handlers(fake.host, {}).find((h) => h.def.name === 'deps-upgrade');
+    expect((await rejection(deps?.run({}, fakeJob('d-1')))).message).toBe('Error: EACCES: permission denied');
+    fake.answer = () => ({ code: 0, out: 'no result line' });
+    expect((await rejection(deps?.run({}, fakeJob('d-2')))).message).toBe('no result line');
+  });
+});
 
 describe('the manage worker', () => {
   test("agentctl's no fails the job at once with its words, on the hub's feed", async () => {
     const fake = fakeHost();
     const u = units(fake);
-    const manage = handlers(fake.host, { deps, pollMs: 5 }).find((h) => h.def.name === 'manage');
+    const manage = handlers(fake.host, { pollMs: 5 }).find((h) => h.def.name === 'manage');
     const job = fakeJob('manage-5', {}, 0, 4);
     const data = { job: Manage.parse({ op: 'agent.set', id: 'omar', memory: '4g' }), by: 'admin@example.com' };
     const running = manage?.run(data, job);
@@ -230,7 +297,7 @@ describe('the manage worker', () => {
   test('a done job is on the feed with its summary', async () => {
     const fake = fakeHost();
     const u = units(fake);
-    const manage = handlers(fake.host, { deps, pollMs: 5 }).find((h) => h.def.name === 'manage');
+    const manage = handlers(fake.host, { pollMs: 5 }).find((h) => h.def.name === 'manage');
     const data = { job: Manage.parse({ op: 'agent.remove', id: 'omar', deleteData: false }), by: 'a' };
     const running = manage?.run(data, fakeJob('manage-6'));
     await Bun.sleep(20);
@@ -242,7 +309,7 @@ describe('the manage worker', () => {
   test("a conversion is started again, then followed by its state file to the end, its progress the job's", async () => {
     const fake = fakeHost();
     const u = units(fake);
-    const convert = handlers(fake.host, { deps, pollMs: 5, convertPollMs: 5 }).find((h) => h.def.name === 'convert');
+    const convert = handlers(fake.host, { pollMs: 5, convertPollMs: 5 }).find((h) => h.def.name === 'convert');
     const progress: unknown[] = [];
     const job = fakeJob('convert-1');
     (job as unknown as { updateProgress: (p: unknown) => Promise<void> }).updateProgress = async (p) => {
@@ -264,10 +331,26 @@ describe('the manage worker', () => {
     expect(progress).toContainEqual({ state: 'copying', copied: 10, total: 100 });
   });
 
+  test('a conversion whose unit never came up fails the try instead of holding the host queue', async () => {
+    const fake = fakeHost();
+    const u = units(fake);
+    const convert = handlers(fake.host, { pollMs: 5, convertPollMs: 5, convertStartMs: 50 }).find(
+      (h) => h.def.name === 'convert',
+    );
+    const job = fakeJob('convert-3');
+    (job as unknown as { updateProgress: () => Promise<void> }).updateProgress = () => Promise.resolve();
+    mkdirSync(fake.host.paths.state, { recursive: true });
+    writeFileSync(join(fake.host.paths.state, 'convert-sara.json'), JSON.stringify({ state: 'starting' }));
+    const running = convert?.run({ disk: 'sara', by: 'a' }, job);
+    await Bun.sleep(20);
+    u.finish(0, 'started\n');
+    expect((await rejection(running)).message).toBe("the conversion's unit stopped while starting");
+  });
+
   test('a conversion blocked by a missing tool fails for good, with why', async () => {
     const fake = fakeHost();
     const u = units(fake);
-    const convert = handlers(fake.host, { deps, pollMs: 5, convertPollMs: 5 }).find((h) => h.def.name === 'convert');
+    const convert = handlers(fake.host, { pollMs: 5, convertPollMs: 5 }).find((h) => h.def.name === 'convert');
     const job = fakeJob('convert-2');
     (job as unknown as { updateProgress: () => Promise<void> }).updateProgress = () => Promise.resolve();
     mkdirSync(fake.host.paths.state, { recursive: true });

@@ -31,17 +31,19 @@ export const run: Run = async (cmd, opts = {}) => {
     await proc.stdin.end();
   }
   const limit = opts.timeoutMs ?? 120_000;
-  const timer = setTimeout(() => {
-    proc.kill('SIGKILL');
-  }, limit);
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+  const reading = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  let timer: Timer | undefined;
+  // on a timeout the command is killed and not waited for further: a child it left behind may hold its output open
+  const timedOut = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => {
+      proc.kill('SIGKILL');
+      resolve('timeout');
+    }, limit);
+  });
+  const got = await Promise.race([reading, timedOut]);
   clearTimeout(timer);
-  if (proc.signalCode === 'SIGKILL')
-    return { code: 1, out: `TimeoutExpired: ${cmd.join(' ')} took over ${limit / 1000} s` };
+  if (got === 'timeout') return { code: 1, out: `TimeoutExpired: ${cmd.join(' ')} took over ${limit / 1000} s` };
+  const [stdout, stderr, code] = got;
   return { code, out: (stdout + stderr).trim() };
 };
 

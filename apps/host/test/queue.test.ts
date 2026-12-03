@@ -5,7 +5,7 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { connection, queueOf, workerOf } from '@agentlab/queue';
 import type { Queue, Worker } from 'bullmq';
 import { app } from '../src/api/server.ts';
-import { CHORES, HOST, REQUESTS } from '../src/jobs/defs.ts';
+import { CHORES, HOST, NETWORK, REQUESTS } from '../src/jobs/defs.ts';
 import { enqueueOf, newId, type Queues } from '../src/jobs/enqueue.ts';
 import { listSchedules, runNow, syncSchedules } from '../src/jobs/schedules.ts';
 import { handlers } from '../src/jobs/worker.ts';
@@ -18,10 +18,15 @@ afterAll(async () => {
   for (const q of open.reverse()) await q.close();
 });
 
-// The three host queues, emptied (each check run has a Valkey of its own; the tests here run one after another).
+// The four host queues, emptied (each check run has a Valkey of its own; the tests here run one after another).
 async function queues(): Promise<Queues> {
   const conn = connection(socket);
-  const out = { [HOST]: queueOf(HOST, conn), [REQUESTS]: queueOf(REQUESTS, conn), [CHORES]: queueOf(CHORES, conn) };
+  const out = {
+    [HOST]: queueOf(HOST, conn),
+    [REQUESTS]: queueOf(REQUESTS, conn),
+    [CHORES]: queueOf(CHORES, conn),
+    [NETWORK]: queueOf(NETWORK, conn),
+  };
   for (const q of Object.values(out)) {
     open.push(q);
     await q.obliterate({ force: true });
@@ -59,6 +64,11 @@ describe.skipIf(!socket)('on Valkey', () => {
     await enqueue.janitor('disk at 92%');
     await enqueue.janitor('disk at 93%');
     expect(await q[CHORES].count()).toBe(1);
+    // an agent's isolation never waits behind a long cleanup or upgrade: a queue of its own
+    const fix = { container: 'agent-x', service: 'agent', connect: [], disconnect: ['coolify'], agent: 'sara' };
+    expect((await enqueue.joinNetworks(fix)).queue).toBe(NETWORK);
+    await enqueue.joinNetworks(fix);
+    expect(await q[NETWORK].count()).toBe(1);
   });
 
   test("schedules follow the cluster's times, and one runs now on demand", async () => {
@@ -100,10 +110,9 @@ describe.skipIf(!socket)('on Valkey', () => {
       return { code: 0, out: '' };
     };
     fake.host = { ...fake.host, enqueue: enqueueOf(q) };
-    const deps = { release: '/nowhere', dir: '/nowhere', sources: undefined as never, bun: 'bun' };
     const worker = workerOf(
       HOST,
-      handlers(fake.host, { deps, pollMs: 10 }).filter((h) => h.def.queue === HOST),
+      handlers(fake.host, { pollMs: 10 }).filter((h) => h.def.queue === HOST),
       connection(socket),
     );
     open.push(worker);
