@@ -303,6 +303,37 @@ describe('chat apps', () => {
     await refusal(act('scout', 'pause', { app: 'slack' }));
   });
 
+  test('Discord is added from the hub: connect, then its secrets by the registry rules, then it is to set up', async () => {
+    bothOnAdmin();
+    expect(await act('helper', 'connect', { app: 'discord' })).toContain('Adding Discord to Helper');
+    expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 'companion.connect', companion: 'helper', app: 'discord' });
+    // agentctl has added it: the card is waiting for its two secrets
+    bothOnAdmin({ helper: ['telegram', 'discord'] });
+    expect(await refusal(act('helper', 'connect', { app: 'discord' }))).toContain('on Discord already');
+    const discord = (page('helper')['apps'] as Json[])[1];
+    expect([discord?.['id'], discord?.['name'], discord?.['state']]).toEqual(['discord', 'Discord', 'needs_setup']);
+    const items = new Map((companionSecrets(t.hub, 'helper') as { items: Json[] }).items.map((s) => [s['file'], s]));
+    expect(items.get('discord-owner.txt')?.['label']).toBe('Helper · You (Discord user ID)');
+    expect(items.get('discord-bot-token.txt')?.['group']).toBe('discord');
+    // the owner is a raw snowflake (15–21 digits), the token is never empty
+    for (const bad of ['', '12345', 'discord:1093456789012345678', '@ali', '1'.repeat(22)])
+      expect(await refusal(act('helper', 'secret', { file: 'discord-owner.txt', value: bad }))).toContain(
+        'Discord user ID',
+      );
+    expect(await refusal(act('helper', 'secret', { file: 'discord-bot-token.txt', value: '  ' }))).toContain('token');
+    expect(await act('helper', 'secret', { file: 'discord-owner.txt', value: '1093456789012345678' })).toContain(
+      'Saved',
+    );
+    expect(await act('helper', 'secret', { file: 'discord-bot-token.txt', value: 'MTA5.example.token' })).toContain(
+      'Saved',
+    );
+    expect(t.hub.secrets.value('companions/helper/discord-owner.txt')).toBe('1093456789012345678');
+    // Telegram's owner keeps its own rule
+    expect(await refusal(act('helper', 'secret', { file: 'telegram-owner.txt', value: 'U_ALI' }))).toContain(
+      'Telegram user ID',
+    );
+  });
+
   test('each kind of notice goes where the owner sends it', async () => {
     const db = join(folder('scout'), 'config.db');
     bothOnAdmin({ scout: ['slack', 'telegram'] });

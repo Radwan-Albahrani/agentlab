@@ -51,6 +51,14 @@ const STEPS: Record<ChatAppId, ((display: string) => string) | undefined> = {
       '2. Open [@userinfobot](https://t.me/userinfobot) and press **Start**: it replies with your user ID. Paste the number into **You (Telegram user ID)**.',
       `3. ${display} restarts with them. Open your new bot and press **Start**: that private chat is where it works with you.`,
     ].join('\n'),
+  discord: (display) =>
+    [
+      `1. In the [Developer Portal](https://discord.com/developers/applications), press **New Application** and name it ${display}. Under **Bot**, press **Reset Token** and paste the token into **Bot token** below.`,
+      '2. Same page, under **Privileged Gateway Intents**: turn on **Message Content Intent** (without it the bot reads no message text).',
+      '3. **OAuth2 → URL Generator**: tick the `bot` scope, then Send Messages, Send Messages in Threads, Create Public Threads, Read Message History, Add Reactions, Attach Files and Embed Links. Open the URL it makes and add the bot to your server.',
+      '4. In Discord, turn on **Settings → Advanced → Developer Mode**, then right-click yourself and **Copy User ID**. Paste the number into **You (Discord user ID)**.',
+      `5. ${display} restarts with them. Message it in a DM, or tag it in a server channel: each task gets its own thread.`,
+    ].join('\n'),
   slack: (display) =>
     [
       `1. Slack needs an app made from ${display}'s manifest: type \`/companion\` in the agent's chat and ask it to add Slack; it hands you the manifest link.`,
@@ -156,10 +164,15 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
         <div {...stylex.props(styles.pairing)}>
           {a.link && <Qr text={a.link} label={`${app.name} link to ${d.display}`} />}
           <div {...stylex.props(styles.steps)}>
-            <span>
-              Open your bot and press <b>Start</b>: until then {d.display} can&apos;t write to you there. On a phone, scan the
-              code or open the link.
-            </span>
+            {/* what its bot says it lacks (Discord: a shared server), else Telegram's Start */}
+            {a.detail ? (
+              <span>{a.detail}</span>
+            ) : (
+              <span>
+                Open your bot and press <b>Start</b>: until then {d.display} can&apos;t write to you there. On a phone, scan the
+                code or open the link.
+              </span>
+            )}
             {a.link && <LinkButton label="Open the bot" icon="arrow" small to={a.link} />}
           </div>
         </div>

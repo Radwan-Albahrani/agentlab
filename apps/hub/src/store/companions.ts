@@ -280,6 +280,11 @@ export class Companions {
   saveSecret(name: string, file: string, value: string): boolean {
     const path = `companions/${name}/${file}`;
     if (!Object.hasOwn(this.secrets.secretsMap(), path)) throw new Refusal('Not one of its secrets.');
+    // its app's own rules: a token is never empty, an owner is one raw person id of that app
+    const owner = ADAPTERS.find((a) => a.secrets.owner === file);
+    if (owner && !owner.rawId.test(value.trim()))
+      throw new Refusal(`That isn't a ${owner.name} user ID: paste the number from Copy User ID.`);
+    if (ADAPTERS.some((a) => a.secrets.token === file) && !value.trim()) throw new Refusal('Paste the token first.');
     const exists = this.secrets.all().some((s) => s.name === path);
     return this.secrets.save(path, value, !exists);
   }

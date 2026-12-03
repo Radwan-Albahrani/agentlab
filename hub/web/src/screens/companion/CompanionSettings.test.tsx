@@ -153,6 +153,32 @@ describe('companion settings: a page saves on Save only', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 
+  it('shows a Discord group with its own people, and removes one by its qualified id', async () => {
+    const omar = 'discord:1093456789012345678';
+    const access = fields[1]!;
+    const d = {
+      ...leafy(),
+      apps: [...leafy().apps, { id: 'discord', name: 'Discord', state: 'live' }],
+      settings: fields.map((f) =>
+        f === access
+          ? {
+              ...f,
+              value: [...(f.value as string[]), omar],
+              options: [...(f.options ?? []), { value: omar, label: 'Omar' }],
+              app_of: { ...f.app_of, [omar]: 'discord' },
+            }
+          : f,
+      ),
+    } as Companion;
+    expect(settingsTitle(d, 'who-discord')).toBe('Discord access');
+    inRouter(<SettingsPage d={d} page="who-discord" />);
+    expect(screen.getByText('Omar')).toBeTruthy();
+    expect(screen.queryByText('Ali')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Omar' }));
+    await userEvent.click(save());
+    expect(posted).toEqual([['/api/companions/leafy/settings', { key: 'access', person: omar, on: false }, { quiet: true }]]);
+  });
+
   it('draws nothing for a page it does not handle', () => {
     const { container } = inRouter(<SettingsPage d={leafy()} page="routing" />);
     expect(container.textContent).toBe('');
