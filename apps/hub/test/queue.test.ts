@@ -77,27 +77,31 @@ async function stateOf(job: Job | undefined): Promise<string> {
 }
 
 describe.skipIf(!conn)('the hub queue', () => {
-  test('an approval is held, Undo takes it back, and a kept one reaches the companion after the hold', async () => {
-    const queues = hubQueues();
-    await queues.hold('scout', 'd1');
-    const held = await queues.asks.getJob(holdId('scout', 'd1'));
-    expect(await stateOf(held)).toBe('delayed');
-    expect(await queues.unhold('scout', 'd1')).toBe(true);
-    expect(await queues.unhold('scout', 'd1')).toBe(false); // nothing left to take back
-    expect(await stateOf(await queues.asks.getJob(holdId('scout', 'd1')))).toBe('gone');
+  test(
+    'an approval is held, Undo takes it back, and a kept one reaches the companion after the hold',
+    async () => {
+      const queues = hubQueues();
+      await queues.hold('scout', 'd1');
+      const held = await queues.asks.getJob(holdId('scout', 'd1'));
+      expect(await stateOf(held)).toBe('delayed');
+      expect(await queues.unhold('scout', 'd1')).toBe(true);
+      expect(await queues.unhold('scout', 'd1')).toBe(false); // nothing left to take back
+      expect(await stateOf(await queues.asks.getJob(holdId('scout', 'd1')))).toBe('gone');
 
-    // a second answer to the same decision replaces the first: one job, one delivery
-    await queues.hold('scout', 'd2');
-    await queues.hold('scout', 'd2');
-    expect((await queues.asks.getJobs(['delayed'])).length).toBe(1);
-    await until(
-      () => Promise.resolve(given.length),
-      (n) => n > 0,
-      HOLD_MS + 10_000,
-    );
-    expect(given).toEqual([['scout', holdId('scout', 'd2'), { type: 'decide', decision: 'd2', approve: true }]]);
-    expect(await queues.unhold('scout', 'd2')).toBe(false); // too late: it went
-  });
+      // a second answer to the same decision replaces the first: one job, one delivery
+      await queues.hold('scout', 'd2');
+      await queues.hold('scout', 'd2');
+      expect((await queues.asks.getJobs(['delayed'])).length).toBe(1);
+      await until(
+        () => Promise.resolve(given.length),
+        (n) => n > 0,
+        HOLD_MS + 10_000,
+      );
+      expect(given).toEqual([['scout', holdId('scout', 'd2'), { type: 'decide', decision: 'd2', approve: true }]]);
+      expect(await queues.unhold('scout', 'd2')).toBe(false); // too late: it went
+    },
+    HOLD_MS + 20_000,
+  );
 
   test('an ask that runs out of tries is failed with its reason, and its owner tries it again or dismisses it', async () => {
     const queues = hubQueues();

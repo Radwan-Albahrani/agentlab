@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addT3, type T3Rows } from '../src/db/testing.ts';
 import type { Ping } from '../src/notify/bark.ts';
-import { runningChats, workerRuns } from '../src/notify/t3.ts';
+import { requestItem, requestItems, runningChats, workerRuns } from '../src/notify/t3.ts';
 import { Watcher } from '../src/notify/watcher.ts';
 import { testHub, type TestHub } from './harness.ts';
 
@@ -235,6 +235,20 @@ describe('T3 reads', () => {
     expect(epoch('2026-11-04T11:48:15.816Z')).toBe(1793792895.816);
     expect(epoch('2026-11-04T11:48:15.816+00:00')).toBe(1793792895.816);
     expect([epoch(''), epoch(null)]).toEqual([0, 0]);
+  });
+
+  test("a request's items are objects only: a list or a string T3 left there is skipped", () => {
+    add({
+      turnItems: [
+        { turnItemId: 'x1', threadId: 'running', ordinal: 7, type: 'user_input_request', payload: [1, 2] as never },
+        { turnItemId: 'x2', threadId: 'running', ordinal: 8, type: 'user_input_request', payload: 'odd' as never },
+        { turnItemId: 'x3', threadId: 'running', ordinal: 9, type: 'user_input_request', payload: { requestId: 'q1' } },
+      ],
+    });
+    const items = readT3(db, (d) => requestItems(d, new Set(['running'])));
+    expect(items.get('running')).toEqual([{ requestId: 'q1' }]);
+    expect(requestItem(items.get('running') ?? [], 'q1')).toEqual({ requestId: 'q1' });
+    expect(requestItem(items.get('running') ?? [], 'q2')).toEqual({});
   });
 
   test('live counts', () => {

@@ -240,6 +240,8 @@ describe('screens and routes', () => {
     expect(readFileSync(join(folder, 'jellyfin-api-key.txt'), 'utf8')).toBe('k2');
     expect(x.hub.secrets.versions('extra/jellyfin-api-key.txt')).toHaveLength(1);
     expect(() => x.hub.secrets.save('extra/../jellyfin-api-key.txt', 'x')).toThrow();
+    const gone = await post(x, '/api/secrets/delete', { name: 'extra/never-there.txt' }, ADMIN);
+    expect([gone.status, gone.json]).toEqual([400, { ok: false, error: 'extra/never-there.txt does not exist.' }]);
     expect((await get(x, '/api/secrets', SARA)).status).toBe(403);
     expect((await post(x, '/api/secrets/save', {}, SARA)).status).toBe(403);
     const sneaky = await post(

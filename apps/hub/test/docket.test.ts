@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { createECDH } from 'node:crypto';
 import { b64 } from '../src/notify/webpush.ts';
 import { overview } from '../src/screens/home.ts';
+import { buildInternal } from '../src/server.ts';
 import { get, proved, testHub, useMode, viewAs, type TestHub } from './harness.ts';
 
 type Json = Record<string, unknown>;
@@ -58,6 +59,12 @@ describe('forwarding', () => {
       payload: JSON.stringify(body),
     });
     expect(cross.statusCode).toBe(403);
+    const crossDelete = await t.app.inject({
+      method: 'DELETE',
+      url: '/api/docket/issues/ENG-12',
+      headers: { host: 'hub.example.com', origin: 'https://evil.example', ...proved() },
+    });
+    expect(crossDelete.statusCode).toBe(403);
     expect(t.up.docketAsked).toHaveLength(1);
   });
 
@@ -121,6 +128,27 @@ describe("Docket's notices", () => {
     const invite = { person: 'sara@example.com', kind: 'invite', issue: '', board: 'eng', unread: 5 };
     await t.internal.inject({ method: 'POST', url: '/api/docket-notify', payload: invite });
     expect(t.background.pushes.at(-1)?.message).toMatchObject({ title: 'Docket · eng', url: '/docket?inbox=1' });
+  });
+
+  test("only Docket's own address is heard: an agent on the same network pushes to nobody", async () => {
+    t.hub.webpush.subscribe('sara@example.com', subscription());
+    const notice = { person: 'sara@example.com', kind: 'mention', issue: 'ENG-12', board: 'eng', unread: 1 };
+    const elsewhere = buildInternal(t.hub, '192.0.2.10');
+    const refused = await elsewhere.inject({ method: 'POST', url: '/api/docket-notify', payload: notice });
+    expect(refused.statusCode).toBe(403);
+    expect((await elsewhere.inject({ method: 'GET', url: '/health' })).statusCode).toBe(200);
+    expect(t.background.pushes).toEqual([]);
+    const docket = buildInternal(t.hub, '127.0.0.1');
+    const heard = await docket.inject({ method: 'POST', url: '/api/docket-notify', payload: notice });
+    expect(heard.statusCode).toBe(200);
+    const mapped = {
+      method: 'POST' as const,
+      url: '/api/docket-notify',
+      payload: notice,
+      remoteAddress: '::ffff:127.0.0.1',
+    };
+    expect((await docket.inject(mapped)).statusCode).toBe(200);
+    expect(t.background.pushes).toHaveLength(2);
   });
 
   test('a notice the contract refuses sends nothing', async () => {

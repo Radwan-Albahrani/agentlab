@@ -3,6 +3,7 @@
 import type { JobView } from '@agentlab/contracts/jobs';
 import type { Logger } from '@agentlab/log';
 import { keyBytes, LOCAL, proof, viewerOf, type Viewer } from '@agentlab/scope';
+import { setDefaultTimeout } from 'bun:test';
 import type { FastifyInstance } from 'fastify';
 import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,6 +19,9 @@ import { buildInternal, buildServer } from '../src/server.ts';
 import type { HubAsk } from '../src/upstream/asks.ts';
 import { AGENT_URL, DOCKET_URL, Upstream } from './fake.ts';
 import { makeFixtures } from './fixtures.ts';
+
+// a fresh hub takes a second or more on a busy machine, which the 5 s default leaves too little room for
+setDefaultTimeout(30_000);
 
 export const GATE_KEY_TEXT = 'ab'.repeat(32); // the gate's session.key (HUB_GATE_KEY)
 export const GATE_KEY = keyBytes(GATE_KEY_TEXT);
