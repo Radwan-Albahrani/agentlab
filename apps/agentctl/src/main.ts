@@ -562,7 +562,7 @@ export async function main(given: string[] = process.argv.slice(2)): Promise<num
       return OK;
     }
     if (error instanceof ParseError) {
-      process.stderr.write(`${error.usage}\nagentctl: error: ${error.message}\n`);
+      process.stderr.write(`${error.usage}\n${error.prog}: error: ${error.message}\n`);
       return NEEDS; // argparse's exit code for a bad command line
     }
     throw error;

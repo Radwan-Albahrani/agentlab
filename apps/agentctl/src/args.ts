@@ -26,11 +26,13 @@ export interface Command {
 }
 
 export class ParseError extends Error {
+  readonly prog: string; // the (sub)command it is about, e.g. "agentctl agent"
   readonly usage: string;
 
-  constructor(message: string, usage: string) {
+  constructor(message: string, prog: string, c: Command) {
     super(message);
-    this.usage = usage;
+    this.prog = prog;
+    this.usage = usage(prog, c);
   }
 }
 
@@ -125,7 +127,7 @@ export function help(prog: string, c: Command): string {
   }
   if (c.pos?.length) {
     lines.push('positional arguments:');
-    for (const p of c.pos) lines.push(`  ${posUsage(p).padEnd(20)} ${p.help ?? ''}`);
+    for (const p of c.pos) lines.push(`  ${posUsage(p).padEnd(20)} ${p.help ?? ''}`.trimEnd());
     lines.push('');
   }
   lines.push('options:', '  -h, --help           show this help message and exit');
@@ -140,9 +142,11 @@ export function parse(root: Command, argv: string[], prog = 'agentctl'): Args {
   let c = root;
   let name = prog;
   let i = 0;
+  const extras: number[] = []; // like argparse, what no level knows is named once, by the top command, at the end
   for (;;) {
     const opts = c.opts ?? [];
     const positional: string[] = [];
+    const positionalAt: number[] = []; // where each was in argv
     let subName: string | null = null;
     for (const o of opts) {
       const d = dest(o.flag);
@@ -159,14 +163,17 @@ export function parse(root: Command, argv: string[], prog = 'agentctl'): Args {
           ? opts.find((o) => o.kind === 'toggle' && o.flag === `--${flagText.slice(5)}`)
           : undefined;
         const o = negated ?? opts.find((x) => x.flag === flagText || x.short === flagText);
-        if (!o) throw new ParseError(`unrecognized arguments: ${a}`, usage(name, c));
-        const d = dest(o.flag);
         i++;
+        if (!o) {
+          extras.push(i - 1);
+          continue;
+        }
+        const d = dest(o.flag);
         const take = (): string => {
           if (inline !== undefined) return inline;
           const v = argv[i];
           if (v === undefined || (v.startsWith('-') && v !== '-'))
-            throw new ParseError(`argument ${o.flag}: expected one argument`, usage(name, c));
+            throw new ParseError(`argument ${o.flag}: expected one argument`, name, c);
           i++;
           return v;
         };
@@ -174,7 +181,8 @@ export function parse(root: Command, argv: string[], prog = 'agentctl'): Args {
           if (o.choices && !o.choices.includes(v)) {
             throw new ParseError(
               `argument ${o.flag}: invalid choice: '${v}' (choose from ${o.choices.map((x) => `'${x}'`).join(', ')})`,
-              usage(name, c),
+              name,
+              c,
             );
           }
           return v;
@@ -197,7 +205,7 @@ export function parse(root: Command, argv: string[], prog = 'agentctl'): Args {
           case 'many': {
             const got: string[] = [];
             while (i < argv.length && !(argv[i] ?? '').startsWith('-')) got.push(argv[i++] ?? '');
-            if (!got.length) throw new ParseError(`argument ${o.flag}: expected at least one argument`, usage(name, c));
+            if (!got.length) throw new ParseError(`argument ${o.flag}: expected at least one argument`, name, c);
             args.values.set(d, got);
             break;
           }
@@ -219,7 +227,8 @@ export function parse(root: Command, argv: string[], prog = 'agentctl'): Args {
             `argument ${level === 0 ? 'cmd' : 'action'}: invalid choice: '${a}' (choose from ${Object.keys(c.sub)
               .map((x) => `'${x}'`)
               .join(', ')})`,
-            usage(name, c),
+            name,
+            c,
           );
         }
         subName = a;
@@ -227,12 +236,14 @@ export function parse(root: Command, argv: string[], prog = 'agentctl'): Args {
         break;
       }
       positional.push(a);
+      positionalAt.push(i);
       i++;
     }
-    assignPositionals(args, c, positional, usage(name, c));
+    const left = assignPositionals(args, c, positional, name).length;
+    if (left) extras.push(...positionalAt.slice(-left));
     if (!c.sub) break;
     if (subName === null) {
-      throw new ParseError(`the following arguments are required: ${level === 0 ? 'cmd' : 'action'}`, usage(name, c));
+      throw new ParseError(`the following arguments are required: ${level === 0 ? 'cmd' : 'action'}`, name, c);
     }
     if (level === 0) args.cmd = subName;
     else if (level === 1) args.action = subName;
@@ -240,10 +251,15 @@ export function parse(root: Command, argv: string[], prog = 'agentctl'): Args {
     c = c.sub[subName] ?? {};
     level++;
   }
+  if (extras.length) {
+    const named = extras.sort((x, y) => x - y).map((at) => argv[at] ?? '');
+    throw new ParseError(`unrecognized arguments: ${named.join(' ')}`, prog, root);
+  }
   return args;
 }
 
-function assignPositionals(args: Args, c: Command, given: string[], use: string): void {
+// Sets c's positionals from `given`; -> the ones left over.
+function assignPositionals(args: Args, c: Command, given: string[], prog: string): string[] {
   const specs = c.pos ?? [];
   const rest = [...given];
   for (const p of specs) {
@@ -258,15 +274,16 @@ function assignPositionals(args: Args, c: Command, given: string[], use: string)
         continue;
       }
       const missing = specs.filter((x) => !x.nargs && !args.values.has(x.name)).map((x) => x.name);
-      throw new ParseError(`the following arguments are required: ${missing.join(', ')}`, use);
+      throw new ParseError(`the following arguments are required: ${missing.join(', ')}`, prog, c);
     }
     if (p.choices && !p.choices.includes(v)) {
       throw new ParseError(
         `argument ${p.name}: invalid choice: '${v}' (choose from ${p.choices.map((x) => `'${x}'`).join(', ')})`,
-        use,
+        prog,
+        c,
       );
     }
     args.values.set(p.name, v);
   }
-  if (rest.length) throw new ParseError(`unrecognized arguments: ${rest.join(' ')}`, use);
+  return rest;
 }

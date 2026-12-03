@@ -67,6 +67,25 @@ describe('Privileges', () => {
     expect(help).not.toContain('--kind');
   });
 
+  test('argument errors name the command they are about, like argparse', () => {
+    const error = (...argv: string[]): [string, string] => {
+      try {
+        parseArgs(argv);
+      } catch (e) {
+        if (!(e instanceof ParseError)) throw e;
+        return [e.prog, e.message];
+      }
+      throw new Error('parsed');
+    };
+    expect(error('agent', 'bogus')[0]).toBe('agentctl agent');
+    expect(error('agent', 'remove')).toEqual(['agentctl agent remove', 'the following arguments are required: id']);
+    // what no level knows is named once, by agentctl itself
+    expect(error('agent', 'remove', 'omar', 'more', '--bogus')).toEqual([
+      'agentctl',
+      'unrecognized arguments: more --bogus',
+    ]);
+  });
+
   test('which commands elevate', () => {
     const root = [
       ['init'],
