@@ -1,7 +1,6 @@
 // Environment, secrets and paths (read once at start) and the hub-editable settings (re-read on every use).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { qualify } from '@agentlab/cluster';
 import {
   CompanionStore,
   normalise,
@@ -10,7 +9,7 @@ import {
   type Field,
   type GithubPair,
 } from '@agentlab/companion-store';
-import { ADAPTERS, adapter, isChatApp } from '@agentlab/cluster';
+import { ADAPTERS, adapter, isChatApp, qualify } from '@agentlab/cluster';
 import { logger } from '@agentlab/log';
 
 const env = process.env;
