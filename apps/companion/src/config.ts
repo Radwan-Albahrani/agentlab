@@ -9,6 +9,7 @@ import {
   type Field,
   type GithubPair,
 } from '@agentlab/companion-store';
+import { ADAPTERS, adapter, isChatApp } from '@agentlab/cluster';
 import { logger } from '@agentlab/log';
 
 const env = process.env;
@@ -39,12 +40,12 @@ export const APP_IDS: readonly string[] = listed.length ? listed : ['slack'];
 // Its other chat apps, still missing required secrets (the launcher leaves them out of COMPANION_APPS).
 export const NEEDS_SETUP: string[] = (env['COMPANION_NEEDS_SETUP'] ?? '').split(',').filter(Boolean);
 // Each app's secrets, by file. WhatsApp has no owner file: the account linked to it is the owner's own (learnOwner).
-export const OWNER_FILES: Readonly<Record<string, string>> = { slack: 'owner.txt', telegram: 'telegram-owner.txt' };
-export const TOKEN_FILES: Readonly<Record<string, string>> = {
-  slack: 'bot-token.txt',
-  telegram: 'telegram-bot-token.txt',
-  whatsapp: 'whatsapp-gowa.env',
-};
+export const OWNER_FILES: Readonly<Record<string, string>> = Object.fromEntries(
+  ADAPTERS.filter((a) => a.secrets.owner).map((a) => [a.id, a.secrets.owner]),
+);
+export const TOKEN_FILES: Readonly<Record<string, string>> = Object.fromEntries(
+  ADAPTERS.map((a) => [a.id, a.secrets.token]),
+);
 // The owner's user id in each app it runs: the only person it works for, whichever app they write from.
 export const OWNERS = new Map<string, string>();
 for (const app of APP_IDS) {
@@ -95,7 +96,7 @@ export const DM_LINES = 20;
 export const HISTORY_DAYS = 3;
 
 // Team and dry-run modes, and errands, read the owner's own conversations: only Slack's user token can.
-export const OWNER_MODES = APP_IDS.includes('slack');
+export const OWNER_MODES = APP_IDS.some((app) => isChatApp(app) && adapter(app).workspace);
 export const ALL_MODES: Choice[] = [
   {
     value: 'tag',

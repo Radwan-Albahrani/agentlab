@@ -2,61 +2,57 @@
 // the chat apps only through this module. Routing is explicit: a call about a conversation, a message or a person goes
 // to that id's app (appOf: WhatsApp ids hold an @, Telegram's are numbers, Slack's letters and digits), so an answer
 // goes back only where its message came in. A call about none takes `app`, else the home app.
+import { appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from '@agentlab/cluster';
 import type { Channel, Field } from '@agentlab/companion-store';
 import * as config from '../config.ts';
 import type { Button, Json, ThreadMessage } from '../shapes.ts';
 import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
 
-export type AppId = 'slack' | 'telegram' | 'whatsapp';
-const KNOWN: readonly AppId[] = ['slack', 'telegram', 'whatsapp'];
-
 for (const app of config.APP_IDS) {
-  if (!(KNOWN as readonly string[]).includes(app))
-    throw new Error(`COMPANION_APPS: '${app}' is not slack, telegram or whatsapp`);
+  if (!isChatApp(app)) throw new Error(`COMPANION_APPS: '${app}' is not ${CHAT_APPS.join(', ')}`);
 }
 
-export const APP_IDS = config.APP_IDS as readonly AppId[];
-export const MAIN_APP: AppId = APP_IDS[0] ?? 'slack';
-const transports = new Map<AppId, Transport>();
+export const APP_IDS = config.APP_IDS as readonly ChatApp[];
+export const MAIN_APP: ChatApp = APP_IDS[0] ?? 'slack';
+const transports = new Map<ChatApp, Transport>();
 // The apps the owner turned off on the hub, read once (pausing restarts the companion): loaded, so their ids still
 // resolve, but not served, and every send to them is refused.
 export let PAUSED: ReadonlySet<string> = new Set();
 
 // Plug in each app's transport (main.ts at start; tests with fakes).
-export function use(app: AppId, transport: Transport): void {
+export function use(app: ChatApp, transport: Transport): void {
   transports.set(app, transport);
-  PAUSED = new Set(config.paused().filter((a) => transports.has(a as AppId)));
+  PAUSED = new Set(config.paused().filter((a) => transports.has(a as ChatApp)));
 }
 
 // The app's transport out again (tests that plug in another app for a while).
-export function unuse(app: AppId): void {
+export function unuse(app: ChatApp): void {
   transports.delete(app);
-  PAUSED = new Set(config.paused().filter((a) => transports.has(a as AppId)));
+  PAUSED = new Set(config.paused().filter((a) => transports.has(a as ChatApp)));
 }
 
 export function setPaused(apps: readonly string[]): void {
   PAUSED = new Set(apps);
 }
 
-export function transportOf(app: AppId): Transport | undefined {
+export function transportOf(app: ChatApp): Transport | undefined {
   return transports.get(app);
 }
 
 // Where what belongs to no conversation reaches the owner: the app they made home while it runs and isn't paused,
 // else the main app.
-export function home(): AppId {
-  const made = config.home() as AppId;
+export function home(): ChatApp {
+  const made = config.home() as ChatApp;
   return transports.has(made) && !PAUSED.has(made) ? made : MAIN_APP;
 }
 
-export function appOf(ident: string | null | undefined): AppId {
+export function appOf(ident: string | null | undefined): ChatApp {
   if (!ident) return home();
-  if (ident.includes('@')) return 'whatsapp';
-  return /^-?\d+$/.test(ident) ? 'telegram' : 'slack';
+  return appOfId(ident) ?? 'slack'; // an id no app owns was always taken for Slack's
 }
 
 function on(ident?: string | null, app?: string | null): Transport {
-  const which = (app || appOf(ident)) as AppId;
+  const which = (app || appOf(ident)) as ChatApp;
   const t = transports.get(which);
   if (!t) throw new Error(`${which} is not connected to this companion (it has ${APP_IDS.join(', ')})`);
   return t;
@@ -68,11 +64,11 @@ export function APP(): string {
 
 // Reading as the owner (errands, team mode) needs Slack's user token.
 export function actsAsOwnerAnywhere(): boolean {
-  return Boolean(transports.get('slack')?.ACTS_AS_OWNER);
+  return [...transports.values()].some((t) => t.ACTS_AS_OWNER);
 }
 
 export function actsAsOwner(where: string): boolean {
-  return actsAsOwnerAnywhere() && appOf(where) === 'slack';
+  return Boolean(transports.get(appOf(where))?.ACTS_AS_OWNER);
 }
 
 export function appName(where?: string | null): string {
@@ -163,12 +159,12 @@ export function pairingDetail(app: string): string {
 
 // Can a message reach the owner on this app now: it runs here, isn't paused, is connected and paired?
 export function reachable(app: string): boolean {
-  return transports.has(app as AppId) && !PAUSED.has(app) && connected(app) && paired(app);
+  return transports.has(app as ChatApp) && !PAUSED.has(app) && connected(app) && paired(app);
 }
 
 // The features the owner can turn on or off for this app: config.FEATURES whose capability its transport has.
 export function features(app: string): Field[] {
-  const t = transports.get(app as AppId);
+  const t = transports.get(app as ChatApp);
   if (!t) return [];
   return (Object.entries(config.FEATURES) as [keyof typeof config.FEATURES, Field][])
     .filter(([cap]) => t[cap])
@@ -410,14 +406,8 @@ export async function findUpload(channel: string, since: string | number): Promi
   return on(channel).findUpload(channel, since);
 }
 
-// The app a message's file came from: WhatsApp's carry a wa_id, Telegram's a file_id, Slack's a private URL.
-function fileApp(file: Json): AppId {
-  if (file['wa_id']) return 'whatsapp';
-  return file['file_id'] ? 'telegram' : 'slack';
-}
-
 export async function fetchFile(file: Json, folder: string): Promise<[string, string]> {
-  return on(null, fileApp(file)).fetch(file, folder);
+  return on(null, appOfFile(file)).fetch(file, folder);
 }
 
 // Save a message's files under FILES/<folder>; the paths as the agent sees them.
@@ -425,7 +415,7 @@ export async function download(files: readonly Json[] | null | undefined, folder
   const list = files ?? [];
   const first = list[0];
   if (!first) return [];
-  return on(null, fileApp(first)).download(list, folder);
+  return on(null, appOfFile(first)).download(list, folder);
 }
 
 export async function replies(channel: string, thread: string): Promise<ThreadMessage[] | null> {

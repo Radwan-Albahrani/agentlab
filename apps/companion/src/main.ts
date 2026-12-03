@@ -7,8 +7,7 @@ import { defineJob, handle } from '@agentlab/queue';
 import type { Worker } from 'bullmq';
 import { z } from 'zod';
 import * as chat from './chat/index.ts';
-import { useSlack } from './chat/slack-ref.ts';
-import { SlackTransport } from './chat/slack.ts';
+import { TRANSPORTS } from './chat/adapters.ts';
 import { AGENT, API_PORT, BRIDGE, COMP, DATA, FILES, NAME, POLL, SLOW_POLL, log, mode, owner } from './config.ts';
 import * as drafts from './drafts.ts';
 import * as handovers from './handovers.ts';
@@ -119,21 +118,7 @@ async function schedule(): Promise<void> {
 }
 
 async function transports(): Promise<void> {
-  for (const app of chat.APP_IDS) {
-    if (app === 'slack') {
-      const slack = new SlackTransport();
-      chat.use('slack', slack);
-      useSlack(slack);
-    }
-    if (app === 'telegram') {
-      const { TelegramTransport } = await import('./chat/telegram.ts');
-      chat.use('telegram', new TelegramTransport());
-    }
-    if (app === 'whatsapp') {
-      const { WhatsappTransport } = await import('./chat/whatsapp.ts');
-      chat.use('whatsapp', new WhatsappTransport());
-    }
-  }
+  for (const app of chat.APP_IDS) chat.use(app, await TRANSPORTS[app]());
 }
 
 // Say on the hub what a chat app's setup lacks (Slack: scopes its manifest asks for): messages go unseen.

@@ -9,8 +9,8 @@ COPY dist/companion-template/package.json dist/companion-template/bun.lock dist/
 COPY dist/companion-template/packages/ packages/
 RUN bun install --frozen-lockfile --production --silent \
  && sha256sum bun.lock | cut -d' ' -f1 > bun.lock.sha256
-COPY apps/companion/launcher/launcher.ts /tmp/launcher.ts
-RUN bun build /tmp/launcher.ts --target=bun --outfile /opt/companion/launcher.js
+COPY apps/companion/launcher/launcher.ts ./launcher.ts
+RUN bun build ./launcher.ts --target=bun --outfile /opt/companion/launcher.js
 
 FROM oven/bun:${BUN_VERSION}-slim
 COPY --from=build /opt/companion/node_modules/ /opt/companion/node_modules/

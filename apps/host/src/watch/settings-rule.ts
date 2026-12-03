@@ -1,9 +1,8 @@
 // What a companion's settings.json value may hold, entry by entry, and the file's one format (the hub and the bot write
 // the same bytes for the same values). The host checks an agent's settings request with it, naming what it refused.
 // Its home is @agentlab/companion-store's settings-rule.ts once that lands; this file then goes.
+import { isPersonId } from '@agentlab/cluster';
 
-// A person's id in the chat app: Slack U.., Telegram a number (a group chat's may be negative), WhatsApp a person's JID.
-export const PERSON_ID = /^(?:-?[A-Za-z0-9_]{1,40}|\d{5,20}@(?:s\.whatsapp\.net|lid))$/;
 export const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
 export interface Field {
@@ -53,7 +52,7 @@ export function normalise(field: Field, value: unknown, app = 'Slack'): [unknown
       return [truthy(value), []];
     case 'people': {
       if (!Array.isArray(value)) return [[], ['Expected a list of people.']];
-      const people = (value as unknown[]).map(idOf).filter((p) => PERSON_ID.test(p));
+      const people = (value as unknown[]).map(idOf).filter((p) => isPersonId(p));
       const refused = (value as unknown[])
         .filter((u) => !people.includes(idOf(u)))
         .map((u) => `Not a ${app} person: ${shown(u)}`);
@@ -66,7 +65,7 @@ export function normalise(field: Field, value: unknown, app = 'Slack'): [unknown
       for (const pair of value as unknown[]) {
         const login = textOf(pair, 'github');
         const person = textOf(pair, 'slack'); // `slack`: any app's id (an older key)
-        if (GITHUB_LOGIN.test(login) && PERSON_ID.test(person)) pairs.push({ github: login, slack: person });
+        if (GITHUB_LOGIN.test(login) && isPersonId(person)) pairs.push({ github: login, slack: person });
         else refused.push(`Each pair needs a GitHub username and a ${app} person.`);
       }
       return [pairs, refused];
