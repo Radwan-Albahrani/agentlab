@@ -1346,8 +1346,8 @@ export class TelegramTransport implements Transport {
     return this.isGuest(channel) && Boolean(this.guestState(String(channel))['private']);
   }
 
-  // The conversation moved to a private thread: replies in its old thread, and mentions in its forum topic, start a new
-  // conversation (a task and reply of their own) instead of reaching the moved task.
+  // The conversation moved to a private thread: replies in its old thread, and mentions in its forum topic, go on in one
+  // new conversation (a task and reply of their own, guestConv records it as `next`) instead of reaching the moved task.
   guestClosed(channel: string): void {
     if (!this.isGuest(channel)) return;
     const st = this.guestState(String(channel));
@@ -1613,21 +1613,33 @@ export class TelegramTransport implements Transport {
   // the bot's reply, or is in the same forum topic; else a new one, named after this message.
   private async guestConv(m: Json, rows: Record<string, unknown>): Promise<string> {
     const cid = idOf(rec(m['chat'])['id']);
-    const open = (conv: string): string => (this.guestState(guestChannel(conv))['closed'] ? '' : conv);
+    const fresh = `${cid}:m${idOf(m['message_id'])}`;
+    // A conversation moved to private (guestClosed) goes on in the one that followed it; the first message after the
+    // move starts that one.
+    const open = (conv: string): string => {
+      let at = conv;
+      for (let hops = 0; hops < 16; hops++) {
+        const st = this.guestState(guestChannel(at));
+        if (!st['closed']) return at;
+        if (!st['next']) {
+          this.guestSave(guestChannel(at), { ...st, next: fresh });
+          return fresh;
+        }
+        at = str(st['next']);
+      }
+      return fresh;
+    };
     const r = rec(m['reply_to_message']);
     if (r['message_id']) {
       const hit = rec(rows[`${GUEST_MSG}${cid}:${idOf(r['message_id'])}`]);
-      if (hit['conv']) return open(str(hit['conv'])) || `${cid}:m${idOf(m['message_id'])}`;
+      if (hit['conv']) return open(str(hit['conv']));
       const me = await this.ensureMe();
       const by = new Set([idOf(rec(r['from'])['id']), idOf(rec(r['via_bot'])['id'])]);
       const last = rec(rows[`${GUEST_LAST}${cid}`]);
-      if (by.has(me.id) && last['conv']) return open(str(last['conv'])) || `${cid}:m${idOf(m['message_id'])}`;
+      if (by.has(me.id) && last['conv']) return open(str(last['conv']));
     }
-    if (m['is_topic_message'] && m['message_thread_id']) {
-      const conv = open(`${cid}:t${idOf(m['message_thread_id'])}`);
-      if (conv) return conv;
-    }
-    return `${cid}:m${idOf(m['message_id'])}`;
+    if (m['is_topic_message'] && m['message_thread_id']) return open(`${cid}:t${idOf(m['message_thread_id'])}`);
+    return fresh;
   }
 
   private onGuest(m: Json): Job | null {

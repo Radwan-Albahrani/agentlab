@@ -558,6 +558,24 @@ test('after a move a reply in the old group thread starts a fresh task, and an o
   expect(keyOf(next) in state.tasks).toBe(true);
 });
 
+test('after a move the old forum topic and the old reply chain each go on in one fresh conversation', async () => {
+  const t3log = agent();
+  setSettings({ access: ['3003'] });
+  const forum = group(-100888, 'Forum', null, true);
+  await guest('@companion_bot one', { chat: forum, topic: 5 });
+  await agentSends(onlyTask(), [{ type: 'message', to: 'private', text: 'Here.' }]);
+  await guest('@companion_bot two', { chat: forum, topic: 5 });
+  await guest('@companion_bot three', { chat: forum, topic: 5 });
+  await guest('@companion_bot four', { chat: forum, topic: 5 });
+  expect(t3log.started).toHaveLength(2);
+  const m = await guest('@companion_bot five', { frm: HUDA });
+  expect(t3log.started).toHaveLength(3);
+  await agentSends(Object.values(state.tasks).at(-1) as Task, [{ type: 'message', to: 'private', text: 'Here too.' }]);
+  await guest('@companion_bot six', { frm: HUDA, replyTo: m });
+  await guest('@companion_bot seven', { frm: HUDA, replyTo: m });
+  expect(t3log.started).toHaveLength(4);
+});
+
 test('a message the asker writes in the new private thread follows up the moved task', async () => {
   const t3log = agent();
   await guest('@companion_bot send me the details in private');
