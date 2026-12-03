@@ -186,7 +186,8 @@ export function requestItems(db: T3, threadIds: ReadonlySet<string>): Map<string
     .all();
   for (const r of rows) {
     const mine = out.get(r.thread) ?? [];
-    if (mine.length < 20 && typeof r.payload === 'object') mine.push(r.payload);
+    const item = r.payload as unknown;
+    if (mine.length < 20 && item && typeof item === 'object' && !Array.isArray(item)) mine.push(item as Json);
     out.set(r.thread, mine);
   }
   return out;

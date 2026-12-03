@@ -236,6 +236,7 @@ export class Secrets {
   }
 
   delete(name: string): void {
+    if (!isFile(this.path(name))) throw new Refusal(`${name} does not exist.`);
     this.keep(name);
     rmSync(this.path(name));
   }

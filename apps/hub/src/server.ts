@@ -4,6 +4,7 @@ import { notify as docketNotify } from '@agentlab/contracts/docket-notify';
 import { serve, useContracts } from '@agentlab/contracts/fastify';
 import { identify, keyBytes, type Viewer } from '@agentlab/scope';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { lookup } from 'node:dns/promises';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -31,8 +32,15 @@ const TYPES: Record<string, string> = {
   '.webmanifest': 'application/manifest+json', // the installable app's manifest
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
   '.txt': 'text/plain; charset=utf-8',
   '.map': 'application/json',
 };
@@ -160,7 +168,7 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
   app.all('/api/docket/*', async (req, reply) => {
     const who = viewerOf(h, req);
     if (!who.ok) return json(h, req, reply, { ok: false, error: `not allowed: ${who.why}` }, 403);
-    if (req.method === 'POST' && !sameOrigin(req))
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req))
       return json(h, req, reply, { ok: false, error: 'cross-site request refused' }, 403);
     const body = Buffer.isBuffer(req.body) && req.body.length ? new Uint8Array(req.body) : undefined;
     const out = await h.docket.forward(req.method, req.url, identityOf(header(req)), body);
@@ -252,7 +260,9 @@ async function events(h: Hub, v: View, reply: FastifyReply, opts: ServerOptions)
   let seen: Record<string, string> | undefined;
   while (!tab.closed && performance.now() < end) {
     try {
-      const fresh = await changes(v);
+      // the cluster and display settings as they are now: someone's access can change while their tab is open
+      const ctx = { ...v.ctx, cluster: h.cluster(), display: loadDisplay(h.displayFile) };
+      const fresh = await changes({ ...v, ctx });
       const changed = seen ? Object.keys(fresh).filter((k) => seen?.[k] !== fresh[k]) : [];
       seen = fresh;
       raw.write(changed.length ? `data: ${JSON.stringify({ changed })}\n\n` : ': quiet\n\n');
@@ -266,15 +276,35 @@ async function events(h: Hub, v: View, reply: FastifyReply, opts: ServerOptions)
   return reply;
 }
 
-// The hub's internal API (port 8081, on network agentlab-docket only; the edge never routes to it): the Docket
-// service's notices for people, each one push to their devices and a row on Home until they read it.
-export function buildInternal(h: Hub): FastifyInstance {
+// The hub's internal API (port 8081; the edge never routes to it): the Docket service's notices for people, each one
+// push to their devices and a row on Home until they read it. The hub also sits on every agent network, so with
+// `docketHost` only requests from that host's addresses are heard: an agent can't push to anyone's phone.
+export function buildInternal(h: Hub, docketHost?: string): FastifyInstance {
   const app = Fastify({ logger: false });
   useContracts(app);
   app.get('/health', () => 'ok');
+  if (docketHost) {
+    app.addHook('onRequest', async (req, reply) => {
+      if (req.url === '/health') return;
+      if (!(await fromHost(req.socket.remoteAddress, docketHost))) {
+        return reply.code(403).send({ ok: false, error: 'only the Docket service sends notices' });
+      }
+    });
+  }
   serve(app, docketNotify, async (input) => {
     await notifyDocket(h, input);
     return { ok: true as const };
   });
   return app;
+}
+
+// Whether a request's address is one of the host's; looked up each time, as Docket's address changes when it's recreated.
+export async function fromHost(remote: string | undefined, host: string): Promise<boolean> {
+  if (!remote) return false;
+  const address = remote.replace(/^::ffff:/, '');
+  try {
+    return (await lookup(host, { all: true })).some((a) => a.address === address);
+  } catch {
+    return false;
+  }
 }

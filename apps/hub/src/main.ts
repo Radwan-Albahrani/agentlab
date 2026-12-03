@@ -69,5 +69,5 @@ void loop('web push', PUSH_POLL * 1000, () =>
 void hub.agents.summaries(ids(hub.cluster()));
 
 await buildServer(hub).listen({ host: '0.0.0.0', port: env.port });
-await buildInternal(hub).listen({ host: '0.0.0.0', port: env.internalPort });
+await buildInternal(hub, new URL(env.docketUrl).hostname).listen({ host: '0.0.0.0', port: env.internalPort });
 log.info(`listening on :${env.port}, Docket's notices on :${env.internalPort}`);
