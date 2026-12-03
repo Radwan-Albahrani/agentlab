@@ -39,7 +39,7 @@ describe('positions', () => {
     const c = await createIssue(w.ctx, person(SARA), board, { title: 'C' });
     expect([a.position, b.position, c.position]).toEqual([1, 2, 3]);
     await moveIssue(w.ctx, person(SARA), c.id, role('backlog'), a.id);
-    const order = boardView(w.ctx, person(SARA), board.id).issues.map((i) => i.title);
+    const order = (await boardView(w.ctx, person(SARA), board.id)).issues.map((i) => i.title);
     expect(order).toEqual(['C', 'A', 'B']);
     await moveIssue(w.ctx, person(SARA), 'ENG-1', role('working'));
     expect(get(w.ctx, a.id).status).toBe(role('working'));
@@ -182,7 +182,7 @@ describe('archive and followers', () => {
     await archiveIssue(w.ctx, person(OMAR), issue.id);
     await refused(editIssue(w.ctx, person(SARA), issue.id, { title: 'New' }), 'No such issue.');
     expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'archived', by: 'Omar' });
-    expect(boardView(w.ctx, person(SARA), board.id).issues).toHaveLength(0);
+    expect((await boardView(w.ctx, person(SARA), board.id)).issues).toHaveLength(0);
   });
 
   test('its maker and assignee follow it; someone who stopped following stays so', async () => {

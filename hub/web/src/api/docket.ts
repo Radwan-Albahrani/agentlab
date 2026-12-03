@@ -1,61 +1,109 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { useFeedback } from '../lib/feedback';
-import { api } from './client';
+import { api, postFor } from './client';
 import type * as T from './types';
 
-/** The agent's Docket, its owner's alone (the hub answers 403 to anyone else). */
-export const useDocket = (agent: string) =>
-  useQuery({ queryKey: ['docket', agent], queryFn: () => api.docket(agent), refetchInterval: 5000, retry: false });
+/** The boards the viewer is on, with their counts (and, for an admin, the counts of the others). */
+export const useDocketBoards = () =>
+  useQuery({ queryKey: ['docket', 'boards'], queryFn: api.docketBoards, refetchInterval: 15_000 });
 
-/** One issue whole (its comments, history, companion runs, relations and sub-issues) while its panel is open; `ref`
- * is its id or its identifier. */
-export const useDocketCard = (agent: string, ref: string | null) =>
+/** One board whole: its statuses, members, issues and settings, as the viewer may see them. `ref` is its key or id;
+ * '' reads nothing (no board yet). */
+export const useDocketBoard = (ref: string) =>
   useQuery({
-    queryKey: ['docket-card', agent, ref],
-    queryFn: () => api.docketCard(agent, ref ?? ''),
-    enabled: ref !== null,
+    queryKey: ['docket', 'board', ref],
+    queryFn: () => api.docketBoard(ref),
+    enabled: ref !== '',
     refetchInterval: 5000,
+    retry: false,
   });
 
-/** How much is on someone's Docket (anyone who sees the agent): numbers only. */
-export const useDocketCounts = (agent: string, on: boolean) =>
-  useQuery({ queryKey: ['docket-counts', agent], queryFn: () => api.docketCounts(agent), enabled: on, refetchInterval: 15_000 });
+/** One issue whole (its comments, history, companion runs, relations, sub-issues and jobs) while its panel is open;
+ * `ref` is its id or its identifier. */
+export const useDocketIssue = (ref: string | null) =>
+  useQuery({
+    queryKey: ['docket', 'issue', ref],
+    queryFn: () => api.docketIssue(ref ?? ''),
+    enabled: ref !== null,
+    refetchInterval: 5000,
+    retry: false,
+  });
 
-/** Docket's MCP tools, the agent's connectors and who may call what, while the companions manager is open. */
-export const useDocketMcp = (agent: string, on: boolean) =>
-  useQuery({ queryKey: ['docket-mcp', agent], queryFn: () => api.docketMcp(agent), enabled: on, retry: false });
+/** The viewer's Docket inbox: mentions, replies, assignments, asks and invitations. */
+export const useDocketInbox = (on = true) =>
+  useQuery({ queryKey: ['docket', 'inbox'], queryFn: api.docketInbox, enabled: on, refetchInterval: 15_000 });
 
-// what only the board's read counts for a card; an action's reply has the card alone
-const BOARD_ONLY = { children: [0, 0] as [number, number], comments: 0, blocked: false };
+/** Docket's MCP tools and the sets the viewer's agents and companions have, while the companions manager is open. */
+export const useDocketTools = (on: boolean) => useQuery({ queryKey: ['docket', 'tools'], queryFn: api.docketTools, enabled: on });
 
-/** The board with `card` (an action's reply) in place of its old copy, keeping what only the board counts. */
-const withCard = (d: T.Docket, card: T.DocketCard): T.Docket => {
-  const old = d.cards.find((c) => c.id === card.id);
-  const merged = { ...BOARD_ONLY, ...old, ...card };
-  return { ...d, cards: old ? d.cards.map((c) => (c.id === card.id ? merged : c)) : [...d.cards, merged] };
+/** An agent's companions as its owner keeps them on the agent (role, prompt, model, connectors, tools). */
+export const useAgentCompanions = (agent: string, on: boolean) =>
+  useQuery({
+    queryKey: ['agent-companions', agent],
+    queryFn: () => api.agentCompanions(agent),
+    enabled: on && agent !== '',
+    retry: false,
+  });
+
+/** Saves, deletes or sets the tools of one of the viewer's agent's companions (kept on the agent; Docket hears of
+ * it from there). Resolves true once done; a refusal is toasted, or rejected with when `rethrow`. */
+export type CompanionAct = (
+  what: 'save' | 'delete' | 'tools',
+  body: Record<string, unknown>,
+  rethrow?: boolean,
+) => Promise<boolean>;
+
+export function useCompanionAct(agent: string): CompanionAct {
+  const qc = useQueryClient();
+  const { toast } = useFeedback();
+  return useCallback(
+    async (what, body, rethrow = false) => {
+      try {
+        await postFor(`/api/agents/${agent}/companions/${what}`, body);
+        void qc.invalidateQueries({ queryKey: ['agent-companions', agent] });
+        void qc.invalidateQueries({ queryKey: ['docket'] });
+        return true;
+      } catch (e) {
+        if (rethrow) throw e;
+        toast((e as Error).message, true);
+        return false;
+      }
+    },
+    [qc, toast, agent],
+  );
+}
+
+/** The board with `card` (an action's reply) in place of its old copy, or added when it is new to the board. */
+export const withCard = (d: T.DocketBoard, card: T.DocketCard): T.DocketBoard => {
+  if (card.board !== d.board.id) return d;
+  if (card.archived) return { ...d, issues: d.issues.filter((c) => c.id !== card.id) };
+  const old = d.issues.some((c) => c.id === card.id);
+  return { ...d, issues: old ? d.issues.map((c) => (c.id === card.id ? card : c)) : [...d.issues, card] };
 };
 
 export interface ActOptions {
-  shown?: (d: T.Docket) => T.Docket;
+  shown?: (d: T.DocketBoard) => T.DocketBoard; // the board's change, shown at once
   issue?: { ref: string; shown: (i: T.DocketIssue) => T.DocketIssue }; // the open issue's change, shown at once
   quiet?: boolean;
   rethrow?: boolean;
 }
-export type DocketAct = (body: Record<string, unknown>, opts?: ActOptions) => Promise<T.DocketReply | null>;
 
-/** Sends one of the owner's actions. `shown` changes the board at once (an optimistic move) and `issue` the open
- * issue (a new comment); both are put back when the agent refuses. The agent's word is toasted unless `quiet`.
- * Resolves to its reply, or null when it refused (said in a toast; `rethrow` rejects with it instead, for a caller
- * that says it itself). */
-export function useDocketAct(agent: string): DocketAct {
+/** One of Docket's changes: its path (contracts' docket.ts) and what it sends. */
+export type DocketAct = (path: string, body: Record<string, unknown>, opts?: ActOptions) => Promise<T.DocketReply | null>;
+
+/** Sends one of the viewer's changes on board `board` (its key, as the board's query has it). `shown` changes the
+ * board at once (an optimistic move) and `issue` the open issue (a new comment); both are put back when Docket
+ * refuses. Its word is toasted unless `quiet`. Resolves to its reply, or null when it refused (said in a toast;
+ * `rethrow` rejects with it instead, for a caller that says it itself). */
+export function useDocketAct(board: string): DocketAct {
   const qc = useQueryClient();
   const { toast } = useFeedback();
   return useCallback(
-    async (body, opts = {}) => {
-      const key = ['docket', agent];
-      const issueKey = ['docket-card', agent, opts.issue?.ref];
-      const before = qc.getQueryData<T.Docket>(key);
+    async (path, body, opts = {}) => {
+      const key = ['docket', 'board', board];
+      const issueKey = ['docket', 'issue', opts.issue?.ref];
+      const before = qc.getQueryData<T.DocketBoard>(key);
       const issueBefore = opts.issue ? qc.getQueryData<T.DocketIssue>(issueKey) : undefined;
       if (opts.shown && before) {
         await qc.cancelQueries({ queryKey: key });
@@ -66,13 +114,11 @@ export function useDocketAct(agent: string): DocketAct {
         qc.setQueryData(issueKey, opts.issue.shown(issueBefore));
       }
       try {
-        const reply = await api.docketAct(agent, body);
+        const reply = await api.docketAct(path, body);
         if (!opts.quiet && reply.message) toast(reply.message);
-        const card = reply.card;
-        if (card && body.op !== 'archive') qc.setQueryData<T.Docket>(key, (d) => d && withCard(d, card));
-        void qc.invalidateQueries({ queryKey: key });
-        void qc.invalidateQueries({ queryKey: ['docket-card', agent] });
-        void qc.invalidateQueries({ queryKey: ['docket-mcp', agent] });
+        const card = reply.issue;
+        if (card) qc.setQueryData<T.DocketBoard>(key, (d) => d && withCard(d, card));
+        void qc.invalidateQueries({ queryKey: ['docket'] });
         return reply;
       } catch (e) {
         if (opts.shown && before) qc.setQueryData(key, before);
@@ -82,6 +128,6 @@ export function useDocketAct(agent: string): DocketAct {
         return null;
       }
     },
-    [qc, toast, agent],
+    [qc, toast, board],
   );
 }

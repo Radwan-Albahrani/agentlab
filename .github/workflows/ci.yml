@@ -52,7 +52,8 @@ jobs:
         env:
           TESTS: ${{ matrix.folder }}
 
-  # The hub built as its image and clicked through in a browser (Playwright) over the example data.
+  # The hub built as its image and clicked through in a browser (Playwright) over the example data, each hub beside a
+  # real Docket of its own built from its image and seeded.
   browser:
     name: hub browser
     runs-on: ubuntu-24.04

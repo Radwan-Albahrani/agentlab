@@ -1,7 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
 import { useMemo, useState } from 'react';
-import type { Docket, DocketCard, DocketPriority, DocketStatus } from '../../api/types';
+import type { DocketActor, DocketBoard, DocketBoardSummary, DocketCard, DocketPriority, DocketStatus } from '../../api/types';
 import {
+  actorKey,
   addDays,
   assigneeName,
   dueState,
@@ -24,7 +25,8 @@ import { Avatar, Badge } from '../../ui/status';
 
 // Docket's property pickers, each controlled (`value` and `onChange`). `look` is the trigger: a chip (a row of
 // properties), a row (the issue's rail), bare (a mark on a card) or 'none', opened only through `open` and
-// `onOpenChange` (a keyboard shortcut or a menu): then it shows as a dialog, or a sheet on a phone.
+// `onOpenChange` (a keyboard shortcut or a menu): then it shows as a dialog, or a sheet on a phone. `readOnly` shows
+// the value alone, for a board's viewer.
 
 const styles = stylex.create({
   faint: { color: colors.faint },
@@ -41,11 +43,13 @@ interface Opening {
   look?: PickLook;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  readOnly?: boolean;
 }
-const openProps = ({ look = 'chip', open, onOpenChange }: Opening) => ({
+const openProps = ({ look = 'chip', open, onOpenChange, readOnly }: Opening) => ({
   look: look === 'none' ? undefined : look,
   open,
   onOpenChange,
+  readOnly,
 });
 
 /** A status's icon in its colour and shape. */
@@ -65,31 +69,22 @@ export function StatusMark({
   );
 }
 
-/** A person (round), the agent (its square) or a companion (a square in its colour). */
-export function Face({
-  d,
-  kind,
-  id,
-  name,
-  size = 18,
-}: {
-  d: Docket;
-  kind: 'person' | 'agent' | 'persona';
-  id: string;
-  name: string;
-  size?: number;
-}) {
+/** A person (round), or an agent or its companion's role (a square). */
+export function Face({ kind, name, size = 18 }: { kind: 'person' | 'agent' | 'companion'; name: string; size?: number }) {
   if (kind === 'person') return <Avatar name={name} size={size} />;
-  const color = kind === 'persona' ? d.personas.find((p) => p.id === id)?.color : undefined;
-  return <Badge name={kind === 'agent' ? d.agent : name} size={size <= 16 ? 'xxs' : 'xs'} color={color} />;
+  return <Badge name={name} size={size <= 16 ? 'xxs' : 'xs'} />;
 }
+
+const actorFace = (a: DocketActor, name: string, size?: number) => (
+  <Face kind={a.kind === 'person' ? 'person' : a.companion ? 'companion' : 'agent'} name={name} size={size} />
+);
 
 export function StatusPicker({
   d,
   value,
   onChange,
   ...o
-}: Opening & { d: Docket; value: string; onChange: (status: string) => unknown }) {
+}: Opening & { d: Pick<DocketBoard, 'statuses'>; value: string; onChange: (status: string) => unknown }) {
   const statuses = useMemo(() => orderStatuses(d.statuses), [d.statuses]);
   const current = statuses.find((s) => s.id === value);
   return (
@@ -157,126 +152,95 @@ export function PriorityPicker({
   );
 }
 
-export interface Assignment {
-  assignee: { id: string; name: string } | null;
-  agent: boolean;
-  persona: string;
-}
-/** What a pick in the assignee picker changes: a person is the assignee; the agent (or a companion's role) works it. */
-export type AssigneePick =
-  { kind: 'person'; person: { id: string; name: string } | null } | { kind: 'agent'; on: boolean; persona: string };
-
-/** The people (the owner first, as "Me"), the agent, then each companion's role it can take ("as QA"). */
+/** Whom an issue can be for, grouped as Linear's: the viewer and their agents first (and each agent's companions'
+ * roles), then each other member with theirs. */
 export function AssigneePicker({
   d,
   value,
   onChange,
   ...o
-}: Opening & { d: Docket; value: Assignment; onChange: (pick: AssigneePick) => unknown }) {
-  const persona = d.personas.find((p) => p.id === value.persona);
-  // grouped as Linear's: people, then the owner's agent, then the companions' roles it can take
-  const owner = d.people.find((p) => p.me)?.name;
-  const agents = owner ? `${owner}'s agent` : 'Your agent';
+}: Opening & {
+  d: Pick<DocketBoard, 'assignable' | 'me' | 'members'>;
+  value: DocketActor | null;
+  onChange: (assignee: DocketActor | null) => unknown;
+}) {
+  const owners = new Map(d.members.map((m) => [m.email, m.name]));
+  const groupOf = (owner: string) => (owner === d.me.email ? 'You and your agents' : (owners.get(owner) ?? owner));
+  const mineFirst = [...d.assignable].sort((a, b) => Number(b.owner === d.me.email) - Number(a.owner === d.me.email));
+  const labelOf = (a: DocketBoard['assignable'][number]) =>
+    a.assignee.kind === 'person' && a.assignee.email === d.me.email ? `Me (${a.name})` : a.name;
   const options: PickOption[] = [
-    { value: 'none', label: 'No assignee', icon: <Icon name="user" size={15} />, group: 'People' },
-    ...d.people.map((p) => ({
-      value: `person:${p.id}`,
-      label: p.me ? `Me (${p.name})` : p.name,
-      icon: <Avatar name={p.name} size={18} />,
-      hint: p.handle ? `@${p.handle}` : undefined,
-      keywords: [p.handle, ...(p.me ? ['me'] : [])],
-      group: 'People',
+    { value: '', label: 'No assignee', icon: <Icon name="user" size={15} /> },
+    ...mineFirst.map((a) => ({
+      value: actorKey(a.assignee),
+      label: labelOf(a),
+      icon: actorFace(a.assignee, a.name),
+      hint: a.handle ? `@${a.handle}` : undefined,
+      keywords: [a.handle, ...(a.owner === d.me.email ? ['me'] : [])],
+      group: groupOf(a.owner),
     })),
-    {
-      value: 'agent:',
-      label: `The agent (${d.agent})`,
-      icon: <Badge name={d.agent} size="xxs" />,
-      keywords: ['agent', d.agent],
-      group: agents,
-    },
-    ...d.personas.map((p) => ({
-      value: `agent:${p.id}`,
-      label: `The agent as ${p.name}`,
-      icon: <Badge name={p.name} size="xxs" color={p.color} />,
-      hint: `@${p.handle}`,
-      keywords: [p.handle, p.role],
-      group: 'Companions',
-    })),
-    ...(value.agent ? [{ value: 'unagent', label: 'Take off the agent', icon: <Icon name="x" size={15} />, group: agents }] : []),
   ];
-  const selected = [value.assignee ? `person:${value.assignee.id}` : 'none', ...(value.agent ? [`agent:${value.persona}`] : [])];
-  const who = value.assignee ? assigneeName(value.assignee) : '';
-  const agentName = value.agent ? (persona ? `Agent as ${persona.name}` : 'Agent') : '';
+  const current = value ? d.assignable.find((a) => actorKey(a.assignee) === actorKey(value)) : undefined;
+  const who = value ? assigneeName(value, current?.name ?? '', d.me) : '';
   return (
     <PickList
       {...openProps(o)}
       label="Assignee"
-      faceLabel={`Assignee: ${[who, agentName].filter(Boolean).join(', ') || 'no one'}`}
+      faceLabel={`Assignee: ${who || 'no one'}`}
       face={
         o.look === 'none' ? undefined : (
           <>
-            {value.assignee && (
-              <Avatar
-                name={d.people.find((p) => p.id === value.assignee?.id)?.name ?? (value.assignee.name || 'You')}
-                size={18}
-                ring
-              />
-            )}
-            {value.agent && <Badge name={persona?.name ?? d.agent} size="xxs" color={persona?.color} />}
-            {!value.assignee && !value.agent && <Icon name="user" size={15} />}
-            {o.look !== 'bare' && (
-              <span {...stylex.props(styles.name, !who && !agentName && styles.faint)}>
-                {[who, agentName].filter(Boolean).join(' · ') || 'Assignee'}
-              </span>
-            )}
+            {value ? actorFace(value, current?.name ?? who) : <Icon name="user" size={15} />}
+            {o.look !== 'bare' && <span {...stylex.props(styles.name, !who && styles.faint)}>{who || 'Assignee'}</span>}
           </>
         )
       }
       options={options}
-      selected={selected}
-      onPick={(v) => {
-        if (v === 'none') return onChange({ kind: 'person', person: null });
-        if (v === 'unagent') return onChange({ kind: 'agent', on: false, persona: '' });
-        if (v.startsWith('agent:')) return onChange({ kind: 'agent', on: true, persona: v.slice(6) });
-        const p = d.people.find((x) => `person:${x.id}` === v);
-        return p && onChange({ kind: 'person', person: { id: p.id, name: p.name } });
-      }}
+      selected={[actorKey(value)]}
+      onPick={(v) => onChange(v ? (d.assignable.find((a) => actorKey(a.assignee) === v)?.assignee ?? null) : null)}
       placeholder="Assign to…"
     />
   );
 }
 
-export interface BoardOption {
-  id: string;
-  name: string;
-  color?: string;
-}
-
-/** Which board a new issue goes on, as Linear's team pill: today the agent's board; team and private boards join it. */
+/** Which board a new issue goes on, as Linear's team pill: the team boards the viewer can add to, then their private
+ * ones, and a new board. */
 export function BoardPicker({
   boards,
   value,
   onChange,
+  onNew,
 }: {
-  boards: BoardOption[];
-  value: string;
+  boards: DocketBoardSummary[];
+  value: string; // its key
   onChange: (board: string) => unknown;
+  onNew?: () => void;
 }) {
-  const current = boards.find((b) => b.id === value) ?? boards[0];
+  const current = boards.find((b) => b.key === value);
+  const usable = boards.filter((b) => b.role !== 'viewer');
   return (
     <PickList
       label="Board"
       faceLabel={`Board: ${current?.name ?? 'none'}`}
       face={
         <>
-          <Badge name={current?.name ?? '?'} size="xxs" color={current?.color} />
-          <span {...stylex.props(styles.name)}>{current?.name}</span>
+          {current?.kind === 'private' ? <Icon name="lock" size={14} /> : <Badge name={current?.key ?? '?'} size="xxs" />}
+          <span {...stylex.props(styles.name)}>{current ? current.name : 'Board'}</span>
         </>
       }
-      options={boards.map((b) => ({ value: b.id, label: b.name, icon: <Badge name={b.name} size="xxs" color={b.color} /> }))}
-      selected={current ? [current.id] : []}
-      onPick={onChange}
-      placeholder="Move to board…"
+      options={[
+        ...usable.map((b) => ({
+          value: b.key,
+          label: b.name,
+          icon: b.kind === 'private' ? <Icon name="lock" size={14} /> : <Badge name={b.key} size="xxs" />,
+          hint: b.key,
+          group: b.kind === 'private' ? 'Private' : 'Team',
+        })),
+        ...(onNew ? [{ value: '+new', label: 'New board…', icon: <Icon name="plus" size={14} /> }] : []),
+      ]}
+      selected={current ? [current.key] : []}
+      onPick={(v) => (v === '+new' ? onNew?.() : onChange(v))}
+      placeholder="Pick a board…"
     />
   );
 }
@@ -287,7 +251,7 @@ export function LabelPicker({
   value,
   onChange,
   ...o
-}: Opening & { d: Docket; value: string[]; onChange: (labels: string[]) => unknown }) {
+}: Opening & { d: Pick<DocketBoard, 'labels'>; value: string[]; onChange: (labels: string[]) => unknown }) {
   const color = (name: string) => d.labels.find((l) => l.name.toLowerCase() === name.toLowerCase())?.color ?? '';
   const known = d.labels.map((l) => l.name);
   const all = [...known, ...value.filter((v) => !known.some((k) => k.toLowerCase() === v.toLowerCase()))];
@@ -331,8 +295,8 @@ export function LabelPicker({
 
 const TSHIRT: Record<number, string> = { 1: 'XS', 2: 'S', 3: 'M', 5: 'L', 8: 'XL' };
 /** An estimate as the board's scale says it: "3 points", or a T-shirt size. */
-export const estimateLabel = (d: Docket, n: number) =>
-  d.settings.estimates === 'tshirt' ? (TSHIRT[n] ?? String(n)) : `${n} point${n === 1 ? '' : 's'}`;
+export const estimateLabel = (d: Pick<DocketBoard, 'board'>, n: number) =>
+  d.board.estimates === 'tshirt' ? (TSHIRT[n] ?? String(n)) : `${n} point${n === 1 ? '' : 's'}`;
 
 /** The board's estimate scale; nothing when estimates are off. */
 export function EstimatePicker({
@@ -340,8 +304,8 @@ export function EstimatePicker({
   value,
   onChange,
   ...o
-}: Opening & { d: Docket; value: number | null; onChange: (estimate: number | null) => unknown }) {
-  if (!d.estimates.length) return null;
+}: Opening & { d: Pick<DocketBoard, 'board' | 'scale'>; value: number | null; onChange: (estimate: number | null) => unknown }) {
+  if (!d.scale.length) return null;
   return (
     <PickList
       {...openProps(o)}
@@ -361,11 +325,40 @@ export function EstimatePicker({
       }
       options={[
         { value: 'none', label: 'No estimate' },
-        ...d.estimates.map((n) => ({ value: String(n), label: estimateLabel(d, n) })),
+        ...d.scale.map((n) => ({ value: String(n), label: estimateLabel(d, n) })),
       ]}
       selected={[value === null ? 'none' : String(value)]}
       onPick={(v) => onChange(v === 'none' ? null : Number(v))}
       placeholder="Set estimate…"
+    />
+  );
+}
+
+/** One of the board's projects, or none. */
+export function ProjectPicker({
+  d,
+  value,
+  onChange,
+  ...o
+}: Opening & { d: Pick<DocketBoard, 'projects'>; value: string; onChange: (project: string) => unknown }) {
+  const name = d.projects.find((p) => p.id === value)?.name ?? '';
+  return (
+    <PickList
+      {...openProps(o)}
+      label="Project"
+      faceLabel={`Project: ${name || 'none'}`}
+      face={
+        o.look === 'none' ? undefined : (
+          <>
+            <Icon name="files" size={14} />
+            {o.look !== 'bare' && <span {...stylex.props(styles.name, !name && styles.faint)}>{name || 'Project'}</span>}
+          </>
+        )
+      }
+      options={[{ value: 'none', label: 'No project' }, ...d.projects.map((p) => ({ value: p.id, label: p.name }))]}
+      selected={[value || 'none']}
+      onPick={(v) => onChange(v === 'none' ? '' : v)}
+      placeholder="Set project…"
     />
   );
 }
@@ -424,7 +417,7 @@ export function DuePicker({ value, onChange, ...o }: Opening & { value: string; 
   );
 }
 
-/** One issue, found by its identifier or its title: a parent, or the other side of a relation. */
+/** One issue of the board, found by its identifier or its title: a parent, or the other side of a relation. */
 export function IssuePicker({
   d,
   label,
@@ -434,18 +427,18 @@ export function IssuePicker({
   none,
   ...o
 }: Opening & {
-  d: Docket;
+  d: Pick<DocketBoard, 'issues' | 'statuses'>;
   label: string;
   value: string;
   onChange: (id: string) => unknown;
   exclude?: string[];
   none?: string; // an option for no issue ("No parent")
 }) {
-  const current = d.cards.find((c) => c.id === value);
+  const current = d.issues.find((c) => c.id === value);
   const status = (c: DocketCard) => d.statuses.find((s) => s.id === c.status);
   const options: PickOption[] = [
     ...(none && value ? [{ value: '', label: none, icon: <Icon name="x" size={15} /> }] : []),
-    ...d.cards
+    ...d.issues
       .filter((c) => !exclude.includes(c.id))
       .sort(
         (a, b) =>

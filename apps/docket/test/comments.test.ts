@@ -74,7 +74,8 @@ describe('reactions', () => {
     react(w.ctx, person(SARA), said.comment.id, '👍');
     react(w.ctx, person(SARA), said.comment.id, '🎉');
     react(w.ctx, person(SARA), said.comment.id, '🎉');
-    expect(commentsOf(w.ctx, issue.id)[0]?.reactions).toEqual([{ emoji: '👍', people: ['Omar', 'Sara'] }]);
+    expect(commentsOf(w.ctx, issue.id)[0]?.reactions).toEqual([{ emoji: '👍', people: ['Omar', 'Sara'], mine: false }]);
+    expect(commentsOf(w.ctx, issue.id, `person:${OMAR}`)[0]?.reactions[0]?.mine).toBe(true);
     expect(() => react(w.ctx, agentWho('sara', SARA), said.comment.id, '🦄')).toThrow('An emoji is one of');
   });
 });

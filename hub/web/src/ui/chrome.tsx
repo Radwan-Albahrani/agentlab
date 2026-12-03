@@ -27,7 +27,7 @@ import {
 } from 'liquid-glass-ui-sdk';
 import { type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
-import { colors, space, text } from '../theme/tokens.stylex';
+import { colors, media, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
 import { menuItems, type MenuEntry } from './Menu';
 import { SwipeRows } from './Swipe';
@@ -39,6 +39,15 @@ import { SwipeRows } from './Swipe';
 export const backdropMark = backdrop;
 
 const styles = stylex.create({
+  // the tab bar's five labels don't fit a phone under 380 px: its icons alone show, their names still read out
+  tabLabel: {
+    position: { default: null, [media.tiny]: 'absolute' },
+    width: { default: null, [media.tiny]: 1 },
+    height: { default: null, [media.tiny]: 1 },
+    overflow: { default: null, [media.tiny]: 'hidden' },
+    clipPath: { default: null, [media.tiny]: 'inset(50%)' },
+    whiteSpace: { default: null, [media.tiny]: 'nowrap' },
+  },
   titleButton: { display: 'inline-flex', alignItems: 'center', gap: space.xs, textAlign: 'start' },
   titleChevron: { display: 'inline-flex', color: colors.accent, fontSize: text.xl },
   deskBar: {
@@ -264,7 +273,7 @@ export function SectionTabs({
   return (
     <TabBar
       aria-label="Sections"
-      // narrow phones: four tabs share what the search circle and the foot's margins leave (ui/Search)
+      // narrow phones: the tabs share what the search circle and the foot's margins leave (ui/Search)
       style={{ '--lg-tab-width': `min(72px, calc((100vw - 108px) / ${sections.length}))` } as CSSProperties}
       value={value}
       onValueChange={(v) => {
@@ -273,7 +282,7 @@ export function SectionTabs({
     >
       {sections.map((s) => (
         <TabBarItem key={s.value} value={s.value} icon={<Icon name={s.icon} />} badge={s.count || undefined}>
-          {s.label}
+          <span {...stylex.props(styles.tabLabel)}>{s.label}</span>
         </TabBarItem>
       ))}
     </TabBar>

@@ -1,0 +1,250 @@
+// A throwaway Docket for the hub's browser suite (hub/test.sh): the real service in memory over the hub's example
+// people (admin, who owns agent admin; sara, who owns sara and lab), sign-in off and admin the one at the host port,
+// seeded with team and private boards, issues with every property, runs and a failed call. Its agents are not there:
+// what it would send them stays in its queue. POST /test/reset puts the seed back ({ empty: true }: no boards).
+// Usage: DOCKET_PORT=<port> bun apps/docket/test/instance.ts
+import { logger } from '@agentlab/log';
+import { eq } from 'drizzle-orm';
+import { buildApp } from '../src/app.ts';
+import { setCompanions } from '../src/companions.ts';
+import type { Ctx } from '../src/ctx.ts';
+import { openDb } from '../src/db/index.ts';
+import { issues } from '../src/db/schema.ts';
+import { sdkLinear } from '../src/linear/api.ts';
+import { report } from '../src/runs.ts';
+import { clusterOf, RecordedJobs } from './memory.ts';
+
+const ADMIN = 'admin@example.com';
+const SARA = 'sara@example.com';
+const DAY = 86_400_000;
+
+// a retried call goes back to the queue, as BullMQ moves it
+class Jobs extends RecordedJobs {
+  override async retry(id: string): Promise<boolean> {
+    const known = await super.retry(id);
+    if (known) await this.dismiss(id);
+    return known;
+  }
+}
+
+const cluster = clusterOf(
+  [
+    ['admin', ADMIN],
+    ['sara', SARA],
+    ['lab', SARA],
+  ],
+  [ADMIN],
+  'none',
+);
+const ctx: Ctx = { db: openDb(''), now: Date.now, cluster: () => cluster, jobs: new Jobs(), log: logger('docket') };
+const app = buildApp(ctx, {
+  trust: () => ({ key: undefined, publishedOwner: ADMIN, allowNone: true }),
+  linear: { secrets: '/tmp/docket-secrets', api: sdkLinear },
+});
+
+interface Made {
+  message: string;
+  issue: { id: string } | null;
+}
+
+async function act(as: string, path: string, body: Record<string, unknown>): Promise<Made> {
+  const res = await app.inject({
+    method: 'POST',
+    url: `/api/docket/${path}`,
+    headers: { 'x-agentlab-user': as },
+    payload: body,
+  });
+  if (res.statusCode !== 200) throw new Error(`${path} as ${as}: ${res.body}`);
+  return res.json<Made>();
+}
+
+async function issue(as: string, body: Record<string, unknown>): Promise<string> {
+  const made = await act(as, 'create-issue', body);
+  if (!made.issue) throw new Error(`no issue made: ${made.message}`);
+  return made.issue.id;
+}
+
+// A board's status or project by its name, as its owner sees the board.
+async function idOf(as: string, board: string, what: 'statuses' | 'projects', name: string): Promise<string> {
+  const res = await app.inject({ url: `/api/docket/board?board=${board}`, headers: { 'x-agentlab-user': as } });
+  const found = res.json<Record<typeof what, { id: string; name: string }[]>>()[what].find((s) => s.name === name);
+  if (!found) throw new Error(`no ${name} in ${board}'s ${what}`);
+  return found.id;
+}
+
+const day = (n: number) => new Date(Date.now() + n * DAY).toISOString().slice(0, 10);
+const agentAdmin = { kind: 'agent', agent: 'admin' } as const;
+type Step = Omit<Parameters<typeof report>[2], 'runId' | 'at'>;
+
+// Starts an issue's run on agent admin and moves it through `steps` as the agent would report them.
+async function run(id: string, steps: Step[]): Promise<void> {
+  await act(ADMIN, 'start', { issue: id });
+  const runId = ctx.db.select({ run: issues.run }).from(issues).where(eq(issues.id, id)).get()?.run ?? '';
+  for (const step of steps) await report(ctx, 'admin', { ...step, runId, at: Date.now() });
+}
+
+async function seed(jobs: Jobs): Promise<void> {
+  setCompanions(
+    ctx,
+    'admin',
+    ['search_issues', 'get_issue', 'comment'],
+    [{ handle: 'qa', displayName: 'QA', tools: ['search_issues', 'get_issue', 'comment'], bot: '' }],
+  );
+  setCompanions(ctx, 'sara', ['search_issues', 'get_issue'], []);
+
+  // Engineering: admin's team board, sara a member, the pipeline on with admin's agent working it
+  await act(ADMIN, 'create-board', { key: 'ENG', name: 'Engineering', kind: 'team' });
+  await act(ADMIN, 'set-member', { board: 'ENG', email: SARA, role: 'member' });
+  await act(ADMIN, 'set-labels', {
+    board: 'ENG',
+    labels: [
+      { name: 'api', color: '#4ea7fc' },
+      { name: 'ui', color: '#f2994a' },
+      { name: 'bug', color: '#eb5757' },
+    ],
+  });
+  await act(ADMIN, 'set-projects', { board: 'ENG', projects: [{ name: 'App', repo: 'example/app' }] });
+  await act(ADMIN, 'set-pipeline', { board: 'ENG', pipeline: { on: true, start: 'ask', repo: 'example/app' } });
+  await act(ADMIN, 'set-grant', { board: 'ENG', agent: 'admin', level: 'work' });
+  const ready = await idOf(ADMIN, 'ENG', 'statuses', 'Ready');
+  const done = await idOf(ADMIN, 'ENG', 'statuses', 'Done');
+  const project = await idOf(ADMIN, 'ENG', 'projects', 'App');
+
+  const passkey = await issue(ADMIN, {
+    board: 'ENG',
+    title: 'Sign in with a passkey',
+    body: 'Offer a passkey on the sign-in page, and keep the password as a fallback for now.',
+    status: ready,
+    priority: 2,
+    labels: ['ui'],
+    estimate: 3,
+    due: day(3),
+    assignee: { kind: 'person', email: SARA },
+  });
+  await issue(SARA, {
+    board: 'ENG',
+    title: 'Passkey: the sign-in sheet',
+    parent: passkey,
+    priority: 2,
+    labels: ['ui'],
+  });
+  await issue(SARA, { board: 'ENG', title: 'Passkey: recovery codes', parent: passkey, priority: 3 });
+  await act(SARA, 'comment', { issue: passkey, body: 'Should the password stay as a fallback?' });
+  await act(ADMIN, 'comment', { issue: passkey, body: 'Yes, for one release. @sara can you check Safari on iOS?' });
+
+  const webhooks = await issue(ADMIN, {
+    board: 'ENG',
+    title: 'Retry failed webhook deliveries with backoff',
+    body: 'Deliveries that fail should be retried with exponential backoff, for up to a day.',
+    priority: 1,
+    labels: ['api'],
+    estimate: 5,
+    project,
+    assignee: agentAdmin,
+  });
+  await run(webhooks, [
+    {
+      stage: 'planning',
+      detail: 'Wrote a plan',
+      ask: {
+        kind: 'plan',
+        text: '1. A retry queue per endpoint\n2. Backoff from 1 min to 24 h\n3. A test for each step',
+      },
+    },
+  ]);
+  await act(SARA, 'comment', { issue: webhooks, body: '@admin the plan looks right to me.' });
+
+  const limits = await issue(ADMIN, {
+    board: 'ENG',
+    title: 'Rate-limit the public API',
+    priority: 2,
+    labels: ['api'],
+    estimate: 3,
+    project,
+    assignee: agentAdmin,
+  });
+  await run(limits, [
+    { stage: 'planning', detail: '' },
+    { stage: 'working', detail: 'Adding a token bucket per key' },
+    {
+      stage: 'pr_open',
+      detail: 'Opened a pull request',
+      pr: { repo: 'example/app', number: 42, url: 'https://github.com/example/app/pull/42' },
+    },
+    {
+      stage: 'reviewing',
+      detail: 'Review passed',
+      ask: { kind: 'merge', text: 'The review passed and its checks are green.' },
+    },
+  ]);
+
+  const flaky = await issue(ADMIN, {
+    board: 'ENG',
+    title: 'Fix the flaky upload test',
+    status: ready,
+    priority: 2,
+    labels: ['bug'],
+    project,
+    assignee: { kind: 'agent', agent: 'admin', companion: 'qa' },
+  });
+  jobs.failed.push({
+    view: {
+      queue: 'docket',
+      id: 'call-1',
+      name: 'dispatch',
+      title: 'startRun on admin',
+      state: 'failed',
+      attempt: 8,
+      attempts: 8,
+      nextTryAt: null,
+      failedReason: 'admin is not reachable',
+      progress: null,
+      createdAt: Date.now() - 3_600_000,
+      finishedAt: Date.now() - 600_000,
+    },
+    issue: flaky,
+    agent: 'admin',
+    person: '',
+    data: undefined,
+  });
+
+  const dark = await issue(SARA, {
+    board: 'ENG',
+    title: 'Dark mode for the settings page',
+    priority: 3,
+    labels: ['ui'],
+  });
+  await act(SARA, 'relate', { issue: dark, type: 'blocked_by', to: passkey });
+  await issue(ADMIN, { board: 'ENG', title: 'Search issues by their Linear key', priority: 4, estimate: 1 });
+  const csv = await issue(ADMIN, { board: 'ENG', title: 'Export issues as CSV', priority: 3, labels: ['api'] });
+  await act(ADMIN, 'move-issue', { issue: csv, status: done });
+
+  // Design: sara's team board, admin only a viewer
+  await act(SARA, 'create-board', { key: 'DES', name: 'Design', kind: 'team' });
+  await act(SARA, 'set-member', { board: 'DES', email: ADMIN, role: 'viewer' });
+  const designReady = await idOf(SARA, 'DES', 'statuses', 'Ready');
+  await issue(SARA, { board: 'DES', title: 'A new icon set', status: designReady, priority: 2, due: day(10) });
+  await issue(SARA, { board: 'DES', title: 'Onboarding illustrations', priority: 3 });
+
+  // sara's private board: admin sees how much is on it, never what
+  await act(SARA, 'create-board', { key: 'NOTES', name: 'Sara’s notes', kind: 'private' });
+  await issue(SARA, { board: 'NOTES', title: 'Ask about the offsite dates' });
+}
+
+// a fresh service: its database and queue new, then seeded unless asked for none
+async function reset(empty: boolean): Promise<void> {
+  const jobs = new Jobs();
+  ctx.db = openDb('');
+  ctx.jobs = jobs;
+  if (!empty) await seed(jobs);
+}
+
+app.post('/test/reset', async (req) => {
+  await reset((req.body as { empty?: boolean } | undefined)?.empty === true);
+  return { ok: true };
+});
+
+await reset(false);
+const port = Number(process.env['DOCKET_PORT'] ?? 8080);
+await app.listen({ host: '127.0.0.1', port });
+console.log(`throwaway docket on http://127.0.0.1:${port}`);

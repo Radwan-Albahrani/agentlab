@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState, type ReactNode } from 'react';
-import { useDocketMcp } from '../../api/docket';
-import type { Docket, DocketMcp, DocketPersona, DocketReply, DocketTool } from '../../api/types';
+import { useAgentCompanions, useCompanionAct, useDocketTools, type CompanionAct } from '../../api/docket';
+import type { AgentCompanion, AgentCompanions, DocketTools } from '../../api/types';
 import { chatApp } from '../../lib/companion';
 import { useFeedback } from '../../lib/feedback';
 import { capitalize } from '../../lib/format';
@@ -9,14 +9,9 @@ import { colors, font, media, radius, space, text } from '../../theme/tokens.sty
 import { Button, Pressable } from '../../ui/Button';
 import { Check, Segments } from '../../ui/controls';
 import { Field, TextArea, TextInput } from '../../ui/inputs';
-import { Callout } from '../../ui/page';
+import { Callout, Loading } from '../../ui/page';
 import { Tag } from '../../ui/status';
 import { Mono, Note, Text } from '../../ui/text';
-
-export type Act = (
-  body: Record<string, unknown>,
-  opts?: { shown?: (d: Docket) => Docket; quiet?: boolean; rethrow?: boolean },
-) => Promise<DocketReply | null>;
 
 // Linear's colour picker; written without the '#' so the theme check reads them as data, not theme colours
 const HUES: [string, string][] = [
@@ -173,7 +168,7 @@ export function Palette({ value, onChange, label }: { value: string; onChange: (
 
 /** One of Docket's MCP tools, as the checklist shows it. */
 export interface McpTool {
-  id: DocketTool;
+  id: string;
   label: string;
   help: string;
   writes: boolean;
@@ -185,7 +180,7 @@ export interface McpGroup {
 }
 
 /** Docket's MCP tools in two groups, the reads then the writes (which change the board). */
-export function toolCatalogue(mcp: Pick<DocketMcp, 'tools'>): McpGroup[] {
+export function toolCatalogue(mcp: Pick<DocketTools, 'tools'>): McpGroup[] {
   const tools = mcp.tools.map((t) => ({ id: t.name, label: t.title, help: t.description, writes: t.writes }));
   return [
     { name: 'Read', help: 'Look at issues and the board.', tools: tools.filter((t) => !t.writes) },
@@ -237,7 +232,7 @@ export interface PersonaDraft {
   role: string;
   prompt: string;
   model: 'default' | 'fast';
-  tools: DocketTool[];
+  tools: string[];
   connectors: string[];
   color: string;
 }
@@ -256,10 +251,12 @@ const blank = (groups: McpGroup[]): PersonaDraft => ({
   color: PALETTE[4]?.color ?? '',
 });
 
-/** What op `persona` gets: the companion as written, with its id when it is an edit. */
+/** What the agent's companions/save gets: the companion as written, with its id when it is an edit. */
 export const personaBody = (f: PersonaDraft, id?: string) => ({
-  op: 'persona',
-  persona: { ...(id ? { id } : {}), ...f, name: f.name.trim(), role: f.role.trim() },
+  ...(id ? { id } : {}),
+  ...f,
+  name: f.name.trim(),
+  role: f.role.trim(),
 });
 
 const TEMPLATES: { key: string; name: string; role: string; prompt: string }[] = [
@@ -305,30 +302,64 @@ export const Initial = ({ name, color }: { name: string; color: string }) => (
   </span>
 );
 
-/** The companions manager: the list, and the form that adds or edits one. */
-export function Personas({ d, act }: { d: Docket; act: Act }) {
+/** The companions manager for the viewer's agents (a picker when they have more than one): each agent keeps its own
+ * companions, and an @mention of one runs on the writer's own agent. */
+export function Personas({ agents, handle }: { agents: string[]; handle: string }) {
+  const [agent, setAgent] = useState(agents[0] ?? '');
+  if (!agents.length)
+    return <Note>Companions live on an agent. Once you have one, write its companions here and @mention them on any issue.</Note>;
+  return (
+    <div {...stylex.props(styles.stack)}>
+      {agents.length > 1 && (
+        <Segments label="Agent" value={agent} options={agents.map((a) => ({ value: a, label: a }))} onChange={setAgent} />
+      )}
+      <AgentPersonas key={agent} agent={agent} handle={handle} />
+    </div>
+  );
+}
+
+function AgentPersonas({ agent, handle }: { agent: string; handle: string }) {
+  const own = useAgentCompanions(agent, true);
+  const tools = useDocketTools(true).data;
+  const act = useCompanionAct(agent);
+  if (own.error) return <Callout tone="bad" icon="alert">{`Could not read ${agent}’s companions: ${own.error.message}`}</Callout>;
+  if (!own.data) return <Loading />;
+  return <PersonaList agent={agent} handle={handle} own={own.data} groups={tools ? toolCatalogue(tools) : []} act={act} />;
+}
+
+function PersonaList({
+  agent,
+  handle,
+  own,
+  groups,
+  act,
+}: {
+  agent: string;
+  handle: string;
+  own: AgentCompanions;
+  groups: McpGroup[];
+  act: CompanionAct;
+}) {
   const { confirm } = useFeedback();
-  const [editing, setEditing] = useState<DocketPersona | 'new' | null>(null);
-  const mcp = useDocketMcp(d.agent, true).data;
-  const groups = mcp ? toolCatalogue(mcp) : [];
-  const connectors = mcp?.connectors ?? [];
-  const remove = async (p: DocketPersona) => {
+  const [editing, setEditing] = useState<AgentCompanion | 'new' | null>(null);
+  const list = own.companions;
+  const remove = async (p: AgentCompanion) => {
     const ok = await confirm(`Delete @${p.handle}? Its replies stay on the issues; it can't be mentioned any more.`, {
       action: 'Delete',
       danger: true,
     });
-    if (ok && (await act({ op: 'persona_delete', persona: p.id }))) setEditing(null);
+    if (ok && (await act('delete', { id: p.id }))) setEditing(null);
   };
   if (editing) {
     const id = editing === 'new' ? '' : editing.id;
-    const taken = [d.agent.toLowerCase(), d.settings.owner_handle, ...d.personas.filter((p) => p.id !== id).map((p) => p.handle)];
+    const taken = [agent.toLowerCase(), handle, ...list.filter((p) => p.id !== id).map((p) => p.handle)];
     return (
       <PersonaForm
         persona={editing === 'new' ? null : editing}
         taken={taken}
         groups={groups}
-        connectors={connectors}
-        act={act}
+        connectors={own.connectors}
+        onSave={(body) => act('save', body, true)}
         onDone={() => {
           setEditing(null);
         }}
@@ -339,10 +370,10 @@ export function Personas({ d, act }: { d: Docket; act: Act }) {
   return (
     <div {...stylex.props(styles.stack)}>
       <p {...stylex.props(styles.intro)}>
-        Companions are roles you write. @mention one on an issue and your agent answers in that role, in the thread. Their replies
-        stay in Docket until you share them.
+        Companions are roles you write for {agent}. @mention one on an issue and your agent answers in that role, in the thread.
+        Their replies stay in Docket until you share them.
       </p>
-      {d.personas.length === 0 ? (
+      {list.length === 0 ? (
         <div {...stylex.props(styles.example)}>
           <div {...stylex.props(styles.row)}>
             <Initial name="QA" color={PALETTE[7]?.color ?? ''} />
@@ -357,7 +388,7 @@ export function Personas({ d, act }: { d: Docket; act: Act }) {
         </div>
       ) : (
         <ul {...stylex.props(styles.list)} aria-label="Companions">
-          {d.personas.map((p) => (
+          {list.map((p) => (
             <li key={p.id} {...stylex.props(styles.item)}>
               <Initial name={p.name} color={p.color} />
               <div {...stylex.props(styles.body)}>
@@ -369,7 +400,7 @@ export function Personas({ d, act }: { d: Docket; act: Act }) {
                 <div {...stylex.props(styles.chips)}>
                   <Tag>{p.model === 'fast' ? 'Fast model' : 'Default model'}</Tag>
                   <Tag>{toolSummary(groups, p.tools)}</Tag>
-                  {p.apps?.length ? p.apps.map((a) => <Tag key={a}>{chatApp(a).name}</Tag>) : <Tag>Docket only</Tag>}
+                  {p.apps.length ? p.apps.map((a) => <Tag key={a}>{chatApp(a).name}</Tag>) : <Tag>Docket only</Tag>}
                 </div>
               </div>
               <div {...stylex.props(styles.actions)}>
@@ -397,13 +428,13 @@ export function Personas({ d, act }: { d: Docket; act: Act }) {
           }}
         />
       </div>
-      {mcp && <AgentTools key={mcp.default.join()} groups={groups} tools={mcp.default} act={act} />}
+      {groups.length > 0 && <AgentTools key={own.own.join()} groups={groups} tools={own.own} act={act} />}
     </div>
   );
 }
 
 /** The tools of the agent's own chats (not a companion's): its default set. */
-function AgentTools({ groups, tools, act }: { groups: McpGroup[]; tools: string[]; act: Act }) {
+function AgentTools({ groups, tools, act }: { groups: McpGroup[]; tools: string[]; act: CompanionAct }) {
   const [draft, setDraft] = useState(tools);
   const changed = draft.join() !== tools.join();
   return (
@@ -424,7 +455,7 @@ function AgentTools({ groups, tools, act }: { groups: McpGroup[]; tools: string[
           <Button
             label="Save the agent's tools"
             variant="primary"
-            onClick={() => act({ op: 'companion_tools', companion: 'agent', tools: draft })}
+            onClick={() => act('tools', { companion: 'agent', tools: draft })}
           />
           <Button
             label="Discard"
@@ -478,15 +509,15 @@ export function PersonaForm({
   taken,
   groups,
   connectors,
-  act,
+  onSave,
   onDone,
   onDelete,
 }: {
-  persona: DocketPersona | null;
+  persona: AgentCompanion | null;
   taken: string[];
   groups: McpGroup[];
-  connectors: DocketMcp['connectors'];
-  act: Act;
+  connectors: AgentCompanions['connectors'];
+  onSave: (body: Record<string, unknown>) => Promise<unknown>; // rejects with what the agent refused
   onDone: () => void;
   onDelete?: () => unknown;
 }) {
@@ -513,7 +544,7 @@ export function PersonaForm({
   const save = async () => {
     setError('');
     try {
-      if (await act(personaBody(f, persona?.id), { rethrow: true })) onDone();
+      if (await onSave(personaBody(f, persona?.id))) onDone();
     } catch (e) {
       setError((e as Error).message);
     }

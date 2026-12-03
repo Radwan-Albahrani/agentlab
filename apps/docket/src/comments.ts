@@ -229,16 +229,22 @@ export function react(ctx: Ctx, who: Who, id: string, emoji: string, on?: boolea
   return row;
 }
 
-export function reactionsOf(ctx: Ctx, comment: string): { emoji: string; people: string[] }[] {
-  const out = new Map<string, string[]>();
+// A comment's reactions by emoji, with whether `viewer` (an actor key) is among them.
+export function reactionsOf(
+  ctx: Ctx,
+  comment: string,
+  viewer = '',
+): { emoji: string; people: string[]; mine: boolean }[] {
+  const out = new Map<string, { people: string[]; mine: boolean }>();
   for (const r of ctx.db.select().from(reactions).where(eq(reactions.comment, comment)).all()) {
-    out.set(r.emoji, [...(out.get(r.emoji) ?? []), nameOf(ctx, r.who)]);
+    const was = out.get(r.emoji) ?? { people: [], mine: false };
+    out.set(r.emoji, { people: [...was.people, nameOf(ctx, r.who)], mine: was.mine || r.who === viewer });
   }
-  return [...out].map(([emoji, people]) => ({ emoji, people }));
+  return [...out].map(([emoji, r]) => ({ emoji, ...r }));
 }
 
 // An issue's comments as people see them: a deleted one stays (empty) while its thread has replies.
-export function commentsOf(ctx: Ctx, issue: string) {
+export function commentsOf(ctx: Ctx, issue: string, viewer = '') {
   const rows = ctx.db
     .select()
     .from(comments)
@@ -257,7 +263,7 @@ export function commentsOf(ctx: Ctx, issue: string) {
       created: c.created,
       edited: c.edited,
       deleted: c.deleted,
-      reactions: reactionsOf(ctx, c.id),
+      reactions: reactionsOf(ctx, c.id, viewer),
       mentions: c.mentions,
       linear: c.linearId !== '',
     }));

@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useMemo } from 'react';
 import type { DocketCard } from '../../api/types';
-import { atLimit, groupCards, isClosedType, type GroupBy, type SortBy } from '../../lib/docket';
+import { groupCards, isClosedType, ROLE_MEANS, type GroupBy, type SortBy } from '../../lib/docket';
 import { useWide } from '../../lib/useMedia';
 import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
@@ -44,7 +44,6 @@ const styles = stylex.create({
   },
   title: { display: 'flex', alignItems: 'center', gap: space.sm, margin: 0, fontSize: text.sm, fontWeight: 600, minWidth: 0 },
   count: { color: colors.faint, fontWeight: 500, fontVariantNumeric: 'tabular-nums' },
-  full: { color: colors.warn, fontWeight: 600 },
   means: {
     minWidth: 0,
     overflow: 'hidden',
@@ -80,11 +79,12 @@ const styles = stylex.create({
 /** Dense rows like Linear's list, grouped by status (each open status with its add line), priority, assignee or
  * label, and sorted. */
 export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; sort: SortBy }) {
-  const groups = useMemo(() => groupCards(p.cards, group, sort, p.statuses), [p.cards, group, sort, p.statuses]);
+  const groups = useMemo(() => groupCards(p.cards, group, sort, p.statuses, p.d.me), [p.cards, group, sort, p.statuses, p.d.me]);
   const statusOf = useMemo(() => new Map(p.d.statuses.map((s) => [s.id, s])), [p.d.statuses]);
   const wide = useWide();
   // the boxes show once anything is selected (a hover shows one on a desktop; a long press selects on a phone)
   const showPick = p.selected.length > 0;
+  const { onMove, onAssign, onSelect, onCreate } = p;
   const row = (card: DocketCard) => {
     const selected = p.selected.includes(card.id);
     return (
@@ -93,9 +93,17 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
           open: () => {
             p.onOpen(card.id);
           },
-          move: (st) => p.onMove(card.id, st, null),
-          assign: () => p.onAssign(card),
-          select: p.onSelect && (() => p.onSelect?.(card.id, false)),
+          move:
+            onMove &&
+            ((st) => {
+              onMove(card.id, st, null);
+            }),
+          assign: onAssign && (() => onAssign(card)),
+          select:
+            onSelect &&
+            (() => {
+              onSelect(card.id, false);
+            }),
           selected,
         })}
       >
@@ -105,8 +113,8 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
           status={statusOf.get(card.status)}
           now={p.now}
           onOpen={p.onOpen}
-          onAssign={p.onAssign}
-          onSelect={p.onSelect}
+          onAssign={onAssign}
+          onSelect={onSelect}
           selected={selected}
           showPick={showPick}
         />
@@ -117,21 +125,18 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
     <div {...stylex.props(styles.list)}>
       {groups.map((g) => {
         const s = g.status;
-        const limit = s?.limit ?? null;
-        const full = atLimit(g.cards.length, limit);
+        const means = s?.role ? ROLE_MEANS[s.role] : '';
         return (
           <section key={g.key} {...stylex.props(styles.group)} aria-labelledby={`docket-group-${g.key || 'none'}`}>
             <div {...stylex.props(styles.head)}>
               <h2 {...stylex.props(styles.title)} id={`docket-group-${g.key || 'none'}`}>
                 {s && <StatusMark status={s} decorative />}
                 {g.label}
-                <span {...stylex.props(styles.count, full && styles.full)}>
-                  {limit === null ? g.cards.length : `${g.cards.length}/${limit}`}
-                </span>
+                <span {...stylex.props(styles.count)}>{g.cards.length}</span>
               </h2>
               <span {...stylex.props(styles.grow)} />
-              {s?.means && <span {...stylex.props(styles.means)}>{s.means}</span>}
-              {s && !isClosedType(s.type) && (
+              {means && <span {...stylex.props(styles.means)}>{means}</span>}
+              {onCreate && s && !isClosedType(s.type) && (
                 <Button
                   label={`New issue in ${s.name}`}
                   icon="plus"
@@ -139,17 +144,17 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
                   variant="quiet"
                   small
                   onClick={() => {
-                    p.onCreate({ status: s.id });
+                    onCreate({ status: s.id });
                   }}
                 />
               )}
             </div>
-            {s && quickAdds(s) && (
+            {onCreate && s && quickAdds(s) && (
               <div {...stylex.props(styles.add)}>
                 <QuickAdd
                   label={s.name}
                   onAdd={() => {
-                    p.onCreate({ status: s.id });
+                    onCreate({ status: s.id });
                   }}
                 />
               </div>

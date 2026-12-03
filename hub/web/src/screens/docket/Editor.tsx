@@ -12,7 +12,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import type { Docket } from '../../api/types';
+import type { DocketBoard } from '../../api/types';
 import { insertMention, matchMentions, mentionables, mentionQuery } from '../../lib/docket';
 import { code, continueList, indent, isUrl, link, mentionAt, toggleList, toggleQuote, wrap, type Edit } from '../../lib/editing';
 import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
@@ -116,7 +116,7 @@ export function Editor({
 }: {
   handle?: Ref<EditorHandle>; // for keys outside it (a FormatBar)
   plain?: boolean; // no foot: its keys are a FormatBar's
-  d: Docket;
+  d: Pick<DocketBoard, 'members' | 'companions' | 'me'>;
   value: string;
   onChange: (value: string) => void;
   label: string;
@@ -329,7 +329,7 @@ export function Editor({
             value: `${m.kind}:${m.id}`,
             label: m.name,
             hint: `@${m.handle}`,
-            icon: <Face d={d} kind={m.kind} id={m.id} name={m.name.replace(/ \(you\)$/, '')} size={16} />,
+            icon: <Face kind={m.kind} name={m.name.replace(/ \((you|your agent)\)$/, '')} size={16} />,
           }))}
           onActive={setActive}
           onPick={pick}

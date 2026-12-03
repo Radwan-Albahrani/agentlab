@@ -1,6 +1,7 @@
 // Boards: who is on them and in what role, private boards, invitations, agent grants capped by their owner's role,
 // statuses with each role once, labels, projects, saved views, pipeline settings and people's handles.
 import { describe, expect, test } from 'bun:test';
+import { actorKey } from '@agentlab/docket';
 import { agentLevel, boardFor, issueLevel } from '../src/access.ts';
 import {
   answerInvite,
@@ -25,6 +26,7 @@ import {
 } from '../src/boards.ts';
 import { createIssue, get } from '../src/issues.ts';
 import { byHandle, person as personRow, setHandle } from '../src/people.ts';
+import { boardView } from '../src/shown.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
 
 describe('team boards and their members', () => {
@@ -281,5 +283,56 @@ describe('people', () => {
     expect(setHandle(w.ctx, ADA, '@Lovelace', 'Ada L.').handle).toBe('lovelace');
     expect(byHandle(w.ctx, 'lovelace')?.email).toBe(ADA);
     expect(setHandle(w.ctx, SARA, 'sara').handle).toBe('sara'); // her own agent's id is hers to take
+  });
+});
+
+describe('a board as its viewer sees it', () => {
+  test('owners get the people they can add; everyone gets themselves, their agents, and whose each assignee is', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    const forSara = await boardView(w.ctx, person(SARA), board.id);
+    expect(forSara.people.map((p) => p.email)).toEqual([ADA]); // the cluster's people not on it
+    expect(forSara.me).toMatchObject({ email: SARA, agents: ['sara'] });
+    expect(forSara.assignable.map((a) => [actorKey(a.assignee), a.owner])).toEqual([
+      [`person:${OMAR}`, OMAR],
+      ['agent:omar', OMAR],
+      [`person:${SARA}`, SARA],
+      ['agent:sara', SARA],
+    ]);
+    const forOmar = await boardView(w.ctx, person(OMAR), board.id);
+    expect(forOmar.people).toEqual([]); // a member adds no one
+    expect(forOmar.me.agents).toEqual(['omar']);
+  });
+
+  test('the calls about its issues that failed or wait on another try, and none of another board’s', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    const other = createBoard(w.ctx, person(SARA), 'private', 'MINE', 'Mine');
+    const here = await createIssue(w.ctx, person(SARA), board, { title: 'Here' });
+    const there = await createIssue(w.ctx, person(SARA), other, { title: 'There' });
+    const job = (id: string, state: 'failed' | 'retrying', createdAt: number) => ({
+      queue: 'docket',
+      id,
+      name: 'dispatch',
+      title: 'startRun on sara',
+      state,
+      attempt: 2,
+      attempts: 8,
+      nextTryAt: null,
+      failedReason: 'sara is not reachable',
+      progress: null,
+      createdAt,
+      finishedAt: null,
+    });
+    w.jobs.failed.push(
+      { view: job('a', 'failed', 1), issue: here.id, agent: 'sara', person: '', data: undefined },
+      { view: job('b', 'retrying', 2), issue: here.id, agent: 'sara', person: '', data: undefined },
+      { view: job('c', 'failed', 3), issue: there.id, agent: 'sara', person: '', data: undefined },
+    );
+    const shown = await boardView(w.ctx, person(SARA), board.id);
+    expect(shown.jobs.map((j) => [j.issue, j.job.id])).toEqual([
+      [here.id, 'b'],
+      [here.id, 'a'],
+    ]);
   });
 });

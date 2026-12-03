@@ -1,29 +1,19 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import type { Docket } from '../../api/types';
+import type { DocketBoard } from '../../api/types';
 import { Editor } from './Editor';
 
-const d = {
-  agent: 'admin',
-  people: [
-    { id: 'owner', name: 'Radwan', handle: 'radwan', me: true },
-    { id: 'p1', name: 'Sam Lee', handle: 'sam', me: false },
+const me = { email: 'radwan@example.com', name: 'Radwan', handle: 'radwan' };
+
+const d: Pick<DocketBoard, 'members' | 'companions' | 'me'> = {
+  members: [
+    { ...me, role: 'owner' },
+    { email: 'sam@example.com', name: 'Sam Lee', handle: 'sam', role: 'member' },
   ],
-  personas: [
-    {
-      id: 'qa',
-      name: 'QA',
-      handle: 'qa',
-      role: 'Tests it',
-      prompt: '',
-      model: 'default',
-      tools: [],
-      color: '#d97706',
-      created: 0,
-    },
-  ],
-} as unknown as Docket;
+  companions: [{ agent: 'admin', handle: 'qa', name: 'QA', tools: [], bot: '' }],
+  me: { ...me, agents: ['admin'] },
+};
 
 function Box({ onValue, onSubmit }: { onValue: (v: string) => void; onSubmit?: () => void }) {
   const [value, setValue] = useState('');

@@ -1,20 +1,29 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 
-// Docket over the fake agent's board (hub/tests/fake_docket.py): admin's agent has issues in every status, comments,
-// companions (@qa, @designer, @release) and people (Sam, Maya); lab's board is empty. Each test puts the seeded board
-// back first, so the clicks really change it.
+// Docket over each hub's own real Docket service (apps/docket/test/instance.ts), seeded with: Engineering (ENG), the
+// admin's team board with sara a member and agent admin working two issues (a plan and a merge wait on the admin, a
+// call to it failed); Design (DES), sara's, where the admin is a viewer; and sara's private board. Each test puts the
+// seed back first, so the clicks really change it. The page is the admin's; a context with sara's header is sara's.
 
-const BOARD = '/agents/admin/docket';
+const SARA = 'sara@example.com';
 
-async function fresh(page: Page) {
+// the hub's Docket answers 50 ports above it (hub/test.sh)
+function docketOf(base: string): string {
+  const url = new URL(base);
+  url.port = String(Number(url.port) + 50);
+  return url.origin;
+}
+
+async function fresh(page: Page, empty = false) {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const reset = await page.request.post('/api/agents/admin/docket/act', { data: { op: 'reset' } });
+  const base = test.info().project.use.baseURL ?? '';
+  const reset = await page.request.post(`${docketOf(base)}/test/reset`, { data: { empty } });
   expect(reset.ok()).toBe(true);
   return errors;
 }
 
-async function open(page: Page, view?: 'board' | 'list', path = BOARD) {
+async function open(page: Page, view?: 'board' | 'list', path = '/docket/ENG') {
   // the first time only: a reload keeps what the page chose since
   if (view)
     await page.addInitScript((v) => {
@@ -25,8 +34,17 @@ async function open(page: Page, view?: 'board' | 'list', path = BOARD) {
     }, view);
   await page.goto(path);
   // an issue's address opens its panel, which hides the page under it
-  if (path === BOARD) await expect(page.getByRole('heading', { level: 1, name: 'Docket' })).toBeVisible();
-  else await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Title', exact: true })).toBeVisible();
+  if (/-\d+$/.test(path)) await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toBeVisible();
+  else await expect(page.getByRole('button', { name: 'New issue', exact: true }).first()).toBeVisible();
+}
+
+// A page as sara: her own context, her sign-in header.
+async function asSara(browser: Browser) {
+  const context = await browser.newContext({
+    extraHTTPHeaders: { 'X-Agentlab-User': SARA },
+    viewport: { width: 1400, height: 1000 },
+  });
+  return { context, page: await context.newPage() };
 }
 
 const card = (page: Page, title: string) => page.getByRole('button', { name: title, exact: true });
@@ -36,13 +54,12 @@ const sheet = (page: Page) => page.getByRole('dialog');
 const option = (page: Page, name: string) =>
   page.getByRole('option', { name: new RegExp(`^${name.replace(/[()]/g, '\\$&')}(?![A-Za-z])`) });
 
-test('the board: a column per status, the WIP limit, a drag between columns with Undo @one-theme', async ({ page }) => {
+test('the board: a column per status, a drag between columns with Undo @one-theme', async ({ page }) => {
   const errors = await fresh(page);
   await open(page, 'board');
   for (const name of ['Backlog', 'Ready', 'Working', 'Review', 'Done']) await expect(column(page, name)).toBeVisible();
-  await expect(column(page, 'Working').getByText('2/1')).toBeVisible(); // over its limit: warn
-  const from = await card(page, 'Retry failed webhook deliveries with backoff').boundingBox();
-  const to = await column(page, 'Backlog').boundingBox();
+  const from = await card(page, 'Dark mode for the settings page').boundingBox();
+  const to = await column(page, 'Ready').boundingBox();
   if (!from || !to) throw new Error('board not drawn');
   await page.mouse.move(from.x + 20, from.y + 8);
   await page.mouse.down();
@@ -53,14 +70,14 @@ test('the board: a column per status, the WIP limit, a drag between columns with
   ] as const)
     await page.mouse.move(x, y, { steps: 8 });
   await page.mouse.up();
-  await expect(
-    column(page, 'Backlog').getByRole('button', { name: 'Retry failed webhook deliveries with backoff', exact: true }),
-  ).toBeVisible();
+  await expect(column(page, 'Ready').getByRole('button', { name: 'Dark mode for the settings page', exact: true })).toBeVisible();
   await expect(page.getByText(/Undo for \d s/).first()).toBeVisible();
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(
-    column(page, 'Ready').getByRole('button', { name: 'Retry failed webhook deliveries with backoff', exact: true }),
+    column(page, 'Backlog').getByRole('button', { name: 'Dark mode for the settings page', exact: true }),
   ).toBeVisible();
+  // a failed call to the agent shows on its card
+  await expect(column(page, 'Ready').getByText(/failed: admin is not reachable/)).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -69,14 +86,17 @@ test('create an issue with C: a title, a Markdown description with a checklist, 
   await open(page, 'list');
   await page.keyboard.press('c');
   const dialog = page.getByRole('dialog', { name: 'New issue' });
+  await expect(dialog.getByRole('button', { name: /^Board: Engineering/ })).toBeVisible();
   await dialog.getByRole('textbox', { name: 'Issue title' }).fill('Write the upgrade guide');
   await dialog.getByRole('textbox', { name: 'Description' }).fill('Steps:\n- [ ] list the breaking changes');
   await dialog.getByRole('button', { name: /^Priority:/ }).click();
   await option(page, 'High').click();
   await dialog.getByRole('button', { name: /^Labels:/ }).click();
-  await option(page, 'docs').click();
+  await option(page, 'api').click();
   await page.keyboard.press('Escape');
-  await expect(dialog.getByRole('button', { name: 'Labels: docs' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Labels: api' })).toBeVisible();
+  await dialog.getByRole('button', { name: /^Assignee:/ }).click();
+  await option(page, 'Sara').click();
   await dialog.getByRole('textbox', { name: 'Issue title' }).press('ControlOrMeta+Enter');
   await expect(dialog).toHaveCount(0);
   // the new issue opens, and can be taken back
@@ -84,6 +104,7 @@ test('create an issue with C: a title, a Markdown description with a checklist, 
   await expect(panel.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Write the upgrade guide');
   await expect(page.getByText(/Undo for \d s/).first()).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Priority: High' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: /^Assignee: Sara/ })).toBeVisible();
   const task = panel.getByRole('region', { name: 'Description' }).getByRole('checkbox');
   await expect(task).not.toBeChecked();
   await task.click(); // a checklist box ticks in place and saves
@@ -91,194 +112,290 @@ test('create an issue with C: a title, a Markdown description with a checklist, 
   expect(errors).toEqual([]);
 });
 
-test('edit an issue in its panel: the title, the priority, the assignee as a companion @one-theme', async ({ page }) => {
+test('edit an issue: the title, the priority, the assignee as an agent in a companion role, a sub-issue @one-theme', async ({
+  page,
+}) => {
   await fresh(page);
-  await open(page, 'list', `${BOARD}/ENG-128`);
+  await open(page, 'list', '/docket/ENG-7');
   const panel = sheet(page);
   const title = panel.getByRole('textbox', { name: 'Title', exact: true });
-  await expect(title).toHaveValue('Retry failed webhook deliveries with backoff');
-  await title.fill('Retry webhook deliveries with backoff');
+  await expect(title).toHaveValue('Dark mode for the settings page');
+  await title.fill('Dark mode for every settings page');
   await title.press('Enter');
-  await panel.getByRole('button', { name: /^Priority: High/ }).click();
+  await panel.getByRole('button', { name: /^Priority:/ }).click();
   await option(page, 'Urgent').click();
   await expect(panel.getByRole('button', { name: 'Priority: Urgent' })).toBeVisible();
   await panel.getByRole('button', { name: /^Assignee:/ }).click();
-  await option(page, 'The agent as QA').click();
-  await expect(panel.getByRole('button', { name: /^Assignee: You, Agent as QA/ })).toBeVisible();
+  await option(page, 'QA (admin)').click();
+  await expect(panel.getByRole('button', { name: /^Assignee: QA \(admin\)/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Relations' }).getByRole('button', { name: /^Ready ENG-1 / })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toHaveCount(0);
-  await expect(card(page, 'Retry webhook deliveries with backoff')).toBeVisible();
   await page.reload();
-  await expect(card(page, 'Retry webhook deliveries with backoff')).toBeVisible(); // the agent kept it
+  await expect(card(page, 'Dark mode for every settings page')).toBeVisible(); // Docket kept it
+
+  // the passkey issue has two sub-issues, and takes a third
+  await card(page, 'Sign in with a passkey').click();
+  const subs = sheet(page).getByRole('region', { name: 'Sub-issues' });
+  await expect(subs.getByRole('listitem')).toHaveCount(2);
+  await subs.getByRole('textbox', { name: 'New sub-issue' }).fill('Passkey: a help page');
+  await page.keyboard.press('Enter');
+  await expect(subs.getByRole('listitem')).toHaveCount(3);
+  await expect(subs.getByRole('heading', { name: /0\/3/ })).toBeVisible();
 });
 
-test('comment, mention a companion: it answers in the thread as itself, with its T3 chat and Share @one-theme', async ({
+test('comment and @mention: a teammate gets it in their inbox, a companion is asked on the writer’s agent @one-theme', async ({
   page,
+  browser,
 }) => {
   const errors = await fresh(page);
-  await open(page, 'list', `${BOARD}/ENG-128`);
+  await open(page, 'list', '/docket/ENG-1');
   const panel = sheet(page);
   const box = panel.getByRole('textbox', { name: 'Comment' });
   await box.click();
-  await box.pressSequentially('What could break here, @q');
-  await expect(page.getByRole('listbox', { name: 'Mention' }).getByRole('option', { name: /QA/ })).toBeVisible();
+  await box.pressSequentially('Can you try it on an iPad, @sa');
+  await expect(page.getByRole('listbox', { name: 'Mention' }).getByRole('option', { name: /Sara/ })).toBeVisible();
   await page.keyboard.press('Enter');
-  await expect(box).toHaveValue('What could break here, @qa ');
-  await box.pressSequentially('?');
+  await expect(box).toHaveValue('Can you try it on an iPad, @sara ');
+  await box.pressSequentially('? And @q');
+  await page.keyboard.press('Enter');
   await box.press('ControlOrMeta+Enter');
-  await expect(page.getByText('Asked QA.').first()).toBeVisible();
-  const thread = panel.getByRole('article', { name: 'Comment by You' }).filter({ hasText: 'What could break here' });
-  await expect(thread).toBeVisible();
-  await expect(thread.getByText('Here is how I would test it')).toBeVisible({ timeout: 15_000 });
-  await expect(thread.getByText('Companion', { exact: true })).toBeVisible(); // QA's own words, not the owner's
-  await thread.getByRole('button', { name: 'More for the comment by QA' }).click();
-  await page.getByRole('menuitem', { name: 'Share to Linear' }).click();
-  await expect(page.getByText(/It goes to Linear/).first()).toBeVisible();
+  const mine = panel.getByRole('article', { name: 'Comment by You' }).filter({ hasText: 'try it on an iPad' });
+  await expect(mine).toBeVisible();
+  await expect(mine.getByText(/QA/)).toBeVisible(); // the companion's run, waiting on agent admin
 
-  // the owner's own comment: edit it, react, delete it after a confirm
-  await thread.getByRole('button', { name: 'More for the comment by You' }).first().click();
+  // the owner's own comment: edit it, react
+  await mine.getByRole('button', { name: 'More for the comment by You' }).first().click();
   await page.getByRole('menuitem', { name: 'Edit' }).click();
-  const edit = thread.getByRole('textbox', { name: 'Edit the comment' });
-  await edit.fill('What could break here, @qa? Races first.');
+  const edit = mine.getByRole('textbox', { name: 'Edit the comment' });
+  await edit.fill('Can you try it on an iPad, @sara? Safari first.');
   await edit.press('ControlOrMeta+Enter');
-  await expect(thread.getByText('(edited)')).toBeVisible();
-  await thread.getByRole('button', { name: 'Add a reaction' }).first().click();
+  await expect(mine.getByText('(edited)')).toBeVisible();
+  await mine.getByRole('button', { name: 'Add a reaction' }).first().click();
   await page.getByRole('menuitem', { name: '👍' }).click();
-  await expect(thread.getByRole('button', { name: /^👍 1: you/ })).toBeVisible();
+  await expect(mine.getByRole('button', { name: /^👍 1/ })).toBeVisible();
+
+  // sara: Needs you shows it, the inbox names it and opens the issue
+  const sara = await asSara(browser);
+  await sara.page.goto('/');
+  await expect(sara.page.getByText(/new on Docket for you/)).toBeVisible();
+  await sara.page.goto('/docket/ENG');
+  await sara.page.getByRole('button', { name: /^Inbox/ }).click();
+  await sara.page
+    .getByRole('button', { name: /Admin mentioned you\s*ENG-1/ })
+    .first()
+    .click();
+  await expect(sheet(sara.page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Sign in with a passkey');
+  await sara.context.close();
   expect(errors).toEqual([]);
+});
+
+test('decide a plan, and take back a merge OK within its 6 s @one-theme', async ({ page }) => {
+  await fresh(page);
+  await open(page, 'board');
+  await card(page, 'Retry failed webhook deliveries with backoff').click();
+  const asks = sheet(page).getByRole('region', { name: 'Needs you' });
+  await expect(asks.getByText(/plan/i).first()).toBeVisible();
+  await asks.getByRole('button', { name: 'Approve' }).click();
+  await expect(sheet(page).getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toHaveCount(0);
+
+  await card(page, 'Rate-limit the public API').click();
+  await expect(sheet(page).getByRole('link', { name: /#42/ })).toBeVisible();
+  await sheet(page).getByRole('button', { name: 'Merge', exact: true }).click();
+  await expect(page.getByText(/Merges in \d s/).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).first().click();
+  await expect(sheet(page).getByRole('button', { name: 'Merge', exact: true })).toBeVisible();
+});
+
+test('a failed call to the agent says why on its issue, and Retry sends it again @one-theme', async ({ page }) => {
+  await fresh(page);
+  await open(page, 'list', '/docket/ENG-6');
+  const jobs = sheet(page).getByRole('region', { name: 'Calls that did not go through' });
+  await expect(jobs.getByText(/admin is not reachable/)).toBeVisible();
+  await jobs.getByRole('button', { name: 'Retry' }).click();
+  await expect(jobs).toHaveCount(0);
+  // the start it waits on is asked once, in Needs you
+  await expect(sheet(page).getByRole('region', { name: 'Needs you' }).getByRole('button', { name: 'Start' })).toBeVisible();
+  await expect(sheet(page).getByRole('button', { name: 'Start now' })).toHaveCount(0);
 });
 
 test('select with X and Shift, then change them all from the floating bar and the keys @one-theme', async ({ page }) => {
   const errors = await fresh(page);
   await open(page, 'list');
   await page.keyboard.press('j');
-  await expect(card(page, 'Dark mode for the settings page')).toBeFocused();
   await page.keyboard.press('x');
   await page.keyboard.press('Shift+j');
-  await page.keyboard.press('Shift+j');
   const bar = page.getByRole('toolbar', { name: 'Selected issues' });
+  await expect(bar).toContainText('2');
+  await page.getByRole('checkbox', { name: 'Select “Search issues by their Linear key”' }).click();
   await expect(bar).toContainText('3');
-  await page.getByRole('checkbox', { name: 'Select “Lock an account after repeated failed sign-ins”' }).click();
-  await expect(bar).toContainText('4');
   await page.keyboard.press('p');
   await option(page, 'Urgent').click();
-  await expect(page.getByText('Changed 4 issues.').first()).toBeVisible();
+  await expect(page.getByText('Changed 3 issues.').first()).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0); // the priority picker has faded
   await bar.getByRole('button', { name: 'Labels' }).click();
-  await option(page, 'security').click();
+  await option(page, 'bug').click();
   await page.keyboard.press('Escape');
-  const lock = page.getByRole('listitem').filter({ has: card(page, 'Lock an account after repeated failed sign-ins') });
-  await expect(lock.getByText('security')).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Backlog' }).getByRole('img', { name: 'Urgent priority' })).toHaveCount(4);
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const row = page.getByRole('listitem').filter({ has: card(page, 'Search issues by their Linear key') });
+  await expect(row.getByText('bug')).toBeVisible();
   await page.keyboard.press('Escape'); // the selection goes
   await expect(bar).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
-test('keyboard: J/K, Enter opens, S changes the status, A assigns, C creates, / searches @one-theme', async ({ page }) => {
-  await fresh(page);
-  await open(page, 'board');
-  await page.keyboard.press('j');
-  await expect(card(page, 'Dark mode for the settings page')).toBeFocused();
-  await page.keyboard.press('j');
-  await page.keyboard.press('k');
-  await expect(card(page, 'Dark mode for the settings page')).toBeFocused();
-  await page.keyboard.press('s');
-  await page.getByRole('combobox', { name: 'Status' }).fill('done');
-  await page.keyboard.press('Enter');
-  await expect(column(page, 'Done').getByRole('button', { name: 'Dark mode for the settings page', exact: true })).toBeVisible();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await card(page, 'Try a smaller base image for the agent').focus();
-  await page.keyboard.press('a');
-  await option(page, 'The agent (admin)').click();
-  await expect(page.getByRole('button', { name: /^Assigned to the agent: take “Try a smaller base image/ })).toBeVisible();
-  await card(page, 'Try a smaller base image for the agent').focus();
-  await page.keyboard.press('Enter');
-  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue(
-    'Try a smaller base image for the agent',
-  );
-  await page.keyboard.press('Escape');
-  await expect(sheet(page)).toHaveCount(0);
-  await page.keyboard.press('/');
-  await expect(page.getByRole('searchbox', { name: 'Search issues' })).toBeFocused();
-  await page.keyboard.type('eng-119');
-  await expect(card(page, 'Paginate the audit log')).toBeVisible();
-  await expect(card(page, 'Rate-limit sign-in attempts')).toHaveCount(0);
-});
-
-test('the command bar, views (My issues, a saved view) and the list grouped by status @one-theme', async ({ page }) => {
+test('the command bar, views (My issues, a shared view) and the list @one-theme', async ({ page, browser }) => {
   await fresh(page);
   await open(page, 'board');
   await page.keyboard.press('ControlOrMeta+k');
-  const bar = page.getByRole('combobox', { name: 'Command bar' });
-  await bar.fill('list');
+  await page.getByRole('combobox', { name: 'Command bar' }).fill('list');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('list', { name: 'Working' }).getByRole('listitem')).toHaveCount(2);
+  await expect(page.getByRole('list', { name: 'Working' }).getByRole('listitem')).toHaveCount(1);
   await expect(page.getByRole('dialog')).toHaveCount(0); // the bar has faded
 
   await page.getByRole('button', { name: /^View:/ }).click();
   await page.getByRole('menuitemradio', { name: 'My issues' }).click();
-  await expect(card(page, 'Dark mode for the settings page')).toBeVisible();
-  await expect(card(page, 'Invite email template')).toHaveCount(0); // Maya's
-  await page.getByRole('button', { name: /^View:/ }).click();
-  await page.getByRole('menuitemradio', { name: 'Bugs' }).click();
-  await expect(card(page, 'Fix the flaky upload test')).toBeVisible();
-  await expect(card(page, 'Dark mode for the settings page')).toHaveCount(0);
+  await expect(card(page, 'Rate-limit the public API')).toBeVisible(); // admin's agent's
+  await expect(card(page, 'Sign in with a passkey')).toHaveCount(0); // sara's
 
-  // a view of my own: urgent ones, kept on the agent
+  // a view for the whole board: urgent ones
   await page.getByRole('button', { name: /^View:/ }).click();
   await page.getByRole('menuitemradio', { name: 'All issues' }).click();
   await page.getByRole('button', { name: 'Priority', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Urgent' }).click();
   await page.getByRole('button', { name: 'Save as a view' }).click();
   await page.getByRole('textbox', { name: 'View name' }).fill('Fires');
+  await page.getByRole('switch', { name: 'Share with the board' }).click();
   await page.getByRole('button', { name: 'Save view' }).click();
-  await expect(page.getByText('Saved the view Fires.').first()).toBeVisible();
-  await page.reload();
-  await page.getByRole('button', { name: /^View:/ }).click();
-  await expect(page.getByRole('menuitemradio', { name: 'Fires' })).toBeVisible();
+  await expect(page.getByText(/Fires/).first()).toBeVisible();
 
-  await page.keyboard.press('Escape');
+  const sara = await asSara(browser);
+  await sara.page.goto('/docket/ENG');
+  await sara.page.getByRole('button', { name: /^View:/ }).click();
+  await expect(sara.page.getByRole('menuitemradio', { name: /Fires/ })).toBeVisible();
+  await sara.context.close();
+
   await page.keyboard.press('ControlOrMeta+k');
-  await page.getByRole('combobox', { name: 'Command bar' }).fill('ENG-121');
+  await page.getByRole('combobox', { name: 'Command bar' }).fill('ENG-5');
   await page.keyboard.press('Enter');
-  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Rate-limit sign-in attempts');
+  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Rate-limit the public API');
 });
 
-test('assign, decide a plan, and take back a merge OK @one-theme', async ({ page }) => {
+test('a link to an issue opens its board with its panel, and closing it keeps the board @one-theme', async ({ page }) => {
   await fresh(page);
-  await open(page, 'board');
-  await page.getByRole('button', { name: 'Assign “Dark mode for the settings page” to the agent' }).click();
-  await expect(
-    page.getByRole('button', { name: /^Assigned to the agent: take “Dark mode for the settings page”/ }),
-  ).toBeVisible();
-
-  await card(page, 'Rate-limit sign-in attempts').click();
-  const plan = sheet(page).getByRole('region', { name: 'Needs you' });
-  await expect(plan.getByText('The plan waits for your OK')).toBeVisible();
-  await expect(sheet(page).getByRole('region', { name: 'Plan' }).getByRole('listitem')).toHaveCount(3);
-  await plan.getByRole('button', { name: 'Approve' }).click();
-  await expect(page.getByText('Approved: it starts the work.').first()).toBeVisible();
-  await expect(sheet(page).getByRole('region', { name: 'Needs you' })).toHaveCount(0);
+  await page.goto('/docket/eng-5');
+  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Rate-limit the public API');
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toHaveCount(0);
-
-  await card(page, 'Fix the flaky upload test').click();
-  await sheet(page).getByRole('button', { name: 'Merge', exact: true }).click();
-  await expect(page.getByText(/Merges in \d s/).first()).toBeVisible();
-  await page.getByRole('button', { name: 'Undo' }).first().click();
-  await expect(page.getByText('Undone: nothing was merged.').first()).toBeVisible();
-  await expect(sheet(page).getByRole('button', { name: 'Merge', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/docket\/ENG$/);
 });
 
-test('a link to an issue opens the board with its panel, and closing it keeps the board @one-theme', async ({ page }) => {
-  await fresh(page);
-  await page.goto(`${BOARD}/eng-121`);
-  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Rate-limit sign-in attempts');
+test('a team board: made, a person added, their role changed; a viewer reads it and can only comment @one-theme', async ({
+  page,
+  browser,
+}) => {
+  const errors = await fresh(page);
+  await open(page, 'list');
+  await page
+    .getByRole('button', { name: /^Engineering/ })
+    .first()
+    .click();
+  await page.getByRole('menuitemradio', { name: 'New team board…' }).click();
+  const made = page.getByRole('dialog', { name: 'New board' });
+  await made.getByRole('textbox', { name: 'Board name' }).fill('Platform Ops');
+  await expect(made.getByRole('textbox', { name: 'Key' })).toHaveValue('PO');
+  await made.getByRole('button', { name: 'Create board' }).click();
+  await expect(page).toHaveURL(/\/docket\/PO$/);
+  await expect(page.getByRole('region', { name: 'An empty board' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add people' }).click();
+  const members = sheet(page);
+  await members.getByRole('button', { name: 'Add a person' }).click();
+  await option(page, 'Sara').click();
+  await expect(members.getByText('@sara')).toBeVisible();
+  await members.getByRole('button', { name: 'Member', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: /^Viewer/ }).click();
+  await expect(members.getByRole('button', { name: 'Viewer', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/agents\/admin\/docket$/);
+  await page.getByRole('button', { name: 'New issue', exact: true }).first().click();
+  await page.getByRole('dialog', { name: 'New issue' }).getByRole('textbox', { name: 'Issue title' }).fill('Rotate the keys');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Rotate the keys');
+
+  // sara, a viewer: the board reads, nothing on it changes, a comment goes
+  const sara = await asSara(browser);
+  await sara.page.goto('/docket/PO-1');
+  const panel = sheet(sara.page);
+  await expect(panel.getByRole('heading', { name: 'Rotate the keys' })).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'Title', exact: true })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: /^Status:/ })).toHaveCount(0);
+  await panel.getByRole('textbox', { name: 'Comment' }).fill('Which keys first?');
+  await panel.getByRole('textbox', { name: 'Comment' }).press('ControlOrMeta+Enter');
+  await expect(panel.getByRole('article', { name: 'Comment by You' })).toBeVisible();
+  await sara.page.keyboard.press('Escape');
+  await expect(sara.page.getByText('You can read this board')).toBeVisible();
+  await expect(sara.page.getByRole('button', { name: 'New issue', exact: true })).toHaveCount(0);
+  await sara.context.close();
+  expect(errors).toEqual([]);
+});
+
+test('a private board is its owner’s alone: an admin sees how much is on it, never what @one-theme', async ({
+  page,
+  browser,
+}) => {
+  await fresh(page);
+  await open(page, 'list');
+  await page
+    .getByRole('button', { name: /^Engineering/ })
+    .first()
+    .click();
+  await expect(page.getByRole('menuitemradio', { name: /Sara’s notes/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  // the counts, never its name
+  await expect(page.getByText('Sara’s private board')).toBeVisible();
+  await expect(page.getByText('Sara’s notes')).toHaveCount(0);
+  await page.goto('/docket/NOTES');
+  await expect(page.getByText('No board NOTES for you')).toBeVisible();
+  await page.goto('/docket/NOTES-1');
+  await expect(page.getByText('Ask about the offsite dates')).toHaveCount(0);
+
+  const sara = await asSara(browser);
+  await sara.page.goto('/docket/NOTES');
+  await expect(card(sara.page, 'Ask about the offsite dates')).toBeVisible();
+  await expect(sara.page.getByRole('button', { name: /^Members/ })).toHaveCount(0); // nobody else to add
+  await sara.context.close();
+});
+
+test('no board yet: what a board is, and the two ways to start one @one-theme', async ({ page }) => {
+  const errors = await fresh(page, true);
+  await page.goto('/docket');
+  await expect(page.getByRole('heading', { name: 'No boards yet' })).toBeVisible();
+  await page.getByRole('button', { name: 'New private board' }).click();
+  const made = page.getByRole('dialog', { name: 'New board' });
+  await expect(made.getByRole('radio', { name: 'Private' })).toBeChecked();
+  await made.getByRole('textbox', { name: 'Board name' }).fill('My things');
+  await made.getByRole('button', { name: 'Create board' }).click();
+  await expect(page).toHaveURL(/\/docket\/MT$/);
+  await expect(page.getByRole('region', { name: 'An empty board' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('board settings: the pipeline and its merge policy, and Linear stays optional @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  await open(page, 'list');
+  await page.getByRole('button', { name: 'Board settings' }).click();
+  const settings = sheet(page);
+  await settings.getByRole('radio', { name: 'Pipeline' }).click();
+  await expect(settings.getByRole('switch', { name: 'Agents work here' })).toBeChecked();
+  await expect(settings.getByRole('radio', { name: 'Ask' }).last()).toBeChecked(); // merges wait on the owner's OK
+  await expect(settings.getByRole('textbox', { name: 'Repository' })).toHaveValue('example/app');
+  await settings.getByRole('radio', { name: 'Linear' }).click();
+  await expect(settings.getByRole('textbox', { name: /Linear API key/ })).toBeVisible();
+  await settings.getByRole('radio', { name: 'Statuses' }).click();
+  await expect(settings.getByRole('textbox', { name: 'Name of Ready' })).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 for (const width of [390, 320])
@@ -292,7 +409,7 @@ for (const width of [390, 320])
     await expect(page.getByRole('list', { name: 'Ready' })).toBeVisible(); // the list is a phone's first view
     expect(await sideways()).toBeLessThanOrEqual(0);
 
-    await card(page, 'Cache the pricing table').click();
+    await card(page, 'Search issues by their Linear key').click();
     const panel = sheet(page);
     await expect(panel.getByRole('textbox', { name: 'Title', exact: true })).toBeVisible();
     // pressed from the keyboard: a tap while the sheet still rises scrolls it, which it takes as a swipe away
@@ -313,7 +430,7 @@ for (const width of [390, 320])
     // a long press selects; the rows show their boxes from then on
     await card(page, 'Dark mode for the settings page').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Select', exact: true }).click();
-    await page.getByRole('checkbox', { name: 'Select “Try a smaller base image for the agent”' }).click();
+    await page.getByRole('checkbox', { name: 'Select “Passkey: recovery codes”' }).click();
     const bar = page.getByRole('toolbar', { name: 'Selected issues' });
     await expect(bar).toContainText('2');
     const box = await bar.boundingBox();
@@ -322,20 +439,6 @@ for (const width of [390, 320])
     await page.getByRole('combobox', { name: 'Priority' }).fill('urgent');
     await page.keyboard.press('Enter');
     await expect(page.getByText('Changed 2 issues.').first()).toBeVisible();
-    expect(await sideways()).toBeLessThanOrEqual(0);
-
-    // the layout and the filters wait in Display, so the issues start under the one row
-    await page.getByRole('button', { name: /^Display/ }).click();
-    // pressed from the keyboard, as the issue's status above: a tap while the sheet rises is a swipe away
-    const boardView = page.getByRole('radio', { name: 'Board' });
-    await expect(boardView).toBeInViewport();
-    await boardView.evaluate((el) => {
-      el.focus({ preventScroll: true });
-    });
-    await page.keyboard.press('Space');
-    await expect(boardView).toBeChecked();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: /^Working · 2\/1/ })).toBeVisible();
     expect(await sideways()).toBeLessThanOrEqual(0);
     expect(errors).toEqual([]);
   });
@@ -369,13 +472,13 @@ for (const width of [390, 320])
     const tabs = page.locator('[aria-label="Sections"]');
     await expect(tabs).toBeVisible();
     // a text field has the keyboard: the tab bar and the search circle step aside
-    await page.getByRole('button', { name: 'Search issues' }).click();
+    await page.getByRole('button', { name: 'Search issues', exact: true }).click();
     await expect(page.getByRole('searchbox', { name: 'Search issues' })).toBeFocused();
     await expect(tabs).toBeHidden();
     await page.getByRole('searchbox', { name: 'Search issues' }).blur();
     await expect(tabs).toBeVisible();
 
-    await page.getByRole('button', { name: 'New issue', exact: true }).click();
+    await page.getByRole('button', { name: 'New issue', exact: true }).first().click();
     const form = page.getByRole('dialog', { name: 'New issue' });
     await expect(form).toBeVisible();
     await expect(tabs).toBeHidden();
@@ -417,12 +520,12 @@ for (const width of [390, 320])
     await page.keyboard.press('Enter');
     await expect(description).toHaveValue(/^- \[ \] Steps @\S+ $/);
 
-    // a chip opens its picker as a sheet with a search
+    // the board is the pill atop the sheet, as Linear's team; a chip opens its picker as a sheet with a search
+    await expect(form.getByRole('button', { name: /^Board: Engineering/ })).toBeInViewport();
     await chips.getByRole('button', { name: /^Priority:/ }).click();
     await page.getByRole('combobox', { name: 'Priority' }).fill('high');
     await page.keyboard.press('Enter');
     await expect(chips.getByRole('button', { name: 'Priority: High' })).toBeVisible();
-    await expect(chips).toHaveJSProperty('scrollWidth', await chips.evaluate((el) => el.scrollWidth)); // drawn whole
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 
     // ↑ creates it, and the new issue shows with Undo
@@ -438,14 +541,14 @@ test('a phone’s issue page: back, its properties as chips under the title, the
   const errors = await fresh(page);
   const height = 800;
   await page.setViewportSize({ width: 390, height });
-  await open(page, undefined, `${BOARD}/ENG-128`);
+  await open(page, undefined, '/docket/ENG-4');
   const panel = sheet(page);
   const box = await panel.boundingBox();
   expect(box && [box.x, box.width]).toEqual([0, 390]);
   await expect(panel.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
   const chips = panel.getByRole('group', { name: 'Properties', exact: true });
   await expect(chips.getByRole('button', { name: /^Status:/ })).toBeVisible();
-  await expect(chips.getByRole('button', { name: /^Priority: High/ })).toBeVisible();
+  await expect(chips.getByRole('button', { name: /^Priority: Urgent/ })).toBeVisible();
 
   const comment = panel.getByRole('textbox', { name: 'Comment' });
   await comment.click();
@@ -459,68 +562,5 @@ test('a phone’s issue page: back, its properties as chips under the title, the
   await expect(panel.getByRole('article', { name: 'Comment by You' }).filter({ hasText: 'Looks right to me.' })).toBeVisible();
   await panel.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(sheet(page)).toHaveCount(0);
-  expect(errors).toEqual([]);
-});
-
-test('an empty Docket says what it is and how to start; an admin sees counts only of someone else’s @one-theme', async ({
-  browser,
-}) => {
-  const sara = await browser.newContext({ extraHTTPHeaders: { 'X-Agentlab-User': 'sara@example.com' } });
-  const page = await sara.newPage();
-  await page.goto('/agents/lab/docket');
-  await expect(page.getByRole('heading', { name: 'No issues yet' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Connect Linear' })).toBeVisible();
-  await page.getByRole('button', { name: 'New issue', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'New issue' }).getByRole('textbox', { name: 'Issue title' })).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: 'New issue' })).toHaveCount(0);
-  await sara.close();
-  const admin = await browser.newContext({ extraHTTPHeaders: { 'X-Agentlab-User': 'admin@example.com' } });
-  const other = await admin.newPage();
-  await other.goto('/agents/sara/docket');
-  await expect(other.getByText("sara's Docket is for its owner")).toBeVisible();
-  await expect(other.getByText(/0 ready · 0 working/)).toBeVisible();
-  await expect(
-    other.getByRole('navigation', { name: 'sara and its companions' }).getByRole('link', { name: 'Docket' }),
-  ).toHaveCount(0);
-  await admin.close();
-});
-
-test('settings: companions with their MCP tools and apps, the agent’s own set, and Linear’s workflow offered @one-theme', async ({
-  page,
-}) => {
-  const errors = await fresh(page);
-  await open(page, 'list');
-  await page.getByRole('button', { name: 'Docket settings' }).click();
-  const settings = sheet(page);
-  await settings.getByRole('radio', { name: 'Companions' }).click();
-  const companions = settings.getByRole('list', { name: 'Companions' });
-  const qa = companions.getByRole('listitem').filter({ hasText: '@qa' });
-  const release = companions.getByRole('listitem').filter({ hasText: '@release' });
-  await expect(qa.getByText('Docket only')).toBeVisible();
-  await expect(release.getByText('Slack')).toBeVisible(); // a companion bot, on its chat apps
-  await expect(release.getByText('Telegram')).toBeVisible();
-
-  // the agent's own chats: one more tool, saved as its default set
-  const own = settings.getByRole('region', { name: "Your agent's own chats" });
-  await own.getByRole('checkbox', { name: /^Create an issue/ }).click();
-  await own.getByRole('button', { name: "Save the agent's tools" }).click();
-  await expect(page.getByText("Saved the tools of the agent's own chats.").first()).toBeVisible();
-
-  await settings.getByRole('button', { name: 'Add a companion' }).click();
-  await settings.getByRole('textbox', { name: 'Name' }).fill('Security');
-  await expect(settings.getByRole('textbox', { name: 'Handle' })).toHaveValue('security');
-  await settings.getByRole('textbox', { name: 'Prompt' }).fill('You look for ways in: auth, input, secrets.');
-  await expect(settings.getByRole('checkbox', { name: /^Search issues/ })).toBeChecked(); // reads to start with
-  await settings.getByRole('checkbox', { name: /^Comment/ }).click();
-  await settings.getByRole('checkbox', { name: /^Sentry/ }).click();
-  await settings.getByRole('button', { name: 'Add companion' }).click();
-  await expect(page.getByText('Saved @security.').first()).toBeVisible();
-  const security = companions.getByRole('listitem').filter({ hasText: '@security' });
-  await expect(security.getByText('4 tools, 1 that writes')).toBeVisible();
-  await expect(security.getByText('Docket only')).toBeVisible();
-
-  await settings.getByRole('radio', { name: 'Statuses' }).click();
-  await expect(settings.getByRole('button', { name: "Use Linear's workflow" })).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -1,9 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Docket } from '../../api/types';
+import type { DocketBoard, DocketRole, DocketStatusType } from '../../api/types';
 import { AssigneePicker, LabelPicker, PriorityPicker, StatusPicker } from './pickers';
 
-const status = (id: string, type: string, role = '') => ({
+const status = (id: string, type: DocketStatusType, role: DocketRole | null) => ({
   id,
   name: id.charAt(0).toUpperCase() + id.slice(1),
   type,
@@ -11,13 +11,13 @@ const status = (id: string, type: string, role = '') => ({
   position: 0,
   role,
   linear: '',
-  means: '',
   count: 0,
-  limit: null,
 });
 
-const d = {
-  agent: 'admin',
+const me = { email: 'radwan@example.com', name: 'Radwan', handle: 'radwan' };
+const sam = { email: 'sam@example.com', name: 'Sam Lee', handle: 'sam' };
+
+const d: Pick<DocketBoard, 'statuses' | 'labels' | 'assignable' | 'me' | 'members'> = {
   statuses: [
     status('done', 'completed', 'done'),
     status('backlog', 'backlog', 'backlog'),
@@ -27,27 +27,18 @@ const d = {
     { name: 'api', color: '#4ea7fc' },
     { name: 'ui', color: '#f2994a' },
   ],
-  people: [
-    { id: 'owner', name: 'Radwan', handle: 'radwan', me: true },
-    { id: 'p1', name: 'Sam Lee', handle: 'sam', me: false },
+  members: [
+    { ...me, role: 'owner' },
+    { ...sam, role: 'member' },
   ],
-  personas: [
-    {
-      id: 'qa',
-      name: 'QA',
-      handle: 'qa',
-      role: 'Tests it',
-      prompt: '',
-      model: 'default',
-      tools: [],
-      color: '#d97706',
-      created: 0,
-    },
+  assignable: [
+    { assignee: { kind: 'person', email: me.email }, name: 'Radwan', handle: 'radwan', owner: me.email },
+    { assignee: { kind: 'agent', agent: 'admin' }, name: 'admin', handle: 'admin', owner: me.email },
+    { assignee: { kind: 'agent', agent: 'admin', companion: 'qa' }, name: 'admin as QA', handle: 'qa', owner: me.email },
+    { assignee: { kind: 'person', email: sam.email }, name: 'Sam Lee', handle: 'sam', owner: sam.email },
   ],
-  cards: [],
-  estimates: [1, 2, 3, 5, 8],
-  settings: { estimates: 'fibonacci' },
-} as unknown as Docket;
+  me: { ...me, agents: ['admin'] },
+};
 
 describe('the pickers', () => {
   it('picks a status from the list, in Linear order, by click', async () => {
@@ -71,15 +62,22 @@ describe('the pickers', () => {
     expect(picked).toHaveBeenCalledWith(1);
   });
 
-  it('assigns a person, or the agent as a companion', async () => {
+  it('assigns a teammate, or one of the viewer’s agents in a companion role', async () => {
     const picked = vi.fn<(v: unknown) => void>();
-    render(<AssigneePicker d={d} value={{ assignee: null, agent: false, persona: '' }} onChange={picked} />);
+    render(<AssigneePicker d={d} value={null} onChange={picked} />);
     await userEvent.click(screen.getByRole('button', { name: 'Assignee: no one' }));
     await userEvent.click(screen.getByRole('option', { name: /Sam Lee/ }));
-    expect(picked).toHaveBeenLastCalledWith({ kind: 'person', person: { id: 'p1', name: 'Sam Lee' } });
+    expect(picked).toHaveBeenLastCalledWith({ kind: 'person', email: sam.email });
     await userEvent.click(screen.getByRole('button', { name: 'Assignee: no one' }));
     await userEvent.click(screen.getByRole('option', { name: /as QA/ }));
-    expect(picked).toHaveBeenLastCalledWith({ kind: 'agent', on: true, persona: 'qa' });
+    expect(picked).toHaveBeenLastCalledWith({ kind: 'agent', agent: 'admin', companion: 'qa' });
+  });
+
+  it('puts the viewer and their agents first, then each teammate under their name', async () => {
+    render(<AssigneePicker d={d} value={null} onChange={vi.fn<(v: unknown) => void>()} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Assignee: no one' }));
+    expect(screen.getByRole('group', { name: 'You and your agents' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Sam Lee' })).toBeTruthy();
   });
 
   it('toggles labels and creates one from what is typed', async () => {
@@ -91,5 +89,11 @@ describe('the pickers', () => {
     await userEvent.type(screen.getByRole('combobox', { name: 'Labels' }), 'docs');
     await userEvent.click(screen.getByRole('option', { name: /Create “docs”/ }));
     expect(picked).toHaveBeenLastCalledWith(['api', 'docs']);
+  });
+
+  it('shows a viewer the value with nothing to open', () => {
+    render(<StatusPicker d={d} value="working" onChange={vi.fn<(v: unknown) => void>()} readOnly />);
+    expect(screen.queryByRole('button', { name: /Status/ })).toBeNull();
+    expect(screen.getByText('Working')).toBeTruthy();
   });
 });

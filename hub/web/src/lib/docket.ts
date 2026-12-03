@@ -1,9 +1,12 @@
 import type {
-  Docket,
+  DocketActor,
+  DocketBoard,
+  DocketBoardRole,
   DocketCard,
   DocketLogEntry,
   DocketPriority,
   DocketRelation,
+  DocketRole,
   DocketStage,
   DocketStatus,
   DocketStatusType,
@@ -11,8 +14,11 @@ import type {
 } from '../api/types';
 import { span } from './format';
 
-// Docket's pure logic: statuses and their marks, priorities, filters, list grouping and sorting, the optimistic move
-// the board shows before the agent answers, @mentions, relations, due dates and the history's lines.
+// Docket's pure logic: statuses and their marks, priorities, who an issue is for, filters, list grouping and sorting,
+// the optimistic move the board shows before Docket answers, @mentions, relations, due dates and the history's lines.
+
+/** Docket keeps epoch milliseconds; the hub's clocks and words count seconds. */
+export const sec = (ms: number) => ms / 1000;
 
 export const STATUS_TYPES: DocketStatusType[] = ['backlog', 'unstarted', 'started', 'completed', 'canceled'];
 
@@ -43,6 +49,16 @@ export function statusMark(s: Pick<DocketStatus, 'type' | 'role'>): { shape: Sta
   }
 }
 
+/** What a status's role means, under its column's name. */
+export const ROLE_MEANS: Record<DocketRole, string> = {
+  backlog: '',
+  ready: 'Agents start what is assigned to them here',
+  working: 'Agents work here',
+  review: 'Pull requests in review',
+  done: '',
+  canceled: '',
+};
+
 /** The picker's order, Linear's: No priority, Urgent, High, Medium, Low. */
 export const PRIORITIES: DocketPriority[] = [0, 1, 2, 3, 4];
 export type Priority = DocketPriority;
@@ -51,7 +67,6 @@ export const PRIORITY_LABEL: Record<Priority, string> = { 0: 'No priority', 1: '
 export const priorityRank = (p: number) => (p === 0 ? 5 : p);
 
 const STAGE_LABEL: Record<DocketStage, string> = {
-  '': '',
   queued: 'Queued',
   planning: 'Planning',
   plan_ok: 'Plan ready',
@@ -66,7 +81,7 @@ const STAGE_LABEL: Record<DocketStage, string> = {
   stopped: 'Stopped',
   failed: 'Failed',
 };
-export const stageLabel = (s: DocketStage) => STAGE_LABEL[s];
+export const stageLabel = (s: DocketStage | null) => (s ? STAGE_LABEL[s] : '');
 
 // the stages where a run is under way (the agent's, or waiting on a step of it)
 const RUNNING = new Set<DocketStage>([
@@ -81,12 +96,12 @@ const RUNNING = new Set<DocketStage>([
   'merging',
   'blocked',
 ]);
-export const isRunning = (c: Pick<DocketCard, 'stage'>) => RUNNING.has(c.stage);
+export const isRunning = (c: Pick<DocketCard, 'stage'>) => c.stage !== null && RUNNING.has(c.stage);
 
 /** What a stage's colour means: steel while it runs, amber where it waits on you, coral broken, green merged. */
 export function stageTone(c: DocketCard): 'info' | 'warn' | 'bad' | 'ok' | 'idle' {
-  if (c.waits_on === 'you') return 'warn';
-  if (c.stage === 'failed' || c.waits_on === 'stuck') return 'bad';
+  if (c.waitsOn === 'you') return 'warn';
+  if (c.stage === 'failed' || c.waitsOn === 'stuck') return 'bad';
   if (c.stage === 'merged') return 'ok';
   return isRunning(c) ? 'info' : 'idle';
 }
@@ -101,7 +116,7 @@ export const STEPS = ['Plan', 'Work', 'PR', 'Review', 'Merge'] as const;
 
 /** Which step of Plan → Work → PR → Review → Merge the run is on (5: all done, -1: not started). A side stage keeps
  * the step its card had reached, read from what it has. */
-export function stepOf(c: DocketCard): number {
+export function stepOf(c: Pick<DocketCard, 'stage' | 'pr'>): number {
   switch (c.stage) {
     case 'queued':
     case 'planning':
@@ -119,16 +134,16 @@ export function stepOf(c: DocketCard): number {
       return 4;
     case 'merged':
       return 5;
-    case '':
+    case null:
       return -1;
     default:
-      return c.pr ? 3 : c.plan.length ? 1 : 0;
+      return c.pr ? 3 : 1;
   }
 }
 
-/** How long it has sat in its status, in its largest unit: "3 d", "5 h", "12 min". */
+/** How long it has sat in its status, in its largest unit: "3 d", "5 h", "12 min". `now` in seconds. */
 export const ageIn = (c: DocketCard, now: number) =>
-  span(now - c.entered)
+  span(now - sec(c.entered))
     .split(' ')
     .slice(0, 2)
     .join(' ');
@@ -137,34 +152,89 @@ export const ageIn = (c: DocketCard, now: number) =>
 export const findCard = (cards: DocketCard[], ref: string | null) =>
   ref === null ? undefined : cards.find((c) => c.id === ref || c.identifier.toLowerCase() === ref.toLowerCase());
 
+/** An issue's identifier as an address names it: ENG-12. */
+export const IDENTIFIER = /^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$/;
+
+// --- roles -----------------------------------------------------------------------------------------------------------
+
+const ROLE_RANK: Record<DocketBoardRole, number> = { owner: 0, member: 1, viewer: 2 };
+/** Whether `role` is at least `needed`: owners change the board, members its issues, viewers read and comment. */
+export const roleAtLeast = (role: DocketBoardRole, needed: DocketBoardRole) => ROLE_RANK[role] <= ROLE_RANK[needed];
+
+export const ROLE_LABEL: Record<DocketBoardRole, string> = { owner: 'Owner', member: 'Member', viewer: 'Viewer' };
+export const ROLE_HELP: Record<DocketBoardRole, string> = {
+  owner: 'Changes the board, its members and settings',
+  member: 'Creates, edits and moves issues',
+  viewer: 'Reads and comments',
+};
+
+// --- who an issue is for ---------------------------------------------------------------------------------------------
+
+/** One string per actor, as Docket keys them: person:<email>, agent:<id>, agent:<id>/<companion>. */
+export function actorKey(a: DocketActor | null): string {
+  if (!a) return '';
+  if (a.kind === 'person') return `person:${a.email}`;
+  return a.companion ? `agent:${a.agent}/${a.companion}` : `agent:${a.agent}`;
+}
+
+export const sameActor = (a: DocketActor | null, b: DocketActor | null) => actorKey(a) === actorKey(b);
+
+/** The viewer as the board's words need them: their address and their own agents. */
+export interface Me {
+  email: string;
+  name: string;
+  agents: string[];
+}
+
+/** Whether `a` is the viewer or one of the viewer's own agents. */
+export const isMine = (a: DocketActor | null, me: Pick<Me, 'email' | 'agents'>) =>
+  !!a && (a.kind === 'person' ? a.email === me.email : me.agents.includes(a.agent));
+
+/** The viewer's own agent an issue on this board can go to ('' : none of theirs is on it). */
+export const myAgent = (d: Pick<DocketBoard, 'assignable' | 'me'>) =>
+  d.me.agents.find((a) =>
+    d.assignable.some((x) => x.assignee.kind === 'agent' && x.assignee.agent === a && !x.assignee.companion),
+  ) ?? '';
+
+/** Who an issue is for, as the board names them: the viewer is "You", their agent "Your agent". */
+export function assigneeName(a: DocketActor | null, name: string, me: Pick<Me, 'email' | 'agents'>): string {
+  if (!a) return '';
+  if (a.kind === 'person') return a.email === me.email ? 'You' : name || a.email;
+  return name || a.agent;
+}
+
+// --- filters ---------------------------------------------------------------------------------------------------------
+
 export interface Filters {
   status: string;
   priority: Priority | null;
   label: string;
-  assignee: string; // a person's id, 'none' for no one
-  agent: '' | 'yes' | 'no';
+  assignee: string; // an actor key, 'mine' (the viewer or their agents), 'none' for no one
+  agent: '' | 'yes' | 'no'; // assigned to an agent, or not
   waits: DocketWaits;
   q: string;
 }
 
 export const NO_FILTERS: Filters = { status: '', priority: null, label: '', assignee: '', agent: '', waits: '', q: '' };
-/** My issues: the ones assigned to the owner. */
-export const MINE: Filters = { ...NO_FILTERS, assignee: 'owner' };
+/** My issues: the ones assigned to the viewer or their agents. */
+export const MINE: Filters = { ...NO_FILTERS, assignee: 'mine' };
 
 /** How many filters are on (the search not counted: it shows in its own field). */
 export const filtersOn = (f: Filters) =>
   [f.status, f.priority !== null, f.label, f.assignee, f.agent, f.waits].filter(Boolean).length;
 
-export function matches(c: DocketCard, f: Filters): boolean {
+export function matches(c: DocketCard, f: Filters, me: Pick<Me, 'email' | 'agents'>): boolean {
   if (f.status && c.status !== f.status) return false;
   if (f.priority !== null && c.priority !== f.priority) return false;
   if (f.label && !c.labels.some((l) => l.toLowerCase() === f.label.toLowerCase())) return false;
-  if (f.assignee && (f.assignee === 'none' ? c.assignee !== null : c.assignee?.id !== f.assignee)) return false;
-  if (f.agent && c.agent !== (f.agent === 'yes')) return false;
-  if (f.waits && c.waits_on !== f.waits) return false;
+  if (f.assignee === 'none' && c.assignee !== null) return false;
+  if (f.assignee === 'mine' && !isMine(c.assignee, me)) return false;
+  if (f.assignee && f.assignee !== 'none' && f.assignee !== 'mine' && actorKey(c.assignee) !== f.assignee) return false;
+  if (f.agent && (c.assignee?.kind === 'agent') !== (f.agent === 'yes')) return false;
+  if (f.waits && c.waitsOn !== f.waits) return false;
   const q = f.q.trim().toLowerCase();
   if (!q) return true;
-  return [c.title, c.identifier, c.linear_key, ...c.labels].some((s) => s.toLowerCase().includes(q));
+  return [c.title, c.identifier, c.linear.key, ...c.labels].some((s) => s.toLowerCase().includes(q));
 }
 
 export const byPosition = (a: DocketCard, b: DocketCard) => a.position - b.position;
@@ -199,7 +269,13 @@ const sorter = (sort: SortBy, statuses: DocketStatus[]) => {
 /** The list's groups in their order, each sorted. By status every open status shows (each says what it holds) and a
  * closed one only when it has issues; the other groupings leave empty groups out. An issue with two labels is under
  * both. */
-export function groupCards(cards: DocketCard[], by: GroupBy, sort: SortBy, statuses: DocketStatus[]): Group[] {
+export function groupCards(
+  cards: DocketCard[],
+  by: GroupBy,
+  sort: SortBy,
+  statuses: DocketStatus[],
+  me: Pick<Me, 'email' | 'agents'>,
+): Group[] {
   const ordered = orderStatuses(statuses);
   const sorted = [...cards].sort(sorter(sort, ordered));
   if (by === 'status')
@@ -217,17 +293,19 @@ export function groupCards(cards: DocketCard[], by: GroupBy, sort: SortBy, statu
     groups.set(key, g);
   };
   for (const c of sorted) {
-    if (by === 'assignee') put(c.assignee?.id ?? '', c.assignee ? assigneeName(c.assignee) : 'No assignee', c);
+    if (by === 'assignee')
+      put(actorKey(c.assignee), c.assignee ? assigneeName(c.assignee, c.assigneeName, me) : 'No assignee', c);
     else if (c.labels.length) for (const l of c.labels) put(l.toLowerCase(), l, c);
     else put('', 'No label', c);
   }
-  // the owner first, no one last; labels A to Z
-  const weight = (g: Group) => (g.key === '' ? 2 : g.key === 'owner' && by === 'assignee' ? 0 : 1);
+  // the viewer and theirs first, no one last; then A to Z
+  const weight = (g: Group) => {
+    if (g.key === '') return 2;
+    const first = g.cards[0];
+    return by === 'assignee' && first && isMine(first.assignee, me) ? 0 : 1;
+  };
   return [...groups.values()].sort((a, b) => weight(a) - weight(b) || a.label.localeCompare(b.label));
 }
-
-/** A person as the board names them: the owner is "You". */
-export const assigneeName = (a: { id: string; name: string }) => (a.id === 'owner' ? 'You' : a.name || a.id);
 
 /** Where a card sits: its status and the card after it (null: last), so a move can be put back. */
 export function placeOf(cards: DocketCard[], id: string): { status: string; before: string | null } | null {
@@ -246,8 +324,8 @@ export function movedIn(old: string[], next: string[]): string | null {
 /** The card after `id` in a new order (null: it is last): what a move sends as `before`. */
 export const beforeIn = (order: string[], id: string) => order[order.indexOf(id) + 1] ?? null;
 
-/** The board as it looks once `id` moved to `status` before `before` (null: the end), as the agent will place it:
- * halfway between its new neighbours. */
+/** The board as it looks once `id` moved to `status` before `before` (null: the end), as Docket will place it:
+ * halfway between its new neighbours. `now` in milliseconds. */
 export function moveCard(cards: DocketCard[], id: string, status: string, before: string | null, now: number): DocketCard[] {
   const peers = columnCards(cards, status).filter((c) => c.id !== id);
   const at = before === null ? -1 : peers.findIndex((c) => c.id === before);
@@ -271,9 +349,6 @@ export function stepFocus(ids: string[], current: string | null, step: number): 
   return ids[Math.min(ids.length - 1, Math.max(0, at + step))] ?? null;
 }
 
-/** Whether the working status is at its WIP limit: its header turns warn. */
-export const atLimit = (count: number, limit: number | null) => limit !== null && count >= limit;
-
 // --- selection and bulk edits ---------------------------------------------------------------------------------------
 
 /** `selected` with `id` put in, or taken out when it was there. */
@@ -292,29 +367,28 @@ export function selectRange(order: string[], selected: string[], anchor: string 
 /** What a key like S or P changes: the selected cards, else the one under the cursor. */
 export const targetsOf = (selected: string[], cursor: string | null) => (selected.length ? selected : cursor ? [cursor] : []);
 
-/** One change to many cards, as op `bulk` takes it. */
+/** One change to many cards, as `bulk` takes it. */
 export interface BulkValues {
   status?: string;
   priority?: Priority;
-  assignee?: { id: string; name: string } | null;
-  add_labels?: string[];
-  remove_labels?: string[];
-  agent?: boolean;
-  persona?: string;
+  assignee?: DocketActor | null;
+  addLabels?: string[];
+  removeLabels?: string[];
   estimate?: number | null;
   due?: string;
-  archive?: boolean;
+  project?: string;
+  archive?: true;
 }
 
-/** The board as it looks once `values` changed the cards `ids`: shown before the agent answers. A status change puts
- * each card at the end of its new status. */
+/** The board as it looks once `values` changed the cards `ids`: shown before Docket answers. A status change puts
+ * each card at the end of its new status. `now` in milliseconds. */
 export function bulkShown(cards: DocketCard[], ids: string[], v: BulkValues, now: number): DocketCard[] {
   let out = v.archive ? cards.filter((c) => !ids.includes(c.id)) : cards;
   if (v.status !== undefined) {
     const to = v.status;
     for (const id of ids) if (out.find((c) => c.id === id)?.status !== to) out = moveCard(out, id, to, null, now);
   }
-  const gone = new Set((v.remove_labels ?? []).map((l) => l.toLowerCase()));
+  const gone = new Set((v.removeLabels ?? []).map((l) => l.toLowerCase()));
   return out.map((c) => {
     if (!ids.includes(c.id)) return c;
     const next = { ...c, updated: now };
@@ -322,13 +396,10 @@ export function bulkShown(cards: DocketCard[], ids: string[], v: BulkValues, now
     if (v.assignee !== undefined) next.assignee = v.assignee;
     if (v.estimate !== undefined) next.estimate = v.estimate;
     if (v.due !== undefined) next.due = v.due;
-    if (v.agent !== undefined) {
-      next.agent = v.agent;
-      next.persona = v.agent ? (v.persona ?? '') : '';
-    }
-    if (v.add_labels || v.remove_labels) {
+    if (v.project !== undefined) next.project = v.project;
+    if (v.addLabels || v.removeLabels) {
       const kept = c.labels.filter((l) => !gone.has(l.toLowerCase()));
-      const added = (v.add_labels ?? []).filter((l) => !kept.some((k) => k.toLowerCase() === l.toLowerCase()));
+      const added = (v.addLabels ?? []).filter((l) => !kept.some((k) => k.toLowerCase() === l.toLowerCase()));
       next.labels = [...kept, ...added];
     }
     return next;
@@ -343,19 +414,19 @@ export function sharedLabels(cards: DocketCard[]): string[] {
 }
 
 /** What a label pick changed over the shared labels: the names to add and to take off. */
-export function labelChange(shared: string[], next: string[]): Pick<BulkValues, 'add_labels' | 'remove_labels'> {
+export function labelChange(shared: string[], next: string[]): Pick<BulkValues, 'addLabels' | 'removeLabels'> {
   const low = (list: string[]) => new Set(list.map((l) => l.toLowerCase()));
   const had = low(shared);
   const now = low(next);
   return {
-    add_labels: next.filter((l) => !had.has(l.toLowerCase())),
-    remove_labels: shared.filter((l) => !now.has(l.toLowerCase())),
+    addLabels: next.filter((l) => !had.has(l.toLowerCase())),
+    removeLabels: shared.filter((l) => !now.has(l.toLowerCase())),
   };
 }
 
 // --- views ----------------------------------------------------------------------------------------------------------
 
-/** The built-in views before the saved ones: everything, and Linear's My issues (assigned to the owner). */
+/** The built-in views before the saved ones: everything, and Linear's My issues. */
 export const ALL_ISSUES = 'all';
 export const MY_ISSUES = 'mine';
 
@@ -395,24 +466,28 @@ export interface Mentionable {
   id: string;
   handle: string;
   name: string;
-  kind: 'person' | 'persona' | 'agent';
-  color?: string;
-  role?: string;
+  kind: 'person' | 'companion' | 'agent';
+  agent?: string; // a companion's agent
 }
 
-/** Who an @ can name: the people (the owner first), the companions, then the agent itself. */
-export function mentionables(d: Pick<Docket, 'people' | 'personas' | 'agent'>): Mentionable[] {
+/** Who an @ can name: the board's people, then the viewer's own companions and agents (a teammate's companion is
+ * never yours to ask). */
+export function mentionables(d: Pick<DocketBoard, 'members' | 'companions' | 'me'>): Mentionable[] {
   return [
-    ...d.people.map((p) => ({ id: p.id, handle: p.handle, name: p.me ? `${p.name} (you)` : p.name, kind: 'person' as const })),
-    ...d.personas.map((p) => ({
-      id: p.id,
+    ...d.members.map((p) => ({
+      id: p.email,
       handle: p.handle,
-      name: p.name,
-      kind: 'persona' as const,
-      color: p.color,
-      role: p.role,
+      name: p.email === d.me.email ? `${p.name} (you)` : p.name,
+      kind: 'person' as const,
     })),
-    { id: d.agent, handle: d.agent, name: 'The agent', kind: 'agent' as const },
+    ...d.companions.map((c) => ({
+      id: `${c.agent}/${c.handle}`,
+      handle: c.handle,
+      name: c.name,
+      kind: 'companion' as const,
+      agent: c.agent,
+    })),
+    ...d.me.agents.map((a) => ({ id: a, handle: a, name: `${a} (your agent)`, kind: 'agent' as const })),
   ].filter((m) => m.handle);
 }
 
@@ -496,34 +571,45 @@ const FIELD: Record<string, string> = {
   estimate: 'the estimate',
   due: 'the due date',
   parent: 'the parent',
-  project: 'the repository',
-  persona: 'the companion',
+  project: 'the project',
 };
 
 // a relation as the history says it was made (it is kept on the side that blocks or duplicates)
-const RELATED: Record<string, string> = { blocks: 'as blocking', related: 'as related to', duplicate: 'as a duplicate of' };
+const RELATED: Record<string, string> = {
+  blocks: 'as blocking',
+  blocked_by: 'as blocked by',
+  related: 'as related to',
+  duplicate: 'as a duplicate of',
+};
 
-/** Who did it, as the history names them. */
-export function byName(by: string): string {
-  if (by === 'owner' || by === '') return 'You';
-  if (by === 'pipeline' || by === 'agent') return 'The agent';
-  if (by === 'linear') return 'Linear';
+const ASKED: Record<string, string> = {
+  plan: 'its plan',
+  merge: 'to merge',
+  start: 'to start',
+  stop: 'to stop',
+  question: 'a question',
+};
+
+/** Who did it, as the history names them: the viewer is "You", the pipeline the agent. */
+export function byName(by: string, me: string): string {
+  if (by === me) return 'You';
+  if (by === 'pipeline') return 'The agent';
   return by.charAt(0).toUpperCase() + by.slice(1);
 }
 
 /** One line of the history ("You moved it from Ready to Working"), or null for what the timeline shows otherwise (a
- * comment) or not at all (a reorder). `status` names a status id, `issue` an issue id. */
+ * comment) or not at all (a reorder). `issue` names an issue by its id or identifier; `me` is the viewer's name. */
 export function historyLine(
   e: DocketLogEntry,
-  status: (id: string) => string,
-  issue: (id: string) => string,
+  issue: (ref: string) => string,
+  me: string,
 ): { icon: string; text: string } | null {
-  const who = byName(e.by);
+  const who = byName(e.by, me);
   switch (e.kind) {
     case 'created':
-      return { icon: 'plus', text: `${who} created it${e.to ? ` in ${status(e.to)}` : ''}` };
+      return { icon: 'plus', text: `${who} created it${e.to ? ` in ${e.to}` : ''}` };
     case 'moved':
-      return { icon: 'next', text: `${who} moved it from ${status(e.from)} to ${status(e.to)}` };
+      return { icon: 'next', text: e.from ? `${who} moved it from ${e.from} to ${e.to}` : `${who} moved it to ${e.to}` };
     case 'edited': {
       const field = FIELD[e.detail] ?? e.detail;
       if (e.detail === 'body' || e.detail === 'title') return { icon: 'edit', text: `${who} changed ${field}` };
@@ -533,21 +619,24 @@ export function historyLine(
         return { icon: 'sort', text: `${who} set the priority to ${p}` };
       }
       if (e.detail === 'parent')
-        return { icon: 'layers', text: e.to ? `${who} put it under ${issue(e.to)}` : `${who} took it out of its parent` };
+        return { icon: 'layers', text: e.to ? `${who} put it under ${e.to}` : `${who} took it out of its parent` };
+      if (e.detail === 'assignee')
+        return { icon: 'user', text: e.to ? `${who} assigned it to ${e.to}` : `${who} took it off ${e.from || 'its assignee'}` };
       return { icon: 'edit', text: e.to ? `${who} set ${field} to ${e.to}` : `${who} cleared ${field}` };
     }
-    case 'assigned':
-      return { icon: 'bot', text: `${who} assigned it to the agent${e.detail ? ` as ${e.detail}` : ''}` };
-    case 'unassigned':
-      return { icon: 'bot', text: `${who} took it off the agent` };
     case 'archived':
       return { icon: 'trash', text: `${who} archived it` };
     case 'stage':
-      return { icon: 'history', text: `${stageLabel(e.to as DocketStage) || 'Idle'}${e.detail ? `: ${e.detail}` : ''}` };
-    case 'asked':
-      return { icon: 'alert', text: `The agent asked you: ${e.detail}` };
+      return {
+        icon: 'history',
+        text: `${stageLabel(e.to as DocketStage) || 'Idle'}${e.detail ? `: ${e.detail}` : ''}`,
+      };
+    case 'asked': {
+      const [kind = '', ...rest] = e.detail.split(': ');
+      return { icon: 'alert', text: `${who} asked ${ASKED[kind] ?? 'something'}${rest.length ? `: ${rest.join(': ')}` : ''}` };
+    }
     case 'decided':
-      return { icon: 'check', text: `${who} decided: ${e.detail}` };
+      return { icon: 'check', text: `${who} decided ${e.detail}` };
     case 'related':
       return { icon: 'layers', text: `${who} marked it ${RELATED[e.from] ?? `${e.from} to`} ${issue(e.to)}` };
     case 'unrelated':
@@ -556,10 +645,14 @@ export function historyLine(
       return { icon: 'chat', text: `${who} asked ${e.detail || 'a companion'}` };
     case 'steered':
       return { icon: 'chat', text: `${who} told the run: ${e.detail}` };
-    case 'sync':
-      return { icon: 'refresh', text: `Linear: ${e.detail}` };
+    case 'shared':
+      return { icon: 'send', text: `${who} shared a comment to Linear` };
+    case 'synced':
+      return { icon: 'refresh', text: `Linear: ${e.detail || e.to}` };
     case 'conflict':
       return { icon: 'alert', text: `Conflict with Linear: ${e.detail}` };
+    case 'unreached':
+      return { icon: 'alert', text: e.detail };
     case 'commented':
     case 'comment_deleted':
     case 'reordered':

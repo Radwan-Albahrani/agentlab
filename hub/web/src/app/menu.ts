@@ -78,7 +78,8 @@ export function buildMenu(nav: Nav): Menu {
   }));
   if (nav.display) system.push({ to: '/display', label: 'Display', mark: { icon: 'eye' } });
   const home: MenuItem = { to: '/', label: 'Needs you', exact: true, mark: { icon: 'inbox' }, count: nav.attention };
-  return { main: [home], host, agents, system };
+  const docket: MenuItem = { to: '/docket', label: 'Docket', mark: { icon: 'board' } };
+  return { main: [home, docket], host, agents, system };
 }
 
 export const isActive = (item: MenuItem, pathname: string) =>

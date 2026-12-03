@@ -1618,16 +1618,28 @@ test('phone search: the field sits on the keyboard, the results above it within 
   expect(tabsBottom).toBeLessThanOrEqual(seen);
 });
 
-test('phone tab bar: the four sections along the foot, in a Safari tab too, with what waits on you @phone', async ({ page }) => {
+test('phone tab bar: the five sections along the foot, in a Safari tab too, with what waits on you @phone', async ({ page }) => {
   await guard(page);
   await page.goto('/');
   await settled(page);
   const tabs = page.getByRole('tablist', { name: 'Sections' });
-  await expect(tabs.getByRole('tab')).toHaveCount(4);
+  await expect(tabs.getByRole('tab')).toHaveCount(5);
   await expect(tabs.getByRole('tab', { name: /^Needs you/ })).toHaveAttribute('aria-selected', 'true');
   await tabs.getByRole('tab', { name: 'Agents' }).click();
   await expect(page).toHaveURL(/\/agents$/);
   await expect(tabs.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true');
+  await tabs.getByRole('tab', { name: 'Docket' }).click();
+  await expect(page).toHaveURL(/\/docket$/);
+  await expect(tabs.getByRole('tab', { name: 'Docket' })).toHaveAttribute('aria-selected', 'true');
+  // a 320 px phone: the icons alone, side by side, each tab still named
+  await page.setViewportSize({ width: 320, height: 700 });
+  const boxes = await Promise.all((await tabs.getByRole('tab').all()).map((t) => t.boundingBox()));
+  for (const [i, b] of boxes.entries()) {
+    expect(b && b.width > 0).toBe(true);
+    const next = boxes[i + 1];
+    if (b && next) expect(b.x + b.width).toBeLessThanOrEqual(next.x + 0.5);
+  }
+  await expect(tabs.getByRole('tab', { name: 'Companions' })).toBeVisible();
 });
 
 test('reviews: an Overview count opens the list filtered to it, and a pull request opens its review @one-theme', async ({

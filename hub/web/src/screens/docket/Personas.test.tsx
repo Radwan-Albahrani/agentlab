@@ -1,10 +1,10 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { DocketMcp } from '../../api/types';
+import type { DocketTools } from '../../api/types';
 import { deriveHandle, handleProblem, PersonaForm, personaBody, toolCatalogue, toolSummary } from './Personas';
 
 const tool = (name: string, title: string, writes: boolean) => ({ name, title, description: `${title}, said longer`, writes });
-const MCP: DocketMcp = {
+const TOOLS: Pick<DocketTools, 'tools'> = {
   tools: [
     tool('search_issues', 'Search issues', false),
     tool('get_issue', 'Read an issue', false),
@@ -12,11 +12,9 @@ const MCP: DocketMcp = {
     tool('move_issue', 'Move an issue', true),
     tool('create_sub_issue', 'Create a sub-issue', true),
   ],
-  connectors: [{ name: 'sentry', what: 'Errors, issues, releases' }],
-  default: ['search_issues', 'get_issue', 'update_issue'],
-  companions: [],
 };
-const GROUPS = toolCatalogue(MCP);
+const CONNECTORS = [{ name: 'sentry', what: 'Errors, issues, releases' }];
+const GROUPS = toolCatalogue(TOOLS);
 
 describe('companion handles', () => {
   it('derives a handle from the name, starting with a letter', () => {
@@ -45,18 +43,16 @@ describe('companion handles', () => {
       connectors: [],
       color: '#5e6ad2',
     };
-    expect(personaBody(f)).toEqual({ op: 'persona', persona: { ...f, name: 'QA' } });
-    expect(personaBody(f, 'abc').persona).toMatchObject({ id: 'abc', name: 'QA' });
+    expect(personaBody(f)).toEqual({ ...f, name: 'QA' });
+    expect(personaBody(f, 'abc')).toMatchObject({ id: 'abc', name: 'QA' });
   });
 });
 
 describe('the companion form', () => {
   const setup = (taken: string[] = ['admin', 'radwan']) => {
-    const act = vi.fn<(body: Record<string, unknown>) => Promise<{ ok: boolean; message: string }>>(() =>
-      Promise.resolve({ ok: true, message: 'Saved.' }),
-    );
+    const act = vi.fn<(body: Record<string, unknown>) => Promise<boolean>>(() => Promise.resolve(true));
     const done = vi.fn<() => void>();
-    render(<PersonaForm persona={null} taken={taken} groups={GROUPS} connectors={MCP.connectors} act={act} onDone={done} />);
+    render(<PersonaForm persona={null} taken={taken} groups={GROUPS} connectors={CONNECTORS} onSave={act} onDone={done} />);
     return { act, done };
   };
 
@@ -108,16 +104,13 @@ describe('the companion form', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add companion' }));
     expect(act).toHaveBeenCalledTimes(1);
     expect(act.mock.calls[0]?.[0]).toMatchObject({
-      op: 'persona',
-      persona: {
-        name: 'QA',
-        handle: 'qa',
-        model: 'default',
-        tools: ['get_issue', 'update_issue', 'create_sub_issue'],
-        connectors: ['sentry'],
-      },
+      name: 'QA',
+      handle: 'qa',
+      model: 'default',
+      tools: ['get_issue', 'update_issue', 'create_sub_issue'],
+      connectors: ['sentry'],
     });
-    expect(act.mock.calls[0]?.[0].persona).not.toHaveProperty('id');
+    expect(act.mock.calls[0]?.[0]).not.toHaveProperty('id');
     expect(done).toHaveBeenCalled();
   });
 

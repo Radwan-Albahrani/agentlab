@@ -3,18 +3,31 @@ import { capitalize } from '../lib/format';
 import { isHostAgent } from '../theme/hues';
 import { HOST_AGENT, type Menu } from './menu';
 
-/** The phone's four jobs, each a section with a first page: the tab bar along the foot switches between them, and so does the large title's menu. */
-export type SectionKey = 'needs' | 'agents' | 'companions' | 'system';
+/** The phone's five jobs, each a section with a first page: the tab bar along the foot switches between them, and so does the large title's menu. */
+export type SectionKey = 'needs' | 'docket' | 'agents' | 'companions' | 'system';
 
 export const SECTION_ROOT: Record<SectionKey, string> = {
   needs: '/',
+  docket: '/docket',
   agents: '/agents',
   companions: '/companions',
   system: '/system',
 };
 
-const LABEL: Record<SectionKey, string> = { needs: 'Needs you', agents: 'Agents', companions: 'Companions', system: 'System' };
-const ICON: Record<SectionKey, string> = { needs: 'inbox', agents: 'agents', companions: 'bot', system: 'sliders' };
+const LABEL: Record<SectionKey, string> = {
+  needs: 'Needs you',
+  docket: 'Docket',
+  agents: 'Agents',
+  companions: 'Companions',
+  system: 'System',
+};
+const ICON: Record<SectionKey, string> = {
+  needs: 'inbox',
+  docket: 'board',
+  agents: 'agents',
+  companions: 'bot',
+  system: 'sliders',
+};
 
 // a companion's pushed pages (/agents/<agent>/<companion>/<kind>/…) and the list each sits in
 const COMPANION_PAGE_PARENT: Record<string, { hash: string; label: string }> = {
@@ -23,11 +36,12 @@ const COMPANION_PAGE_PARENT: Record<string, { hash: string; label: string }> = {
 };
 
 // an agent's own pages (its sign-ins and first setup) sit under it, not among its companions
-const AGENT_PAGES = new Set(['accounts', 'onboarding', 'docket']);
+const AGENT_PAGES = new Set(['accounts', 'onboarding']);
 
 export function sectionOf(pathname: string): SectionKey {
   if (pathname === '/' || pathname === '/status') return 'needs';
   const [, top, , child] = pathname.split('/');
+  if (top === 'docket') return 'docket';
   if (top === 'companions' || (top === 'agents' && child && !AGENT_PAGES.has(child))) return 'companions';
   if (top === 'agents') return 'agents';
   return 'system';
@@ -37,7 +51,8 @@ export const isSectionRoot = (pathname: string) => Object.values(SECTION_ROOT).i
 
 /** Where Back goes from a page: the page it sits under, named. Nothing on a section's first page. */
 export function parentOf(pathname: string): { to: string; label: string } | null {
-  if (isSectionRoot(pathname)) return null;
+  // Docket's boards and issues are one page: it switches boards itself and its issue has its own Back
+  if (isSectionRoot(pathname) || sectionOf(pathname) === 'docket') return null;
   const parts = pathname.split('/').filter(Boolean);
   const section = sectionOf(pathname);
   if (section === 'agents' && parts.length > 2)
@@ -60,6 +75,7 @@ export function sections(menu: Menu): Section[] {
   const down = [...menu.host, ...menu.agents].filter((i) => i.state === 'offline' || i.state === 'not answering').length;
   const count: Record<SectionKey, number | undefined> = {
     needs: menu.main[0]?.count,
+    docket: undefined,
     agents: down || undefined,
     companions,
     system: undefined,

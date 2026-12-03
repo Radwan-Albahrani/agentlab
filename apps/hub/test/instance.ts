@@ -17,8 +17,15 @@ writeFileSync(join(root, 'gate-session.key'), GATE_KEY_TEXT);
 const env = testEnv(root, {
   HUB_PORT: process.env['HUB_PORT'] ?? '7189',
   HUB_STATIC: process.env['HUB_STATIC'] ?? join(import.meta.dir, '..', 'static'),
+  ...(process.env['HUB_DOCKET_URL'] ? { HUB_DOCKET_URL: process.env['HUB_DOCKET_URL'] } : {}),
 });
 const up = new Upstream();
-const hub = makeHub(env, { background: new MemoryBackground(), fetch: up.fetch, log: logger('hub') });
+// HUB_DOCKET_URL: a real Docket (apps/docket/test/instance.ts) in place of the fake one
+const docket = process.env['HUB_DOCKET_URL'];
+const fetcher = ((input: string | URL | Request, init?: RequestInit) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  return docket && url.startsWith(docket) ? fetch(input, init) : up.fetch(input, init);
+}) as typeof fetch;
+const hub = makeHub(env, { background: new MemoryBackground(), fetch: fetcher, log: logger('hub') });
 await buildServer(hub).listen({ host: '127.0.0.1', port: env.port });
 console.log(`throwaway hub on http://127.0.0.1:${env.port}`);

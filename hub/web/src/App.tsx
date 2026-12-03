@@ -49,10 +49,10 @@ export function App() {
           <Route path="/agents/:name" element={<Agent />} />
           <Route path="/agents/:name/accounts" element={<Accounts />} />
           <Route path="/agents/:name/onboarding" element={<Onboarding />} />
-          <Route path="/agents/:name/docket/*" element={<Docket />} />
           <Route path="/agents/:profile/:name" element={<Companion />} />
           <Route path="/agents/:profile/:name/*" element={<Companion />} />
         </Route>
+        <Route path="/docket/*" element={<Docket />} />
         <Route path="/companions" element={<Companions />} />
         <Route path="/system" element={<System />} />
         <Route path="/manage" element={<Manage />} />

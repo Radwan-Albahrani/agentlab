@@ -108,6 +108,7 @@ export const Assignable = z.object({
   assignee: Assignee,
   name: z.string(),
   handle: z.string(),
+  owner: z.string(), // the person it is, or whose agent it is
 });
 
 export const Companion = z.object({
@@ -176,11 +177,15 @@ export const Board = z.object({
   projects: z.array(Project),
   views: z.array(View),
   members: z.array(Member),
+  people: z.array(Person), // the cluster's people not on it, whom its owners can add ([] : not an owner)
   invites: z.array(z.object({ email: z.string(), by: z.string(), at: z.number() })),
   grants: z.array(Grant),
   assignable: z.array(Assignable),
   companions: z.array(Companion), // the viewer's own, the ones their @mentions reach
   issues: z.array(IssueCard),
+  // the issues' calls to agents that wait on another try or ran out of them, newest first
+  jobs: z.array(z.object({ issue: Id, job: JobView })),
+  me: Person.extend({ agents: z.array(z.string()) }), // the viewer and their own agents
   scale: z.array(z.number()),
   reactions: z.array(z.string()),
 });
@@ -199,7 +204,7 @@ export const CommentView = z.object({
   created: z.number(),
   edited: z.number(),
   deleted: z.boolean(),
-  reactions: z.array(z.object({ emoji: z.string(), people: z.array(z.string()) })),
+  reactions: z.array(z.object({ emoji: z.string(), people: z.array(z.string()), mine: z.boolean() })),
   mentions: z.array(z.string()),
   linear: z.boolean(), // Linear has it
 });

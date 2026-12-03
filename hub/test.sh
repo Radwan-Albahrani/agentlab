@@ -5,7 +5,8 @@
 #   check            web app: types, lint, format, unit tests, production build (FIX=1: autofix first)
 #   build [tag]      build agentlab/hub:<tag> (default: test) from apps/hub/Dockerfile; check it first with `check`
 #   instance start|stop   a throwaway hub on 127.0.0.1:7189 over the example data (apps/hub/test/instance.ts), with
-#                    fake agents, host and Docket, sign-in off and no phone pushes
+#                    fake agents and host, a real seeded Docket of its own (apps/docket/test/instance.ts, on
+#                    7239), sign-in off and no phone pushes
 #                    (HUBS=<n>: n of them, on 7189 and up; SLOT=<k>: a separate set, on 7189+100k)
 #   e2e [url,...] [spec ...]   Playwright click-through, a worker per hub (default: the throwaway hubs; SHOTS=<dir>
 #                    saves screenshots)
@@ -21,9 +22,9 @@ TEST_PORT=$((7189 + 100 * SLOT))   # hub i answers on TEST_PORT+i
 NAME=agentlab-hub-test-${SLOT}
 BUN=oven/bun:$(cat "${REPO}/.bun-version")   # the Bun every target runs (glibc, as the Playwright image needs)
 PLAYWRIGHT=mcr.microsoft.com/playwright:v1.64.1-noble
-# Docket's screens still call the agent's old Docket API, which the hub no longer serves: their suite (docket.spec.ts)
-# returns with the screens' move to the Docket service's API
-SPECS=(app.spec.ts perf.spec.ts)
+DOCKET_TAG=agentlab/docket
+DOCKET_OFFSET=50   # hub i's own Docket answers on TEST_PORT+DOCKET_OFFSET+i
+SPECS=(app.spec.ts perf.spec.ts docket.spec.ts)
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -46,32 +47,41 @@ cmd_check() {
 # shellcheck disable=SC2120  # the tag is optional: `all` builds the default one
 cmd_build() {
   docker build -q -f "${REPO}/apps/hub/Dockerfile" -t "${TAG}:${1:-test}" "${REPO}" >/dev/null || return 1
+  docker build -q -f "${REPO}/apps/docket/Dockerfile" -t "${DOCKET_TAG}:${1:-test}" "${REPO}" >/dev/null || return 1
   docker images "${TAG}:${1:-test}" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
 }
 
+# Waits for a throwaway container to answer on its URL; says why when it does not.
+wait_up() {
+  local name=$1 url=$2
+  for _ in $(seq 60); do
+    curl -sf --max-time 2 -o /dev/null "${url}" && return 0
+    [ "$(docker inspect -f '{{.State.Running}}' "${name}" 2>/dev/null)" = true ] || break   # it exited
+    sleep 0.5
+  done
+  echo "error: ${name} is not answering; its last log lines:" >&2
+  docker logs --tail 30 "${name}" >&2
+  return 1
+}
+
 cmd_instance() {
-  local image=${IMAGE:-${TAG}:test} i
+  local image=${IMAGE:-${TAG}:test} docket_image=${DOCKET_IMAGE:-${DOCKET_TAG}:test} i
   case "${1:-}" in
     start)
       cmd_instance stop >/dev/null
-      # the image's own hub and web app with the test helpers beside its code; each hub keeps its data inside
+      # the images' own hub, web app and Docket with the test helpers beside their code; each keeps its data inside
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
+        local docket_port=$((TEST_PORT + DOCKET_OFFSET + i))
+        docker run --label agentlab.check=1 -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
+          -v "${REPO}/apps/docket/test:/app/apps/docket/test:ro" "${docket_image}" bun apps/docket/test/instance.ts >/dev/null &
         docker run --label agentlab.check=1 -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
+          -e HUB_DOCKET_URL="http://127.0.0.1:${docket_port}" \
           -v "${REPO}/apps/hub/test:/app/apps/hub/test:ro" "${image}" bun apps/hub/test/instance.ts /tmp/hub >/dev/null &
       done
       wait
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
-        local up=''
-        for _ in $(seq 60); do
-          curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:$((TEST_PORT + i))/health" && { up=1; break; }
-          [ "$(docker inspect -f '{{.State.Running}}' "${NAME}-${i}" 2>/dev/null)" = true ] || break   # it exited
-          sleep 0.5
-        done
-        if [ -z "${up}" ]; then
-          echo "error: throwaway hub ${i} is not answering; its last log lines:" >&2
-          docker logs --tail 30 "${NAME}-${i}" >&2
-          return 1
-        fi
+        wait_up "${NAME}-docket-${i}" "http://127.0.0.1:$((TEST_PORT + DOCKET_OFFSET + i))/healthz" || return 1
+        wait_up "${NAME}-${i}" "http://127.0.0.1:$((TEST_PORT + i))/health" || return 1
       done
       echo "throwaway hubs on http://127.0.0.1:${TEST_PORT} to $((TEST_PORT + ${HUBS:-1} - 1))" ;;
     stop)
@@ -107,6 +117,7 @@ cmd_browser() {
   # the image by its ID and a slot of its own (claimed by a container name, which Docker hands out once), so runs
   # side by side never share a tag, a port or data
   IMAGE=$(docker build -q -f "${REPO}/apps/hub/Dockerfile" "${REPO}") || die "build failed"
+  DOCKET_IMAGE=$(docker build -q -f "${REPO}/apps/docket/Dockerfile" "${REPO}") || die "Docket's build failed"
   local claimed='' listening
   HUBS=${HUBS:-6}
   listening=$(ss -Hltn | awk '{print $4}' | sed 's/.*://')

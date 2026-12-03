@@ -90,10 +90,17 @@ export const api = {
   secretVersions: (name: string) => get<{ versions: string[] }>(`/api/secrets/versions?${q({ name })}`),
   notifications: () => get<T.Notifications>('/api/notifications'),
   display: () => get<T.DisplaySettings>('/api/display'),
-  docket: (agent: string) => get<T.Docket>(`/api/agents/${agent}/docket`),
-  docketCard: (agent: string, card: string) =>
-    get<T.DocketIssue>(`/api/agents/${agent}/docket/cards/${encodeURIComponent(card)}`),
-  docketCounts: (agent: string) => get<T.DocketCounts>(`/api/agents/${agent}/docket/counts`),
-  docketMcp: (agent: string) => get<T.DocketMcp>(`/api/agents/${agent}/docket/mcp`),
-  docketAct: (agent: string, body: Record<string, unknown>) => postFor<T.DocketReply>(`/api/agents/${agent}/docket/act`, body),
+  docketBoards: () => get<T.DocketBoards>('/api/docket/boards'),
+  docketBoard: (board: string) => get<T.DocketBoard>(`/api/docket/board?${q({ board })}`),
+  docketIssue: (ref: string) => get<T.DocketIssue>(`/api/docket/issue?${q({ ref })}`),
+  docketInbox: () => get<T.DocketInbox>('/api/docket/inbox'),
+  docketTools: () => get<T.DocketTools>('/api/docket/tools'),
+  // one of Docket's changes (contracts' docket.ts names each one's path): its toast and the issue it changed
+  docketAct: (path: string, body: Record<string, unknown>) =>
+    request<T.DocketReply>(`/api/docket/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  agentCompanions: (agent: string) => get<T.AgentCompanions>(`/api/agents/${agent}/companions`),
 };

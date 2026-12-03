@@ -1,6 +1,17 @@
 import * as stylex from '@stylexjs/stylex';
-import { useState, type ReactNode } from 'react';
-import type { Docket, DocketLabel, DocketRole, DocketSettings, DocketStatus, DocketStatusType } from '../../api/types';
+import { useState } from 'react';
+import { useNavigate } from 'react-router';
+import type { DocketAct } from '../../api/docket';
+import type {
+  DocketBoard,
+  DocketEstimates,
+  DocketLabel,
+  DocketPipeline,
+  DocketProject,
+  DocketRole,
+  DocketStatus,
+  DocketStatusType,
+} from '../../api/types';
 import { ago } from '../../lib/format';
 import { useFeedback } from '../../lib/feedback';
 import { useWide } from '../../lib/useMedia';
@@ -14,14 +25,12 @@ import { Select } from '../../ui/Select';
 import { Setting, Settings } from '../../ui/Settings';
 import { Sortable, SortHandle } from '../../ui/Sortable';
 import { Pill, Tag } from '../../ui/status';
-import { Table, Td, Th, Tr } from '../../ui/Table';
 import { Note } from '../../ui/text';
-import { colorName, PALETTE, Palette, Personas, Swatch, type Act } from './Personas';
+import { colorName, PALETTE, Palette, Personas, Swatch } from './Personas';
 
 const styles = stylex.create({
   body: { display: 'grid', gap: space.xxl, minWidth: 0 },
   section: { display: 'grid', gap: space.lg, minWidth: 0 },
-  group: { margin: 0, paddingBlockStart: space.lg, fontSize: text.sm, fontWeight: 600, color: colors.faint },
   row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, minWidth: 0 },
   number: { minWidth: 28, textAlign: 'center', fontSize: text.lg, fontWeight: 600, fontVariantNumeric: 'tabular-nums' },
   note: { margin: 0, fontSize: text.sm, color: colors.muted },
@@ -76,31 +85,43 @@ const styles = stylex.create({
   grow: { flexGrow: '1', flexShrink: '1', flexBasis: '200px', minWidth: 0 },
 });
 
-type Section = 'general' | 'statuses' | 'labels' | 'linear' | 'companions';
+type Section = 'general' | 'pipeline' | 'projects' | 'statuses' | 'labels' | 'linear' | 'companions';
+const SECTIONS: { value: Section; label: string; owner: boolean }[] = [
+  { value: 'general', label: 'General', owner: false },
+  { value: 'pipeline', label: 'Pipeline', owner: true },
+  { value: 'projects', label: 'Projects', owner: true },
+  { value: 'statuses', label: 'Statuses', owner: true },
+  { value: 'labels', label: 'Labels', owner: true },
+  { value: 'linear', label: 'Linear', owner: true },
+  { value: 'companions', label: 'Companions', owner: false },
+];
 
-/** Docket's settings in five sections: on a phone a full-height sheet, on a desktop a wide panel at the right. */
-export function SettingsSheet({ d, open, onClose, act }: { d: Docket; open: boolean; onClose: () => void; act: Act }) {
+/** The board's settings, by section: on a phone a full-height sheet, on a desktop a wide panel at the right. Its
+ * owners change the board; everyone sets their own @handle and their agents' companions. */
+export function SettingsSheet({ d, open, onClose, act }: { d: DocketBoard; open: boolean; onClose: () => void; act: DocketAct }) {
   const wide = useWide();
+  const owner = d.board.role === 'owner';
+  const sections = SECTIONS.filter((s) => owner || !s.owner);
   const [section, setSection] = useState<Section>('general');
+  const current = sections.find((s) => s.value === section) ?? sections[0];
+  const shown = current?.value ?? 'general';
   const body = (
     <div {...stylex.props(styles.body)}>
-      <Segments
-        label="Settings section"
-        value={section}
-        options={[
-          { value: 'general', label: 'General' },
-          { value: 'statuses', label: 'Statuses' },
-          { value: 'labels', label: 'Labels' },
-          { value: 'linear', label: 'Linear' },
-          { value: 'companions', label: 'Companions' },
-        ]}
-        onChange={setSection}
-      />
-      {section === 'general' && <General d={d} act={act} />}
-      {section === 'statuses' && <StatusesEditor d={d} act={act} />}
-      {section === 'labels' && <LabelsEditor d={d} act={act} />}
-      {section === 'linear' && <LinearSection d={d} act={act} />}
-      {section === 'companions' && <Personas d={d} act={act} />}
+      {/* a phone has no room for seven segments: a menu names the section */}
+      {wide || sections.length <= 3 ? (
+        <Segments label="Settings section" value={shown} options={sections} onChange={setSection} />
+      ) : (
+        <div>
+          <PickMenu label={current?.label ?? 'General'} icon="sliders" value={shown} options={sections} onChange={setSection} />
+        </div>
+      )}
+      {shown === 'general' && <General d={d} act={act} onClose={onClose} />}
+      {shown === 'pipeline' && <PipelineSection d={d} act={act} />}
+      {shown === 'projects' && <ProjectsEditor d={d} act={act} />}
+      {shown === 'statuses' && <StatusesEditor d={d} act={act} />}
+      {shown === 'labels' && <LabelsEditor d={d} act={act} />}
+      {shown === 'linear' && <LinearSection d={d} act={act} />}
+      {shown === 'companions' && <Personas agents={d.me.agents} handle={d.me.handle} />}
     </div>
   );
   // a panel at the right on a desktop, as the issue is: a long section scrolls under its glass, not out of it
@@ -110,7 +131,7 @@ export function SettingsSheet({ d, open, onClose, act }: { d: Docket; open: bool
       onOpenChange={(o) => {
         if (!o) onClose();
       }}
-      label="Docket settings"
+      label={`${d.board.name} settings`}
       side={wide ? 'wide' : undefined}
     >
       {body}
@@ -118,7 +139,7 @@ export function SettingsSheet({ d, open, onClose, act }: { d: Docket; open: bool
   );
 }
 
-const ESTIMATES: { value: DocketSettings['estimates']; label: string; help: string }[] = [
+const ESTIMATES: { value: DocketEstimates; label: string; help: string }[] = [
   { value: 'off', label: 'Off', help: 'No estimates' },
   { value: 'linear', label: 'Linear', help: '1, 2, 3, 4, 5' },
   { value: 'fibonacci', label: 'Fibonacci', help: '1, 2, 3, 5, 8' },
@@ -126,116 +147,277 @@ const ESTIMATES: { value: DocketSettings['estimates']; label: string; help: stri
   { value: 'tshirt', label: 'T-shirt', help: 'XS, S, M, L, XL' },
 ];
 
-const PREFIX = /^[A-Z][A-Z0-9]{0,4}$/;
+export const BOARD_KEY = /^[A-Z][A-Z0-9]{0,9}$/;
 const HANDLE = /^[a-z][a-z0-9_-]{1,29}$/;
 
-/** How the agent works the board, and the board's own words: each change is saved as it is made. */
-function General({ d, act }: { d: Docket; act: Act }) {
-  const s = d.settings;
-  const set = (values: Partial<DocketSettings>) => act({ op: 'settings', values });
+/** The board's name, key, description and estimates (its owners'), archiving it, and the viewer's own @handle. */
+function General({ d, act, onClose }: { d: DocketBoard; act: DocketAct; onClose: () => void }) {
+  const owner = d.board.role === 'owner';
+  const navigate = useNavigate();
+  const { confirm } = useFeedback();
+  const edit = (values: Record<string, unknown>) => act('edit-board', { board: d.board.id, ...values });
+  const archive = async () => {
+    const ok = await confirm(
+      `Archive ${d.board.name}? It leaves everyone's boards, its issues with it. Nothing in Linear changes.`,
+      { action: 'Archive', danger: true },
+    );
+    if (ok && (await act('archive-board', { board: d.board.id }))) {
+      onClose();
+      void navigate('/docket');
+    }
+  };
   return (
     <Settings>
-      <Setting
-        label="Pickup"
-        help="Auto: it takes issues from where it picks up on its own. Ask: it asks you before each start. Off: only Start now."
-      >
-        <Segments
-          label="Pickup"
-          value={s.pickup}
-          options={[
-            { value: 'auto', label: 'Auto' },
-            { value: 'ask', label: 'Ask' },
-            { value: 'off', label: 'Off' },
-          ]}
-          onChange={(pickup) => set({ pickup })}
-        />
-      </Setting>
-      <Setting label="Pick up everything" help="Off: it takes only issues assigned to it. On: any issue ready to start.">
-        <Switch on={s.pickup_all} label="Pick up everything" onToggle={() => set({ pickup_all: !s.pickup_all })} />
-      </Setting>
-      <Setting label="At once" help="How many issues it works on at the same time (the work-in-progress limit).">
-        <Stepper label="Issues at once" value={s.wip} onChange={(wip) => set({ wip })} />
-      </Setting>
-      <Setting label="Your OK on plans" help="Risky: plans that touch auth, migrations, infra, secrets, dependencies or deploys.">
-        <Segments
-          label="Your OK on plans"
-          value={s.plans}
-          options={[
-            { value: 'always', label: 'Always' },
-            { value: 'risky', label: 'Risky' },
-            { value: 'never', label: 'Never' },
-          ]}
-          onChange={(plans) => set({ plans })}
-        />
-      </Setting>
-      <Setting
-        label="Merging"
-        help="Ask: every merge waits for your OK. Low risk: a clean, green, low-risk PR merges alone. Never: you merge."
-      >
-        <Segments
-          label="Merging"
-          value={s.merge}
-          options={[
-            { value: 'ask', label: 'Ask' },
-            { value: 'low_risk', label: 'Low risk' },
-            { value: 'never', label: 'Never' },
-          ]}
-          onChange={(merge) => set({ merge })}
-        />
-      </Setting>
-      <Setting label="Fix rounds" help="Review rounds before it stops and asks you.">
-        <Stepper label="Fix rounds" value={s.rounds} onChange={(rounds) => set({ rounds })} />
-      </Setting>
-      <Setting
-        label="Identifier prefix"
-        help={`Issues made here are numbered ${s.prefix}-1, ${s.prefix}-2… Issues from Linear keep Linear's. Empty: from the agent's name.`}
-      >
+      {owner && (
+        <>
+          <Setting label="Name">
+            <TextField value={d.board.name} label="Board name" placeholder="Engineering" onSave={(name) => edit({ name })} />
+          </Setting>
+          <Setting
+            label="Key"
+            help={`Issues here are numbered ${d.board.key}-1, ${d.board.key}-2… Changing it renumbers none of them: old links keep working.`}
+          >
+            <TextField
+              value={d.board.key}
+              label="Board key"
+              placeholder="ENG"
+              clean={(v) => v.toUpperCase()}
+              check={(v) => (BOARD_KEY.test(v) ? '' : 'A capital letter, then up to 9 capitals or digits.')}
+              onSave={async (key) => {
+                // the board's address is its key
+                if (await edit({ key })) void navigate(`/docket/${key}`, { replace: true });
+              }}
+            />
+          </Setting>
+          <Setting label="Description" help="What the board is for, under its name.">
+            <TextField
+              value={d.board.description}
+              label="Description"
+              placeholder="What it is for"
+              onSave={(description) => edit({ description })}
+            />
+          </Setting>
+          <Setting label="Estimates" help="The scale on issues.">
+            <Select label="Estimates" value={d.board.estimates} options={ESTIMATES} onChange={(v) => edit({ estimates: v })} />
+          </Setting>
+        </>
+      )}
+      <Setting label="Your @handle" help="How teammates @mention you on every board. Empty: from your address.">
         <TextField
-          value={s.prefix}
-          label="Identifier prefix"
-          placeholder="ADM"
-          clean={(v) => v.toUpperCase()}
-          check={(v) => (v === '' || PREFIX.test(v) ? '' : 'A capital letter, then up to 4 capitals or digits.')}
-          onSave={(prefix) => set({ prefix })}
-        />
-      </Setting>
-      <Setting
-        label="Estimates"
-        help={d.linear.estimates ? `The scale on issues. Your Linear team uses ${d.linear.estimates}.` : 'The scale on issues.'}
-      >
-        <Select
-          label="Estimates"
-          value={s.estimates}
-          options={ESTIMATES}
-          onChange={(v) => set({ estimates: v as DocketSettings['estimates'] })}
-        />
-      </Setting>
-      <Setting label="Your @handle" help="How you are @mentioned in comments. Empty: from your address.">
-        <TextField
-          value={s.owner_handle}
+          value={d.me.handle}
           label="Your handle"
           placeholder="you"
           clean={(v) => v.replace(/^@/, '').toLowerCase()}
           check={(v) =>
             v === '' || HANDLE.test(v) ? '' : 'A handle is 2 to 30 letters, digits, - or _, starting with a letter.'
           }
-          onSave={(owner_handle) => set({ owner_handle })}
+          onSave={(handle) => act('set-handle', { handle })}
         />
       </Setting>
+      {owner && (
+        <Setting label="Archive the board" help="It leaves everyone's boards. Only an admin brings it back.">
+          <Button label="Archive board" icon="trash" variant="danger" small onClick={archive} />
+        </Setting>
+      )}
     </Settings>
   );
 }
 
+/** How agents work the board: on or off, when they start, the OKs they ask for, and the repository. */
+function PipelineSection({ d, act }: { d: DocketBoard; act: DocketAct }) {
+  const p = d.board.pipeline;
+  const set = (pipeline: Partial<DocketPipeline>) => act('set-pipeline', { board: d.board.id, pipeline });
+  return (
+    <Settings>
+      <Setting
+        label="Agents work here"
+        help="On: an issue assigned to an agent is planned, worked in its own worktree, opened as a draft PR, reviewed and merged after its owner's OK. Off: agents only answer @mentions."
+      >
+        <Switch on={p.on} label="Agents work here" onToggle={() => set({ on: !p.on })} />
+      </Setting>
+      {p.on && (
+        <>
+          <Setting
+            label="Starting"
+            help="Auto: an agent starts what is assigned to it in Ready. Ask: each start waits for its owner."
+          >
+            <Segments
+              label="Starting"
+              value={p.start}
+              options={[
+                { value: 'auto', label: 'Auto' },
+                { value: 'ask', label: 'Ask' },
+              ]}
+              onChange={(start) => set({ start })}
+            />
+          </Setting>
+          <Setting label="OK on plans" help="Risky: plans that touch auth, migrations, infra, secrets, dependencies or deploys.">
+            <Segments
+              label="OK on plans"
+              value={p.plans}
+              options={[
+                { value: 'always', label: 'Always' },
+                { value: 'risky', label: 'Risky' },
+                { value: 'never', label: 'Never' },
+              ]}
+              onChange={(plans) => set({ plans })}
+            />
+          </Setting>
+          <Setting
+            label="Merging"
+            help="Ask: every merge waits for the agent owner's OK, with 6 s to undo; it merges as them. Low risk: a clean, green, low-risk PR merges alone. Never: people merge."
+          >
+            <Segments
+              label="Merging"
+              value={p.merge}
+              options={[
+                { value: 'ask', label: 'Ask' },
+                { value: 'low_risk', label: 'Low risk' },
+                { value: 'never', label: 'Never' },
+              ]}
+              onChange={(merge) => set({ merge })}
+            />
+          </Setting>
+          <Setting label="Fix rounds" help="Review rounds before it stops and asks its owner.">
+            <Stepper label="Fix rounds" value={p.rounds} min={0} onChange={(rounds) => set({ rounds })} />
+          </Setting>
+          <Setting label="At once" help="Runs each agent has going on this board at the same time.">
+            <Stepper label="Runs at once" value={p.wip} min={1} onChange={(wip) => set({ wip })} />
+          </Setting>
+          <Setting label="Repository" help="Where agents work by default, as owner/name; an issue's project can name another.">
+            <TextField value={p.repo} label="Repository" placeholder="acme/app" onSave={(repo) => set({ repo })} />
+          </Setting>
+        </>
+      )}
+    </Settings>
+  );
+}
+
+let made = 0;
+
+/** The board's projects: a name and the repository its issues are worked in. */
+function ProjectsEditor({ d, act }: { d: DocketBoard; act: DocketAct }) {
+  const [draft, setDraft] = useState<(DocketProject & { key: string })[] | null>(null);
+  const [error, setError] = useState('');
+  const rows = draft ?? d.projects.map((p) => ({ ...p, key: p.id }));
+  const problem = draft?.some((p) => !p.name.trim()) ? 'Every project needs a name.' : '';
+  const edit = (next: typeof rows) => {
+    setDraft(next);
+    setError('');
+  };
+  const save = async () => {
+    try {
+      const projects = rows.map((p) => ({ ...(p.id ? { id: p.id } : {}), name: p.name.trim(), repo: p.repo.trim() }));
+      if (await act('set-projects', { board: d.board.id, projects }, { rethrow: true })) setDraft(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <div {...stylex.props(styles.section)}>
+      <p {...stylex.props(styles.note)}>
+        A project names the repository its issues are worked in. Without one an issue uses the board's repository.
+      </p>
+      {rows.length === 0 && <Note>No projects yet.</Note>}
+      {rows.map((p) => (
+        <div key={p.key} {...stylex.props(styles.line)}>
+          <div {...stylex.props(styles.name)}>
+            <TextInput
+              value={p.name}
+              label={`Name of ${p.name || 'the new project'}`}
+              placeholder="Web app"
+              onChange={(name) => {
+                edit(rows.map((x) => (x.key === p.key ? { ...x, name } : x)));
+              }}
+            />
+          </div>
+          <div {...stylex.props(styles.name)}>
+            <TextInput
+              value={p.repo}
+              label={`Repository of ${p.name || 'the new project'}`}
+              placeholder="acme/web"
+              onChange={(repo) => {
+                edit(rows.map((x) => (x.key === p.key ? { ...x, repo } : x)));
+              }}
+            />
+          </div>
+          <Button
+            label={`Remove ${p.name || 'the new project'}`}
+            icon="trash"
+            iconOnly
+            variant="quiet"
+            onClick={() => {
+              edit(rows.filter((x) => x.key !== p.key));
+            }}
+          />
+        </div>
+      ))}
+      <div {...stylex.props(styles.row)}>
+        <Button
+          label="Add a project"
+          icon="plus"
+          onClick={() => {
+            made += 1;
+            edit([...rows, { id: '', name: '', repo: '', key: `new-${made}` }]);
+          }}
+        />
+      </div>
+      {(draft !== null || !!error) && (
+        <SaveBar
+          what="projects"
+          problem={error || problem}
+          onDiscard={() => {
+            setDraft(null);
+            setError('');
+          }}
+          onSave={save}
+          disabled={!draft || !!problem}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The unsaved changes of an editor: what is wrong with them, Discard and Save. */
+function SaveBar({
+  what,
+  problem,
+  disabled,
+  onDiscard,
+  onSave,
+}: {
+  what: string;
+  problem: string;
+  disabled: boolean;
+  onDiscard: () => void;
+  onSave: () => unknown;
+}) {
+  return (
+    <section {...stylex.props(styles.bar)} aria-label={`Unsaved ${what}`}>
+      <div {...stylex.props(styles.grow)}>
+        {problem ? (
+          <p {...stylex.props(styles.bad)} role="alert">
+            {problem}
+          </p>
+        ) : (
+          <p {...stylex.props(styles.note)}>Unsaved changes.</p>
+        )}
+      </div>
+      <Button label="Discard" variant="quiet" onClick={onDiscard} />
+      <Button label={`Save ${what}`} variant="primary" disabled={disabled} onClick={onSave} />
+    </section>
+  );
+}
+
 export interface StatusRow {
-  key: string; // the row's own key (a new status has no id until the agent gives it one)
+  key: string; // the row's own key (a new status has no id until Docket gives it one)
   id: string;
   name: string;
   type: DocketStatusType;
   color: string;
-  role: DocketRole;
+  role: DocketRole | null;
   linear: string;
 }
-type Role = Exclude<DocketRole, ''>;
 
 export const TYPES: DocketStatusType[] = ['backlog', 'unstarted', 'started', 'completed', 'canceled'];
 const TYPE_NAME: Record<DocketStatusType, string> = {
@@ -245,7 +427,7 @@ const TYPE_NAME: Record<DocketStatusType, string> = {
   completed: 'Completed',
   canceled: 'Canceled',
 };
-export const ROLE_TYPE: Record<Role, DocketStatusType> = {
+export const ROLE_TYPE: Record<DocketRole, DocketStatusType> = {
   backlog: 'backlog',
   ready: 'unstarted',
   working: 'started',
@@ -253,11 +435,11 @@ export const ROLE_TYPE: Record<Role, DocketStatusType> = {
   done: 'completed',
   canceled: 'canceled',
 };
-const ROLES = Object.keys(ROLE_TYPE) as Role[];
-export const ROLE_TAG: Record<Role, string> = {
+const ROLES = Object.keys(ROLE_TYPE) as DocketRole[];
+export const ROLE_TAG: Record<DocketRole, string> = {
   backlog: 'Backlog',
-  ready: 'Agent picks up here',
-  working: 'Agent works here',
+  ready: 'Agents start here',
+  working: 'Agents work here',
   review: 'PR review',
   done: 'Done',
   canceled: 'Canceled',
@@ -275,10 +457,12 @@ const byType = (rows: StatusRow[]) => TYPES.flatMap((t) => rows.filter((r) => r.
 
 export const rowsOf = (statuses: DocketStatus[]): StatusRow[] =>
   byType(
-    statuses.map((s) => ({ key: s.id, id: s.id, name: s.name, type: s.type, color: s.color, role: s.role, linear: s.linear })),
+    [...statuses]
+      .sort((a, b) => a.position - b.position)
+      .map((s) => ({ key: s.id, id: s.id, name: s.name, type: s.type, color: s.color, role: s.role, linear: s.linear })),
   );
 
-/** What the agent would refuse in these statuses ('' : nothing), by its own rules. */
+/** What Docket would refuse in these statuses ('' : nothing), by its own rules. */
 export function statusProblem(rows: StatusRow[]): string {
   for (const r of rows) {
     if (!r.name.trim()) return 'Every status needs a name.';
@@ -300,17 +484,17 @@ export const roleTargets = (rows: StatusRow[], key: string) => {
 };
 
 /** Moves a role onto another status; refused (the rows unchanged) off its type or onto a status with a role. */
-export function moveRole(rows: StatusRow[], role: Role, toKey: string): StatusRow[] {
+export function moveRole(rows: StatusRow[], role: DocketRole, toKey: string): StatusRow[] {
   const to = rows.find((r) => r.key === toKey);
   if (!to || to.type !== ROLE_TYPE[role] || (to.role && to.role !== role)) return rows;
-  return rows.map((r) => (r.key === toKey ? { ...r, role } : r.role === role ? { ...r, role: '' } : r));
+  return rows.map((r) => (r.key === toKey ? { ...r, role } : r.role === role ? { ...r, role: null } : r));
 }
 
 /** Removes a status; one with a role stays. */
 export const removeStatus = (rows: StatusRow[], key: string) =>
   rows.some((r) => r.key === key && r.role) ? rows : rows.filter((r) => r.key !== key);
 
-/** Where a removed status's issues go, as the agent moves them: the first status of its type, else the backlog's. */
+/** Where a removed status's issues go, as Docket moves them: the first status of its type, else the backlog's. */
 export function movesTo(rows: StatusRow[], key: string): StatusRow | undefined {
   const gone = rows.find((r) => r.key === key);
   const rest = rows.filter((r) => r.key !== key);
@@ -322,23 +506,28 @@ export function addStatus(rows: StatusRow[], type: DocketStatusType, key: string
   let name = 'New status';
   for (let n = 2; taken.has(name.toLowerCase()); n++) name = `New status ${n}`;
   const color = PALETTE.find((p) => p.name === NEW_COLOR[type])?.color ?? '';
-  return byType([...rows, { key, id: '', name, type, color, role: '', linear: '' }]);
+  return byType([...rows, { key, id: '', name, type, color, role: null, linear: '' }]);
 }
 
 /** A type's statuses in a new order; the other types stay. */
 export const reorder = (rows: StatusRow[], type: DocketStatusType, order: string[]) =>
   TYPES.flatMap((t) => (t === type ? order.flatMap((k) => rows.filter((r) => r.key === k)) : rows.filter((r) => r.type === t)));
 
-/** What op `statuses` gets: the whole list in its order (a new status's id is made by the agent from its name). */
-export const statusesBody = (rows: StatusRow[]) => ({
-  op: 'statuses',
-  statuses: byType(rows).map(({ id, name, type, color, role, linear }) => ({ id, name: name.trim(), type, color, role, linear })),
+/** What set-statuses gets: the whole list in its order (a new status has no id: Docket makes one). */
+export const statusesBody = (board: string, rows: StatusRow[]) => ({
+  board,
+  statuses: byType(rows).map(({ id, name, type, color, role, linear }) => ({
+    ...(id ? { id } : {}),
+    name: name.trim(),
+    type,
+    color,
+    role,
+    linear,
+  })),
 });
 
-let made = 0;
-
 /** The board's workflow, like Linear's: statuses by type, each with a colour, a name and maybe a role; saved whole. */
-export function StatusesEditor({ d, act }: { d: Docket; act: Act }) {
+export function StatusesEditor({ d, act }: { d: DocketBoard; act: DocketAct }) {
   const { confirm } = useFeedback();
   const [draft, setDraft] = useState<StatusRow[] | null>(null);
   const [error, setError] = useState('');
@@ -351,7 +540,7 @@ export function StatusesEditor({ d, act }: { d: Docket; act: Act }) {
   };
   const save = async () => {
     try {
-      if (await act(statusesBody(rows), { rethrow: true })) setDraft(null);
+      if (await act('set-statuses', statusesBody(d.board.id, rows), { rethrow: true })) setDraft(null);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -365,18 +554,18 @@ export function StatusesEditor({ d, act }: { d: Docket; act: Act }) {
   };
   const useLinear = async () => {
     const ok = await confirm(
-      "Use Linear's workflow? Docket's statuses become your team's states. The agent's roles stay on statuses of their type, and issues in a removed status move to one of the same type.",
+      "Use Linear's workflow? The board's statuses become your team's states. The agents' roles stay on statuses of their type, and issues in a removed status move to one of the same type.",
       { action: 'Use it' },
     );
-    if (ok && (await act({ op: 'import_states' }))) setDraft(null);
+    if (ok && (await act('linear-states', { board: d.board.id }))) setDraft(null);
   };
   return (
     <div {...stylex.props(styles.section)}>
       <p {...stylex.props(styles.note)}>
-        Statuses are grouped by type, like Linear's. The tagged ones are where the agent picks up, works, has PRs reviewed and
-        puts finished work: move a tag to another status of its type.
+        Statuses are grouped by type, like Linear's. The tagged ones are where agents start, work, have PRs reviewed and put
+        finished work: move a tag to another status of its type.
       </p>
-      {d.linear.state === 'ok' && d.linear.states.length > 0 && (
+      {d.board.linear.state === 'ok' && (
         <div {...stylex.props(styles.row)}>
           <Button label="Use Linear's workflow" icon="layers" onClick={useLinear} />
         </div>
@@ -430,26 +619,16 @@ export function StatusesEditor({ d, act }: { d: Docket; act: Act }) {
         );
       })}
       {(draft !== null || !!error) && (
-        <section {...stylex.props(styles.bar)} aria-label="Unsaved statuses">
-          <div {...stylex.props(styles.grow)}>
-            {error || problem ? (
-              <p {...stylex.props(styles.bad)} role="alert">
-                {error || problem}
-              </p>
-            ) : (
-              <p {...stylex.props(styles.note)}>Unsaved changes.</p>
-            )}
-          </div>
-          <Button
-            label="Discard"
-            variant="quiet"
-            onClick={() => {
-              setDraft(null);
-              setError('');
-            }}
-          />
-          <Button label="Save statuses" variant="primary" disabled={!draft || !!problem} onClick={save} />
-        </section>
+        <SaveBar
+          what="statuses"
+          problem={error || problem}
+          onDiscard={() => {
+            setDraft(null);
+            setError('');
+          }}
+          onSave={save}
+          disabled={!draft || !!problem}
+        />
       )}
     </div>
   );
@@ -538,14 +717,12 @@ interface LabelRow extends DocketLabel {
   key: string;
 }
 
-/** The owner's labels and their colours (settings `labels`), and the board's other labels to give a colour. */
-function LabelsEditor({ d, act }: { d: Docket; act: Act }) {
-  const saved = d.settings.labels.map((l) => ({ ...l, key: l.name }));
+/** The board's labels and their colours; renaming or removing one changes the list, not the issues that carry it. */
+function LabelsEditor({ d, act }: { d: DocketBoard; act: DocketAct }) {
+  const saved = d.labels.map((l) => ({ ...l, key: l.name }));
   const [draft, setDraft] = useState<LabelRow[] | null>(null);
   const [error, setError] = useState('');
   const rows = draft ?? saved;
-  const mine = new Set(rows.map((l) => l.name.trim().toLowerCase()));
-  const others = d.labels.filter((l) => !mine.has(l.name.toLowerCase()));
   const names = rows.map((l) => l.name.trim().toLowerCase());
   const problem = !draft
     ? ''
@@ -558,14 +735,10 @@ function LabelsEditor({ d, act }: { d: Docket; act: Act }) {
     setDraft(next);
     setError('');
   };
-  const add = (label: DocketLabel) => {
-    made += 1;
-    edit([...rows, { ...label, key: `new-${made}` }]);
-  };
   const save = async () => {
     try {
       const labels = rows.map((l) => ({ name: l.name.trim(), color: l.color }));
-      if (await act({ op: 'settings', values: { labels } }, { rethrow: true })) setDraft(null);
+      if (await act('set-labels', { board: d.board.id, labels }, { rethrow: true })) setDraft(null);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -573,9 +746,9 @@ function LabelsEditor({ d, act }: { d: Docket; act: Act }) {
   return (
     <div {...stylex.props(styles.section)}>
       <p {...stylex.props(styles.note)}>
-        Your labels and their colours. Renaming or removing one here changes its colour entry, not the issues that carry it.
+        The board's labels and their colours. Renaming or removing one here changes the list, not the issues that carry it.
       </p>
-      {rows.length === 0 && <Note>No labels of your own yet.</Note>}
+      {rows.length === 0 && <Note>No labels yet.</Note>}
       {rows.map((l) => (
         <LabelLine
           key={l.key}
@@ -593,50 +766,22 @@ function LabelsEditor({ d, act }: { d: Docket; act: Act }) {
           label="Add a label"
           icon="plus"
           onClick={() => {
-            add({ name: '', color: PALETTE[3]?.color ?? '' });
+            made += 1;
+            edit([...rows, { name: '', color: PALETTE[3]?.color ?? '', key: `new-${made}` }]);
           }}
         />
       </div>
       {(draft !== null || !!error) && (
-        <section {...stylex.props(styles.bar)} aria-label="Unsaved labels">
-          <div {...stylex.props(styles.grow)}>
-            {error || problem ? (
-              <p {...stylex.props(styles.bad)} role="alert">
-                {error || problem}
-              </p>
-            ) : (
-              <p {...stylex.props(styles.note)}>Unsaved changes.</p>
-            )}
-          </div>
-          <Button
-            label="Discard"
-            variant="quiet"
-            onClick={() => {
-              setDraft(null);
-              setError('');
-            }}
-          />
-          <Button label="Save labels" variant="primary" disabled={!draft || !!problem} onClick={save} />
-        </section>
-      )}
-      {others.length > 0 && (
-        <>
-          <h3 {...stylex.props(styles.group)}>Also on the board</h3>
-          <p {...stylex.props(styles.note)}>From Linear or on issues. Add one to give it your own colour.</p>
-          <div {...stylex.props(styles.row)}>
-            {others.map((l) => (
-              <Button
-                key={l.name}
-                label={l.name}
-                icon="plus"
-                small
-                onClick={() => {
-                  add(l);
-                }}
-              />
-            ))}
-          </div>
-        </>
+        <SaveBar
+          what="labels"
+          problem={error || problem}
+          onDiscard={() => {
+            setDraft(null);
+            setError('');
+          }}
+          onSave={save}
+          disabled={!draft || !!problem}
+        />
       )}
     </div>
   );
@@ -693,110 +838,82 @@ function LabelLine({
   );
 }
 
-type LinearState = Docket['linear']['states'][number];
-
-/** The Linear state a status maps onto, as the agent picks it: its own, else the first of its type (a review status
- * prefers a state named review, the working one avoids it). */
-export function linearStateFor(s: StatusRow, states: LinearState[]): LinearState | undefined {
-  const own = states.find((x) => x.id === s.linear);
-  if (own) return own;
-  const kind = s.type === 'backlog' && !states.some((x) => x.type === 'backlog') ? 'triage' : s.type;
-  const same = states.filter((x) => x.type === kind);
-  const named = (x: LinearState) => x.name.toLowerCase().includes('review');
-  if (s.role === 'review') return same.find(named) ?? same[0];
-  if (s.role === 'working') return same.find((x) => !named(x)) ?? same[0];
-  return same[0];
-}
-
-function LinearSection({ d, act }: { d: Docket; act: Act }) {
-  const s = d.settings;
-  const set = (values: Partial<DocketSettings>) => act({ op: 'settings', values });
-  const states = [...d.linear.states].sort((a, b) => a.position - b.position);
+/** Linear, optional per board: a key (kept by Docket, never shown again), then the team, the label and comments.
+ * Without a key the board works fully on its own. */
+function LinearSection({ d, act }: { d: DocketBoard; act: DocketAct }) {
+  const l = d.board.linear;
+  // a key Docket took shows as the teams it sees (or a sync on)
+  const keySaved = l.state !== 'off' || l.teams.length > 0;
+  const set = (values: { on?: boolean; team?: string; label?: string; comments?: boolean }) =>
+    act('linear-settings', {
+      board: d.board.id,
+      on: l.state !== 'off',
+      team: l.team,
+      label: l.label,
+      comments: l.comments,
+      ...values,
+    });
   return (
     <div {...stylex.props(styles.section)}>
       <p {...stylex.props(styles.note)}>
-        {d.linear.state === 'ok'
-          ? `Synced with ${d.linear.team}${d.linear.at ? `, last ${ago(d.linear.at)}` : ''}. Your issues in the team show here; the label assigns them to the agent.`
-          : d.linear.note || 'Optional: without Linear the board works on its own.'}
+        {l.state === 'ok'
+          ? `Synced with ${l.team}${l.at ? `, last ${ago(l.at / 1000)}` : ''}. The team's issues show here and changes go both ways.`
+          : l.note || 'Optional: without Linear the board works on its own.'}
       </p>
       <Settings>
-        <Setting label="API key" help="Your personal key: changes show as you. It is kept in the agent and never shown again.">
-          <LinearKey saved={d.linear.key} act={act} />
+        <Setting
+          label="API key"
+          help="A personal key: changes in Linear show as its owner. Docket keeps it and never shows it again."
+        >
+          <LinearKey saved={keySaved} board={d.board.id} act={act} />
         </Setting>
-        <Setting label="Team">
-          {d.linear.teams.length > 0 ? (
-            <PickMenu
-              label={s.linear_team || 'Pick a team'}
-              icon="agents"
-              value={s.linear_team}
-              options={d.linear.teams.map((t) => ({ value: t.key, label: `${t.name} (${t.key})` }))}
-              onChange={(linear_team) => {
-                void set({ linear_team });
-              }}
-            />
-          ) : (
-            <TextField value={s.linear_team} label="Team key" placeholder="ENG" onSave={(linear_team) => set({ linear_team })} />
-          )}
-        </Setting>
-        <Setting label="Label" help="Issues with this label are assigned to the agent.">
-          <TextField
-            value={s.linear_label}
-            label="Label"
-            placeholder={d.agent}
-            onSave={(linear_label) => set({ linear_label })}
-          />
-        </Setting>
-        <Setting label="Status comments" help="Short comments on the issue when it starts, opens a PR and merges.">
-          <Switch on={s.linear_comments} label="Status comments" onToggle={() => set({ linear_comments: !s.linear_comments })} />
-        </Setting>
+        {keySaved && (
+          <>
+            <Setting label="Team">
+              <PickMenu
+                label={l.team || 'Pick a team'}
+                icon="agents"
+                value={l.team}
+                options={l.teams.map((t) => ({ value: t.key, label: `${t.name} (${t.key})` }))}
+                onChange={(team) => {
+                  void set({ team, on: true });
+                }}
+              />
+            </Setting>
+            <Setting label="Sync" help="On: issues and comments go both ways. Off: the board keeps what it has.">
+              <Switch on={l.state !== 'off'} label="Sync with Linear" onToggle={() => set({ on: l.state === 'off' })} />
+            </Setting>
+            <Setting label="Label" help="Only the team's issues with this label come in. Empty: all of them.">
+              <TextField value={l.label} label="Label" placeholder="docket" onSave={(label) => set({ label })} />
+            </Setting>
+            <Setting label="Status comments" help="Short comments on the issue when it starts, opens a PR and merges.">
+              <Switch on={l.comments} label="Status comments" onToggle={() => set({ comments: !l.comments })} />
+            </Setting>
+          </>
+        )}
       </Settings>
-      {states.length > 0 && (
-        <>
-          <h3 {...stylex.props(styles.group)}>How statuses map to Linear</h3>
-          <p {...stylex.props(styles.note)}>
-            Each status follows its own Linear state, else the first of its type. Docket never changes Linear's workflow.
-          </p>
-          <Table
-            head={
-              <>
-                <Th>Docket status</Th>
-                <Th>Linear state</Th>
-              </>
-            }
-          >
-            {rowsOf(d.statuses).map((st) => {
-              const to = linearStateFor(st, states);
-              return (
-                <Tr key={st.key}>
-                  <Td>
-                    <Named color={st.color}>{st.name}</Named>
-                  </Td>
-                  <Td muted={!to}>{to ? <Named color={to.color}>{to.name}</Named> : `No ${st.type} state in the team`}</Td>
-                </Tr>
-              );
-            })}
-          </Table>
-        </>
-      )}
     </div>
   );
 }
 
-const Named = ({ color, children }: { color: string; children: ReactNode }) => (
-  <span {...stylex.props(styles.row)}>
-    {HEX.test(color) && <Swatch color={color} small />}
-    {children}
-  </span>
-);
-
-function Stepper({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => unknown }) {
+function Stepper({
+  label,
+  value,
+  min,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  onChange: (n: number) => unknown;
+}) {
   return (
     <div {...stylex.props(styles.row)}>
       <Button
         label={`Fewer ${label.toLowerCase()}`}
         icon="minus"
         iconOnly
-        disabled={value <= 1}
+        disabled={value <= min}
         onClick={() => onChange(value - 1)}
       />
       <output {...stylex.props(styles.number)} aria-label={label}>
@@ -813,7 +930,7 @@ function Stepper({ label, value, onChange }: { label: string; value: number; onC
   );
 }
 
-/** A short text setting saved by its button; `clean` shapes what is typed, `check` says what the agent would refuse. */
+/** A short text setting saved by its button; `clean` shapes what is typed, `check` says what Docket would refuse. */
 function TextField({
   value,
   label,
@@ -856,7 +973,7 @@ function TextField({
 }
 
 /** The key as a secret field: it says whether one is saved, never what it is. */
-function LinearKey({ saved, act }: { saved: boolean; act: Act }) {
+function LinearKey({ saved, board, act }: { saved: boolean; board: string; act: DocketAct }) {
   const [replacing, setReplacing] = useState(false);
   const [key, setKey] = useState('');
   if (saved && !replacing)
@@ -870,13 +987,13 @@ function LinearKey({ saved, act }: { saved: boolean; act: Act }) {
             setReplacing(true);
           }}
         />
-        <Button label="Remove" small variant="danger" onClick={() => act({ op: 'linear_key', key: '' })} />
+        <Button label="Remove" small variant="danger" onClick={() => act('linear-key', { board, key: '' })} />
       </div>
     );
   return (
     <InlineForm
       onSubmit={async () => {
-        if (key.trim() && (await act({ op: 'linear_key', key: key.trim() }))) {
+        if (key.trim() && (await act('linear-key', { board, key: key.trim() }))) {
           setKey('');
           setReplacing(false);
         }

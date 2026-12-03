@@ -62,6 +62,8 @@ const styles = stylex.create({
     outlineOffset: 1,
   },
   chipOn: { borderColor: { default: colors.accentLine, ':hover': colors.accent }, backgroundColor: colors.accentSoft },
+  // a face that only shows its value (a board's viewer)
+  still: { cursor: 'default', borderColor: 'transparent', backgroundColor: { default: null, ':hover': null } },
   row: {
     appearance: 'none',
     display: 'flex',
@@ -190,6 +192,7 @@ interface PickListProps {
   onOpenChange?: (open: boolean) => void;
   top?: ReactNode; // above the options (a date field)
   roomy?: boolean; // a wide dialog, for long rows (the command bar)
+  readOnly?: boolean; // the face alone, with nothing to pick
 }
 
 /** One pick (or several, `multi`) from a searchable list: arrows move, Enter picks, Escape closes. */
@@ -202,6 +205,12 @@ export function PickList(p: PickListProps) {
     p.onOpenChange?.(o);
   };
   const look = styles[p.look ?? 'chip'];
+  if (p.readOnly)
+    return p.face === undefined ? null : (
+      <span {...stylex.props(look, styles.still)} title={p.faceLabel ?? p.label}>
+        {p.face}
+      </span>
+    );
   const body = (
     <Choices
       {...p}

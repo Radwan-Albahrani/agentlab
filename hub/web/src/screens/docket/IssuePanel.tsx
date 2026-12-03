@@ -1,16 +1,27 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { useDocketCard, type DocketAct } from '../../api/docket';
-import type { Docket, DocketCard, DocketComment, DocketIssue, DocketRelation, DocketRun } from '../../api/types';
+import { useDocketInbox, useDocketIssue, type DocketAct } from '../../api/docket';
+import type {
+  DocketAsk,
+  DocketBoard,
+  DocketCard,
+  DocketComment,
+  DocketIssue,
+  DocketMentionRun,
+  DocketRelation,
+  JobView,
+} from '../../api/types';
 import {
-  assigneeName,
   bulkShown,
   findCard,
   historyLine,
   isClosedType,
   isRunning,
+  myAgent,
   RELATION_KINDS,
   RELATION_LABEL,
+  roleAtLeast,
+  sec,
   stepOf,
   STEPS,
   type BulkValues,
@@ -30,7 +41,7 @@ import { MoreMenu, PickMenu } from '../../ui/Menu';
 import { LiveLine, PulseDot } from '../../ui/motion';
 import { When } from '../../ui/When';
 import { BulkPicker, type PickKind } from './Bulk';
-import { PrLine, RunLine, SpokenOnly, Waits } from './CardFace';
+import { PrLine, RunLine, Waits } from './CardFace';
 import type { IssuePreset } from './CreateIssue';
 import { Editor, FORMAT_KEYS, type EditorHandle } from './Editor';
 import {
@@ -41,9 +52,9 @@ import {
   IssuePicker,
   LabelPicker,
   PriorityPicker,
+  ProjectPicker,
   StatusMark,
   StatusPicker,
-  type AssigneePick,
   type PickLook,
 } from './pickers';
 
@@ -108,6 +119,15 @@ const styles = stylex.create({
     fieldSizing: 'content',
     outline: 'none',
   },
+  // a viewer's title: the same words, not a field
+  titleText: {
+    margin: 0,
+    fontFamily: font.display,
+    fontSize: text.xxl,
+    fontWeight: 650,
+    lineHeight: 1.25,
+    overflowWrap: 'anywhere',
+  },
   row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, minWidth: 0 },
   section: { display: 'grid', gap: space.sm, minWidth: 0 },
   label: {
@@ -121,6 +141,7 @@ const styles = stylex.create({
   },
   count: { fontWeight: 500, fontVariantNumeric: 'tabular-nums' },
   prose: { minWidth: 0, fontSize: text.body, overflowWrap: 'anywhere', cursor: 'text' },
+  proseStill: { cursor: 'auto' },
   addDescription: {
     appearance: 'none',
     padding: 0,
@@ -181,24 +202,25 @@ const styles = stylex.create({
     paddingBlockEnd: space.xs,
     fontSize: text.sm,
   },
-  note: { margin: 0, fontSize: text.sm, color: colors.muted },
-  plan: { display: 'grid', gap: space.xs, margin: 0, padding: 0, listStyle: 'none' },
-  planItem: { display: 'flex', alignItems: 'flex-start', gap: space.sm, fontSize: text.md },
-  check: {
-    display: 'inline-grid',
-    placeItems: 'center',
-    width: 18,
-    height: 18,
-    flexShrink: 0,
-    marginBlockStart: 1,
-    borderRadius: radius.xs,
+  note: { margin: 0, fontSize: text.sm, color: colors.muted, overflowWrap: 'anywhere' },
+  bad: { color: colors.bad },
+  // a call about the issue that waits on another try or ran out of them
+  job: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingBlock: space.sm,
+    paddingInline: space.md,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: colors.control,
-    color: colors.ok,
+    borderColor: colors.line,
+    fontSize: text.sm,
+    minWidth: 0,
   },
-  checkDone: { borderColor: colors.okLine, backgroundColor: colors.okSoft },
-  planDone: { color: colors.muted, textDecoration: 'line-through' },
+  jobFailed: { borderColor: colors.badLine },
+  jobText: { flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' },
   // a list of issues (sub-issues, relations): one line each
   issues: { display: 'grid', margin: 0, padding: 0, listStyle: 'none', minWidth: 0 },
   issue: {
@@ -310,18 +332,17 @@ const styles = stylex.create({
   noHead: { display: 'none' },
 });
 
-const ASK_TITLE = {
-  plan: 'The plan waits for your OK',
-  merge: 'Ready to merge',
-  start: 'Start it?',
-  stop: 'Stop the run?',
-  project: 'Which repository?',
+const ASK: Record<DocketAsk['kind'], { title: string; yes: string; no: string }> = {
+  plan: { title: 'The plan waits for your OK', yes: 'Approve the plan', no: 'Not this plan' },
+  merge: { title: 'Ready to merge', yes: 'Merge', no: 'Not yet' },
+  start: { title: 'Start it?', yes: 'Start', no: 'Not now' },
+  stop: { title: 'Stop the run?', yes: 'Stop it', no: 'Keep going' },
+  question: { title: 'A question for you', yes: 'Answer', no: 'Skip' },
 };
 
 export interface PanelHandlers {
   act: DocketAct;
   onMove: (id: string, status: string, before: string | null) => unknown;
-  onAssign: (card: DocketCard, on?: boolean, persona?: string) => unknown;
   onOpen: (id: string) => void;
   onCreate: (preset: IssuePreset) => void;
   onClose: () => void;
@@ -330,20 +351,11 @@ export interface PanelHandlers {
 /** An issue whole, as Linear lays one out: a panel at the right on a desktop (its properties in a rail), a sheet on a
  * phone (its properties a row of chips). Its title and description to edit in place, any decision waiting on you,
  * the agent's run, its sub-issues and relations, and one activity of comments and history with a composer. `issue`
- * is its id or identifier (the address's). */
-export function IssuePanel({
-  agent,
-  d,
-  issue,
-  side,
-  ...h
-}: { agent: string; d: Docket; issue: string | null; side: boolean } & PanelHandlers) {
-  const whole = useDocketCard(agent, issue);
+ * is its id or identifier (the address's). A viewer reads it all and comments; the rest stays still. */
+export function IssuePanel({ d, issue, side, ...h }: { d: DocketBoard; issue: string | null; side: boolean } & PanelHandlers) {
+  const whole = useDocketIssue(issue);
   // the board's copy first (it moves at once), then the issue's own read
-  const board = findCard(d.cards, issue);
-  const card =
-    board ??
-    (whole.data?.card ? { ...whole.data.card, children: [0, 0] as [number, number], comments: 0, blocked: false } : undefined);
+  const card = findCard(d.issues, issue) ?? whole.data?.issue;
   // a phone's issue is a page of its own, as in Linear's app: back, its identifier, its other actions
   if (!side)
     return (
@@ -353,11 +365,9 @@ export function IssuePanel({
         label={card ? card.identifier : 'Issue'}
         close={{ label: 'Back', icon: 'back' }}
         initialFocus="content"
-        action={card && <IssueMenu agent={agent} card={card} />}
+        action={card && <IssueMenu card={card} whole={whole.data} act={h.act} />}
       >
-        {card && issue !== null && (
-          <Body key={card.id} agent={agent} issueRef={issue} card={card} d={d} whole={whole.data} {...h} />
-        )}
+        {card && issue !== null && <Body key={card.id} issueRef={issue} card={card} d={d} whole={whole.data} {...h} />}
       </FullSheet>
     );
   return (
@@ -369,20 +379,18 @@ export function IssuePanel({
       label={card ? card.identifier : 'Issue'}
       side="wide"
     >
-      {card && issue !== null && (
-        <Body key={card.id} agent={agent} issueRef={issue} card={card} d={d} whole={whole.data} {...h} />
-      )}
+      {card && issue !== null && <Body key={card.id} issueRef={issue} card={card} d={d} whole={whole.data} {...h} />}
     </Sheet>
   );
 }
 
-const linkTo = (agent: string, card: DocketCard) => `${window.location.origin}/agents/${agent}/docket/${card.identifier}`;
+const linkTo = (card: DocketCard) => `${window.location.origin}/docket/${card.identifier}`;
 
-function useCopyLink(agent: string, card: DocketCard) {
+function useCopyLink(card: DocketCard) {
   const { toast } = useFeedback();
   return async () => {
     try {
-      await navigator.clipboard.writeText(linkTo(agent, card));
+      await navigator.clipboard.writeText(linkTo(card));
       toast(`Copied the link to ${card.identifier}.`);
     } catch {
       toast('The browser kept the clipboard closed.', true);
@@ -390,18 +398,30 @@ function useCopyLink(agent: string, card: DocketCard) {
   };
 }
 
-/** The phone's ⋯ on an issue: its link, and Linear's copy. */
-function IssueMenu({ agent, card }: { agent: string; card: DocketCard }) {
-  const copy = useCopyLink(agent, card);
+/** Following an issue: its comments and changes come to the viewer's inbox. */
+const subscribeEntry = (card: DocketCard, whole: DocketIssue | undefined, act: DocketAct) =>
+  whole
+    ? [
+        {
+          label: whole.issue.subscribed ? 'Unsubscribe' : 'Subscribe',
+          icon: 'bell',
+          onSelect: () => act('subscribe', { issue: card.id, on: !whole.issue.subscribed }),
+        },
+      ]
+    : [];
+
+/** The phone's ⋯ on an issue: its link, following it, and Linear's copy. */
+function IssueMenu({ card, whole, act }: { card: DocketCard; whole: DocketIssue | undefined; act: DocketAct }) {
+  const copy = useCopyLink(card);
+  const linear = card.linear.url;
   return (
     <MoreMenu
       label={`More for ${card.identifier}`}
       round
       entries={[
         { label: 'Copy link', icon: 'link', onSelect: copy },
-        ...(card.linear_url
-          ? [{ label: 'Open in Linear', icon: 'ext', onSelect: () => window.open(card.linear_url, '_blank', 'noopener') }]
-          : []),
+        ...subscribeEntry(card, whole, act),
+        ...(linear ? [{ label: 'Open in Linear', icon: 'ext', onSelect: () => window.open(linear, '_blank', 'noopener') }] : []),
       ]}
     />
   );
@@ -413,29 +433,29 @@ const typing = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
 
 function Body({
-  agent,
   issueRef,
   card,
   d,
   whole,
   ...h
-}: { agent: string; issueRef: string; card: DocketCard; d: Docket; whole: DocketIssue | undefined } & PanelHandlers) {
+}: { issueRef: string; card: DocketCard; d: DocketBoard; whole: DocketIssue | undefined } & PanelHandlers) {
   const wide = useWide();
-  const copy = useCopyLink(agent, card);
+  const copy = useCopyLink(card);
+  const canEdit = roleAtLeast(d.board.role, 'member');
   const [editing, setEditing] = useState(false);
-  const edit = (values: Record<string, unknown>) =>
-    h.act(
-      { op: 'edit', card: card.id, ...values },
-      { shown: (x) => ({ ...x, cards: x.cards.map((c) => (c.id === card.id ? { ...c, ...values } : c)) }), quiet: true },
-    );
-  // opening an issue reads its mentions and replies
-  const unread = d.notices.items.some((n) => n.card === card.id && !n.read);
   const { act } = h;
+  const edit = (values: Record<string, unknown>) =>
+    act(
+      'edit-issue',
+      { issue: card.id, ...values },
+      { shown: (x) => ({ ...x, issues: x.issues.map((c) => (c.id === card.id ? { ...c, ...values } : c)) }), quiet: true },
+    );
+  // opening an issue reads its mentions, replies and asks
+  const unread = useDocketInbox().data?.items.some((n) => n.issue === card.identifier && !n.read) ?? false;
   useEffect(() => {
-    if (unread) void act({ op: 'read', card: card.id }, { quiet: true });
+    if (unread) void act('read-inbox', { issue: card.id }, { quiet: true });
   }, [unread, card.id, act]);
-  const assign = (pick: AssigneePick) =>
-    pick.kind === 'person' ? edit({ assignee: pick.person }) : h.onAssign(card, pick.on, pick.persona);
+  const readOnly = !canEdit;
   const properties = (look: PickLook): [string, ReactNode][] => [
     [
       'Status',
@@ -443,28 +463,59 @@ function Body({
         key="s"
         d={d}
         look={look}
+        readOnly={readOnly}
         value={card.status}
         onChange={(s) => s !== card.status && h.onMove(card.id, s, null)}
       />,
     ],
-    ['Priority', <PriorityPicker key="p" look={look} value={card.priority} onChange={(priority) => edit({ priority })} />],
-    ['Assignee', <AssigneePicker key="a" d={d} look={look} value={card} onChange={assign} />],
-    ['Labels', <LabelPicker key="l" d={d} look={look} value={card.labels} onChange={(labels) => edit({ labels })} />],
-    ...(d.estimates.length
+    [
+      'Priority',
+      <PriorityPicker
+        key="p"
+        look={look}
+        readOnly={readOnly}
+        value={card.priority}
+        onChange={(priority) => edit({ priority })}
+      />,
+    ],
+    [
+      'Assignee',
+      <AssigneePicker
+        key="a"
+        d={d}
+        look={look}
+        readOnly={readOnly}
+        value={card.assignee}
+        onChange={(assignee) => edit({ assignee })}
+      />,
+    ],
+    [
+      'Labels',
+      <LabelPicker key="l" d={d} look={look} readOnly={readOnly} value={card.labels} onChange={(labels) => edit({ labels })} />,
+    ],
+    ...(d.scale.length
       ? [
           [
             'Estimate',
-            <EstimatePicker key="e" d={d} look={look} value={card.estimate} onChange={(estimate) => edit({ estimate })} />,
+            <EstimatePicker
+              key="e"
+              d={d}
+              look={look}
+              readOnly={readOnly}
+              value={card.estimate}
+              onChange={(estimate) => edit({ estimate })}
+            />,
           ] as [string, ReactNode],
         ]
       : []),
-    ['Due', <DuePicker key="due" look={look} value={card.due} onChange={(due) => edit({ due })} />],
+    ['Due', <DuePicker key="due" look={look} readOnly={readOnly} value={card.due} onChange={(due) => edit({ due })} />],
     [
       'Parent',
       <IssuePicker
         key="parent"
         d={d}
         look={look}
+        readOnly={readOnly}
         label="Parent issue"
         value={card.parent}
         onChange={(parent) => edit({ parent })}
@@ -476,7 +527,7 @@ function Body({
   // S, P, A and L change this issue, as on the board
   const [keyed, setKeyed] = useState<PickKind | null>(null);
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || !canEdit) return;
     const kind = PANEL_KEYS[e.key];
     if (e.key === 'e') {
       e.preventDefault();
@@ -487,9 +538,10 @@ function Body({
     }
   };
   const change = (values: BulkValues) =>
-    h.act(
-      { op: 'bulk', cards: [card.id], values },
-      { shown: (x) => ({ ...x, cards: bulkShown(x.cards, [card.id], values, Date.now() / 1000) }), quiet: true },
+    act(
+      'bulk',
+      { issues: [card.id], values },
+      { shown: (x) => ({ ...x, issues: bulkShown(x.issues, [card.id], values, Date.now()) }), quiet: true },
     );
   const status = d.statuses.find((s) => s.id === card.status);
   return (
@@ -509,43 +561,69 @@ function Body({
                   h.onOpen(card.parent);
                 }}
               >
-                in {d.cards.find((c) => c.id === card.parent)?.identifier ?? 'its parent'}
+                in {d.issues.find((c) => c.id === card.parent)?.identifier ?? 'its parent'}
               </Pressable>
             )}
             <span {...stylex.props(styles.grow)} />
             {wide && (
               <>
+                {whole && (
+                  <Button
+                    label={whole.issue.subscribed ? 'Unsubscribe' : 'Subscribe'}
+                    icon="bell"
+                    iconOnly
+                    variant={whole.issue.subscribed ? 'primary' : 'quiet'}
+                    small
+                    onClick={() => act('subscribe', { issue: card.id, on: !whole.issue.subscribed })}
+                  />
+                )}
                 <Button label="Copy link" icon="link" iconOnly variant="quiet" small onClick={copy} />
-                {card.linear_url && (
-                  <LinkButton to={card.linear_url} label="Open in Linear" icon="ext" iconOnly variant="quiet" small />
+                {card.linear.url && (
+                  <LinkButton to={card.linear.url} label="Open in Linear" icon="ext" iconOnly variant="quiet" small />
                 )}
                 <Button label="Close" icon="x" iconOnly variant="quiet" small onClick={h.onClose} />
               </>
             )}
           </div>
-          <TitleField key={card.title} title={card.title} onSave={(title) => edit({ title })} />
+          {canEdit ? (
+            <TitleField key={card.title} title={card.title} onSave={(title) => edit({ title })} />
+          ) : (
+            <h2 {...stylex.props(styles.titleText)}>{card.title}</h2>
+          )}
           {!wide && (
             <ChipRow label="Properties" wrap>
               {properties('chip').map(([, picker]) => picker)}
             </ChipRow>
           )}
-          <Description d={d} body={card.body} editing={editing} setEditing={setEditing} onSave={(body) => edit({ body })} />
-          {card.ask && <Decision card={card} d={d} act={h.act} />}
-          <Pipeline card={card} d={d} {...h} />
-          <SubIssues card={card} d={d} ids={whole?.children ?? []} {...h} />
-          <Relations card={card} d={d} relations={whole?.relations ?? []} {...h} />
-          <Activity issueRef={issueRef} card={card} d={d} whole={whole} act={h.act} composer={wide} />
-          <BulkPicker
-            d={d}
-            kind={keyed}
-            cards={[card]}
-            onChange={change}
-            onClose={(kind) => {
-              setKeyed((k) => (k === kind ? null : k));
-            }}
-            onOpen={setKeyed}
-            onArchive={() => undefined}
-          />
+          {whole && (
+            <Description
+              d={d}
+              body={whole.issue.body}
+              canEdit={canEdit}
+              editing={editing}
+              setEditing={setEditing}
+              onSave={(body) => edit({ body })}
+            />
+          )}
+          <Jobs card={card} d={d} jobs={whole?.jobs} act={act} />
+          {card.ask && <Decision card={card} d={d} act={act} />}
+          {(d.board.pipeline.on || card.stage) && <Pipeline card={card} d={d} canEdit={canEdit} {...h} />}
+          <SubIssues card={card} d={d} canEdit={canEdit} ids={whole?.children ?? []} {...h} />
+          <Relations card={card} d={d} canEdit={canEdit} relations={whole?.relations ?? []} {...h} />
+          <Activity issueRef={issueRef} card={card} d={d} whole={whole} act={act} composer={wide} />
+          {canEdit && (
+            <BulkPicker
+              d={d}
+              kind={keyed}
+              cards={[card]}
+              onChange={change}
+              onClose={(kind) => {
+                setKeyed((k) => (k === kind ? null : k));
+              }}
+              onOpen={setKeyed}
+              onArchive={() => undefined}
+            />
+          )}
         </div>
         {wide && (
           <aside {...stylex.props(styles.rail)} aria-label="Properties">
@@ -557,15 +635,13 @@ function Body({
             ))}
             {d.projects.length > 0 && (
               <div {...stylex.props(styles.railRow)}>
-                <span {...stylex.props(styles.railLabel)}>Repository</span>
-                <PickMenu
-                  label={card.project || 'Pick one'}
-                  icon="files"
+                <span {...stylex.props(styles.railLabel)}>Project</span>
+                <ProjectPicker
+                  d={d}
+                  look="row"
+                  readOnly={!canEdit}
                   value={card.project}
-                  options={d.projects.map((p) => ({ value: p, label: p }))}
-                  onChange={(project) => {
-                    void edit({ project });
-                  }}
+                  onChange={(project) => edit({ project })}
                 />
               </div>
             )}
@@ -575,7 +651,7 @@ function Body({
       {/* a phone's composer waits on the foot of the page, and rides the keyboard */}
       {!wide && (
         <Dock label="Comment">
-          <CommentBox issueRef={issueRef} card={card} d={d} whole={whole} act={h.act} />
+          <CommentBox issueRef={issueRef} card={card} d={d} whole={whole} act={act} />
         </Dock>
       )}
     </>
@@ -609,16 +685,18 @@ function TitleField({ title, onSave }: { title: string; onSave: (title: string) 
 }
 
 /** The description: rendered, its task boxes tickable; a click (or E) edits it, saved when the editor is left or on
- * Cmd+Enter, Escape drops the change. */
+ * Cmd+Enter, Escape drops the change. A viewer only reads it. */
 function Description({
   d,
   body,
+  canEdit,
   editing,
   setEditing,
   onSave,
 }: {
-  d: Docket;
+  d: DocketBoard;
   body: string;
+  canEdit: boolean;
   editing: boolean;
   setEditing: (on: boolean) => void;
   onSave: (body: string) => unknown;
@@ -633,6 +711,14 @@ function Description({
     if (value !== body) void onSave(value);
     setEditing(false);
   };
+  if (!canEdit)
+    return body.trim() ? (
+      <section {...stylex.props(styles.section)} aria-label="Description">
+        <div {...stylex.props(styles.prose, styles.proseStill)}>
+          <Markdown text={body} />
+        </div>
+      </section>
+    ) : null;
   if (editing)
     return (
       <section {...stylex.props(styles.section)} aria-label="Description">
@@ -694,59 +780,94 @@ function Description({
   );
 }
 
-/** What the card waits on you for, decided right here. A merge OK can be taken back for 6 seconds. */
-function Decision({ card, d, act }: { card: DocketCard; d: Docket; act: DocketAct }) {
+/** The calls about this issue that wait on another try or ran out of them, each with its reason; a failed one can be
+ * sent again (Docket says who may). */
+function Jobs({ card, d, jobs, act }: { card: DocketCard; d: DocketBoard; jobs: JobView[] | undefined; act: DocketAct }) {
+  const now = useNow(5000);
+  const list = (jobs ?? d.jobs.filter((j) => j.issue === card.id).map((j) => j.job)).filter(
+    (j) => j.state === 'retrying' || j.state === 'failed',
+  );
+  if (!list.length) return null;
+  return (
+    <section {...stylex.props(styles.section)} aria-label="Calls that did not go through">
+      {list.map((j) => {
+        const failed = j.state === 'failed';
+        const next = j.nextTryAt ? Math.max(0, Math.round(sec(j.nextTryAt) - now)) : null;
+        return (
+          <div key={`${j.queue}/${j.id}`} {...stylex.props(styles.job, failed && styles.jobFailed)}>
+            <Icon name={failed ? 'alert' : 'refresh'} size={15} />
+            <span {...stylex.props(styles.jobText)}>
+              <strong>{failed ? `${j.title} failed` : `Retrying: ${j.title}`}</strong>
+              {failed
+                ? j.failedReason
+                  ? ` · ${j.failedReason}`
+                  : ''
+                : ` · try ${j.attempt + 1} of ${j.attempts}${next !== null ? `, in ${next} s` : ''}`}
+            </span>
+            {failed && (
+              <Button label="Retry" icon="refresh" small onClick={() => act('retry-job', { issue: card.id, job: j.id })} />
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+/** What the card waits on its agent's owner for, decided right here by them (anyone else sees whom it waits on). A
+ * merge's yes can be taken back for 6 seconds. */
+function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; act: DocketAct }) {
   const a = card.ask;
   const now = useNow(1000);
   const { undoable } = useFeedback();
   const [changing, setChanging] = useState(false);
-  const [project, setProject] = useState(card.project || d.projects[0] || '');
   if (!a) return null;
-  const decide = (yes: boolean, extra: Record<string, unknown> = {}) => act({ op: 'decide', card: card.id, yes, ...extra });
+  const words = ASK[a.kind];
+  const mine = a.to === d.me.email;
+  // a merge's yes says itself in the Undo toast
+  const decide = (yes: boolean, text = '') => act('decide', { issue: card.id, yes, text }, { quiet: a.kind === 'merge' && yes });
   const undo = async () =>
-    (await act({ op: 'undo', card: card.id }, { quiet: true, rethrow: true }))?.message ?? 'Undone: nothing was merged.';
-  const merging = a.kind === 'merge' && a.merge_at > now;
+    (await act('undo', { issue: card.id }, { quiet: true, rethrow: true }))?.message ?? 'Undone: nothing was merged.';
+  const merging = a.kind === 'merge' && sec(a.mergeAt) > now;
+  const owner = d.members.find((m) => m.email === a.to)?.name ?? a.to;
   return (
-    <section {...stylex.props(styles.ask)} aria-label="Needs you">
+    <section {...stylex.props(styles.ask)} aria-label={mine ? 'Needs you' : `Waits on ${owner}`}>
       <div {...stylex.props(styles.askHead)}>
         <Icon name="alert" size={15} />
-        Needs you · {ASK_TITLE[a.kind]}
+        {mine ? `Needs you · ${words.title}` : `Waits on ${owner} · ${words.title}`}
       </div>
-      <p {...stylex.props(styles.askText)}>{a.text}</p>
-      {merging ? (
-        <div {...stylex.props(styles.row)}>
-          <span {...stylex.props(styles.note)}>Merging in {Math.max(1, Math.ceil(a.merge_at - now))} s</span>
-          <Button label="Undo" small onClick={() => act({ op: 'undo', card: card.id })} />
+      {/* a plan comes as Markdown: its steps a list */}
+      {a.text && (
+        <div {...stylex.props(styles.askText)}>
+          <Markdown text={a.text} />
         </div>
-      ) : a.kind === 'project' ? (
+      )}
+      {!mine ? null : merging ? (
         <div {...stylex.props(styles.row)}>
-          <PickMenu
-            label={project || 'Pick one'}
-            icon="files"
-            value={project}
-            options={d.projects.map((p) => ({ value: p, label: p }))}
-            onChange={setProject}
-          />
-          <Button
-            label="Work there"
-            variant="primary"
-            small
-            disabled={!project}
-            onClick={() => decide(true, { text: project })}
-          />
+          <span {...stylex.props(styles.note)}>Merging in {Math.max(1, Math.ceil(sec(a.mergeAt) - now))} s</span>
+          <Button label="Undo" small onClick={() => act('undo', { issue: card.id })} />
         </div>
+      ) : a.kind === 'question' ? (
+        <SubmitField
+          placeholder="Your answer"
+          button="Answer"
+          onSubmit={async (text) => {
+            if (text.trim()) await decide(true, text.trim());
+          }}
+        />
       ) : (
         <div {...stylex.props(styles.row)}>
           <Button
-            label={a.yes || 'Yes'}
+            label={words.yes}
             variant="primary"
             small
             onClick={async () => {
               const r = await decide(true);
-              if (r && a.kind === 'merge') undoable(`Merging ${card.pr || card.title}`, Date.now() + 6000, undo, 'Merges in');
+              if (r && a.kind === 'merge')
+                undoable(`Merging ${card.pr ? `#${card.pr.number}` : card.title}`, Date.now() + 6000, undo, 'Merges in');
             }}
           />
-          <Button label={a.no || 'No'} small variant={a.kind === 'plan' ? 'danger' : 'default'} onClick={() => decide(false)} />
+          <Button label={words.no} small variant={a.kind === 'plan' ? 'danger' : 'default'} onClick={() => decide(false)} />
           {a.kind === 'plan' && !changing && (
             <Button
               label="Change it…"
@@ -759,12 +880,12 @@ function Decision({ card, d, act }: { card: DocketCard; d: Docket; act: DocketAc
           )}
         </div>
       )}
-      {changing && (
+      {mine && changing && (
         <SubmitField
           placeholder="What to do differently"
           button="Send"
           onSubmit={async (text) => {
-            if (text.trim() && (await decide(false, { text: text.trim() }))) setChanging(false);
+            if (text.trim() && (await decide(false, text.trim()))) setChanging(false);
           }}
         />
       )}
@@ -773,20 +894,31 @@ function Decision({ card, d, act }: { card: DocketCard; d: Docket; act: DocketAc
 }
 
 /** The agent's work on it: Plan → Work → PR → Review → Merge (the step it is on in its colour: steel running, amber
- * waiting on you, coral failed), the plan's steps, the pull request, and Start, Stop, the T3 chat and Archive. */
-function Pipeline({ card, d, act, onAssign, onClose }: { card: DocketCard; d: Docket } & PanelHandlers) {
+ * waiting on its owner, coral failed), the pull request, and Start and Stop for the agent's owner. Merges run as the
+ * owner, after their OK. */
+function Pipeline({ card, d, canEdit, act, onClose }: { card: DocketCard; d: DocketBoard; canEdit: boolean } & PanelHandlers) {
   const now = useNow(30_000);
   const { confirm } = useFeedback();
   const running = isRunning(card);
   const step = stepOf(card);
   const closed = isClosedType(d.statuses.find((s) => s.id === card.status)?.type ?? 'backlog');
+  const agent = card.assignee?.kind === 'agent' ? card.assignee.agent : '';
+  const owns = !!agent && d.me.agents.includes(agent);
+  const mine = myAgent(d);
   const archive = async () => {
     const ok = await confirm(
-      `Archive “${card.title}”? It leaves the board${card.linear_key ? '; in Linear it is canceled, never deleted' : ''}.`,
+      `Archive “${card.title}”? It leaves the board${card.linear.key ? '; in Linear it is canceled, never deleted' : ''}.`,
       { action: 'Archive', danger: true },
     );
-    if (ok && (await act({ op: 'archive', card: card.id }))) onClose();
+    if (ok && (await act('archive-issue', { issue: card.id }))) onClose();
   };
+  const idle = agent
+    ? owns
+      ? d.board.pipeline.start === 'ask'
+        ? 'Your agent asks you before it starts.'
+        : 'Your agent picks it up from Ready.'
+      : `${card.assigneeName || agent} picks it up from Ready, once its owner says so.`
+    : 'Not assigned to an agent.';
   return (
     <section {...stylex.props(styles.box)} aria-label="The agent's run">
       <h3 {...stylex.props(styles.label)}>
@@ -797,9 +929,9 @@ function Pipeline({ card, d, act, onAssign, onClose }: { card: DocketCard; d: Do
         {STEPS.map((s, i) => {
           const here = i === step;
           const look =
-            here && card.waits_on === 'you'
+            here && card.waitsOn === 'you'
               ? styles.stepWaits
-              : here && (card.stage === 'failed' || card.waits_on === 'stuck')
+              : here && (card.stage === 'failed' || card.waitsOn === 'stuck')
                 ? styles.stepFailed
                 : here
                   ? styles.stepNow
@@ -816,84 +948,53 @@ function Pipeline({ card, d, act, onAssign, onClose }: { card: DocketCard; d: Do
       </ol>
       <div {...stylex.props(styles.live)}>
         {!card.ask && <Waits card={card} />}
-        {card.stage ? (
-          <RunLine card={card} now={now} />
-        ) : (
-          <span {...stylex.props(styles.note)}>
-            {card.agent ? 'The agent picks it up from Ready.' : 'Not assigned to the agent: it waits for you.'}
-          </span>
-        )}
-        {running && card.waits_on === '' && <LiveLine />}
+        {card.stage ? <RunLine card={card} now={now} /> : <span {...stylex.props(styles.note)}>{idle}</span>}
+        {running && card.waitsOn === '' && <LiveLine />}
       </div>
       {card.note && <p {...stylex.props(styles.note)}>{card.note}</p>}
-      {card.risk && (
-        <p {...stylex.props(styles.note)}>
-          Risk: {card.risk}
-          {card.reasons.length ? ` (${card.reasons.join(', ')})` : ''}
-        </p>
-      )}
-      {card.plan.length > 0 && (
-        <section {...stylex.props(styles.section)} aria-label="Plan">
-          <h4 {...stylex.props(styles.label)}>Plan</h4>
-          <ul {...stylex.props(styles.plan)}>
-            {card.plan.map((s) => (
-              <li key={s.text} {...stylex.props(styles.planItem)}>
-                <span {...stylex.props(styles.check, s.done && styles.checkDone)} aria-hidden>
-                  {s.done && <Icon name="check" size={13} />}
-                </span>
-                <span {...stylex.props(s.done && styles.planDone)}>
-                  <SpokenOnly>{s.done ? 'Done: ' : 'To do: '}</SpokenOnly>
-                  {s.text}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
       {card.pr && (
         <div {...stylex.props(styles.row)}>
           <PrLine card={card} />
-          {card.rounds > 0 && (
-            <span {...stylex.props(styles.note)}>
-              · fix round {card.rounds} of {d.settings.rounds}
-            </span>
-          )}
-          {card.pr_url && <LinkButton to={card.pr_url} label={`Open ${card.pr}`} icon="github" small />}
+          <span {...stylex.props(styles.note)}>{card.pr.repo}</span>
+          <LinkButton to={card.pr.url} label={`Open #${card.pr.number}`} icon="github" small />
         </div>
       )}
-      {(card.synced !== 'ok' || card.branch) && (
-        <div {...stylex.props(styles.row)}>
-          {card.branch && <code {...stylex.props(styles.note)}>{card.branch}</code>}
-          {card.synced === 'pending' && <span {...stylex.props(styles.note)}>Syncing with Linear…</span>}
-          {card.synced === 'error' && (
-            <>
-              <span {...stylex.props(styles.note)}>{card.sync_note || 'Not synced with Linear'}</span>
-              <Button label="Retry" icon="refresh" small onClick={() => act({ op: 'retry', card: card.id })} />
-            </>
+      {card.linear.synced === 'error' && <p {...stylex.props(styles.note, styles.bad)}>Not synced with Linear.</p>}
+      {canEdit && (
+        <div {...stylex.props(styles.actions)}>
+          {!agent && mine && (
+            <Button
+              label={`Assign to ${mine}`}
+              icon="bot"
+              small
+              variant="primary"
+              onClick={() => act('edit-issue', { issue: card.id, assignee: { kind: 'agent', agent: mine } })}
+            />
           )}
+          {/* a start it already asks for is answered in Needs you */}
+          {owns && !running && !closed && d.board.pipeline.on && card.ask?.kind !== 'start' && (
+            <Button label="Start now" icon="power" small onClick={() => act('start', { issue: card.id })} />
+          )}
+          {owns && running && <Button label="Stop" icon="x" small onClick={() => act('stop', { issue: card.id })} />}
+          {card.linear.url && <LinkButton to={card.linear.url} label="Open in Linear" icon="ext" small />}
+          <Button label="Archive" icon="trash" small variant="danger" onClick={archive} />
         </div>
       )}
-      <div {...stylex.props(styles.actions)}>
-        <Button
-          label={card.agent ? 'Take off the agent' : 'Assign to the agent'}
-          icon="bot"
-          small
-          variant={card.agent ? 'default' : 'primary'}
-          onClick={() => onAssign(card, !card.agent)}
-        />
-        {!running && !closed && (
-          <Button label="Start now" icon="power" small onClick={() => act({ op: 'start', card: card.id })} />
-        )}
-        {running && <Button label="Stop" icon="x" small onClick={() => act({ op: 'stop', card: card.id })} />}
-        {card.thread_link && <LinkButton to={card.thread_link} label="Open the T3 chat" icon="chat" small />}
-        {card.linear_url && <LinkButton to={card.linear_url} label="Open in Linear" icon="ext" small />}
-        <Button label="Archive" icon="trash" small variant="danger" onClick={archive} />
-      </div>
     </section>
   );
 }
 
-function IssueLine({ d, c, onOpen, children }: { d: Docket; c: DocketCard; onOpen: (id: string) => void; children?: ReactNode }) {
+function IssueLine({
+  d,
+  c,
+  onOpen,
+  children,
+}: {
+  d: DocketBoard;
+  c: DocketCard;
+  onOpen: (id: string) => void;
+  children?: ReactNode;
+}) {
   const status = d.statuses.find((s) => s.id === c.status);
   return (
     <li {...stylex.props(styles.issue)}>
@@ -913,16 +1014,26 @@ function IssueLine({ d, c, onOpen, children }: { d: Docket; c: DocketCard; onOpe
 }
 
 /** Its sub-issues with how many are done, and a line to add one (More… opens the whole dialog). */
-function SubIssues({ card, d, ids, act, onOpen, onCreate }: { card: DocketCard; d: Docket; ids: string[] } & PanelHandlers) {
+function SubIssues({
+  card,
+  d,
+  canEdit,
+  ids,
+  act,
+  onOpen,
+  onCreate,
+}: { card: DocketCard; d: DocketBoard; canEdit: boolean; ids: string[] } & PanelHandlers) {
   const wide = useWide();
   const [title, setTitle] = useState('');
-  const kids = ids.map((id) => d.cards.find((c) => c.id === id)).filter((c): c is DocketCard => !!c);
+  const kids = ids.map((id) => d.issues.find((c) => c.id === id)).filter((c): c is DocketCard => !!c);
   const done = kids.filter((k) => isClosedType(d.statuses.find((s) => s.id === k.status)?.type ?? 'backlog')).length;
   const statusFor = isClosedType(d.statuses.find((s) => s.id === card.status)?.type ?? 'backlog') ? undefined : card.status;
+  if (!canEdit && !kids.length) return null;
   const add = async () => {
     if (!title.trim()) return;
     const r = await act(
-      { op: 'create', title: title.trim(), parent: card.id, ...(statusFor ? { status: statusFor } : {}) },
+      'create-issue',
+      { board: d.board.id, title: title.trim(), parent: card.id, ...(statusFor ? { status: statusFor } : {}) },
       { quiet: true },
     );
     if (r) setTitle('');
@@ -949,33 +1060,34 @@ function SubIssues({ card, d, ids, act, onOpen, onCreate }: { card: DocketCard; 
           ))}
         </ul>
       )}
-      {wide ? (
-        <div {...stylex.props(styles.row)}>
-          <TextInput value={title} onChange={setTitle} label="New sub-issue" placeholder="Add a sub-issue…" onEnter={add} />
-          <Button
-            label="More…"
-            variant="quiet"
-            small
-            hint="Write it whole in the new-issue dialog"
-            onClick={() => {
-              onCreate({ parent: card.id, title: title.trim(), status: statusFor });
-              setTitle('');
-            }}
-          />
-        </div>
-      ) : (
-        <div>
-          <Button
-            label="Add sub-issue"
-            icon="plus"
-            variant="quiet"
-            small
-            onClick={() => {
-              onCreate({ parent: card.id, status: statusFor });
-            }}
-          />
-        </div>
-      )}
+      {canEdit &&
+        (wide ? (
+          <div {...stylex.props(styles.row)}>
+            <TextInput value={title} onChange={setTitle} label="New sub-issue" placeholder="Add a sub-issue…" onEnter={add} />
+            <Button
+              label="More…"
+              variant="quiet"
+              small
+              hint="Write it whole in the new-issue dialog"
+              onClick={() => {
+                onCreate({ parent: card.id, title: title.trim(), status: statusFor });
+                setTitle('');
+              }}
+            />
+          </div>
+        ) : (
+          <div>
+            <Button
+              label="Add sub-issue"
+              icon="plus"
+              variant="quiet"
+              small
+              onClick={() => {
+                onCreate({ parent: card.id, status: statusFor });
+              }}
+            />
+          </div>
+        ))}
     </section>
   );
 }
@@ -985,16 +1097,18 @@ function SubIssues({ card, d, ids, act, onOpen, onCreate }: { card: DocketCard; 
 function Relations({
   card,
   d,
+  canEdit,
   relations,
   act,
   onOpen,
-}: { card: DocketCard; d: Docket; relations: DocketRelation[] } & PanelHandlers) {
+}: { card: DocketCard; d: DocketBoard; canEdit: boolean; relations: DocketRelation[] } & PanelHandlers) {
   const [kind, setKind] = useState<(typeof RELATION_KINDS)[number] | null>(null);
   const shown = relations
-    .map((r) => ({ r, c: d.cards.find((x) => x.id === r.card) }))
+    .map((r) => ({ r, c: d.issues.find((x) => x.id === r.issue) }))
     .filter((x): x is { r: DocketRelation; c: DocketCard } => !!x.c);
+  if (!canEdit && !shown.length) return null;
   const relate = async (to: string) => {
-    if (kind && to) await act({ op: 'relate', card: card.id, type: kind, to });
+    if (kind && to) await act('relate', { issue: card.id, type: kind, to });
     setKind(null);
   };
   return (
@@ -1002,63 +1116,69 @@ function Relations({
       <div {...stylex.props(styles.row)}>
         <h3 {...stylex.props(styles.label)}>Relations</h3>
         <span {...stylex.props(styles.grow)} />
-        <PickMenu
-          label="Add relation"
-          icon="plus"
-          value=""
-          options={RELATION_KINDS.map((k) => ({ value: k, label: `${RELATION_LABEL[k]}…` }))}
-          onChange={(k) => {
-            if (k) setKind(k);
-          }}
-        />
+        {canEdit && (
+          <PickMenu
+            label="Add relation"
+            icon="plus"
+            value=""
+            options={RELATION_KINDS.map((k) => ({ value: k, label: `${RELATION_LABEL[k]}…` }))}
+            onChange={(k) => {
+              if (k) setKind(k);
+            }}
+          />
+        )}
       </div>
       {shown.length > 0 && (
         <ul {...stylex.props(styles.issues)}>
           {shown.map(({ r, c }) => (
             <IssueLine key={r.id} d={d} c={c} onOpen={onOpen}>
               <span {...stylex.props(styles.mark)}>{RELATION_LABEL[r.type]}</span>
-              <Button
-                label={`Remove: ${RELATION_LABEL[r.type].toLowerCase()} ${c.identifier}`}
-                icon="x"
-                iconOnly
-                variant="quiet"
-                small
-                onClick={() => act({ op: 'unrelate', card: card.id, relation: r.id })}
-              />
+              {canEdit && (
+                <Button
+                  label={`Remove: ${RELATION_LABEL[r.type].toLowerCase()} ${c.identifier}`}
+                  icon="x"
+                  iconOnly
+                  variant="quiet"
+                  small
+                  onClick={() => act('unrelate', { issue: card.id, relation: r.id })}
+                />
+              )}
             </IssueLine>
           ))}
         </ul>
       )}
-      <IssuePicker
-        d={d}
-        look="none"
-        label={kind ? `${RELATION_LABEL[kind]}…` : 'Relation'}
-        value=""
-        exclude={[card.id]}
-        onChange={(to) => relate(to)}
-        open={kind !== null}
-        onOpenChange={(o) => {
-          if (!o) setKind(null);
-        }}
-      />
+      {canEdit && (
+        <IssuePicker
+          d={d}
+          look="none"
+          label={kind ? `${RELATION_LABEL[kind]}…` : 'Relation'}
+          value=""
+          exclude={[card.id]}
+          onChange={(to) => relate(to)}
+          open={kind !== null}
+          onOpenChange={(o) => {
+            if (!o) setKind(null);
+          }}
+        />
+      )}
     </section>
   );
 }
 
 type Entry =
   | { at: number; kind: 'log'; key: string; icon: string; text: string }
-  | { at: number; kind: 'thread'; key: string; root: DocketComment; replies: DocketComment[]; runs: DocketRun[] }
-  | { at: number; kind: 'run'; key: string; run: DocketRun };
+  | { at: number; kind: 'thread'; key: string; root: DocketComment; replies: DocketComment[]; runs: DocketMentionRun[] };
 
-/** The history and the comment threads in one timeline, oldest first (a thread at its first comment's time). */
-function timeline(whole: DocketIssue, d: Docket): Entry[] {
-  const status = (id: string) => d.statuses.find((s) => s.id === id)?.name ?? (id || 'none');
-  const issue = (id: string) => d.cards.find((c) => c.id === id)?.identifier ?? 'another issue';
+/** The history and the comment threads in one timeline, oldest first (a thread at its first comment's time). A
+ * companion asked in a thread shows there until its answer comes. */
+function timeline(whole: DocketIssue, d: DocketBoard): Entry[] {
+  const issue = (ref: string) => d.issues.find((c) => c.id === ref || c.identifier === ref)?.identifier ?? 'another issue';
   const out: Entry[] = [];
-  whole.log.forEach((e, i) => {
-    const line = historyLine(e, status, issue);
+  whole.history.forEach((e, i) => {
+    const line = historyLine(e, issue, d.me.name);
     if (line) out.push({ at: e.at, kind: 'log', key: `log-${i}`, ...line });
   });
+  const rootOf = new Map(whole.comments.map((c) => [c.id, c.parent || c.id]));
   for (const root of whole.comments.filter((c) => !c.parent))
     out.push({
       at: root.created,
@@ -1066,36 +1186,31 @@ function timeline(whole: DocketIssue, d: Docket): Entry[] {
       key: root.id,
       root,
       replies: whole.comments.filter((c) => c.parent === root.id).sort((a, b) => a.created - b.created),
-      runs: whole.runs.filter((r) => r.root === root.id && !r.comment),
+      runs: whole.mentions.filter((r) => r.state !== 'answered' && rootOf.get(r.comment) === root.id),
     });
-  for (const run of whole.runs.filter((r) => !r.root && (r.state === 'queued' || r.state === 'running' || r.state === 'failed')))
-    out.push({ at: run.asked, kind: 'run', key: run.id, run });
   return out.sort((a, b) => a.at - b.at);
 }
 
-const ownerComment = (body: string, parent: string): DocketComment => ({
-  id: crypto.randomUUID(),
-  parent,
-  body,
-  author: { kind: 'owner', id: 'owner', name: '' },
-  created: Date.now() / 1000,
-  edited: 0,
-  deleted: false,
-  reactions: [],
-  mentions: [],
-  local: false,
-  run: '',
-  synced: 'pending',
-  sync_note: '',
-});
-
-/** Comments go up at once and come back with the agent's copy; a refused one is put back in the composer. */
-function useComments(act: DocketAct, issueRef: string, card: DocketCard, runs: DocketRun[]) {
+/** Comments go up at once and come back with Docket's copy; a refused one is put back in the composer. */
+function useComments(act: DocketAct, issueRef: string, card: DocketCard, d: DocketBoard) {
   const { toast } = useFeedback();
   const send = async (body: string, parent = '') => {
-    const c = ownerComment(body.trim(), parent);
+    const c: DocketComment = {
+      id: crypto.randomUUID(),
+      parent,
+      body: body.trim(),
+      author: { kind: 'person', email: d.me.email },
+      authorName: d.me.name,
+      created: Date.now(),
+      edited: 0,
+      deleted: false,
+      reactions: [],
+      mentions: [],
+      linear: false,
+    };
     const reply = await act(
-      { op: 'comment', card: card.id, body: c.body, parent, id: c.id },
+      'comment',
+      { issue: card.id, body: c.body, id: c.id, ...(parent ? { parent } : {}) },
       { issue: { ref: issueRef, shown: (i) => ({ ...i, comments: [...i.comments, c] }) }, quiet: true },
     );
     if (reply?.message.startsWith('Asked')) toast(reply.message);
@@ -1105,23 +1220,23 @@ function useComments(act: DocketAct, issueRef: string, card: DocketCard, runs: D
     ref: issueRef,
     shown: (i: DocketIssue) => ({ ...i, comments: i.comments.map((c) => (c.id === id ? change(c) : c)) }),
   });
-  return { send, patch, runs };
+  return { send, patch };
 }
 
 interface ActivityProps {
   issueRef: string;
   card: DocketCard;
-  d: Docket;
+  d: DocketBoard;
   whole: DocketIssue | undefined;
   act: DocketAct;
 }
 
 /** A new comment: Cmd+Enter or Comment sends it; on a phone it sits in the page's Dock, its formatting keys over it. */
-function CommentBox({ issueRef, card, d, whole, act }: ActivityProps) {
+function CommentBox({ issueRef, card, d, act }: ActivityProps) {
   const wide = useWide();
   const [draft, setDraft] = useState('');
   const editor = useRef<EditorHandle>(null);
-  const comments = useComments(act, issueRef, card, whole?.runs ?? []);
+  const comments = useComments(act, issueRef, card, d);
   const send = async () => {
     const body = draft;
     if (!body.trim()) return;
@@ -1135,7 +1250,7 @@ function CommentBox({ issueRef, card, d, whole, act }: ActivityProps) {
       onChange={setDraft}
       label="Comment"
       placeholder="Leave a comment…"
-      hint="@ to mention a person or a companion"
+      hint="@ to mention a teammate or one of your companions"
       onSubmit={send}
       size={wide ? 'short' : 'line'}
       plain={!wide}
@@ -1164,7 +1279,7 @@ function CommentBox({ issueRef, card, d, whole, act }: ActivityProps) {
 
 function Activity({ composer, ...p }: ActivityProps & { composer: boolean }) {
   const { issueRef, card, d, whole, act } = p;
-  const comments = useComments(act, issueRef, card, whole?.runs ?? []);
+  const comments = useComments(act, issueRef, card, d);
   const entries = useMemo(() => (whole ? timeline(whole, d) : []), [whole, d]);
   return (
     <section {...stylex.props(styles.section)} aria-label="Activity">
@@ -1178,11 +1293,9 @@ function Activity({ composer, ...p }: ActivityProps & { composer: boolean }) {
                   <Icon name={e.icon} size={14} />
                 </span>
                 <span {...stylex.props(styles.eventText)}>
-                  {e.text} · <When t={e.at} />
+                  {e.text} · <When t={sec(e.at)} />
                 </span>
               </span>
-            ) : e.kind === 'run' ? (
-              <RunRow d={d} run={e.run} />
             ) : (
               <Thread d={d} card={card} entry={e} act={act} comments={comments} />
             )}
@@ -1194,21 +1307,23 @@ function Activity({ composer, ...p }: ActivityProps & { composer: boolean }) {
   );
 }
 
-/** A companion asked to answer: "QA is thinking…" with a live dot while it runs, then what became of it. */
-function RunRow({ d, run }: { d: Docket; run: DocketRun }) {
-  const live = run.state === 'queued' || run.state === 'running';
+/** A companion (or an agent) asked by an @mention, on the writer's own agent: thinking with a live dot while it runs,
+ * then why it could not answer. */
+function RunRow({ d, run }: { d: DocketBoard; run: DocketMentionRun }) {
+  const live = run.state === 'queued' || run.state === 'started';
+  const name =
+    (run.companion ? d.companions.find((c) => c.agent === run.agent && c.handle === run.companion)?.name : '') ||
+    run.companion ||
+    run.agent;
   return (
     <div {...stylex.props(styles.run)}>
-      <Face d={d} kind={run.persona ? 'persona' : 'agent'} id={run.persona} name={run.name || d.agent} size={18} />
+      <Face kind={run.companion ? 'companion' : 'agent'} name={name} size={18} />
       {live && <PulseDot tone="info" />}
       <span>
         {live
-          ? `${run.name || 'The agent'} is ${run.state === 'queued' ? 'about to answer' : 'thinking'}…`
-          : run.state === 'failed'
-            ? `${run.name || 'The agent'} could not answer${run.note ? `: ${run.note}` : '.'}`
-            : `${run.name || 'The agent'} answered.`}
+          ? `${name} is ${run.state === 'queued' ? 'about to answer' : 'thinking'}…`
+          : `${name} could not answer${run.reason ? `: ${run.reason}` : '.'}`}
       </span>
-      {run.link && <LinkButton to={run.link} label="Open the T3 chat" icon="chat" small variant="quiet" />}
     </div>
   );
 }
@@ -1222,7 +1337,7 @@ function Thread({
   act,
   comments,
 }: {
-  d: Docket;
+  d: DocketBoard;
   card: DocketCard;
   entry: Extract<Entry, { kind: 'thread' }>;
   act: DocketAct;
@@ -1289,12 +1404,8 @@ function Thread({
   );
 }
 
-const authorName = (d: Docket, c: DocketComment) => {
-  if (c.author.kind === 'owner') return 'You';
-  if (c.author.kind === 'agent') return d.agent;
-  if (c.author.kind === 'persona') return d.personas.find((p) => p.id === c.author.id)?.name ?? c.author.name;
-  return c.author.name || assigneeName(c.author);
-};
+const authorName = (d: DocketBoard, c: DocketComment) =>
+  c.author.kind === 'person' && c.author.email === d.me.email ? 'You' : c.authorName;
 
 function Comment({
   d,
@@ -1304,7 +1415,7 @@ function Comment({
   comments,
   onReply,
 }: {
-  d: Docket;
+  d: DocketBoard;
   card: DocketCard;
   c: DocketComment;
   act: DocketAct;
@@ -1314,19 +1425,15 @@ function Comment({
   const { confirm } = useFeedback();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(c.body);
-  const mine = c.author.kind === 'owner';
-  const me = d.people.find((p) => p.me);
+  const a = c.author;
+  const mine = a.kind === 'person' && a.email === d.me.email;
   const name = authorName(d, c);
-  const kind = c.author.kind === 'owner' || c.author.kind === 'person' ? 'person' : c.author.kind;
-  // a companion's or the agent's answer links to the T3 chat it came from
-  const chat = c.run ? comments.runs.find((r) => r.id === c.run)?.link : undefined;
+  const kind = a.kind === 'agent' ? (a.companion ? 'companion' : 'agent') : 'person';
   const react = (emoji: string) =>
     act(
-      { op: 'react', comment: c.id, emoji },
-      {
-        quiet: true,
-        issue: comments.patch(c.id, (x) => ({ ...x, reactions: toggled(x.reactions, emoji) })),
-      },
+      'react',
+      { comment: c.id, emoji },
+      { quiet: true, issue: comments.patch(c.id, (x) => ({ ...x, reactions: toggled(x.reactions, emoji, d.me.name) })) },
     );
   const save = async () => {
     if (!value.trim() || value === c.body) {
@@ -1334,16 +1441,19 @@ function Comment({
       return;
     }
     const r = await act(
-      { op: 'comment_edit', comment: c.id, body: value },
-      { quiet: true, issue: comments.patch(c.id, (x) => ({ ...x, body: value, edited: Date.now() / 1000 })) },
+      'edit-comment',
+      { comment: c.id, body: value },
+      { quiet: true, issue: comments.patch(c.id, (x) => ({ ...x, body: value, edited: Date.now() })) },
     );
     if (r) setEditing(false);
   };
   const remove = async () => {
-    const asked = card.linear_key && !c.local ? 'Delete your comment? It is deleted in Linear too.' : 'Delete your comment?';
+    const asked = c.linear ? 'Delete your comment? It is deleted in Linear too.' : 'Delete your comment?';
     if (!(await confirm(asked, { action: 'Delete', danger: true }))) return;
-    await act({ op: 'comment_delete', comment: c.id }, { issue: comments.patch(c.id, (x) => ({ ...x, deleted: true })) });
+    await act('delete-comment', { comment: c.id }, { issue: comments.patch(c.id, (x) => ({ ...x, deleted: true })) });
   };
+  // an answer from one of the viewer's own agents or companions goes to Linear only when its owner shares it
+  const shareable = a.kind === 'agent' && d.me.agents.includes(a.agent) && !c.linear && !!card.linear.key;
   const menu = [
     ...(mine && !c.deleted
       ? [
@@ -1358,29 +1468,23 @@ function Comment({
           { label: 'Delete', icon: 'trash', danger: true, onSelect: remove },
         ]
       : []),
-    ...(c.local && card.linear_key && (c.author.kind === 'persona' || c.author.kind === 'agent') && !c.deleted
-      ? [{ label: 'Share to Linear', icon: 'send', onSelect: () => act({ op: 'share', comment: c.id }) }]
+    ...(shareable && !c.deleted
+      ? [{ label: 'Share to Linear', icon: 'send', onSelect: () => act('share-comment', { comment: c.id }) }]
       : []),
   ];
   return (
     <div {...stylex.props(styles.comment)}>
       <div {...stylex.props(styles.commentHead)}>
-        <Face
-          d={d}
-          kind={kind}
-          id={c.author.id}
-          name={kind === 'person' ? (mine ? (me?.name ?? 'You') : name) : name}
-          size={20}
-        />
+        <Face kind={kind} name={mine ? d.me.name : c.authorName} size={20} />
         <span {...stylex.props(styles.who)}>{name}</span>
-        {c.author.kind === 'persona' && <span {...stylex.props(styles.mark)}>Companion</span>}
-        <When t={c.created} />
+        {kind === 'companion' && <span {...stylex.props(styles.mark)}>Companion</span>}
+        {a.kind === 'linear' && <span {...stylex.props(styles.mark)}>Linear</span>}
+        <When t={sec(c.created)} />
         {c.edited > 0 && !c.deleted && <span {...stylex.props(styles.mark)}>(edited)</span>}
-        {c.local && <span {...stylex.props(styles.mark, styles.wideOnly)}>Only in Docket</span>}
-        {c.synced === 'pending' && <span {...stylex.props(styles.mark)}>Sending…</span>}
-        {c.sync_note && <span {...stylex.props(styles.mark)}>{c.sync_note}</span>}
+        {card.linear.key && !c.linear && a.kind !== 'linear' && (
+          <span {...stylex.props(styles.mark, styles.wideOnly)}>Only in Docket</span>
+        )}
         <span {...stylex.props(styles.grow)} />
-        {chat && <LinkButton to={chat} label="Open the T3 chat" icon="chat" iconOnly variant="quiet" small />}
         {onReply && !c.deleted && <Button label="Reply" icon="reply" iconOnly variant="quiet" small onClick={onReply} />}
         {menu.length > 0 && <MoreMenu label={`More for the comment by ${name}`} entries={menu} />}
       </div>
@@ -1418,19 +1522,16 @@ function Comment({
       )}
       {!c.deleted && (
         <div {...stylex.props(styles.reactions)}>
-          {c.reactions.map((r) => {
-            const on = r.people.some((p) => p.id === 'owner');
-            return (
-              <Pressable
-                key={r.emoji}
-                look={[styles.reaction, on && styles.reactionMine]}
-                label={`${r.emoji} ${r.people.length}: ${r.people.map((p) => (p.id === 'owner' ? 'you' : p.name)).join(', ')}${on ? ' (press to take yours back)' : ''}`}
-                onClick={() => react(r.emoji)}
-              >
-                {r.emoji} {r.people.length}
-              </Pressable>
-            );
-          })}
+          {c.reactions.map((r) => (
+            <Pressable
+              key={r.emoji}
+              look={[styles.reaction, r.mine && styles.reactionMine]}
+              label={`${r.emoji} ${r.people.length}: ${r.people.join(', ')}${r.mine ? ' (press to take yours back)' : ''}`}
+              onClick={() => react(r.emoji)}
+            >
+              {r.emoji} {r.people.length}
+            </Pressable>
+          ))}
           <MoreMenu
             label="Add a reaction"
             icon="smile"
@@ -1442,11 +1543,12 @@ function Comment({
   );
 }
 
-/** The owner's reaction `emoji` added, or taken back when it was there. */
-function toggled(list: DocketComment['reactions'], emoji: string): DocketComment['reactions'] {
+/** The viewer's reaction `emoji` added, or taken back when it was there. */
+function toggled(list: DocketComment['reactions'], emoji: string, me: string): DocketComment['reactions'] {
   const at = list.find((r) => r.emoji === emoji);
-  if (!at) return [...list, { emoji, people: [{ id: 'owner', name: '' }] }];
-  const mine = at.people.some((p) => p.id === 'owner');
-  const people = mine ? at.people.filter((p) => p.id !== 'owner') : [...at.people, { id: 'owner', name: '' }];
-  return people.length ? list.map((r) => (r.emoji === emoji ? { ...r, people } : r)) : list.filter((r) => r.emoji !== emoji);
+  if (!at) return [...list, { emoji, people: [me], mine: true }];
+  const people = at.mine ? at.people.filter((_, i) => i !== at.people.indexOf(me)) : [...at.people, me];
+  return people.length
+    ? list.map((r) => (r.emoji === emoji ? { ...r, people, mine: !at.mine } : r))
+    : list.filter((r) => r.emoji !== emoji);
 }

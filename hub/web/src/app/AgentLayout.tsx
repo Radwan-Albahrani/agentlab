@@ -84,13 +84,6 @@ function AgentNav({ profile }: { profile: string }) {
           Sign-ins
         </Item>
       )}
-      {/* Docket is the people's agents': the host agent has none of its own */}
-      {agent?.mine && !agent.host && (
-        <Item to={`/agents/${profile}/docket`} here={here}>
-          <Icon name="board" size={14} />
-          Docket
-        </Item>
-      )}
       {companions.map((c) => (
         <Item key={c.name} to={`/agents/${profile}/${c.name}`} here={here}>
           <span aria-hidden>

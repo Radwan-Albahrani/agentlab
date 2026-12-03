@@ -13,7 +13,7 @@ import { actorName, historyOf } from './history.ts';
 import { identifier } from './inbox.ts';
 import { issueFor, relationsOf, subscribed } from './issues.ts';
 import { mentionsOf } from './mentions.ts';
-import { displayName, person, syncPeople } from './people.ts';
+import { displayName, emailsOf, person, syncPeople } from './people.ts';
 import { runOf, waitsOn } from './runs.ts';
 
 export function countsOf(ctx: Ctx, board: BoardRow): Counts {
@@ -112,6 +112,15 @@ export function card(ctx: Ctx, issue: IssueRow, board: BoardRow, viewer: string)
   };
 }
 
+// The calls about these issues that wait on another try or ran out of them, newest first.
+async function troubles(ctx: Ctx, ids: Set<string>): Promise<Board['jobs']> {
+  const found = [...(await ctx.jobs.list('retrying')), ...(await ctx.jobs.list('failed'))];
+  return found
+    .filter((j) => ids.has(j.issue))
+    .sort((a, b) => b.view.createdAt - a.view.createdAt)
+    .map((j) => ({ issue: j.issue, job: j.view }));
+}
+
 function memberList(ctx: Ctx, board: BoardRow) {
   const rows =
     board.kind === 'private'
@@ -129,7 +138,7 @@ function memberList(ctx: Ctx, board: BoardRow) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function boardView(ctx: Ctx, who: PersonWho, ref: string): Board {
+export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<Board> {
   syncPeople(ctx);
   const board = boardFor(ctx, who, ref, 'viewer');
   const role = roleOn(ctx, board, who.email) ?? 'viewer';
@@ -141,16 +150,18 @@ export function boardView(ctx: Ctx, who: PersonWho, ref: string): Board {
     .sort((a, b) => a.position - b.position);
   const all = statusesOf(ctx, board.id);
   const team = memberList(ctx, board);
+  const me = person(ctx, who.email);
   const assignable: Board['assignable'] = [];
   for (const m of team) {
-    assignable.push({ assignee: { kind: 'person', email: m.email }, name: m.name, handle: m.handle });
+    assignable.push({ assignee: { kind: 'person', email: m.email }, name: m.name, handle: m.handle, owner: m.email });
     for (const agent of agentsOf(ctx, m.email)) {
-      assignable.push({ assignee: { kind: 'agent', agent }, name: agent, handle: agent });
+      assignable.push({ assignee: { kind: 'agent', agent }, name: agent, handle: agent, owner: m.email });
       for (const c of ctx.db.select().from(companions).where(eq(companions.agent, agent)).all()) {
         assignable.push({
           assignee: { kind: 'agent', agent, companion: c.handle },
           name: `${c.name} (${agent})`,
           handle: c.handle,
+          owner: m.email,
         });
       }
     }
@@ -195,6 +206,15 @@ export function boardView(ctx: Ctx, who: PersonWho, ref: string): Board {
       layout: v.layout,
     })),
     members: team,
+    people:
+      role === 'owner' && board.kind === 'team'
+        ? emailsOf(ctx)
+            .filter((email) => !team.some((m) => m.email === email))
+            .map((email) => {
+              const p = person(ctx, email);
+              return { email, handle: p?.handle ?? '', name: p?.name ?? email };
+            })
+        : [],
     invites:
       role === 'owner'
         ? ctx.db
@@ -208,6 +228,8 @@ export function boardView(ctx: Ctx, who: PersonWho, ref: string): Board {
     assignable,
     companions: companionsOf(ctx, agentsOf(ctx, who.email)),
     issues: list.map((i) => card(ctx, i, board, who.email)),
+    jobs: await troubles(ctx, new Set(list.map((i) => i.id))),
+    me: { email: who.email, handle: me?.handle ?? '', name: me?.name ?? who.email, agents: agentsOf(ctx, who.email) },
     scale: [...ESTIMATES[board.estimates]],
     reactions: [...REACTIONS],
   };
@@ -228,7 +250,7 @@ export async function issueView(ctx: Ctx, who: PersonWho, ref: string): Promise<
       body: issue.body,
       subscribed: subscribed(ctx, issue.id, who.email),
     },
-    comments: commentsOf(ctx, issue.id),
+    comments: commentsOf(ctx, issue.id, `person:${who.email}`),
     history: historyOf(ctx, issue.id),
     relations: relationsOf(ctx, issue.id),
     children,

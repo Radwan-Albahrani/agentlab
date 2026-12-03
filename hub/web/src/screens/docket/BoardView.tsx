@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useRef } from 'react';
-import type { Docket, DocketCard, DocketStatus } from '../../api/types';
-import { atLimit, beforeIn, columnCards, movedIn } from '../../lib/docket';
+import type { DocketBoard, DocketCard, DocketStatus } from '../../api/types';
+import { beforeIn, columnCards, movedIn, ROLE_MEANS } from '../../lib/docket';
 import { colors, radius, space, text } from '../../theme/tokens.stylex';
 import { Board, BoardColumn } from '../../ui/Board';
 import { Button } from '../../ui/Button';
@@ -32,12 +32,12 @@ const styles = stylex.create({
     borderRadius: radius.xl,
     backgroundColor: colors.sunk,
   },
+  list: { display: 'grid', gap: space.sm, margin: 0, padding: 0, listStyle: 'none', minWidth: 0 },
   head: { display: 'grid', gap: space.xxxs, paddingInline: space.xs, paddingBlockStart: space.xxs },
   titleRow: { display: 'flex', alignItems: 'center', gap: space.xs, minWidth: 0 },
   title: { display: 'flex', alignItems: 'center', gap: space.sm, margin: 0, fontSize: text.base, fontWeight: 600, minWidth: 0 },
   grow: { flexGrow: 1 },
   count: { fontSize: text.sm, fontWeight: 500, color: colors.faint, fontVariantNumeric: 'tabular-nums' },
-  full: { color: colors.warn, fontWeight: 600 },
   means: { margin: 0, fontSize: text.xs, color: colors.faint },
   empty: {
     margin: 0,
@@ -62,48 +62,47 @@ const styles = stylex.create({
   sortCard: { flexGrow: 1, minWidth: 0 },
 });
 
+/** What the board and the list show and do; a viewer's has no moves, picks or new issues. */
 export interface BoardProps extends CardHandlers {
-  d: Docket;
+  d: DocketBoard;
   cards: DocketCard[];
   statuses: DocketStatus[]; // the ones shown, in order
   now: number;
   filtered: boolean;
   selected: string[];
-  onMove: (id: string, status: string, before: string | null) => unknown;
-  onCreate: (preset: IssuePreset) => void;
+  onMove?: (id: string, status: string, before: string | null) => unknown;
+  onCreate?: (preset: IssuePreset) => void;
   onSwipe?: (id: string) => void; // a row swiped left: its status picker
 }
 
 /** Where an issue in this status is added from a line at its top: the ones not started yet. */
 export const quickAdds = (s: DocketStatus) => s.type === 'backlog' || s.type === 'unstarted';
 
-const EMPTY: Partial<Record<DocketStatus['role'], string>> = {
+const EMPTY: Partial<Record<NonNullable<DocketStatus['role']>, string>> = {
   backlog: 'Nothing waiting. Add ideas and later work here.',
-  ready: 'Nothing ready. Issues here are clear enough to start; the agent takes the ones assigned to it.',
-  working: 'The agent is not working on anything.',
+  ready: 'Nothing ready. Issues here are clear enough to start; agents take the ones assigned to them.',
+  working: 'No agent is working on anything.',
   review: 'No pull requests in review.',
   done: 'Nothing done yet.',
 };
 const emptyText = (s: DocketStatus, filtered: boolean) =>
-  filtered ? 'No issues match here.' : (EMPTY[s.role] ?? `Nothing in ${s.name}.`);
+  filtered ? 'No issues match here.' : ((s.role && EMPTY[s.role]) ?? `Nothing in ${s.name}.`);
+const meansOf = (s: DocketStatus) => (s.role ? ROLE_MEANS[s.role] : '');
 
-function ColumnHead({ s, count, onCreate }: { s: DocketStatus; count: number; onCreate: (preset: IssuePreset) => void }) {
-  const full = atLimit(count, s.limit);
+function ColumnHead({ s, count, onCreate }: { s: DocketStatus; count: number; onCreate?: (preset: IssuePreset) => void }) {
+  const means = meansOf(s);
   return (
     <div {...stylex.props(styles.head)}>
       <div {...stylex.props(styles.titleRow)}>
         <h2 {...stylex.props(styles.title)} id={`docket-${s.id}`}>
           <StatusMark status={s} decorative />
           {s.name}
-          <span
-            {...stylex.props(styles.count, full && styles.full)}
-            aria-label={s.limit === null ? `${count} issues` : `${count} of ${s.limit} allowed at once`}
-          >
-            {s.limit === null ? count : `${count}/${s.limit}`}
+          <span {...stylex.props(styles.count)} aria-label={`${count} issues`}>
+            {count}
           </span>
         </h2>
         <span {...stylex.props(styles.grow)} />
-        {s.type !== 'completed' && s.type !== 'canceled' && (
+        {onCreate && s.type !== 'completed' && s.type !== 'canceled' && (
           <Button
             label={`New issue in ${s.name}`}
             icon="plus"
@@ -116,18 +115,58 @@ function ColumnHead({ s, count, onCreate }: { s: DocketStatus; count: number; on
           />
         )}
       </div>
-      {s.means && <p {...stylex.props(styles.means)}>{s.means}</p>}
+      {means && <p {...stylex.props(styles.means)}>{means}</p>}
     </div>
   );
 }
 
 /** The desktop board: a column per status side by side, cards dragged between and within them (or picked up with
- * Space). */
+ * Space). A viewer's board only shows them. */
 export function DeskBoard(p: BoardProps) {
   const ids = p.statuses.map((s) => s.id);
   const lists = Object.fromEntries(ids.map((s) => [s, columnCards(p.cards, s).map((x) => x.id)]));
   const byId = new Map(p.cards.map((c) => [c.id, c]));
   const name = (s: string) => p.statuses.find((x) => x.id === s)?.name ?? s;
+  const { onMove, onCreate } = p;
+  const column = (s: DocketStatus, keys: string[], cards: React.ReactNode) => (
+    <section key={s.id} {...stylex.props(styles.column)} aria-labelledby={`docket-${s.id}`}>
+      <ColumnHead s={s} count={lists[s.id]?.length ?? 0} onCreate={onCreate} />
+      {onCreate && quickAdds(s) && (
+        <QuickAdd
+          label={s.name}
+          onAdd={() => {
+            onCreate({ status: s.id });
+          }}
+        />
+      )}
+      {keys.length === 0 && <p {...stylex.props(styles.empty)}>{emptyText(s, p.filtered)}</p>}
+      {cards}
+    </section>
+  );
+  if (!onMove)
+    return (
+      <div {...stylex.props(styles.columns(ids.length))}>
+        {p.statuses.map((s) => {
+          const keys = lists[s.id] ?? [];
+          return column(
+            s,
+            keys,
+            <ul {...stylex.props(styles.list)} aria-label={s.name}>
+              {keys.map((key) => {
+                const card = byId.get(key);
+                return (
+                  card && (
+                    <li key={key} data-card={key}>
+                      {<MenuCard card={card} {...p} />}
+                    </li>
+                  )
+                );
+              })}
+            </ul>,
+          );
+        })}
+      </div>
+    );
   return (
     <div {...stylex.props(styles.columns(ids.length))}>
       <Board
@@ -135,30 +174,20 @@ export function DeskBoard(p: BoardProps) {
         columns={ids}
         names={(key) => byId.get(key)?.title ?? key}
         columnNames={name}
-        onMove={(id, status, before) => p.onMove(id, status, before)}
+        onMove={(id, status, before) => onMove(id, status, before)}
       >
         {(shown) =>
           p.statuses.map((s) => {
             const keys = shown[s.id] ?? [];
-            return (
-              <section key={s.id} {...stylex.props(styles.column)} aria-labelledby={`docket-${s.id}`}>
-                <ColumnHead s={s} count={lists[s.id]?.length ?? 0} onCreate={p.onCreate} />
-                {quickAdds(s) && (
-                  <QuickAdd
-                    label={s.name}
-                    onAdd={() => {
-                      p.onCreate({ status: s.id });
-                    }}
-                  />
-                )}
-                {keys.length === 0 && <p {...stylex.props(styles.empty)}>{emptyText(s, p.filtered)}</p>}
-                <BoardColumn id={s.id} label={s.name} cards={keys}>
-                  {(key) => {
-                    const card = byId.get(key);
-                    return card && <MenuCard card={card} {...p} />;
-                  }}
-                </BoardColumn>
-              </section>
+            return column(
+              s,
+              keys,
+              <BoardColumn id={s.id} label={s.name} cards={keys}>
+                {(key) => {
+                  const card = byId.get(key);
+                  return card && <MenuCard card={card} {...p} />;
+                }}
+              </BoardColumn>,
             );
           })
         }
@@ -169,15 +198,24 @@ export function DeskBoard(p: BoardProps) {
 
 function MenuCard({ card, ...p }: BoardProps & { card: DocketCard }) {
   const selected = p.selected.includes(card.id);
+  const { onMove, onAssign, onSelect } = p;
   return (
     <ContextMenu
       entries={cardMenu(card, p.statuses, {
         open: () => {
           p.onOpen(card.id);
         },
-        move: (s) => p.onMove(card.id, s, null),
-        assign: () => p.onAssign(card),
-        select: p.onSelect && (() => p.onSelect?.(card.id, false)),
+        move:
+          onMove &&
+          ((s) => {
+            onMove(card.id, s, null);
+          }),
+        assign: onAssign && (() => onAssign(card)),
+        select:
+          onSelect &&
+          (() => {
+            onSelect(card.id, false);
+          }),
         selected,
       })}
     >
@@ -186,8 +224,8 @@ function MenuCard({ card, ...p }: BoardProps & { card: DocketCard }) {
         card={card}
         now={p.now}
         onOpen={p.onOpen}
-        onAssign={p.onAssign}
-        onSelect={p.onSelect}
+        onAssign={onAssign}
+        onSelect={onSelect}
         selected={selected}
         showPick={p.selected.length > 0}
       />
@@ -235,13 +273,12 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
   }, []);
   const counts = new Map<string, number>();
   for (const c of p.cards) counts.set(c.status, (counts.get(c.status) ?? 0) + 1);
-  const caption = (s: DocketStatus) => {
-    const n = counts.get(s.id) ?? 0;
-    return `${s.name} · ${s.limit === null ? n : `${n}/${s.limit}`}`;
-  };
+  const caption = (s: DocketStatus) => `${s.name} · ${counts.get(s.id) ?? 0}`;
   if (!status) return null;
   const cards = columnCards(p.cards, status.id);
   const byId = new Map(cards.map((c) => [c.id, c]));
+  const means = meansOf(status);
+  const { onMove } = p;
   return (
     <>
       <div {...stylex.props(styles.picker)}>
@@ -279,34 +316,44 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
         ))}
       </div>
       <div ref={area} {...stylex.props(styles.phoneColumn)}>
-        {status.means && <p {...stylex.props(styles.phoneMeans)}>{status.means}</p>}
+        {means && <p {...stylex.props(styles.phoneMeans)}>{means}</p>}
         {cards.length === 0 && <p {...stylex.props(styles.empty)}>{emptyText(status, p.filtered)}</p>}
-        <Sortable
-          label={status.name}
-          order={cards.map((c) => c.id)}
-          names={(key) => byId.get(key)?.title ?? key}
-          onReorder={(order) => {
-            const moved = movedIn(
-              cards.map((c) => c.id),
-              order,
-            );
-            if (moved) return p.onMove(moved, status.id, beforeIn(order, moved));
-          }}
-        >
-          {(key) => {
-            const card = byId.get(key);
-            return (
-              card && (
-                <div {...stylex.props(styles.sortRow)} data-card={key}>
-                  <SortHandle item={key} label={`Reorder ${card.title}`} />
-                  <div {...stylex.props(styles.sortCard)}>
-                    <MenuCard card={card} {...p} />
+        {onMove ? (
+          <Sortable
+            label={status.name}
+            order={cards.map((c) => c.id)}
+            names={(key) => byId.get(key)?.title ?? key}
+            onReorder={(order) => {
+              const moved = movedIn(
+                cards.map((c) => c.id),
+                order,
+              );
+              if (moved) return onMove(moved, status.id, beforeIn(order, moved));
+            }}
+          >
+            {(key) => {
+              const card = byId.get(key);
+              return (
+                card && (
+                  <div {...stylex.props(styles.sortRow)} data-card={key}>
+                    <SortHandle item={key} label={`Reorder ${card.title}`} />
+                    <div {...stylex.props(styles.sortCard)}>
+                      <MenuCard card={card} {...p} />
+                    </div>
                   </div>
-                </div>
-              )
-            );
-          }}
-        </Sortable>
+                )
+              );
+            }}
+          </Sortable>
+        ) : (
+          <ul {...stylex.props(styles.list)} aria-label={status.name}>
+            {cards.map((card) => (
+              <li key={card.id} data-card={card.id}>
+                <MenuCard card={card} {...p} />
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </>
   );

@@ -1,17 +1,9 @@
-import type { Docket, DocketCard } from '../../api/types';
-import { labelChange, sharedLabels, type BulkValues } from '../../lib/docket';
+import type { DocketBoard, DocketCard } from '../../api/types';
+import { actorKey, labelChange, myAgent, sharedLabels, type BulkValues } from '../../lib/docket';
 import { FloatBar, FloatButton, WideOnly } from '../../ui/FloatBar';
 import { Icon } from '../../ui/Icon';
 import { PickList } from '../../ui/PickList';
-import {
-  AssigneePicker,
-  DuePicker,
-  EstimatePicker,
-  LabelPicker,
-  PriorityPicker,
-  StatusPicker,
-  type AssigneePick,
-} from './pickers';
+import { AssigneePicker, DuePicker, EstimatePicker, LabelPicker, PriorityPicker, StatusPicker } from './pickers';
 
 // Changes to the picked issues (or the one under the cursor): the pickers the keys S, P, A and L open, and the bar
 // that floats over the page while issues are selected.
@@ -29,7 +21,7 @@ export function BulkPicker({
   onOpen,
   onArchive,
 }: {
-  d: Docket;
+  d: DocketBoard;
   kind: PickKind | null;
   cards: DocketCard[];
   onChange: BulkChange;
@@ -47,10 +39,10 @@ export function BulkPicker({
       if (!o) onClose(k);
     },
   });
-  const assign = (pick: AssigneePick) =>
-    onChange(pick.kind === 'person' ? { assignee: pick.person } : { agent: pick.on, persona: pick.persona });
   const shared = sharedLabels(cards);
-  const anyAgent = cards.some((c) => c.agent);
+  const anyAgent = cards.some((c) => c.assignee?.kind === 'agent');
+  const mine = myAgent(d);
+  const sameAssignee = all((c) => actorKey(c.assignee)) !== undefined;
   return (
     <>
       <StatusPicker d={d} {...opening('status')} value={all((c) => c.status) ?? ''} onChange={(status) => onChange({ status })} />
@@ -63,12 +55,8 @@ export function BulkPicker({
       <AssigneePicker
         d={d}
         {...opening('assignee')}
-        value={{
-          assignee: all((c) => c.assignee?.id) !== undefined ? (first?.assignee ?? null) : null,
-          agent: cards.every((c) => c.agent),
-          persona: all((c) => c.persona) ?? '',
-        }}
-        onChange={assign}
+        value={sameAssignee ? (first?.assignee ?? null) : null}
+        onChange={(assignee) => onChange({ assignee })}
       />
       <LabelPicker d={d} {...opening('labels')} value={shared} onChange={(next) => onChange(labelChange(shared, next))} />
       <EstimatePicker
@@ -83,11 +71,11 @@ export function BulkPicker({
         onOpenChange={opening('more').onOpenChange}
         label="More actions"
         options={[
-          ...(d.estimates.length
+          ...(d.scale.length
             ? [{ value: 'estimate', label: 'Set the estimate…', icon: <Icon name="triangle" size={15} /> }]
             : []),
           { value: 'due', label: 'Set the due date…', icon: <Icon name="calendar" size={15} /> },
-          { value: 'agent', label: 'Assign to the agent', icon: <Icon name="bot" size={15} /> },
+          ...(mine ? [{ value: 'agent', label: `Assign to ${mine}`, icon: <Icon name="bot" size={15} /> }] : []),
           ...(anyAgent ? [{ value: 'unagent', label: 'Take off the agent', icon: <Icon name="x" size={15} /> }] : []),
           {
             value: 'archive',
@@ -97,8 +85,8 @@ export function BulkPicker({
         ]}
         selected={[]}
         onPick={(v) => {
-          if (v === 'agent') return onChange({ agent: true });
-          if (v === 'unagent') return onChange({ agent: false });
+          if (v === 'agent' && mine) return onChange({ assignee: { kind: 'agent', agent: mine } });
+          if (v === 'unagent') return onChange({ assignee: null });
           if (v === 'archive') return onArchive();
           if (v === 'estimate' || v === 'due') onOpen(v);
           return undefined;

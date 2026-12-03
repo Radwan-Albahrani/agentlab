@@ -10,9 +10,10 @@ Everything runs in pinned containers; only Docker is needed.
 
 ```
 hub/test.sh check            web types, lint, format, unit tests (vitest), production build (FIX=1 autofixes)
-hub/test.sh build [tag]      build agentlab/hub:<tag> (default: test)
+hub/test.sh build [tag]      build agentlab/hub:<tag> and agentlab/docket:<tag> (default: test)
 hub/test.sh instance start   a throwaway hub on 127.0.0.1:7189 over example data (apps/hub/test/instance.ts), with fake
-                             agents, host and Docket
+                             agents and host, and a real Docket of its own on 7239 (apps/docket/test/instance.ts,
+                             seeded; POST /test/reset puts the seed back)
 hub/test.sh e2e [url] [spec] Playwright click-through, a worker per hub (url: comma-separated; SHOTS=<dir> saves
                              screenshots; extra args go to playwright)
 hub/test.sh browser          build, start 6 throwaway hubs (HUBS=<n>) in a free slot, e2e, stop them: runs side by
@@ -20,8 +21,8 @@ hub/test.sh browser          build, start 6 throwaway hubs (HUBS=<n>) in a free 
 hub/test.sh all              check, then browser
 ```
 
-The browser suite runs `app.spec.ts` and `perf.spec.ts`; `docket.spec.ts` returns with Docket's screens' move to the
-Docket service's API (`/api/docket/*`).
+The browser suite runs `app.spec.ts`, `perf.spec.ts` and `docket.spec.ts`, the last against each hub's own Docket:
+the page is the admin's, and a context with `X-Agentlab-User: sara@example.com` is sara's.
 
 The web app's tooling is native: `bun check` type-checks (TypeScript 7 semantics, every core), `oxlint --type-aware`
 lints (`.oxlintrc.json`: the typescript-eslint strict and stylistic type-checked rules, React and the React Compiler

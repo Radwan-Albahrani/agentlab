@@ -37,56 +37,44 @@ import {
   stepOf,
 } from './docket';
 
+const ME = { email: 'radwan@example.com', agents: ['admin'] };
+const radwan = { kind: 'person' as const, email: ME.email };
+const sam = { kind: 'person' as const, email: 'sam@example.com' };
+
 const card = (over: Partial<DocketCard>): DocketCard => ({
   id: 'c1',
+  board: 'b1',
   number: 1,
   identifier: 'ADM-1',
   title: 'Fix the login',
-  body: '',
   status: 'ready',
   position: 1,
   priority: 0,
   labels: [],
   project: 'app',
   assignee: null,
-  agent: false,
-  persona: '',
+  assigneeName: '',
   estimate: null,
   due: '',
   parent: '',
   children: [0, 0],
   comments: 0,
   blocked: false,
-  author: '',
-  author_owner: true,
-  origin: 'hub',
-  stage: '',
+  creator: radwan,
+  stage: null,
   ask: null,
+  pr: null,
   note: '',
-  risk: '',
-  reasons: [],
-  plan: [],
-  thread: '',
-  thread_link: '',
-  branch: '',
-  pr: '',
-  pr_url: '',
-  verdict: '',
-  rounds: 0,
-  ci: '',
-  live: 0,
-  linear_key: '',
-  linear_url: '',
+  waitsOn: '',
+  linear: { key: '', url: '', synced: '' },
+  archived: false,
   created: 0,
   updated: 0,
   entered: 0,
-  waits_on: '',
-  synced: 'ok',
-  sync_note: '',
   ...over,
 });
 
-const status = (id: string, type: DocketStatus['type'], position = 0, role: DocketStatus['role'] = ''): DocketStatus => ({
+const status = (id: string, type: DocketStatus['type'], position = 0, role: DocketStatus['role'] = null): DocketStatus => ({
   id,
   name: id.charAt(0).toUpperCase() + id.slice(1),
   type,
@@ -94,9 +82,6 @@ const status = (id: string, type: DocketStatus['type'], position = 0, role: Dock
   position,
   role,
   linear: '',
-  means: '',
-  count: 0,
-  limit: null,
 });
 
 const STATUSES = [
@@ -156,65 +141,71 @@ describe('docket', () => {
 
   it('filters by status, priority, label, assignee, agent, who it waits on and words', () => {
     const c = card({
-      agent: true,
       labels: ['Backend'],
       priority: 2,
-      waits_on: 'you',
+      waitsOn: 'you',
       identifier: 'ENG-12',
-      assignee: { id: 'owner', name: 'Radwan' },
+      linear: { key: 'LIN-4', url: '', synced: 'ok' },
+      assignee: { kind: 'agent', agent: 'admin' },
     });
-    expect(matches(c, NO_FILTERS)).toBe(true);
-    expect(matches(c, { ...NO_FILTERS, agent: 'no' })).toBe(false);
-    expect(matches(c, { ...NO_FILTERS, agent: 'yes', label: 'backend', priority: 2, waits: 'you', status: 'ready' })).toBe(true);
-    expect(matches(c, { ...NO_FILTERS, status: 'done' })).toBe(false);
-    expect(matches(c, { ...NO_FILTERS, assignee: 'owner' })).toBe(true);
-    expect(matches(c, { ...NO_FILTERS, assignee: 'none' })).toBe(false);
-    expect(matches(card({}), { ...NO_FILTERS, assignee: 'none' })).toBe(true);
-    expect(matches(c, { ...NO_FILTERS, q: 'eng-12' })).toBe(true);
-    expect(matches(c, { ...NO_FILTERS, q: 'backend' })).toBe(true); // a label matches the search
-    expect(matches(c, { ...NO_FILTERS, q: 'logout' })).toBe(false);
+    const is = (f: Partial<typeof NO_FILTERS>, x = c) => matches(x, { ...NO_FILTERS, ...f }, ME);
+    expect(is({})).toBe(true);
+    expect(is({ agent: 'no' })).toBe(false);
+    expect(is({ agent: 'yes', label: 'backend', priority: 2, waits: 'you', status: 'ready' })).toBe(true);
+    expect(is({ status: 'done' })).toBe(false);
+    expect(is({ assignee: 'agent:admin' })).toBe(true);
+    expect(is({ assignee: 'mine' })).toBe(true); // the viewer's agent is theirs
+    expect(is({ assignee: 'mine' }, card({ assignee: sam }))).toBe(false);
+    expect(is({ assignee: 'none' })).toBe(false);
+    expect(is({ assignee: 'none' }, card({}))).toBe(true);
+    expect(is({ q: 'eng-12' })).toBe(true);
+    expect(is({ q: 'lin-4' })).toBe(true); // its Linear key too
+    expect(is({ q: 'backend' })).toBe(true); // a label matches the search
+    expect(is({ q: 'logout' })).toBe(false);
     expect(filtersOn({ ...NO_FILTERS, label: 'x', waits: 'stuck', q: 'words', priority: 0 })).toBe(3);
   });
 
   it('groups the list by status (open ones always, closed when they hold some), priority, assignee or label', () => {
     const board = [
-      card({ id: 'u', priority: 1, position: 2, labels: ['ui', 'api'], assignee: { id: 'p1', name: 'Sam' } }),
-      card({ id: 'n', priority: 0, position: 1, updated: 9, assignee: { id: 'owner', name: 'Radwan' } }),
+      card({ id: 'u', priority: 1, position: 2, labels: ['ui', 'api'], assignee: sam, assigneeName: 'Sam' }),
+      card({ id: 'n', priority: 0, position: 1, updated: 9, assignee: radwan, assigneeName: 'Radwan' }),
       card({ id: 'y', status: 'working', priority: 3, labels: ['api'] }),
       card({ id: 'd', status: 'done', due: '2026-12-01' }),
     ];
     const shape = (g: ReturnType<typeof groupCards>) => g.map((x) => [x.key, x.cards.map((c) => c.id)]);
-    expect(shape(groupCards(board, 'status', 'manual', STATUSES))).toEqual([
+    expect(shape(groupCards(board, 'status', 'manual', STATUSES, ME))).toEqual([
       ['backlog', []],
       ['ready', ['n', 'u']],
       ['working', ['y']],
       ['review', []],
       ['done', ['d']],
     ]);
-    expect(shape(groupCards(board, 'status', 'priority', STATUSES))[1]).toEqual(['ready', ['u', 'n']]);
-    expect(shape(groupCards(board, 'priority', 'manual', STATUSES))).toEqual([
+    expect(shape(groupCards(board, 'status', 'priority', STATUSES, ME))[1]).toEqual(['ready', ['u', 'n']]);
+    expect(shape(groupCards(board, 'priority', 'manual', STATUSES, ME))).toEqual([
       ['1', ['u']],
       ['3', ['y']],
       ['0', ['n', 'd']],
     ]);
-    expect(groupCards(board, 'assignee', 'manual', STATUSES).map((g) => g.label)).toEqual(['You', 'Sam', 'No assignee']);
-    expect(shape(groupCards(board, 'label', 'manual', STATUSES))).toEqual([
+    expect(groupCards(board, 'assignee', 'manual', STATUSES, ME).map((g) => g.label)).toEqual(['You', 'Sam', 'No assignee']);
+    expect(shape(groupCards(board, 'label', 'manual', STATUSES, ME))).toEqual([
       ['api', ['u', 'y']],
       ['ui', ['u']],
       ['', ['n', 'd']],
     ]);
-    expect(shape(groupCards(board, 'status', 'due', STATUSES)).at(-1)).toEqual(['done', ['d']]);
+    expect(shape(groupCards(board, 'status', 'due', STATUSES, ME)).at(-1)).toEqual(['done', ['d']]);
   });
 
   it('reads a run: its step and its tone', () => {
-    expect(stepOf(card({ stage: '' }))).toBe(-1);
+    const pr = { repo: 'example/app', number: 3, url: '' };
+    expect(stepOf(card({ stage: null }))).toBe(-1);
     expect(stepOf(card({ stage: 'plan_ok' }))).toBe(0);
     expect(stepOf(card({ stage: 'fixing' }))).toBe(3);
     expect(stepOf(card({ stage: 'merged' }))).toBe(5);
-    expect(stepOf(card({ stage: 'failed', pr: 'example/app#3' }))).toBe(3); // stopped where it was
+    expect(stepOf(card({ stage: 'failed', pr }))).toBe(3); // stopped where it was
     expect(stageTone(card({ stage: 'working' }))).toBe('info');
-    expect(stageTone(card({ stage: 'plan_ok', waits_on: 'you' }))).toBe('warn');
-    expect(stageTone(card({ stage: 'failed', waits_on: 'stuck' }))).toBe('bad');
+    expect(stageTone(card({ stage: 'plan_ok', waitsOn: 'you' }))).toBe('warn');
+    expect(stageTone(card({ stage: 'failed', waitsOn: 'stuck' }))).toBe('bad');
+    // Docket's times are milliseconds, the clock's seconds
     expect(ageIn(card({ entered: 0 }), 3 * 86400 + 7200)).toBe('3 d');
   });
 
@@ -231,28 +222,15 @@ describe('docket', () => {
     expect(mentionQuery('@', 1)).toEqual({ start: 0, query: '' });
     expect(mentionQuery('mail a@b', 8)).toBeNull(); // an address, not a mention
     expect(mentionQuery('hey @qa now', 11)).toBeNull();
+    const me = { email: ME.email, name: 'Radwan', handle: 'radwan' };
     const list = mentionables({
-      agent: 'admin',
-      people: [
-        { id: 'owner', name: 'Radwan', handle: 'radwan', me: true },
-        { id: 'p1', name: 'Sam Lee', handle: 'sam', me: false },
-        { id: 'p2', name: 'Maya Quinn', handle: 'maya', me: false },
+      members: [
+        { ...me, role: 'owner' },
+        { email: 'sam@example.com', name: 'Sam Lee', handle: 'sam', role: 'member' },
+        { email: 'maya@example.com', name: 'Maya Quinn', handle: 'maya', role: 'viewer' },
       ],
-      personas: [
-        {
-          id: 'qa',
-          name: 'QA',
-          handle: 'qa',
-          role: 'Tests',
-          prompt: '',
-          model: 'default',
-          tools: [],
-          connectors: [],
-          container: '',
-          color: '#d97706',
-          created: 0,
-        },
-      ],
+      companions: [{ agent: 'admin', handle: 'qa', name: 'QA', tools: [], bot: '' }],
+      me: { ...me, agents: ['admin'] },
     });
     expect(list.map((m) => m.handle)).toEqual(['radwan', 'sam', 'maya', 'qa', 'admin']);
     expect(matchMentions(list, 'q').map((m) => m.handle)).toEqual(['qa', 'maya']); // a handle first, then a name's word
@@ -278,15 +256,15 @@ describe('docket', () => {
   });
 
   it('says each history line as a sentence, and leaves comments and reorders to the timeline', () => {
-    const name = (id: string) => ({ ready: 'Ready', working: 'Working' })[id] ?? id;
     const issue = (id: string) => (id === 'c2' ? 'ADM-2' : id);
     const line = (kind: string, over: Partial<{ by: string; from: string; to: string; detail: string }> = {}) =>
-      historyLine({ at: 0, kind, by: 'owner', from: '', to: '', detail: '', ...over }, name, issue)?.text;
-    expect(line('moved', { from: 'ready', to: 'working' })).toBe('You moved it from Ready to Working');
+      historyLine({ at: 0, kind, by: 'Radwan', from: '', to: '', detail: '', ...over }, issue, 'Radwan')?.text;
+    expect(line('moved', { from: 'Ready', to: 'Working' })).toBe('You moved it from Ready to Working');
+    expect(line('moved', { by: 'Sam', from: 'Ready', to: 'Working' })).toBe('Sam moved it from Ready to Working');
     expect(line('edited', { by: 'linear', detail: 'priority', to: '2' })).toBe('Linear set the priority to High');
     expect(line('edited', { detail: 'body' })).toBe('You changed the description');
-    expect(line('edited', { detail: 'parent', to: 'c2' })).toBe('You put it under ADM-2');
-    expect(line('assigned', { detail: 'QA' })).toBe('You assigned it to the agent as QA');
+    expect(line('edited', { detail: 'parent', to: 'ADM-2' })).toBe('You put it under ADM-2');
+    expect(line('edited', { detail: 'assignee', to: 'admin as QA' })).toBe('You assigned it to admin as QA');
     expect(line('related', { from: 'blocks', to: 'c2' })).toBe('You marked it as blocking ADM-2');
     expect(line('asked_companion', { detail: 'QA' })).toBe('You asked QA');
     expect(line('commented')).toBeUndefined();
@@ -315,10 +293,10 @@ describe('docket', () => {
     expect(columnCards(moved, 'working').map((c) => c.id)).toEqual(['c', 'a', 'b']);
     expect(moved.filter((c) => c.priority === 1).map((c) => c.id)).toEqual(['a', 'b']);
     expect(moved.find((c) => c.id === 'c')?.updated).toBe(0);
-    const relabelled = bulkShown(cards, ['a', 'b'], { add_labels: ['Docs', 'UX'], remove_labels: ['bug'] }, 50);
+    const relabelled = bulkShown(cards, ['a', 'b'], { addLabels: ['Docs', 'UX'], removeLabels: ['bug'] }, 50);
     expect(relabelled.map((c) => c.labels)).toEqual([['ux', 'Docs'], ['ux', 'Docs'], []]);
-    const agent = bulkShown(cards, ['c'], { agent: true, persona: 'p-qa' }, 50).find((c) => c.id === 'c');
-    expect([agent?.agent, agent?.persona]).toEqual([true, 'p-qa']);
+    const qa = { kind: 'agent' as const, agent: 'admin', companion: 'qa' };
+    expect(bulkShown(cards, ['c'], { assignee: qa }, 50).find((c) => c.id === 'c')?.assignee).toEqual(qa);
     expect(bulkShown(cards, ['a'], { archive: true }, 50).map((c) => c.id)).toEqual(['b', 'c']);
   });
 
@@ -326,8 +304,8 @@ describe('docket', () => {
     const cards = [card({ labels: ['Bug', 'ux'] }), card({ labels: ['UX', 'docs'] })];
     expect(sharedLabels(cards)).toEqual(['ux']);
     expect(sharedLabels([])).toEqual([]);
-    expect(labelChange(['ux'], ['ux', 'Bug'])).toEqual({ add_labels: ['Bug'], remove_labels: [] });
-    expect(labelChange(['ux', 'Bug'], ['Bug'])).toEqual({ add_labels: [], remove_labels: ['ux'] });
+    expect(labelChange(['ux'], ['ux', 'Bug'])).toEqual({ addLabels: ['Bug'], removeLabels: [] });
+    expect(labelChange(['ux', 'Bug'], ['Bug'])).toEqual({ addLabels: [], removeLabels: ['ux'] });
   });
 
   it('keeps a view’s filters: only those on are saved, and an older view’s label list still reads', () => {
@@ -337,7 +315,7 @@ describe('docket', () => {
     expect(viewFilters({ labels: ['Bug'] }).label).toBe('Bug');
     expect(viewFilters({ priority: 9, agent: 'maybe' })).toEqual(NO_FILTERS);
     expect(viewFilters(undefined)).toEqual(NO_FILTERS);
-    expect(sameFilters(MINE, { ...NO_FILTERS, assignee: 'owner' })).toBe(true);
+    expect(sameFilters(MINE, { ...NO_FILTERS, assignee: 'mine' })).toBe(true);
     expect(sameFilters(MINE, NO_FILTERS)).toBe(false);
   });
 });

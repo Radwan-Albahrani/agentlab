@@ -1,11 +1,12 @@
 import * as stylex from '@stylexjs/stylex';
-import type { Docket, DocketCard, DocketStatus } from '../../api/types';
+import type { DocketBoard, DocketCard, DocketStatus } from '../../api/types';
 import {
   ageIn,
   assigneeName,
   dueState,
   isRunning,
   PRIORITY_LABEL,
+  sec,
   stageLabel,
   stageTone,
   WAITS_LABEL,
@@ -254,7 +255,7 @@ export const SpokenOnly = ({ children }: { children: string }) => <span {...styl
 
 /** Who the card waits on, as an icon and a word (never colour alone); nothing when it waits on no one. */
 export function Waits({ card }: { card: DocketCard }) {
-  const w = card.waits_on;
+  const w = card.waitsOn;
   if (!w) return null;
   const icon = w === 'you' ? 'alert' : w === 'stuck' ? 'x' : 'clock';
   return (
@@ -265,56 +266,70 @@ export function Waits({ card }: { card: DocketCard }) {
   );
 }
 
-/** Where its run stands: "Planning · 2 min ago", or nothing before a run. */
+/** Where its run stands: "Planning · 2 min", or nothing before a run. */
 export function RunLine({ card, now }: { card: DocketCard; now: number }) {
   if (!card.stage) return null;
   const tone = stageTone(card);
   return (
     <span {...stylex.props(styles.status, styles[tone])}>
-      {isRunning(card) && card.waits_on !== 'you' ? <Icon name="bot" size={13} /> : null}
+      {isRunning(card) && card.waitsOn !== 'you' ? <Icon name="bot" size={13} /> : null}
       <span {...stylex.props(styles.statusText)}>
         {stageLabel(card.stage)}
-        {card.live > 0 && isRunning(card) ? ` · ${ago(card.live, now)}` : ''}
+        {isRunning(card) ? ` · ${ago(sec(card.updated), now)}` : ''}
       </span>
     </span>
   );
 }
 
-const VERDICT = { approve: 'approved', changes: 'changes asked', '': '' } as const;
-const CI = { passing: 'CI passing', failing: 'CI failing', running: 'CI running', '': '' } as const;
-
-/** The pull request: its number, the review's verdict and CI, each in the colour of what it means. */
+/** The pull request's number, its repository in the hint. */
 export function PrLine({ card }: { card: DocketCard }) {
   if (!card.pr) return null;
-  const number = card.pr.slice(card.pr.indexOf('#'));
   return (
-    <span {...stylex.props(styles.status, styles.idle, styles.statusWraps)}>
+    <span {...stylex.props(styles.status, styles.idle, styles.statusWraps)} title={card.pr.repo}>
       <Icon name="pr" size={13} />
-      <span>{number}</span>
-      {card.verdict && (
-        <span {...stylex.props(card.verdict === 'approve' ? styles.ok : styles.warn)}>{VERDICT[card.verdict]}</span>
-      )}
-      {card.ci && (
-        <span {...stylex.props(card.ci === 'passing' ? styles.ok : card.ci === 'failing' ? styles.bad : styles.info)}>
-          · {CI[card.ci]}
-        </span>
-      )}
+      <span>#{card.pr.number}</span>
     </span>
   );
 }
 
-/** The agent's mark, which is also its switch: its badge (in the companion's colour when it works as one) and name
- * when the card is assigned to it, a faint offer to assign when not. */
-export function AgentToggle({ d, card, onToggle }: { d: Docket; card: DocketCard; onToggle: () => unknown }) {
-  const persona = d.personas.find((p) => p.id === card.persona);
+/** A call about the issue that waits on another try, or ran out of them, with its reason. */
+export function JobLine({ d, card }: { d: Pick<DocketBoard, 'jobs'>; card: DocketCard }) {
+  const job = d.jobs.find((j) => j.issue === card.id)?.job;
+  if (!job) return null;
+  const failed = job.state === 'failed';
+  return (
+    <span {...stylex.props(styles.status, failed ? styles.bad : styles.warn)} title={job.failedReason ?? undefined}>
+      <Icon name={failed ? 'alert' : 'refresh'} size={13} />
+      <span {...stylex.props(styles.statusText)}>
+        {failed ? `${job.title} failed` : `Retrying ${job.title.toLowerCase()} · try ${job.attempt + 1} of ${job.attempts}`}
+        {failed && job.failedReason ? `: ${job.failedReason}` : ''}
+      </span>
+    </span>
+  );
+}
+
+/** The agent's mark, which is also its switch: its badge and name (the companion's when it works as one) when the
+ * card is assigned to an agent, a faint offer to give it to the viewer's agent when not. */
+export function AgentToggle({ card, onToggle }: { card: DocketCard; onToggle?: () => unknown }) {
+  const a = card.assignee;
+  const on = a?.kind === 'agent';
+  const name = on ? card.assigneeName || a.agent : '';
+  if (!on && !onToggle) return null;
+  if (!onToggle)
+    return (
+      <span {...stylex.props(styles.agent, styles.agentOn)}>
+        <Badge name={name} size="xxs" />
+        {name}
+      </span>
+    );
   return (
     <Pressable
-      look={[styles.agent, card.agent ? styles.agentOn : styles.agentOff]}
+      look={[styles.agent, on ? styles.agentOn : styles.agentOff]}
       onClick={onToggle}
-      label={card.agent ? `Assigned to the agent: take “${card.title}” off it` : `Assign “${card.title}” to the agent`}
+      label={on ? `Assigned to ${name}: take “${card.title}” off it` : `Assign “${card.title}” to your agent`}
     >
-      {card.agent ? <Badge name={persona?.name ?? d.agent} size="xxs" color={persona?.color} /> : <Icon name="bot" size={14} />}
-      {card.agent ? (persona?.name ?? 'Agent') : null}
+      {on ? <Badge name={name} size="xxs" /> : <Icon name="bot" size={14} />}
+      {on ? name : null}
     </Pressable>
   );
 }
@@ -322,18 +337,19 @@ export function AgentToggle({ d, card, onToggle }: { d: Docket; card: DocketCard
 /** Its Linear sync when not settled: "syncing" or "not synced" (`short`: the icon alone, the word for a screen
  * reader, where the card's top row has no room). */
 function SyncMark({ card, short }: { card: DocketCard; short?: boolean }) {
-  if (card.synced === 'ok') return null;
-  const pending = card.synced === 'pending';
+  const synced = card.linear.synced;
+  if (synced === 'ok' || synced === '') return null;
+  const pending = synced === 'pending';
   const word = pending ? 'syncing' : 'not synced';
   return (
-    <span {...stylex.props(styles.status, pending ? styles.idle : styles.bad)} title={card.sync_note || word}>
+    <span {...stylex.props(styles.status, pending ? styles.idle : styles.bad)} title={word}>
       <Icon name={pending ? 'refresh' : 'alert'} size={12} />
       {short ? <SpokenOnly>{word}</SpokenOnly> : word}
     </span>
   );
 }
 
-/** The due date as a small chip: red once it has passed, amber when it is close. */
+/** The due date as a small chip: red once it has passed, amber when it is close. `now` in seconds. */
 export function DueChip({ due, now }: { due: string; now: number }) {
   if (!due) return null;
   const state = dueState(due, ymd(new Date(now * 1000)));
@@ -378,7 +394,7 @@ function Counts({ card, now }: { card: DocketCard; now: number }) {
 
 export interface CardHandlers {
   onOpen: (id: string) => void;
-  onAssign: (card: DocketCard) => unknown;
+  onAssign?: (card: DocketCard) => unknown; // gives it to the viewer's agent, or takes it off an agent
   onSelect?: (id: string, shift: boolean) => void;
 }
 
@@ -404,15 +420,16 @@ function PickBox({ card, selected, showPick, onSelect }: { card: DocketCard } & 
   );
 }
 
-const colorOf = (d: Docket, name: string) => d.labels.find((l) => l.name.toLowerCase() === name.toLowerCase())?.color ?? '';
+const colorOf = (d: DocketBoard, name: string) => d.labels.find((l) => l.name.toLowerCase() === name.toLowerCase())?.color ?? '';
 
-function Assignee({ d, card }: { d: Docket; card: DocketCard }) {
+/** The person it is assigned to, as a face (an agent shows as its own mark). */
+function Assignee({ d, card }: { d: DocketBoard; card: DocketCard }) {
   const a = card.assignee;
-  if (!a) return null;
-  const name = assigneeName(a);
+  if (a?.kind !== 'person') return null;
+  const name = assigneeName(a, card.assigneeName, d.me);
   return (
     <span title={name}>
-      <Avatar name={d.people.find((p) => p.id === a.id)?.name ?? (a.name || name)} size={20} />
+      <Avatar name={card.assigneeName || a.email} size={20} />
       <SpokenOnly>{`Assigned to ${name}`}</SpokenOnly>
     </span>
   );
@@ -430,16 +447,17 @@ export function CardFace({
   onSelect,
   selected,
   showPick,
-}: { d: Docket; card: DocketCard; now: number } & CardHandlers & Picking) {
-  const running = isRunning(card) && card.waits_on === '';
-  const pipeline = !!(card.waits_on || card.stage || card.pr);
+}: { d: DocketBoard; card: DocketCard; now: number } & CardHandlers & Picking) {
+  const running = isRunning(card) && card.waitsOn === '';
+  const job = d.jobs.some((j) => j.issue === card.id);
+  const pipeline = !!(card.waitsOn || card.stage || card.pr || job);
   return (
     <div
       {...stylex.props(
         stylex.defaultMarker(),
         styles.card,
-        card.waits_on === 'you' && styles.cardYou,
-        card.waits_on === 'stuck' && styles.cardStuck,
+        card.waitsOn === 'you' && styles.cardYou,
+        card.waitsOn === 'stuck' && styles.cardStuck,
         selected === true && styles.cardPicked,
       )}
     >
@@ -450,7 +468,7 @@ export function CardFace({
         <span {...stylex.props(styles.grow)} />
         <span {...stylex.props(styles.above)}>
           <Assignee d={d} card={card} />
-          <AgentToggle d={d} card={card} onToggle={() => onAssign(card)} />
+          <AgentToggle card={card} onToggle={onAssign && (() => onAssign(card))} />
         </span>
       </div>
       <Pressable
@@ -475,8 +493,9 @@ export function CardFace({
       {pipeline && (
         <div {...stylex.props(styles.foot)}>
           <Waits card={card} />
-          {card.waits_on !== 'you' && card.waits_on !== 'stuck' && <RunLine card={card} now={now} />}
+          {card.waitsOn !== 'you' && card.waitsOn !== 'stuck' && <RunLine card={card} now={now} />}
           {card.pr && <PrLine card={card} />}
+          <JobLine d={d} card={card} />
         </div>
       )}
       {running && <LiveLine />}
@@ -496,10 +515,11 @@ export function CardRow({
   onSelect,
   selected,
   showPick,
-}: { d: Docket; card: DocketCard; status: DocketStatus | undefined; now: number } & CardHandlers & Picking) {
-  const running = isRunning(card) && card.waits_on === '';
-  const persona = d.personas.find((p) => p.id === card.persona);
-  const urgent = card.waits_on === 'you' || card.waits_on === 'stuck';
+}: { d: DocketBoard; card: DocketCard; status: DocketStatus | undefined; now: number } & CardHandlers & Picking) {
+  const running = isRunning(card) && card.waitsOn === '';
+  const agent = card.assignee?.kind === 'agent' ? card.assigneeName || card.assignee.agent : '';
+  const urgent = card.waitsOn === 'you' || card.waitsOn === 'stuck';
+  const failed = d.jobs.some((j) => j.issue === card.id && j.job.state === 'failed');
   return (
     <div {...stylex.props(stylex.defaultMarker(), styles.row, showPick === true && styles.rowPicking)}>
       <span {...stylex.props(styles.rowPick, showPick === true && styles.rowPickShown)}>
@@ -529,9 +549,15 @@ export function CardRow({
       </span>
       <span {...stylex.props(styles.rowMeta)}>
         {urgent && (
-          <span {...stylex.props(styles.rowPhoneOnly, styles[card.waits_on as 'you' | 'stuck'])}>
-            <Icon name={card.waits_on === 'you' ? 'alert' : 'x'} size={15} />
-            <SpokenOnly>{WAITS_LABEL[card.waits_on as 'you' | 'stuck']}</SpokenOnly>
+          <span {...stylex.props(styles.rowPhoneOnly, styles[card.waitsOn as 'you' | 'stuck'])}>
+            <Icon name={card.waitsOn === 'you' ? 'alert' : 'x'} size={15} />
+            <SpokenOnly>{WAITS_LABEL[card.waitsOn as 'you' | 'stuck']}</SpokenOnly>
+          </span>
+        )}
+        {failed && !urgent && (
+          <span {...stylex.props(styles.rowPhoneOnly, styles.bad)}>
+            <Icon name="alert" size={15} />
+            <SpokenOnly>A call failed</SpokenOnly>
           </span>
         )}
         {card.priority > 0 && (
@@ -543,6 +569,7 @@ export function CardRow({
           <Waits card={card} />
           {!urgent && <RunLine card={card} now={now} />}
           {card.pr && <PrLine card={card} />}
+          <JobLine d={d} card={card} />
           <SyncMark card={card} />
           <Counts card={card} now={now} />
           <span title="In this status">{ageIn(card, now)}</span>
@@ -550,12 +577,12 @@ export function CardRow({
         <span {...stylex.props(styles.above)}>
           <Assignee d={d} card={card} />
           <span {...stylex.props(styles.rowDeskOnly)}>
-            <AgentToggle d={d} card={card} onToggle={() => onAssign(card)} />
+            <AgentToggle card={card} onToggle={onAssign && (() => onAssign(card))} />
           </span>
-          {card.agent && (
+          {agent && (
             <span {...stylex.props(styles.rowPhoneOnly)}>
-              <Badge name={persona?.name ?? d.agent} size="xxs" color={persona?.color} />
-              <SpokenOnly>{persona ? `Assigned to the agent as ${persona.name}` : 'Assigned to the agent'}</SpokenOnly>
+              <Badge name={agent} size="xxs" />
+              <SpokenOnly>{`Assigned to ${agent}`}</SpokenOnly>
             </span>
           )}
         </span>
@@ -565,24 +592,36 @@ export function CardRow({
   );
 }
 
-/** What a long press (or right-click) on a card offers: moving it without a drag, and its quick actions. */
+/** What a long press (or right-click) on a card offers: moving it without a drag, and its quick actions (a viewer
+ * only opens it). */
 export function cardMenu(
   card: DocketCard,
   statuses: DocketStatus[],
-  act: { open: () => void; move: (status: string) => void; assign: () => void; select?: () => void; selected?: boolean },
+  act: { open: () => void; move?: (status: string) => void; assign?: () => void; select?: () => void; selected?: boolean },
 ): MenuEntry[] {
+  const { move, assign } = act;
   return [
     { label: 'Open', icon: 'arrow', onSelect: act.open },
     ...(act.select ? [{ label: act.selected ? 'Deselect' : 'Select', icon: 'multiple', onSelect: act.select }] : []),
-    ...statuses
-      .filter((s) => s.id !== card.status)
-      .map((s) => ({
-        label: `Move to ${s.name}`,
-        icon: 'next',
-        onSelect: () => {
-          act.move(s.id);
-        },
-      })),
-    { label: card.agent ? 'Take off the agent' : 'Assign to the agent', icon: 'bot', onSelect: act.assign },
+    ...(move
+      ? statuses
+          .filter((s) => s.id !== card.status)
+          .map((s) => ({
+            label: `Move to ${s.name}`,
+            icon: 'next',
+            onSelect: () => {
+              move(s.id);
+            },
+          }))
+      : []),
+    ...(assign
+      ? [
+          {
+            label: card.assignee?.kind === 'agent' ? 'Take off the agent' : 'Assign to your agent',
+            icon: 'bot',
+            onSelect: assign,
+          },
+        ]
+      : []),
   ];
 }

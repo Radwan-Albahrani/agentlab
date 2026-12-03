@@ -1,23 +1,25 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import type { DocketView } from '../../api/types';
-import type { DocketAct } from '../../api/docket';
 import { ALL_ISSUES, MY_ISSUES } from '../../lib/docket';
-import { space } from '../../theme/tokens.stylex';
+import { colors, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
+import { Switch } from '../../ui/controls';
 import { Dialog, DialogActions } from '../../ui/Dialog';
 import { TextInput } from '../../ui/inputs';
 import { MoreMenu, PickMenu } from '../../ui/Menu';
 
 const styles = stylex.create({
   form: { display: 'grid', gap: space.lg },
+  option: { display: 'inline-flex', alignItems: 'center', gap: space.xs, fontSize: text.sm, color: colors.muted },
 });
 
-/** The views to pick: all issues, My issues, then the owner's saved ones (kept on the agent, so every device has them). */
+/** The views to pick: all issues, My issues, then the saved ones the viewer sees (theirs, and the board's shared
+ * ones), kept on the board so every device has them. */
 export const viewList = (saved: DocketView[]) => [
   { id: ALL_ISSUES, name: 'All issues' },
   { id: MY_ISSUES, name: 'My issues' },
-  ...saved.map((v) => ({ id: v.id, name: v.name })),
+  ...saved.map((v) => ({ id: v.id, name: v.shared ? `${v.name} (shared)` : v.name })),
 ];
 
 /** The view picker, and for a saved view a menu to update or remove it. */
@@ -25,14 +27,14 @@ export function ViewMenu({
   saved,
   value,
   changed,
-  act,
+  onRemove,
   onPick,
   onUpdate,
 }: {
   saved: DocketView[];
   value: string;
   changed: boolean; // the filters differ from the view's own
-  act: DocketAct;
+  onRemove: (id: string) => unknown;
   onPick: (id: string) => void;
   onUpdate: () => unknown;
 }) {
@@ -57,9 +59,7 @@ export function ViewMenu({
               label: 'Remove the view',
               icon: 'trash',
               danger: true,
-              onSelect: async () => {
-                if (await act({ op: 'view_delete', view: own.id })) onPick(ALL_ISSUES);
-              },
+              onSelect: () => onRemove(own.id),
             },
           ]}
         />
@@ -68,12 +68,23 @@ export function ViewMenu({
   );
 }
 
-/** Names the filters, grouping and layout shown now as a view. */
-export function SaveView({ open, onClose, onSave }: { open: boolean; onClose: () => void; onSave: (name: string) => unknown }) {
+/** Names the filters, grouping and layout shown now as a view; on a team board a member can share it with the board. */
+export function SaveView({
+  open,
+  canShare,
+  onClose,
+  onSave,
+}: {
+  open: boolean;
+  canShare: boolean;
+  onClose: () => void;
+  onSave: (name: string, shared: boolean) => unknown;
+}) {
   const [name, setName] = useState('');
+  const [shared, setShared] = useState(false);
   const save = async () => {
     if (!name.trim()) return;
-    await onSave(name.trim());
+    await onSave(name.trim(), canShare && shared);
     setName('');
   };
   return (
@@ -85,6 +96,18 @@ export function SaveView({ open, onClose, onSave }: { open: boolean; onClose: ()
     >
       <div {...stylex.props(styles.form)}>
         <TextInput value={name} onChange={setName} label="View name" placeholder="Urgent bugs" onEnter={save} />
+        {canShare && (
+          <span {...stylex.props(styles.option)}>
+            <Switch
+              on={shared}
+              label="Share with the board"
+              onToggle={() => {
+                setShared((s) => !s);
+              }}
+            />
+            Share with the board
+          </span>
+        )}
         <DialogActions>
           <Button label="Cancel" variant="quiet" onClick={onClose} />
           <Button label="Save view" variant="primary" disabled={!name.trim()} onClick={save} />

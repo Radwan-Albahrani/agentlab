@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useRef, useState, type KeyboardEvent } from 'react';
-import type { DocketAct } from '../../api/docket';
-import type { Docket, DocketCard, DocketPriority } from '../../api/types';
+import { useDocketAct, useDocketBoard } from '../../api/docket';
+import type { DocketActor, DocketBoard, DocketBoards, DocketCard, DocketPriority } from '../../api/types';
 import { isClosedType } from '../../lib/docket';
 import { useFeedback } from '../../lib/feedback';
 import { useWide } from '../../lib/useMedia';
@@ -23,7 +23,6 @@ import {
   LabelPicker,
   PriorityPicker,
   StatusPicker,
-  type Assignment,
 } from './pickers';
 
 const styles = stylex.create({
@@ -68,64 +67,78 @@ export interface IssuePreset {
   labels?: string[];
 }
 
-/** A new issue as Linear's app writes one: the whole screen on a phone, a dialog on a desktop (`FullSheet`). */
-export function CreateIssue({
-  d,
-  open,
-  preset,
-  act,
-  onClose,
-  onCreated,
-}: {
-  d: Docket;
+/** A new issue as Linear's app writes one: the whole screen on a phone, a dialog on a desktop (`FullSheet`). Its
+ * board pill puts it on any board the viewer can add to (a team's or their private one), or makes a new board. */
+export function CreateIssue(p: {
+  d: DocketBoard; // the board it opens on
+  all: DocketBoards;
   open: boolean;
   preset: IssuePreset;
-  act: DocketAct;
   onClose: () => void;
-  onCreated?: (card: DocketCard, message: string, more: boolean) => void;
+  onCreated?: (card: DocketCard, more: boolean) => void;
+  onNewBoard?: (kind: 'team' | 'private') => void;
 }) {
   // a new form each time it opens, from its preset
   const [round, setRound] = useState(0);
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) setRound((n) => n + 1);
+  const [wasOpen, setWasOpen] = useState(p.open);
+  if (p.open !== wasOpen) {
+    setWasOpen(p.open);
+    if (p.open) setRound((n) => n + 1);
   }
-  return <Form key={round} d={d} open={open} preset={preset} act={act} onClose={onClose} onCreated={onCreated} />;
+  return <Form key={round} {...p} />;
 }
 
+const firstOpen = (d: DocketBoard) =>
+  (d.statuses.find((s) => s.role === 'backlog') ?? d.statuses.find((s) => !isClosedType(s.type)))?.id ?? '';
+const linearOn = (d: DocketBoard) => d.board.linear.state !== 'off' && !!d.board.linear.team;
+
 function Form({
-  d,
+  d: here,
+  all,
   open,
   preset,
-  act,
   onClose,
   onCreated,
+  onNewBoard,
 }: {
-  d: Docket;
+  d: DocketBoard;
+  all: DocketBoards;
   open: boolean;
   preset: IssuePreset;
-  act: DocketAct;
   onClose: () => void;
-  onCreated?: (card: DocketCard, message: string, more: boolean) => void;
+  onCreated?: (card: DocketCard, more: boolean) => void;
+  onNewBoard?: (kind: 'team' | 'private') => void;
 }) {
   const wide = useWide();
   const { confirm } = useFeedback();
-  const firstOpen = d.statuses.find((s) => s.role === 'backlog') ?? d.statuses.find((s) => !isClosedType(s.type));
+  const [boardKey, setBoardKey] = useState(here.board.key);
+  const other = useDocketBoard(boardKey === here.board.key ? '' : boardKey);
+  // the board picked, once it has loaded (the one it opened on until then)
+  const d = boardKey === here.board.key ? here : (other.data ?? here);
+  const act = useDocketAct(d.board.key);
   const [title, setTitle] = useState(preset.title ?? '');
   const [body, setBody] = useState('');
-  const [status, setStatus] = useState(preset.status ?? firstOpen?.id ?? '');
+  const [status, setStatus] = useState(preset.status ?? firstOpen(here));
   const [priority, setPriority] = useState<DocketPriority>(preset.priority ?? 0);
-  const [who, setWho] = useState<Assignment>({ assignee: null, agent: false, persona: '' });
+  const [assignee, setAssignee] = useState<DocketActor | null>(null);
   const [labels, setLabels] = useState<string[]>(preset.labels ?? []);
   const [estimate, setEstimate] = useState<number | null>(null);
   const [due, setDue] = useState('');
   const [parent, setParent] = useState(preset.parent ?? '');
-  const [linear, setLinear] = useState(!!d.settings.linear_team);
+  const [linear, setLinear] = useState(linearOn(here));
   const [more, setMore] = useState(false);
-  // one board today (the agent's); the pill is its picker, for team and private boards to come
-  const [board, setBoard] = useState(d.agent);
   const [busy, setBusy] = useState(false);
+  // another board has its own statuses, people and issues: what was picked from this one goes
+  const [shownBoard, setShownBoard] = useState(d.board.id);
+  if (d.board.id !== shownBoard) {
+    setShownBoard(d.board.id);
+    setStatus(firstOpen(d));
+    setAssignee(null);
+    setEstimate(null);
+    setParent('');
+    setLinear(linearOn(d));
+  }
+  const switching = boardKey !== d.board.key;
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<EditorHandle>(null);
   const typed = !!(title.trim() || body.trim());
@@ -134,29 +147,28 @@ function Form({
     onClose();
   };
   const create = async () => {
-    if (!title.trim() || busy) return;
+    if (!title.trim() || busy || switching) return;
     setBusy(true);
     const reply = await act(
+      'create-issue',
       {
-        op: 'create',
+        board: d.board.id,
         title: title.trim(),
         body,
         status,
         priority,
         labels,
-        ...(who.assignee ? { assignee: who.assignee } : {}),
-        agent: who.agent,
-        persona: who.persona,
+        assignee,
         estimate,
         due,
         parent,
-        linear: !!d.settings.linear_team && linear,
+        linear: linearOn(d) && linear,
       },
       { quiet: true },
     );
     setBusy(false);
     if (!reply) return;
-    if (reply.card) onCreated?.(reply.card, reply.message, more);
+    if (reply.issue) onCreated?.(reply.issue, more);
     if (more) {
       setTitle('');
       setBody('');
@@ -175,9 +187,29 @@ function Form({
       onClose={close}
       label="New issue"
       initialFocus="textarea"
-      center={<BoardPicker boards={[{ id: d.agent, name: d.agent }]} value={board} onChange={setBoard} />}
+      center={
+        <BoardPicker
+          boards={all.boards}
+          value={boardKey}
+          onChange={setBoardKey}
+          onNew={
+            onNewBoard &&
+            (() => {
+              onNewBoard('team');
+            })
+          }
+        />
+      }
       action={
-        <Button label="Create issue" icon="up" iconOnly variant="primary" busy={busy} disabled={!title.trim()} onClick={create} />
+        <Button
+          label="Create issue"
+          icon="up"
+          iconOnly
+          variant="primary"
+          busy={busy || switching}
+          disabled={!title.trim()}
+          onClick={create}
+        />
       }
     >
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions */}
@@ -216,21 +248,13 @@ function Form({
       <Dock label="Properties and formatting">
         <ChipRow label="Properties" wrap={wide}>
           <StatusPicker d={d} value={status} onChange={setStatus} />
-          <AssigneePicker
-            d={d}
-            value={who}
-            onChange={(pick) => {
-              setWho((w) =>
-                pick.kind === 'person' ? { ...w, assignee: pick.person } : { ...w, agent: pick.on, persona: pick.persona },
-              );
-            }}
-          />
+          <AssigneePicker d={d} value={assignee} onChange={setAssignee} />
           <PriorityPicker value={priority} onChange={setPriority} />
           <EstimatePicker d={d} value={estimate} onChange={setEstimate} />
           <LabelPicker d={d} value={labels} onChange={setLabels} />
           <DuePicker value={due} onChange={setDue} />
           <IssuePicker d={d} label="Parent issue" value={parent} onChange={setParent} none="No parent" />
-          {d.settings.linear_team && (
+          {linearOn(d) && (
             <ToggleChip on={linear} onToggle={setLinear}>
               <Brand name="linear" />
               Also in Linear

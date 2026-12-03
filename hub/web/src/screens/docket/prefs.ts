@@ -19,6 +19,12 @@ function write(key: string, value: string) {
   }
 }
 
+/** The last board opened (its key), '' before one was. */
+export const lastBoard = () => read('board') ?? '';
+export const keepBoard = (key: string) => {
+  write('board', key);
+};
+
 /** A remembered choice among `options`, `fallback` until one is made. */
 export function usePref<V extends string>(key: string, options: readonly V[], fallback: V): [V, (v: V) => void] {
   const [value, setValue] = useState<V | null>(() => {
