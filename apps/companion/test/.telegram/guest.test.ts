@@ -4,6 +4,7 @@
 // private chat; "to": "private" moves a conversation into a new thread in the asker's own chat with the bot.
 import { OWNER, agent, agentSends, api, feed, fresh, say, setFeatures, setSettings, snapshot } from './harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ import * as ledger from '../../src/ledger.ts';
 import * as machine from '../../src/machine.ts';
 import * as outbox from '../../src/outbox.ts';
 import type { Json, Task } from '../../src/shapes.ts';
-import { state } from '../../src/state.ts';
+import { keyOf, state, taskIn } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
 import { tg } from './harness.ts';
@@ -410,6 +411,7 @@ test('an approval card asked before a move to private still decides after it', a
   const oldKey = `${task.channel}:${task.thread_ts}`;
   await agentSends(task, [{ type: 'message', to: 'private', text: "Let's continue here." }]);
   expect(`${task.channel}:${task.thread_ts}`).not.toBe(oldKey);
+  expect(state.tasks[oldKey]).toBe(task); // the key stays, so every card and job that names it still finds the task
   await feed(
     callback(`errand_approve|${oldKey}`, {
       mid: Number(it?.card?.ts),
@@ -430,8 +432,9 @@ test('a mention moves to a new private thread when the agent asks', async () => 
   expect(task.thread).toBe(tid); // the same T3 chat, now in the asker's private chat
   expect(task.channel).toBe(OWNER);
   expect(Object.values(state.tasks)).toEqual([task]);
-  expect(state.tasks[`${guestCh}:${guestTs}`]).toBeUndefined();
-  expect(state.tasks[`${OWNER}:${task.thread_ts}`]).toBe(task);
+  expect(state.tasks[`${guestCh}:${guestTs}`]).toBe(task); // keeps its key
+  expect(state.tasks[`${OWNER}:${task.thread_ts}`]).toBeUndefined();
+  expect(taskIn(OWNER, task.thread_ts)).toBe(task); // and is found by its new thread
   expect(api.of('createForumTopic')).toHaveLength(1);
   expect(JSON.stringify(toOwner().map(([, p]) => p))).toContain('details');
   expect(lastMd(m)).toContain('continued in private');
@@ -457,7 +460,7 @@ test('moving to private carries the files and records the move', async () => {
   expect(api.of('sendDocument').filter((p) => String(p['chat_id']) === OWNER && p['message_thread_id'])).toHaveLength(
     1,
   );
-  expect(state.tasks[key]).toBeUndefined();
+  expect(state.tasks[key]).toBe(task);
 });
 
 test('"private" is refused outside a guest mention', async () => {
@@ -504,6 +507,73 @@ test('a message to the owner from a guest mention goes to a new thread in their 
   expect(api.of('createForumTopic').filter((p) => String(p['chat_id']) === OWNER)).toHaveLength(2);
 });
 
+test('a login card asked before a move to private still sends the password after it', async () => {
+  agent();
+  setSettings({ access: ['3003'] });
+  await feed(guestMessage('@companion_bot make me a login', { frm: HUDA }));
+  const task = Object.values(state.tasks)[0] as Task;
+  const oldKey = keyOf(task);
+  const secret = randomBytes(6).toString('hex');
+  await agentSends(task, [{ type: 'credential', service: 'ExampleApp', username: 'huda', password: secret }]);
+  const it = task.items?.at(-1);
+  expect(it?.state).toBe('awaiting_owner');
+  await agentSends(task, [{ type: 'message', to: 'private', text: "Let's continue here." }]);
+  expect(task.channel).not.toBe(oldKey.split(':')[0]);
+  await feed(
+    callback(`cred_send|${oldKey}`, { mid: Number(it?.card?.ts), chat: priv(), frm: user(Number(OWNER), 'Owner') }),
+  );
+  expect(it?.state).toBe('sent');
+  expect(JSON.stringify(api.calls)).toContain(secret);
+});
+
+test('after a move a reply in the old group thread starts a fresh task, and an old card still decides the moved one', async () => {
+  const t3log = agent();
+  setSettings({ access: ['3003'] });
+  const m = await guest('@companion_bot drop the staging table', { frm: HUDA });
+  const task = onlyTask();
+  await agentSends(task, [{ type: 'approval', action: 'Drop the staging table', details: 'x' }]);
+  const it = task.items?.at(-1);
+  const oldKey = keyOf(task);
+  await agentSends(task, [{ type: 'message', to: 'private', text: "Let's continue here." }]);
+  const again = await guest('@companion_bot another thing', { frm: HUDA, replyTo: m });
+  const others = Object.values(state.tasks).filter((t) => t !== task);
+  expect(others).toHaveLength(1);
+  const next = others[0] as Task;
+  expect(keyOf(next)).not.toBe(oldKey);
+  expect(next.channel).not.toBe(task.channel);
+  expect(tg.isGuest(next.channel)).toBe(true);
+  expect(next.thread).not.toBe(task.thread);
+  expect(t3log.started).toHaveLength(2);
+  expect(state.tasks[oldKey]).toBe(task);
+  await finish(next, 'completed', 'The other answer.');
+  expect(lastMd(again)).toContain('The other answer.');
+  await feed(
+    callback(`errand_approve|${oldKey}`, {
+      mid: Number(it?.card?.ts),
+      chat: priv(),
+      frm: user(Number(OWNER), 'Owner'),
+    }),
+  );
+  expect(it?.state).not.toBe('awaiting_owner');
+  expect(keyOf(next) in state.tasks).toBe(true);
+});
+
+test('a message the asker writes in the new private thread follows up the moved task', async () => {
+  const t3log = agent();
+  await guest('@companion_bot send me the details in private');
+  const task = onlyTask();
+  await agentSends(task, [{ type: 'message', to: 'private', text: 'Here.' }]);
+  t3log.sent.length = 0;
+  await say('and also this', {
+    chat: priv(),
+    message_thread_id: Number(task.thread_ts),
+    is_topic_message: true,
+  });
+  expect(Object.values(state.tasks)).toEqual([task]);
+  expect(t3log.sent.map(([tid]) => tid)).toEqual([task.thread]);
+  expect(t3log.sent[0]?.[1]).toContain('and also this');
+});
+
 // --- continue in private on a real queue -----------------------------------------------------------------------------
 // The batch's other items were queued under the key the task had before the move.
 
@@ -536,8 +606,32 @@ describe.skipIf(!SOCKET)('on a real queue', () => {
     expect(states()).toEqual(['sent', 'sent']);
     expect(task.channel).toBe(OWNER);
     expect(JSON.stringify(toOwner().map(([, p]) => p))).toContain('Second item.');
-    expect(state.tasks[oldKey]).toBeUndefined();
+    expect(state.tasks[oldKey]).toBe(task);
     expect(await outbox.delivering(task)).toBe(false);
+  });
+
+  test('after a move a reply in the old group thread starts a fresh task whose items are delivered', async () => {
+    agent();
+    const m = await guest('@companion_bot send me the details in private');
+    const task = onlyTask();
+    await agentSends(task, [{ type: 'message', to: 'private', text: 'First item.' }]);
+    for (const end = Date.now() + 10_000; !task.moved && Date.now() < end;) await Bun.sleep(20);
+    expect(task.moved).toBe(true);
+    const old = task.channel;
+    const again = await guest('@companion_bot and one more thing', { replyTo: m });
+    const fresh = Object.values(state.tasks).filter((t) => t !== task);
+    expect(fresh).toHaveLength(1);
+    const next = fresh[0] as Task;
+    expect(tg.isGuest(next.channel)).toBe(true);
+    expect(next.channel).not.toBe(old);
+    expect(keyOf(next)).not.toBe(keyOf(task));
+    await agentSends(next, [{ type: 'message', to: 'thread', text: 'Fresh answer.' }]);
+    const states = () => ledger.items(next).map((i) => i.state);
+    const end = Date.now() + 10_000;
+    while (states().some((s) => s === 'received') && Date.now() < end) await Bun.sleep(20);
+    expect(states()).toEqual(['sent']);
+    expect(lastMd(again)).toContain('Fresh answer.'); // its own guest reply
+    expect(task.channel).toBe(OWNER); // the moved task is untouched
   });
 });
 

@@ -612,6 +612,10 @@ export class SlackTransport implements Transport {
     return false;
   }
 
+  guestClosed(): void {
+    // no guest conversations here
+  }
+
   guestPrivate(): boolean {
     return false;
   }

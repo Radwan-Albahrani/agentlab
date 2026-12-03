@@ -189,6 +189,11 @@ export function guestPrivate(channel: string): boolean {
   return on(channel).guestPrivate(channel);
 }
 
+// A guest conversation moved elsewhere (continued in private): the next mention in its chat opens a new one.
+export function guestClosed(channel: string): void {
+  on(channel).guestClosed(channel);
+}
+
 // The turn a message started is over: where the app answers a guest mention with one reply, it shows the final one.
 export async function turnEnded(channel: string, ts: string, md: string, outcome: string): Promise<void> {
   if (isPaused(channel)) return;

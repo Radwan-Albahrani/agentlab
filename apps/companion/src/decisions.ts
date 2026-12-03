@@ -24,7 +24,7 @@ import { later } from './later.ts';
 import * as ledger from './ledger.ts';
 import * as posts from './posts.ts';
 import type { Draft, Item, Json, Task } from './shapes.ts';
-import { keyOf, save, state, taskAt } from './state.ts';
+import { save, state } from './state.ts';
 import * as tasks from './tasks.ts';
 import { firstSentence, str } from './text.ts';
 import { say } from './when.ts';
@@ -277,7 +277,7 @@ async function redo(id: string, text: string): Promise<boolean> {
   const [where, rest] = split(id);
   if (where === 'draft') return drafts.change(rest, text);
   const [k, itemId] = itemOf(rest);
-  const task = taskAt(k);
+  const task = state.tasks[k];
   const it = task ? ledger.get(task, itemId) : undefined;
   if (!task || it?.state !== 'awaiting_owner' || !it.card) return false;
   const kind = kindOf(it);
@@ -308,23 +308,23 @@ async function run(id: string, approve: boolean): Promise<boolean> {
     return !(rest in drafts.waiting());
   }
   const [k, itemId] = itemOf(rest);
-  const task = taskAt(k);
+  const task = state.tasks[k];
   const it = task ? ledger.get(task, itemId) : undefined;
   if (!task || it?.state !== 'awaiting_owner' || !it.card) return false;
   const card = it.card.ts;
   switch (kindOf(it)) {
     case 'approval':
-      await errands.decide(task, keyOf(task), approve, card);
+      await errands.decide(task, k, approve, card);
       break;
     case 'login':
-      await errands.decideCredential(task, keyOf(task), approve, card);
+      await errands.decideCredential(task, k, approve, card);
       break;
     case 'post':
     case 'edit':
-      await posts.decide(task, keyOf(task), approve, card);
+      await posts.decide(task, k, approve, card);
       break;
     case 'reply':
-      await errands.decideReply(task, keyOf(task), approve, card);
+      await errands.decideReply(task, k, approve, card);
       break;
     case null:
       return false;

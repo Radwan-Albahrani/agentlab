@@ -13,7 +13,7 @@ import * as ledger from '../src/ledger.ts';
 import * as outbox from '../src/outbox.ts';
 import * as prompts from '../src/prompts.ts';
 import type { Json, Task } from '../src/shapes.ts';
-import { key, state } from '../src/state.ts';
+import { key, state, taskIn } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
 import { agentSends, aTask, snapshot } from './helpers-tasks.ts';
@@ -39,6 +39,9 @@ class FakeGuestApp {
 
   isGuest = (c: string): boolean => c.startsWith('guest_');
   guestPrivate = (c: string): boolean => c === PRIVATE;
+  guestClosed = (c: string): void => {
+    this.seen('guestClosed', c);
+  };
   isDm = (c: string): boolean => !c.startsWith('-') && !c.startsWith('guest_');
   name = (uid: string): string => (uid === HUDA ? 'Huda' : uid === OWNER ? 'Sam' : uid);
   channelName = (): string => 'Family';
@@ -176,8 +179,10 @@ test('"private" in a guest chat moves the conversation to a new thread in the as
   expect(task.thread_ts).toBe('topic1');
   expect(task.trigger_ts).toBe('head1');
   expect([task.thread, task.route.project]).toEqual([tid, project]);
-  expect(Object.keys(state.tasks)).toEqual([key(HUDA, 'topic1')]);
-  expect(state.tasks[key(GUEST, '5')]).toBeUndefined();
+  expect(Object.keys(state.tasks)).toEqual([key(GUEST, '5')]); // the task keeps its key
+  expect(state.tasks[key(GUEST, '5')]).toBe(task);
+  expect(taskIn(HUDA, 'topic1')).toBe(task); // and is found by its new thread
+  expect(app.of('guestClosed')).toEqual([[GUEST]]);
   // the old line is closed and the reply there says so; the new thread shows the task thinking
   expect(app.of('endLine')[0]?.slice(0, 2)).toEqual([GUEST, 'line5']);
   expect(app.of('turnEnded')).toEqual([[GUEST, '5', '↪️ Huda: continued in private.', 'answered']]);

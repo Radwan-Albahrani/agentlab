@@ -256,6 +256,7 @@ export const Task = z.strictObject({
   quiet_since: z.number(),
   options: z.record(z.string(), z.string()),
   key: z.string().optional(),
+  moved: z.boolean().optional(), // continued in the asker's private chat (tasks.moveToPrivate): its key is the guest one
   audit: Audit.optional(),
   party: Party.optional(),
   case: Case.optional(),
@@ -480,7 +481,6 @@ export const State = z.strictObject({
   _invite_check: z.number().optional(),
   _drafts_retry: z.number().optional(),
   pending_requests: z.record(z.string(), Request).optional(),
-  moved: z.record(z.string(), z.string()).optional(),
 });
 export type State = z.infer<typeof State>;
 
