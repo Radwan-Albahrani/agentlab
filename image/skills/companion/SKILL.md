@@ -172,7 +172,7 @@ companion the `mode` setting's team and dry-run choices do nothing.
 3. **Add it to their server** (skip for DMs only; a DM with the bot needs no invite). Build the invite yourself from
    the bot's id (`users/@me` above): `https://discord.com/oauth2/authorize?client_id=<id>&scope=bot&permissions=<n>`
    with View Channels, Send Messages, Send Messages in Threads, Create Public Threads, Read Message History, Attach
-   Files and Add Reactions (`permissions=309237746752`). They open it, pick the server, Authorize.
+   Files, Add Reactions and Embed Links (`permissions=309237763136`). They open it, pick the server, Authorize.
 4. **The owner: they copy their own id.** Discord can't show it without a setting, so say exactly: User Settings →
    Advanced → Developer Mode on; then right-click their own name (in a server's member list or a message) → **Copy
    User ID** (17 to 20 digits) → into your secret card as `discord-owner.txt`. Check it is digits only. Unlike Telegram
@@ -253,6 +253,10 @@ You can set them (`companion settings`, `companion secret`) but never read secre
 in their hub (their agent's page → the companion). If a change needs a new setting or secret, add code that reads it
 with a clear error when it's missing, then set it yourself: a secret through a `request_secret` card, checked and
 stored in one command as in the setup above.
+
+A person id in a setting (who may use it, GitHub pairs) is written as that app gives it: Slack `U…`, Telegram a
+number, WhatsApp `…@s.whatsapp.net`, and Discord always `discord:<user id>` (a bare Discord id reads as Telegram's).
+Only the secret file `discord-owner.txt` holds the bare number.
 
 ## Removing it
 

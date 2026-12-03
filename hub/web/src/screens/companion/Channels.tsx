@@ -55,7 +55,7 @@ const STEPS: Record<ChatAppId, ((display: string) => string) | undefined> = {
     [
       `1. In the [Developer Portal](https://discord.com/developers/applications), press **New Application** and name it ${display}. Under **Bot**, press **Reset Token** and paste the token into **Bot token** below.`,
       '2. Same page, under **Privileged Gateway Intents**: turn on **Message Content Intent** (without it the bot reads no message text).',
-      '3. **OAuth2 → URL Generator**: tick the `bot` scope, then Send Messages, Send Messages in Threads, Create Public Threads, Read Message History, Add Reactions, Attach Files and Embed Links. Open the URL it makes and add the bot to your server.',
+      '3. **OAuth2 → URL Generator**: tick the `bot` scope, then View Channels, Send Messages, Send Messages in Threads, Create Public Threads, Read Message History, Add Reactions, Attach Files and Embed Links. Open the URL it makes and add the bot to your server.',
       '4. In Discord, turn on **Settings → Advanced → Developer Mode**, then right-click yourself and **Copy User ID**. Paste the number into **You (Discord user ID)**.',
       `5. ${display} restarts with them. Message it in a DM, or tag it in a server channel: each task gets its own thread.`,
     ].join('\n'),
