@@ -43,6 +43,7 @@ export interface TaskPrompt {
   approved?: boolean;
   history?: readonly string[];
   conversation?: string | null;
+  autoSettle?: boolean; // the owner's toggle (config.FEATURES auto_settle)
 }
 
 // A task given in the chat app by the owner, or by a `guest` they gave access.
@@ -79,6 +80,16 @@ export function task(t: TaskPrompt): string {
       ` chat ${t.owner} called you in: everyone there reads what you send as ${t.owner}'s (each message starts with` +
       ` your name, ${NAME}). Answer ${t.owner} only: never address anyone else there, never offer or suggest to` +
       ' message people, and send nothing anywhere but this conversation (it would be refused).';
+  }
+  p +=
+    '\n\nWhen you need an answer, ask it in plain text in your reply and end the turn. Never use a question box' +
+    ` (ask_user_question, AskUserQuestion or a similar tool): ${chat.appName(t.conversation)} can't answer it, so` +
+    ' the chat would stall.';
+  if (t.autoSettle) {
+    p +=
+      '\n\nAt the end of every turn, settle this T3 chat: call t3_thread_organize with action "settle" and no' +
+      ' threadId. T3 applies it when the turn ends and keeps the chat active if the turn fails; a new message' +
+      ' makes it active again. Skip it when you end the turn on a question you need answered.';
   }
   const box = outbox(t.folder);
   if (t.guest) return p + colleagueRules(box, t.guest, t.owner, t.channels, Boolean(t.approved));
@@ -231,6 +242,8 @@ export function sending(box: string, owner: string, recipients: Iterable<string>
     [...recipients].map((r) => `\n  - ${r}`).join('') +
     `\nFiles: any message can carry them, whoever it is to. Save each file in ${box}/ first, then list just` +
     ' its file name in "files" (["report.xlsx"], not a path); a message may be files alone, with no "text".' +
+    ' When someone asks for a report, chart, table, export or screenshot, make it a file (PDF, PNG, XLSX or CSV)' +
+    ' and send it with a short summary, rather than pasting it all as text.' +
     ` Allowed: ${allowed.join(', ')}, up to 50 MB each; anything else is held` +
     ' back (zip other file types). receipts.json gives each file of a message its state: sent, held (and why),' +
     ' failed (the upload) or withheld (the message never went).' +
