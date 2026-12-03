@@ -242,6 +242,15 @@ describe('screens and routes', () => {
     expect(() => x.hub.secrets.save('extra/../jellyfin-api-key.txt', 'x')).toThrow();
     const gone = await post(x, '/api/secrets/delete', { name: 'extra/never-there.txt' }, ADMIN);
     expect([gone.status, gone.json]).toEqual([400, { ok: false, error: 'extra/never-there.txt does not exist.' }]);
+    // another person's companion's secrets: not on an admin's Secrets page, nor opened or changed from it
+    expect(items.has(`companions/${COMPANION}/bot-token.txt`)).toBe(true);
+    expect([...items.keys()].filter((n) => n.startsWith(`companions/${OTHER}/`))).toEqual([]);
+    const theirs = `companions/${OTHER}/telegram-owner.txt`;
+    expect((await get(x, `/api/secrets/value?name=${encodeURIComponent(theirs)}`, ADMIN)).status).toBe(403);
+    expect((await get(x, `/api/secrets/versions?name=${encodeURIComponent(theirs)}`, ADMIN)).status).toBe(403);
+    expect((await post(x, '/api/secrets/save', { name: theirs, value: 'x' }, ADMIN)).status).toBe(403);
+    expect((await post(x, '/api/secrets/delete', { name: theirs }, ADMIN)).status).toBe(403);
+    expect(readFileSync(join(x.root, 'secrets', theirs), 'utf8')).toBe('123456789\n');
     expect((await get(x, '/api/secrets', SARA)).status).toBe(403);
     expect((await post(x, '/api/secrets/save', {}, SARA)).status).toBe(403);
     const sneaky = await post(

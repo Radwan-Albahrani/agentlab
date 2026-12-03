@@ -35,6 +35,12 @@ export function mineCompanion(ctx: Ctx, name: string): boolean {
   return ownsCompanion(ctx.cluster, ctx.viewer, name);
 }
 
+// A secret on the Secrets page: a companion's (companions/<name>/...) is its owner's alone, even for an admin.
+export function mineSecret(ctx: Ctx, name: string): boolean {
+  if (!name.startsWith('companions/')) return true;
+  return mineCompanion(ctx, name.split('/')[1] ?? '');
+}
+
 export function seesTheAgent(ctx: Ctx, agentId: string): boolean {
   return seesAgent(ctx.viewer, agentId);
 }

@@ -1,7 +1,7 @@
 // The cluster's screens: Services, Configs, Storage, Manage agents, Secrets, Notifications, Display.
 import type { Usage } from '@agentlab/contracts/host';
 import { anyPublished, companions, fixedOwner, owner, owners } from '../cluster.ts';
-import { person, shown, type Ctx } from '../ctx.ts';
+import { mineSecret, person, shown, type Ctx } from '../ctx.ts';
 import { items as displayItems, modeOf } from '../display.ts';
 import { byDomain, byStack, domainOf, healthy, stackLabel, stackRow, AGENT_STACK, type StackRow } from '../domains.ts';
 import { peopleDisks } from '../needs.ts';
@@ -268,7 +268,8 @@ export function kinds(s: SecretRow): string[] {
 }
 
 export async function secrets(v: View): Promise<Json> {
-  const items = v.hub.secrets.all().map((s) => ({
+  const mine = v.hub.secrets.all().filter((s) => mineSecret(v.ctx, s.name));
+  const items = mine.map((s) => ({
     name: s.name,
     label: s.label,
     used_by: s.used_by,

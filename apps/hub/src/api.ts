@@ -2,7 +2,7 @@
 // their owner here first); companions' read their files and ask them through the hub's queue; the cluster's call the
 // host API. Docket's routes are the Docket service's own (forwarded in server.ts).
 import * as actions from './actions.ts';
-import { mineCompanion } from './ctx.ts';
+import { mineCompanion, mineSecret } from './ctx.ts';
 import { Refusal } from './store/files.ts';
 import { route, Forbidden, NotFound, type Json, type Route } from './routes.ts';
 import { accountsPage, activity, agent, agents, nav, now, overview, search } from './screens/home.ts';
@@ -34,6 +34,12 @@ const COMPANION_OWN = (extra: string[] = []): string[] => ['companion.{0}', 'own
 
 function str(v: unknown): string {
   return typeof v === 'string' ? v : '';
+}
+
+// The name of a secret this admin may open: another person's companion's secrets are refused.
+function ownSecret(v: View, name: string): string {
+  if (!mineSecret(v.ctx, name)) throw new Forbidden();
+  return name;
 }
 
 function int(v: unknown, fallback: number): number {
@@ -152,14 +158,15 @@ export const GET: readonly Route[] = [
   route('GET', '/api/storage', 'page.storage', (v) => storage(v)),
   route('GET', '/api/secrets', 'page.secrets', (v) => secrets(v)),
   route('GET', '/api/secrets/value', 'page.secrets', (v, _m, q) => {
+    const name = ownSecret(v, str(q['name']));
     try {
-      return { value: v.hub.secrets.value(str(q['name'])) };
+      return { value: v.hub.secrets.value(name) };
     } catch (error) {
       throw new NotFound(undefined, { cause: error });
     }
   }),
   route('GET', '/api/secrets/versions', 'page.secrets', (v, _m, q) => ({
-    versions: v.hub.secrets.versions(str(q['name'])),
+    versions: v.hub.secrets.versions(ownSecret(v, str(q['name']))),
   })),
   route('GET', '/api/notifications', 'page.notifications', (v) => notifications(v)),
   route('GET', '/api/display', 'display', (v) => displaySettings(v.ctx)),
@@ -301,7 +308,7 @@ export const POST: readonly Route[] = [
     actions.diskImage(v.hub, v.ctx, m[0] ?? '', (m[1] ?? 'peek') as 'peek'),
   ),
   route('POST', '/api/secrets/(save|create|delete|restore)', 'page.secrets', (v, m, b) =>
-    actions.secret(v.hub, m[0] ?? '', b),
+    actions.secret(v.hub, m[0] ?? '', { ...b, name: ownSecret(v, str(b['name'])) }),
   ),
   route('POST', '/api/notify/(test|mute|encrypt|minutes|enckey|key|unlink)', 'page.notifications', (v, m, b) =>
     actions.notification(v.hub, v.ctx, m[0] ?? '', b),
