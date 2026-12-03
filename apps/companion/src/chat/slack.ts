@@ -558,6 +558,11 @@ export class SlackTransport implements Transport {
     return this.post(channel, thread, mrkdwn(line.replace(/:[a-z_]+:\s*/g, '')), { note: line });
   }
 
+  // No admin notion here: everyone passes (only Telegram groups tell, for the sales-only guard).
+  isAdmin(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+
   // The turn this message started is over: the 👀 comes off.
   async reactDone(channel: string, ts: string): Promise<void> {
     await this.react(channel, ts, 'eyes', true);

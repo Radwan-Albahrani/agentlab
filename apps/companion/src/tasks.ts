@@ -341,6 +341,7 @@ export async function start(
     history: fresh ? historyWith(guest || owner) : [],
     conversation: channel,
     alone,
+    native: chat.featureOn(chat.appOf(channel), 'native'),
     autoSettle: chat.featureOn(chat.appOf(channel), 'auto_settle'),
   });
   prompt += instructionsFor(channel, notices.about(channel, 'task', guest, whereTo.project, ask));

@@ -73,6 +73,7 @@ export interface Transport {
   dmOwner(): string;
   openDm(uid: string): Promise<string>;
   isDm(channel: string): boolean;
+  isAdmin(channel: string, user: string): Promise<boolean>; // an admin of the group (true where the app can't tell)
   channels(): Channel[];
   forgetChannels(): void | Promise<void>; // settled once the channels were read again
   channelName(channel: string): string;

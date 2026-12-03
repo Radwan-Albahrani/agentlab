@@ -44,6 +44,7 @@ export class FakeTelegram {
   fileSizes: Partial<Record<string, number>> = {};
   waits: Partial<Record<string, boolean[]>> = {}; // method -> each call's wait flag (false: never sleep on flood control)
   handlers: Partial<Record<string, (p: Json) => unknown>> = {}; // a test's own answer for a method
+  admins: number[] = []; // the user ids getChatAdministrators gives for any group
 
   constructor(topics = true) {
     this.topics = topics;
@@ -60,6 +61,7 @@ export class FakeTelegram {
     this.fileSizes = {};
     this.waits = {};
     this.handlers = {};
+    this.admins = [];
   }
 
   call = async (method: string, params: Json, opts: CallOptions): Promise<unknown> => {
@@ -111,6 +113,11 @@ export class FakeTelegram {
           return { id, type: 'private', first_name: id === OWNER_ID ? 'Sam' : `User${id}` }; // started the bot
         return true;
       }
+      case 'getChatAdministrators':
+        return this.admins.map((id) => ({
+          status: 'administrator',
+          user: { id, is_bot: false, first_name: `U${id}` },
+        }));
       case 'createForumTopic':
         return { message_thread_id: this.nextTopic++, name: p['name'] };
       case 'getUpdates': {

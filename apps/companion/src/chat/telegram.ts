@@ -313,6 +313,9 @@ export class TelegramTransport implements Transport {
   private abort = new AbortController();
   private failedWhy = ''; // why the last send failed, for lastError()
   readonly live = new Map<string, Live>(); // live ts -> the status being shown
+  adminsTtl = 300; // seconds a group's admin list is trusted before it is fetched again
+  private readonly admins = new Map<string, [number, Set<string>]>(); // group -> [fetched at, its admins' ids]
+  private readonly asks = new Map<string, string>(); // 'chat:thread' -> the newest message that addressed the bot there
   private liveIds = (Math.floor(Date.now() / 1000) % 1_000_000) * 1000;
   private liveLoop: ReturnType<typeof setInterval> | null = null;
   private lineOf: (ts: string) => { thread: string | null } | null = () => null; // a task still showing this line
@@ -349,6 +352,8 @@ export class TelegramTransport implements Transport {
     this.stopped = false;
     this.failedWhy = '';
     this.live.clear();
+    this.admins.clear();
+    this.asks.clear();
   }
 
   // --- Bot API ------------------------------------------------------------------------------------------------------
@@ -648,6 +653,14 @@ export class TelegramTransport implements Transport {
       if (k !== owner) this.people.delete(k);
     }
     this.dirty.add('people');
+  }
+
+  // Everyone who writes in a group the owner added the bot to gets access (the "access" setting).
+  private grant(uid: string): void {
+    const access = config.accessList();
+    if (uid === ownerIn('telegram') || access.includes(uid)) return;
+    config.COMP.setSettings({ access: [...access, uid] });
+    log.info(`telegram: ${this.people.get(uid)?.name ?? uid} wrote in a team group, so they can give work now`);
   }
 
   private seeChat(chat: Json, member = true, trusted: boolean | null = null): void {
@@ -1222,6 +1235,12 @@ export class TelegramTransport implements Transport {
       await this.closeTopic(cid, thread, mid); // "@bot done": no turn for it
       return null;
     }
+    if (mentioned && !priv && this.native(cid)) {
+      this.asks.set(`${cid}:${thread ?? mid}`, mid);
+      cap(this.asks, this.limits.indexMax);
+    }
+    if (!priv && !frm['is_bot'] && this.chats.get(cid)?.trusted && config.feature('telegram', 'group_access') === true)
+      this.grant(uid);
     this.logAdd(cid, thread, {
       id: mid,
       user: uid,
@@ -1394,6 +1413,34 @@ export class TelegramTransport implements Transport {
       throw new Error(`${this.name(id)} hasn't started the bot in Telegram yet, so it can't message them`);
     }
     return id;
+  }
+
+  // Is `user` an admin (or the creator) of the group `channel`. The owner always is; a private chat has no admins but
+  // its person; everyone in a team group (config.FEATURES team_groups) counts as one. When Telegram can't say: false,
+  // the safer guard.
+  async isAdmin(channel: string, user: string): Promise<boolean> {
+    const cid = String(channel);
+    if (user === ownerIn('telegram') || this.isDm(cid)) return true;
+    const team = str(config.feature('telegram', 'team_groups'))
+      .split(',')
+      .map((g) => g.trim());
+    if (team.includes(cid)) return true;
+    let got = this.admins.get(cid);
+    if (!got || now() - got[0] >= this.adminsTtl) {
+      try {
+        got = [
+          now(),
+          new Set(
+            arr(await this.call('getChatAdministrators', { chat_id: int(cid) })).map((m) => idOf(rec(m['user'])['id'])),
+          ),
+        ];
+      } catch (error) {
+        log.warn('telegram: no admin list for', cid, this.scrub(error).slice(0, 80));
+        return false;
+      }
+      this.admins.set(cid, got);
+    }
+    return got[1].has(String(user));
   }
 
   isDm(channel: string): boolean {
@@ -1615,8 +1662,10 @@ export class TelegramTransport implements Transport {
   private route(channel: string, thread: string | null): Route {
     const p: Route = { chat_id: this.chatId(channel) };
     if (thread) {
+      const ask = this.native(channel) ? this.asks.get(`${channel}:${thread}`) : undefined; // the question it answers
       if (this.isTopic(String(channel), String(thread))) p['message_thread_id'] = int(thread);
-      else p['reply_parameters'] = { message_id: int(thread), allow_sending_without_reply: true };
+      else if (!ask) p['reply_parameters'] = { message_id: int(thread), allow_sending_without_reply: true };
+      if (ask) p['reply_parameters'] = { message_id: int(ask), allow_sending_without_reply: true };
     }
     return p;
   }
@@ -1717,6 +1766,34 @@ export class TelegramTransport implements Transport {
     return ids;
   }
 
+  // Native mode (config.FEATURES native): in groups it behaves like a member, with no footers or helper lines.
+  private native(channel: string): boolean {
+    return !this.isDm(channel) && config.feature('telegram', 'native') === true;
+  }
+
+  // md with the first use of each group member's name made a mention, as a teammate would write it (names in code and
+  // links stay as written).
+  private mentions(cid: string, md: string): string {
+    const people = new Map<string, string>();
+    for (const p of this.people.values()) {
+      // rich messages drop tg://user links, so a name with a @username becomes that
+      if (p.groups.includes(cid) && !p.bot) people.set(p.name, p.username ? `@${p.username}` : this.mention(p.id));
+    }
+    const names = [...people.keys()].filter((n) => n.length >= 3).sort((a, b) => b.length - a.length);
+    if (!names.length) return md;
+    const said = new Set<string>();
+    const alts = names.map(escapeRe).join('|');
+    const re = new RegExp(
+      `\`\`\`[\\s\\S]*?\`\`\`|\`[^\`\\n]*\`|\\[[^\\]\\n]*\\]\\([^)\\n]*\\)|(?<!\\w)(${alts})(?!\\w)`,
+      'g',
+    );
+    return md.replace(re, (all, name: string | undefined) => {
+      if (name === undefined || said.has(name)) return all;
+      said.add(name);
+      return people.get(name) ?? all;
+    });
+  }
+
   private async send(
     channel: string,
     thread: string | null,
@@ -1724,8 +1801,12 @@ export class TelegramTransport implements Transport {
     opts: { md?: string | null | undefined; note?: string | null | undefined; kb: Json[][] | null; previews?: boolean },
   ): Promise<string[]> {
     let md = opts.md;
-    const note = opts.note ?? null;
+    let note = opts.note ?? null;
     if (!(md || note) && MENTION_LINK.test(text)) md = text; // a mention in the fallback text is Markdown
+    if (this.native(channel)) {
+      note = null; // a member's message has no grey footer, and mentions people by name
+      md = md ? this.mentions(String(channel), md) : md;
+    }
     const rich = Boolean(md || note);
     if (!(rich || text)) return [];
     const ids: string[] = [];
@@ -1933,6 +2014,7 @@ export class TelegramTransport implements Transport {
 
   async noteOnly(channel: string, thread: string | null, line: string): Promise<string | null> {
     if (line.startsWith(THINKING)) return this.liveStart(channel, thread, line);
+    if (this.native(channel) && line.startsWith(':jigsaw:')) return null; // helpers are the agent's business
     return this.post(channel, thread, line.replace(/:[a-z0-9_+-]+:\s*/g, ''), { note: line });
   }
 
