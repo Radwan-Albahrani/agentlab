@@ -40,6 +40,7 @@ export interface Transport {
   readonly KNOWS_DELETIONS: boolean;
   readonly PUBLIC_BOT: boolean; // anyone can find the bot and write to it
   readonly TOPICS: boolean; // a private chat's topics are tasks' threads
+  readonly GROUP_TOPICS: boolean; // a group's topics can be tasks' threads (config.FEATURES group_topics)
   readonly OWN_ACCOUNT: boolean; // it is the owner's own account (WhatsApp)
   readonly REPLIES_ONLY: boolean; // only the trigger word or a reply to its message reaches it
   readonly TRIGGER: boolean; // the owner picks the word that calls it

@@ -308,6 +308,7 @@ export class TelegramTransport implements Transport {
   readonly KNOWS_DELETIONS = false; // the Bot API never reports a deleted message: one missing from the log is just old
   readonly PUBLIC_BOT = true; // anyone can find the bot and write to it
   readonly TOPICS = true; // a private-chat topic is a task's thread
+  readonly GROUP_TOPICS = true; // so is a topic of a forum group
   readonly OWN_ACCOUNT = false;
   readonly REPLIES_ONLY = false;
   readonly TRIGGER = false;
@@ -1213,10 +1214,10 @@ export class TelegramTransport implements Transport {
     return null;
   }
 
-  // Are a group's topics the tasks' threads: a forum supergroup, and the owner's topics feature for this app on.
+  // Are a group's topics the tasks' threads: a forum supergroup, and the owner's group_topics feature for this app on.
   private forumTopics(cid: string, chat?: Json): boolean {
     if (this.isDm(cid) || !(chat ? chat['is_forum'] : this.chats.get(cid)?.forum)) return false;
-    return Boolean(config.feature('telegram', 'topics'));
+    return Boolean(config.feature('telegram', 'group_topics'));
   }
 
   private mentionRe(flags: string): RegExp | null {

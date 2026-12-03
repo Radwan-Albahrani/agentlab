@@ -120,6 +120,7 @@ export class SlackTransport implements Transport {
   readonly KNOWS_DELETIONS = true; // a deleted message stays as a tombstone, or is gone from conversations.replies
   readonly PUBLIC_BOT = false;
   readonly TOPICS = false;
+  readonly GROUP_TOPICS = false;
   readonly OWN_ACCOUNT = false;
   readonly REPLIES_ONLY = false;
   readonly TRIGGER = false;
