@@ -194,11 +194,12 @@ several), then
 ## Changing it
 
 1. Read the checkout's README ("Changing your companion") and the code you are about to touch.
-2. Make the change. Keep it small; add or update tests in `tests/`.
-3. `companion test <name>`: runs its tests here, in a venv of its own. Fix until they pass.
+2. Make the change. Keep it small; add or update tests in `test/`.
+3. `companion test <name>`: runs its tests here (`bun install --frozen-lockfile`, then `bun test`). Fix until they
+   pass.
 4. Commit: `git -C /workspace/companions/<name> commit -am "<what and why>"` (one commit per change, so it can be
    reviewed and rolled back).
-5. `companion restart <name>`: the host restarts it with your code (a restart also installs changed requirements).
+5. `companion restart <name>`: the host restarts it with your code (a restart also installs changed dependencies from `bun.lock`).
 6. Check it came up: `companion status <name>` and `companion logs <name>`. A companion whose code fails to start
    stays down until it's fixed.
 7. If it broke: `git revert HEAD`, `companion test <name>`, `companion restart <name>`, then find out what went wrong.

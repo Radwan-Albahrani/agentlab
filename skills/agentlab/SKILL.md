@@ -86,7 +86,7 @@ install`, `agentctl cloudflare setup` when using Cloudflare, `agentctl apply`.
 | More or less memory or CPUs | `agentctl agent set <id> --memory 16g --cpus 6` (`default` drops the override; `auto` = all of `limits.total_memory`), or Resize on the Manage agents page |
 | Removing an agent | `agentctl agent remove <id> --keep-data` is safe; deleting the data needs their yes on the plan |
 | Lost chats | `agentctl backup list --json`, show the dates, then `backup restore <date> <agent>` once they say yes |
-| A full disk | `status` shows each disk; the janitor tidies nightly; look at the biggest agents in the dashboard's Storage screen and ask before deleting anything |
+| A full disk | `status` shows each disk; the janitor tidies twice a day; look at the biggest agents in the dashboard's Storage screen and ask before deleting anything |
 | Room for one more person | With per-person disks, `person_size = "auto"` (or a lower size) and `apply`: the others shrink safely, never below their data; `apply --dry-run` first, since a shrink stops that person's agents for a few minutes ([operate.md](references/operate.md#disk-space)) |
 | An upgrade | `agentctl update --json` (pull, rebuild, apply; busy agents are waited for). Companion code in agents' workspaces belongs to them; template changes reach it as merge commits on its own |
 | A host agent (if the cluster has none, ask once whether they want one: root on the host, admins only, back after reboots) | `[host_agent] enabled = true` and a `port` in cluster.toml, then `agentctl apply --json`; `status` and `doctor` report it; `[host_agent] enabled = false` and `apply` remove it (its files stay) |

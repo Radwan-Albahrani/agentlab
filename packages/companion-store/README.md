@@ -1,7 +1,6 @@
 # @agentlab/companion-store
 
-The contract between a companion and the hub (from the Python `companion/tables.py`, its hub copy, the three
-`settings_rule.py` and the two `policy.py`), owned by the companion's port:
+The contract between a companion and the hub, owned by `apps/companion`:
 
 - `tables.ts`: Drizzle schemas of `companion.db` (the companion writes, the hub reads: events, tasks, thread, items,
   decisions, channels, polls, pulls, store, meta) and `config.db` (the hub writes, the companion reads:
@@ -17,5 +16,5 @@ The contract between a companion and the hub (from the Python `companion/tables.
 - `store.ts`: `CompanionStore`, the companion's side: writes `companion.db` (unchanged rows skipped), the heartbeat
   and the WhatsApp link file (0600), reads settings (live) and `config.db` (read-only, every 2 s at most).
 
-Tests: `bun test packages/companion-store` (the Python `test_policy.py`, `test_settings.py` and the storage cases of
-`test_storage.py`; `test/fixtures/settings_table.json` is the table the bot, the hub and the host each run).
+Tests: `bun test packages/companion-store` (`test/fixtures/settings_table.json` is the table the bot, the hub and the
+host each run).

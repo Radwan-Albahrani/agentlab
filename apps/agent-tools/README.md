@@ -1,14 +1,16 @@
-# agent tools (TypeScript, being ported)
+# agent tools
 
-The TypeScript port of the agent image's Python commands: `image/agent-t3`, `image/t3state.py`, `image/t3schema.py`,
-`image/limits.py`, `image/agent-updater`, `image/companion`, `image/docket-mcp`, `image/agent-config`,
-`image/agent-git-worktree`, `image/agent-janitor`, `image/browser-mcp-lazy`, `image/docker-on-demand`,
-`image/throttle/run.py` (tests in `image/tests/`). Each command is one `bun build` bundle in `/usr/local/bin`. It also
-owns `image/Dockerfile` and `image/supervisord.conf` (Bun, the `queue` and `agent-worker` programs).
+The agent image's commands, each one `bun build` bundle in `/usr/local/bin` (`src/build.ts`, run by the image's own
+Bun at `/opt/agentlab/bun/bun`): `agent-t3` (what the host asks about the agent's T3 chats), `agent-config`,
+`agent-git-worktree` (the `git worktree add` shim's target), `agent-shim-sync` (the throttle shims), `agent-throttle-run`
+(the shims' admission client), `agent-worker` (the agent queue's worker: the tool `update` schedule and the janitor of
+idle processes), `browser-mcp-lazy`, `companion`, `docker-on-demand` and `docket-mcp` (the stdio relay to Docket's
+tools). [`image/`](../../image/README.md) puts them in the image beside the supervisord programs that run them.
 
 `src/image-scripts.test.ts` tests the image's scripts that stay shell (`tools.sh`, the Docker engine wrappers,
-`use-t3-threads`, the emulator's non-dumpable preload); `apps/parity/cases/agent-tools.test.ts` asks the Python and the
-TS `agent-t3`, usage-limit reader and `agent-config` the same questions.
+`use-t3-threads`, the emulator's non-dumpable preload) and what the Dockerfile and supervisord.conf promise.
 
 Uses: `@agentlab/t3db` (owns `limits.ts` there), `@agentlab/requests`, `@agentlab/contracts`, `@agentlab/queue`,
 `@agentlab/cluster`, `@agentlab/files`, `@agentlab/log`.
+
+Tests: `bun test apps/agent-tools`.

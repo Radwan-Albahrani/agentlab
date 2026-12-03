@@ -1,63 +1,75 @@
-# agentctl (TypeScript, being ported)
+# agentctl
 
-The TypeScript port of `cli/` (Python: `cli/agentlab/*.py`, `cli/agentctl`, tests in `cli/tests/`). Until the cutover
-`cli/` is what runs; this folder becomes `agentctl` when it lands, started by the launcher `cli/agentctl` (a sh script)
-on the host's own Bun from a release folder.
+Makes one Linux server match `/etc/agentlab/cluster.toml` (or `--config`, or `$AGENTLAB_CONFIG`). `cli/agentctl
+setup` is the usual start: it asks a few questions (or takes them as flags), writes the config, puts agentctl on PATH
+with an `agentlab` group whose members run the read-only commands without sudo, then installs and starts everything.
+Commands that change the host re-run themselves through sudo, so nobody types `sudo agentctl` (`src/privileges.ts`).
 
-Renders and deploys the new targets too: every stack's Valkey (persistent, AOF, on no network but its own socket),
-the `agentlab-docket` stack (the Docket service and its queue) with each agent's Docket link key, and backs up each
-queue and Docket's database.
+```
+agentctl setup [--reach me|tailnet|cloudflare|tinyauth] [--admin E] [--domain D] [--people P] [...]
+                                        guided: questions, cluster.toml, then init, install, cloudflare, apply
+agentctl secret set <name> | list       save a secret from stdin (hidden prompt at a terminal) where agentlab reads it
+agentctl init                           PATH link, agentlab group, starter config (never overwrites); setup runs it
+agentctl doctor                         every check, each with its fix (root-only ones need sudo)
+agentctl install [--only STEP ...]      host setup: host/install/NN-*.sh, then the images
+agentctl apply [--dry-run] [--stack S] [--build]
+agentctl agent add <id> <email> | remove <id> [--keep-data] [--yes] | list
+agentctl companion create <agent> <name> [--display-name X] [--app slack|telegram|whatsapp]... | remove <agent|-> <name>
+agentctl companion connect|disconnect <agent> <name> <slack|telegram|whatsapp>
+agentctl cloudflare setup [--dry-run]
+agentctl backup run | list | restore <date> <agent> [--yes]
+agentctl images build [NAME ...] | pull [NAME ...]
+agentctl storage | disk | update [--resume] | status
+agentctl host-agent pair [--label L]    a one-time T3 pairing link for the host agent ([host_agent]; the hub has a button)
+agentctl config [edit]                  the resolved config; `edit` opens $EDITOR (sudoedit) and validates
+```
 
-Uses: `@agentlab/cluster` (it owns `src/toml.ts` and `secrets-map` there), `@agentlab/queue` (renders every stack's
-queue; reads the host queue for `status`), `@agentlab/contracts`, `@agentlab/files`, `@agentlab/log`.
+Built for agents as much as people: only `setup` at a terminal and `secret set` ever ask anything (every setup
+answer is also a flag); `--json` prints one JSON object `{ok, exit, error, result, changes, messages, warnings}`;
+exit codes are 0 done, 1 failed, 2 needs `--yes`, sudo or a manual step (the error says which). Destructive commands
+print their plan and stop without `--yes`. Without a terminal (or with `--json`) elevation uses `sudo -n`; when sudo
+wants a password the command exits 2 with `result: {needs: "sudo", command}` instead of waiting on a prompt.
 
-Keeps: every command, flag, `--json` shape and exit code; sudo re-exec (`sudo -n` without a terminal or with
-`--json`, refused → exit 2, `result.needs = "sudo"`).
+## The launcher and releases
 
-Adds to `status` and `doctor`: a "Dependencies" line (the host's dependency upgrades: last run, packages held back;
-doctor warns after 14 days), the host queue's failed jobs, and the Python Docket's leftovers in agents' homes ("old
-Docket files, safe to delete").
+`/usr/local/bin/agentctl` links to `cli/agentctl`, a sh script. It installs the Bun `.bun-version` asks for under
+`/opt/agentlab/bun` (the checksum list's signature checked with `cli/bun-release-key.asc`, Bun's release key, and the
+checksums read from the signed text only), builds `/opt/agentlab/releases/<commit>-<overlay>` from `git archive HEAD`
+plus the dependency upgrades' accepted overlay (when it was made against HEAD's lock), installs its production
+dependencies from the frozen lock, builds the companion template (`dist/companion-template`, with its own `bun.lock`),
+keeps the current release and the two used before it (never pruning through the `current` link), and runs
+`apps/agentctl/src/main.ts` from `current`. Building needs root, through sudo like any host-changing command. Every
+host program (the watcher, the throttle broker, the disks unit, the host agent's Accounts app) runs from
+`releases/current`, so a checkout's working tree never runs as root.
 
-Data: none to migrate. `cluster.toml` and `<data>/state/*` keep their format; the timers (update, backup, janitor)
-became host queue schedules, owned by `apps/host`.
+Run with `python3` (the last Python `agentctl update` re-executes itself that way after its pull), the launcher hands
+over to `sh`, so that update carries on into this one: the rest of the run (images, `apply`, which installs the new
+units, and the wait for busy agents) is the TypeScript agentctl's. `AGENTLAB_DEV=1` runs the checkout's code on the
+Bun on `PATH`.
 
-## The launcher
+## Modules
 
-`launcher.sh` becomes `cli/agentctl` at cutover (the path `/usr/local/bin/agentctl` links to). It installs the Bun
-`.bun-version` asks for under `/opt/agentlab/bun` (the checksum list's signature checked with
-`cli/bun-release-key.asc`, which must be in the repo before the first install), builds
-`/opt/agentlab/releases/<commit>-<overlay>` from `git archive HEAD` plus the dependency upgrades' accepted overlay
-(when it was made against HEAD's lock), keeps the current release and the two used before it (never pruning through
-the `current` link), and runs `apps/agentctl/src/main.ts` from `current`. Building needs root, through sudo like any
-host-changing command. Run with `python3` (the last Python update re-runs it that way, and the update and backup units
-rendered by the Python agentctl do until they are rendered again), it hands over to `sh`, so they carry on into the
-TypeScript agentctl. `AGENTLAB_DEV=1` runs the checkout's code on the Bun on `PATH`.
+| Module                                    | What                                                                                                                                                                                |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config.ts`                               | validation and the resolved config (`cluster.json` is its public part; the schema is `@agentlab/cluster`'s)                                                                         |
+| `render.ts`                               | compose files (every stack's queue; a WhatsApp companion's with its GOWA bridge beside it; the Docket stack), the edge's two-pass routing, the firewall rules                       |
+| `apply.ts`                                | folders, storage, networks, secrets (each agent's Docket link key, the gate key's copy for Docket, the hub's key for each companion), rendering, images, deploys, companion seeding |
+| `deploy.ts` / `coolify.ts`                | Compose or Coolify deploys, network joins                                                                                                                                           |
+| `disks.ts`, `diskimages.ts`, `convert.ts` | shared pool / per-person ext4 images (grow-only, never formats a filesystem), unused images, btrfs conversion                                                                       |
+| `cloudflare.ts`                           | finding the account, zone and team from the token; tunnel, DNS, Access applications, the people policy                                                                              |
+| `setup.ts`                                | the guided setup: answers, the cluster.toml it writes, running the steps and pausing for a person                                                                                   |
+| `secret.ts`                               | `secret set`: known secrets and where each lives                                                                                                                                    |
+| `companions.ts`                           | companions agents create and remove (`<data>/state/companions.json`); taking WhatsApp off logs its device out and archives `<data>/whatsapp/<name>`                                 |
+| `template.ts`                             | the companion template: seeding checkouts, merging template changes, moving a Python checkout to TypeScript                                                                         |
+| `images.ts`                               | building the images from the repo root (and the Valkey the agent image and the host take, from `host/valkey`)                                                                       |
+| `install.ts`                              | `host/install/NN-*.sh` with the release's paths (Bun, Valkey, the release, the checkout)                                                                                            |
+| `update.ts`                               | `update`: pull, release, images, apply, the wait for busy agents                                                                                                                    |
+| `queues.ts`, `backup.ts`                  | every stack's queue (status, failed jobs); backups of T3 chats, companion databases, Docket, queues, the config                                                                     |
+| `tomledit.ts`                             | comment-preserving edits to cluster.toml                                                                                                                                            |
+| `hostagent.ts`                            | the host agent: T3, the Accounts app, its queue and its pool as root on the host under their own supervisord and systemd unit, tools in its own HOME, removed when turned off       |
+| `machine.ts`                              | the explicit state machines an agent's update step and the HTTPS rollout move through                                                                                               |
 
-## Ported tests
+`status` and `doctor` also show a "Dependencies" line (the host's dependency upgrades: last run, packages held back;
+doctor warns after 14 days) and the host queue's failed jobs.
 
-`bun test apps/agentctl` (the launcher's release test runs as root in a git checkout).
-
-| Python                                                                                       | TypeScript                                 | Not carried over, and why                                                                       |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `test_cli.py` Config, Migration (config)                                                     | `config.test.ts`                           |                                                                                                 |
-| `test_cli.py` Rendering, Migration (render), Yaml, TomlEdits                                 | `render.test.ts`                           | the TS stacks' queues and Docket are new cases                                                  |
-| `test_cli.py` Migration (operations), DoctorHost                                             | `ops.test.ts`                              |                                                                                                 |
-| `test_cli.py` Cloudflare (+ FakeCloudflare)                                                  | `cloudflare.test.ts`, `fake-cloudflare.ts` |                                                                                                 |
-| `test_cli.py` Privileges                                                                     | `privileges.test.ts`                       | the "config not readable" cases: the tests run as root, who reads everything                    |
-| `test_cli.py` Init, ConfigEdit, RemoveNetwork, HostsFile                                     | `misc.test.ts`                             |                                                                                                 |
-| `test_cli.py` AgentCompanions, AgentNative, Revive, StatusOfCompanions                       | `companions.test.ts`                       |                                                                                                 |
-| `test_cli.py` DiskSizes                                                                      | `disks.test.ts`                            |                                                                                                 |
-| `test_cli.py` UnusedDisks                                                                    | `diskimages.test.ts`                       |                                                                                                 |
-| `test_cli.py` PrivateNetwork, RequireWarp, EnrollmentExposure, HostTunnelCheck, PrivateHttps | `network.test.ts`                          |                                                                                                 |
-| `test_cli.py` WslAutostart, SafeSwitch                                                       | `switch.test.ts`                           |                                                                                                 |
-| `test_health.py`                                                                             | `health.test.ts`                           |                                                                                                 |
-| `test_hostagent.py`                                                                          | `hostagent.test.ts`                        |                                                                                                 |
-| `test_preflight.py`                                                                          | `preflight.test.ts`                        |                                                                                                 |
-| `test_template.py`                                                                           | `template.test.ts`                         |                                                                                                 |
-| `test_updates.py`                                                                            | `updates.test.ts`                          | HostServices also restart on a release switch (the release's files all carry the commit's time) |
-| `test_setup.py`                                                                              | `setup.test.ts`                            | the "never readable while written" chmod trace: writes are atomic at 0600 from the start        |
-| (new)                                                                                        | `status.test.ts`, `launcher.test.ts`       |                                                                                                 |
-
-`apps/parity/cases/agentctl.test.ts` runs both builds on the same cluster.toml: `config`, the listings, every config
-mistake and argument error (message and exit), and the rendered files, the differences meant listed in
-`apps/parity/expected-diffs/agentctl.ts`.
+Tests: `bun test apps/agentctl` (the launcher's release test runs as root in a git checkout).

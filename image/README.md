@@ -3,7 +3,11 @@
 One image for every agent (`agentlab/agent`). `agentctl apply` runs one container from it per person; see
 [docs/architecture.md](../docs/architecture.md) for how it is wired into the cluster.
 
-Build: `image/build.sh` (or `TAG=agentlab/agent:test image/build.sh`).
+Build: `agentctl images build agent`, or by hand from the repo root with the Valkey from `host/valkey`:
+`docker build -f image/Dockerfile --build-arg VALKEY_IMAGE=agentlab/valkey:<version> .`. Our programs are TypeScript
+on the image's own Bun (`/opt/agentlab/bun/bun`, root-owned; the agent's `~/.bun` is for its CLIs): the Accounts app
+([`apps/accounts`](../apps/accounts/README.md)) from `/opt/agentlab/app`, and each command a bundle in
+`/usr/local/bin` ([`apps/agent-tools`](../apps/agent-tools/README.md)).
 
 ## What's inside
 
@@ -16,9 +20,10 @@ Build: `image/build.sh` (or `TAG=agentlab/agent:test image/build.sh`).
 | `docker-proxy` `dockerd` | | the agent's own Docker engine (root under Sysbox via one sudo rule, rootless otherwise; see `agent-dockerd`), started on first use, stopped after 15 idle minutes |
 | `android` `android-reaper` | | Android emulator on demand (`android-emulator start`), stopped after 30 minutes without adb use |
 | `browser-reaper` | | closes an idle Chrome and turns the display off |
-| `updater` | | refreshes T3, Claude Code, Codex and the other CLIs every `AGENTLAB_UPDATE_HOURS` (`agent-updater`, installers in `tools.sh`); restarts only `t3`, only while idle (`AGENTLAB_UPDATE_WAIT_HOURS`, `AGENTLAB_ON_BUSY`) |
-| `janitor` | | stops orphaned processes that sat idle (forgotten dev servers, browsers) |
-| `shim-sync` | | keeps the throttle shims in front of the heavy tools that are installed |
+| `queue` | | the agent's own queue: Valkey on `/run/agent/queue.sock` (no network), data in `~/.local/state/agent/queue` |
+| `agent-worker` | | the queue's worker and schedules: `update` refreshes T3, Claude Code, Codex and the other CLIs every `AGENTLAB_UPDATE_HOURS` (installers in `tools.sh`) and restarts only `t3`, only while idle (`AGENTLAB_UPDATE_WAIT_HOURS`, `AGENTLAB_ON_BUSY`); `janitor` stops orphaned processes that sat idle (forgotten dev servers, browsers) |
+| `shim-sync` | | keeps the throttle shims in front of the heavy tools that are installed (`agent-shim-sync`) |
+| `code-mode` | 8792 (loopback) | code mode's MCP server, only while code mode is on (below) |
 | `pool` | 3456 (loopback) | this agent's account pool ([TeamClaude](https://github.com/KarpelesLab/teamclaude)); started by the Accounts app once it holds an account, see below |
 | `herdr` | | terminal multiplexer |
 
@@ -35,17 +40,16 @@ chat finished (`null` while one is live), for every worktree or only those of on
 
 `agent-t3 limited` lists the chats a usage limit stopped (nothing run in them since), with when the limit resets,
 read from T3's error item or, for an account pool such as TeamClaude ("Quota resets in 2h 37m"), from the chat's own
-words (`limits.py`, a checked copy of the companion's). The Accounts app's resumer (`accounts/resumer.py`) asks it
-every minute and says "continue" to each such chat 90 s after its reset (hourly when nothing says), once per stopped
-run, for every chat on the agent; T3 resumes a paused turn by itself only when the provider names the reset time.
+words (`@agentlab/t3db`'s limits, the companion's too). The Accounts app's resumer (`apps/accounts/src/resumer.ts`)
+looks every minute and queues a `resume` job per stopped run that says "continue" to the chat a minute after its reset
+(an hour after the stop when nothing says), once per stopped run, for every chat on the agent; T3 resumes a paused turn by itself only when the provider names the reset time.
 
 `agent-worktree-remove` removes the worktrees named on stdin, keeping unsaved work as `refs/agentlab/removed/<name>`
 first (after `NOTICE_DAYS` untouched; 0 = at once), or nothing with `DISCARD=1`. The host's janitor runs it for idle
 worktrees; the companion bridge's `/api/t3/release` runs it with `DISCARD=1` on a finished PR review's chat and its
 workers the moment the review is done (a review only reads the code, so its checkouts hold nothing to keep). The host asks it through `docker exec -u agent` (agentctl before redeploying, shrinking a disk or
 resuming chats, the janitor before removing worktrees) instead of opening the database itself. It reads
-`~/.t3/userdata/statev2.sqlite` read-only through the typed models in `t3schema.py` (`t3state.py`, SQLAlchemy in the
-`/opt/agent-t3` venv, which `agent-updater` uses too). The host counts a stopped agent as idle and an agent that
+`~/.t3/userdata/statev2.sqlite` read-only through `@agentlab/t3db` (Drizzle on `bun:sqlite`). The host counts a stopped agent as idle and an agent that
 can't answer as busy (no worktrees removed).
 
 Accounts API (the hub draws the UI): sign-ins and connectors (`/api/page`, `/api/state`, `/api/act`), env vars,
@@ -57,24 +61,25 @@ Code mode (opt-in per agent, off by default; the Sign-ins page's switch, `/api/a
 more MCP server, `code`, to Claude Code and Codex: [pctx](https://github.com/portofcontext/pctx) (pinned in the
 Dockerfile by version and checksum), in front of the agent's own connectors, so the model can run many connector
 calls as one TypeScript script in pctx's Deno sandbox (no files, environment, network or processes). The direct tools
-stay, and the tools that need the owner's OK (`codeservice.needs_owner`: merges, deletes, closing, messages and
-comments, access, deploys, money, or marked destructive) are only direct: left out of pctx and refused from a script. `accounts/codemode.py` owns the switch: the setting
+stay, and the tools that need the owner's OK (`needsOwner` in `apps/accounts/src/codeservice.ts`: merges, deletes,
+closing, messages and comments, access, deploys, money, or marked destructive) are only direct: left out of pctx and
+refused from a script. `apps/accounts/src/codemode.ts` owns the switch: the setting
 (`~/.config/agent/settings.json`), the two registrations (HTTP, `127.0.0.1:8792/mcp`), the supervisord service
 `code-mode` (running only while it is on) and the notes (`<!-- code-mode -->` in `agent-instructions.md`).
-`accounts/codeservice.py` is the service: one pctx for all chats, and one mcp-remote per connector, each offered to
+`apps/accounts/src/codeservice.ts` is the service: one pctx for all chats, and one mcp-remote per connector, each offered to
 pctx on its own unix socket (`~/.config/agent/code-mode/`, through `nc`) with all its tools but those that need the
 owner's OK. A connector that doesn't answer its handshake in 30 s is left out, named in the server's
 instructions and tried again every 5 minutes; a new connector or sign-in is picked up within 10 s. Log:
 `~/logs/code-mode.log`.
 
-Docket's MCP server, `docket` (always on): the board's operations as tools for the agent's chats
-(`accounts/docketmcp.py`, inside the Accounts app on `127.0.0.1:8793/mcp`, each tool a thin wrapper over `docket.py`;
-no merge, archive or stop). Claude Code and Codex start it as `/usr/local/bin/docket-mcp`, a stdio relay that sends
-each message with the agent's key (`~/.config/agent/docket-mcp-key`) and the chat's T3 thread (`T3CODE_THREAD_ID`,
-which T3 sets for each chat). The server gives a chat the tools of whom it speaks for: a companion's chat (granted
-when Docket or the companion's bot starts it) gets the companion's, any other chat the owner's set for the agent's own
-chats. The companions themselves are one record each (`~/.config/agent/companions.json`), edited by the hub's Docket
-routes and the `companion` command alike.
+Docket's MCP server, `docket` (always on): the board's operations as tools for the agent's chats (no merge, archive
+or stop), served by the Docket service. Claude Code and Codex start it as `/usr/local/bin/docket-mcp`, a stdio relay
+that posts each message to the Accounts app on `127.0.0.1:8793/mcp` with the agent's key
+(`~/.config/agent/docket-mcp-key`) and the chat's T3 thread (`T3CODE_THREAD_ID`, which T3 sets for each chat); the
+Accounts app sends it on over the agent's Docket link. A chat gets the tools of whom it speaks for: a companion's chat
+(granted when Docket or the companion's bot starts it) gets the companion's, any other chat the owner's set for the
+agent's own chats. The companions themselves are one record each (`~/.config/agent/companions.json`), edited by the
+hub and the `companion` command alike.
 
 Claude Code, Codex, T3, herdr, Playwright MCP, mcp-remote, the EAS CLI and TeamClaude are installed into the home
 volume on first start and kept on their latest versions by `updater` (`tools.sh`), so the image itself rarely changes.
@@ -87,29 +92,14 @@ owner) and each agent sits alone on its own Docker network, so nothing else can 
 
 ## Docket
 
-Each agent has its own issue tracker, Docket, on its hub page (owner only; an admin sees counts). It lives here, in the
-Accounts app, because every agent has one and a companion is optional:
-
-- `accounts/docket.py`: the issues (statuses, identifiers, priority, labels, assignee, estimate, due date, sub-issues,
-  relations), their comments, reactions and history, the owner's notices, the companions and their runs, and the
-  settings (`~/.local/state/agent/docket/docket.db`, `~/.config/agent/docket.json`, `docket-personas.json`), the only
-  writer. Statuses are the board's own, typed like Linear's; six carry the pipeline's roles (Backlog, Ready,
-  Working, Review, Done, Canceled by default). A v1 board migrates on first open.
-- `accounts/mentions.py`: the owner's companions. `@qa` in the owner's comment starts a T3 chat in that companion's
-  role with the issue and its thread; its answer comes back as a reply in the thread (local to Docket until the owner
-  shares it to Linear), with only the board changes its tools allow, and a notice for the owner on the hub.
-- `accounts/pipeline.py`: the agent works the cards assigned to it (any Ready card with "Pick up everything"), by
-  priority then order, within the WIP limit and never while a usage limit holds it: a plan (the owner's OK when risky),
-  a worktree on the card's branch and a draft PR, a review (by the owner's companion as its GitHub App when it has one,
-  else a review chat here) with capped fix rounds, then a merge after the owner's OK (6 s Undo) as the companion's App,
-  else `gh` as the agent's GitHub sign-in, else the card says "merge it on GitHub". Chats hand over through
-  `~/.local/state/agent/docket/runs/<card>/card.json` and `review.json`.
-- `accounts/linear.py`: two-way sync with Linear by polling (no webhooks reach agentlab), with the owner's personal API
-  key in `~/.config/agent/linear-key` (0600; set from Docket's settings, never shown). The team is a setting; issues
-  assigned to or made by the owner are on the board, and the label (default the agent's id) assigns one to the agent.
-  Statuses map to the team's workflow states; comments, reactions, relations and sub-issues sync both ways.
-- `accounts/docketapi.py`: `GET /api/docket`, `GET /api/docket/cards/<id>`, `GET /api/docket/counts`,
-  `POST /api/docket/act {op, ...}`, and the 5 s beat that runs the sync and the pipeline.
+Docket, the cluster's issue tracker, is its own service ([`apps/docket`](../apps/docket/README.md)). The agent's side of
+it lives in the Accounts app (`apps/accounts/src/docket/`): the Docket link (the service dials
+`ws://agent-<id>:8790/api/docket/link` with the agent's link key, since an agent may not open connections to shared
+services), the MCP relay above, mention runs (`@qa` on an issue starts a T3 chat here in that companion's role, its
+answer posted back as a reply), and the card pipeline: for an issue assigned to this agent, a plan (the owner's OK when
+risky), a worktree on the card's branch and a draft PR, a review (by the owner's companion as its GitHub App when it
+has one, else a review chat here) with capped fix rounds, then a merge after the owner's OK, always as the owner
+through the agent's own GitHub sign-in, never a companion's App. Its jobs run in the agent's own queue.
 
 ## Account pool
 
@@ -118,7 +108,7 @@ hub's Sign-ins page adds them (`teamclaude login --token`, `login --codex --no-b
 sign-ins), signs them out, pauses them and shows each one's 5-hour and weekly use. The pool is per agent: its config
 and tokens live in this agent's `~/.config/teamclaude.json`, and the proxy listens on `127.0.0.1` only.
 
-`accounts/pool.py` keeps everything in line with that config, on start and after every change:
+`apps/accounts/src/pool.ts` keeps everything in line with that config, on start and after every change:
 
 - `pool` runs only while there is an account (TeamClaude refuses to start without one).
 - Claude Code: `env.ANTHROPIC_BASE_URL` in `~/.claude/settings.json` while an enabled Claude account is in the pool.
@@ -128,11 +118,12 @@ and tokens live in this agent's `~/.config/teamclaude.json`, and the proxy liste
 - T3: a `cliproxy` usage source on the pool (TeamClaude's `cliproxyApi: "read"`), so T3's Usage tab lists every account.
 - `poolQuotaHeaders` hides one account's limit from Claude Code and T3 while another can still take over.
 
-A base URL or Codex provider the owner set themselves is left alone. `agent-updater` restarts the pool onto a new
-TeamClaude while T3 is idle.
+A base URL or Codex provider the owner set themselves is left alone. `agent-worker`'s update restarts the pool onto a
+new TeamClaude while T3 is idle.
 
-Heavy commands (installs, builds, tests) pass through the throttle shim (`throttle/`), which waits for the host's
-broker to admit them; the spool lives in `~/.local/state/agent-throttle/`.
+Heavy commands (installs, builds, tests) pass through the throttle shim (`throttle/shim`, which hands the command to
+`agent-throttle-run`), which waits for the host's broker to admit them; the spool lives in
+`~/.local/state/agent-throttle/`.
 
 ## Environment
 
@@ -168,4 +159,5 @@ Isolation: under `sysbox-runc` no extra options are needed; under `unconfined` (
 
 ## Tests
 
-`python -m pytest image/tests` (needs bash for the shim tests).
+`bun test apps/agent-tools apps/accounts` (`scripts/check.sh tests` runs them with a Valkey and gcc for the
+emulator's preload). The image itself is built in CI.

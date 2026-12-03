@@ -1,15 +1,12 @@
-# Docket service (TypeScript, new)
+# Docket
 
 Docket as a standalone issue tracker for the whole cluster: team boards its members share (roles owner, member,
 viewer per board) and each person's private boards (theirs alone; admins get counts, never contents). Issues are
 assigned to people or to a person's agent, optionally in one of its companions' roles. Linear sync is optional, per
-board. Its own deploy target: the `agentlab-docket` stack (container `docket`, its own Valkey `docket-queue` with no
-network), its own database (`<data>/docket/docket.db`, Drizzle on `bun:sqlite`), its own secrets
-(`<data>/secrets/docket/`: each agent's link key, each board's Linear key).
-
-Reference, not contract (nobody uses Docket yet, so nothing is migrated): `image/accounts/docket.py`, `docketapi.py`,
-`docketmcp.py`, `mentions.py`, the Docket half of `pipeline.py`, `hub/routes.py`'s Docket routes and `hub/needs.py`'s
-Docket needs. `image/accounts/linear.py` is half-finished work replaced by `@linear/sdk`.
+board. Its own deploy target: the `agentlab-docket` stack (container `docket`, uid 10002, on :8080, its notices to the hub's :8081, its own Valkey
+`queue` with no network, its folder `<data>/queues/docket`), its own database (`<data>/docket/docket.db`, Drizzle on
+`bun:sqlite`), its own secrets (`<data>/secrets/docket/`: its copy of the gate's key `gate.key`, each agent's link key,
+each board's Linear key). Boards of the agent-level Docket that came before it are not carried over (nobody used it).
 
 - People reach it only through the hub (network `agentlab-docket`, the hub and this service alone), which forwards the
   gate's proof; the service checks the proof itself and scopes every route from it.
@@ -28,32 +25,13 @@ on its issue (`unreached.ts`: the run failed, the answer asked again, the mentio
 agent's owner sends it again from the hub, which puts the issue back to waiting on it.
 
 An agent runs an issue without asking only on its owner's words: one a colleague, an agent or Linear wrote (or changed
-since the owner last did or OK'd it) waits for the owner's Start, as the Python board's `approved_text` did.
+since the owner last did or OK'd it) waits for the owner's Start.
 
 Uses: `@agentlab/docket` (owns it), `@agentlab/contracts` (owns `docket.ts`, what the hub calls, and the service side
 of `docket-link.ts`), `@agentlab/scope`, `@agentlab/cluster`, `@agentlab/queue`, `@agentlab/files`, `@agentlab/log`.
 
-## Ported tests
+## Tests
 
-The Python tests' behaviour, as it lives on in `apps/docket/test` (run against fake agents on the link and a fake
-Linear; the queue tests need a Valkey at `AGENTLAB_TEST_QUEUE`). What runs inside the agent (pickup order within an
-agent, the plan/PR/review/fix loop, risk checks, GitHub merges, the MCP relay and its registration in Claude Code and
-Codex, companion bots' chats) is `apps/accounts`' to port; the service side of each is tested here.
-
-| Python                                                                   | Here                                                    |
-| ------------------------------------------------------------------------ | ------------------------------------------------------- |
-| test_docket_issues: statuses, fields and history, sub-issues, relations  | boards.test.ts, issues.test.ts                          |
-| test_docket_issues: bulk edits, comments, reactions, notices, views      | issues.test.ts, comments.test.ts, boards.test.ts        |
-| test_docket: positions, renumbering, stage machine, moves out and back   | issues.test.ts, runs.test.ts                            |
-| test_docket: unassigning asks to stop, settings, the API, admin counts   | runs.test.ts, boards.test.ts, routes.test.ts            |
-| test_docketmcp: companion and own tool sets, scope, no merge or archive  | mcp.test.ts                                             |
-| test_mentions: companion mentions, thread replies, owner-only, notices   | comments.test.ts                                        |
-| test_mentions: an answer or a failure comes back                         | comments.test.ts (mentionReport)                        |
-| test_pipeline: colleague start, text changed asks again, start/stop      | runs.test.ts, mcp.test.ts (start_work)                  |
-| test_mentions: the owner's plain comment reaches a working run (steer)   | runs.test.ts                                            |
-| test_linear: edits, deletes and shared companion comments reach Linear   | linear.test.ts                                          |
-| test_pipeline: the whole run with merge Undo, WIP and priority, restarts | runs.test.ts, queue.test.ts (delayed merge-ok, retries) |
-| the link (new): hello, refused key, lost link, removal                   | link.test.ts                                            |
-| Linear (new, replaces image/accounts/linear.py)                          | linear.test.ts                                          |
-
-Gone, with no data to migrate: the v1 board migration, old personas' migration and old cards' default fields.
+`bun test apps/docket`, against fake agents on the link and a fake Linear; the queue tests need a Valkey at
+`AGENTLAB_TEST_QUEUE`. What runs inside the agent (the plan/PR/review/fix loop, merges, the MCP relay) is tested in
+`apps/accounts`; the service side of each is tested here.
