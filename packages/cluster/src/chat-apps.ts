@@ -1,0 +1,174 @@
+// The chat apps a companion can live in, one adapter each: everything that differs by app is declared here, and the
+// companion, hub, host, agentctl and agent-tools read it instead of naming an app. Adding an app = one entry here plus
+// its transport in apps/companion/src/chat (registered in chat/adapters.ts).
+//
+// Ids: an app with `qualified: true` writes every id it hands out (channel, thread root's channel, user) as
+// "<app>:<raw>", and strips the prefix only where it calls its own API, so its ids never pass for another app's. The
+// apps that predate this (Slack, Telegram, WhatsApp) keep their bare ids, recognised by `legacyId`; nothing stored is
+// migrated. appOfId reads a qualified prefix first, then the legacy rules in registry order.
+
+export type Markup = 'slack' | 'markdown';
+export type Pairing = 'bot' | 'device';
+
+export interface ChatAdapter {
+  readonly id: string;
+  readonly name: string; // 'Discord', as people read it
+  readonly icon: string; // SVG path (24×24 viewBox, stroked) the hub draws for it
+  // Ids: qualified ("<id>:<raw>") or recognised bare by legacyId.
+  readonly qualified: boolean;
+  readonly legacyId?: RegExp;
+  readonly rawId: RegExp; // one raw person id (no prefix) of this app: what settings and inputs may hold
+  // A message file's field only this app's files carry (Slack's none: the fallback app has fileKey '').
+  readonly fileKey: string;
+  // Secret files in the companion's secrets folder; the owner file holds the owner's raw id ('' = learnt by linking).
+  readonly secrets: { readonly owner: string; readonly token: string; readonly required: readonly string[] };
+  // How the hub and agent-tools talk about it.
+  readonly words: {
+    readonly made: string; // what the person creates for it: 'app', 'bot', 'bridge'
+    readonly dm: string; // where the owner talks to it one to one: 'your Discord DM'
+    readonly dmShort: string; // the same without "your": 'Discord DM'
+    readonly noPeople: string;
+    readonly about: string;
+    readonly channelMark: string; // '#' or ''
+  };
+  readonly markup: Markup;
+  readonly pairing: Pairing;
+  readonly byNumber: boolean; // its people are added by phone number (WhatsApp)
+  readonly workspace: boolean; // has a workspace: team mode, errands as the owner, "everyone" review requests (Slack)
+  readonly requestsChannel: boolean; // can hold the review-requests channel
+  // The steps agent-tools prints for setting it up (`companion create/connect`).
+  setup(name: string, displayName: string): string;
+}
+
+const SLACK: ChatAdapter = {
+  id: 'slack',
+  name: 'Slack',
+  icon: 'M9.5 3.5a2 2 0 1 0 0 4h2v-2a2 2 0 0 0-2-2zM9.5 9.5h-5a2 2 0 1 0 0 4h5a2 2 0 1 0 0-4zM20.5 9.5a2 2 0 1 0-4 0v2h2a2 2 0 0 0 2-2zM14.5 9.5v-5a2 2 0 1 0-4 0M14.5 20.5a2 2 0 1 0 0-4h-2v2a2 2 0 0 0 2 2zM14.5 14.5h5a2 2 0 1 0 0-4h-5a2 2 0 1 0 0 4zM3.5 14.5a2 2 0 1 0 4 0v-2h-2a2 2 0 0 0-2 2zM9.5 14.5v5a2 2 0 1 0 4 0',
+  qualified: false,
+  legacyId: /^[A-Za-z0-9_]{1,40}$/, // U.., C.., D.., G.. (and test ids like U_OWNER)
+  rawId: /^[A-Za-z0-9_]{1,40}$/,
+  fileKey: '',
+  secrets: { owner: 'owner.txt', token: 'bot-token.txt', required: ['owner.txt', 'bot-token.txt', 'app-token.txt'] },
+  words: {
+    made: 'app',
+    dm: 'your Slack DM',
+    dmShort: 'Slack DM',
+    noPeople: 'Waiting for the Slack member list…',
+    about: "A bot in your workspace's channels and DMs.",
+    channelMark: '#',
+  },
+  markup: 'slack',
+  pairing: 'bot',
+  byNumber: false,
+  workspace: true,
+  requestsChannel: true,
+  setup: () => '', // filled by agent-tools' existing Slack steps (moved here in the registry slice)
+};
+
+const TELEGRAM: ChatAdapter = {
+  id: 'telegram',
+  name: 'Telegram',
+  icon: 'M21 4 3 11l6 2.5L11 20l3.5-4 4.5 3.5zM9 13.5l8-6-6 7.5',
+  qualified: false,
+  legacyId: /^-?\d+$/,
+  rawId: /^-?\d{1,20}$/,
+  fileKey: 'file_id',
+  secrets: {
+    owner: 'telegram-owner.txt',
+    token: 'telegram-bot-token.txt',
+    required: ['telegram-owner.txt', 'telegram-bot-token.txt'],
+  },
+  words: {
+    made: 'bot',
+    dm: 'your Telegram chat with it',
+    dmShort: 'Telegram chat with it',
+    noPeople: 'People show up once they write in a group you added the bot to, or once you give them access…',
+    about: 'A bot in your private chat (a topic per task) and any groups you add it to.',
+    channelMark: '',
+  },
+  markup: 'markdown',
+  pairing: 'bot',
+  byNumber: false,
+  workspace: false,
+  requestsChannel: true,
+  setup: () => '',
+};
+
+const WHATSAPP: ChatAdapter = {
+  id: 'whatsapp',
+  name: 'WhatsApp',
+  icon: 'M20.5 11.8a8.5 8.5 0 0 1-12.6 7.5L3.5 20.5l1.2-4.2a8.5 8.5 0 1 1 15.8-4.5zM9 8.5c0 3.6 2.9 6.5 6.5 6.5l1-1.6-2-1-1 .9a4.4 4.4 0 0 1-2.8-2.8l.9-1-1-2z',
+  qualified: false,
+  legacyId: /@/,
+  rawId: /^\d{5,20}@(?:s\.whatsapp\.net|lid)$/,
+  fileKey: 'wa_id',
+  secrets: { owner: '', token: 'whatsapp-gowa.env', required: ['whatsapp-gowa.env'] },
+  words: {
+    made: 'bridge',
+    dm: 'your "Message yourself" chat',
+    dmShort: 'WhatsApp "Message yourself" chat',
+    noPeople: 'On WhatsApp it answers only you, so there is nobody to pick.',
+    about:
+      'Your own number, linked like WhatsApp Web: it answers only you, in your "Message yourself" chat or where you start a message with its word, and never writes to anyone else.',
+    channelMark: '',
+  },
+  markup: 'markdown',
+  pairing: 'device',
+  byNumber: true,
+  workspace: false,
+  requestsChannel: false,
+  setup: () => '',
+};
+
+// Registry order: the hub lists them so, and legacy rules are tried so (Slack's catch-all last among legacy ones).
+export const ADAPTERS: readonly ChatAdapter[] = [SLACK, TELEGRAM, WHATSAPP];
+
+export const CHAT_APPS = ['slack', 'telegram', 'whatsapp'] as const;
+export type ChatApp = (typeof CHAT_APPS)[number];
+
+const BY_ID = new Map(ADAPTERS.map((a) => [a.id, a]));
+const LEGACY_ORDER = [TELEGRAM, WHATSAPP, SLACK]; // most specific bare rule first
+
+export function adapter(app: string): ChatAdapter {
+  const a = BY_ID.get(app);
+  if (!a) throw new Error(`'${app}' is not a chat app (${CHAT_APPS.join(', ')})`);
+  return a;
+}
+
+export function isChatApp(app: string): app is ChatApp {
+  return BY_ID.has(app);
+}
+
+// "discord:123" for a qualified app; bare ids stay bare for legacy apps.
+export function qualify(app: string, raw: string): string {
+  return adapter(app).qualified ? `${app}:${raw}` : raw;
+}
+
+// The app an id belongs to, or null when no app owns it.
+export function appOfId(id: string): ChatApp | null {
+  const colon = id.indexOf(':');
+  if (colon > 0) {
+    const a = BY_ID.get(id.slice(0, colon));
+    if (a?.qualified) return a.id as ChatApp;
+  }
+  for (const a of LEGACY_ORDER) if (a.legacyId?.test(id)) return a.id as ChatApp;
+  return null;
+}
+
+// The id as its app's API takes it: the prefix off a qualified id, a bare id as is.
+export function rawId(id: string): string {
+  const app = appOfId(id);
+  return app && adapter(app).qualified ? id.slice(app.length + 1) : id;
+}
+
+// Is this a person's or channel's id in some app (the settings rule's PERSON_ID, per adapter)?
+export function isPersonId(id: string): boolean {
+  const app = appOfId(id);
+  return app !== null && adapter(app).rawId.test(rawId(id));
+}
+
+// The app a message's file came from: the adapter whose fileKey the file carries, else the one with none (Slack).
+export function appOfFile(file: Readonly<Record<string, unknown>>): ChatApp {
+  const a = ADAPTERS.find((x) => x.fileKey && file[x.fileKey]) ?? ADAPTERS.find((x) => !x.fileKey);
+  return (a ?? SLACK).id as ChatApp;
+}

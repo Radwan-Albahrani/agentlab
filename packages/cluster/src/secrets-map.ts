@@ -2,7 +2,7 @@
 // does, and for a companion's own files which chat apps need them and whether it starts without them.
 import { z } from 'zod';
 import map from './secrets-map.json' with { type: 'json' };
-import { CHAT_APPS, type ChatApp } from './names.ts';
+import { CHAT_APPS, type ChatApp } from './chat-apps.ts';
 
 export const SecretEntry = z.object({
   label: z.string(),
