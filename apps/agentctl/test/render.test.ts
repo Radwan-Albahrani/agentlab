@@ -385,6 +385,22 @@ google_client_secret_file = "/s/secret"
     expect(stacks.has('agentlab-companion-slacker') && stacks.has('agentlab-companion-gram')).toBe(true);
   });
 
+  test('a Discord companion is one container and its queue, with no bridge', () => {
+    const c = resolve(`${BASE}\n[[companions]]\nname = "dc"\nagent = "sara"\napps = ["discord", "slack"]\n`);
+    const doc = companionDoc(c, 0);
+    expect(Object.keys(rec(at(doc, 'services'))).sort()).toEqual(['companion', 'queue']);
+    expect(rec(at(doc, 'services', 'companion', 'environment'))['COMPANION_APPS']).toBe('discord,slack');
+    expect(rec(at(doc, 'services', 'companion'))['networks']).toEqual({
+      'agentlab-sara': { aliases: ['companion-dc'] },
+    });
+    expect(strings(at(doc, 'services', 'companion', 'volumes'))).toContain(
+      '/srv/agentlab/secrets/companions/dc:/secrets:ro',
+    );
+    const sara = c.agents[0];
+    if (!sara) throw new Error('no sara');
+    expect(apply.companionList(c, sara)).toEqual([{ name: 'dc', display_name: 'dc', apps: ['discord', 'slack'] }]);
+  });
+
   test('a WhatsApp companion runs its bridge on a network only the two share', () => {
     const c = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\napps = ["slack", "whatsapp"]\n`);
     const doc = companionDoc(c, 0);

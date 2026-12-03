@@ -32,7 +32,7 @@ container (its code is /workspace/companions/<name>, a git repo you may change).
                                                   a new companion. No --app: no bot, only T3 chats here. With --app,
                                                   its bot too: prints its checkout and how to set it up (Slack: the
                                                   app link; Telegram: the @BotFather steps; WhatsApp: link the phone
-                                                  on the hub); --app again for each app, the first is its home app
+                                                  on the hub; Discord: the developer portal steps); --app again for each app, the first is its home app
   companion edit <name> [--display-name X] [record flags]
                                                   change its record
       record flags: --role "one line"  --prompt "text" | @file  --model default|fast

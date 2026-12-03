@@ -73,7 +73,9 @@ describe('AgentCompanions', () => {
   test('create on several apps, then connect and disconnect', async () => {
     await companions.create(path, 'sara', 'tg', 'Tg', ['telegram']);
     expect(apps('tg')).toEqual(['telegram']);
-    expect(companions.create(path, 'sara', 'irc', 'Irc', ['irc'])).rejects.toThrow(/not one of slack, telegram/);
+    expect(companions.create(path, 'sara', 'irc', 'Irc', ['irc'])).rejects.toThrow(
+      /not one of slack, telegram, whatsapp, discord/,
+    );
     expect(companions.create(path, 'sara', 'irc', 'Irc', ['slack', 'slack'])).rejects.toThrow(/twice/);
     await companions.connect(path, 'sara', 'tg', 'slack');
     expect(apps('tg')).toEqual(['telegram', 'slack']);
@@ -84,6 +86,18 @@ describe('AgentCompanions', () => {
     expect(apps('tg')).toEqual(['slack']);
     expect(companions.disconnect(path, 'sara', 'tg', 'slack')).rejects.toThrow(/only app/);
     expect(companions.disconnect(path, 'sara', 'tg', 'telegram')).rejects.toThrow(/not on telegram/);
+  });
+
+  test('Discord is an app like Telegram: no bridge, no archive to make', async () => {
+    await companions.create(path, 'sara', 'dc', 'Dc', ['discord']);
+    expect(apps('dc')).toEqual(['discord']);
+    await companions.connect(path, 'sara', 'dc', 'slack');
+    expect(apps('dc')).toEqual(['discord', 'slack']);
+    const run = spyOn(util, 'run');
+    await companions.disconnect(path, 'sara', 'dc', 'discord');
+    expect(apps('dc')).toEqual(['slack']);
+    expect(run).not.toHaveBeenCalled();
+    expect(existsSync(`${tmp}/discord`)).toBe(false);
   });
 
   test('taking WhatsApp off logs its device out and archives the session', async () => {

@@ -338,6 +338,23 @@ test("create on both apps prints each app's steps", async () => {
   }
 });
 
+test('create on Discord prints its portal steps and the owner file', async () => {
+  const seen = watcher({ ok: true });
+  await companion(['create', 'dc', '--display-name', 'Dc Bot', '--app', 'discord']);
+  expect(asked(seen)).toMatchObject({ displayName: 'Dc Bot', apps: ['discord'] });
+  for (const part of [
+    'discord.com/developers',
+    '"Dc Bot"',
+    'Message Content Intent',
+    'Copy User ID',
+    'discord-bot-token.txt',
+    'discord-owner.txt',
+  ]) {
+    expect(printed()).toContain(part);
+  }
+  expect(printed()).not.toContain('@BotFather');
+});
+
 test('create refuses bad or taken names and app lists, and asks the host nothing', async () => {
   for (const [name, apps] of [
     ['Bad Name', ['slack']],

@@ -53,6 +53,8 @@ describe('Privileges', () => {
       'slack',
     ]);
     expect(args('companion', 'connect', 'sara', 'h', 'telegram').value('app')).toBe('telegram');
+    expect(args('companion', 'connect', 'sara', 'h', 'discord').value('app')).toBe('discord');
+    expect(args('companion', 'create', 'sara', 'h', '--app', 'discord').list('app')).toEqual(['discord']);
     expect(args('companion', 'disconnect', 'sara', 'h', 'slack').action).toBe('disconnect');
     expect(() => args('companion', 'create', 'sara', 'h', '--kind', 'telegram')).toThrow(ParseError);
     expect(() => args('companion', 'connect', 'sara', 'h', 'irc')).toThrow(ParseError);
