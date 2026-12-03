@@ -16,6 +16,14 @@ describe('chat app registry', () => {
     expect(appOfId('12345:7@s.whatsapp.net')).toBe('whatsapp'); // a device JID's colon is no app prefix
   });
 
+  it('reads discord: ids, qualified and stripped only where the app is called', () => {
+    expect(qualify('discord', '1093456789012345678')).toBe('discord:1093456789012345678');
+    expect(appOfId('discord:1093456789012345678')).toBe('discord');
+    expect(rawId('discord:1093456789012345678')).toBe('1093456789012345678');
+    expect(appOfId('1093456789012345678')).toBe('telegram'); // a bare 19-digit id stays Telegram's
+    expect(rawId('1093456789012345678')).toBe('1093456789012345678');
+  });
+
   it('keeps legacy ids bare and owns no unknown shape', () => {
     expect(qualify('telegram', '42')).toBe('42');
     expect(rawId('42')).toBe('42');
@@ -31,11 +39,15 @@ describe('chat app registry', () => {
     for (const old of ['U_OWNER', '-abc_1', '1234567890123456789012345', '491701234567@s.whatsapp.net'])
       expect(isPersonId(old)).toBe(true); // all that the settings rule's first regex took
     for (const bad of ['', '1234@lid', 'a b', 'U'.repeat(41)]) expect(isPersonId(bad)).toBe(false);
+    expect(isPersonId('discord:1093456789012345678')).toBe(true);
+    expect(isPersonId('discord:abc')).toBe(false);
+    expect(isPersonId('discord:12')).toBe(false);
   });
 
   it('tells a file by the key only its app carries', () => {
     expect(appOfFile({ file_id: 'a' })).toBe('telegram');
     expect(appOfFile({ wa_id: 'a' })).toBe('whatsapp');
+    expect(appOfFile({ discord_attachment: 'https://cdn.discordapp.com/a' })).toBe('discord');
     expect(appOfFile({ url_private: 'https://files.slack.com/x' })).toBe('slack');
   });
 

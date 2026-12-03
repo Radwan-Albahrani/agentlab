@@ -137,10 +137,48 @@ const WHATSAPP: ChatAdapter = {
   in WhatsApp -> Settings -> Linked devices) or Link with a code (on the phone itself).`,
 };
 
-// Registry order: the hub lists them so, and legacy rules are tried so (Slack's catch-all last among legacy ones).
-export const ADAPTERS: readonly ChatAdapter[] = [SLACK, TELEGRAM, WHATSAPP];
+const DISCORD: ChatAdapter = {
+  id: 'discord',
+  name: 'Discord',
+  icon: 'M8.5 7.5a13 13 0 0 1 7 0M7 16.5c3 1.4 7 1.4 10 0M9 4.5 7.5 5C5.3 8.2 4.4 11.6 4.5 16.5c1.4 1.3 3 2.2 4.5 2.5l1-2M15 4.5l1.5.5c2.2 3.2 3.1 6.6 3 11.5-1.4 1.3-3 2.2-4.5 2.5l-1-2M9.5 12.5h.01M14.5 12.5h.01',
+  qualified: true,
+  rawId: /^\d{15,21}$/,
+  fileKey: 'discord_attachment',
+  secrets: {
+    owner: 'discord-owner.txt',
+    token: 'discord-bot-token.txt',
+    required: ['discord-owner.txt', 'discord-bot-token.txt'],
+  },
+  words: {
+    made: 'bot',
+    dm: 'your Discord DM with it',
+    dmShort: 'Discord DM with it',
+    noPeople: 'People show up once they write where the bot is, or once you give them access…',
+    about: 'A bot in your DMs and the server channels you add it to (a thread per task).',
+    channelMark: '#',
+  },
+  markup: 'markdown',
+  pairing: 'bot',
+  byNumber: false,
+  workspace: false,
+  requestsChannel: true,
+  setup: (_name, displayName) => `Discord bot: the person does this in a browser and in Discord:
+  1. discord.com/developers/applications -> New Application ("${displayName}") -> Bot -> Reset Token:
+     the bot token: discord-bot-token.txt.
+  2. Same page, Bot -> Privileged Gateway Intents: turn on Message Content Intent (without it the bot sees
+     no message text outside its mentions and DMs).
+  3. OAuth2 -> URL Generator: scope "bot"; permissions View Channels, Send Messages, Send Messages in Threads,
+     Create Public Threads, Read Message History, Attach Files, Add Reactions. They open the generated URL and
+     add the bot to their server (a DM with the bot needs no invite).
+  4. Discord -> Settings -> Advanced -> Developer Mode on, then right-click their own name -> Copy User ID
+     (a number like 123456789012345678): discord-owner.txt.
+  5. Once it runs, they message it in a DM or tag it in a server channel; each task gets its own thread there.`,
+};
 
-export const CHAT_APPS = ['slack', 'telegram', 'whatsapp'] as const;
+// Registry order: the hub lists them so, and legacy rules are tried so (Slack's catch-all last among legacy ones).
+export const ADAPTERS: readonly ChatAdapter[] = [SLACK, TELEGRAM, WHATSAPP, DISCORD];
+
+export const CHAT_APPS = ['slack', 'telegram', 'whatsapp', 'discord'] as const;
 export type ChatApp = (typeof CHAT_APPS)[number];
 
 const BY_ID = new Map(ADAPTERS.map((a) => [a.id, a]));
