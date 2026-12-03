@@ -268,6 +268,10 @@ name = "tg"
 agent = "b"
 apps = ["telegram"]
 [[companions]]
+name = "dc"
+agent = "b"
+apps = ["discord"]
+[[companions]]
 name = "both"
 agent = "b"
 apps = ["slack", "telegram"]
@@ -308,6 +312,12 @@ apps = ["slack", "telegram"]
       'not a secret of this telegram companion',
     );
     expect(new Set(secret.listing(cfg).map((r) => r.name))).not.toContain('companion/tg/user-token.txt');
+    // Discord's: its own two, no Slack tokens
+    put('companion/dc/discord-bot-token.txt', 'MTA.example');
+    put('companion/dc/discord-owner.txt', '123456789012345678');
+    expect((await failure(() => put('companion/dc/bot-token.txt', 'x'))).message).toContain(
+      'not a secret of this discord companion',
+    );
     // on both apps: both apps' secrets, in its own folder
     put('companion/both/telegram-owner.txt', '1001');
     put('companion/both/user-token.txt', 'xoxp-example');
