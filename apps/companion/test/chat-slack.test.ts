@@ -656,7 +656,12 @@ test('the agent is told the whole thread only where the app gives it', () => {
     openPolls: '',
   };
   expect(prompts.task(base)).toContain('The whole thread (use your Slack tools only if you need more)');
-  chat.use('telegram', { HISTORY: false, APP: 'Telegram' } as unknown as Transport);
+  chat.use('telegram', {
+    HISTORY: false,
+    APP: 'Telegram',
+    isGuest: () => false,
+    guestPrivate: () => false,
+  } as unknown as Transport);
   try {
     const got = prompts.task({ ...base, where: 'a group', channel: '-1', conversation: '-1' });
     expect(got).toContain('as far as I have seen it');

@@ -110,10 +110,16 @@ export function task(t: TaskPrompt): string {
       ' makes it active again. Skip it when you end the turn on a question you need answered.';
   }
   const box = outbox(t.folder);
+  const priv = t.channel && chat.isGuest(t.channel) ? [toPrivate(who)] : []; // a guest mention may move to a DM
   if (t.guest && t.direct) {
-    return p + groupRules(box, t.guest, t.owner, t.channels) + (t.admin === false ? groupGuard(t.guest, t.owner) : '');
+    const inPrivate = Boolean(t.channel) && chat.guestPrivate(t.channel);
+    return (
+      p +
+      groupRules(box, t.guest, t.owner, t.channels, { private: priv, inPrivate }) +
+      (t.admin === false ? groupGuard(t.guest, t.owner) : '')
+    );
   }
-  if (t.guest) return p + colleagueRules(box, t.guest, t.owner, t.channels, Boolean(t.approved));
+  if (t.guest) return p + colleagueRules(box, t.guest, t.owner, t.channels, Boolean(t.approved), priv);
   const then = t.channel ? 'Messages to this channel go at once; anywhere else' : 'Everything';
   return (
     p +
@@ -128,6 +134,7 @@ export function task(t: TaskPrompt): string {
       t.owner,
       [
         '"thread": this thread, at once (files or extra messages to go with your reply)',
+        ...priv,
         ...elsewhere(t.owner, t.channels, `${then} waits for ${t.owner} to approve a preview`),
       ],
       pollsAndEdits(t.owner, t.openPolls),
@@ -168,6 +175,16 @@ export function escalated(why: string): string {
   );
 }
 
+// The "to" that moves a guest mention's conversation into the asker's private chat with the companion.
+export function toPrivate(who: string): string {
+  return (
+    `"private": when ${who} asks to continue in private (in a DM, "في الخاص"), this conversation moves to a new` +
+    ` thread in ${who}'s private chat with ${NAME}, at once and with no approval: "text" is the first message` +
+    ' there, and from then on your final message and everything else goes there. Do not send it as a message to' +
+    ` ${who} by name.`
+  );
+}
+
 // A colleague's task: two audiences, each told on purpose.
 export function colleagueRules(
   box: string,
@@ -175,6 +192,7 @@ export function colleagueRules(
   owner: string,
   channels: Channels,
   approved = false,
+  priv: readonly string[] = [],
 ): string {
   const rules =
     `\n\n## Who hears what\n${guest} is a colleague ${owner} lets use ${NAME}: you work for ${guest} here, with` +
@@ -189,17 +207,29 @@ export function colleagueRules(
     sending(
       box,
       owner,
-      [`"${guest}": their thread, at once`, ...elsewhere(owner, channels, `Anyone else waits for ${owner}'s OK`)],
+      [
+        `"${guest}": their thread, at once`,
+        ...priv,
+        ...elsewhere(owner, channels, `Anyone else waits for ${owner}'s OK`),
+      ],
       approvals(owner, guest, `tell ${guest} you are checking with ${owner}`),
     ) +
     credentials(guest);
   return rules + (approved ? withinApproval(guest, owner) : '');
 }
 
-// A colleague's ask in a group (config.FEATURES group_direct): answered in the group, nothing copied to the owner.
-export function groupRules(box: string, guest: string, owner: string, channels: Channels): string {
+// A colleague's ask in a group (config.FEATURES group_direct), or in their private chat with someone (inPrivate):
+// answered there, nothing copied to the owner.
+export function groupRules(
+  box: string,
+  guest: string,
+  owner: string,
+  channels: Channels,
+  opts: { private?: readonly string[]; inPrivate?: boolean } = {},
+): string {
+  const there = opts.inPrivate ? 'in a private chat with someone' : `in a group ${owner} added you to`;
   return (
-    `\n\n## Your final message\n${guest} asked this in a group ${owner} added you to. Your final message is posted` +
+    `\n\n## Your final message\n${guest} asked this ${there}. Your final message is posted` +
     ' word for word as your reply in this thread, for everyone in it: the answer, readable on its own, not how you' +
     ` got there. ${owner} does not follow this conversation, so never write to them in it. Anything sensitive` +
     ` (access, money, deleting, live data, sharing, posting elsewhere) needs an "approval" from ${owner} first;` +
@@ -208,7 +238,11 @@ export function groupRules(box: string, guest: string, owner: string, channels: 
     sending(
       box,
       owner,
-      ['"thread": this thread, at once', ...elsewhere(owner, channels, `Anyone else waits for ${owner}'s OK`)],
+      [
+        '"thread": this thread, at once',
+        ...(opts.private ?? []),
+        ...elsewhere(owner, channels, `Anyone else waits for ${owner}'s OK`),
+      ],
       approvals(owner, guest, `tell ${guest} you are checking with ${owner}`),
     ) +
     credentials(guest)

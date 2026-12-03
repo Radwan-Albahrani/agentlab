@@ -75,6 +75,8 @@ export interface Transport {
   openDm(uid: string): Promise<string>;
   isDm(channel: string): boolean;
   isAdmin(channel: string, user: string): Promise<boolean>; // an admin of the group (true where the app can't tell)
+  isGuest(channel: string): boolean; // a chat the app only answers in as a guest (Telegram guest mode; false elsewhere)
+  guestPrivate(channel: string): boolean; // a guest chat from a private chat between two people (false elsewhere)
   channels(): Channel[];
   forgetChannels(): void | Promise<void>; // settled once the channels were read again
   channelName(channel: string): string;
@@ -101,6 +103,9 @@ export interface Transport {
   ): Promise<boolean>;
   endLine(channel: string, ts: string, text: string, note: string, waiting: boolean, inT3: boolean): Promise<void>;
   noteOnly(channel: string, thread: string | null, line: string): Promise<string | null>;
+  // The turn the message (channel, ts) started is over with this final Markdown and outcome (Telegram guest mode rewrites
+  // the one reply to the mention with it; nothing elsewhere).
+  turnEnded(channel: string, ts: string, md: string, outcome: string): Promise<void>;
   react(channel: string, ts: string, emoji: string, remove?: boolean): Promise<void>;
   reactDone(channel: string, ts: string): Promise<void>; // a finished ask's mark: the 👀 taken off, or a mark of its own
   // The apps that show a thinking line as a status of their own ask which task still shows each (wiring.ts).

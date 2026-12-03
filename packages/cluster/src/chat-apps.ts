@@ -72,7 +72,7 @@ const TELEGRAM: ChatAdapter = {
   name: 'Telegram',
   icon: 'M21 4 3 11l6 2.5L11 20l3.5-4 4.5 3.5zM9 13.5l8-6-6 7.5',
   qualified: false,
-  legacyId: /^-?\d+$/,
+  legacyId: /^(-?\d+|guest_[A-Za-z0-9_-]+)$/, // a chat id, or a guest chat (`guest_<chat>_<conversation>`, guest mode)
   rawId: /^-?\d{1,40}$/,
   fileKey: 'file_id',
   secrets: {

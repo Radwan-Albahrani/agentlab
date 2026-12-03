@@ -40,6 +40,7 @@ import {
   PLACES,
   Queued,
   type Audit,
+  type Item,
   type Json,
   type Line,
   type Outcome,
@@ -823,6 +824,44 @@ export async function reply(
   if (kind === 'finished' && outcome !== 'stopped') await postByRule(task, md);
 }
 
+// A guest mention's conversation moves to a new thread in the asker's private chat with the bot: the message opens it,
+// the reply to the mention says so, and the task (same T3 chat, same turn) lives on in the new thread.
+export async function moveToPrivate(task: Task, it: Item): Promise<void> {
+  const oldChannel = task.channel;
+  const oldKey = keyOf(task);
+  const who = machine.party(task).user;
+  const text = it.text ?? '';
+  let dm: string;
+  try {
+    dm = await chat.openDm(who);
+  } catch (error) {
+    ledger.move(task, it, 'refused', (error instanceof Error ? error.message : String(error)).slice(0, 300));
+    return;
+  }
+  const [thread, ts] = await chat.startThread(dm, task.title, firstSentence(noEmoji(text), 200) || 'Continued', {
+    md: text || null,
+  });
+  if (!thread || !ts) {
+    ledger.move(task, it, 'failed', chat.lastError() || `${chat.APP()} didn't open the thread`);
+    return;
+  }
+  if (attachments.ready(it).length) await attachments.upload(it, [[dm, thread]]);
+  await closeLine(task, 'continued in private');
+  await chat.turnEnded(oldChannel, task.trigger_ts, `↪️ ${chat.name(who)}: continued in private.`, 'answered');
+  delete state.tasks[oldKey];
+  Object.assign(task, { channel: dm, thread_ts: thread, trigger_ts: ts });
+  task.line = await postLine(dm, thread, THINKING);
+  state.tasks[keyOf(task)] = task;
+  save();
+  ledger.move(task, it, 'sent', '', { where: 'in a new private thread', msgs: [[dm, ts]] });
+  log.info('moved', oldKey, '->', keyOf(task));
+  COMP.event('sent', `Moved to a private thread with ${chat.name(who)}`, {
+    task: keyOf(task),
+    to: chat.name(who),
+    detail: text,
+  });
+}
+
 // A post rule that matches this work: the turn's result is offered to its channel too, as a ledger message the owner
 // previews like any post elsewhere (posts.offer).
 async function postByRule(task: Task, md: string): Promise<void> {
@@ -1263,6 +1302,7 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
   for (const fn of turnEndListeners) await fn(task, outcome, status === 'completed'); // unguarded: a failure stops here
   if (outcome === 'failed') await chat.react(task.channel, task.trigger_ts, 'eyes', true);
   else await chat.reactDone(task.channel, task.trigger_ts);
+  await chat.turnEnded(task.channel, task.trigger_ts, final, outcome);
   COMP.event(
     outcome === 'failed' ? 'failed' : 'finished',
     `${(task.title || '').slice(0, 80)}: ${outcome.replaceAll('_', ' ')}`,

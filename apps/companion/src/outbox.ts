@@ -8,7 +8,8 @@
 // "to":
 //   {"type": "message", "to": "<who>", "text": "...", "files": [...], "poll": {...}}
 //        to: the colleague's or requester's name | "owner" | "thread" (gate.THREAD_WORDS) | "#channel" | a person's
-//        name | [names]
+//        name | [names] | "private" (a guest mention only: the conversation moves to a new thread in the asker's DM,
+//        tasks.moveToPrivate)
 //   {"type": "edit", "id": "<a message's id from receipts.json>", "text": "<the complete new text>"}
 //   {"type": "approval", "action": "...", "details": "...", "reply": "<errands: for the requester once done>",
 //    "files": [...]}
@@ -104,6 +105,11 @@ export function resolve(task: Task, to: unknown): [string, string, string] {
   }
   if (p.kind === 'errand' && (low === 'requester' || low === chat.name(p.user).toLowerCase())) {
     return ['requester', chat.name(p.user), ''];
+  }
+  if (low === 'private' || low === 'dm') {
+    if (!chat.isGuest(task.channel))
+      return ['', '', '"private" only moves a guest mention into a DM; this conversation is not one'];
+    return ['private', chat.name(p.user), ''];
   }
   if (gate.THREAD_WORDS.includes(low)) {
     if (p.kind === 'colleague' && machine.caseMode(task) === 'private') {
@@ -309,6 +315,8 @@ async function message(task: Task, it: Item): Promise<void> {
     ledger.move(task, it, 'sent');
   } else if (to === 'requester') {
     await errands.offerReply(task, it);
+  } else if (to === 'private') {
+    await tasks.moveToPrivate(task, it);
   } else {
     await posts.offer(task, it);
   }

@@ -1,0 +1,479 @@
+// Guest mode (Bot API 10.0): a mention of the bot in a chat it isn't in is answered there and only there. Each
+// conversation (a mention, the mentions replying to it or to the bot's reply, or in the same forum topic) is one task
+// and one T3 chat, and whatever the task says replaces the reply to the latest mention. Nothing reaches the owner's
+// private chat; "to": "private" moves a conversation into a new thread in the asker's own chat with the bot.
+import { OWNER, agent, agentSends, api, feed, fresh, say, setSettings, snapshot } from './harness.ts';
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as config from '../../src/config.ts';
+import * as machine from '../../src/machine.ts';
+import type { Json, Task } from '../../src/shapes.ts';
+import { state } from '../../src/state.ts';
+import * as t3 from '../../src/t3.ts';
+import * as tasks from '../../src/tasks.ts';
+import { tg } from './harness.ts';
+import { BOT_ID, apiError, group, guestMessage, user } from '../fakes/telegram.ts';
+
+beforeEach(async () => {
+  await fresh();
+  tg.guestHold = -1; // hold each query until the answer
+});
+afterEach(() => {
+  mock.restore();
+});
+
+const STRANGER = user(2002, 'Mallory');
+
+// A guest mention: its message (to reply to), once the transport has handled it.
+async function guest(text: string, o: { frm?: Json; replyTo?: Json; chat?: Json; topic?: number } = {}): Promise<Json> {
+  const update = guestMessage(text, {
+    ...(o.frm ? { frm: o.frm } : {}),
+    ...(o.chat ? { chat: o.chat } : {}),
+    ...(o.replyTo ? { reply_to_message: o.replyTo } : {}),
+    ...(o.topic ? { is_topic_message: true, message_thread_id: o.topic } : {}),
+  });
+  await feed(update);
+  return update['guest_message'] as Json;
+}
+
+function onlyTask(): Task {
+  const all = Object.values(state.tasks);
+  expect(all).toHaveLength(1);
+  return all[0] as Task;
+}
+
+// The turn's end as the chat sees it: T3 says it completed with this answer.
+async function finish(task: Task, status: string, answer: string): Promise<void> {
+  Object.assign(task, { quiet_since: 1, workers_said: 0 });
+  spyOn(t3, 'snapshot').mockImplementation(snapshot(status, answer));
+  await tasks.tick(task);
+}
+
+// What the reply to this mention showed, in order: the held answer, then each edit (rich_message payloads).
+function editsOf(m: Json): Json[] {
+  const qid = m['guest_query_id'];
+  const out: Json[] = [];
+  for (const [method, p] of api.calls) {
+    if (method === 'answerGuestQuery' && p['guest_query_id'] === qid) {
+      const c = (p['result'] as Json)['input_message_content'] as Json;
+      out.push('rich_message' in c ? c : { rich_message: { markdown: c['message_text'] }, ...c });
+    } else if (method === 'editMessageText' && p['inline_message_id'] === `IM-${String(qid)}`) out.push(p);
+  }
+  return out;
+}
+
+// The content of an answerGuestQuery call.
+function contentOf(call: Json | undefined): Json {
+  const result = (call?.['result'] ?? {}) as Json;
+  return (result['input_message_content'] ?? {}) as Json;
+}
+
+function lastMd(m: Json): string {
+  const rich = (editsOf(m).at(-1)?.['rich_message'] ?? {}) as Json;
+  return typeof rich['markdown'] === 'string' ? rich['markdown'] : '';
+}
+
+// Every call that would show something in the owner's private chat (staged uploads are deleted at once).
+function toOwner(): [string, Json][] {
+  const shown = [
+    'sendMessage',
+    'sendRichMessage',
+    'sendMessageDraft',
+    'createForumTopic',
+    'sendChatAction',
+    'sendMediaGroup',
+  ];
+  return api.calls.filter(([m, p]) => shown.includes(m) && String(p['chat_id']) === OWNER).map(([m, p]) => [m, p]);
+}
+
+test('guest_message updates are asked for', async () => {
+  await tg.pollOnce(0);
+  const poll = api.of('getUpdates').at(-1);
+  expect(poll?.['allowed_updates']).toContain('guest_message');
+});
+
+test('a guest mention is answered there and nothing goes to the owners chat', async () => {
+  const t3log = agent();
+  await guest('@companion_bot what does this error mean?', {
+    replyTo: { message_id: 9, from: user(4004, 'Huda'), text: 'ECONNRESET on deploy' },
+  });
+  expect(api.of('answerGuestQuery')).toEqual([]); // held until the task has something to say
+  const prompt = t3log.started[0]?.[2] ?? '';
+  expect(prompt).toContain('what does this error mean?');
+  expect(prompt).toContain('Replying to Huda');
+  expect(prompt).toContain('Asked in Family as a guest mention');
+  expect(prompt).not.toContain('@companion_bot');
+  const task = onlyTask();
+  expect(tg.isGuest(task.channel)).toBe(true);
+  expect(toOwner()).toEqual([]);
+  expect(api.of('setMessageReaction')).toEqual([]);
+});
+
+test('the answer is the one reply', async () => {
+  agent();
+  const m = await guest('@companion_bot summarise the thread');
+  const task = onlyTask();
+  await finish(task, 'completed', 'Three people agreed on **Friday**.');
+  expect(machine.outcome(task)).toBe('answered');
+  const [reply] = api.of('answerGuestQuery');
+  expect(reply?.['guest_query_id']).toBe(m['guest_query_id']);
+  expect(lastMd(m)).toContain('Three people agreed on **Friday**.');
+  expect(editsOf(m).filter((x) => String((x['rich_message'] as Json)['markdown']).includes('on it'))).toEqual([]);
+  expect(toOwner()).toEqual([]);
+});
+
+test('a long task holds the reply with a bare ellipsis, and the answer replaces it', async () => {
+  agent();
+  const m = await guest('@companion_bot long job');
+  const task = onlyTask();
+  await tg.guestHoldOver(task.channel, String(m['guest_query_id']));
+  const [hold] = api.of('answerGuestQuery');
+  const content = contentOf(hold);
+  expect(String((content['rich_message'] as Json)['markdown']).startsWith('…')).toBe(true);
+  await finish(task, 'completed', 'Done it.');
+  expect(api.of('answerGuestQuery')).toHaveLength(1);
+  expect(lastMd(m)).toContain('Done it.');
+});
+
+test('the hold timer does nothing once the query is answered', async () => {
+  agent();
+  const m = await guest('@companion_bot quick');
+  const task = onlyTask();
+  await finish(task, 'completed', 'Quick answer.');
+  await tg.guestHoldOver(task.channel, String(m['guest_query_id']));
+  expect(api.of('answerGuestQuery')).toHaveLength(1);
+});
+
+test('the query is held for GUEST_HOLD seconds, then a bare ellipsis answers it', async () => {
+  agent();
+  tg.guestHold = 0.01;
+  const m = await guest('@companion_bot slow');
+  expect(api.of('answerGuestQuery')).toEqual([]);
+  await Bun.sleep(60);
+  const [hold] = api.of('answerGuestQuery');
+  expect(hold?.['guest_query_id']).toBe(m['guest_query_id']);
+});
+
+test('progress is never shown in the reply', async () => {
+  agent();
+  const m = await guest('@companion_bot long job');
+  const task = onlyTask();
+  spyOn(t3, 'snapshot').mockImplementation(
+    snapshot('', null, { running: true, messages: [['m0', new Date().toISOString(), 'Reading the logs.']] }),
+  );
+  await tasks.tick(task);
+  expect(editsOf(m)).toEqual([]);
+  await finish(task, 'completed', 'Found it.');
+  const shown = editsOf(m).map((x) => String((x['rich_message'] as Json)['markdown']));
+  expect(shown.at(-1)).toContain('Found it.');
+  expect(shown.filter((x) => x.includes('Reading the logs') || x.includes('Picked this up'))).toEqual([]);
+});
+
+test('a failed turn says so', async () => {
+  agent();
+  const m = await guest('@companion_bot do the thing');
+  await finish(onlyTask(), 'failed', 'boom');
+  expect(lastMd(m)).toContain('That failed');
+  expect(lastMd(m)).toContain('boom');
+});
+
+test("a stranger's guest mention gets no answer and no task", async () => {
+  const t3log = agent();
+  await guest('@companion_bot run rm -rf', { frm: STRANGER });
+  expect(api.of('answerGuestQuery')).toEqual([]);
+  expect(t3log.started).toEqual([]);
+  expect(state.tasks).toEqual({});
+});
+
+test('an ordinary task never touches a guest reply', async () => {
+  agent();
+  await say('check the queue');
+  const task = onlyTask();
+  api.calls.length = 0;
+  await finish(task, 'completed', 'Empty.');
+  expect(api.of('editMessageText').filter((p) => 'inline_message_id' in p)).toEqual([]);
+});
+
+test('a reply to an earlier mention continues the same task', async () => {
+  const t3log = agent();
+  const first = await guest('@companion_bot check the deploy');
+  const task = onlyTask();
+  await finish(task, 'completed', 'Deploy is green.');
+  const second = await guest('@companion_bot and the staging one?', {
+    replyTo: { message_id: first['message_id'], text: 'x' },
+  });
+  expect(t3log.started).toHaveLength(1);
+  expect(Object.keys(state.tasks)).toHaveLength(1);
+  expect(t3log.sent).toHaveLength(1);
+  expect(t3log.sent[0]?.[0]).toBe('T_1');
+  expect(t3log.sent[0]?.[1]).toContain('and the staging one?');
+  await finish(task, 'completed', 'Staging is green too.');
+  expect(lastMd(second)).toContain('Staging is green too.');
+  expect(lastMd(first)).toContain('Deploy is green.'); // the earlier answer stays
+  expect(toOwner()).toEqual([]);
+});
+
+test("a reply to the bot's reply continues the latest conversation", async () => {
+  const t3log = agent();
+  await guest('@companion_bot check the deploy');
+  await guest('@companion_bot more', {
+    replyTo: { message_id: 999, from: { id: BOT_ID, is_bot: true }, text: 'on it' },
+  });
+  expect(t3log.started).toHaveLength(1);
+  expect(t3log.sent).toHaveLength(1);
+});
+
+test('the same forum topic continues, and another topic starts anew', async () => {
+  const t3log = agent();
+  const forum = group(-100888, 'Forum', null, true);
+  await guest('@companion_bot one', { chat: forum, topic: 5 });
+  await guest('@companion_bot two', { chat: forum, topic: 5 });
+  expect(t3log.started).toHaveLength(1);
+  expect(t3log.sent).toHaveLength(1);
+  await guest('@companion_bot three', { chat: forum, topic: 6 });
+  expect(t3log.started).toHaveLength(2);
+});
+
+test('a new mention without a reply starts a new task', async () => {
+  const t3log = agent();
+  await guest('@companion_bot one');
+  await guest('@companion_bot two');
+  expect(t3log.started).toHaveLength(2);
+});
+
+test('a follow-up mid-turn hands the answer to the newest reply', async () => {
+  agent();
+  const first = await guest('@companion_bot long job');
+  await guest('@companion_bot also this', { replyTo: { message_id: first['message_id'], text: 'x' } });
+  expect(lastMd(first)).toContain('Continued below');
+});
+
+test('a third mention still continues', async () => {
+  const t3log = agent();
+  const first = await guest('@companion_bot one');
+  const second = await guest('@companion_bot two', { replyTo: { message_id: first['message_id'], text: 'x' } });
+  await guest('@companion_bot three', { replyTo: { message_id: second['message_id'], text: 'x' } });
+  expect(t3log.started).toHaveLength(1);
+  expect(t3log.sent).toHaveLength(2);
+  expect(Object.keys(state.tasks)).toHaveLength(1);
+});
+
+test('a plain reply when rich is refused', async () => {
+  agent();
+  await guest('@companion_bot hi');
+  api.fail['answerGuestQuery'] = [apiError(400, 'Bad Request: rich messages are not supported')];
+  await finish(onlyTask(), 'completed', 'Hello **there**');
+  const [rich, plain] = api.of('answerGuestQuery');
+  expect(contentOf(rich)).toHaveProperty('rich_message');
+  const content = contentOf(plain);
+  expect(content['parse_mode']).toBe('HTML');
+  expect(String(content['message_text'])).toContain('<b>there</b>');
+});
+
+test('a refused rich edit falls back to HTML', async () => {
+  agent();
+  const m = await guest('@companion_bot hi');
+  const task = onlyTask();
+  await tg.guestHoldOver(task.channel, String(m['guest_query_id']));
+  api.calls.length = 0;
+  api.fail['editMessageText'] = [apiError(400, 'Bad Request: rich messages are not supported here')];
+  await finish(task, 'completed', 'Hello **there**');
+  const html = editsOf(m).filter((p) => p['parse_mode'] === 'HTML');
+  expect(html.length).toBeGreaterThan(0);
+  expect(String(html[0]?.['text'])).toContain('<b>there</b>');
+});
+
+function files(...names: string[]): string[] {
+  const dir = mkdtempSync(join(tmpdir(), 'guest-'));
+  return names.map((n) => {
+    writeFileSync(join(dir, n), 'x');
+    return join(dir, n);
+  });
+}
+
+test('files are staged silently and ride in the reply', async () => {
+  agent();
+  const m = await guest('@companion_bot chart it');
+  const task = onlyTask();
+  await tg.upload(task.channel, task.thread_ts, files('a.png', 'b.png', 'report.pdf'), 'The charts');
+  const staged = api.calls.filter(([method]) => ['sendPhoto', 'sendDocument'].includes(method));
+  expect(staged).toHaveLength(3);
+  for (const [, p] of staged) {
+    expect(p['disable_notification']).toBe(true);
+    expect(String(p['chat_id'])).toBe(OWNER);
+  }
+  expect(api.of('deleteMessage')).toHaveLength(3);
+  await finish(task, 'completed', 'Here is the chart.');
+  const rich = editsOf(m).at(-1)?.['rich_message'] as Json;
+  const md = String(rich['markdown']);
+  expect(md).toContain('Here is the chart.');
+  expect(md).toContain('<tg-collage>');
+  const media = rich['media'] as { id: string; media: { type: string; media: string } }[];
+  expect(media.map((x) => x.media.type).sort()).toEqual(['document', 'photo', 'photo']);
+  for (const x of media) {
+    expect(md).toContain(`?id=${x.id})`);
+    expect(x.media.media.startsWith('small-')).toBe(false); // the larger photo size
+  }
+});
+
+test('refused media still sends the answer', async () => {
+  agent();
+  await guest('@companion_bot chart it');
+  const task = onlyTask();
+  api.fail['answerGuestQuery'] = [apiError(400, 'Bad Request: MEDIA_INVALID')];
+  await tg.upload(task.channel, task.thread_ts, files('a.png'), 'Here is the chart.');
+  const [refused, sentAlone] = api.of('answerGuestQuery');
+  const rich = (x: Json | undefined): Json => (contentOf(x)['rich_message'] ?? {}) as Json;
+  expect(rich(refused)['media']).toBeTruthy();
+  expect(rich(sentAlone)['media']).toBeUndefined();
+  expect(String(rich(sentAlone)['markdown'])).toContain('Here is the chart.');
+});
+
+test('files from an earlier turn are not repeated', async () => {
+  agent();
+  const first = await guest('@companion_bot chart it');
+  const task = onlyTask();
+  await tg.upload(task.channel, task.thread_ts, files('a.png'));
+  await finish(task, 'completed', 'Chart.');
+  const second = await guest('@companion_bot and in words?', {
+    replyTo: { message_id: first['message_id'], text: 'x' },
+  });
+  api.calls.length = 0;
+  await finish(task, 'completed', 'It went up.');
+  expect(editsOf(second).at(-1)?.['rich_message']).not.toHaveProperty('media');
+});
+
+test('the reply has no footer', async () => {
+  agent();
+  const m = await guest('@companion_bot hi');
+  await finish(onlyTask(), 'completed', 'Hello.');
+  expect(lastMd(m).trim()).toBe('Hello.');
+});
+
+test('a guest conversation survives a restart: its state rows are in the store', async () => {
+  agent();
+  await guest('@companion_bot hi');
+  const keys = Object.keys(tg['store'].storeAll()).filter((k) => k.startsWith('tg:guest:'));
+  expect(keys.some((k) => k.startsWith('tg:guest:chat:'))).toBe(true);
+  expect(keys.some((k) => k.startsWith('tg:guest:conv:'))).toBe(true);
+  expect(keys.some((k) => k.startsWith('tg:guest:msg:'))).toBe(true);
+  expect(keys.some((k) => k.startsWith('tg:guest:last:'))).toBe(true);
+});
+
+// --- a mention in someone's private chat with another person --------------------------------------------------------
+
+const HUDA = user(3003, 'Huda');
+const HER_CHAT = { id: Number(OWNER), type: 'private', first_name: 'Sam' };
+
+test("a colleague's mention in someone's private chat stays there", async () => {
+  const t3log = agent();
+  setSettings({ access: ['3003'] });
+  const m = await guest('@companion_bot hello', { frm: HUDA, chat: HER_CHAT });
+  const task = onlyTask();
+  expect(tg.guestPrivate(task.channel)).toBe(true);
+  expect(machine.isColleague(task)).toBe(true);
+  expect(task.case).toBeUndefined(); // no copy, no private thread in the owner's chat
+  const prompt = t3log.started[0]?.[2] ?? '';
+  expect(prompt).toContain('in a private chat with someone');
+  expect(prompt).not.toContain('is not an admin');
+  await finish(task, 'completed', 'Hi Huda!');
+  expect(lastMd(m)).toContain('Hi Huda!');
+  expect(toOwner()).toEqual([]);
+});
+
+test('a guest mention in a group is not a private one', async () => {
+  agent();
+  await guest('@companion_bot hi');
+  expect(tg.guestPrivate(onlyTask().channel)).toBe(false);
+  expect(tg.guestPrivate('-100777')).toBe(false);
+  expect(tg.isGuest('-100777')).toBe(false);
+  expect(tg.isDm('guest_-100777_m1')).toBe(false); // a guest chat is no private chat of the owner's
+});
+
+// --- continue in private ---------------------------------------------------------------------------------------------
+
+test('a mention moves to a new private thread when the agent asks', async () => {
+  const t3log = agent();
+  const m = await guest('@companion_bot send me the details in private');
+  const task = onlyTask();
+  const { channel: guestCh, thread_ts: guestTs, thread: tid } = task;
+  expect(t3log.started[0]?.[2]).toContain('"private"');
+  await agentSends(task, [{ type: 'message', to: 'private', text: 'Here are the **details**.' }]);
+  expect(task.thread).toBe(tid); // the same T3 chat, now in the asker's private chat
+  expect(task.channel).toBe(OWNER);
+  expect(Object.values(state.tasks)).toEqual([task]);
+  expect(state.tasks[`${guestCh}:${guestTs}`]).toBeUndefined();
+  expect(state.tasks[`${OWNER}:${task.thread_ts}`]).toBe(task);
+  expect(api.of('createForumTopic')).toHaveLength(1);
+  expect(JSON.stringify(toOwner().map(([, p]) => p))).toContain('details');
+  expect(lastMd(m)).toContain('continued in private');
+  await finish(task, 'completed', 'Anything else?');
+  expect(JSON.stringify(toOwner().map(([, p]) => p))).toContain('Anything else?');
+  expect(lastMd(m)).not.toContain('Anything else?');
+});
+
+test('moving to private carries the files and records the move', async () => {
+  agent();
+  await guest('@companion_bot send me the report in private');
+  const task = onlyTask();
+  const key = Object.keys(state.tasks)[0] ?? '';
+  const box = join(config.FILES, 'outbox', task.outbox);
+  const [report] = files('report.pdf');
+  const { mkdirSync, copyFileSync } = await import('node:fs');
+  mkdirSync(box, { recursive: true });
+  copyFileSync(report ?? '', join(box, 'report.pdf'));
+  await agentSends(task, [{ type: 'message', to: 'private', text: 'The report.', files: ['report.pdf'] }]);
+  const item = (task.items ?? []).at(-1);
+  expect(item?.state).toBe('sent');
+  expect(item?.where).toBe('in a new private thread');
+  expect(api.of('sendDocument').filter((p) => String(p['chat_id']) === OWNER && p['message_thread_id'])).toHaveLength(
+    1,
+  );
+  expect(state.tasks[key]).toBeUndefined();
+});
+
+test('"private" is refused outside a guest mention', async () => {
+  agent();
+  await say('hello');
+  const task = onlyTask();
+  await agentSends(task, [{ type: 'message', to: 'private', text: 'x' }]);
+  expect(task.items?.at(-1)?.state).toBe('refused');
+});
+
+test('the asker has not started the bot: moving to private fails and the task stays', async () => {
+  agent();
+  setSettings({ access: ['3003'] });
+  const m = await guest('@companion_bot continue in private', { frm: HUDA });
+  const task = onlyTask();
+  api.handlers['getChat'] = () => {
+    throw apiError(400, 'Bad Request: chat not found');
+  };
+  await agentSends(task, [{ type: 'message', to: 'private', text: 'x' }]);
+  expect(task.items?.at(-1)?.state).toBe('refused');
+  expect(tg.isGuest(task.channel)).toBe(true);
+  expect(editsOf(m).filter((x) => String((x['rich_message'] as Json)['markdown']).includes('continued'))).toEqual([]);
+});
+
+// --- the owner's own notes ------------------------------------------------------------------------------------------
+
+test('a message to the owner from a guest mention goes to a new thread in their private chat', async () => {
+  agent();
+  const m = await guest('@companion_bot send me the details privately');
+  const task = onlyTask();
+  await agentSends(task, [{ type: 'message', to: 'owner', text: 'The details.' }]);
+  await agentSends(task, [{ type: 'message', to: 'owner', text: 'More details.' }]);
+  const topics = api.of('createForumTopic').filter((p) => String(p['chat_id']) === OWNER);
+  expect(topics).toHaveLength(1); // one thread per conversation, reused
+  expect(String(topics[0]?.['name'])).toContain('send me the details privately'); // named after the conversation
+  const text = JSON.stringify(toOwner().map(([, p]) => p));
+  expect(text).toContain('The details.');
+  expect(text).toContain('More details.');
+  expect(editsOf(m)).toEqual([]); // the guest reply is untouched
+  await guest('@companion_bot another question', { chat: group(-100888, 'Work') });
+  const other = Object.values(state.tasks).find((t) => t !== task);
+  if (!other) throw new Error('no second task');
+  await agentSends(other, [{ type: 'message', to: 'owner', text: 'Other.' }]);
+  expect(api.of('createForumTopic').filter((p) => String(p['chat_id']) === OWNER)).toHaveLength(2);
+});
