@@ -70,7 +70,7 @@ export function every(ms: number, step: () => Promise<void>, stop: AbortSignal):
 export async function watch(
   host: Host,
   queues: readonly Queue[],
-  queueRequest: (agent: string, request: Request) => Promise<unknown>,
+  queueRequest: (agent: string, request: Request, legacy?: string) => Promise<unknown>,
   onCheck: () => Promise<void>,
   stop: AbortSignal,
 ): Promise<void> {

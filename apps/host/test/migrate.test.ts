@@ -1,11 +1,21 @@
 // The first start of the TypeScript host, on files the Python watcher, hub and agents left (fixtures/python, in their
 // exact formats): every queued, running and requested thing becomes a job or an answer, once, with backups.
 import { beforeEach, expect, test } from 'bun:test';
-import { cpSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import type { Request } from '@agentlab/requests';
 import type { Queue } from 'bullmq';
-import { migrate, manageOf, requestOf } from '../src/migrate.ts';
+import { migrate, manageOf } from '../src/migrate.ts';
+import { requestOf } from '../src/watch/agent-requests.ts';
 import { fakeHost, FIXTURES, type Fake } from './helpers.ts';
 
 const PY = join(FIXTURES, 'python');
@@ -59,14 +69,31 @@ const result = (name: string): Record<string, unknown> =>
   JSON.parse(readFileSync(join(sara(), '.agentlab', 'results', `${name}.json`), 'utf8')) as Record<string, unknown>;
 
 test('runs every step once; a second start changes nothing', async () => {
-  expect(await run()).toEqual(['manage-queue', 'running-jobs', 'hub-requests', 'agent-requests']);
+  expect(await run()).toEqual(['running-jobs', 'manage-queue', 'hub-requests', 'agent-requests']);
   const jobs = hostQueue.added.size;
   const calls = fake.calls.length;
   expect(await run()).toEqual([]);
   expect(hostQueue.added.size).toBe(jobs);
   expect(fake.calls.length).toBe(calls);
   const record = JSON.parse(readFileSync(join(fake.host.paths.watch, '.migrations.json'), 'utf8')) as object;
-  expect(Object.keys(record)).toEqual(['manage-queue', 'running-jobs', 'hub-requests', 'agent-requests']);
+  expect(Object.keys(record)).toEqual(['running-jobs', 'manage-queue', 'hub-requests', 'agent-requests']);
+});
+
+test('the job still running is first in the host queue, so nothing queued behind it runs agentctl beside it', async () => {
+  await run();
+  expect([...hostQueue.added.keys()][0]).toBe('manage-1764710000-0a1b2c3d');
+});
+
+test('a queued conversion of a disk name that could be read as an option fails as a job, never reaching agentctl', async () => {
+  const queue = join(fake.host.paths.watch, 'jobs', 'queue');
+  const bad = { id: '1764720050-0f0f0f0f', op: 'storage.convert', args: { disk: '--all' }, by: 'a', queued: 1 };
+  writeFileSync(join(queue, '1764720050-0f0f0f0f.json'), JSON.stringify(bad));
+  await run();
+  expect(fake.enqueued.filter((e) => e.kind === 'convert')).toHaveLength(1); // the fixture's good one only
+  expect(hostQueue.added.get('manage-1764720050-0f0f0f0f')?.data['job']).toEqual({
+    op: 'storage.convert',
+    disk: '--all',
+  });
 });
 
 test("the admin's queued jobs become manage jobs; a half-written file is left alone; each is backed up first", async () => {

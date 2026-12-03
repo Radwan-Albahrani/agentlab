@@ -5,6 +5,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import { basename, dirname, join, relative, sep } from 'node:path';
 import type { ClusterJson } from '@agentlab/cluster';
 import { writeFileAtomic } from '@agentlab/files';
+import { SafeFolder } from '@agentlab/files/safe';
 import { z } from 'zod';
 import type { Host } from '../context.ts';
 import { AGENT_UID } from '../settings.ts';
@@ -134,10 +135,21 @@ function fill(value: string, names: Record<string, string>): string {
   return out;
 }
 
-// The file installed for the agent: its own, 0600, replaced whole.
-function install(from: string, dst: string): void {
-  writeFileAtomic(dst, readFileSync(from), { mode: 0o600, owner: { uid: AGENT_UID, gid: AGENT_UID } });
+// The file installed for the agent: its own, 0600, replaced whole. Inside an agent's home (a folder the agent controls)
+// it is written through SafeFolder, so a link the agent planted on the way never sends root's write elsewhere.
+function install(from: string, dst: string, homes: readonly string[]): void {
+  const data = readFileSync(from);
+  const home = homes.find((h) => dst.startsWith(`${h}/`));
+  if (home === undefined) {
+    writeFileAtomic(dst, data, { mode: 0o600, owner: { uid: AGENT_UID, gid: AGENT_UID } });
+    return;
+  }
+  using folder = new SafeFolder(home, relative(home, dirname(dst)));
+  folder.write(basename(dst), data, { mode: 0o600, uid: AGENT_UID });
 }
+
+const homesOf = (cfg: Pick<ClusterJson, 'agents'>): string[] =>
+  cfg.agents.filter((a) => a.path).map((a) => `${a.path.replace(/\/+$/, '')}/home`);
 
 // The path with every link resolved, as far as it exists (a file not installed yet: its folder's real path).
 function realish(path: string): string {
@@ -169,7 +181,7 @@ function steps(host: Host): Record<'copy' | 'restart' | 'redeploy', Step> {
       await Promise.resolve();
       if (dst.includes('{')) return [false, `no place to install it (${dst})`];
       if (!existsSync(dirname(dst))) return [false, `${dirname(dst)} missing (agent disk not mounted?)`];
-      install(join(host.paths.secrets, name), dst);
+      install(join(host.paths.secrets, name), dst, homesOf(host.cluster()));
       return [true, `installed for the agent (${basename(dst)})`];
     },
     restart: async (_name, target) => {
@@ -238,15 +250,15 @@ export async function checkExtra(host: Host, state: SecretsState): Promise<void>
     await Promise.resolve();
     const homes = host.cluster().agents.flatMap((a) => {
       try {
-        return [realpathSync(`${a.path}/home`) + sep];
+        return [realpathSync(`${a.path}/home`)];
       } catch {
         return [];
       }
     });
     const real = realish(dst);
-    if (!homes.some((h) => real.startsWith(h))) return [false, `${dst} is not inside an agent's home`];
+    if (!homes.some((h) => real.startsWith(h + sep))) return [false, `${dst} is not inside an agent's home`];
     if (!existsSync(dirname(real))) return [false, `${dirname(dst)} missing`];
-    install(join(folder, name), real);
+    install(join(folder, name), real, homes);
     return [true, `installed for the agent (${basename(real)})`];
   };
   const allowed: Record<string, Step> = { restart, copy };

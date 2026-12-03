@@ -6,21 +6,19 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { COMPANION_NAME, CHAT_APPS } from '@agentlab/cluster';
-import { Manage } from '@agentlab/contracts/host';
+import { DISK, Manage } from '@agentlab/contracts/host';
 import { writeJsonAtomic } from '@agentlab/files';
 import { SafeFolder } from '@agentlab/files/safe';
-import { newRequestId, Request, REQUESTS_DIR } from '@agentlab/requests';
+import { MAX_REQUEST_BYTES, REQUESTS_DIR, type Request } from '@agentlab/requests';
 import type { Queue } from 'bullmq';
 import type { Host, JobRef } from './context.ts';
 import { manageJob } from './jobs/defs.ts';
 import { logPath, type UnitRun } from './jobs/units.ts';
 import { knownContainer } from './api/server.ts';
-import { take, writeResult } from './watch/agent-requests.ts';
+import { OLD_REQUEST, takeOld } from './watch/agent-requests.ts';
 import { startScan } from './watch/storage.ts';
 
 const OLD_JOB = /^\d{10}-[0-9a-f]{8}$/;
-const OLD_REQUEST = /^(create|remove|connect|disconnect|secret|settings|restart|stop|start)~companion~(.+)$/;
-const MAX_PAYLOAD = 64 * 1024;
 
 export interface Migrator {
   host: Host;
@@ -81,7 +79,7 @@ async function addManage(
 ): Promise<void> {
   const jobId = `manage-${id}`;
   if (await m.hostQueue.getJob(jobId)) return;
-  if (op === 'storage.convert') {
+  if (op === 'storage.convert' && DISK.test(str(args['disk']))) {
     // the conversion job starts it, or follows the one under way
     await m.host.enqueue.convert(str(args['disk']), by);
     return;
@@ -176,37 +174,8 @@ async function hubRequests(m: Migrator): Promise<void> {
   }
 }
 
-// An old request file's action and JSON body as a request of the new form; [request] or [undefined, why].
-export function requestOf(action: string, name: string, payload: unknown, at: number): [Request | undefined, string] {
-  const body =
-    typeof payload === 'object' && payload !== null && !Array.isArray(payload)
-      ? (payload as Record<string, unknown>)
-      : undefined;
-  if (['create', 'connect', 'disconnect', 'secret', 'settings'].includes(action) && !body) {
-    return [undefined, 'this request needs a JSON object in the file'];
-  }
-  const base = { id: newRequestId(), companion: name, at };
-  const b = body ?? {};
-  const fields: Record<string, unknown> =
-    action === 'create'
-      ? { displayName: str(b['display_name']) || name, apps: b['apps'] ?? ['slack'] }
-      : action === 'connect' || action === 'disconnect'
-        ? { app: b['app'] }
-        : action === 'secret'
-          ? { key: b['key'], value: b['value'] }
-          : action === 'settings'
-            ? { settings: b }
-            : {};
-  const checked = Request.safeParse({ ...base, action, ...fields });
-  if (checked.success) return [checked.data, ''];
-  if (action === 'create')
-    return [undefined, `apps must be a list of ${CHAT_APPS.join(', ')}, each once (the first is its home app)`];
-  if (action === 'connect' || action === 'disconnect') return [undefined, `app must be one of ${CHAT_APPS.join(', ')}`];
-  if (action === 'secret') return [undefined, 'the secret value must be a non-empty string'];
-  return [undefined, 'the request does not fit'];
-}
-
-// Each agent's old-form request files -> answered at once (secret, settings) or request jobs answered in the old form.
+// Each agent's old-form request files -> answered at once (secret, settings) or request jobs answered in the old form;
+// each backed up first, a secret's value left out. (The watcher's intake takes the ones written after this start.)
 async function agentRequests(m: Migrator): Promise<void> {
   const { host } = m;
   for (const a of host.cluster().agents) {
@@ -222,47 +191,35 @@ async function agentRequests(m: Migrator): Promise<void> {
     const backup = join(backupDir(host, 'agent-requests'), a.id);
     for (const filename of requests.names()) {
       const match = OLD_REQUEST.exec(filename);
-      if (!match || !requests.isFile(filename)) continue;
-      const [, action = '', name = ''] = match;
-      const text = requests.read(filename, MAX_PAYLOAD + 1) ?? '';
-      let payload: unknown = {};
-      if (text.trim()) {
-        try {
-          payload = JSON.parse(text);
-        } catch {
-          payload = undefined;
-        }
+      if (!match || filename.endsWith('.tmp') || !requests.isFile(filename)) continue;
+      const action = match[1] ?? '';
+      const text = requests.read(filename, MAX_REQUEST_BYTES + 1) ?? '';
+      let payload: unknown;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = undefined;
       }
       // the backup never holds a secret's value
       mkdirSync(backup, { recursive: true, mode: 0o700 });
       const kept =
         action === 'secret' && typeof payload === 'object' && payload !== null
           ? { ...payload, value: '(left out)' }
-          : payload;
-      writeJsonAtomic(join(backup, `${filename}.json`), kept ?? text.slice(0, 200), { mode: 0o600 });
-      const shown = { id: '', action, companion: name };
-      if (!COMPANION_NAME.test(name)) {
-        writeResult(
-          home,
-          shown,
-          [false, `'${name.slice(0, 40)}' is no companion name: 2-30 lowercase letters, digits and dashes`],
-          filename,
-        );
-      } else if (text.length > MAX_PAYLOAD) {
-        writeResult(home, shown, [false, `the request is larger than ${MAX_PAYLOAD / 1024} KB`], filename);
-      } else {
-        const [request, why] = requestOf(action, name, payload, Date.now());
-        if (!request) writeResult(home, shown, [false, why], filename);
-        else await take(host, a.id, home, request, (r) => m.request(a.id, r, filename), filename);
-      }
+          : action === 'secret'
+            ? '(left out)'
+            : (payload ?? text.slice(0, 200));
+      writeJsonAtomic(join(backup, `${filename}.json`), kept, { mode: 0o600 });
+      await takeOld(host, a.id, home, filename, text, (r, legacy) => m.request(a.id, r, legacy));
       requests.remove(filename);
     }
   }
 }
 
+// The job still running first: the host queue runs one at a time, oldest first, as the Python watcher did, so what was
+// queued behind it never starts agentctl beside it.
 const STEPS: [string, (m: Migrator) => Promise<void>][] = [
-  ['manage-queue', manageQueue],
   ['running-jobs', runningJobs],
+  ['manage-queue', manageQueue],
   ['hub-requests', hubRequests],
   ['agent-requests', agentRequests],
 ];

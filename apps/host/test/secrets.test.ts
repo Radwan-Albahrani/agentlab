@@ -1,6 +1,6 @@
 // Ported from host/tests/test_host.py: Watch (secrets parts).
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as secrets from '../src/watch/secrets.ts';
@@ -67,6 +67,21 @@ test("a copied secret is the agent's, 0600, replaced whole", async () => {
   expect(readFileSync(dst, 'utf8')).toBe('k1\n');
   expect(statSync(dst).mode & 0o777).toBe(0o600);
   expect(statSync(dst).uid).toBe(1000);
+});
+
+test('a copied secret never follows a link the agent planted in its home', async () => {
+  const { host } = fakeHost();
+  write(join(host.paths.secrets, 'companions/helper/agent-key.txt'), 'k1\n');
+  const home = join(host.cluster().agents[0]?.path ?? '', 'home');
+  const elsewhere = mkdtempSync(join(tmpdir(), 'host-file-'));
+  mkdirSync(join(home, '.config'), { recursive: true });
+  symlinkSync(elsewhere, join(home, '.config/agent'));
+  const [ok, why] = await secrets.apply(host, 'companions/helper/agent-key.txt', {
+    copy: join(home, '.config/agent/bridge-key'),
+  });
+  expect(ok).toBe(false);
+  expect(why).toContain('ENOTDIR'); // a link opened as a folder with O_NOFOLLOW
+  expect(existsSync(join(elsewhere, 'bridge-key'))).toBe(false);
 });
 
 test('a secret for a companion not created yet is pending, and a failed restart is not', async () => {

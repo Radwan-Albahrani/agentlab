@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Request } from '@agentlab/requests';
 import type { Job } from 'bullmq';
 import type { Host } from '../context.ts';
-import { companionsOf, writeResult, type Answer } from '../watch/agent-requests.ts';
+import { answerAgent, companionsOf, type Answer } from '../watch/agent-requests.ts';
 import { agentctlRun, jsonReply } from './units.ts';
 
 // The companion's containers: Docker first (the snapshot may miss a new companion), then the inventory (Coolify's
@@ -87,12 +87,11 @@ export async function requestJobRun(
   } catch (error) {
     if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
       const failed: Answer = [false, `${request.action} failed: ${(error as Error).message.slice(0, 300)}`];
-      writeResult(home, shown, failed, legacy);
-      host.store.event('companion', `${agent}: ${request.action} ${request.companion}`, failed[1], false);
+      answerAgent(host, agent, home, shown, failed, legacy);
     }
     throw error;
   }
-  writeResult(home, shown, answer, legacy);
-  host.store.event('companion', `${agent}: ${request.action} ${request.companion}`, answer[1], answer[0]);
+  // a results folder the agent broke never makes the done work run again
+  answerAgent(host, agent, home, shown, answer, legacy);
   return answer;
 }

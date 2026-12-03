@@ -10,6 +10,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -276,6 +277,64 @@ test('a bad companion name is answered, not dropped', async () => {
     expect(result.message).toContain('is no companion name');
   }
   expect(fake.calls).toEqual([]);
+});
+
+test('an agent still on the Python image is answered in the old form, until its update', async () => {
+  const folder = join(home('sara'), '.agentlab/requests');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'restart~companion~helper'), JSON.stringify({ at: 1 }));
+  writeFileSync(join(folder, 'secret~companion~helper'), JSON.stringify({ key: 'bot-token.txt', value: 'xoxb-old' }));
+  writeFileSync(join(folder, 'create~companion~later.tmp'), '{"display_name": "La'); // the old command still writing
+  const legacies: (string | undefined)[] = [];
+  await intake(fake.host, async (a, r, legacy) => {
+    legacies.push(legacy);
+    await requestJobRun(fake.host, fakeJob(`request-${a}-${r.id}`), a, r, legacy);
+  });
+  expect(readdirSync(folder)).toEqual(['create~companion~later.tmp']);
+  expect(legacies).toEqual(['restart~companion~helper']);
+  const old = (name: string) =>
+    JSON.parse(readFileSync(join(home('sara'), '.agentlab/results', `${name}.json`), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+  expect(old('restart~companion~helper')).toMatchObject({ action: 'restart', companion: 'helper', ok: true });
+  expect(old('secret~companion~helper')).toMatchObject({ action: 'secret', ok: true });
+  expect(JSON.stringify(old('secret~companion~helper'))).not.toContain('xoxb-old');
+  expect(readFileSync(join(fake.host.paths.secrets, 'companions/helper/bot-token.txt'), 'utf8')).toBe('xoxb-old\n');
+});
+
+test("an agent's broken results folder never stops another agent's requests, nor runs a finished job again", async () => {
+  const results = join(home('sara'), '.agentlab/results');
+  mkdirSync(join(home('sara'), '.agentlab/requests'), { recursive: true });
+  symlinkSync('/etc', results);
+  const sara = newRequestId();
+  writeFileSync(
+    join(home('sara'), '.agentlab/requests', `${sara}.json`),
+    JSON.stringify({ id: sara, at: 1, action: 'settings', companion: 'helper', settings: { tone: 'calm' } }),
+  );
+  const result = await ask('omar', { action: 'restart', companion: 'boss-bot' });
+  expect(result.ok).toBe(true);
+  const feed = fake.host.store.events(['companion']).map((e) => [e.title, e.detail]);
+  expect(feed).toContainEqual([
+    'sara: settings helper',
+    'settings of helper updated: tone (result not written: ENOTDIR)',
+  ]);
+  const request: Request = { id: newRequestId(), at: 1, action: 'restart', companion: 'helper' };
+  expect(await requestJobRun(fake.host, fakeJob('r2', {}, 0, 5), 'sara', request)).toEqual([
+    true,
+    'restart helper: done',
+  ]);
+});
+
+test('a request file still being written is left for the next look; one left behind goes', async () => {
+  const folder = join(home('sara'), '.agentlab/requests');
+  mkdirSync(folder, { recursive: true });
+  const fresh = `${newRequestId()}.json.123.0a0b0c0d.tmp`;
+  writeFileSync(join(folder, fresh), '{"id"');
+  writeFileSync(join(folder, 'old.json.1.00000000.tmp'), '{');
+  utimesSync(join(folder, 'old.json.1.00000000.tmp'), 1, 1);
+  await intake(fake.host, async () => Promise.resolve());
+  expect(readdirSync(folder)).toEqual([fresh]);
 });
 
 test('bad names and symlinks are removed and ignored', async () => {
