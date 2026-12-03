@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'bun:test';
+import { ADAPTERS, adapter, appOfFile, appOfId, CHAT_APPS, isPersonId, qualify, rawId } from './chat-apps.ts';
+
+describe('chat app registry', () => {
+  it('lists every adapter once, in CHAT_APPS order', () => {
+    expect(ADAPTERS.map((a) => a.id)).toEqual([...CHAT_APPS]);
+  });
+
+  it('reads legacy bare ids by their app rules', () => {
+    expect(appOfId('U0ABC123')).toBe('slack');
+    expect(appOfId('D0ABC123')).toBe('slack');
+    expect(appOfId('U_OWNER')).toBe('slack');
+    expect(appOfId('123456789')).toBe('telegram');
+    expect(appOfId('-1001234567890')).toBe('telegram');
+    expect(appOfId('491701234567@s.whatsapp.net')).toBe('whatsapp');
+    expect(appOfId('12345:7@s.whatsapp.net')).toBe('whatsapp'); // a device JID's colon is no app prefix
+  });
+
+  it('keeps legacy ids bare and owns no unknown shape', () => {
+    expect(qualify('telegram', '42')).toBe('42');
+    expect(rawId('42')).toBe('42');
+    expect(appOfId('not an id!')).toBeNull();
+    expect(appOfId('nope:123')).toBeNull();
+  });
+
+  it('checks a person id against its own app', () => {
+    expect(isPersonId('U0ABC')).toBe(true);
+    expect(isPersonId('-100123')).toBe(true);
+    expect(isPersonId('491701234567@lid')).toBe(true);
+    expect(isPersonId('x@example.com')).toBe(false);
+  });
+
+  it('tells a file by the key only its app carries', () => {
+    expect(appOfFile({ file_id: 'a' })).toBe('telegram');
+    expect(appOfFile({ wa_id: 'a' })).toBe('whatsapp');
+    expect(appOfFile({ url_private: 'https://files.slack.com/x' })).toBe('slack');
+  });
+
+  it('refuses an unknown app', () => {
+    expect(() => adapter('icq')).toThrow("'icq' is not a chat app");
+  });
+});

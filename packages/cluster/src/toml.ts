@@ -1,6 +1,7 @@
 // cluster.toml -> the resolved cluster (cluster.json plus agentctl's own keys); validation is strict and names the
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
-import { CHAT_APPS, COMPANION_NAME, EMAIL, ID, LABEL, RESERVED, type ChatApp } from './names.ts';
+import { CHAT_APPS, type ChatApp } from './chat-apps.ts';
+import { COMPANION_NAME, EMAIL, ID, LABEL, RESERVED } from './names.ts';
 import type { Agent, ClusterJson, Companion } from './schema.ts';
 
 type Table = Record<string, unknown>;

@@ -1,4 +1,5 @@
 export * from './names.ts';
+export * from './chat-apps.ts';
 export * from './schema.ts';
 export * from './load.ts';
 export * from './toml.ts';

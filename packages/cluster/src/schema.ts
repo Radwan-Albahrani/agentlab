@@ -1,6 +1,6 @@
 // cluster.json: the resolved cluster.toml agentctl writes, the only config the gate, hub, edge, host and agents read.
 import { z } from 'zod';
-import { CHAT_APPS } from './names.ts';
+import { CHAT_APPS } from './chat-apps.ts';
 
 export const AUTH_MODES = ['cloudflare-access', 'tailscale', 'tinyauth', 'none'] as const;
 export const INGRESSES = ['cloudflared', 'tailscale', 'public', 'loopback'] as const;

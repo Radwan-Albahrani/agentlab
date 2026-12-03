@@ -6,9 +6,7 @@ export const RESERVED: ReadonlySet<string> = new Set(['edge', 'gate', 'hub', 'co
 export const EMAIL = /^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/; // who signs in; never a '/', as it can name a folder
 export const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/; // one DNS label: a host name with no dots
 
-// The chat apps a companion can live in; the first of a companion's list is its home app.
-export const CHAT_APPS = ['slack', 'telegram', 'whatsapp'] as const;
-export type ChatApp = (typeof CHAT_APPS)[number];
+// The chat apps a companion can live in (the first of a companion's list is its home app): chat-apps.ts.
 
 export function isAgentId(value: string): boolean {
   return ID.test(value) && !RESERVED.has(value);
