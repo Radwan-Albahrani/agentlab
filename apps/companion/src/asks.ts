@@ -19,7 +19,7 @@ import * as projects from './projects.ts';
 import * as prompts from './prompts.ts';
 import * as publish from './publish.ts';
 import * as reviews from './reviews.ts';
-import { key, newTask, state, taskAt } from './state.ts';
+import { key, newTask, state } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
 import { firstSentence, quote } from './text.ts';
@@ -99,7 +99,7 @@ jobs.register(handle(askJob, run));
 
 // Copy a case's thread again under a new head; its old copy thread is deleted as it goes.
 export async function remirror(k: string): Promise<void> {
-  const task = taskAt(k);
+  const task = state.tasks[k];
   const done = task ? await cases.rebuildCopy(task) : false;
   COMP.event('settings', done ? 'Case copied again' : 'Case not copied again', { detail: k, ok: done });
 }

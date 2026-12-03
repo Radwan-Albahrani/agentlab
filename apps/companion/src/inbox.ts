@@ -13,7 +13,7 @@ import * as notices from './notices.ts';
 import * as requests from './requests.ts';
 import * as reviews from './reviews.ts';
 import type { Ask, Button, Message } from './shapes.ts';
-import { key, save, state } from './state.ts';
+import { key, save, state, taskIn } from './state.ts';
 import * as tasks from './tasks.ts';
 import { firstSentence, quote } from './text.ts';
 
@@ -40,7 +40,7 @@ export function route(msg: Message): boolean {
     });
     return true;
   }
-  const task = state.tasks[key(ch, thr)];
+  const task = taskIn(ch, thr);
   if (task && machine.isColleague(task) && machine.party(task).user === user) {
     later('their follow-up', () =>
       tasks.followUp(task, msg.raw_text, msg.files.length ? msg.files : null, ts, 'thread', user),

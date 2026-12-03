@@ -10,7 +10,7 @@ import * as machine from './machine.ts';
 import * as requests from './requests.ts';
 import * as reviews from './reviews.ts';
 import type { Message } from './shapes.ts';
-import { key, save, state } from './state.ts';
+import { key, save, state, taskIn } from './state.ts';
 import * as tasks from './tasks.ts';
 
 async function refuse(channel: string, threadTs: string, user: string | null): Promise<void> {
@@ -67,7 +67,7 @@ export async function route(msg: Message): Promise<void> {
   const files = msg.files.length ? msg.files : null;
   const ev = msg.native ?? {}; // the transport's own event: only the owner-acting (Slack) features read it
   const tts = thr ?? ts;
-  const followed = thr ? state.tasks[key(ch, thr)] : undefined;
+  const followed = thr ? taskIn(ch, thr) : undefined;
   if (followed) cases.inThread(followed, msg); // a case follows its whole thread, whoever writes, tagged or not
   if (ch === requestsChannel() && inbox.route(msg)) return;
   const ownerTag = mentioned && isOwner(user) && chat.actsAsOwner(ch);
@@ -80,7 +80,7 @@ export async function route(msg: Message): Promise<void> {
     ownerTag &&
     thr &&
     !inDm &&
-    !(key(ch, thr) in state.tasks) &&
+    !taskIn(ch, thr) &&
     !reviews.inThread(ch, thr) &&
     !['', chat.owner(ch)].includes((await requests.threadRootUser(ch, thr)) ?? '')
   ) {
@@ -94,7 +94,7 @@ export async function route(msg: Message): Promise<void> {
   }
   if (
     !isOwner(user) &&
-    !(key(ch, tts) in state.tasks) &&
+    !taskIn(ch, tts) &&
     (await reviewsFrom(user)) &&
     (await botReads(msg)) &&
     (await reviews.fromSlack(ch, tts, ts, text, { by: user, anyWords: !hasAccess(user) }))
@@ -106,7 +106,7 @@ export async function route(msg: Message): Promise<void> {
     return;
   }
   if (!isOwner(user)) {
-    const task = state.tasks[key(ch, tts)];
+    const task = taskIn(ch, tts);
     if (!task && mentioned && chat.actsAsOwner(ch) && !(await botReads(msg))) {
       later('a guest tagged it', () => requests.guestTagged(ev));
       return;
@@ -117,7 +117,7 @@ export async function route(msg: Message): Promise<void> {
     }
     return;
   }
-  const found = inDm && thr && !(key(ch, thr) in state.tasks) ? cases.at(ch, thr) : null;
+  const found = inDm && thr && !taskIn(ch, thr) ? cases.at(ch, thr) : null;
   const kase = found?.[0];
   // the copy stays a copy: taken as written in 🔒
   if (found?.[1] === 'copy' && machine.split(found[0])) await cases.moved(found[0], text, ts);
@@ -148,7 +148,7 @@ export async function route(msg: Message): Promise<void> {
     later('draft', () => drafts.revise(dkey, draft, text, ts));
     return;
   }
-  const task = state.tasks[key(ch, tts)];
+  const task = taskIn(ch, tts);
   const review = thr && (mentioned || inDm) ? reviews.forReply(ch, thr, text, { others: Boolean(task) }) : null;
   if (review === 'which') {
     later('which review', () => reviews.which(ch, tts)); // tts is thr here: a review only answers in a thread

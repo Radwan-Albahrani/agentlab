@@ -82,6 +82,10 @@ const GUEST_MSG = 'tg:guest:msg:'; // a mention (chat:message) -> its conversati
 const GUEST_LAST = 'tg:guest:last:'; // a chat -> its latest conversation (a reply to the bot's own reply continues it)
 const GUEST_KEEP = 14 * 86400;
 const GUEST_CH = 'guest_'; // a guest conversation is a chat of its own: guest_<chat>_<conversation>
+
+function guestChannel(conv: string): string {
+  return GUEST_CH + conv.replace(/[^0-9A-Za-z-]/g, '_');
+}
 const RICH_MEDIA_MAX = 50; // per rich message
 const RICH_LINK: Readonly<Record<string, string>> = {
   photo: 'photo',
@@ -1342,6 +1346,14 @@ export class TelegramTransport implements Transport {
     return this.isGuest(channel) && Boolean(this.guestState(String(channel))['private']);
   }
 
+  // The conversation moved to a private thread: replies in its old thread, and mentions in its forum topic, start a new
+  // conversation (a task and reply of their own) instead of reaching the moved task.
+  guestClosed(channel: string): void {
+    if (!this.isGuest(channel)) return;
+    const st = this.guestState(String(channel));
+    this.guestSave(String(channel), { ...st, closed: true });
+  }
+
   private guestTs(): string {
     this.guestLastTs = Math.max(this.guestLastTs + 1, Date.now());
     return String(this.guestLastTs);
@@ -1601,16 +1613,20 @@ export class TelegramTransport implements Transport {
   // the bot's reply, or is in the same forum topic; else a new one, named after this message.
   private async guestConv(m: Json, rows: Record<string, unknown>): Promise<string> {
     const cid = idOf(rec(m['chat'])['id']);
+    const open = (conv: string): string => (this.guestState(guestChannel(conv))['closed'] ? '' : conv);
     const r = rec(m['reply_to_message']);
     if (r['message_id']) {
       const hit = rec(rows[`${GUEST_MSG}${cid}:${idOf(r['message_id'])}`]);
-      if (hit['conv']) return str(hit['conv']);
+      if (hit['conv']) return open(str(hit['conv'])) || `${cid}:m${idOf(m['message_id'])}`;
       const me = await this.ensureMe();
       const by = new Set([idOf(rec(r['from'])['id']), idOf(rec(r['via_bot'])['id'])]);
       const last = rec(rows[`${GUEST_LAST}${cid}`]);
-      if (by.has(me.id) && last['conv']) return str(last['conv']);
+      if (by.has(me.id) && last['conv']) return open(str(last['conv'])) || `${cid}:m${idOf(m['message_id'])}`;
     }
-    if (m['is_topic_message'] && m['message_thread_id']) return `${cid}:t${idOf(m['message_thread_id'])}`;
+    if (m['is_topic_message'] && m['message_thread_id']) {
+      const conv = open(`${cid}:t${idOf(m['message_thread_id'])}`);
+      if (conv) return conv;
+    }
     return `${cid}:m${idOf(m['message_id'])}`;
   }
 
@@ -1637,7 +1653,7 @@ export class TelegramTransport implements Transport {
       const cid = idOf(chat['id']);
       const rows = this.store.storeAll();
       const conv = await this.guestConv(m, rows);
-      const channel = GUEST_CH + conv.replace(/[^0-9A-Za-z-]/g, '_');
+      const channel = guestChannel(conv);
       const known = rec(rows[`${GUEST_CONV}${conv}`]);
       const first = known['first'] ? str(known['first']) : null;
       const before = this.guestState(channel);

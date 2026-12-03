@@ -39,7 +39,7 @@ import * as polls from './polls.ts';
 import * as posts from './posts.ts';
 import * as reviews from './reviews.ts';
 import type { Item, ItemData, Json, Task } from './shapes.ts';
-import { keyOf, keysOf, reviewOf, state, taskAt } from './state.ts';
+import { keyOf, reviewOf, state } from './state.ts';
 import * as tasks from './tasks.ts';
 import { str } from './text.ts';
 
@@ -229,7 +229,7 @@ async function inOrder(k: string, fn: () => Promise<void>): Promise<void> {
 }
 
 async function runDeliver(d: z.output<typeof DeliverData>, job: Job): Promise<void> {
-  const task = taskAt(d.task);
+  const task = state.tasks[d.task];
   const it = task ? ledger.get(task, d.item) : undefined;
   if (!task || it?.state !== 'received') return; // gone, or already acted on: never twice
   const box = join(OUTBOX, task.outbox);
@@ -250,12 +250,11 @@ jobs.register(handle(deliverJob, (d, job) => inOrder(d.task, () => runDeliver(d,
 // in the order the agent wrote (Python sent the items in the same pass, before it looked at the turn).
 export async function delivering(task: Task): Promise<boolean> {
   if (!jobs.queues().length) return false; // inline: delivered already
+  const k = keyOf(task);
   for (const it of ledger.items(task)) {
     if (!DELIVERED.includes(it.kind) || it.state !== 'received') continue;
-    for (const k of keysOf(task)) {
-      const st = await jobs.queue(jobs.QUEUES.outbox).getJobState(deliverId(k, it.id));
-      if (st !== 'completed' && st !== 'failed' && st !== 'unknown') return true;
-    }
+    const st = await jobs.queue(jobs.QUEUES.outbox).getJobState(deliverId(k, it.id));
+    if (st !== 'completed' && st !== 'failed' && st !== 'unknown') return true;
   }
   return false;
 }

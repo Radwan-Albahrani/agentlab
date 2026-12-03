@@ -78,6 +78,7 @@ export interface Transport {
   isAdmin(channel: string, user: string): Promise<boolean>; // an admin of the group (true where the app can't tell)
   isGuest(channel: string): boolean; // a chat the app only answers in as a guest (Telegram guest mode; false elsewhere)
   guestPrivate(channel: string): boolean; // a guest chat from a private chat between two people (false elsewhere)
+  guestClosed(channel: string): void; // a guest conversation moved elsewhere: its chat's next mention starts a new one
   channels(): Channel[];
   forgetChannels(): void | Promise<void>; // settled once the channels were read again
   channelName(channel: string): string;
