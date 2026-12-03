@@ -81,6 +81,9 @@ export const T3 = env['COMPANION_T3'] || '/t3'; // the agent's ~/.t3/userdata (r
 export const FILES = join(env['COMPANION_FILES'] || '/files', ID);
 export const AGENT_FILES = `/workspace/.companion/${ID}`;
 export const DATA = env['COMPANION_DATA'] || '/data';
+// Seconds a Telegram guest query is held for the answer itself (Telegram does not say how long one stays answerable);
+// past it a bare "…" answers it and the answer replaces that.
+export const GUEST_HOLD = Number(env['COMPANION_GUEST_HOLD'] || 8);
 export const API_PORT = Number(env['COMPANION_PORT'] || 8792); // the hub's calls (contracts/companion.ts)
 
 // Seconds.
