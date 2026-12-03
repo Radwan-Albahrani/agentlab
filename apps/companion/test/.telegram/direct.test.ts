@@ -103,3 +103,91 @@ test('a case opened before the switch stops copying the group into the owner cha
   await mirror.sync(task);
   expect(toOwner().filter(([, p]) => JSON.stringify(p).includes('tax lines'))).toEqual([]);
 });
+
+// --- the owner's own thread for each group conversation --------------------------------------------------------------
+
+// Every topic the bot made in the owner's private chat, and what went into each.
+function ownerTopics(): string[] {
+  return api
+    .of('createForumTopic')
+    .filter((p) => p['chat_id'] === Number(OWNER))
+    .map((p) => String(p['name']));
+}
+
+test("the agent's notes to the owner about a group conversation go to a thread of its own in their private chat", async () => {
+  agent();
+  setFeatures('telegram', { group_access: true, group_direct: true });
+  api.admins = [Number(STRANGER['id'])];
+  await joinGroup(GROUP);
+  await say(`${BOT} how many orders today?`, { chat: GROUP, frm: STRANGER });
+  const task = onlyTask();
+  api.calls.length = 0;
+  await agentSends(task, [{ type: 'message', to: 'owner', text: 'The details.' }]);
+  await agentSends(task, [{ type: 'message', to: 'owner', text: 'More details.' }]);
+  expect(ownerTopics()).toHaveLength(1); // one per conversation, reused
+  expect(ownerTopics()[0]).toContain('how many orders today');
+  const toOwner = sent(api, Number(OWNER));
+  const thread = task.owner_dm;
+  expect(thread).toBeTruthy();
+  expect(toOwner.map(([, p]) => String(p['message_thread_id']))).toEqual([thread, thread, thread]); // head + two notes
+  const text = toOwner.map(([, p]) => body(p)).join('\n');
+  expect(text).toContain('The details.');
+  expect(text).toContain('More details.');
+  expect(text).toContain('in Team'); // the head says which group it is about
+  expect(sent(api, GROUP['id'] as number)).toEqual([]); // the group is untouched
+  // another conversation gets a thread of its own
+  await say(`${BOT} and the refunds?`, { chat: GROUP, frm: STRANGER });
+  const other = Object.values(state.tasks).find((t) => t !== task) as Task;
+  await agentSends(other, [{ type: 'message', to: 'owner', text: 'Other.' }]);
+  expect(other.owner_dm).toBeTruthy();
+  expect(other.owner_dm).not.toBe(task.owner_dm);
+  expect(ownerTopics()).toHaveLength(2);
+});
+
+test("the owner's own ask in a group is told about in its own thread in their private chat too", async () => {
+  agent();
+  await joinGroup(GROUP);
+  await say(`${BOT} check the deploy`, { chat: GROUP });
+  const task = onlyTask();
+  api.calls.length = 0;
+  await agentSends(task, [{ type: 'message', to: 'owner', text: 'Only for you.' }]);
+  expect(ownerTopics()).toHaveLength(1);
+  expect(
+    sent(api, Number(OWNER))
+      .map(([, p]) => body(p))
+      .join('\n'),
+  ).toContain('Only for you.');
+  expect(sent(api, GROUP['id'] as number)).toEqual([]);
+});
+
+test("an approval for a group ask is asked in that conversation's thread in the owner chat", async () => {
+  agent();
+  setFeatures('telegram', { group_access: true, group_direct: true });
+  api.admins = [Number(STRANGER['id'])];
+  await joinGroup(GROUP);
+  await say(`${BOT} drop the staging table`, { chat: GROUP, frm: STRANGER });
+  const task = onlyTask();
+  api.calls.length = 0;
+  await agentSends(task, [{ type: 'approval', action: 'Drop the staging table', details: 'orders_staging' }]);
+  const [[, card]] = sent(api, Number(OWNER)).filter(([, p]) => body(p).includes('Approve?')) as [
+    [string, Record<string, unknown>],
+  ];
+  expect(task.owner_dm).toBeTruthy();
+  expect(String(card['message_thread_id'])).toBe(task.owner_dm);
+});
+
+test("a poll's close button for the owner's group ask goes to that conversation's thread in their private chat", async () => {
+  agent();
+  await joinGroup(GROUP);
+  await say(`${BOT} ask the team where to eat`, { chat: GROUP });
+  const task = onlyTask();
+  const closes = new Date(Date.now() + 86400_000).toISOString();
+  api.calls.length = 0;
+  await agentSends(task, [
+    { type: 'message', to: '#Team', poll: { question: 'Where to eat?', options: ['Thai', 'Pizza'], closes } },
+  ]);
+  const close = sent(api, Number(OWNER)).find(([, p]) => JSON.stringify(p).includes('poll_close'));
+  expect(close).toBeDefined();
+  expect(task.owner_dm).toBeTruthy();
+  expect(String(close?.[1]['message_thread_id'])).toBe(task.owner_dm);
+});

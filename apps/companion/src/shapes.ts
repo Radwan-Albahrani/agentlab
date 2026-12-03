@@ -281,6 +281,7 @@ export const Task = z.strictObject({
   source_im: z.boolean().optional(),
   source_thread: z.string().nullable().optional(),
   mirror: Mirror.optional(),
+  owner_dm: z.string().optional(), // a group task's own thread in the owner's private chat (cases.ownerDm)
   summary: CaseSummary.optional(),
   headline: z.string().optional(),
   model: z.enum(['standard', 'default']).optional(),
