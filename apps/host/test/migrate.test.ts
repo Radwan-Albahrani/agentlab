@@ -186,7 +186,7 @@ test("agents' old-form requests are answered in the old form, or become request 
   expect(result('secret~companion~helper')).toMatchObject({ action: 'secret', companion: 'helper', ok: true });
   expect(result('connect~companion~helper')).toMatchObject({
     ok: false,
-    message: 'app must be one of slack, telegram, whatsapp',
+    message: 'app must be one of slack, telegram, whatsapp, discord',
   });
   expect(result('stop~companion~Bad_Name')['ok']).toBe(false);
   expect(result('restart~companion~boss-bot')).toMatchObject({
