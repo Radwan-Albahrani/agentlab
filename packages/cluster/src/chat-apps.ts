@@ -168,7 +168,7 @@ const DISCORD: ChatAdapter = {
   2. Same page, Bot -> Privileged Gateway Intents: turn on Message Content Intent (without it the bot sees
      no message text outside its mentions and DMs).
   3. OAuth2 -> URL Generator: scope "bot"; permissions View Channels, Send Messages, Send Messages in Threads,
-     Create Public Threads, Read Message History, Attach Files, Add Reactions. They open the generated URL and
+     Create Public Threads, Read Message History, Attach Files, Add Reactions, Embed Links. They open the generated URL and
      add the bot to their server (a DM with the bot needs no invite).
   4. Discord -> Settings -> Advanced -> Developer Mode on, then right-click their own name -> Copy User ID
      (a number like 123456789012345678): discord-owner.txt.
