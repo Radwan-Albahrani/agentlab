@@ -145,7 +145,7 @@ const TurnData = z.discriminatedUnion('kind', [
     private: z.boolean(),
     sent: z.boolean().default(false), // the checkpoint: T3 has it
     delivery: z.string().default(''),
-    boxed: z.boolean().default(false), // an open question box T3 would not let the companion answer
+    behindQuestionBox: z.boolean().default(false), // an open question box T3 would not let the companion answer
   }),
 ]);
 type TurnData = z.output<typeof TurnData>;
@@ -242,14 +242,14 @@ async function runSend(d: SendData, job: Job): Promise<void> {
   if (!task) return;
   if (!d.sent) {
     let res: t3.Reply = { ok: false, error: '' };
-    let boxed = false;
+    let behindQuestionBox = false;
     try {
       if (!task.thread) throw new Error('its chat has not started yet');
       if (t3.waitingQuestion(task.thread)) {
         res = await t3.answer(task.thread, d.text);
         if (!res.ok) {
           log.info('respond failed, sending instead:', res.error);
-          boxed = true;
+          behindQuestionBox = true;
         }
       }
       if (!res.ok) res = await t3.send(task.thread, d.text);
@@ -262,7 +262,7 @@ async function runSend(d: SendData, job: Job): Promise<void> {
       }
       throw error;
     }
-    d = { ...d, sent: true, delivery: res.delivery ?? '', boxed };
+    d = { ...d, sent: true, delivery: res.delivery ?? '', behindQuestionBox };
     await job.updateData(d);
   }
   await afterSend(task, d);
@@ -608,7 +608,7 @@ export async function followUp(
 // T3 has the message: say so if it waits behind the running step, and the turn is this message's now.
 async function afterSend(task: Task, d: SendData): Promise<void> {
   const queued = d.delivery === 'queued'; // T3 can't steer for us: say so
-  if (d.boxed) {
+  if (d.behindQuestionBox) {
     // T3 won't let the companion answer its question box: the message waits behind it
     const [ch, tts] = at(task, d.place);
     await chat.noteOnly(
