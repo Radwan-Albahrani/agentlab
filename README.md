@@ -20,7 +20,7 @@
 - 🛠️ **A real workshop.** A browser you can watch, Docker, a terminal, a file manager and an Android emulator.
 - 🗂️ **As many agents as you want.** Work, side projects, experiments: each with its own files and logins.
 - 🌱 **Companions, with or without chat apps.** Roles you write ("QA", "Release"), asked by @mention on Docket, each
-  with only the board tools you enable for it. Give one Slack, Telegram or WhatsApp and it is also a bot in those apps:
+  with only the board tools you enable for it. Give one Slack, Telegram, WhatsApp or Discord and it is also a bot in those apps:
   it hands work to your agent, reviews pull requests as its own GitHub App, and only acts for you where you called it.
   Your agent sets them up and changes them on request.
 - 📋 **Docket, a board per agent.** Issues with statuses, comments and mentions, synced both ways with Linear. Assign

@@ -143,7 +143,7 @@ project = "agentlab"
 # name = "helper"
 # display_name = "Helper"           # what the bot calls itself in its chat app
 # agent = "admin"
-# app = "slack"                     # or "telegram": the chat app it lives in (fixed once created; `kind` is the old name)
+# app = "slack"                     # or "telegram", "whatsapp", "discord": the chat app it lives in (fixed once created; `kind` is the old name)
 
 [companion_policy]                 # each agent creates and controls its own companions
 self_service = true

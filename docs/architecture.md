@@ -38,7 +38,7 @@ them runs (see [packages/README.md](../packages/README.md)); each app is its own
 | gate | `apps/gate/` | Traefik forwardAuth service: who the person is (per access mode), which agent they get, onboarding redirects. Also serves the `/_agentlab/` menu and picker. |
 | hub | `apps/hub/`, `hub/web/` | Dashboard (Fastify backend + React web), scoped per person; admins also get the cluster screens. |
 | Docket | `apps/docket/` | The cluster's issue tracker: team and private boards, Docket's MCP tools, Linear sync. |
-| companion | `apps/companion/` | Companion template (a Slack or Telegram bot, or a linked device of the owner's WhatsApp) + base image; each companion runs its agent's own checkout. |
+| companion | `apps/companion/` | Companion template (a Slack, Telegram or Discord bot, or a linked device of the owner's WhatsApp) + base image; each companion runs its agent's own checkout. |
 | host | `apps/host/`, `host/` | Host-side services (throttle broker, watcher with the host's queue, schedules and API) and the host's systemd units and install steps. |
 | skill | `skills/agentlab/` | Instructions for an AI agent that installs and operates a cluster over SSH. |
 
@@ -357,8 +357,8 @@ customize its companions: add a feature, change the persona, remove a behaviour.
 - **The companion runs that code.** `agentlab/companion` is a base image (Bun + the template's dependencies, installed
   from its `bun.lock`); the container mounts the checkout read-only at `/app`, and its launcher runs a copy of it with the
   image's dependencies linked in (and the checkout's own `packages/` as `@agentlab/*`). Its `apps` (`slack`, the default, `telegram`,
-  `whatsapp`, or several; the first is its home app) are the chat apps it lives in, passed as `COMPANION_APPS`: one bot, a
-  transport per app (Slack Socket Mode, Telegram long polling, both outbound only; WhatsApp through GOWA, a bridge
+  `whatsapp`, `discord`, or several; the first is its home app) are the chat apps it lives in, passed as `COMPANION_APPS`: one bot, a
+  transport per app (Slack Socket Mode, Telegram long polling, Discord's gateway, all outbound only; WhatsApp through GOWA, a bridge
   agentctl runs beside it in the companion's stack on a network only the two share, which posts its webhook to the
   companion; the bridge is a linked device of the owner's own number, so the companion writes only in their self chat
   or a chat they called it in: `apps/companion/README.md`, "WhatsApp"). The launcher's required secrets and the hub's wording, secrets and
@@ -392,7 +392,7 @@ customize its companions: add a feature, change the persona, remove a behaviour.
     `<data>/companions/.removed/<name>-<date>`; the checkout in the workspace stays (it's the person's code).
   - `secret~companion~<name>` `{key, value}` with key in the companion's known secret names (`owner.txt`,
     `bot-token.txt`, `app-token.txt`, `user-token.txt`, `github-app-id.txt`, `github-app-key.pem`,
-    `work-tools.md`; Telegram companions have no `app-token.txt` or `user-token.txt`): writes it 0600 into that companion's secrets dir. The request file is deleted right after
+    `work-tools.md`, `telegram-*.txt`, `discord-*.txt`; Telegram and Discord companions have no `app-token.txt` or `user-token.txt`): writes it 0600 into that companion's secrets dir. The request file is deleted right after
     reading, and the value never appears in results or logs. Secrets can't be read back, only replaced.
   - `settings~companion~<name>`: the payload is the settings object, merged into its settings.json (the same
     settings the hub edits).
@@ -403,7 +403,15 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   `companion secret`. A Telegram bot is the person's too: `companion create --app telegram` (or `companion connect <name>
   telegram` for one it already has) prints the @BotFather
   steps (create the bot, turn on topics for private chats, find their numeric user id, `/start` the bot), and the
-  agent sets the bot token and that id the same way.
+  agent sets the bot token and that id the same way. So is a Discord bot: `--app discord` prints the developer-portal
+  steps (create the application and its token, turn on Message Content Intent, invite it to their server, copy their
+  User ID with Developer Mode); the agent stores `discord-bot-token.txt` and `discord-owner.txt`.
+- **Chat-app adapter registry.** What differs by chat app is declared once, in `packages/cluster/src/chat-apps.ts`
+  (id, name, icon, secret files, wording, markup, pairing, setup text), and the companion, hub, host, agentctl and
+  agent-tools read it instead of naming an app. Adding an app = one entry there plus its transport in
+  `apps/companion/src/chat`, registered in `chat/adapters.ts`. Ids: a new app is qualified, every id it hands out
+  is `app:raw` (`discord:123…`; the prefix comes off only where it calls its own API), so ids never pass for another
+  app's; Slack, Telegram and WhatsApp keep their legacy bare ids (recognised by shape), and nothing stored is migrated.
 - **Settings and secrets** can also be edited by the owner in their hub.
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.
