@@ -212,6 +212,7 @@ export class WhatsappTransport implements Transport {
   readonly KNOWS_DELETIONS = false; // its log is capped: a message missing from it is only old
   readonly PUBLIC_BOT = false; // only the owner's own messages ever reach it
   readonly TOPICS = false;
+  readonly GROUP_TOPICS = false;
   readonly OWN_ACCOUNT = true; // it is the owner's account: see the top of this file
   readonly REPLIES_ONLY = true; // only the trigger word or a reply to its own message reaches it (onWaMessage)
   readonly TRIGGER = true; // the owner picks the word that calls it (config.FEATURES)

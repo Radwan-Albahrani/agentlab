@@ -270,6 +270,7 @@ export class DiscordTransport implements Transport {
   readonly KNOWS_DELETIONS = true; // Discord reports a deletion, and a deleted message is gone from a fetch
   readonly PUBLIC_BOT = true; // anyone sharing a server with the bot can write to it
   readonly TOPICS = false; // a DM has no threads: a task's thread is a reply chain there
+  readonly GROUP_TOPICS = false;
   readonly OWN_ACCOUNT = false;
   readonly REPLIES_ONLY = false;
   readonly TRIGGER = false;

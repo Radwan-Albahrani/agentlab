@@ -37,7 +37,7 @@ test('scopes the manifest asks for but slack did not grant are named', () => {
 });
 
 test("the group-behaviour features are off by default and are the owner's to turn on, per app", () => {
-  for (const key of ['native', 'group_direct', 'group_access', 'auto_settle', 'route_by_name']) {
+  for (const key of ['group_topics', 'native', 'group_direct', 'group_access', 'auto_settle', 'route_by_name']) {
     expect(feature('telegram', key)).toBe(false);
   }
   expect(feature('telegram', 'team_groups')).toBe('');

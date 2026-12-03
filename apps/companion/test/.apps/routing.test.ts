@@ -384,6 +384,7 @@ test("each channel offers the features its app can do, and the owner's choice ga
   expect(chat.features('slack').map((f) => f.key)).toEqual(['errands', 'auto_settle', 'route_by_name']); // Slack with the owner's token
   expect(chat.features('telegram').map((f) => f.key)).toEqual([
     'topics',
+    'group_topics',
     'native',
     'group_direct',
     'team_groups',
@@ -404,6 +405,7 @@ test("each channel offers the features its app can do, and the owner's choice ga
   await onSlack('C_TECH', '400.2', 'U_SALAH', '<@U_OWNER> and this?');
   expect(noticed).toHaveLength(1);
   expect(config.feature('telegram', 'topics')).toBe(true);
+  expect(config.feature('telegram', 'group_topics')).toBe(false); // the owner's to turn on
 });
 
 test('work from the hub for a Telegram group reaches the owner on Telegram', async () => {

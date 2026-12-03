@@ -270,6 +270,7 @@ export function rules(): Record<string, unknown>[] {
 type Capability =
   | 'ACTS_AS_OWNER'
   | 'TOPICS'
+  | 'GROUP_TOPICS'
   | 'TRIGGER'
   | 'NATIVE'
   | 'GROUP_DIRECT'
@@ -288,9 +289,16 @@ export const FEATURES: Readonly<Record<Capability, Field>> = {
   TOPICS: {
     key: 'topics',
     label: 'Topics as task threads',
-    help: "Each task gets a topic of its own in your private chat, and in a group with topics a topic is a task: an ask in General opens one, and '@bot done' closes it (the bot needs the right to manage topics).",
+    help: 'Each task gets a topic of its own in your private chat.',
     type: 'bool',
     default: true,
+  },
+  GROUP_TOPICS: {
+    key: 'group_topics',
+    label: 'Topics in groups as task threads',
+    help: "In a group with topics, a topic is a task: an ask in General opens one, and '@bot done' closes it (the bot needs the right to manage topics).",
+    type: 'bool',
+    default: false,
   },
   NATIVE: {
     key: 'native',

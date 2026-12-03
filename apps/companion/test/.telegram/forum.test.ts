@@ -1,6 +1,6 @@
 // Forum topics as task threads in a Telegram group: each topic is one task, an ask in General opens a topic of its own,
 // "@bot done" closes one, a renamed T3 chat renames its topic, a reply chain's root keeps its chain.
-import { agent, api, body, feed, fresh, joinGroup, say, sent, snapshot, topicOf, tg } from './harness.ts';
+import { agent, api, body, feed, fresh, joinGroup, say, setFeatures, sent, snapshot, topicOf, tg } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import * as config from '../../src/config.ts';
 import { state } from '../../src/state.ts';
@@ -8,7 +8,10 @@ import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
 import { BOT_ID, apiError, group, message, user } from '../fakes/telegram.ts';
 
-beforeEach(fresh);
+beforeEach(async () => {
+  await fresh();
+  setFeatures('telegram', { group_topics: true }); // off by default: the owner's to turn on
+});
 afterEach(() => {
   mock.restore();
 });
@@ -16,11 +19,6 @@ afterEach(() => {
 const BOT = '@companion_bot';
 const FORUM = group(-100999, 'Jaicome', null, true);
 const CID = String(FORUM['id']);
-
-function topicOff(): void {
-  const real = config.COMP.config();
-  spyOn(config.COMP, 'config').mockReturnValue({ ...real, features: { telegram: { topics: false } } });
-}
 
 // A message written inside topic `tid`.
 function inTopic(text: string, tid: number, extra: Record<string, unknown> = {}): Promise<number> {
@@ -94,13 +92,24 @@ test('a second ask in General gets a second topic', async () => {
   expect(Object.keys(state.tasks)).toHaveLength(2);
 });
 
-test('with the topics feature off, a forum group keeps its reply chains', async () => {
+test('with the group_topics feature off, a forum group keeps its reply chains', async () => {
   agent();
-  topicOff();
+  setFeatures('telegram', { group_topics: false });
   await joinGroup(FORUM);
   const ask = await say(`${BOT} what is the build status?`, { chat: FORUM });
   expect(api.of('createForumTopic')).toEqual([]);
   expect(Object.keys(state.tasks)).toEqual([`${CID}:${ask}`]);
+});
+
+test("the private-chat topics feature doesn't decide a forum group's topics", async () => {
+  agent();
+  await joinGroup(FORUM);
+  setFeatures('telegram', { topics: false });
+  await say(`${BOT} first ask`, { chat: FORUM });
+  expect(api.of('createForumTopic')).toHaveLength(1);
+  setFeatures('telegram', { topics: true, group_topics: false });
+  await say(`${BOT} second ask`, { chat: FORUM });
+  expect(api.of('createForumTopic')).toHaveLength(1); // no new topic: only group_topics decides
 });
 
 test('a group without topics keeps its reply chains', async () => {
