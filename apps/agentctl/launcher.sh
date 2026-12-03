@@ -3,7 +3,7 @@
 # agentctl's launcher: becomes cli/agentctl at cutover (that path is what /usr/local/bin/agentctl links to). It installs
 # the Bun the release asks for under /opt/agentlab/bun, builds the release folder for the checkout's HEAD (plus the
 # dependency upgrades' accepted overlay) under /opt/agentlab/releases, and runs agentctl from there. The first lines
-# are also Python, so the last Python `agentctl update`, which runs this file with python3, stops with a clear message.
+# are also Python, so the last Python `agentctl update`, which runs this file with python3, carries on in sh.
 set -eu
 
 BUN_ROOT=${AGENTLAB_BUN_ROOT:-/opt/agentlab/bun}
@@ -150,18 +150,21 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
   use_bun "$(version_of "$RELEASES/$name")"
   ln -sfn "$name" "$RELEASES/current.new"
   mv -T "$RELEASES/current.new" "$RELEASES/current"
-  # the three newest releases stay, so a rollback is only a re-link
-  ls -1dt "$RELEASES"/*/ | tail -n +4 | while read -r old; do
-    [ "$(basename "$old")" = "$name" ] || rm -rf "$old"
-  done
+  # current and the two releases used before it stay, so a rollback is only a re-link; never through the current link
+  touch "$RELEASES/$name"
+  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d -name '*.tmp' -exec rm -rf {} +
+  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name "$name" -printf '%T@ %p\n' | sort -rn | tail -n +3 |
+    cut -d' ' -f2- | while read -r old; do rm -rf "$old"; done
   flock -u 9
 fi
 
 exec "$BUN_ROOT/current/bun" "$RELEASES/current/apps/agentctl/src/main.ts" "$@"
-# never reached by sh; Python runs what follows, and sh reads it as a here-document
+# never reached by sh; Python runs what follows (the last Python update, and units not re-rendered yet, run this file
+# with python3): it hands over to sh, so they carry on into the TypeScript agentctl
 : <<'PYTHON'
 '''
+import os
 import sys
 
-sys.exit('agentctl is not Python any more: run the launcher itself (sudo agentctl update), not through python3')
+os.execv('/bin/sh', ['/bin/sh', os.path.abspath(sys.argv[0]), *sys.argv[1:]])
 PYTHON

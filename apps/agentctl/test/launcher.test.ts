@@ -1,6 +1,16 @@
-// The launcher (launcher.sh, cli/agentctl at cutover): valid sh, refused by Python, and a release built for HEAD.
+// The launcher (launcher.sh, cli/agentctl at cutover): valid sh, handed over to by Python, and a release built for HEAD.
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -22,12 +32,10 @@ describe('Launcher', () => {
     }
   });
 
-  test.skipIf(!Bun.which('python3'))('run with python3 (the last Python update) it stops with a clear message', () => {
-    const { code, out } = run(['python3', LAUNCHER, 'update']);
-    expect(code).toBe(1);
-    expect(out.trim()).toBe(
-      'agentctl is not Python any more: run the launcher itself (sudo agentctl update), not through python3',
-    );
+  test.skipIf(!Bun.which('python3'))('run with python3 (the last Python update) it carries on in sh', () => {
+    const { code, out } = run(['python3', LAUNCHER, '--help'], { AGENTLAB_DEV: '1' });
+    expect(code).toBe(0);
+    expect(out).toStartWith('usage: agentctl');
   });
 
   test('in development it runs the checkout with the Bun on PATH', () => {
@@ -63,6 +71,42 @@ describe('Launcher', () => {
         writeFileSync(`${d}/data/state/deps/overlay/overlay.json`, '{"baseLock": "0000", "npm": {}}\n');
         expect(run([LAUNCHER, '--help'], env).code).toBe(0);
         expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
+      } finally {
+        rmSync(d, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+
+  test.skipIf(!IN_GIT || process.getuid?.() !== 0)(
+    'switching back to an old release keeps it and the two used before it, and nothing through the current link',
+    () => {
+      const d = mkdtempSync(join(tmpdir(), 'agentctl-launcher-'));
+      try {
+        mkdirSync(`${d}/bun/1.4.5`, { recursive: true });
+        symlinkSync(process.execPath, `${d}/bun/1.4.5/bun`);
+        symlinkSync('1.4.5', `${d}/bun/current`);
+        writeFileSync(`${d}/cluster.toml`, `[cluster]\nname = "t"\ndata = "${d}/data"\n`);
+        const env = {
+          AGENTLAB_RELEASES: `${d}/rel`,
+          AGENTLAB_BUN_ROOT: `${d}/bun`,
+          AGENTLAB_CONFIG: `${d}/cluster.toml`,
+        };
+        const head = run(['git', '-C', REPO, 'rev-parse', 'HEAD']).out.trim();
+        expect(run([LAUNCHER, '--help'], env).code).toBe(0);
+        utimesSync(`${d}/rel/${head}-none`, 1000, 1000);
+        for (const [i, other] of ['a-none', 'b-none', 'c-none', 'stale.tmp'].entries()) {
+          mkdirSync(`${d}/rel/${other}`);
+          writeFileSync(`${d}/rel/${other}/.built`, '');
+          utimesSync(`${d}/rel/${other}`, 2000 + i, 2000 + i);
+        }
+        rmSync(`${d}/rel/current`);
+        symlinkSync('c-none', `${d}/rel/current`);
+        const again = run([LAUNCHER, '--help'], env);
+        expect(again.out).toStartWith('usage: agentctl');
+        expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
+        expect(existsSync(`${d}/rel/${head}-none/apps/agentctl/src/main.ts`)).toBe(true);
+        expect(readdirSync(`${d}/rel`).sort()).toEqual(['.lock', `${head}-none`, 'b-none', 'c-none', 'current']);
       } finally {
         rmSync(d, { recursive: true, force: true });
       }
