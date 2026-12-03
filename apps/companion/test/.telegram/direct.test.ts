@@ -1,0 +1,105 @@
+// Group direct (config.FEATURES group_direct): a colleague's ask in a group is answered in the group, nothing is copied
+// into the owner's private chat, only approvals reach the owner, and people who are not admins of the group get sales
+// help only.
+import { GROUP, OWNER, agent, agentSends, api, body, fresh, joinGroup, say, sent, setFeatures, tg } from './harness.ts';
+import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import * as machine from '../../src/machine.ts';
+import * as mirror from '../../src/mirror.ts';
+import type { Task } from '../../src/shapes.ts';
+import { state } from '../../src/state.ts';
+import * as tasks from '../../src/tasks.ts';
+import { user } from '../fakes/telegram.ts';
+
+beforeEach(fresh);
+afterEach(() => {
+  mock.restore();
+});
+
+const STRANGER = user(2002, 'Mallory');
+const FRIEND = user(3003, 'Salah');
+const BOT = '@companion_bot';
+
+function onlyTask(): Task {
+  const all = Object.values(state.tasks);
+  expect(all).toHaveLength(1);
+  return all[0] as Task;
+}
+
+// Every call that went to the owner's private chat.
+function toOwner(): [string, Record<string, unknown>][] {
+  return api.calls.filter(([, p]) => p['chat_id'] === Number(OWNER)).map(([m, p]) => [m, p]);
+}
+
+test("a colleague's group ask stays in the group; a non-admin gets sales help only", async () => {
+  const t3log = agent();
+  setFeatures('telegram', { group_access: true, group_direct: true });
+  await joinGroup(GROUP);
+  api.calls.length = 0;
+  await say(`${BOT} show me the orders table schema`, { chat: GROUP, frm: STRANGER });
+  const task = onlyTask();
+  expect(task.case).toBeUndefined(); // no copy, no private thread in the owner's chat
+  expect(toOwner().filter(([m]) => m.startsWith('send') || m === 'createForumTopic')).toEqual([]);
+  const prompt = t3log.started[0]?.[2] ?? '';
+  expect(prompt).toContain('is not an admin of this group');
+  expect(prompt).toContain('database contents');
+  expect(machine.finalGoesTo(task)).toBe('thread');
+  // a follow-up from a non-admin carries the mark; an admin's does not
+  await tasks.followUp(task, 'and the code?', null, '900', 'thread', String(STRANGER['id']));
+  expect(t3log.sent.at(-1)?.[1]).toContain('not an admin of this group');
+  api.admins = [Number(FRIEND['id'])];
+  tg.adminsTtl = 0;
+  await tasks.followUp(task, 'send the pitch deck', null, '901', 'thread', String(FRIEND['id']));
+  expect(t3log.sent.at(-1)?.[1]).not.toContain('not an admin');
+});
+
+test("with group direct an admin's ask has no sales guard", async () => {
+  const t3log = agent();
+  setFeatures('telegram', { group_access: true, group_direct: true });
+  api.admins = [Number(STRANGER['id'])];
+  await joinGroup(GROUP);
+  await say(`${BOT} how many orders today?`, { chat: GROUP, frm: STRANGER });
+  const task = onlyTask();
+  expect(task.case).toBeUndefined();
+  expect(t3log.started[0]?.[2]).not.toContain('not an admin');
+});
+
+test('without group direct the colleague has a case in the owner chat, as before', async () => {
+  const t3log = agent();
+  setFeatures('telegram', { group_access: true });
+  await joinGroup(GROUP);
+  await say(`${BOT} how many orders today?`, { chat: GROUP, frm: STRANGER });
+  expect(onlyTask().case).toBeDefined();
+  expect(t3log.started[0]?.[2]).not.toContain('not an admin');
+  expect(toOwner().some(([m]) => m === 'createForumTopic')).toBe(true);
+});
+
+test('only an approval reaches the owner, in their private chat', async () => {
+  agent();
+  setFeatures('telegram', { group_access: true, group_direct: true });
+  api.admins = [Number(STRANGER['id'])];
+  await joinGroup(GROUP);
+  await say(`${BOT} drop the staging table`, { chat: GROUP, frm: STRANGER });
+  const task = onlyTask();
+  api.calls.length = 0;
+  await agentSends(task, [{ type: 'approval', action: 'Drop the staging table', details: 'orders_staging' }]);
+  const cards = sent(api).filter(([, p]) => body(p).includes('Approve?'));
+  expect(cards).toHaveLength(1);
+  expect(cards[0]?.[1]['chat_id']).toBe(Number(OWNER)); // the owner's chat, not the group
+  expect(sent(api, GROUP['id'] as number).filter(([, p]) => body(p).includes('Approve?'))).toEqual([]);
+});
+
+test('a case opened before the switch stops copying the group into the owner chat', async () => {
+  agent();
+  setFeatures('telegram', { group_access: true });
+  await joinGroup(GROUP);
+  await say(`${BOT} look at the chart of accounts`, { chat: GROUP, frm: STRANGER });
+  const task = onlyTask();
+  expect(task.case).toBeDefined();
+  expect(mirror.follows(task)).toBe(true); // before group direct: the owner's chat gets a live copy
+  setFeatures('telegram', { group_direct: true });
+  expect(mirror.follows(task)).toBe(false);
+  api.calls.length = 0;
+  await say('and the tax lines too', { chat: GROUP, frm: STRANGER });
+  await mirror.sync(task);
+  expect(toOwner().filter(([, p]) => JSON.stringify(p).includes('tax lines'))).toEqual([]);
+});

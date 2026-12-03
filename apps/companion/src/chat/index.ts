@@ -172,6 +172,11 @@ export function features(app: string): Field[] {
     .map(([, f]) => f);
 }
 
+// A group whose colleagues' asks stay in it (config.FEATURES group_direct): no case in the owner's private chat.
+export function groupDirect(channel: string | null | undefined): boolean {
+  return Boolean(channel) && !isDm(channel ?? '') && featureOn(appOf(channel), 'group_direct');
+}
+
 // Is this feature on for the app's channels: its transport has the capability and the owner turned it on?
 export function featureOn(app: string, key: string): boolean {
   return features(app).some((f) => f.key === key) && config.feature(app, key) === true;

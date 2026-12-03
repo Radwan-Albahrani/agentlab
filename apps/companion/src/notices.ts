@@ -95,12 +95,12 @@ export function place(
 export async function point(
   kind: policy.NoticeKind,
   task: Task,
-  at: readonly [string, string],
+  at: readonly [string, string | null],
   what: string,
 ): Promise<void> {
   const app = appFor(kind, event(task));
   if (!app || app === chat.appOf(at[0])) return;
-  const link = chat.link(at[0], at[1]);
+  const link = at[1] ? chat.link(at[0], at[1]) : '';
   await chat.post(chat.dmOwner(null, app), null, what, { md: `:bell: ${what}${link ? ` · [open](${link})` : ''}` });
 }
 
