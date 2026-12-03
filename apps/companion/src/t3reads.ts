@@ -33,6 +33,7 @@ export interface Snapshot {
   prs: Json[];
   interrupted_at: string | null;
   typed: string | null; // the chat's latest ask when the owner typed it in T3 itself, else null
+  title?: string | null; // the chat's title now (it is renamed by the agent or in T3)
 }
 
 // A worker chat of a lead: [thread id, title, updated_at, has an open run].
@@ -170,14 +171,13 @@ export function snapshotIn(db: T3, tid: string, sinceIso: string, now: number, c
     .map((t) => runs.get(t))
     .filter((r): r is [string | null, string | null] => r?.[0] === 'interrupted' && Boolean(r[1]))
     .map((r) => r[1] ?? '');
-  const payloads = new Map(
-    db
-      .select({ id: Thread.threadId, payload: Thread.payload })
-      .from(Thread)
-      .where(inArray(Thread.threadId, chats))
-      .all()
-      .map((r) => [r.id, r.payload]),
-  );
+  const rows = db
+    .select({ id: Thread.threadId, title: Thread.title, payload: Thread.payload })
+    .from(Thread)
+    .where(inArray(Thread.threadId, chats))
+    .all();
+  const payloads = new Map(rows.map((r) => [r.id, r.payload]));
+  const title = rows.find((r) => r.id === tid)?.title ?? null;
   const lead = payloads.get(tid);
   const prs = lead ? list(lead['pullRequests']) : [];
   for (const [w] of workers) {
@@ -199,6 +199,7 @@ export function snapshotIn(db: T3, tid: string, sinceIso: string, now: number, c
     prs,
     interrupted_at: interrupted.length ? (interrupted.sort().at(-1) ?? null) : null,
     typed,
+    title,
   };
 }
 

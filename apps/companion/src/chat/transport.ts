@@ -109,6 +109,7 @@ export interface Transport {
   download(files: readonly Json[], folder: string): Promise<string[]>;
   replies(channel: string, thread: string): Promise<ThreadMessage[] | null>;
   keep(channel: string, thread: string): void;
+  renameThread(channel: string, thread: string, title: string): Promise<void>; // the task's chat has a new title
   sentAt(msg: ThreadMessage): number;
   threadMessages(channel: string, thread: string, triggerTs: string, since?: string | null): Promise<ThreadMessage[]>;
   transcript(msgs: readonly ThreadMessage[], folder?: string | null): Promise<[string[], string[]]>;

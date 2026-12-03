@@ -1629,6 +1629,10 @@ export class DiscordTransport implements Transport {
     // Discord keeps every message itself
   }
 
+  async renameThread(): Promise<void> {
+    // a reply chain has no name
+  }
+
   // When the message was sent: read off its snowflake.
   sentAt(msg: ThreadMessage): number {
     return msg.at ?? seconds(msg.ts);

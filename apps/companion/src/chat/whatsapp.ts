@@ -1979,6 +1979,8 @@ export class WhatsappTransport implements Transport {
 
   keep(): void {}
 
+  async renameThread(): Promise<void> {}
+
   sentAt(msg: ThreadMessage): number {
     return Number(msg.ts); // minted from the time it came or went
   }

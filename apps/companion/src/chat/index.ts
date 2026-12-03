@@ -428,6 +428,11 @@ export function keep(channel: string, thread: string): void {
   on(channel).keep(channel, thread);
 }
 
+// The task's chat got a new title: where threads have names (Telegram topics) the thread takes it. Never throws.
+export async function renameThread(channel: string, thread: string, title: string): Promise<void> {
+  await on(channel).renameThread(channel, thread, title);
+}
+
 export function sentAt(msg: ThreadMessage): number {
   return on(msg.user || null).sentAt(msg);
 }
