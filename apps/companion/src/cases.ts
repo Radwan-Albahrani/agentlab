@@ -30,8 +30,10 @@ export function of(task: Task): [string, string] | null {
   return c ? [c.private.ch, c.private.ts] : null;
 }
 
-// Where the owner reads about this task: its case's private thread, else its own thread.
-export function ownerPlace(task: Task): [string, string] {
+// Where the owner reads about this task: its case's private thread; a colleague's group task without a case
+// (config.FEATURES group_direct): the owner's private chat, for approvals only; else its own thread.
+export function ownerPlace(task: Task): [string, string | null] {
+  if (!task.case && machine.isColleague(task) && !chat.isDm(task.channel)) return [chat.dmOwner(task.channel), null];
   return of(task) ?? [task.channel, task.thread_ts];
 }
 

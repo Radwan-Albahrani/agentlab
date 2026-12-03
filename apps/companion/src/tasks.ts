@@ -343,6 +343,7 @@ export async function start(
   const member = chat.channels().filter((c) => c.member && chat.appOf(c.id) === chat.appOf(channel));
   const owner = chat.owner(channel); // the owner as this conversation's app knows them
   const asker = chat.name(guest || owner);
+  const direct = Boolean(guest) && chat.groupDirect(channel);
   let prompt = prompts.task({
     ask,
     owner: chat.name(owner),
@@ -358,6 +359,8 @@ export async function start(
     approved: Boolean(approved),
     history: fresh ? historyWith(guest || owner) : [],
     conversation: channel,
+    direct,
+    admin: !direct || (await chat.isAdmin(channel, guest || owner)),
     alone,
     native: chat.featureOn(chat.appOf(channel), 'native'),
     autoSettle: chat.featureOn(chat.appOf(channel), 'auto_settle'),
@@ -376,7 +379,7 @@ export async function start(
   task.model = tier;
   machine.beginTurn(task, machine.isColleague(task) ? 'colleague' : 'owner', 'thread');
   let opening: z.input<typeof Opening> | null = null;
-  if (machine.isColleague(task)) {
+  if (machine.isColleague(task) && !chat.groupDirect(channel)) {
     const threaded = !elsewhere && threadTs !== triggerTs;
     const before = threaded ? msgs.filter((m) => Number(m.ts) < Number(triggerTs) && !lead.includes(m)) : [];
     const trigger = msgs.find((m) => m.ts === triggerTs);
@@ -573,7 +576,8 @@ export async function followUp(
   const other = !isOwner(who);
   if (other && !task.case && machine.party(task).kind === 'owner') {
     const startedBy = task.audit?.by;
-    if (startedBy && !isOwner(startedBy)) await cases.openLate(task, who, text); // a review a colleague asked for
+    // a review a colleague asked for (never in a group whose asks stay in it)
+    if (startedBy && !isOwner(startedBy) && !chat.groupDirect(ch)) await cases.openLate(task, who, text);
   }
   if (task.case && place === 'thread' && !decision) cases.heard(task, who, text, files ?? [], { ts }); // everyone's
   const priv = keepsPrivate(task, who);
@@ -588,6 +592,7 @@ export async function followUp(
   }
   if (machine.party(task).kind !== 'owner' || other) msg = `${chat.name(who)}: ${msg}`;
   const owner = chat.name(chat.owner(ch));
+  if (other && chat.groupDirect(ch) && !(await chat.isAdmin(ch, who))) msg += prompts.notAdminTurn(chat.name(who));
   if (colleague && task.case?.head === 'card') msg += prompts.followUpReminder(owner); // stay within the approved ask
   if (colleague && machine.caseMode(task) === 'private') msg += prompts.colleagueTurn(chat.name(who), owner);
   if (!other && !decision && place === 'thread' && machine.caseMode(task) === 'private') {
@@ -779,7 +784,7 @@ export async function reply(
   outcome = 'answered below',
 ): Promise<void> {
   const dest = machine.finalGoesTo(task);
-  let spot: [string, string];
+  let spot: [string, string | null];
   if (dest === 'case' && !machine.ownersTurn(task)) {
     // a colleague's turn: they have what the agent sent them
     const told = sentToColleague(task);

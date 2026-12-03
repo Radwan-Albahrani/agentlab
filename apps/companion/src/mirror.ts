@@ -54,9 +54,11 @@ export function useSlackCopies(copies: SlackCopies | null): void {
 const busy = new Map<string, boolean>(); // task key -> another sync was asked for while one ran
 const clearing = new Set<string>(); // tasks whose old copies are being deleted right now
 
-// Is the task's thread mirrored: a case with a copy thread elsewhere (an errand's thread is the owner's).
+// Is the task's thread mirrored: a case with a copy thread elsewhere (an errand's thread is the owner's). Never a group
+// whose asks stay in it (config.FEATURES group_direct).
 export function follows(task: Task): boolean {
   const c = task.case;
+  if (chat.groupDirect(task.channel)) return false; // a group whose asks stay in it, even a case opened before
   return Boolean(c?.copy && (c.copy.ch !== task.channel || c.copy.ts !== task.thread_ts));
 }
 
