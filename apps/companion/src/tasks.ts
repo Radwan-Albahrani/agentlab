@@ -294,10 +294,11 @@ export async function start(
   const folder = `${channel}-${threadTs.replaceAll('.', '')}`;
   const dm = chat.isDm(channel);
   const read = elsewhere ? elsewhere[1] : await chat.threadMessages(channel, threadTs, triggerTs);
-  // Telegram: a new private message is its own task in its own topic, so the earlier messages there and their files
-  // belong to other tasks and stay out of this one. (A Slack DM has no topics: the last days are its conversation.)
-  const alone = fresh && dm && chat.appOf(channel) === 'telegram';
-  const msgs = alone ? read.filter((m) => m.ts === triggerTs) : read;
+  // Where a private chat has topics (chat.topics) a new private message is its own task in its own topic, so the earlier
+  // messages there and their files belong to other tasks and stay out of this one. (A Slack DM has no topics: the last
+  // days are its conversation.)
+  const ownTask = fresh && dm && chat.topics(channel);
+  const msgs = ownTask ? read.filter((m) => m.ts === triggerTs) : read;
   const [lines, files] = await chat.transcript(msgs, folder);
   // An ask written in parts before the tag only exists where a tag is needed. In a DM every message is its own ask
   // (and already started its own task), so merging the earlier ones would redo them all.
@@ -345,7 +346,7 @@ export async function start(
     conversation: channel,
     direct,
     admin: !direct || (await chat.isAdmin(channel, guest || owner)),
-    alone,
+    ownTask,
     native: chat.featureOn(chat.appOf(channel), 'native'),
     autoSettle: chat.featureOn(chat.appOf(channel), 'auto_settle'),
   });
