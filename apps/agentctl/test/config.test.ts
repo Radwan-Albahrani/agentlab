@@ -264,7 +264,6 @@ describe('Migration (config)', () => {
     expect(resolve().backups.enabled).toBe(true);
     const cfg = resolve(BASE, { backups__enabled: false });
     expect(at(json(cfg), 'backups', 'enabled')).toBe(false);
-    expect(install.stepEnv(cfg, '/etc/agentlab/cluster.toml')['AGENTLAB_BACKUPS']).toBe('');
     expect(problems(BASE, { backups__enabled: 'no' })).toContain('[backups] enabled must be true or false');
   });
 

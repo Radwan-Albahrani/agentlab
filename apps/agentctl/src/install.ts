@@ -5,7 +5,7 @@ import * as cloudflare from './cloudflare.ts';
 import { portsOnly, privateNetwork, type Cluster } from './config.ts';
 import * as images from './images.ts';
 import * as preflight from './preflight.ts';
-import { exists, Failed, Needs, needRoot, OUT, Plan, REPO, run, say, sizeBytes, warn } from './util.ts';
+import { CHECKOUT, exists, Failed, Needs, needRoot, OUT, Plan, REPO, run, say, sizeBytes, warn } from './util.ts';
 
 // Where the host runs agentctl and the host programs from (cli/agentctl, the launcher, keeps these current).
 export const BUN = '/opt/agentlab/bun/current/bun';
@@ -18,8 +18,10 @@ export function stepEnv(cfg: Cluster, configPath: string): Record<string, string
   return {
     ...process.env,
     AGENTLAB_REPO: REPO,
+    AGENTLAB_CHECKOUT: CHECKOUT,
     AGENTLAB_BUN: BUN,
     AGENTLAB_RELEASE: RELEASE,
+    AGENTLAB_VALKEY: HOST_VALKEY,
     AGENTLAB_CONFIG: resolve(configPath),
     AGENTLAB_DATA: cfg.data,
     AGENTLAB_DEPLOY: cfg.deploy,
@@ -31,10 +33,6 @@ export function stepEnv(cfg: Cluster, configPath: string): Record<string, string
     AGENTLAB_SYSTEM_IMAGE: cfg.android.system_image,
     AGENTLAB_MEMORY_MAX: String(total),
     AGENTLAB_MEMORY_HIGH: String(Math.max(total - 2 * 2 ** 30, Math.floor(total * 0.9))),
-    AGENTLAB_BACKUP_TIME: cfg.backups.time,
-    AGENTLAB_BACKUPS: cfg.backups.enabled ? '1' : '',
-    AGENTLAB_UPDATE_TIME: cfg.updates.time,
-    AGENTLAB_UPDATES: cfg.updates.agentlab === 'daily' ? '1' : '',
     AGENTLAB_SERVE: portsOnly(cfg) ? '' : '1',
     AGENTLAB_COOLIFY_TOKEN: cfg.coolify.token_file,
     AGENTLAB_COOLIFY_URL: cfg.coolify.url,
@@ -45,13 +43,24 @@ export function stepEnv(cfg: Cluster, configPath: string): Record<string, string
   };
 }
 
-// Re-render the host's systemd units on an installed host, e.g. the slice's cap after total_memory changes.
+// Re-render the host's systemd units on an installed host, e.g. the slice's cap after total_memory changes; the host's
+// Valkey first, since a new release may name a new version and the queue unit runs it.
 export function units(cfg: Cluster, configPath: string, plan: Plan): void {
   if (plan.dry || !exists('/etc/systemd/system/agentlab.slice')) return;
-  const path = join(REPO, 'host', 'install', '70-units.sh');
-  const [rc, out] = run(['bash', path], { check: false, env: stepEnv(cfg, configPath) });
-  for (const line of out.split('\n')) if (line.startsWith('changed')) say(`  ${line}`);
-  if (rc) warn(`host units not updated (exit ${rc}): run agentctl install --only units`);
+  for (const [step, only] of [
+    ['15-valkey.sh', 'valkey'],
+    ['70-units.sh', 'units'],
+  ] as const) {
+    const [rc, out] = run(['bash', join(REPO, 'host', 'install', step)], {
+      check: false,
+      env: stepEnv(cfg, configPath),
+    });
+    for (const line of out.split('\n')) if (line.startsWith('changed')) say(`  ${line}`);
+    if (rc) {
+      warn(`host ${only} not updated (exit ${rc}): run agentctl install --only ${only}`);
+      return;
+    }
+  }
 }
 
 // preflight.BASE packages added after this host's install (btrfs-progs), installed by apply and update with

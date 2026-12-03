@@ -1,4 +1,4 @@
-// The launcher (launcher.sh, cli/agentctl at cutover): valid sh, handed over to by Python, and a release built for HEAD.
+// The launcher (cli/agentctl): valid sh, handed over to by Python, and a release built for HEAD.
 import { describe, expect, test } from 'bun:test';
 import {
   existsSync,
@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path';
 // self-contained (no workspace packages), so it runs in any checkout
 const REPO = resolve(import.meta.dir, '..', '..', '..');
 
-const LAUNCHER = join(REPO, 'apps', 'agentctl', 'launcher.sh');
+const LAUNCHER = join(REPO, 'cli', 'agentctl');
 const IN_GIT = Bun.spawnSync(['git', '-C', REPO, 'rev-parse', 'HEAD']).exitCode === 0;
 
 function run(cmd: string[], env: Record<string, string> = {}): { code: number; out: string } {

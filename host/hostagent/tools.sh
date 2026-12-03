@@ -1,6 +1,6 @@
 #!/bin/bash
 # shellcheck disable=SC2016  # single-quoted $HOME: expanded by the child bash and by the shell reading .bashrc
-# The host agent's tools, installed where missing into its own HOME (set by agentctl, hostagent.py), the way the
+# The host agent's tools, installed where missing into its own HOME (set by agentctl, hostagent.ts), the way the
 # agent image installs them (image/tools.sh). Runs as root.
 # shellcheck source=../install/lib.sh
 source "$(dirname "$0")/../install/lib.sh"

@@ -162,23 +162,25 @@ export async function fetchBun(host: Host, env: DepsEnv, version: string): Promi
   const tmp = join(env.dir, 'bun', `.${version}.download`);
   rmSync(tmp, { recursive: true, force: true });
   mkdirSync(tmp, { recursive: true });
-  for (const name of [zip, 'SHASUMS256.txt', 'SHASUMS256.txt.asc']) {
+  // the .asc is the checksum list signed in clear text: the sums are read from what gpg verified, never a loose copy
+  for (const name of [zip, 'SHASUMS256.txt.asc']) {
     const res = await env.sources.fetch(`${base}/${name}`);
     if (!res.ok) throw new Error(`${name}: ${res.status}`);
     writeFileSync(join(tmp, name), new Uint8Array(await res.arrayBuffer()));
   }
-  const ring = join(tmp, 'keyring.gpg');
-  const imported = await host.run(['gpg', '--batch', '--no-default-keyring', '--keyring', ring, '--import', key]);
+  const gnupg = join(tmp, 'gnupg');
+  mkdirSync(gnupg, { mode: 0o700 });
+  const imported = await host.run(['gpg', '--homedir', gnupg, '--batch', '--import', key]);
   if (imported.code !== 0) throw new Error(`gpg could not read the release key: ${imported.out.slice(-200)}`);
   const verified = await host.run([
     'gpg',
+    '--homedir',
+    gnupg,
     '--batch',
-    '--no-default-keyring',
-    '--keyring',
-    ring,
-    '--verify',
-    join(tmp, 'SHASUMS256.txt.asc'),
+    '--output',
     join(tmp, 'SHASUMS256.txt'),
+    '--decrypt',
+    join(tmp, 'SHASUMS256.txt.asc'),
   ]);
   if (verified.code !== 0)
     throw new Error(`the checksum list's signature does not verify: ${verified.out.slice(-200)}`);

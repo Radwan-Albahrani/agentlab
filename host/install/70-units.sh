@@ -1,18 +1,20 @@
 #!/bin/bash
+# The host's units, rendered with this install's paths: the programs run from agentctl's current release on its Bun.
+# The janitor, backups and updates are schedules of the host queue (the watcher), so their old timers go.
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 src=${AGENTLAB_REPO}/host/systemd
-units=(agentlab.slice agentlab-disks.service agentlab-throttle.service agentlab-watch.service
-  agentlab-janitor.service agentlab-janitor.timer agentlab-backup.service agentlab-backup.timer
-  agentlab-firewall.service agentlab-update.service agentlab-update.timer)
+units=(agentlab.slice agentlab-disks.service agentlab-queue.service agentlab-throttle.service agentlab-watch.service
+  agentlab-firewall.service)
 # private names run cloudflared as a container in the core stack instead
 [ "${AGENTLAB_INGRESS}" = cloudflared ] && [ "${AGENTLAB_CF_NETWORK:-}" != private ] && units+=(cloudflared.service)
 any="" tunnel=""
 for u in "${units[@]}"; do
   new=$(sed -e "s|@REPO@|${AGENTLAB_REPO}|g" -e "s|@DATA@|${AGENTLAB_DATA}|g" -e "s|@CONFIG@|${AGENTLAB_CONFIG}|g" \
+    -e "s|@CHECKOUT@|${AGENTLAB_CHECKOUT}|g" -e "s|@BUN@|${AGENTLAB_BUN}|g" -e "s|@RELEASE@|${AGENTLAB_RELEASE}|g" \
+    -e "s|@VALKEY@|${AGENTLAB_VALKEY}|g" \
     -e "s|@CLUSTER@|${AGENTLAB_DATA}/rendered/cluster.json|g" -e "s|@MEMORY_HIGH@|${AGENTLAB_MEMORY_HIGH}|g" \
-    -e "s|@MEMORY_MAX@|${AGENTLAB_MEMORY_MAX}|g" -e "s|@BACKUP_TIME@|${AGENTLAB_BACKUP_TIME}|g" \
-    -e "s|@UPDATE_TIME@|${AGENTLAB_UPDATE_TIME}|g" -e "s|@TUNNEL_PROTOCOL@|${AGENTLAB_TUNNEL_PROTOCOL:-http2}|g" \
+    -e "s|@MEMORY_MAX@|${AGENTLAB_MEMORY_MAX}|g" -e "s|@TUNNEL_PROTOCOL@|${AGENTLAB_TUNNEL_PROTOCOL:-http2}|g" \
     "${src}/${u}")
   if [ "${new}" != "$(cat "/etc/systemd/system/${u}" 2>/dev/null)" ]; then
     printf '%s\n' "${new}" > "/etc/systemd/system/${u}"
@@ -21,24 +23,20 @@ for u in "${units[@]}"; do
     if [ "${u}" = cloudflared.service ]; then tunnel=1; fi
   fi
 done
+# The Python version's timers and their units. A unit still running (the update that is installing this) keeps
+# running to its end: only its timer is stopped, and its file goes.
+for u in agentlab-janitor agentlab-backup agentlab-update; do
+  [ -e "/etc/systemd/system/${u}.timer" ] || [ -e "/etc/systemd/system/${u}.service" ] || continue
+  systemctl disable -q --now "${u}.timer" 2>/dev/null || true
+  rm -f "/etc/systemd/system/${u}.timer" "/etc/systemd/system/${u}.service"
+  changed "${u}.timer removed (a schedule of the host queue now)"
+  any=1
+done
 [ -n "${any}" ] && systemctl daemon-reload
 # a running tunnel picks up a new [cloudflare] protocol only on restart
 [ -n "${tunnel}" ] && systemctl try-restart cloudflared
 systemctl start agentlab.slice
-enable=(agentlab-disks.service agentlab-throttle.service agentlab-watch.service agentlab-janitor.timer)
-if [ -n "${AGENTLAB_BACKUPS}" ]; then
-  enable+=(agentlab-backup.timer)
-elif systemctl is-enabled -q agentlab-backup.timer 2>/dev/null; then
-  systemctl disable -q --now agentlab-backup.timer
-  changed "agentlab-backup.timer off ([backups] enabled = false)"
-fi
-if [ -n "${AGENTLAB_UPDATES}" ]; then
-  enable+=(agentlab-update.timer)
-elif systemctl is-enabled -q agentlab-update.timer 2>/dev/null; then
-  systemctl disable -q --now agentlab-update.timer
-  changed "agentlab-update.timer off ([updates] agentlab = \"off\")"
-fi
-for u in "${enable[@]}"; do
+for u in agentlab-disks.service agentlab-queue.service agentlab-throttle.service agentlab-watch.service; do
   systemctl enable -q "${u}"
   if [ -n "${any}" ] || ! systemctl is-active -q "${u}"; then systemctl restart "${u}"; fi
 done

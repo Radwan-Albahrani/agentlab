@@ -8,7 +8,7 @@ After=local-fs.target
 Type=oneshot
 RemainAfterExit=yes
 Environment=AGENTLAB_CLUSTER=@CLUSTER@
-ExecStart=/usr/bin/python3 @REPO@/host/bin/agentlab-mount-storage
+ExecStart=@BUN@ @RELEASE@/apps/host/src/main.ts mount-storage
 
 [Install]
 WantedBy=multi-user.target
