@@ -1,12 +1,11 @@
 // Ported from cli/tests/test_cli.py: Migration's operational cases (isolation, Coolify, backups, the change lock,
 // adopting signed-in agents) and DoctorHost.
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as apply from '../src/apply.ts';
 import * as backup from '../src/backup.ts';
 import * as coolify from '../src/coolify.ts';
-import { columnValues, makeDatabase } from '../src/db/sqlite.ts';
+import { columnValues, holdLock, makeDatabase } from '../src/db/sqlite.ts';
 import * as deploy from '../src/deploy.ts';
 import * as doctor from '../src/doctor.ts';
 import { Checks } from '../src/health.ts';
@@ -123,17 +122,14 @@ describe('Migration (operations)', () => {
     const [d, done] = tempDir();
     try {
       makeDatabase(`${d}/a.db`, 't', [1]);
-      const held = new Database(`${d}/a.db`);
-      held.run('BEGIN EXCLUSIVE');
-      held.run('INSERT INTO t (x) VALUES (2)');
+      const release = holdLock(`${d}/a.db`, 't');
       const started = performance.now();
       expect(() => {
         backup.copyDb(`${d}/a.db`, `${d}/out/a.db`, 0.2);
       }).toThrow('gave up after 0.2 s');
       expect(performance.now() - started).toBeLessThan(5000);
       expect(readdirSync(`${d}/out`)).toEqual([]); // no half copy left behind
-      held.run('ROLLBACK');
-      held.close();
+      release();
       backup.copyDb(`${d}/a.db`, `${d}/out/a.db`);
       expect(columnValues(`${d}/out/a.db`, 't', 'x')).toEqual([1]);
     } finally {

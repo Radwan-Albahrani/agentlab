@@ -302,7 +302,7 @@ export function android(cfg: Cluster, c: Checks): void {
   c.add('android-sdk', exists(`${sdk}/emulator/emulator`), `Android SDK in ${sdk}`, 'agentctl install');
 }
 
-function domainLevels(cfg: Cluster, c: Checks): void {
+export function domainLevels(cfg: Cluster, c: Checks): void {
   const zone = cfg.cloudflare.zone;
   if (!zone) return;
   for (const name of render.publicHosts(cfg)) {
@@ -367,7 +367,7 @@ export async function access(cfg: Cluster, c: Checks): Promise<void> {
   }
 }
 
-function cloudflared(cfg: Cluster, c: Checks): void {
+export function cloudflared(cfg: Cluster, c: Checks): void {
   const token = `${cfg.data}/secrets/cloudflare-tunnel.token`;
   const present = privateFile(token);
   if (present === null) c.sudo('tunnel-token', `tunnel token in ${token}`);
@@ -385,7 +385,7 @@ function cloudflared(cfg: Cluster, c: Checks): void {
 }
 
 // The last 10 minutes of cloudflared's log: the core stack's container, or the host unit for public names.
-function tunnelLog(cfg: Cluster): string {
+export function tunnelLog(cfg: Cluster): string {
   if (!config.privateNetwork(cfg)) {
     return run(['journalctl', '-u', 'cloudflared', '--since', '-10min', '-o', 'cat'], { check: false })[1];
   }

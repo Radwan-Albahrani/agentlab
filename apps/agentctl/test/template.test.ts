@@ -7,15 +7,16 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { replaceFile } from '@agentlab/files/safe';
 import * as apply from '../src/apply.ts';
 import type { Cluster } from '../src/config.ts';
 import * as deploy from '../src/deploy.ts';
+import * as render from '../src/render.ts';
 import * as template from '../src/template.ts';
 import * as util from '../src/util.ts';
 import { AGENT_UID, OUT, Plan } from '../src/util.ts';
@@ -286,7 +287,7 @@ describe('Template', () => {
   test('template.json is never written through a symlink', async () => {
     // the companion's data folder is the agent's to change: root never follows a link planted there
     const elsewhere = `${tmp}/elsewhere`;
-    renameSync(`${cfg.data}/companions/helper`, elsewhere);
+    replaceFile(`${cfg.data}/companions/helper`, elsewhere);
     symlinkSync(elsewhere, `${cfg.data}/companions/helper`);
     await runUpdate();
     expect(existsSync(`${elsewhere}/template.json`)).toBe(false);
@@ -294,7 +295,7 @@ describe('Template', () => {
 
   test('a symlinked checkout is refused', async () => {
     const real = `${tmp}/elsewhere`;
-    renameSync(co, real);
+    replaceFile(co, real);
     symlinkSync(real, co);
     const r = await runUpdate();
     expect(r.result).toBe('skipped');
@@ -355,6 +356,32 @@ describe('Reachable', () => {
     expect(calls[1]).toEqual(['mount', '--bind', checkout, where]);
     expect(calls[2]).toEqual(['umount', '--lazy', where]);
     expect(existsSync(where)).toBe(false);
+  });
+
+  test('the update runs git in the view, as the checkout owner', () => {
+    const co = `${tmp}/co`;
+    const view = `${tmp}/view`;
+    for (const p of [co, view]) mkdirSync(`${p}/.git`, { recursive: true });
+    const seen: [string, number][] = [];
+    spyOn(template, 'reachable').mockImplementation(((
+      path: string,
+      uid: number,
+      fn: (w: string) => Promise<unknown>,
+    ) => {
+      seen.push([path, uid]);
+      return fn(view);
+    }) as typeof template.reachable);
+    spyOn(render, 'companionCheckout').mockReturnValue(co);
+    const gits: string[][] = [];
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      if (cmd.includes('git')) gits.push(cmd);
+      throw new util.Failed('stop here');
+    });
+    const cfg = resolve(undefined, { cluster__data: tmp });
+    expect(template.updateOne(cfg, companion('digest'))).rejects.toThrow('stop here');
+    expect(seen).toEqual([[co, lstatSync(co).uid]]);
+    expect(gits.length).toBeGreaterThan(0);
+    for (const cmd of gits) expect(cmd.slice(cmd.indexOf('-C'), cmd.indexOf('-C') + 2)).toEqual(['-C', view]);
   });
 });
 

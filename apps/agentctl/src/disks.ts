@@ -462,7 +462,7 @@ function whoHolds(mnt: string): string {
 }
 
 // `pid` as someone can recognise it: its command line and container, or this very agentctl.
-function processOf(pid: number): string {
+export function processOf(pid: number): string {
   if (pid === process.pid) return `${pid} (this agentctl)`;
   let cmd: string;
   let ids: string[];

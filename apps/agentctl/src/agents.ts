@@ -156,7 +156,7 @@ export async function setLimits(
 }
 
 // What becomes of the agent's per-person disk, which `agent remove` keeps: said, so nobody thinks it went.
-function personDisk(cfg: Cluster, a: AgentCfg): string[] {
+export function personDisk(cfg: Cluster, a: AgentCfg): string[] {
   if (cfg.storage.mode !== 'per-person') return [];
   const name = config.person(a.owner);
   const img = `${cfg.data}/disks/${name}.img`;

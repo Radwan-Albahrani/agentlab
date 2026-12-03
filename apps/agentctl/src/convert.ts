@@ -25,6 +25,7 @@
 // it got (copied, rate, eta, pass), every PROGRESS_S; while waiting, which agents are mid-turn (busy).
 import { appendFileSync, mkdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
+import { replaceFile } from '@agentlab/files/safe';
 import { DEFAULT_PATH, type Cluster } from './config.ts';
 import * as deploy from './deploy.ts';
 import * as disks from './disks.ts';
@@ -605,7 +606,7 @@ async function swap(cfg: Cluster, u: disks.Unit, s: Staged, p: Progress, sleep: 
     await s.copy(true, 0, sleep); // nothing writes now
     run(['umount', s.mount]);
     await disks.unmount(mnt, img, sleep);
-    run(['mv', '-f', '-T', '--', s.image, img]);
+    replaceFile(s.image, img);
     disks.fstabBtrfs(img);
   } finally {
     await disks.bringBack(cfg, u, running, held, true, true, quiet);

@@ -27,27 +27,37 @@ became host queue schedules, owned by `apps/host`.
 `.bun-version` asks for under `/opt/agentlab/bun` (the checksum list's signature checked with
 `cli/bun-release-key.asc`, which must be in the repo before the first install), builds
 `/opt/agentlab/releases/<commit>-<overlay>` from `git archive HEAD` plus the dependency upgrades' accepted overlay
-(when it was made against HEAD's lock), keeps the three newest, and runs `apps/agentctl/src/main.ts` from `current`.
-Building needs root, through sudo like any host-changing command. Run with `python3` (the last Python update does),
-it stops with a message instead. `AGENTLAB_DEV=1` runs the checkout's code on the Bun on `PATH`.
+(when it was made against HEAD's lock), keeps the current release and the two used before it (never pruning through
+the `current` link), and runs `apps/agentctl/src/main.ts` from `current`. Building needs root, through sudo like any
+host-changing command. Run with `python3` (the last Python update re-runs it that way, and the update and backup units
+rendered by the Python agentctl do until they are rendered again), it hands over to `sh`, so they carry on into the
+TypeScript agentctl. `AGENTLAB_DEV=1` runs the checkout's code on the Bun on `PATH`.
 
 ## Ported tests
 
 `bun test apps/agentctl` (the launcher's release test runs as root in a git checkout).
 
-| Python | TypeScript | Not carried over, and why |
-|---|---|---|
-| `test_cli.py` Config, Migration (config) | `config.test.ts` | |
-| `test_cli.py` Rendering, Migration (render), Yaml, TomlEdits | `render.test.ts` | the TS stacks' queues and Docket are new cases |
-| `test_cli.py` Migration (operations), DoctorHost | `ops.test.ts` | |
-| `test_cli.py` Cloudflare (+ FakeCloudflare) | `cloudflare.test.ts`, `fake-cloudflare.ts` | |
-| `test_cli.py` Privileges | `privileges.test.ts` | the "config not readable" cases: the tests run as root, who reads everything |
-| `test_cli.py` Init, ConfigEdit, RemoveNetwork, HostsFile | `misc.test.ts` | |
-| `test_health.py` | `health.test.ts` | PromptIsolation: deploy's own steps are one module's calls; isolate is covered in `ops.test.ts` |
-| `test_hostagent.py` | `hostagent.test.ts` | |
-| `test_preflight.py` | `preflight.test.ts` | |
-| `test_template.py` | `template.test.ts` | Reachable's "update runs git in the view" (reachable and the update are one module's calls) |
-| `test_updates.py` | `updates.test.ts` | HostServices: host services restart with the release switch now, not by file times |
-| `test_setup.py` | `setup.test.ts` | the "never readable while written" chmod trace: writes are atomic at 0600 from the start |
-| (new) | `status.test.ts`, `launcher.test.ts` | |
-| `test_cli.py` AgentCompanions, AgentNative, Revive, DiskSizes, UnusedDisks, StatusOfCompanions, PrivateNetwork, RequireWarp, WslAutostart, SafeSwitch, EnrollmentExposure, HostTunnelCheck, PrivateHttps | not yet | still to port before cutover; the Python cases stay the reference |
+| Python                                                                                       | TypeScript                                 | Not carried over, and why                                                                       |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `test_cli.py` Config, Migration (config)                                                     | `config.test.ts`                           |                                                                                                 |
+| `test_cli.py` Rendering, Migration (render), Yaml, TomlEdits                                 | `render.test.ts`                           | the TS stacks' queues and Docket are new cases                                                  |
+| `test_cli.py` Migration (operations), DoctorHost                                             | `ops.test.ts`                              |                                                                                                 |
+| `test_cli.py` Cloudflare (+ FakeCloudflare)                                                  | `cloudflare.test.ts`, `fake-cloudflare.ts` |                                                                                                 |
+| `test_cli.py` Privileges                                                                     | `privileges.test.ts`                       | the "config not readable" cases: the tests run as root, who reads everything                    |
+| `test_cli.py` Init, ConfigEdit, RemoveNetwork, HostsFile                                     | `misc.test.ts`                             |                                                                                                 |
+| `test_cli.py` AgentCompanions, AgentNative, Revive, StatusOfCompanions                       | `companions.test.ts`                       |                                                                                                 |
+| `test_cli.py` DiskSizes                                                                      | `disks.test.ts`                            |                                                                                                 |
+| `test_cli.py` UnusedDisks                                                                    | `diskimages.test.ts`                       |                                                                                                 |
+| `test_cli.py` PrivateNetwork, RequireWarp, EnrollmentExposure, HostTunnelCheck, PrivateHttps | `network.test.ts`                          |                                                                                                 |
+| `test_cli.py` WslAutostart, SafeSwitch                                                       | `switch.test.ts`                           |                                                                                                 |
+| `test_health.py`                                                                             | `health.test.ts`                           |                                                                                                 |
+| `test_hostagent.py`                                                                          | `hostagent.test.ts`                        |                                                                                                 |
+| `test_preflight.py`                                                                          | `preflight.test.ts`                        |                                                                                                 |
+| `test_template.py`                                                                           | `template.test.ts`                         |                                                                                                 |
+| `test_updates.py`                                                                            | `updates.test.ts`                          | HostServices also restart on a release switch (the release's files all carry the commit's time) |
+| `test_setup.py`                                                                              | `setup.test.ts`                            | the "never readable while written" chmod trace: writes are atomic at 0600 from the start        |
+| (new)                                                                                        | `status.test.ts`, `launcher.test.ts`       |                                                                                                 |
+
+`apps/parity/cases/agentctl.test.ts` runs both builds on the same cluster.toml: `config`, the listings, every config
+mistake and argument error (message and exit), and the rendered files, the differences meant listed in
+`apps/parity/expected-diffs/agentctl.ts`.

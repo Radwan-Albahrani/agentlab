@@ -37,3 +37,14 @@ export function makeDatabase(path: string, table: string, values: number[]): voi
     db.close();
   }
 }
+
+// A writer mid-transaction on such a database, holding its lock, for tests; -> what rolls it back and lets go.
+export function holdLock(path: string, table: string): () => void {
+  const db = new Database(path);
+  db.run('BEGIN EXCLUSIVE');
+  db.run(`INSERT INTO "${table}" (x) VALUES (2)`);
+  return () => {
+    db.run('ROLLBACK');
+    db.close();
+  };
+}

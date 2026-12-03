@@ -1,5 +1,6 @@
 // Ported from cli/tests/test_health.py: agent readiness, doctor's health and core checks, and companion stacks.
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import * as config from '../src/config.ts';
 import type { StackKind } from '../src/coolify.ts';
 import * as deploy from '../src/deploy.ts';
@@ -8,8 +9,8 @@ import * as health from '../src/health.ts';
 import * as render from '../src/render.ts';
 import * as template from '../src/template.ts';
 import * as util from '../src/util.ts';
-import { Failed, OUT } from '../src/util.ts';
-import { at, companion, quiet, resolve } from './helpers.ts';
+import { Failed, OUT, Plan } from '../src/util.ts';
+import { at, companion, quiet, resolve, tempDir } from './helpers.ts';
 
 afterEach(() => {
   mock.restore();
@@ -245,6 +246,35 @@ describe('NetworkWait', () => {
       const sara = cfg.agents[0] as config.AgentCfg;
       const env = at(render.agent(cfg, sara), 'services', 'agent', 'environment') as Record<string, string>;
       expect(env['AGENTLAB_WAIT_NETWORK']).toBe(expectWait ? config.agentIp(sara) : '');
+    }
+  });
+});
+
+describe('PromptIsolation', () => {
+  test('it isolates the agent right after it settles', async () => {
+    const [tmp, done] = tempDir();
+    const stack = 'agentlab-agent-sara';
+    try {
+      const cfg = resolve(undefined, { cluster__data: tmp });
+      mkdirSync(deploy.stackFolder(cfg, stack), { recursive: true });
+      writeFileSync(deploy.composeFile(cfg, stack), 'services:\n  agent:\n    image: x\n');
+      const calls: unknown[] = [];
+      spyOn(deploy, 'whyDeploy').mockReturnValue(new deploy.Reason('changed'));
+      spyOn(deploy, 'settle').mockImplementation(() => {
+        calls.push('settle');
+        return Promise.resolve();
+      });
+      spyOn(deploy, 'isolate').mockImplementation((_cfg, _plan, agents) => {
+        calls.push(['isolate', (agents ?? []).map((a) => a.id)]);
+        return Promise.resolve();
+      });
+      const plan = new Plan(false);
+      spyOn(plan, 'do').mockResolvedValue(undefined);
+      await deploy.deploy(cfg, stack, 'agent', 'sara', plan);
+      expect(calls).toEqual(['settle', ['isolate', ['sara']]]);
+    } finally {
+      deploy.DEPLOYED.delete(stack);
+      done();
     }
   });
 });
