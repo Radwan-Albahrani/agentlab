@@ -1,4 +1,12 @@
 {
   "extends": "../../tsconfig.json",
-  "include": ["src", "launcher", "test", "test/.telegram/*.ts", "test/.whatsapp/*.ts", "test/.apps/*.ts"]
+  "include": [
+    "src",
+    "launcher",
+    "test",
+    "test/.telegram/*.ts",
+    "test/.whatsapp/*.ts",
+    "test/.discord/*.ts",
+    "test/.apps/*.ts"
+  ]
 }

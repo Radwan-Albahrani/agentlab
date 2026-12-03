@@ -55,7 +55,7 @@ afterEach(() => {
 
 function sharedModules(): string[] {
   return readdirSync(SRC, { recursive: true, encoding: 'utf8' })
-    .filter((n) => n.endsWith('.ts') && !SLACK_ONLY.has(n) && !/(^|\/)(telegram|whatsapp)/.test(n))
+    .filter((n) => n.endsWith('.ts') && !SLACK_ONLY.has(n) && !/(^|\/)(telegram|whatsapp|discord)/.test(n))
     .sort();
 }
 

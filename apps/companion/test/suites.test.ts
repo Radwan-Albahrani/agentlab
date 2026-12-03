@@ -8,6 +8,7 @@ import { expect, test } from 'bun:test';
 const SUITES: Record<string, string> = {
   '.telegram': 'telegram',
   '.whatsapp': 'whatsapp',
+  '.discord': 'discord',
   '.apps': 'slack,telegram,whatsapp',
 };
 const ROOT = join(import.meta.dir, '..', '..', '..');

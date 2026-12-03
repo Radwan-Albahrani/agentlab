@@ -1,6 +1,7 @@
 // The chat apps the companion lives in: one interface, a transport per app. Everything outside the transports talks to
 // the chat apps only through this module. Routing is explicit: a call about a conversation, a message or a person goes
-// to that id's app (appOf: WhatsApp ids hold an @, Telegram's are numbers, Slack's letters and digits), so an answer
+// to that id's app (appOf: Discord's ids are "discord:<snowflake>", WhatsApp's hold an @, Telegram's are numbers, Slack's
+// letters and digits: the registry in @agentlab/cluster), so an answer
 // goes back only where its message came in. A call about none takes `app`, else the home app.
 import { appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from '@agentlab/cluster';
 import type { Channel, Field } from '@agentlab/companion-store';

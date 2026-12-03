@@ -1,6 +1,7 @@
 // Environment, secrets and paths (read once at start) and the hub-editable settings (re-read on every use).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { qualify } from '@agentlab/cluster';
 import {
   CompanionStore,
   normalise,
@@ -46,11 +47,12 @@ export const OWNER_FILES: Readonly<Record<string, string>> = Object.fromEntries(
 export const TOKEN_FILES: Readonly<Record<string, string>> = Object.fromEntries(
   ADAPTERS.map((a) => [a.id, a.secrets.token]),
 );
-// The owner's user id in each app it runs: the only person it works for, whichever app they write from.
+// The owner's user id in each app it runs, as its transport hands ids out (qualified for a qualified app): the only
+// person it works for, whichever app they write from.
 export const OWNERS = new Map<string, string>();
 for (const app of APP_IDS) {
   const file = OWNER_FILES[app];
-  if (file) OWNERS.set(app, secret(file));
+  if (file) OWNERS.set(app, qualify(app, secret(file)));
 }
 
 // The owner in its first app; '' for WhatsApp until they link it.

@@ -1,6 +1,6 @@
 # Companion
 
-A chat bot that is one person's agent in Slack, Telegram or WhatsApp. It lives in that person's agent environment:
+A chat bot that is one person's agent in Slack, Telegram, WhatsApp or Discord. It lives in that person's agent environment:
 every task it takes becomes a T3 chat in their agent, and the chat's progress and answer come back to the chat thread.
 Only the owner gives it work; anyone else who addresses it gets one polite refusal.
 
@@ -85,7 +85,7 @@ Everything it does is shown on the hub (task cards, events, polls, pull requests
 ## How it is wired
 
 ```
-chat app (Slack Socket Mode, Telegram long polling: outbound only; WhatsApp through its GOWA bridge)
+chat app (Slack Socket Mode, Telegram long polling, Discord's gateway: outbound only; WhatsApp through its GOWA bridge)
                                            ──► companion ──► http://agent-<id>:8790/api/t3/*   (the agent's Accounts bridge)
                                            │  runs   /app    = the agent's checkout /workspace/companions/<name> (read-only)
                                            │  reads  /t3     = the agent's ~/.t3/userdata (progress, answers)
@@ -112,7 +112,7 @@ the launcher:
   stopped), `heartbeat`, `version` (the checkout's commit), `error` and `waiting`.
 
 `src/main.ts` runs the first start's migration (`src/migrate.ts`), the chat apps' transports (`src/chat/slack.ts`,
-`src/chat/telegram.ts`, `src/chat/whatsapp.ts` behind `src/chat/index.ts`), every handler (`src/wiring.ts`), the
+`src/chat/telegram.ts`, `src/chat/whatsapp.ts`, `src/chat/discord.ts` behind `src/chat/index.ts`), every handler (`src/wiring.ts`), the
 queue's workers and schedules, the hub's API (`src/api.ts`), then the 1.5 s sensing pass over followed tasks. The pass
 decides; what it decides to do runs as jobs (`src/jobs.ts`):
 
@@ -157,6 +157,7 @@ companion can't start without, and what the hub, the watcher, agentctl and the a
 | `bot-token.txt`                                | Bot token (`xoxb-…`).                                                                                                                                                                                                                                                                                           |
 | `app-token.txt`                                | App-level token with `connections:write` (`xapp-…`), for Socket Mode.                                                                                                                                                                                                                                           |
 | `user-token.txt`                               | The owner's user token (`xoxp-…`), read-only scopes. Optional: without it, tags in the owner's own DMs and team mode don't work.                                                                                                                                                                                |
+| `discord-owner.txt`, `discord-bot-token.txt`   | On Discord: the owner's user id (a snowflake, kept raw here) and the bot's token from the Developer Portal.                                                                                                                                                                                                     |
 | `telegram-owner.txt`, `telegram-bot-token.txt` | On Telegram: the owner's numeric user id and the bot's token from @BotFather.                                                                                                                                                                                                                                   |
 | `whatsapp-gowa.env`                            | On WhatsApp: written by agentctl, never by a person: `APP_BASIC_AUTH=companion:<random>` (its password with its own bridge) and `WHATSAPP_WEBHOOK_SECRET=<random>` (the key the bridge signs its webhook with). The bridge reads the same file as its `.env`. No owner file: the account linked is the owner's. |
 | `agent-key.txt`                                | Shared key for the agent's bridge; the same value must be in the agent's `~/.config/agent/bridge-key`.                                                                                                                                                                                                          |
@@ -281,7 +282,7 @@ Where things are:
 | Persona, wording of everything it tells you (the agent)                                                                                                                                | `src/prompts.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Its name                                                                                                                                                                               | `COMPANION_NAME` (set by the cluster config; ask the owner)                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | The company name, the default project                                                                                                                                                  | settings `org` and `default_project`: `companion settings <name> '{"org": "..."}'` or the hub                                                                                                                                                                                                                                                                                                                                                                                          |
-| The chat app itself (Slack; Telegram; WhatsApp): one interface, ids, buttons, what comes in                                                                                            | `src/chat/index.ts` and `src/chat/transport.ts` (the contract), `src/chat/slack.ts`, `src/chat/telegram.ts`, `src/chat/whatsapp.ts` (and where WhatsApp may write: `maySend`)                                                                                                                                                                                                                                                                                                          |
+| The chat app itself (Slack; Telegram; WhatsApp; Discord): one interface, ids, buttons, what comes in                                                                                   | `src/chat/index.ts` and `src/chat/transport.ts` (the contract), `src/chat/slack.ts`, `src/chat/telegram.ts`, `src/chat/whatsapp.ts` (and where WhatsApp may write: `maySend`), `src/chat/discord.ts`                                                                                                                                                                                                                                                                                   |
 | Which message goes where (tags, DMs, threads)                                                                                                                                          | `src/routing.ts` (`route`), then `src/requests.ts` for the owner's tags on other people's messages (Slack)                                                                                                                                                                                                                                                                                                                                                                             |
 | A task: chat thread <-> T3 chat, progress lines, retries                                                                                                                               | `src/tasks.ts` (T3 access in `src/t3.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | What the agent hands over (send.json: messages, polls, edits, approvals, logins) and its receipts                                                                                      | `src/outbox.ts` (intake), then `src/posts.ts`, `src/polls.ts`, `src/errands.ts`, `src/cases.ts`                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -349,9 +350,9 @@ bun install --frozen-lockfile
 bun test
 ```
 
-Tests replace Slack, Telegram, WhatsApp, T3 and GitHub with recording fakes; nothing leaves the machine. The queue
+Tests replace Slack, Telegram, WhatsApp, Discord, T3 and GitHub with recording fakes; nothing leaves the machine. The queue
 tests need a Valkey at `AGENTLAB_TEST_QUEUE` and are skipped without one. The suites for other chat apps are in
-`test/.telegram`, `test/.whatsapp` and `test/.apps`: `test/suites.test.ts` runs each in a `bun test --isolate` of its
+`test/.telegram`, `test/.whatsapp`, `test/.discord` and `test/.apps`: `test/suites.test.ts` runs each in a `bun test --isolate` of its
 own with its `COMPANION_APPS`. `test/fixtures/python/` holds what the Python companion's own code left (its
 companion.db, an untaken `send.json`, an untaken ask); `test/first-start.test.ts` starts on it.
 

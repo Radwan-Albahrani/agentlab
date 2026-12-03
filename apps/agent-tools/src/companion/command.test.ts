@@ -252,6 +252,7 @@ test("secrets are checked against the companion's apps", async () => {
   expect(c.secretsOf(['telegram'])).toEqual([...telegram, ...shared]);
   expect(c.secretsOf(['telegram', 'slack'])).toEqual([...telegram, ...slack, ...shared]);
   expect(c.secretsOf(['telegram'], false)).toEqual(telegram);
+  expect(c.secretsOf(['discord'], false)).toEqual(['discord-owner.txt', 'discord-bot-token.txt']);
 });
 
 test('a pem key keeps its value as pasted', async () => {
