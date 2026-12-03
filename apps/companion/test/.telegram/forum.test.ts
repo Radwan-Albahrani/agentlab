@@ -42,7 +42,8 @@ test('each topic of a forum group is one task, and each topic is a thread of its
   expect(t3log.started).toHaveLength(2);
   expect(t3log.sent[0]?.[1]).toContain('and the refunds?');
   expect(api.of('createForumTopic')).toEqual([]);
-  const toTopic = sent(api).map(([, p]) => p['message_thread_id']);
+  // the thinking indicator of a group is a typing action: it goes to the topic of each task
+  const toTopic = api.of('sendChatAction').map((p) => p['message_thread_id']);
   expect(toTopic).toContain(40);
   expect(toTopic).toContain(41);
 });
@@ -59,8 +60,9 @@ test('an ask in General gets a topic of its own, named from the ask, where the t
   expect(Object.keys(state.tasks)).toEqual([`${CID}:${topic}`]);
   expect(t3log.started[0]?.[2]).toContain('the kitchen screen is blank since 9');
   // the task talks inside its topic; General only gets a pointer to it, as a reply to the ask
-  const inside = sent(api).filter(([, p]) => p['message_thread_id'] === Number(topic));
+  const inside = api.of('sendChatAction').filter((p) => p['message_thread_id'] === Number(topic));
   expect(inside.length).toBeGreaterThan(0);
+  expect(api.of('sendChatAction').filter((p) => p['message_thread_id'] === undefined)).toEqual([]);
   const pointers = sent(api)
     .map(([, p]) => p)
     .filter((p) => p['message_thread_id'] === undefined);
@@ -117,6 +119,14 @@ test('without the right to manage topics, the ask becomes a reply chain, and the
   api.fail['createForumTopic'] = [apiError(400, 'Bad Request: not enough rights to create a topic')];
   const ask = await say(`${BOT} first ask`, { chat: FORUM });
   expect(Object.keys(state.tasks)).toEqual([`${CID}:${ask}`]);
+  // no topic: the typing action has no thread, and the answer is a reply to the ask
+  const typing = api.of('sendChatAction');
+  expect(typing.length).toBeGreaterThan(0);
+  for (const p of typing) expect(p['message_thread_id']).toBeUndefined();
+  const task = state.tasks[`${CID}:${ask}`];
+  if (!task) throw new Error('no task');
+  spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'It is green.'));
+  await tasks.tick(task);
   const out = sent(api).map(([, p]) => p);
   expect(out.length).toBeGreaterThan(0);
   for (const p of out) {
