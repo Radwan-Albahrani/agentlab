@@ -1,13 +1,13 @@
 // The companion's side of the companion <-> hub contract: writes companion.db and heartbeat.json, reads settings.json
 // and config.db (the hub's), keeps whatsapp-link.json while the owner links their phone.
 import { Database } from 'bun:sqlite';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { writeFileAtomic } from '@agentlab/files';
 import { eq, getTableColumns, getTableName, inArray, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
-import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { COMPANION_MIGRATIONS } from './migrations.ts';
 import { dumps, normalise } from './settings-rule.ts';
 import {
@@ -432,6 +432,14 @@ export class CompanionStore {
 
   markDone(step: string, value = 'done'): void {
     upsert(this.db, meta, ['key'], [{ key: step, value, at: now() }]);
+  }
+
+  // A consistent copy of companion.db while it is in use (VACUUM INTO), readable by its owner only.
+  backupTo(path: string): void {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    rmSync(path, { force: true });
+    this.client.run(`VACUUM INTO '${path.replaceAll("'", "''")}'`);
+    chmodSync(path, 0o600);
   }
 }
 
