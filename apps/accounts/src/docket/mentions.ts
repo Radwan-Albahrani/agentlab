@@ -107,6 +107,12 @@ export function followup(ctx: Ctx, m: Mention): string {
   );
 }
 
+// Only the owner's words start this agent's companions: a mention someone else wrote never runs here.
+export function fromOwner(ctx: Ctx, by: Mention['comment']['by']): boolean {
+  const owner = ctx.env.owner.trim().toLowerCase();
+  return by.kind === 'person' && owner !== '' && by.email.toLowerCase() === owner;
+}
+
 function rootOf(m: Mention): string {
   return m.root ?? m.comment.id;
 }

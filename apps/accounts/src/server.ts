@@ -66,9 +66,9 @@ export async function server(a: Agent): Promise<FastifyInstance> {
   serve(app, accounts.page, () => page.page(ctx, signIns));
   serve(app, accounts.act, async (input) => ({ message: await page.act(ctx, signIns, input).catch(bad) }));
   serve(app, accounts.state, async (input) => {
-    if (input.p in signin.FLOWS) return signin.flowOf(ctx, signIns, input.p);
+    if (Object.hasOwn(signin.FLOWS, input.p)) return signin.flowOf(ctx, signIns, input.p);
     const name = input.p.startsWith('mcp-') ? input.p.slice(4) : '';
-    if (name && name in connectors.load(ctx)) return connectors.loginState(ctx, name);
+    if (name && Object.hasOwn(connectors.load(ctx), name)) return connectors.loginState(ctx, name);
     throw refuse(404, 'no such sign-in');
   });
   serve(app, accounts.summary, () => summary(ctx, signIns));

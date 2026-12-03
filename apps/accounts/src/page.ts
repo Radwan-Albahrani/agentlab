@@ -20,7 +20,7 @@ async function connector(ctx: Ctx, key: string, srv: connectors.Server): Promise
     name: srv.name,
     what: srv.what,
     added: srv.added,
-    custom: !(key in connectors.CATALOG),
+    custom: !Object.hasOwn(connectors.CATALOG, key),
     ready: srv.added && connectors.signedIn(ctx, key),
   };
   if (srv.added) out.flow = await connectors.loginState(ctx, key);
@@ -61,7 +61,7 @@ export async function act(ctx: Ctx, signIns: signin.SignIns, body: Record<string
   try {
     if (action.startsWith('pool-')) return await pool.act(ctx, action, target, text);
     // the shared sign-in steps send plain send / stop / key for a pool sign-in too
-    if (target in pool.FLOWS) return await pool.act(ctx, `pool-${action}`, target, text);
+    if (Object.hasOwn(pool.FLOWS, target)) return await pool.act(ctx, `pool-${action}`, target, text);
   } catch (error) {
     if (error instanceof pool.Refused) throw new Unknown(error.message);
     throw error;
@@ -73,14 +73,15 @@ export async function act(ctx: Ctx, signIns: signin.SignIns, body: Record<string
 async function connectorAction(ctx: Ctx, action: string, name: string, text: (key: string) => string): Promise<string> {
   if (action === 'mcp-custom') return connectors.addCustom(ctx, text('name').toLowerCase(), text('url'));
   if (action === 'mcp-add') {
-    const entry = connectors.CATALOG[name];
+    const entry = Object.hasOwn(connectors.CATALOG, name) ? connectors.CATALOG[name] : undefined;
     if (!entry) throw new Unknown('Unknown connector.');
     const added = await connectors.addShared(ctx, name, entry.url);
     if (!added.ok) return `Could not add ${entry.name}: ${added.out.slice(0, 200)}`;
     await connectors.startLogin(ctx, name);
     return '';
   }
-  if (!connectors.servers(ctx)[name]?.added) throw new Unknown('Unknown connector.');
+  const servers = connectors.servers(ctx);
+  if (!Object.hasOwn(servers, name) || !servers[name]?.added) throw new Unknown('Unknown connector.');
   if (action === 'mcp-login') await connectors.startLogin(ctx, name);
   else if (action === 'mcp-send') {
     if (!connectors.LOCAL_CALLBACK.test(text('text'))) {
@@ -100,7 +101,7 @@ async function signinAction(
   flow: string,
   text: (key: string) => string,
 ): Promise<string> {
-  if (!(flow in signin.FLOWS)) throw new Unknown('Unknown sign-in.');
+  if (!Object.hasOwn(signin.FLOWS, flow)) throw new Unknown('Unknown sign-in.');
   if (action === 'start') await signin.start(ctx, flow, text('how') || 'default');
   else if (action === 'send') await signin.send(ctx, flow, text('text'));
   else if (action === 'key') await signin.key(ctx, flow, text('key'));

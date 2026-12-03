@@ -39,8 +39,13 @@ const PROTECTED = new Set([
 
 export type Env = Record<string, string>;
 
+// A plain record would drop a variable named __proto__.
+function empty(): Env {
+  return Object.create(null) as Env;
+}
+
 export function load(file: string): Env {
-  const out: Env = {};
+  const out = empty();
   for (const line of (readText(file) ?? '').split('\n')) {
     const m = LINE.exec(line);
     if (m?.[1] !== undefined) out[m[1]] = (m[2] ?? '').replaceAll("'\\''", "'");
@@ -64,7 +69,7 @@ export function check(key: string): string {
 
 // Pasted .env text: the variables it sets and what was skipped.
 export function parse(text: string): { env: Env; errors: string[] } {
-  const env: Env = {};
+  const env = empty();
   const errors: string[] = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
@@ -87,7 +92,7 @@ export function parse(text: string): { env: Env; errors: string[] } {
 }
 
 export function masked(file: string): Record<string, { masked: string; length: number }> {
-  const out: Record<string, { masked: string; length: number }> = {};
+  const out = Object.create(null) as Record<string, { masked: string; length: number }>;
   for (const [k, v] of Object.entries(load(file))) {
     out[k] = { masked: v.length > 8 ? `…${v.slice(-4)}` : '•'.repeat(v.length), length: v.length };
   }

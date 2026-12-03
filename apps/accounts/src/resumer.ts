@@ -6,7 +6,7 @@
 // the stop when nothing says when). The job says "continue" when it is due, unless the chat was started again some
 // other way first (then it is dropped); a refused "continue" is tried again each minute, then given up. The hub lists
 // these jobs as nudges and can send one at once.
-import type { Job, Queue } from 'bullmq';
+import { DelayedError, type Job, type Queue } from 'bullmq';
 import { z } from 'zod';
 import type { Nudge } from '@agentlab/contracts/accounts';
 import { add } from '@agentlab/queue';
@@ -98,14 +98,23 @@ export async function scan(ctx: Ctx, queue: Queue, stopped: Stopped[] | undefine
 
 export type Outcome = { outcome: 'sent' } | { outcome: 'dropped'; note: string };
 
-// The job: "continue" when the chat is still stopped; a refusal throws, so it is tried again.
+// The job asks again after the next scan, keeping its tries (BullMQ's DelayedError: no attempt is used).
+export async function postpone(job: Job): Promise<never> {
+  await job.moveToDelayed(Date.now() + SCAN_MS, job.token);
+  throw new DelayedError();
+}
+
+// The job: "continue" when the chat is still stopped; a refusal throws, so it is tried again. While T3 can't say which
+// chats are stopped, a scheduled one waits (`later`, without using a try); the hub's "Nudge now" sends anyway.
 export async function runResume(
   ctx: Ctx,
   data: z.output<typeof resume.schema>,
   stoppedNow: () => Promise<Stopped[] | undefined> = () => limited(ctx),
   send: (thread: string) => Promise<{ ok: boolean; detail: string }> = (thread) => sayContinue(ctx, thread),
+  later: () => Promise<never> = () => Promise.reject(new Error('T3 could not say which chats are stopped')),
 ): Promise<Outcome> {
   const stopped = await stoppedNow();
+  if (!stopped && data.by === 'schedule') return later();
   if (stopped && !stopped.some((s) => s.run === data.run)) return { outcome: 'dropped', note: DROPPED };
   const said = await send(data.thread);
   if (!said.ok) throw new Error(said.detail.slice(0, 200) || "T3 didn't take it");

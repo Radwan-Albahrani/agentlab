@@ -126,6 +126,8 @@ export function docketHandlers(a: Agent): Handlers<typeof SERVED> {
   return {
     hello: () => Promise.resolve({ agent: a.ctx.env.agentId }),
     runMention: async (input) => {
+      if (!mentions.fromOwner(a.ctx, input.comment.by))
+        throw refuse(403, "only this agent's owner starts its companions");
       mentions.dispatched(a.mentions, { ...input, thread: '', started: 0, reminded: false, reply: '' });
       await add(a.docketQueue, mentionRun, input, { jobId: `mention-${safe(input.mentionId)}` });
       return { ok: true as const };
@@ -151,7 +153,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
   const agentWorker = workerOf(
     AGENT,
     [
-      handle(resume, (data) => resumer.runResume(ctx, data)),
+      handle(resume, (data, job) => resumer.runResume(ctx, data, undefined, undefined, () => resumer.postpone(job))),
       handle(release, (data) => releaseWorktrees(ctx, data.thread)),
     ],
     connection,

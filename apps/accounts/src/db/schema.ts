@@ -37,11 +37,11 @@ export const mentions = sqliteTable('mentions', {
   at: real('at').notNull(),
 });
 
-// A pull request handed to the owner's companion to review or merge as its GitHub App (bridge handovers/handBack).
+// A pull request handed to the owner's companion to review as its GitHub App (bridge handovers/handBack).
 export const handovers = sqliteTable('handovers', {
   id: text('id').primaryKey(), // run, attempt, kind and round: handing the same one back twice is a no-op
   runId: text('run_id').notNull(),
-  kind: text('kind', { enum: ['review', 'merge'] }).notNull(),
+  kind: text('kind', { enum: ['review'] }).notNull(), // review only: merges are the owner's, never a GitHub App's
   repo: text('repo').notNull(),
   number: integer('number').notNull(),
   state: text('state', { enum: ['open', 'done', 'refused'] }).notNull(),

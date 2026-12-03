@@ -33,7 +33,8 @@ export const release = defineJob({
   name: 'release',
   schema: z.object({ thread: z.string().min(1) }),
   title: (d) => `Drop the worktrees of review ${d.thread}`,
-  options: { attempts: 3 },
+  // its id (the chat) dedupes only while it waits or runs: a later review in the same chat is released again
+  options: { attempts: 3, removeOnComplete: true },
 });
 
 const RunId = z.string().min(1);

@@ -276,14 +276,14 @@ export class Refused extends Error {}
 // '' or a message to show; an unknown action or target throws Refused.
 export async function act(ctx: Ctx, action: string, target: string, text: (key: string) => string): Promise<string> {
   if (action === 'pool-add') {
-    const spec = FLOWS[target];
+    const spec = Object.hasOwn(FLOWS, target) ? FLOWS[target] : undefined;
     if (!spec) throw new Refused('Unknown provider.');
     for (const other of Object.keys(FLOWS)) await ctx.logins.stop(other);
     await ctx.logins.start(target, spec.login);
     return '';
   }
   if (action === 'pool-send' || action === 'pool-stop' || action === 'pool-key') {
-    if (!(target in FLOWS)) throw new Refused('Unknown provider.');
+    if (!Object.hasOwn(FLOWS, target)) throw new Refused('Unknown provider.');
     if (action === 'pool-send') await ctx.logins.sessions.type(target, text('text'));
     else if (action === 'pool-key') {
       if (['Enter', 'Up', 'Down', 'Escape'].includes(text('key'))) {

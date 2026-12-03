@@ -199,7 +199,7 @@ export function servers(ctx: Ctx): Record<string, Server> {
   const out: Record<string, Server> = {};
   for (const [k, v] of Object.entries(CATALOG)) out[k] = { ...v, added: k in store };
   for (const [k, v] of Object.entries(store)) {
-    if ((v.shared || v.oauth) && !(k in out)) {
+    if ((v.shared || v.oauth) && !Object.hasOwn(out, k)) {
       out[k] = { name: k, url: v.url, what: URL.canParse(v.url) ? new URL(v.url).host : '', added: true };
     }
   }
@@ -208,7 +208,7 @@ export function servers(ctx: Ctx): Record<string, Server> {
 
 // '' when it was added (its sign-in starts), else what is wrong.
 export async function addCustom(ctx: Ctx, name: string, url: string): Promise<string> {
-  if (!NAME.test(name) || RESERVED.has(name) || name in CATALOG) {
+  if (!NAME.test(name) || RESERVED.has(name) || Object.hasOwn(CATALOG, name)) {
     return 'Name: 2-31 lowercase letters, digits or dashes, starting with a letter (not playwright, github, code or docket).';
   }
   if (!/^https:\/\/\S+$/.test(url)) return 'The address must start with https://';

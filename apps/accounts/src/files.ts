@@ -1,5 +1,5 @@
 // Reading the tools' own files (which may be missing or broken) and writing ours whole, through @agentlab/files.
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { writeFileAtomic } from '@agentlab/files';
 
@@ -26,10 +26,20 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-// mode: 0o600 for anything private (it is that from the file's creation); the folder is made when missing.
+// mode: 0o600 for anything private (it is that from the file's creation); without one, a file that is there keeps its
+// own mode (a tool's 0600 config holding tokens stays private). The folder is made when missing.
 export function writeText(path: string, text: string, mode?: number): void {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileAtomic(path, text, mode === undefined ? {} : { mode });
+  const kept = mode ?? existingMode(path);
+  writeFileAtomic(path, text, kept === undefined ? {} : { mode: kept });
+}
+
+function existingMode(path: string): number | undefined {
+  try {
+    return statSync(path).mode & 0o777;
+  } catch {
+    return undefined;
+  }
 }
 
 export function str(value: unknown): string {

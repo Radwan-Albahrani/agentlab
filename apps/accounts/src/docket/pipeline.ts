@@ -57,7 +57,8 @@ export interface Facts {
   risk: 'low' | 'normal' | 'high';
   reasons: string[];
   touches: string[];
-  review: { summary: string; findings: { title: string; path: string; line: string; body: string }[] };
+  // url: the companion's review on GitHub, where its findings are
+  review: { summary: string; findings: { title: string; path: string; line: string; body: string }[]; url: string };
   ci: '' | 'passing' | 'failing' | 'running';
   note: string;
   seq: number; // how many steps it has queued, for their job ids
@@ -76,7 +77,7 @@ export function freshFacts(): Facts {
     risk: 'normal',
     reasons: [],
     touches: [],
-    review: { summary: '', findings: [] },
+    review: { summary: '', findings: [], url: '' },
     ci: '',
     note: '',
     seq: 0,
@@ -182,12 +183,14 @@ async function enqueue(
   await d.enqueue(`${runId}-${run.facts.seq}-${step}`, { runId, step, attempt, ...extra }, delayMs);
 }
 
+// The run fails, and a chat of it still going is stopped.
 async function fail(d: PipelineDeps, runId: string, note: string): Promise<void> {
   const run = load(d, runId);
   if (!run || !run.snapshot.can({ type: 'fail' })) return;
   await advance(d, runId, { type: 'fail' }, { detail: note.slice(0, 2000) }, (f) => {
     f.note = note.slice(0, 300);
   });
+  await stopChats(d, run.facts);
 }
 
 // --- the hand-over files ---------------------------------------------------------------------------------------------
@@ -285,8 +288,11 @@ export function fixPrompt(d: PipelineDeps, runId: string, facts: Facts, round: n
     .map((f) => `- ${f.title} (${f.path}:${f.line}): ${f.body}`)
     .join('\n');
   const pr = facts.pr ? `${facts.pr.repo}#${facts.pr.number}` : '';
+  const where = facts.review.url
+    ? `Its findings are in the review on GitHub: ${facts.review.url} (read them with gh).\n`
+    : '';
   return (
-    `The review asked for changes (round ${round} of ${rounds}): ${facts.review.summary}\n${lines}\n\n` +
+    `The review asked for changes (round ${round} of ${rounds}): ${facts.review.summary}\n${lines}\n${where}\n` +
     'Fix them on the same branch, run the tests, push, then write ' +
     `${folder(d, runId)}/card.json as {"pr": "${pr}", "pr_url": "${facts.pr?.url ?? ''}", "fixed": true} and end ` +
     'your turn.'
@@ -608,6 +614,7 @@ async function review(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Prom
   const ctx = run.snapshot.context;
   let verdict = '';
   let summary = '';
+  let url = '';
   const pr = run.facts.pr;
   if (pr && d.hasBot() && run.facts.reviewBy !== 'agent') {
     patch(d, step.runId, (f) => {
@@ -619,6 +626,7 @@ async function review(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Prom
     if (answer.state === 'done' && (answer.verdict === 'approve' || answer.verdict === 'changes')) {
       verdict = answer.verdict;
       summary = answer.summary;
+      url = answer.url;
     } else {
       // it can't review (no GitHub App, or its review ended without publishing): the agent's own review chat does
       await d.report(step.runId, 'reviewing', {
@@ -646,11 +654,13 @@ async function review(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Prom
           line: str(x['line']),
           body: str(x['body']),
         })),
+        url: '',
       };
     });
   } else {
+    // the companion's findings are on GitHub, in its published review
     patch(d, step.runId, (f) => {
-      f.review = { summary, findings: [] };
+      f.review = { summary, findings: [], url };
     });
   }
   const word = verdict === 'approve' ? 'Review: approved.' : 'Review: changes asked.';
