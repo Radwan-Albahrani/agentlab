@@ -1,5 +1,6 @@
 // The cluster's screens: Services, Configs, Storage, Manage agents, Secrets, Notifications, Display.
 import type { CleanupItem, CleanupRun, Usage } from '@agentlab/contracts/host';
+import type { JobView } from '@agentlab/contracts/jobs';
 import { anyPublished, companions, fixedOwner, owner, owners } from '../cluster.ts';
 import { mineSecret, person, shown, type Ctx } from '../ctx.ts';
 import { items as displayItems, modeOf } from '../display.ts';
@@ -191,6 +192,22 @@ export function reconcile(
   return { now: pool.used, atScan, folders, overhead: Math.max(0, atScan - folders), since: pool.used - atScan };
 }
 
+// A host job as the Manage page draws it: queued, running, or finished with whether it worked. Delayed ones (the
+// schedules' next runs) aren't changes yet, so the page never sees them.
+function manageJob(j: JobView): Json {
+  const finished = j.state === 'completed' || j.state === 'failed';
+  return {
+    id: j.id,
+    op: j.name,
+    title: j.title,
+    state: finished ? (j.state === 'completed' ? 'done' : 'failed') : j.state === 'active' ? 'running' : 'queued',
+    queued: j.createdAt / 1000,
+    ...(finished && j.finishedAt ? { finished: j.finishedAt / 1000 } : {}),
+    ...(finished ? { ok: j.state === 'completed' } : {}),
+    ...(j.failedReason ? { message: j.failedReason } : {}),
+  };
+}
+
 // The admin's agent management: every agent with its limits and disk, disk sizing, and the host's jobs.
 export async function manage(v: View): Promise<Json> {
   const c = v.ctx.cluster;
@@ -229,7 +246,7 @@ export async function manage(v: View): Promise<Json> {
       pool: perPerson ? null : (u?.pool ?? null),
       people: perPerson ? [...owners(c)].map(([email, ids]) => ({ email, agents: ids, ...people.get(email) })) : [],
     },
-    jobs: snapshot.jobs, // the host queue's jobs, live: waiting with its place, running, retrying, failed with why
+    jobs: snapshot.jobs.filter((j) => j.state !== 'delayed').map(manageJob),
     watcher: watcherAlive(snapshot),
     access: accessSetup(v.ctx),
   };
