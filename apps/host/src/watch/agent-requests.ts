@@ -3,7 +3,7 @@
 // reaches a job, a result, an event or a log; everything else becomes a `request` job, answered in ~/.agentlab/results.
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { CHAT_APPS, COMPANION_NAME, type ClusterJson } from '@agentlab/cluster';
+import { adapter, CHAT_APPS, COMPANION_NAME, isChatApp, type ClusterJson } from '@agentlab/cluster';
 import { SafeFolder } from '@agentlab/files/safe';
 import {
   MAX_PER_TICK,
@@ -88,7 +88,7 @@ export function saveSettings(
   payload: Record<string, unknown>,
 ): Answer {
   const first = apps[0] ?? 'slack';
-  const homeApp = first.charAt(0).toUpperCase() + first.slice(1); // 'telegram' -> 'Telegram', as the hub names it
+  const homeApp = isChatApp(first) ? adapter(first).name : first; // 'whatsapp' -> 'WhatsApp', as the hub names it
   mkdirSync(host.paths.companions, { recursive: true });
   using folder = new SafeFolder(host.paths.companions, name, { create: true });
   const schema = folder.readJson('settings-schema.json');

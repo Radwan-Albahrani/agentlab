@@ -39,6 +39,7 @@ const fields: SettingField[] = [
       { value: 'U_ALI', label: 'Ali' },
       { value: 'U_SARA', label: 'Sara' },
     ],
+    app_of: { U_ALI: 'slack', U_SARA: 'slack', '491701234567@s.whatsapp.net': 'whatsapp' },
     group: 'who',
   },
   { key: 'requests_channel', label: 'Requests channel', type: 'text', source: 'channels', value: 'C1', group: 'who' },

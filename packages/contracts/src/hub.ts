@@ -19,8 +19,36 @@ export const PushSubscription = z.object({
   keys: z.object({ p256dh: z.string(), auth: z.string() }),
 });
 
+// One chat app a companion can live in, as the web app names and draws it (the public facts of packages/cluster's
+// chat-apps registry, in its order).
+export const ChatAppInfo = z.object({
+  id: z.string(),
+  name: z.string(),
+  icon: z.string(), // SVG path, 24×24 viewBox, stroked
+  words: z.object({
+    made: z.string(),
+    dm: z.string(),
+    dmShort: z.string(),
+    noPeople: z.string(),
+    about: z.string(),
+    channelMark: z.string(),
+  }),
+  markup: z.enum(['slack', 'markdown']),
+  pairing: z.enum(['bot', 'device']),
+  byNumber: z.boolean(),
+  workspace: z.boolean(),
+  requestsChannel: z.boolean(),
+});
+export type ChatAppInfo = z.infer<typeof ChatAppInfo>;
+
 export const hub = {
   nav: call({ method: 'GET', path: '/api/nav', input: z.object({}), output: z.record(z.string(), z.unknown()) }),
+  chatApps: call({
+    method: 'GET',
+    path: '/api/chat-apps',
+    input: z.object({}),
+    output: z.object({ apps: z.array(ChatAppInfo) }),
+  }),
   overview: call({
     method: 'GET',
     path: '/api/overview',

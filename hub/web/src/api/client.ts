@@ -49,6 +49,7 @@ const q = (params: Record<string, string>) => new URLSearchParams(params).toStri
 
 export const api = {
   nav: () => get<T.Nav>('/api/nav'),
+  chatApps: () => get<{ apps: T.ChatAppInfo[] }>('/api/chat-apps'),
   overview: () => get<T.Overview>('/api/overview'),
   now: () => get<T.NowBoard>('/api/now'),
   activity: (show: T.ActivityFilter, page: number) => get<T.ActivityPage>(`/api/activity?${q({ show, page: String(page) })}`),

@@ -8,7 +8,7 @@ import { NowBoard } from '../app/NowBoard';
 import { Screen } from '../app/Screen';
 import { StackBlock } from '../app/stacks';
 import { useCanSee } from '../app/useCanSee';
-import { CHANNEL_STATE, CHAT_APPS, statePill } from '../lib/companion';
+import { CHANNEL_STATE, chatApp, statePill } from '../lib/companion';
 import { fsLine } from '../lib/convert';
 import { gb, gbFromMB, pct, plural } from '../lib/format';
 import { Devices } from './accounts/Devices';
@@ -149,7 +149,7 @@ function Companions({ name, d }: { name: string; d: AgentPage }) {
             const [label, tone] = statePill(c.state);
             const apps = c.apps.map((here) => {
               const [where] = CHANNEL_STATE[here.state];
-              return here.state === 'live' ? CHAT_APPS[here.id].name : `${CHAT_APPS[here.id].name} (${where.toLowerCase()})`;
+              return here.state === 'live' ? chatApp(here.id).name : `${chatApp(here.id).name} (${where.toLowerCase()})`;
             });
             return {
               to: `/agents/${name}/${c.name}`,

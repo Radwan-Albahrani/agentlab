@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 import { useCompanionSecrets } from '../../api/queries';
 import type { ChatAppId, Companion, CompanionApp } from '../../api/types';
-import { CHANNEL_STATE, CHAT_APPS } from '../../lib/companion';
+import { CHANNEL_STATE, chatApp } from '../../lib/companion';
 import { ago } from '../../lib/format';
 import { colors, radius, space, text } from '../../theme/tokens.stylex';
 import { useAct } from '../../api/useAct';
@@ -44,7 +44,7 @@ const styles = stylex.create({
 });
 
 // how each app is set up from here: the steps, then the secrets the companion needs (saved and applied at once)
-const STEPS: Record<ChatAppId, (display: string) => string> = {
+const STEPS: Record<ChatAppId, ((display: string) => string) | undefined> = {
   telegram: (display) =>
     [
       `1. In Telegram, open [@BotFather](https://t.me/BotFather), send \`/newbot\` and pick a name for ${display}. Paste the token it gives you into **Bot token** below.`,
@@ -70,7 +70,7 @@ export function Channels({ d }: { d: Companion }) {
   const [adding, setAdding] = useState<ChatAppId | null>(null);
   const [sheet, setSheet] = useState(false);
   // until agentctl has added it (about a minute), the app it was asked to add
-  const pending = adding && !d.apps.some((a) => a.id === adding) ? CHAT_APPS[adding] : null;
+  const pending = adding && !d.apps.some((a) => a.id === adding) ? chatApp(adding) : null;
   return (
     <Section title="Channels" icon="chat" sub={`Where people reach ${d.display}. It answers in the app each message came from.`}>
       <div {...stylex.props(styles.grid)}>
@@ -110,7 +110,7 @@ export function Channels({ d }: { d: Companion }) {
 
 /** One channel: its state, then only what that state asks of you. */
 function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets: Secret[] }) {
-  const app = CHAT_APPS[a.id];
+  const app = chatApp(a.id);
   const act = useAct();
   const [label, tone] = CHANNEL_STATE[a.state];
   const secretList = <SecretList name={d.name} display={d.display} items={secrets} />;
@@ -147,7 +147,7 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
       </span>
       {a.state === 'needs_setup' && (
         <div {...stylex.props(styles.steps)}>
-          <Markdown text={STEPS[a.id](d.display)} />
+          <Markdown text={STEPS[a.id]?.(d.display) ?? ''} />
           {secretList}
         </div>
       )}

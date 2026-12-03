@@ -304,8 +304,25 @@ export interface AccountsPage {
 }
 
 export type CompanionState = 'live' | 'disconnected' | 'offline' | 'unconfigured';
-/** The chat app a companion lives in (absent from older hubs: Slack). */
-export type ChatAppId = 'slack' | 'telegram' | 'whatsapp';
+/** The chat app a companion lives in, one of /api/chat-apps' ids (absent from older hubs: the first app). */
+export type ChatAppId = string;
+
+/** One chat app as the hub's registry has it (GET /api/chat-apps), in the order the hub lists them. */
+export interface ChatAppInfo {
+  id: ChatAppId;
+  name: string;
+  /** SVG path, 24×24 viewBox, stroked. */
+  icon: string;
+  words: { made: string; dm: string; dmShort: string; noPeople: string; about: string; channelMark: string };
+  markup: 'slack' | 'markdown';
+  pairing: 'bot' | 'device';
+  /** Its people are added by phone number, one at a time. */
+  byNumber: boolean;
+  /** Has a workspace: team mode, errands as the owner, "everyone" review requests. */
+  workspace: boolean;
+  /** Can hold the review-requests channel. */
+  requestsChannel: boolean;
+}
 // paused: stopped by a usage limit; T3 resumes it when the limit resets
 export type TaskStatus = 'working' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped';
 
@@ -459,6 +476,8 @@ export interface SettingField {
   value: unknown;
   /** Its settings group; a companion older than groups sends none (shown under Advanced). */
   group?: SettingGroup;
+  /** A people setting's: the chat app each person (value or option) is of, '' for none. */
+  app_of?: Record<string, ChatAppId>;
 }
 
 export type SettingGroup = 'who' | 'reviews' | 'posts' | 'advanced';
@@ -698,7 +717,7 @@ export interface CompanionSecrets {
     set: boolean;
     required: boolean; // secrets-map.json's flag: an optional one left unset stops nothing
     modified: number | null;
-    group: ChatAppId | 'github' | 'notes'; // what it connects the companion to: a chat app, GitHub, notes
+    group: string; // what it connects the companion to: a chat app's id, 'github' or 'notes'
   }[];
 }
 

@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ReactElement } from 'react';
+import { CHAT_APPS } from '../lib/companion';
 import { text } from '../theme/tokens.stylex';
 
 const PATHS: Record<string, string> = {
@@ -47,11 +48,6 @@ const PATHS: Record<string, string> = {
   pause: 'M9 5.5v13M15 5.5v13',
   play: 'M8 5.5v13l10.5-6.5z',
   stop: 'M6.5 6.5h11v11h-11z',
-  slack:
-    'M9.5 3.5a2 2 0 1 0 0 4h2v-2a2 2 0 0 0-2-2zM9.5 9.5h-5a2 2 0 1 0 0 4h5a2 2 0 1 0 0-4zM20.5 9.5a2 2 0 1 0-4 0v2h2a2 2 0 0 0 2-2zM14.5 9.5v-5a2 2 0 1 0-4 0M14.5 20.5a2 2 0 1 0 0-4h-2v2a2 2 0 0 0 2 2zM14.5 14.5h5a2 2 0 1 0 0-4h-5a2 2 0 1 0 0 4zM3.5 14.5a2 2 0 1 0 4 0v-2h-2a2 2 0 0 0-2 2zM9.5 14.5v5a2 2 0 1 0 4 0',
-  telegram: 'M21 4 3 11l6 2.5L11 20l3.5-4 4.5 3.5zM9 13.5l8-6-6 7.5',
-  whatsapp:
-    'M20.5 11.8a8.5 8.5 0 0 1-12.6 7.5L3.5 20.5l1.2-4.2a8.5 8.5 0 1 1 15.8-4.5zM9 8.5c0 3.6 2.9 6.5 6.5 6.5l1-1.6-2-1-1 .9a4.4 4.4 0 0 1-2.8-2.8l.9-1-1-2z',
   github:
     'M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21',
   layers: 'M12 3.5 3 8l9 4.5L21 8zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5',
@@ -102,7 +98,7 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d={PATHS[name] ?? PATHS.alert} />
+      <path d={PATHS[name] ?? (CHAT_APPS[name]?.path || PATHS.alert)} />
     </svg>
   );
 }

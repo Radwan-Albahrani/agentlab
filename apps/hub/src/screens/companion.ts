@@ -1,4 +1,5 @@
 // A companion's page and its tabs: its work (tasks, cases, ledgers), pull requests, polls, settings, secrets, routing.
+import { appOfId } from '@agentlab/cluster';
 import { policy, type Heartbeat } from '@agentlab/companion-store';
 import { apps, companions } from '../cluster.ts';
 import { mineCompanion, shown, type Ctx } from '../ctx.ts';
@@ -248,6 +249,10 @@ export function companionPage(v: View, name: string): Json {
       ...f,
       value,
       ...(f.type === 'people' || f.type === 'links' ? { options: people } : {}),
+      // whose each person is (their app, '' for none), so the web app groups them without reading id shapes
+      ...(f.type === 'people'
+        ? { app_of: appsOf([...(Array.isArray(value) ? (value as unknown[]) : []), ...people.map((p) => p.value)]) }
+        : {}),
     }));
   }
   return out;
@@ -396,3 +401,7 @@ export function companionLogs(h: Hub, name: string): Json {
 }
 
 export type { Ctx };
+
+function appsOf(ids: unknown[]): Record<string, string> {
+  return Object.fromEntries(ids.map((id) => [String(id), appOfId(String(id)) ?? '']));
+}

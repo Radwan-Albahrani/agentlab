@@ -1,5 +1,6 @@
 // cluster.json as the hub reads it: agents, companions and their apps, links to agents, sizes.
-import { CHAT_APPS, shortened, type ChatApp, type ClusterJson } from '@agentlab/cluster';
+import { ADAPTERS, isChatApp, shortened, type ChatApp, type ClusterJson } from '@agentlab/cluster';
+import type { ChatAppInfo } from '@agentlab/contracts/hub';
 import { join } from 'node:path';
 
 export const ACCOUNTS_PORT = 8790;
@@ -78,8 +79,25 @@ export function companions(c: ClusterJson): Map<string, string> {
 // The chat apps a companion runs, in agentctl's order (its home app first until the owner picks one).
 export function apps(c: ClusterJson, name: string): ChatApp[] {
   const found = c.companions.find((x) => x.name === name);
-  const listed = (found?.apps ?? []).filter((a) => (CHAT_APPS as readonly string[]).includes(a));
+  const listed = (found?.apps ?? []).filter(isChatApp);
   return listed.length ? listed : ['slack'];
+}
+
+// The chat apps as the web app names and draws them: the registry's public facts, without id rules, secrets or setup.
+export function chatApps(): { apps: ChatAppInfo[] } {
+  return {
+    apps: ADAPTERS.map(({ id, name, icon, words, markup, pairing, byNumber, workspace, requestsChannel }) => ({
+      id,
+      name,
+      icon,
+      words: { ...words },
+      markup,
+      pairing,
+      byNumber,
+      workspace,
+      requestsChannel,
+    })),
+  };
 }
 
 export function app(c: ClusterJson, name: string): ChatApp {

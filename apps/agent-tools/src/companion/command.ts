@@ -5,7 +5,16 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CHAT_APPS, COMPANION_NAME, companionEntries, SECRETS, type ChatApp, type SecretsMap } from '@agentlab/cluster';
+import {
+  adapter,
+  CHAT_APPS,
+  COMPANION_NAME,
+  companionEntries,
+  isChatApp,
+  SECRETS,
+  type ChatApp,
+  type SecretsMap,
+} from '@agentlab/cluster';
 import type { Companion, Companions, CompanionInput } from '@agentlab/contracts/accounts';
 import { READ_TOOLS, TOOLS } from '@agentlab/docket';
 import { newRequestId, Result, RESULTS_DIR, writeRequest, type Request } from '@agentlab/requests';
@@ -19,7 +28,7 @@ container (its code is /workspace/companions/<name>, a git repo you may change).
   companion list                                  your companions and how each is doing
   companion show <name>                           its record
   companion tools                                 the Docket tools and connectors a companion can be given
-  companion create <name> [--display-name X] [--app slack|telegram|whatsapp]... [record flags]
+  companion create <name> [--display-name X] [--app ${CHAT_APPS.join('|')}]... [record flags]
                                                   a new companion. No --app: no bot, only T3 chats here. With --app,
                                                   its bot too: prints its checkout and how to set it up (Slack: the
                                                   app link; Telegram: the @BotFather steps; WhatsApp: link the phone
@@ -32,11 +41,11 @@ container (its code is /workspace/companions/<name>, a git repo you may change).
   companion logs <name> [-f]                      its bot's log (-f follows it)
   companion test <name>                           run the checkout's tests here (bun test; before every restart)
   companion restart|stop|start <name>             restart also picks up code and dependency changes
-  companion connect <name> <slack|telegram|whatsapp>
+  companion connect <name> <${CHAT_APPS.join('|')}>
                                                   one more app (a companion with none gets its bot): reachable there
                                                   too, and it answers each message in the app it came from; prints
                                                   that app's setup
-  companion disconnect <name> <slack|telegram|whatsapp>
+  companion disconnect <name> <${CHAT_APPS.join('|')}>
                                                   take an app off it (not its last one)
   companion manifest <name> [--display-name X]    a Slack companion's app: the one-click link and the YAML to paste
   companion remove <name>                         remove it: its record, and its bot from the cluster (its checkout
@@ -59,27 +68,6 @@ const RECORD_FLAGS: Record<string, RecordKey> = {
   '--connectors': 'connectors',
 };
 type RecordKey = 'role' | 'prompt' | 'model' | 'tools' | 'connectors';
-
-const TELEGRAM_SETUP = (
-  displayName: string,
-): string => `Telegram bot: the person does this in Telegram (their phone or desktop app):
-  1. Open @BotFather, send /newbot, pick a name ("${displayName}") and a username ending in "bot".
-     BotFather answers with the bot token (123456:ABC...): telegram-bot-token.txt.
-  2. In @BotFather: /mybots -> the bot -> Bot Settings -> turn on topics for private chats (threaded mode),
-     so each task gets its own topic in the chat with the bot.
-  3. They open the bot and press Start (/start): before the companion runs, its getUpdates shows their numeric
-     user id (from.id), so you don't ask for it: telegram-owner.txt (the companion skill has the exact steps).
-  4. Once it runs, they message it again, and add it to any group it should post in (privacy mode can
-     stay on: it sees messages that mention it or reply to it).`;
-
-const WHATSAPP_SETUP = (
-  name: string,
-  displayName: string,
-): string => `WhatsApp: nothing to create and no secret to set (agentctl makes its bridge and the bridge's keys).
-  It becomes a linked device of the person's own WhatsApp number, so it acts as them: it answers only them, in their
-  "Message yourself" chat or in a chat where they start a message with /${name}, and never writes to anyone else.
-  The person links their phone on the hub: ${displayName}'s page -> Channels -> WhatsApp -> Show a QR code (scan it
-  in WhatsApp -> Settings -> Linked devices) or Link with a code (on the phone itself).`;
 
 // A command that cannot go on: its message goes to stderr, its code is the exit code.
 export class Exit extends Error {
@@ -180,10 +168,8 @@ export class Command {
   }
 
   private setupSteps(name: string, displayName: string, app: ChatApp): string {
-    if (app === 'telegram') return `\n${TELEGRAM_SETUP(displayName)}`;
-    if (app === 'whatsapp') return `\n${WHATSAPP_SETUP(name, displayName)}`;
-    const link = this.slackLink(name, displayName);
-    return link ? `\nSlack app: the person opens this link, picks their workspace and creates the app:\n${link}` : '';
+    const steps = adapter(app).setup(name, displayName, this.slackLink(name, displayName));
+    return steps ? `\n${steps}` : '';
   }
 
   // A companion with a bot (what the bot commands act on).
@@ -451,7 +437,7 @@ export class Command {
     }
     if (this.names().includes(name) || (await this.record(name))) fail(`"${name}" already exists here`);
     const apps = opts.apps;
-    if (apps.some((a) => !(CHAT_APPS as readonly string[]).includes(a)) || new Set(apps).size !== apps.length) {
+    if (apps.some((a) => !isChatApp(a)) || new Set(apps).size !== apps.length) {
       fail(`each --app is one of ${CHAT_APPS.join(', ')}, each once`);
     }
     const displayName = opts.displayName || title(name);
@@ -472,26 +458,24 @@ export class Command {
   async firstApp(name: string, app: string): Promise<void> {
     const p = await this.record(name);
     if (!p) fail(`no companion "${name}" here (\`companion create\` makes one)`);
-    if (!(CHAT_APPS as readonly string[]).includes(app)) fail(`app must be one of ${CHAT_APPS.join(', ')}`);
+    if (!isChatApp(app)) fail(`app must be one of ${CHAT_APPS.join(', ')}`);
     if (!COMPANION_NAME.test(p.handle)) {
       fail(`a bot needs a name of lowercase letters, digits and dashes: @${p.handle} is not one`);
     }
-    const chatApp = app as ChatApp;
     await this.request(
-      { ...this.base(p.handle), action: 'create', displayName: p.name, apps: [chatApp] },
+      { ...this.base(p.handle), action: 'create', displayName: p.name, apps: [app] },
       this.d.createWaitS,
     );
     await this.save({ id: p.id, container: p.handle });
-    this.printBot(p.handle, p.name, [chatApp]);
+    this.printBot(p.handle, p.name, [app]);
   }
 
   async connect(name: string, app: string, displayName: string): Promise<void> {
-    if (!(CHAT_APPS as readonly string[]).includes(app)) fail(`app must be one of ${CHAT_APPS.join(', ')}`);
-    const chatApp = app as ChatApp;
-    if (this.appsOf(name).includes(chatApp)) fail(`${name} is already on ${app}`);
-    await this.request({ ...this.base(name), action: 'connect', app: chatApp }, this.d.createWaitS);
-    this.say(this.setupSteps(name, displayName || title(name), chatApp));
-    const keys = this.secretsOf([chatApp], false)
+    if (!isChatApp(app)) fail(`app must be one of ${CHAT_APPS.join(', ')}`);
+    if (this.appsOf(name).includes(app)) fail(`${name} is already on ${app}`);
+    await this.request({ ...this.base(name), action: 'connect', app: app }, this.d.createWaitS);
+    this.say(this.setupSteps(name, displayName || title(name), app));
+    const keys = this.secretsOf([app], false)
       .filter((k) => !this.generated(k))
       .join(', ');
     if (keys)

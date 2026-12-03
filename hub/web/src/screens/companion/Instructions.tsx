@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useCompanionInstructions } from '../../api/queries';
 import type { ChatAppId, Companion } from '../../api/types';
 import { useAct } from '../../api/useAct';
-import { CHAT_APPS } from '../../lib/companion';
+import { CHAT_APPS, chatApp } from '../../lib/companion';
 import { overlaps, without } from '../../lib/instructions';
 import { Button } from '../../ui/Button';
 import { Field, TextArea } from '../../ui/inputs';
@@ -57,14 +57,14 @@ function Boxes({ d, saved }: { d: Companion; saved: Record<string, string> }) {
           const both = overlaps(everywhere, here);
           return (
             <Stack key={app} gap="sm">
-              <Field label={`On ${CHAT_APPS[app].name}`}>
+              <Field label={`On ${chatApp(app).name}`}>
                 <TextArea
-                  label={`On ${CHAT_APPS[app].name}`}
+                  label={`On ${chatApp(app).name}`}
                   value={here}
                   onChange={(v) => {
                     setText((old) => ({ ...old, [app]: v }));
                   }}
-                  placeholder={`Only for conversations on ${CHAT_APPS[app].name}`}
+                  placeholder={`Only for conversations on ${chatApp(app).name}`}
                 />
               </Field>
               {both.length > 0 && (
@@ -83,7 +83,7 @@ function Boxes({ d, saved }: { d: Companion; saved: Record<string, string> }) {
               )}
               <Inline end>
                 <Button
-                  label={`Save for ${CHAT_APPS[app].name}`}
+                  label={`Save for ${chatApp(app).name}`}
                   small
                   disabled={here === (saved[app] ?? '')}
                   onClick={() => save(app)}

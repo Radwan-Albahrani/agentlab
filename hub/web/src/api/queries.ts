@@ -91,6 +91,9 @@ export function usePullsRefresh(name: string, at: number): [boolean, () => void]
 }
 
 export const useNav = () => useQuery({ queryKey: ['nav'], queryFn: api.nav });
+/** The hub's chat-app registry: fixed while the hub runs, so read once. */
+export const useChatApps = () =>
+  useQuery({ queryKey: ['chat-apps'], queryFn: api.chatApps, staleTime: Infinity, refetchInterval: false });
 export const useOverview = () => useQuery({ queryKey: ['overview'], queryFn: api.overview, refetchInterval: every(6000) });
 /** What every agent is doing right now: cheap on the hub (local reads), so it's fresh within seconds. */
 export const useNowBoard = () => useQuery({ queryKey: ['now'], queryFn: api.now, refetchInterval: every(3000) });

@@ -195,8 +195,10 @@ describe('how screens read', () => {
 
   test("every route but the shell's needs a display key", () => {
     const open = [...GET, ...POST].filter((r) => r.keys.length === 0).map((r) => r.pattern.source);
-    // search is the shell's too: it reads only what each companion's own scope shows
-    const shell = ['^/api/nav$', '^/api/overview$', '^/api/now$', '^/api/search$'].map((p) => new RegExp(p).source);
+    // search is the shell's too: it reads only what each companion's own scope shows; chat-apps is the registry's facts
+    const shell = ['^/api/nav$', '^/api/overview$', '^/api/now$', '^/api/search$', '^/api/chat-apps$'].map(
+      (p) => new RegExp(p).source,
+    );
     expect(new Set(open)).toEqual(new Set(shell));
   });
 

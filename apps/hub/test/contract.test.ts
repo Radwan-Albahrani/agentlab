@@ -2,6 +2,8 @@
 import { hub, Toast } from '@agentlab/contracts/hub';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { createECDH } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { b64 } from '../src/notify/webpush.ts';
 import { get, post, proved, testHub, type TestHub } from './harness.ts';
 
@@ -35,9 +37,16 @@ describe("the hub's contract", () => {
   });
 
   test('the shell reads as records', async () => {
-    for (const c of [hub.nav, hub.overview]) {
+    for (const c of [hub.nav, hub.overview, hub.chatApps]) {
       const a = await get(t, c.path, ADMIN);
       expect([c.path, a.status, c.output.safeParse(a.json).success]).toEqual([c.path, 200, true]);
     }
+  });
+
+  test("the web app's tests read the chat apps as /api/chat-apps answers them", async () => {
+    // a changed registry: write the route's answer to hub/web/src/test/chat-apps.json
+    const fixture = join(import.meta.dir, '..', '..', '..', 'hub', 'web', 'src', 'test', 'chat-apps.json');
+    const a = await get(t, hub.chatApps.path, ADMIN);
+    expect(a.json).toEqual(JSON.parse(readFileSync(fixture, 'utf8')));
   });
 });

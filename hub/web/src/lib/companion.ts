@@ -2,6 +2,7 @@ import type {
   CaseItem,
   ChannelState,
   ChatAppId,
+  ChatAppInfo,
   ConversationLine,
   Event,
   ItemState,
@@ -303,15 +304,19 @@ export function resumesLabel(at: number | null | undefined, now = Date.now() / 1
   return `resumes ${Math.abs(at - now) > 86400 ? clock(at) : timeOfDay(at)}`;
 }
 
-/** The chat app a companion lives in, as the hub names and draws it. */
+/** The chat app a companion lives in, as the hub names and draws it (its registry, GET /api/chat-apps). */
 export interface ChatApp {
   id: ChatAppId;
   name: string;
+  /** Its Icon name (its id: Icon draws it from `path`). */
   icon: string;
+  /** Its SVG path. */
+  path: string;
   /** What the person creates for it: Slack's app (manifest and tokens), Telegram's bot (@BotFather). */
   made: string;
   /** Where its owner talks to it one to one. */
   dm: string;
+  dmShort: string;
   /** The people picker before the bot has listed anyone (Telegram only knows who has written to it). */
   noPeople: string;
   /** What the companion is there, on the agent page and the companion's Channels. */
@@ -322,53 +327,42 @@ export interface ChatApp {
   channelMark: string;
   /** How the owner pairs with it once it runs: open the bot and press Start, or link it to their phone as a device. */
   pairing: 'bot' | 'device';
+  byNumber: boolean;
+  workspace: boolean;
+  requestsChannel: boolean;
 }
 
-/** Every chat app a companion can live in, in the order the hub lists them. */
-export const CHAT_APPS: Record<ChatAppId, ChatApp> = {
-  slack: {
-    id: 'slack',
-    name: 'Slack',
-    icon: 'slack',
-    made: 'app',
-    dm: 'your Slack DM',
-    noPeople: 'Waiting for the Slack member list…',
-    about: "A bot in your workspace's channels and DMs.",
-    markup: 'slack',
-    channelMark: '#',
-    pairing: 'bot',
-  },
-  telegram: {
-    id: 'telegram',
-    name: 'Telegram',
-    icon: 'telegram',
-    made: 'bot',
-    dm: 'your Telegram chat with it',
-    noPeople: 'People show up once they write in a group you added the bot to, or once you give them access…',
-    about: 'A bot in your private chat (a topic per task) and any groups you add it to.',
-    markup: 'markdown',
-    channelMark: '',
-    pairing: 'bot',
-  },
-  whatsapp: {
-    id: 'whatsapp',
-    name: 'WhatsApp',
-    icon: 'whatsapp',
-    made: 'bridge',
-    dm: 'your "Message yourself" chat',
-    noPeople: 'On WhatsApp it answers only you, so there is nobody to pick.',
-    about:
-      'Your own number, linked like WhatsApp Web: it answers only you, in your "Message yourself" chat or where you start a message with its word, and never writes to anyone else.',
-    markup: 'markdown',
-    channelMark: '',
-    pairing: 'device',
-  },
-};
+/** Every chat app a companion can live in, in the order the hub lists them: filled once from the hub (setChatApps). */
+export const CHAT_APPS: Record<ChatAppId, ChatApp> = {};
+
+export function setChatApps(apps: readonly ChatAppInfo[]) {
+  for (const { words, icon, ...a } of apps) CHAT_APPS[a.id] = { ...a, ...words, icon: a.id, path: icon };
+}
 
 /** Is a conversation line written in Slack's own markup? Lines saved before they said: their app's. */
 export const inSlackMarkup = (l: ConversationLine) => (l.markup ?? chatApp(l.app).markup) === 'slack';
 
-export const chatApp = (app?: string): ChatApp => (app && app in CHAT_APPS ? CHAT_APPS[app as ChatAppId] : CHAT_APPS.slack);
+/** Its app, else the first (older hubs sent none); before the registry is read, a bare one named by its id. */
+export const chatApp = (app?: string): ChatApp =>
+  (app ? CHAT_APPS[app] : undefined) ?? Object.values(CHAT_APPS)[0] ?? unknownApp(app ?? '');
+
+const unknownApp = (id: string): ChatApp => ({
+  id,
+  name: id,
+  icon: id,
+  path: '',
+  made: 'app',
+  dm: 'your DM',
+  dmShort: 'DM',
+  noPeople: '',
+  about: '',
+  markup: 'markdown',
+  channelMark: '',
+  pairing: 'bot',
+  byNumber: false,
+  workspace: false,
+  requestsChannel: false,
+});
 
 /** Where a channel stands (the hub derives it), as a pill. */
 export const CHANNEL_STATE: Record<ChannelState, Pill> = {

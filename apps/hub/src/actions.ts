@@ -1,5 +1,5 @@
 // The page's button actions: each answers the toast text; a Refusal carries a message for the person.
-import { EMAIL, ID, LABEL, RESERVED } from '@agentlab/cluster';
+import { adapter, EMAIL, ID, isChatApp, LABEL, RESERVED } from '@agentlab/cluster';
 import { policy } from '@agentlab/companion-store';
 import { AlertKind, type Manage } from '@agentlab/contracts/host';
 import { agents, apps, companions, displayName, fixedOwner } from './cluster.ts';
@@ -64,15 +64,14 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
     case 'connect':
     case 'disconnect': {
       const app = str(b['app']);
-      if (!Object.hasOwn(APPS, app)) throw new Refusal(`Pick ${Object.values(APPS).join(' or ')}.`);
-      if (what === 'connect' && list.includes(app as never))
-        throw new Refusal(`${nice} is on ${app.charAt(0).toUpperCase()}${app.slice(1)} already.`);
-      if (what === 'disconnect' && (!list.includes(app as never) || list.length === 1))
+      if (!isChatApp(app)) throw new Refusal(`Pick ${Object.values(APPS).join(' or ')}.`);
+      if (what === 'connect' && list.includes(app)) throw new Refusal(`${nice} is on ${APPS[app] ?? app} already.`);
+      if (what === 'disconnect' && (!list.includes(app) || list.length === 1))
         throw new Refusal(`${nice} needs at least one app.`);
       const job: Manage = {
         op: what === 'connect' ? 'companion.connect' : 'companion.disconnect',
         companion: name,
-        app: app as 'slack',
+        app,
       };
       await h.host.manage(ctx.viewer.email, job);
       const label = APPS[app] ?? app;
@@ -84,7 +83,7 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       // the account linked becomes the owner's: only the person it works for links it
       if (!mineCompanion(ctx, name))
         throw new Refusal('Only the person this companion works for links their WhatsApp.');
-      if (!list.includes('whatsapp')) throw new Refusal(`${nice} is not on WhatsApp.`);
+      if (!list.some((a) => adapter(a).pairing === 'device')) throw new Refusal(`${nice} is not on WhatsApp.`);
       const phone = linkPhone(str(b['phone']));
       await ask({ type: 'whatsapp_link', phone });
       return phone
@@ -202,7 +201,7 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       });
       // it works in your DM in the app it posts to, else its home app
       const app = picked ? picked.app || list[0] : config.read(list).home;
-      return `Sent. ${nice} is on it; follow along in your ${DMS[app ?? ''] ?? DMS['slack'] ?? ''}.`;
+      return `Sent. ${nice} is on it; follow along in your ${DMS[app ?? ''] ?? ''}.`;
     }
     case 'settings': {
       const f = b['person']
