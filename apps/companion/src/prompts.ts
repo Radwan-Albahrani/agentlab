@@ -48,7 +48,7 @@ export interface TaskPrompt {
   direct?: boolean; // a colleague's ask in a group that stays in it (config.FEATURES group_direct)
   admin?: boolean; // the asker is an admin of the group (default: yes)
   native?: boolean; // a group where it behaves like a member (config.FEATURES native)
-  alone?: boolean; // a new private message that is a task of its own (its own topic): `lines` hold only it
+  ownTask?: boolean; // a new private message that is a task of its own (its own topic): `lines` hold only it
   autoSettle?: boolean; // the owner's toggle (config.FEATURES auto_settle)
 }
 
@@ -56,7 +56,7 @@ export interface TaskPrompt {
 export function task(t: TaskPrompt): string {
   const who = t.guest || t.owner;
   let p: string;
-  if (t.alone) {
+  if (t.ownTask) {
     p =
       t.ask +
       `\n\n---\n${who} wrote this in a new message in ${t.where}. It is a task of its own: earlier messages there are` +
@@ -76,7 +76,7 @@ export function task(t: TaskPrompt): string {
         ? `The whole thread (use your ${chat.appName(t.conversation)} tools only if you need more):\n`
         : 'The thread as far as I have seen it (in a group I only see the messages addressed to me):\n');
   }
-  if (!t.alone) p += t.lines.slice(-60).join('\n') || '(no other messages)';
+  if (!t.ownTask) p += t.lines.slice(-60).join('\n') || '(no other messages)';
   if (t.history?.length) {
     p +=
       `\n\nYour recent work with ${who}, newest last. A short message like "done" or "I fixed them" probably` +
