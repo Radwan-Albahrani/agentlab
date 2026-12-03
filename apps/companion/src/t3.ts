@@ -171,6 +171,7 @@ export interface Snapshot {
   prs: Json[];
   interrupted_at: string | null;
   typed: string | null; // the chat's latest ask when the owner typed it in T3 itself, else null
+  title?: string | null; // the chat's title now (it is renamed by the agent or in T3)
 }
 
 function isJson(v: unknown): v is Json {
@@ -301,6 +302,7 @@ export function snapshot(tid: string, sinceIso: string): Snapshot {
         .map((r) => [r.id, r.payload]),
     );
     const lead = payloads.get(tid);
+    const title = db.select({ title: Thread.title }).from(Thread).where(eq(Thread.threadId, tid)).get()?.title ?? null;
     const prs = lead ? list(lead['pullRequests']) : [];
     for (const [w] of workers) {
       const pl = payloads.get(w);
@@ -321,6 +323,7 @@ export function snapshot(tid: string, sinceIso: string): Snapshot {
       prs,
       interrupted_at: interrupted.length ? (interrupted.sort().at(-1) ?? null) : null,
       typed,
+      title,
     };
   });
 }

@@ -694,6 +694,10 @@ export class SlackTransport implements Transport {
     // Slack keeps every thread itself
   }
 
+  async renameThread(): Promise<void> {
+    // a Slack thread has no name
+  }
+
   sentAt(msg: ThreadMessage): number {
     return Number(msg.ts);
   }

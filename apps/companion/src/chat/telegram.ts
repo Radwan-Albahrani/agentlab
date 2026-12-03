@@ -75,6 +75,7 @@ export const REACTIONS: Readonly<Record<string, string>> = {
 
 const NO_FALLBACK =
   /chat not found|blocked|kicked|thread|rights|deactivated|forbidden|message to edit|can.t be edited/i;
+const DONE = /^[^\p{L}\p{N}]*(done|close|خلاص|اقفل|سكر|انتهينا)[^\p{L}\p{N}]*$/iu; // "@bot done" in a group topic closes it
 const MENTION_LINK = /\]\(tg:\/\/user\?id=/;
 
 export class TelegramError extends Error {
@@ -1087,12 +1088,20 @@ export class TelegramTransport implements Transport {
   private threadOf(m: Json, chat: Json): string | null {
     const cid = String(chat['id']);
     const tid = m['message_thread_id'];
+    const r = m['reply_to_message'];
+    const forum = this.forumTopics(cid, chat);
+    if (forum && r && !tid) {
+      // a reply chain of its own (a posted report) or the pointer to a topic: its chain; anything else in General is a
+      // new ask, and threadFor gives it a topic
+      const rid = String(rec(r)['message_id']);
+      const root = this.index.get(pair(cid, rid)) || rid;
+      return this.kinds.has(`${cid}:${root}`) ? root : null;
+    }
     if (tid) {
       const thread = idOf(tid);
       if (chat['type'] === 'private' || m['is_topic_message']) this.setKind(cid, thread, 'topic');
       return thread;
     }
-    const r = m['reply_to_message'];
     if (r && !('forum_topic_created' in rec(r))) {
       const rid = String(rec(r)['message_id']);
       const root = this.index.get(pair(cid, rid)) || rid;
@@ -1100,6 +1109,12 @@ export class TelegramTransport implements Transport {
       return root;
     }
     return null;
+  }
+
+  // Are a group's topics the tasks' threads: a forum supergroup, and the owner's topics feature for this app on.
+  private forumTopics(cid: string, chat?: Json): boolean {
+    if (this.isDm(cid) || !(chat ? chat['is_forum'] : this.chats.get(cid)?.forum)) return false;
+    return Boolean(config.feature('telegram', 'topics'));
   }
 
   private mentionRe(flags: string): RegExp | null {
@@ -1173,6 +1188,11 @@ export class TelegramTransport implements Transport {
     if (!raw && !files.length) return null;
     const thread = this.threadOf(m, chat);
     const mentioned = this.tagsMe(raw) || String(rec(r['from'])['id']) === me.id;
+    const closes = thread && this.isTopic(cid, thread) && this.tagsMe(raw) && DONE.test(this.clean(raw));
+    if (closes && !priv && this.forumTopics(cid, chat) && config.hasAccess(uid)) {
+      await this.closeTopic(cid, thread, mid); // "@bot done": no turn for it
+      return null;
+    }
     this.logAdd(cid, thread, {
       id: mid,
       user: uid,
@@ -1451,7 +1471,7 @@ export class TelegramTransport implements Transport {
 
   // --- threads --------------------------------------------------------------------------------------------------------
 
-  // A new topic in the private chat, or null.
+  // A new topic in the private chat or the group, or null.
   private async createTopic(channel: string, title: string): Promise<string | null> {
     const topic = head(emoji(title || '').trim() || 'Chat', 128);
     let thread: string;
@@ -1467,19 +1487,58 @@ export class TelegramTransport implements Transport {
     return thread;
   }
 
+  // The topic of a task takes its T3 chat's new title (a reply chain has no name).
+  async renameThread(channel: string, thread: string, title: string): Promise<void> {
+    const cid = String(channel);
+    if (!this.isTopic(cid, String(thread)) || !(this.isDm(cid) || this.forumTopics(cid))) return;
+    try {
+      await this.call('editForumTopic', {
+        chat_id: int(cid),
+        message_thread_id: int(thread),
+        name: head(emoji(title).trim() || 'Chat', 128),
+      });
+    } catch (error) {
+      if (!/not modified/i.test(String(error))) log.warn('telegram: could not rename a topic:', this.scrub(error));
+    }
+  }
+
+  // "@bot done": the topic is closed, and the message gets a 👍.
+  private async closeTopic(cid: string, thread: string, mid: string): Promise<void> {
+    try {
+      await this.call(
+        'closeForumTopic',
+        { chat_id: this.chatId(cid), message_thread_id: int(thread) },
+        { wait: false },
+      );
+    } catch (error) {
+      log.warn('telegram: could not close the topic:', this.scrub(error));
+      return;
+    }
+    await this.react(cid, mid, '+1');
+  }
+
+  // Answer an ask in General with a link to its new topic; a reply to that link continues the topic.
+  private async point(cid: string, ts: string, thread: string, title: string): Promise<void> {
+    const url = `https://t.me/c/${cid.replace(/^-100/, '')}/${thread}`;
+    const pid = await this.post(cid, ts, `🧵 ${title}: ${url}`, { md: `🧵 [${fmt.safeMd(title)}](${url})` });
+    if (pid) this.indexAdd(cid, pid, thread);
+  }
+
   async threadFor(channel: string, ts: string, title: string): Promise<string> {
     const cid = String(channel);
     const id = String(ts);
     const existing = this.index.get(pair(cid, id));
     if (existing && this.kinds.get(`${cid}:${existing}`) === 'topic') return existing; // inside a topic already
     if (this.kinds.get(`${cid}:${id}`) === 'topic') return id;
-    if (this.isDm(cid) && (await this.topicsOn())) {
+    const group = this.forumTopics(cid);
+    if (group || (this.isDm(cid) && (await this.topicsOn()))) {
       const thread = await this.createTopic(cid, title);
       if (thread) {
         this.origin.set(`${cid}:${thread}`, id);
         cap(this.origin, this.limits.originsMax);
         this.dirty.add('meta');
         this.flush();
+        if (group) await this.point(cid, id, thread, title);
         return thread;
       }
     }

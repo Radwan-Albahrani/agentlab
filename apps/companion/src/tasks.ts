@@ -947,6 +947,7 @@ export async function tick(task: Task): Promise<void> {
   if (!machine.running(task) && !resumeIfRunning(task)) return;
   const s = t3.snapshot(task.thread, task.seen);
   const at = now();
+  await syncTitle(task, s);
   await takenToT3(task, s);
   machine.setAsking(task, Boolean(s.requests.length || s.asked.length));
   const newest = s.messages.at(-1);
@@ -979,6 +980,15 @@ export async function tick(task: Task): Promise<void> {
   if ((await holdForLimit(task, s, at)) || (await retryTransient(task, s, at))) return;
   for (const hold of turnEndHolds) if (await hold(task)) return; // what the agent sent goes out before its last words
   await finishTurn(task, s);
+}
+
+// The T3 chat was renamed (by the agent or in T3): its thread takes the new title. A review's thread is its batch's and a
+// case's is the colleague's, so those keep theirs.
+async function syncTitle(task: Task, s: t3.Snapshot): Promise<void> {
+  const title = (s.title ?? '').trim();
+  if (!title || title === task.title || isReview(task) || task.case) return;
+  task.title = title;
+  await chat.renameThread(task.channel, task.thread_ts, title);
 }
 
 const GO_ON = /^\W*(continue|go on|keep going|resume|retry|try again)\W*$/i;

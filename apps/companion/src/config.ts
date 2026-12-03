@@ -278,7 +278,7 @@ export const FEATURES: Readonly<Record<'ACTS_AS_OWNER' | 'TOPICS' | 'TRIGGER', F
   TOPICS: {
     key: 'topics',
     label: 'Topics as task threads',
-    help: 'Each task gets a topic of its own in your private chat.',
+    help: "Each task gets a topic of its own in your private chat, and in a group with topics a topic is a task: an ask in General opens one, and '@bot done' closes it (the bot needs the right to manage topics).",
     type: 'bool',
     default: true,
   },
