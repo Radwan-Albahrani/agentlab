@@ -381,11 +381,7 @@ describe('notices across apps', () => {
 });
 
 test("each channel offers the features its app can do, and the owner's choice gates them", async () => {
-  expect(chat.features('slack').map((f) => f.key)).toEqual([
-    'errands',
-    'auto_settle',
-    'route_by_name',
-  ]); // Slack with the owner's token
+  expect(chat.features('slack').map((f) => f.key)).toEqual(['errands', 'auto_settle', 'route_by_name']); // Slack with the owner's token
   expect(chat.features('telegram').map((f) => f.key)).toEqual([
     'topics',
     'native',
