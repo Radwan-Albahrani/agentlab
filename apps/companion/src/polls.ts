@@ -6,7 +6,7 @@ import * as chat from './chat/index.ts';
 import { COMP, log } from './config.ts';
 import { POLL } from './fsm.ts';
 import type { Action, Button, Json, Poll, PollSpec, Post, Task } from './shapes.ts';
-import { save, state } from './state.ts';
+import { save, state, taskAt } from './state.ts';
 import { isoMinutes } from './prompts.ts';
 import { str } from './text.ts';
 import { say } from './when.ts';
@@ -173,7 +173,7 @@ export function forPrompt(channel = '', threadTs = ''): string {
 
 // The poll's task thread, else the owner's DM.
 function threadFor(poll: Poll): [string, string | null] {
-  const task = state.tasks[poll.task];
+  const task = taskAt(poll.task);
   return task ? [task.channel, task.thread_ts] : [chat.dmOwner(poll.channel), null];
 }
 
@@ -327,7 +327,7 @@ export async function close(poll: Poll, by = ''): Promise<void> {
   const first = text.split('\n')[0] ?? '';
   await chat.post(poll.channel, poll.ts, first.replace(/[*_:]/g, ''), { md: text, broadcast: true, previews: true });
   const where = `#${chat.channelName(poll.channel) || poll.channel}`;
-  const task = state.tasks[poll.task];
+  const task = taskAt(poll.task);
   const line = `:bar_chart: Poll closed in ${where}${by ? ' by you' : ''}: ${first}`;
   if (task) {
     await chat.noteOnly(task.channel, task.thread_ts, line);

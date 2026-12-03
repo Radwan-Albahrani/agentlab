@@ -19,7 +19,7 @@ import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
 import { tg } from './harness.ts';
-import { BOT_ID, apiError, group, guestMessage, user } from '../fakes/telegram.ts';
+import { BOT_ID, apiError, callback, group, guestMessage, priv, user } from '../fakes/telegram.ts';
 
 beforeEach(async () => {
   await fresh();
@@ -398,6 +398,27 @@ test('a guest mention in a group is not a private one', async () => {
 });
 
 // --- continue in private ---------------------------------------------------------------------------------------------
+
+test('an approval card asked before a move to private still decides after it', async () => {
+  agent();
+  setSettings({ access: ['3003'] });
+  await feed(guestMessage('@companion_bot drop the staging table', { frm: HUDA }));
+  const task = Object.values(state.tasks)[0] as Task;
+  await agentSends(task, [{ type: 'approval', action: 'Drop the staging table', details: 'x' }]);
+  const it = task.items?.at(-1);
+  expect(it?.state).toBe('awaiting_owner');
+  const oldKey = `${task.channel}:${task.thread_ts}`;
+  await agentSends(task, [{ type: 'message', to: 'private', text: "Let's continue here." }]);
+  expect(`${task.channel}:${task.thread_ts}`).not.toBe(oldKey);
+  await feed(
+    callback(`errand_approve|${oldKey}`, {
+      mid: Number(it?.card?.ts),
+      chat: priv(),
+      frm: user(Number(OWNER), 'Owner'),
+    }),
+  );
+  expect(it?.state).not.toBe('awaiting_owner');
+});
 
 test('a mention moves to a new private thread when the agent asks', async () => {
   const t3log = agent();

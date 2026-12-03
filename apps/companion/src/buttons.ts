@@ -5,7 +5,7 @@ import * as chat from './chat/index.ts';
 import type { OnAction } from './chat/transport.ts';
 import { isOwner, log } from './config.ts';
 import type { Action, Item, Task } from './shapes.ts';
-import { key, keyOf, state } from './state.ts';
+import { key, keyOf, state, taskAt } from './state.ts';
 
 // Only the owner's presses (from any of their apps) reach the handler; others are dropped.
 export function ownerOnly(handler: OnAction): OnAction {
@@ -18,10 +18,9 @@ export function ownerOnly(handler: OnAction): OnAction {
 // thread; it gets the task, its key and the pressed message's ts.
 export function ownerAction(handler: (task: Task, k: string, card: string) => Promise<void> | void): OnAction {
   return ownerOnly(async (a) => {
-    let k = a.value;
-    if (!(k in state.tasks)) k = key(a.channel, a.ts);
-    const task = state.tasks[k];
-    if (task) await handler(task, k, a.ts);
+    // a card made before its task moved (tasks.moveToPrivate) still names the old key: taskAt follows the move
+    const task = taskAt(a.value) ?? state.tasks[key(a.channel, a.ts)];
+    if (task) await handler(task, keyOf(task), a.ts);
   });
 }
 
