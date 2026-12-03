@@ -12,7 +12,7 @@ export const SecretEntry = z.object({
   how: z.string(),
   note: z.string().optional(),
   companion_apps: z.array(z.enum(CHAT_APPS)).optional(), // only companions on these apps have it
-  group: z.enum(['slack', 'telegram', 'whatsapp', 'github', 'notes']).optional(), // what it connects; none: not the owner's to set
+  group: z.enum([...CHAT_APPS, 'github', 'notes']).optional(), // what it connects; none: not the owner's to set
   required: z.boolean().optional(), // the companion does not start without it
   generated: z.boolean().optional(), // agentctl writes it itself
 });

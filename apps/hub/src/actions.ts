@@ -201,7 +201,7 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       });
       // it works in your DM in the app it posts to, else its home app
       const app = picked ? picked.app || list[0] : config.read(list).home;
-      return `Sent. ${nice} is on it; follow along in your ${DMS[app ?? ''] ?? ''}.`;
+      return `Sent. ${nice} is on it; follow along in your ${DMS[app ?? ''] ?? DMS['slack'] ?? ''}.`;
     }
     case 'settings': {
       const f = b['person']
