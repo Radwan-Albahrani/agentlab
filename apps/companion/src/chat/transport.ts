@@ -1,7 +1,8 @@
 // What a chat app's transport provides (slack.ts, telegram.ts, whatsapp.ts, discord.ts): one interface the rest of the companion
 // reaches only through chat/index.ts. Ids are opaque strings, whatever the app:
 //   channel  a conversation (Slack channel/DM id; Telegram chat id; WhatsApp chat JID, every one holding an @; Discord
-//            "discord:<snowflake>")
+//            "discord:<snowflake>"; Telegram also "guest_<chat>_<conversation>", a guest mention's chat: <chat> is the one it
+//            came from)
 //   thread   a conversation inside a channel (Slack thread_ts; Telegram a topic or a reply chain's root; WhatsApp a reply
 //            chain's root; Discord a thread's id or a reply chain's root); null = the channel itself
 //   ts       one message; (channel, ts) identifies it, and ts values compare as numbers that grow with time

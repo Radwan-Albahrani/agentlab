@@ -388,6 +388,9 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   `apps/companion/src/chat`, registered in `chat/adapters.ts`. Ids: a new app is qualified, every id it hands out
   is `app:raw` (`discord:123…`; the prefix comes off only where it calls its own API), so ids never pass for another
   app's; Slack, Telegram and WhatsApp keep their legacy bare ids (recognised by shape), and nothing stored is migrated.
+  Telegram also has guest chats, `guest_<chat>_<conversation>`: a guest mention (the bot is mentioned in a chat it is not
+  in) is one conversation per mention chain, a chat id of its own with one task. `<chat>` is the Telegram chat the mention
+  came from (admin checks and links use it); `<conversation>` names the mention chain or forum topic.
 - **Settings and secrets** can also be edited by the owner in their hub.
 - The agentlab-managed `companion` skill (installed for Claude Code and Codex on every start) teaches the agent all of
   this; the instructions file only points at it.

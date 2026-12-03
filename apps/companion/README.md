@@ -132,17 +132,18 @@ it runs) and `src/publish.ts` the bot's side of it. Any bot that writes that fol
 
 ### Environment
 
-| Variable                                                                 | Default                              |                                                                                         |
-| ------------------------------------------------------------------------ | ------------------------------------ | --------------------------------------------------------------------------------------- |
-| `COMPANION_NAME`                                                         | `Companion`                          | The name people tag; used in messages and in the agent's prompts.                       |
-| `COMPANION_ID`                                                           | `NAME` lowercased                    | The companion's id on the hub.                                                          |
-| `COMPANION_AGENT`                                                        | `agent`                              | The agent it lives in.                                                                  |
-| `COMPANION_BRIDGE`                                                       | `http://agent-<agent>:8790`          | That agent's Accounts bridge.                                                           |
-| `COMPANION_APPS`                                                         | `slack`                              | Its chat apps, comma-separated; the first is home until the owner picks one on the hub. |
-| `COMPANION_NEEDS_SETUP`                                                  | empty                                | Set by the launcher for the bot: its other chat apps, still missing required secrets.   |
-| `AGENTLAB_QUEUE`                                                         | set by agentctl                      | Its stack's queue socket.                                                               |
-| `COMPANION_PORT`                                                         | `8792`                               | The hub's API.                                                                          |
-| `COMPANION_SECRETS`, `COMPANION_DATA`, `COMPANION_FILES`, `COMPANION_T3` | `/secrets`, `/data`, `/files`, `/t3` | Mount points.                                                                           |
+| Variable                                                                 | Default                              |                                                                                            |
+| ------------------------------------------------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `COMPANION_NAME`                                                         | `Companion`                          | The name people tag; used in messages and in the agent's prompts.                          |
+| `COMPANION_ID`                                                           | `NAME` lowercased                    | The companion's id on the hub.                                                             |
+| `COMPANION_AGENT`                                                        | `agent`                              | The agent it lives in.                                                                     |
+| `COMPANION_BRIDGE`                                                       | `http://agent-<agent>:8790`          | That agent's Accounts bridge.                                                              |
+| `COMPANION_APPS`                                                         | `slack`                              | Its chat apps, comma-separated; the first is home until the owner picks one on the hub.    |
+| `COMPANION_NEEDS_SETUP`                                                  | empty                                | Set by the launcher for the bot: its other chat apps, still missing required secrets.      |
+| `AGENTLAB_QUEUE`                                                         | set by agentctl                      | Its stack's queue socket.                                                                  |
+| `COMPANION_PORT`                                                         | `8792`                               | The hub's API.                                                                             |
+| `COMPANION_GUEST_HOLD`                                                   | `8`                                  | Telegram guest mode: seconds a mention's query waits for the answer before a "…" holds it. |
+| `COMPANION_SECRETS`, `COMPANION_DATA`, `COMPANION_FILES`, `COMPANION_T3` | `/secrets`, `/data`, `/files`, `/t3` | Mount points.                                                                              |
 
 ### Secrets (`<data>/secrets/companions/<name>/`, mounted read-only at `/secrets`)
 
