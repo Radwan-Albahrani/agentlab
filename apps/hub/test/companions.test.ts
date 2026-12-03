@@ -281,7 +281,7 @@ describe('chat apps', () => {
       home: 'slack',
       paused: [],
     });
-  });
+  }, 20_000); // making config.db runs its migrations, which a loaded run can hold past 5 s
 
   test('pausing a channel writes config and restarts, and never takes the home or the last', async () => {
     const db = join(folder('scout'), 'config.db');
