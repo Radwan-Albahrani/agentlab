@@ -1582,12 +1582,12 @@ export class TelegramTransport implements Transport {
 
   // The files sent to this guest chat since its latest mention (this turn), as {kind, id}.
   private turnFiles(channel: string): Json[] {
-    const since = Number(this.guestState(channel)['at'] || 0);
+    const since = Number(this.guestState(channel)['ts'] || 0);
     const entries: Entry[] = [];
     for (const [k, list] of this.logs) if (unpair(k)[0] === channel) entries.push(...list);
     return entries
-      .filter((e) => e.file && e.at >= since)
-      .sort((a, b) => a.at - b.at || Number(a.id) - Number(b.id))
+      .filter((e) => e.file && Number(e.id) > since)
+      .sort((a, b) => Number(a.id) - Number(b.id))
       .map((e) => e.file as Json);
   }
 
@@ -1660,6 +1660,7 @@ export class TelegramTransport implements Transport {
         qid,
         where,
         at,
+        ts, // the mention's id: ids only grow, so later entries are this turn's
         posted: false,
         answered: false,
         private: chat['type'] === 'private', // someone's private chat with another person

@@ -267,7 +267,7 @@ export function rules(): Record<string, unknown>[] {
 }
 
 // Each channel's features, by the transport capability that makes them possible.
-export type Capability =
+type Capability =
   | 'ACTS_AS_OWNER'
   | 'TOPICS'
   | 'TRIGGER'
