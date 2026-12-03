@@ -83,11 +83,7 @@ export class CompanionConfig {
     const existed = existsSync(this.path);
     const client = new Database(this.path, { create: true });
     try {
-      client.run('pragma busy_timeout = 3000');
-      client.run('pragma journal_mode = delete');
-      if (existed && !tablesOf(client).has('__drizzle_migrations')) backup(client, this.dir);
-      const db = drizzle({ client });
-      migrate(db, CONFIG_MIGRATIONS);
+      const db = upgraded(client, existed, this.dir);
       let out: { value: T } | undefined;
       db.transaction((tx) => {
         if (!tx.select({ app: channelSettings.app }).from(channelSettings).limit(1).get()) {
@@ -97,6 +93,18 @@ export class CompanionConfig {
       });
       if (!out) throw new Error('config.db: the write did not run');
       return out.value;
+    } finally {
+      client.close();
+    }
+  }
+
+  // An existing config.db brought to the current schema now (nothing seeded); false when there is none yet.
+  upgrade(): boolean {
+    if (!existsSync(this.path)) return false;
+    const client = new Database(this.path);
+    try {
+      upgraded(client, true, this.dir);
+      return true;
     } finally {
       client.close();
     }
@@ -288,6 +296,16 @@ function renumber(db: SQLiteBunDatabase, ids: string[]): void {
   ids.forEach((id, n) => {
     db.update(routingRules).set({ position: n }).where(eq(routingRules.id, id)).run();
   });
+}
+
+// A config.db brought to the current schema, a Python hub's file copied first.
+function upgraded(client: Database, existed: boolean, dir: string): SQLiteBunDatabase {
+  client.run('pragma busy_timeout = 3000');
+  client.run('pragma journal_mode = delete');
+  if (existed && !tablesOf(client).has('__drizzle_migrations')) backup(client, dir);
+  const db = drizzle({ client });
+  migrate(db, CONFIG_MIGRATIONS);
+  return db;
 }
 
 // A copy of the Python hub's config.db before the TypeScript hub first changes it: <dir>/.pre-ts/<step>/config.db.

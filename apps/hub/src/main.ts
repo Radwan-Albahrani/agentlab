@@ -8,6 +8,7 @@ import { as } from './ctx.ts';
 import { loadDisplay } from './display.ts';
 import { readEnv } from './env.ts';
 import { makeHub } from './hub.ts';
+import { migrate } from './migrate.ts';
 import { Pusher, POLL as PUSH_POLL } from './notify/pusher.ts';
 import { POLL as PING_POLL, Watcher } from './notify/watcher.ts';
 import { Queues, workers } from './queue.ts';
@@ -16,6 +17,7 @@ import { buildInternal, buildServer } from './server.ts';
 
 const log = logger('hub');
 const env = readEnv();
+for (const step of migrate(env)) log.info(`migrated: ${step}`);
 if (!env.queue) throw new Error('AGENTLAB_QUEUE is not set: the hub needs its queue (pushes and asks to companions)');
 const queueConnection = connection(env.queue);
 const queues = new Queues(queueConnection);
