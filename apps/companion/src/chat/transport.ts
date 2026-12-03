@@ -67,11 +67,11 @@ export interface Transport {
   openDm(uid: string): Promise<string>;
   isDm(channel: string): boolean;
   channels(): Channel[];
-  forgetChannels(): void;
+  forgetChannels(): void | Promise<void>; // settled once the channels were read again
   channelName(channel: string): string;
   channelRef(channel: string): string;
   via(channel: string): string; // '' for the default wording
-  botIn(channel: string): boolean;
+  botIn(channel: string): boolean | Promise<boolean>;
   link(channel: string, ts: string): string;
   permalink(channel: string, ts: string): string;
   threadFor(channel: string, ts: string, title: string): Promise<string>;

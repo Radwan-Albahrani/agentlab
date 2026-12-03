@@ -45,7 +45,7 @@ beforeEach(async () => {
   await fresh();
   gh = new FakeGitHub();
   spyOn(reviews, 'app').mockReturnValue(gh);
-  if (slack) spyOn(slack, 'botIn').mockReturnValue(true); // Python's fake: a member everywhere
+  if (slack) spyOn(slack, 'botIn').mockResolvedValue(true); // Python's fake: a member everywhere
   const platform = { title: 'app', root: '/workspace/platform', names: new Set([REPO]), vocab: new Set<string>() };
   projects.useProfiles(() => new Map([['p', platform]]));
   spyOn(t3, 'runError').mockReturnValue('');

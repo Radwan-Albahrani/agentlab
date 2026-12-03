@@ -252,8 +252,8 @@ export function channels(): Channel[] {
   );
 }
 
-export function forgetChannels(): void {
-  for (const t of transports.values()) t.forgetChannels();
+export async function forgetChannels(): Promise<void> {
+  for (const t of transports.values()) await t.forgetChannels();
 }
 
 export function channelName(channel: string): string {
@@ -274,7 +274,7 @@ export function via(channel: string): string {
   return chan ? `in #${chan}` : 'in a channel';
 }
 
-export function botIn(channel: string): boolean {
+export async function botIn(channel: string): Promise<boolean> {
   return on(channel).botIn(channel);
 }
 

@@ -156,7 +156,7 @@ export async function route(msg: Message): Promise<void> {
     later('review answer', () => reviews.answer(review, text, files, ts));
   } else if (task && (mentioned || inDm)) {
     later('follow-up', () => tasks.followUp(task, text, files, ts, 'thread'));
-  } else if (mentioned && !inDm && !chat.botIn(ch)) {
+  } else if (mentioned && !inDm && !(await chat.botIn(ch))) {
     requests.awaitInvite({ channel: ch, ts, thread_ts: thr, text });
   } else if ((mentioned || (inDm && !thr) || topicDm(ch, inDm, thr)) && !(await reviews.fromSlack(ch, tts, ts, text))) {
     later('task', () => tasks.start(ch, tts, ts, text));

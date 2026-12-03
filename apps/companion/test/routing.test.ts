@@ -21,8 +21,7 @@ beforeEach(async () => {
   useSlack(slack);
   await knowPeople();
   requests.known.clear();
-  if (slack) spyOn(slack, 'botIn').mockReturnValue(true); // Python's fake: conversations.info says it is a member everywhere
-  started = [];
+  started = []; // the fake's conversations.info says it is a member everywhere, as Python's did
   spyOn(requests, 'ownerTagged').mockImplementation((ev: Json) => {
     started.push(['errand', String(ev['ts'])]);
     return Promise.resolve();
@@ -78,11 +77,22 @@ test('a DM to the companion starts a task', async () => {
   expect(started).toEqual([['task', '106.1', null]]);
 });
 
-test("a tag in a channel the companion isn't in waits for the invite", async () => {
-  if (slack) spyOn(slack, 'botIn').mockReturnValue(false);
+test("a tag in a channel the companion isn't in waits for the invite, and starts on the next look once invited", async () => {
+  let member = false;
+  spyOn(bot.conversations, 'info').mockImplementation(() =>
+    Promise.resolve({ ok: true, channel: { name: 'nine', is_member: member } }),
+  );
   await receive(route, { channel: 'C9', ts: '107.1', user: OWNER, text: '<@BCOMPANION> look at this' }, true);
   expect(started).toEqual([]);
   expect(Object.keys(state.awaiting_invite ?? {})).toContain('107.1');
+  await requests.inviteTick();
+  expect(started).toEqual([]);
+  member = true; // the owner invites it; the channel list it read at start still says otherwise
+  state._invite_check = 0;
+  await requests.inviteTick();
+  await Bun.sleep(0);
+  expect(started).toEqual([['task', '107.1', null]]);
+  expect(state.awaiting_invite).toEqual({});
 });
 
 function inTheirDm(ts: string, text: string): Json {

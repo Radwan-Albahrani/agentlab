@@ -13,7 +13,7 @@ import { basename, extname, join } from 'node:path';
 import type { Channel } from '@agentlab/companion-store';
 import * as config from '../config.ts';
 import { AGENT_FILES, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, ownerIn, secret } from '../config.ts';
-import { later } from '../later.ts';
+import { guarded, later } from '../later.ts';
 import type { Action, Button, Json, Message, ThreadMessage } from '../shapes.ts';
 import { emoji, split } from '../text.ts';
 import { say } from '../when.ts';
@@ -1376,9 +1376,9 @@ export class TelegramTransport implements Transport {
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   }
 
-  // Read again whether the bot is still in each group it was added to (kicks aren't always reported), in the background.
-  forgetChannels(): void {
-    later('telegram channels', () => this.refreshChannels());
+  // Read again whether the bot is still in each group it was added to (kicks aren't always reported).
+  async forgetChannels(): Promise<void> {
+    await guarded('telegram channels', () => this.refreshChannels());
   }
 
   async refreshChannels(): Promise<void> {

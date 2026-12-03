@@ -1313,8 +1313,7 @@ test('a mention in the plain text of a message is rendered as one', async () => 
 test('forgetChannels reads the membership again', async () => {
   await addedByOwner(group(-100321, 'Team'));
   api.handlers['getChatMember'] = () => ({ status: 'left' });
-  tg.forgetChannels();
-  await settled();
+  await tg.forgetChannels(); // read again before it returns: the hub's refresh publishes what it found
   expect(tg.channels()).toEqual([{ id: '-100321', name: 'Team', member: false }]);
 });
 

@@ -116,7 +116,7 @@ export async function taggedInThread(ev: Json): Promise<void> {
   if (bareTag(text)) {
     log.info('bare tag in thread', ch, thr, '-> errand');
     await ownerTagged(ev);
-  } else if (!slack().botIn(ch)) {
+  } else if (!(await slack().botIn(ch))) {
     awaitInvite(ev);
   } else if (!(await reviews.fromSlack(ch, thr, str(ev['ts']), text))) {
     log.info('tag with instructions in thread', ch, thr, '-> task');
@@ -262,7 +262,7 @@ export function awaitInvite(ev: Json): void {
 }
 
 // The tags waiting for an invite: started once the bot is in their channel, dropped after a day. Checked every 15 s.
-export function inviteTick(): void {
+export async function inviteTick(): Promise<void> {
   const waiting = state.awaiting_invite ?? {};
   const now = Date.now() / 1000;
   if (!Object.keys(waiting).length || now < (state._invite_check ?? 0)) return;
@@ -270,7 +270,7 @@ export function inviteTick(): void {
   for (const [ts, w] of Object.entries(waiting)) {
     if (now - w.at > 86400) {
       delete waiting[ts];
-    } else if (chat.botIn(w.ch)) {
+    } else if (await chat.botIn(w.ch)) {
       delete waiting[ts];
       log.info('invited to', w.ch, ': starting the waiting tag');
       later('a tag after the invite', () => tasks.start(w.ch, w.thread_ts || ts, ts, w.text));

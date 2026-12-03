@@ -50,7 +50,7 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     await fresh();
     for (const k of ['pulls', 'review_batch', 'review_reruns', 'review_stacks'] as const) delete state[k];
     t3Quiet();
-    if (slack) spyOn(slack, 'botIn').mockReturnValue(true);
+    if (slack) spyOn(slack, 'botIn').mockResolvedValue(true);
     spyOn(reviews, 'app').mockReturnValue(new FakeGitHub());
     const platform = { title: 'app', root: '/workspace/platform', names: new Set([REPO]), vocab: new Set<string>() };
     projects.useProfiles(() => new Map([['p', platform]]));

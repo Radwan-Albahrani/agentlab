@@ -126,7 +126,7 @@ export async function change(decision: string, text: string): Promise<void> {
 
 // Re-read the chat app's channels (a hub search found none: maybe one it was just invited to) and publish at once.
 export async function refreshChannels(): Promise<void> {
-  chat.forgetChannels();
+  await chat.forgetChannels(); // read again before publishing, so the hub sees the channel it was just invited to
   await publish.now();
 }
 

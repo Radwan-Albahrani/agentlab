@@ -1,6 +1,6 @@
-import { OWNER, bot, click, ended, fresh, press, slack, t3Quiet } from './harness.ts';
+import { COMPANION_DIR, OWNER, bot, click, ended, fresh, press, slack, t3Quiet } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { mkdirSync, readdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { events, polls as pollsTable } from '@agentlab/companion-store';
 import type { HubAsk } from '@agentlab/contracts/hub-companion';
@@ -142,6 +142,18 @@ test("the hub's id is the job id, so an ask sent again is taken once", async () 
   await settled();
   expect(jobs.inlineRuns().map((r) => r.id)).toEqual(['hub-ask-same']);
   expect(Object.keys(state.tasks)).toHaveLength(1);
+});
+
+test("the hub's channel refresh publishes the channel it was just invited to", async () => {
+  if (!slack) return;
+  await slack.refreshChannels();
+  spyOn(bot.conversations, 'list').mockResolvedValue({
+    ok: true,
+    channels: [{ id: 'C_NEW', name: 'launch', is_member: true }],
+  });
+  await take({ type: 'channels' });
+  const beat = JSON.parse(readFileSync(join(COMPANION_DIR, 'heartbeat.json'), 'utf8')) as { channels: Json[] };
+  expect(beat.channels).toEqual([{ app: 'slack', id: 'C_NEW', name: 'launch', member: true }]);
 });
 
 test("an ask is taken once and starts the agent in the owner's DM", async () => {

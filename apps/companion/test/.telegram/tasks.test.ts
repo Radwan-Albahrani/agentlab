@@ -471,7 +471,7 @@ test('owner-acting paths never run', async () => {
   // a colleague's DM or tag in the owner's name: nothing to read it with, nothing happens
   await say('hi owner, can you send me the report?', { chat: group(-100999, 'Elsewhere'), frm: STRANGER });
   requests.pendingTick();
-  requests.inviteTick();
+  await requests.inviteTick();
   expect(api.calls).toEqual([]);
   expect(t3log.started).toEqual([]);
   // a bare mention from the owner on someone else's message is just a task, never an errand

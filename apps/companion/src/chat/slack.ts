@@ -373,12 +373,20 @@ export class SlackTransport implements Transport {
     return this.chans.list;
   }
 
-  forgetChannels(): void {
-    this.chans.at = 0;
+  async forgetChannels(): Promise<void> {
+    this.chans.at = Date.now();
+    await guarded('slack channel list', () => this.refreshChannels());
   }
 
-  botIn(channel: string): boolean {
-    return this.channels().some((c) => c.id === channel && c.member);
+  // Asked live, as an invite or a removal must count at once (a tag waiting for the invite starts within seconds).
+  async botIn(channel: string): Promise<boolean> {
+    try {
+      const c = rec((await this.client.conversations.info({ channel })).channel);
+      if (c['name']) this.names.set(channel, str(c['name']));
+      return Boolean(c['is_member']);
+    } catch {
+      return false;
+    }
   }
 
   // A message link built without an API call.

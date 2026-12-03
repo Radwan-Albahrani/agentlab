@@ -8,6 +8,12 @@ export const NAMES: Record<string, string> = { [OWNER]: 'Sam', U_SALAH: 'Salah',
 
 type Call = Json & { channel: string };
 
+const CHANNELS = [
+  { id: 'C_RANDOM', name: 'random', is_member: true },
+  { id: 'C_TECH', name: 'ask-tech', is_member: true },
+  { id: 'C_ELSEWHERE', name: 'elsewhere', is_member: false },
+];
+
 // A Web API method: answers at once, as a promise (what it throws, rejected).
 function answer<A extends unknown[]>(fn: (...args: A) => Json): (...args: A) => Promise<Json> {
   return (...args) => {
@@ -137,15 +143,12 @@ export class FakeSlack {
       ok: true,
       messages: [...(this.threads.get(`${String(kw['channel'])} ${String(kw['ts'])}`) ?? [])],
     })),
-    info: answer(() => ({ ok: true, channel: { name: 'general', is_member: true } })),
-    list: answer(() => ({
+    // a member everywhere, as Python's fake; a listed channel by its listed name
+    info: answer(({ channel }: { channel: string }) => ({
       ok: true,
-      channels: [
-        { id: 'C_RANDOM', name: 'random', is_member: true },
-        { id: 'C_TECH', name: 'ask-tech', is_member: true },
-        { id: 'C_ELSEWHERE', name: 'elsewhere', is_member: false },
-      ],
+      channel: { name: CHANNELS.find((c) => c.id === channel)?.name ?? 'general', is_member: true },
     })),
+    list: answer(() => ({ ok: true, channels: CHANNELS })),
   };
 
   users = {
