@@ -69,7 +69,7 @@ export function refreshBlock(text: string, body: string): string | null {
 // The file with its line endings kept; null when missing or not UTF-8.
 function raw(path: string): string | null {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path));
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)); // a BOM is kept
   } catch {
     return null;
   }

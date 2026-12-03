@@ -147,8 +147,13 @@ export class LazyServer {
     const gone = (why: string): void => {
       for (const pending of this.own.values()) pending.fail(new Error(why));
     };
+    // a write to a server that just died must not end the session; its exit answers what was waiting
+    proc.stdin?.on('error', (error) => {
+      this.log(`Playwright MCP's input closed: ${error.message}`);
+    });
     proc.on('error', (error) => {
       this.log(`could not start Playwright MCP: ${error.message}`);
+      if (this.real === proc) this.real = null; // the next browser call tries again
       gone(`Playwright MCP could not start: ${error.message}`);
     });
     proc.on('exit', () => {

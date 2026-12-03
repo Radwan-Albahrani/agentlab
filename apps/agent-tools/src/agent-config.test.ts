@@ -178,6 +178,13 @@ test('a file that is not UTF-8 is never touched', () => {
   expect([...readFileSync(file('.claude/CLAUDE.md'))]).toEqual([0xff, 0xfe, 0x00, 0x41]);
 });
 
+test("a file's byte order mark stays where the agent put it", () => {
+  const opts = instructions('Current notes\n');
+  put('.codex/AGENTS.md', `﻿mine\n${BLOCK_BEGIN}\nstale\n<!-- END agent-environment -->\n`);
+  writeNotes('example', home, opts);
+  expect(text('.codex/AGENTS.md')).toBe(`﻿mine\n${BLOCK_BEGIN}\nCurrent notes\n<!-- END agent-environment -->\n`);
+});
+
 test('a new file gets a marked block it can refresh later', () => {
   writeNotes('example', home, instructions('v1\n'));
   const agents = '.codex/AGENTS.md';

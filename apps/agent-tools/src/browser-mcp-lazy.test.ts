@@ -175,3 +175,22 @@ test("a real server that can't start answers the request with an error", async (
   expect(sent[0]?.['id']).toBe(7);
   expect(JSON.stringify(sent[0]?.['error'])).toContain('browser tool');
 });
+
+test('a start that failed is tried again on the next browser call', async () => {
+  const opts = options();
+  const server = new LazyServer({ ...opts, command: [join(dir, 'later')] });
+  const call = (id: number): string =>
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: { name: 'browser_navigate', arguments: { url: 'x' } },
+    });
+  await server.line(call(1));
+  expect(server.running()).toBe(false);
+  symlinkSync(opts.command[0] ?? '', join(dir, 'later')); // installed meanwhile
+  await server.line(call(2));
+  for (let i = 0; i < 100 && !sent.some((m) => m['id'] === 2); i++) await Bun.sleep(50);
+  expect(sent.find((m) => m['id'] === 2)?.['result']).toEqual({ content: [{ type: 'text', text: 'went to x' }] });
+  await server.stopReal('test over');
+});

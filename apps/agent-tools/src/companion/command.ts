@@ -290,7 +290,7 @@ export class Command {
   oneLine(name: string): string {
     const st = this.readStatus(name);
     if (!st) return `${name}: no status yet (not started, or it never got far enough to write one)`;
-    const beat = st['heartbeat'] ?? st['at'];
+    const beat = st['heartbeat'] || st['at']; // an empty or zero heartbeat falls back to the write time
     const state = typeof st['state'] === 'string' && st['state'] ? st['state'] : beat ? 'running' : 'unknown';
     const error = typeof st['error'] === 'string' && st['error'] ? ` · last error: ${st['error']}` : '';
     const ago = beat ? this.ago(beat) : '';
@@ -323,13 +323,10 @@ export class Command {
     const p = await this.record(name);
     if (!p) fail(`${name} has no record (\`companion edit ${name}\` makes one for a bot)`);
     this.say(this.describe(p));
-    if (p.prompt)
-      this.say(
-        `  prompt:\n${p.prompt
-          .split(/\r?\n/)
-          .map((line) => `    ${line}`)
-          .join('\n')}`,
-      );
+    if (p.prompt) {
+      const lines = p.prompt.replace(/\r?\n$/, '').split(/\r?\n/); // no empty line after the last newline
+      this.say(`  prompt:\n${lines.map((line) => `    ${line}`).join('\n')}`);
+    }
   }
 
   async tools(): Promise<void> {

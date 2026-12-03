@@ -456,6 +456,19 @@ test('the status line', () => {
     JSON.stringify({ state: 'down', at: new Date(Date.now() - 3 * 3600_000).toISOString() }),
   );
   expect(cmd().oneLine('helper')).toBe('helper: down · heartbeat 3 h ago');
+  writeFileSync(
+    join(home, 'state', 'helper', 'status.json'),
+    JSON.stringify({ heartbeat: 0, at: Date.now() / 1000 - 300 }), // no heartbeat yet: the write time says
+  );
+  expect(cmd().oneLine('helper')).toBe('helper: running · heartbeat 5 min ago');
+});
+
+test("show prints the prompt's lines, without one after its last newline", async () => {
+  writeFileSync(join(home, 'prompt.md'), 'First line.\nSecond line.\n');
+  expect(await companion(['create', 'qa', '--prompt', `@${join(home, 'prompt.md')}`])).toBe(0);
+  out = [];
+  expect(await companion(['show', 'qa'])).toBe(0);
+  expect(printed().endsWith('  prompt:\n    First line.\n    Second line.\n')).toBe(true);
 });
 
 test('logs tail the bot log, and test runs bun install then bun test in its checkout', async () => {
