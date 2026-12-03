@@ -1386,6 +1386,11 @@ export class DiscordTransport implements Transport {
   }
 
   // Slack's reaction names -> the emoji; a name that has none is skipped (a reaction is a courtesy).
+  // No admin notion here: everyone passes (only Telegram groups tell, for the sales-only guard).
+  isAdmin(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+
   // The turn this message started is over: the 👀 comes off.
   async reactDone(channel: string, ts: string): Promise<void> {
     await this.react(channel, ts, 'eyes', true);

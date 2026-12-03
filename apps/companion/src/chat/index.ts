@@ -388,6 +388,11 @@ export async function noteOnly(channel: string, thread: string | null, line: str
   return sent(t, await t.noteOnly(channel, thread, line));
 }
 
+// Is `user` an admin of the group `channel` (true where the app can't tell, and in a private chat).
+export async function isAdmin(channel: string, user: string): Promise<boolean> {
+  return on(channel).isAdmin(channel, user);
+}
+
 // The turn a message started is over: its 👀 comes off, or the app marks it done.
 export async function reactDone(channel: string, ts: string): Promise<void> {
   if (isPaused(channel)) return;
