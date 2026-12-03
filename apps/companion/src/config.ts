@@ -259,7 +259,17 @@ export function rules(): Record<string, unknown>[] {
 }
 
 // Each channel's features, by the transport capability that makes them possible.
-export const FEATURES: Readonly<Record<'ACTS_AS_OWNER' | 'TOPICS' | 'TRIGGER', Field>> = {
+export type Capability =
+  | 'ACTS_AS_OWNER'
+  | 'TOPICS'
+  | 'TRIGGER'
+  | 'NATIVE'
+  | 'GROUP_DIRECT'
+  | 'TEAM_GROUPS'
+  | 'GROUP_ACCESS'
+  | 'AUTO_SETTLE'
+  | 'ROUTE_BY_NAME';
+export const FEATURES: Readonly<Record<Capability, Field>> = {
   ACTS_AS_OWNER: {
     key: 'errands',
     label: 'Errands from your own conversations',
@@ -273,6 +283,48 @@ export const FEATURES: Readonly<Record<'ACTS_AS_OWNER' | 'TOPICS' | 'TRIGGER', F
     help: "Each task gets a topic of its own in your private chat, and in a group with topics a topic is a task: an ask in General opens one, and '@bot done' closes it (the bot needs the right to manage topics).",
     type: 'bool',
     default: true,
+  },
+  NATIVE: {
+    key: 'native',
+    label: 'Answer groups like a member',
+    help: `In groups ${NAME} replies to the question itself, with no footers or helper lines, in a teammate's tone, and @mentions the people its answer names.`,
+    type: 'bool',
+    default: false,
+  },
+  GROUP_DIRECT: {
+    key: 'group_direct',
+    label: 'Colleagues are answered in the group',
+    help: `A colleague's ask in a group is answered there: no case in your private chat, and only approvals reach you. People who are not admins of the group get sales help only.`,
+    type: 'bool',
+    default: false,
+  },
+  TEAM_GROUPS: {
+    key: 'team_groups',
+    label: 'Team groups',
+    help: 'Chat ids of groups (comma-separated) where everyone counts as an admin, so the sales-only limit does not apply.',
+    type: 'text',
+    default: '',
+  },
+  GROUP_ACCESS: {
+    key: 'group_access',
+    label: 'Everyone in your groups has access',
+    help: `Anyone who writes in a group you added ${NAME} to can give it work, like the people in your access list.`,
+    type: 'bool',
+    default: false,
+  },
+  AUTO_SETTLE: {
+    key: 'auto_settle',
+    label: 'Settle each task chat when its turn ends',
+    help: "Tells each task's T3 chat to settle itself (the agent's own t3_thread_organize) at the end of every turn.",
+    type: 'bool',
+    default: false,
+  },
+  ROUTE_BY_NAME: {
+    key: 'route_by_name',
+    label: 'Choose the project by name only',
+    help: 'A new chat goes to another project only when the ask (or its channel) names it; otherwise it lands in the default project.',
+    type: 'bool',
+    default: false,
   },
   TRIGGER: {
     key: 'trigger',

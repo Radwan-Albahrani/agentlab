@@ -253,6 +253,12 @@ export class WhatsappTransport implements Transport {
   readonly OWN_ACCOUNT = true; // it is the owner's account: see the top of this file
   readonly REPLIES_ONLY = true; // only the trigger word or a reply to its own message reaches it (onWaMessage)
   readonly TRIGGER = true; // the owner picks the word that calls it (config.FEATURES)
+  readonly NATIVE = false;
+  readonly GROUP_DIRECT = false;
+  readonly TEAM_GROUPS = false;
+  readonly GROUP_ACCESS = false;
+  readonly AUTO_SETTLE = true;
+  readonly ROUTE_BY_NAME = true;
   readonly GONE = ['not found', 'too old']; // GOWA's errors meaning the message to change is gone or too old
 
   // What tests replace: GOWA's address and the fetch reaching it, the store, waiting, and the status timer.

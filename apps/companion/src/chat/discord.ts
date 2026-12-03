@@ -273,6 +273,12 @@ export class DiscordTransport implements Transport {
   readonly OWN_ACCOUNT = false;
   readonly REPLIES_ONLY = false;
   readonly TRIGGER = false;
+  readonly NATIVE = false;
+  readonly GROUP_DIRECT = false;
+  readonly TEAM_GROUPS = false;
+  readonly GROUP_ACCESS = false;
+  readonly AUTO_SETTLE = true;
+  readonly ROUTE_BY_NAME = true;
   readonly GONE = GONE_MARKERS;
 
   readonly limits = { ...LIMITS }; // a test lowers them

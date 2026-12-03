@@ -43,6 +43,12 @@ export interface Transport {
   readonly OWN_ACCOUNT: boolean; // it is the owner's own account (WhatsApp)
   readonly REPLIES_ONLY: boolean; // only the trigger word or a reply to its message reaches it
   readonly TRIGGER: boolean; // the owner picks the word that calls it
+  readonly NATIVE: boolean; // in groups it can answer like a member: no footers, mentions (config.FEATURES)
+  readonly GROUP_DIRECT: boolean; // it can tell whether a group member is an admin, so a group's asks stay in it
+  readonly TEAM_GROUPS: boolean; // the owner can name groups where everyone counts as an admin
+  readonly GROUP_ACCESS: boolean; // everyone who writes in a group the owner added it to can have access
+  readonly AUTO_SETTLE: boolean; // each task's T3 chat can be told to settle itself (any app)
+  readonly ROUTE_BY_NAME: boolean; // a new chat's project can be chosen by name only (any app)
   readonly GONE: readonly string[]; // its errors meaning a message is gone or can't be changed
 
   connect(): Promise<string>;

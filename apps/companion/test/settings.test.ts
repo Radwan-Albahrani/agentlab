@@ -1,6 +1,6 @@
 import { fresh, setSettings } from './harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
-import { autoRetry, mode, publishChannel } from '../src/config.ts';
+import { autoRetry, feature, mode, publishChannel } from '../src/config.ts';
 import { missingScopes, wantedScopes } from '../src/chat/slack.ts';
 
 beforeEach(fresh);
@@ -34,4 +34,11 @@ test('scopes the manifest asks for but slack did not grant are named', () => {
   expect(missingScopes(bot.filter((s) => s !== 'im:read').join(','), 'bot')).toEqual(['im:read']);
   expect(missingScopes(`${bot.join(',')},links:read`, 'bot')).toEqual([]);
   expect(missingScopes(null, 'bot')).toEqual([]); // unknown: no headers
+});
+
+test('the group-behaviour features are off by default and are the owner\'s to turn on, per app', () => {
+  for (const key of ['native', 'group_direct', 'group_access', 'auto_settle', 'route_by_name']) {
+    expect(feature('telegram', key)).toBe(false);
+  }
+  expect(feature('telegram', 'team_groups')).toBe('');
 });
