@@ -1,7 +1,8 @@
 // Ported from cli/tests/test_updates.py: [updates], image redeploys, asking T3, the pull, waiting for busy agents, the
 // state machines, settling a deploy, Coolify's deployments and the update record.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import * as apply from '../src/apply.ts';
 import * as config from '../src/config.ts';
 import * as coolify from '../src/coolify.ts';
 import type { StackKind } from '../src/coolify.ts';
@@ -747,6 +748,64 @@ describe('Record', () => {
       const raw = readFileSync(update.statePath(cfg), 'utf8');
       expect(raw).toBe(JSON.stringify(JSON.parse(raw), null, 2));
       expect(last.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/);
+    } finally {
+      done();
+    }
+  });
+});
+
+describe('HostServices', () => {
+  async function restarts(changed: number): Promise<string[]> {
+    const started: Record<string, string> = { 'agentlab-watch.service': '@1000', 'agentlab-throttle.service': '@3000' };
+    const calls: string[][] = [];
+    const run = spyOn(util, 'run').mockImplementation((cmd) => {
+      calls.push(cmd);
+      return [0, cmd[1] === 'show' ? (started[cmd.at(-1) ?? ''] ?? '') : ''];
+    });
+    try {
+      await apply.hostServices(new Plan(false), changed);
+    } finally {
+      run.mockRestore();
+    }
+    return calls.filter((c) => c[1] === 'restart').map((c) => c.at(-1) ?? '');
+  }
+
+  test('only services older than their code restart', async () => {
+    expect(await restarts(2000)).toEqual(['agentlab-watch.service']);
+    expect(await restarts(500)).toEqual([]);
+  });
+
+  test('the code time is the newest source file, tests and dependencies left out', () => {
+    const [d, done] = tempDir();
+    try {
+      mkdirSync(`${d}/watch/node_modules`, { recursive: true });
+      mkdirSync(`${d}/watch/test`, { recursive: true });
+      const files: [string, number][] = [
+        ['cluster.ts', 100],
+        ['watch/store.ts', 200],
+        ['watch/store.test.ts', 700],
+        ['watch/test/fake.ts', 800],
+        ['watch/node_modules/x.ts', 900],
+      ];
+      for (const [name, t] of files) {
+        writeFileSync(`${d}/${name}`, '');
+        utimesSync(`${d}/${name}`, t, t);
+      }
+      expect(apply.codeChangedAt([d])).toBe(200);
+    } finally {
+      done();
+    }
+  });
+
+  test('in a release, the switch to it is the code change: git archive gives every file the commit time', () => {
+    const [d, done] = tempDir();
+    try {
+      mkdirSync(`${d}/rel/abc-none`, { recursive: true });
+      symlinkSync('abc-none', `${d}/rel/current`);
+      const switched = lstatSync(`${d}/rel/current`).mtimeMs / 1000;
+      expect(apply.releaseSwitchedAt(`${d}/rel/current`, `${d}/rel/abc-none`)).toBe(switched);
+      expect(apply.releaseSwitchedAt(`${d}/rel/current`, d)).toBeNull(); // a development checkout
+      expect(apply.releaseSwitchedAt(`${d}/nowhere`, d)).toBeNull();
     } finally {
       done();
     }

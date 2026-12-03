@@ -1,6 +1,6 @@
 // `agentctl apply`: idempotent; every step reads current state and changes only what differs.
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { withAgentFolder } from './agentfolder.ts';
 import * as cloudflare from './cloudflare.ts';
@@ -453,8 +453,22 @@ export function startedAt(unit: string): number | null {
   return rc === 0 && out.trim().startsWith('@') ? Number(out.trim().slice(1)) : null;
 }
 
+// When the launcher switched `current` to the release this code runs from (git archive gives every file the commit's
+// time, so file times can't tell a switch); null when this isn't the current release, e.g. a development checkout.
+export function releaseSwitchedAt(release: string = install.RELEASE, repo: string = REPO): number | null {
+  try {
+    if (realpathSync(release) !== realpathSync(repo)) return null;
+    return lstatSync(release).mtimeMs / 1000;
+  } catch {
+    return null;
+  }
+}
+
 // Restart the watcher/throttle if they started before their code last changed.
-export async function hostServices(plan: Plan, changed: number = codeChangedAt()): Promise<void> {
+export async function hostServices(
+  plan: Plan,
+  changed: number = releaseSwitchedAt() ?? codeChangedAt(),
+): Promise<void> {
   for (const unit of HOST_SERVICES) {
     const since = startedAt(unit);
     if (since !== null && since < changed)
