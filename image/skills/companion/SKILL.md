@@ -182,7 +182,7 @@ in `companion list` with "no record yet") gets its record from its first `compan
 When the person wants their companion reachable in another app too (e.g. "put Leafy on Telegram", or "QA on Slack"),
 it stays one companion with one record and one memory: `companion list`, pick it (ask in a card only if there are
 several), then
-1. `companion connect <name> <slack|telegram|whatsapp>`: the host adds the app and prints its setup. A companion with
+1. `companion connect <name> <slack|telegram|whatsapp|discord>`: the host adds the app and prints its setup. A companion with
    no apps gets its bot here (its container and its checkout), with the same record: from then on it is also as in
    the flow's steps 3 to 6 (the app's steps, shape it, start it, a real message).
 2. That app's steps above, with that app's secrets only (Slack: `bot-token.txt`, `app-token.txt`, `owner.txt`;
