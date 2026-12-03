@@ -1418,24 +1418,26 @@ export class TelegramTransport implements Transport {
     keep: (error: unknown) => boolean = () => false,
   ): Promise<unknown> {
     const refused = (error: unknown): boolean => error instanceof TelegramError && error.code === 400 && !keep(error);
+    let failure: unknown;
     try {
       return await send({ rich_message: this.rich(this.richFit(body, null), null, files) });
     } catch (error) {
-      if (files.length && refused(error)) {
-        log.warn('telegram: guest reply refused its media, sending the text alone:', this.scrub(error));
-        try {
-          return await send({ rich_message: this.rich(this.richFit(body, null), null) });
-        } catch (again) {
-          error = again;
-        }
-      }
-      if (!refused(error)) throw error;
-      return send({
-        [textKey]: fmt.toHtml(fmt.truncate(body, HTML_LIMIT)).trim() || '·',
-        parse_mode: 'HTML',
-        link_preview_options: { is_disabled: true },
-      });
+      failure = error;
     }
+    if (files.length && refused(failure)) {
+      log.warn('telegram: guest reply refused its media, sending the text alone:', this.scrub(failure));
+      try {
+        return await send({ rich_message: this.rich(this.richFit(body, null), null) });
+      } catch (error) {
+        failure = error;
+      }
+    }
+    if (!refused(failure)) throw failure;
+    return send({
+      [textKey]: fmt.toHtml(fmt.truncate(body, HTML_LIMIT)).trim() || '·',
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+    });
   }
 
   // The one reply a guest query allows -> its inline_message_id (null when refused).
