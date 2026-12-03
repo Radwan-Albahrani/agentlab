@@ -18,6 +18,7 @@ import {
   type T3,
 } from '@agentlab/t3db';
 import { and, asc, countDistinct, desc, eq, gt, gte, inArray, isNull, like, not, notInArray, sql } from 'drizzle-orm';
+import { limited, limitStops } from '@agentlab/t3db/stopped';
 import { readFileSync } from 'node:fs';
 import { text } from '../shapes.ts';
 import { dumps } from '../store/pyjson.ts';
@@ -114,9 +115,10 @@ export class T3Files {
   }
 
   // How busy the agent is, as counts only: chats running (the owner's, and background ones such as a companion's),
-  // waiting on an answer, and finished or failed in the last hours. Subagents don't count as chats of their own.
+  // waiting on an answer, finished or failed in the last hours, and paused by a usage limit (a limit stop is no
+  // failure: the resumer continues it). Subagents don't count as chats of their own.
   live(profile: string, at = Date.now() / 1000): Live {
-    const out: Live = { running: 0, background: 0, waiting: 0, done: 0, failed: 0 };
+    const out: Live = { running: 0, background: 0, waiting: 0, done: 0, failed: 0, limited: 0, resumesAt: null };
     const cutoff = stamp(at - RECENT_S);
     try {
       this.read(profile, (db) => {
@@ -139,24 +141,43 @@ export class T3Files {
           .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt)))
           .get();
         out.waiting = waiting?.n ?? 0;
-        const ended = db
-          .select({ status: Run.status, n: countDistinct(Thread.threadId) })
+        const recent = and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()));
+        const done = db
+          .select({ n: countDistinct(Thread.threadId) })
           .from(Run)
           .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-          .where(
-            and(
-              gt(Run.completedAt, cutoff),
-              inArray(Run.status, ['completed', 'failed']),
-              isNull(Thread.deletedAt),
-              not(isSubagent()),
-            ),
-          )
-          .groupBy(Run.status)
+          .where(and(recent, eq(Run.status, 'completed')))
+          .get();
+        out.done = done?.n ?? 0;
+        const failed = db
+          .select({ run: Run.runId, thread: Run.threadId, status: Run.status, done: Run.completedAt })
+          .from(Run)
+          .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+          .where(and(recent, eq(Run.status, 'failed')))
           .all();
-        for (const { status, n } of ended) {
-          if (status === 'completed') out.done += n;
-          else out.failed += n;
-        }
+        const stops = limitStops(db, failed);
+        out.failed = new Set(failed.filter((r) => !stops.get(r.run)?.[0]).map((r) => r.thread)).size;
+        const paused = limited(db, at);
+        const subagents = new Set(
+          db
+            .select({ thread: Thread.threadId })
+            .from(Thread)
+            .where(
+              and(
+                inArray(
+                  Thread.threadId,
+                  paused.map((p) => p.thread),
+                ),
+                isSubagent(),
+              ),
+            )
+            .all()
+            .map((r) => r.thread),
+        );
+        const chats = paused.filter((p) => !subagents.has(p.thread));
+        out.limited = chats.length;
+        const resets = chats.flatMap((p) => (p.resets_at === null ? [] : [p.resets_at]));
+        out.resumesAt = resets.length ? Math.min(...resets) : null;
       });
     } catch {
       // no database yet (an agent that never ran T3), or T3 holds a lock past the timeout
@@ -174,6 +195,8 @@ export interface Live {
   waiting: number;
   done: number;
   failed: number;
+  limited: number; // paused by a usage limit until it resets
+  resumesAt: number | null; // the soonest reset among them, when one says
 }
 
 // {run: its last assistant message}, for all of them in one query.

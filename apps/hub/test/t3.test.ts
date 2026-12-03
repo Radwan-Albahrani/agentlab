@@ -252,7 +252,38 @@ describe('T3 reads', () => {
   });
 
   test('live counts', () => {
-    expect(t.hub.t3.live('lab')).toEqual({ running: 3, background: 3, waiting: 2, done: 2, failed: 2 });
+    expect(t.hub.t3.live('lab')).toEqual({
+      running: 3,
+      background: 3,
+      waiting: 2,
+      done: 2,
+      failed: 2,
+      limited: 0,
+      resumesAt: null,
+    });
+  });
+
+  test('a chat a usage limit stopped is paused, not failed', () => {
+    const resets = '2030-01-01T14:05:00Z';
+    add({
+      threads: [
+        { threadId: 'limit', projectId: 'p', title: 'limit', payload: PAYLOADS.user },
+        { threadId: 'limit-sub', projectId: 'p', title: 'limit-sub', payload: PAYLOADS.subagent },
+      ],
+      runs: [
+        { runId: 'r-limit', threadId: 'limit', status: 'failed', requestedAt: ago(900), completedAt: ago(300) },
+        { runId: 'r-limit-sub', threadId: 'limit-sub', status: 'failed', requestedAt: ago(900), completedAt: ago(300) },
+      ],
+      turnItems: ['limit', 'limit-sub'].map((thread, n) => ({
+        turnItemId: `e${n}`,
+        threadId: thread,
+        ordinal: 1,
+        type: 'error',
+        payload: { runId: `r-${thread}`, failure: { class: 'usage_limit', resetAt: resets, message: 'Usage limit' } },
+      })),
+    });
+    const live = t.hub.t3.live('lab');
+    expect([live.failed, live.limited, live.resumesAt]).toEqual([2, 1, epoch(resets)]); // the subagent folds into its lead
   });
 
   test('running chats and worker runs', () => {

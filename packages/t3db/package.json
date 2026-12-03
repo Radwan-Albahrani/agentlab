@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./limits": "./src/limits.ts"
+    "./limits": "./src/limits.ts",
+    "./stopped": "./src/stopped.ts"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.6"

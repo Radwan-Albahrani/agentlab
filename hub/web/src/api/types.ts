@@ -128,7 +128,9 @@ export interface NowAgent {
   background: number; // started through T3's API, e.g. a companion's review
   waiting: number; // asking a question or an approval
   done: number; // finished in the last 6 hours
-  failed: number;
+  failed: number; // failed in the last 6 hours, not counting usage-limit stops
+  limited: number; // paused by a usage limit; the resumer continues them once it resets
+  resumesAt: number | null; // the soonest of their resets, when one says
 }
 
 export interface NowBoard {

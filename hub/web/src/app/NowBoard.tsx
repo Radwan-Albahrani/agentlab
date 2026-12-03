@@ -32,7 +32,8 @@ const styles = stylex.create({
     borderTopColor: colors.line,
     marginBlockStart: -1,
   },
-  who: { display: 'grid', gap: space.xxs, minWidth: 0 },
+  // its own line on the smallest phones, where "Waiting on someone" would run into the count beside it
+  who: { display: 'grid', gap: space.xxs, minWidth: 0, gridColumn: { default: 'auto', [media.tiny]: '1 / -1' } },
   name: { display: 'flex', alignItems: 'center', gap: space.md, fontWeight: 500, minWidth: 0 },
   swatch: { width: 10, height: 10, flexShrink: 0, borderRadius: radius.xs, backgroundColor: agent.hue },
   nameLink: { color: { default: colors.fg, ':hover': colors.accent } },

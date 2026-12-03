@@ -5,22 +5,11 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { and, eq, gte, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm';
-import {
-  epoch,
-  field,
-  inProgress,
-  isOpen,
-  parentOf,
-  readT3,
-  Run,
-  SETTLED,
-  stamp,
-  Thread,
-  TurnItem,
-  type T3,
-} from '@agentlab/t3db';
-import { fromRun } from '@agentlab/t3db/limits';
+import { inArray, notInArray, sql } from 'drizzle-orm';
+import { epoch, inProgress, isOpen, parentOf, readT3, Run, SETTLED, Thread, type T3 } from '@agentlab/t3db';
+import { limited, type Limited } from '@agentlab/t3db/stopped';
+
+export { limited, type Limited };
 
 export const DB = join(homedir(), '.t3', 'userdata', 'statev2.sqlite');
 export const QUESTIONS = ['busy', 'inflight', 'worktrees', 'worktrees-of', 'limited'] as const;
@@ -39,92 +28,6 @@ export function inflight(db: T3): [string, string][] {
     .where(notInArray(Run.status, SETTLED))
     .all()
     .map((r) => [r.run, r.thread]);
-}
-
-// A chat a usage limit stopped, with nothing run in it since.
-export interface Limited {
-  thread: string;
-  title: string;
-  run: string; // the stopped run: one "continue" per stopped run
-  stopped: number; // epoch seconds
-  resets_at: number | null; // null when nothing says
-}
-
-export const RECENT_S = 24 * 3600; // an older stop is left alone: someone has seen it by now
-
-// Chats whose latest finished run a usage limit stopped within `recent`, with no run going since (a queued run that
-// never started, which T3 keeps behind a paused turn, does not count), not archived or deleted. Two queries: the
-// runs, then their error items and words.
-export function limited(db: T3, now: number, recent: number = RECENT_S): Limited[] {
-  const since = stamp(now - recent);
-  const ranked = db
-    .select({
-      run: Run.runId,
-      thread: Run.threadId,
-      status: Run.status,
-      done: Run.completedAt,
-      rn: sql<number>`row_number() over (partition by ${Run.threadId} order by ${Run.completedAt} desc)`.as('rn'),
-    })
-    .from(Run)
-    .where(isNotNull(Run.completedAt))
-    .as('ranked');
-  const going = db
-    .select({ thread: Run.threadId })
-    .from(Run)
-    .where(and(inProgress(), ne(Run.status, 'queued')));
-  const rows = db
-    .select({ run: ranked.run, thread: ranked.thread, status: ranked.status, done: ranked.done, title: Thread.title })
-    .from(ranked)
-    .innerJoin(Thread, eq(Thread.threadId, ranked.thread))
-    .where(
-      and(
-        eq(ranked.rn, 1),
-        inArray(ranked.status, ['failed', 'completed']),
-        gte(ranked.done, since),
-        notInArray(ranked.thread, going),
-        isNull(Thread.deletedAt),
-        isNull(field(Thread.payload, 'archivedAt')),
-      ),
-    )
-    .all();
-  if (!rows.length) return [];
-  const errors = new Map<string, string>();
-  const said = new Map<string, string[]>(rows.map((r) => [r.run, []]));
-  const runOf = field(TurnItem.payload, 'runId');
-  const items = db
-    .select({ run: runOf, type: TurnItem.type, payload: TurnItem.payload })
-    .from(TurnItem)
-    .where(
-      and(
-        inArray(TurnItem.threadId, [...new Set(rows.map((r) => r.thread))]),
-        inArray(TurnItem.type, ['error', 'assistant_message']),
-        inArray(
-          runOf,
-          rows.map((r) => r.run),
-        ),
-      ),
-    )
-    .orderBy(TurnItem.ordinal)
-    .all();
-  for (const item of items) {
-    if (item.run === null) continue;
-    if (item.type === 'error') errors.set(item.run, JSON.stringify(item.payload));
-    else {
-      const text = item.payload['text'];
-      said.get(item.run)?.push(typeof text === 'string' ? text : '');
-    }
-  }
-  const out: Limited[] = [];
-  for (const r of rows) {
-    const stopped = epoch(r.done);
-    const [hit, resets] = fromRun(
-      r.status === 'failed' ? (errors.get(r.run) ?? '') : '',
-      said.get(r.run) ?? [],
-      stopped,
-    );
-    if (hit) out.push({ thread: r.thread, title: r.title ?? '', run: r.run, stopped, resets_at: resets });
-  }
-  return out;
 }
 
 export const PAUSED_S = 7 * 24 * 3600; // a chat a usage limit stopped this recently still has work to go back to
