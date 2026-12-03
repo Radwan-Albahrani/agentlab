@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { accountsUrl } from '../src/cluster.ts';
 import { agent, nav, overview } from '../src/screens/home.ts';
+import { manage } from '../src/screens/system.ts';
 import { editCluster, GATE_KEY, get, proved, testHub, useMode, viewAs, type TestHub } from './harness.ts';
 
 // the gate's X-Agentlab-Proof for sara (admin '0', agent 'sara') under GATE_KEY, made at 1_700_000_000;
@@ -126,6 +127,8 @@ describe('the host agent', () => {
     expect('host' in ((await agent(v, 'admin')) as { agent: object }).agent).toBe(false);
     expect('containers' in page).toBe(false);
     expect(page['disk']).toBeNull();
+    // Manage agents resizes and removes containers: the host agent is none
+    expect(((await manage(v)) as { agents: { id: string }[] }).agents.map((a) => a.id)).not.toContain('host');
     const menu = new Map(((await nav(v)) as { agents: Record<string, unknown>[] }).agents.map((a) => [a['name'], a]));
     expect(menu.get('host')?.['host']).toBe(true);
     expect(menu.get('admin')?.['host']).toBeUndefined();

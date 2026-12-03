@@ -1,7 +1,7 @@
 // The cluster's screens: Services, Configs, Storage, Manage agents, Secrets, Notifications, Display.
 import type { CleanupItem, CleanupRun, Usage } from '@agentlab/contracts/host';
 import type { JobView } from '@agentlab/contracts/jobs';
-import { anyPublished, companions, fixedOwner, owner, owners } from '../cluster.ts';
+import { anyPublished, companions, fixedOwner, isHostAgent, owner, owners } from '../cluster.ts';
 import { mineSecret, person, shown, type Ctx } from '../ctx.ts';
 import { items as displayItems, modeOf } from '../display.ts';
 import { byDomain, byStack, domainOf, healthy, stackLabel, stackRow, AGENT_STACK, type StackRow } from '../domains.ts';
@@ -219,21 +219,24 @@ export async function manage(v: View): Promise<Json> {
     (u?.scan?.stored ? u.scan.items : []).filter((i) => i.path === '').map((i) => [i.agent, i.bytes]),
   );
   const people = peopleDisks(u);
-  const agentRows = c.agents.map((a) => {
-    const rows = items.filter((r) => r.stack === `${AGENT_STACK}${a.id}`);
-    const state = rows.length && rows.every(healthy) ? 'up' : rows.length ? 'starting' : 'down';
-    return {
-      id: a.id,
-      owner: a.owner,
-      memory: a.memory,
-      cpus: a.cpus,
-      customMemory: a.memory !== c.defaults.memory,
-      customCpus: a.cpus !== c.defaults.cpus,
-      state,
-      used: scan.get(a.id) ?? null,
-      disk: perPerson ? (people.get(a.owner.toLowerCase()) ?? null) : null,
-    };
-  });
+  // the host agent is no container to resize or remove: [host_agent] in cluster.toml is its settings
+  const agentRows = c.agents
+    .filter((a) => !isHostAgent(c, a.id))
+    .map((a) => {
+      const rows = items.filter((r) => r.stack === `${AGENT_STACK}${a.id}`);
+      const state = rows.length && rows.every(healthy) ? 'up' : rows.length ? 'starting' : 'down';
+      return {
+        id: a.id,
+        owner: a.owner,
+        memory: a.memory,
+        cpus: a.cpus,
+        customMemory: a.memory !== c.defaults.memory,
+        customCpus: a.cpus !== c.defaults.cpus,
+        state,
+        used: scan.get(a.id) ?? null,
+        disk: perPerson ? (people.get(a.owner.toLowerCase()) ?? null) : null,
+      };
+    });
   return {
     agents: agentRows,
     owners: [...new Set(agentRows.map((a) => a.owner).filter(Boolean))].sort(),
@@ -244,7 +247,13 @@ export async function manage(v: View): Promise<Json> {
       hostReserve: c.storage.host_reserve,
       host: perPerson ? (u?.pool ?? null) : null,
       pool: perPerson ? null : (u?.pool ?? null),
-      people: perPerson ? [...owners(c)].map(([email, ids]) => ({ email, agents: ids, ...people.get(email) })) : [],
+      people: perPerson
+        ? [...owners(c)].map(([email, ids]) => ({
+            email,
+            agents: ids.filter((id) => !isHostAgent(c, id)),
+            ...people.get(email),
+          }))
+        : [],
     },
     jobs: snapshot.jobs.filter((j) => j.state !== 'delayed').map(manageJob),
     watcher: watcherAlive(snapshot),
