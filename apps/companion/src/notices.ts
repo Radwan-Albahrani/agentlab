@@ -79,15 +79,15 @@ function appFor(kind: policy.NoticeKind, ev: policy.WorkEvent): string {
 
 // [channel, thread] for a notice that moves whole (a card with its buttons): where its work started (the task's case
 // or thread, else the owner's DM in the app of `where`), or the owner's DM in the app the policy names.
-export function place(
+export async function place(
   kind: policy.NoticeKind,
   task: Task | null = null,
   where: string | null = null,
   ev: policy.WorkEvent | null = null,
-): [string, string | null] {
+): Promise<[string, string | null]> {
   const app = appFor(kind, ev ?? (task ? event(task) : about(where, 'task')));
   if (app) return [chat.dmOwner(null, app), null];
-  return task ? cases.ownerPlace(task) : [dm(where), null];
+  return task ? await cases.ownerPlace(task) : [dm(where), null];
 }
 
 // A notice that stays in its conversation (`at`: where the owner replies to it) gets a one-line pointer in the owner's

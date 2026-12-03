@@ -32,7 +32,7 @@ export async function updateCard(task: Task, it: Item, card: string, text: strin
   if (!at) return false;
   if (await chat.update(at.ch, card, text, { md: it.md ?? null, note: line })) return true;
   log.warn('could not update the card', keyOf(task), it.id, chat.lastError());
-  let where: [string, string | null] = cases.ownerPlace(task);
+  let where: [string, string | null] = await cases.ownerPlace(task);
   if (at.ch !== where[0]) where = [at.ch, null];
   await chat.noteOnly(
     where[0],

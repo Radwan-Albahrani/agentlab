@@ -63,7 +63,7 @@ export async function ask(msg: Message): Promise<void> {
   const who = chat.name(user);
   const owner = chat.name(chat.owner(ch));
   const link = chat.permalink(ch, ts);
-  const [dm] = notices.place('approval', null, ch, notices.about(ch, 'task', user, '', text));
+  const [dm] = await notices.place('approval', null, ch, notices.about(ch, 'task', user, '', text));
   const [card] = await chat.startThread(dm, `📥 ${who}`, `${who} asked: ${firstSentence(text, 120)}`, {
     md: `:inbox_tray: **${who}** asked in ${chat.channelRef(ch)}${link ? ` · [open](${link})` : ''}\n${quote(text)}`,
   });

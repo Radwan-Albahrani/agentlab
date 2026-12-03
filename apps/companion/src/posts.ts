@@ -176,8 +176,7 @@ export async function offer(task: Task, it: Item): Promise<void> {
   const held = attachments.held(it);
   if (held) md += `\n:no_entry: Held back: ${held}`;
   if (machine.party(task).kind !== 'owner') md += `\n\nAsked by **${chat.name(machine.party(task).user)}**`;
-  await cases.ensureOwnerDm(task);
-  const [at, atThread] = notices.place('approval', task);
+  const [at, atThread] = await notices.place('approval', task);
   const isEdit = Boolean(post.edit);
   const k = keyOf(task);
   const card = await chat.post(at, atThread, isEdit ? 'Edit this?' : 'Post this?', {
@@ -269,8 +268,8 @@ export async function send(task: Task, it: Item): Promise<void> {
   if (post.poll) {
     line += ` · closes ${say(post.poll.closes, 'day')}`;
     let [dm, dmThread] = inChannel(task)
-      ? notices.place('finished', null, task.channel)
-      : notices.place('finished', task);
+      ? await notices.place('finished', null, task.channel)
+      : await notices.place('finished', task);
     if (inChannel(task) && !task.case && dm === chat.dmOwner(task.channel)) [dm, dmThread] = await cases.ownerDm(task);
     await chat.post(dm, dmThread, `Poll in ${dest}`, {
       note: `:bar_chart: ${post.poll.question} · in ${dest}${link ? ` · [open](${link})` : ''}`,
@@ -278,7 +277,7 @@ export async function send(task: Task, it: Item): Promise<void> {
       previews: true,
     });
   }
-  const [ch, thread] = cases.ownerPlace(task);
+  const [ch, thread] = await cases.ownerPlace(task);
   await chat.noteOnly(ch, thread, line);
   ledger.move(task, it, 'sent', `${what} ${sent}`, {
     where: post.to?.length ? `to ${dest}` : `in ${dest}`,
@@ -308,7 +307,7 @@ async function applyEdit(task: Task, it: Item, post: Post): Promise<void> {
   if (edited) edited.text = text;
   const [at, ts] = msgs[0] ?? ['', ''];
   const link = at && !chat.isDm(at) ? chat.permalink(at, ts) : '';
-  const [ch, thread] = cases.ownerPlace(task);
+  const [ch, thread] = await cases.ownerPlace(task);
   await chat.noteOnly(
     ch,
     thread,

@@ -206,7 +206,7 @@ async function preview(key: string): Promise<void> {
   // a draft's thread stays where it began; a new one goes where approvals go, from the app it posts to
   const to = publishChannel() || null;
   const title = str(meta['title'] ?? key);
-  const dm = st?.dm ?? notices.place('approval', null, to, notices.about(to, 'post', null, '', title))[0];
+  const dm = st?.dm ?? (await notices.place('approval', null, to, notices.about(to, 'post', null, '', title)))[0];
   const problem = tooBig(images);
   if (problem) {
     if (refused.get(key) !== mtime) {

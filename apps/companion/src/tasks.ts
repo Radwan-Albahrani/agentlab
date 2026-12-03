@@ -617,7 +617,7 @@ async function afterSend(task: Task, d: SendData): Promise<void> {
         ` Answer it in the T3 app (chat "${(task.title || '').slice(0, 60)}"); the agent reads your message right after.`,
     );
   } else if (queued && d.decision) {
-    const [ch, tts] = cases.ownerPlace(task);
+    const [ch, tts] = await cases.ownerPlace(task);
     await chat.noteOnly(ch, tts, ':inbox_tray: The agent gets your decision when its current step ends');
   } else if (queued && d.private) {
     // a plain receipt: what the agent is doing stays with the owner
@@ -771,16 +771,16 @@ export async function reply(
       });
     }
     await closeLine(task, told ? 'replied ↓' : (ENDS[outcome] ?? 'done'));
+    spot = await cases.ownerPlace(task);
     const nothing = told
       ? ''
       : `\n_Nothing was sent to ${cases.who(task)} this turn. ` +
-        `${chat.replyHere(cases.ownerPlace(task)[0], 'Reply here')} to tell ${NAME} what to send._`;
+        `${chat.replyHere(spot[0], 'Reply here')} to tell ${NAME} what to send._`;
     await cases.note(
       task,
       `**${NAME} → you:**\n${clip(md, 2900)}${nothing}`,
       `${NAME} to you about ${cases.who(task)}`,
     );
-    spot = cases.ownerPlace(task);
   } else {
     const r = reviewOf(task);
     if (isReview(task)) md = `:mag: **[${r.id ?? ''}](${r.url ?? ''})**\n${md}`; // reviews of a batch share its thread

@@ -312,11 +312,11 @@ describe('notices across apps', () => {
     expect(telegramSends()).toEqual([]);
   });
 
-  test('a review batch a colleague asked for follows review', () => {
+  test('a review batch a colleague asked for follows review', async () => {
     noticesTo({ review: 'telegram' });
-    expect(notices.place('review', null, 'C_TECH')).toEqual([TG_OWNER, null]);
+    expect(await notices.place('review', null, 'C_TECH')).toEqual([TG_OWNER, null]);
     spyOn(config, 'noticePrefs').mockReturnValue({});
-    expect(notices.place('review', null, 'C_TECH')).toEqual(['D_OWNER', null]);
+    expect(await notices.place('review', null, 'C_TECH')).toEqual(['D_OWNER', null]);
   });
 
   test("a rule beats the kind's preference, and a rule the policy refuses is left out", async () => {
@@ -327,7 +327,7 @@ describe('notices across apps', () => {
       { id: 'b', position: 1, match: { by: 'person' }, action: { do: 'notify', to: 'home' } },
     ];
     spyOn(config, 'rules').mockReturnValue(rules);
-    expect(notices.place('approval', t)).toEqual(cases.ownerPlace(t)); // home is Slack: where it started
+    expect(await notices.place('approval', t)).toEqual(await cases.ownerPlace(t)); // home is Slack: where it started
     expect(notices.rules().map((r) => r.id)).toEqual(['b']);
   });
 

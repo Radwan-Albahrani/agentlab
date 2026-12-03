@@ -1028,7 +1028,7 @@ async function joinBatch(item: Queued, jobId: string | null = null): Promise<Rev
     const [ch, thread] =
       origin && !by
         ? [origin.channel, origin.thread_ts]
-        : notices.place(
+        : await notices.place(
             'review',
             null,
             origin?.channel ?? null,
