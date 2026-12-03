@@ -1685,8 +1685,6 @@ export class WhatsappTransport implements Transport {
     return true;
   }
 
-  // A reaction (Slack shortcode name) on a message of the self chat, and 👀 on a call anywhere else (it read it, never
-  // taken back); nothing else outside the self chat.
   // No admin notion here: everyone passes (only Telegram groups tell, for the sales-only guard).
   isAdmin(): Promise<boolean> {
     return Promise.resolve(true);
@@ -1713,6 +1711,8 @@ export class WhatsappTransport implements Transport {
   // Only an app that shows a thinking line as a status of its own needs to know which task shows it.
   watchLines(): void {}
 
+  // A reaction (Slack shortcode name) on a message of the self chat, and 👀 on a call anywhere else (it read it, never
+  // taken back); nothing else outside the self chat.
   async react(channel: string, ts: string, emoji: string, remove = false): Promise<void> {
     const e = this.entry(channel, ts);
     const sign = EMOJI[emoji.replace(/^:+|:+$/g, '')] ?? '';

@@ -1386,7 +1386,6 @@ export class DiscordTransport implements Transport {
     return this.post(channel, thread, line.replace(/:[a-z0-9_+-]+:\s*/g, ''), { note: line });
   }
 
-  // Slack's reaction names -> the emoji; a name that has none is skipped (a reaction is a courtesy).
   // No admin notion here: everyone passes (only Telegram groups tell, for the sales-only guard).
   isAdmin(): Promise<boolean> {
     return Promise.resolve(true);
@@ -1413,6 +1412,7 @@ export class DiscordTransport implements Transport {
   // Only an app that shows a thinking line as a status of its own needs to know which task shows it.
   watchLines(): void {}
 
+  // Slack's reaction names -> the emoji; a name that has none is skipped (a reaction is a courtesy).
   async react(channel: string, ts: string, name: string, remove = false): Promise<void> {
     const sign = EMOJI[String(name).replace(/^:+|:+$/g, '')];
     if (!sign) return;

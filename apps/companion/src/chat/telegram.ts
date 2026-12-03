@@ -370,8 +370,8 @@ export class TelegramTransport implements Transport {
   private liveLoop: ReturnType<typeof setInterval> | null = null;
   private lineOf: (ts: string) => { thread: string | null } | null = () => null; // a task still showing this line
   // Seconds a guest query is held for the answer itself; past it a bare "…" answers it and the answer replaces that.
-  // Telegram does not say how long a query stays answerable. A negative value holds it until the answer.
-  guestHold = Number(process.env['COMPANION_GUEST_HOLD'] ?? 8);
+  // Telegram does not say how long a query stays answerable (config.GUEST_HOLD). A test holds it until the answer.
+  guestHold = config.GUEST_HOLD;
   private readonly guests = new Map<string, Json>(); // guest chat -> {qid | inline, where, at, posted, answered, private}
   private readonly guestLines = new Map<string, string>(); // a thinking line's ts -> its guest chat
   private guestLastTs = 0;
@@ -1406,72 +1406,70 @@ export class TelegramTransport implements Transport {
     return lines.join('\n');
   }
 
-  // The one reply a guest query allows -> its inline_message_id (null when refused). Rich (with `files`, already on
-  // Telegram), else rich without them, else plain text.
-  private async guestAnswer(qid: string, text: string, files: readonly Json[] = []): Promise<string | null> {
-    const answer = (content: Json): Promise<unknown> =>
-      this.call('answerGuestQuery', {
-        guest_query_id: qid,
-        result: {
-          type: 'article',
-          id: randomUUID().replaceAll('-', '').slice(0, 32),
-          title: NAME,
-          input_message_content: content,
-        },
-      });
-    const body = emoji(text);
-    let r: unknown;
+  // A guest reply's content, tried as rich (with `files`, already on Telegram), then rich without them, then plain HTML
+  // text (a client or chat without rich messages); each step only after Telegram refused the one before it (a 400, and
+  // `keep` says the refusal is none: an edit that changes nothing). `send` gives the content to the call; `textKey` is
+  // the plain text's field in it.
+  private async guestContent(
+    body: string,
+    files: readonly Json[],
+    textKey: 'message_text' | 'text',
+    send: (content: Json) => Promise<unknown>,
+    keep: (error: unknown) => boolean = () => false,
+  ): Promise<unknown> {
+    const refused = (error: unknown): boolean => error instanceof TelegramError && error.code === 400 && !keep(error);
     try {
-      try {
-        r = await answer({ rich_message: this.rich(this.richFit(body, null), null, files) });
-      } catch (error) {
-        if (!files.length || !(error instanceof TelegramError) || error.code !== 400) throw error;
-        log.warn('telegram: guest reply refused its media, sending the text alone:', this.scrub(error));
-        r = await answer({ rich_message: this.rich(this.richFit(body, null), null) });
-      }
+      return await send({ rich_message: this.rich(this.richFit(body, null), null, files) });
     } catch (error) {
-      if (!(error instanceof TelegramError) || error.code !== 400) {
-        log.warn('telegram: guest reply refused:', this.scrub(error));
-        return null;
+      if (files.length && refused(error)) {
+        log.warn('telegram: guest reply refused its media, sending the text alone:', this.scrub(error));
+        try {
+          return await send({ rich_message: this.rich(this.richFit(body, null), null) });
+        } catch (again) {
+          error = again;
+        }
       }
-      try {
-        // a client or chat without rich messages: plain text
-        r = await answer({
-          message_text: fmt.toHtml(fmt.truncate(body, HTML_LIMIT)).trim() || '·',
-          parse_mode: 'HTML',
-          link_preview_options: { is_disabled: true },
-        });
-      } catch (again) {
-        log.warn('telegram: guest reply refused:', this.scrub(again));
-        return null;
-      }
+      if (!refused(error)) throw error;
+      return send({
+        [textKey]: fmt.toHtml(fmt.truncate(body, HTML_LIMIT)).trim() || '·',
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+      });
     }
-    return str(rec(r)['inline_message_id']) || null;
+  }
+
+  // The one reply a guest query allows -> its inline_message_id (null when refused).
+  private async guestAnswer(qid: string, text: string, files: readonly Json[] = []): Promise<string | null> {
+    try {
+      const r = await this.guestContent(emoji(text), files, 'message_text', (content) =>
+        this.call('answerGuestQuery', {
+          guest_query_id: qid,
+          result: {
+            type: 'article',
+            id: randomUUID().replaceAll('-', '').slice(0, 32),
+            title: NAME,
+            input_message_content: content,
+          },
+        }),
+      );
+      return str(rec(r)['inline_message_id']) || null;
+    } catch (error) {
+      log.warn('telegram: guest reply refused:', this.scrub(error));
+      return null;
+    }
   }
 
   private async guestEdit(inline: string, md: string, files: readonly Json[] = []): Promise<void> {
-    const body = emoji(md);
-    const edit = (extra: Json): Promise<unknown> =>
-      this.call('editMessageText', { inline_message_id: inline, ...extra });
     const modified = (error: unknown): boolean =>
       error instanceof TelegramError && error.description.includes('not modified');
     try {
-      try {
-        try {
-          await edit({ rich_message: this.rich(this.richFit(body, null), null, files) });
-        } catch (error) {
-          if (!files.length || !(error instanceof TelegramError) || error.code !== 400 || modified(error)) throw error;
-          log.warn('telegram: guest reply refused its media, sending the text alone:', this.scrub(error));
-          await edit({ rich_message: this.rich(this.richFit(body, null), null) });
-        }
-      } catch (error) {
-        if (!(error instanceof TelegramError) || error.code !== 400 || modified(error)) throw error;
-        await edit({
-          text: fmt.toHtml(fmt.truncate(body, HTML_LIMIT)),
-          parse_mode: 'HTML',
-          link_preview_options: { is_disabled: true },
-        });
-      }
+      await this.guestContent(
+        emoji(md),
+        files,
+        'text',
+        (extra) => this.call('editMessageText', { inline_message_id: inline, ...extra }),
+        modified,
+      );
     } catch (error) {
       if (!modified(error)) log.warn('telegram: guest reply not updated:', this.scrub(error));
     }
