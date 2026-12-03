@@ -402,6 +402,7 @@ export function companionLogs(h: Hub, name: string): Json {
 
 export type { Ctx };
 
+// Each person id's app; an id no app owns was always shown as Slack's.
 function appsOf(ids: unknown[]): Record<string, string> {
-  return Object.fromEntries(ids.map((id) => [String(id), appOfId(String(id)) ?? '']));
+  return Object.fromEntries(ids.map((id) => [String(id), appOfId(String(id)) ?? 'slack']));
 }
