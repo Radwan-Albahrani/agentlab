@@ -356,6 +356,8 @@ app.post('/test/many', async (req) => {
   const working = b.working ?? 45;
   await act(ADMIN, 'create-board', { key: 'BIG', name: 'Platform', kind: 'team' });
   await act(ADMIN, 'set-member', { board: 'BIG', email: SARA, role: 'member' });
+  // admin's agent works here too, so To do's rows hand off with a swipe
+  await act(ADMIN, 'set-grant', { board: 'BIG', agent: 'admin', level: 'work' });
   await act(ADMIN, 'set-labels', {
     board: 'BIG',
     labels: [
