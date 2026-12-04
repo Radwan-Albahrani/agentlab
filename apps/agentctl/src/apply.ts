@@ -25,6 +25,7 @@ import * as images from './images.ts';
 import * as install from './install.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
+import * as safeguards from './safeguards.ts';
 import * as template from './template.ts';
 import {
   AGENT_UID,
@@ -522,6 +523,7 @@ export async function apply(
   const existing = first ? cfg.agents.filter((a) => isDir(`${a.path}/home`)) : [];
   await install.basePackages(plan); // before the disks: a conversion needs btrfs-progs
   await earlyoom.ensure(plan, install.aptInstall);
+  await safeguards.ensure(cfg, plan, wslhost.isWsl());
   await folders(cfg, plan);
   if (!dry && cfg.seed.length) persistSeeds(cfg);
   const conversions: convert.Launch[] = [];

@@ -46,7 +46,15 @@ export function stepEnv(cfg: Cluster, configPath: string): Record<string, string
 // Re-render the host's systemd units on an installed host, e.g. the slice's cap after total_memory changes; the host's
 // Valkey first, since a new release may name a new version and the queue unit runs it.
 export function units(cfg: Cluster, configPath: string, plan: Plan): void {
-  if (plan.dry || !exists('/etc/systemd/system/agentlab.slice')) return;
+  if (!exists('/etc/systemd/system/agentlab.slice')) return;
+  if (plan.dry) {
+    const [, out] = run(['bash', join(REPO, 'host', 'install', '70-units.sh')], {
+      check: false,
+      env: { ...stepEnv(cfg, configPath), AGENTLAB_DRY: '1' },
+    });
+    for (const line of out.split('\n')) if (line.startsWith('would') || line.startsWith('    ')) say(`  ${line}`);
+    return;
+  }
   for (const [step, only] of [
     ['15-valkey.sh', 'valkey'],
     ['70-units.sh', 'units'],

@@ -2,6 +2,7 @@
 import { accessSync, constants, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { release } from 'node:os';
 import { dirname } from 'node:path';
+import * as backup from './backup.ts';
 import * as cloudflare from './cloudflare.ts';
 import * as config from './config.ts';
 import type { Cluster, CompanionCfg } from './config.ts';
@@ -11,6 +12,7 @@ import * as deploy from './deploy.ts';
 import * as deps from './deps.ts';
 import * as diskimages from './diskimages.ts';
 import * as disks from './disks.ts';
+import * as earlyoom from './earlyoom.ts';
 import * as health from './health.ts';
 import { Checks, type Check } from './health.ts';
 import * as hostagent from './hostagent.ts';
@@ -19,6 +21,7 @@ import * as pins from './pins.ts';
 import * as preflight from './preflight.ts';
 import * as queues from './queues.ts';
 import * as render from './render.ts';
+import * as guards from './safeguards.ts';
 import * as template from './template.ts';
 import * as update from './update.ts';
 import {
@@ -66,7 +69,19 @@ export const host = {
     }
   },
   memTotal: (): number => config.ramBytes(),
-  active: (unit: string): boolean => run(['systemctl', 'is-active', unit], { check: false })[1] === 'active',
+  active: (unit: string): boolean => run(['systemctl', 'is-active', unit], { check: false })[1].trim() === 'active',
+  // a unit's property ('' unit: the service manager's own), '' when systemctl can't say
+  show: (unit: string, prop: string): string => {
+    const [rc, out] = run(['systemctl', 'show', ...(unit ? [unit] : []), '-p', prop, '--value'], { check: false });
+    return rc ? '' : out.trim();
+  },
+  read: (path: string): string | undefined => {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch {
+      return undefined;
+    }
+  },
   listening: async (port: number, hostname = '127.0.0.1'): Promise<boolean> => {
     try {
       const s = await Promise.race([
@@ -732,9 +747,8 @@ export async function cluster(cfg: Cluster, c: Checks): Promise<void> {
     c.add(`agent-dir-${a.id}`, isDir(`${a.path}/home`), `${a.id} files at ${a.path}`, 'agentctl apply');
   }
   for (const unit of UNITS) c.add(`unit-${unit}`, host.active(unit), `${unit} active`, 'agentctl install');
-  if (!cfg.backups.enabled) {
-    c.add('backups', true, 'nightly backups are off ([backups] enabled = false); `agentctl backup run` still works');
-  }
+  backups(cfg, c);
+  safeguards(cfg, c);
   updates(cfg, c);
   dependencies(cfg, c);
   await hostQueue(c);
@@ -825,6 +839,62 @@ export function prerequisites(cfg: Cluster, c: Checks): void {
   );
 }
 
+// Nightly backups are on by default; one that hasn't run for two days is a warning.
+export function backups(cfg: Cluster, c: Checks, today: Date = new Date()): void {
+  if (!cfg.backups.enabled) {
+    c.add('backups', true, 'nightly backups are off ([backups] enabled = false); `agentctl backup run` still works');
+    return;
+  }
+  const folder = backup.root(cfg);
+  const days = isDir(folder)
+    ? readdirSync(folder)
+        .filter((n) => /^\d{4}-\d\d-\d\d$/.test(n))
+        .sort()
+    : [];
+  const newest = days.at(-1);
+  const age = newest ? (today.getTime() - Date.parse(`${newest}T00:00:00Z`)) / 86_400_000 : Infinity;
+  c.add(
+    'backups',
+    age < 2,
+    newest ? `newest backup ${newest} (nightly at ${cfg.backups.time})` : `no backup in ${folder} yet`,
+    "look at the host queue's backup job on the hub (Jobs), or run `agentctl backup run`",
+    'warning',
+  );
+}
+
+// The host's safeguards apply owns (earlyoom, autoheal, the services' memory reservation, the watchdog): each in place.
+export function safeguards(cfg: Cluster, c: Checks): void {
+  c.add(
+    'earlyoom',
+    host.active('earlyoom') && host.read(earlyoom.files.config) === earlyoom.render(),
+    "earlyoom runs with agentlab's settings (kills a runaway at 6% free memory)",
+    'agentctl apply',
+  );
+  c.add(
+    'autoheal',
+    host.active(`${guards.AUTOHEAL}.timer`) && host.read(guards.files.script) === guards.script(cfg),
+    `${guards.AUTOHEAL}.timer restarts containers unhealthy for ${guards.FAILED_CHECKS} checks`,
+    'agentctl apply',
+  );
+  const reserve = host.show('system.slice', 'MemoryLow');
+  c.add(
+    'services-reserve',
+    reserve !== '' && reserve !== 'infinity' && Number(reserve) >= sizeBytes(guards.SYSTEM_RESERVE),
+    `system.slice keeps ${guards.SYSTEM_RESERVE} of memory for the host's services (MemoryLow=${reserve || '?'})`,
+    'agentctl apply',
+    'warning',
+  );
+  if (wslhost.isWsl()) return; // the Windows freeze watchdog covers a WSL host
+  const watchdog = host.show('', 'RuntimeWatchdogUSec');
+  c.add(
+    'watchdog',
+    watchdog !== '' && watchdog !== '0' && watchdog !== 'infinity',
+    `systemd pets the watchdog (RuntimeWatchdogUSec=${watchdog || '?'}): a hung host reboots`,
+    'agentctl apply',
+    'warning',
+  );
+}
+
 export function updates(cfg: Cluster, c: Checks): void {
   if (cfg.updates.agentlab !== 'daily') {
     c.add('updates', true, 'nightly self-update is off ([updates] agentlab = "off"); `agentctl update` works by hand');
@@ -838,6 +908,24 @@ export function updates(cfg: Cluster, c: Checks): void {
       `the last update (${last.at ?? '?'}) failed: ${last.error ?? ''}`,
       'fix the cause, then `agentctl update`',
       last.scheduled ? 'warning' : 'info',
+    );
+  } else if (last.result === 'rolled_back' || last.result === 'held') {
+    c.add(
+      'update-last',
+      false,
+      last.result === 'rolled_back'
+        ? `the last update (${last.at ?? '?'}) came up unhealthy and went back to ${last.rolled_back_to ?? 'the last good release'}: ${last.error ?? ''}`
+        : `the last update (${last.at ?? '?'}) found its release held back after a rollback; it waits for a newer commit`,
+      'fix the cause and push it; the next update deploys the new commit',
+      'warning',
+    );
+  } else if (last.result === 'postponed') {
+    c.add(
+      'update-last',
+      false,
+      `the last update (${last.at ?? '?'}) was postponed: ${last.error ?? 'heavy work was running'}`,
+      'it runs again on its next schedule, or `agentctl update` once the heavy work is done',
+      'info',
     );
   } else if (last.agents_deferred?.length) {
     c.add(
