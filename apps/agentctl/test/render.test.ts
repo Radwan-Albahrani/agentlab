@@ -214,11 +214,28 @@ google_client_secret_file = "/s/secret"
     expect(rules.indexOf('delete table inet agentlab')).toBeLessThan(rules.indexOf('table inet agentlab {'));
   });
 
+  // a clean stop (Docker or WSL restarting) must not leave a service down
+  test('every service of every stack comes back after Docker restarts', () => {
+    const c = resolve(`${BASE}\n[[companions]]\nname = "both"\nagent = "sara"\napps = ["whatsapp", "slack"]\n`);
+    const docs: [string, Rec][] = [
+      ['core', render.core(c)],
+      ['docket', render.docket(c)],
+      ['bark', render.bark(c)],
+      ...c.agents.map((a, i): [string, Rec] => [`agent ${a.id}`, agentDoc(c, i)]),
+      ['companion', companionDoc(c, 0)],
+    ];
+    const policies = docs.flatMap(([stack, doc]) =>
+      Object.entries(rec(doc['services'])).map(([name, svc]) => [`${stack}/${name}`, rec(svc)['restart']]),
+    );
+    expect(policies.map(([name]) => name)).toContain('companion/whatsapp');
+    expect(policies.filter(([, restart]) => restart !== 'unless-stopped')).toEqual([]);
+  });
+
   test("a companion runs the agent's checkout read-only", () => {
     const c = resolve(`${BASE}\n[[companions]]\nname = "helper"\nagent = "sara"\n`);
     const svc = rec(at(companionDoc(c, 0), 'services', 'companion'));
     expect(strings(svc['volumes'])).toContain('/srv/agentlab/agents/sara/workspace/companions/helper:/app:ro');
-    expect(svc['restart']).toBe('on-failure');
+    expect(svc['restart']).toBe('unless-stopped');
     expect(svc['user']).toBe('1000:1000');
     expect(at(svc, 'environment', 'COMPANION_APPS')).toBe('slack');
     const sara = c.agents[0];

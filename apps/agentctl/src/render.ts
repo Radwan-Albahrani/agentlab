@@ -599,7 +599,7 @@ export function whatsappSecret(cfg: Cluster, comp: CompanionCfg): string {
 export function whatsapp(cfg: Cluster, comp: CompanionCfg): Doc {
   return {
     image: pins.image(cfg, 'gowa'),
-    restart: 'on-failure',
+    restart: 'unless-stopped',
     user: `${GOWA_UID}:${GOWA_UID}`,
     entrypoint: ['/app/whatsapp'],
     command: ['rest'],
@@ -643,7 +643,7 @@ export function companion(cfg: Cluster, comp: CompanionCfg): Doc {
   const services: Record<string, Doc> = {
     companion: {
       ...image(cfg, 'companion'),
-      restart: 'on-failure',
+      restart: 'unless-stopped',
       user: '1000:1000',
       environment: {
         COMPANION_NAME: comp.display_name,
