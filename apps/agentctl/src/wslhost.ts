@@ -25,6 +25,7 @@ export const DATA = '/mnt/c/ProgramData/agentlab'; // the same folder from WSL
 // One JSON line per watchdog firing ({at, kind: 'watchdog', action, reason}); the host alerts once per line.
 export const WATCHDOG_EVENTS = `${DATA}/watchdog.jsonl`;
 export const WATCHDOG_STATE = `${DATA}/watchdog.state`; // "<state> <misses>"
+export const WATCHDOG_LAST = `${DATA}/watchdog.last`; // "<UTC time> <what its last run saw>"
 export const BOOT_UP = `${DATA}/boot.up`; // when the boot task's keepalive last started; gone while WSL is down
 export const TASK_PATH = '\\agentlab\\';
 export const BOOT_TASK = 'agentlab-boot';

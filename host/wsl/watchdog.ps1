@@ -8,6 +8,8 @@
 # A probe while the distro is not running counts as nothing: bringing it back is the boot task's job.
 # Every firing appends one JSON line {at, kind: 'watchdog', action, reason} to watchdog.jsonl in $Dir (action restart,
 # recovered or boot-task-started); the host reads it after boot to alert the owner once per firing. Log: watchdog.log.
+# Every run writes what it saw to watchdog.last: "<UTC time> <answered | stopped | failed N | no answer ... |
+# boot task disabled | boot task started>", so a quiet run is told apart from one that never probed.
 $ErrorActionPreference = 'Continue'
 $env:WSL_UTF8 = 1
 $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
@@ -25,6 +27,7 @@ function Fired($action, $reason) {
     [IO.File]::AppendAllText($events, "$line`n")
 }
 function Save($state, $misses) { Set-Content $stateFile "$state $misses" }
+function Saw($what) { Set-Content (Join-Path $Dir 'watchdog.last') "$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')) $what" }
 
 $state = 'ok'
 $misses = 0
@@ -35,8 +38,9 @@ if (Test-Path $stateFile) {
 
 $boot = Get-ScheduledTask -TaskPath $TaskPath -TaskName $BootTask -ErrorAction SilentlyContinue
 # no boot task, or a disabled one: WSL is kept down on purpose
-if (-not $boot -or $boot.State -eq 'Disabled') { exit 0 }
+if (-not $boot -or $boot.State -eq 'Disabled') { Saw 'boot task disabled'; exit 0 }
 if ($boot.State -ne 'Running') {
+    Saw 'boot task started'
     Log "the boot task was $($boot.State); starting it"
     Fired 'boot-task-started' "the boot task was $("$($boot.State)".ToLower()), so nothing kept WSL up"
     Start-ScheduledTask -TaskPath $TaskPath -TaskName $BootTask
@@ -53,6 +57,7 @@ $job = Start-Job {
 } -ArgumentList $wsl, $Distro
 $answer = if (Wait-Job $job -Timeout 60) { "$(Receive-Job $job)".Trim() } else { 'no answer within 60 s' }
 Remove-Job $job -Force -ErrorAction SilentlyContinue
+Saw $answer
 
 if ($answer -eq 'stopped') { exit 0 }
 if ($answer -eq 'answered') {

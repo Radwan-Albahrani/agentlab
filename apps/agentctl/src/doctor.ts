@@ -234,6 +234,20 @@ export function wslTasks(cfg: Cluster, c: Checks): void {
     } catch (error) {
       state = errorText(error);
     }
+    // what its last run actually saw: only an answer within 10 minutes shows it really probes
+    const saw = (readText(wslhost.WATCHDOG_LAST) ?? '').trim();
+    const sawAt = Date.parse(saw.split(' ')[0] ?? '');
+    const sawWhat = saw.slice(saw.indexOf(' ') + 1);
+    const probes = sawWhat === 'answered' && Date.now() - sawAt < 10 * 60 * 1000;
+    c.add(
+      'wsl-watchdog-probe',
+      probes,
+      saw
+        ? `WSL watchdog's last probe: ${sawWhat} at ${saw.split(' ')[0] ?? ''}`
+        : "WSL watchdog's last probe: none seen",
+      saw ? `its log: ${wslhost.WINDOWS_DATA}\\watchdog.log` : apply,
+      'warning',
+    );
     const last = wslhost.watchdogEvents(readText(wslhost.WATCHDOG_EVENTS)).at(-1);
     c.add(
       'wsl-watchdog-fired',
