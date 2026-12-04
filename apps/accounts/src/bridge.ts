@@ -14,6 +14,7 @@ import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import { handovers, starts, type RunsDb } from './db/index.ts';
 import type { Grants } from './docket/grants.ts';
+import { handoverOver, moveHandover } from './docket/handover-machine.ts';
 import { keyMatches } from './docket/link.ts';
 import { isRecord, readJsonLoose, str } from './files.ts';
 import { release } from './queue.ts';
@@ -198,23 +199,31 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       return Promise.resolve({ items: open.map((h) => ({ id: h.id, kind: h.kind, repo: h.repo, number: h.number })) });
     });
     serve(scope, bridge.take, (input) => {
-      b.db
-        .update(handovers)
-        .set({ state: 'taken', taken: ctx.now() })
-        .where(and(eq(handovers.id, input.id), eq(handovers.state, 'open')))
-        .run();
+      const row = b.db.select().from(handovers).where(eq(handovers.id, input.id)).get();
+      if (row && !handoverOver(row.state)) {
+        const state = moveHandover(row.state, { type: 'take' });
+        b.db
+          .update(handovers)
+          .set({ state, taken: row.taken ?? ctx.now() })
+          .where(eq(handovers.id, row.id))
+          .run();
+      }
       return Promise.resolve({ ok: true as const });
     });
     serve(scope, bridge.handBack, (input) => {
-      const answer =
-        input.state === 'done'
-          ? { state: 'done' as const, verdict: input.verdict ?? '', summary: input.summary, url: input.url }
-          : { state: 'refused' as const, problem: input.problem };
-      b.db
-        .update(handovers)
-        .set({ ...answer, answered: ctx.now() })
-        .where(and(eq(handovers.id, input.id), inArray(handovers.state, ['open', 'taken'])))
-        .run();
+      const row = b.db.select().from(handovers).where(eq(handovers.id, input.id)).get();
+      if (row && !handoverOver(row.state)) {
+        const answer =
+          input.state === 'done'
+            ? { verdict: input.verdict ?? '', summary: input.summary, url: input.url }
+            : { problem: input.problem };
+        const state = moveHandover(row.state, { type: input.state === 'done' ? 'answer' : 'refuse' });
+        b.db
+          .update(handovers)
+          .set({ ...answer, state, answered: ctx.now() })
+          .where(eq(handovers.id, row.id))
+          .run();
+      }
       return Promise.resolve({ ok: true as const });
     });
     done();

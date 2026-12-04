@@ -15,7 +15,7 @@
 // Nothing merges without a `decide` yes from the service (after its Undo) unless the board's merge rule is low_risk.
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { and, desc, eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Job } from 'bullmq';
 import { idle, waitOutUsageLimit } from '@agentlab/queue';
@@ -40,6 +40,7 @@ import { handovers, runs, type RunsDb } from '../db/index.ts';
 import { isRecord, readJsonLoose, str } from '../files.ts';
 import type { pipelineStep } from '../queue.ts';
 import type { Chats } from './chats.ts';
+import { handoverOver, moveHandover } from './handover-machine.ts';
 import { pick, type Workspace } from './repos.ts';
 
 export type Dispatch = z.output<typeof toAgent.startRun.input>;
@@ -633,19 +634,15 @@ async function handover(
   for (;;) {
     const row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();
     if (!row) return undefined;
-    if (row.state === 'done' || row.state === 'refused') return row;
+    if (handoverOver(row.state)) return row;
     if (stageOfRun(d, runId) !== stage) return undefined;
     const late =
       row.state === 'open'
         ? d.ctx.now() - row.created >= d.pickupS && `the companion did not pick it up within ${minutes(d.pickupS)}`
         : d.ctx.now() - (row.taken ?? row.created) >= d.companionWaitS && 'no answer from the companion';
     if (late) {
-      // only while it is still as read: an answer that came meanwhile wins
-      d.db
-        .update(handovers)
-        .set({ state: 'refused', problem: late, answered: d.ctx.now() })
-        .where(and(eq(handovers.id, id), eq(handovers.state, row.state)))
-        .run();
+      const state = moveHandover(row.state, { type: 'refuse' });
+      d.db.update(handovers).set({ state, problem: late, answered: d.ctx.now() }).where(eq(handovers.id, id)).run();
       continue;
     }
     await idle(d.pollMs);

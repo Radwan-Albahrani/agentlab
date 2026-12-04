@@ -1,5 +1,6 @@
 // runs.db: what the Accounts app keeps between restarts besides its queue's jobs. Small; the agent user's alone.
 import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { HANDOVER_STATES } from '../docket/handover-machine.ts';
 import { MENTION_STATES, type MentionContext } from '../docket/mention-machine.ts';
 
 // Which companion a T3 chat speaks for (its id in companions.json): its Docket tools and role. A chat with no row is
@@ -46,8 +47,7 @@ export const handovers = sqliteTable('handovers', {
   kind: text('kind', { enum: ['review'] }).notNull(), // review only: merges are the owner's, never a GitHub App's
   repo: text('repo').notNull(),
   number: integer('number').notNull(),
-  // open: not picked up yet; taken: the companion started on it
-  state: text('state', { enum: ['open', 'taken', 'done', 'refused'] }).notNull(),
+  state: text('state', { enum: HANDOVER_STATES }).notNull(), // its machine's (handover-machine.ts)
   verdict: text('verdict').notNull().default(''),
   summary: text('summary').notNull().default(''),
   url: text('url').notNull().default(''),
