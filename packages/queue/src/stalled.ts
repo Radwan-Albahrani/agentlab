@@ -24,20 +24,23 @@ export async function retryFailed(queue: Queue, job: Job): Promise<void> {
   await job.retry('failed');
 }
 
-// On start: each job that failed only as stalled and whose work `resumable` says can go on is retried, once per job.
-// -> the ids retried.
+export const RECOVER_WITHIN_MS = 2 * 24 * 3600 * 1000; // an older failure is the owner's to retry, never ours
+
+// On start: each job that failed only as stalled lately and whose work `resumable` says can go on is retried, once per
+// job. -> the ids retried.
 export async function recoverStalled(
   queue: Queue,
   resumable: (job: Job) => boolean | Promise<boolean> = () => true,
+  now = Date.now(),
 ): Promise<string[]> {
   const client = await queue.backend.client;
   const retried: string[] = [];
   for (const job of await queue.getFailed(0, -1)) {
-    if (!failedStalled(job) || !job.id) continue;
+    if (!failedStalled(job) || !job.id || now - (job.finishedOn ?? 0) > RECOVER_WITHIN_MS) continue;
     const key = queue.toKey(job.id);
     if (await client.hexists(key, RECOVERED)) continue;
     if (!(await resumable(job))) continue;
-    await client.hset(key, RECOVERED, String(Date.now()));
+    await client.hset(key, { [RECOVERED]: now });
     await retryFailed(queue, job);
     retried.push(job.id);
   }

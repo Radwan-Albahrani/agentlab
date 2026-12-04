@@ -93,16 +93,16 @@ export async function idle(ms: number): Promise<void> {
   }
   const { stopping } = run;
   if (stopping.aborted) throw new ReleasedError();
-  await new Promise<void>((resolve) => {
+  const stopped = await new Promise<boolean>((resolve) => {
     const done = (): void => {
       clearTimeout(timer);
       stopping.removeEventListener('abort', done);
-      resolve();
+      resolve(stopping.aborted);
     };
     const timer = setTimeout(done, ms);
     stopping.addEventListener('abort', done, { once: true });
   });
-  if (stopping.aborted) throw new ReleasedError();
+  if (stopped) throw new ReleasedError();
 }
 
 // In a job: runs it again at `at` (epoch ms) with its data and tries kept, its worker's slot free meanwhile; for a wait
@@ -111,7 +111,7 @@ export async function idle(ms: number): Promise<void> {
 export async function delayUntil(at: number, why: string): Promise<void> {
   const run = running.getStore();
   if (!run) return;
-  await run.job.moveToDelayed(Math.max(at, Date.now()), run.token);
+  await run.job.moveToDelayed(Math.ceil(Math.max(at, Date.now())), run.token);
   throw new DelayedError(why);
 }
 

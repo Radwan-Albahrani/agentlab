@@ -1,11 +1,12 @@
 // The reviews queue on a real Valkey (AGENTLAB_TEST_QUEUE): a start T3 refuses retries and ends failed with its reason,
 // "Reviews at a time" holds across the queue, a batch's job runs after its reviews, and a review run again after its
-// worker died continues the chat it opened.
+// worker died continues the chat it opened, a restart or a usage-limit pause never holds or fails its job.
 import { bot, ended, fresh, setSettings, slack, t3Quiet } from './harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { connection } from '@agentlab/queue';
+import { connection, stopWorkers } from '@agentlab/queue';
 import { Job, type Worker } from 'bullmq';
 import * as jobs from '../src/jobs.ts';
+import * as machine from '../src/machine.ts';
 import * as projects from '../src/projects.ts';
 import * as reviews from '../src/reviews.ts';
 import type { ReviewEntry, Task } from '../src/shapes.ts';
@@ -35,6 +36,11 @@ function reviewing(): Task[] {
 
 function entry(number: number): ReviewEntry | undefined {
   return state.review_batch?.prs?.find((e) => e.id === `${REPO}#${number}`);
+}
+
+// The review task its job's checkpoint holds, '' before its chat opened.
+async function checkpointOf(id: string): Promise<string> {
+  return ((await jobs.queue('reviews').getJob(id))?.data as { task?: string } | undefined)?.task ?? '';
 }
 
 // The review's chat ended without a verdict: the pass settles it, and its job lets its slot go.
@@ -145,5 +151,57 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     expect(reviewing()).toHaveLength(1);
     expect(reviewing()[0]?.thread).toBe(`T_${id}`);
     expect(entry(5922)?.state).toBe('reviewing');
+  });
+
+  test('a restart mid-review puts its job back in line: no stall, no failure, no second review', async () => {
+    expect(await reviews.request(REPO, 5922)).toBe('');
+    const id = entry(5922)?.job ?? '';
+    const q = jobs.queue('reviews');
+    await until('its checkpoint', async () => Boolean(await checkpointOf(id)));
+    for (let n = 0; n < 3; n++) {
+      await stopWorkers(workers); // a deploy's SIGTERM, three times over
+      expect(await q.getJobState(id)).toBe('waiting');
+      workers = jobs.startWorkers({ reviews: 8 });
+      await until('the job running again', async () => (await q.getJobState(id)) === 'active');
+    }
+    const client = await q.backend.client;
+    expect(await client.hget(q.toKey(id), 'stc')).toBeNull();
+    expect(told).toEqual([id]); // one chat, followed by every run
+    await endReview(5922);
+    await until('the job to complete', async () => (await q.getJobState(id)) === 'completed');
+  });
+
+  test('a review paused for the usage limit lets its slot go and goes on with the same chat after the reset', async () => {
+    expect(await reviews.request(REPO, 5922)).toBe('');
+    const id = entry(5922)?.job ?? '';
+    const q = jobs.queue('reviews');
+    await until('its checkpoint', async () => Boolean(await checkpointOf(id)));
+    const t = reviewing()[0];
+    if (!t) throw new Error('no review');
+    const now = Date.now() / 1000;
+    machine.pause(t, now, now + 3, null); // its job looks again 5 s after the reset
+    await reviews.tick();
+    expect(entry(5922)?.state).toBe('paused');
+    await until('the job delayed', async () => (await q.getJobState(id)) === 'delayed');
+    expect(await q.getActiveCount()).toBe(0);
+    machine.unpause(t); // T3 resumed the chat at the reset
+    await reviews.tick();
+    await until('the job running again', async () => (await q.getJobState(id)) === 'active');
+    expect(told).toEqual([id]);
+    expect((await q.getJob(id))?.attemptsMade).toBe(0); // the wait used no try
+    await endReview(5922);
+    await until('the job to complete', async () => (await q.getJobState(id)) === 'completed');
+  });
+
+  test('a review job restarts failed is recovered only while its chat is still known', async () => {
+    expect(await reviews.request(REPO, 5922)).toBe('');
+    const id = entry(5922)?.job ?? '';
+    const q = jobs.queue('reviews');
+    await until('its checkpoint', async () => Boolean(await checkpointOf(id)));
+    const job = await q.getJob(id);
+    if (!job) throw new Error('no job');
+    expect(reviews.resumable(job)).toBe(true);
+    job.data = { ...(job.data as object), task: 'gone' }; // a chat this companion no longer knows
+    expect(reviews.resumable(job)).toBe(false);
   });
 });
