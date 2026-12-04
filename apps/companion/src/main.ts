@@ -2,7 +2,7 @@
 // the queue's workers and schedules, the hub's API, then the sensing pass: every POLL seconds each followed task's
 // outbox and turn, reviews, polls, drafts and requests are looked at; what they decide to do runs as jobs.
 import { mkdirSync } from 'node:fs';
-import { connection } from '@agentlab/queue';
+import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { defineJob, handle } from '@agentlab/queue';
 import type { Worker } from 'bullmq';
 import { z } from 'zod';
@@ -170,6 +170,10 @@ export async function run(): Promise<void> {
   // reviews: enough for the most "Reviews at a time" allows; the queue-wide limit (useSlots) is what holds them
   const workers: Worker[] = jobs.startWorkers({ reviews: 8 });
   await reviews.useSlots();
+  for (const q of jobs.queues()) {
+    const ids = await recoverStalled(q, reviews.resumable);
+    if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
+  }
   await schedule();
   const api = (await import('./api.ts')).build();
   await api.listen({ host: '0.0.0.0', port: API_PORT });
@@ -177,7 +181,7 @@ export async function run(): Promise<void> {
   void poll();
   const stop = async (): Promise<void> => {
     await api.close();
-    for (const w of workers) await w.close(true); // a review holds its job to its end: it resumes after the restart
+    await stopWorkers(workers); // a review's job goes back in line and follows the same chat after the restart
     await jobs.closeQueues();
     await chat.close();
     process.exit(0);

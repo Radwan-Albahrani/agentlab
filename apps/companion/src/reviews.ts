@@ -17,7 +17,7 @@ import type {
   RunPos,
 } from '@agentlab/companion-store';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/files';
-import { defineJob, handle } from '@agentlab/queue';
+import { defineJob, delayUntil, handle, idle, reasonText } from '@agentlab/queue';
 import { addFlow } from '@agentlab/queue/flow';
 import { stamp } from '@agentlab/t3db';
 import { DelayedError, UnrecoverableError, type Job, type Queue } from 'bullmq';
@@ -629,7 +629,7 @@ export async function jobState(e: ReviewEntry): Promise<JobState> {
   const job = id ? await q.getJob(id) : undefined;
   if (!job) return { state: 'gone', ahead: 0, nextTryAt: null, reason: '' };
   const bull = await job.getState();
-  const reason = job.failedReason || '';
+  const reason = reasonText(job.failedReason) ?? '';
   if (bull === 'delayed') {
     const client = await q.backend.client;
     const score = await client.zscore(q.keys['delayed'] ?? '', id);
@@ -938,8 +938,27 @@ async function runReview(data: z.output<typeof ReviewData>, job: Job): Promise<s
     const x = entryOf(id);
     const v = x ? verdictOf(x) : 'gone';
     if (v && !publishing.has(x?.task ?? '')) return v;
-    await Bun.sleep(POLL * 1000);
+    // waiting on the usage limit or the owner is no work: the slot goes to another review until then
+    if (x && REVIEW.is(x.state, 'paused')) await delayUntil(pausedUntil(x), 'paused for the usage limit');
+    if (x && REVIEW.is(x.state, 'waiting')) await delayUntil(Date.now() + LOOK_AGAIN * 1000, 'waiting for an answer');
+    await idle(POLL * 1000);
   }
+}
+
+export const LOOK_AGAIN = 60; // seconds between looks at a review that waits on the owner or a limit with no known end
+
+// When a paused review's job looks again: just after the limit's reset, or in a minute when its reset is unknown.
+function pausedUntil(e: ReviewEntry): number {
+  return e.paused && e.paused * 1000 > Date.now() ? e.paused * 1000 + 5000 : Date.now() + LOOK_AGAIN * 1000;
+}
+
+// Whether a review job that failed only because restarts left it stalled can go on: it has not opened its chat yet,
+// or that chat is still known here (the run again follows it, never opens another).
+export function resumable(job: Job): boolean {
+  if (job.name !== reviewJob.name) return true;
+  const data = ReviewData.safeParse(job.data);
+  if (!data.success) return false;
+  return !data.data.task || Boolean(state.tasks[data.data.task]);
 }
 
 // The batch's end, once every review in it ended (its children ran) and no stack has more to come.

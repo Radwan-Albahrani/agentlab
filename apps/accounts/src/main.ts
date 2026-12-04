@@ -1,6 +1,6 @@
 // The Accounts app (supervisord `accounts`): `main.ts` serves :8790 and the Docket MCP relay on loopback and runs the
 // agent's queue workers; `main.ts code-mode` is code mode's service (supervisord `code-mode`, only while it is on).
-import { connection } from '@agentlab/queue';
+import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { agentOf, scanLoop, workers } from './agent.ts';
 import * as codemode from './codemode.ts';
 import * as connectors from './connectors.ts';
@@ -26,7 +26,17 @@ async function accounts(ctx: Ctx): Promise<void> {
   const agent = agentOf(ctx, db, queue);
   await migrate(ctx, agent.agentQueue, db);
   ensureKey(ctx);
-  workers(agent, queue);
+  const running = workers(agent, queue);
+  for (const q of [agent.agentQueue, agent.docketQueue]) {
+    const ids = await recoverStalled(q); // their steps follow their checkpoints: the same chats go on
+    if (ids.length) ctx.log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
+  }
+  const stop = async (): Promise<void> => {
+    await stopWorkers(running); // a step waiting on its chat goes back in line and follows it after the restart
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void stop());
+  process.on('SIGINT', () => void stop());
   scanLoop(agent); // chats a usage limit stopped go on after the reset
   const background = (label: string, work: Promise<unknown>) => {
     work.catch((error: unknown) => {

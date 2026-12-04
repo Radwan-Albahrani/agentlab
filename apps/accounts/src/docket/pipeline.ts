@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Job } from 'bullmq';
+import { delayUntil, idle } from '@agentlab/queue';
 import type { toAgent } from '@agentlab/contracts/docket-link';
 import {
   begin,
@@ -380,13 +381,19 @@ export function workspaceProjects(root: string): string[] {
 async function chatEnded(d: PipelineDeps, runId: string, thread: string, stage: Stage): Promise<boolean> {
   for (;;) {
     if (stageOfRun(d, runId) !== stage) return false;
+    await untilUnpaused(d); // a chat the limit stopped is not over: it goes on after the reset
     if (!(await d.chats.running(thread))) return true;
-    await Bun.sleep(d.pollMs);
+    await idle(d.pollMs);
   }
 }
 
-async function untilUnpaused(d: PipelineDeps): Promise<void> {
-  while ((await d.pausedUntil()) !== undefined) await Bun.sleep(Math.max(d.pollMs, 1000));
+// While a usage limit holds the agent, the step's job waits delayed (its slot free) and runs again from its checkpoint
+// after the reset; outside a worker it waits here.
+export async function untilUnpaused(d: PipelineDeps): Promise<void> {
+  for (let until = await d.pausedUntil(); until !== undefined; until = await d.pausedUntil()) {
+    await delayUntil(until * 1000, 'the usage limit holds the agent');
+    await idle(Math.max(d.pollMs, 1000));
+  }
 }
 
 type Checkpoint = (patch: Partial<Step>) => Promise<void>;
@@ -596,7 +603,7 @@ async function handover(
         .run();
       return { ...row, state: 'refused', problem: 'no answer from the companion' };
     }
-    await Bun.sleep(d.pollMs);
+    await idle(d.pollMs);
   }
 }
 
