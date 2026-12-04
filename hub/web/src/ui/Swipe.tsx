@@ -29,15 +29,14 @@ const styles = stylex.create({
     flexShrink: 0,
     fontSize: text.xs,
     fontWeight: 600,
-    willChange: 'transform',
   },
   hidden: { visibility: 'hidden' },
-  // opaque, so the action shows only where the row has moved off it; its own layer, so a drag only composites
+  // opaque, so the action shows only where the row has moved off it; a layer of its own only while it moves (a
+  // layer per row of a long list costs a phone its memory and every frame)
   over: {
     position: 'relative',
     minWidth: 0,
     backgroundColor: colors.panel,
-    willChange: 'transform',
     contain: 'paint',
   },
 });
@@ -155,9 +154,11 @@ export function SwipeAction({
   const dragged = useRef(false);
   const settle = useRef(0);
   if (!onAction) return <>{children}</>;
-  // the action shows only while a row is off its place: a style, not state, so a drag never re-renders the row
+  // the action shows only while a row is off its place: a style, not state, so a drag never re-renders the row; the
+  // row and its action are layers of their own for that while, so a drag only composites
   const reveal = (on: boolean) => {
     if (under.current) under.current.style.visibility = on ? 'visible' : 'hidden';
+    for (const el of [over.current, act.current]) if (el) el.style.willChange = on ? 'transform' : '';
   };
   const place = (x: number, armed: boolean, ms: number, ease = SPRING) => {
     const row = over.current;
