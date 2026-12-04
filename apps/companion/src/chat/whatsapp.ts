@@ -27,6 +27,7 @@ import type { Server } from 'bun';
 import type { Channel, CompanionStore } from '@agentlab/companion-store';
 import * as config from '../config.ts';
 import { AGENT_FILES, DM_LINES, FILES, ID, NAME, RECENT, RECENT_DM, TOKEN_FILES, log } from '../config.ts';
+import { CALL_STATUS, STATUS_DUE, type CallStatusState, type StatusDueState } from '../fsm.ts';
 import { guarded, later } from '../later.ts';
 import type { Json, Message, ThreadMessage } from '../shapes.ts';
 import { EMOJI } from '../text.ts';
@@ -134,7 +135,8 @@ export interface Entry {
   quoted?: string; // a call by a WhatsApp reply: the id of its own message replied to
   upload?: string; // its media type ('image', 'video', 'document')
   edited?: boolean;
-  status?: boolean; // a call's status message
+  call?: CallStatusState; // a call's status message, where it stands (fsm.CALL_STATUS)
+  status?: boolean; // ...as a log from before CALL_STATUS had it (read once into `call` on load)
   word?: string; // ...what it says now
   shown?: number; // ...when it last changed
   moved?: string; // ...the ts of the status message that took over once this one could no longer be edited
@@ -143,12 +145,20 @@ export interface Entry {
 interface Due {
   chat: string;
   thread: string;
-  done: boolean;
+  state: StatusDueState;
 }
 
-// A status message's last word: it is never edited again.
-function last(word: string | undefined): boolean {
-  return word === DONE || word === IN_T3;
+const END_WORD = { done: DONE, in_t3: IN_T3 } as const;
+
+// A call's status message, ended or not (one edited into the answer or moved on is a plain message now).
+function isStatus(e: Entry): boolean {
+  return e.call === 'working' || e.call === 'done' || e.call === 'in_t3';
+}
+
+// A log entry from before CALL_STATUS: its status flag and last word read as the state they meant.
+function callOf(e: Entry): CallStatusState | undefined {
+  if (e.status) return e.word === DONE ? 'done' : e.word === IN_T3 ? 'in_t3' : 'working';
+  return e.moved ? 'moved' : undefined;
 }
 
 type Results = Json;
@@ -423,6 +433,12 @@ export class WhatsappTransport implements Transport {
       if (!k.startsWith('wa:log:')) continue;
       const chat = k.slice(7);
       const list = (Array.isArray(entries) ? entries : []) as Entry[];
+      for (const e of list) {
+        if (e.status === undefined) continue;
+        const call = callOf(e);
+        delete e.status;
+        if (call) e.call = call;
+      }
       this.logs.set(chat, list);
       this.index.set(chat, new Map(list.map((e) => [e.id, e.ts])));
     }
@@ -1411,7 +1427,7 @@ export class WhatsappTransport implements Transport {
     let ts = [...this.due].find(([, d]) => d.chat === channel && d.thread === thread)?.[0] ?? '';
     if (!ts) {
       ts = this.mint();
-      this.due.set(ts, { chat: channel, thread, done: false });
+      this.due.set(ts, { chat: channel, thread, state: STATUS_DUE.first('due') });
       while (this.due.size > LOG_CHATS) this.due.delete(this.due.keys().next().value ?? '');
       this.schedule(STATUS_DELAY, (arg) => this.statusDue(arg), ts);
     }
@@ -1427,7 +1443,9 @@ export class WhatsappTransport implements Transport {
   // STATUS_DELAY after the owner's call: its status message, unless the answer came or the turn ended.
   async statusDue(ts: string): Promise<void> {
     const d = this.due.get(ts);
-    if (d && !d.done) await this.statusMessage(d.chat, d.thread);
+    if (d?.state !== 'due') return;
+    d.state = STATUS_DUE.to(d.state, 'sent');
+    await this.statusMessage(d.chat, d.thread);
   }
 
   // The call `ts` outside the self chat: the owner's (by the trigger or a quote), or the person's with access in their
@@ -1446,7 +1464,7 @@ export class WhatsappTransport implements Transport {
 
   // The status message of the call `thread` in this chat, if it has one.
   private statusOf(chat: string, thread: string | null): Entry | undefined {
-    return this.logs.get(chat)?.find((e) => e.status && e.thread === thread);
+    return this.logs.get(chat)?.find((e) => isStatus(e) && e.thread === thread);
   }
 
   // The ts of the call's status message, sent now if it has none yet (one per call).
@@ -1456,36 +1474,51 @@ export class WhatsappTransport implements Transport {
     const ts = await this.postBody(chat, thread, word);
     const e = ts ? this.entry(chat, ts) : undefined;
     if (e) {
-      Object.assign(e, { status: true, word, shown: now() });
+      Object.assign(e, { call: CALL_STATUS.first('working'), word, shown: now() });
       this.dirty.add(chat);
     }
     return ts;
   }
 
-  // Edit a status message to `word`: at most every STATUS_GAP s (its last word at once), and never once WhatsApp no
-  // longer allows the edit or it said its last word.
+  // Edit a working status message to `word`: at most every STATUS_GAP s, unless atOnce.
   private async setStatus(chat: string, e: Entry, word: string, atOnce = false): Promise<void> {
+    if (e.call !== 'working' || e.word === word || (!atOnce && now() - Number(e.shown) < STATUS_GAP)) return;
+    await this.editStatus(chat, e, word);
+  }
+
+  // A working status message's last word, at once; it is never edited again.
+  private async endStatus(chat: string, e: Entry, end: 'done' | 'in_t3'): Promise<void> {
+    if (e.call !== 'working') return;
+    if (await this.editStatus(chat, e, END_WORD[end])) e.call = CALL_STATUS.to(e.call, end);
+  }
+
+  // The status message says `word` (in WhatsApp too while it still allows the edit); false when WhatsApp refused it.
+  private async editStatus(chat: string, e: Entry, word: string): Promise<boolean> {
     const t = now();
-    if (e.word === word || last(e.word) || (!last(word) && !atOnce && t - Number(e.shown) < STATUS_GAP)) return;
     if (t - Number(e.at) < STATUS_EDITABLE) {
       const message = fmt.signature(NAME) + word;
-      if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return;
+      if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return false;
       e.text = message;
     }
     Object.assign(e, { word, shown: t });
     this.dirty.add(chat);
+    return true;
   }
 
-  // An answer to a call is on its way: a status message still due is never sent.
+  // An answer to a call is on its way, or its turn ended: a status message still due is never sent.
+  private statusOff(d: Due | undefined): void {
+    if (d && STATUS_DUE.can(d.state, 'off')) d.state = STATUS_DUE.to(d.state, 'off');
+  }
+
   private noStatusDue(chat: string, thread: string | null): void {
-    for (const d of this.due.values()) if (d.chat === chat && d.thread === thread) d.done = true;
+    for (const d of this.due.values()) if (d.chat === chat && d.thread === thread) this.statusOff(d);
   }
 
   // The answer to a call went out: its status message says DONE.
   private async statusDone(chat: string, thread: string | null): Promise<void> {
     if (!thread || this.selfChats().has(chat)) return;
     const e = this.statusOf(chat, thread);
-    if (e) await this.setStatus(chat, e, DONE);
+    if (e) await this.endStatus(chat, e, 'done');
   }
 
   // The call's status message edited into the answer, when the answer fits one message and WhatsApp still allows the
@@ -1493,9 +1526,9 @@ export class WhatsappTransport implements Transport {
   private async intoStatus(chat: string, thread: string | null, body: string): Promise<string | null> {
     const e = thread && !this.selfChats().has(chat) ? this.statusOf(chat, thread) : undefined;
     const message = fmt.signature(NAME) + body;
-    if (!e || last(e.word) || message.length > fmt.LIMIT || now() - Number(e.at) >= STATUS_EDITABLE) return null;
+    if (e?.call !== 'working' || message.length > fmt.LIMIT || now() - Number(e.at) >= STATUS_EDITABLE) return null;
     if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return null;
-    Object.assign(e, { text: message.slice(0, LOG_TEXT), status: false });
+    Object.assign(e, { text: message.slice(0, LOG_TEXT), call: CALL_STATUS.to(e.call, 'answer') });
     this.dirty.add(chat);
     this.changed(chat, thread ?? e.ts);
     return e.ts;
@@ -1507,7 +1540,7 @@ export class WhatsappTransport implements Transport {
     const d = this.due.get(ts);
     let e = d ? this.statusOf(channel, d.thread) : this.entry(channel, ts);
     for (let hops = 0; e?.moved && hops < 10; hops++) e = this.entry(channel, e.moved);
-    return e?.status ? e : undefined;
+    return e && isStatus(e) ? e : undefined;
   }
 
   // A call's status message saying what is happening in words that hold nothing private (a turn waiting out the
@@ -1519,7 +1552,7 @@ export class WhatsappTransport implements Transport {
       if (d) await this.statusMessage(channel, d.thread, word);
       return;
     }
-    if (e.word === word || last(e.word)) return;
+    if (e.call !== 'working' || e.word === word) return;
     if (now() - Number(e.at) < STATUS_EDITABLE) {
       await this.setStatus(channel, e, word, true);
       return;
@@ -1527,8 +1560,8 @@ export class WhatsappTransport implements Transport {
     const sent = await this.postBody(channel, e.thread || null, word);
     const fresh = sent ? this.entry(channel, sent) : undefined;
     if (!fresh) return;
-    Object.assign(fresh, { status: true, word, shown: now() });
-    Object.assign(e, { status: false, moved: fresh.ts });
+    Object.assign(fresh, { call: CALL_STATUS.first('working'), word, shown: now() });
+    Object.assign(e, { call: CALL_STATUS.to(e.call, 'moved'), moved: fresh.ts });
     this.dirty.add(channel);
   }
 
@@ -1545,10 +1578,10 @@ export class WhatsappTransport implements Transport {
   ): Promise<void> {
     const e = this.statusAt(channel, ts);
     const d = this.due.get(ts);
-    if (d && !waiting) d.done = true;
+    if (!waiting) this.statusOff(d);
     if (e) {
       const owners = this.callEntry(channel, e.thread)?.user === this.meta.owner;
-      if (!waiting) await this.setStatus(channel, e, inT3 && owners ? IN_T3 : DONE);
+      if (!waiting) await this.endStatus(channel, e, inT3 && owners ? 'in_t3' : 'done');
     } else if (!d) await this.update(channel, ts, text, { note });
   }
 

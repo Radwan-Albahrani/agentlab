@@ -1,7 +1,7 @@
 // Every lifecycle is an explicit machine: named states, listed moves, anything else refused (src/fsm.ts).
 import { fresh, ROUTE } from './harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
-import { ASK, CHANNEL, DRAFT, IllegalStateError, Machine, POLL } from '../src/fsm.ts';
+import { ASK, CALL_STATUS, CHANNEL, DRAFT, IllegalStateError, Machine, POLL, STATUS_DUE } from '../src/fsm.ts';
 import * as machine from '../src/machine.ts';
 import { newTask } from '../src/state.ts';
 
@@ -90,4 +90,17 @@ test('a channel starts from any state and never jumps to live unseen', () => {
   let s = CHANNEL.first('connecting');
   for (const to of ['pairing', 'live', 'down', 'connecting', 'live'] as const) s = CHANNEL.to(s, to);
   expect(s).toBe('live');
+});
+
+test("a WhatsApp call's status message ends once, and one due before it shows is sent or called off once", () => {
+  for (const end of ['done', 'in_t3', 'answer', 'moved'] as const) {
+    expect(CALL_STATUS.to('working', end)).toBe(end);
+    for (const again of ['working', 'done', 'in_t3', 'answer', 'moved'] as const) {
+      expect(() => CALL_STATUS.to(end, again)).toThrow(IllegalStateError);
+    }
+  }
+  expect(STATUS_DUE.to(STATUS_DUE.to('due', 'sent'), 'off')).toBe('off');
+  expect(STATUS_DUE.to('due', 'off')).toBe('off');
+  expect(() => STATUS_DUE.to('off', 'sent')).toThrow(IllegalStateError);
+  expect(STATUS_DUE.can('off', 'off')).toBe(false);
 });

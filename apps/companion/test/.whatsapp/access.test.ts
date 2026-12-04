@@ -242,7 +242,7 @@ test('their status says only how long while it works, and the case ticks and mir
   agent();
   await theirs('/leafy sort my invoices');
   const [, task] = onlyTask();
-  const [status] = (wa.logs.get(FRIEND) ?? []).filter((e) => e.status);
+  const [status] = (wa.logs.get(FRIEND) ?? []).filter((e) => e.call === 'working');
   if (!status) throw new Error('no status message');
   const step = 'Reading invoices.pdf; waiting for Sam to approve';
   for (const minutes of [2, 5, 9, 20]) {

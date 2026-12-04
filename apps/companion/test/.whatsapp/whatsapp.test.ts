@@ -662,7 +662,7 @@ for (const [where, label] of [
     await say('/leafy sort my invoices', { chat: where });
     const [, task] = onlyTask();
     await runDue(); // STATUS_DELAY passes without an answer
-    const [status] = (wa.logs.get(where) ?? []).filter((e) => e.status);
+    const [status] = (wa.logs.get(where) ?? []).filter((e) => e.call === 'working');
     if (!status) throw new Error('no status message');
     for (const minutes of [2, 5]) {
       status.at = status.shown = now() - minutes * 60;
@@ -710,7 +710,7 @@ test('a call held by the usage limit says so, and says it anew once WhatsApp no 
     ['edit', held(reset)],
   ]);
   // hours later the status can't be edited, and the limit moved: the watchdog says it in a new status message
-  const [status] = (wa.logs.get(FRIEND) ?? []).filter((e) => e.status);
+  const [status] = (wa.logs.get(FRIEND) ?? []).filter((e) => e.call === 'working');
   if (!status || !task.paused || !task.line) throw new Error('not held');
   status.at -= STATUS_EDITABLE + 60;
   task.line.since -= tasks.LINE_STALE + 60;
@@ -763,6 +763,42 @@ test('a slow call the owner took over in T3 ends its status saying so, and nothi
     ['edit', IN_T3],
   ]);
   expect(JSON.stringify(gowa.calls)).not.toContain('rename');
+  expect((wa.logs.get(GROUP) ?? []).filter((e) => e.call).map((e) => [e.call, e.word])).toEqual([['in_t3', IN_T3]]);
+});
+
+test('status messages logged before CALL_STATUS load as the state their flag and last word meant', () => {
+  const at = now();
+  const entry = (ts: string, more: Record<string, unknown>) => ({
+    ts,
+    id: ts,
+    thread: '1',
+    user: '',
+    name: '',
+    me: true,
+    text: '',
+    at,
+    ...more,
+  });
+  config.COMP.storePut({
+    [`wa:log:${GROUP}`]: [
+      entry('2', { status: true, word: 'Thinking…' }),
+      entry('3', { status: true, word: 'Done.' }),
+      entry('4', { status: true, word: IN_T3 }),
+      entry('5', { status: false, moved: '2' }),
+      entry('6', { status: false }),
+    ],
+  });
+  wa.reset();
+  wa.loaded = false;
+  wa.load();
+  const calls = (wa.logs.get(GROUP) ?? []).map((e) => [e.ts, e.call, 'status' in e]);
+  expect(calls).toEqual([
+    ['2', 'working', false],
+    ['3', 'done', false],
+    ['4', 'in_t3', false],
+    ['5', 'moved', false],
+    ['6', undefined, false],
+  ]);
 });
 
 test('a turn the owner took over in T3 sends nothing and the next call is answered', async () => {
