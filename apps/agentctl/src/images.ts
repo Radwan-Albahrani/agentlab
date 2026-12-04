@@ -87,7 +87,7 @@ export async function buildValkey(cfg: Cluster, plan: Plan): Promise<string> {
   await plan.do(`build ${image} from host/valkey/Dockerfile`, [
     'docker',
     'build',
-    '-q',
+    '--progress=plain', // a failure's log then ends with its cause, not only the step's command
     '-t',
     image,
     '--build-arg',
@@ -129,7 +129,7 @@ export async function build(cfg: Cluster, plan: Plan, names?: ImageName[], force
     await plan.do(`build ${image} from ${DOCKERFILES[name]}`, [
       'docker',
       'build',
-      '-q',
+      '--progress=plain',
       '-t',
       image,
       '-f',
