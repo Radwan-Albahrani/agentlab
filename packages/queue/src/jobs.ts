@@ -283,7 +283,10 @@ export function workerOf(
   );
   // a cancelled job leaves the failed list: the cancel's record shows it
   worker.on('failed', (job, error) => {
-    if (job && error instanceof CancelledError) job.remove().catch(() => undefined);
+    if (job && error instanceof CancelledError) {
+      audit(worker, job.id ?? '', SYSTEM, 'Cancelled', 'its worker stopped it').catch(() => undefined);
+      job.remove().catch(() => undefined);
+    }
     if (job?.repeatJobKey) scheduleRan(worker, job.repeatJobKey, false, error.message).catch(() => undefined);
   });
   worker.on('completed', (job) => {

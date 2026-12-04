@@ -191,7 +191,7 @@ const DONE: Record<JobAction, string> = {
 };
 
 const DID: Record<JobAction, string> = {
-  cancel: 'cancelled',
+  cancel: 'cancelled or stopping', // a running one is cancelled once its worker stopped it
   pause: 'paused',
   resume: 'resumed',
   'run-now': 'started',
@@ -219,7 +219,12 @@ export async function jobAct(v: View, body: Record<string, unknown>): Promise<st
   const action = actionOf(body['action']);
   if (!(await controls(v, s, ref))) throw new Refusal('Only its owner can do that.');
   await through(s, () => s.api().act({ ...ref, action, by: by(v) }));
-  return DONE[action];
+  if (action !== 'cancel') return DONE[action];
+  // a running job is cancelled once its worker stopped it: said as its stack shows it now
+  const after = await through(s, () => s.api().get(ref)).catch(() => undefined);
+  return after?.job.state === 'cancelling'
+    ? 'Cancel sent: it shows Cancelling until its worker stops it.'
+    : DONE.cancel;
 }
 
 export async function jobBulk(v: View, body: Record<string, unknown>): Promise<string> {

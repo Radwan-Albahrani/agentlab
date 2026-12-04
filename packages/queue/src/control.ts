@@ -185,11 +185,12 @@ export async function cancelJob(
   if (state === 'completed' || state === 'failed') throw new Refused('It already ended.');
   await recordCancelled(queue, id, { by, at, view: await view(job), data: job.data as unknown }); // first: a scan between sees it
   await unpause(queue, id);
-  await audit(queue, id, by, 'Cancelled');
   if (state === 'active') {
+    await audit(queue, id, by, 'Cancel asked'); // its worker records when it stopped it
     stopRunning(queue.name, id, by);
     return;
   }
+  await audit(queue, id, by, 'Cancelled');
   try {
     await job.remove();
   } catch {

@@ -1255,7 +1255,16 @@ export interface JobView {
   audit?: JobAudit[]; // newest last
 }
 
-export type JobState = 'waiting' | 'paused' | 'delayed' | 'active' | 'retrying' | 'failed' | 'cancelled' | 'completed';
+export type JobState =
+  | 'waiting'
+  | 'paused'
+  | 'delayed'
+  | 'active'
+  | 'cancelling' // cancelled while it ran: its worker has not stopped it yet
+  | 'retrying'
+  | 'failed'
+  | 'cancelled'
+  | 'completed';
 export type JobAction = 'cancel' | 'pause' | 'resume' | 'run-now' | 'retry' | 'dismiss';
 
 /** What was done to a job, a queue or a schedule, by whom ('agentlab' for itself). */

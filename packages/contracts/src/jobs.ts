@@ -4,12 +4,14 @@ import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
 // retrying: waiting for its next try after a failed one; failed: out of tries (or not worth one), with its reason;
-// paused: held by a person until they resume it; cancelled: stopped by a person, never run again
+// paused: held by a person until they resume it; cancelling: a person cancelled it while it ran, and its worker has not
+// stopped it yet; cancelled: stopped by a person (it left its worker, or never ran), never run again
 export const JOB_STATES = [
   'waiting',
   'paused',
   'delayed',
   'active',
+  'cancelling',
   'retrying',
   'failed',
   'cancelled',

@@ -127,6 +127,15 @@ describe('the Jobs page', () => {
       SARA,
     );
     expect(said(cancel)).toBe('Cancelled.');
+    // a running one is not said cancelled before its worker stopped it
+    const running = await post(
+      t,
+      '/api/jobs/act',
+      { source: 'agent:admin', queue: 'agent', id: 'a1', action: 'cancel' },
+      ADMIN,
+    );
+    expect(said(running)).toBe('Cancel sent: it shows Cancelling until its worker stops it.');
+    t.up.jobActs.pop();
     expect(t.up.jobActs).toEqual([
       { stack: 'sara', call: 'act', input: { queue: 'agent', id: 's2', action: 'cancel', by: 'sara@example.com' } },
     ]);
@@ -155,7 +164,7 @@ describe('the Jobs page', () => {
       },
       ADMIN,
     );
-    expect(said(bulk)).toBe('2 jobs cancelled; 1 job not: only its owner can do that.');
+    expect(said(bulk)).toBe('2 jobs cancelled or stopping; 1 job not: only its owner can do that.');
     expect(t.up.jobActs.map((a) => a.stack).toSorted()).toEqual(['admin', 'host']);
   });
 

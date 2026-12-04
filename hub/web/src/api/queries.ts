@@ -195,7 +195,8 @@ export const useStorage = () => useQuery({ queryKey: ['storage'], queryFn: api.s
 /** Quick while a cleanup job waits or runs, so its state drives the page; slow otherwise. */
 export const useCleanup = () =>
   useQuery({ queryKey: ['cleanup'], queryFn: api.cleanup, refetchInterval: (q) => (q.state.data?.running ? 2000 : 30_000) });
-const running = (d: T.JobsPage | undefined) => !!d?.jobs.some((j) => j.state === 'active');
+const going = (s: T.JobState) => s === 'active' || s === 'cancelling'; // a cancelling one shows cancelled soon
+const running = (d: T.JobsPage | undefined) => !!d?.jobs.some((j) => going(j.state));
 export const useJobs = () =>
   useQuery({ queryKey: ['jobs'], queryFn: api.jobs, refetchInterval: (q) => (running(q.state.data) ? 3000 : 15_000) });
 export const useJob = (ref: { source: string; queue: string; id: string } | null) =>
@@ -203,7 +204,7 @@ export const useJob = (ref: { source: string; queue: string; id: string } | null
     queryKey: ['job', ref?.source, ref?.queue, ref?.id],
     queryFn: () => api.job(ref?.source ?? '', ref?.queue ?? '', ref?.id ?? ''),
     enabled: ref !== null,
-    refetchInterval: (q) => (q.state.data?.job.state === 'active' ? 2000 : 15_000),
+    refetchInterval: (q) => (q.state.data && going(q.state.data.job.state) ? 2000 : 15_000),
   });
 const working = (m: T.Manage | undefined) => !!m?.jobs.some((j) => j.state === 'queued' || j.state === 'running');
 export const useManage = () =>

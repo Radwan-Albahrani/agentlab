@@ -121,6 +121,9 @@ test('numbers are the last listing in that chat; each control goes to the stack 
   expect(await say('run 3')).toBe('Running now: Plan card 14.');
   expect(await say('pause 1')).toBe('Not Answer the tag on card 12: It is running: cancel it instead.');
   expect(await say('jobs resume 9')).toBe('No job 9 in the last list: say jobs to see it again.');
+  // a running job is not said cancelled before its worker stopped it
+  expect(await say('cancel 1')).toBe('Cancelling: Answer the tag on card 12 (its worker is stopping it).');
+  expect(acts.pop()?.action).toBe('cancel');
   expect(acts).toEqual([
     { label: 'companion', queue: 'reviews', id: 'r5', action: 'cancel', by: 'the owner in Slack' },
     { label: 'agent', queue: 'agent', id: 'p3', action: 'retry', by: 'the owner in Slack' },
@@ -145,7 +148,9 @@ test('cancel all asks first and cancels on yes; a yes with nothing asked is a me
     'Cancel these 3 jobs: Answer the tag on card 12; Review acme/app#7; Plan card 14? Say yes to cancel.',
   );
   expect(acts).toEqual([]);
-  expect(await say('yes')).toBe('Cancelled 3 jobs.');
+  expect(await say('yes')).toBe(
+    'Cancelled 2 jobs.\nCancelling: Answer the tag on card 12 (its worker is stopping it).',
+  );
   expect(acts.map((a) => a.id)).toEqual(['m1', 'r5', 'p2']);
   await say('yes');
   expect(started).toHaveLength(1);

@@ -57,6 +57,7 @@ const BULL: Record<JobState, JobType[]> = {
   delayed: ['delayed'],
   retrying: ['delayed'],
   active: ['active'],
+  cancelling: ['active'],
   failed: ['failed'],
   cancelled: ['failed'],
   completed: ['completed'],

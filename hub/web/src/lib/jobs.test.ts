@@ -64,6 +64,10 @@ describe('jobs', () => {
     expect(stateWords(job('b', 'failed', { failedReason: 'T3 said no\nstack' }), NOW)).toBe('T3 said no');
     expect(stateWords(job('c', 'paused', { why: 'paused by sara@example.com' }), NOW)).toBe('Paused by sara@example.com');
     expect(stateWords(job('d', 'retrying', { attempt: 2, nextTryAt: null }), NOW)).toBe('Try 3 of 8');
+    // cancelled while it ran: never said cancelled before its worker stopped it
+    const stopping = job('e', 'cancelling', { why: 'cancelled by sara@example.com' });
+    expect(stateWords(stopping, NOW)).toBe('Cancelling: cancelled by sara@example.com · its worker is stopping it');
+    expect(actionsFor(stopping)).toEqual([]);
   });
 
   it('says when a job was queued apart from when it starts, started or ended, as clock times', () => {

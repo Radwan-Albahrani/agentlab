@@ -21,6 +21,7 @@ export const DONE_SHOWN = 20; // the most recent finished jobs the page keeps
 export function groupOf(j: JobView): JobGroup {
   switch (j.state) {
     case 'active':
+    case 'cancelling':
       return 'running';
     case 'waiting':
     case 'paused':
@@ -53,6 +54,7 @@ export function actionsFor(j: HubJob): JobAction[] {
       return ['run-now', 'cancel'];
     case 'failed':
       return ['retry', 'dismiss'];
+    case 'cancelling':
     case 'completed':
     case 'cancelled':
       return [];
@@ -83,6 +85,8 @@ export function stateWords(j: JobView, now = Date.now()): string {
     case 'active':
       // when it started is in its timeline
       return 'Running';
+    case 'cancelling':
+      return `Cancelling: ${j.why ?? 'cancelled'} · its worker is stopping it`;
     case 'waiting':
       return 'Waiting its turn';
     case 'paused':
@@ -120,6 +124,7 @@ export function timeline(j: JobView, now = Date.now()): string {
     case 'retrying':
       return j.nextTryAt ? `${queued} · next try ${t(j.nextTryAt)}` : queued;
     case 'active':
+    case 'cancelling':
       return j.startedAt ? `${queued} · started ${t(j.startedAt)}` : queued;
     case 'failed':
     case 'cancelled':

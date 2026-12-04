@@ -67,16 +67,20 @@ export async function viewOf(
     paused: await pausedJob(queue, id),
   };
   let state = stateOf(bull, job.attemptsMade);
-  if (cancelled) state = 'cancelled';
+  // a cancelled job its worker still runs is cancelling: cancelled only once BullMQ shows it left the worker
+  if (cancelled) state = bull === 'active' ? 'cancelling' : 'cancelled';
   else if (paused && (state === 'waiting' || state === 'delayed' || state === 'retrying')) state = 'paused';
   const audit = withAudit || state === 'delayed' || state === 'retrying' ? await auditOf(queue, id) : [];
   const last = audit.at(-1); // a wait is said while nothing else happened to the job since
   const why =
     state === 'paused'
       ? `paused by ${paused?.by ?? 'a person'}`
-      : state === 'delayed' && last?.what === 'Waiting'
-        ? (last.why ?? null)
-        : null;
+      : state === 'cancelling'
+        ? `cancelled by ${cancelled?.by ?? 'a person'}`
+        : state === 'delayed' && last?.what === 'Waiting'
+          ? (last.why ?? null)
+          : null;
+  const over = state === 'cancelled' ? cancelled : undefined;
   return {
     queue: queue.name,
     id,
@@ -88,11 +92,11 @@ export async function viewOf(
     attempt: job.attemptsMade,
     attempts: job.opts.attempts ?? 1,
     nextTryAt: state === 'delayed' || state === 'retrying' ? await nextTry(queue, id) : null,
-    failedReason: cancelled ? `Cancelled by ${cancelled.by}` : reasonText(job.failedReason),
+    failedReason: over ? `Cancelled by ${over.by}` : cancelled ? null : reasonText(job.failedReason),
     progress: progressOf(job.progress),
     createdAt: job.timestamp,
     startedAt: job.processedOn ?? null,
-    finishedAt: cancelled ? cancelled.at : (job.finishedOn ?? null),
+    finishedAt: over ? over.at : cancelled ? null : (job.finishedOn ?? null),
     why,
     ...(withAudit ? { audit } : {}),
   };
@@ -119,8 +123,9 @@ const BULL: Record<JobState, JobType[]> = {
   delayed: ['delayed'],
   retrying: ['delayed'],
   active: ['active'],
+  cancelling: ['active'],
   failed: ['failed'],
-  cancelled: ['failed', 'active'],
+  cancelled: ['failed'],
   completed: ['completed'],
 };
 const ALL: JobType[] = ['waiting', 'prioritized', 'waiting-children', 'delayed', 'active', 'failed', 'completed'];

@@ -93,7 +93,7 @@ const TONE: Record<JobGroup, Tone> = {
 };
 
 // a state that looks unlike the rest of its group
-const ICON_OF: Partial<Record<HubJob['state'], string>> = { paused: 'pause', cancelled: 'x' };
+const ICON_OF: Partial<Record<HubJob['state'], string>> = { paused: 'pause', cancelling: 'x', cancelled: 'x' };
 
 const GROUP_SUB: Partial<Record<JobGroup, string>> = {
   waiting: 'Next in line, or held until someone resumes them.',
@@ -116,8 +116,8 @@ function cancelAsk(jobs: HubJob[]) {
   const stops = !running
     ? ''
     : jobs.length === 1
-      ? 'It stops now, and its chat or process is interrupted. '
-      : 'A running one stops now, and its chat or process is interrupted. ';
+      ? 'It is told to stop, with its chat or process, and shows Cancelling until it has. '
+      : 'A running one is told to stop, with its chat or process, and shows Cancelling until it has. ';
   return {
     text: `Cancel ${what}? ${stops}A cancelled job is never run again.`,
     action: jobs.length === 1 ? 'Cancel job' : `Cancel ${jobs.length}`,

@@ -46,7 +46,15 @@ const DID: Record<Verb, string> = {
   retry: 'Retrying',
   run: 'Running now',
 };
-const SHOWN: readonly JobView['state'][] = ['active', 'waiting', 'delayed', 'retrying', 'paused', 'failed'];
+const SHOWN: readonly JobView['state'][] = [
+  'active',
+  'cancelling',
+  'waiting',
+  'delayed',
+  'retrying',
+  'paused',
+  'failed',
+];
 const CANCELLABLE: readonly JobView['state'][] = ['active', 'waiting', 'delayed', 'retrying', 'paused'];
 const MAX_LINES = 20;
 const CONFIRM_MS = 5 * 60_000;
@@ -170,6 +178,8 @@ function stateWords(j: JobView): string {
       return `retrying${until(j.nextTryAt)}`;
     case 'completed':
       return 'done';
+    case 'cancelling':
+      return `cancelling: ${j.why ?? 'cancelled'}, its worker is stopping it`;
     case 'cancelled':
       return 'cancelled';
   }
@@ -194,13 +204,14 @@ function why(error: unknown): string {
 
 async function actOn(picked: Listed[], verb: Verb, by: string): Promise<string> {
   const done: string[] = [];
+  const stopping: string[] = []; // running ones: cancelled once their worker stopped them, which the job list shows
   const not: string[] = [];
   for (const { source, job } of picked) {
     const s = sources()[source];
     try {
       if (!s) throw new Error('gone');
       await s.api().act({ queue: job.queue, id: job.id, action: VERBS[verb], by });
-      done.push(title(job));
+      (verb === 'cancel' && job.state === 'active' ? stopping : done).push(title(job));
     } catch (error) {
       not.push(`${title(job)}: ${why(error)}`);
     }
@@ -208,6 +219,8 @@ async function actOn(picked: Listed[], verb: Verb, by: string): Promise<string> 
   const lines: string[] = [];
   if (done.length === 1) lines.push(`${DID[verb]}: ${done[0]}.`);
   else if (done.length) lines.push(`${DID[verb]} ${done.length} jobs.`);
+  if (stopping.length === 1) lines.push(`Cancelling: ${stopping[0]} (its worker is stopping it).`);
+  else if (stopping.length) lines.push(`Cancelling ${stopping.length} running jobs (their workers are stopping them).`);
   for (const n of not) lines.push(`Not ${n}`);
   return lines.join('\n');
 }

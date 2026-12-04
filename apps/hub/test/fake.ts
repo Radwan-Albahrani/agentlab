@@ -497,6 +497,7 @@ export class Upstream {
     serve(app, jobs.act, (input) => {
       const j = known(input.id);
       if (input.action === 'retry' && j.state !== 'failed') throw refuse(409, 'Only a failed job can be retried.');
+      if (input.action === 'cancel') j.state = j.state === 'active' ? 'cancelling' : 'cancelled'; // as the queue shows it
       this.jobActs.push({ stack, call: 'act', input });
       return Promise.resolve({ ok: true as const });
     });

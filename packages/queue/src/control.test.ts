@@ -102,11 +102,16 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
         name,
         [
           handle(work, async (_d, _job, cancelled) => {
-            cancelled.addEventListener('abort', () => {
-              aborted = true;
-              interrupted.push('thread-7'); // as a review stops its T3 chat
+            await new Promise<void>((resolve) => {
+              cancelled.addEventListener('abort', () => {
+                aborted = true;
+                // as a review stops its T3 chat, which takes a moment
+                setTimeout(() => {
+                  interrupted.push('thread-7');
+                  resolve();
+                }, 300);
+              });
             });
-            for (;;) await idle(100);
           }),
         ],
         connection(socket),
@@ -118,6 +123,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
       (s) => s === 'active',
     );
     await cancelJob(queue, 'a-1', 'owner@x.io', view(queue));
+    expect(await stateIn(queue, 'a-1')).toBe('cancelling'); // its worker has not stopped it yet
     expect(
       await until(
         () => stateIn(queue, 'a-1'),
@@ -126,6 +132,12 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
     ).toBe('cancelled');
     expect(aborted).toBe(true);
     expect(interrupted).toEqual(['thread-7']);
+    expect(
+      await until(
+        async () => (await auditOf(queue, 'a-1')).map((e) => e.what),
+        (w) => w.length === 2,
+      ),
+    ).toEqual(['Cancel asked', 'Cancelled']);
     await until(
       async () => (await queue.getJob('a-1')) === undefined,
       (gone) => gone,
@@ -163,7 +175,12 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
           (a) => a,
         ),
       ).toBe(true);
-      expect(await stateIn(queue, job.id ?? '')).toBe('cancelled');
+      expect(
+        await until(
+          () => stateIn(queue, job.id ?? ''),
+          (s) => s === 'cancelled',
+        ),
+      ).toBe('cancelled');
     } finally {
       onStopRunning(before);
     }
