@@ -22,12 +22,14 @@ import { idle, waitOutUsageLimit } from '@agentlab/queue';
 import type { toAgent } from '@agentlab/contracts/docket-link';
 import {
   begin,
+  haltOf,
   move,
   repoFolder,
   restore,
   save,
   stageOf,
   type Ask,
+  type Halt,
   type PipelineEvent,
   type PipelineSnapshot,
   type SavedRun,
@@ -47,6 +49,7 @@ type StepInput = z.input<typeof pipelineStep.schema>;
 const RISKY = /migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission/i;
 const PR = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 const STOPPED: readonly Stage[] = ['stopped', 'failed', 'merged'];
+export const HALT_RETRY_MS = 15_000; // a stopped run's chat that could not be stopped is tried again after this, doubling
 
 export interface Facts {
   project: string; // the workspace folder of the board's repository, or the one the agent picked
@@ -65,6 +68,7 @@ export interface Facts {
   review: { summary: string; findings: { title: string; path: string; line: string; body: string }[]; url: string };
   ci: '' | 'passing' | 'failing' | 'running';
   note: string;
+  ended: string; // what stopped or failed it, as its card says while its chats halt
   seq: number; // how many steps it has queued, for their job ids
 }
 
@@ -85,6 +89,7 @@ export function freshFacts(): Facts {
     review: { summary: '', findings: [], url: '' },
     ci: '',
     note: '',
+    ended: '',
     seq: 0,
   };
 }
@@ -94,6 +99,7 @@ export interface Report {
   pr?: { repo: string; number: number; url: string };
   ask?: { kind: Ask; text: string };
   picked?: string;
+  halt?: { state: Halt; why: string };
 }
 
 export interface PipelineDeps {
@@ -175,7 +181,9 @@ async function advance(
   store(d, runId, run);
   const stage = stageOf(run.snapshot);
   const pr = run.facts.pr ?? undefined;
-  await d.report(runId, stage, { ...(pr ? { pr } : {}), ...report });
+  const state = haltOf(run.snapshot);
+  const halt = state ? { halt: { state, why: run.snapshot.context.haltWhy } } : {};
+  await d.report(runId, stage, { ...(pr ? { pr } : {}), ...halt, ...report });
   return stage;
 }
 
@@ -194,14 +202,20 @@ async function enqueue(
   await d.enqueue(`${runId}-${run.facts.seq}-${step}`, { runId, step, attempt, ...card, ...extra }, delayMs);
 }
 
-// The run fails, and a chat of it still going is stopped.
+// The run fails, and its chats halt.
 async function fail(d: PipelineDeps, runId: string, note: string): Promise<void> {
   const run = load(d, runId);
   if (!run || !run.snapshot.can({ type: 'fail' })) return;
-  await advance(d, runId, { type: 'fail' }, { detail: note.slice(0, 2000) }, (f) => {
-    f.note = note.slice(0, 300);
+  await over(d, runId, { type: 'fail' }, note, note.slice(0, 300));
+}
+
+// The run stops or fails (`ended` says why, as its card does), and a `stop` step halts its chats.
+async function over(d: PipelineDeps, runId: string, event: PipelineEvent, ended: string, note?: string) {
+  await advance(d, runId, event, { detail: ended.slice(0, 2000) }, (f) => {
+    f.ended = ended.slice(0, 2000);
+    if (note !== undefined) f.note = note;
   });
-  await stopChats(d, runId, run.facts, note.slice(0, 1000));
+  await enqueue(d, runId, 'stop');
 }
 
 // --- the hand-over files ---------------------------------------------------------------------------------------------
@@ -487,9 +501,10 @@ export async function runStep(d: PipelineDeps, roles: Roles, step: Step, checkpo
       return merge(d, step);
     case 'follow-merge':
       return followMerge(d, step);
-    case 'answer':
     case 'stop':
-      return undefined; // done by decide and stopRun themselves
+      return halt(d, step);
+    case 'answer':
+      return undefined; // done by decide itself
   }
 }
 
@@ -878,20 +893,11 @@ export async function startRun(d: PipelineDeps, dispatch: Dispatch): Promise<voi
   await enqueue(d, dispatch.runId, 'plan');
 }
 
-// Its chats stop; a run already over (or merging) stays as it is. A chat that can't be stopped fails the call, which
-// the service tries again: stopping a stopped run again stops a chat still going.
+// The run stops and its chats halt in a `stop` step; a run already over (or merging) stays as it is.
 export async function stopRun(d: PipelineDeps, runId: string, by: string): Promise<void> {
   const run = load(d, runId);
-  if (!run) return;
-  const detail = `stopped by ${by}`;
-  const stage = stageOf(run.snapshot);
-  const again = stage === 'stopped';
-  if (!STOPPED.includes(stage) && run.snapshot.can({ type: 'stop' }))
-    await advance(d, runId, { type: 'stop' }, { detail });
-  else if (!again) return;
-  const why = await stopChats(d, runId, run.facts, detail);
-  if (why) throw new Error(`its T3 chat could not be stopped: ${why}`);
-  if (again) await d.report(runId, 'stopped', { detail }); // no longer "could not be stopped"
+  if (!run || !run.snapshot.can({ type: 'stop' })) return;
+  await over(d, runId, { type: 'stop' }, `stopped by ${by}`);
 }
 
 export type Decision = z.output<typeof toAgent.decide.input>;
@@ -927,16 +933,13 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
       await enqueue(d, decision.runId, 'plan', { thread: run.facts.thread });
       return;
     }
-    const next = await advance(
-      d,
-      decision.runId,
-      { type: 'plan_answer', yes: decision.yes, change: false },
-      {
-        detail: decision.yes ? 'plan approved' : 'plan declined',
-      },
-    );
-    if (next === 'working') await enqueue(d, decision.runId, 'work');
-    else await stopChats(d, decision.runId, run.facts, 'plan declined');
+    const event: PipelineEvent = { type: 'plan_answer', yes: decision.yes, change: false };
+    if (!decision.yes) {
+      await over(d, decision.runId, event, 'plan declined');
+      return;
+    }
+    if ((await advance(d, decision.runId, event, { detail: 'plan approved' })) === 'working')
+      await enqueue(d, decision.runId, 'work');
     return;
   }
   if (decision.ask === 'merge') {
@@ -970,23 +973,26 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
   if (step) await enqueue(d, decision.runId, step, { thread: run.facts.thread });
 }
 
-// The run's chats still going stop. One that can't be stopped shows on the card (the run's detail goes on with it),
-// so the run never reads as over while its chat works on; why, or '' when they all stopped.
-async function stopChats(d: PipelineDeps, runId: string, facts: Facts, detail: string): Promise<string> {
+// The `stop` step of a stopped or failed run: its chats still going stop, and the machine hears whether they did. A
+// try that could not is tried again by a later step, after HALT_RETRY_MS, doubling, until the machine says stuck.
+async function halt(d: PipelineDeps, step: Step): Promise<void> {
+  const run = load(d, step.runId);
+  if (!run || haltOf(run.snapshot) !== 'halting') return;
   const failed: string[] = [];
-  for (const thread of [facts.thread, facts.reviewThread]) {
+  for (const thread of [run.facts.thread, run.facts.reviewThread]) {
     try {
       if (thread && (await d.chats.running(thread))) await d.chats.stop(thread);
     } catch (error) {
       failed.push(error instanceof Error ? error.message : String(error));
     }
   }
-  if (!failed.length) return '';
-  const why = failed.join('; ').slice(0, 300);
-  const run = load(d, runId);
-  const said = `${detail}, but its T3 chat could not be stopped (${why}): it may still work; stop it in T3.`;
-  if (run) await d.report(runId, stageOf(run.snapshot), { detail: said.slice(0, 2000) });
-  return why;
+  const event: PipelineEvent = failed.length
+    ? { type: 'chats_unstopped', why: failed.join('; ') }
+    : { type: 'chats_stopped' };
+  await advance(d, step.runId, event, { detail: run.facts.ended });
+  const after = load(d, step.runId);
+  if (after && haltOf(after.snapshot) === 'halting')
+    await enqueue(d, step.runId, 'stop', {}, HALT_RETRY_MS * 2 ** (after.snapshot.context.halts - 1));
 }
 
 // The owner's plain comment on the issue reaches the run's work chat, like a message in it, while a chat of the run

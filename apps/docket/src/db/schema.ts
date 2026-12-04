@@ -5,6 +5,7 @@ import type {
   BoardKind,
   BoardRole,
   EstimateScale,
+  Halt,
   Stage,
   StatusRole,
   StatusType,
@@ -95,6 +96,13 @@ export interface RunPr {
 export interface RunAsk {
   kind: Ask;
   text: string;
+  at: number;
+}
+
+// a stopped or failed run's chats as its agent last reported them (at: that report's time)
+export interface RunHalt {
+  state: Halt;
+  why: string;
   at: number;
 }
 
@@ -391,6 +399,7 @@ export const runs = sqliteTable(
     picked: text().notNull().default(''), // why the agent picked the repository ('' : the board or project named it)
     pr: text({ mode: 'json' }).$type<RunPr>(),
     ask: text({ mode: 'json' }).$type<RunAsk>(),
+    halt: text({ mode: 'json' }).$type<RunHalt>(),
     mergeAt: integer().notNull().default(0), // a merge's yes: when its Undo ends (0 : none pending)
     by: text().notNull(), // who started it
     started: integer().notNull(),

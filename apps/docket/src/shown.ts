@@ -160,6 +160,7 @@ export function card(
     links: links.length,
     creator: issue.creator,
     stage: run?.stage ?? null,
+    halt: run?.halt ? { state: run.halt.state, why: run.halt.why } : null,
     ask,
     pr: run?.pr ?? (prLink?.pr ? { repo: prLink.pr.repo, number: prLink.pr.number, url: prLink.url } : null),
     note,

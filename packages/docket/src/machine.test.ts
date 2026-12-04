@@ -3,13 +3,17 @@ import { createActor } from 'xstate';
 import {
   agreesWithStages,
   askOf,
+  haltOf,
+  move,
   moves,
   pipeline,
+  restore,
+  save,
   stageOf,
   type PipelineEvent,
   type PipelineSettings,
 } from './machine.ts';
-import { STAGES } from './model.ts';
+import { HALT_TRIES, STAGES } from './model.ts';
 
 const SETTINGS: PipelineSettings = { plans: 'risky', merge: 'ask', rounds: 3 };
 
@@ -17,6 +21,11 @@ function run(events: PipelineEvent[], settings: Partial<PipelineSettings> = {}) 
   const actor = createActor(pipeline, { input: { settings: { ...SETTINGS, ...settings } } }).start();
   for (const e of events) actor.send(e);
   return actor.getSnapshot();
+}
+
+// n tries at stopping a run's chats that T3 refused, the nth saying `no n`
+function unstopped(n: number): PipelineEvent[] {
+  return Array.from({ length: n }, (_, i) => ({ type: 'chats_unstopped', why: `no ${i + 1}` }));
 }
 
 describe('the pipeline machine', () => {
@@ -126,5 +135,65 @@ describe('the pipeline machine', () => {
     expect(stageOf(again)).toBe('queued');
     expect(again.context.attempt).toBe(2);
     expect(stageOf(run([{ type: 'fail' }, { type: 'requeue' }]))).toBe('queued');
+  });
+
+  test('a stopped, failed or declined run halts its chats: halting, then halted', () => {
+    const stop = run([{ type: 'begin' }, { type: 'stop' }]);
+    expect(haltOf(stop)).toBe('halting');
+    expect(haltOf(run([{ type: 'begin' }, { type: 'stop' }, { type: 'chats_stopped' }]))).toBe('halted');
+    const failed = run([{ type: 'begin' }, { type: 'fail' }, { type: 'chats_stopped' }]);
+    expect([stageOf(failed), haltOf(failed)]).toEqual(['failed', 'halted']);
+    const declined = run([
+      { type: 'begin' },
+      { type: 'planned', risky: true },
+      { type: 'plan_answer', yes: false, change: false },
+    ]);
+    expect([stageOf(declined), haltOf(declined)]).toEqual(['stopped', 'halting']);
+    expect(haltOf(run([{ type: 'begin' }]))).toBeNull();
+  });
+
+  test('a chat that cannot be stopped is tried HALT_TRIES times, then the run is stuck with why', () => {
+    const once = run([{ type: 'begin' }, { type: 'stop' }, ...unstopped(1)]);
+    expect([haltOf(once), once.context.halts, once.context.haltWhy]).toEqual(['halting', 1, 'no 1']);
+    const later = move(once, { type: 'chats_stopped' });
+    expect([haltOf(later), later.context.haltWhy]).toEqual(['halted', '']);
+    const stuck = run([{ type: 'begin' }, { type: 'fail' }, ...unstopped(HALT_TRIES)]);
+    expect([stageOf(stuck), haltOf(stuck), stuck.context.halts, stuck.context.haltWhy]).toEqual([
+      'failed',
+      'stuck',
+      HALT_TRIES,
+      `no ${HALT_TRIES}`,
+    ]);
+    expect(stuck.can({ type: 'chats_unstopped', why: 'again' })).toBe(false);
+    expect(stuck.can({ type: 'chats_stopped' })).toBe(false);
+    expect(() => move(stuck, { type: 'chats_stopped' })).toThrow('a run in failed cannot take chats_stopped');
+    const halted = run([{ type: 'begin' }, { type: 'stop' }, { type: 'chats_stopped' }]);
+    expect(halted.can({ type: 'chats_unstopped', why: 'x' })).toBe(false);
+    expect(halted.can({ type: 'stop' })).toBe(false);
+    expect(run([{ type: 'begin' }]).can({ type: 'chats_stopped' })).toBe(false);
+  });
+
+  test('a stuck run can be queued again, its halt counted afresh', () => {
+    const again = run([{ type: 'stop' }, ...unstopped(HALT_TRIES), { type: 'requeue' }]);
+    expect([stageOf(again), again.context.halts, again.context.haltWhy, again.context.attempt]).toEqual([
+      'queued',
+      0,
+      '',
+      2,
+    ]);
+  });
+
+  test('a saved run comes back as it was; a stopped or failed one saved before halts comes back halted', () => {
+    const saved = save(run([{ type: 'begin' }, { type: 'stop' }, ...unstopped(HALT_TRIES)]));
+    expect(saved).toMatchObject({ stage: 'stopped', halt: 'stuck' });
+    expect(haltOf(restore(saved))).toBe('stuck');
+    expect(save(run([{ type: 'begin' }])).halt).toBeUndefined();
+    const { halts: _h, haltWhy: _w, ...before } = run([{ type: 'begin' }]).context;
+    for (const stage of ['stopped', 'failed'] as const) {
+      const old = restore({ stage, context: before });
+      expect([stageOf(old), haltOf(old), old.context.halts]).toEqual([stage, 'halted', 0]);
+      expect(stageOf(move(old, { type: 'requeue' }))).toBe('queued');
+    }
+    expect(stageOf(restore({ stage: 'working', context: before }))).toBe('working');
   });
 });

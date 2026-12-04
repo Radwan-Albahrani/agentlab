@@ -94,6 +94,22 @@ export function canMove(from: Stage, to: Stage): boolean {
   return (STAGES[from] as readonly string[]).includes(to);
 }
 
+// A stopped or failed run is over for Docket, but its T3 chats may still be going: halting while the agent stops them
+// (a few capped tries), halted once they all stopped, stuck when they could not be (its owner stops them in T3).
+export const HALTS = {
+  halting: ['halted', 'stuck'],
+  halted: [],
+  stuck: [],
+} as const satisfies Record<string, readonly string[]>;
+export type Halt = keyof typeof HALTS;
+export const Halt = z.enum(Object.keys(HALTS) as [Halt, ...Halt[]]);
+export const HALT_TRIES = 3; // tries at stopping a run's chats before it is stuck
+
+// Whether a run's halt may go from `from` (null: none known yet) to `to`; the same one again is a report sent again.
+export function canHalt(from: Halt | null, to: Halt): boolean {
+  return from === null || from === to || (HALTS[from] as readonly string[]).includes(to);
+}
+
 // A run in one of these is still going (a stopped, failed or merged one is over).
 export const RUNNING: readonly Stage[] = [
   'queued',

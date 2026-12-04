@@ -1037,6 +1037,8 @@ export type DocketStage =
   | 'stopped'
   | 'failed';
 export type DocketWaits = '' | 'you' | 'someone' | 'stuck';
+/** A stopped or failed run's T3 chats: being stopped, all stopped, or stuck (they could not be: stop them in T3). */
+export type DocketHalt = 'halting' | 'halted' | 'stuck';
 export type DocketEstimates = 'off' | 'linear' | 'fibonacci' | 'exponential' | 'tshirt';
 
 /** Who did something, or whom an issue is for: a person, or a person's agent (optionally in a companion's role). */
@@ -1216,6 +1218,7 @@ export interface DocketCard {
   links: number; // its links and PRs
   creator: DocketActor;
   stage: DocketStage | null;
+  halt: { state: DocketHalt; why: string } | null; // a stopped or failed run's chats (null: not over, or none)
   ask: DocketAsk | null;
   pr: { repo: string; number: number; url: string } | null;
   note: string; // where its run stands, in a line

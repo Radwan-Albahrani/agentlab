@@ -107,6 +107,13 @@ export function stageTone(c: DocketCard): 'info' | 'warn' | 'bad' | 'ok' | 'idle
   return isRunning(c) ? 'info' : 'idle';
 }
 
+/** What a stopped or failed run's T3 chats are doing, read from its halt ('' : nothing to say). */
+export function haltLine(c: Pick<DocketCard, 'halt'>): string {
+  if (c.halt?.state === 'halting') return 'Stopping its T3 chat…';
+  if (c.halt?.state === 'stuck') return 'Its T3 chat couldn’t be stopped — stop it in T3.';
+  return '';
+}
+
 export const WAITS_LABEL: Record<Exclude<DocketWaits, ''>, string> = {
   you: 'Needs you',
   someone: 'Waiting on someone',
@@ -662,6 +669,7 @@ export function historyLine(
     case 'conflict':
       return { icon: 'alert', text: `Conflict with Linear: ${e.detail}` };
     case 'unreached':
+    case 'unstopped':
       return { icon: 'alert', text: e.detail };
     case 'commented':
     case 'comment_deleted':

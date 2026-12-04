@@ -17,6 +17,7 @@ import type {
 import {
   bulkShown,
   findCard,
+  haltLine,
   historyLine,
   isClosedType,
   isRunning,
@@ -1391,6 +1392,8 @@ function Pipeline({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard;
         </p>
       )}
       {card.note && <p {...stylex.props(styles.note)}>{card.note}</p>}
+      {haltLine(card) && <p {...stylex.props(styles.note, card.halt?.state === 'stuck' && styles.bad)}>{haltLine(card)}</p>}
+      {card.halt?.state === 'stuck' && card.halt.why && <p {...stylex.props(styles.note)}>{card.halt.why}</p>}
       {/* a desktop's PR sits atop the rail */}
       {card.pr && !wide && (
         <div {...stylex.props(styles.row)}>

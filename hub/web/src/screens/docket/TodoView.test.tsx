@@ -52,6 +52,7 @@ const card = (id: string, title: string, over: Partial<DocketCard> = {}): Docket
   mine: false,
   creator: { kind: 'person', email: ME },
   stage: null,
+  halt: null,
   ask: null,
   pr: null,
   note: '',

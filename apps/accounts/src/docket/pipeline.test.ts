@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
-import type { WorkspaceRepo } from '@agentlab/docket';
+import { HALT_TRIES, type WorkspaceRepo } from '@agentlab/docket';
 import { handovers, openRuns } from '../db/index.ts';
 import { testCtx, until, type TestCtx } from '../testing.ts';
 import type { Chats } from './chats.ts';
@@ -297,7 +297,10 @@ describe('the card pipeline', () => {
     w.live.add('t1'); // the owner talks in the chat meanwhile
     await pipeline.decide(w.deps, { runId: 'run1', ask: 'plan', yes: false, by: 'owner' });
     expect(w.stage()).toBe('stopped');
+    expect(w.reports.at(-1)?.report).toMatchObject({ detail: 'plan declined', halt: { state: 'halting' } });
+    await w.next(); // stop: its chats halt
     expect(w.stopped).toEqual(['t1']);
+    expect(w.reports.at(-1)?.report).toMatchObject({ detail: 'plan declined', halt: { state: 'halted' } });
     expect(pipeline.decide(w.deps, { runId: 'run1', ask: 'plan', yes: true, by: 'owner' })).rejects.toThrow(
       'Nothing waits on that answer here.',
     );
@@ -464,9 +467,16 @@ describe('the card pipeline', () => {
     await pipeline.stopRun(w.deps, 'run1', 'owner');
     await step; // the waiting step sees the run moved on and ends
     expect(w.stage()).toBe('stopped');
+    await w.next(); // stop: its chats halt
     expect(w.stopped).toEqual(['t1']);
+    expect(w.reports.at(-1)).toEqual({
+      runId: 'run1',
+      stage: 'stopped',
+      report: { detail: 'stopped by owner', halt: { state: 'halted', why: '' } },
+    });
+    const reports = w.reports.length;
     await pipeline.stopRun(w.deps, 'run1', 'owner'); // a stopped run stays as it is
-    expect(w.stopped).toEqual(['t1']);
+    expect([w.stopped, w.queue.length, w.reports.length]).toEqual([['t1'], 0, reports]);
     await pipeline.startRun(w.deps, dispatch());
     expect(w.reports.at(-1)?.report.detail).toBe('attempt 2');
     const again = w.next();
@@ -481,7 +491,7 @@ describe('the card pipeline', () => {
     await again;
   });
 
-  test("a chat T3 won't stop shows on the card and fails the stop, and the service's retry stops it", async () => {
+  test("a chat T3 won't stop is tried again later, doubling, and the run is stuck after the last try", async () => {
     const w = world();
     await pipeline.startRun(w.deps, dispatch());
     const step = w.next();
@@ -490,30 +500,27 @@ describe('the card pipeline', () => {
       (n) => n === 1,
     );
     w.stopRefused = 'runtime_mode_escalation_denied';
-    const refused = await pipeline.stopRun(w.deps, 'run1', 'owner').then(
-      () => '',
-      (error: unknown) => String(error),
-    );
-    expect(refused).toBe('Error: its T3 chat could not be stopped: runtime_mode_escalation_denied');
-    expect(w.stage()).toBe('stopped');
-    expect(w.reports.at(-1)).toEqual({
-      runId: 'run1',
-      stage: 'stopped',
-      report: {
-        detail:
-          'stopped by owner, but its T3 chat could not be stopped (runtime_mode_escalation_denied): it may still ' +
-          'work; stop it in T3.',
-      },
-    });
-    expect(w.live.has('t1')).toBe(true);
-    w.stopRefused = '';
-    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await pipeline.stopRun(w.deps, 'run1', 'owner'); // Docket's call completes: the halting is the agent's
     await step;
-    expect(w.stopped).toEqual(['t1']);
-    expect(w.reports.at(-1)).toEqual({ runId: 'run1', stage: 'stopped', report: { detail: 'stopped by owner' } });
+    expect(w.stage()).toBe('stopped');
+    const halt = () => [w.reports.at(-1)?.report.detail, w.reports.at(-1)?.report.halt];
+    expect(halt()).toEqual(['stopped by owner', { state: 'halting', why: '' }]);
+    const delays: number[] = [];
+    for (let n = 1; n < HALT_TRIES; n++) {
+      await w.next();
+      expect(halt()).toEqual(['stopped by owner', { state: 'halting', why: 'runtime_mode_escalation_denied' }]);
+      delays.push(w.queue.at(-1)?.delayMs ?? 0);
+    }
+    expect(delays).toEqual([pipeline.HALT_RETRY_MS, pipeline.HALT_RETRY_MS * 2]);
+    await w.next();
+    expect(w.stage()).toBe('stopped');
+    expect(halt()).toEqual(['stopped by owner', { state: 'stuck', why: 'runtime_mode_escalation_denied' }]);
+    expect([w.queue.length, w.live.has('t1')]).toEqual([0, true]);
+    await pipeline.stopRun(w.deps, 'run1', 'owner'); // a stuck run stays as it is
+    expect(w.queue).toHaveLength(0);
   });
 
-  test('a run that fails says so when its chat will not stop', async () => {
+  test('a chat stopped on a later try halts the run', async () => {
     const w = world();
     await pipeline.startRun(w.deps, dispatch());
     const step = w.next();
@@ -522,16 +529,19 @@ describe('the card pipeline', () => {
       (n) => n === 1,
     );
     w.stopRefused = 'T3 closed the connection (1006)';
-    const queued = w.queue.length;
     await pipeline.stepFailed(w.deps, { runId: 'run1', step: 'plan', attempt: 1 } as pipeline.Step, 'it broke');
-    expect(w.stage()).toBe('failed');
-    expect(w.reports.at(-1)?.report.detail).toBe(
-      'plan failed: it broke, but its T3 chat could not be stopped (T3 closed the connection (1006)): it may still ' +
-        'work; stop it in T3.',
-    );
-    expect(w.queue.length).toBe(queued);
-    w.end('t1');
     await step;
+    expect(w.stage()).toBe('failed');
+    await w.next();
+    expect(w.reports.at(-1)?.report).toEqual({
+      detail: 'plan failed: it broke',
+      halt: { state: 'halting', why: 'T3 closed the connection (1006)' },
+    });
+    w.stopRefused = '';
+    await w.next();
+    expect(w.stopped).toEqual(['t1']);
+    expect(w.reports.at(-1)?.report.halt).toEqual({ state: 'halted', why: '' });
+    expect(w.queue).toHaveLength(0);
   });
 
   test('a re-sent dispatch of a run that goes on is a no-op', async () => {
@@ -592,6 +602,7 @@ describe('the card pipeline', () => {
     await pipeline.stepFailed(w.deps, { runId: 'run1', step: 'plan', attempt: 1 } as pipeline.Step, 'T3 crashed');
     await step;
     expect(w.stage()).toBe('failed');
+    await w.next(); // stop: its chats halt
     expect(w.stopped).toEqual(['t1']);
   });
 

@@ -1,7 +1,7 @@
 // The Docket link: the Docket service opens one WebSocket into each agent's Accounts app (ws://agent-<id>:8790 +
 // LINK_PATH, its key in KEY_HEADER), and both then call each other over it (link.ts). The agent is whoever the
 // service dialled, so an agent can never speak for another; what it may see is decided by the service.
-import { Actor, Ask, Stage, Tool } from '@agentlab/docket';
+import { Actor, Ask, Halt, Stage, Tool } from '@agentlab/docket';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -61,6 +61,8 @@ export const toDocket = {
       pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
       ask: z.object({ kind: Ask, text: z.string().max(4000) }).optional(),
       picked: z.string().max(300).optional(), // why the agent picked the repository the run works in
+      // a stopped or failed run's chats: halting, halted, or stuck (why: the last try's error)
+      halt: z.object({ state: Halt, why: z.string().max(1000) }).optional(),
     }),
     output: Done,
   }),

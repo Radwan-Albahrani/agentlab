@@ -36,6 +36,7 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   mine: false,
   creator: me,
   stage: null,
+  halt: null,
   ask: null,
   pr: null,
   note: '',
@@ -112,6 +113,13 @@ describe('the To do ring and line', () => {
       ring: 'stuck',
       lead: 'Failed',
       rest: 'Tests failed',
+      tone: 'bad',
+    });
+    const stuck = card({ stage: 'stopped', waitsOn: 'stuck', halt: { state: 'stuck', why: 'denied' } });
+    expect(todoLine(stuck, S.working, NOW)).toEqual({
+      ring: 'stuck',
+      lead: 'Stuck',
+      rest: 'Its T3 chat couldn’t be stopped',
       tone: 'bad',
     });
     const job = { title: 'startRun on mine', failedReason: 'mine is not reachable', state: 'failed' as const };

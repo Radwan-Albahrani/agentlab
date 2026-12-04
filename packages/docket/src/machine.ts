@@ -1,7 +1,7 @@
 // The card pipeline as a machine: which stage a run may go to from which, on what fact. Pure: the agent's jobs do the
 // side effects (chats, pull requests, merges) and send it what happened; a move it does not allow throws.
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
-import { canMove, type Ask, type Stage } from './model.ts';
+import { canMove, HALT_TRIES, type Ask, type Halt, type Stage } from './model.ts';
 
 export interface PipelineSettings {
   plans: 'always' | 'risky' | 'never'; // when the owner OKs a plan
@@ -16,6 +16,8 @@ export interface PipelineContext {
   blockedFrom: Stage | null;
   verdict: '' | 'approve' | 'changes';
   risky: boolean; // the plan touches something risky (or says high risk)
+  halts: number; // tries at stopping its chats since it stopped or failed
+  haltWhy: string; // why the last try could not stop them
 }
 
 export type PipelineEvent =
@@ -34,9 +36,30 @@ export type PipelineEvent =
   | { type: 'merge_failed' } // no right to merge: the owner merges on GitHub, the run follows
   | { type: 'stop' }
   | { type: 'fail' }
+  | { type: 'chats_stopped' } // a stopped or failed run's chats all stopped (or none was going)
+  | { type: 'chats_unstopped'; why: string } // one could not be stopped: tried again later, until HALT_TRIES
   | { type: 'requeue' };
 
 const STOPPABLE = { stop: { target: 'stopped' }, fail: { target: 'failed' } } as const;
+
+// stopped and failed: the run is over, while its chats are halting, then halted, or stuck after HALT_TRIES tries.
+const HALTING = {
+  initial: 'halting',
+  states: {
+    halting: {
+      on: {
+        chats_stopped: { target: 'halted', actions: 'clearHaltWhy' },
+        chats_unstopped: [
+          { guard: 'haltTriesLeft', target: 'halting', reenter: true, actions: 'countHalt' },
+          { target: 'stuck', actions: 'countHalt' },
+        ],
+      },
+    },
+    halted: {},
+    stuck: {},
+  },
+  on: { requeue: { target: 'queued', actions: 'nextAttempt' } },
+} as const;
 
 export const pipeline = setup({
   types: {
@@ -58,6 +81,7 @@ export const pipeline = setup({
     fromReview: ({ context }) => context.blockedFrom === 'reviewing',
     fromPlanning: ({ context }) => context.blockedFrom === 'planning',
     fromFixing: ({ context }) => context.blockedFrom === 'fixing',
+    haltTriesLeft: ({ context }) => context.halts + 1 < HALT_TRIES,
   },
   actions: {
     blockFrom: assign({ blockedFrom: (_, params: { from: Stage }) => params.from }),
@@ -65,7 +89,19 @@ export const pipeline = setup({
     rememberVerdict: assign({ verdict: ({ event }) => (event.type === 'reviewed' ? event.verdict : '') }),
     countRound: assign({ rounds: ({ context }) => context.rounds + 1 }),
     resetRounds: assign({ rounds: 0 }),
-    nextAttempt: assign({ attempt: ({ context }) => context.attempt + 1, rounds: 0, verdict: '', blockedFrom: null }),
+    countHalt: assign({
+      halts: ({ context }) => context.halts + 1,
+      haltWhy: ({ event }) => (event.type === 'chats_unstopped' ? event.why.slice(0, 300) : ''),
+    }),
+    clearHaltWhy: assign({ haltWhy: '' }),
+    nextAttempt: assign({
+      attempt: ({ context }) => context.attempt + 1,
+      rounds: 0,
+      verdict: '',
+      blockedFrom: null,
+      halts: 0,
+      haltWhy: '',
+    }),
   },
 }).createMachine({
   id: 'pipeline',
@@ -77,6 +113,8 @@ export const pipeline = setup({
     blockedFrom: null,
     verdict: '',
     risky: false,
+    halts: 0,
+    haltWhy: '',
   }),
   states: {
     queued: { on: { begin: { target: 'planning' }, ...STOPPABLE } },
@@ -148,17 +186,19 @@ export const pipeline = setup({
         ...STOPPABLE,
       },
     },
-    stopped: { on: { requeue: { target: 'queued', actions: 'nextAttempt' } } },
-    failed: { on: { requeue: { target: 'queued', actions: 'nextAttempt' } } },
+    stopped: HALTING,
+    failed: HALTING,
   },
 });
 
 export type PipelineSnapshot = SnapshotFrom<typeof pipeline>;
 
-// What a run keeps of its machine (in the agent's runs.db), and the snapshot it comes back as.
+// What a run keeps of its machine (in the agent's runs.db), and the snapshot it comes back as. halt: a stopped or
+// failed run's; one saved before halts existed comes back halted, as its stop or failure had already run its course.
 export interface SavedRun {
   stage: Stage;
-  context: PipelineContext;
+  halt?: Halt;
+  context: Omit<PipelineContext, 'halts' | 'haltWhy'> & Partial<PipelineContext>;
 }
 
 export function begin(settings: PipelineSettings, attempt = 1): PipelineSnapshot {
@@ -172,15 +212,28 @@ export function move(snapshot: PipelineSnapshot, event: PipelineEvent): Pipeline
 }
 
 export function save(snapshot: PipelineSnapshot): SavedRun {
-  return { stage: stageOf(snapshot), context: snapshot.context };
+  const halt = haltOf(snapshot);
+  return { stage: stageOf(snapshot), ...(halt ? { halt } : {}), context: snapshot.context };
 }
 
 export function restore(saved: SavedRun): PipelineSnapshot {
-  return pipeline.resolveState({ value: saved.stage, context: saved.context });
+  const context = { halts: 0, haltWhy: '', ...saved.context };
+  const over = saved.stage === 'stopped' || saved.stage === 'failed';
+  const value = over ? { [saved.stage]: saved.halt ?? 'halted' } : saved.stage;
+  return pipeline.resolveState({ value, context });
 }
 
 export function stageOf(snapshot: PipelineSnapshot): Stage {
-  return snapshot.value;
+  const value = snapshot.value;
+  return typeof value === 'string' ? value : (Object.keys(value)[0] as Stage);
+}
+
+// Where a stopped or failed run's chats stand; null for a run in any other stage.
+export function haltOf(snapshot: PipelineSnapshot): Halt | null {
+  const value = snapshot.value;
+  if (typeof value === 'string') return null;
+  if ('stopped' in value) return value.stopped;
+  return value.failed;
 }
 
 // What the run waits on its owner for in this snapshot, if anything.

@@ -3,7 +3,7 @@
 import type { JobLink } from '@agentlab/contracts/jobs';
 import { defineJob } from '@agentlab/queue';
 import { toAgent } from '@agentlab/contracts/docket-link';
-import { Ask, Stage } from '@agentlab/docket';
+import { Ask, Halt, Stage } from '@agentlab/docket';
 import { z } from 'zod';
 
 export const AGENT = 'agent';
@@ -73,7 +73,7 @@ const STEP_WORDS: Record<(typeof STEPS)[number], string> = {
   merge: 'Merge the PR',
   answer: 'Pass on your answer',
   'follow-merge': 'Follow the merge through',
-  stop: 'Stop the run',
+  stop: "Stop the run's T3 chats",
 };
 export const pipelineStep = defineJob({
   queue: DOCKET,
@@ -123,6 +123,7 @@ export const docketReport = defineJob({
       detail: z.string().default(''),
       pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
       ask: z.object({ kind: Ask, text: z.string() }).optional(),
+      halt: z.object({ state: Halt, why: z.string() }).optional(),
     }),
     z.object({
       kind: z.literal('mention'),

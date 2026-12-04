@@ -4,6 +4,7 @@
 // when one stops (moved out, taken off the agent, archived).
 import {
   actorKey,
+  canHalt,
   canMove,
   ROLE_OF_STAGE,
   RUNNING,
@@ -18,7 +19,17 @@ import type { z } from 'zod';
 import { ownerOf, whoKey, type BoardRow, type IssueRow, type PersonWho, type Who } from './access.ts';
 import { newId, projectsOf, roleStatus, statusById, statusesOf, statusLookup, type StatusOf } from './boards.ts';
 import { DocketError, hubLink, type Ctx } from './ctx.ts';
-import { boards, comments, history, issues, links, relations, runs, type PendingStart } from './db/schema.ts';
+import {
+  boards,
+  comments,
+  history,
+  issues,
+  links,
+  relations,
+  runs,
+  type PendingStart,
+  type RunHalt,
+} from './db/schema.ts';
 import { log, nameOf } from './history.ts';
 import { addNotice, identifier } from './inbox.ts';
 import { positionBefore } from './positions.ts';
@@ -251,6 +262,7 @@ export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: s
     picked: '',
     pr: null,
     ask: null,
+    halt: null,
     mergeAt: 0,
     by,
     started: now,
@@ -440,6 +452,19 @@ export function boardRow(ctx: Ctx, id: string): BoardRow {
   return board;
 }
 
+// A stopped or failed run's chats after a report: they move only along HALTS, and a report older than the halt kept
+// (reports are jobs, so they may come out of order) leaves it as it is.
+function haltAfter(run: RunRow, input: Report): RunHalt | null {
+  if (input.stage !== 'stopped' && input.stage !== 'failed') return null;
+  const kept = run.stage === input.stage ? run.halt : null;
+  if (!input.halt) return kept;
+  if (kept && kept.at > input.at) return kept;
+  if (!canHalt(kept?.state ?? null, input.halt.state)) {
+    throw new DocketError(`A run's chats can’t go from ${kept?.state ?? 'none'} to ${input.halt.state}.`, 409);
+  }
+  return { state: input.halt.state, why: input.halt.why, at: input.at };
+}
+
 // A report from the agent that runs it: the stage moves (only along the stages), and the issue follows.
 export async function report(ctx: Ctx, agent: string, input: Report): Promise<void> {
   const run = ctx.db.select().from(runs).where(eq(runs.id, input.runId)).get();
@@ -451,6 +476,7 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
   const board = boardRow(ctx, issue.board);
   const over = !RUNNING.includes(input.stage);
   const ask = over ? null : input.ask ? { kind: input.ask.kind, text: input.ask.text, at: ctx.now() } : null;
+  const halt = haltAfter(run, input);
   ctx.db
     .update(runs)
     .set({
@@ -459,6 +485,7 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
       ...(input.pr ? { pr: input.pr } : {}),
       ...(input.picked !== undefined ? { picked: input.picked } : {}),
       ask,
+      halt,
       ...(input.stage === 'merge_ok' ? {} : { mergeAt: 0 }),
       updated: ctx.now(),
     })
@@ -466,6 +493,9 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
     .run();
   const by = `agent:${agent}`;
   if (input.stage !== run.stage) log(ctx, issue.id, 'stage', by, run.stage, input.stage, input.detail);
+  if (halt?.state === 'stuck' && run.halt?.state !== 'stuck') {
+    log(ctx, issue.id, 'unstopped', by, '', '', `Its T3 chat couldn't be stopped (${halt.why}): stop it in T3.`);
+  }
   if (issue.run === run.id) follow(ctx, issue, board, input.stage, by);
   if (input.stage === 'merged') await released(ctx, issue.id);
   const owner = ownerOf(ctx, agent);
@@ -679,6 +709,6 @@ export function waitsOn(
   const byHand = run?.stage === 'merge_ok' && board.pipeline.merge === 'never';
   const asks = issue.start?.state === 'ask' || (isRunning(run) && run.ask !== null) || byHand;
   if (asks) return owner === viewer ? 'you' : 'someone';
-  if (run?.stage === 'failed' || issue.linearSync.state === 'error') return 'stuck';
+  if (run?.stage === 'failed' || run?.halt?.state === 'stuck' || issue.linearSync.state === 'error') return 'stuck';
   return '';
 }

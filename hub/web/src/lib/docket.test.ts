@@ -4,6 +4,7 @@ import {
   ageIn,
   beforeIn,
   bulkShown,
+  haltLine,
   labelChange,
   MINE,
   sameFilters,
@@ -70,6 +71,7 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   mine: false,
   creator: radwan,
   stage: null,
+  halt: null,
   ask: null,
   pr: null,
   note: '',
@@ -214,6 +216,11 @@ describe('docket', () => {
     expect(stageTone(card({ stage: 'working' }))).toBe('info');
     expect(stageTone(card({ stage: 'plan_ok', waitsOn: 'you' }))).toBe('warn');
     expect(stageTone(card({ stage: 'failed', waitsOn: 'stuck' }))).toBe('bad');
+    expect(haltLine(card({ stage: 'stopped', halt: { state: 'halting', why: '' } }))).toBe('Stopping its T3 chat…');
+    expect(haltLine(card({ stage: 'stopped', halt: { state: 'stuck', why: 'denied' } }))).toBe(
+      'Its T3 chat couldn’t be stopped — stop it in T3.',
+    );
+    expect(haltLine(card({ stage: 'failed', halt: { state: 'halted', why: '' } }))).toBe('');
     // Docket's times are milliseconds, the clock's seconds
     expect(ageIn(card({ entered: 0 }), 3 * 86400 + 7200)).toBe('3 d');
   });

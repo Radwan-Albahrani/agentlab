@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Actor, canMove, handlesIn, IDENTIFIER, roleAtLeast, Stage, STAGES } from './model.ts';
+import { Actor, canHalt, canMove, handlesIn, IDENTIFIER, roleAtLeast, Stage, STAGES } from './model.ts';
 
 describe('roles', () => {
   test('owner covers member covers viewer, and no role covers nothing', () => {
@@ -20,6 +20,16 @@ describe('pipeline stages', () => {
     expect(canMove('merge_ok', 'merging')).toBe(true);
     expect(canMove('stopped', 'working')).toBe(false);
     expect(canMove('failed', 'queued')).toBe(true);
+  });
+
+  test('a halt goes from halting to halted or stuck, never back; the same one again is a report sent again', () => {
+    expect(canHalt(null, 'stuck')).toBe(true);
+    expect(canHalt('halting', 'halting')).toBe(true);
+    expect(canHalt('halting', 'halted')).toBe(true);
+    expect(canHalt('halting', 'stuck')).toBe(true);
+    expect(canHalt('stuck', 'stuck')).toBe(true);
+    expect(canHalt('stuck', 'halted')).toBe(false);
+    expect(canHalt('halted', 'halting')).toBe(false);
   });
 });
 
