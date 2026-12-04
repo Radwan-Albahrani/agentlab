@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIResponse, type Browser, type Locator, type Page } from '@playwright/test';
 
 // Docket over each hub's own real Docket service (apps/docket/test/instance.ts), seeded with: Engineering (ENG), the
 // admin's team board with sara a member and agent admin working two issues (a plan and a merge wait on the admin, a
@@ -615,8 +615,14 @@ test('a phone’s issue page: back, its properties as chips under the title, the
 // and one merged with its PR (`only`: keep just these issues, for the empty state)
 async function withStates(page: Page, only?: (title: string) => boolean) {
   await page.route(/\/api\/docket\/board\?board=ENG$/, async (route) => {
-    const res = await route.fetch();
-    const d = (await res.json()) as { statuses: { id: string; name: string }[]; issues: Record<string, unknown>[] };
+    let res: APIResponse;
+    let d: { statuses: { id: string; name: string }[]; issues: Record<string, unknown>[] };
+    try {
+      res = await route.fetch();
+      d = (await res.json()) as typeof d;
+    } catch {
+      return; // a refetch the page dropped (closed or moved on) before its answer came: nothing left to answer
+    }
     const id = (name: string) => d.statuses.find((s) => s.name === name)?.id ?? '';
     const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
     const patch: Record<string, Record<string, unknown>> = {
