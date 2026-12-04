@@ -94,6 +94,7 @@ export const ClusterJson = z.object({
     agent_tools_hours: z.number(),
     wait_hours: z.number(),
     on_busy: z.enum(['defer', 'resume']),
+    deps_git_home: z.string().default(''), // the home whose git and gh push and sign the dependency job's CI branches
   }),
 });
 export type ClusterJson = z.infer<typeof ClusterJson>;

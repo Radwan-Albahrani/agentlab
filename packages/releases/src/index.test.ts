@@ -76,4 +76,9 @@ test("a failed check's log said in a sentence: the step that failed and its firs
     'The download failed: bun-linux-x64.zip: checksum mismatch',
   );
   expect(firstError('install', 'exited with code 200 and printed nothing')).toBe('Install failed.');
+  const ci = 'CI run: https://github.com/o/r/actions/runs/7\nfailed job: tests (apps/host)\n(fail) deps > holds [3ms]';
+  expect(firstError('ci', ci)).toBe('CI failed: deps > holds [3ms]');
+  expect(firstError('ci', 'CI run: https://x\nfailed job: build (image)\n#9 ERROR: no such tag')).toBe(
+    'CI failed in build (image): #9 ERROR: no such tag',
+  );
 });

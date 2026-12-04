@@ -223,6 +223,7 @@ export const HoldSchema = z.object({
   check: z.string(), // which check failed (install, test, deploy, health, version, download...)
   log: z.string().default(''), // its last lines
   at: z.number(), // epoch ms
+  url: z.string().optional(), // the CI run that failed it
 });
 export type Hold = z.infer<typeof HoldSchema>;
 
@@ -240,6 +241,7 @@ const STEP_WORDS: Record<string, string> = {
   web: 'A web test',
   install: 'Install',
   download: 'The download',
+  ci: 'CI',
 };
 
 // A failed check's log said in one sentence: which step failed and its first error, with where it is when the log
@@ -264,5 +266,8 @@ export function firstError(check: string, log: string): string {
   const failedTest = lines.find((l) => l.startsWith('(fail) '));
   if (failedTest) return `${step} failed: ${failedTest.slice('(fail) '.length)}`;
   const said = lines.find((l) => /\berror\b/i.test(l) && !/exited with code|^Finished|^Main process/.test(l));
-  return said ? `${step} failed: ${said.replace(/^error:\s*/i, '')}` : `${step} failed.`;
+  // a CI run's log names its failed job (deps/ci.ts in the host)
+  const job = lines.find((l) => l.startsWith('failed job: '))?.slice('failed job: '.length);
+  const where = job ? ` in ${job}` : '';
+  return said ? `${step} failed${where}: ${said.replace(/^error:\s*/i, '')}` : `${step} failed${where}.`;
 }

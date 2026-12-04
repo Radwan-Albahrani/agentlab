@@ -1,9 +1,9 @@
 // What runs each host job. A job that runs agentctl follows its unit to the end; agentctl saying no is the job's answer
 // (failed at once with agentctl's reason), a run that never started or was lost is tried again.
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { companionAgent } from '@agentlab/cluster';
-import { handle, idle, jobCancelled, type Handler } from '@agentlab/queue';
+import { delayUntil, handle, idle, jobCancelled, type Handler } from '@agentlab/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '../context.ts';
 import { unitActive } from '../run.ts';
@@ -28,7 +28,7 @@ export const RESULT = 'result: '; // the line a chore's process ends with: its r
 export const STEP = 'step: '; // a line a chore's process prints as it moves on: what it is doing, for the job's progress
 const JANITOR_MS = 3 * 3600_000;
 const CONVERT_START_MS = 60_000; // agentctl itself waits 10 s for its unit to come up
-const DEPS_MS = 12 * 3600_000; // a bisect installs and checks once per upgrade that failed together
+const DEPS_MS = 3 * 3600_000; // one call moves the run until it waits for CI: a few capped installs and typechecks
 // as the Python timers' units ran them: below the agents' work
 const IDLE = ['Nice=10', 'IOSchedulingClass=idle'];
 // a stuck backup would hold agentctl's lock and stall every other change, the nightly update included
@@ -66,7 +66,8 @@ export async function inChild(
   job?: Job,
 ): Promise<unknown> {
   const program = [process.execPath, env.main ?? MAIN, ...argv];
-  if (job?.id) writeLog(host, job.id, ''); // its steps, as the page's log shows them
+  // its steps, as the page's log shows them; a job delayed and run again (a wait for CI) adds to its log
+  if (job?.id && !existsSync(logPath(host, job.id))) writeLog(host, job.id, '');
   const onLine = (line: string): void => {
     if (!job?.id || !line.startsWith(STEP)) return;
     const step = line.slice(STEP.length).trim();
@@ -154,7 +155,13 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
     handle(janitorPreviewJob, async (_data, job) =>
       inChild(host, env, ['janitor', '--dry', '--why', 'preview'], JANITOR_MS, job),
     ),
-    handle(depsJob, async (_data, job) => inChild(host, env, ['deps-upgrade'], DEPS_MS, job)),
+    // the run waits for CI as this job delayed (its slot free), then moves on from its saved state
+    handle(depsJob, async (_data, job) => {
+      const result = await inChild(host, env, ['deps-upgrade'], DEPS_MS, job);
+      const wait = (result as { wait?: { until?: unknown; why?: unknown } } | null)?.wait;
+      if (wait) await delayUntil(Number(wait.until), String(wait.why));
+      return result;
+    }),
     handle(joinJob, async (data) => {
       await applyFix(host, data);
       return { ok: true };

@@ -48,15 +48,22 @@ and retries or dismisses failed jobs through the jobs API on the same socket.
 `deps-upgrade` (`src/deps/`): every pinned npm package, Bun and the third-party pins in `versions.json` (the stacks'
 images by their project's GitHub releases, each new tag checked in its registry; the agent image's Node base, git, ttyd
 and pctx) moved to the newest version published at least 7 days ago (Drizzle on its rc/beta line;
-`@agentlab/releases`; stable releases only, in the tag's variant), in a scratch copy of the current release. Packages
-and Bun are checked there: install with network, then `bun run verify` and hub/web's vitest in a sandboxed unit (no
-network, a dynamic user, read-only system, in `agentlab.slice` capped at 6 GB without swap), and the tests as
-`scripts/check.sh tests` runs them, one workspace part at a time in a container capped the same. Images and build pins
-are checked where they run (the registry has the tag; the deploy's rollout and the agent image build roll back and
-hold). What passes becomes `<data>/state/deps/overlay/` (the one before kept as `overlay.prev`); when the whole set
-fails, each package is tried alone on the passing set and the ones that fail are held in `held.json` with the check and
-its last lines (or the exit code when it printed nothing), tried again once a newer version appears or the checks change
-(`CHECKS`). A new Bun is downloaded from its GitHub release, the checksum list's
+`@agentlab/releases`; stable releases only, in the tag's variant), in a scratch copy of the current release. Only a
+quick check runs on the host: when packages or Bun moved, the install (with network, a scope in `agentlab.slice` capped
+at 3 GB without swap, 30 min) and `bun run typecheck` in a sandboxed unit (no network, a dynamic user, read-only
+system, the same cap, 15 min). CI decides the rest: the dependency files are committed, signed, on the release's commit
+as a `deps/<date>-<hash>` branch and pushed to the checkout's GitHub origin (`src/deps/ci.ts`; git and gh run with
+`[updates] deps_git_home` as their home, so its git config signs and its gh sign-in pushes and reads the runs), and
+the CI workflow's run on that commit is the verdict (every suite, the browser click-through and the image builds, so
+images and build pins are checked there too; the deploy's rollout and the agent image build still roll back and
+hold). The job waits for CI as a delayed job (looking every 2 min, for at most 2 h) and deletes the branch once CI said.
+What passes becomes `<data>/state/deps/overlay/` (the one before kept as `overlay.prev`); when the whole set fails, each
+upgrade is tried alone on the passing set (one CI run each, at most 4 a run; the rest wait for the next run) and the
+ones that fail are held in `held.json` with the check (`install`, `typecheck`, `download` or `ci`), its lines (for CI:
+the run's URL, the failed job and its failed tests) and the run's `url`, tried again once a newer version appears or
+the checks change (`CHECKS`). The run is an XState machine (`src/deps/machine.ts`: finding → checking → pushing →
+awaiting_ci → accepting → done, with bisecting, push_failed, failed and ci_timeout) saved in `run.json` after every
+move, so a restart carries on waiting for the same CI run. A new Bun is downloaded from its GitHub release, the checksum list's
 signature checked with `cli/bun-release-key.asc` from the release. `status.json` is what `agentctl status` reports;
 `held.json` and agentctl's `rolled-back.json` (updates that broke a service once deployed) are what the host API's
 `held` call gives the hub.
@@ -100,6 +107,7 @@ Unchanged and read as they are: `state.json`, `usage.json`, `containers.json`, `
 
 ## Tests
 
-`bun test apps/host`. `test/queue.test.ts` needs a Valkey (`AGENTLAB_TEST_QUEUE`, as `scripts/check.sh tests` sets);
+On CI, or one file at a time on a host (`TESTS=apps/host/test/deps.test.ts scripts/check.sh tests`, capped).
+`test/queue.test.ts` needs a Valkey (`AGENTLAB_TEST_QUEUE`, as `scripts/check.sh tests` sets);
 `test/install.test.ts` runs the repo's `host/install` steps; `test/migrate.test.ts` starts on files in the Python
 watcher's formats (`test/fixtures/python/`), twice.

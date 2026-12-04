@@ -18,8 +18,10 @@ import { migrate } from './migrate.ts';
 import { mountStorage } from './mount-storage.ts';
 import { run } from './run.ts';
 import { SOURCES } from './deps/sources.ts';
+import { ciOf } from './deps/ci.ts';
 import {
   AGENTCTL,
+  CHECKOUT,
   CLUSTER_PATH,
   CURRENT_RELEASE,
   dataFallback,
@@ -176,11 +178,13 @@ async function main(argv: string[]): Promise<number> {
     case 'deps-upgrade': {
       const log = logger('host-deps');
       const host = hostOf(await clusterOf(log), log, NO_QUEUE);
+      const dir = join(host.paths.state, 'deps');
       const env = {
         release: CURRENT_RELEASE,
-        dir: join(host.paths.state, 'deps'),
+        dir,
         sources: SOURCES,
         bun: process.execPath,
+        ci: await ciOf(host, host.cluster().updates.deps_git_home, CHECKOUT, join(dir, 'git')),
         step: (text: string): void => {
           process.stdout.write(`${STEP}${text}\n`);
         },

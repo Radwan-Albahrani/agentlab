@@ -49,6 +49,7 @@ export function heldUpdates(dir: string, retryAt: number | null = null): HeldUpd
         error: firstError(h.check, h.log),
         log: h.log,
         retryAt: rolledBack ? null : retryAt,
+        ...(h.url ? { url: h.url } : {}),
       });
     }
   }

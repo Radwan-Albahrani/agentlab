@@ -1,10 +1,11 @@
 // The daily `deps-upgrade` job: our dependencies, Bun and the third-party pins in versions.json (the stacks' images,
 // the agent image's base and tools) moved to their newest versions past the grace period, in a scratch copy of the
-// current release; the workspace's checks run there for its packages and Bun, and only what passes is kept, as the
-// accepted overlay the next `agentctl update` builds a release from (the pins with it, checked where they run). When
-// the whole set fails, each upgrade is tried alone on top of the ones that passed, so one bad package holds back only
-// itself (held.json, with the check that failed and its last lines; tried again once a newer version appears, or once
-// the checks change).
+// current release. Only a quick check runs here (install and typecheck, capped); the set is then pushed as a deps/*
+// branch on the release's commit and CI decides (every suite, the browser click-through and the image builds run
+// there, never on the host). What passes is kept as the accepted overlay the next `agentctl update` builds a release
+// from. When the whole set fails, each upgrade is tried alone on top of the ones that passed, so one bad package holds
+// back only itself (held.json, with the check or CI job that failed, its run and its lines; tried again once a newer
+// version appears, or once the checks change). The run is a machine (machine.ts) saved in run.json.
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -12,15 +13,33 @@ import { writeJsonAtomic } from '@agentlab/files';
 import { replaceFile } from '@agentlab/files/safe';
 import type { Host } from '../context.ts';
 import type { Ran } from '../run.ts';
+import type { Ci } from './ci.ts';
+import {
+  begin,
+  FINAL,
+  MAX_ALONE,
+  move,
+  restore,
+  save,
+  stateOf,
+  type RunEvent,
+  type RunSnapshot,
+  type SavedRun,
+} from './machine.ts';
 import { buildCandidate, bunCandidate, imageCandidate, npmCandidate, type Sources } from './sources.ts';
 
 export interface DepsEnv {
   release: string; // the current release folder: where every run starts
-  dir: string; // <data>/state/deps: overlay, held.json, status.json, scratch, candidate Buns
+  dir: string; // <data>/state/deps: overlay, held.json, status.json, run.json, scratch, candidate Buns
   sources: Sources;
   bun: string; // the Bun running now
+  ci: Ci | string; // how sets are pushed and decided, or why they can't be (no sign-in to push with)
+  now?: () => number; // epoch ms
   step?: (text: string) => void; // what it is doing now, for the job's log
 }
+
+export const CI_POLL_MS = 2 * 60_000;
+export const CI_TIMEOUT_MS = 2 * 3600_000; // a run that hasn't finished by then: the run ends, nothing held
 
 const named = (set: readonly Candidate[]): string => set.map((c) => `${c.name} ${c.to}`).join(', ');
 
@@ -33,16 +52,17 @@ export interface Candidate {
 
 export interface Held {
   version: string;
-  check: string; // which check failed: install, verify, test, web, download
-  log: string; // its last lines
+  check: string; // which check failed: download, install, typecheck, ci
+  log: string; // its last lines (for ci: the run, the failed job and its failed tests)
   at: number; // epoch ms
   checks: number; // the CHECKS it failed
   release?: string; // the release it failed on: a newer one (a fix may be in it) tries it again
+  url?: string; // the CI run that failed it
 }
 
 // Raised when the checks themselves change, so what only the old checks held back is tried again (2: the sandbox could
-// not reach the scratch copy, so every candidate failed `verify` with no output).
-export const CHECKS = 2;
+// not reach the scratch copy, so every candidate failed `verify` with no output; 3: CI decides).
+export const CHECKS = 3;
 
 type Outcome = { ok: true } | { ok: false; check: string; log: string };
 
@@ -253,15 +273,24 @@ export async function fetchBun(host: Host, env: DepsEnv, version: string): Promi
 export const SANDBOX_SCRATCH = '/run/deps-check';
 export const SANDBOX_BUN = '/run/deps-bun';
 
-// A check is a guest on the host: in the agents' pool, capped, never swapping it out (an uncapped `bun test` once took
-// 28 GB and froze it).
-export const SANDBOX_LIMITS = [
-  'Slice=agentlab.slice',
-  'MemoryHigh=5G',
-  'MemoryMax=6G',
-  'MemorySwapMax=0',
-  'CPUWeight=20',
-];
+// A check is a guest on the host: in the agents' pool, capped, never swapping it out, and stopped when it runs long
+// (an uncapped `bun test` once took 28 GB and froze it; the suites run on CI now).
+export const LIMITS = ['MemoryHigh=2560M', 'MemoryMax=3G', 'MemorySwapMax=0', 'CPUWeight=20'];
+export const SANDBOX_LIMITS = ['Slice=agentlab.slice', ...LIMITS, 'RuntimeMaxSec=900'];
+export const INSTALL_S = 1800;
+
+// The install, which needs the network: capped as a scope of its own in the agents' pool.
+export function capped(argv: readonly string[], seconds = INSTALL_S): string[] {
+  return [
+    'systemd-run',
+    '--quiet',
+    '--scope',
+    '--collect',
+    '--slice=agentlab.slice',
+    ...[...LIMITS, `RuntimeMaxSec=${seconds}`].flatMap((p) => ['-p', p]),
+    ...argv,
+  ];
+}
 
 // A check in a sandbox: no network, no write outside the scratch copy, a user of its own, a memory cap. `bun` (on
 // PATH too, for the scripts that call it) and `cwd` (relative to the scratch copy) as the sandbox sees them.
@@ -301,9 +330,9 @@ export function sandboxed(scratch: string, bun: string, cwd: string, args: reado
   ];
 }
 
-// The workspace's checks matter for what the workspace runs on: its packages and Bun. Images and build pins are
-// checked where they run: the registry has the tag (sources.ts), the stack comes up healthy after the deploy
-// (agentctl's rollout) and the agent image builds and its agents come up (agentctl update), each rolled back and held.
+// What is checked here before CI: the workspace's packages and Bun (they need an install and a typecheck). Every
+// candidate goes to CI, whose image builds check the pins; the registry has the tag (sources.ts), and after the
+// deploy agentctl's rollout and update roll a bad pin back and hold it.
 export const checked = (c: Candidate): boolean => c.kind === 'npm' || c.kind === 'bun';
 
 // What a failed command said, or that it said nothing.
@@ -311,10 +340,9 @@ export function why(ran: Ran): string {
   return tail(ran.out) || `exited with code ${ran.code} and printed nothing`;
 }
 
-// The scratch copy with `set` applied, installed (with network) when the workspace's packages or Bun moved, then (with
-// `check`) each check: verify and hub/web's vitest in the sandbox, the tests as `scripts/check.sh tests` runs them (as
-// root in a container, on a Valkey of their own); the first failure says which and how it ended.
-export async function tryOut(host: Host, env: DepsEnv, set: readonly Candidate[], check = true): Promise<Outcome> {
+// The scratch copy with `set` applied and, when the workspace's packages or Bun moved, the quick check: installed
+// (with network, capped) and typechecked in the sandbox. The first failure says which and how it ended.
+export async function tryOut(host: Host, env: DepsEnv, set: readonly Candidate[]): Promise<Outcome> {
   const bunUp = set.find((c) => c.kind === 'bun');
   let bun = env.bun;
   if (bunUp) {
@@ -326,55 +354,39 @@ export async function tryOut(host: Host, env: DepsEnv, set: readonly Candidate[]
   }
   const scratch = prepare(env, set);
   if (!set.some(checked)) return { ok: true };
-  const install = await host.run([bun, 'install'], { cwd: scratch, timeoutMs: 1_800_000 });
+  const install = await host.run(capped([bun, 'install']), { cwd: scratch, timeoutMs: (INSTALL_S + 60) * 1000 });
   if (install.code !== 0) return { ok: false, check: 'install', log: why(install) };
-  if (!check) return { ok: true };
-  const web = existsSync(join(scratch, 'hub', 'web', 'package.json'));
-  if (web) {
-    const got = await host.run([bun, 'install', '--frozen-lockfile'], {
-      cwd: join(scratch, 'hub', 'web'),
-      timeoutMs: 1_800_000,
-    });
-    if (got.code !== 0) return { ok: false, check: 'install', log: why(got) };
-  }
   await host.run(['chmod', '-R', 'a+rwX', scratch]); // the sandbox's user is none of ours
-  const checks: [string, string[], Record<string, string>?][] = [
-    ['verify', sandboxed(scratch, bun, '.', ['run', 'verify'])],
-  ];
-  if (web) checks.push(['web', sandboxed(scratch, bun, 'hub/web', ['--bun', 'vitest', 'run', '--maxWorkers=2'])]);
-  for (const dir of testDirs(scratch)) {
-    checks.push(['test', [join(scratch, 'scripts', 'check.sh'), 'tests'], { TESTS: dir, CHECK_MEMORY: '6g' }]);
-  }
-  for (const [name, argv, vars] of checks) {
-    const ran = await host.run(argv, { cwd: scratch, timeoutMs: 3_600_000, ...(vars ? { env: vars } : {}) });
-    if (ran.code !== 0) return { ok: false, check: name, log: why(ran) };
-  }
+  const typed = await host.run(sandboxed(scratch, bun, '.', ['run', 'typecheck']), {
+    cwd: scratch,
+    timeoutMs: 960_000,
+  });
+  if (typed.code !== 0) return { ok: false, check: 'typecheck', log: why(typed) };
   return { ok: true };
 }
 
-// The test suites one at a time, as the owner runs them: each workspace package and app with tests, then the scripts'.
-export function testDirs(root: string): string[] {
-  const hasTests = (dir: string): boolean =>
-    readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' }).some(
-      (f) => f.endsWith('.test.ts') && !f.split('/').includes('node_modules'),
-    );
-  return [...manifests(root).slice(1).map(dirname), 'scripts'].filter((d) => existsSync(join(root, d)) && hasTests(d));
-}
-
-// The passing scratch copy's dependency files become the accepted overlay (the one before it kept for a rollback).
-export function accept(env: DepsEnv, scratch: string, set: readonly Candidate[]): void {
-  const next = join(env.dir, 'overlay.new');
-  rmSync(next, { recursive: true, force: true });
-  const files = [
-    ...manifests(scratch),
+// A release's dependency files, relative to its root: what a deps branch commits and the overlay holds.
+export function depFiles(root: string): string[] {
+  return [
+    ...manifests(root),
     'bun.lock',
     '.bun-version',
-    ...(existsSync(join(scratch, 'versions.json')) ? ['versions.json'] : []),
+    ...(existsSync(join(root, 'versions.json')) ? ['versions.json'] : []),
   ];
-  for (const rel of files) {
-    mkdirSync(dirname(join(next, rel)), { recursive: true });
-    cpSync(join(scratch, rel), join(next, rel));
+}
+
+export function copyDepFiles(from: string, to: string): void {
+  rmSync(to, { recursive: true, force: true });
+  for (const rel of depFiles(from)) {
+    mkdirSync(dirname(join(to, rel)), { recursive: true });
+    cpSync(join(from, rel), join(to, rel));
   }
+}
+
+// The dependency files CI passed become the accepted overlay (the one before it kept for a rollback).
+export function accept(env: DepsEnv, passing: string, set: readonly Candidate[]): void {
+  const next = join(env.dir, 'overlay.new');
+  copyDepFiles(passing, next);
   const baseLock = createHash('sha256')
     .update(readFileSync(join(env.release, 'bun.lock')))
     .digest('hex');
@@ -410,73 +422,218 @@ export function readHeld(env: DepsEnv): Record<string, Held> {
 export interface Report {
   upgraded: Candidate[];
   held: (Candidate & { check: string })[];
+  deferred: Candidate[]; // past the cap on tries alone: tried at the next run
 }
 
-export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Report> {
-  mkdirSync(env.dir, { recursive: true });
-  const held = readHeld(env);
-  const step = env.step ?? ((): void => undefined);
-  step('Looking for newer versions (at least 7 days old)');
-  const all = await candidates(host, env, held);
-  step(all.length ? `Found ${all.length}: ${named(all)}` : 'Nothing newer to try');
-  const report: Report = { upgraded: [], held: [] };
-  if (all.length) {
-    const code = all.filter(checked);
-    const pins = all.filter((c) => !checked(c));
-    const passed: Candidate[] = [];
-    if (code.length) step(`Checking ${named(code)} together: install, typecheck, lint, tests`);
-    const together: Outcome = code.length ? await tryOut(host, env, all) : { ok: true };
-    if (together.ok) {
-      passed.push(...code);
-    } else {
-      step(`Together they failed the ${together.check} check: trying each alone`);
-      // one at a time on top of what passed, so a bad one holds back only itself
-      for (const c of code) {
-        step(`Trying ${c.name} ${c.to} alone`);
-        const outcome = await tryOut(host, env, [...passed, c, ...pins]);
-        step(
-          outcome.ok ? `${c.name} ${c.to} passed` : `${c.name} ${c.to} failed the ${outcome.check} check: held back`,
-        );
-        if (outcome.ok) {
-          passed.push(c);
-        } else {
-          held[key(c)] = {
-            version: c.to,
-            check: outcome.check,
-            log: outcome.log,
-            at: Date.now(),
-            checks: CHECKS,
-            release: releaseOf(env),
-          };
-          report.held.push({ ...c, check: outcome.check });
-        }
-      }
-    }
-    report.upgraded = [...passed, ...pins];
-    // the scratch copy holds the last try, which may have failed: made again from what is taken, its lock installed
-    if (!together.ok || !code.length) {
-      const settled = await tryOut(host, env, report.upgraded, false);
-      if (!settled.ok) throw new Error(`deps: the passing set no longer installs: ${settled.log}`);
-    }
-    if (report.upgraded.length) {
-      accept(env, join(env.dir, 'scratch'), report.upgraded);
-      step(`Taken, for the next update to roll out: ${named(report.upgraded)}`);
-    }
-    for (const c of report.upgraded) delete held[key(c)];
+// Where a call left the run: waiting (for CI, or to push again) until `until`, or ended with its report.
+export type Advanced = { wait: { until: number; why: string } } | { report: Report };
+
+const RUN = 'run.json';
+const WORK = ['scratch', 'tried', 'passing'] as const; // the copy under check, what was pushed, what CI passed last
+
+// The commit a release folder was built from (<commit>-<overlay>).
+export const commitOf = (release: string): string => /^[0-9a-f]{40}/.exec(release)?.[0] ?? '';
+
+export function branchName(at: number, set: readonly Candidate[]): string {
+  const hash = createHash('sha256').update(named(set)).digest('hex').slice(0, 8);
+  return `deps/${new Date(at).toISOString().slice(0, 10)}-${hash}`;
+}
+
+async function dropBranch(host: Host, env: DepsEnv, branch: string): Promise<void> {
+  if (!branch || typeof env.ci === 'string') return;
+  try {
+    await env.ci.remove(branch);
+  } catch (error) {
+    host.log.warn(`deps: could not delete the branch ${branch}: ${(error as Error).message}`);
   }
+}
+
+// The run saved in run.json, when there is one to carry on: one made on another release (agentlab was updated
+// meanwhile) or that can't be read starts over.
+async function savedRun(host: Host, env: DepsEnv, release: string): Promise<RunSnapshot | undefined> {
+  let saved: SavedRun;
+  try {
+    saved = JSON.parse(readFileSync(join(env.dir, RUN), 'utf8')) as SavedRun;
+  } catch {
+    return undefined;
+  }
+  try {
+    const snapshot = restore(saved);
+    if (FINAL.includes(stateOf(snapshot))) return undefined;
+    if (saved.context.release === release) return snapshot;
+    await dropBranch(host, env, saved.context.branch);
+    host.log.warn(`deps: the run on ${saved.context.release} starts over on ${release}`);
+  } catch (error) {
+    host.log.warn(`deps: ${(error as Error).message}: starting over`);
+  }
+  return undefined;
+}
+
+// A run that ended: its holds into held.json, what it took cleared from it, status.json and the event written.
+function finish(host: Host, env: DepsEnv, snapshot: RunSnapshot, at: number): Report {
+  const c = snapshot.context;
+  const state = stateOf(snapshot);
+  const held = readHeld(env);
+  for (const h of c.held) {
+    held[key(h.candidate)] = {
+      version: h.candidate.to,
+      check: h.check,
+      log: h.log,
+      at,
+      checks: CHECKS,
+      release: c.release,
+      ...(h.url ? { url: h.url } : {}),
+    };
+  }
+  const report: Report = {
+    upgraded: state === 'done' ? c.passed : [],
+    held: c.held.map((h) => ({ ...h.candidate, check: h.check })),
+    deferred: c.deferred,
+  };
+  for (const u of report.upgraded) delete held[key(u)];
   writeJsonAtomic(join(env.dir, 'held.json'), held);
-  writeJsonAtomic(join(env.dir, 'status.json'), { at: Date.now(), ...report, heldTotal: Object.keys(held).length });
-  rmSync(join(env.dir, 'scratch'), { recursive: true, force: true });
-  const words = report.upgraded.map((c) => `${c.name} ${c.to}`).join(', ');
-  const holds = report.held.map((c) => `${c.name} ${c.to} (${c.check})`).join(', ');
+  writeJsonAtomic(join(env.dir, 'status.json'), {
+    at,
+    state,
+    ...report,
+    heldTotal: Object.keys(held).length,
+    ...(c.error ? { error: c.error } : {}),
+  });
+  for (const d of WORK) rmSync(join(env.dir, d), { recursive: true, force: true });
+  rmSync(join(env.dir, RUN), { force: true });
+  if (state !== 'done') {
+    host.store.event(
+      'deps',
+      state === 'ci_timeout' ? 'CI did not finish: nothing taken' : 'Dependency run failed',
+      c.error,
+      false,
+    );
+    return report;
+  }
+  const words = report.upgraded.map((u) => `${u.name} ${u.to}`).join(', ');
+  const holds = report.held.map((h) => `${h.name} ${h.to} (${h.check})`).join(', ');
+  const later = named(report.deferred);
   // a run that held some back still did its job: only one that took nothing it tried failed
   host.store.event(
     'deps',
     depsTitle(report),
-    [words, holds && `held back: ${holds}`].filter(Boolean).join(' · '),
+    [words, holds && `held back: ${holds}`, later && `next run: ${later}`].filter(Boolean).join(' · '),
     report.upgraded.length > 0 || !report.held.length,
   );
   return report;
+}
+
+// Moves the run on from where run.json left it, until it waits or ends: found, checked here, pushed, decided by CI,
+// bisected, taken. A job calls it again when its wait is over; a run that failed (no push, CI never finished) throws.
+export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Advanced> {
+  mkdirSync(env.dir, { recursive: true });
+  const now = env.now ?? Date.now;
+  const step = env.step ?? ((): void => undefined);
+  const release = releaseOf(env);
+  let snapshot = (await savedRun(host, env, release)) ?? begin(release, commitOf(release));
+  const send = (event: RunEvent): void => {
+    snapshot = move(snapshot, event);
+    writeJsonAtomic(join(env.dir, RUN), save(snapshot));
+  };
+  const work = (d: (typeof WORK)[number]): string => join(env.dir, d);
+  for (;;) {
+    const c = snapshot.context;
+    const state = stateOf(snapshot);
+    switch (state) {
+      case 'finding': {
+        step('Looking for newer versions (at least 7 days old)');
+        const all = await candidates(host, env, readHeld(env));
+        step(all.length ? `Found ${all.length}: ${named(all)}` : 'Nothing newer to try');
+        send({ type: 'found', candidates: all });
+        break;
+      }
+      case 'checking': {
+        step(
+          c.phase === 'together'
+            ? `Checking ${named(c.trying)} together: install and typecheck here, then CI`
+            : `Trying ${named(c.alone ? [c.alone] : [])} alone (${c.tries} of at most ${MAX_ALONE})`,
+        );
+        const outcome = await tryOut(host, env, c.trying);
+        if (outcome.ok) {
+          copyDepFiles(work('scratch'), work('tried'));
+          send({ type: 'local_ok' });
+        } else {
+          step(`It failed the ${outcome.check} check here`);
+          send({ type: 'local_failed', check: outcome.check, log: outcome.log });
+        }
+        break;
+      }
+      case 'pushing': {
+        const at = now();
+        if (typeof env.ci === 'string' || !c.base) {
+          const reason = typeof env.ci === 'string' ? env.ci : `the release ${c.release} names no commit`;
+          send({ type: 'push_failed', reason, retryable: false, at });
+          break;
+        }
+        const branch = branchName(at, c.trying);
+        step(`Pushing ${branch} for CI`);
+        const message = `build(deps): ${named(c.trying)}`.slice(0, 200);
+        const pushed = await env.ci.push(work('tried'), c.base, branch, message);
+        send(
+          pushed.ok
+            ? { type: 'pushed', branch, sha: pushed.sha, at }
+            : { type: 'push_failed', reason: pushed.reason, retryable: true, at },
+        );
+        break;
+      }
+      case 'push_failed': {
+        if (now() < c.retryAt) return { wait: { until: c.retryAt, why: 'pushing the deps branch again' } };
+        send({ type: 'retry_push' });
+        break;
+      }
+      case 'awaiting_ci': {
+        if (typeof env.ci === 'string') {
+          send({ type: 'ci_timeout', reason: env.ci });
+          break;
+        }
+        let ci: Awaited<ReturnType<Ci['status']>>;
+        try {
+          ci = await env.ci.status(c.sha);
+        } catch (error) {
+          host.log.warn(`deps: CI on ${c.branch}: ${(error as Error).message}`);
+          ci = { state: 'pending', url: '' };
+        }
+        if (ci.state === 'pending') {
+          if (now() - c.pushedAt < CI_TIMEOUT_MS) {
+            step(`Waiting for CI on ${c.branch}${ci.url ? `: ${ci.url}` : ''}`);
+            return { wait: { until: now() + CI_POLL_MS, why: `CI on ${c.branch}` } };
+          }
+          await dropBranch(host, env, c.branch);
+          const reason = `CI on ${c.branch} did not finish within ${CI_TIMEOUT_MS / 3600_000} h${ci.url ? `: ${ci.url}` : ''}`;
+          send({ type: 'ci_timeout', reason });
+          break;
+        }
+        step(`CI ${ci.state}: ${ci.url}`);
+        await dropBranch(host, env, c.branch);
+        if (ci.state === 'passed') {
+          copyDepFiles(work('tried'), work('passing'));
+          send({ type: 'ci_passed', url: ci.url });
+        } else {
+          send({ type: 'ci_failed', url: ci.url, log: ci.log });
+        }
+        break;
+      }
+      case 'accepting': {
+        accept(env, work('passing'), c.passed);
+        step(`Taken, for the next update to roll out: ${named(c.passed)}`);
+        send({ type: 'accepted' });
+        break;
+      }
+      case 'done':
+        return { report: finish(host, env, snapshot, now()) };
+      case 'failed':
+      case 'ci_timeout':
+        finish(host, env, snapshot, now());
+        throw new Error(c.error);
+      case 'bisecting':
+        throw new Error('a dependency run rests in bisecting'); // it always moves on at once
+    }
+  }
 }
 
 export function depsTitle(report: Report): string {

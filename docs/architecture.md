@@ -527,7 +527,7 @@ The host programs run on Bun from the current release (`/opt/agentlab/releases/c
 | `backup` | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled` |
 | `update` | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"` |
 | `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run |
-| `deps-upgrade` | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, checked, kept only when they pass (the next `update` builds a release with them) |
+| `deps-upgrade` | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, checked here quickly and decided by CI on a `deps/*` branch, kept only when CI passes (the next `update` builds a release with them; see Staying up to date) |
 
 **The janitor touches only what agentlab made**, found by agentlab's own labels and names, never by excluding other
 names: containers labelled `agentlab.check` (checks) once finished 6 h, and `agentlab.rendered` (stacks) stopped for a
@@ -593,6 +593,24 @@ Two layers, both of which never cut off a running T3 turn by default:
   fetched afresh once a week (`REFRESH`, the ISO week). The image before is kept as `agentlab/agent:previous`; when the
   build fails, or agents don't come up healthy on the new image, the build pins that changed are held, the previous
   image is put back and those agents are deployed on it again.
+- **agentlab's own dependencies** (the workspace's npm packages, Bun, and the `versions.json` pins above) are decided
+  by CI, never by suites on the host (a full `bun test` once grew to 28 GB and took the homelab down). The host's
+  `deps-upgrade` job applies the candidates to a scratch copy of the current release and runs only a quick check there
+  when packages or Bun moved: `bun install` (a capped scope: 3 GB, no swap, 30 min) and `bun run typecheck` (a
+  sandboxed unit without network, the same cap, 15 min). It then commits the dependency files, signed, on the
+  release's commit as a `deps/<date>-<hash>` branch and pushes it to the checkout's GitHub origin with the git and gh
+  of `[updates] deps_git_home` (a home whose git config signs commits and whose gh is signed in with `repo`; empty:
+  the job can't push and every run fails saying so). `.github/workflows/ci.yml` runs on `deps/**` pushes; its `ci-ok`
+  job, which needs every other job, is the one verdict, read from the workflow run on that commit (`gh api`), polled
+  every 2 min as a delayed job for at most 2 h (`ci_timeout`: nothing taken, nothing held). Green: the files become the
+  accepted overlay (`<data>/state/deps/overlay`). Red: each upgrade is tried alone on top of what passed, one CI run
+  each and at most 4 a run (the rest wait for the next run); one that fails here or on CI is held in `held.json` with
+  its check (`install`, `typecheck`, `download`, `ci`), the CI run's URL and its failed job and tests, so the hub says
+  why. Every branch is deleted once CI has said. The run is an XState machine (`apps/host/src/deps/machine.ts`):
+  `finding → checking → pushing → awaiting_ci → accepting → done`, with `bisecting` (choosing the next upgrade alone),
+  `push_failed` (a failed push tried again in 15 min, at most 3 pushes, then `failed`) and `ci_timeout`; it is saved
+  in `<data>/state/deps/run.json` after every move, so a restart carries on waiting for the same CI run, and a run made
+  on an older release (agentlab was updated meanwhile) starts over.
 - Holds show in `agentctl status` / `doctor` (`dependencies`) and on the hub (Overview: "Update held back").
 - **The cluster**: `agentctl update` (by hand, or the watcher's `update` schedule) fast-forwards the repo (never
   merges or discards local changes), builds the release for the new commit (`cli/agentctl`: `git archive`, the

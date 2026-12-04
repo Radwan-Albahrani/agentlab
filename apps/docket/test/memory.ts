@@ -70,7 +70,15 @@ export function clusterOf(
     backups: { enabled: false, keep_days: 7, time: '03:00' },
     companions: [],
     companion_policy: { self_service: true, max_per_agent: 3 },
-    updates: { agentlab: 'off', time: '04:00', branch: 'main', agent_tools_hours: 6, wait_hours: 2, on_busy: 'defer' },
+    updates: {
+      agentlab: 'off',
+      time: '04:00',
+      branch: 'main',
+      agent_tools_hours: 6,
+      wait_hours: 2,
+      on_busy: 'defer',
+      deps_git_home: '',
+    },
   };
 }
 

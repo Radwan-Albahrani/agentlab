@@ -73,6 +73,7 @@ export function exampleCluster(): ClusterJson {
       agent_tools_hours: 6,
       wait_hours: 6,
       on_busy: 'defer',
+      deps_git_home: '',
     },
   };
 }

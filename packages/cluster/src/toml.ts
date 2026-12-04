@@ -180,6 +180,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     agent_tools_hours: 6,
     wait_hours: 4,
     on_busy: 'defer',
+    deps_git_home: '',
   },
   companion_policy: { self_service: true, max_per_agent: 0 }, // 0 = no cap
   host_agent: {
@@ -696,6 +697,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     if (!isNumber(v) || v < 0) problems.push(`[updates] ${key} must be a number of hours (0 or more)`);
   }
   if (!str(updates['branch']).trim()) problems.push('[updates] branch must name a branch');
+  if (str(updates['deps_git_home']) && !str(updates['deps_git_home']).startsWith('/')) {
+    problems.push('[updates] deps_git_home must be an absolute path');
+  }
   const policy = section(raw['companion_policy'] ?? {}, 'companion_policy', problems);
   if (typeof policy['self_service'] !== 'boolean') {
     problems.push('[companion_policy] self_service must be true or false');
@@ -993,6 +997,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       agent_tools_hours: updates['agent_tools_hours'] as number,
       wait_hours: updates['wait_hours'] as number,
       on_busy: updates['on_busy'] as 'defer' | 'resume',
+      deps_git_home: str(updates['deps_git_home']),
     },
     // Below: agentctl-only keys (file paths, never secrets), left out of cluster.json.
     cloudflare: {
