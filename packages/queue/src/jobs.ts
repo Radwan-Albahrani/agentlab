@@ -52,8 +52,24 @@ export function defineJob<S extends z.ZodType>(def: {
   return { ...def, options: def.options ?? {} };
 }
 
+// Every queue and worker made here that is not closed yet, with where it was made (under bun test): what a test run
+// left open is a leak the test guard names (scripts/test-guard.ts).
+const made = new Map<Queue | Worker, string>();
+
+function track<T extends Queue | Worker>(it: T): T {
+  for (const q of made.keys()) if (q.closing) made.delete(q);
+  made.set(it, process.env['NODE_ENV'] === 'test' ? (new Error().stack ?? '') : '');
+  return it;
+}
+
+export function openQueues(): { kind: 'queue' | 'worker'; name: string; at: string }[] {
+  return [...made].flatMap(([q, at]) =>
+    q.closing ? [] : [{ kind: q instanceof Worker ? ('worker' as const) : ('queue' as const), name: q.name, at }],
+  );
+}
+
 export function queueOf(name: string, connection: ConnectionOptions): Queue {
-  return new Queue(name, { connection, prefix: PREFIX, defaultJobOptions: JOB_DEFAULTS });
+  return track(new Queue(name, { connection, prefix: PREFIX, defaultJobOptions: JOB_DEFAULTS }));
 }
 
 // Adds a job after checking its data; `opts.jobId` makes adding the same job twice a no-op (BullMQ refuses ':' in it),
@@ -273,6 +289,7 @@ export function workerOf(
   worker.on('completed', (job) => {
     if (!job.repeatJobKey) return;
     scheduleRan(worker, job.repeatJobKey, true).catch(() => undefined);
+    if (worker.closing) return; // a queue made now would outlive the worker: 'closed' has closed what it had
     runs ??= queueOf(queue, connection);
     clearFailedRuns(runs, job.repeatJobKey).catch(() => undefined);
   });
@@ -297,7 +314,7 @@ export function workerOf(
     local.get(queue)?.delete(worker);
   });
   stoppers.set(worker, stop);
-  return worker;
+  return track(worker);
 }
 
 // A planned stop (SIGTERM): the workers take no more jobs, and each running job ends or, after RELEASE_AFTER_MS (at
