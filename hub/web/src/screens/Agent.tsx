@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { useLocation, useParams } from 'react-router';
-import { useAgent, useDevices, useNowBoard, useNudges } from '../api/queries';
+import { useAgent, useDevices, useNav, useNowBoard, useNudges } from '../api/queries';
 import type { AgentPage } from '../api/types';
 import { agentState, ONLINE } from '../lib/agentState';
 import { Launch, readiness } from '../app/AgentCard';
@@ -22,8 +22,8 @@ import { Stack } from '../ui/layout';
 import { Callout, Empty, Hero, Section } from '../ui/page';
 import { Ring } from '../ui/Ring';
 import { StateLine } from '../ui/StateLine';
-import { Badge, CompanionAvatar, Count, Pill, type Tone } from '../ui/status';
-import { HOST_AGENT, HOST_AGENT_NOTE } from '../app/menu';
+import { Badge, CompanionAvatar, Count, HostTag, Pill, type Tone } from '../ui/status';
+import { HOST_AGENT, HOST_AGENT_ABOUT } from '../app/menu';
 
 export function Agent() {
   const { name = '' } = useParams();
@@ -59,7 +59,7 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
     return (
       <>
         <div>
-          <LinkButton label={name} icon="back" variant="quiet" small to={`/agents/${name}`} />
+          <LinkButton label={d.agent.host ? HOST_AGENT : name} icon="back" variant="quiet" small to={`/agents/${name}`} />
         </div>
         {part}
       </>
@@ -105,18 +105,29 @@ function Head({ name, d }: { name: string; d: AgentPage }) {
           ? ['Setting up', 'warn']
           : ['Ready', 'ok'];
   const host = d.agent.host;
+  // the people's agents are named a tier of their own only where there is a host agent to tell them from
+  const tiers = useNav().data?.agents.some((a) => a.host);
   return (
     <Hero
       profile={name}
       avatar={<Badge name={name} size="xl" />}
-      eyebrow={host && 'This machine'}
-      title={host ? HOST_AGENT : name}
+      eyebrow={host ? 'On the host, not in a container' : tiers && 'Container agent'}
+      title={
+        host ? (
+          <>
+            {HOST_AGENT}
+            <HostTag />
+          </>
+        ) : (
+          name
+        )
+      }
       sub={
         <>
           <Pill tone={tone} dot>
             {state}
           </Pill>
-          {host ? ` · ${HOST_AGENT_NOTE}` : d.owner && !d.mine ? ` · ${d.owner}` : ''}
+          {host ? ` · ${HOST_AGENT_ABOUT}` : d.owner && !d.mine ? ` · ${d.owner}` : ''}
         </>
       }
       actions={d.mine && d.agent.links && <Launch agent={name} links={d.agent.links} />}
@@ -220,7 +231,7 @@ function Manage({ name, d, parts }: { name: string; d: AgentPage; parts: Record<
     },
     parts.resources && {
       to: `/agents/${name}#resources`,
-      title: 'Memory & disk',
+      title: d.disk ? 'Memory & disk' : 'Memory',
       icon: <Icon name="disk" size={18} />,
       tile: true,
       detail: [
@@ -272,7 +283,7 @@ function Containers({ d }: { d: AgentPage }) {
 function Resources({ d }: { d: AgentPage }) {
   const r = d.agent.resources;
   return (
-    <Section title="Memory & disk" icon="disk">
+    <Section title={d.disk ? 'Memory & disk' : 'Memory'} icon="disk">
       <Stack gap="lg">
         {r && (
           <Ring

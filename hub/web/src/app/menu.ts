@@ -3,6 +3,12 @@ import type { AgentOnline, Nav } from '../api/types';
 /** What the host agent is called wherever the hub names it, and what it is. */
 export const HOST_AGENT = 'Host agent';
 export const HOST_AGENT_NOTE = 'Root on this machine';
+export const HOST_AGENT_ABOUT = 'Runs on this machine as root, outside the containers, and manages the cluster.';
+
+/** The two tiers' headings: the host agent's, and the people's container agents' (just "Agents" when there is no
+ *  host agent to tell them from). */
+export const HOST_GROUP = 'Host';
+export const agentsTitle = (menu: Pick<Menu, 'host'>) => (menu.host.length ? 'Container agents' : 'Agents');
 
 type Mark = { icon: string } | { agent: string } | { companionOf: string };
 

@@ -9,7 +9,7 @@ import { LinkButton, QuickAction, QuickActions } from '../ui/Button';
 import { Brand, Icon } from '../ui/Icon';
 import { Inline, Split, Stack } from '../ui/layout';
 import { IconBox, List, Row } from '../ui/Row';
-import { Badge, Chip, CompanionAvatar, Dot, Meter, Pill } from '../ui/status';
+import { Badge, Chip, CompanionAvatar, Dot, HostTag, Meter, Pill } from '../ui/status';
 import { Eyebrow, Text } from '../ui/text';
 import { HOST_AGENT, HOST_AGENT_NOTE } from './menu';
 
@@ -40,7 +40,7 @@ const styles = stylex.create({
   },
   name: { fontFamily: font.display, fontSize: text.lg, fontWeight: 600 },
   note: { fontFamily: font.mono, fontSize: text.xs, color: colors.faint },
-  open: { marginInlineStart: 'auto', color: colors.faint, display: 'flex' },
+  open: { marginInlineStart: 'auto', color: colors.faint, display: 'flex', alignItems: 'center', gap: space.sm },
   body: { display: 'grid', gap: space.xl, paddingBlock: space.xl, paddingInline: space.xxl },
 });
 
@@ -88,6 +88,7 @@ export function AgentCard({ a }: { a: Data }) {
           </div>
         </div>
         <span {...stylex.props(styles.open)}>
+          {a.host && <HostTag />}
           {a.online ? <Icon name="arrow" size={18} /> : <Pill tone={off.tone}>{off.label}</Pill>}
         </span>
       </Link>

@@ -167,6 +167,14 @@ export function Pill({ tone = 'idle', dot, children }: { tone?: Tone; dot?: bool
   );
 }
 
+/** Marks the host agent wherever it sits next to the people's container agents. */
+export const HostTag = () => (
+  <Pill>
+    <Icon name="server" size={12} />
+    Host
+  </Pill>
+);
+
 export const Count = ({ n }: { n: number }) => <span {...stylex.props(styles.count)}>{n}</span>;
 
 /** `warn`: neither up nor down (starting, not answering): a dashed amber ring, `word` says which. */
@@ -205,19 +213,7 @@ const HOST_GLYPH = { '': 20, xxs: 11, xs: 13, sm: 15, xl: 30 };
 export const Badge = ({ name, size = '', color }: { name: string; size?: keyof typeof BADGE_SIZE; color?: string }) =>
   isHostAgent(name) && color === undefined ? (
     <span {...stylex.props(styles.badge, BADGE_SIZE[size], styles.hostBadge)}>
-      <svg
-        width={HOST_GLYPH[size]}
-        height={HOST_GLYPH[size]}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M5 3.5h14A1.5 1.5 0 0 1 20.5 5v4.5A1.5 1.5 0 0 1 19 11H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5zM5 13h14a1.5 1.5 0 0 1 1.5 1.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19v-4.5A1.5 1.5 0 0 1 5 13zM7.5 7.25h.5M7.5 16.75h.5M11.5 7.25h5M11.5 16.75h5" />
-      </svg>
+      <Icon name="server" size={HOST_GLYPH[size]} />
     </span>
   ) : (
     <span {...stylex.props(hueTheme(name), styles.badge, BADGE_SIZE[size], color !== undefined && styles.badgeColor(color))}>
