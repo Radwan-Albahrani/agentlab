@@ -41,6 +41,8 @@ export const DEFAULT_PIPELINE: PipelineSettings = {
   rounds: 3,
   wip: 1,
   repo: '',
+  agent: '',
+  autoPickup: false,
 };
 
 export const LINEAR_OFF: LinearSettings = {
@@ -440,7 +442,8 @@ export function setProjects(
   rows: { id?: string | undefined; name: string; repo: string }[],
 ): void {
   const board = boardFor(ctx, who, ref, 'member');
-  const old = new Set(projectsOf(ctx, board.id).map((p) => p.id));
+  const before = new Map(projectsOf(ctx, board.id).map((p) => [p.id, p]));
+  const old = new Set(before.keys());
   if (new Set(rows.map((r) => r.name.trim().toLowerCase())).size !== rows.length) {
     throw new DocketError('Two projects share a name.');
   }
@@ -449,6 +452,7 @@ export function setProjects(
     board: board.id,
     name: r.name.trim(),
     repo: r.repo.trim(),
+    linear: before.get(r.id ?? '')?.linear ?? '',
   }));
   const ids = new Set(kept.map((p) => p.id));
   ctx.db.transaction((tx) => {
@@ -535,6 +539,9 @@ export function setPipeline(
   const board = boardFor(ctx, who, ref, 'owner');
   const given = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined));
   const pipeline: PipelineSettings = { ...board.pipeline, ...given };
+  if (values.agent && ownerOf(ctx, values.agent) !== who.email) throw new DocketError('Pick one of your own agents.');
+  if (pipeline.autoPickup && !pipeline.agent) pipeline.agent = agentsOf(ctx, who.email)[0] ?? '';
+  if (pipeline.autoPickup && !pipeline.agent) throw new DocketError('You have no agent to pick issues up.');
   ctx.db.update(boards).set({ pipeline }).where(eq(boards.id, board.id)).run();
   return pipeline;
 }
@@ -543,10 +550,17 @@ export function setLinear(ctx: Ctx, board: BoardRow, linear: LinearSettings): vo
   ctx.db.update(boards).set({ linear }).where(eq(boards.id, board.id)).run();
 }
 
-// The next number of a board's issues (ENG-12), taken.
+// The next number of a board's issues (ENG-12), taken; one a synced issue already shows as its Linear key is skipped.
 export function takeNumber(ctx: Ctx, board: string): number {
-  const row = ctx.db.select({ n: boards.nextNumber }).from(boards).where(eq(boards.id, board)).get();
-  const n = row?.n ?? 1;
+  const row = ctx.db.select({ n: boards.nextNumber, key: boards.key }).from(boards).where(eq(boards.id, board)).get();
+  let n = row?.n ?? 1;
+  const shown = (k: number) =>
+    ctx.db
+      .select({ id: issues.id })
+      .from(issues)
+      .where(and(eq(issues.board, board), eq(issues.linearKey, `${row?.key ?? ''}-${k}`)))
+      .get() !== undefined;
+  while (shown(n)) n++;
   ctx.db
     .update(boards)
     .set({ nextNumber: n + 1 })

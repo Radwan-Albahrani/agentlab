@@ -238,7 +238,8 @@ export function reactionsOf(
   const out = new Map<string, { people: string[]; mine: boolean }>();
   for (const r of ctx.db.select().from(reactions).where(eq(reactions.comment, comment)).all()) {
     const was = out.get(r.emoji) ?? { people: [], mine: false };
-    out.set(r.emoji, { people: [...was.people, nameOf(ctx, r.who)], mine: was.mine || r.who === viewer });
+    const name = r.who.startsWith('linear:') ? r.name : nameOf(ctx, r.who); // someone only Linear knows
+    out.set(r.emoji, { people: [...was.people, name], mine: was.mine || r.who === viewer });
   }
   return [...out].map(([emoji, r]) => ({ emoji, ...r }));
 }

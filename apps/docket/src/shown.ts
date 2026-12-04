@@ -3,18 +3,27 @@
 import { REACTIONS, ESTIMATES, RUNNING, type Assignee, type Tool } from '@agentlab/docket';
 import type { Board, Counts, Issue, IssueCard } from '@agentlab/contracts/docket';
 import { and, eq } from 'drizzle-orm';
-import { agentsOf, boardFor, boardsOf, roleOn, type BoardRow, type IssueRow, type PersonWho } from './access.ts';
+import {
+  agentsOf,
+  boardFor,
+  boardsOf,
+  ownerOf,
+  roleOn,
+  type BoardRow,
+  type IssueRow,
+  type PersonWho,
+} from './access.ts';
 import { labelsOf, otherBoards, projectsOf, statusById, statusesOf, viewsFor } from './boards.ts';
 import { commentCount, commentsOf } from './comments.ts';
 import { agentSets, companionsOf } from './companions.ts';
 import type { Ctx } from './ctx.ts';
-import { companions, grants, invites, issues, members, relations } from './db/schema.ts';
+import { companions, grants, invites, issues, members } from './db/schema.ts';
 import { actorName, historyOf } from './history.ts';
 import { identifier } from './inbox.ts';
-import { issueFor, relationsOf, subscribed } from './issues.ts';
+import { duplicateOf, issueFor, linkRows, linksOf, refView, relationsOf, subscribed } from './issues.ts';
 import { mentionsOf } from './mentions.ts';
 import { displayName, emailsOf, person, syncPeople } from './people.ts';
-import { runOf, waitsOn } from './runs.ts';
+import { runOf, waitingOn, waitsOn } from './runs.ts';
 
 export function countsOf(ctx: Ctx, board: BoardRow): Counts {
   const roles = new Map(statusesOf(ctx, board.id).map((s) => [s.id, s]));
@@ -51,16 +60,9 @@ export function card(ctx: Ctx, issue: IssueRow, board: BoardRow, viewer: string)
     .from(issues)
     .where(and(eq(issues.parent, issue.id), eq(issues.archived, false)))
     .all();
-  const blockers = ctx.db
-    .select({ issue: relations.issue })
-    .from(relations)
-    .where(and(eq(relations.to, issue.id), eq(relations.type, 'blocks')))
-    .all();
-  const blocked = blockers.some((b) => {
-    const other = ctx.db.select().from(issues).where(eq(issues.id, b.issue)).get();
-    return other !== undefined && !other.archived && !done(ctx, other.board, other.status);
-  });
+  const blockers = waitingOn(ctx, issue.id);
   const run = runOf(ctx, issue);
+  const prLink = linkRows(ctx, issue.id).find((l) => l.pr);
   const owner = issue.assignee?.kind === 'agent' ? issue.assignee.agent : (run?.agent ?? '');
   const ownerEmail =
     ctx
@@ -74,7 +76,7 @@ export function card(ctx: Ctx, issue: IssueRow, board: BoardRow, viewer: string)
         ? { kind: run.ask.kind, text: run.ask.text, at: run.ask.at, to: ownerEmail, mergeAt: run.mergeAt }
         : null;
   const note =
-    issue.start?.state === 'wip'
+    issue.start?.state === 'wip' || issue.start?.state === 'blocked'
       ? issue.start.why
       : run?.stage === 'merge_ok' && board.pipeline.merge === 'never'
         ? `Ready to merge: merge it on GitHub (${run.pr?.url ?? ''}).`
@@ -91,17 +93,28 @@ export function card(ctx: Ctx, issue: IssueRow, board: BoardRow, viewer: string)
     labels: issue.labels,
     project: issue.project,
     assignee: issue.assignee,
-    assigneeName: assigneeName(ctx, issue.assignee),
+    assigneeName: issue.assignee ? assigneeName(ctx, issue.assignee) : (issue.linearAssignee?.name ?? ''),
+    linearAssignee: issue.assignee ? null : issue.linearAssignee,
+    mine:
+      issue.assignee?.kind === 'person'
+        ? issue.assignee.email === viewer
+        : issue.assignee?.kind === 'agent' && ownerOf(ctx, issue.assignee.agent) === viewer,
     estimate: issue.estimate,
     due: issue.due,
     parent: issue.parent,
     children: [kids.filter((k) => done(ctx, issue.board, k.status)).length, kids.length],
     comments: commentCount(ctx, issue.id),
-    blocked,
+    blocked: blockers.length > 0,
+    waitingOn: blockers,
+    closed: done(ctx, issue.board, issue.status),
+    duplicateOf: duplicateOf(ctx, issue.id),
+    cycle: issue.cycle,
+    milestone: issue.milestone,
+    links: linkRows(ctx, issue.id).length,
     creator: issue.creator,
     stage: run?.stage ?? null,
     ask,
-    pr: run?.pr ?? null,
+    pr: run?.pr ?? (prLink?.pr ? { repo: prLink.pr.repo, number: prLink.pr.number, url: prLink.url } : null),
     note,
     waitsOn: waitsOn(ctx, issue, run, viewer, board),
     linear: { key: issue.linearKey, url: issue.linearUrl, synced: issue.linearSync.state },
@@ -182,7 +195,11 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
       description: board.description,
       role,
       estimates: board.estimates,
-      pipeline: board.pipeline,
+      pipeline: {
+        ...board.pipeline,
+        agent: board.pipeline.agent ?? '',
+        autoPickup: board.pipeline.autoPickup ?? false,
+      },
       linear: {
         state: board.linear.on ? board.linear.state : 'off',
         team: board.linear.team,
@@ -191,6 +208,8 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
         note: board.linear.note,
         at: board.linear.at,
         teams: role === 'owner' ? board.linear.teams : [],
+        me: board.linear.me?.name ?? '',
+        repair: board.linear.repair ?? { state: '', done: 0, total: 0, changed: 0, at: 0, note: '' },
       },
     },
     statuses: all.map((s) => ({ ...s, count: list.filter((i) => i.status === s.id).length })),
@@ -253,6 +272,8 @@ export async function issueView(ctx: Ctx, who: PersonWho, ref: string): Promise<
     comments: commentsOf(ctx, issue.id, `person:${who.email}`),
     history: historyOf(ctx, issue.id),
     relations: relationsOf(ctx, issue.id),
+    parentRef: issue.parent || issue.linearParent ? refView(ctx, issue.parent, issue.linearParent) : null,
+    links: linksOf(ctx, issue.id),
     children,
     mentions: mentionsOf(ctx, issue.id),
     jobs: await ctx.jobs.ofIssue(issue.id),

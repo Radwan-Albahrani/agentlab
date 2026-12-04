@@ -131,22 +131,22 @@ describe('relations', () => {
     const { w, board, role } = await setup();
     const a = await createIssue(w.ctx, person(SARA), board, { title: 'A' });
     const b = await createIssue(w.ctx, person(SARA), board, { title: 'B' });
-    relate(w.ctx, person(SARA), b.id, 'blocked_by', a.id);
-    relate(w.ctx, person(SARA), a.id, 'blocks', b.id); // the same relation is kept once
-    relate(w.ctx, person(SARA), a.id, 'related', b.id);
-    relate(w.ctx, person(SARA), b.id, 'related', a.id);
+    await relate(w.ctx, person(SARA), b.id, 'blocked_by', a.id);
+    await relate(w.ctx, person(SARA), a.id, 'blocks', b.id); // the same relation is kept once
+    await relate(w.ctx, person(SARA), a.id, 'related', b.id);
+    await relate(w.ctx, person(SARA), b.id, 'related', a.id);
     expect(relationsOf(w.ctx, a.id).map((r) => r.type)).toEqual(['blocks', 'related']);
     expect(relationsOf(w.ctx, b.id).map((r) => r.type)).toEqual(['blocked_by', 'related']);
     expect(card(w.ctx, get(w.ctx, b.id), board, SARA).blocked).toBe(true);
     await moveIssue(w.ctx, person(SARA), a.id, role('done'));
     expect(card(w.ctx, get(w.ctx, b.id), board, SARA).blocked).toBe(false);
-    expect(() => relate(w.ctx, person(SARA), a.id, 'blocks', a.id)).toThrow('Pick another issue.');
+    await refused(relate(w.ctx, person(SARA), a.id, 'blocks', a.id), 'Pick another issue.');
     const other = await teamBoard(w, 'OPS');
     const elsewhere = await createIssue(w.ctx, person(SARA), other, { title: 'Elsewhere' });
-    expect(() => relate(w.ctx, person(SARA), a.id, 'related', elsewhere.id)).toThrow('same board');
+    await refused(relate(w.ctx, person(SARA), a.id, 'related', elsewhere.id), 'same board');
     const rel = relationsOf(w.ctx, a.id)[0];
-    expect(() => unrelate(w.ctx, person(SARA), elsewhere.id, rel?.id ?? '')).toThrow('No such relation.');
-    unrelate(w.ctx, person(SARA), b.id, rel?.id ?? '');
+    await refused(unrelate(w.ctx, person(SARA), elsewhere.id, rel?.id ?? ''), 'No such relation.');
+    await unrelate(w.ctx, person(SARA), b.id, rel?.id ?? '');
     expect(relationsOf(w.ctx, a.id).map((r) => r.type)).toEqual(['related']);
   });
 });

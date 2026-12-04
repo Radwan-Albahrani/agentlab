@@ -13,12 +13,12 @@ import {
   type StatusRole,
 } from '@agentlab/docket';
 import type { toAgent, toDocket } from '@agentlab/contracts/docket-link';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, gte, inArray } from 'drizzle-orm';
 import type { z } from 'zod';
 import { ownerOf, whoKey, type BoardRow, type IssueRow, type PersonWho, type Who } from './access.ts';
-import { newId, projectsOf, roleStatus, statusById } from './boards.ts';
+import { newId, projectsOf, roleStatus, statusById, statusesOf } from './boards.ts';
 import { DocketError, hubLink, type Ctx } from './ctx.ts';
-import { boards, issues, runs, type PendingStart } from './db/schema.ts';
+import { boards, history, issues, relations, runs, type PendingStart } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
 import { addNotice, identifier } from './inbox.ts';
 import { positionBefore } from './positions.ts';
@@ -100,10 +100,76 @@ function setStart(ctx: Ctx, issue: IssueRow, start: PendingStart | null): void {
   ctx.db.update(issues).set({ start }).where(eq(issues.id, issue.id)).run();
 }
 
+const LINEAR_CLOSED = ['completed', 'canceled', 'duplicate'];
+
+// Done, canceled or a duplicate: agents never start it.
+export function closed(ctx: Ctx, issue: Pick<IssueRow, 'board' | 'status'>): boolean {
+  const type = statusById(ctx, issue.board, issue.status)?.type;
+  return type === 'completed' || type === 'canceled';
+}
+
+// The open issues that block this one, by identifier: on the board (not archived or closed), or only in Linear (by
+// its state there).
+export function waitingOn(ctx: Ctx, issueId: string): string[] {
+  const out: string[] = [];
+  const rows = ctx.db
+    .select()
+    .from(relations)
+    .where(and(eq(relations.to, issueId), eq(relations.type, 'blocks'), eq(relations.gone, false)))
+    .all();
+  for (const r of rows) {
+    if (!r.issue) {
+      if (r.ref && !LINEAR_CLOSED.includes(r.ref.type)) out.push(r.ref.identifier);
+      continue;
+    }
+    const other = ctx.db.select().from(issues).where(eq(issues.id, r.issue)).get();
+    if (!other || other.archived || closed(ctx, other)) continue;
+    const board = ctx.db.select().from(boards).where(eq(boards.id, other.board)).get();
+    if (board) out.push(identifier(board, other));
+  }
+  return out;
+}
+
+// Who readied an issue, from the key its pending start keeps.
+function whoOf(ctx: Ctx, key: string): Who {
+  if (key.startsWith('agent:')) {
+    const [agent = '', companion] = key.slice('agent:'.length).split('/');
+    const owner = ownerOf(ctx, agent) ?? '';
+    return companion ? { kind: 'agent', agent, owner, companion } : { kind: 'agent', agent, owner };
+  }
+  return { kind: 'person', email: key.replace(/^person:/, ''), admin: false };
+}
+
+// An issue that waited on blockers: once none is open, it goes on as if just readied.
+export async function unblocked(ctx: Ctx, issueId: string): Promise<void> {
+  const issue = ctx.db.select().from(issues).where(eq(issues.id, issueId)).get();
+  if (issue?.start?.state !== 'blocked' || waitingOn(ctx, issue.id).length) return;
+  const by = issue.start.by;
+  setStart(ctx, issue, null);
+  log(ctx, issue.id, 'unblocked', 'pipeline');
+  await readied(ctx, fresh(ctx, issue.id), boardRow(ctx, issue.board), whoOf(ctx, by));
+  await pickUp(ctx, issue.board);
+}
+
+// `blocker` closed, was archived or stopped blocking: the issues it blocked may go on.
+export async function released(ctx: Ctx, blocker: string): Promise<void> {
+  const blocked = ctx.db
+    .select({ to: relations.to })
+    .from(relations)
+    .where(and(eq(relations.issue, blocker), eq(relations.type, 'blocks')))
+    .all();
+  for (const { to } of blocked) if (to) await unblocked(ctx, to);
+  const board = ctx.db.select({ board: issues.board }).from(issues).where(eq(issues.id, blocker)).get()?.board;
+  if (blocked.length && board) await pickUp(ctx, board);
+}
+
 // Starts the issue's run on its agent now: a run row, the issue in Working, and the call to the agent (a job).
 export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: string): Promise<RunRow> {
   if (issue.assignee?.kind !== 'agent') throw new DocketError('Assign it to an agent first.');
   if (isRunning(runOf(ctx, issue))) throw new DocketError('It is already running.');
+  if (closed(ctx, issue)) throw new DocketError('It is closed: agents only start open issues.');
+  const blockers = waitingOn(ctx, issue.id);
+  if (blockers.length) throw new DocketError(`Waiting on ${blockers.join(', ')}: it starts when they close.`);
   const repo = repoOf(ctx, issue, board);
   if (!repo) throw new DocketError('Give it a project with a repository first (or the board a default one).');
   const agent = issue.assignee.agent;
@@ -176,6 +242,12 @@ export async function readied(ctx: Ctx, issue: IssueRow, board: BoardRow, by: Wh
   if (!owner) return;
   const byOwner = (by.kind === 'person' && by.email === owner) || (by.kind === 'agent' && by.agent === agent);
   const now = ctx.now();
+  const blockers = waitingOn(ctx, issue.id);
+  if (blockers.length) {
+    setStart(ctx, issue, { state: 'blocked', by: whoKey(by), at: now, why: `Waiting on ${blockers.join(', ')}` });
+    log(ctx, issue.id, 'waiting', 'pipeline', '', blockers.join(', '), 'blocked by open issues');
+    return;
+  }
   let why = '';
   if (!repoOf(ctx, issue, board)) why = 'It needs a project with a repository first.';
   else if (!byOwner) why = `${nameOf(ctx, whoKey(by))} readied it.`;
@@ -197,6 +269,68 @@ export async function readied(ctx: Ctx, issue: IssueRow, board: BoardRow, by: Wh
   await startRun(ctx, issue, board, `person:${owner}`);
 }
 
+// The board's auto pickup: Ready issues that are unassigned or its agent's owner's go to the default agent, most
+// urgent then oldest first, while the agent has room (wip). Another person's (Linear's too), a blocked, a waiting or a
+// closed one is never taken; one taken off the agent or moved out of Ready waits until it comes into Ready again.
+export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
+  const board = boardRow(ctx, boardId);
+  const agent = board.pipeline.agent ?? '';
+  const owner = ownerOf(ctx, agent);
+  if (!board.pipeline.on || !board.pipeline.autoPickup || !owner) return;
+  const ready = new Set(
+    statusesOf(ctx, board.id)
+      .filter((s) => s.role === 'ready')
+      .map((s) => s.id),
+  );
+  const live = ctx.db
+    .select()
+    .from(issues)
+    .where(and(eq(issues.board, board.id), eq(issues.archived, false)))
+    .all();
+  const mine = (i: IssueRow) => i.assignee?.kind === 'agent' && i.assignee.agent === agent;
+  let busy = activeRuns(ctx, agent, board.id).length + live.filter((i) => mine(i) && i.start).length;
+  const takenSince = (i: IssueRow) =>
+    ctx.db
+      .select({ id: history.id })
+      .from(history)
+      .where(and(eq(history.issue, i.id), eq(history.kind, 'picked'), gte(history.at, i.entered)))
+      .get() !== undefined;
+  const free = live
+    .filter(
+      (i) =>
+        ready.has(i.status) &&
+        !i.start &&
+        !i.linearAssignee &&
+        (i.assignee === null || (i.assignee.kind === 'person' && i.assignee.email === owner)) &&
+        !closed(ctx, i) &&
+        !isRunning(runOf(ctx, i)) &&
+        !waitingOn(ctx, i.id).length &&
+        !takenSince(i),
+    )
+    .sort((a, b) => (a.priority || 5) - (b.priority || 5) || a.created - b.created);
+  const by: Who = { kind: 'agent', agent, owner };
+  for (const issue of free) {
+    if (busy >= board.pipeline.wip) return;
+    busy++;
+    const after: IssueRow = { ...issue, assignee: { kind: 'agent', agent }, updated: ctx.now() };
+    ctx.db
+      .update(issues)
+      .set({ assignee: after.assignee, updated: after.updated })
+      .where(eq(issues.id, issue.id))
+      .run();
+    log(ctx, issue.id, 'picked', `agent:${agent}`, '', agent, `Picked up by ${agent} from Ready`);
+    if (board.linear.on && issue.linearId) {
+      ctx.db
+        .update(issues)
+        .set({ linearSync: { state: 'pending', note: '' } })
+        .where(eq(issues.id, issue.id))
+        .run();
+      await ctx.jobs.linearPush(board.id, issue.id);
+    }
+    await assigned(ctx, issue, fresh(ctx, issue.id), board, by);
+  }
+}
+
 // A run of `agent` on `board` ended: the next issue waiting for a slot starts (urgent first, then by its place).
 export async function nextWaiting(ctx: Ctx, agent: string, board: BoardRow): Promise<void> {
   if (activeRuns(ctx, agent, board.id).length >= board.pipeline.wip) return;
@@ -209,6 +343,15 @@ export async function nextWaiting(ctx: Ctx, agent: string, board: BoardRow): Pro
     .sort((a, b) => (a.priority || 5) - (b.priority || 5) || a.position - b.position);
   const owner = ownerOf(ctx, agent) ?? '';
   for (const next of waiting) {
+    const blockers = waitingOn(ctx, next.id);
+    if (blockers.length) {
+      setStart(ctx, next, {
+        ...(next.start ?? { by: 'pipeline', at: ctx.now() }),
+        state: 'blocked',
+        why: `Waiting on ${blockers.join(', ')}`,
+      });
+      continue;
+    }
     // its text changed while it waited (someone else's edit): its owner OKs it first
     const why = unapproved(ctx, next, owner);
     if (why) {
@@ -252,12 +395,14 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
   const by = `agent:${agent}`;
   if (input.stage !== run.stage) log(ctx, issue.id, 'stage', by, run.stage, input.stage, input.detail);
   if (issue.run === run.id) follow(ctx, issue, board, input.stage, by);
+  if (input.stage === 'merged') await released(ctx, issue.id);
   const owner = ownerOf(ctx, agent);
   if (ask && owner && (run.ask?.kind !== ask.kind || run.ask.text !== ask.text)) {
     log(ctx, issue.id, 'asked', by, '', '', `${ask.kind}: ${ask.text.slice(0, 300)}`);
     await addNotice(ctx, { person: owner, board, issue, kind: 'ask', by: { kind: 'agent', agent } });
   }
   if (over) await nextWaiting(ctx, agent, board);
+  if (over) await pickUp(ctx, board.id);
 }
 
 function mustOwn(ctx: Ctx, who: PersonWho, agent: string): void {
@@ -289,6 +434,7 @@ export async function stopRun(ctx: Ctx, issue: IssueRow, by: string, why: string
   log(ctx, issue.id, 'stage', by, run.stage, 'stopped', why);
   await ctx.jobs.dispatch({ call: 'stopRun', agent: run.agent, issue: issue.id, input: { runId: run.id, by } });
   await nextWaiting(ctx, run.agent, boardRow(ctx, issue.board));
+  await pickUp(ctx, issue.board);
   return true;
 }
 
@@ -406,6 +552,8 @@ export async function moved(
     ctx.db.update(issues).set({ run: '' }).where(eq(issues.id, issue.id)).run();
   }
   if (role === 'ready') await readied(ctx, fresh(ctx, issue.id), board, by);
+  if (role === 'ready') await pickUp(ctx, board.id);
+  if (closed(ctx, issue)) await released(ctx, issue.id);
 }
 
 // What follows a new assignee: the agent taken off a running run stops it (its owner's call when someone else did it);
@@ -442,6 +590,7 @@ export async function assigned(ctx: Ctx, before: IssueRow, after: IssueRow, boar
 export async function archived(ctx: Ctx, issue: IssueRow, by: Who): Promise<void> {
   await stopRun(ctx, issue, whoKey(by), 'archived');
   if (issue.start) setStart(ctx, issue, null);
+  await released(ctx, issue.id);
 }
 
 // The line a card shows about its run, and whom it waits on (a board whose people merge by hand: a PR ready to merge

@@ -11,7 +11,7 @@ import { readEnv } from './env.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './jobs/queue.ts';
 import { Links } from './link/dialer.ts';
 import { sdkLinear } from './linear/api.ts';
-import { linearBoards } from './linear/sync.ts';
+import { linearBoards, unrepaired } from './linear/sync.ts';
 import { Mcp } from './mcp/server.ts';
 
 const CLUSTER_CHECK_MS = 5000; // a new or removed agent is dialled or dropped this soon
@@ -49,6 +49,7 @@ async function main(): Promise<void> {
   const recovered = await recoverStalled(queue);
   if (recovered.length) log.info(`stopped by a restart, back in line: ${recovered.join(', ')}`);
   for (const board of linearBoards(ctx)) await ctx.jobs.linearSchedule(board, true);
+  for (const board of unrepaired(ctx)) await ctx.jobs.linearRepair(board);
   links.sync(ctx.cluster());
   const watch = setInterval(() => {
     links.sync(ctx.cluster());

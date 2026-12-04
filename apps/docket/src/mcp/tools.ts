@@ -384,10 +384,10 @@ export const DEFS: Record<Tool, Def> = {
     title: 'Link issues',
     description: 'A relation: this issue blocks, is blocked by, is related to, or duplicates another on its board.',
     input: z.object({ issue: ISSUE, type: z.enum([...RELATIONS, 'blocked_by']), to: ISSUE }),
-    run: (ctx, who, args) => {
+    run: async (ctx, who, args) => {
       const { issue, board } = issueOf(ctx, who, args, 'issue', 'work');
       const other = issueOf(ctx, who, args, 'to').issue;
-      relate(ctx, who, issue.id, args['type'] as 'blocks', other.id);
+      await relate(ctx, who, issue.id, args['type'] as 'blocks', other.id);
       return { linked: `${identifier(board, issue)} ${str(args, 'type')} ${identifier(board, other)}` };
     },
   },

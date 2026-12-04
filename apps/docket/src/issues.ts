@@ -17,10 +17,12 @@ import {
 } from './access.ts';
 import { newId, projectsOf, roleStatus, statusById, takeNumber } from './boards.ts';
 import { DocketError, type Ctx } from './ctx.ts';
-import { companions, issues, relations, subscribers } from './db/schema.ts';
-import { log } from './history.ts';
+import { boards, companions, issues, links, redirects, relations, subscribers, type LinearRef } from './db/schema.ts';
+import { log, nameOf } from './history.ts';
+import { identifier } from './inbox.ts';
+import { prOf } from './linear/api.ts';
 import { positionBefore } from './positions.ts';
-import { archived, assigned, isRunning, moved, runOf, textOf } from './runs.ts';
+import { archived, assigned, closed, isRunning, moved, runOf, textOf, unblocked } from './runs.ts';
 
 export const IDENT = /^([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,7})$/;
 
@@ -28,14 +30,27 @@ export function findIssue(ctx: Ctx, ref: string): IssueRow | undefined {
   const text = ref.trim();
   const byId = ctx.db.select().from(issues).where(eq(issues.id, text)).get();
   if (byId) return byId;
-  const m = IDENT.exec(text);
-  const board = m ? findBoard(ctx, m[1] ?? '') : undefined;
-  if (!m || !board) return undefined;
-  return ctx.db
+  if (!IDENT.test(text)) return undefined;
+  const synced = ctx.db
     .select()
     .from(issues)
-    .where(and(eq(issues.board, board.id), eq(issues.number, Number(m[2]))))
-    .get();
+    .where(eq(issues.linearKey, text.toUpperCase()))
+    .all()
+    .sort((a, b) => Number(a.archived) - Number(b.archived))[0];
+  if (synced) return synced;
+  const m = IDENT.exec(text);
+  const board = m ? findBoard(ctx, m[1] ?? '') : undefined;
+  const numbered =
+    m && board
+      ? ctx.db
+          .select()
+          .from(issues)
+          .where(and(eq(issues.board, board.id), eq(issues.number, Number(m[2]))))
+          .get()
+      : undefined;
+  if (numbered) return numbered;
+  const moved = ctx.db.select().from(redirects).where(eq(redirects.key, text.toUpperCase())).get();
+  return moved ? ctx.db.select().from(issues).where(eq(issues.id, moved.issue)).get() : undefined;
 }
 
 // An issue `who` may see (read) or change (work); one they may not know of is "No such issue." either way.
@@ -265,6 +280,10 @@ export async function createIssue(
     linearSeen: '',
     linearWanted: input.linear === true,
     linearSync: { state: '', note: '' },
+    linearAssignee: null,
+    linearParent: null,
+    cycle: null,
+    milestone: null,
   };
   // a person's own words; Linear's may be anyone's
   if (creator.kind === 'person' && !opts.linearId) row.approved = { by: creator.email, text: textOf(row) };
@@ -378,8 +397,15 @@ export async function archiveIssue(ctx: Ctx, who: Who, ref: string): Promise<Iss
 
 const KINDS = ['blocks', 'related', 'duplicate', 'blocked_by'] as const;
 
-// A relation as Linear has them: blocks, blocked by (kept as the other blocks this one), related, duplicate.
-export function relate(ctx: Ctx, who: Who, ref: string, kind: (typeof KINDS)[number], otherRef: string): IssueRow {
+// A relation as Linear has them: blocks, blocked by (kept as the other blocks this one), related, duplicate. Each
+// side's history says so, and Linear gets it on the next push.
+export async function relate(
+  ctx: Ctx,
+  who: Who,
+  ref: string,
+  kind: (typeof KINDS)[number],
+  otherRef: string,
+): Promise<IssueRow> {
   const { issue, board } = issueFor(ctx, who, ref, 'work');
   const other = findIssue(ctx, otherRef);
   if (!other || other.archived || other.id === issue.id || !canRead(ctx, who, other)) {
@@ -392,45 +418,138 @@ export function relate(ctx: Ctx, who: Who, ref: string, kind: (typeof KINDS)[num
     .select()
     .from(relations)
     .where(
-      or(
-        and(eq(relations.issue, src), eq(relations.type, type), eq(relations.to, to)),
-        type === 'related'
-          ? and(eq(relations.issue, to), eq(relations.type, 'related'), eq(relations.to, src))
-          : undefined,
+      and(
+        eq(relations.gone, false),
+        or(
+          and(eq(relations.issue, src), eq(relations.type, type), eq(relations.to, to)),
+          type === 'related'
+            ? and(eq(relations.issue, to), eq(relations.type, 'related'), eq(relations.to, src))
+            : undefined,
+        ),
       ),
     )
     .get();
   if (!known) {
     ctx.db.insert(relations).values({ id: newId(), issue: src, type, to }).run();
-    log(ctx, src, 'related', whoKey(who), type, to);
+    log(ctx, src, 'related', whoKey(who), type, identifier(board, get(ctx, to)));
+    log(ctx, to, 'related', whoKey(who), INVERSE[type], identifier(board, get(ctx, src)));
+    await pushLinear(ctx, board, get(ctx, src));
   }
   return get(ctx, issue.id);
 }
 
-export function unrelate(ctx: Ctx, who: Who, ref: string, relationId: string): IssueRow {
-  const { issue } = issueFor(ctx, who, ref, 'work');
+const INVERSE = { blocks: 'blocked_by', duplicate: 'duplicated_by', related: 'related' } as const;
+
+export async function unrelate(ctx: Ctx, who: Who, ref: string, relationId: string): Promise<IssueRow> {
+  const { issue, board } = issueFor(ctx, who, ref, 'work');
   const gone = ctx.db.select().from(relations).where(eq(relations.id, relationId)).get();
-  if (!gone || (gone.issue !== issue.id && gone.to !== issue.id)) throw new DocketError('No such relation.');
-  ctx.db.delete(relations).where(eq(relations.id, relationId)).run();
-  log(ctx, gone.issue, 'unrelated', whoKey(who), gone.type, gone.to);
+  if (!gone || gone.gone || (gone.issue !== issue.id && gone.to !== issue.id)) {
+    throw new DocketError('No such relation.');
+  }
+  if (!gone.issue || !gone.to) throw new DocketError('Linear keeps that one: change it there.');
+  if (gone.linearId) ctx.db.update(relations).set({ gone: true }).where(eq(relations.id, gone.id)).run();
+  else ctx.db.delete(relations).where(eq(relations.id, relationId)).run();
+  log(ctx, gone.issue, 'unrelated', whoKey(who), gone.type, identifier(board, get(ctx, gone.to)));
+  log(ctx, gone.to, 'unrelated', whoKey(who), INVERSE[gone.type], identifier(board, get(ctx, gone.issue)));
+  if (gone.linearId) await pushLinear(ctx, board, get(ctx, gone.issue));
+  if (gone.type === 'blocks') await unblocked(ctx, gone.to);
   return get(ctx, issue.id);
+}
+
+// The other end of a relation, or a parent, as people see it: an issue on the board, or one only Linear has.
+export function refView(ctx: Ctx, id: string, ref: LinearRef | null) {
+  const other = id ? ctx.db.select().from(issues).where(eq(issues.id, id)).get() : undefined;
+  if (other) {
+    const board = ctx.db.select().from(boards).where(eq(boards.id, other.board)).get();
+    return {
+      issue: other.id,
+      identifier: board ? identifier(board, other) : other.id,
+      title: other.title,
+      state: statusById(ctx, other.board, other.status)?.name ?? '',
+      closed: closed(ctx, other),
+      url: other.linearUrl,
+    };
+  }
+  return {
+    issue: '',
+    identifier: ref?.identifier ?? '',
+    title: ref?.title ?? '',
+    state: ref?.state ?? '',
+    closed: ['completed', 'canceled', 'duplicate'].includes(ref?.type ?? ''),
+    url: ref?.url ?? '',
+  };
 }
 
 // Both ways, as Linear shows them.
 export function relationsOf(ctx: Ctx, issue: string) {
-  const out: {
+  const out: (ReturnType<typeof refView> & {
     id: string;
     type: 'blocks' | 'blocked_by' | 'related' | 'duplicate' | 'duplicated_by';
-    issue: string;
-  }[] = [];
-  for (const r of ctx.db.select().from(relations).where(eq(relations.issue, issue)).all()) {
-    out.push({ id: r.id, type: r.type, issue: r.to });
+  })[] = [];
+  const live = (r: typeof relations.$inferSelect) => !r.gone && (r.issue === '' || r.to === '' || r.issue !== r.to);
+  for (const r of ctx.db.select().from(relations).where(eq(relations.issue, issue)).all().filter(live)) {
+    out.push({ id: r.id, type: r.type, ...refView(ctx, r.to, r.ref) });
   }
-  for (const r of ctx.db.select().from(relations).where(eq(relations.to, issue)).all()) {
-    const type = r.type === 'blocks' ? 'blocked_by' : r.type === 'duplicate' ? 'duplicated_by' : 'related';
-    out.push({ id: r.id, type, issue: r.issue });
+  for (const r of ctx.db.select().from(relations).where(eq(relations.to, issue)).all().filter(live)) {
+    out.push({ id: r.id, type: INVERSE[r.type], ...refView(ctx, r.issue, r.ref) });
   }
   return out;
+}
+
+// The issue it duplicates, by identifier ('' : none).
+export function duplicateOf(ctx: Ctx, issue: string): string {
+  return relationsOf(ctx, issue).find((r) => r.type === 'duplicate')?.identifier ?? '';
+}
+
+// --- links: pull requests and other URLs, as Linear's attachments ------------------------------------------------
+
+export type LinkRow = typeof links.$inferSelect;
+
+export function linkRows(ctx: Ctx, issue: string): LinkRow[] {
+  return ctx.db
+    .select()
+    .from(links)
+    .where(and(eq(links.issue, issue), eq(links.gone, false)))
+    .all()
+    .sort((a, b) => b.at - a.at);
+}
+
+export async function addLink(ctx: Ctx, who: Who, ref: string, url: string, title: string): Promise<IssueRow> {
+  const { issue, board } = issueFor(ctx, who, ref, 'work');
+  if (!/^https?:\/\//.test(url)) throw new DocketError('A link is an http(s) URL.');
+  if (linkRows(ctx, issue.id).some((l) => l.url === url)) throw new DocketError('It has that link.');
+  const pr = prOf(url);
+  const name = title.trim() || (pr ? `${pr.repo}#${pr.number}` : url);
+  ctx.db
+    .insert(links)
+    .values({ id: newId(), issue: issue.id, url, title: name, pr, by: whoKey(who), at: ctx.now() })
+    .run();
+  log(ctx, issue.id, 'linked', whoKey(who), '', name, url);
+  await pushLinear(ctx, board, issue);
+  return get(ctx, issue.id);
+}
+
+export async function removeLink(ctx: Ctx, who: Who, ref: string, linkId: string): Promise<IssueRow> {
+  const { issue, board } = issueFor(ctx, who, ref, 'work');
+  const link = ctx.db.select().from(links).where(eq(links.id, linkId)).get();
+  if (!link || link.gone || link.issue !== issue.id) throw new DocketError('No such link.');
+  if (link.linearId) ctx.db.update(links).set({ gone: true }).where(eq(links.id, link.id)).run();
+  else ctx.db.delete(links).where(eq(links.id, link.id)).run();
+  log(ctx, issue.id, 'unlinked', whoKey(who), link.title, '', link.url);
+  if (link.linearId) await pushLinear(ctx, board, issue);
+  return get(ctx, issue.id);
+}
+
+export function linksOf(ctx: Ctx, issue: string) {
+  return linkRows(ctx, issue).map((l) => ({
+    id: l.id,
+    url: l.url,
+    title: l.title,
+    pr: l.pr,
+    by: nameOf(ctx, l.by),
+    at: l.at,
+    linear: l.linearId !== '',
+  }));
 }
 
 export interface BulkValues {

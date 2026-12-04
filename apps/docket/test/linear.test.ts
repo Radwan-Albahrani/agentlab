@@ -2,10 +2,9 @@
 // picked, statuses following its workflow, pulls that make and update issues and bring comments, pushes that make and
 // update Linear's, and both sides changing one issue settled by the newer change, said in its history.
 import { describe, expect, test } from 'bun:test';
-import { AuthenticationLinearError, NetworkLinearError } from '@linear/sdk';
+import { NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
-import { mkdtempSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { findBoard } from '../src/access.ts';
 import { setGrant, statusesOf } from '../src/boards.ts';
@@ -13,168 +12,9 @@ import { comment, commentsOf, deleteComment, editComment, shareComment } from '.
 import { issues } from '../src/db/schema.ts';
 import { historyOf } from '../src/history.ts';
 import { createIssue, editIssue, get } from '../src/issues.ts';
-import type { IssueInput, LinearApi, LinearIssue, LinearStateRow, LinearTeam } from '../src/linear/api.ts';
-import {
-  importBoard,
-  importStates,
-  linearBoards,
-  pull,
-  push,
-  runImport,
-  setKey,
-  setSettings,
-  teamsFor,
-  type LinearDeps,
-} from '../src/linear/sync.ts';
-import { OMAR, SARA, agentWho, person, refused, teamBoard, world, type World } from './helpers.ts';
-
-const TEAM: LinearTeam = { id: 'team-1', key: 'LIN', name: 'Linear team' };
-const STATES: LinearStateRow[] = [
-  { id: 's-backlog', name: 'Backlog', type: 'backlog', color: '#bec2c8', position: 0 },
-  { id: 's-todo', name: 'Todo', type: 'unstarted', color: '#e2e2e2', position: 1 },
-  { id: 's-doing', name: 'In Progress', type: 'started', color: '#f2c94c', position: 2 },
-  { id: 's-review', name: 'In Review', type: 'started', color: '#0f783c', position: 3 },
-  { id: 's-done', name: 'Done', type: 'completed', color: '#5e6ad2', position: 4 },
-  { id: 's-canceled', name: 'Canceled', type: 'canceled', color: '#95a2b3', position: 5 },
-];
-
-class FakeLinear implements LinearApi {
-  readonly issues = new Map<string, LinearIssue>();
-  readonly labels = [
-    { id: 'l-bug', name: 'bug' },
-    { id: 'l-agent', name: 'agent' },
-  ];
-  readonly keys: string[] = [];
-  clock = Date.parse('2026-12-01T00:00:00Z');
-  private n = 0;
-
-  stamp(): string {
-    this.clock += 1000;
-    return new Date(this.clock).toISOString();
-  }
-
-  teamList: LinearTeam[] = [{ ...TEAM, issues: 3 }];
-  teams(): Promise<LinearTeam[]> {
-    return Promise.resolve(this.teamList);
-  }
-  states(): Promise<{ states: LinearStateRow[]; labels: { id: string; name: string }[] }> {
-    return Promise.resolve({ states: STATES, labels: this.labels });
-  }
-  issuesSince(_team: string, label: string, since: string): Promise<LinearIssue[]> {
-    return Promise.resolve(
-      [...this.issues.values()].filter(
-        (i) => i.updatedAt > since && (!label || i.labels.some((l) => l.toLowerCase() === label.toLowerCase())),
-      ),
-    );
-  }
-  add(fields: Partial<LinearIssue> = {}): LinearIssue {
-    const n = ++this.n;
-    const issue: LinearIssue = {
-      id: `lin-${n}`,
-      identifier: `LIN-${n}`,
-      url: `https://linear.app/x/issue/LIN-${n}`,
-      title: `Linear ${n}`,
-      description: '',
-      priority: 0,
-      estimate: null,
-      dueDate: null,
-      updatedAt: this.stamp(),
-      archived: false,
-      stateId: 's-todo',
-      stateType: 'unstarted',
-      labels: ['agent'],
-      comments: [],
-      ...fields,
-    };
-    this.issues.set(issue.id, issue);
-    return issue;
-  }
-  private apply(issue: LinearIssue, input: IssueInput): LinearIssue {
-    const state = STATES.find((s) => s.id === input.stateId);
-    const names = input.labelIds.map((id) => this.labels.find((l) => l.id === id)?.name ?? '');
-    const next: LinearIssue = {
-      ...issue,
-      title: input.title,
-      description: input.description,
-      priority: input.priority,
-      estimate: input.estimate,
-      dueDate: input.dueDate,
-      stateId: state?.id ?? issue.stateId,
-      stateType: state?.type ?? issue.stateType,
-      labels: names,
-      updatedAt: this.stamp(),
-    };
-    this.issues.set(next.id, next);
-    return next;
-  }
-  createIssue(_team: string, input: IssueInput): Promise<LinearIssue> {
-    return Promise.resolve(this.apply(this.add(), input));
-  }
-  updateIssue(id: string, input: IssueInput): Promise<LinearIssue> {
-    const issue = this.issues.get(id);
-    if (!issue) return Promise.reject(new Error('Entity not found'));
-    return Promise.resolve(this.apply(issue, input));
-  }
-  createComment(issue: string, body: string): Promise<string> {
-    const found = this.issues.get(issue);
-    const id = `c-${++this.n}`;
-    if (found) found.comments.push({ id, body, createdAt: this.stamp(), userName: 'API', userEmail: '' });
-    return Promise.resolve(id);
-  }
-  private commentOf(id: string) {
-    return [...this.issues.values()]
-      .flatMap((i) => i.comments.map((c) => ({ issue: i, c })))
-      .find((x) => x.c.id === id);
-  }
-  updateComment(id: string, body: string): Promise<void> {
-    const found = this.commentOf(id);
-    if (!found) return Promise.reject(new Error('Entity not found'));
-    found.c.body = body;
-    return Promise.resolve();
-  }
-  deleteComment(id: string): Promise<void> {
-    const found = this.commentOf(id);
-    if (!found) return Promise.reject(new Error('Entity not found'));
-    found.issue.comments = found.issue.comments.filter((c) => c.id !== id);
-    return Promise.resolve();
-  }
-}
-
-async function setup(): Promise<{ w: World; linear: FakeLinear; deps: LinearDeps; board: string }> {
-  const w = world();
-  w.clock.now = Date.parse('2026-12-02T00:00:00Z');
-  const board = await teamBoard(w);
-  const linear = new FakeLinear();
-  const deps: LinearDeps = {
-    secrets: mkdtempSync(join(tmpdir(), 'docket-secrets-')),
-    api: (key) => {
-      linear.keys.push(key);
-      if (key === 'lin_api_down') throw new NetworkLinearError({ message: 'fetch failed' }, []);
-      if (key !== 'lin_api_good') throw new AuthenticationLinearError({ message: 'Authentication required' }, []);
-      return linear;
-    },
-  };
-  return { w, linear, deps, board: board.id };
-}
-
-async function connected() {
-  const s = await setup();
-  await setKey(s.w.ctx, s.deps, person(SARA), s.board, 'lin_api_good');
-  await setSettings(s.w.ctx, s.deps, person(SARA), s.board, {
-    on: true,
-    team: 'LIN',
-    label: 'agent',
-    comments: true,
-  });
-  await importStates(s.w.ctx, s.deps, person(SARA), s.board);
-  return s;
-}
-
-function boardOf(w: World, id: string) {
-  const board = findBoard(w.ctx, id);
-  if (!board) throw new Error('no board');
-  return board;
-}
+import { importBoard, linearBoards, pull, push, runImport, setKey, setSettings, teamsFor } from '../src/linear/sync.ts';
+import { OMAR, SARA, agentWho, person, refused } from './helpers.ts';
+import { STATES, TEAM, boardOf, changeInLinear, connected, findLinear, setup } from './linear-fake.ts';
 
 describe('connecting', () => {
   test('the owner’s key is checked, kept 0600 in the service’s secrets, and removed on request', async () => {
@@ -198,16 +38,17 @@ describe('connecting', () => {
     expect(linear.keys.every((k) => k.startsWith('lin_api_'))).toBe(true);
   });
 
-  test('the statuses follow the team’s workflow, each role on the first state of its type', async () => {
+  test('the statuses follow the team’s workflow, each role on the first state of its type, Duplicate a canceled one', async () => {
     const { w, board } = await connected();
     const statuses = statusesOf(w.ctx, board);
-    expect(statuses.map((s) => [s.name, s.role, s.linear])).toEqual([
-      ['Backlog', 'backlog', 's-backlog'],
-      ['Todo', 'ready', 's-todo'],
-      ['In Progress', 'working', 's-doing'],
-      ['In Review', 'review', 's-review'],
-      ['Done', 'done', 's-done'],
-      ['Canceled', 'canceled', 's-canceled'],
+    expect(statuses.map((s) => [s.name, s.type, s.role, s.linear])).toEqual([
+      ['Backlog', 'backlog', 'backlog', 's-backlog'],
+      ['Todo', 'unstarted', 'ready', 's-todo'],
+      ['In Progress', 'started', 'working', 's-doing'],
+      ['In Review', 'started', 'review', 's-review'],
+      ['Done', 'completed', 'done', 's-done'],
+      ['Canceled', 'canceled', 'canceled', 's-canceled'],
+      ['Duplicate', 'canceled', null, 's-duplicate'],
     ]);
   });
 });
@@ -296,7 +137,17 @@ describe('pulling', () => {
       labels: ['agent', 'bug'],
       stateId: 's-doing',
       stateType: 'started',
-      comments: [{ id: 'lc-1', body: 'Old note', createdAt: '2026-11-01T00:00:00Z', userName: 'Kim', userEmail: '' }],
+      comments: [
+        {
+          id: 'lc-1',
+          body: 'Old note',
+          createdAt: '2026-11-01T00:00:00Z',
+          parentId: '',
+          userName: 'Kim',
+          userEmail: '',
+          reactions: [],
+        },
+      ],
     });
     linear.add({ labels: ['other'] }); // not the board's label
     expect(await pull(w.ctx, deps, board)).toBe(1);
@@ -409,14 +260,3 @@ describe('pushing', () => {
     expect(get(w.ctx, made.id).linearSync).toEqual({ state: 'error', note: 'Error: Team archived' });
   });
 });
-
-function findLinear(w: World, linearId: string): string {
-  return w.ctx.db.select().from(issues).where(eq(issues.linearId, linearId)).get()?.id ?? '';
-}
-
-// Someone changes an issue in Linear.
-function changeInLinear(linear: FakeLinear, id: string, fields: Partial<LinearIssue>): void {
-  const issue = linear.issues.get(id);
-  if (!issue) throw new Error(`no Linear issue ${id}`);
-  linear.issues.set(id, { ...issue, ...fields, updatedAt: linear.stamp() });
-}

@@ -10,8 +10,9 @@ import { RUNNING, type Actor } from '@agentlab/docket';
 
 export type NoticeKind = 'mention' | 'reply' | 'assigned' | 'ask' | 'invite';
 
-export function identifier(board: BoardRow | { key: string }, issue: { number: number }): string {
-  return `${board.key}-${issue.number}`;
+// An issue's key: Linear's (ENG-5514) when it is synced, else the board's key and its number (ENG-73). Both find it.
+export function identifier(board: BoardRow | { key: string }, issue: { number: number; linearKey?: string }): string {
+  return issue.linearKey || `${board.key}-${issue.number}`;
 }
 
 export function unreadOf(ctx: Ctx, email: string): number {

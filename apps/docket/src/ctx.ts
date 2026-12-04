@@ -14,6 +14,7 @@ export interface Jobs {
   linearPush(board: string, issue: string): Promise<void>;
   linearSchedule(board: string, on: boolean): Promise<void>;
   linearImport(board: string, person: string): Promise<string>; // the job's id
+  linearRepair(board: string): Promise<string>; // the job's id ('' : one is already waiting)
   ofIssue(issue: string): Promise<JobView[]>;
   list(state?: JobState): Promise<JobInfo[]>;
   find(id: string): Promise<JobInfo | undefined>;

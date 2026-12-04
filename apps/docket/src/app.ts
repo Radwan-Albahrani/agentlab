@@ -8,7 +8,7 @@ import { unreadOf } from './inbox.ts';
 import type { DispatchData } from './jobs/defs.ts';
 import type { Workers } from './jobs/queue.ts';
 import type { Links } from './link/dialer.ts';
-import { pull, push, runImport, type LinearDeps } from './linear/sync.ts';
+import { pull, push, repair, runImport, type LinearDeps } from './linear/sync.ts';
 import { registerRoutes, type RouteDeps } from './routes.ts';
 import { log } from './history.ts';
 import { mergeOkRan } from './runs.ts';
@@ -64,6 +64,9 @@ export function workers(ctx: Ctx, links: Links, linear: LinearDeps, hub: string)
     linearPush: (board, issue) => push(ctx, linear, board, issue),
     linearImport: async (board, last, progress) => {
       await runImport(ctx, linear, board, last, progress);
+    },
+    linearRepair: async (board, progress) => {
+      await repair(ctx, linear, board, progress);
     },
   };
 }

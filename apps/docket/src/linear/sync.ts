@@ -3,17 +3,38 @@
 // When both sides changed an issue, the newer change wins and the issue's history says so. Off keeps the board as is.
 // An import makes a new board from a team the same way, its first pull a job of its own.
 import { writeSecret } from '@agentlab/files';
-import { ROLE_TYPE, STATUS_ROLES, ESTIMATES, type BoardKind, type StatusRole, type StatusType } from '@agentlab/docket';
-import { and, eq } from 'drizzle-orm';
+import {
+  ROLE_TYPE,
+  STATUS_ROLES,
+  ESTIMATES,
+  type Assignee,
+  type BoardKind,
+  type StatusRole,
+  type StatusType,
+} from '@agentlab/docket';
+import { and, eq, or } from 'drizzle-orm';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { boardFor, findBoard, type BoardRow, type IssueRow, type PersonWho } from '../access.ts';
-import { createBoard, LINEAR_OFF, setLinear, setStatuses, statusById, statusesOf } from '../boards.ts';
+import { boardFor, findBoard, ownerOf, roleOn, type BoardRow, type IssueRow, type PersonWho } from '../access.ts';
+import { createBoard, LINEAR_OFF, newId, setLinear, setStatuses, statusById, statusesOf } from '../boards.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
-import { boards, comments, issues, type LinearSettings } from '../db/schema.ts';
+import {
+  boards,
+  comments,
+  history,
+  issues,
+  links,
+  projects,
+  reactions,
+  relations,
+  type LinearPerson,
+  type LinearRepair,
+  type LinearSettings,
+} from '../db/schema.ts';
 import { actorName, log } from '../history.ts';
-import { applyEdit, applyMove, createIssue } from '../issues.ts';
+import { applyEdit, applyMove, createIssue, subscribe } from '../issues.ts';
 import { person } from '../people.ts';
+import { assigned, isRunning, runOf, unblocked } from '../runs.ts';
 import { insertComment, tellFollowers } from '../thread.ts';
 import {
   linearTrouble,
@@ -26,6 +47,7 @@ import {
 
 const FIRST_PULL_DAYS = 90;
 const FRESH_MS = 15 * 60_000; // a Linear comment older than this is history: nobody is told of it
+export const REPAIR_VERSION = 1; // a board whose last full re-sync is older gets one when the service starts
 
 export interface LinearDeps {
   secrets: string; // the service's secrets folder: linear/<board>.key
@@ -78,6 +100,8 @@ export async function setKey(ctx: Ctx, deps: LinearDeps, who: PersonWho, ref: st
     state: board.linear.on ? board.linear.state : 'setup',
     teams: teams.map(({ id, key: teamKey, name }) => ({ id, key: teamKey, name })),
     note: '',
+    by: who.email,
+    me: null, // whose key it is in Linear: asked on the next sync
   });
   return teams.length ? 'Linear connected: pick a team.' : 'Linear connected, but the key sees no team.';
 }
@@ -170,6 +194,7 @@ export async function runImport(
   try {
     const n = await pull(ctx, deps, boardId, { all: true, progress });
     ok = true;
+    setLinear(ctx, fresh(ctx, boardId), { ...fresh(ctx, boardId).linear, repaired: REPAIR_VERSION }); // all just read
     return n;
   } catch (error) {
     throw new Error(linearTrouble(error), { cause: error });
@@ -178,10 +203,11 @@ export async function runImport(
   }
 }
 
-function typeOf(linear: string): StatusType {
-  return linear === 'triage'
-    ? 'backlog'
-    : ((['backlog', 'unstarted', 'started', 'completed', 'canceled'] as const).find((t) => t === linear) ?? 'backlog');
+// A Linear state's type as a status's: triage is backlog, a duplicate is canceled (closed: never open work).
+export function typeOf(linear: string): StatusType {
+  if (linear === 'triage') return 'backlog';
+  if (linear === 'duplicate') return 'canceled';
+  return (['backlog', 'unstarted', 'started', 'completed', 'canceled'] as const).find((t) => t === linear) ?? 'backlog';
 }
 
 // The board's statuses become the team's workflow: each Linear state a status, each role on the first state of its
@@ -269,11 +295,14 @@ export async function pull(
   let cursor = board.linear.cursor;
   let done = 0;
   await opts.progress?.(0, changed.length);
-  for (const remote of changed.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
-    await take(ctx, board, remote);
+  const me = await meOf(ctx, api, board);
+  const sorted = changed.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+  for (const remote of sorted) {
+    await take(ctx, board, remote, me);
     if (remote.updatedAt > cursor) cursor = remote.updatedAt;
     await opts.progress?.(++done, changed.length);
   }
+  for (const remote of sorted) await takeRelations(ctx, board, remote); // once every issue of the pull is here
   setLinear(ctx, fresh(ctx, board.id), {
     ...fresh(ctx, board.id).linear,
     cursor,
@@ -284,12 +313,132 @@ export async function pull(
   return changed.length;
 }
 
-async function take(ctx: Ctx, board: BoardRow, remote: LinearIssue): Promise<void> {
-  const local = ctx.db
+function setRepair(ctx: Ctx, boardId: string, repair: LinearRepair): void {
+  const board = fresh(ctx, boardId);
+  setLinear(ctx, board, { ...board.linear, repair });
+}
+
+// A re-sync of every issue linked to Linear: each read again and taken as a pull takes it (status, assignee, links,
+// relations, parent, comments, history), so taking it twice changes nothing and no issue is made twice. `progress`
+// hears how far it got; the board shows it too ("Re-syncing 340 of 1,214").
+export async function repair(
+  ctx: Ctx,
+  deps: LinearDeps,
+  boardId: string,
+  progress: (done: number, total: number) => Promise<void> = () => Promise.resolve(),
+): Promise<{ total: number; changed: number }> {
+  const board = fresh(ctx, boardId);
+  if (!board.linear.on || !board.linear.team) return { total: 0, changed: 0 };
+  const api = apiFor(deps, board);
+  const ids = ctx.db
+    .select({ linearId: issues.linearId })
+    .from(issues)
+    .where(eq(issues.board, board.id))
+    .all()
+    .map((i) => i.linearId)
+    .filter(Boolean);
+  const total = ids.length;
+  const state = { state: 'running' as const, done: 0, total, changed: 0, at: ctx.now(), note: '' };
+  setRepair(ctx, board.id, state);
+  await progress(0, total);
+  const facts = (id: string) => {
+    const i = linkedIssue(ctx, board.id, id);
+    const rels = ctx.db
+      .select()
+      .from(relations)
+      .where(or(eq(relations.issue, i?.id ?? ''), eq(relations.to, i?.id ?? '')))
+      .all();
+    const ls = ctx.db
+      .select()
+      .from(links)
+      .where(eq(links.issue, i?.id ?? ''))
+      .all();
+    return JSON.stringify([
+      i?.status,
+      i?.assignee,
+      i?.linearAssignee,
+      i?.parent,
+      i?.linearParent,
+      i?.project,
+      i?.cycle,
+      rels,
+      ls,
+    ]);
+  };
+  try {
+    const me = await meOf(ctx, api, board);
+    const BATCH = 50;
+    for (let n = 0; n < ids.length; n += BATCH) {
+      const batch = ids.slice(n, n + BATCH);
+      const remotes = await api.issuesByIds(batch);
+      const before = new Map(batch.map((id) => [id, facts(id)]));
+      for (const remote of remotes) await take(ctx, fresh(ctx, board.id), remote, me);
+      for (const remote of remotes) await takeRelations(ctx, fresh(ctx, board.id), remote);
+      state.changed += batch.filter((id) => before.get(id) !== facts(id)).length;
+      state.done = Math.min(total, n + batch.length);
+      setRepair(ctx, board.id, state);
+      await progress(state.done, total);
+    }
+  } catch (error) {
+    setRepair(ctx, board.id, { ...state, state: 'error', note: linearTrouble(error) });
+    throw error;
+  }
+  setRepair(ctx, board.id, { ...state, state: 'done', at: ctx.now() });
+  const after = fresh(ctx, board.id);
+  setLinear(ctx, after, { ...after.linear, repaired: REPAIR_VERSION });
+  return { total, changed: state.changed };
+}
+
+// The key's own Linear user, asked once and kept: their issues are the key owner's on the board.
+async function meOf(ctx: Ctx, api: LinearApi, board: BoardRow): Promise<LinearPerson> {
+  const kept = board.linear.me;
+  if (kept) return kept;
+  const me = await api.viewer();
+  setLinear(ctx, fresh(ctx, board.id), { ...fresh(ctx, board.id).linear, me });
+  return me;
+}
+
+// Whose the key is on the board: who pasted it, else the board's owner.
+function keyOwner(board: BoardRow): string {
+  return board.linear.by ?? board.owner;
+}
+
+// Someone of Linear's as the board knows them: the key's user is its owner, a member by their email; anyone else
+// stays Linear's (undefined).
+function memberOf(ctx: Ctx, board: BoardRow, me: LinearPerson, id: string, email: string): string | undefined {
+  if (id === me.id || (email && email === me.email)) return keyOwner(board);
+  return email && roleOn(ctx, board, email) ? email : undefined;
+}
+
+// The board's project for Linear's: the one that follows it, else one of its name (it follows it from now), else new.
+function projectFor(ctx: Ctx, board: BoardRow, remote: { id: string; name: string } | null): string {
+  if (!remote) return '';
+  const all = ctx.db.select().from(projects).where(eq(projects.board, board.id)).all();
+  const found =
+    all.find((p) => p.linear === remote.id) ??
+    all.find((p) => !p.linear && p.name.toLowerCase() === remote.name.toLowerCase());
+  if (found) {
+    if (!found.linear) ctx.db.update(projects).set({ linear: remote.id }).where(eq(projects.id, found.id)).run();
+    return found.id;
+  }
+  const id = newId();
+  ctx.db
+    .insert(projects)
+    .values({ id, board: board.id, name: remote.name.slice(0, 80), linear: remote.id })
+    .run();
+  return id;
+}
+
+export function linkedIssue(ctx: Ctx, board: string, linearId: string): IssueRow | undefined {
+  return ctx.db
     .select()
     .from(issues)
-    .where(and(eq(issues.board, board.id), eq(issues.linearId, remote.id)))
+    .where(and(eq(issues.board, board), eq(issues.linearId, linearId)))
     .get();
+}
+
+async function take(ctx: Ctx, board: BoardRow, remote: LinearIssue, me: LinearPerson): Promise<void> {
+  const local = linkedIssue(ctx, board.id, remote.id);
   const scale: readonly number[] = ESTIMATES[board.estimates];
   const fields = {
     title: remote.title || '(untitled)',
@@ -298,6 +447,7 @@ async function take(ctx: Ctx, board: BoardRow, remote: LinearIssue): Promise<voi
     labels: remote.labels.filter((l) => l.toLowerCase() !== board.linear.label.toLowerCase()),
     estimate: remote.estimate !== null && scale.includes(remote.estimate) ? remote.estimate : null,
     due: remote.dueDate ?? '',
+    project: projectFor(ctx, board, remote.project),
   };
   const status = statusFor(ctx, board, { id: remote.stateId, type: remote.stateType });
   const who = { kind: 'person' as const, email: board.owner, admin: false };
@@ -348,30 +498,255 @@ async function take(ctx: Ctx, board: BoardRow, remote: LinearIssue): Promise<voi
       }
     }
   }
+  const pending = issue.linearSync.state === 'pending';
   ctx.db
     .update(issues)
     .set({
       linearKey: remote.identifier,
       linearUrl: remote.url,
       linearSeen: remote.updatedAt,
-      ...(issue.linearSync.state === 'pending' ? {} : { linearSync: { state: 'ok' as const, note: '' } }),
+      cycle: remote.cycle,
+      milestone: remote.milestone,
+      ...(pending ? {} : { linearSync: { state: 'ok' as const, note: '' } }),
     })
     .where(eq(issues.id, issue.id))
     .run();
-  if (board.linear.comments) await takeComments(ctx, board, issue, remote);
+  if (!pending)
+    await takeAssignee(
+      ctx,
+      board,
+      ctx.db.select().from(issues).where(eq(issues.id, issue.id)).get() ?? issue,
+      remote,
+      me,
+    );
+  takeLinks(ctx, issue, remote);
+  takeHistory(ctx, issue, remote);
+  for (const email of remote.subscribers) {
+    const who = memberOf(ctx, board, me, '', email);
+    if (who) subscribe(ctx, issue.id, who);
+  }
+  if (board.linear.comments) await takeComments(ctx, board, issue, remote, me);
 }
 
-async function takeComments(ctx: Ctx, board: BoardRow, issue: IssueRow, remote: LinearIssue): Promise<void> {
-  for (const c of remote.comments) {
-    const known = ctx.db.select({ id: comments.id }).from(comments).where(eq(comments.linearId, c.id)).get();
-    if (known || !c.body.trim()) continue;
-    const someone = c.userEmail ? person(ctx, c.userEmail) : undefined;
-    const author = someone
-      ? { kind: 'person' as const, email: someone.email }
-      : { kind: 'linear' as const, id: c.userEmail || c.userName, name: c.userName };
-    const created = Date.parse(c.createdAt) || ctx.now();
-    const row = insertComment(ctx, issue, author, c.body, '', { created, linearId: c.id });
-    if (ctx.now() - created < FRESH_MS) await tellFollowers(ctx, issue, board, row, new Set());
+// The assignee follows Linear's: a member (the key's user is its owner), else Linear's own person, shown read-only.
+// An agent of the person Linear names keeps it: it works for them.
+async function takeAssignee(
+  ctx: Ctx,
+  board: BoardRow,
+  issue: IssueRow,
+  remote: LinearIssue,
+  me: LinearPerson,
+): Promise<void> {
+  const a = remote.assignee;
+  const email = a ? memberOf(ctx, board, me, a.id, a.email) : undefined;
+  const external = a && !email ? a : null;
+  const now: Assignee | null = email ? { kind: 'person', email } : null;
+  const kept = issue.assignee?.kind === 'agent' && email !== undefined && ownerOf(ctx, issue.assignee.agent) === email;
+  const assignee = kept ? issue.assignee : now;
+  const was = JSON.stringify(issue.assignee);
+  if (JSON.stringify(assignee) !== was || JSON.stringify(external) !== JSON.stringify(issue.linearAssignee)) {
+    ctx.db.update(issues).set({ assignee, linearAssignee: external }).where(eq(issues.id, issue.id)).run();
+  }
+  if (JSON.stringify(assignee) === was) return;
+  log(
+    ctx,
+    issue.id,
+    'edited',
+    'linear',
+    issue.assignee ? actorName(ctx, issue.assignee) : '',
+    a?.name ?? '',
+    'assignee',
+  );
+  if (email) subscribe(ctx, issue.id, email);
+  // a run or a pending start reacts to it; otherwise a mirrored issue's new assignee is no news to send
+  if (isRunning(runOf(ctx, issue)) || issue.start) {
+    const after = ctx.db.select().from(issues).where(eq(issues.id, issue.id)).get();
+    if (after) await assigned(ctx, issue, after, board, { kind: 'person', email: keyOwner(board), admin: false });
+  }
+}
+
+// Linear's attachments are the issue's links (a GitHub one its PR); one Linear dropped goes here too.
+function takeLinks(ctx: Ctx, issue: IssueRow, remote: LinearIssue): void {
+  const rows = ctx.db.select().from(links).where(eq(links.issue, issue.id)).all();
+  for (const a of remote.attachments) {
+    const known = rows.find((l) => l.linearId === a.id) ?? rows.find((l) => !l.linearId && l.url === a.url);
+    if (known) {
+      if (known.title !== a.title || JSON.stringify(known.pr) !== JSON.stringify(a.pr) || !known.linearId) {
+        ctx.db.update(links).set({ title: a.title, pr: a.pr, linearId: a.id }).where(eq(links.id, known.id)).run();
+      }
+      continue;
+    }
+    ctx.db
+      .insert(links)
+      .values({
+        id: newId(),
+        issue: issue.id,
+        url: a.url,
+        title: a.title,
+        pr: a.pr,
+        by: 'linear',
+        at: ctx.now(),
+        linearId: a.id,
+      })
+      .run();
+  }
+  const ids = new Set(remote.attachments.map((a) => a.id));
+  for (const l of rows) {
+    if (l.linearId && !l.gone && !ids.has(l.linearId)) ctx.db.delete(links).where(eq(links.id, l.id)).run();
+  }
+}
+
+// Linear's history of the issue, each entry once, at the time it happened there.
+function takeHistory(ctx: Ctx, issue: IssueRow, remote: LinearIssue): void {
+  for (const h of remote.history) {
+    const known = ctx.db.select({ id: history.id }).from(history).where(eq(history.linearId, h.id)).get();
+    if (known) continue;
+    ctx.db
+      .insert(history)
+      .values({
+        issue: issue.id,
+        at: Date.parse(h.at) || ctx.now(),
+        kind: h.kind,
+        by: h.by ? `linear:${h.by}` : 'linear',
+        from: h.from.slice(0, 200),
+        to: h.to.slice(0, 200),
+        detail: h.detail.slice(0, 2000),
+        linearId: h.id,
+      })
+      .run();
+  }
+}
+
+// Linear's relations and parent, once every issue of the pull is on the board: an end only Linear has stays a
+// read-only reference; one gone from Linear goes here.
+export async function takeRelations(ctx: Ctx, board: BoardRow, remote: LinearIssue): Promise<void> {
+  const issue = linkedIssue(ctx, board.id, remote.id);
+  if (!issue) return;
+  const parent = remote.parent ? linkedIssue(ctx, board.id, remote.parent.id) : undefined;
+  const parentId = parent?.id ?? '';
+  const linearParent = parent ? null : remote.parent;
+  if (parentId !== issue.parent || JSON.stringify(linearParent) !== JSON.stringify(issue.linearParent)) {
+    ctx.db.update(issues).set({ parent: parentId, linearParent }).where(eq(issues.id, issue.id)).run();
+  }
+  const rows = ctx.db
+    .select()
+    .from(relations)
+    .where(or(eq(relations.issue, issue.id), eq(relations.to, issue.id)))
+    .all();
+  const seen = new Set<string>();
+  for (const r of remote.relations) {
+    const type = r.type === 'blocks' || r.type === 'duplicate' ? r.type : 'related';
+    const from = linkedIssue(ctx, board.id, r.from.id)?.id ?? '';
+    const to = linkedIssue(ctx, board.id, r.to.id)?.id ?? '';
+    const ref = !from ? r.from : !to ? r.to : null;
+    seen.add(r.id);
+    const known =
+      rows.find((x) => x.linearId === r.id) ??
+      rows.find((x) => !x.linearId && x.issue === from && x.to === to && x.type === type);
+    if (known) {
+      if (!known.gone)
+        ctx.db
+          .update(relations)
+          .set({ issue: from, to, ref, type, linearId: r.id })
+          .where(eq(relations.id, known.id))
+          .run();
+      continue;
+    }
+    ctx.db.insert(relations).values({ id: newId(), issue: from, type, to, ref, linearId: r.id }).run();
+  }
+  for (const x of rows) {
+    if (!x.linearId || x.gone || seen.has(x.linearId)) continue;
+    ctx.db.delete(relations).where(eq(relations.id, x.id)).run();
+    if (x.type === 'blocks' && x.to) await unblocked(ctx, x.to);
+  }
+  if (rows.some((x) => x.type === 'blocks' && x.to === issue.id)) await unblocked(ctx, issue.id);
+}
+
+const EMOJI: Record<string, string> = {
+  '+1': '👍',
+  thumbsup: '👍',
+  '-1': '👎',
+  thumbsdown: '👎',
+  heart: '❤️',
+  tada: '🎉',
+  smile: '😄',
+  confused: '😕',
+  eyes: '👀',
+  rocket: '🚀',
+};
+
+async function takeComments(
+  ctx: Ctx,
+  board: BoardRow,
+  issue: IssueRow,
+  remote: LinearIssue,
+  me: LinearPerson,
+): Promise<void> {
+  const authorOf = (name: string, email: string) => {
+    const member = memberOf(ctx, board, me, '', email);
+    const someone = member ?? (email ? person(ctx, email)?.email : undefined);
+    return someone ? { kind: 'person' as const, email: someone } : { kind: 'linear' as const, id: email || name, name };
+  };
+  for (const c of [...remote.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    let row = ctx.db.select().from(comments).where(eq(comments.linearId, c.id)).get();
+    if (row?.author.kind === 'linear' && !row.linearPending && row.body !== c.body.trim() && c.body.trim()) {
+      ctx.db.update(comments).set({ body: c.body.trim(), edited: ctx.now() }).where(eq(comments.id, row.id)).run();
+    }
+    if (!row && c.body.trim()) {
+      const parent = c.parentId
+        ? ctx.db.select().from(comments).where(eq(comments.linearId, c.parentId)).get()
+        : undefined;
+      const created = Date.parse(c.createdAt) || ctx.now();
+      row = insertComment(
+        ctx,
+        issue,
+        authorOf(c.userName, c.userEmail),
+        c.body,
+        parent?.issue === issue.id ? parent.id : '',
+        {
+          created,
+          linearId: c.id,
+        },
+      );
+      if (ctx.now() - created < FRESH_MS) await tellFollowers(ctx, issue, board, row, new Set());
+    }
+    if (row) takeReactions(ctx, row.id, c.reactions, authorOf);
+  }
+}
+
+// Linear's reactions on a comment, the emoji Docket has; ones taken off in Linear go here too.
+function takeReactions(
+  ctx: Ctx,
+  comment: string,
+  remote: { emoji: string; name: string; email: string }[],
+  authorOf: (
+    name: string,
+    email: string,
+  ) => { kind: 'person'; email: string } | { kind: 'linear'; id: string; name: string },
+): void {
+  const want = new Map<string, { emoji: string; who: string; name: string }>();
+  for (const r of remote) {
+    const emoji = EMOJI[r.emoji];
+    if (!emoji) continue;
+    const a = authorOf(r.name, r.email);
+    const who = a.kind === 'person' ? `person:${a.email}` : `linear:${a.id}`;
+    want.set(`${emoji} ${who}`, { emoji, who, name: a.kind === 'person' ? a.email : a.name });
+  }
+  const have = ctx.db.select().from(reactions).where(eq(reactions.comment, comment)).all();
+  for (const [key, r] of want) {
+    if (!have.some((h) => `${h.emoji} ${h.who}` === key))
+      ctx.db
+        .insert(reactions)
+        .values({ comment, ...r })
+        .run();
+  }
+  for (const h of have) {
+    if (h.who.startsWith('linear:') && !want.has(`${h.emoji} ${h.who}`)) {
+      ctx.db
+        .delete(reactions)
+        .where(and(eq(reactions.comment, comment), eq(reactions.emoji, h.emoji), eq(reactions.who, h.who)))
+        .run();
+    }
   }
 }
 
@@ -387,6 +762,10 @@ function inputOf(
     states.find((s) => s.id === status?.linear) ??
     [...states].sort((a, b) => a.position - b.position).find((s) => typeOf(s.type) === status?.type);
   const names = board.linear.label ? [...issue.labels, board.linear.label] : issue.labels;
+  const parent = issue.parent ? ctx.db.select().from(issues).where(eq(issues.id, issue.parent)).get() : undefined;
+  const project = issue.project
+    ? ctx.db.select().from(projects).where(eq(projects.id, issue.project)).get()
+    : undefined;
   return {
     title: issue.title,
     description: issue.body,
@@ -395,7 +774,55 @@ function inputOf(
     dueDate: issue.due || null,
     stateId: state?.id ?? '',
     labelIds: names.map((n) => labelIds.get(n.toLowerCase())).filter((x): x is string => x !== undefined),
+    ...(issue.parent
+      ? parent?.linearId
+        ? { parentId: parent.linearId }
+        : {}
+      : { parentId: issue.linearParent?.id ?? null }),
+    ...(issue.project ? (project?.linear ? { projectId: project.linear } : {}) : { projectId: null }),
   };
+}
+
+// The Linear user the issue is for: the key's own for its owner (or their agents), a member by email; someone only
+// Linear knows stays. undefined: nobody Linear knows, so Linear's assignee stays as it is.
+function assigneeIdOf(ctx: Ctx, board: BoardRow, issue: IssueRow, me: LinearPerson, users: LinearPerson[]) {
+  if (!issue.assignee) return issue.linearAssignee?.id ?? null;
+  const email = issue.assignee.kind === 'person' ? issue.assignee.email : ownerOf(ctx, issue.assignee.agent);
+  if (email === keyOwner(board)) return me.id;
+  return users.find((u) => u.email === email)?.id;
+}
+
+// The relations and links Linear lacks, or still has after they went here.
+async function pushLinks(ctx: Ctx, api: LinearApi, issue: IssueRow): Promise<void> {
+  const ends = (id: string) =>
+    id ? (ctx.db.select().from(issues).where(eq(issues.id, id)).get()?.linearId ?? '') : '';
+  const rows = ctx.db
+    .select()
+    .from(relations)
+    .where(or(eq(relations.issue, issue.id), eq(relations.to, issue.id)))
+    .all();
+  for (const r of rows) {
+    if (r.gone) {
+      await api.deleteRelation(r.linearId);
+      ctx.db.delete(relations).where(eq(relations.id, r.id)).run();
+      continue;
+    }
+    if (r.linearId) continue;
+    const from = r.issue ? ends(r.issue) : (r.ref?.id ?? '');
+    const to = r.to ? ends(r.to) : (r.ref?.id ?? '');
+    if (!from || !to) continue; // its other end is not in Linear
+    const id = await api.createRelation(from, to, r.type);
+    ctx.db.update(relations).set({ linearId: id }).where(eq(relations.id, r.id)).run();
+  }
+  for (const l of ctx.db.select().from(links).where(eq(links.issue, issue.id)).all()) {
+    if (l.gone) {
+      await api.deleteLink(l.linearId);
+      ctx.db.delete(links).where(eq(links.id, l.id)).run();
+    } else if (!l.linearId) {
+      const id = await api.createLink(issue.linearId, l.url, l.title);
+      ctx.db.update(links).set({ linearId: id }).where(eq(links.id, l.id)).run();
+    }
+  }
 }
 
 // The issue's comments Linear lacks: people's, and agents' their owners shared, new, edited or deleted since.
@@ -410,7 +837,8 @@ async function pushComments(ctx: Ctx, api: LinearApi, issue: string, remote: str
   for (const c of rows) {
     const body = `**${c.author.kind === 'linear' ? c.author.name : actorName(ctx, c.author)}:** ${c.body}`;
     if (!c.linearId && !c.deleted) {
-      const id = await api.createComment(remote, body);
+      const parent = c.parent ? ctx.db.select().from(comments).where(eq(comments.id, c.parent)).get() : undefined;
+      const id = await api.createComment(remote, body, parent?.linearId || undefined);
       ctx.db.update(comments).set({ linearId: id, linearPending: '' }).where(eq(comments.id, c.id)).run();
     } else if (c.linearPending === 'delete') {
       await api.deleteComment(c.linearId);
@@ -431,9 +859,14 @@ export async function push(ctx: Ctx, deps: LinearDeps, boardId: string, issueId:
   try {
     const { states, labels } = await api.states(board.linear.team);
     const labelIds = new Map(labels.map((l) => [l.name.toLowerCase(), l.id]));
-    const input = inputOf(ctx, board, issue, states, labelIds);
+    const me = await meOf(ctx, api, board);
+    const assigneeId = assigneeIdOf(ctx, board, issue, me, issue.assignee ? await api.users() : []);
+    const input = {
+      ...inputOf(ctx, board, issue, states, labelIds),
+      ...(assigneeId === undefined ? {} : { assigneeId }),
+    };
     const remote = issue.linearId
-      ? await api.updateIssue(issue.linearId, input)
+      ? await api.updateIssue(issue.linearId, { ...input, teamId: board.linear.team })
       : await api.createIssue(board.linear.team, input);
     if (!issue.linearId) log(ctx, issue.id, 'synced', 'linear', '', remote.identifier, 'made in Linear');
     ctx.db
@@ -447,6 +880,7 @@ export async function push(ctx: Ctx, deps: LinearDeps, boardId: string, issueId:
       })
       .where(eq(issues.id, issue.id))
       .run();
+    await pushLinks(ctx, api, { ...issue, linearId: remote.id });
     if (board.linear.comments) await pushComments(ctx, api, issue.id, remote.id);
   } catch (error) {
     ctx.db
@@ -456,6 +890,16 @@ export async function push(ctx: Ctx, deps: LinearDeps, boardId: string, issueId:
       .run();
     throw error;
   }
+}
+
+// The synced boards whose issues were never all re-read by this version's sync.
+export function unrepaired(ctx: Ctx): string[] {
+  return ctx.db
+    .select()
+    .from(boards)
+    .all()
+    .filter((b) => b.linear.on && !b.archived && (b.linear.repaired ?? 0) < REPAIR_VERSION)
+    .map((b) => b.id);
 }
 
 export function linearBoards(ctx: Ctx): string[] {

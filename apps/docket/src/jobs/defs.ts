@@ -107,4 +107,14 @@ export const linearImport = defineJob({
   options: { attempts: 3, backoff: { type: 'exponential', delay: 10_000 } }, // a person waits on it
 });
 
-export const DEFS = [dispatch, mergeOk, notify, linearSync, linearPush, linearImport];
+// Every issue of a board linked to Linear read again and corrected (its progress: { done, total }).
+export const LinearRepairData = z.object({ board: z.string() });
+export const linearRepair = defineJob({
+  queue: QUEUE,
+  name: 'linear-repair',
+  schema: LinearRepairData,
+  title: () => 'Re-sync a board’s issues with Linear',
+  options: { attempts: 3, backoff: { type: 'exponential', delay: 30_000 } },
+});
+
+export const DEFS = [dispatch, mergeOk, notify, linearSync, linearPush, linearImport, linearRepair];

@@ -10,6 +10,7 @@ import type {
   StatusType,
   Tool,
 } from '@agentlab/docket';
+import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 export interface PipelineSettings {
@@ -20,6 +21,8 @@ export interface PipelineSettings {
   rounds: number;
   wip: number;
   repo: string;
+  agent?: string; // the board's default agent ('' : none)
+  autoPickup?: boolean; // Ready issues nobody else has go to the default agent by themselves
 }
 
 export interface LinearSettings {
@@ -32,6 +35,52 @@ export interface LinearSettings {
   at: number; // the last pull that worked
   cursor: string; // Linear's updatedAt of the newest issue pulled
   teams: { id: string; key: string; name: string }[];
+  by?: string; // the person whose key it is: Linear's "me" is them here
+  me?: LinearPerson | null; // the key's own Linear user
+  repaired?: number; // the re-sync of every linked issue that last ran to the end (REPAIR_VERSION)
+  repair?: LinearRepair;
+}
+
+// A re-sync of every issue linked to Linear, as its job goes.
+export interface LinearRepair {
+  state: '' | 'running' | 'done' | 'error';
+  done: number;
+  total: number;
+  changed: number; // issues it corrected
+  at: number;
+  note: string;
+}
+
+// Someone in Linear who is not on the board: kept on the issue as Linear has them, read-only.
+export interface LinearPerson {
+  id: string;
+  name: string;
+  email: string;
+  avatar: string;
+}
+
+// An issue of Linear's that is not on the board, as a relation or a parent shows it.
+export interface LinearRef {
+  id: string;
+  identifier: string;
+  title: string;
+  url: string;
+  state: string; // the state's name
+  type: string; // the state's type
+}
+
+export interface Cycle {
+  id: string;
+  number: number;
+  name: string;
+  starts: string;
+  ends: string;
+}
+
+export interface LinkPr {
+  repo: string;
+  number: number;
+  state: string; // open, draft, merged, closed ('' : not known)
 }
 
 export type CommentAuthor = Actor | { kind: 'linear'; id: string; name: string };
@@ -49,9 +98,10 @@ export interface RunAsk {
 }
 
 // ask: its agent's owner says Start first (the board says so, someone else readied it, or it has no repository);
-// wip: the agent already runs as many as the board allows, so it starts when one ends
+// wip: the agent already runs as many as the board allows, so it starts when one ends;
+// blocked: an open issue blocks it, so it starts when the last of them closes
 export interface PendingStart {
-  state: 'ask' | 'wip';
+  state: 'ask' | 'wip' | 'blocked';
   by: string; // the actor key that readied it
   at: number;
   why: string;
@@ -116,6 +166,7 @@ export const projects = sqliteTable('projects', {
   board: text().notNull(),
   name: text().notNull(),
   repo: text().notNull().default(''),
+  linear: text().notNull().default(''), // the Linear project it follows
 });
 
 export const views = sqliteTable('views', {
@@ -186,14 +237,26 @@ export const issues = sqliteTable(
     linearSeen: text().notNull().default(''), // Linear's updatedAt when last pulled or pushed
     linearWanted: integer({ mode: 'boolean' }).notNull().default(false), // made with "also in Linear"
     linearSync: text({ mode: 'json' }).$type<LinearSync>().notNull(),
+    linearAssignee: text({ mode: 'json' }).$type<LinearPerson>(), // Linear's assignee when they are not on the board
+    linearParent: text({ mode: 'json' }).$type<LinearRef>(), // a parent in Linear that is not on the board
+    cycle: text({ mode: 'json' }).$type<Cycle>(), // Linear's cycle, read-only
+    milestone: text({ mode: 'json' }).$type<{ id: string; name: string }>(), // its project's milestone, read-only
   },
   (t) => [
     uniqueIndex('issues_number').on(t.board, t.number),
     index('issues_board').on(t.board, t.status),
     index('issues_linear').on(t.linearId),
+    index('issues_linear_key').on(t.linearKey),
+    uniqueIndex('issues_linear_once')
+      .on(t.board, t.linearId)
+      .where(sql`"linearId" <> ''`), // one issue per Linear's
   ],
 );
 
+// The keys an issue had on boards it was moved from (ENG-12): they still find it.
+export const redirects = sqliteTable('redirects', { key: text().primaryKey(), issue: text().notNull() });
+
+// One end may be an issue of Linear's not on the board: its side is '' and `ref` says which.
 export const relations = sqliteTable(
   'relations',
   {
@@ -201,8 +264,28 @@ export const relations = sqliteTable(
     issue: text().notNull(), // the one that blocks, or is the duplicate
     type: text().$type<'blocks' | 'related' | 'duplicate'>().notNull(),
     to: text().notNull(),
+    ref: text({ mode: 'json' }).$type<LinearRef>(),
+    linearId: text().notNull().default(''),
+    gone: integer({ mode: 'boolean' }).notNull().default(false), // removed here; Linear's goes on the next push
   },
   (t) => [index('relations_issue').on(t.issue), index('relations_to').on(t.to)],
+);
+
+// An issue's links: pull requests and other URLs, as Linear's attachments.
+export const links = sqliteTable(
+  'links',
+  {
+    id: text().primaryKey(),
+    issue: text().notNull(),
+    url: text().notNull(),
+    title: text().notNull().default(''),
+    pr: text({ mode: 'json' }).$type<LinkPr>(), // a GitHub pull request
+    by: text().notNull(), // an actor key, or linear
+    at: integer().notNull(),
+    linearId: text().notNull().default(''),
+    gone: integer({ mode: 'boolean' }).notNull().default(false), // removed here; Linear's goes on the next push
+  },
+  (t) => [index('links_issue').on(t.issue)],
 );
 
 export const subscribers = sqliteTable(
@@ -247,8 +330,9 @@ export const history = sqliteTable(
     from: text().notNull().default(''),
     to: text().notNull().default(''),
     detail: text().notNull().default(''),
+    linearId: text().notNull().default(''), // an entry of Linear's history it came from
   },
-  (t) => [index('history_issue').on(t.issue, t.at)],
+  (t) => [index('history_issue').on(t.issue, t.at), index('history_linear').on(t.linearId)],
 );
 
 // a person's Docket inbox
