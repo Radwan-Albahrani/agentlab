@@ -91,6 +91,14 @@ them, and run `agentctl setup --json` again; it picks up where it stopped and ke
 Setup fetches the latest agentlab itself each time, so there's nothing to pull first. If an exit-2 message only asks
 for an `agentctl` command, that's an agentlab bug: run it yourself, carry on, and open an issue.
 
+Setup and every `apply` also install the reliability safeguards ("Reliability" in `docs/architecture.md`): earlyoom,
+the autoheal timer, the host services' memory reservation, capped jobs and checks, self-restarting units, the
+watchdog (systemd's on Linux and VMs; on a WSL host the Windows boot task and freeze watchdog), nightly backups and
+safe updates. `agentctl doctor --json` must show `earlyoom`, `autoheal`, `services-reserve`, `backups` and (not on WSL)
+`watchdog` ok before you call the cluster done; a failing one says its fix (usually `agentctl apply`). Ask the admin
+to link their iPhone on the hub's Notifications page: memory pressure, auto-restarts, services down and the watchdog
+firing reach admins there. Heavy checks (full test suites) belong on CI, never on the server people use.
+
 When it's done, check it the way people will use it: the admin opens the address, sees the agents on the menu, the
 dashboard loads, and a new person lands on onboarding. Then tell everyone their address, and that the admin can see
 their agent.
