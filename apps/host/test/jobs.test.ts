@@ -234,6 +234,13 @@ describe('units', () => {
     expect(Date.now() - started).toBeLessThan(3000);
   });
 
+  test('a cancelled command says stopped once it exited, killed when it ignored SIGTERM', async () => {
+    const stopped = await run(['sleep', '30'], { signal: AbortSignal.timeout(100) });
+    expect(stopped.out).toBe('Cancelled: sleep 30 was stopped');
+    const ran = await run(['sh', '-c', "trap '' TERM; sleep 30"], { signal: AbortSignal.timeout(300) });
+    expect(ran.out).toEndWith('ignored SIGTERM for 5 s and was killed');
+  }, 15_000);
+
   test('a command can be followed line by line as it prints, and still gives its whole output', async () => {
     const seen: string[] = [];
     const ran = await run(['sh', '-c', 'echo one; sleep 0.1; printf "two\\nthree"'], { onLine: (l) => seen.push(l) });

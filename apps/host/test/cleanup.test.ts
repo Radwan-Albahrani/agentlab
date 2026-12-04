@@ -1,7 +1,7 @@
 // The janitor's sweeps beyond the agents' folders, all against fakes: processes from a made-up /proc, Docker from
 // scripted answers (nothing real is stopped or removed), and the run history the hub's Cleanup page reads.
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CleanupItem } from '@agentlab/contracts/host';
@@ -65,14 +65,24 @@ function agentAnswers(fake: Fake, trees: Record<string, number | null> | null, b
   };
 }
 
-async function sweep(fake: Fake, proc: string, dry = false): Promise<[CleanupItem[], number[]]> {
+// A process sent SIGTERM leaves the made-up /proc, unless it is one of `ignores`.
+async function sweep(
+  fake: Fake,
+  proc: string,
+  dry = false,
+  ignores: number[] = [],
+): Promise<[CleanupItem[], number[]]> {
   const killed: number[] = [];
   const { chatsDone } = janitor;
   const items = await sweepProcesses(fake.host, 'sara', 'cid', dry, {
     chats: () => chatsDone(fake.host, 'cid'),
     proc,
     now: NOW,
-    kill: (pid) => killed.push(pid),
+    kill: (pid) => {
+      killed.push(pid);
+      if (!ignores.includes(pid)) rmSync(join(proc, String(pid)), { recursive: true });
+    },
+    waitMs: 50,
   });
   return [items, killed];
 }
@@ -117,6 +127,22 @@ describe('processes in an agent', () => {
       ['1 zombie process', 'cleaned'],
     ]);
     expect(items[0]?.why).toBe('orphaned, its session gone; running 5 h, with 2 processes it started');
+  });
+
+  test('an orphan /proc still shows after SIGTERM is not called cleaned, nor its zombies', async () => {
+    const fake = fakeHost();
+    agentAnswers(fake, {});
+    const proc = fakeProc([
+      ...BASE,
+      { pid: 600, inner: 20, parent: INIT, argv: ['bun', 'test'], age: 5 * H },
+      { pid: 601, inner: 21, parent: 600, argv: ['node'], state: 'Z' },
+    ]);
+    const [items, killed] = await sweep(fake, proc, false, [600]);
+    expect(killed.toSorted((a, b) => a - b)).toEqual([600, 601]);
+    expect(items.map((i) => [i.name, i.outcome, i.why])).toEqual([
+      ['bun test', 'failed', 'orphaned 5 h; sent SIGTERM, still running after 0.05 s'],
+      ['1 zombie process', 'skipped', "their parent is still running and hasn't collected them"],
+    ]);
   });
 
   test('a dry run says the same and stops nothing', async () => {

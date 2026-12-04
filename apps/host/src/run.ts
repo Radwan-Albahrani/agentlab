@@ -13,6 +13,11 @@ export interface RunOptions {
   signal?: AbortSignal; // a cancelled job: the command is killed
 }
 
+const STOP_WAIT_MS = 5_000; // how long a cancelled command gets to exit after SIGTERM, and again after SIGKILL
+
+const exitsWithin = async (exited: Promise<number>, ms: number): Promise<boolean> =>
+  Promise.race([exited.then(() => true), Bun.sleep(ms).then(() => false)]);
+
 // stdout's text, handing each finished line to `onLine` on the way.
 async function lines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<string> {
   const decoder = new TextDecoder();
@@ -74,7 +79,14 @@ export const run: Run = async (cmd, opts = {}) => {
   clearTimeout(timer);
   opts.signal?.removeEventListener('abort', onAbort);
   if (got === 'timeout') return { code: 1, out: `TimeoutExpired: ${cmd.join(' ')} took over ${limit / 1000} s` };
-  if (got === 'cancelled') return { code: 1, out: `Cancelled: ${cmd.join(' ')} was stopped` };
+  if (got === 'cancelled') {
+    if (await exitsWithin(proc.exited, STOP_WAIT_MS))
+      return { code: 1, out: `Cancelled: ${cmd.join(' ')} was stopped` };
+    proc.kill('SIGKILL');
+    const killed = await exitsWithin(proc.exited, STOP_WAIT_MS);
+    const end = killed ? 'was killed' : 'was sent SIGKILL and has not exited yet';
+    return { code: 1, out: `Cancelled: ${cmd.join(' ')} ignored SIGTERM for ${STOP_WAIT_MS / 1000} s and ${end}` };
+  }
   const [stdout, stderr, code] = got;
   return { code, out: (stdout + stderr).trim() };
 };
