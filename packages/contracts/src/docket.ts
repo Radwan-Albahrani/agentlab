@@ -363,6 +363,7 @@ export const docket = {
       unread: z.number().int(),
       unreadAt: z.number().nullable(),
       failed: z.number().int(),
+      version: z.string().default(''), // changes whenever anything in Docket does: the hub's live pages refetch on it
     }),
   }),
   // the MCP tools, and the sets the viewer's agents and companions have (each agent sends its own)

@@ -607,7 +607,14 @@ export class Upstream {
     useContracts(app);
     serve(app, docket.needs, (_input, req) => {
       const who = String(req.headers['x-agentlab-user'] ?? '').toLowerCase();
-      return Promise.resolve(this.docketNeeds[who] ?? { waiting: 0, unread: 0, unreadAt: null, failed: 0 });
+      return Promise.resolve({
+        waiting: 0,
+        unread: 0,
+        unreadAt: null,
+        failed: 0,
+        version: '',
+        ...this.docketNeeds[who],
+      });
     });
     // anything else: echoes what reached it, so a test sees what the hub forwarded
     app.all('/api/docket/*', (req, reply) => {

@@ -21,7 +21,9 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchInterval: every(10_000),
-      staleTime: 3_000,
+      // live updates and polling keep what is shown fresh: a page switch or a return to the app shows what it has
+      staleTime: 15_000,
+      refetchOnWindowFocus: false, // coming back reads the shown queries once (startLive), not twice
       retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 2,
     },
   },

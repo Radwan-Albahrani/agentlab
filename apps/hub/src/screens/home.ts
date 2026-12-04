@@ -297,8 +297,11 @@ export function waitingCases(v: View, person: string): Record<string, Json> {
   return out;
 }
 
-function fingerprint(value: unknown): string {
-  return createHash('sha1').update(JSON.stringify(value)).digest('hex');
+// Memory as it drifts is no change worth a refetch of Home: counted in 512 MB steps (the safety poll shows the rest).
+const calm = (k: string, x: unknown): unknown => (k === 'usedMB' && typeof x === 'number' ? Math.round(x / 512) : x);
+
+function fingerprint(value: unknown, replacer?: (k: string, x: unknown) => unknown): string {
+  return createHash('sha1').update(JSON.stringify(value, replacer)).digest('hex');
 }
 
 // A fingerprint of each live screen the viewer may have open (/api/events tells the page which changed, so it
@@ -311,7 +314,8 @@ export async function changes(v: View): Promise<Record<string, string>> {
   const out: Record<string, string> = {
     nav: fingerprint(await nav(v)),
     now: fingerprint(now(v)['agents']),
-    overview: fingerprint({ ...home, stacks: seen }),
+    overview: fingerprint({ ...home, stacks: seen }, calm),
+    docket: (await docketNeeds(v))?.version ?? '', // any change: the open board, its boards and the inbox
   };
   for (const c of shownCompanions(v)) {
     const own = mineCompanion(v.ctx, c.name);

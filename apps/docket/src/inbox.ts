@@ -124,5 +124,16 @@ export async function needs(ctx: Ctx, email: string) {
     unread: unreadOf(ctx, email),
     unreadAt: newest?.at ?? null,
     failed: mine.length ? await ctx.jobs.failedFor(mine) : 0,
+    version: version(ctx),
   };
+}
+
+const STARTED = Date.now().toString(36);
+
+// Docket's writes so far: this process's (total_changes) and any other connection's (data_version).
+export function version(ctx: Ctx): string {
+  const client = ctx.db.$client;
+  const own = client.query('select total_changes() as n').get() as { n: number };
+  const others = client.query('pragma data_version').get() as { data_version: number };
+  return `${STARTED}.${own.n}.${others.data_version}`;
 }

@@ -108,6 +108,7 @@ export const useFound = (q: string) =>
     queryKey: ['search', q],
     queryFn: () => api.search(q),
     enabled: q.trim().length >= 2,
+    refetchInterval: false, // what it finds is looked up once per search
     staleTime: 30_000,
     placeholderData: keepPreviousData,
   });
@@ -118,7 +119,7 @@ export const useCompanion = (name: string) =>
   useQuery({ queryKey: ['companion', name], queryFn: () => api.companion(name), refetchInterval: every(5000) });
 export const useDevices = (name: string) => useQuery({ queryKey: ['devices', name], queryFn: () => api.devices(name) });
 export const useNudges = (name: string) =>
-  useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: 15000 });
+  useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: every(15000) });
 export const useCompanionCases = (name: string, show: string, limit: number) =>
   useQuery({
     queryKey: ['companion-cases', name, show, limit],

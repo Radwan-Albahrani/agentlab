@@ -116,7 +116,11 @@ const styles = stylex.create({
 });
 
 /** Where the address points: a board (its key) and maybe an issue in it (/docket/ENG-12, or a push's ?issue=). */
-function target(path: string, search: URLSearchParams, boards: DocketBoards): { board: string; issue: string | null } {
+function target(
+  path: string,
+  search: URLSearchParams,
+  boards: { boards: { key: string }[] },
+): { board: string; issue: string | null } {
   const ref = path.split('/')[0] ?? '';
   const issue = IDENTIFIER.test(ref) ? ref.toUpperCase() : (search.get('issue')?.toUpperCase() ?? null);
   if (issue) return { board: issue.split('-')[0] ?? '', issue };
@@ -131,6 +135,8 @@ export function Docket() {
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
   const boards = useDocketBoards();
+  // the board the address (or the last visit) names is read alongside the list of boards, not after it
+  useDocketBoard(target(path, search, { boards: [{ key: lastBoard() }] }).board);
   // the bar names the board, as its large title does
   const shown = boards.data?.boards.find((b) => b.key === target(path, search, boards.data).board);
   return (

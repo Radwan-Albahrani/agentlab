@@ -48,7 +48,7 @@ function useConnection() {
   const nav = useNav();
   const agents = useNowBoard().data?.agents ?? [];
   const now = useNow(10_000);
-  const lost = nav.isError || (nav.dataUpdatedAt > 0 && now * 1000 - nav.dataUpdatedAt > 60_000);
+  const lost = nav.isError || (nav.dataUpdatedAt > 0 && now * 1000 - nav.dataUpdatedAt > 90_000);
   const running = agents.reduce((n, a) => n + a.running + a.background, 0);
   const needs = nav.data?.attention ?? 0;
   // chats, not Docket issues: a board says itself how many of its issues an agent is running

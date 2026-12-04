@@ -2,11 +2,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
 import { useFeedback } from '../lib/feedback';
 import { api, postFor } from './client';
+import { every } from './live';
 import type * as T from './types';
 
 /** The boards the viewer is on, with their counts (and, for an admin, the counts of the others). */
 export const useDocketBoards = () =>
-  useQuery({ queryKey: ['docket', 'boards'], queryFn: api.docketBoards, refetchInterval: 15_000 });
+  useQuery({ queryKey: ['docket', 'boards'], queryFn: api.docketBoards, refetchInterval: every(15_000) });
 
 /** One board whole: its statuses, members, issues and settings, as the viewer may see them. `ref` is its key or id;
  * '' reads nothing (no board yet). */
@@ -15,7 +16,7 @@ export const useDocketBoard = (ref: string) =>
     queryKey: ['docket', 'board', ref],
     queryFn: () => api.docketBoard(ref),
     enabled: ref !== '',
-    refetchInterval: 5000,
+    refetchInterval: every(5000),
     retry: false,
   });
 
@@ -26,7 +27,7 @@ export const useDocketIssue = (ref: string | null) =>
     queryKey: ['docket', 'issue', ref],
     queryFn: () => api.docketIssue(ref ?? ''),
     enabled: ref !== null,
-    refetchInterval: 5000,
+    refetchInterval: every(5000),
     retry: false,
   });
 
@@ -50,7 +51,7 @@ export function useDocketImport(job: string) {
 
 /** The viewer's Docket inbox: mentions, replies, assignments, asks and invitations. */
 export const useDocketInbox = (on = true) =>
-  useQuery({ queryKey: ['docket', 'inbox'], queryFn: api.docketInbox, enabled: on, refetchInterval: 15_000 });
+  useQuery({ queryKey: ['docket', 'inbox'], queryFn: api.docketInbox, enabled: on, refetchInterval: every(15_000) });
 
 /** Docket's MCP tools and the sets the viewer's agents and companions have, while the companions manager is open. */
 export const useDocketTools = (on: boolean) => useQuery({ queryKey: ['docket', 'tools'], queryFn: api.docketTools, enabled: on });
@@ -135,8 +136,14 @@ export function useDocketAct(board: string): DocketAct {
         const reply = await api.docketAct(path, body);
         if (!opts.quiet && reply.message) toast(reply.message);
         const card = reply.issue;
-        if (card) qc.setQueryData<T.DocketBoard>(key, (d) => d && withCard(d, card));
-        void qc.invalidateQueries({ queryKey: ['docket'] });
+        if (card) {
+          // the card is in already: the board itself is read again when the live stream says Docket changed
+          qc.setQueryData<T.DocketBoard>(key, (d) => d && withCard(d, card));
+          void qc.invalidateQueries({ queryKey: ['docket', 'boards'] });
+          void qc.invalidateQueries({ queryKey: ['docket', 'inbox'] });
+          void qc.invalidateQueries({ queryKey: ['docket', 'issue'] });
+        } else if (path === 'read-inbox') void qc.invalidateQueries({ queryKey: ['docket', 'inbox'] });
+        else void qc.invalidateQueries({ queryKey: ['docket'] });
         return reply;
       } catch (e) {
         if (opts.shown && before) qc.setQueryData(key, before);
