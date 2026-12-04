@@ -56,6 +56,17 @@ const styles = stylex.create({
   section: { display: 'grid', gap: space.lg, minWidth: 0, scrollMarginTop: 80 },
   // a plain heading, a quiet line beside it, its action at the right
   sectionHead: { display: 'flex', alignItems: 'center', gap: space.lg, flexWrap: 'wrap', minHeight: 30 },
+  // a long list's head stays in sight under the phone's bar while its rows scroll by
+  sectionHeadSticky: {
+    position: 'sticky',
+    // under the phone's bar (the page's own top padding, less a little)
+    top: { default: 0, [media.nav]: 'calc(env(safe-area-inset-top) + 56px)' },
+    // over the scroll edge's blur (15), under the bar's circles (20)
+    zIndex: 16,
+    paddingBlock: space.xxs,
+    marginBlock: `calc(-1 * ${space.xxs})`,
+    backgroundColor: colors.bg,
+  },
   spacer: { flex: '1' },
   h2: { margin: 0, fontSize: text.body, fontWeight: 600, color: colors.fg },
   sectionTitle: { display: 'flex', alignItems: 'center', gap: space.sm, color: colors.faint },
@@ -165,6 +176,9 @@ const styles = stylex.create({
   calloutBody: { color: colors.muted, fontSize: text.md },
   emptyTitle: { color: colors.fg, fontWeight: 600 },
   emptyText: { marginBlockStart: space.xxxs, marginBlockEnd: '0', marginInline: 0, fontSize: text.md },
+  emptyAction: { marginBlockStart: space.lg },
+  // with a way to start under the words, the icon stays by the title
+  emptyTop: { alignItems: 'flex-start' },
   loading: { display: 'grid', gap: space.xxl },
   loadingRow: {
     display: 'grid',
@@ -241,6 +255,7 @@ export function Section({
   lead,
   named,
   views,
+  sticky,
   children,
 }: {
   title: string;
@@ -251,11 +266,12 @@ export function Section({
   lead?: ReactNode;
   named?: boolean;
   views?: SectionViews;
+  sticky?: boolean;
   children: ReactNode;
 }) {
   return (
     <section {...stylex.props(styles.section)} id={id} aria-label={named ? title : undefined}>
-      <div {...stylex.props(styles.sectionHead)}>
+      <div {...stylex.props(styles.sectionHead, sticky && styles.sectionHeadSticky)}>
         <div {...stylex.props(styles.sectionTitle)}>
           {lead ?? (icon && <Icon name={icon} size={14} />)}
           <h2 {...stylex.props(styles.h2)}>{views ? <SectionTitle title={title} {...views} /> : title}</h2>
@@ -423,21 +439,33 @@ export function Callout({
   );
 }
 
-export function Empty({ title, text, icon = 'check' }: { title: string; text?: string; icon?: string }) {
+/** Nothing here yet, said calmly; `action` is the way to start, under the words. */
+export function Empty({
+  title,
+  text,
+  icon = 'check',
+  action,
+}: {
+  title: string;
+  text?: string;
+  icon?: string;
+  action?: ReactNode;
+}) {
   return (
-    <div {...stylex.props(styles.empty)}>
+    <div {...stylex.props(styles.empty, !!action && styles.emptyTop)}>
       <span {...stylex.props(styles.emptyIcon, icon === 'check' && styles.emptyOk)}>
         <Icon name={icon} size={18} />
       </span>
       <div>
         <b {...stylex.props(styles.emptyTitle)}>{title}</b>
         {text && <p {...stylex.props(styles.emptyText)}>{text}</p>}
+        {action && <div {...stylex.props(styles.actions, styles.emptyAction)}>{action}</div>}
       </div>
     </div>
   );
 }
 
-export const EmptyCard = (props: { title: string; text?: string; icon?: string }) => (
+export const EmptyCard = (props: { title: string; text?: string; icon?: string; action?: ReactNode }) => (
   <Card>
     <Empty {...props} />
   </Card>

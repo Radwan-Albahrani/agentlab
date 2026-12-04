@@ -1623,12 +1623,14 @@ test('phone search: the field sits on the keyboard, the results above it within 
   expect(tabsBottom).toBeLessThanOrEqual(seen);
 });
 
-test('phone tab bar: the five sections along the foot, in a Safari tab too, with what waits on you @phone', async ({ page }) => {
+test('phone tab bar: four sections along the foot, in a Safari tab too, with what waits on you; System in ••• @phone', async ({
+  page,
+}) => {
   await guard(page);
   await page.goto('/');
   await settled(page);
   const tabs = page.getByRole('tablist', { name: 'Sections' });
-  await expect(tabs.getByRole('tab')).toHaveCount(5);
+  await expect(tabs.getByRole('tab')).toHaveCount(4);
   await expect(tabs.getByRole('tab', { name: /^Needs you/ })).toHaveAttribute('aria-selected', 'true');
   await tabs.getByRole('tab', { name: 'Agents' }).click();
   await expect(page).toHaveURL(/\/agents$/);
@@ -1645,6 +1647,11 @@ test('phone tab bar: the five sections along the foot, in a Safari tab too, with
     if (b && next) expect(b.x + b.width).toBeLessThanOrEqual(next.x + 0.5);
   }
   await expect(tabs.getByRole('tab', { name: 'Companions' })).toBeVisible();
+  // System, the machine's settings, opens from the bar's ••• menu; no tab stands for it
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'System' }).click();
+  await expect(page).toHaveURL(/\/system$/);
+  await expect(tabs.getByRole('tab', { selected: true })).toHaveCount(0);
 });
 
 test('reviews: an Overview count opens the list filtered to it, and a pull request opens its review @one-theme', async ({

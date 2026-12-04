@@ -15,7 +15,11 @@ import { Icon } from './Icon';
 
 const styles = stylex.create({
   area: { display: 'block', minWidth: 0 },
+  // a long pick gives way to an ellipsis in a narrow row, never pushing the row's other controls out
+  pickLabel: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
 });
+
+const SHRINKS = { minWidth: 0, maxWidth: '100%' };
 
 // inline, as the kit's trigger reset and the button's own radius would otherwise decide it by stylesheet order
 const roundLook = (label: string) => {
@@ -41,7 +45,7 @@ export function PickMenu<V extends string>({
   onChange,
 }: {
   label: string;
-  icon: string;
+  icon?: string; // none: the words alone, where a row is short of room
   value: V;
   options: { value: V; label: string }[];
   onChange: (v: V) => void;
@@ -52,10 +56,10 @@ export function PickMenu<V extends string>({
       <Hint
         tip={current ? `${label}: ${current.label}` : label}
         names={false}
-        render={<MenuTrigger variant="tinted" size="sm" />}
+        render={<MenuTrigger variant="tinted" size="sm" style={SHRINKS} />}
       >
-        <Icon name={icon} size={16} />
-        <span>{label}</span>
+        {icon && <Icon name={icon} size={16} />}
+        <span {...stylex.props(styles.pickLabel)}>{label}</span>
       </Hint>
       <MenuContent align="end">
         <MenuRadioGroup value={value} onValueChange={onChange}>
