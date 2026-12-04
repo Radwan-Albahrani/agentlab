@@ -25,6 +25,26 @@ export const keepBoard = (key: string) => {
   write('board', key);
 };
 
+/** Which of a list's sections are folded, remembered under `key`; `fallback` until one is folded or opened. */
+export function useFolded(key: string, fallback: string[]): [Set<string>, (section: string) => void] {
+  const [folded, setFolded] = useState<string[]>(() => {
+    try {
+      const kept: unknown = JSON.parse(read(key) ?? 'null');
+      return Array.isArray(kept) ? kept.filter((k): k is string => typeof k === 'string') : fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  return [
+    new Set(folded),
+    (section: string) => {
+      const next = folded.includes(section) ? folded.filter((k) => k !== section) : [...folded, section];
+      setFolded(next);
+      write(key, JSON.stringify(next));
+    },
+  ];
+}
+
 /** A remembered choice among `options`, `fallback` until one is made. */
 export function usePref<V extends string>(key: string, options: readonly V[], fallback: V): [V, (v: V) => void] {
   const [value, setValue] = useState<V | null>(() => {

@@ -40,6 +40,7 @@ import {
   type GroupBy,
   type SortBy,
 } from '../../lib/docket';
+import { handOff, todoSections } from '../../lib/todo';
 import { useFeedback } from '../../lib/feedback';
 import { plural } from '../../lib/format';
 import { useWide } from '../../lib/useMedia';
@@ -63,6 +64,7 @@ import { CreateIssue, type IssuePreset } from './CreateIssue';
 import { InboxSheet } from './Inbox';
 import { IssuePanel } from './IssuePanel';
 import { ListView } from './ListView';
+import { TodoView } from './TodoView';
 import { MembersSheet } from './Members';
 import { keepBoard, lastBoard, usePref } from './prefs';
 import { SettingsSheet } from './SettingsSheet';
@@ -152,7 +154,7 @@ function BoardPage({
   return <Loading />;
 }
 
-const VIEWS = ['board', 'list'] as const;
+const VIEWS = ['todo', 'board', 'list'] as const;
 const GROUPS = ['status', 'priority', 'assignee', 'label'] as const;
 const SORTS = ['manual', 'priority', 'updated', 'created', 'due'] as const;
 const SORT_LABEL: Record<SortBy, string> = {
@@ -183,8 +185,10 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
   const canEdit = roleAtLeast(d.board.role, 'member');
   const canOwn = d.board.role === 'owner';
   const unread = useDocketInbox().data?.unread ?? 0;
-  // a phone reads the list better (every status in one scroll); a desktop has room for the board
-  const [view, setView] = usePref('view', VIEWS, wide ? 'board' : 'list');
+  // a phone opens on the person's To do (what needs them, what their agent works on); a desktop has room for the board
+  const [view, setView] = usePref('view', VIEWS, wide ? 'board' : 'todo');
+  // a saved view and the command bar know a board and a list; To do is a list of the person's own
+  const listOrBoard = view === 'board' ? 'board' : 'list';
   const [group, setGroup] = usePref('group', GROUPS, 'status');
   const [sort, setSort] = usePref('sort', SORTS, 'manual');
   const [canceled, setCanceled] = usePref('canceled', ['hide', 'show'] as const, 'hide');
@@ -222,7 +226,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
   const saveView = async (name: string, shared: boolean, id?: string) => {
     const reply = await act('save-view', {
       board: key,
-      view: { ...(id ? { id } : {}), name, shared, filters: savedFilters(filters), group, sort, layout: view },
+      view: { ...(id ? { id } : {}), name, shared, filters: savedFilters(filters), group, sort, layout: listOrBoard },
     });
     if (!reply) return;
     setSavingView(false);
@@ -251,6 +255,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     [d.issues, shownStatuses, filters, d.me],
   );
   const filtered = filtersOn(filters) > 0 || !!filters.q.trim();
+  const failed = useMemo(() => new Set(d.jobs.filter((j) => j.job.state === 'failed').map((j) => j.issue)), [d.jobs]);
   const statusName = (id: string) => d.statuses.find((s) => s.id === id)?.name ?? id;
 
   const move = async (id: string, to: string, before: string | null) => {
@@ -301,6 +306,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
 
   // the order the cards show in, for j and k
   const shownOrder = (): string[] => {
+    if (view === 'todo') return todoSections(cards, d.statuses, d.me, failed, now).flatMap((s) => s.cards.map((c) => c.id));
     if (view === 'list') return groupCards(cards, group, sort, statuses, d.me).flatMap((g) => g.cards.map((c) => c.id));
     if (!wide) return columnCards(cards, column).map((c) => c.id);
     return statuses.flatMap((s) => columnCards(cards, s.id).map((c) => c.id));
@@ -335,6 +341,11 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
   const mine = myAgent(d);
   const assign = (card: DocketCard) =>
     bulk([card.id], { assignee: card.assignee?.kind === 'agent' ? null : { kind: 'agent', agent: mine } });
+  // To do's hand-off: to the viewer's agent, out of Backlog into Ready so its run starts
+  const handOffCard = (card: DocketCard) => {
+    const values = handOff(card, d);
+    return values && bulk([card.id], values);
+  };
   const archive = async (ids: string[]) => {
     const what = ids.length === 1 ? 'this issue' : `these ${ids.length} issues`;
     const linear = d.board.linear.state !== 'off' ? '; Linear keeps its copy' : '';
@@ -592,6 +603,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
                 label="View"
                 value={view}
                 options={[
+                  { value: 'todo', label: 'To do', icon: 'check' },
                   { value: 'board', label: 'Board', icon: 'board' },
                   { value: 'list', label: 'List', icon: 'rows' },
                 ]}
@@ -634,7 +646,9 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
               )
             }
           />
-          {view === 'list' ? (
+          {view === 'todo' ? (
+            <TodoView {...props} onHandOff={canEdit && mine ? handOffCard : undefined} />
+          ) : view === 'list' ? (
             <ListView {...props} group={group} sort={sort} />
           ) : wide ? (
             <DeskBoard {...props} />
@@ -701,7 +715,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
           canEdit,
           targets: d.issues.filter((c) => targetsOf(picked, focused()).includes(c.id)),
           views: viewList(views),
-          layout: view,
+          layout: listOrBoard,
           onPick: (kind) => {
             pick(kind);
           },
@@ -823,7 +837,7 @@ function FilterBar({
   f: Filters;
   onChange: (f: Filters) => void;
   onSave?: () => void; // the filters differ from the view's: they can be kept as a view
-  view: 'board' | 'list';
+  view: (typeof VIEWS)[number];
   group: GroupBy;
   sort: SortBy;
   onGroup: (g: GroupBy) => void;

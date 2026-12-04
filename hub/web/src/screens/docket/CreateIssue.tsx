@@ -2,14 +2,14 @@ import * as stylex from '@stylexjs/stylex';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { useDocketAct, useDocketBoard } from '../../api/docket';
 import type { DocketActor, DocketBoard, DocketBoards, DocketCard, DocketPriority } from '../../api/types';
-import { isClosedType } from '../../lib/docket';
+import { isClosedType, myAgent } from '../../lib/docket';
 import { useFeedback } from '../../lib/feedback';
 import { useWide } from '../../lib/useMedia';
 import { colors, font, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { ChipRow, Dock, FormatBar, FullSheet } from '../../ui/Composer';
 import { Switch } from '../../ui/controls';
-import { Brand } from '../../ui/Icon';
+import { Brand, Icon } from '../../ui/Icon';
 import { TextArea } from '../../ui/inputs';
 import { ToggleChip } from '../../ui/PickList';
 import { Kbd } from '../../ui/text';
@@ -139,6 +139,17 @@ function Form({
     setLinear(linearOn(d));
   }
   const switching = boardKey !== d.board.key;
+  // one tap hands it to the viewer's agent: theirs, and Ready rather than Backlog so it starts once made
+  const agent = myAgent(d);
+  const agentName = d.assignable.find((a) => a.assignee.kind === 'agent' && a.assignee.agent === agent)?.name || agent;
+  const handed = assignee?.kind === 'agent' && assignee.agent === agent && !assignee.companion;
+  const ready = d.statuses.find((s) => s.role === 'ready')?.id;
+  const backlog = d.statuses.find((s) => s.role === 'backlog')?.id;
+  const handTo = (on: boolean) => {
+    setAssignee(on ? { kind: 'agent', agent } : null);
+    if (on && ready && status === backlog) setStatus(ready);
+    if (!on && backlog && status === ready) setStatus(backlog);
+  };
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<EditorHandle>(null);
   const typed = !!(title.trim() || body.trim());
@@ -247,6 +258,12 @@ function Form({
       </div>
       <Dock label="Properties and formatting">
         <ChipRow label="Properties" wrap={wide}>
+          {agent && (
+            <ToggleChip on={handed} onToggle={handTo}>
+              <Icon name="bot" size={14} />
+              Hand to {agentName}
+            </ToggleChip>
+          )}
           <StatusPicker d={d} value={status} onChange={setStatus} />
           <AssigneePicker d={d} value={assignee} onChange={setAssignee} />
           <PriorityPicker value={priority} onChange={setPriority} />

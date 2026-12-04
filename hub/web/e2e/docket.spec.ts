@@ -23,7 +23,7 @@ async function fresh(page: Page, empty = false) {
   return errors;
 }
 
-async function open(page: Page, view?: 'board' | 'list', path = '/docket/ENG') {
+async function open(page: Page, view?: 'todo' | 'board' | 'list', path = '/docket/ENG') {
   // the first time only: a reload keeps what the page chose since
   if (view)
     await page.addInitScript((v) => {
@@ -399,14 +399,12 @@ test('board settings: the pipeline and its merge policy, and Linear stays option
 });
 
 for (const width of [390, 320])
-  test(`a phone at ${width}: the list first, pickers as sheets, select and bulk edit, nothing sideways @phone`, async ({
-    page,
-  }) => {
+  test(`a phone at ${width}: the list, pickers as sheets, select and bulk edit, nothing sideways @phone`, async ({ page }) => {
     const errors = await fresh(page);
     await page.setViewportSize({ width, height: 800 });
-    await open(page);
+    await open(page, 'list');
     const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    await expect(page.getByRole('list', { name: 'Ready' })).toBeVisible(); // the list is a phone's first view
+    await expect(page.getByRole('list', { name: 'Ready' })).toBeVisible();
     expect(await sideways()).toBeLessThanOrEqual(0);
 
     await card(page, 'Search issues by their Linear key').click();
@@ -562,5 +560,169 @@ test('a phone’s issue page: back, its properties as chips under the title, the
   await expect(panel.getByRole('article', { name: 'Comment by You' }).filter({ hasText: 'Looks right to me.' })).toBeVisible();
   await panel.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(sheet(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+// To do's every state from the seed and a run the seed has no agent for: an agent working an issue with its live step,
+// and one merged with its PR (`only`: keep just these issues, for the empty state)
+async function withStates(page: Page, only?: (title: string) => boolean) {
+  await page.route(/\/api\/docket\/board\?board=ENG$/, async (route) => {
+    const res = await route.fetch();
+    const d = (await res.json()) as { statuses: { id: string; name: string }[]; issues: Record<string, unknown>[] };
+    const id = (name: string) => d.statuses.find((s) => s.name === name)?.id ?? '';
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const patch: Record<string, Record<string, unknown>> = {
+      'Dark mode for the settings page': {
+        status: id('Working'),
+        assignee: { kind: 'agent', agent: 'admin' },
+        assigneeName: 'admin',
+        stage: 'working',
+        note: 'Checking 4 places · 6 people',
+        waitsOn: '',
+        blocked: false,
+      },
+      'Export issues as CSV': {
+        stage: 'merged',
+        pr: { repo: 'example/app', number: 41, url: 'https://github.com/example/app/pull/41' },
+        entered: Date.now() - 2 * 3_600_000,
+      },
+      'Passkey: recovery codes': { status: id('Ready'), due: day(2), assignee: null, assigneeName: '' },
+      'Passkey: the sign-in sheet': {
+        status: id('Working'),
+        assignee: { kind: 'agent', agent: 'admin' },
+        assigneeName: 'admin',
+        stage: 'failed',
+        note: 'The tests failed on Safari',
+        waitsOn: 'stuck',
+      },
+    };
+    d.issues = d.issues.map((c) => ({ ...c, ...patch[String(c['title'])] })).filter((c) => !only || only(String(c['title'])));
+    await route.fulfill({ response: res, json: d });
+  });
+}
+
+// a finger's drag right along a row, in steps; `release` false holds it there
+async function swipeRight(row: Locator, dx: number, release = true) {
+  await row.evaluate(
+    (li, a) => {
+      // the finger lands on the row's title, inside what listens for the drag
+      const el = li.querySelector('[data-open]') ?? li;
+      const r = li.getBoundingClientRect();
+      const y = r.top + r.height / 2;
+      const fire = (type: string, x: number) => {
+        el.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y }),
+        );
+      };
+      fire('pointerdown', r.left + 30);
+      for (let i = 1; i <= 8; i++) fire('pointermove', r.left + 30 + (a.dx * i) / 8);
+      if (a.release) fire('pointerup', r.left + 30 + a.dx);
+    },
+    { dx, release },
+  );
+}
+
+const shots = process.env.SHOTS;
+// the issue's sheet done rising, for a picture of it
+const settledSheet = (page: Page) =>
+  sheet(page).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+const todoRow = (page: Page, title: string) =>
+  page.locator('li[data-card]').filter({ has: page.getByRole('button', { name: title, exact: true }) });
+const TODO_SECTIONS = /^(Needs you|In progress|To do|Backlog|Done)$/;
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: To do first, Needs you pinned, a ring for each state, a swipe hands an issue to the agent @phone`, async ({
+    page,
+  }, info) => {
+    const errors = await fresh(page);
+    await withStates(page);
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    const shot = async (name: string) => {
+      if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-${width}_${name}.png` });
+    };
+    const needs = page.getByRole('list', { name: 'Needs you' });
+    await expect(needs).toBeVisible();
+    const names = await page.getByRole('region').evaluateAll((all) => all.map((s) => s.getAttribute('aria-label') ?? ''));
+    expect(names.filter((n) => TODO_SECTIONS.test(n))).toEqual(['Needs you', 'In progress', 'To do', 'Backlog', 'Done']);
+    await expect(needs).toContainText('Needs you · approve the plan');
+    await expect(needs).toContainText('Needs you · OK the merge · PR #42');
+    await expect(needs).toContainText('Needs you · say Start');
+    await expect(needs).toContainText('Failed · The tests failed on Safari');
+    await expect(page.getByRole('list', { name: 'In progress' })).toContainText('Checking 4 places · 6 people');
+    await expect(page.getByRole('list', { name: 'Done' })).toContainText('Merged · PR #41');
+    await expect(page.getByRole('list', { name: 'To do' })).toContainText(/By \w+ · ENG-\d+/);
+    // Backlog starts folded
+    await expect(page.getByRole('list', { name: 'Backlog' })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    expect((await todoRow(page, 'Passkey: recovery codes').boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await shot('list');
+
+    await page.getByRole('button', { name: /^Backlog/ }).click();
+    await expect(page.getByRole('list', { name: 'Backlog' })).toContainText('Search issues by their Linear key');
+    await page.getByRole('button', { name: /^Done/ }).click();
+    await expect(page.getByRole('list', { name: 'Done' })).toHaveCount(0);
+    await page.getByRole('button', { name: /^Done/ }).scrollIntoViewIfNeeded();
+    await shot('backlog-open-done-folded');
+
+    // held part way the Agent action shows under the row; let go past its reach and the row is the agent's
+    const row = todoRow(page, 'Search issues by their Linear key');
+    await row.scrollIntoViewIfNeeded();
+    await swipeRight(row, 150, false);
+    await shot('swipe');
+    await swipeRight(row, 150);
+    await expect(page.getByText('Changed 1 issue.').first()).toBeVisible();
+    // out of Backlog into Ready on the agent: the seed's pipeline asks its owner to start it
+    await expect(needs).toContainText('Search issues by their Linear key');
+
+    // a tap opens the issue with its thread
+    await page.getByRole('button', { name: 'Rate-limit the public API', exact: true }).click();
+    await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Rate-limit the public API');
+    await settledSheet(page);
+    await shot('detail');
+    expect(errors).toEqual([]);
+  });
+
+test('a phone with nothing for them: To do says so and offers a new issue @phone', async ({ page }, info) => {
+  const errors = await fresh(page);
+  await withStates(page, (title) => title.startsWith('Sign in'));
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    await expect(page.getByText('Nothing to do', { exact: true })).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-${width}_empty.png` });
+  }
+  expect(errors).toEqual([]);
+});
+
+test('To do on a desktop: one readable column, its Agent button hands an issue over, a new issue goes to the agent in a tap', async ({
+  page,
+}, info) => {
+  const errors = await fresh(page);
+  await withStates(page);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await open(page, 'todo');
+  await expect(page.getByRole('list', { name: 'Needs you' })).toBeVisible();
+  expect((await page.getByRole('region', { name: 'Needs you' }).boundingBox())?.width).toBeLessThanOrEqual(760);
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-1440_list.png` });
+
+  await page.getByRole('button', { name: 'Hand “Passkey: recovery codes” to admin' }).click();
+  await expect(page.getByText('Changed 1 issue.').first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'Rate-limit the public API', exact: true }).click();
+  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Rate-limit the public API');
+  await settledSheet(page);
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-1440_detail.png` });
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'New issue', exact: true }).first().click();
+  const form = page.getByRole('dialog', { name: 'New issue' });
+  await form.getByRole('textbox', { name: 'Issue title' }).fill('Draft the release notes');
+  await form.getByRole('button', { name: 'Hand to admin' }).click();
+  await expect(form.getByRole('button', { name: /^Status: Ready/ })).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-1440_create.png` });
+  await form.getByRole('button', { name: 'Create issue' }).click();
+  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Draft the release notes');
   expect(errors).toEqual([]);
 });
