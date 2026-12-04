@@ -44,6 +44,11 @@ async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean, ms = 
   }
 }
 
+function must(job: Job | null): Job {
+  if (!job) throw new Error('not added');
+  return job;
+}
+
 function fresh(): { name: string; queue: Queue } {
   const name = `test-${randomBytes(4).toString('hex')}`;
   const queue = queueOf(name, connection(socket));
@@ -108,7 +113,7 @@ describe.skipIf(!socket)('on a real queue', () => {
         connection(socket),
       ),
     );
-    const job = await add(queue, review, { pr: 'acme/app#7' }, { jobId: 'review-acme/app#7' });
+    const job = must(await add(queue, review, { pr: 'acme/app#7' }, { jobId: 'review-acme/app#7' }));
     const retrying = await until(
       async () => viewOf(queue, (await queue.getJob(job.id ?? '')) ?? job, 'x'),
       (v) => v.state === 'retrying',
@@ -145,7 +150,7 @@ describe.skipIf(!socket)('on a real queue', () => {
         connection(socket),
       ),
     );
-    const job = await add(queue, send, { to: 'owner' });
+    const job = must(await add(queue, send, { to: 'owner' }));
     await until(
       () => job.getState(),
       (s) => s === 'failed',
@@ -203,7 +208,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     serveJobs(app, [queue], [post]);
     const base = await app.listen({ port: 0, host: '127.0.0.1' });
     try {
-      const job = await add(queue, post, { channel: '#releases' });
+      const job = must(await add(queue, post, { channel: '#releases' }));
       await until(
         () => job.getState(),
         (s) => s === 'failed',
@@ -233,7 +238,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     const long = defineJob({ queue: name, name: 'long', schema: z.object({}), title: () => 'Long' });
     const fast = { lockDuration: 1000, stalledInterval: 500 };
     const dying = workerOf(name, [handle(long, () => new Promise<never>(() => undefined))], connection(socket), fast);
-    const job = await add(queue, long, {});
+    const job = must(await add(queue, long, {}));
     await until(
       () => job.getState(),
       (s) => s === 'active',
@@ -278,7 +283,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       ],
       connection(socket),
     );
-    const job = await add(queue, long, { step: 1 });
+    const job = must(await add(queue, long, { step: 1 }));
     await until(
       () => job.getState(),
       (s) => s === 'active',
@@ -324,7 +329,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       {},
       200,
     );
-    const job = await add(queue, busy, {});
+    const job = must(await add(queue, busy, {}));
     await until(
       () => job.getState(),
       (s) => s === 'active',
@@ -354,7 +359,7 @@ describe.skipIf(!socket)('on a real queue', () => {
         { concurrency: 1 },
       ),
     );
-    const job = await add(queue, wait, { asked: false });
+    const job = must(await add(queue, wait, { asked: false }));
     expect(
       await until(
         () => job.getState(),
@@ -385,7 +390,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       ],
       connection(socket),
     );
-    const job = await add(queue, gone, {}, { attempts: 1 });
+    const job = must(await add(queue, gone, {}, { attempts: 1 }));
     await until(
       () => job.getState(),
       (s) => s === 'failed',

@@ -110,7 +110,7 @@ export async function enqueue<S extends z.ZodType>(
     const job = mode.suffix
       ? await queue(def.queue).add(def.name, def.schema.parse(data), { ...def.options, ...opts })
       : await add(queue(def.queue), def, data, opts);
-    return job.id ?? '';
+    return job?.id ?? opts.jobId ?? ''; // null: an id the owner cancelled, never queued again
   }
   const id = opts.jobId ?? `${def.name}-${++inlineSeq}`;
   if (mode.ids.has(id)) return id;
@@ -121,7 +121,7 @@ export async function enqueue<S extends z.ZodType>(
   const run: InlineRun = { name: def.name, id, data: checked, error: '' };
   mode.runs.push(run);
   try {
-    await handler.run(checked, inlineJob(def, id, checked));
+    await handler.run(checked, inlineJob(def, id, checked), new AbortController().signal);
   } catch (error) {
     run.error = error instanceof Error ? error.message : String(error);
     log.warn(`${def.name} ${id} failed:`, run.error);

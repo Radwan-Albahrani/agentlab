@@ -1,6 +1,7 @@
 // A kind of job: its queue, name, Zod-checked data and a title for UIs. Every queue and worker in agentlab is made here,
-// so every job gets the same retries, retention and stalled-job recovery, and every worker the same stop: its jobs go
-// back in line to carry on after the restart instead of being left to stall.
+// so every job gets the same retries, retention and stalled-job recovery, every worker the same stop (its jobs go back
+// in line to carry on after the restart instead of being left to stall) and the same cancel (the job's handler is
+// told through its signal and stops what it started).
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   DelayedError,
@@ -15,6 +16,7 @@ import {
 } from 'bullmq';
 import { z } from 'zod';
 import { PREFIX } from './connection.ts';
+import { audit, auditOf, cancelledJob, markOf, onStopRunning, PARK_MS, SYSTEM, whichCancelled } from './control.ts';
 import { JOB_DEFAULTS, RELEASE_AFTER_MS, WORKER_DEFAULTS } from './defaults.ts';
 
 export interface JobDef<S extends z.ZodType = z.ZodType> {
@@ -39,41 +41,47 @@ export function queueOf(name: string, connection: ConnectionOptions): Queue {
   return new Queue(name, { connection, prefix: PREFIX, defaultJobOptions: JOB_DEFAULTS });
 }
 
-// Adds a job after checking its data; `opts.jobId` makes adding the same job twice a no-op (BullMQ refuses ':' in it).
+// Adds a job after checking its data; `opts.jobId` makes adding the same job twice a no-op (BullMQ refuses ':' in it),
+// and a job id a person cancelled is never added again (null then).
 export async function add<S extends z.ZodType>(
   queue: Queue,
   def: JobDef<S>,
   data: z.input<S>,
   opts: JobsOptions = {},
-): Promise<Job> {
+): Promise<Job | null> {
   if (queue.name !== def.queue) throw new Error(`${def.name} belongs to queue ${def.queue}, not ${queue.name}`);
   const checked = def.schema.parse(data);
+  if (opts.jobId && (await cancelledJob(queue, opts.jobId))) return null;
   return queue.add(def.name, checked, { ...def.options, ...opts });
 }
 
 export interface Handler {
   readonly def: JobDef;
-  readonly run: (data: unknown, job: Job) => Promise<unknown>;
+  readonly run: (data: unknown, job: Job, cancelled: AbortSignal) => Promise<unknown>;
 }
 
-// A job kind and what runs it; its data reaches `run` already checked against its schema.
+// A job kind and what runs it; its data reaches `run` already checked against its schema. `cancelled` aborts when a
+// person cancels the job: the handler stops what it started (a chat, a process) and returns or throws.
 export function handle<S extends z.ZodType>(
   def: JobDef<S>,
-  run: (data: z.output<S>, job: Job) => Promise<unknown>,
+  run: (data: z.output<S>, job: Job, cancelled: AbortSignal) => Promise<unknown>,
 ): Handler {
-  return { def, run: (data, job) => run(data as z.output<S>, job) };
+  return { def, run: (data, job, cancelled) => run(data as z.output<S>, job, cancelled) };
 }
 
-// --- a job's run and its worker's stop -------------------------------------------------------------------------------
+// --- a job's run, its cancel and its worker's stop -------------------------------------------------------------------
 
 interface Running {
   job: Job;
   token: string;
+  worker: Worker;
   stopping: AbortSignal;
+  cancelled: AbortSignal;
 }
 
 const running = new AsyncLocalStorage<Running>();
 const stoppers = new WeakMap<Worker, AbortController>();
+const NEVER = new AbortController().signal;
 
 // A job let go because its worker stops: it goes back to waiting, to carry on where it left off after the restart.
 export class ReleasedError extends Error {
@@ -83,60 +91,101 @@ export class ReleasedError extends Error {
   }
 }
 
-// Waits `ms`; in a job whose worker stops meanwhile, lets the job go at once (ReleasedError). Long waits in a job use
-// this, so a restart never leaves the job to stall.
+// A job a person cancelled: failed for good, never tried again.
+export class CancelledError extends UnrecoverableError {
+  constructor(by: string) {
+    super(`Cancelled by ${by}`);
+    this.name = 'CancelledError';
+  }
+}
+
+// The running job's cancel signal (one that never aborts outside a worker): for code deep inside a handler.
+export function jobCancelled(): AbortSignal {
+  return running.getStore()?.cancelled ?? NEVER;
+}
+
+// Waits `ms`; in a job whose worker stops meanwhile, lets the job go at once (ReleasedError), and in one a person
+// cancels, ends it (CancelledError). Long waits in a job use this, so a restart never leaves the job to stall.
 export async function idle(ms: number): Promise<void> {
   const run = running.getStore();
   if (!run) {
     await Bun.sleep(ms);
     return;
   }
-  const { stopping } = run;
-  if (stopping.aborted) throw new ReleasedError();
-  const stopped = await new Promise<boolean>((resolve) => {
+  const { stopping, cancelled } = run;
+  const check = (): void => {
+    if (cancelled.aborted) throw new CancelledError(String(cancelled.reason ?? 'a person'));
+    if (stopping.aborted) throw new ReleasedError();
+  };
+  check();
+  await new Promise<void>((resolve) => {
     const done = (): void => {
       clearTimeout(timer);
       stopping.removeEventListener('abort', done);
-      resolve(stopping.aborted);
+      cancelled.removeEventListener('abort', done);
+      resolve();
     };
     const timer = setTimeout(done, ms);
     stopping.addEventListener('abort', done, { once: true });
+    cancelled.addEventListener('abort', done, { once: true });
   });
-  if (stopped) throw new ReleasedError();
+  check();
 }
 
 // In a job: runs it again at `at` (epoch ms) with its data and tries kept, its worker's slot free meanwhile; for a wait
-// on something outside it (a usage limit, an owner's answer). It never returns there: the job runs again from the
-// top, so what it did before must be in its data. Outside a worker (tests, inline runs) it returns at once.
+// on something outside it (a usage limit, an owner's answer), recorded on the job with `why` (once, not each time the
+// same wait comes round again). It never returns there: the job runs again from the top, so what it did before must be
+// in its data. Outside a worker (tests, inline runs) it returns at once.
 export async function delayUntil(at: number, why: string): Promise<void> {
   const run = running.getStore();
   if (!run) return;
+  const id = run.job.id ?? '';
+  const [last] = await auditOf(run.worker, id, 1);
+  if (last?.what !== 'Waiting' || last.why !== why) await audit(run.worker, id, SYSTEM, 'Waiting', why);
   await run.job.moveToDelayed(Math.ceil(Math.max(at, Date.now())), run.token);
   throw new DelayedError(why);
 }
 
-// Once the worker started stopping and `ms` passed: a job still running is let go.
-function releaseAfter(stopping: AbortSignal, ms: number): { gone: Promise<never>; clear: () => void } {
+export const USAGE_LIMIT = 'the usage limit';
+export const LIMIT_LOOK_AGAIN_MS = 60_000;
+
+// The one usage-limit policy: a job that hits the limit waits, delayed with its slot free, until the limit resets
+// (`resetAt`, epoch ms), or looks again in a minute when nothing says when.
+export async function waitOutUsageLimit(resetAt: number | null | undefined): Promise<void> {
+  await delayUntil(resetAt ?? Date.now() + LIMIT_LOOK_AGAIN_MS, USAGE_LIMIT);
+}
+
+// Once the signal aborted and `ms` passed: a job still running is let go.
+function after(signal: AbortSignal, ms: number, error: () => Error): { gone: Promise<never>; clear: () => void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let start = (): void => undefined;
   const gone = new Promise<never>((_resolve, reject) => {
     start = () => {
       timer = setTimeout(() => {
-        reject(new ReleasedError());
+        reject(error());
       }, ms);
     };
-    if (stopping.aborted) start();
-    else stopping.addEventListener('abort', start, { once: true });
+    if (signal.aborted) start();
+    else signal.addEventListener('abort', start, { once: true });
   });
   gone.catch(() => undefined);
   return {
     gone,
     clear: () => {
       clearTimeout(timer);
-      stopping.removeEventListener('abort', start);
+      signal.removeEventListener('abort', start);
     },
   };
 }
+
+export const CANCEL_GRACE_MS = 5_000; // how long a cancelled job's handler gets to stop what it started
+const CANCEL_POLL_MS = 1_000; // how often a worker looks whether a person cancelled one of its running jobs
+
+// This process's workers by queue: a cancel made here reaches its running job at once (others' within CANCEL_POLL_MS).
+const local = new Map<string, Set<Worker>>();
+onStopRunning((queue, id, by) => {
+  for (const w of local.get(queue) ?? []) w.cancelJob(id, by);
+});
 
 export function workerOf(
   queue: string,
@@ -150,30 +199,79 @@ export function workerOf(
     if (h.def.queue !== queue) throw new Error(`${h.def.name} belongs to queue ${h.def.queue}, not ${queue}`);
   }
   const stop = new AbortController();
-  const worker = new Worker(
+  const mine = new Set<string>(); // ids of the jobs running here
+  const worker: Worker = new Worker(
     queue,
-    async (job: Job, token?: string) => {
+    async (job: Job, token?: string, signal?: AbortSignal) => {
       const handler = byName.get(job.name);
       // a job nobody here knows, or data that doesn't fit, is a bug: no retry will fix it
       if (!handler) throw new UnrecoverableError(`no worker for job ${job.name} in queue ${queue}`);
       const parsed = handler.def.schema.safeParse(job.data);
       if (!parsed.success) throw new UnrecoverableError(`bad data: ${z.prettifyError(parsed.error)}`);
-      if (!token) return handler.run(parsed.data, job);
-      const work = running.run({ job, token, stopping: stop.signal }, () => handler.run(parsed.data, job));
-      const release = releaseAfter(stop.signal, releaseAfterMs);
+      if (!token) return handler.run(parsed.data, job, NEVER);
+      const id = job.id ?? '';
+      const mark = await markOf(worker, id);
+      if (mark === 'cancelled') throw new CancelledError((await cancelledJob(worker, id))?.by ?? 'a person');
+      if (mark === 'paused') {
+        await job.moveToDelayed(Date.now() + PARK_MS, token); // until a person resumes it
+        throw new DelayedError('paused');
+      }
+      const cancel = new AbortController();
+      const onAbort = (): void => {
+        cancel.abort(signal?.reason);
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      mine.add(id);
+      const work = running.run({ job, token, worker, stopping: stop.signal, cancelled: cancel.signal }, () =>
+        handler.run(parsed.data, job, cancel.signal),
+      );
+      const release = after(stop.signal, releaseAfterMs, () => new ReleasedError());
+      const cancelled = after(cancel.signal, CANCEL_GRACE_MS, () => new CancelledError(String(cancel.signal.reason)));
       try {
-        return await Promise.race([work, release.gone]);
+        const result = await Promise.race([work, release.gone, cancelled.gone]);
+        if (cancel.signal.aborted) throw new CancelledError(String(cancel.signal.reason));
+        return result;
       } catch (error) {
+        if (cancel.signal.aborted) {
+          work.catch(() => undefined);
+          throw error instanceof CancelledError ? error : new CancelledError(String(cancel.signal.reason));
+        }
         if (!(error instanceof ReleasedError)) throw error;
         work.catch(() => undefined); // it may still end; the job is back in line either way
         await job.moveToWait(token); // not a stall: neither a try nor a stall is counted
         throw new WaitingError();
       } finally {
         release.clear();
+        cancelled.clear();
+        signal?.removeEventListener('abort', onAbort);
+        mine.delete(id);
       }
     },
     { connection, prefix: PREFIX, ...WORKER_DEFAULTS, ...opts },
   );
+  // a cancelled job leaves the failed list: the cancel's record shows it
+  worker.on('failed', (job, error) => {
+    if (job && error instanceof CancelledError) job.remove().catch(() => undefined);
+  });
+  // a cancel made in another process: read, never written, while jobs run here
+  const poll = setInterval(() => {
+    if (!mine.size) return;
+    void whichCancelled(worker, [...mine]).then(
+      async (ids) => {
+        for (const id of ids) worker.cancelJob(id, (await cancelledJob(worker, id))?.by ?? 'a person');
+      },
+      () => undefined,
+    );
+  }, CANCEL_POLL_MS);
+  poll.unref();
+  worker.on('closing', () => {
+    clearInterval(poll);
+  });
+  if (!local.has(queue)) local.set(queue, new Set());
+  local.get(queue)?.add(worker);
+  worker.on('closed', () => {
+    local.get(queue)?.delete(worker);
+  });
   stoppers.set(worker, stop);
   return worker;
 }

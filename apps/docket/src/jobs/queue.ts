@@ -51,10 +51,12 @@ function about(job: Job): { issue?: string; agent?: string; runId?: string } {
 
 const BULL: Record<JobState, JobType[]> = {
   waiting: ['waiting', 'prioritized'],
+  paused: ['waiting', 'prioritized', 'delayed'],
   delayed: ['delayed'],
   retrying: ['delayed'],
   active: ['active'],
   failed: ['failed'],
+  cancelled: ['failed'],
   completed: ['completed'],
 };
 

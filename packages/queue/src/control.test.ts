@@ -1,0 +1,345 @@
+// The controls on jobs, queues and schedules, on a real Valkey (AGENTLAB_TEST_QUEUE, as scripts/check.sh sets it).
+import { afterAll, describe, expect, test } from 'bun:test';
+import { randomBytes } from 'node:crypto';
+import { jobs } from '@agentlab/contracts/jobs';
+import { useContracts } from '@agentlab/contracts/fastify';
+import { client } from '@agentlab/contracts';
+import type { Job, Queue, Worker } from 'bullmq';
+import Fastify from 'fastify';
+import { z } from 'zod';
+import { serveJobs } from './fastify.ts';
+import {
+  add,
+  auditOf,
+  cancelJob,
+  connection,
+  defineJob,
+  handle,
+  idle,
+  listJobs,
+  onStopRunning,
+  pauseJob,
+  pauseQueue,
+  pauseSchedule,
+  queueOf,
+  Refused,
+  resumeJob,
+  resumeSchedule,
+  retryJob,
+  runJobNow,
+  runSchedule,
+  schedulePaused,
+  schedulesOf,
+  viewOf,
+  waitOutUsageLimit,
+  workerOf,
+} from './index.ts';
+
+const socket = process.env['AGENTLAB_TEST_QUEUE'];
+const open: (Queue | Worker)[] = [];
+
+afterAll(async () => {
+  for (const q of open.reverse()) await q.close();
+});
+
+async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean, ms = 15_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await read();
+    if (ok(value) || Date.now() > end) return value;
+    await Bun.sleep(50);
+  }
+}
+
+function fresh() {
+  const name = `ctl-${randomBytes(4).toString('hex')}`;
+  const queue = queueOf(name, connection(socket));
+  open.push(queue);
+  const work = defineJob({
+    queue: name,
+    name: 'work',
+    schema: z.object({ n: z.number() }),
+    title: (d) => `Work ${d.n}`,
+  });
+  return { name, queue, work };
+}
+
+function must(job: Job | null): Job {
+  if (!job) throw new Error('not added');
+  return job;
+}
+
+const view = (queue: Queue) => (job: Job) => viewOf(queue, job, job.name);
+const stateIn = async (queue: Queue, id: string) =>
+  (await listJobs(queue, (j) => j.name)).find((v) => v.id === id)?.state;
+
+describe.skipIf(!socket)('job controls on a real queue', () => {
+  test('a waiting or delayed job cancelled goes, is shown cancelled with who did it, and is never added again', async () => {
+    const { queue, work } = fresh();
+    const waiting = must(await add(queue, work, { n: 1 }, { jobId: 'w-1' }));
+    const delayed = must(await add(queue, work, { n: 2 }, { jobId: 'd-1', delay: 60_000 }));
+    await cancelJob(queue, waiting.id ?? '', 'owner@x.io', view(queue));
+    await cancelJob(queue, delayed.id ?? '', 'owner@x.io', view(queue));
+    expect(await queue.getJob('w-1')).toBeUndefined();
+    expect(await queue.getJob('d-1')).toBeUndefined();
+    const listed = await listJobs(queue, (j) => j.name);
+    expect(listed.map((v) => [v.id, v.state, v.failedReason])).toEqual([
+      ['w-1', 'cancelled', 'Cancelled by owner@x.io'],
+      ['d-1', 'cancelled', 'Cancelled by owner@x.io'],
+    ]);
+    expect(await add(queue, work, { n: 1 }, { jobId: 'w-1' })).toBeNull(); // a scan adding it again does nothing
+    expect((await auditOf(queue, 'w-1')).map((e) => [e.by, e.what])).toEqual([['owner@x.io', 'Cancelled']]);
+    expect((await listJobs(queue, (j) => j.name, 'failed')).length).toBe(0); // not a failure anyone must look at
+  });
+
+  test('a running job cancelled: its handler is told, stops its chat, and the job ends cancelled', async () => {
+    const { name, queue, work } = fresh();
+    const interrupted: string[] = [];
+    let aborted = false;
+    open.push(
+      workerOf(
+        name,
+        [
+          handle(work, async (_d, _job, cancelled) => {
+            cancelled.addEventListener('abort', () => {
+              aborted = true;
+              interrupted.push('thread-7'); // as a review stops its T3 chat
+            });
+            for (;;) await idle(100);
+          }),
+        ],
+        connection(socket),
+      ),
+    );
+    const job = must(await add(queue, work, { n: 3 }, { jobId: 'a-1' }));
+    await until(
+      () => job.getState(),
+      (s) => s === 'active',
+    );
+    await cancelJob(queue, 'a-1', 'owner@x.io', view(queue));
+    expect(
+      await until(
+        () => stateIn(queue, 'a-1'),
+        (s) => s === 'cancelled',
+      ),
+    ).toBe('cancelled');
+    expect(aborted).toBe(true);
+    expect(interrupted).toEqual(['thread-7']);
+    await until(
+      async () => (await queue.getJob('a-1')) === undefined,
+      (gone) => gone,
+    );
+    expect(await add(queue, work, { n: 3 }, { jobId: 'a-1' })).toBeNull();
+    expect(retryJob(queue, 'a-1', 'owner@x.io')).rejects.toBeInstanceOf(Refused);
+  }, 30_000);
+
+  test("a cancel made in another process reaches the running job through the worker's look", async () => {
+    const { name, queue, work } = fresh();
+    let aborted = false;
+    open.push(
+      workerOf(
+        name,
+        [
+          handle(work, async (_d, _job, cancelled) => {
+            cancelled.addEventListener('abort', () => (aborted = true));
+            for (;;) await idle(100);
+          }),
+        ],
+        connection(socket),
+      ),
+    );
+    const job = must(await add(queue, work, { n: 4 }));
+    await until(
+      () => job.getState(),
+      (s) => s === 'active',
+    );
+    const before = onStopRunning(() => undefined); // as if the worker ran elsewhere
+    try {
+      await cancelJob(queue, job.id ?? '', 'owner@x.io', view(queue));
+      expect(
+        await until(
+          async () => aborted,
+          (a) => a,
+        ),
+      ).toBe(true);
+      expect(await stateIn(queue, job.id ?? '')).toBe('cancelled');
+    } finally {
+      onStopRunning(before);
+    }
+  }, 30_000);
+
+  test('a paused job is held in line, resumed to its time, and run now', async () => {
+    const { name, queue, work } = fresh();
+    const ran: number[] = [];
+    const worker = workerOf(
+      name,
+      [
+        handle(work, async (d) => {
+          ran.push(d.n);
+          await Promise.resolve();
+        }),
+      ],
+      connection(socket),
+    );
+    open.push(worker);
+    await worker.pause();
+    const waiting = must(await add(queue, work, { n: 5 }));
+    const delayed = must(await add(queue, work, { n: 6 }, { delay: 60_000 }));
+    await pauseJob(queue, waiting.id ?? '', 'owner@x.io');
+    await pauseJob(queue, delayed.id ?? '', 'owner@x.io');
+    expect(await stateIn(queue, waiting.id ?? '')).toBe('paused');
+    expect(await stateIn(queue, delayed.id ?? '')).toBe('paused');
+    worker.resume(); // the worker takes the paused waiting job and parks it
+    expect(
+      await until(
+        () => waiting.getState(),
+        (s) => s === 'delayed',
+      ),
+    ).toBe('delayed');
+    expect(ran).toEqual([]);
+    expect(await stateIn(queue, waiting.id ?? '')).toBe('paused');
+    await resumeJob(queue, delayed.id ?? '', 'owner@x.io'); // back to its minute
+    expect(await stateIn(queue, delayed.id ?? '')).toBe('delayed');
+    expect(resumeJob(queue, delayed.id ?? '', 'owner@x.io')).rejects.toThrow('It is not paused.');
+    await resumeJob(queue, waiting.id ?? '', 'owner@x.io');
+    await until(
+      () => waiting.getState(),
+      (s) => s === 'completed',
+    );
+    await runJobNow(queue, delayed.id ?? '', 'owner@x.io');
+    await until(
+      () => delayed.getState(),
+      (s) => s === 'completed',
+    );
+    expect(ran.toSorted()).toEqual([5, 6]);
+    expect((await auditOf(queue, delayed.id ?? '')).map((e) => e.what)).toEqual(['Paused', 'Resumed', 'Run now']);
+  }, 30_000);
+
+  test('a running job cannot be paused, only cancelled', async () => {
+    const { name, queue, work } = fresh();
+    open.push(workerOf(name, [handle(work, async () => idle(10_000))], connection(socket)));
+    const job = must(await add(queue, work, { n: 7 }));
+    await until(
+      () => job.getState(),
+      (s) => s === 'active',
+    );
+    expect(pauseJob(queue, job.id ?? '', 'owner@x.io')).rejects.toThrow('cancel it instead');
+    await cancelJob(queue, job.id ?? '', 'owner@x.io', view(queue));
+  }, 30_000);
+
+  test('a queue paused and resumed, recorded on the queue', async () => {
+    const { queue } = fresh();
+    await pauseQueue(queue, true, 'admin@x.io');
+    expect(await queue.isPaused()).toBe(true);
+    await pauseQueue(queue, false, 'admin@x.io');
+    expect(await queue.isPaused()).toBe(false);
+    expect((await auditOf(queue, null)).map((e) => [e.by, e.what])).toEqual([
+      ['admin@x.io', 'Paused the queue'],
+      ['admin@x.io', 'Resumed the queue'],
+    ]);
+  });
+
+  test('a schedule paused stays out until resumed, and runs now once while paused', async () => {
+    const { queue, work } = fresh();
+    await queue.upsertJobScheduler('nightly', { pattern: '0 3 * * *', tz: 'UTC' }, { name: work.name, data: { n: 8 } });
+    const [listed] = await schedulesOf(queue);
+    expect(listed).toMatchObject({ name: 'nightly', job: 'work', pattern: '0 3 * * *', paused: false });
+    expect(listed?.next).toBeGreaterThan(Date.now());
+    await pauseSchedule(queue, 'nightly', 'admin@x.io');
+    expect(await schedulePaused(queue, 'nightly')).toBe(true);
+    expect(await queue.getJobScheduler('nightly')).toBeUndefined();
+    expect(await schedulesOf(queue)).toEqual([
+      {
+        queue: queue.name,
+        name: 'nightly',
+        job: 'work',
+        pattern: '0 3 * * *',
+        every: null,
+        tz: 'UTC',
+        next: null,
+        paused: true,
+      },
+    ]);
+    const ran = await runSchedule(queue, 'nightly', 'admin@x.io');
+    expect(ran.data).toEqual({ n: 8 });
+    await resumeSchedule(queue, 'nightly', 'admin@x.io');
+    expect(await schedulePaused(queue, 'nightly')).toBe(false);
+    expect((await queue.getJobScheduler('nightly'))?.pattern).toBe('0 3 * * *');
+    expect((await auditOf(queue, null)).map((e) => e.what)).toEqual([
+      'Paused the nightly schedule',
+      'Ran the nightly schedule now',
+      'Resumed the nightly schedule',
+    ]);
+  });
+
+  test('a job out of usage waits delayed until the reset, saying why, recorded once however often it comes round', async () => {
+    const { name, queue, work } = fresh();
+    let runs = 0;
+    open.push(
+      workerOf(
+        name,
+        [
+          handle(work, async () => {
+            runs += 1;
+            if (runs < 3) await waitOutUsageLimit(Date.now() + 300);
+            if (runs === 3) await waitOutUsageLimit(Date.now() + 60_000);
+          }),
+        ],
+        connection(socket),
+      ),
+    );
+    const job = must(await add(queue, work, { n: 9 }));
+    await until(
+      async () => runs,
+      (n) => n === 3,
+    );
+    const v = await until(
+      async () => viewOf(queue, must((await queue.getJob(job.id ?? '')) ?? null), 'W'),
+      (x) => x.state === 'delayed',
+    );
+    expect(v).toMatchObject({ state: 'delayed', why: 'the usage limit', attempt: 0 });
+    expect(v.nextTryAt).toBeGreaterThan(Date.now() + 50_000);
+    expect((await auditOf(queue, job.id ?? '')).map((e) => [e.by, e.what, e.why])).toEqual([
+      ['agentlab', 'Waiting', 'the usage limit'],
+    ]);
+  }, 30_000);
+
+  test('the jobs API: one job with its record, bulk actions with each result, queues and schedules', async () => {
+    const { queue, work } = fresh();
+    const app = Fastify();
+    useContracts(app);
+    serveJobs(app, [queue], [work]);
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const address = app.server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const api = client(jobs, { base: `http://127.0.0.1:${port}` });
+    try {
+      const a = must(await add(queue, work, { n: 10 }, { delay: 60_000 }));
+      const b = must(await add(queue, work, { n: 11 }, { delay: 60_000 }));
+      await api.act({ queue: queue.name, id: a.id ?? '', action: 'pause', by: 'owner@x.io' });
+      const one = await api.get({ queue: queue.name, id: a.id ?? '' });
+      expect(one.job).toMatchObject({ state: 'paused', title: 'Work 10', why: 'paused by owner@x.io' });
+      expect(one.job.audit?.map((e) => e.what)).toEqual(['Paused']);
+      const bulk = await api.bulk({
+        jobs: [
+          { queue: queue.name, id: a.id ?? '' },
+          { queue: queue.name, id: b.id ?? '' },
+          { queue: queue.name, id: 'nope' },
+        ],
+        action: 'cancel',
+        by: 'owner@x.io',
+      });
+      expect(bulk.results.map((r) => r.ok)).toEqual([true, true, false]);
+      expect(bulk.results[2]?.error).toBe('That job is gone.');
+      expect((await api.list({ state: 'cancelled' })).jobs.length).toBe(2);
+      expect(api.act({ queue: queue.name, id: a.id ?? '', action: 'retry', by: 'x' })).rejects.toThrow();
+      await api.queue({ queue: queue.name, action: 'pause', by: 'admin@x.io' });
+      const { queues, schedules } = await api.queues({});
+      expect(queues[0]).toMatchObject({ name: queue.name, paused: true });
+      expect(queues[0]?.audit.map((e) => e.what)).toEqual(['Paused the queue']);
+      expect(schedules).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+});
