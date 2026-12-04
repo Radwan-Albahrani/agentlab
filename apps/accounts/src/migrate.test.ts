@@ -56,8 +56,9 @@ describe('the resumer', () => {
 
   beforeEach(async () => {
     if (!socket) return;
-    queue = queueOf(AGENT, connection(socket));
-    closers.push(() => queue.close());
+    const q = queueOf(AGENT, connection(socket));
+    queue = q;
+    closers.push(() => q.close()); // this test's queue: `queue` is the last test's by afterAll
     await queue.obliterate({ force: true });
   });
 

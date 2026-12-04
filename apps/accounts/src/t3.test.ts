@@ -44,12 +44,12 @@ describe("changes to a chat over T3's WebSocket RPC", () => {
 
   test("T3's refusal, a refused token and a T3 that is down are errors, never a quiet stop", async () => {
     const t3 = fakeT3Mcp({ 'thread.stop': () => new Error('Run r1 is not interruptible.') });
+    const ctx = testCtx();
+    ctx.env.t3Mcp = t3.url;
+    const url = t3Socket(ctx);
     try {
-      const ctx = testCtx();
-      ctx.env.t3Mcp = t3.url;
       t3Sessions(ctx.sh);
       expect(await failure(interrupt(ctx, 'mcp:t1'))).toBe('Run r1 is not interruptible.');
-      const url = t3Socket(ctx);
       expect(url).toStartWith('ws://127.0.0.1:');
       expect(url).toEndWith('/ws?orchestrationProtocol=2');
       const refused = failure(dispatchCommand(url, 'wrong', { type: 'thread.archive', threadId: 't1' }));
@@ -57,9 +57,8 @@ describe("changes to a chat over T3's WebSocket RPC", () => {
     } finally {
       t3.stop();
     }
-    expect(await failure(dispatchCommand('ws://127.0.0.1:9/ws', 't0k', {}, 2000))).toStartWith(
-      'T3 closed the connection',
-    );
+    // its port, closed now (a fixed port like 9 may hang instead of refusing, as on WSL)
+    expect(await failure(dispatchCommand(url, 't0k', {}, 2000))).toStartWith('T3 closed the connection');
   });
 });
 
