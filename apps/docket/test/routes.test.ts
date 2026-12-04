@@ -3,7 +3,11 @@
 // each person only what is theirs to see.
 import { describe, expect, test } from 'bun:test';
 import { proof } from '@agentlab/scope';
+import { AuthenticationLinearError } from '@linear/sdk';
 import type { FastifyInstance } from 'fastify';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { buildApp } from '../src/app.ts';
 import { createBoard, setGrant } from '../src/boards.ts';
 import { createIssue } from '../src/issues.ts';
@@ -160,5 +164,65 @@ describe('jobs', () => {
     expect((await post(a, '/api/jobs/dismiss', as(OMAR), ref('start-1'))).status).toBe(200);
     const retried = await post(a, '/api/docket/retry-job', as(SARA), { issue: 'ENG-1', job: 'notify-9' });
     expect(retried.status).toBe(404);
+  });
+});
+
+describe('importing from Linear', () => {
+  test('a key is checked for its teams and a board made from one; the key never comes back, the job only to its importer', async () => {
+    const w = world();
+    const team = { id: 'team-1', key: 'LIN', name: 'Product', issues: 12 };
+    const linear = {
+      teams: () => Promise.resolve([team]),
+      states: () => Promise.resolve({ states: [], labels: [] }),
+    };
+    const a = buildApp(w.ctx, {
+      trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }),
+      linear: {
+        secrets: mkdtempSync(join(tmpdir(), 'docket-secrets-')),
+        api: (key) => {
+          if (key !== 'lin_api_good') throw new AuthenticationLinearError({ message: 'Authentication required' }, []);
+          return linear as never;
+        },
+      },
+    });
+    const bad = await post(a, '/api/docket/linear-teams', as(SARA), { key: 'lin_api_bad' });
+    expect(bad.status).toBe(400);
+    expect(String(bad.body['error'])).toContain('Linear did not accept that key.');
+    const teams = await post(a, '/api/docket/linear-teams', as(SARA), { key: 'lin_api_good' });
+    expect(teams).toEqual({ status: 200, body: { teams: [team] } });
+    const made = await post(a, '/api/docket/linear-import', as(SARA), {
+      key: 'lin_api_good',
+      team: 'LIN',
+      kind: 'private',
+      name: 'Product',
+    });
+    expect(made.status).toBe(200);
+    expect(made.body['board']).toBe('LIN');
+    expect(JSON.stringify([bad, teams, made])).not.toContain('lin_api');
+    const job = String(made.body['job']);
+    expect(job).toStartWith('import-');
+    w.jobs.failed.push({
+      view: {
+        queue: 'docket',
+        id: job,
+        name: 'linear-import',
+        title: 'Import a board from Linear',
+        state: 'active',
+        attempt: 0,
+        attempts: 3,
+        nextTryAt: null,
+        failedReason: null,
+        progress: { done: 4, total: 12 },
+        createdAt: 1,
+        finishedAt: null,
+      },
+      issue: '',
+      agent: '',
+      person: SARA,
+      data: undefined,
+    });
+    const url = `/api/docket/linear-import?job=${job}`;
+    expect((await get(a, url, as(SARA))).body).toMatchObject({ job: { progress: { done: 4, total: 12 } } });
+    expect((await get(a, url, as(OMAR))).status).toBe(404);
   });
 });

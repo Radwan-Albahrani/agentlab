@@ -99,6 +99,9 @@ export const LinearState = z.object({
   teams: z.array(z.object({ id: z.string(), key: z.string(), name: z.string() })),
 });
 
+const LinearKey = z.string().trim().min(1, 'Paste a Linear API key.').max(200);
+export const LinearTeam = z.object({ id: z.string(), key: z.string(), name: z.string(), issues: z.number().int() });
+
 export const Person = z.object({ email: z.string(), handle: z.string(), name: z.string() });
 export const Member = Person.extend({ role: BoardRole });
 export const Grant = z.object({ agent: z.string(), owner: z.string(), level: z.enum(['read', 'work']) });
@@ -362,6 +365,32 @@ export const docket = {
     }),
   ),
   linearStates: act('linear-states', z.object({ board: BoardRef })), // statuses follow the team's workflow
+  // a key not kept yet, checked: the teams it sees (POST, so the key is never in an address or a log)
+  linearTeams: call({
+    method: 'POST',
+    path: '/api/docket/linear-teams',
+    input: z.object({ key: LinearKey }),
+    output: z.object({ teams: z.array(LinearTeam) }),
+  }),
+  // a new board from a Linear team: the key kept, sync on, the team's workflow; its first pull is the job `job`
+  linearImport: call({
+    method: 'POST',
+    path: '/api/docket/linear-import',
+    input: z.object({
+      key: LinearKey,
+      team: z.string().min(1).max(60),
+      kind: BoardKind.default('team'),
+      name: z.string().trim().min(1).max(60),
+    }),
+    output: z.object({ message: z.string(), board: z.string(), job: z.string() }),
+  }),
+  // that job, for its importer: progress { done, total } while it runs
+  linearImportJob: call({
+    method: 'GET',
+    path: '/api/docket/linear-import',
+    input: z.object({ job: Id }),
+    output: z.object({ job: JobView }),
+  }),
 
   createIssue: act(
     'create-issue',

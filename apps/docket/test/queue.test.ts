@@ -42,6 +42,7 @@ describe.skipIf(!socket)('on a real queue', () => {
   const merged: string[] = [];
   const pushed: string[] = [];
   const gaveUp: [string, string][] = [];
+  const imported: boolean[] = [];
 
   beforeAll(async () => {
     conn = { ...connection(socket), db: 9 };
@@ -68,6 +69,11 @@ describe.skipIf(!socket)('on a real queue', () => {
       linearPush: (_board, issue) => {
         pushed.push(issue);
         return Promise.resolve();
+      },
+      linearImport: async (_board, last, progress) => {
+        imported.push(last);
+        await progress(0, 2);
+        await progress(2, 2);
       },
     });
   });
@@ -128,6 +134,17 @@ describe.skipIf(!socket)('on a real queue', () => {
     expect(await jobs.dismiss('stop-r3')).toBe(true);
     expect(await jobs.find('stop-r3')).toBeUndefined();
     refusing.delete('sara');
+  });
+
+  test('an import is one job per board, for its importer, its progress done of total', async () => {
+    expect(await jobs.linearImport('b1', 'sara@example.com')).toBe('import-b1');
+    const done = await until(
+      async () => jobs.find('import-b1'),
+      (j) => j?.view.state === 'completed',
+    );
+    expect(done?.person).toBe('sara@example.com');
+    expect(done?.view).toMatchObject({ name: 'linear-import', progress: { done: 2, total: 2 }, attempts: 3 });
+    expect(imported).toEqual([false]); // its first of three tries
   });
 
   test('a merge’s yes waits its Undo window; an undo inside it removes it, after it is too late', async () => {

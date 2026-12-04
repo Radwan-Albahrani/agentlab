@@ -97,4 +97,14 @@ export const linearPush = defineJob({
   title: () => 'Send a change to Linear',
 });
 
-export const DEFS = [dispatch, mergeOk, notify, linearSync, linearPush];
+// A board's first pull from Linear, the whole team, for the person who imported it (its progress: { done, total }).
+export const LinearImportData = z.object({ board: z.string(), person: z.string() });
+export const linearImport = defineJob({
+  queue: QUEUE,
+  name: 'linear-import',
+  schema: LinearImportData,
+  title: () => 'Import a board from Linear',
+  options: { attempts: 3, backoff: { type: 'exponential', delay: 10_000 } }, // a person waits on it
+});
+
+export const DEFS = [dispatch, mergeOk, notify, linearSync, linearPush, linearImport];

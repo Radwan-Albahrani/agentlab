@@ -8,6 +8,7 @@ import {
   DEFS,
   QUEUE,
   dispatch,
+  linearImport,
   linearPush,
   linearSync,
   mergeOk,
@@ -117,6 +118,10 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
         { name: linearSync.name, data: { board }, opts: linearSync.options },
       );
     },
+    linearImport: async (board, person) => {
+      const job = await add(queue, linearImport, { board, person }, { jobId: `import-${board}` });
+      return job?.id ?? `import-${board}`;
+    },
     ofIssue: async (issue) => {
       const out: JobView[] = [];
       for (const job of await list([...STATES, 'completed'])) {
@@ -162,6 +167,11 @@ export interface Workers {
   notify: (d: NotifyData) => Promise<void>;
   linearSync: (board: string) => Promise<void>;
   linearPush: (board: string, issue: string) => Promise<void>;
+  linearImport: (
+    board: string,
+    last: boolean,
+    progress: (done: number, total: number) => Promise<void>,
+  ) => Promise<void>;
 }
 
 // A call the agent refused for a reason no retry changes (it doesn't know the run, the input broke the contract).
@@ -193,6 +203,11 @@ export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers)
       handle(notify, async (data) => w.notify(data)),
       handle(linearSync, async (data) => w.linearSync(data.board)),
       handle(linearPush, async (data) => w.linearPush(data.board, data.issue)),
+      handle(linearImport, async (data, job) =>
+        w.linearImport(data.board, job.attemptsMade + 1 >= (job.opts.attempts ?? 1), (done, total) =>
+          job.updateProgress({ done, total }),
+        ),
+      ),
     ],
     connection,
     { concurrency: 8 },

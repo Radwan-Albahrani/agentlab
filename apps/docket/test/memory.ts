@@ -81,6 +81,7 @@ export class RecordedJobs implements Jobs {
   readonly merges = new Map<string, { by: string; delayMs: number }>();
   readonly pushed: { board: string; issue: string }[] = [];
   readonly scheduled = new Map<string, boolean>();
+  readonly imports: { board: string; person: string }[] = [];
   readonly failed: JobInfo[] = [];
   readonly retried: string[] = [];
 
@@ -106,6 +107,10 @@ export class RecordedJobs implements Jobs {
   linearSchedule(board: string, on: boolean): Promise<void> {
     this.scheduled.set(board, on);
     return Promise.resolve();
+  }
+  linearImport(board: string, person: string): Promise<string> {
+    this.imports.push({ board, person });
+    return Promise.resolve(`import-${board}`);
   }
   ofIssue(issue: string): Promise<JobView[]> {
     return Promise.resolve(this.failed.filter((j) => j.issue === issue).map((j) => j.view));

@@ -20,7 +20,9 @@ each board's Linear key). Boards of the agent-level Docket that came before it a
 
 Its queue (`docket`): `dispatch` (each call to an agent: mention runs, run starts, decisions, stops, the owner's
 comments to a working run; retried until the agent has it), `merge-ok` (the 6 s Undo), `notify` (to the hub),
-`linear-sync` (a scheduler per board with Linear on) and `linear-push` (one change). A call whose last try failed shows
+`linear-sync` (a scheduler per board with Linear on), `linear-push` (one change) and `linear-import` (a board made from a
+Linear team: its first pull, the whole team, its progress followed by whoever imported it; the scheduler starts after
+it). A call whose last try failed shows
 on its issue (`unreached.ts`: the run failed, the answer asked again, the mention failed in its thread), and only the
 agent's owner sends it again from the hub, which puts the issue back to waiting on it.
 

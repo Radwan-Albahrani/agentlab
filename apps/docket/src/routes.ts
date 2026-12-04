@@ -39,7 +39,7 @@ import {
   unrelate,
 } from './issues.ts';
 import type { LinearDeps } from './linear/sync.ts';
-import { importStates, setKey, setSettings } from './linear/sync.ts';
+import { importBoard, importStates, setKey, setSettings, teamsFor } from './linear/sync.ts';
 import { catalogue } from './mcp/tools.ts';
 import { setHandle } from './people.ts';
 import { decide, start, stop, undo } from './runs.ts';
@@ -189,6 +189,27 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       message: await importStates(ctx, deps.linear, viewerOf(ctx, deps, req), i.board),
       issue: null,
     })),
+  );
+  serve(app, docket.linearTeams, async (i, req) =>
+    guarded(async () => {
+      viewerOf(ctx, deps, req);
+      const teams = await teamsFor(deps.linear, i.key);
+      return { teams: teams.map((t) => ({ id: t.id, key: t.key, name: t.name, issues: t.issues ?? 0 })) };
+    }),
+  );
+  serve(app, docket.linearImport, async (i, req) =>
+    guarded(async () => {
+      const { board, job } = await importBoard(ctx, deps.linear, viewerOf(ctx, deps, req), i);
+      return { message: `Made ${board.key}; its issues are on their way from Linear.`, board: board.key, job };
+    }),
+  );
+  serve(app, docket.linearImportJob, async (i, req) =>
+    guarded(async () => {
+      const who = viewerOf(ctx, deps, req);
+      const job = await ctx.jobs.find(i.job);
+      if (job?.view.name !== 'linear-import' || job.person !== who.email) throw new DocketError('No such import.', 404);
+      return { job: job.view };
+    }),
   );
 
   // issues

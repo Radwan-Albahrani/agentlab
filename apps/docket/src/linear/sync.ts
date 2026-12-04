@@ -1,20 +1,28 @@
 // A board's optional Linear sync: its owner pastes a key (kept 0600 in the service's secrets, never in a job) and picks
 // a team (and a label); a scheduler pulls the team's changes every 30 s and each local change is pushed as its own job.
 // When both sides changed an issue, the newer change wins and the issue's history says so. Off keeps the board as is.
+// An import makes a new board from a team the same way, its first pull a job of its own.
 import { writeSecret } from '@agentlab/files';
-import { ROLE_TYPE, STATUS_ROLES, ESTIMATES, type StatusRole, type StatusType } from '@agentlab/docket';
+import { ROLE_TYPE, STATUS_ROLES, ESTIMATES, type BoardKind, type StatusRole, type StatusType } from '@agentlab/docket';
 import { and, eq } from 'drizzle-orm';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { boardFor, type BoardRow, type IssueRow, type PersonWho } from '../access.ts';
-import { LINEAR_OFF, setLinear, setStatuses, statusById, statusesOf } from '../boards.ts';
+import { boardFor, findBoard, type BoardRow, type IssueRow, type PersonWho } from '../access.ts';
+import { createBoard, LINEAR_OFF, setLinear, setStatuses, statusById, statusesOf } from '../boards.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
 import { boards, comments, issues, type LinearSettings } from '../db/schema.ts';
 import { actorName, log } from '../history.ts';
 import { applyEdit, applyMove, createIssue } from '../issues.ts';
 import { person } from '../people.ts';
 import { insertComment, tellFollowers } from '../thread.ts';
-import type { IssueInput, LinearApi, LinearIssue, LinearStateRow } from './api.ts';
+import {
+  linearTrouble,
+  type IssueInput,
+  type LinearApi,
+  type LinearIssue,
+  type LinearStateRow,
+  type LinearTeam,
+} from './api.ts';
 
 const FIRST_PULL_DAYS = 90;
 const FRESH_MS = 15 * 60_000; // a Linear comment older than this is history: nobody is told of it
@@ -65,7 +73,12 @@ export async function setKey(ctx: Ctx, deps: LinearDeps, who: PersonWho, ref: st
   }
   mkdirSync(join(deps.secrets, 'linear'), { recursive: true, mode: 0o700 });
   writeSecret(keyPath(deps, board.id), key);
-  setLinear(ctx, board, { ...board.linear, state: board.linear.on ? board.linear.state : 'setup', teams, note: '' });
+  setLinear(ctx, board, {
+    ...board.linear,
+    state: board.linear.on ? board.linear.state : 'setup',
+    teams: teams.map(({ id, key: teamKey, name }) => ({ id, key: teamKey, name })),
+    note: '',
+  });
   return teams.length ? 'Linear connected: pick a team.' : 'Linear connected, but the key sees no team.';
 }
 
@@ -98,6 +111,71 @@ export async function setSettings(
   });
   await ctx.jobs.linearSchedule(board.id, true);
   return `Syncing with ${team.name}.`;
+}
+
+// The teams a key not kept yet sees, with their issue counts; refused in plain words.
+export async function teamsFor(deps: LinearDeps, key: string): Promise<LinearTeam[]> {
+  let teams: LinearTeam[];
+  try {
+    teams = await deps.api(key).teams();
+  } catch (error) {
+    throw new DocketError(linearTrouble(error));
+  }
+  if (!teams.length) throw new DocketError('That key sees no Linear team. Make the key as a member of the team.');
+  return teams;
+}
+
+// A board's key from the team's (ENG, else ENG2…), as people know the team by it.
+function freeKey(ctx: Ctx, team: string): string {
+  const base = /^[A-Z][A-Z0-9]{0,7}$/.test(team) ? team : 'LIN';
+  for (let n = 1; ; n++) {
+    const key = n === 1 ? base : `${base}${n}`;
+    if (!findBoard(ctx, key)) return key;
+  }
+}
+
+// A new board from a Linear team, made as the per-board settings would: the key kept, sync on, the team's workflow as
+// its statuses. The first pull (the whole team) is a job, whose progress the importer follows.
+export async function importBoard(
+  ctx: Ctx,
+  deps: LinearDeps,
+  who: PersonWho,
+  v: { key: string; team: string; kind: BoardKind; name: string },
+): Promise<{ board: BoardRow; job: string }> {
+  const team = (await teamsFor(deps, v.key)).find((t) => t.id === v.team || t.key === v.team);
+  if (!team) throw new DocketError('That key does not see this team any more: pick another.');
+  const board = createBoard(ctx, who, v.kind, freeKey(ctx, team.key), v.name);
+  try {
+    await setKey(ctx, deps, who, board.id, v.key);
+    await setSettings(ctx, deps, who, board.id, { on: true, team: team.id, label: '', comments: true });
+    await importStates(ctx, deps, who, board.id);
+  } catch (error) {
+    if (error instanceof DocketError) throw error;
+    throw new DocketError(`Made ${board.key}, but ${linearTrouble(error)} Finish in its settings.`);
+  }
+  await ctx.jobs.linearSchedule(board.id, false); // the import's pull comes first; it starts the schedule when done
+  const job = await ctx.jobs.linearImport(board.id, who.email);
+  return { board: fresh(ctx, board.id), job };
+}
+
+// The import's pull; after it (or its last try) the sync's schedule carries on from where it ended.
+export async function runImport(
+  ctx: Ctx,
+  deps: LinearDeps,
+  boardId: string,
+  last: boolean,
+  progress: (done: number, total: number) => Promise<void>,
+): Promise<number> {
+  let ok = false;
+  try {
+    const n = await pull(ctx, deps, boardId, { all: true, progress });
+    ok = true;
+    return n;
+  } catch (error) {
+    throw new Error(linearTrouble(error), { cause: error });
+  } finally {
+    if ((ok || last) && fresh(ctx, boardId).linear.on) await ctx.jobs.linearSchedule(boardId, true);
+  }
 }
 
 function typeOf(linear: string): StatusType {
@@ -161,26 +239,40 @@ function statusFor(ctx: Ctx, board: BoardRow, state: { id: string; type: string 
   );
 }
 
-function since(settings: LinearSettings, now: number): string {
-  return settings.cursor || new Date(now - FIRST_PULL_DAYS * 86_400_000).toISOString();
+function since(settings: LinearSettings, now: number, all: boolean): string {
+  if (settings.cursor) return settings.cursor;
+  return new Date(all ? 0 : now - FIRST_PULL_DAYS * 86_400_000).toISOString();
 }
 
-// One pull: every issue of the team (and label) Linear changed since the last one.
-export async function pull(ctx: Ctx, deps: LinearDeps, boardId: string): Promise<number> {
+// One pull: every issue of the team (and label) Linear changed since the last one; the first takes the last 90 days,
+// or the whole team when `all` (an import), saying how far it got to `progress`.
+export async function pull(
+  ctx: Ctx,
+  deps: LinearDeps,
+  boardId: string,
+  opts: { all?: boolean; progress?: (done: number, total: number) => Promise<void> } = {},
+): Promise<number> {
   const board = fresh(ctx, boardId);
   if (!board.linear.on || !board.linear.team) return 0;
   const api = apiFor(deps, board);
   let changed: LinearIssue[];
   try {
-    changed = await api.issuesSince(board.linear.team, board.linear.label, since(board.linear, ctx.now()));
+    changed = await api.issuesSince(
+      board.linear.team,
+      board.linear.label,
+      since(board.linear, ctx.now(), opts.all === true),
+    );
   } catch (error) {
     setLinear(ctx, board, { ...board.linear, state: 'error', note: String(error).slice(0, 300) });
     throw error;
   }
   let cursor = board.linear.cursor;
+  let done = 0;
+  await opts.progress?.(0, changed.length);
   for (const remote of changed.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))) {
     await take(ctx, board, remote);
     if (remote.updatedAt > cursor) cursor = remote.updatedAt;
+    await opts.progress?.(++done, changed.length);
   }
   setLinear(ctx, fresh(ctx, board.id), {
     ...fresh(ctx, board.id).linear,

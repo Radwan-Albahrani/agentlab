@@ -2,6 +2,7 @@
 // picked, statuses following its workflow, pulls that make and update issues and bring comments, pushes that make and
 // update Linear's, and both sides changing one issue settled by the newer change, said in its history.
 import { describe, expect, test } from 'bun:test';
+import { AuthenticationLinearError, NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
 import { mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +14,18 @@ import { issues } from '../src/db/schema.ts';
 import { historyOf } from '../src/history.ts';
 import { createIssue, editIssue, get } from '../src/issues.ts';
 import type { IssueInput, LinearApi, LinearIssue, LinearStateRow, LinearTeam } from '../src/linear/api.ts';
-import { importStates, linearBoards, pull, push, setKey, setSettings, type LinearDeps } from '../src/linear/sync.ts';
+import {
+  importBoard,
+  importStates,
+  linearBoards,
+  pull,
+  push,
+  runImport,
+  setKey,
+  setSettings,
+  teamsFor,
+  type LinearDeps,
+} from '../src/linear/sync.ts';
 import { OMAR, SARA, agentWho, person, refused, teamBoard, world, type World } from './helpers.ts';
 
 const TEAM: LinearTeam = { id: 'team-1', key: 'LIN', name: 'Linear team' };
@@ -41,8 +53,9 @@ class FakeLinear implements LinearApi {
     return new Date(this.clock).toISOString();
   }
 
+  teamList: LinearTeam[] = [{ ...TEAM, issues: 3 }];
   teams(): Promise<LinearTeam[]> {
-    return Promise.resolve([TEAM]);
+    return Promise.resolve(this.teamList);
   }
   states(): Promise<{ states: LinearStateRow[]; labels: { id: string; name: string }[] }> {
     return Promise.resolve({ states: STATES, labels: this.labels });
@@ -136,7 +149,8 @@ async function setup(): Promise<{ w: World; linear: FakeLinear; deps: LinearDeps
     secrets: mkdtempSync(join(tmpdir(), 'docket-secrets-')),
     api: (key) => {
       linear.keys.push(key);
-      if (key !== 'lin_api_good') throw new Error('Authentication required');
+      if (key === 'lin_api_down') throw new NetworkLinearError({ message: 'fetch failed' }, []);
+      if (key !== 'lin_api_good') throw new AuthenticationLinearError({ message: 'Authentication required' }, []);
       return linear;
     },
   };
@@ -195,6 +209,79 @@ describe('connecting', () => {
       ['Done', 'done', 's-done'],
       ['Canceled', 'canceled', 's-canceled'],
     ]);
+  });
+});
+
+describe('importing a board from Linear', () => {
+  const IMPORT = { key: 'lin_api_good', team: 'team-1', kind: 'team' as const, name: 'Linear team' };
+
+  test('a key not kept yet lists its teams with their counts; a bad key, Linear down or no team say so plainly', async () => {
+    const { deps, linear } = await setup();
+    expect(await teamsFor(deps, 'lin_api_good')).toEqual([{ ...TEAM, issues: 3 }]);
+    await refused(teamsFor(deps, 'lin_api_bad'), 'Linear did not accept that key.');
+    await refused(teamsFor(deps, 'lin_api_down'), 'Linear is not answering right now.');
+    linear.teamList = [];
+    await refused(teamsFor(deps, 'lin_api_good'), 'That key sees no Linear team.');
+  });
+
+  test('makes the board as the settings would: key kept, sync on, the team’s workflow, then the import job', async () => {
+    const { w, deps } = await setup();
+    const { board, job } = await importBoard(w.ctx, deps, person(SARA), IMPORT);
+    expect(board).toMatchObject({ key: 'LIN', name: 'Linear team', kind: 'team', owner: SARA });
+    expect(board.linear).toMatchObject({ on: true, team: 'team-1', label: '', comments: true, state: 'ok' });
+    expect(statSync(join(deps.secrets, 'linear', `${board.id}.key`)).mode & 0o777).toBe(0o600);
+    expect(statusesOf(w.ctx, board.id).map((s) => s.linear)).toEqual(STATES.map((s) => s.id));
+    // no schedule until the import's own pull is done; the job knows only the board and whom it is for
+    expect(w.jobs.scheduled.get(board.id)).toBe(false);
+    expect(job).toBe(`import-${board.id}`);
+    expect(w.jobs.imports).toEqual([{ board: board.id, person: SARA }]);
+    expect(JSON.stringify(w.jobs.imports)).not.toContain('lin_api');
+
+    const mine = await importBoard(w.ctx, deps, person(SARA), { ...IMPORT, kind: 'private', name: 'Mine' });
+    expect(mine.board).toMatchObject({ key: 'LIN2', kind: 'private' }); // LIN is taken
+    await refused(importBoard(w.ctx, deps, person(SARA), { ...IMPORT, team: 'nope' }), 'does not see this team');
+    await refused(importBoard(w.ctx, deps, person(SARA), { ...IMPORT, key: 'lin_api_bad' }), 'did not accept');
+    expect(findBoard(w.ctx, 'LIN3')).toBeUndefined(); // a refused import makes no board
+  });
+
+  test('the import pulls the whole team, not the last 90 days, saying how far it got, then starts the sync', async () => {
+    const { w, deps, linear } = await setup();
+    linear.add({ title: 'Old', updatedAt: '2025-01-01T00:00:00Z' });
+    linear.add({ title: 'Older', updatedAt: '2024-06-01T00:00:00Z' });
+    linear.add({ title: 'New' });
+    const { board } = await importBoard(w.ctx, deps, person(SARA), IMPORT);
+    const said: [number, number][] = [];
+    const n = await runImport(w.ctx, deps, board.id, false, (done, total) => {
+      said.push([done, total]);
+      return Promise.resolve();
+    });
+    expect(n).toBe(3);
+    expect(said).toEqual([
+      [0, 3],
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+    expect(
+      w.ctx.db
+        .select()
+        .from(issues)
+        .where(eq(issues.board, board.id))
+        .all()
+        .map((i) => i.title),
+    ).toEqual(['Older', 'Old', 'New']);
+    expect(w.jobs.scheduled.get(board.id)).toBe(true);
+  });
+
+  test('a failed try says why plainly; the sync starts only after the last one', async () => {
+    const { w, deps, linear } = await setup();
+    const { board } = await importBoard(w.ctx, deps, person(SARA), IMPORT);
+    linear.issuesSince = () => Promise.reject(new NetworkLinearError({ message: 'fetch failed' }, []));
+    const none = () => Promise.resolve();
+    await refused(runImport(w.ctx, deps, board.id, false, none), 'Linear is not answering right now.');
+    expect(w.jobs.scheduled.get(board.id)).toBe(false);
+    await refused(runImport(w.ctx, deps, board.id, true, none), 'Linear is not answering right now.');
+    expect(w.jobs.scheduled.get(board.id)).toBe(true);
   });
 });
 
