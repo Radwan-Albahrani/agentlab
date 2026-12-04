@@ -368,22 +368,30 @@ export function servicesReadings(
   return out;
 }
 
-// "2026-12-05 03:14:00 WSL frozen for about 6 minutes: shutting it down; ..." as the Windows watchdog writes it, in
-// the host's local time.
-const FIRING = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) WSL frozen for about (\d+) minutes/;
+// The Windows watchdog's watchdog.jsonl: {"at": "<UTC ISO>", "kind": "watchdog", "action": "restart", "reason": "WSL did
+// not answer 3 probes in a row (about 6 minutes): ..."}; only restarts are firings, a half-written line is skipped.
+const MINUTES = /about (\d+) minutes/;
 
 export interface Firing {
   at: number;
-  minutes: number;
+  minutes: number | null;
 }
 
 export function firings(text: string): Firing[] {
   const out: Firing[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const m = FIRING.exec(line);
-    if (!m) continue;
-    const at = new Date(`${m[1]}T${m[2]}`).getTime() / 1000;
-    if (Number.isFinite(at)) out.push({ at, minutes: Number(m[3]) });
+    let e: unknown;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof e !== 'object' || e === null) continue;
+    const { kind, action, at, reason } = e as Record<string, unknown>;
+    if (kind !== 'watchdog' || action !== 'restart' || typeof at !== 'string') continue;
+    const when = new Date(at).getTime() / 1000;
+    const m = typeof reason === 'string' ? MINUTES.exec(reason) : null;
+    if (Number.isFinite(when)) out.push({ at: when, minutes: m ? Number(m[1]) : null });
   }
   return out;
 }

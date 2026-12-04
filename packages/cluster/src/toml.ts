@@ -1006,7 +1006,11 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       keep_days: backups['keep_days'] as number,
       time: str(backups['time']),
     },
-    alerts: { watchdog_log: watchdogLog },
+    // unset on WSL: the events agentlab's own Windows watchdog writes (agentctl's wslhost.WATCHDOG_EVENTS)
+    alerts: {
+      watchdog_log:
+        watchdogLog || (c['wsl_autostart'] && wsl.watchdog ? '/mnt/c/ProgramData/agentlab/watchdog.jsonl' : ''),
+    },
     companions,
     seed: seeds.map((x) => x.name),
     companion_policy: { self_service: policy['self_service'] as boolean, max_per_agent: cap as number },

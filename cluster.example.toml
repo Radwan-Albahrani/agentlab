@@ -110,7 +110,7 @@ keep_days = 14
 time = "03:30"
 
 [alerts]
-watchdog_log = ""                  # a freeze watchdog's log whose firings admins get pushed (Windows: its watchdog.log)
+watchdog_log = ""                  # the freeze watchdog's events (JSON lines) whose restarts admins get pushed; on WSL agentlab's own by default
 
 [updates]
 agentlab = "off"                   # "daily": `agentctl update` every night (git pull, images, apply)

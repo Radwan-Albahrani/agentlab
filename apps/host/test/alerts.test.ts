@@ -142,16 +142,19 @@ describe('sensors', () => {
   test('the watchdog: each new firing once, none from long ago, no recovery push', () => {
     const fake = fakeHost();
     const { host } = fake;
-    const path = join(host.paths.data, 'watchdog.log');
-    const stamp = (d: Date): string =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ` +
-      `${d.toTimeString().slice(0, 8)}`;
+    const path = join(host.paths.data, 'watchdog.jsonl');
+    // as the Windows watchdog appends them (CRLF), a half-written line last
+    const line = (at: number, action: string, minutes: number): string =>
+      `${JSON.stringify({
+        at: new Date(at * 1000).toISOString(),
+        kind: 'watchdog',
+        action,
+        reason: `WSL did not answer 3 probes in a row (about ${minutes} minutes): no answer within 60 s`,
+      })}\r\n`;
     const t = Math.floor(Date.now() / 1000);
     writeFileSync(
       path,
-      `${stamp(new Date((t - 86400) * 1000))} WSL frozen for about 6 minutes: shutting it down; the boot task brings the homelab back\r\n` +
-        `${stamp(new Date((t - 600) * 1000))} WSL did not answer within 60 s (3 of 3)\r\n` +
-        `${stamp(new Date((t - 300) * 1000))} WSL frozen for about 6 minutes: shutting it down; the boot task brings the homelab back\r\n`,
+      line(t - 86400, 'restart', 6) + line(t - 600, 'recovered', 6) + line(t - 300, 'restart', 6) + '{"at": "20',
     );
     fake.cfg = { ...fake.cfg, alerts: { watchdog_log: path } };
     const file = alerts.load(host);
@@ -165,7 +168,7 @@ describe('sensors', () => {
     );
     expect(later).toEqual([]);
     expect(file.machines).toEqual({});
-    appendFileSync(path, `${stamp(new Date((t + 50) * 1000))} WSL frozen for about 8 minutes: shutting it down\r\n`);
+    appendFileSync(path, `\r\n${line(t + 50, 'restart', 8)}`);
     const again = alerts.apply(host, file, alerts.watchdogReadings(path, file, t + 60), t + 60);
     expect(again.map((n) => n.phase)).toEqual(['alert']);
   });

@@ -581,7 +581,7 @@ Docker, containerd, the data stores, Coolify, sshd, tailscaled or a media server
 **Alerts reach the admins before things die** (Bark, on each admin's iPhone). Every 15 s the watcher reads memory
 pressure (`/proc/pressure/memory` some avg10 ≥ 20% or full ≥ 5%, or under 10% available, for 2 minutes), new autoheal
 restarts, containers of known stacks down for 5 minutes (one stopped on purpose is not), and, with
-`[alerts] watchdog_log` set, the freeze watchdog's log. Each incident (`memory`, `autoheal:<container>`,
+`[alerts] watchdog_log` (on WSL agentlab's own watchdog's `watchdog.jsonl` unless set), the freeze watchdog's restarts. Each incident (`memory`, `autoheal:<container>`,
 `services:<container>`, `watchdog`) is an XState machine (ok → pressure → alerted → clearing → recovered → ok) kept in
 `<data>/hub/watch/alerts.json`: entering alerted writes one notice, entering recovered one recovery note, repeats stay
 quiet. The host API serves them (`GET /api/host/alerts`); the hub sends each once as a `bark` job to every admin whose
