@@ -35,6 +35,16 @@ export interface ClusterConfig extends ClusterJson {
   tinyauth: { domain: string; google_client_id_file: string; google_client_secret_file: string; image: string };
   person_sizes: Record<string, string>; // owner email -> size
   host_agent: HostAgentCfg;
+  wsl: WslCfg;
+}
+
+// On WSL: what agentlab's Windows boot task and freeze watchdog do (agentctl's wslhost.ts).
+export interface WslCfg {
+  watchdog: boolean; // the freeze watchdog, installed with [cluster] wsl_autostart
+  vhds: string[]; // Windows paths of disks attached (--bare) before the distro starts
+  mounts: string[]; // Linux mount points the boot task mounts and checks once the distro is up
+  retire_tasks: string[]; // hand-made Windows tasks agentlab's replace ('\Folder\Name'), removed once agentlab's run
+  retire_files: string[]; // hand-made scripts kept as <name>.retired (a retired task's -File script goes too)
 }
 
 // T3 Code with Claude Code and Codex as root on the host, for admins (agentctl's hostagent.ts).
@@ -91,6 +101,7 @@ export const PRIVATE = [
   'seed',
   'bark',
   'host_agent',
+  'wsl',
 ] as const;
 export const HOST_AGENT_ID = 'host'; // how the hub knows the host agent
 export const HOST_AGENT_ADDRESS = '10.207.0.1'; // the host on agentlab-edge: its Accounts app listens there
@@ -194,6 +205,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     context: '',
     cpu_weight: 50,
   },
+  wsl: { watchdog: true, vhds: [], mounts: [], retire_tasks: [], retire_files: [] },
 };
 const SECTIONS = new Set([
   'cluster',
@@ -210,6 +222,7 @@ const SECTIONS = new Set([
   'updates',
   'companion_policy',
   'host_agent',
+  'wsl',
   'agents',
   'companions',
 ]);
@@ -908,6 +921,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (!isInt(backups['keep_days']) || backups['keep_days'] < 1) {
     problems.push('[backups] keep_days must be a whole number of days, at least 1');
   }
+  const wsl = wslSection(raw['wsl'] ?? {}, problems);
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
   const secrets = `${data}/secrets`;
@@ -1020,6 +1034,30 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     },
     person_sizes: personSizes,
     host_agent: hostAgentCfg,
+    wsl,
+  };
+}
+
+const WINDOWS_PATH = /^[A-Za-z]:\\[^'"`\n\r]+$/;
+const LINUX_MOUNT = /^\/[\w./-]*$/;
+const WINDOWS_TASK = /^\\([^'"`\n\r\\]+\\)*[^'"`\n\r\\]+$/;
+
+// [wsl]: every value lands in a PowerShell script, so each is checked against what it may hold
+function wslSection(given: unknown, problems: string[]): WslCfg {
+  const w = section(given, 'wsl', problems);
+  if (typeof w['watchdog'] !== 'boolean') problems.push('[wsl] watchdog must be true or false');
+  const list = (key: string, shape: RegExp, example: string): string[] => {
+    const v = w[key];
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string' && shape.test(x))) return v as string[];
+    problems.push(`[wsl] ${key} must be a list like [${example}]`);
+    return [];
+  };
+  return {
+    watchdog: w['watchdog'] === true,
+    vhds: list('vhds', WINDOWS_PATH, "'E:\\WSL\\media.vhd'"),
+    mounts: list('mounts', LINUX_MOUNT, '"/srv/media"'),
+    retire_tasks: list('retire_tasks', WINDOWS_TASK, "'\\Homelab\\Homelab Boot'"),
+    retire_files: list('retire_files', WINDOWS_PATH, "'D:\\homelab\\scripts\\boot-check.sh'"),
   };
 }
 

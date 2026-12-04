@@ -31,6 +31,7 @@ import {
   isRoot,
   LOCK,
   lockHolder,
+  readText,
   run,
   sizeBytes,
   str,
@@ -155,7 +156,7 @@ export function hostChecks(cfg: Cluster, c: Checks): void {
       'Sysbox cannot run on WSL: set isolation = "unconfined" (one person only) or use a Linux server',
     );
   }
-  if (wslhost.isWsl() && cfg.wsl_autostart) wslAutostart(c);
+  if (wslhost.isWsl() && cfg.wsl_autostart) wslTasks(cfg, c);
   const owners = new Set(cfg.agents.map((a) => a.owner));
   c.add(
     'isolation',
@@ -178,16 +179,72 @@ export function hostChecks(cfg: Cluster, c: Checks): void {
   storage(cfg, c);
 }
 
-function wslAutostart(c: Checks): void {
+// agentlab's Windows tasks: present, enabled, at boot, their last results, their scripts current, the watchdog's state.
+export function wslTasks(cfg: Cluster, c: Checks): void {
   if (!can(wslhost.POWERSHELL, constants.X_OK)) return;
-  const t = wslhost.task();
+  const boot = `${wslhost.TASK_PATH}${wslhost.BOOT_TASK}`;
+  const watchdog = `${wslhost.TASK_PATH}${wslhost.WATCHDOG_TASK}`;
+  const found = wslhost.tasks([boot, watchdog, ...cfg.wsl.retire_tasks]).tasks;
+  const find = (n: string): wslhost.Task | undefined => found.find((t) => `${t.path}${t.name}` === n);
+  const apply = 'sudo agentctl apply, from a WSL terminal opened as administrator';
+  const b = find(boot);
   c.add(
-    'wsl-autostart',
-    t?.state === 'Running',
-    t ? `WSL autostart task: ${t.state.toLowerCase()}, starts at ${t.trigger}` : 'WSL autostart task: not registered',
-    t
-      ? "Start-ScheduledTask -TaskPath '\\agentlab\\' -TaskName Autostart (in Windows PowerShell)"
-      : 'sudo agentctl apply, from a WSL terminal (as administrator, so it starts at boot)',
+    'wsl-boot',
+    b?.state === 'Running' && b.trigger === 'boot',
+    b ? `WSL boot task: ${b.state.toLowerCase()}, starts at ${b.trigger}` : `WSL boot task: ${boot} not registered`,
+    b?.trigger !== 'boot'
+      ? apply
+      : b.state === 'Disabled'
+        ? `WSL is kept down on purpose? Enable-ScheduledTask -TaskPath '\\agentlab\\' -TaskName ${wslhost.BOOT_TASK}`
+        : `Start-ScheduledTask -TaskPath '\\agentlab\\' -TaskName ${wslhost.BOOT_TASK}; its log: ${wslhost.WINDOWS_DATA}\\boot.log`,
+    'warning',
+  );
+  if (cfg.wsl.watchdog) {
+    const w = find(watchdog);
+    const age = w?.last_run ? clock.now() - Date.parse(w.last_run) / 1000 : Infinity;
+    const runs = w !== undefined && w.state !== 'Disabled' && age < 10 * 60 && w.last_result === 0;
+    c.add(
+      'wsl-watchdog',
+      runs,
+      w
+        ? `WSL watchdog task: ${w.state.toLowerCase()}, last ran ${w.last_run ? `${Math.round(age / 60)} min ago` : 'never'} (result ${String(w.last_result)})`
+        : `WSL watchdog task: ${watchdog} not registered`,
+      w && w.state !== 'Disabled' ? `its log: ${wslhost.WINDOWS_DATA}\\watchdog.log` : apply,
+      'warning',
+    );
+    let state = '';
+    try {
+      const s = wslhost.watchdogState(readText(wslhost.WATCHDOG_STATE));
+      state = s.state === 'missing' ? `missing (${String(s.misses)} of ${String(wslhost.WATCHDOG_LIMIT)})` : s.state;
+    } catch (error) {
+      state = errorText(error);
+    }
+    const last = wslhost.watchdogEvents(readText(wslhost.WATCHDOG_EVENTS)).at(-1);
+    c.add(
+      'wsl-watchdog-fired',
+      true,
+      `WSL watchdog: ${state}; ${last ? `last fired ${last.at} (${last.action}: ${last.reason})` : 'never fired'}`,
+      '',
+      'info',
+    );
+  }
+  const name = wslhost.distro(cfg, false);
+  const stale = name ? wslhost.scripts(cfg, name).filter((s) => readText(s.path) !== s.text) : [];
+  c.add(
+    'wsl-scripts',
+    !stale.length,
+    stale.length
+      ? `WSL task scripts out of date: ${stale.map((s) => s.windows).join(', ')}`
+      : 'WSL task scripts current',
+    'sudo agentctl apply',
+    'warning',
+  );
+  const left = cfg.wsl.retire_tasks.filter((n) => find(n));
+  c.add(
+    'wsl-retired',
+    !left.length,
+    left.length ? `hand-made tasks still registered: ${left.join(', ')}` : 'no hand-made WSL tasks left',
+    `${apply} (it retires them once agentlab's boot task runs)`,
     'warning',
   );
 }

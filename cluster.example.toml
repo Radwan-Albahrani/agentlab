@@ -16,8 +16,8 @@ data = "/srv/agentlab"
 deploy = "compose"                 # plain Docker Compose; "coolify" if you'd like Coolify's UI for the stacks
 isolation = "sysbox"               # "sysbox" (multi-person servers) or "unconfined" (WSL, one person)
 publish_address = "127.0.0.1"      # where [agents.publish] / [hub] publish ports listen (one-person setups only)
-wsl_autostart = true               # on WSL: a Windows task starts the distro at boot and again whenever it
-                                   # stops (a crash, Windows killing WSL when RAM runs out)
+wsl_autostart = true               # on WSL: Windows tasks start the distro at boot, again whenever it stops (a
+                                   # crash, Windows killing WSL when RAM runs out), and restart it when it freezes ([wsl])
 
 [auth]
 mode = "cloudflare-access"         # "cloudflare-access", "tailscale", "tinyauth" or "none" (local testing only)
@@ -145,6 +145,15 @@ project = "agentlab"
 [companion_policy]                 # each agent creates and controls its own companions
 self_service = true
 max_per_agent = 0                  # 0 = no cap
+
+# Optional, on WSL with wsl_autostart: what agentlab's Windows tasks do (scripts in C:\ProgramData\agentlab).
+# `agentctl wsl setup --dry-run` shows the scripts, the tasks and what they replace.
+# [wsl]
+# watchdog = true                   # every 2 min: 3 unanswered probes in a row -> wsl --shutdown, the boot task restarts it
+# vhds = ['E:\WSL\data.vhd']        # disks attached (--bare) before the distro starts
+# mounts = ["/srv/data"]            # mount points (in /etc/fstab) mounted and checked once the distro is up
+# retire_tasks = ['\Homelab\Boot']  # your own Windows tasks these replace: removed once agentlab's boot task runs
+# retire_files = ['D:\scripts\x.sh'] # your own scripts kept as <name>.retired (a retired task's -File script goes too)
 
 # Optional: the host agent, T3 Code with Claude Code and Codex running as ROOT on this host (outside the containers)
 # for the admins: it comes back after reboots on its own, and the hub lists it (admins only) with its own Sign-ins

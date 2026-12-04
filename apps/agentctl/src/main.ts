@@ -37,6 +37,7 @@ import {
   type Json,
   type Sleep,
 } from './util.ts';
+import * as wslhost from './wslhost.ts';
 
 export type Result = Json; // a command's --json result
 
@@ -294,6 +295,16 @@ export const CLI: Command = {
         },
       },
     },
+    wsl: {
+      help: "on WSL: agentlab's Windows boot task and freeze watchdog ([cluster] wsl_autostart, [wsl])",
+      sub: {
+        setup: {
+          help: 'its part of apply alone: write the scripts, register the tasks, retire the hand-made ones',
+          opts: [{ ...dryRun, help: 'print every change, with a diff of each script, and change nothing' }],
+        },
+        remove: { help: "unregister agentlab's Windows tasks and delete their scripts", opts: [dryRun] },
+      },
+    },
     status: { help: 'agents, health, memory and disk at a glance' },
     config: {
       help: 'print the resolved config, or `config edit` to change it',
@@ -314,6 +325,7 @@ export const CHANGES = new Set([
   'backup',
   'cloudflare',
   'host-agent',
+  'wsl',
 ]);
 export const LOCK_WAIT_S = 8 * 3600; // longer than any healthy change (an update waits up to wait_hours for idle agents)
 
@@ -549,6 +561,12 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
     return { ...(await hostagent.setup(cfg, { dry, root: args.value('root') ?? '' })) };
   }
   if (cmd === 'host-agent') return hostagent.pair(cfg, args.value('label') ?? 'host agent');
+  if (cmd === 'wsl') {
+    if (!wslhost.isWsl()) throw new Failed('not a WSL host');
+    if (action === 'remove') await wslhost.remove(new Plan(dry), 'agentctl wsl remove');
+    else await wslhost.ensure(cfg, new Plan(dry));
+    return {};
+  }
   if (cmd === 'config') {
     if (!OUT.json) process.stdout.write(`${JSON.stringify(cfg, null, 2)}\n`);
     return { config: cfg };

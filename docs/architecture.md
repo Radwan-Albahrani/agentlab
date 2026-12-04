@@ -544,12 +544,60 @@ cleaned, left alone or failed and why, is kept in `<data>/hub/watch/cleanup.json
 and shown on the hub's Cleanup page (admins), where another person's worktree is only "a worktree". While a cleanup
 runs, its job's progress names the step it is on ("Checking netzero's processes…") and the page shows it.
 
+## Reliability
+
+Wherever agentlab runs it stays up on its own, short of a power outage: every safeguard is installed by `agentctl
+setup`/`apply` and checked by `doctor`.
+
+### Windows + WSL hosts
+
+Windows has to start WSL and notice when it freezes, so with `[cluster] wsl_autostart` (the default) `apply` (or
+`agentctl wsl setup` alone) installs two Windows scheduled tasks in `\agentlab\`. Their scripts are generated from
+`host/wsl/*.ps1` with the `[wsl]` settings on top into `C:\ProgramData\agentlab` (the system drive: there the moment
+Windows boots); `--dry-run` prints each script's diff. Registering them to run at boot whether anyone signs in (S4U,
+highest) needs Windows admin, so the first apply runs from a WSL terminal opened as administrator; without it they
+fall back to starting at sign-in, and doctor says so.
+
+| Task | What |
+|---|---|
+| `agentlab-boot` | at startup: attaches `[wsl] vhds` (`wsl --mount --vhd --bare`), starts the distro, mounts and checks `[wsl] mounts`, then holds the distro up (`sleep infinity`). Whenever WSL goes down it does it all again (backing off to 5 min while it keeps failing). `boot.up` holds the time its keepalive started; log `boot.log` |
+| `agentlab-watchdog` | every 2 min (`[wsl] watchdog`): probes `wsl -d <distro> -u root --exec /bin/true` with a 60 s timeout; 3 misses in a row run `wsl --shutdown` (stopping the WSL service if that hangs) and the boot task brings everything back. It restarts a stopped boot task and leaves a disabled one alone (WSL kept down on purpose). Log `watchdog.log` |
+
+The watchdog's states (PowerShell, so not XState; `wslhost.ts`'s `WATCHDOG` machine names the same ones and
+`watchdogState` checks a saved state against it), saved as `<state> <misses>` in `watchdog.state`:
+
+| State | Means | Next |
+|---|---|---|
+| `ok` | the last probe answered | `missing` on a miss |
+| `missing` | `misses` probes in a row went unanswered (1-2) | `ok` on an answer, `restarting` at 3 |
+| `restarting` | it ran `wsl --shutdown`; the boot task restarts WSL | `recovered` on an answer, `missing` if it freezes again first |
+| `recovered` | the first answer after a restart | `ok` on the next answer, `missing` on a miss |
+
+A probe while the distro isn't running counts as nothing (the boot task is bringing it back).
+
+**Watchdog events.** Every firing appends one JSON line to `C:\ProgramData\agentlab\watchdog.jsonl`
+(`wslhost.WATCHDOG_EVENTS`, `/mnt/c/ProgramData/agentlab/watchdog.jsonl` from WSL), which survives the restart:
+`{"at": "2026-12-05T10:00:00Z", "kind": "watchdog", "action": "restart", "reason": "WSL did not answer 3 probes in a
+row (about 6 minutes): no answer within 60 s"}`. `at` is UTC; `action` is `restart` (entering `restarting`),
+`recovered` (entering `recovered`) or `boot-task-started` (the boot task had stopped, so nothing kept WSL up). The
+host reads the file after boot and alerts the owner (Bark) once per line it hasn't alerted yet;
+`wslhost.watchdogEvents` parses it, skipping a half-written last line.
+
+**Replacing hand-made tasks.** `[wsl] retire_tasks` lists a host's own Windows tasks that these replace. `apply`
+registers agentlab's, starts `agentlab-boot`, waits (up to 3 min) for its keepalive so WSL stays up throughout, then
+disables, stops and removes each old task and keeps the script it ran (its `-File`) and each of `[wsl] retire_files`
+as `<name>.retired`; if the keepalive doesn't come up the old tasks stay. `agentctl wsl remove` (and `wsl_autostart =
+false`) unregisters agentlab's tasks and deletes their scripts; logs and events stay. Doctor checks both tasks
+(registered, enabled, at boot, the watchdog's last run and result), the scripts being current, the watchdog's state and
+last firing, and that no retired task is left.
+
 ## agentctl commands
 
 See [`apps/agentctl/README.md`](../apps/agentctl/README.md) for the full list (`agentctl --help`). In short: `setup` (the guided way:
 questions or flags, cluster.toml, then everything below in order), `secret set|list`, `init`, `doctor`, `install`,
 `apply [--dry-run] [--stack S]`, `agent add|remove|list|adopt`, `companion create|connect|disconnect|remove`, `cloudflare setup`,
-`backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `status`, `config [edit]`.
+`backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `wsl setup|remove`,
+`status`, `config [edit]`.
 
 Privileges: commands that change the host re-run themselves through sudo (`sudo -n` without a terminal or with
 `--json`; refused → exit 2, `result.needs = "sudo"`). Read-only ones run as the caller: members of the `agentlab`
