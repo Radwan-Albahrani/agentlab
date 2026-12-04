@@ -1,5 +1,16 @@
 import * as stylex from '@stylexjs/stylex';
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useDeferredValue,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { useDocketAct, useDocketBoard, useDocketBoards, useDocketInbox, usePrefetchBoard } from '../../api/docket';
@@ -259,9 +270,17 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
   const [group, setGroup] = usePref('group', GROUPS, 'status');
   const [sort, setSort] = usePref('sort', SORTS, 'manual');
   const [canceled, setCanceled] = usePref('canceled', ['hide', 'show'] as const, 'hide');
+  // the issues follow a change in the background: the switch or segment that made it moves first
+  const shownView = useDeferredValue(view);
+  const shownGroup = useDeferredValue(group);
+  const shownSort = useDeferredValue(sort);
+  const shownCanceled = useDeferredValue(canceled);
   const ordered = useMemo(() => orderStatuses(d.statuses), [d.statuses]);
   // Done shows as a column; Canceled only when asked for
-  const statuses = useMemo(() => ordered.filter((s) => s.type !== 'canceled' || canceled === 'show'), [ordered, canceled]);
+  const statuses = useMemo(
+    () => ordered.filter((s) => s.type !== 'canceled' || shownCanceled === 'show'),
+    [ordered, shownCanceled],
+  );
   const workingId = ordered.find((s) => s.role === 'working')?.id ?? '';
   const [column, setColumn] = useState<string>(() =>
     d.issues.some((c) => c.status === workingId)
@@ -318,8 +337,15 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
   const [settings, setSettings] = useState<SettingsPage | 'open' | null>(null);
   const [newBoard, setNewBoard] = useState<'team' | 'private' | null>(null);
   const [display, setDisplay] = useDisplay();
-  // the sheets of the toolbar's Filter and Display (a phone's one sheet holds both)
-  const [options, setOptions] = useState<'filter' | 'display' | null>(null);
+  // the sheets of the toolbar's Filter and Display (a phone's one sheet holds both); the sheet keeps whether it is
+  // open, so opening it draws the sheet alone and not the whole board
+  const [optionsSheet] = useState(() => new OptionsOpener());
+  const setOptions = useCallback(
+    (part: OptionsPart | null) => {
+      optionsSheet.show(part);
+    },
+    [optionsSheet],
+  );
   const failed = useMemo(() => new Set(d.jobs.filter((j) => j.job.state === 'failed').map((j) => j.issue)), [d.jobs]);
   // the agents stat narrows the board to the issues agents run right now
   const [runningOnly, setRunningOnly] = useState(false);
@@ -330,17 +356,23 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
       d.issues.filter((c) => agentRunning(c, byId.get(c.status), failed.has(c.id) ? failedJob : undefined)).map((c) => c.id),
     );
   }, [d.issues, d.statuses, failed]);
+  const shownFilters = useDeferredValue(filters);
+  const shownRunning = useDeferredValue(runningOnly);
+  const shownDisplay = useDeferredValue(display);
   const shownStatuses = useMemo(() => new Set(statuses.map((s) => s.id)), [statuses]);
   const cards = useMemo(
-    () => d.issues.filter((c) => shownStatuses.has(c.status) && matches(c, filters, d.me) && (!runningOnly || running.has(c.id))),
-    [d.issues, shownStatuses, filters, d.me, runningOnly, running],
+    () =>
+      d.issues.filter(
+        (c) => shownStatuses.has(c.status) && matches(c, shownFilters, d.me) && (!shownRunning || running.has(c.id)),
+      ),
+    [d.issues, shownStatuses, shownFilters, d.me, shownRunning, running],
   );
   // canceled issues the display hides, for the board's foot
   const hiddenCanceled = useMemo(
-    () => d.issues.filter((c) => !shownStatuses.has(c.status) && matches(c, filters, d.me)).length,
-    [d.issues, shownStatuses, filters, d.me],
+    () => d.issues.filter((c) => !shownStatuses.has(c.status) && matches(c, shownFilters, d.me)).length,
+    [d.issues, shownStatuses, shownFilters, d.me],
   );
-  const filtered = filtersOn(filters) > 0 || !!filters.q.trim() || runningOnly;
+  const filtered = filtersOn(shownFilters) > 0 || !!shownFilters.q.trim() || shownRunning;
   const statusName = (id: string) => d.statuses.find((s) => s.id === id)?.name ?? id;
 
   const move = async (id: string, to: string, before: string | null) => {
@@ -391,8 +423,9 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
 
   // the order the cards show in, for j and k
   const shownOrder = (): string[] => {
-    if (view === 'todo') return todoSections(cards, d.statuses, d.me, failed, now).flatMap((s) => s.cards.map((c) => c.id));
-    if (view === 'list') return groupCards(cards, group, sort, statuses, d.me).flatMap((g) => g.cards.map((c) => c.id));
+    if (shownView === 'todo') return todoSections(cards, d.statuses, d.me, failed, now).flatMap((s) => s.cards.map((c) => c.id));
+    if (shownView === 'list')
+      return groupCards(cards, shownGroup, shownSort, statuses, d.me).flatMap((g) => g.cards.map((c) => c.id));
     if (!wide) return columnCards(cards, column).map((c) => c.id);
     return statuses.flatMap((s) => columnCards(cards, s.id).map((c) => c.id));
   };
@@ -592,7 +625,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     onAssign: canEdit && mine ? onAssign : undefined,
     onCreate: canEdit ? setCreating : undefined,
     onSwipe: canEdit ? onSwipe : undefined,
-    display,
+    display: shownDisplay,
     onDisplay,
     hidden: hiddenCanceled,
     onShowOptions,
@@ -679,7 +712,8 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     />
   );
   const viewChanged = !sameFilters(filters, filtersOfView(viewId));
-  const nothingMine = viewId === MY_ISSUES && !viewChanged && !runningOnly && cards.length === 0 && view !== 'todo';
+  const nothingMine =
+    viewId === MY_ISSUES && sameFilters(shownFilters, MINE) && !shownRunning && cards.length === 0 && shownView !== 'todo';
   return (
     <div {...stylex.props(styles.page, picked.length > 0 && styles.selecting)}>
       <PageHead
@@ -804,10 +838,10 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
                 />
               }
             />
-          ) : view === 'todo' ? (
+          ) : shownView === 'todo' ? (
             <Todo {...props} onHandOff={canEdit && mine ? onHandOff : undefined} />
-          ) : view === 'list' ? (
-            <List {...props} group={group} sort={sort} />
+          ) : shownView === 'list' ? (
+            <List {...props} group={shownGroup} sort={shownSort} />
           ) : wide ? (
             <Desk {...props} />
           ) : (
@@ -815,10 +849,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
           )}
           <ViewOptions
             d={d}
-            part={wide ? options : options && 'both'}
-            onClose={() => {
-              setOptions(null);
-            }}
+            opener={optionsSheet}
             f={filters}
             onChange={(f) => {
               setFilters(f);
@@ -1057,6 +1088,16 @@ const PROP_LABEL: Record<CardProp, string> = {
 };
 
 type OptionsPart = 'filter' | 'display';
+/** Opens (a part) or closes the options sheet from outside it; the sheet attaches its own state. */
+class OptionsOpener {
+  private set: (part: OptionsPart | null) => void = () => undefined;
+  attach(set: (part: OptionsPart | null) => void) {
+    this.set = set;
+  }
+  show(part: OptionsPart | null) {
+    this.set(part);
+  }
+}
 
 /** The board's one row of tools: the views (a desktop's tabs, a phone's menu), then the layout, search, Filter and
  * Display, as Linear's; a phone's Filter holds Display too, and its row ends with the inbox and New issue. Search
@@ -1139,8 +1180,7 @@ function Toolbar({
  * issues, empty columns, Done's window and what the cards show). A phone's holds both, its layout first. */
 function ViewOptions({
   d,
-  part,
-  onClose,
+  opener,
   f,
   onChange,
   running,
@@ -1158,8 +1198,7 @@ function ViewOptions({
   onDisplay,
 }: {
   d: DocketBoard;
-  part: OptionsPart | 'both' | null;
-  onClose: () => void;
+  opener: OptionsOpener;
   f: Filters;
   onChange: (f: Filters) => void;
   running: boolean; // only the issues agents run now
@@ -1177,6 +1216,14 @@ function ViewOptions({
   onDisplay: (change: Partial<Display>) => void;
 }) {
   const wide = useWide();
+  const [asked, setAsked] = useState<OptionsPart | null>(null);
+  useLayoutEffect(() => {
+    opener.attach(setAsked);
+  }, [opener]);
+  const part = wide ? asked : asked && 'both';
+  const onClose = () => {
+    setAsked(null);
+  };
   // the last part stays drawn while the sheet closes
   const [last, setLast] = useState(part);
   if (part && part !== last) setLast(part);
@@ -1193,8 +1240,32 @@ function ViewOptions({
           ? assigneeName(who.assignee, who.name, d.me)
           : 'Assignee';
   // a part under its own heading only when the sheet holds both: alone, the sheet's title names it
-  const titled = (title: string, children: ReactNode) =>
-    shown === 'both' ? <Section title={title}>{children}</Section> : children;
+  const titled = (title: string, children: ReactNode, right?: ReactNode) =>
+    shown === 'both' ? (
+      <Section title={title} right={right}>
+        {children}
+      </Section>
+    ) : (
+      children
+    );
+  const clear = (filtersOn(f) > 0 || !!f.q || running) && (
+    <Button
+      label="Clear"
+      variant="quiet"
+      small
+      onClick={() => {
+        onChange(NO_FILTERS);
+        onRunning(false);
+      }}
+    />
+  );
+  // alone in its sheet, Clear sits with Save as a view; under the Filter heading, beside it
+  const saveRow = (!!onSave || (shown !== 'both' && clear)) && (
+    <div {...stylex.props(styles.bar)}>
+      {onSave && <Button label="Save as a view" icon="plus" small onClick={onSave} />}
+      {shown !== 'both' && clear}
+    </div>
+  );
   const filters = titled(
     'Filter',
     <>
@@ -1256,7 +1327,7 @@ function ViewOptions({
         />
       </div>
       <Settings>
-        <Setting label="Agents running now" help="Only the issues an agent is working on.">
+        <Setting label="Agents running now" help="Only the issues an agent is working on." flush="end">
           <Switch
             on={running}
             label="Agents running now"
@@ -1266,23 +1337,9 @@ function ViewOptions({
           />
         </Setting>
       </Settings>
-      {(!!onSave || filtersOn(f) > 0 || !!f.q || running) && (
-        <div {...stylex.props(styles.bar)}>
-          {onSave && <Button label="Save as a view" icon="plus" small onClick={onSave} />}
-          {(filtersOn(f) > 0 || f.q || running) && (
-            <Button
-              label="Clear"
-              variant="quiet"
-              small
-              onClick={() => {
-                onChange(NO_FILTERS);
-                onRunning(false);
-              }}
-            />
-          )}
-        </div>
-      )}
+      {saveRow}
     </>,
+    clear,
   );
   const board = view === 'board';
   const displayPart = titled(
@@ -1292,7 +1349,7 @@ function ViewOptions({
       <Settings>
         {view === 'list' && (
           <>
-            <Setting label="Grouping">
+            <Setting label="Grouping" flush="end">
               <PickMenu
                 label={GROUP_LABEL[group]}
                 icon="layers"
@@ -1301,7 +1358,7 @@ function ViewOptions({
                 onChange={onGroup}
               />
             </Setting>
-            <Setting label="Ordering">
+            <Setting label="Ordering" flush="end">
               <PickMenu
                 label={SORT_LABEL[sort]}
                 icon="sort"
@@ -1314,7 +1371,7 @@ function ViewOptions({
         )}
         {board && (
           <>
-            <Setting label="Empty columns" help="Off: they wait in Hidden columns.">
+            <Setting label="Empty columns" help="Off: they wait in Hidden columns." flush="end">
               <Switch
                 on={display.empty}
                 label="Show empty columns"
@@ -1323,7 +1380,7 @@ function ViewOptions({
                 }}
               />
             </Setting>
-            <Setting label="Done">
+            <Setting label="Done" flush="below">
               <Segments
                 label="Done shows"
                 value={display.done}
@@ -1339,7 +1396,7 @@ function ViewOptions({
           </>
         )}
         {d.statuses.some((s) => s.type === 'canceled') && (
-          <Setting label="Canceled issues">
+          <Setting label="Canceled issues" help="Issues closed without being done." flush="end">
             <Switch
               on={canceled}
               label="Show canceled"

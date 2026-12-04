@@ -373,7 +373,7 @@ const DOINGS = [
 ];
 const ESTIMATES = [1, 2, 3, 5, 8];
 app.post('/test/many', async (req) => {
-  const b = (req.body ?? {}) as { count?: number; working?: number };
+  const b = (req.body ?? {}) as { count?: number; working?: number; done?: number };
   const count = b.count ?? 1000;
   const working = b.working ?? 45;
   await act(ADMIN, 'create-board', { key: 'BIG', name: 'Platform', kind: 'team' });
@@ -394,13 +394,17 @@ app.post('/test/many', async (req) => {
     ),
   ) as Record<string, string>;
   const labels = ['api', 'ui', 'bug'];
-  for (let n = 0; n < count; n++) {
-    const mine = n < working;
-    const at = mine
-      ? n % 4 === 0
-        ? 'Review'
-        : 'Working'
-      : (['Backlog', 'Ready', 'Working', 'Backlog', 'Done'][n % 5] ?? 'Backlog');
+  // done: that many more of admin's, all Done (a long Done group in To do)
+  for (let n = 0; n < count + (b.done ?? 0); n++) {
+    const mine = n < working || n >= count;
+    const at =
+      n >= count
+        ? 'Done'
+        : mine
+          ? n % 4 === 0
+            ? 'Review'
+            : 'Working'
+          : (['Backlog', 'Ready', 'Working', 'Backlog', 'Done'][n % 5] ?? 'Backlog');
     // the others' work in progress is sara's, so admin's To do holds exactly `working` in progress
     const who = mine || (at !== 'Working' && n % 3 === 0) ? ADMIN : at === 'Working' || n % 3 === 1 ? SARA : '';
     const assignee = who ? { kind: 'person', email: who } : null;

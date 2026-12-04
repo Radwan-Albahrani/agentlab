@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
-import { useMemo, useRef } from 'react';
-import type { DocketCard } from '../../api/types';
+import { memo, useMemo, useRef } from 'react';
+import type { DocketCard, DocketStatus } from '../../api/types';
 import { groupCards, isClosedType, ROLE_MEANS, type GroupBy, type SortBy } from '../../lib/docket';
 import { useWide } from '../../lib/useMedia';
 import { colors, media, space, text } from '../../theme/tokens.stylex';
@@ -57,43 +57,22 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
   const wide = useWide();
   // the boxes show once anything is selected (a hover shows one on a desktop; a long press selects on a phone)
   const showPick = p.selected.length > 0;
-  const { onMove, onAssign, onSelect, onCreate } = p;
-  const row = (card: DocketCard) => {
-    const selected = p.selected.includes(card.id);
-    return (
-      <ContextMenu
-        entries={cardMenu(card, p.statuses, {
-          open: () => {
-            p.onOpen(card.id);
-          },
-          move:
-            onMove &&
-            ((st) => {
-              onMove(card.id, st, null);
-            }),
-          assign: onAssign && (() => onAssign(card)),
-          select:
-            onSelect &&
-            (() => {
-              onSelect(card.id, false);
-            }),
-          selected,
-        })}
-      >
-        <CardRow
-          d={p.d}
-          card={card}
-          status={statusOf.get(card.status)}
-          onOpen={p.onOpen}
-          onAssign={onAssign}
-          onSelect={onSelect}
-          onStatus={p.onStatus}
-          selected={selected}
-          showPick={showPick}
-        />
-      </ContextMenu>
-    );
-  };
+  const { onCreate } = p;
+  const row = (card: DocketCard) => (
+    <ListRow
+      d={p.d}
+      card={card}
+      status={statusOf.get(card.status)}
+      statuses={p.statuses}
+      onOpen={p.onOpen}
+      onMove={p.onMove}
+      onAssign={p.onAssign}
+      onSelect={p.onSelect}
+      onStatus={p.onStatus}
+      selected={p.selected.includes(card.id)}
+      showPick={showPick}
+    />
+  );
   return (
     <div ref={flipRoot} data-flip-root {...stylex.props(styles.list)}>
       {groups.map((g) => {
@@ -174,3 +153,42 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
     </div>
   );
 }
+
+// a row draws again only when what it was given changes: a filter redraws only the rows that come or go
+const ListRow = memo(function ListRow({
+  card,
+  statuses,
+  onMove,
+  selected,
+  ...p
+}: Pick<BoardProps, 'd' | 'statuses' | 'onOpen' | 'onMove' | 'onAssign' | 'onSelect' | 'onStatus'> & {
+  card: DocketCard;
+  status: DocketStatus | undefined;
+  selected: boolean;
+  showPick: boolean;
+}) {
+  const { onAssign, onSelect } = p;
+  return (
+    <ContextMenu
+      entries={cardMenu(card, statuses, {
+        open: () => {
+          p.onOpen(card.id);
+        },
+        move:
+          onMove &&
+          ((st) => {
+            onMove(card.id, st, null);
+          }),
+        assign: onAssign && (() => onAssign(card)),
+        select:
+          onSelect &&
+          (() => {
+            onSelect(card.id, false);
+          }),
+        selected,
+      })}
+    >
+      <CardRow {...p} card={card} selected={selected} />
+    </ContextMenu>
+  );
+});

@@ -284,7 +284,7 @@ export function DeskBoard(p: BoardProps) {
               return (
                 card && (
                   <li key={key} data-card={key} data-flip={key} {...stylex.props(laidWhenIdle)}>
-                    <MenuCard card={card} {...p} laid />
+                    <MenuCard {...cardProps(p, card)} laid />
                   </li>
                 )
               );
@@ -311,7 +311,7 @@ export function DeskBoard(p: BoardProps) {
               <BoardColumn id={s.id} label={s.name} cards={keys}>
                 {(key) => {
                   const card = byId.get(key);
-                  return card && <MenuCard card={card} {...p} laid />;
+                  return card && <MenuCard {...cardProps(p, card)} laid />;
                 }}
               </BoardColumn>,
             );
@@ -359,14 +359,36 @@ export function DeskBoard(p: BoardProps) {
   );
 }
 
+// what a card is given: never the list it is in, so a filter redraws only the cards that come or go
+const cardProps = (p: BoardProps, card: DocketCard) => ({
+  card,
+  d: p.d,
+  statuses: p.statuses,
+  onOpen: p.onOpen,
+  onMove: p.onMove,
+  onAssign: p.onAssign,
+  onSelect: p.onSelect,
+  onStatus: p.onStatus,
+  display: p.display,
+  selected: p.selected.includes(card.id),
+  picking: p.selected.length > 0,
+});
+
 // a card draws again only when what it was given changes: opening an issue or another card's change leaves it be
 const MenuCard = memo(function MenuCard({
   card,
-  handle,
+  selected,
+  picking,
+  sortable,
   laid,
   ...p
-}: BoardProps & { card: DocketCard; handle?: ReactNode; laid?: boolean }) {
-  const selected = p.selected.includes(card.id);
+}: Pick<BoardProps, 'd' | 'statuses' | 'onOpen' | 'onMove' | 'onAssign' | 'onSelect' | 'onStatus' | 'display'> & {
+  card: DocketCard;
+  selected: boolean;
+  picking: boolean; // some card is selected: every card shows its box
+  sortable?: boolean; // a grip reorders it
+  laid?: boolean;
+}) {
   const { onMove, onAssign, onSelect } = p;
   return (
     <ContextMenu
@@ -396,8 +418,8 @@ const MenuCard = memo(function MenuCard({
         onSelect={onSelect}
         onStatus={p.onStatus}
         selected={selected}
-        showPick={p.selected.length > 0}
-        handle={handle}
+        showPick={picking}
+        handle={sortable && <SortHandle item={card.id} label={`Reorder ${card.title}`} />}
         laid={laid}
         display={p.display}
       />
@@ -523,7 +545,7 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
               return (
                 card && (
                   <div data-card={key} {...stylex.props(laidOnce)}>
-                    <MenuCard card={card} {...p} handle={<SortHandle item={key} label={`Reorder ${card.title}`} />} laid />
+                    <MenuCard {...cardProps(p, card)} sortable laid />
                   </div>
                 )
               );
@@ -533,7 +555,7 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
           <ul {...stylex.props(styles.list)} aria-label={status.name}>
             {cards.map((card) => (
               <li key={card.id} data-card={card.id} {...stylex.props(laidOnce)}>
-                <MenuCard card={card} {...p} laid />
+                <MenuCard {...cardProps(p, card)} laid />
               </li>
             ))}
           </ul>

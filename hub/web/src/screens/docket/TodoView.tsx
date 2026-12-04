@@ -248,7 +248,18 @@ export function TodoView({ onHandOff, ...p }: BoardProps & { onHandOff?: (card: 
             <ul {...stylex.props(styles.rows)} aria-label={s.title}>
               {(rest > 0 ? s.cards.slice(0, limit(s.key)) : s.cards).map((card, i) => (
                 <li key={card.id} data-card={card.id} {...stylex.props(styles.item)}>
-                  <TodoRow {...p} card={card} first={i === 0} failed={failed.has(card.id)} onHandOff={onHandOff} />
+                  <TodoRow
+                    d={p.d}
+                    card={card}
+                    statuses={p.statuses}
+                    first={i === 0}
+                    failed={failed.has(card.id)}
+                    onOpen={p.onOpen}
+                    onMove={p.onMove}
+                    onAssign={p.onAssign}
+                    onStatus={p.onStatus}
+                    onHandOff={onHandOff}
+                  />
                 </li>
               ))}
             </ul>
@@ -337,7 +348,12 @@ const TodoRow = memo(function TodoRow({
   onAssign,
   onHandOff,
   onStatus,
-}: BoardProps & { card: DocketCard; first: boolean; failed: boolean; onHandOff?: (card: DocketCard) => unknown }) {
+}: Pick<BoardProps, 'd' | 'statuses' | 'onOpen' | 'onMove' | 'onAssign' | 'onStatus'> & {
+  card: DocketCard;
+  first: boolean;
+  failed: boolean;
+  onHandOff?: (card: DocketCard) => unknown;
+}) {
   const status: DocketStatus | undefined = d.statuses.find((s) => s.id === card.status);
   const job = failed ? d.jobs.find((j) => j.issue === card.id)?.job : undefined;
   // its line says how long ago it ended or when it is due: drawn again when that wording changes
