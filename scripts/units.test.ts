@@ -22,14 +22,27 @@ function sources(): string[] {
   return out;
 }
 
-test('every systemd-run agentlab builds names agentlab.slice and a MemoryMax', () => {
+test('every systemd-run agentlab builds names agentlab.slice, a MemoryMax and no swap', () => {
   const builders = sources().filter((f) => readFileSync(join(ROOT, f), 'utf8').includes("'systemd-run'"));
   expect(builders.length).toBeGreaterThan(0);
   const missing = builders.filter((f) => {
     const text = readFileSync(join(ROOT, f), 'utf8');
-    return !text.includes('Slice=agentlab.slice') || !/MemoryMax=/.test(text);
+    return !text.includes('Slice=agentlab.slice') || !/MemoryMax=/.test(text) || !text.includes('MemorySwapMax=0');
   });
   expect(missing).toEqual([]);
+});
+
+test('every container the check scripts start joins the pool with a memory cap on an agentlab host', () => {
+  for (const script of ['scripts/check.sh', 'hub/test.sh']) {
+    const text = readFileSync(join(ROOT, script), 'utf8');
+    const pool = /\[ -d \/sys\/fs\/cgroup\/agentlab\.slice \] &&\s+POOL=\(([^)]*)\)/.exec(text)?.[1] ?? '';
+    expect(pool).toContain('--cgroup-parent=agentlab.slice');
+    expect(pool).toContain('--memory ');
+    expect(pool).toContain('--memory-swap ');
+    const starts = text.split('\n').filter((l) => /docker (run|create)\b/.test(l) && !l.trim().startsWith('#'));
+    expect(starts.length).toBeGreaterThan(0);
+    expect(starts.filter((l) => !l.includes('"${POOL[@]}"'))).toEqual([]);
+  }
 });
 
 test('every long-running host unit has a memory cap', () => {
@@ -39,4 +52,7 @@ test('every long-running host unit has a memory cap', () => {
   expect(daemons).toContain('agentlab-watch.service');
   const uncapped = daemons.filter((f) => !/^MemoryMax=/m.test(readFileSync(join(dir, f), 'utf8')));
   expect(uncapped).toEqual([]);
+  // systemd's default start limit would leave one down for good after a few quick failures
+  const givesUp = daemons.filter((f) => !/^StartLimitIntervalSec=0$/m.test(readFileSync(join(dir, f), 'utf8')));
+  expect(givesUp).toEqual([]);
 });

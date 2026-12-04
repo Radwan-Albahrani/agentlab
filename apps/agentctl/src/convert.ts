@@ -277,6 +277,8 @@ export async function launch(
       `MemoryHigh=${CACHE}`,
       '-p',
       `MemoryMax=${CACHE_MAX}`,
+      '-p',
+      'MemorySwapMax=0',
       `--setenv=AGENTLAB_CHECKOUT=${CHECKOUT}`,
       ...self(),
       '--config',

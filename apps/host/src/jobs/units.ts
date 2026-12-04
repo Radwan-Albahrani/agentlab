@@ -43,7 +43,7 @@ export function agentctlEnv(env: Record<string, string | undefined> = process.en
 }
 
 // Every agentctl run sits in the agents' pool, capped: an update's install or a backup's archive never takes the host.
-export const AGENTCTL_LIMITS = ['Slice=agentlab.slice', 'MemoryHigh=3G', 'MemoryMax=4G'];
+export const AGENTCTL_LIMITS = ['Slice=agentlab.slice', 'MemoryHigh=3G', 'MemoryMax=4G', 'MemorySwapMax=0'];
 
 // Starts `agentctl <argv>` in its unit (with `props`, systemd properties); throws when systemd-run refused (the job
 // tries again later).

@@ -199,11 +199,16 @@ export function dockerShimPath(cfg: Cluster): string {
   return `${folder(cfg)}/bin/docker`;
 }
 
+// What a container the host agent starts gets: the agents' pool, its own ceiling with no swap, and the OOM killer's
+// first pick should the host run short anyway.
+export const SHIM_CAP = `--cgroup-parent=${POOL_SLICE} --memory=6g --memory-swap=6g --oom-score-adj=800`;
+
 export function dockerShim(): string {
-  const pool = `--cgroup-parent=${POOL_SLICE}`;
+  const pool = SHIM_CAP; // a container's memory flag given after these wins, so the host agent can still ask for more
   return (
     '#!/bin/bash\n' +
-    `# agentlab: the host agent's docker, written by agentctl apply: containers it creates join ${POOL_SLICE}.\n` +
+    `# agentlab: the host agent's docker, written by agentctl apply: containers it creates join ${POOL_SLICE},\n` +
+    '# capped at 6 GB with no swap.\n' +
     'case "$1" in\n' +
     `  run|create) cmd=$1; shift; exec ${DOCKER} "$cmd" ${pool} "$@" ;;\n` +
     '  container)\n' +
@@ -224,6 +229,7 @@ export function unit(cfg: Cluster): string {
     `Description=agentlab: host agent (T3 on ${ha.address}:${ha.port})\n` +
     'Wants=network-online.target\n' +
     'After=network-online.target docker.service\n' +
+    'StartLimitIntervalSec=0\n' +
     '\n' +
     '[Service]\n' +
     `ExecStart=/usr/bin/supervisord -n -c ${supervisorConf(cfg)}\n` +
@@ -679,6 +685,8 @@ export function restartAfterExit(pid: number, moving = false): string[] {
     'Slice=agentlab.slice',
     '-p',
     'MemoryMax=64M',
+    '-p',
+    'MemorySwapMax=0',
     'sh',
     '-c',
     `while kill -0 ${pid} 2>/dev/null; do sleep 1; done; ${bounce(moving)}`,

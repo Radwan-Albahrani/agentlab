@@ -19,12 +19,14 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 SHELLCHECK=koalaman/shellcheck-alpine:v0.10.0
 BUN_IMAGE=oven/bun:$(cat "$REPO/.bun-version")  # the floor every target runs; the dependency job moves it
 VALKEY_IMAGE=$(sed -n 's/^ *"valkey": *"\([^"]*\)",\{0,1\}$/\1/p' "$REPO/versions.json")
-POOL=()  # on an agentlab host the checks' containers share the agents' memory pool (builds run in BuildKit, outside it)
-[ -d /sys/fs/cgroup/agentlab.slice ] && POOL=(--cgroup-parent=agentlab.slice)
 if [ -z "${CI:-}" ]; then  # not on CI: every check is capped and stopped when it runs long
   export CHECK_MEMORY=${CHECK_MEMORY:-3g}
   LIMIT_S=${LIMIT_S:-900}
 fi
+POOL=()  # on an agentlab host the checks' containers share the agents' memory pool (builds run in BuildKit, outside it),
+# each capped with no swap: a check never takes the serving host
+[ -d /sys/fs/cgroup/agentlab.slice ] &&
+  POOL=(--cgroup-parent=agentlab.slice --memory "${CHECK_MEMORY:-6g}" --memory-swap "${CHECK_MEMORY:-6g}")
 
 # Where the full suites run instead, and how to follow them.
 on_ci() {

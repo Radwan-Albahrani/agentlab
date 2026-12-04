@@ -277,9 +277,7 @@ describe('Setup', () => {
       expect(said).toContain('+  "defaultRuntimeMode": "auto",');
       expect(said).toContain(`+++ ${d}/unit (after)`);
       expect(said).toContain('+Slice=agentlab.slice\n+CPUWeight=50');
-      expect(said).toContain(
-        `+  run|create) cmd=$1; shift; exec /usr/bin/docker "$cmd" --cgroup-parent=agentlab.slice "$@" ;;`,
-      );
+      expect(said).toContain(`+  run|create) cmd=$1; shift; exec /usr/bin/docker "$cmd" ${hostagent.SHIM_CAP} "$@" ;;`);
       expect(said).toContain(`would remove ${d}/10-agents-pool.conf (the unit sets the slice itself now)`);
       expect(util.exists(hostagent.host.dropInPath)).toBe(true);
       expect(util.exists(hostagent.dockerShimPath(cfg))).toBe(false);
@@ -402,9 +400,9 @@ describe('Rendering', () => {
       writeFileSync(`${d}/docker`, hostagent.dockerShim().replaceAll(hostagent.DOCKER, `${d}/real`));
       chmodSync(`${d}/docker`, 0o755);
       const docker = (...args: string[]): string => util.run([`${d}/docker`, ...args])[1];
-      expect(docker('run', '--rm', 'alpine', 'true')).toBe('run --cgroup-parent=agentlab.slice --rm alpine true');
-      expect(docker('create', 'alpine')).toBe('create --cgroup-parent=agentlab.slice alpine');
-      expect(docker('container', 'run', '-d', 'x')).toBe('container run --cgroup-parent=agentlab.slice -d x');
+      expect(docker('run', '--rm', 'alpine', 'true')).toBe(`run ${hostagent.SHIM_CAP} --rm alpine true`);
+      expect(docker('create', 'alpine')).toBe(`create ${hostagent.SHIM_CAP} alpine`);
+      expect(docker('container', 'run', '-d', 'x')).toBe(`container run ${hostagent.SHIM_CAP} -d x`);
       expect(docker('container', 'ls')).toBe('container ls');
       expect(docker('ps', '-a')).toBe('ps -a');
       expect(docker('build', '-t', 'x', '.')).toBe('build -t x .'); // BuildKit's: outside the pool

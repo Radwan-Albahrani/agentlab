@@ -1,6 +1,8 @@
 # Token comes from a root-only file, never the command line (readable by every local user).
 [Unit]
 Description=cloudflared tunnel for agentlab
+# never give up restarting: it is always on
+StartLimitIntervalSec=0
 After=network-online.target
 Wants=network-online.target
 

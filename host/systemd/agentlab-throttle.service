@@ -1,5 +1,7 @@
 [Unit]
 Description=agentlab: heavy-job throttle
+# never give up restarting: it is always on
+StartLimitIntervalSec=0
 After=docker.service agentlab-disks.service
 
 [Service]
