@@ -3,7 +3,17 @@
 // comments, relations, links and history. Its Linear link stays when the target syncs Linear (moving it to the
 // target's team there); otherwise the Linear issue stays a link on it and the sync of it stops.
 import { and, eq } from 'drizzle-orm';
-import { boardFor, roleOn, ownerOf, whoKey, type BoardRow, type IssueRow, type PersonWho } from './access.ts';
+import {
+  agentLevel,
+  boardFor,
+  findBoard,
+  roleOn,
+  ownerOf,
+  whoKey,
+  type BoardRow,
+  type IssueRow,
+  type Who,
+} from './access.ts';
 import { newId, projectsOf, statusById, statusesOf, takeNumber } from './boards.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import { issues, labels, links, redirects } from './db/schema.ts';
@@ -31,8 +41,18 @@ function statusIn(ctx: Ctx, from: BoardRow, issue: IssueRow, target: BoardRow): 
   return to.id;
 }
 
-export async function moveIssues(ctx: Ctx, who: PersonWho, refs: string[], targetRef: string): Promise<MoveOutcome[]> {
-  const target = boardFor(ctx, who, targetRef, 'member');
+// The board issues go to: a person's as a member at least, an agent's one its owner gave it to work on.
+function targetFor(ctx: Ctx, who: Who, ref: string): BoardRow {
+  if (who.kind === 'person') return boardFor(ctx, who, ref, 'member');
+  const board = findBoard(ctx, ref);
+  if (!board || agentLevel(ctx, board, who.agent) !== 'work') {
+    throw new DocketError(`You can't move issues to ${ref}: list_boards lists the boards you work on.`, 403);
+  }
+  return board;
+}
+
+export async function moveIssues(ctx: Ctx, who: Who, refs: string[], targetRef: string): Promise<MoveOutcome[]> {
+  const target = targetFor(ctx, who, targetRef);
   const out: MoveOutcome[] = [];
   const going: { issue: IssueRow; from: BoardRow; outcome: MoveOutcome }[] = [];
   for (const ref of refs) {

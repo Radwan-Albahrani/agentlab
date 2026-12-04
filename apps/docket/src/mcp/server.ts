@@ -1,19 +1,32 @@
 // Docket's MCP server, one session per agent chat (agent, thread and the companion it speaks for), fed one message at a
 // time over the agent's link. A chat lists and calls only the tools of whom it speaks for, decided here on every
 // message, and every tool runs with the agent's own scope.
-import { TOOLS, type Tool } from '@agentlab/docket';
+import type { Tool } from '@agentlab/docket';
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import type { AgentWho } from '../access.ts';
 import { toolsOf } from '../companions.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
-import { DEFS, WRITES } from './tools.ts';
+import { DEFS, granted, writes } from './tools.ts';
 
-export const INSTRUCTIONS =
-  'Docket, the cluster’s issue tracker: the boards your owner gave you and the issues assigned to you. Issues are ' +
-  'named by identifier (ENG-12). Read before you change: search_issues, get_issue, board_info. What you change shows ' +
-  'under your name in the issue’s history. Merging, archiving and stopping work are people’s, on the hub.';
+export const INSTRUCTIONS = [
+  'Docket is the cluster’s issue tracker and works like Linear. You see the boards your owner gave you (list_boards) ' +
+    'and the issues assigned to you. Issues are named by identifier (ENG-12; one synced with Linear keeps its Linear key).',
+  '- Read before you act: get_issue returns the whole issue in one call: status, people, relations, sub-issues, ' +
+    'links and PRs, the agent run, comment threads and recent history. list_issues and list_my_issues find issues; ' +
+    'list_statuses, list_labels, list_projects, list_cycles and list_members give the names fields take.',
+  '- A status has a type: backlog, unstarted, started, completed or canceled. Completed and canceled (duplicates ' +
+    'too) are closed: never start or work on a closed issue; a person reopens it.',
+  '- An issue blocked by an open issue (waiting_on) is not yours to start: say so, or work on its blocker.',
+  '- Relations are Linear’s: blocks / blocked by, related, duplicate of / duplicated by; a parent has sub-issues. ' +
+    'Cycles, milestones and Linear-only people come from Linear and are read-only.',
+  '- Priority: 1 urgent, 2 high, 3 medium, 4 low, 0 none.',
+  '- start_work assigns the issue to you and puts it in Ready; the board’s pipeline runs it. While an agent works ' +
+    'on an issue only its owner moves it.',
+  '- What you change or say shows under your name in the issue’s history. Merging, archiving, deleting and ' +
+    'stopping runs are people’s, on the hub.',
+].join('\n');
 const MAX_SESSIONS = 500;
 const ANSWER_MS = 60_000;
 
@@ -68,7 +81,7 @@ class Relay implements Transport {
 
 interface Session {
   relay: Relay;
-  tools: Map<Tool, RegisteredTool>;
+  tools: Map<string, RegisteredTool>;
 }
 
 function text(value: unknown): string {
@@ -85,20 +98,20 @@ export class Mcp {
 
   private async open(who: AgentWho): Promise<Session> {
     const server = new McpServer({ name: 'docket', version: '2' }, { instructions: INSTRUCTIONS });
-    const tools = new Map<Tool, RegisteredTool>();
-    for (const name of TOOLS) {
-      const def = DEFS[name];
+    const tools = new Map<string, RegisteredTool>();
+    for (const [name, def] of Object.entries(DEFS)) {
       const registered = server.registerTool(
         name,
         {
           title: def.title,
           description: def.description,
           inputSchema: def.input.shape,
-          annotations: { readOnlyHint: !WRITES.has(name), destructiveHint: false },
+          annotations: { readOnlyHint: !writes(def), destructiveHint: false },
         },
         async (args: Record<string, unknown>) => {
           // checked again here: the list a chat got may be older than its owner's last change
-          if (!toolsOf(this.ctx, who.agent, who.companion).includes(name)) {
+          const grants = new Set<Tool>(toolsOf(this.ctx, who.agent, who.companion));
+          if (!granted(def, grants)) {
             const whom = who.companion ? `@${who.companion}` : `${who.agent}’s own chats`;
             return {
               content: [
@@ -111,7 +124,7 @@ export class Mcp {
             };
           }
           try {
-            return { content: [{ type: 'text' as const, text: text(await def.run(this.ctx, who, args)) }] };
+            return { content: [{ type: 'text' as const, text: text(await def.run(this.ctx, who, args, grants)) }] };
           } catch (error) {
             if (!(error instanceof DocketError)) this.ctx.log.error(`docket tool ${name} failed:`, error);
             const message = error instanceof DocketError ? error.message : 'That did not work.';
@@ -137,10 +150,11 @@ export class Mcp {
       if (this.sessions.size <= MAX_SESSIONS) break;
       this.sessions.delete(old);
     }
-    const allowed = new Set(toolsOf(this.ctx, who.agent, who.companion));
+    const grants = new Set<Tool>(toolsOf(this.ctx, who.agent, who.companion));
     for (const [name, tool] of session.tools) {
-      if (allowed.has(name) && !tool.enabled) tool.enable();
-      if (!allowed.has(name) && tool.enabled) tool.disable();
+      const on = DEFS[name] !== undefined && granted(DEFS[name], grants);
+      if (on && !tool.enabled) tool.enable();
+      if (!on && tool.enabled) tool.disable();
     }
     return session.relay.handle(message);
   }
