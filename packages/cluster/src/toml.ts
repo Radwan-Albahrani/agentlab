@@ -997,7 +997,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       agent_tools_hours: updates['agent_tools_hours'] as number,
       wait_hours: updates['wait_hours'] as number,
       on_busy: updates['on_busy'] as 'defer' | 'resume',
-      deps_git_home: str(updates['deps_git_home']),
+      // unset: the host agent's home, whose git signs and whose gh is signed in
+      deps_git_home: str(updates['deps_git_home']) || (hostAgentCfg.enabled ? hostAgentCfg.home : ''),
     },
     // Below: agentctl-only keys (file paths, never secrets), left out of cluster.json.
     cloudflare: {

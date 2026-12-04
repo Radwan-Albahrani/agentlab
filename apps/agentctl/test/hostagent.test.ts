@@ -43,6 +43,8 @@ describe('Config', () => {
       host: true,
     });
     expect(config.HOST_AGENT_ADDRESS).toBe(config.gateway(render.EDGE_SUBNET));
+    expect(cfg.updates.deps_git_home).toBe('/srv/agentlab/hostagent/home'); // the dependency job pushes as it
+    expect(resolve(ONE).updates.deps_git_home).toBe('');
   });
 
   test('problems', () => {

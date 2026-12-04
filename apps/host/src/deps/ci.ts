@@ -123,7 +123,7 @@ export function githubCi(host: Host, opts: { repo: string; home: string; gitDir:
 // The CI the job pushes to: the checkout's GitHub origin, with git and gh from `home`; or why there is none.
 export async function ciOf(host: Host, home: string, checkout: string, gitDir: string): Promise<Ci | string> {
   if (!home) {
-    return 'no home to push from: set [updates] deps_git_home to a home whose git signs commits and whose gh is signed in';
+    return 'no home to push from: set [updates] deps_git_home (or enable [host_agent]) to a home whose git signs commits and whose gh is signed in';
   }
   const origin = await host.run(['git', '-C', checkout, 'remote', 'get-url', 'origin']);
   const repo = origin.code === 0 ? githubRepo(origin.out) : undefined;
