@@ -179,6 +179,7 @@ describe('Setup', () => {
     spyOn(hostagent.host, 'active').mockReturnValue(false);
     spyOn(hostagent.host, 'cgroup').mockReturnValue('');
     spyOn(hostagent.host, 'insideUnit').mockReturnValue(false);
+    spyOn(hostagent.host, 'accountsStale').mockReturnValue(false);
     spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
     spyOn(hostagent.host, 'projects').mockImplementation(() => [
       ...projects,
@@ -418,6 +419,7 @@ describe('Apply', () => {
     active = false,
     inside = false,
     cgroup = active ? POOLED : '',
+    stale = false,
   ): Promise<string[]> {
     quiet();
     hostagent.host.unitPath = unitPath;
@@ -425,6 +427,7 @@ describe('Apply', () => {
     spyOn(hostagent.host, 'active').mockReturnValue(active);
     spyOn(hostagent.host, 'cgroup').mockReturnValue(cgroup);
     spyOn(hostagent.host, 'insideUnit').mockReturnValue(inside);
+    spyOn(hostagent.host, 'accountsStale').mockReturnValue(stale);
     spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
     await hostagent.ensure(cfg, new Plan(true));
     return OUT.changes.map((c) => c.change);
@@ -493,6 +496,17 @@ describe('Apply', () => {
       writeIfChanged(hostagent.dockerShimPath(cfg), hostagent.dockerShim());
       chmodSync(hostagent.dockerShimPath(cfg), 0o755);
       expect(await plan(cfg, `${d}/unit`, true)).toEqual([]);
+      // a new release since Accounts started: only Accounts restarts, T3 keeps running
+      expect(await plan(cfg, `${d}/unit`, true, false, POOLED, true)).toEqual([
+        'restart the host agent’s Accounts on the new release',
+      ]);
+      expect(OUT.changes.at(-1)?.command).toEqual([
+        'supervisorctl',
+        '-c',
+        hostagent.supervisorConf(cfg),
+        'restart',
+        'accounts',
+      ]);
       // moved into the pool by hand: only the hand-made drop-in goes, no restart
       mkdirSync(`${d}/unit.d`);
       writeFileSync(`${d}/unit.d/10-agents-pool.conf`, '[Service]\nSlice=agentlab.slice\n');

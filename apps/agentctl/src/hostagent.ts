@@ -284,6 +284,17 @@ export const host = {
     return rc ? '' : out.trim();
   },
   insideUnit: (): boolean => inHostAgentCgroup(),
+  // whether its Accounts process started before the release it runs from was switched (a deploy since)
+  accountsStale: (cfg: Cluster): boolean => {
+    const [rc, out] = run(['supervisorctl', '-c', supervisorConf(cfg), 'pid', 'accounts'], { check: false });
+    const pid = Number(out.trim());
+    if (rc || !Number.isInteger(pid) || pid <= 0) return false;
+    try {
+      return statSync(`/proc/${pid}`).ctimeMs < lstatSync(RELEASE).mtimeMs;
+    } catch {
+      return false;
+    }
+  },
   projects: (home: string): LiveProject[] => liveProjects(home),
   // every container's writable bind mounts (none when Docker doesn't answer)
   dockerMounts: (): string[] => {
@@ -627,6 +638,17 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true): Promise<vo
       unlinkSync(host.dropInPath);
       if (start) run(['systemctl', 'daemon-reload']);
     });
+  }
+  if (start && active && !(confChanged || unitChanged || moving) && host.accountsStale(cfg)) {
+    // only Accounts runs release code: restarting it alone keeps T3, and the chat running this, up
+    await plan.do('restart the host agent’s Accounts on the new release', [
+      'supervisorctl',
+      '-c',
+      supervisorConf(cfg),
+      'restart',
+      'accounts',
+    ]);
+    return;
   }
   if (!start || !(confChanged || unitChanged || moving || !active)) return;
   const what = moving
