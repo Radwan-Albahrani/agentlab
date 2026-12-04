@@ -62,6 +62,7 @@ import { BulkBar, BulkPicker, type PickKind } from './Bulk';
 import { CommandBar, commands } from './CommandBar';
 import { CreateIssue, type IssuePreset } from './CreateIssue';
 import { InboxSheet } from './Inbox';
+import { ImportLinear } from './ImportLinear';
 import { IssuePanel } from './IssuePanel';
 import { ListView } from './ListView';
 import { TodoView } from './TodoView';
@@ -99,18 +100,37 @@ function target(path: string, search: URLSearchParams, boards: DocketBoards): { 
 
 export function Docket() {
   const path = useParams()['*'] ?? '';
-  const [search] = useSearchParams();
+  const [search, setSearch] = useSearchParams();
+  const navigate = useNavigate();
   const boards = useDocketBoards();
   // the bar names the board, as its large title does
   const shown = boards.data?.boards.find((b) => b.key === target(path, search, boards.data).board);
   return (
-    <Screen title={shown?.name ?? 'Docket'} query={boards}>
-      {(all) => {
-        const { board, issue } = target(path, search, all);
-        if (!board) return <NoBoards all={all} />;
-        return <BoardPage key={board} boardKey={board} issue={issue} all={all} inbox={search.get('inbox') === '1'} />;
-      }}
-    </Screen>
+    <>
+      <Screen title={shown?.name ?? 'Docket'} query={boards}>
+        {(all) => {
+          const { board, issue } = target(path, search, all);
+          if (!board) return <NoBoards all={all} />;
+          return <BoardPage key={board} boardKey={board} issue={issue} all={all} inbox={search.get('inbox') === '1'} />;
+        }}
+      </Screen>
+      {/* here, not on a board's page: the page under it turns into the new board while the import runs */}
+      {search.get('import') === 'linear' && (
+        <ImportLinear
+          onClose={(board) => {
+            if (board) void navigate(`/docket/${board}`);
+            else
+              setSearch(
+                (s) => {
+                  s.delete('import');
+                  return s;
+                },
+                { replace: true },
+              );
+          }}
+        />
+      )}
+    </>
   );
 }
 

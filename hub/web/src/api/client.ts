@@ -106,5 +106,19 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
+  // a Linear key not kept yet goes in a POST body only, never in an address
+  docketLinearTeams: (key: string) =>
+    request<{ teams: T.DocketLinearTeam[] }>('/api/docket/linear-teams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key }),
+    }),
+  docketLinearImport: (body: { key: string; team: string; kind: T.DocketBoardKind; name: string }) =>
+    request<T.DocketImported>('/api/docket/linear-import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  docketImportJob: (job: string) => get<{ job: T.JobView }>(`/api/docket/linear-import?${q({ job })}`),
   agentCompanions: (agent: string) => get<T.AgentCompanions>(`/api/agents/${agent}/companions`),
 };

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useFeedback } from '../lib/feedback';
 import { api, postFor } from './client';
 import type * as T from './types';
@@ -29,6 +29,24 @@ export const useDocketIssue = (ref: string | null) =>
     refetchInterval: 5000,
     retry: false,
   });
+
+const ENDED = ['completed', 'failed', 'cancelled'];
+
+/** A board's import from Linear (its job, the importer's own), read each second until it ends; done, Docket's boards
+ * and issues are read again. */
+export function useDocketImport(job: string) {
+  const qc = useQueryClient();
+  const query = useQuery({
+    queryKey: ['docket', 'import', job],
+    queryFn: () => api.docketImportJob(job),
+    refetchInterval: (q) => (ENDED.includes(q.state.data?.job.state ?? '') ? false : 1000),
+  });
+  const done = query.data?.job.state === 'completed';
+  useEffect(() => {
+    if (done) void qc.invalidateQueries({ queryKey: ['docket'] });
+  }, [done, qc]);
+  return query;
+}
 
 /** The viewer's Docket inbox: mentions, replies, assignments, asks and invitations. */
 export const useDocketInbox = (on = true) =>

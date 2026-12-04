@@ -726,3 +726,128 @@ test('To do on a desktop: one readable column, its Agent button hands an issue o
   await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Draft the release notes');
   expect(errors).toEqual([]);
 });
+
+// The throwaway Docket's import job, moved as the real one would go (apps/docket/test/instance.ts).
+async function importGoes(page: Page, state: string, more: Record<string, unknown> = {}) {
+  const base = test.info().project.use.baseURL ?? '';
+  expect((await page.request.post(`${docketOf(base)}/test/import`, { data: { state, ...more } })).ok()).toBe(true);
+}
+
+// A Linear team onto a new board from the empty Docket: the key (refused, then taken), the team, the board, the
+// import's progress, and the board it lands on.
+async function importWalk(page: Page, width: number, phone: boolean) {
+  const name = test.info().project.name;
+  const shot = async (what: string) => {
+    if (shots) await page.screenshot({ path: `${shots}/${name}_import-${width}_${what}.png` });
+  };
+  const errors = await fresh(page, true);
+  await page.setViewportSize({ width, height: phone ? 844 : 1000 });
+  await page.goto('/docket');
+  await expect(page.getByRole('region', { name: 'No boards yet' })).toBeVisible();
+  const start = page.getByRole('button', { name: 'Import from Linear' });
+  await expect(start).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await shot('0-empty');
+
+  if (phone) {
+    // by way of the new board dialog, as when boards already exist
+    await page.getByRole('button', { name: 'New team board' }).click();
+    const made = page.getByRole('dialog', { name: 'New board' });
+    await expect(made.getByRole('button', { name: 'Import from Linear instead' })).toBeInViewport();
+    await settledSheet(page);
+    await shot('0-new-board');
+    await made.getByRole('button', { name: 'Import from Linear instead' }).click();
+  } else await start.click();
+  const form = page.getByRole('dialog', { name: 'Import from Linear' });
+  const key = form.getByRole('textbox', { name: 'Linear API key' });
+  await expect(key).toBeVisible();
+  await expect(form.getByRole('link', { name: /Make a key in Linear’s settings/ })).toHaveAttribute(
+    'href',
+    'https://linear.app/settings/account/security',
+  );
+  await settledSheet(page);
+  await shot('1-key');
+  if (phone) {
+    const height = 844;
+    await key.focus();
+    await keyboardUp(page, height - KEYBOARD);
+    const go = form.getByRole('button', { name: 'Continue' });
+    // the step's button rides the keyboard
+    await expect.poll(async () => bottomOf(go)).toBeLessThanOrEqual(height - KEYBOARD + 0.5);
+    expect(await key.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+    await shot('1-key-keyboard');
+    await keyboardUp(page, height);
+  }
+  await key.fill('lin_api_wrong');
+  await form.getByRole('button', { name: 'Continue' }).click();
+  await expect(form.getByText(/Linear did not accept that key\./)).toBeVisible();
+  await shot('1-key-bad');
+  await key.fill('lin_api_down');
+  await form.getByRole('button', { name: 'Continue' }).click();
+  await expect(form.getByText(/Linear is not answering right now\./)).toBeVisible();
+  await shot('1-key-down');
+
+  await key.fill('lin_api_test_0123456789');
+  await form.getByRole('button', { name: 'Continue' }).click();
+  await expect(form.getByRole('radio', { name: /Product/ })).toBeChecked();
+  await expect(form.getByText('PROD · 340 issues')).toBeVisible();
+  await shot('2-team');
+  await form.getByRole('button', { name: 'Continue' }).click();
+  await expect(form.getByRole('textbox', { name: 'Board name' })).toHaveValue('Product');
+  await shot('3-board');
+
+  await form.getByRole('button', { name: 'Import 340 issues' }).click();
+  await expect(form.getByText('Starting the import…')).toBeVisible();
+  await importGoes(page, 'active', { done: 120, total: 340 });
+  await expect(form.getByText('Importing 120 of 340 issues')).toBeVisible();
+  await shot('4-progress');
+  await importGoes(page, 'retrying', {
+    done: 120,
+    total: 340,
+    reason: 'Linear is not answering right now. Try again in a few minutes.',
+  });
+  await expect(form.getByText('Trying again shortly')).toBeVisible();
+  await shot('4-retrying');
+  await importGoes(page, 'completed', { done: 340, total: 340 });
+  await expect(page).toHaveURL(/\/docket\/PROD$/);
+  await expect(form).toHaveCount(0);
+  await expect(page.getByText('Imported 340 issues.').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Product/ }).first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await shot('5-board');
+  expect(errors).toEqual([]);
+}
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: a Linear team imported onto a new board, from the empty Docket @phone`, async ({ page }) => {
+    await importWalk(page, width, true);
+  });
+
+test('a desktop: a Linear team imported onto a new board, from the empty Docket', async ({ page }) => {
+  await importWalk(page, 1440, false);
+});
+
+test('Import from Linear wherever boards are made: the boards menu and the new board dialog', async ({ page }, info) => {
+  const errors = await fresh(page);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await open(page, 'list');
+  await page
+    .getByRole('button', { name: /^Engineering/ })
+    .first()
+    .click();
+  await expect(page.getByRole('menuitemradio', { name: /Import from Linear/ })).toBeVisible();
+  const settled = (l: Locator) => l.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  await settled(page.getByRole('menu'));
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_import-1440_menu.png` });
+  await page.getByRole('menuitemradio', { name: /New team board/ }).click();
+  const made = page.getByRole('dialog', { name: 'New board' });
+  await expect(made.getByRole('button', { name: 'Import from Linear instead' })).toBeVisible();
+  await settled(made);
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_import-1440_new-board.png` });
+  await made.getByRole('button', { name: 'Import from Linear instead' }).click();
+  await expect(page.getByRole('dialog', { name: 'Import from Linear' })).toBeVisible();
+  await expect(page).toHaveURL(/\/docket\/ENG\?import=linear$/);
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(/\/docket\/ENG$/);
+  expect(errors).toEqual([]);
+});

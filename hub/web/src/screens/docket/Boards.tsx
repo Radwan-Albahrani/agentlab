@@ -23,6 +23,9 @@ const styles = stylex.create({
 
 type Kind = 'team' | 'private';
 
+// the import's sheet, over whatever page is open (Docket's screen shows it)
+export const IMPORT_LINEAR = { search: '?import=linear' };
+
 /** The page's title: the board's name, and the switch to the viewer's other boards (team ones, then private ones)
  * or to a new board. */
 export function BoardTitle({
@@ -51,12 +54,14 @@ export function BoardTitle({
           ? [
               { value: '+team', label: 'New team board…', icon: 'plus' },
               { value: '+private', label: 'New private board…', icon: 'plus' },
+              { value: '+linear', label: 'Import from Linear…', icon: 'link' },
             ]
           : []),
       ]}
       value={current?.board.key ?? ''}
       onChange={(v) => {
         if (v === '+team' || v === '+private') onNew?.(v === '+team' ? 'team' : 'private');
+        else if (v === '+linear') void navigate(IMPORT_LINEAR);
         else void navigate(`/docket/${v}`);
       }}
     />
@@ -144,6 +149,18 @@ function NewBoardForm({ start, onClose }: { start: Kind; onClose: () => void }) 
             {shownKey ? `Its issues are ${shownKey}-1, ${shownKey}-2…` : 'Its issues are numbered by its key.'}
           </p>
         )}
+        <div>
+          <Button
+            label="Import from Linear instead"
+            icon="link"
+            variant="quiet"
+            small
+            onClick={() => {
+              onClose();
+              void navigate(IMPORT_LINEAR);
+            }}
+          />
+        </div>
         <DialogActions>
           <Button label="Cancel" variant="quiet" onClick={onClose} />
           <Button
@@ -179,8 +196,9 @@ export function OtherBoards({ others }: { others: DocketBoards['others'] }) {
   );
 }
 
-/** No board yet: what a board is, and the two ways to start one. */
+/** No board yet: what a board is, and the ways to start one: a team's, a private one, or one from Linear. */
 export function NoBoards({ all }: { all: DocketBoards }) {
+  const navigate = useNavigate();
   const [making, setMaking] = useState<Kind | null>(null);
   return (
     <>
@@ -189,7 +207,7 @@ export function NoBoards({ all }: { all: DocketBoards }) {
         <EmptyCard
           icon="board"
           title="No boards yet"
-          text="A team board is shared with the people you add; a private one is only yours. Agents work issues on either."
+          text="A team board is shared with the people you add; a private one is only yours. Agents work issues on either, and either can bring a team over from Linear."
           action={
             <>
               <Button
@@ -207,6 +225,14 @@ export function NoBoards({ all }: { all: DocketBoards }) {
                 small
                 onClick={() => {
                   setMaking('private');
+                }}
+              />
+              <Button
+                label="Import from Linear"
+                icon="link"
+                small
+                onClick={() => {
+                  void navigate(IMPORT_LINEAR);
                 }}
               />
             </>

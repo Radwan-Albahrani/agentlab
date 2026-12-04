@@ -1382,6 +1382,21 @@ export interface DocketTools {
   companions: DocketCompanion[];
 }
 
+/** A Linear team a key sees, with its issues (archived ones aside). */
+export interface DocketLinearTeam {
+  id: string;
+  key: string;
+  name: string;
+  issues: number;
+}
+
+/** A board made from a Linear team: its key, and the job of its first pull. */
+export interface DocketImported {
+  message: string;
+  board: string;
+  job: string;
+}
+
 /** What every Docket change answers: a word to toast, and the issue it changed. */
 export interface DocketReply {
   message: string;
