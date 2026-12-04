@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import * as asks from '../src/asks.ts';
 import * as chat from '../src/chat/index.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';
-import { SlackTransport } from '../src/chat/slack.ts';
+import { SlackTransport, resendWhenReady, type SocketSender } from '../src/chat/slack.ts';
 import { TelegramTransport } from '../src/chat/telegram.ts';
 import type { Transport } from '../src/chat/transport.ts';
 import { WhatsappTransport } from '../src/chat/whatsapp.ts';
@@ -57,6 +57,61 @@ function sharedModules(): string[] {
     .filter((n) => n.endsWith('.ts') && !SLACK_ONLY.has(n) && !/(^|\/)(telegram|whatsapp)/.test(n))
     .sort();
 }
+
+// Socket Mode's client as far as a send sees it: down until `reconnect`, then sending on the new connection.
+function socket(): { client: SocketSender; sent: string[]; reconnect: () => void } {
+  let up = false;
+  const sent: string[] = [];
+  const waiting = new Set<() => void>();
+  const client: SocketSender = {
+    websocket: { isActive: () => up },
+    send: (id) => {
+      if (!up) {
+        const e = Object.assign(new Error('no active connection'), {
+          code: 'slack_socket_mode_send_while_not_ready_error',
+        });
+        return Promise.reject(e);
+      }
+      sent.push(id);
+      return Promise.resolve();
+    },
+    once: (_event, fn) => waiting.add(fn),
+    off: (_event, fn) => waiting.delete(fn),
+  };
+  const reconnect = (): void => {
+    up = true;
+    for (const fn of waiting) fn();
+    waiting.clear();
+  };
+  return { client, sent, reconnect };
+}
+
+test('an ack sent while the Slack socket reconnects goes out on the new connection, not lost', async () => {
+  const { client, sent, reconnect } = socket();
+  resendWhenReady(client, 5_000);
+  const ack = client.send('envelope-1', {});
+  await Bun.sleep(20);
+  expect(sent).toEqual([]); // waiting, not failed
+  reconnect();
+  await ack;
+  expect(sent).toEqual(['envelope-1']);
+  expect(await client.send('envelope-2', {}).then(() => 'sent')).toBe('sent');
+});
+
+test('an ack still fails when the socket stays down, and other errors pass through', async () => {
+  const { client } = socket();
+  resendWhenReady(client, 30);
+  const why = (p: Promise<void>): Promise<string> =>
+    p.then(
+      () => '',
+      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    );
+  expect(await why(client.send('envelope-1', {}))).toContain('was not back within');
+  const broken = socket().client;
+  broken.send = () => Promise.reject(new Error('socket error'));
+  resendWhenReady(broken, 30);
+  expect(await why(broken.send('envelope-2', {}))).toBe('socket error');
+});
 
 test('shared modules never touch Slack itself', () => {
   const shared = sharedModules();

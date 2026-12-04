@@ -23,6 +23,7 @@ import * as publish from './publish.ts';
 import * as requests from './requests.ts';
 import * as reviews from './reviews.ts';
 import { save, state } from './state.ts';
+import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
 import { wire } from './wiring.ts';
 
@@ -62,11 +63,22 @@ export class Pass {
 export async function pollOnce(): Promise<Pass> {
   const p = new Pass();
   const now = Date.now() / 1000;
-  for (const [k, task] of Object.entries(state.tasks)) {
-    if (!tasks.followed(task, now)) continue;
-    let took = await p.step('tasks', () => outbox.tick(task), `outbox ${task.thread}`);
-    took += await p.step('tasks', () => tasks.tick(task), `tick ${task.thread}`);
-    p.task(k, took);
+  const followed = Object.entries(state.tasks).filter(([, task]) => tasks.followed(task, now));
+  // the running chats' reads, all at once on the T3 reader thread: a slow disk never stalls the event loop
+  const chats = followed
+    .map(([, task]) => task)
+    .filter((task) => task.thread && machine.running(task))
+    .map((task): [string, string] => [task.thread, task.seen]);
+  await p.step('read', () => t3.prefetch(chats));
+  try {
+    for (const [k, task] of followed) {
+      let took = await p.step('tasks', () => outbox.tick(task), `outbox ${task.thread}`);
+      took += await p.step('tasks', () => tasks.tick(task), `tick ${task.thread}`);
+      p.task(k, took);
+      await new Promise((resolve) => setImmediate(resolve)); // Slack's socket and the chat apps' events get their turn
+    }
+  } finally {
+    t3.forgetBatch();
   }
   await p.step('reviews', () => reviews.tick());
   await p.step('evidence', () => reviews.pruneTick());

@@ -6,8 +6,10 @@ import * as machine from '../src/machine.ts';
 import * as main from '../src/main.ts';
 import * as reviews from '../src/reviews.ts';
 import type { Task } from '../src/shapes.ts';
-import { newTask } from '../src/state.ts';
+import { newTask, state } from '../src/state.ts';
+import * as t3reads from '../src/t3reads.ts';
 import * as tasks from '../src/tasks.ts';
+import { noT3Rows, t3Rows } from './helpers-tasks.ts';
 
 beforeEach(fresh);
 afterEach(() => {
@@ -15,6 +17,7 @@ afterEach(() => {
 });
 
 const DAY = 86400;
+const LOOP_BUDGET_MS = 250; // the longest the event loop may wait during a pass (Slack's pong timeout is 15 s)
 
 function aTask(ts: string, start: number, ended = 0, running = false): Task {
   const t = newTask('C9', ts, `T${ts}`, 'Check', 'x', ts, null, ROUTE, { party: machine.partyOf() });
@@ -39,6 +42,44 @@ test('old finished tasks are left out of each pass', async () => {
   const p = await main.pollOnce();
   expect(ticked).toEqual(['2.1', '3.1', '4.1']);
   expect(p.tasks).toBe(3);
+});
+
+test('a pass over many running tasks reads T3 off the event loop and never blocks it long', async () => {
+  const db = t3Rows();
+  try {
+    const now = Date.now() / 1000;
+    for (let i = 1; i <= 300; i++) {
+      const t = aTask(`${i}.1`, now, 0, true);
+      db.run('insert into orchestration_v2_projection_threads (thread_id, title, payload_json) values (?, ?, ?)', [
+        t.thread,
+        t.title,
+        '{}',
+      ]);
+      db.run('insert into orchestration_v2_projection_runs values (?, ?, ?, ?, ?)', [
+        `r${i}`,
+        t.thread,
+        'running',
+        stamp(),
+        null,
+      ]);
+    }
+    const onLoop = spyOn(t3reads, 'snapshotIn');
+    let worst = 0;
+    let last = performance.now();
+    const beat = setInterval(() => {
+      worst = Math.max(worst, performance.now() - last);
+      last = performance.now();
+    }, 5);
+    const p = await main.pollOnce();
+    clearInterval(beat);
+    expect(p.tasks).toBe(300);
+    expect(onLoop).not.toHaveBeenCalled(); // every chat was read on the T3 reader thread
+    expect(Object.values(state.tasks).every((t) => t.line)).toBe(true); // ...and each tick saw it running
+    expect(worst).toBeLessThan(LOOP_BUDGET_MS);
+  } finally {
+    db.close();
+    noT3Rows();
+  }
 });
 
 test('a slow pass says which step took its time', async () => {
