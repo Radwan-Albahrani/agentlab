@@ -999,6 +999,7 @@ export function resumeIfRunning(task: Task): boolean {
 export async function tick(task: Task): Promise<void> {
   if (!task.thread) return; // its chat is still starting (a turn job)
   if (!machine.running(task) && !resumeIfRunning(task)) return;
+  if (machine.inT3(task) && !isReview(task)) await tellInT3(task);
   const s = t3.snapshot(task.thread, task.seen);
   const at = now();
   await takenToT3(task, s);
@@ -1048,6 +1049,14 @@ async function takenToT3(task: Task, s: t3.Snapshot): Promise<void> {
   machine.retakeTurn(task, 't3', 't3');
   await closeLine(task, 'continued in T3');
   log.info('the owner took the turn over in T3', task.thread);
+  await tellInT3(task);
+}
+
+// Once per task, when the owner first writes to it in T3: the agent decides whether what it ends with still belongs
+// in the chat, knowing its answers no longer go there by themselves.
+async function tellInT3(task: Task): Promise<void> {
+  if (task.told_t3 || !task.outbox || isReview(task)) return;
+  if ((await t3.send(task.thread, prompts.takenToT3(prompts.outbox(task.outbox)))).ok) task.told_t3 = true;
 }
 
 export const ESCALATE_GRACE = 90; // seconds an escalated chat's next run gets to start before its turn ends as it stands

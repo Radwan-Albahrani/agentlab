@@ -479,14 +479,22 @@ function midTurn(typed: string | null, status: string | null = null, answer: str
   else snap('', null, { running: true, typed });
 }
 
-test('a message typed in T3 mid-turn takes the turn there and nothing reaches Slack', async () => {
+test('a message typed in T3 mid-turn takes the turn there and nothing reaches Slack unless the agent sends it', async () => {
   t3Quiet();
+  const told: [string, string][] = [];
+  spyOn(t3, 'send').mockImplementation((tid, msg) => {
+    told.push([tid, msg]);
+    return Promise.resolve({ ok: true });
+  });
   const t = aTask();
   midTurn('Why the PR title change');
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
   expect(machine.inT3(t)).toBe(true);
   expect(t.line).toBeNull();
+  // the agent is told its answer stays in T3, and how to still send it to the chat
+  expect(told.map(([tid]) => tid)).toEqual(['T1']);
+  expect(told[0]?.[1]).toContain('send.json with "to": "thread"');
   const before = bot.messages.length;
   midTurn('Why the PR title change', 'completed', "I didn't rename #6832.");
   await tasks.tick(t);

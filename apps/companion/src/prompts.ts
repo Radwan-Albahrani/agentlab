@@ -133,6 +133,16 @@ export function escalated(why: string): string {
   );
 }
 
+// After the owner writes into a chat-started turn from T3: the agent's last words stay in T3 now, so it is told.
+export function takenToT3(box: string): string {
+  return (
+    `(${NAME}) Your owner wrote to you here in T3, so your final message now stays in T3 and is not posted to the chat` +
+    ' this request came from. Do what they asked. If what you end up with is still meant for that chat (the request' +
+    ` came from there), send it yourself: ${box}/send.json with "to": "thread", as the Sending rules above say. If it` +
+    ' is only for your owner, just answer here.'
+  );
+}
+
 // A colleague's task: two audiences, each told on purpose.
 export function colleagueRules(
   box: string,
