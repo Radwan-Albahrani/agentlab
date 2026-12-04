@@ -109,9 +109,15 @@ async function poll(): Promise<never> {
 // The periodic work that isn't the pass: each a scheduler on the poll queue, so it runs while the companion is up and
 // a run it missed while down runs once when it is back.
 export const SCHEDULES = {
-  pulls: { every: reviews.PULLS_EVERY, run: () => reviews.refreshPulls() }, // the hub's PR list never waits on GitHub
-  mirrors: { every: mirror.SWEEP_EVERY, run: () => mirror.sweep() }, // any change the chat apps' events missed
-  handovers: { every: 15, run: () => handovers.tick() }, // the agent's Docket cards' PRs to review
+  // the hub's PR list never waits on GitHub
+  pulls: { every: reviews.PULLS_EVERY, run: () => reviews.refreshPulls(), title: 'Refresh the PR list from GitHub' },
+  mirrors: {
+    every: mirror.SWEEP_EVERY,
+    run: () => mirror.sweep(),
+    title: "Catch chat changes the apps' events missed",
+  },
+  // a hand-over is rare and the agent waits minutes for it to be picked up: once a minute is soon enough
+  handovers: { every: 60, run: () => handovers.tick(), title: 'Pick up PRs Docket cards hand over' },
 } as const;
 type Schedule = keyof typeof SCHEDULES;
 
@@ -119,7 +125,7 @@ export const scheduled = defineJob({
   queue: jobs.QUEUES.poll,
   name: 'scheduled',
   schema: z.object({ step: z.enum(Object.keys(SCHEDULES) as [Schedule, ...Schedule[]]) }),
-  title: (d) => `Scheduled: ${d.step}`,
+  title: (d) => SCHEDULES[d.step].title,
   options: { attempts: 1, removeOnComplete: { count: 20 }, removeOnFail: { count: 50 } }, // the next run is the retry
 });
 jobs.register(handle(scheduled, async ({ step }) => SCHEDULES[step].run()));
@@ -127,7 +133,11 @@ jobs.register(handle(scheduled, async ({ step }) => SCHEDULES[step].run()));
 async function schedule(): Promise<void> {
   const q = jobs.queue(jobs.QUEUES.poll);
   for (const [step, s] of Object.entries(SCHEDULES)) {
-    await q.upsertJobScheduler(`every-${step}`, { every: s.every * 1000 }, { name: scheduled.name, data: { step } });
+    await q.upsertJobScheduler(
+      `every-${step}`,
+      { every: s.every * 1000 },
+      { name: scheduled.name, data: { step }, opts: scheduled.options },
+    );
   }
 }
 

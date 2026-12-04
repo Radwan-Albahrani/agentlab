@@ -14,6 +14,7 @@ import {
   connection,
   defineJob,
   delayUntil,
+  describeJob,
   handle,
   idle,
   queueOf,
@@ -74,6 +75,26 @@ describe('pure parts', () => {
   test('outside a worker, idle waits and delayUntil returns', async () => {
     await idle(1);
     await delayUntil(Date.now() + 60_000, 'later');
+  });
+
+  test("a job's title and link come from its definition; data that does not fit says only its name", () => {
+    const review = defineJob({
+      queue: 'q',
+      name: 'review',
+      schema: z.object({ pr: z.string(), thread: z.string() }),
+      title: (d) => `Review ${d.pr}`,
+      link: (d) => (d.thread ? { label: 'T3 chat', thread: d.thread } : undefined),
+    });
+    const plain = defineJob({ queue: 'q', name: 'plain', schema: z.object({}), title: () => 'Plain' });
+    expect(describeJob([review], { name: 'review', data: { pr: 'a/b#1', thread: 't1' } })).toEqual({
+      title: 'Review a/b#1',
+      link: { label: 'T3 chat', thread: 't1' },
+    });
+    expect(describeJob([review], { name: 'review', data: { pr: 'a/b#1', thread: '' } })).toEqual({
+      title: 'Review a/b#1',
+    });
+    expect(describeJob([review, plain], { name: 'plain', data: {} })).toEqual({ title: 'Plain' });
+    expect(describeJob([review], { name: 'review', data: { pr: 1 } })).toEqual({ title: 'review' });
   });
 
   test('no socket, no connection', () => {

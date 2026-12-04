@@ -48,7 +48,7 @@ import {
   type ThreadMessage,
   type TurnBy,
 } from './shapes.ts';
-import { key, keyOf, newTask, reviewOf, save, state } from './state.ts';
+import { key, keyOf, newTask, reviewOf, save, state, taskChat, taskName } from './state.ts';
 import * as t3 from './t3.ts';
 import { firstSentence, mins, noEmoji, str } from './text.ts';
 import { say } from './when.ts';
@@ -153,7 +153,13 @@ export const turnJob = defineJob({
   queue: jobs.QUEUES.turns,
   name: 'turn',
   schema: TurnData,
-  title: (d) => (d.kind === 'start' ? `Start: ${d.title}` : `Message for ${d.task}`),
+  title: (d) =>
+    d.kind === 'start'
+      ? d.title.trim()
+        ? `Start the chat “${d.title.trim()}”`
+        : 'Start a chat'
+      : `Pass a message on to ${taskName(d.task)}`,
+  link: (d) => (d.kind === 'start' && d.thread ? { label: 'T3 chat', thread: d.thread } : taskChat(d.task)),
 });
 
 // A job id holds no ':' (a task key does).
@@ -1233,7 +1239,8 @@ export const waitingJob = defineJob({
   queue: jobs.QUEUES.turns,
   name: 'waiting',
   schema: z.object({ task: z.string(), waiting: Queued }),
-  title: (d) => `Waiting message for ${d.task}`,
+  title: (d) => `Pass a held message on to ${taskName(d.task)}`,
+  link: (d) => taskChat(d.task),
   options: { attempts: 20, backoff: { type: 'exponential', delay: 30_000 } },
 });
 

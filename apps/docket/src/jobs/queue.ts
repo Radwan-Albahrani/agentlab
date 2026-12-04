@@ -111,7 +111,11 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
         await queue.removeJobScheduler(id);
         return;
       }
-      await queue.upsertJobScheduler(id, { every: 30_000 }, { name: linearSync.name, data: { board } });
+      await queue.upsertJobScheduler(
+        id,
+        { every: 30_000 },
+        { name: linearSync.name, data: { board }, opts: linearSync.options },
+      );
     },
     ofIssue: async (issue) => {
       const out: JobView[] = [];

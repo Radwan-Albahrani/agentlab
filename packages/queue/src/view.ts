@@ -1,5 +1,5 @@
 // A job as UIs see it (contracts' JobView), read live from the queue: cards never keep a copy of a job's state.
-import type { JobState, JobView } from '@agentlab/contracts/jobs';
+import type { JobLink, JobState, JobView } from '@agentlab/contracts/jobs';
 import type { Job, JobType, Queue } from 'bullmq';
 import { auditOf, cancelledJob, cancelledJobs, pausedJob, pausedJobs, type Cancelled, type Paused } from './control.ts';
 import { reasonText } from './stalled.ts';
@@ -37,13 +37,26 @@ export interface Marks {
   paused?: Paused | undefined;
 }
 
+// What a job is, in words, and the link to what it is for (its definition's: jobs.ts describe).
+export interface Named {
+  title: string;
+  link?: JobLink;
+}
+
+// A schedule's own run (its scheduler added it), not a job anyone queued.
+export function scheduleOf(job: Job): string | undefined {
+  return job.repeatJobKey ?? undefined;
+}
+
 export async function viewOf(
   queue: Queue,
   read: Job,
-  title: string,
+  named: string | Named,
   marks?: Marks,
   withAudit = false,
 ): Promise<JobView> {
+  const { title, link } = typeof named === 'string' ? { title: named, link: undefined } : named;
+  const schedule = scheduleOf(read);
   const id = read.id ?? '';
   const bull = await read.getState();
   // it ended after its fields were read: read them again, so its state and its reason agree
@@ -69,6 +82,8 @@ export async function viewOf(
     id,
     name: job.name,
     title,
+    ...(link ? { link } : {}),
+    ...(schedule ? { schedule } : {}),
     state,
     attempt: job.attemptsMade,
     attempts: job.opts.attempts ?? 1,
@@ -110,8 +125,16 @@ const BULL: Record<JobState, JobType[]> = {
 };
 const ALL: JobType[] = ['waiting', 'prioritized', 'waiting-children', 'delayed', 'active', 'failed', 'completed'];
 
-// A queue's jobs as UIs see them (only those in `state`), cancelled ones that have gone included.
-export async function listJobs(queue: Queue, titleOf: (job: Job) => string, state?: JobState): Promise<JobView[]> {
+// A schedule's run that only says it will run, or that it ran fine: its schedule shows that (next, last run).
+const SCHEDULE_SAYS: readonly JobState[] = ['waiting', 'delayed', 'completed'];
+
+// A queue's jobs as UIs see them (only those in `state`), cancelled ones that have gone included; a schedule's runs
+// only while they run or once they failed.
+export async function listJobs(
+  queue: Queue,
+  describe: (job: Job) => string | Named,
+  state?: JobState,
+): Promise<JobView[]> {
   const [cancelled, paused] = await Promise.all([cancelledJobs(queue), pausedJobs(queue)]);
   const out: JobView[] = [];
   const seen = new Set<string>();
@@ -119,7 +142,9 @@ export async function listJobs(queue: Queue, titleOf: (job: Job) => string, stat
     const id = job.id ?? '';
     if (seen.has(id)) continue; // a job that moved between lists while they were read
     seen.add(id);
-    out.push(await viewOf(queue, job, titleOf(job), { cancelled: cancelled.get(id), paused: paused.get(id) }));
+    const view = await viewOf(queue, job, describe(job), { cancelled: cancelled.get(id), paused: paused.get(id) });
+    if (view.schedule && SCHEDULE_SAYS.includes(view.state)) continue;
+    out.push(view);
   }
   if (!state || state === 'cancelled') {
     for (const [id, c] of cancelled) if (!seen.has(id)) out.push(cancelledView(queue, id, c));
@@ -131,7 +156,7 @@ export async function listJobs(queue: Queue, titleOf: (job: Job) => string, stat
 export async function oneJob(
   queue: Queue,
   id: string,
-  titleOf: (job: Job) => string,
+  describe: (job: Job) => string | Named,
 ): Promise<{ job: JobView; log: string[] } | undefined> {
   const job = await queue.getJob(id);
   if (!job) {
@@ -139,5 +164,5 @@ export async function oneJob(
     return c ? { job: { ...cancelledView(queue, id, c), audit: await auditOf(queue, id) }, log: [] } : undefined;
   }
   const { logs } = await queue.getJobLogs(id, -100, -1);
-  return { job: await viewOf(queue, job, titleOf(job), undefined, true), log: logs };
+  return { job: await viewOf(queue, job, describe(job), undefined, true), log: logs };
 }

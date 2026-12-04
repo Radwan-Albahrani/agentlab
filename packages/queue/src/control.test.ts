@@ -16,6 +16,7 @@ import {
   defineJob,
   handle,
   idle,
+  jobsApi,
   listJobs,
   onStopRunning,
   pauseJob,
@@ -253,6 +254,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
         queue: queue.name,
         name: 'nightly',
         job: 'work',
+        last: null,
         pattern: '0 3 * * *',
         every: null,
         tz: 'UTC',
@@ -270,6 +272,46 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
       'Ran the nightly schedule now',
       'Resumed the nightly schedule',
     ]);
+  });
+
+  test("a schedule's runs are listed only while they run or once they failed; its last run shows on the schedule", async () => {
+    const { name, queue, work } = fresh();
+    const api = jobsApi([queue], [work]);
+    await queue.upsertJobScheduler('daily', { pattern: '0 3 * * *', tz: 'UTC' }, { name: work.name, data: { n: 1 } });
+    // its next run is the schedule's, not a delayed job, nor counted as one
+    expect((await api.list({})).jobs).toEqual([]);
+    let [shown] = (await api.queues({})).queues;
+    expect(shown?.counts['delayed']).toBe(0);
+    expect((await api.queues({})).schedules).toMatchObject([{ name: 'daily', title: 'Work 1', last: null }]);
+
+    const go = { fail: false };
+    open.push(
+      workerOf(
+        name,
+        [
+          handle(work, async () => {
+            await Bun.sleep(1);
+            if (go.fail) throw new Error('GitHub said no');
+          }),
+        ],
+        connection(socket),
+      ),
+    );
+    await queue.upsertJobScheduler('often', { every: 300 }, { name: work.name, data: { n: 2 }, opts: { attempts: 1 } });
+    const lastOf = async () => (await api.queues({})).schedules.find((s) => s.name === 'often')?.last;
+    expect(await until(lastOf, (l) => l?.ok === true)).toMatchObject({ ok: true, reason: null });
+    // a run that went fine is its last run, not a job done
+    expect((await api.list({})).jobs.filter((j) => j.state === 'completed')).toEqual([]);
+    go.fail = true;
+    expect(await until(lastOf, (l) => l?.ok === false)).toMatchObject({ ok: false, reason: 'GitHub said no' });
+    const failed = await until(
+      async () => (await api.list({ state: 'failed' })).jobs,
+      (j) => j.length > 0,
+    );
+    expect(failed[0]).toMatchObject({ title: 'Work 2', schedule: 'often', state: 'failed' });
+    [shown] = (await api.queues({})).queues;
+    expect(shown?.counts['completed']).toBeUndefined();
+    await queue.removeJobScheduler('often');
   });
 
   test('a job out of usage waits delayed until the reset, saying why, recorded once however often it comes round', async () => {

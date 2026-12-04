@@ -16,7 +16,8 @@ export const QUEUE = 'tools';
 const log = logger('agent-worker');
 
 // Both repeat on a schedule: a failed check is tried at the next one, and the last failures say enough.
-const REPEATING = { attempts: 1, removeOnFail: { count: 100 } };
+// (a run that went fine is the schedule's last run, not a job to keep)
+const REPEATING = { attempts: 1, removeOnComplete: { count: 20 }, removeOnFail: { count: 100 } };
 
 export const toolsUpdate = defineJob({
   queue: QUEUE,

@@ -14,9 +14,21 @@ import {
   type JobsOptions,
   type WorkerOptions,
 } from 'bullmq';
+import type { JobLink } from '@agentlab/contracts/jobs';
 import { z } from 'zod';
 import { PREFIX } from './connection.ts';
-import { audit, auditOf, cancelledJob, markOf, onStopRunning, PARK_MS, SYSTEM, whichCancelled } from './control.ts';
+import {
+  audit,
+  auditOf,
+  cancelledJob,
+  markOf,
+  onStopRunning,
+  PARK_MS,
+  scheduleRan,
+  SYSTEM,
+  whichCancelled,
+} from './control.ts';
+import type { Named } from './view.ts';
 import { JOB_DEFAULTS, RELEASE_AFTER_MS, WORKER_DEFAULTS } from './defaults.ts';
 
 export interface JobDef<S extends z.ZodType = z.ZodType> {
@@ -25,6 +37,7 @@ export interface JobDef<S extends z.ZodType = z.ZodType> {
   readonly schema: S;
   readonly options: JobsOptions;
   readonly title: (data: z.output<S>) => string;
+  readonly link?: ((data: z.output<S>) => JobLink | undefined) | undefined;
 }
 
 export function defineJob<S extends z.ZodType>(def: {
@@ -32,6 +45,7 @@ export function defineJob<S extends z.ZodType>(def: {
   name: string;
   schema: S;
   title: (data: z.output<S>) => string;
+  link?: (data: z.output<S>) => JobLink | undefined; // what it is for: its chat, its PR, its card
   options?: JobsOptions;
 }): JobDef<S> {
   return { ...def, options: def.options ?? {} };
@@ -252,6 +266,10 @@ export function workerOf(
   // a cancelled job leaves the failed list: the cancel's record shows it
   worker.on('failed', (job, error) => {
     if (job && error instanceof CancelledError) job.remove().catch(() => undefined);
+    if (job?.repeatJobKey) scheduleRan(worker, job.repeatJobKey, false, error.message).catch(() => undefined);
+  });
+  worker.on('completed', (job) => {
+    if (job.repeatJobKey) scheduleRan(worker, job.repeatJobKey, true).catch(() => undefined);
   });
   // a cancel made in another process: read, never written, while jobs run here
   const poll = setInterval(() => {
@@ -283,8 +301,15 @@ export async function stopWorkers(workers: readonly Worker[]): Promise<void> {
   await Promise.all(workers.map((w) => w.close()));
 }
 
-export function titleOf(defs: readonly JobDef[], job: Job): string {
+export function titleOf(defs: readonly JobDef[], job: Pick<Job, 'name' | 'data'>): string {
+  return describeJob(defs, job).title;
+}
+
+// A job's title and, when its definition knows one, the link to what it is for.
+export function describeJob(defs: readonly JobDef[], job: Pick<Job, 'name' | 'data'>): Named {
   const def = defs.find((d) => d.name === job.name);
   const parsed = def?.schema.safeParse(job.data);
-  return def && parsed?.success ? def.title(parsed.data) : job.name;
+  if (!def || !parsed?.success) return { title: job.name };
+  const link = def.link?.(parsed.data);
+  return link ? { title: def.title(parsed.data), link } : { title: def.title(parsed.data) };
 }

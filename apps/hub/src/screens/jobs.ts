@@ -3,6 +3,7 @@
 // status of everyone else's (what kind of job, its state and times: never its title, reason or log, which can carry
 // chat content) and controls the host's. Every control goes to the stack that owns the job, in the viewer's name.
 import { CallError, type Client } from '@agentlab/contracts';
+import type { HeldUpdate } from '@agentlab/contracts/host';
 import type { JobAction, JobRef, jobs, JobView, QueueView, ScheduleView } from '@agentlab/contracts/jobs';
 import { JOB_ACTIONS } from '@agentlab/contracts/jobs';
 import { companions, displayName, ids, isHostAgent } from '../cluster.ts';
@@ -81,9 +82,9 @@ export function kindWords(name: string): string {
 
 export type HubJob = JobView & { source: string; sourceLabel: string; kind: SourceKind; agent: string; owned: boolean };
 
-// Another person's job, as an admin may see it: its kind, state and times only.
+// Another person's job, as an admin may see it: its kind, state and times only (never a link into their chats).
 export function statusOnly(j: JobView): JobView {
-  const { audit: _audit, ...rest } = j;
+  const { audit: _audit, link: _link, ...rest } = j;
   return {
     ...rest,
     title: kindWords(j.name),
@@ -93,8 +94,17 @@ export function statusOnly(j: JobView): JobView {
   };
 }
 
-function shaped(s: Source, j: JobView, owned: boolean): HubJob {
-  return { ...(owned ? j : statusOnly(j)), source: s.key, sourceLabel: s.label, kind: s.kind, agent: s.agent, owned };
+// The job's link as the viewer opens it: a T3 chat becomes a link into its agent's T3 app; none when it can't be.
+function linked(v: View, s: Source, j: JobView): JobView {
+  const { link, ...rest } = j;
+  if (!link) return rest;
+  const href = (link.thread && s.agent ? v.hub.t3.threadLink(s.agent, link.thread) : '') || link.href;
+  return href ? { ...rest, link: { label: link.label, href } } : rest;
+}
+
+function shaped(v: View, s: Source, j: JobView, owned: boolean): HubJob {
+  const seen = owned ? linked(v, s, j) : statusOnly(j);
+  return { ...seen, source: s.key, sourceLabel: s.label, kind: s.kind, agent: s.agent, owned };
 }
 
 async function hubOwned(v: View, j: JobView): Promise<boolean | null> {
@@ -122,10 +132,12 @@ export interface JobsPage {
   jobs: HubJob[];
   queues: (QueueView & { source: string; sourceLabel: string })[];
   schedules: (ScheduleView & { source: string; sourceLabel: string })[];
+  held: HeldUpdate[]; // updates the host's dependency job held back (an admin's), with their logs
 }
 
 export async function jobsPage(v: View): Promise<JobsPage> {
   const all = sources(v);
+  const held = v.ctx.viewer.admin ? v.hub.host.snapshot().then((s) => s.held) : Promise.resolve([]);
   const read = await Promise.all(
     all.map(async (s) => {
       try {
@@ -137,12 +149,12 @@ export async function jobsPage(v: View): Promise<JobsPage> {
       }
     }),
   );
-  const out: JobsPage = { sources: [], jobs: [], queues: [], schedules: [] };
+  const out: JobsPage = { sources: [], jobs: [], queues: [], schedules: [], held: await held.catch(() => []) };
   for (const { s, list, queues, reachable } of read) {
     out.sources.push({ key: s.key, label: s.label, kind: s.kind, agent: s.agent, owned: s.owned, reachable });
     for (const j of list) {
       const owned = s.kind === 'hub' ? await hubOwned(v, j) : s.owned;
-      if (owned !== null) out.jobs.push(shaped(s, j, owned));
+      if (owned !== null) out.jobs.push(shaped(v, s, j, owned));
     }
     for (const q of queues?.queues ?? []) out.queues.push({ ...q, source: s.key, sourceLabel: s.label });
     for (const sc of queues?.schedules ?? []) out.schedules.push({ ...sc, source: s.key, sourceLabel: s.label });
@@ -166,7 +178,7 @@ export async function jobDetail(
   const got = await through(s, () => s.api().get({ queue, id }));
   const owned = s.kind === 'hub' ? await hubOwned(v, got.job) : s.owned;
   if (owned === null) throw new Refusal('That is not yours to see.');
-  return { job: shaped(s, got.job, owned), log: owned ? got.log : [] };
+  return { job: shaped(v, s, got.job, owned), log: owned ? got.log : [] };
 }
 
 const DONE: Record<JobAction, string> = {

@@ -72,7 +72,7 @@ describe('Jobs', () => {
     expect(screen.getByRole('region', { name: 'Running · 1' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Delayed · 1' })).toBeTruthy();
     expect(screen.getByText(/^Waiting for the usage limit · until/)).toBeTruthy();
-    expect(screen.getByText('T3 said no')).toBeTruthy();
+    expect(screen.getByText(/^T3 said no · queued /)).toBeTruthy();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }));
     expect(mocks.posted[0]?.[0]).toBe('/api/jobs/act');
     expect(mocks.posted[0]?.[1]).toEqual({ source: 'agent:sara', queue: 'agent', id: 'a', action: 'cancel' });
@@ -109,6 +109,71 @@ describe('Jobs', () => {
     expect(screen.getByText(/status only/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+  });
+
+  it('says when each job was queued and links what it is for', () => {
+    const queued = Date.now() - 22 * 60_000;
+    mocks.page = page([
+      job('a', 'delayed', {
+        createdAt: queued,
+        nextTryAt: Date.now() + 3_600_000,
+        link: { label: 'T3 chat', href: 't3code://threads/env/t1' },
+      }),
+      job('b', 'waiting', { link: { label: 'ENG-12', href: '/docket/ENG-12' } }),
+    ]);
+    show();
+    expect(screen.getByText(/^Set to start later · queued .+ · starts /)).toBeTruthy();
+    expect(screen.queryByText(/just now/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'T3 chat' }).getAttribute('href')).toBe('t3code://threads/env/t1');
+    expect(screen.getByRole('link', { name: 'ENG-12' }).getAttribute('href')).toBe('/docket/ENG-12');
+  });
+
+  it('names each schedule in words with how its last run went', () => {
+    mocks.page = {
+      ...page([]),
+      schedules: [
+        {
+          queue: 'poll',
+          name: 'every-pulls',
+          title: 'Refresh the PR list from GitHub',
+          job: 'scheduled',
+          last: { at: Date.now() - 5 * 60_000, ok: false, reason: 'GitHub said no' },
+          pattern: null,
+          every: 120_000,
+          tz: null,
+          next: Date.now() + 60_000,
+          paused: false,
+          source: 'companion:leafy',
+          sourceLabel: 'Leafy',
+        },
+      ],
+    };
+    show();
+    expect(screen.getByText('Refresh the PR list from GitHub')).toBeTruthy();
+    expect(screen.getByText(/Every 2 minutes · next .+ · last run failed 5 min ago: GitHub said no/)).toBeTruthy();
+  });
+
+  it('shows what an update was held back for, and its whole log a tap away', async () => {
+    mocks.page = {
+      ...page([]),
+      held: [
+        {
+          name: 'npm:oxlint-tsgolint',
+          version: '7.0.2009',
+          check: 'verify',
+          at: Date.now() - 3_600_000,
+          rolledBack: false,
+          error: 'Lint failed: apps/x.test.ts:12 void operator is useless here (no-meaningless-void-operator)',
+          log: 'x typescript(no-meaningless-void-operator): void operator is useless here',
+          retryAt: Date.now() + 3_600_000,
+        },
+      ],
+    };
+    show();
+    expect(screen.getByRole('region', { name: 'Held back · 1' })).toBeTruthy();
+    expect(screen.getByText(/^Lint failed: apps\/x.test.ts:12 .+ Tried again at the next dependency run/)).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Log' }));
+    expect(await screen.findByText('x typescript(no-meaningless-void-operator): void operator is useless here')).toBeTruthy();
   });
 
   it('says calmly when nothing runs', () => {

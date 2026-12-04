@@ -27,11 +27,21 @@ export const AuditEntry = z.object({
 });
 export type AuditEntry = z.infer<typeof AuditEntry>;
 
+// What a job is for, as a link: a page (href), or a T3 chat (thread), which the hub makes a link into its agent's T3.
+export const JobLink = z.object({
+  label: z.string(), // what it opens: "T3 chat", "acme/app#12", "ENG-12"
+  href: z.string().optional(),
+  thread: z.string().optional(),
+});
+export type JobLink = z.infer<typeof JobLink>;
+
 export const JobView = z.object({
   queue: z.string(),
   id: z.string(),
   name: z.string(),
   title: z.string(), // what it is, in words (the job's own, from its definition)
+  link: JobLink.optional(),
+  schedule: z.string().optional(), // the schedule that added it
   state: JobState,
   attempt: z.number().int(), // tries made so far
   attempts: z.number().int(), // tries it gets
@@ -54,11 +64,17 @@ export const QueueView = z.object({
 });
 export type QueueView = z.infer<typeof QueueView>;
 
-// A repeating job: when it runs (a cron pattern or every so many ms) and next.
+// A schedule's last run that ended: when, and whether it worked (its error if not).
+export const ScheduleRun = z.object({ at: z.number(), ok: z.boolean(), reason: z.string().nullable() });
+export type ScheduleRun = z.infer<typeof ScheduleRun>;
+
+// A repeating job: when it runs (a cron pattern or every so many ms), next, and how its last run went.
 export const ScheduleView = z.object({
   queue: z.string(),
   name: z.string(),
+  title: z.string().optional(), // what it does, in words (its job's title)
   job: z.string(), // the job it adds
+  last: ScheduleRun.nullable().optional(),
   pattern: z.string().nullable(),
   every: z.number().nullable(),
   tz: z.string().nullable(),

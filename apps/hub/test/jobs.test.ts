@@ -1,6 +1,8 @@
 // The Jobs page's scope: people see and control their own jobs; an admin sees everyone else's status (kind, state,
 // times: never a title, reason or log) and controls only the host's and their own; every control names who asked.
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { JobView } from '@agentlab/contracts/jobs';
 import { get, post, proved, testHub, type Answer, type TestHub } from './harness.ts';
 
@@ -91,6 +93,30 @@ describe('the Jobs page', () => {
     );
     expect([tried.status, said(tried)]).toEqual([400, 'Only its owner can do that.']);
     expect(t.up.jobActs).toEqual([]);
+  });
+
+  test("a job's T3 chat opens in its agent's T3 app for its owner; an admin gets no link into it", async () => {
+    const userdata = join(t.root, 'agents', 'sara', 'home', '.t3', 'userdata');
+    mkdirSync(userdata, { recursive: true });
+    writeFileSync(join(userdata, 'environment-id'), 'env-s\n');
+    t.up.agentJobs['sara'] = [
+      job('agent', 's3', 'delayed', 'Continue “salary talk”', { link: { label: 'T3 chat', thread: 'chat-9' } }),
+      job('docket', 's4', 'waiting', 'Plan the work for ENG-1', {
+        link: { label: 'ENG-1', href: 'https://hub.example.com/docket/ENG-1' },
+      }),
+    ];
+    const mine = (await get(t, '/api/jobs', SARA)).json as Page;
+    expect(mine.jobs.find((j) => j.id === 's3')?.link).toEqual({
+      label: 'T3 chat',
+      href: 't3code://threads/env-s/chat-9',
+    });
+    expect(mine.jobs.find((j) => j.id === 's4')?.link).toEqual({
+      label: 'ENG-1',
+      href: 'https://hub.example.com/docket/ENG-1',
+    });
+    const admin = (await get(t, '/api/jobs', ADMIN)).json as Page;
+    expect(admin.jobs.filter((j) => j.source === 'agent:sara').map((j) => j.link)).toEqual([undefined, undefined]);
+    expect(JSON.stringify(admin.jobs)).not.toContain('chat-9');
   });
 
   test('a control goes to the stack that owns the job, in the name of who asked', async () => {

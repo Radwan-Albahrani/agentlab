@@ -481,6 +481,28 @@ describe('agents', () => {
 });
 
 describe('needs', () => {
+  test('an update held back says its first error and when it is tried again, and opens with its log', async () => {
+    t.up.hostHeld = [
+      {
+        name: 'npm:oxlint-tsgolint',
+        version: '7.0.2009',
+        check: 'verify',
+        at: Date.now() - 3_600_000,
+        rolledBack: false,
+        error: 'Lint failed: apps/x.test.ts:12 void operator is useless here (no-meaningless-void-operator)',
+        log: 'x typescript(no-meaningless-void-operator): void operator is useless here',
+        retryAt: Date.now() + 14 * 3_600_000,
+      },
+    ];
+    const needs = ((await overview(local())) as { needs: Json[] }).needs;
+    const held = needs.find((n) => n['title'] === 'Update held back: oxlint-tsgolint 7.0.2009');
+    expect(held?.['detail']).toBe(
+      'Not taken. Lint failed: apps/x.test.ts:12 void operator is useless here (no-meaningless-void-operator). ' +
+        'Tried again at the next dependency run (in 14 hours) once agentlab is updated or a newer version is out.',
+    );
+    expect(held?.['to']).toBe('/jobs?held=npm%3Aoxlint-tsgolint');
+  });
+
   test('one needs-you number is the sum of the counted items', async () => {
     const needs = ((await overview(local())) as { needs: Json[] }).needs;
     const asking = needs.find((n) => n['title'] === 'admin: 1 chat asking you');

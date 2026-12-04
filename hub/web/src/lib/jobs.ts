@@ -81,14 +81,15 @@ export function stateWords(j: JobView, now = Date.now()): string {
   const at = (ms: number) => when(ms, now);
   switch (j.state) {
     case 'active':
-      return j.startedAt ? `Running · started ${ago(j.startedAt / 1000, now / 1000)}` : 'Running';
+      // when it started is in its timeline
+      return 'Running';
     case 'waiting':
       return 'Waiting its turn';
     case 'paused':
       return j.why ? capital(j.why) : 'Paused';
     case 'delayed':
       if (j.why) return `Waiting for ${j.why}${j.nextTryAt ? ` · until ${at(j.nextTryAt)}` : ''}`;
-      return j.nextTryAt ? `Starts ${at(j.nextTryAt)}` : 'Delayed';
+      return 'Set to start later';
     case 'retrying':
       return `Try ${j.attempt + 1} of ${j.attempts}${j.nextTryAt ? ` at ${at(j.nextTryAt)}` : ''}${j.failedReason ? ` · last: ${firstLine(j.failedReason)}` : ''}`;
     case 'failed':
@@ -101,6 +102,41 @@ export function stateWords(j: JobView, now = Date.now()): string {
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** A time on a job (ms): the clock on the day it is, else with its weekday; in the viewer's own time. */
+export function clockAt(ms: number, now = Date.now()): string {
+  const sameDay = new Date(ms).toDateString() === new Date(now).toDateString();
+  return sameDay ? timeOfDay(ms / 1000) : clock(ms / 1000);
+}
+
+/** When it was queued, then when it starts, started or ended: "queued 2:41 PM · starts 3:03 PM". */
+export function timeline(j: JobView, now = Date.now()): string {
+  const t = (ms: number) => clockAt(ms, now);
+  const queued = `queued ${t(j.createdAt)}`;
+  switch (j.state) {
+    case 'delayed':
+      // a wait's end is in its state words already
+      return j.nextTryAt && !j.why ? `${queued} · starts ${t(j.nextTryAt)}` : queued;
+    case 'retrying':
+      return j.nextTryAt ? `${queued} · next try ${t(j.nextTryAt)}` : queued;
+    case 'active':
+      return j.startedAt ? `${queued} · started ${t(j.startedAt)}` : queued;
+    case 'failed':
+    case 'cancelled':
+    case 'completed':
+      return j.finishedAt ? `${queued} · ended ${t(j.finishedAt)}` : queued;
+    case 'waiting':
+    case 'paused':
+      return queued;
+  }
+}
+
+/** A schedule's last run, in a phrase: "last ran 3 min ago", "last run failed 2 h ago: GitHub said no". */
+export function lastRun(last: { at: number; ok: boolean; reason: string | null } | null | undefined, now = Date.now()) {
+  if (!last) return 'not run yet';
+  const when = ago(last.at / 1000, now / 1000);
+  return last.ok ? `last ran ${when}` : `last run failed ${when}${last.reason ? `: ${firstLine(last.reason)}` : ''}`;
+}
 
 /** When the row's time is: finished, else started, else made (ms). */
 export const jobTime = (j: JobView) => j.finishedAt ?? j.startedAt ?? j.createdAt;

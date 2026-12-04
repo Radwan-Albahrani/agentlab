@@ -7,11 +7,13 @@
 //   cancelled         id -> {by, at, view, data}: jobs a person cancelled; a job id there is never added again
 //   paused            id -> {by, at, until}: jobs a person paused; a worker that takes one parks it until resumed
 //   schedules-paused  name -> the schedule as it was, while a person has it paused
+//   schedules-last    name -> its last run that ended: when, and whether it worked
+import { ScheduleRun } from '@agentlab/contracts/jobs';
 import type { AuditEntry, JobAction, JobView, ScheduleView } from '@agentlab/contracts/jobs';
 import type { Job, JobSchedulerJson, Queue, QueueBase, RedisQueueBackend } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { z } from 'zod';
-import { retryFailed } from './stalled.ts';
+import { reasonText, retryFailed } from './stalled.ts';
 
 export const SYSTEM = 'agentlab'; // who did what agentlab did by itself
 export const AUDIT_KEEP = 50;
@@ -314,12 +316,26 @@ export async function schedulePaused(queue: Queue, name: string): Promise<boolea
   return (await client.hexists(key(queue, 'schedules-paused'), name)) === 1;
 }
 
-function scheduleView(queue: Queue, name: string, s: JobSchedulerJson | Held, paused: boolean): ScheduleView {
+// What a schedule's job is, in words, from its definition: (job name, its data) -> title.
+export type ScheduleTitle = (job: string, data: unknown) => string;
+
+function scheduleView(
+  queue: Queue,
+  name: string,
+  s: JobSchedulerJson | Held,
+  paused: boolean,
+  last: ScheduleRun | undefined,
+  title: ScheduleTitle | undefined,
+): ScheduleView {
   const live = 'key' in s ? s : undefined;
+  const job = live ? live.name : (s as Held).job;
+  const data: unknown = live ? live.template?.data : (s as Held).template.data;
   return {
     queue: queue.name,
     name,
-    job: live ? live.name : (s as Held).job,
+    ...(title ? { title: title(job, data ?? {}) } : {}),
+    job,
+    last: last ?? null,
     pattern: s.pattern ?? null,
     every: s.every ?? null,
     tz: s.tz ?? null,
@@ -328,10 +344,32 @@ function scheduleView(queue: Queue, name: string, s: JobSchedulerJson | Held, pa
   };
 }
 
-export async function schedulesOf(queue: Queue): Promise<ScheduleView[]> {
+// A schedule's run ended (its worker says so): kept as the schedule's last run.
+export async function scheduleRan(q: Base, name: string, ok: boolean, reason?: string): Promise<void> {
+  const run: ScheduleRun = { at: Date.now(), ok, reason: ok ? null : (reasonText(reason) ?? 'Failed') };
+  const client = await redis(q);
+  await client.hset(key(q, 'schedules-last'), name, JSON.stringify(run));
+}
+
+async function lastRuns(queue: Queue): Promise<Map<string, ScheduleRun>> {
+  const client = await queue.backend.client;
+  const out = new Map<string, ScheduleRun>();
+  for (const [name, text] of Object.entries(await client.hgetall(key(queue, 'schedules-last')))) {
+    const run = parse(ScheduleRun, text);
+    if (run) out.set(name, run);
+  }
+  return out;
+}
+
+export async function schedulesOf(queue: Queue, title?: ScheduleTitle): Promise<ScheduleView[]> {
+  const last = await lastRuns(queue);
   const out: ScheduleView[] = [];
-  for (const s of await queue.getJobSchedulers(0, -1, true)) out.push(scheduleView(queue, s.key, s, false));
-  for (const [name, h] of await heldSchedules(queue)) out.push(scheduleView(queue, name, h, true));
+  for (const s of await queue.getJobSchedulers(0, -1, true)) {
+    out.push(scheduleView(queue, s.key, s, false, last.get(s.key), title));
+  }
+  for (const [name, h] of await heldSchedules(queue)) {
+    out.push(scheduleView(queue, name, h, true, last.get(name), title));
+  }
   return out;
 }
 

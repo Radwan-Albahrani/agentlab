@@ -5,7 +5,15 @@
 import { serve, useContracts } from '@agentlab/contracts/fastify';
 import { accounts, type Flow, type Nudge, type Page, type Summary } from '@agentlab/contracts/accounts';
 import { docket } from '@agentlab/contracts/docket';
-import { host, type CleanupLog, type Container, type Event, type Manage, type Usage } from '@agentlab/contracts/host';
+import {
+  host,
+  type CleanupLog,
+  type Container,
+  type Event,
+  type HeldUpdate,
+  type Manage,
+  type Usage,
+} from '@agentlab/contracts/host';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/contracts/jobs';
 import { refuse } from '@agentlab/contracts/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -134,6 +142,7 @@ export class Upstream {
   ];
   hostJobs: JobView[] = [];
   hostSchedules: ScheduleView[] = [];
+  hostHeld: HeldUpdate[] = [];
   jobActs: { stack: string; call: string; input: unknown }[] = []; // every Jobs-page control a stack was asked for
   cleanupLog: CleanupLog = {
     preview: null,
@@ -525,6 +534,7 @@ export class Upstream {
     );
     serve(app, host.usage, () => Promise.resolve(this.usage));
     serve(app, host.events, (input) => Promise.resolve({ events: this.events.slice(0, input.limit ?? 1000) }));
+    serve(app, host.held, () => Promise.resolve({ held: this.hostHeld }));
     serve(app, host.restart, (input) => {
       this.restarted.push(input.container);
       return Promise.resolve({ ok: true, message: 'Restarting.' });

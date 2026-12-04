@@ -1,5 +1,5 @@
 import type { HubJob } from '../api/types';
-import { actionsFor, filtered, grouped, jobKey, parseJobKey, repeats, stateWords } from './jobs';
+import { actionsFor, clockAt, filtered, grouped, jobKey, lastRun, parseJobKey, repeats, stateWords, timeline } from './jobs';
 
 const NOW = 1_800_000_000_000;
 
@@ -64,6 +64,34 @@ describe('jobs', () => {
     expect(stateWords(job('b', 'failed', { failedReason: 'T3 said no\nstack' }), NOW)).toBe('T3 said no');
     expect(stateWords(job('c', 'paused', { why: 'paused by sara@example.com' }), NOW)).toBe('Paused by sara@example.com');
     expect(stateWords(job('d', 'retrying', { attempt: 2, nextTryAt: null }), NOW)).toBe('Try 3 of 8');
+  });
+
+  it('says when a job was queued apart from when it starts, started or ended, as clock times', () => {
+    const t = (ms: number) => clockAt(ms, NOW);
+    const queued = NOW - 22 * 60_000;
+    expect(timeline(job('a', 'delayed', { createdAt: queued, nextTryAt: NOW + 3_600_000 }), NOW)).toBe(
+      `queued ${t(queued)} · starts ${t(NOW + 3_600_000)}`,
+    );
+    // a wait's end is said by its state words already
+    const limit = job('b', 'delayed', { createdAt: queued, why: 'the usage limit', nextTryAt: NOW + 60_000 });
+    expect(timeline(limit, NOW)).toBe(`queued ${t(queued)}`);
+    expect(timeline(job('c', 'active', { createdAt: queued, startedAt: NOW - 60_000 }), NOW)).toBe(
+      `queued ${t(queued)} · started ${t(NOW - 60_000)}`,
+    );
+    expect(timeline(job('d', 'completed', { createdAt: queued, finishedAt: NOW }), NOW)).toBe(
+      `queued ${t(queued)} · ended ${t(NOW)}`,
+    );
+    expect(stateWords(job('e', 'delayed', { nextTryAt: NOW + 60_000 }), NOW)).toBe('Set to start later');
+    // another day says its weekday
+    expect(clockAt(NOW - 3 * 86_400_000, NOW)).toMatch(/^[A-Z][a-z]{2}/);
+  });
+
+  it('says how a schedule’s last run went', () => {
+    expect(lastRun(null, NOW)).toBe('not run yet');
+    expect(lastRun({ at: NOW - 10_000, ok: true, reason: null }, NOW)).toBe('last ran just now');
+    expect(lastRun({ at: NOW - 7_200_000, ok: false, reason: 'GitHub said no\nstack' }, NOW)).toBe(
+      'last run failed 2 h ago: GitHub said no',
+    );
   });
 
   it('keeps a job’s address whole, its id with bars too', () => {

@@ -49,7 +49,7 @@ import {
   type ReviewStack,
   type Task,
 } from './shapes.ts';
-import { key, keyOf, newTask, reviewOf, save, state } from './state.ts';
+import { key, keyOf, newTask, reviewOf, save, state, taskChat } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
 import { firstSentence, noEmoji, str } from './text.ts';
@@ -815,6 +815,8 @@ export const reviewJob = defineJob({
   name: 'review',
   schema: ReviewData,
   title: (d) => `Review ${d.id}`,
+  // its chat once it started, else the PR
+  link: (d) => taskChat(d.task) ?? { label: d.id, href: `https://github.com/${d.repo}/pull/${d.number}` },
 });
 
 const BatchData = z.object({ first: z.string() });
@@ -823,7 +825,7 @@ export const batchJob = defineJob({
   queue: jobs.QUEUES.reviews,
   name: 'review-batch',
   schema: BatchData,
-  title: () => 'Review batch: all done',
+  title: () => 'Report on the batch of PR reviews once all are done',
 });
 
 export const AGENT_WAIT = 15; // seconds a start waits while the agent restarts, without using up a try

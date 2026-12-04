@@ -1,8 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useJob, useJobs } from '../api/queries';
-import type { HubJob, JobAction, JobQueue, JobSchedule, JobsPage } from '../api/types';
+import type { HeldUpdate, HubJob, JobAction, JobQueue, JobSchedule, JobsPage } from '../api/types';
 import { useAct } from '../api/useAct';
 import { Screen } from '../app/Screen';
 import { plural } from '../lib/format';
@@ -12,14 +12,16 @@ import {
   actionsFor,
   filtered,
   GROUPS,
+  clockAt,
   groupOf,
   grouped,
   jobKey,
-  jobTime,
   kindLabel,
+  lastRun,
   parseJobKey,
   repeats,
   stateWords,
+  timeline,
   when,
   type JobGroup,
 } from '../lib/jobs';
@@ -31,6 +33,7 @@ import { Card, CardBody } from '../ui/Card';
 import { Check } from '../ui/controls';
 import { Sheet } from '../ui/Dialog';
 import { FloatBar, FloatButton, WideOnly } from '../ui/FloatBar';
+import { Icon } from '../ui/Icon';
 import { Inline, Stack } from '../ui/layout';
 import { MoreMenu, PickMenu } from '../ui/Menu';
 import { Callout, Empty, EmptyCard, FoldSection, PageHead, Section } from '../ui/page';
@@ -54,6 +57,17 @@ const styles = stylex.create({
     overflowWrap: 'anywhere',
   },
   where: { color: colors.faint },
+  link: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 2,
+    color: colors.accent,
+    fontWeight: 500,
+    textDecoration: { default: 'none', ':hover': 'underline' },
+    // a finger-sized target on a phone, the line's height unchanged
+    paddingBlock: 6,
+    marginBlock: -6,
+  },
   log: {
     margin: 0,
     maxHeight: 280,
@@ -64,6 +78,7 @@ const styles = stylex.create({
     whiteSpace: 'pre-wrap',
     overflowWrap: 'anywhere',
   },
+  longLog: { maxHeight: 'none' },
   trail: { fontSize: text.sm, color: colors.faint },
   filters: { paddingBlockEnd: space.md },
 });
@@ -244,6 +259,15 @@ function Page({ d }: { d: JobsPage }) {
           />
         </Card>
       )}
+      {!!d.held?.length && (
+        <Held
+          list={d.held}
+          open={params.get('held')}
+          onOpen={(name) => {
+            set('held', name);
+          }}
+        />
+      )}
       {d.schedules.length > 0 && <Schedules list={d.schedules} />}
       {d.queues.length > 0 && <Queues list={d.queues} />}
       <Detail
@@ -333,7 +357,6 @@ function JobRow({
 }) {
   const act = useJobAct();
   const now = useNow(30_000) * 1000;
-  const wide = useWide();
   const g = groupOf(j);
   const [first, ...rest] = actionsFor(j);
   const look = GROUPS.find((x) => x.key === g);
@@ -356,22 +379,22 @@ function JobRow({
       detail={
         <>
           {stateWords(j, now)}
+          {' · '}
+          {timeline(j, now)}
           <span {...stylex.props(styles.where)}>
             {' · '}
             {j.sourceLabel}
             {j.title !== kind && ` · ${kind}`}
             {!j.owned && ' · status only'}
-            {/* on a phone the time stays in the line, not under the buttons; a running job says when it started */}
-            {!wide && j.state !== 'active' && (
-              <>
-                {' · '}
-                <When t={jobTime(j) / 1000} plain />
-              </>
-            )}
           </span>
+          {j.link && (
+            <>
+              {' · '}
+              <JobLinkTo link={j.link} />
+            </>
+          )}
         </>
       }
-      meta={wide && <When t={jobTime(j) / 1000} />}
       live={j.state === 'active'}
       actions={
         !picking &&
@@ -403,6 +426,32 @@ function JobRow({
   );
 }
 
+// what the job is for: its T3 chat (in the T3 app), its PR or its Docket card
+function JobLinkTo({ link }: { link: { label: string; href: string } }) {
+  const path = hubPath(link.href);
+  return path ? (
+    <Link to={path} {...stylex.props(styles.link)}>
+      {link.label}
+    </Link>
+  ) : (
+    <a href={link.href} target="_blank" rel="noopener" {...stylex.props(styles.link)}>
+      {link.label}
+      <Icon name="ext" size={12} />
+    </a>
+  );
+}
+
+// a link into the hub itself (a Docket card) stays in the app
+function hubPath(href: string): string | null {
+  if (href.startsWith('/')) return href;
+  try {
+    const url = new URL(href);
+    return url.origin === window.location.origin ? `${url.pathname}${url.search}` : null;
+  } catch {
+    return null;
+  }
+}
+
 function PausedQueue({ q }: { q: JobQueue }) {
   const act = useAct();
   const last = q.audit.at(-1);
@@ -425,25 +474,124 @@ function PausedQueue({ q }: { q: JobQueue }) {
   );
 }
 
+// "oxlint-tsgolint 7.0.2009" from npm:oxlint-tsgolint and its version (an image's tag only)
+function heldName(h: HeldUpdate): string {
+  const name = h.name.includes(':') ? h.name.slice(h.name.indexOf(':') + 1) : h.name;
+  const version = h.version.split('@')[0] ?? h.version;
+  return `${name} ${version.includes(':') ? version.slice(version.lastIndexOf(':') + 1) : version}`;
+}
+
+function heldWhy(h: HeldUpdate, now: number): string {
+  const error = (h.error ?? `It failed the ${h.check} check`).replace(/\.?$/, '.');
+  if (h.rolledBack) return `${error} Rolled back after the update; the version before it runs.`;
+  const next = h.retryAt ? `, ${when(h.retryAt, now)},` : '';
+  return `${error} Tried again at the next dependency run${next} once agentlab is updated or a newer version is out.`;
+}
+
+// Updates the dependency job held back: why, in a sentence, and the check's whole log a tap away.
+function Held({ list, open, onOpen }: { list: HeldUpdate[]; open: string | null; onOpen: (name: string) => void }) {
+  const wide = useWide();
+  const now = useNow(60_000) * 1000;
+  const shown = list.find((h) => h.name === open);
+  const [kept, setKept] = useState(shown);
+  if (shown && shown !== kept) setKept(shown);
+  return (
+    <Section title={`Held back · ${list.length}`} icon="alert" sub="Updates a check failed, so they were not taken." named>
+      <Card>
+        <List>
+          {list.map((h) => (
+            <Row
+              key={h.name}
+              icon={h.rolledBack ? 'alert' : 'refresh'}
+              tone={h.rolledBack ? 'warn' : 'idle'}
+              title={
+                <Pressable
+                  look={styles.open}
+                  onClick={() => {
+                    onOpen(h.name);
+                  }}
+                >
+                  {heldName(h)}
+                </Pressable>
+              }
+              detail={heldWhy(h, now)}
+              actions={
+                <Button
+                  label="Log"
+                  icon="log"
+                  small
+                  onClick={() => {
+                    onOpen(h.name);
+                  }}
+                />
+              }
+            />
+          ))}
+        </List>
+      </Card>
+      <Sheet
+        open={!!shown}
+        onOpenChange={(o) => {
+          if (!o) onOpen('');
+        }}
+        label={kept ? `${heldName(kept)} held back` : 'Held back'}
+        side={wide}
+      >
+        {kept && (
+          <Stack gap="lg">
+            <Callout tone={kept.rolledBack ? 'warn' : 'info'} icon="alert" title="Why it was not taken">
+              {heldWhy(kept, now)}
+            </Callout>
+            <KeyValues
+              items={[
+                ['Check', kept.check],
+                ['Held since', clockAt(kept.at, now)],
+                ...(kept.retryAt && !kept.rolledBack ? [['Next run', clockAt(kept.retryAt, now)] as [string, string]] : []),
+              ]}
+            />
+            {kept.log && (
+              <Section title="Log" icon="log">
+                <Card>
+                  <CardBody>
+                    <pre {...stylex.props(styles.log, styles.longLog)}>{kept.log}</pre>
+                  </CardBody>
+                </Card>
+              </Section>
+            )}
+          </Stack>
+        )}
+      </Sheet>
+    </Section>
+  );
+}
+
+const scheduleTitle = (s: JobSchedule) => s.title ?? kindLabel(s.name);
+
 function Schedules({ list }: { list: JobSchedule[] }) {
   const act = useAct();
   const now = useNow(60_000) * 1000;
   const post = (s: JobSchedule, action: string) =>
     act('/api/jobs/schedule', { source: s.source, queue: s.queue, name: s.name, action });
   return (
-    <Section title="Schedules" icon="calendar" sub="What runs by itself, and when next." named>
+    <Section
+      title="Schedules"
+      icon="calendar"
+      sub="What runs by itself, when next, and how its last run went. A run shows above only while it runs or once it failed."
+      named
+    >
       <Card>
         <List>
           {list.map((s) => (
             <Row
               key={`${s.source}|${s.queue}|${s.name}`}
-              icon={s.paused ? 'pause' : 'calendar'}
-              tone={s.paused ? 'warn' : 'idle'}
-              title={kindLabel(s.name)}
+              icon={s.paused ? 'pause' : s.last?.ok === false ? 'alert' : 'calendar'}
+              tone={s.paused ? 'warn' : s.last?.ok === false ? 'bad' : 'idle'}
+              title={scheduleTitle(s)}
               detail={
                 <>
                   {repeats(s)}
                   {s.paused ? ' · paused' : s.next ? ` · next ${when(s.next, now)}` : ''}
+                  {` · ${lastRun(s.last, now)}`}
                   <span {...stylex.props(styles.where)}> · {s.sourceLabel}</span>
                 </>
               }
@@ -451,7 +599,7 @@ function Schedules({ list }: { list: JobSchedule[] }) {
                 <Inline gap="xs" nowrap>
                   <Button label="Run now" icon="next" small onClick={() => post(s, 'run-now')} />
                   <MoreMenu
-                    label={`More for ${kindLabel(s.name)}`}
+                    label={`More for ${scheduleTitle(s)}`}
                     entries={[
                       s.paused
                         ? { label: 'Resume', icon: 'play', onSelect: () => post(s, 'resume') }
@@ -543,18 +691,18 @@ function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: ()
   const act = useJobAct();
   const now = useNow(30_000) * 1000;
   const g = groupOf(j);
-  const s = (ms: number | null | undefined) => (ms ? <When t={ms / 1000} /> : '—');
+  // in the viewer's own time, never "just now": when it was queued is set apart from when it starts
+  const s = (ms: number) => clockAt(ms, now);
   const items: [string, ReactNode][] = [
     // a failure's reason is in its own box above
     ['State', g === 'failed' ? `Failed after ${plural(j.attempt, 'try', 'tries')}` : stateWords(j, now)],
-    ['Where', j.sourceLabel],
-    ['Kind', kindLabel(j.name)],
-    ['Tries', `${j.attempt} of ${j.attempts}`],
-    ['Made', s(j.createdAt)],
   ];
+  if (j.link) items.push(['For', <JobLinkTo key="link" link={j.link} />]);
+  items.push(['Where', j.sourceLabel], ['Kind', kindLabel(j.name)], ['Tries', `${j.attempt} of ${j.attempts}`]);
+  items.push(['Queued', s(j.createdAt)]);
+  if (j.nextTryAt && (g === 'delayed' || g === 'retrying')) items.push([g === 'delayed' ? 'Starts' : 'Next try', s(j.nextTryAt)]);
   if (j.startedAt) items.push(['Started', s(j.startedAt)]);
   if (j.finishedAt) items.push(['Ended', s(j.finishedAt)]);
-  if (j.nextTryAt && (g === 'delayed' || g === 'retrying')) items.push(['Next', when(j.nextTryAt, now)]);
   const audit = j.audit ?? [];
   return (
     <Stack gap="lg">

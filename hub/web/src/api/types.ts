@@ -1185,6 +1185,8 @@ export interface JobView {
   id: string;
   name: string;
   title: string;
+  link?: { label: string; href: string }; // what it is for: its T3 chat, PR or Docket card (the viewer's own only)
+  schedule?: string; // the schedule that added it
   state: JobState;
   attempt: number;
   attempts: number;
@@ -1241,7 +1243,9 @@ export interface JobQueue {
 export interface JobSchedule {
   queue: string;
   name: string;
+  title?: string; // what it does, in words
   job: string;
+  last?: { at: number; ok: boolean; reason: string | null } | null; // its last run that ended (ms)
   pattern: string | null;
   every: number | null;
   tz: string | null;
@@ -1256,6 +1260,19 @@ export interface JobsPage {
   jobs: HubJob[];
   queues: JobQueue[];
   schedules: JobSchedule[];
+  held?: HeldUpdate[]; // an admin's: updates the dependency job held back
+}
+
+/** An update held back: the dependency job's checks failed it, or it was rolled back after breaking a service. */
+export interface HeldUpdate {
+  name: string; // kind:name, npm:zod
+  version: string;
+  check: string;
+  at: number; // ms
+  rolledBack: boolean;
+  error?: string; // its first error, in a sentence
+  log?: string;
+  retryAt?: number | null; // ms: the dependency job's next run
 }
 
 export interface DocketBoard {
