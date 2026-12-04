@@ -876,7 +876,8 @@ export function backups(cfg: Cluster, c: Checks, today: Date = new Date()): void
   );
 }
 
-// The host's safeguards apply owns (earlyoom, autoheal, the services' memory reservation, the watchdog): each in place.
+// The host's safeguards apply owns (earlyoom, autoheal, the services' memory reservation, zram, on WSL the cache trim,
+// elsewhere the watchdog): each as observed on the host.
 export function safeguards(cfg: Cluster, c: Checks): void {
   c.add(
     'earlyoom',
@@ -898,13 +899,74 @@ export function safeguards(cfg: Cluster, c: Checks): void {
     'agentctl apply',
     'warning',
   );
-  if (wslhost.isWsl()) return; // the Windows freeze watchdog covers a WSL host
+  zram(c);
+  if (wslhost.isWsl()) {
+    cacheTrim(c);
+    return; // the Windows freeze watchdog covers a WSL host
+  }
   const watchdog = host.show('', 'RuntimeWatchdogUSec');
   c.add(
     'watchdog',
     watchdog !== '' && watchdog !== '0' && watchdog !== 'infinity',
     `systemd pets the watchdog (RuntimeWatchdogUSec=${watchdog || '?'}): a hung host reboots`,
     'agentctl apply',
+    'warning',
+  );
+}
+
+const size = (bytes: number): string =>
+  bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GiB` : `${Math.round(bytes / 2 ** 20)} MiB`;
+
+// The zram swap the kernel has on (/proc/swaps; some kernels list it as /zram0) and what it holds, from the device.
+export function zram(c: Checks): void {
+  const ours = host.active(`${guards.ZRAM}.service`);
+  const line = (host.read('/proc/swaps') ?? '').split('\n').find((l) => /^\/(dev\/)?zram\d+\s/.test(l));
+  if (!line) {
+    c.add(
+      'zram',
+      false,
+      `no zram swap is on (${guards.ZRAM}.service is ${ours ? 'active' : 'not active'})`,
+      `agentctl apply, or see journalctl -u ${guards.ZRAM}`,
+      'warning',
+    );
+    return;
+  }
+  const [path = '', , kib = '0'] = line.trim().split(/\s+/);
+  const dev = path.replace(/^\/(dev\/)?/, '');
+  const algo = /\[([^\]]+)\]/.exec(host.read(`/sys/block/${dev}/comp_algorithm`) ?? '')?.[1] ?? '?';
+  const [stored = 0, compressed = 0] = (host.read(`/sys/block/${dev}/mm_stat`) ?? '').trim().split(/\s+/).map(Number);
+  c.add(
+    'zram',
+    ours,
+    `${dev}: ${size(Number(kib) * 1024)} compressed swap on (${algo}), holding ${size(stored)} in ${size(compressed)}` +
+      (ours ? '' : `, but not from ${guards.ZRAM}.service`),
+    'agentctl apply',
+    'warning',
+  );
+}
+
+// WSL: when the cache trim last ran (systemd's monotonic clock against the uptime) and the last release in its log.
+export function cacheTrim(c: Checks): void {
+  const unit = `${guards.CACHE_TRIM}.service`;
+  const timer = host.active(`${guards.CACHE_TRIM}.timer`);
+  const ranUs = Number(host.show(unit, 'ExecMainExitTimestampMonotonic') || 0);
+  const status = host.show(unit, 'ExecMainStatus');
+  const uptimeS = Number((host.read('/proc/uptime') ?? '0').split(' ')[0]);
+  const agoMin = Math.round((uptimeS - ranUs / 1e6) / 60);
+  const last = (host.read(guards.files.trimLog) ?? '').trim().split('\n').at(-1) ?? '';
+  const m = /^(\S+ \S+) cache (\d+) MB -> (\d+) MB/.exec(last);
+  const released = m
+    ? `last released ${Number(m[2]) - Number(m[3])} MB at ${m[1]} (cache ${m[2]} -> ${m[3]} MB)`
+    : `no release logged yet in ${guards.files.trimLog}`;
+  const ran = ranUs
+    ? `last ran ${agoMin} min ago (exit ${status || '?'})`
+    : `has not run since boot (up ${Math.round(uptimeS / 60)} min; first run 10 min after boot)`;
+  const ok = timer && (ranUs ? agoMin <= 30 && status === '0' : uptimeS < 15 * 60);
+  c.add(
+    'cache-trim',
+    ok,
+    `${guards.CACHE_TRIM}.timer ${timer ? 'is active' : 'is NOT active'}: ${ran}; ${released}`,
+    `agentctl apply, or see journalctl -u ${unit}`,
     'warning',
   );
 }

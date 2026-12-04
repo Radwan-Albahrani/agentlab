@@ -92,10 +92,12 @@ Setup fetches the latest agentlab itself each time, so there's nothing to pull f
 for an `agentctl` command, that's an agentlab bug: run it yourself, carry on, and open an issue.
 
 Setup and every `apply` also install the reliability safeguards ("Reliability" in `docs/architecture.md`): earlyoom,
-the autoheal timer, the host services' memory reservation, capped jobs and checks, self-restarting units, the
-watchdog (systemd's on Linux and VMs; on a WSL host the Windows boot task and freeze watchdog), nightly backups and
-safe updates. `agentctl doctor --json` must show `earlyoom`, `autoheal`, `services-reserve`, `backups` and (not on WSL)
-`watchdog` ok before you call the cluster done; a failing one says its fix (usually `agentctl apply`). Ask the admin
+the autoheal timer, the host services' memory reservation, zram swap for the host, capped jobs and checks,
+self-restarting units, the watchdog (systemd's on Linux and VMs; on a WSL host the Windows boot task and freeze
+watchdog, plus the cache trim that hands file cache back to Windows), nightly backups and safe updates. They replace
+hand-made `homelab-autoheal`, `homelab-zram` and `homelab-cache-trim` units. `agentctl doctor --json` must show
+`earlyoom`, `autoheal`, `services-reserve`, `zram`, `backups`, and `watchdog` (not on WSL) or `cache-trim` (on WSL)
+ok before you call the cluster done; a failing one says what it saw and its fix (usually `agentctl apply`). Ask the admin
 to link their iPhone on the hub's Notifications page: memory pressure, auto-restarts, services down and the watchdog
 firing reach admins there. Heavy checks (full test suites) belong on CI, never on the server people use.
 

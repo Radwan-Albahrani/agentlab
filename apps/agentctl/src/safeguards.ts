@@ -1,8 +1,10 @@
 // The host's other safeguards beside earlyoom, written by `apply` (and `update`, through apply): the autoheal timer, which
 // restarts a container that stays unhealthy (Docker itself never does) and records each restart for the watcher's
-// alerts, and the memory reservation that keeps the host's own services (the media server, Docker, Coolify) in RAM
-// while the agents' pool is squeezed. A failure only warns.
+// alerts, the memory reservation that keeps the host's own services (the media server, Docker, Coolify) in RAM while
+// the agents' pool is squeezed, compressed RAM swap (zram) for the host, and on WSL the cache trim that hands file cache
+// back to Windows. A failure only warns.
 import { rmSync } from 'node:fs';
+import * as config from './config.ts';
 import type { Cluster } from './config.ts';
 import { exists, readText, run, warn, writeIfChanged, type Plan } from './util.ts';
 
@@ -14,11 +16,22 @@ export const files = {
   watchdog: '/etc/systemd/system.conf.d/50-agentlab-watchdog.conf',
   softdog: '/etc/modules-load.d/agentlab-softdog.conf',
   watchdogDevice: '/dev/watchdog0',
+  zramScript: '/usr/local/sbin/agentlab-zram',
+  zramService: '/etc/systemd/system/agentlab-zram.service',
+  trimScript: '/usr/local/sbin/agentlab-cache-trim',
+  trimService: '/etc/systemd/system/agentlab-cache-trim.service',
+  trimTimer: '/etc/systemd/system/agentlab-cache-trim.timer',
+  trimLog: '/var/log/agentlab-cache-trim.log',
   // what an admin made by hand before agentlab owned these; apply replaces them
   handTimer: '/etc/systemd/system/homelab-autoheal.timer',
   handService: '/etc/systemd/system/homelab-autoheal.service',
   handScript: '/usr/local/sbin/homelab-autoheal',
   handReserve: '/etc/systemd/system.control/system.slice.d/50-MemoryLow.conf', // `systemctl set-property`'s
+  handZramService: '/etc/systemd/system/homelab-zram.service',
+  handZramScript: '/usr/local/sbin/homelab-zram',
+  handTrimTimer: '/etc/systemd/system/homelab-cache-trim.timer',
+  handTrimService: '/etc/systemd/system/homelab-cache-trim.service',
+  handTrimScript: '/usr/local/sbin/homelab-cache-trim',
 };
 
 export const AUTOHEAL = 'agentlab-autoheal';
@@ -89,11 +102,110 @@ export function reserve(): string {
   ].join('\n');
 }
 
+// Compressed RAM swap for the host's own services: a quarter of the RAM, at most 8 GiB. agentlab's units and check
+// containers never swap (MemorySwapMax=0, --memory-swap = --memory), and earlyoom still acts at 6% free memory once half
+// the swap is used too.
+export const ZRAM = 'agentlab-zram';
+export const ZRAM_MAX = 8 * 2 ** 30;
+
+export function zramSize(ram: number): string {
+  return `${Math.floor(Math.min(ram / 4, ZRAM_MAX) / 2 ** 20)}M`;
+}
+
+export function zramScript(ram: number): string {
+  return [
+    '#!/bin/bash',
+    `# agentlab: compressed RAM swap (zram, ${zramSize(ram)}) for the host, used before any disk swap. Written by`,
+    `# agentctl apply; run at boot by ${ZRAM}.service. A zram swap already on is left as it is.`,
+    'set -e',
+    'modprobe zram',
+    "if ! grep -q '^/\\(dev/\\)\\?zram' /proc/swaps; then",
+    '  # some kernels (WSL) load zram with no devices: add one (it prints its number)',
+    '  [ -e /sys/block/zram0 ] && [ "$(cat /sys/block/zram0/disksize)" = 0 ] && n=0 || n=$(cat /sys/class/zram-control/hot_add)',
+    "  avail=$(tr -d '[]' </sys/block/zram$n/comp_algorithm)",
+    '  for algo in zstd lz4 lzo-rle lzo; do [[ " $avail " == *" $algo "* ]] && break; done',
+    `  zramctl /dev/zram$n --algorithm "$algo" --size ${zramSize(ram)}`,
+    '  mkswap -L zram /dev/zram$n >/dev/null',
+    '  swapon -p 100 /dev/zram$n',
+    'fi',
+    'sysctl -q vm.swappiness=100 vm.page-cluster=0 # zram is fast: swap idle pages early, one page at a time',
+    '',
+  ].join('\n');
+}
+
+export function zramService(): string {
+  return [
+    '# agentlab: written by agentctl apply.',
+    '[Unit]',
+    'Description=agentlab: compressed RAM swap (zram) for the host',
+    'After=local-fs.target',
+    '[Service]',
+    'Type=oneshot',
+    'RemainAfterExit=yes',
+    `ExecStart=${files.zramScript}`,
+    'MemoryMax=128M',
+    'MemorySwapMax=0',
+    '[Install]',
+    'WantedBy=multi-user.target',
+    '',
+  ].join('\n');
+}
+
+// WSL only: the Linux file cache counts as the VM's memory on Windows until it is dropped, so every 15 minutes the cache
+// above 4 GiB goes back to Windows. Each release is one line of its log, which doctor reads.
+export const CACHE_TRIM = 'agentlab-cache-trim';
+export const CACHE_KEEP_MB = 4096;
+
+export function trimScript(): string {
+  return [
+    '#!/bin/bash',
+    `# agentlab: hands the file cache above ${CACHE_KEEP_MB} MB back to Windows. Written by agentctl apply; run every 15`,
+    `# minutes by ${CACHE_TRIM}.timer. Each release goes to ${files.trimLog} (the last 1000 are kept).`,
+    `log=${files.trimLog}`,
+    "cache() { free -m | awk '/^Mem:/ {print $6}'; }",
+    'before=$(cache)',
+    `[ "$before" -gt ${CACHE_KEEP_MB} ] || exit 0`,
+    'sync',
+    'echo 1 >/proc/sys/vm/drop_caches',
+    'after=$(cache)',
+    'echo "$(date \'+%F %T\') cache $before MB -> $after MB: released $((before - after)) MB" >>"$log"',
+    '[ "$(wc -l <"$log")" -le 2000 ] || { tail -n 1000 "$log" >"$log.new" && mv "$log.new" "$log"; }',
+    '',
+  ].join('\n');
+}
+
+export function trimService(): string {
+  return [
+    '# agentlab: written by agentctl apply.',
+    '[Unit]',
+    `Description=agentlab: release WSL file cache above ${CACHE_KEEP_MB} MB back to Windows`,
+    '[Service]',
+    'Type=oneshot',
+    `ExecStart=${files.trimScript}`,
+    'MemoryMax=128M',
+    'MemorySwapMax=0',
+    '',
+  ].join('\n');
+}
+
+export function trimTimer(): string {
+  return [
+    '# agentlab: written by agentctl apply.',
+    '[Unit]',
+    'Description=agentlab: release WSL file cache every 15 minutes',
+    '[Timer]',
+    'OnBootSec=10min',
+    'OnUnitActiveSec=15min',
+    '[Install]',
+    'WantedBy=timers.target',
+    '',
+  ].join('\n');
+}
+
 export const host = {
-  timerActive: (): boolean =>
-    run(['systemctl', 'is-active', `${AUTOHEAL}.timer`], { check: false })[1].trim() === 'active',
-  timerEnabled: (): boolean =>
-    run(['systemctl', 'is-enabled', `${AUTOHEAL}.timer`], { check: false })[1].trim() === 'enabled',
+  active: (unit: string): boolean => run(['systemctl', 'is-active', unit], { check: false })[1].trim() === 'active',
+  enabled: (unit: string): boolean => run(['systemctl', 'is-enabled', unit], { check: false })[1].trim() === 'enabled',
+  ramBytes: (): number => config.ramBytes(),
 };
 
 function systemctl(...args: string[]): void {
@@ -101,37 +213,88 @@ function systemctl(...args: string[]): void {
   if (rc) warn(`systemctl ${args.join(' ')} failed (${out.trim().split('\n').at(-1) || `exit ${rc}`})`);
 }
 
-export async function ensureAutoheal(cfg: Pick<Cluster, 'data'>, plan: Plan): Promise<void> {
-  const hand = [files.handTimer, files.handService, files.handScript].filter(exists);
-  if (hand.length) {
+// A safeguard as systemd units: the hand-made one it replaces stopped, disabled and removed, its files written, and its
+// unit (a timer, or a boot-time service) enabled and running.
+async function ensureUnits(
+  plan: Plan,
+  unit: string,
+  hand: { what: string; unit: string; paths: string[] },
+  writes: (readonly [path: string, text: string, mode: number, what: string])[],
+): Promise<void> {
+  const found = hand.paths.filter(exists);
+  if (found.length) {
     await plan.do(
-      `replace the hand-made homelab-autoheal timer with ${AUTOHEAL}: stop and disable it, remove ${hand.join(', ')}`,
+      `replace the hand-made ${hand.what} with ${unit.replace(/\.(timer|service)$/, '')}: stop and disable it, remove ${found.join(', ')}`,
       null,
       () => {
-        if (exists(files.handTimer)) systemctl('disable', '--now', 'homelab-autoheal.timer');
-        for (const f of hand) rmSync(f, { force: true });
+        if (exists(hand.paths[0] ?? '')) systemctl('disable', '--now', hand.unit);
+        for (const f of found) rmSync(f, { force: true });
       },
     );
   }
   let changed = false;
-  for (const [path, text, mode, what] of [
-    [files.script, script(cfg), 0o755, `restarts a container unhealthy for ${FAILED_CHECKS} checks, records it`],
-    [files.service, service(), 0o644, 'runs the script, capped at 128M'],
-    [files.timer, timer(), 0o644, 'every minute, from 3 minutes after boot'],
-  ] as const) {
+  for (const [path, text, mode, what] of writes) {
     if (readText(path) === text) continue;
     changed = true;
     await plan.do(`write ${path} (${what})`, null, () => writeIfChanged(path, text, mode));
   }
-  if (changed || hand.length) {
+  if (changed || found.length) {
     await plan.do('reload systemd', null, () => {
       systemctl('daemon-reload');
     });
   }
-  if (host.timerEnabled() && host.timerActive()) return;
-  await plan.do(`enable and start ${AUTOHEAL}.timer`, null, () => {
-    systemctl('enable', '--now', `${AUTOHEAL}.timer`);
+  if (host.enabled(unit) && host.active(unit)) return;
+  await plan.do(`enable and start ${unit}`, null, () => {
+    systemctl('enable', '--now', unit);
   });
+}
+
+export async function ensureAutoheal(cfg: Pick<Cluster, 'data'>, plan: Plan): Promise<void> {
+  await ensureUnits(
+    plan,
+    `${AUTOHEAL}.timer`,
+    {
+      what: 'homelab-autoheal timer',
+      unit: 'homelab-autoheal.timer',
+      paths: [files.handTimer, files.handService, files.handScript],
+    },
+    [
+      [files.script, script(cfg), 0o755, `restarts a container unhealthy for ${FAILED_CHECKS} checks, records it`],
+      [files.service, service(), 0o644, 'runs the script, capped at 128M'],
+      [files.timer, timer(), 0o644, 'every minute, from 3 minutes after boot'],
+    ],
+  );
+}
+
+export async function ensureZram(plan: Plan): Promise<void> {
+  const size = zramSize(host.ramBytes());
+  await ensureUnits(
+    plan,
+    `${ZRAM}.service`,
+    { what: 'homelab-zram swap', unit: 'homelab-zram.service', paths: [files.handZramService, files.handZramScript] },
+    [
+      [files.zramScript, zramScript(host.ramBytes()), 0o755, `a zram swap of ${size} unless one is on, swappiness 100`],
+      [files.zramService, zramService(), 0o644, 'runs the script at boot, capped at 128M'],
+    ],
+  );
+}
+
+export async function ensureCacheTrim(plan: Plan, wsl: boolean): Promise<void> {
+  if (!wsl) return;
+  await ensureUnits(
+    plan,
+    `${CACHE_TRIM}.timer`,
+    {
+      what: 'homelab-cache-trim timer',
+      unit: 'homelab-cache-trim.timer',
+      paths: [files.handTrimTimer, files.handTrimService, files.handTrimScript],
+    },
+    [
+      [files.trimScript, trimScript(), 0o755, `drops the file cache above ${CACHE_KEEP_MB} MB, logs what it released`],
+      [files.trimService, trimService(), 0o644, 'runs the script, capped at 128M'],
+      [files.trimTimer, trimTimer(), 0o644, 'every 15 minutes, from 10 minutes after boot'],
+    ],
+  );
 }
 
 export async function ensureReserve(plan: Plan): Promise<void> {
@@ -202,4 +365,6 @@ export async function ensure(cfg: Pick<Cluster, 'data'>, plan: Plan, wsl: boolea
   await ensureAutoheal(cfg, plan);
   await ensureReserve(plan);
   await ensureWatchdog(plan, wsl);
+  await ensureZram(plan);
+  await ensureCacheTrim(plan, wsl);
 }
