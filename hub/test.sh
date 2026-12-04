@@ -27,6 +27,8 @@ DOCKET_OFFSET=50   # hub i's own Docket answers on TEST_PORT+DOCKET_OFFSET+i
 SPECS=(app.spec.ts perf.spec.ts docket.spec.ts)
 POOL=()  # on an agentlab host the containers share the agents' memory pool (builds run in BuildKit, outside it)
 [ -d /sys/fs/cgroup/agentlab.slice ] && POOL=(--cgroup-parent=agentlab.slice)
+# each container capped, without swap (scripts/check.sh sets it outside CI)
+[ -n "${CHECK_MEMORY:-}" ] && POOL+=(--memory "${CHECK_MEMORY}" --memory-swap "${CHECK_MEMORY}")
 
 die() { echo "error: $*" >&2; exit 1; }
 
