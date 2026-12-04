@@ -26,7 +26,7 @@ const styles = stylex.create({
     minWidth: 0,
     maxWidth: '100%',
     // on a phone the row never widens what holds it: it takes the width it is given and scrolls inside it
-    contain: { default: null, [media.nav]: 'inline-size' },
+    containerType: { default: null, [media.nav]: 'inline-size' },
     width: { default: null, [media.nav]: '100%' },
     overflowX: 'auto',
     scrollbarWidth: 'none',
@@ -35,6 +35,11 @@ const styles = stylex.create({
   },
   // icon, label and count in one centred row, a little apart
   segment: { display: 'flex', alignItems: 'center', gap: space.xs },
+  // in a strip as narrow as a 320 px phone's sheet, three labels like Hands-off fit with tighter sides
+  tight: {
+    minWidth: { default: null, '@container (max-width: 279.98px)': 0 },
+    paddingInline: { default: null, '@container (max-width: 279.98px)': 6 },
+  },
   count: { fontFamily: font.mono, color: colors.muted, fontWeight: 500, fontVariantNumeric: 'tabular-nums' },
   foldTrigger: {
     appearance: 'none',
@@ -107,7 +112,7 @@ export function Segments<V extends string>({
               </span>
             </HintedSegment>
           ) : (
-            <SegmentedControlItem key={o.value} value={o.value}>
+            <SegmentedControlItem key={o.value} value={o.value} {...stylex.props(styles.tight)}>
               <span {...stylex.props(styles.segment)}>
                 {o.label}
                 {count}
