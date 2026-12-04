@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useRef, type PointerEvent, type ReactNode } from 'react';
 import { colors, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
 
@@ -32,8 +32,14 @@ const styles = stylex.create({
     willChange: 'transform',
   },
   hidden: { visibility: 'hidden' },
-  // opaque, so the action shows only where the row has moved off it
-  over: { position: 'relative', minWidth: 0, backgroundColor: colors.panel },
+  // opaque, so the action shows only where the row has moved off it; its own layer, so a drag only composites
+  over: {
+    position: 'relative',
+    minWidth: 0,
+    backgroundColor: colors.panel,
+    willChange: 'transform',
+    contain: 'paint',
+  },
 });
 
 /** A touch shortcut on a list's rows: drag a row (its `li`) left past REACH to `onSwipe(row index)`; the row's own tap
@@ -111,7 +117,10 @@ function swipeOffset(dx: number, width: number): number {
 /** Whether a release at `offset` on a row `width` wide does the action. */
 const swipeArmed = (offset: number, width: number) => offset >= Math.min(ARM, width * ARM_SHARE);
 
-const still = () => 'matchMedia' in window && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reduced = typeof window !== 'undefined' && 'matchMedia' in window ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+const still = () => reduced?.matches ?? false;
+// a flick this fast (px per ms, rightward) does the action even short of ARM, as iOS's does
+const FLICK = 0.9;
 
 /** iOS's leading swipe on one row: a finger drags it right to reveal `label` under it, past ARM it arms (the icon
  * pops, a tick of the phone where it can), and a release there does `onAction` while the row springs back. A short
@@ -129,31 +138,68 @@ export function SwipeAction({
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const under = useRef<HTMLDivElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const act = useRef<HTMLSpanElement>(null);
-  const drag = useRef<{ x: number; y: number; width: number; moved: boolean; armed: boolean } | null>(null);
+  const drag = useRef<{
+    x: number;
+    y: number;
+    width: number;
+    moved: boolean;
+    armed: boolean;
+    at: number; // the finger's x, read by the next frame
+    v: number; // px per ms, smoothed
+    t: number;
+    frame: number;
+  } | null>(null);
   const dragged = useRef(false);
-  const [open, setOpen] = useState(false);
+  const settle = useRef(0);
   if (!onAction) return <>{children}</>;
-  const place = (x: number, ms: number, ease = SPRING) => {
+  // the action shows only while a row is off its place: a style, not state, so a drag never re-renders the row
+  const reveal = (on: boolean) => {
+    if (under.current) under.current.style.visibility = on ? 'visible' : 'hidden';
+  };
+  const place = (x: number, armed: boolean, ms: number, ease = SPRING) => {
     const row = over.current;
     const icon = act.current;
     if (!row || !icon) return;
     const t = still() ? 0 : ms;
-    row.style.transition = t ? `transform ${t}ms ${ease}` : '';
-    row.style.transform = x ? `translateX(${x}px)` : '';
-    const width = drag.current?.width ?? row.offsetWidth;
-    const armed = x > 0 && swipeArmed(x, width);
-    // the action rides the row's edge once armed, and grows in as it is revealed
+    row.style.transition = t ? `transform ${t}ms ${ease}` : 'none';
+    row.style.transform = x ? `translate3d(${x}px, 0, 0)` : '';
+    // the action rides the row's edge once armed, and grows in as it is revealed; only the arming snap animates
     const grow = Math.min(1, Math.max(0.5, x / ARM));
-    icon.style.transition = `transform ${still() ? 0 : 180}ms ${POP}, opacity 120ms`;
-    icon.style.transform = `translateX(${armed ? Math.max(0, x - 76) : 0}px) scale(${armed ? 1.12 : grow})`;
+    icon.style.transform = `translate3d(${armed ? Math.max(0, x - 76) : 0}px, 0, 0) scale(${armed ? 1.12 : grow})`;
     icon.style.opacity = String(Math.min(1, x / 48));
   };
   const down = (e: PointerEvent) => {
     dragged.current = false;
     if (e.pointerType === 'mouse' || !box.current) return;
-    drag.current = { x: e.clientX, y: e.clientY, width: box.current.offsetWidth, moved: false, armed: false };
+    window.clearTimeout(settle.current);
+    drag.current = {
+      x: e.clientX,
+      y: e.clientY,
+      width: box.current.offsetWidth,
+      moved: false,
+      armed: false,
+      at: e.clientX,
+      v: 0,
+      t: e.timeStamp,
+      frame: 0,
+    };
+  };
+  const frame = () => {
+    const d = drag.current;
+    if (!d) return;
+    d.frame = 0;
+    const dx = d.at - d.x;
+    const x = swipeOffset(dx - 10 * Math.sign(dx), d.width);
+    const armed = swipeArmed(x, d.width);
+    if (armed !== d.armed) {
+      d.armed = armed;
+      if (act.current) act.current.style.transition = still() ? 'none' : `transform 180ms ${POP}`;
+      if (armed && 'vibrate' in navigator) navigator.vibrate(8);
+    } else if (act.current) act.current.style.transition = 'none';
+    place(x, armed, 0);
   };
   const move = (e: PointerEvent) => {
     const d = drag.current;
@@ -166,40 +212,44 @@ export function SwipeAction({
       }
       if (Math.abs(dx) < 10) return;
       d.moved = dragged.current = true;
-      setOpen(true);
+      // the finger keeps the row even when it strays off it
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      reveal(true);
     }
-    const x = swipeOffset(dx - 10 * Math.sign(dx), d.width);
-    const armed = swipeArmed(x, d.width);
-    if (armed !== d.armed) {
-      d.armed = armed;
-      if (armed && 'vibrate' in navigator) navigator.vibrate(8);
-    }
-    place(x, 0);
+    const dt = e.timeStamp - d.t;
+    if (dt >= 4) d.v = d.v * 0.6 + ((e.clientX - d.at) / dt) * 0.4; // events closer than that say nothing of speed
+    d.at = e.clientX;
+    d.t = e.timeStamp;
+    // one style write per screen frame, however many events the finger sends
+    if (!d.frame) d.frame = requestAnimationFrame(frame);
   };
   const up = () => {
     const d = drag.current;
     drag.current = null;
     if (!d?.moved) return;
-    if (d.armed) {
+    if (d.frame) cancelAnimationFrame(d.frame);
+    const dx = d.at - d.x;
+    // from where the finger let go, not the last frame drawn: a quick release can beat the frame
+    const armed = swipeArmed(swipeOffset(dx - 10 * Math.sign(dx), d.width), d.width) || (dx > ARM / 2 && d.v >= FLICK);
+    if (armed) {
       // past the edge for a beat, as iOS lets go of a full swipe, then back with the action done
-      place(d.width * 0.82, 160, SPRING);
+      place(d.width * 0.82, true, 160, SPRING);
       void onAction();
-      setTimeout(() => {
-        place(0, 420, POP);
+      settle.current = window.setTimeout(() => {
+        place(0, false, 420, POP);
       }, 170);
-    } else place(0, 340);
-    setTimeout(
+    } else place(0, false, 340);
+    settle.current = window.setTimeout(
       () => {
-        setOpen(false);
+        reveal(false);
       },
-      d.armed ? 620 : 360,
+      armed ? 620 : 360,
     );
   };
   return (
     <div
       ref={box}
       {...stylex.props(styles.reveal)}
-      data-swiping={open || undefined}
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
@@ -213,7 +263,7 @@ export function SwipeAction({
         dragged.current = false;
       }}
     >
-      <div {...stylex.props(styles.under, !open && styles.hidden)} aria-hidden>
+      <div ref={under} {...stylex.props(styles.under, styles.hidden)} aria-hidden>
         <span ref={act} {...stylex.props(styles.action)}>
           <Icon name={icon} size={22} />
           {label}
