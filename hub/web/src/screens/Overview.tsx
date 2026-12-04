@@ -297,8 +297,11 @@ function ApproveAll({ name, who, decisions, onDone }: { name: string; who: strin
   );
 }
 
-/** Worth seeing on Home: what failed, and storage work (a disk filling, a conversion copying). */
-const notable = (e: Event) => e.ok === false || e.group === 'storage';
+/** Worth seeing on Home: what failed that no later run of the same kind put right, and storage work (a disk filling, a
+ * conversion copying). `all` is newest first. */
+export const notable = (e: Event, i: number, all: readonly Event[]) =>
+  e.group === 'storage' ||
+  (e.ok === false && !all.slice(0, i).some((n) => n.ok === true && n.kind === e.kind && n.source === e.source));
 
 /** How everything is doing, calm: one "All good" line when nothing is wrong (with the newest notable event, so work
  * under way is never invisible), else a row for each thing that is. The dashboard is a tap away. */
@@ -332,9 +335,9 @@ function StatusRow({ d, now }: { d: Data; now: number }) {
   );
 }
 
-/** The last few events worth seeing, failures and storage first, with the whole feed a tap away. */
+/** The last few events, newest first, with the whole feed a tap away. */
 function Recent({ events }: { events: Event[] }) {
-  const shown = [...events.filter(notable), ...events.filter((e) => !notable(e))].slice(0, 5);
+  const shown = events.slice(0, 5);
   return (
     <Section title="Recent" right={<LinkButton label="All activity" icon="next" variant="quiet" small to="/activity" />}>
       <Card>
