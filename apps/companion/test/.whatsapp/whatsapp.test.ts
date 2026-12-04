@@ -27,6 +27,7 @@ import {
   CALL_WINDOW,
   ENDPOINTS,
   HUB_LINE,
+  IN_T3,
   RECONNECT,
   STATUS_EDITABLE,
   WhatsAppError,
@@ -739,6 +740,29 @@ test('an answer too long for the status goes out first and only then the status 
   expect(seen.at(-1)).toEqual(['edit', 'Done.']);
   expect(new Set(seen.slice(2, -1).map(([k]) => k))).toEqual(new Set(['send']));
   expect(seen[2]?.[1].startsWith('word word')).toBe(true);
+});
+
+test('a slow call the owner took over in T3 ends its status saying so, and nothing of T3 shows', async () => {
+  agent();
+  await say('/leafy check the queue', { chat: GROUP });
+  const [, task] = onlyTask();
+  await runDue(); // STATUS_DELAY passes without an answer
+  const running = { running: true, last_status: '', last_done: '', typed: 'Why the PR title change' };
+  spyOn(t3, 'snapshot').mockImplementation(snapshot(null, null, running));
+  await tasks.tick(task);
+  await settled();
+  const done = { ...running, running: false, last_status: 'completed', last_done: stamp() };
+  spyOn(t3, 'snapshot').mockImplementation(
+    snapshot('completed', null, { ...done, messages: [['m1', stamp(), "I didn't rename #6832."]] }),
+  );
+  await tasks.tick(task);
+  await settled();
+  expect(inTheirChat(GROUP)).toEqual([
+    ['react', '👀'],
+    ['send', 'Thinking…'],
+    ['edit', IN_T3],
+  ]);
+  expect(JSON.stringify(gowa.calls)).not.toContain('rename');
 });
 
 test('a turn the owner took over in T3 sends nothing and the next call is answered', async () => {

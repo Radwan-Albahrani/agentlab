@@ -42,6 +42,7 @@ export const CALL_WINDOW = 24 * 3600; // a call opens its chat for a day; each n
 export const STATUS_GAP = 45;
 export const STATUS_EDITABLE = 14 * 60;
 export const DONE = 'Done.';
+export const IN_T3 = 'Continued in T3.'; // the owner's call they took over in T3: its answer is there
 export const COMMAND_REPLY = 60; // the owner's /allow or /deny in a 1:1 chat opens it this long, for its answer there
 export const STATUS_DELAY = 5; // the owner's call outside the self chat shows a status message only when slower
 export const STATUS_EVERY = 30; // seconds between reads of the link's state
@@ -143,6 +144,11 @@ interface Due {
   chat: string;
   thread: string;
   done: boolean;
+}
+
+// A status message's last word: it is never edited again.
+function last(word: string | undefined): boolean {
+  return word === DONE || word === IN_T3;
 }
 
 type Results = Json;
@@ -1415,7 +1421,8 @@ export class WhatsappTransport implements Transport {
   // A call outside the self chat gets 👀 and one status message, edited as the work goes on, in these words only: how
   // long, never what (no step, no file, nothing of the owner's side such as approvals or pauses), so it shows nothing
   // of the owner talking to the companion privately. It says DONE when the answer comes or the turn ends with nothing
-  // for the owner. The owner's own call shows it only when the answer is slow: a quick one gets 👀 and the answer alone.
+  // for the owner, IN_T3 when the owner took their own call over in T3 (a person's says DONE: nothing of the owner's
+  // side shows). The owner's own call shows it only when the answer is slow: a quick one gets 👀 and the answer alone.
 
   // STATUS_DELAY after the owner's call: its status message, unless the answer came or the turn ended.
   async statusDue(ts: string): Promise<void> {
@@ -1455,11 +1462,11 @@ export class WhatsappTransport implements Transport {
     return ts;
   }
 
-  // Edit a status message to `word`: at most every STATUS_GAP s (DONE at once), and never once WhatsApp no longer
-  // allows the edit or it said DONE.
+  // Edit a status message to `word`: at most every STATUS_GAP s (its last word at once), and never once WhatsApp no
+  // longer allows the edit or it said its last word.
   private async setStatus(chat: string, e: Entry, word: string, atOnce = false): Promise<void> {
     const t = now();
-    if (e.word === word || e.word === DONE || (word !== DONE && !atOnce && t - Number(e.shown) < STATUS_GAP)) return;
+    if (e.word === word || last(e.word) || (!last(word) && !atOnce && t - Number(e.shown) < STATUS_GAP)) return;
     if (t - Number(e.at) < STATUS_EDITABLE) {
       const message = fmt.signature(NAME) + word;
       if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return;
@@ -1486,7 +1493,7 @@ export class WhatsappTransport implements Transport {
   private async intoStatus(chat: string, thread: string | null, body: string): Promise<string | null> {
     const e = thread && !this.selfChats().has(chat) ? this.statusOf(chat, thread) : undefined;
     const message = fmt.signature(NAME) + body;
-    if (!e || e.word === DONE || message.length > fmt.LIMIT || now() - Number(e.at) >= STATUS_EDITABLE) return null;
+    if (!e || last(e.word) || message.length > fmt.LIMIT || now() - Number(e.at) >= STATUS_EDITABLE) return null;
     if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return null;
     Object.assign(e, { text: message.slice(0, LOG_TEXT), status: false });
     this.dirty.add(chat);
@@ -1512,7 +1519,7 @@ export class WhatsappTransport implements Transport {
       if (d) await this.statusMessage(channel, d.thread, word);
       return;
     }
-    if (e.word === word || e.word === DONE) return;
+    if (e.word === word || last(e.word)) return;
     if (now() - Number(e.at) < STATUS_EDITABLE) {
       await this.setStatus(channel, e, word, true);
       return;
@@ -1525,14 +1532,23 @@ export class WhatsappTransport implements Transport {
     this.dirty.add(channel);
   }
 
-  // A turn's thinking line closes: in the self chat as it says; a call's status message says DONE (one still due is
-  // never sent), unless the turn waits for the owner (it then keeps saying how long, as if still working).
-  async endLine(channel: string, ts: string, text: string, note: string, waiting: boolean): Promise<void> {
+  // A turn's thinking line closes: in the self chat as it says; a call's status message says DONE, or IN_T3 for the
+  // owner's own call taken over in T3 (one still due is never sent), unless the turn waits for the owner (it then
+  // keeps saying how long, as if still working).
+  async endLine(
+    channel: string,
+    ts: string,
+    text: string,
+    note: string,
+    waiting: boolean,
+    inT3: boolean,
+  ): Promise<void> {
     const e = this.statusAt(channel, ts);
     const d = this.due.get(ts);
     if (d && !waiting) d.done = true;
     if (e) {
-      if (!waiting) await this.setStatus(channel, e, DONE);
+      const owners = this.callEntry(channel, e.thread)?.user === this.meta.owner;
+      if (!waiting) await this.setStatus(channel, e, inT3 && owners ? IN_T3 : DONE);
     } else if (!d) await this.update(channel, ts, text, { note });
   }
 

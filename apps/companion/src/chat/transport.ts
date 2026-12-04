@@ -91,7 +91,7 @@ export interface Transport {
     text: string,
     opts?: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'>,
   ): Promise<boolean>;
-  endLine(channel: string, ts: string, text: string, note: string, waiting: boolean): Promise<void>;
+  endLine(channel: string, ts: string, text: string, note: string, waiting: boolean, inT3: boolean): Promise<void>;
   noteOnly(channel: string, thread: string | null, line: string): Promise<string | null>;
   react(channel: string, ts: string, emoji: string, remove?: boolean): Promise<void>;
   delete(channel: string, ts: string): Promise<boolean>;

@@ -718,7 +718,7 @@ async function closeLine(task: Task, end: string): Promise<void> {
       end,
     ];
     const line = `:seedling: ${bits.filter(Boolean).join(' · ')}`;
-    await chat.endLine(shown.ch, shown.ts, noEmoji(line), line, ledger.pending(task).length > 0);
+    await chat.endLine(shown.ch, shown.ts, noEmoji(line), line, ledger.pending(task).length > 0, machine.inT3(task));
   }
   task.line = null;
 }

@@ -494,6 +494,7 @@ test('a message typed in T3 mid-turn takes the turn there and nothing reaches Sl
   expect(machine.running(t)).toBe(true);
   expect(machine.inT3(t)).toBe(true);
   expect(t.line).toBeNull();
+  expect(bot.text()).toContain('continued in T3'); // its thinking line says where the answer is
   expect(told).toEqual([]); // the task's prompt already says its answer then stays in T3
   const before = bot.messages.length;
   midTurn('Why the PR title change', 'completed', "I didn't rename #6832.");
