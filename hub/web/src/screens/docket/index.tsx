@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { useDocketAct, useDocketBoard, useDocketBoards, useDocketInbox, usePrefetchBoard } from '../../api/docket';
@@ -208,6 +208,12 @@ function BoardPage({
     );
   return <Loading />;
 }
+
+// the views draw again only when what they show changes: opening an issue or a sheet leaves a long board be
+const Todo = memo(TodoView);
+const List = memo(ListView);
+const Desk = memo(DeskBoard);
+const Phone = memo(PhoneBoard);
 
 const VIEWS = ['todo', 'board', 'list'] as const;
 const GROUPS = ['status', 'priority', 'assignee', 'label'] as const;
@@ -795,13 +801,13 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
               }
             />
           ) : view === 'todo' ? (
-            <TodoView {...props} onHandOff={canEdit && mine ? onHandOff : undefined} />
+            <Todo {...props} onHandOff={canEdit && mine ? onHandOff : undefined} />
           ) : view === 'list' ? (
-            <ListView {...props} group={group} sort={sort} />
+            <List {...props} group={group} sort={sort} />
           ) : wide ? (
-            <DeskBoard {...props} />
+            <Desk {...props} />
           ) : (
-            <PhoneBoard {...props} column={column} onColumn={setColumn} />
+            <Phone {...props} column={column} onColumn={setColumn} />
           )}
           <ViewOptions
             d={d}

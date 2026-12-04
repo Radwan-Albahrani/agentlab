@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { memo, useEffect, useRef, type ReactNode } from 'react';
 import type { DocketBoard, DocketCard, DocketStatus } from '../../api/types';
 import { beforeIn, columnCards, movedIn, ROLE_MEANS, sec } from '../../lib/docket';
 import { plural } from '../../lib/format';
@@ -358,7 +358,8 @@ export function DeskBoard(p: BoardProps) {
   );
 }
 
-function MenuCard({ card, handle, ...p }: BoardProps & { card: DocketCard; handle?: ReactNode }) {
+// a card draws again only when what it was given changes: opening an issue or another card's change leaves it be
+const MenuCard = memo(function MenuCard({ card, handle, ...p }: BoardProps & { card: DocketCard; handle?: ReactNode }) {
   const selected = p.selected.includes(card.id);
   const { onMove, onAssign, onSelect } = p;
   return (
@@ -396,7 +397,7 @@ function MenuCard({ card, handle, ...p }: BoardProps & { card: DocketCard; handl
       />
     </ContextMenu>
   );
-}
+});
 
 /** A phone's board: one status at a time, picked from the menu or by swiping; a long press moves a card, its grip
  * reorders it. */
