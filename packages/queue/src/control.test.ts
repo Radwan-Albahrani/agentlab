@@ -311,6 +311,14 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
     expect(failed[0]).toMatchObject({ title: 'Work 2', schedule: 'often', state: 'failed' });
     [shown] = (await api.queues({})).queues;
     expect(shown?.counts['completed']).toBeUndefined();
+    // the next run that goes fine takes its failed runs off the list
+    go.fail = false;
+    expect(
+      await until(
+        async () => (await api.list({ state: 'failed' })).jobs,
+        (j) => j.length === 0,
+      ),
+    ).toEqual([]);
     await queue.removeJobScheduler('often');
   });
 

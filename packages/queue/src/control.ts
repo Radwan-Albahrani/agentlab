@@ -351,6 +351,13 @@ export async function scheduleRan(q: Base, name: string, ok: boolean, reason?: s
   await client.hset(key(q, 'schedules-last'), name, JSON.stringify(run));
 }
 
+// A schedule's run went fine: its earlier failed runs are behind it (the next run is a schedule's retry), so they go.
+export async function clearFailedRuns(queue: Queue, name: string): Promise<void> {
+  for (const job of await queue.getFailed(0, -1)) {
+    if (job.repeatJobKey === name) await job.remove().catch(() => undefined);
+  }
+}
+
 async function lastRuns(queue: Queue): Promise<Map<string, ScheduleRun>> {
   const client = await queue.backend.client;
   const out = new Map<string, ScheduleRun>();

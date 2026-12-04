@@ -21,6 +21,7 @@ import {
   audit,
   auditOf,
   cancelledJob,
+  clearFailedRuns,
   markOf,
   onStopRunning,
   PARK_MS,
@@ -214,6 +215,7 @@ export function workerOf(
   }
   const stop = new AbortController();
   const mine = new Set<string>(); // ids of the jobs running here
+  let runs: Queue | undefined; // for clearing a schedule's failed runs once one goes fine
   const worker: Worker = new Worker(
     queue,
     async (job: Job, token?: string, signal?: AbortSignal) => {
@@ -269,7 +271,10 @@ export function workerOf(
     if (job?.repeatJobKey) scheduleRan(worker, job.repeatJobKey, false, error.message).catch(() => undefined);
   });
   worker.on('completed', (job) => {
-    if (job.repeatJobKey) scheduleRan(worker, job.repeatJobKey, true).catch(() => undefined);
+    if (!job.repeatJobKey) return;
+    scheduleRan(worker, job.repeatJobKey, true).catch(() => undefined);
+    runs ??= queueOf(queue, connection);
+    clearFailedRuns(runs, job.repeatJobKey).catch(() => undefined);
   });
   // a cancel made in another process: read, never written, while jobs run here
   const poll = setInterval(() => {
@@ -288,6 +293,7 @@ export function workerOf(
   if (!local.has(queue)) local.set(queue, new Set());
   local.get(queue)?.add(worker);
   worker.on('closed', () => {
+    void runs?.close();
     local.get(queue)?.delete(worker);
   });
   stoppers.set(worker, stop);
