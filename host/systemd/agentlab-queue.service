@@ -12,6 +12,7 @@ ExecStartPre=/usr/bin/install -d -m 0700 @DATA@/queues/host
 ExecStart=@VALKEY@ --port 0 --unixsocket /run/agentlab/queue.sock --unixsocketperm 700 --dir @DATA@/queues/host --appendonly yes --appendfsync everysec --save "" --maxmemory-policy noeviction
 Restart=always
 RestartSec=2
+MemoryMax=1G
 
 [Install]
 WantedBy=multi-user.target

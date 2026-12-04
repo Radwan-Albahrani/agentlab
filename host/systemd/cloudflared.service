@@ -8,6 +8,7 @@ Wants=network-online.target
 ExecStart=/bin/sh -c 'TUNNEL_TOKEN="$(cat @DATA@/secrets/cloudflare-tunnel.token)" exec /usr/bin/cloudflared --no-autoupdate tunnel --protocol @TUNNEL_PROTOCOL@ run'
 Restart=always
 RestartSec=5
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target

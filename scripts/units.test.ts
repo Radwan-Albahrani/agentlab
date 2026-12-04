@@ -31,3 +31,12 @@ test('every systemd-run agentlab builds names agentlab.slice and a MemoryMax', (
   });
   expect(missing).toEqual([]);
 });
+
+test('every long-running host unit has a memory cap', () => {
+  const dir = join(ROOT, 'host', 'systemd');
+  const services = readdirSync(dir).filter((f) => f.endsWith('.service'));
+  const daemons = services.filter((f) => /^Restart=always/m.test(readFileSync(join(dir, f), 'utf8')));
+  expect(daemons).toContain('agentlab-watch.service');
+  const uncapped = daemons.filter((f) => !/^MemoryMax=/m.test(readFileSync(join(dir, f), 'utf8')));
+  expect(uncapped).toEqual([]);
+});

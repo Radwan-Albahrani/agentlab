@@ -8,6 +8,7 @@ ExecStart=@BUN@ @RELEASE@/apps/host/src/main.ts throttle
 Restart=always
 RestartSec=3
 Nice=-5
+MemoryMax=256M
 
 [Install]
 WantedBy=multi-user.target
