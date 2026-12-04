@@ -17,6 +17,7 @@ import {
 import * as convert from './convert.ts';
 import * as deploy from './deploy.ts';
 import * as disks from './disks.ts';
+import * as earlyoom from './earlyoom.ts';
 import * as health from './health.ts';
 import * as hostagent from './hostagent.ts';
 import * as hostsfile from './hostsfile.ts';
@@ -520,6 +521,7 @@ export async function apply(
   const first = !exists(join(cfg.data, 'rendered', 'cluster.json'));
   const existing = first ? cfg.agents.filter((a) => isDir(`${a.path}/home`)) : [];
   await install.basePackages(plan); // before the disks: a conversion needs btrfs-progs
+  await earlyoom.ensure(plan, install.aptInstall);
   await folders(cfg, plan);
   if (!dry && cfg.seed.length) persistSeeds(cfg);
   const conversions: convert.Launch[] = [];

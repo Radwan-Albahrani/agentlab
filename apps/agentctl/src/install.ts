@@ -74,7 +74,7 @@ export async function basePackages(plan: Plan): Promise<void> {
   }
 }
 
-function aptInstall(packages: string[]): void {
+export function aptInstall(packages: string[]): void {
   const lib = join(REPO, 'host', 'install', 'lib.sh');
   const [rc, out] = run(['bash', '-c', 'source "$0" && apt_install "$@"', lib, ...packages], { check: false });
   if (rc) {
