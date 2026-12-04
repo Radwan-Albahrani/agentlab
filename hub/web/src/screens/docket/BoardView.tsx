@@ -1,11 +1,12 @@
 import * as stylex from '@stylexjs/stylex';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { DocketBoard, DocketCard, DocketStatus } from '../../api/types';
 import { beforeIn, columnCards, movedIn, ROLE_MEANS } from '../../lib/docket';
 import { colors, radius, space, text } from '../../theme/tokens.stylex';
 import { Board, BoardColumn } from '../../ui/Board';
 import { Button } from '../../ui/Button';
-import { ContextMenu, PickMenu } from '../../ui/Menu';
+import { ContextMenu } from '../../ui/Menu';
+import { Section } from '../../ui/page';
 import { Sortable, SortHandle } from '../../ui/Sortable';
 import { CardFace, cardMenu, type CardHandlers } from './CardFace';
 import type { IssuePreset } from './CreateIssue';
@@ -51,15 +52,12 @@ const styles = stylex.create({
     color: colors.faint,
     textAlign: 'center',
   },
-  // a phone shows one column: the picker is its index, a swipe goes to the next
-  picker: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, minWidth: 0 },
-  dots: { display: 'flex', justifyContent: 'center', gap: space.xs, paddingBlock: space.xxs },
+  // a phone shows one column: its title is the switch, the arrows and dots step, a swipe goes to the next
+  pager: { display: 'flex', alignItems: 'center', gap: space.xxs },
+  dots: { display: 'flex', alignItems: 'center', gap: space.xs },
   dot: { width: 6, height: 6, borderRadius: '50%', backgroundColor: colors.line2 },
   dotOn: { backgroundColor: colors.fg },
   phoneColumn: { display: 'grid', gap: space.sm, minWidth: 0, touchAction: 'pan-y' },
-  phoneMeans: { margin: 0, fontSize: text.sm, color: colors.faint, textAlign: 'center' },
-  sortRow: { display: 'flex', alignItems: 'center', gap: space.xxs, minWidth: 0 },
-  sortCard: { flexGrow: 1, minWidth: 0 },
 });
 
 /** What the board and the list show and do; a viewer's has no moves, picks or new issues. */
@@ -128,7 +126,7 @@ export function DeskBoard(p: BoardProps) {
   const byId = new Map(p.cards.map((c) => [c.id, c]));
   const name = (s: string) => p.statuses.find((x) => x.id === s)?.name ?? s;
   const { onMove, onCreate } = p;
-  const column = (s: DocketStatus, keys: string[], cards: React.ReactNode) => (
+  const column = (s: DocketStatus, keys: string[], cards: ReactNode) => (
     <section key={s.id} {...stylex.props(styles.column)} aria-labelledby={`docket-${s.id}`}>
       <ColumnHead s={s} count={lists[s.id]?.length ?? 0} onCreate={onCreate} />
       {onCreate && quickAdds(s) && (
@@ -196,7 +194,7 @@ export function DeskBoard(p: BoardProps) {
   );
 }
 
-function MenuCard({ card, ...p }: BoardProps & { card: DocketCard }) {
+function MenuCard({ card, handle, ...p }: BoardProps & { card: DocketCard; handle?: ReactNode }) {
   const selected = p.selected.includes(card.id);
   const { onMove, onAssign, onSelect } = p;
   return (
@@ -228,6 +226,7 @@ function MenuCard({ card, ...p }: BoardProps & { card: DocketCard }) {
         onSelect={onSelect}
         selected={selected}
         showPick={p.selected.length > 0}
+        handle={handle}
       />
     </ContextMenu>
   );
@@ -273,50 +272,57 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
   }, []);
   const counts = new Map<string, number>();
   for (const c of p.cards) counts.set(c.status, (counts.get(c.status) ?? 0) + 1);
-  const caption = (s: DocketStatus) => `${s.name} · ${counts.get(s.id) ?? 0}`;
   if (!status) return null;
   const cards = columnCards(p.cards, status.id);
   const byId = new Map(cards.map((c) => [c.id, c]));
   const means = meansOf(status);
+  const count = counts.get(status.id) ?? 0;
   const { onMove } = p;
+  // the column's name is its switch, as a hub section's is; the arrows and dots step through the columns
   return (
-    <>
-      <div {...stylex.props(styles.picker)}>
-        <Button
-          label="Previous column"
-          icon="back"
-          iconOnly
-          variant="quiet"
-          disabled={at === 0}
-          onClick={() => {
-            go(-1);
-          }}
-        />
-        <PickMenu
-          label={caption(status)}
-          icon="board"
-          value={status.id}
-          options={p.statuses.map((s) => ({ value: s.id, label: caption(s) }))}
-          onChange={onColumn}
-        />
-        <Button
-          label="Next column"
-          icon="next"
-          iconOnly
-          variant="quiet"
-          disabled={at === ids.length - 1}
-          onClick={() => {
-            go(1);
-          }}
-        />
-      </div>
-      <div {...stylex.props(styles.dots)} aria-hidden>
-        {ids.map((s) => (
-          <span key={s} {...stylex.props(styles.dot, s === status.id && styles.dotOn)} />
-        ))}
-      </div>
+    <Section
+      title={status.name}
+      lead={<StatusMark status={status} decorative />}
+      sub={count}
+      views={{
+        sections: p.statuses.map((s) => ({ value: s.id, label: s.name, icon: 'board', count: counts.get(s.id) ?? 0 })),
+        value: status.id,
+        onChange: onColumn,
+      }}
+      right={
+        <span {...stylex.props(styles.pager)}>
+          <Button
+            label="Previous column"
+            icon="back"
+            iconOnly
+            variant="quiet"
+            small
+            disabled={at === 0}
+            onClick={() => {
+              go(-1);
+            }}
+          />
+          <span {...stylex.props(styles.dots)} aria-hidden>
+            {ids.map((s) => (
+              <span key={s} {...stylex.props(styles.dot, s === status.id && styles.dotOn)} />
+            ))}
+          </span>
+          <Button
+            label="Next column"
+            icon="next"
+            iconOnly
+            variant="quiet"
+            small
+            disabled={at === ids.length - 1}
+            onClick={() => {
+              go(1);
+            }}
+          />
+        </span>
+      }
+    >
       <div ref={area} {...stylex.props(styles.phoneColumn)}>
-        {means && <p {...stylex.props(styles.phoneMeans)}>{means}</p>}
+        {means && <p {...stylex.props(styles.means)}>{means}</p>}
         {cards.length === 0 && <p {...stylex.props(styles.empty)}>{emptyText(status, p.filtered)}</p>}
         {onMove ? (
           <Sortable
@@ -335,11 +341,8 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
               const card = byId.get(key);
               return (
                 card && (
-                  <div {...stylex.props(styles.sortRow)} data-card={key}>
-                    <SortHandle item={key} label={`Reorder ${card.title}`} />
-                    <div {...stylex.props(styles.sortCard)}>
-                      <MenuCard card={card} {...p} />
-                    </div>
+                  <div data-card={key}>
+                    <MenuCard card={card} {...p} handle={<SortHandle item={key} label={`Reorder ${card.title}`} />} />
                   </div>
                 )
               );
@@ -355,6 +358,6 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
           </ul>
         )}
       </div>
-    </>
+    </Section>
   );
 }

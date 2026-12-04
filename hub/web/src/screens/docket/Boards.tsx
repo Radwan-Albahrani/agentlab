@@ -4,15 +4,14 @@ import { useNavigate } from 'react-router';
 import { useDocketAct } from '../../api/docket';
 import type { DocketBoard, DocketBoards, DocketCounts } from '../../api/types';
 import { plural } from '../../lib/format';
-import { colors, font, space, text } from '../../theme/tokens.stylex';
+import { colors, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { SectionTitle } from '../../ui/chrome';
 import { Segments } from '../../ui/controls';
 import { Dialog, DialogActions } from '../../ui/Dialog';
-import { Icon } from '../../ui/Icon';
 import { TextInput } from '../../ui/inputs';
-import { PageHead, Section } from '../../ui/page';
+import { EmptyCard, PageHead, Section } from '../../ui/page';
 import { List, Row } from '../../ui/Row';
 import { BOARD_KEY } from './SettingsSheet';
 
@@ -20,27 +19,6 @@ const styles = stylex.create({
   form: { display: 'grid', gap: space.lg },
   note: { margin: 0, fontSize: text.sm, color: colors.muted },
   bad: { margin: 0, fontSize: text.sm, color: colors.bad },
-  // no board yet, calm as an empty board: a mark, one line, the two ways to start
-  welcome: {
-    display: 'grid',
-    justifyItems: 'center',
-    gap: space.lg,
-    paddingBlock: 'min(14vh,96px)',
-    paddingInline: space.xxl,
-    textAlign: 'center',
-  },
-  welcomeIcon: {
-    display: 'grid',
-    placeItems: 'center',
-    width: 56,
-    height: 56,
-    borderRadius: '50%',
-    backgroundColor: colors.idleSoft,
-    color: colors.muted,
-  },
-  welcomeTitle: { margin: 0, fontFamily: font.display, fontSize: text.lg, fontWeight: 600 },
-  welcomeText: { margin: 0, maxWidth: 360, fontSize: text.sm, color: colors.muted },
-  buttons: { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: space.sm },
 });
 
 type Kind = 'team' | 'private';
@@ -193,7 +171,7 @@ export function OtherBoards({ others }: { others: DocketBoards['others'] }) {
       <Card>
         <List>
           {others.map((b) => (
-            <Row key={b.id} icon={b.kind === 'private' ? 'lock' : 'board'} title={b.label} detail={countsLine(b.counts)} flat />
+            <Row key={b.id} icon={b.kind === 'private' ? 'lock' : 'board'} title={b.label} detail={countsLine(b.counts)} />
           ))}
         </List>
       </Card>
@@ -206,32 +184,34 @@ export function NoBoards({ all }: { all: DocketBoards }) {
   const [making, setMaking] = useState<Kind | null>(null);
   return (
     <>
-      <PageHead title="Docket" />
-      <section {...stylex.props(styles.welcome)} aria-label="No boards yet">
-        <span {...stylex.props(styles.welcomeIcon)}>
-          <Icon name="board" size={26} />
-        </span>
-        <h2 {...stylex.props(styles.welcomeTitle)}>No boards yet</h2>
-        <p {...stylex.props(styles.welcomeText)}>
-          A team board is shared with the people you add; a private one is only yours. Agents work issues on either.
-        </p>
-        <div {...stylex.props(styles.buttons)}>
-          <Button
-            label="New team board"
-            icon="plus"
-            variant="primary"
-            onClick={() => {
-              setMaking('team');
-            }}
-          />
-          <Button
-            label="New private board"
-            icon="lock"
-            onClick={() => {
-              setMaking('private');
-            }}
-          />
-        </div>
+      <PageHead title="Docket" sub="Issues for you, your people and your agents, on boards." />
+      <section aria-label="No boards yet">
+        <EmptyCard
+          icon="board"
+          title="No boards yet"
+          text="A team board is shared with the people you add; a private one is only yours. Agents work issues on either."
+          action={
+            <>
+              <Button
+                label="New team board"
+                icon="plus"
+                variant="primary"
+                small
+                onClick={() => {
+                  setMaking('team');
+                }}
+              />
+              <Button
+                label="New private board"
+                icon="lock"
+                small
+                onClick={() => {
+                  setMaking('private');
+                }}
+              />
+            </>
+          }
+        />
       </section>
       {all.others.length > 0 && <OtherBoards others={all.others} />}
       <NewBoard

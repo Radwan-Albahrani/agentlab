@@ -1,4 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
+import type { ReactNode } from 'react';
 import type { DocketBoard, DocketCard, DocketStatus } from '../../api/types';
 import {
   ageIn,
@@ -134,6 +135,8 @@ const styles = stylex.create({
   },
   // controls on a card sit over the stretched title
   above: { position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: space.xs, flexShrink: 0 },
+  // the grip's whole target reaches into the card's padding: its icon lines up with the title, the row keeps its height
+  handle: { marginInlineStart: `calc(-1 * ${space.md})`, marginBlock: `calc(-1 * ${space.md})` },
   status: { display: 'inline-flex', alignItems: 'center', gap: space.xxs, minWidth: 0, whiteSpace: 'nowrap' },
   statusText: { whiteSpace: 'normal' },
   // a PR's number, verdict and CI break between them in a narrow column
@@ -189,7 +192,8 @@ const styles = stylex.create({
     columnGap: { default: space.md, [media.phone]: space.sm },
     rowGap: space.xxs,
     paddingBlock: { default: space.sm, [media.phone]: space.xs },
-    paddingInline: space.lg,
+    // the hub's row inset
+    paddingInline: space.xxl,
     minHeight: { default: 40, [media.coarse]: 48 },
     borderTopWidth: 1,
     borderTopStyle: 'solid',
@@ -447,7 +451,8 @@ export function CardFace({
   onSelect,
   selected,
   showPick,
-}: { d: DocketBoard; card: DocketCard; now: number } & CardHandlers & Picking) {
+  handle,
+}: { d: DocketBoard; card: DocketCard; now: number; handle?: ReactNode } & CardHandlers & Picking) {
   const running = isRunning(card) && card.waitsOn === '';
   const job = d.jobs.some((j) => j.issue === card.id);
   const pipeline = !!(card.waitsOn || card.stage || card.pr || job);
@@ -462,6 +467,8 @@ export function CardFace({
       )}
     >
       <div {...stylex.props(styles.top)}>
+        {/* a phone's grip to reorder it, inside the card so the card keeps the page's edges */}
+        {handle && <span {...stylex.props(styles.above, styles.handle)}>{handle}</span>}
         {(showPick === true || selected === true) && <PickBox card={card} selected={selected} showPick onSelect={onSelect} />}
         <span {...stylex.props(styles.key)}>{card.identifier}</span>
         <SyncMark card={card} short />

@@ -24,6 +24,7 @@ export const viewList = (saved: DocketView[]) => [
 
 /** The view picker, and for a saved view a menu to update or remove it. */
 export function ViewMenu({
+  short,
   saved,
   value,
   changed,
@@ -31,6 +32,7 @@ export function ViewMenu({
   onPick,
   onUpdate,
 }: {
+  short?: boolean; // a phone's row: the view's name alone
   saved: DocketView[];
   value: string;
   changed: boolean; // the filters differ from the view's own
@@ -44,8 +46,8 @@ export function ViewMenu({
   return (
     <>
       <PickMenu
-        label={`View: ${current?.name ?? 'All issues'}`}
-        icon="layers"
+        label={short ? (current?.name ?? 'All issues') : `View: ${current?.name ?? 'All issues'}`}
+        icon={short ? undefined : 'layers'}
         value={current?.id ?? ALL_ISSUES}
         options={list.map((v) => ({ value: v.id, label: v.name }))}
         onChange={onPick}

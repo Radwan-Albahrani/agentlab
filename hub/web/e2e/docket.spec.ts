@@ -371,7 +371,7 @@ test('a private board is its owner’s alone: an admin sees how much is on it, n
 test('no board yet: what a board is, and the two ways to start one @one-theme', async ({ page }) => {
   const errors = await fresh(page, true);
   await page.goto('/docket');
-  await expect(page.getByRole('heading', { name: 'No boards yet' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'No boards yet' })).toBeVisible();
   await page.getByRole('button', { name: 'New private board' }).click();
   const made = page.getByRole('dialog', { name: 'New board' });
   await expect(made.getByRole('radio', { name: 'Private' })).toBeChecked();

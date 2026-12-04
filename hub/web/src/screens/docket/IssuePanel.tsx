@@ -69,7 +69,7 @@ const styles = stylex.create({
     minWidth: 0,
     paddingBlockEnd: space.xxl,
   },
-  main: { display: 'grid', gap: space.xxl, minWidth: 0 },
+  main: { display: 'grid', gap: space.huge, minWidth: 0 },
   rail: {
     position: 'sticky',
     top: 0,
@@ -130,16 +130,18 @@ const styles = stylex.create({
   },
   row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, minWidth: 0 },
   section: { display: 'grid', gap: space.sm, minWidth: 0 },
+  // a part's head, as the hub's sections name theirs
   label: {
     display: 'flex',
     alignItems: 'center',
     gap: space.sm,
+    minHeight: 30,
     margin: 0,
-    fontSize: text.xs,
+    fontSize: text.body,
     fontWeight: 600,
-    color: colors.faint,
+    color: colors.fg,
   },
-  count: { fontWeight: 500, fontVariantNumeric: 'tabular-nums' },
+  count: { fontSize: text.sm, fontWeight: 400, color: colors.faint, fontVariantNumeric: 'tabular-nums' },
   prose: { minWidth: 0, fontSize: text.body, overflowWrap: 'anywhere', cursor: 'text' },
   proseStill: { cursor: 'auto' },
   addDescription: {

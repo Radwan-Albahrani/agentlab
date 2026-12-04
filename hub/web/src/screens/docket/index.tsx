@@ -4,7 +4,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { useDocketAct, useDocketBoard, useDocketBoards, useDocketInbox } from '../../api/docket';
 import type { DocketBoard, DocketBoards, DocketCard } from '../../api/types';
-import { useTitle } from '../../app/pageTitle';
+import { useActions } from '../../app/pageTitle';
 import { Screen } from '../../app/Screen';
 import {
   ALL_ISSUES,
@@ -44,7 +44,7 @@ import { useFeedback } from '../../lib/feedback';
 import { plural } from '../../lib/format';
 import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
-import { colors, font, space, text } from '../../theme/tokens.stylex';
+import { colors, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Segments, Switch } from '../../ui/controls';
@@ -52,7 +52,8 @@ import { Sheet } from '../../ui/Dialog';
 import { Icon } from '../../ui/Icon';
 import { SearchInput } from '../../ui/inputs';
 import { PickMenu } from '../../ui/Menu';
-import { Callout, Empty, Loading, PageHead } from '../../ui/page';
+import { LinkList } from '../../ui/chrome';
+import { Callout, Empty, EmptyCard, Loading, PageHead, Section } from '../../ui/page';
 import { revealRow } from '../../ui/VirtualRows';
 import { DeskBoard, PhoneBoard, type BoardProps } from './BoardView';
 import { BoardTitle, NewBoard, NoBoards, OtherBoards } from './Boards';
@@ -75,31 +76,12 @@ const styles = stylex.create({
   filterBar: { display: 'grid', gap: space.sm, minWidth: 0 },
   option: { display: 'inline-flex', alignItems: 'center', gap: space.xs, fontSize: text.sm, color: colors.muted },
   // a phone's one row: the view, then round tools at its end
-  phoneBar: { display: 'flex', alignItems: 'center', gap: space.xs, minWidth: 0 },
-  grow: { flexGrow: 1, minWidth: 0 },
+  phoneBar: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0 },
+  // the view's name gives way (to an ellipsis) before the circles do
+  views: { display: 'flex', alignItems: 'center', gap: space.xxs, flexGrow: 1, minWidth: 0 },
+  tools: { display: 'flex', alignItems: 'center', gap: space.xxs, flexShrink: 0 },
   head: { display: 'flex', alignItems: 'center', gap: space.xs },
-  display: { display: 'grid', gap: space.xl, paddingBlockEnd: space.lg },
-  displayRow: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.sm },
-  // an empty board, calm as Linear's: a mark, one line, the one thing to do
-  welcome: {
-    display: 'grid',
-    justifyItems: 'center',
-    gap: space.lg,
-    paddingBlock: 'min(14vh,96px)',
-    paddingInline: space.xxl,
-    textAlign: 'center',
-  },
-  welcomeIcon: {
-    display: 'grid',
-    placeItems: 'center',
-    width: 56,
-    height: 56,
-    borderRadius: '50%',
-    backgroundColor: colors.idleSoft,
-    color: colors.muted,
-  },
-  welcomeTitle: { margin: 0, fontFamily: font.display, fontSize: text.lg, fontWeight: 600 },
-  welcomeText: { margin: 0, maxWidth: 360, fontSize: text.sm, color: colors.muted },
+  display: { display: 'grid', gap: space.huge, paddingBlockEnd: space.lg },
 });
 
 /** Where the address points: a board (its key) and maybe an issue in it (/docket/ENG-12, or a push's ?issue=). */
@@ -117,8 +99,10 @@ export function Docket() {
   const path = useParams()['*'] ?? '';
   const [search] = useSearchParams();
   const boards = useDocketBoards();
+  // the bar names the board, as its large title does
+  const shown = boards.data?.boards.find((b) => b.key === target(path, search, boards.data).board);
   return (
-    <Screen title="Docket" query={boards}>
+    <Screen title={shown?.name ?? 'Docket'} query={boards}>
       {(all) => {
         const { board, issue } = target(path, search, all);
         if (!board) return <NoBoards all={all} />;
@@ -140,7 +124,6 @@ function BoardPage({
   inbox: boolean;
 }) {
   const query = useDocketBoard(boardKey);
-  useTitle('Docket');
   useEffect(() => {
     if (query.data) keepBoard(query.data.board.key);
   }, [query.data]);
@@ -453,25 +436,65 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
   const openSettings = () => {
     setSettings(true);
   };
-  const settingsButton = <Button label="Board settings" icon="sliders" iconOnly onClick={openSettings} />;
-  const inboxButton = (
-    <Button
-      label={unread ? `Inbox, ${unread} new` : 'Inbox'}
-      icon="bell"
-      iconOnly
-      variant={unread ? 'primary' : 'default'}
-      onClick={() => {
-        setInboxOpen(true);
-      }}
-    />
-  );
-  const membersButton = d.board.kind === 'team' && (
-    <Button
-      label={`Members, ${d.members.length}`}
-      icon="agents"
-      iconOnly
-      onClick={() => {
+  const openInbox = () => {
+    setInboxOpen(true);
+  };
+  const team = d.board.kind === 'team';
+  const openMembers = team
+    ? () => {
         setMembers(true);
+      }
+    : undefined;
+  const inboxLabel = unread ? `Inbox, ${unread} new` : 'Inbox';
+  // the board's own actions in the shell's ••• menu too: an empty board has no row of tools
+  useActions(
+    useMemo(
+      () => [
+        {
+          label: inboxLabel,
+          icon: 'bell',
+          onSelect: () => {
+            setInboxOpen(true);
+          },
+        },
+        ...(team
+          ? [
+              {
+                label: 'Members',
+                icon: 'user',
+                onSelect: () => {
+                  setMembers(true);
+                },
+              },
+            ]
+          : []),
+        {
+          label: 'Board settings',
+          icon: 'sliders',
+          onSelect: () => {
+            setSettings(true);
+          },
+        },
+      ],
+      [inboxLabel, team],
+    ),
+  );
+  const settingsButton = <Button label="Board settings" icon="sliders" iconOnly small onClick={openSettings} />;
+  const inboxButton = (
+    <Button label={inboxLabel} icon="bell" iconOnly small variant={unread ? 'primary' : 'default'} onClick={openInbox} />
+  );
+  const membersButton = openMembers && (
+    <Button label={`Members, ${d.members.length}`} icon="user" iconOnly small onClick={openMembers} />
+  );
+  const newIssue = canEdit && d.issues.length > 0 && (
+    <Button
+      label="New issue"
+      icon="plus"
+      variant="primary"
+      small
+      iconOnly={!wide}
+      onClick={() => {
+        setCreating({});
       }}
     />
   );
@@ -494,24 +517,15 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
               ? 'Your private board: only you see it'
               : d.board.description || undefined
         }
-        beside={!wide}
+        // a phone's large title stands alone, as the hub's others do: its tools are the row under it and the ••• menu
         right={
-          <span {...stylex.props(styles.head)}>
-            {inboxButton}
-            {wide && membersButton}
-            {canEdit && d.issues.length > 0 && (
-              <Button
-                label="New issue"
-                icon="plus"
-                variant="primary"
-                small
-                iconOnly={!wide}
-                onClick={() => {
-                  setCreating({});
-                }}
-              />
-            )}
-          </span>
+          wide && (
+            <span {...stylex.props(styles.head)}>
+              {inboxButton}
+              {membersButton}
+              {newIssue}
+            </span>
+          )
         }
       />
       {!canEdit && (
@@ -536,13 +550,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
           onCreate={() => {
             setCreating({});
           }}
-          onMembers={
-            d.board.kind === 'team'
-              ? () => {
-                  setMembers(true);
-                }
-              : undefined
-          }
+          onMembers={openMembers}
           onSettings={openSettings}
         />
       ) : (
@@ -565,6 +573,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
             }
             views={
               <ViewMenu
+                short={!wide}
                 saved={views}
                 value={viewId}
                 changed={!sameFilters(filters, filtersOfView(viewId))}
@@ -594,18 +603,22 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
                 label="Command bar"
                 icon="search"
                 iconOnly
+                small
                 hint="Command bar (⌘K)"
                 onClick={() => {
                   setCommanding(true);
                 }}
               />
             }
-            settings={
+            settings={settingsButton}
+            tools={
               <>
-                {!wide && membersButton}
-                {settingsButton}
+                {inboxButton}
+                {newIssue}
               </>
             }
+            onMembers={openMembers}
+            onSettings={openSettings}
             tail={
               d.statuses.some((s) => s.type === 'canceled') && (
                 <span {...stylex.props(styles.option)}>
@@ -800,6 +813,9 @@ function FilterBar({
   layout,
   command,
   settings,
+  tools,
+  onMembers,
+  onSettings,
   tail,
   onSave,
 }: {
@@ -815,7 +831,10 @@ function FilterBar({
   views: ReactNode; // the saved views' menu
   layout: ReactNode; // board or list
   command: ReactNode;
-  settings: ReactNode;
+  settings: ReactNode; // a desktop's board settings button
+  tools: ReactNode; // a phone's inbox and new issue, at the row's end
+  onMembers?: () => void; // a team board's people, from a phone's display sheet
+  onSettings: () => void;
   tail: ReactNode; // what the view shows (canceled issues)
 }) {
   const [searching, setSearching] = useState(false);
@@ -944,41 +963,71 @@ function FilterBar({
         {filters}
       </div>
     );
-  // a phone's one row, as Linear's: the view, then search and display; the issues start right under it
+  // from the display sheet, which steps aside for the sheet it opens
+  const fromSheet = (open: () => void) => () => {
+    setDisplaying(false);
+    open();
+  };
+  // a phone's one row, as Linear's: the view, then search, display, the inbox and a new issue; the issues start right
+  // under it
   return (
     <div {...stylex.props(styles.filterBar)}>
       <div {...stylex.props(styles.phoneBar)}>
-        {views}
-        <span {...stylex.props(styles.grow)} />
-        <Button
-          label="Search issues"
-          icon="search"
-          iconOnly
-          variant={searching || f.q ? 'primary' : 'default'}
-          onClick={() => {
-            setSearching((s) => !s || !!f.q);
-          }}
-        />
-        <Button
-          label={on ? `Display, ${on} filter${on === 1 ? '' : 's'} on` : 'Display'}
-          icon="filter"
-          iconOnly
-          variant={on ? 'primary' : 'default'}
-          onClick={() => {
-            setDisplaying(true);
-          }}
-        />
+        <span {...stylex.props(styles.views)}>{views}</span>
+        <span {...stylex.props(styles.tools)}>
+          <Button
+            label="Search issues"
+            icon="search"
+            iconOnly
+            small
+            variant={searching || f.q ? 'primary' : 'default'}
+            onClick={() => {
+              setSearching((s) => !s || !!f.q);
+            }}
+          />
+          <Button
+            label={on ? `Display, ${on} filter${on === 1 ? '' : 's'} on` : 'Display'}
+            icon="filter"
+            iconOnly
+            small
+            variant={on ? 'primary' : 'default'}
+            onClick={() => {
+              setDisplaying(true);
+            }}
+          />
+          {tools}
+        </span>
       </div>
       {(searching || !!f.q) && <AutoFocus>{search}</AutoFocus>}
       <Sheet open={displaying} onOpenChange={setDisplaying} label="Display" snapPoints={[0.75, 1]}>
         <div {...stylex.props(styles.display)}>
-          {/* the board's members and settings live here too: a 320 px row holds the view and its circles, no more */}
-          <div {...stylex.props(styles.displayRow)}>
-            {layout}
-            <span {...stylex.props(styles.grow)} />
-            {settings}
-          </div>
-          {filters}
+          {layout}
+          <Section title="Filters">{filters}</Section>
+          <LinkList
+            label="Board"
+            rows={[
+              ...(onMembers
+                ? [
+                    {
+                      to: '',
+                      id: 'members',
+                      onPress: fromSheet(onMembers),
+                      title: 'Members',
+                      icon: <Icon name="user" />,
+                      tile: true,
+                    },
+                  ]
+                : []),
+              {
+                to: '',
+                id: 'settings',
+                onPress: fromSheet(onSettings),
+                title: 'Board settings',
+                icon: <Icon name="sliders" />,
+                tile: true,
+              },
+            ]}
+          />
         </div>
       </Sheet>
     </div>
@@ -993,8 +1042,8 @@ function AutoFocus({ children }: { children: ReactNode }) {
   return <div ref={focus}>{children}</div>;
 }
 
-/** An empty board, calm as Linear's: one line, New issue, and the board's people or Linear as the quiet other ways
- * in. A viewer is told whom to ask. */
+/** An empty board, as the hub says nothing is here: one line, New issue, and the board's people or Linear as the quiet
+ * other ways in. A viewer is told whom to ask. */
 function Welcome({
   d,
   canEdit,
@@ -1010,22 +1059,28 @@ function Welcome({
 }) {
   const owner = d.board.role === 'owner';
   return (
-    <section {...stylex.props(styles.welcome)} aria-label="An empty board">
-      <span {...stylex.props(styles.welcomeIcon)}>
-        <Icon name="board" size={26} />
-      </span>
-      <h2 {...stylex.props(styles.welcomeTitle)}>No issues yet</h2>
-      {!canEdit && <p {...stylex.props(styles.welcomeText)}>Issues show here once its members add them.</p>}
-      {canEdit && <Button label="New issue" icon="plus" variant="primary" onClick={onCreate} />}
-      {owner && onMembers && <Button label="Add people" icon="agents" variant="quiet" small onClick={onMembers} />}
-      {owner && (
-        <Button
-          label={d.board.linear.state !== 'off' ? 'Linear settings' : 'Connect Linear'}
-          variant="quiet"
-          small
-          onClick={onSettings}
-        />
-      )}
+    <section aria-label="An empty board">
+      <EmptyCard
+        icon="board"
+        title="No issues yet"
+        text={canEdit ? 'Issues you, your people and your agents add show here.' : 'Issues show here once its members add them.'}
+        action={
+          (canEdit || owner) && (
+            <>
+              {canEdit && <Button label="New issue" icon="plus" variant="primary" small onClick={onCreate} />}
+              {owner && onMembers && <Button label="Add people" icon="agents" small onClick={onMembers} />}
+              {owner && (
+                <Button
+                  label={d.board.linear.state !== 'off' ? 'Linear settings' : 'Connect Linear'}
+                  variant="quiet"
+                  small
+                  onClick={onSettings}
+                />
+              )}
+            </>
+          )
+        }
+      />
     </section>
   );
 }
