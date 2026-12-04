@@ -1,6 +1,7 @@
 // A job as UIs see it (contracts' JobView), read live from the queue: cards never keep a copy of a job's state.
 import type { JobState, JobView } from '@agentlab/contracts/jobs';
 import type { Job, Queue } from 'bullmq';
+import { reasonText } from './stalled.ts';
 
 // BullMQ's state -> ours: 'retrying' is a delayed job with a failed try behind it.
 export function stateOf(bull: string, attemptsMade: number): JobState {
@@ -41,7 +42,7 @@ export async function viewOf(queue: Queue, job: Job, title: string): Promise<Job
     attempt: job.attemptsMade,
     attempts: job.opts.attempts ?? 1,
     nextTryAt: state === 'delayed' || state === 'retrying' ? await nextTry(queue, id) : null,
-    failedReason: job.failedReason || null,
+    failedReason: reasonText(job.failedReason),
     progress: progressOf(job.progress),
     createdAt: job.timestamp,
     startedAt: job.processedOn ?? null,

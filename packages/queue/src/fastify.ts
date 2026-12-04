@@ -5,6 +5,7 @@ import { refuse, serve } from '@agentlab/contracts/fastify';
 import type { FastifyInstance } from 'fastify';
 import type { JobType, Queue } from 'bullmq';
 import { titleOf, type JobDef } from './jobs.ts';
+import { retryFailed } from './stalled.ts';
 import { viewOf } from './view.ts';
 
 const LIMIT = 200; // per queue and state: a UI shows the latest, never thousands
@@ -21,9 +22,9 @@ const ALL: JobType[] = ['waiting', 'prioritized', 'waiting-children', 'delayed',
 async function failedJob(queues: readonly Queue[], queueName: string, id: string) {
   const queue = queues.find((q) => q.name === queueName);
   const job = await queue?.getJob(id);
-  if (!job) throw refuse(404, `no job ${id} in ${queueName}`);
+  if (!queue || !job) throw refuse(404, `no job ${id} in ${queueName}`);
   if (!(await job.isFailed())) throw refuse(409, 'only a failed job can be retried or dismissed');
-  return job;
+  return { queue, job };
 }
 
 export function serveJobs(app: FastifyInstance, queues: readonly Queue[], defs: readonly JobDef[]): void {
@@ -37,11 +38,12 @@ export function serveJobs(app: FastifyInstance, queues: readonly Queue[], defs: 
     return { jobs: input.state ? out.filter((v) => v.state === input.state) : out };
   });
   serve(app, jobs.retry, async (input) => {
-    await (await failedJob(queues, input.queue, input.id)).retry('failed');
+    const { queue, job } = await failedJob(queues, input.queue, input.id);
+    await retryFailed(queue, job);
     return { ok: true as const };
   });
   serve(app, jobs.dismiss, async (input) => {
-    await (await failedJob(queues, input.queue, input.id)).remove();
+    await (await failedJob(queues, input.queue, input.id)).job.remove();
     return { ok: true as const };
   });
 }
