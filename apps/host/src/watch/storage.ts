@@ -192,7 +192,10 @@ export async function startScan(host: Host): Promise<void> {
     SCAN_UNIT,
     '--collect',
     `--setenv=AGENTLAB_CLUSTER=${CLUSTER_PATH}`,
-    ...['IOSchedulingClass=idle', 'Nice=15', 'MemoryHigh=512M'].flatMap((p) => ['-p', p]),
+    ...['Slice=agentlab.slice', 'IOSchedulingClass=idle', 'Nice=15', 'MemoryHigh=512M', 'MemoryMax=1G'].flatMap((p) => [
+      '-p',
+      p,
+    ]),
     process.execPath,
     join(import.meta.dir, '..', 'main.ts'),
     'scan',

@@ -436,6 +436,8 @@ describe('Apply', () => {
       const changes = await plan(on({ cluster__data: d }), `${d}/unit`, true, true);
       expect(changes.at(-1)).toEndWith('once this agentctl exits');
       expect(OUT.changes.at(-1)?.command).toEqual(hostagent.restartAfterExit(process.pid));
+      expect(hostagent.restartAfterExit(42)).toContain('Slice=agentlab.slice');
+      expect(hostagent.restartAfterExit(42)).toContain('MemoryMax=64M');
       expect(hostagent.restartAfterExit(42).at(-1)).toBe(
         `while kill -0 42 2>/dev/null; do sleep 1; done; exec systemctl restart ${hostagent.UNIT}`,
       );

@@ -42,6 +42,9 @@ export function agentctlEnv(env: Record<string, string | undefined> = process.en
   return ['AGENTLAB_CONFIG', 'AGENTLAB_CLUSTER'].flatMap((k) => (env[k] ? [`--setenv=${k}=${env[k]}`] : []));
 }
 
+// Every agentctl run sits in the agents' pool, capped: an update's install or a backup's archive never takes the host.
+export const AGENTCTL_LIMITS = ['Slice=agentlab.slice', 'MemoryHigh=3G', 'MemoryMax=4G'];
+
 // Starts `agentctl <argv>` in its unit (with `props`, systemd properties); throws when systemd-run refused (the job
 // tries again later).
 export async function startAgentctl(
@@ -71,7 +74,7 @@ export async function startAgentctl(
     `StandardOutput=append:${log}`,
     '-p',
     `StandardError=append:${log}`,
-    ...props.flatMap((p) => ['-p', p]),
+    ...[...AGENTCTL_LIMITS, ...props].flatMap((p) => ['-p', p]),
     '/bin/sh',
     '-c',
     RUN_AND_KEEP_EXIT,

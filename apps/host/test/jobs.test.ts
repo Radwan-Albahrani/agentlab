@@ -163,6 +163,8 @@ describe('a job runs agentctl in its own unit', () => {
     await Bun.sleep(20);
     const cmd = u.started[0] ?? [];
     expect(cmd.slice(0, 3)).toEqual(['systemd-run', '--unit', unitName('manage-1', 1)]);
+    expect(cmd).toContain('Slice=agentlab.slice');
+    expect(cmd).toContain('MemoryMax=4G');
     expect(cmd.slice(-5)).toEqual(['/repo/cli/agentctl', 'agent', 'add', 'lina', 'lina@example.com']);
     expect((job.data as { run?: UnitRun }).run?.unit).toBe('agentlab-job-manage-1-1'); // kept while it runs
     u.finish(0, '  deploy agentlab-agent-lina\n! Cloudflare was not updated\n');
@@ -238,10 +240,11 @@ describe('units', () => {
     expect(agentctlEnv({})).toEqual([]);
   });
 
-  test('the update and the backup run below the agents, and a stuck backup is stopped', async () => {
+  test('the update and the backup run below the agents, capped in their pool, and a stuck backup is stopped', async () => {
+    const pool = ['Slice=agentlab.slice', 'MemoryHigh=3G', 'MemoryMax=4G'];
     for (const [name, props] of [
-      ['update', ['Nice=10', 'IOSchedulingClass=idle']],
-      ['backup', ['Nice=10', 'IOSchedulingClass=idle', 'RuntimeMaxSec=3h']],
+      ['update', [...pool, 'Nice=10', 'IOSchedulingClass=idle']],
+      ['backup', [...pool, 'Nice=10', 'IOSchedulingClass=idle', 'RuntimeMaxSec=3h']],
     ] as const) {
       const fake = fakeHost();
       const u = units(fake);

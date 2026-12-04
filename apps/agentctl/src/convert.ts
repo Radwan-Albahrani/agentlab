@@ -72,6 +72,7 @@ export const TOOLS: Record<string, string> = {
 // The idle I/O class needs BFQ, which WSL's disks don't use; these keep a live pass gentle anyway: the job's page
 // cache capped, and its rate capped. The last pass, with the agents stopped, runs uncapped.
 export const CACHE = '2G';
+export const CACHE_MAX = '3G'; // its page cache is given back above CACHE; this only stops a runaway
 export const LIVE_RATE = ['--bwlimit=100m'];
 export const COPY_FOR_S = 12 * 3600;
 export const WATCH_S = 5; // how often a copy checks the host's free space against its reserve
@@ -271,7 +272,11 @@ export async function launch(
       '-p',
       'Nice=19',
       '-p',
+      'Slice=agentlab.slice',
+      '-p',
       `MemoryHigh=${CACHE}`,
+      '-p',
+      `MemoryMax=${CACHE_MAX}`,
       `--setenv=AGENTLAB_CHECKOUT=${CHECKOUT}`,
       ...self(),
       '--config',
