@@ -7,13 +7,23 @@ import { eq } from 'drizzle-orm';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { findBoard } from '../src/access.ts';
-import { setGrant, statusesOf } from '../src/boards.ts';
+import { setGrant, statusesOf, type StatusRow } from '../src/boards.ts';
 import { comment, commentsOf, deleteComment, editComment, resolveThread, shareComment } from '../src/comments.ts';
 import { issues } from '../src/db/schema.ts';
 import { historyOf } from '../src/history.ts';
 import { createIssue, editIssue, get } from '../src/issues.ts';
 import type { LinearCommentRow } from '../src/linear/api.ts';
-import { importBoard, linearBoards, pull, push, runImport, setKey, setSettings, teamsFor } from '../src/linear/sync.ts';
+import {
+  importBoard,
+  linearBoards,
+  linearStateOf,
+  pull,
+  push,
+  runImport,
+  setKey,
+  setSettings,
+  teamsFor,
+} from '../src/linear/sync.ts';
 import { OMAR, SARA, agentWho, person, refused } from './helpers.ts';
 import { ME, STATES, TEAM, boardOf, changeInLinear, connected, findLinear, setup } from './linear-fake.ts';
 
@@ -346,5 +356,18 @@ describe('pushing', () => {
     linear.createIssue = () => Promise.reject(new Error('Team archived'));
     await refused(push(w.ctx, deps, board, made.id), 'Team archived');
     expect(get(w.ctx, made.id).linearSync).toEqual({ state: 'error', note: 'Error: Team archived' });
+  });
+});
+
+describe('the Linear state a status is pushed as', () => {
+  const st = (id: string, name: string, type: string, position: number) => ({ id, name, type, color: '', position });
+  const states = [st('t', 'Triage', 'triage', 0), st('b', 'Backlog', 'backlog', 1), st('i', 'Ideas', 'backlog', 2)];
+  const status = (name: string, linear = '') => ({ name, type: 'backlog', linear }) as StatusRow;
+  test('its link, else its name, else its exact type: Backlog never lands in Triage', () => {
+    expect(linearStateOf(status('Backlog'), states)?.name).toBe('Backlog');
+    expect(linearStateOf(status('Later'), states)?.name).toBe('Backlog');
+    expect(linearStateOf(status('Ideas'), states)?.name).toBe('Ideas');
+    expect(linearStateOf(status('Backlog', 't'), states)?.name).toBe('Triage');
+    expect(linearStateOf(status('Inbox'), [st('t', 'Triage', 'triage', 0)])?.name).toBe('Triage');
   });
 });

@@ -16,7 +16,16 @@ import { and, eq, or } from 'drizzle-orm';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { boardFor, findBoard, ownerOf, roleOn, type BoardRow, type IssueRow, type PersonWho } from '../access.ts';
-import { createBoard, LINEAR_OFF, newId, setLinear, setStatuses, statusById, statusesOf } from '../boards.ts';
+import {
+  createBoard,
+  LINEAR_OFF,
+  newId,
+  setLinear,
+  setStatuses,
+  statusById,
+  statusesOf,
+  type StatusRow,
+} from '../boards.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
 import {
   boards,
@@ -778,6 +787,19 @@ function takeReactions(
   }
 }
 
+// The Linear state a status is pushed as: the one it is linked to, else one of the same name, else the first of its
+// exact Linear type (Backlog never lands in Triage), else the first that pulls back as its type.
+export function linearStateOf(status: StatusRow, states: LinearStateRow[]): LinearStateRow | undefined {
+  const ordered = [...states].sort((a, b) => a.position - b.position);
+  const name = status.name.trim().toLowerCase();
+  return (
+    ordered.find((s) => s.id === status.linear) ??
+    ordered.find((s) => s.name.trim().toLowerCase() === name && typeOf(s.type) === status.type) ??
+    ordered.find((s) => s.type === status.type) ??
+    ordered.find((s) => typeOf(s.type) === status.type)
+  );
+}
+
 function inputOf(
   ctx: Ctx,
   board: BoardRow,
@@ -786,9 +808,7 @@ function inputOf(
   labelIds: Map<string, string>,
 ): IssueInput {
   const status = statusById(ctx, board.id, issue.status);
-  const state =
-    states.find((s) => s.id === status?.linear) ??
-    [...states].sort((a, b) => a.position - b.position).find((s) => typeOf(s.type) === status?.type);
+  const state = status ? linearStateOf(status, states) : undefined;
   const names = board.linear.label ? [...issue.labels, board.linear.label] : issue.labels;
   const parent = issue.parent ? ctx.db.select().from(issues).where(eq(issues.id, issue.parent)).get() : undefined;
   const project = issue.project
