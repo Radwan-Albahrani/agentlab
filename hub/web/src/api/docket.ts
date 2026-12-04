@@ -20,6 +20,15 @@ export const useDocketBoard = (ref: string) =>
     retry: false,
   });
 
+/** Starts reading board `ref` ahead of its page, without re-rendering the caller as the read goes on. */
+export function usePrefetchBoard(ref: string) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (ref)
+      qc.query({ queryKey: ['docket', 'board', ref], queryFn: () => api.docketBoard(ref), retry: false }).catch(() => undefined); // its page says why it failed
+  }, [ref, qc]);
+}
+
 /** One issue whole (its comments, history, companion runs, relations, sub-issues and jobs) while its panel is open;
  * `ref` is its id or its identifier. */
 export const useDocketIssue = (ref: string | null) =>

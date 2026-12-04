@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
-import { useDocketAct, useDocketBoard, useDocketBoards, useDocketInbox } from '../../api/docket';
+import { useDocketAct, useDocketBoard, useDocketBoards, useDocketInbox, usePrefetchBoard } from '../../api/docket';
 import type { DocketActor, DocketBoard, DocketBoards, DocketBoardSummary, DocketCard } from '../../api/types';
 import { useActions } from '../../app/pageTitle';
 import { Screen } from '../../app/Screen';
@@ -136,7 +136,7 @@ export function Docket() {
   const navigate = useNavigate();
   const boards = useDocketBoards();
   // the board the address (or the last visit) names is read alongside the list of boards, not after it
-  useDocketBoard(target(path, search, { boards: [{ key: lastBoard() }] }).board);
+  usePrefetchBoard(target(path, search, { boards: [{ key: lastBoard() }] }).board);
   // the bar names the board, as its large title does
   const shown = boards.data?.boards.find((b) => b.key === target(path, search, boards.data).board);
   return (
