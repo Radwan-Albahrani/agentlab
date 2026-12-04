@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { genie } from 'genie-react/vite';
 import stylex from '@stylexjs/unplugin';
 import { createHash } from 'node:crypto';
 import type { Plugin, PluginOption } from 'vite';
@@ -24,7 +25,8 @@ const buildId: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [stylexPlugin, react(), buildId],
+  // genie: the dev server's React inspector for agents (genie-react.com); it never reaches a build
+  plugins: [genie(), stylexPlugin, react(), buildId],
   // Vite's default target rewrites light-dark() into a fallback that ignores the theme toggle.
   build: {
     outDir: 'dist',

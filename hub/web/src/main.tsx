@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router';
@@ -29,6 +29,9 @@ const queryClient = new QueryClient({
   },
 });
 
+// genie-react's Query, memory and timeline tools for agents, on the dev server only: a build drops the import
+const Genie = import.meta.env.DEV ? lazy(() => import('genie-react').then((m) => ({ default: m.Genie }))) : null;
+
 startLive(queryClient);
 registerWorker();
 
@@ -38,6 +41,11 @@ if (!root) throw new Error('index.html has no #root');
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
+      {Genie && (
+        <Suspense>
+          <Genie queryClient={queryClient} />
+        </Suspense>
+      )}
       <BrowserRouter>
         <FeedbackProvider>
           <LogsProvider>

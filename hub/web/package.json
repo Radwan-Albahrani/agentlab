@@ -35,6 +35,7 @@
     "remark-gfm": "4.0.1"
   },
   "devDependencies": {
+    "@genie-react/cli": "1.1.1",
     "@stylexjs/eslint-plugin": "0.19.2",
     "@stylexjs/unplugin": "0.19.2",
     "@testing-library/dom": "10.4.2",
@@ -44,6 +45,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "genie-react": "1.1.1",
     "jsdom": "31.0.1",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",
