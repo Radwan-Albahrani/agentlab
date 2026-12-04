@@ -272,7 +272,11 @@ export const CLI: Command = {
           kind: 'flag',
           help: "don't wait for busy agents: restart them now and resume their chats",
         },
-        { ...dryRun, help: 'print the accepted dependency upgrades the next release would take, change nothing' },
+        { flag: '--force', kind: 'flag', help: 'deploy even while heavy work (checks, builds, low memory) runs' },
+        {
+          ...dryRun,
+          help: 'print the accepted dependency upgrades the next release would take, whether heavy work would hold it, change nothing',
+        },
       ],
     },
     'host-agent': {
@@ -552,6 +556,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
         pulled: args.flag('pulled'),
         argv: argv.filter((a) => a !== '--pulled'),
         resumeNow: args.flag('resume'),
+        force: args.flag('force'),
       })),
     };
   }
