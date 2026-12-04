@@ -347,8 +347,30 @@ app.post('/test/reset', async (req) => {
 
 // A board the size of a busy team's, for the hub's speed checks: { count } issues on BIG (default 1,000), { working }
 // of them admin's in progress (default 45), the rest admin's, sara's or no one's across every status.
-const WORDS = ['checkout', 'invoices', 'search', 'webhooks', 'sign-in', 'settings', 'uploads', 'billing', 'emails', 'export'];
-const DOINGS = ['Fix', 'Speed up', 'Redesign', 'Test', 'Document', 'Retry', 'Cache', 'Rate-limit', 'Translate', 'Audit'];
+const WORDS = [
+  'checkout',
+  'invoices',
+  'search',
+  'webhooks',
+  'sign-in',
+  'settings',
+  'uploads',
+  'billing',
+  'emails',
+  'export',
+];
+const DOINGS = [
+  'Fix',
+  'Speed up',
+  'Redesign',
+  'Test',
+  'Document',
+  'Retry',
+  'Cache',
+  'Rate-limit',
+  'Translate',
+  'Audit',
+];
 const ESTIMATES = [1, 2, 3, 5, 8];
 app.post('/test/many', async (req) => {
   const b = (req.body ?? {}) as { count?: number; working?: number };
@@ -374,7 +396,11 @@ app.post('/test/many', async (req) => {
   const labels = ['api', 'ui', 'bug'];
   for (let n = 0; n < count; n++) {
     const mine = n < working;
-    const at = mine ? (n % 4 === 0 ? 'Review' : 'Working') : (['Backlog', 'Ready', 'Working', 'Backlog', 'Done'][n % 5] ?? 'Backlog');
+    const at = mine
+      ? n % 4 === 0
+        ? 'Review'
+        : 'Working'
+      : (['Backlog', 'Ready', 'Working', 'Backlog', 'Done'][n % 5] ?? 'Backlog');
     // the others' work in progress is sara's, so admin's To do holds exactly `working` in progress
     const who = mine || (at !== 'Working' && n % 3 === 0) ? ADMIN : at === 'Working' || n % 3 === 1 ? SARA : '';
     const assignee = who ? { kind: 'person', email: who } : null;
