@@ -1,5 +1,5 @@
 // The service's jobs on BullMQ (its own Valkey): what the rest of the service calls Jobs, and the worker that runs them.
-import { add, handle, queueOf, titleOf, viewOf, workerOf } from '@agentlab/queue';
+import { add, handle, queueOf, retryFailed, titleOf, viewOf, workerOf } from '@agentlab/queue';
 import { CallError } from '@agentlab/contracts';
 import type { JobState, JobView } from '@agentlab/contracts/jobs';
 import { UnrecoverableError, type ConnectionOptions, type Job, type JobType, type Queue, type Worker } from 'bullmq';
@@ -133,7 +133,7 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
     retry: async (id) => {
       const job = await queue.getJob(id);
       if (!job || !(await job.isFailed())) return false;
-      await job.retry('failed');
+      await retryFailed(queue, job);
       return true;
     },
     dismiss: async (id) => {

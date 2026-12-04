@@ -3,7 +3,7 @@
 // Its own supervisord program, so a hung update never blocks the Accounts app.
 import { homedir } from 'node:os';
 import { logger } from '@agentlab/log';
-import { connection, defineJob, handle, queueOf, workerOf } from '@agentlab/queue';
+import { connection, defineJob, handle, queueOf, stopWorkers, workerOf } from '@agentlab/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { z } from 'zod';
 import { idleSeconds, Janitor, orphans, supervised } from './janitor.ts';
@@ -95,7 +95,9 @@ export async function main(): Promise<void> {
     look: async () => ({ stopped: janitor.look(orphans(), await supervised()) }),
   });
   const stop = (): void => {
-    void Promise.all([worker.close(), queue.close()]).then(() => process.exit(0));
+    void stopWorkers([worker])
+      .then(() => queue.close())
+      .then(() => process.exit(0));
   };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);

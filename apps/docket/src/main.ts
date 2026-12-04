@@ -1,6 +1,6 @@
 // The Docket service: its database, its queue and worker, its links to the agents, and its HTTP app for the hub.
 import { ClusterFile } from '@agentlab/cluster';
-import { connection } from '@agentlab/queue';
+import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { logger } from '@agentlab/log';
 import { keyBytes } from '@agentlab/scope';
 import { readFileSync } from 'node:fs';
@@ -46,6 +46,8 @@ async function main(): Promise<void> {
   });
   const linear = { secrets: env.secrets, api: sdkLinear };
   const worker = startWorker(conn, ctx, workers(ctx, links, linear, env.hub));
+  const recovered = await recoverStalled(queue);
+  if (recovered.length) log.info(`stopped by a restart, back in line: ${recovered.join(', ')}`);
   for (const board of linearBoards(ctx)) await ctx.jobs.linearSchedule(board, true);
   links.sync(ctx.cluster());
   const watch = setInterval(() => {
@@ -65,7 +67,7 @@ async function main(): Promise<void> {
     clearInterval(watch);
     links.stop();
     await app.close();
-    await worker.close();
+    await stopWorkers([worker]);
     await queue.close();
     process.exit(0);
   };

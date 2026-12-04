@@ -3,7 +3,7 @@
 //   asks: what the hub asks a companion (an answer to a decision, a task to start, a refresh), retried while the
 //         companion can't take it. An approval waits HOLD_MS as a delayed job first, so the owner can undo it.
 import type { JobView } from '@agentlab/contracts/jobs';
-import { add, defineJob, handle, queueOf, viewOf, workerOf, type JobDef } from '@agentlab/queue';
+import { add, defineJob, handle, queueOf, retryFailed, viewOf, workerOf, type JobDef } from '@agentlab/queue';
 import type { ConnectionOptions, Job, Queue, Worker } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
 import { createHash } from 'node:crypto';
@@ -157,7 +157,7 @@ export class Queues implements Background {
     const job = await this.asks.getJob(id);
     const parsed = askJob.schema.safeParse(job?.data);
     if (!job || !parsed.success || parsed.data.companion !== companion || !(await job.isFailed())) return false;
-    if (act === 'retry') await job.retry('failed');
+    if (act === 'retry') await retryFailed(this.asks, job);
     else await job.remove();
     return true;
   }

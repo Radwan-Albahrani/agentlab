@@ -125,6 +125,10 @@ export function queue(cfg: Cluster, name: string, uid: number): Doc {
 }
 
 // The queues agentctl renders, with the uid each runs as (the agent's runs inside its own container).
+// A service with workers on its stack's `queue`: it stops before the queue does, with time to put its running jobs
+// back in line (@agentlab/queue's stopWorkers).
+const QUEUED = { depends_on: ['queue'], stop_grace_period: '30s' } as const;
+
 export function queues(cfg: Cluster): [string, number][] {
   return [
     ['hub', HUB_QUEUE_UID],
@@ -346,6 +350,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     extra_hosts: ['host.docker.internal:host-gateway'],
     networks: { [EDGE_NETWORK]: { aliases: ['hub'] }, [DOCKET_NETWORK]: { aliases: ['hub'] } },
     mem_limit: '512m',
+    ...QUEUED,
   };
   const services: Record<string, Doc> = {
     edge: edgeService(cfg),
@@ -415,6 +420,7 @@ export function docket(cfg: Cluster): Doc {
         ],
         networks: { [DOCKET_NETWORK]: { aliases: ['docket'] } },
         mem_limit: '512m',
+        ...QUEUED,
       },
       queue: queue(cfg, 'docket', DOCKET_UID),
     },
@@ -478,6 +484,7 @@ export function agent(cfg: Cluster, a: AgentCfg): Doc {
     shm_size: '1gb', // Chrome needs a large /dev/shm
     devices,
     cgroup_parent: 'agentlab.slice',
+    stop_grace_period: '40s', // supervisord's programs stop in turn; the Accounts app puts its jobs back in line
     mem_limit: a.memory,
     cpus: a.cpus,
     // A fixed address: the firewall's rules for this agent are written against it. The veth- name keeps T3 from
@@ -670,6 +677,7 @@ export function companion(cfg: Cluster, comp: CompanionCfg): Doc {
         retries: 3,
         start_period: '120s',
       },
+      ...QUEUED,
     },
     queue: queue(cfg, `companion-${name}`, 1000),
   };

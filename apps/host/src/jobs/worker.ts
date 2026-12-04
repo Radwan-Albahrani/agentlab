@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { companionAgent } from '@agentlab/cluster';
-import { handle, type Handler } from '@agentlab/queue';
+import { handle, idle, type Handler } from '@agentlab/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '../context.ts';
 import { unitActive } from '../run.ts';
@@ -117,7 +117,7 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
         if (!settling && !(await unitActive(host.run, `agentlab-convert-${data.disk}`))) {
           throw new Error(`the conversion's unit stopped while ${now.state}`);
         }
-        await Bun.sleep(env.convertPollMs ?? 15_000);
+        await idle(env.convertPollMs ?? 15_000);
       }
     }),
     handle(updateJob, async (_data, job) => ({

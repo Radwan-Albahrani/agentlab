@@ -3,6 +3,7 @@
 // again after its worker died follows the same run instead of starting a second one.
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { idle } from '@agentlab/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
 import type { Host } from '../context.ts';
@@ -106,7 +107,7 @@ export async function follow(host: Host, run: UnitRun, pollMs = 2000): Promise<E
       if (existsSync(run.rc)) continue;
       throw new Error('stopped without an exit code (did the host restart?); check the log, then try again');
     }
-    await Bun.sleep(pollMs);
+    await idle(pollMs);
   }
 }
 

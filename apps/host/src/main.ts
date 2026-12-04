@@ -3,7 +3,7 @@
 // of its own by the watcher), `janitor` and `deps-upgrade` (each chore's work, in a process its job starts, ending with
 // its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal or the hub's preview).
 import { ClusterFile, type ClusterJson } from '@agentlab/cluster';
-import { connection, queueOf, workerOf } from '@agentlab/queue';
+import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@agentlab/queue';
 import { logger, type Logger } from '@agentlab/log';
 import type { Worker } from 'bullmq';
 import { app, listen } from './api/server.ts';
@@ -100,6 +100,10 @@ async function mainWatch(log: Logger): Promise<void> {
       log.error(`${w.name} ${job?.name ?? '?'} ${job?.id ?? ''} failed: ${error.message}`);
     });
   }
+  for (const q of Object.values(queues)) {
+    const ids = await recoverStalled(q); // each re-attaches to its agentctl run, or runs again
+    if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
+  }
   let scheduled = '';
   const onCheck = async (): Promise<void> => {
     const key = scheduleKey(host.cluster());
@@ -112,8 +116,8 @@ async function mainWatch(log: Logger): Promise<void> {
   const stop = new AbortController();
   const shutdown = (): void => {
     stop.abort();
-    // forced: a job's agentctl runs on in its own unit, and the next start re-attaches to it
-    void Promise.all(workers.map((w) => w.close(true))).finally(() => {
+    // a job's agentctl runs on in its own unit: its job goes back in line and the next start re-attaches to it
+    void stopWorkers(workers).finally(() => {
       void server.close();
       process.exit(0);
     });
