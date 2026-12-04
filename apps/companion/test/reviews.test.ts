@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CardRow } from '@agentlab/companion-store';
-import { stamp } from '@agentlab/t3db';
 import * as chat from '../src/chat/index.ts';
 import * as config from '../src/config.ts';
 import { FILES } from '../src/config.ts';
@@ -1697,6 +1696,3 @@ describe("the Python companion's queue", () => {
     expect(batchPrs().at(2)?.for?.at(0)?.user).toBe('U_SALAH');
   });
 });
-
-// keep stamp() referenced for the time-based cases above
-void stamp;
