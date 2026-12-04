@@ -19,7 +19,10 @@ export interface DepsEnv {
   dir: string; // <data>/state/deps: overlay, held.json, status.json, scratch, candidate Buns
   sources: Sources;
   bun: string; // the Bun running now
+  step?: (text: string) => void; // what it is doing now, for the job's log
 }
+
+const named = (set: readonly Candidate[]): string => set.map((c) => `${c.name} ${c.to}`).join(', ');
 
 export interface Candidate {
   kind: 'npm' | 'bun' | 'image' | 'build';
@@ -412,19 +415,28 @@ export interface Report {
 export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Report> {
   mkdirSync(env.dir, { recursive: true });
   const held = readHeld(env);
+  const step = env.step ?? ((): void => undefined);
+  step('Looking for newer versions (at least 7 days old)');
   const all = await candidates(host, env, held);
+  step(all.length ? `Found ${all.length}: ${named(all)}` : 'Nothing newer to try');
   const report: Report = { upgraded: [], held: [] };
   if (all.length) {
     const code = all.filter(checked);
     const pins = all.filter((c) => !checked(c));
     const passed: Candidate[] = [];
-    const together = code.length ? await tryOut(host, env, all) : { ok: true };
+    if (code.length) step(`Checking ${named(code)} together: install, typecheck, lint, tests`);
+    const together: Outcome = code.length ? await tryOut(host, env, all) : { ok: true };
     if (together.ok) {
       passed.push(...code);
     } else {
+      step(`Together they failed the ${together.check} check: trying each alone`);
       // one at a time on top of what passed, so a bad one holds back only itself
       for (const c of code) {
+        step(`Trying ${c.name} ${c.to} alone`);
         const outcome = await tryOut(host, env, [...passed, c, ...pins]);
+        step(
+          outcome.ok ? `${c.name} ${c.to} passed` : `${c.name} ${c.to} failed the ${outcome.check} check: held back`,
+        );
         if (outcome.ok) {
           passed.push(c);
         } else {
@@ -446,7 +458,10 @@ export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Report> {
       const settled = await tryOut(host, env, report.upgraded, false);
       if (!settled.ok) throw new Error(`deps: the passing set no longer installs: ${settled.log}`);
     }
-    if (report.upgraded.length) accept(env, join(env.dir, 'scratch'), report.upgraded);
+    if (report.upgraded.length) {
+      accept(env, join(env.dir, 'scratch'), report.upgraded);
+      step(`Taken, for the next update to roll out: ${named(report.upgraded)}`);
+    }
     for (const c of report.upgraded) delete held[key(c)];
   }
   writeJsonAtomic(join(env.dir, 'held.json'), held);

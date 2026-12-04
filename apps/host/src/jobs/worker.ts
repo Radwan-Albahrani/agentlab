@@ -1,6 +1,6 @@
 // What runs each host job. A job that runs agentctl follows its unit to the end; agentctl saying no is the job's answer
 // (failed at once with agentctl's reason), a run that never started or was lost is tried again.
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { companionAgent } from '@agentlab/cluster';
 import { handle, idle, jobCancelled, type Handler } from '@agentlab/queue';
@@ -21,7 +21,7 @@ import {
 } from './defs.ts';
 import { command } from './manage.ts';
 import { requestJobRun } from './requests.ts';
-import { agentctlRun, summary } from './units.ts';
+import { agentctlRun, logPath, summary, writeLog } from './units.ts';
 
 export const MAIN = join(import.meta.dir, '..', 'main.ts');
 export const RESULT = 'result: '; // the line a chore's process ends with: its result as JSON
@@ -66,9 +66,12 @@ export async function inChild(
   job?: Job,
 ): Promise<unknown> {
   const program = [process.execPath, env.main ?? MAIN, ...argv];
+  if (job?.id) writeLog(host, job.id, ''); // its steps, as the page's log shows them
   const onLine = (line: string): void => {
-    if (!job || !line.startsWith(STEP)) return;
-    job.updateProgress({ step: line.slice(STEP.length).trim() }).catch(() => undefined); // only a hint for the page
+    if (!job?.id || !line.startsWith(STEP)) return;
+    const step = line.slice(STEP.length).trim();
+    job.updateProgress({ step }).catch(() => undefined); // only a hint for the page
+    appendFileSync(logPath(host, job.id), `${new Date().toLocaleTimeString('en-GB')} ${step}\n`);
   };
   const { code, out } = await host.run(['nice', '-n', '10', 'ionice', '-c', '3', ...program], {
     timeoutMs,
@@ -151,7 +154,7 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
     handle(janitorPreviewJob, async (_data, job) =>
       inChild(host, env, ['janitor', '--dry', '--why', 'preview'], JANITOR_MS, job),
     ),
-    handle(depsJob, async () => inChild(host, env, ['deps-upgrade'], DEPS_MS)),
+    handle(depsJob, async (_data, job) => inChild(host, env, ['deps-upgrade'], DEPS_MS, job)),
     handle(joinJob, async (data) => {
       await applyFix(host, data);
       return { ok: true };

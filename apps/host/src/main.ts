@@ -181,6 +181,9 @@ async function main(argv: string[]): Promise<number> {
         dir: join(host.paths.state, 'deps'),
         sources: SOURCES,
         bun: process.execPath,
+        step: (text: string): void => {
+          process.stdout.write(`${STEP}${text}\n`);
+        },
       };
       process.stdout.write(`${RESULT}${JSON.stringify(await depsUpgrade(host, env))}\n`);
       return 0;
