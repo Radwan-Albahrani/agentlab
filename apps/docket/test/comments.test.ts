@@ -60,14 +60,14 @@ describe('threads', () => {
     const first = await comment(w.ctx, person(SARA), issue.id, 'First');
     const reply = await comment(w.ctx, person(OMAR), issue.id, 'Reply', first.comment.id);
     const thread = () => commentsOf(w.ctx, issue.id).find((c) => c.id === first.comment.id);
-    expect(resolveThread(w.ctx, person(OMAR), reply.comment.id, true).row.id).toBe(first.comment.id);
+    expect((await resolveThread(w.ctx, person(OMAR), reply.comment.id, true)).row.id).toBe(first.comment.id);
     expect(thread()).toMatchObject({ resolved: w.ctx.now(), resolvedBy: 'Omar' });
-    resolveThread(w.ctx, person(SARA), first.comment.id, false);
+    await resolveThread(w.ctx, person(SARA), first.comment.id, false);
     expect(thread()).toMatchObject({ resolved: 0, resolvedBy: '' });
-    resolveThread(w.ctx, person(SARA), first.comment.id, true);
+    await resolveThread(w.ctx, person(SARA), first.comment.id, true);
     await comment(w.ctx, person(SARA), issue.id, 'One more thing', reply.comment.id);
     expect(thread()?.resolved).toBe(0);
-    expect(() => resolveThread(w.ctx, person(SARA), 'nope', true)).toThrow('No such comment.');
+    await refused(resolveThread(w.ctx, person(SARA), 'nope', true), 'No such comment.');
   });
 
   test('a viewer comments; an agent comments as itself or as its companion, named so', async () => {

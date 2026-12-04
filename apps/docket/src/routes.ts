@@ -333,9 +333,9 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     }),
   );
   serve(app, docket.resolveThread, async (i, req) =>
-    guarded(() => {
+    guarded(async () => {
       const who = viewerOf(ctx, deps, req);
-      const { issue } = resolveThread(ctx, who, i.comment, i.resolved);
+      const { issue } = await resolveThread(ctx, who, i.comment, i.resolved);
       return acted(who, i.resolved ? 'Resolved.' : 'Opened again.', issue);
     }),
   );

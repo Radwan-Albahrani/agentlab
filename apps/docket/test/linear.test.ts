@@ -8,13 +8,14 @@ import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { findBoard } from '../src/access.ts';
 import { setGrant, statusesOf } from '../src/boards.ts';
-import { comment, commentsOf, deleteComment, editComment, shareComment } from '../src/comments.ts';
+import { comment, commentsOf, deleteComment, editComment, resolveThread, shareComment } from '../src/comments.ts';
 import { issues } from '../src/db/schema.ts';
 import { historyOf } from '../src/history.ts';
 import { createIssue, editIssue, get } from '../src/issues.ts';
+import type { LinearCommentRow } from '../src/linear/api.ts';
 import { importBoard, linearBoards, pull, push, runImport, setKey, setSettings, teamsFor } from '../src/linear/sync.ts';
 import { OMAR, SARA, agentWho, person, refused } from './helpers.ts';
-import { STATES, TEAM, boardOf, changeInLinear, connected, findLinear, setup } from './linear-fake.ts';
+import { ME, STATES, TEAM, boardOf, changeInLinear, connected, findLinear, setup } from './linear-fake.ts';
 
 describe('connecting', () => {
   test('the owner’s key is checked, kept 0600 in the service’s secrets, and removed on request', async () => {
@@ -146,6 +147,9 @@ describe('pulling', () => {
           userName: 'Kim',
           userEmail: '',
           reactions: [],
+          resolvedAt: '',
+          resolvedByName: '',
+          resolvedByEmail: '',
         },
       ],
     });
@@ -227,6 +231,90 @@ describe('pushing', () => {
     await deleteComment(w.ctx, person(OMAR), note.comment.id);
     await push(w.ctx, deps, board, made.id);
     expect(remote()).toEqual(['**omar:** The agent’s view']);
+  });
+
+  test('a thread resolved or opened again here follows to Linear, once', async () => {
+    const { w, deps, linear, board } = await connected();
+    setGrant(w.ctx, person(OMAR), board, 'omar', 'read');
+    const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours', linear: true });
+    await push(w.ctx, deps, board, made.id);
+    const note = await comment(w.ctx, person(OMAR), made.id, 'Settle this');
+    await push(w.ctx, deps, board, made.id);
+    const remote = () => [...linear.issues.values()].at(-1)?.comments[0];
+    const linearId = remote()?.id ?? '';
+    w.jobs.pushed.length = 0;
+    await resolveThread(w.ctx, person(OMAR), note.comment.id, true);
+    expect(w.jobs.pushed).toEqual([{ board, issue: made.id }]);
+    await push(w.ctx, deps, board, made.id);
+    expect(remote()).toMatchObject({ resolvedByEmail: 'sara@work.example' }); // the key's user in Linear
+    await push(w.ctx, deps, board, made.id);
+    expect(linear.calls.filter((c) => c.includes('resolveComment'))).toEqual([`resolveComment ${linearId}`]);
+    await resolveThread(w.ctx, person(OMAR), note.comment.id, false);
+    await push(w.ctx, deps, board, made.id);
+    expect(remote()?.resolvedAt).toBe('');
+    expect(linear.calls.at(-1)).toBe(`unresolveComment ${linearId}`);
+    // an agent's thread Linear lacks stays here
+    const agents = await comment(w.ctx, agentWho('omar', OMAR), made.id, 'The agent’s view');
+    w.jobs.pushed.length = 0;
+    await resolveThread(w.ctx, person(OMAR), agents.comment.id, true);
+    expect(w.jobs.pushed).toEqual([]);
+  });
+
+  test('a thread resolved or opened again in Linear follows here; one changed here keeps its change until pushed', async () => {
+    const { w, deps, linear, board } = await connected();
+    const said = (id: string, parentId: string, fields: Partial<LinearCommentRow> = {}): LinearCommentRow => ({
+      id,
+      body: `Words of ${id}`,
+      createdAt: '2026-12-01T00:00:00Z',
+      parentId,
+      userName: 'Kim',
+      userEmail: '',
+      reactions: [],
+      resolvedAt: '',
+      resolvedByName: '',
+      resolvedByEmail: '',
+      ...fields,
+    });
+    const lin = linear.add({
+      comments: [
+        said('lc-1', '', { resolvedAt: '2026-12-01T10:00:00Z', resolvedByName: 'Kim' }),
+        said('lc-2', 'lc-1', { createdAt: '2026-12-01T09:00:00Z' }),
+        said('lc-3', '', { createdAt: '2026-12-01T01:00:00Z' }),
+      ],
+    });
+    await pull(w.ctx, deps, board);
+    const id = findLinear(w, lin.id);
+    const thread = (n: number) => commentsOf(w.ctx, id).filter((c) => c.parent === '')[n];
+    expect(thread(0)).toMatchObject({ resolved: Date.parse('2026-12-01T10:00:00Z'), resolvedBy: 'Kim' });
+    expect(thread(1)).toMatchObject({ resolved: 0, resolvedBy: '' });
+
+    const inLinear = (cid: string, fields: Partial<LinearCommentRow>) => {
+      Object.assign(lin.comments.find((c) => c.id === cid) ?? {}, fields);
+      changeInLinear(linear, lin.id, {});
+    };
+    // a reply in Linear to a thread it keeps resolved leaves it resolved here too
+    lin.comments.push(said('lc-4', 'lc-1', { createdAt: '2026-12-01T12:00:00Z' }));
+    changeInLinear(linear, lin.id, {});
+    await pull(w.ctx, deps, board);
+    expect(commentsOf(w.ctx, id)).toHaveLength(4);
+    expect(thread(0)?.resolvedBy).toBe('Kim');
+    inLinear('lc-1', { resolvedAt: '', resolvedByName: '' });
+    inLinear('lc-3', {
+      resolvedAt: '2026-12-01T11:00:00Z',
+      resolvedByName: 'Sara in Linear',
+      resolvedByEmail: ME.email,
+    });
+    await pull(w.ctx, deps, board);
+    expect(thread(0)?.resolved).toBe(0);
+    expect(thread(1)).toMatchObject({ resolved: Date.parse('2026-12-01T11:00:00Z'), resolvedBy: 'Sara' });
+
+    await resolveThread(w.ctx, person(SARA), thread(0)?.id ?? '', true);
+    changeInLinear(linear, lin.id, { title: 'Touched' });
+    await pull(w.ctx, deps, board); // Linear still has it open: Docket's change waits for its push
+    expect(thread(0)?.resolved).toBe(w.ctx.now());
+    await push(w.ctx, deps, board, id);
+    expect(linear.calls).toContain('resolveComment lc-1');
+    expect(lin.comments.find((c) => c.id === 'lc-1')?.resolvedAt).not.toBe('');
   });
 
   test('both sides changed it: the newer change wins and the history says so', async () => {

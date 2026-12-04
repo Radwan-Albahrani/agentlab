@@ -34,6 +34,9 @@ export interface LinearCommentRow {
   userName: string;
   userEmail: string;
   reactions: { emoji: string; name: string; email: string }[]; // emoji: Linear's name for it (+1, heart, …)
+  resolvedAt: string; // '' : its thread is open (only a thread's first comment is resolved)
+  resolvedByName: string; // '' with no email : Linear itself
+  resolvedByEmail: string;
 }
 
 export interface LinearAttachment {
@@ -116,6 +119,8 @@ export interface LinearApi {
   createComment(issue: string, body: string, parent?: string): Promise<string>;
   updateComment(id: string, body: string): Promise<void>;
   deleteComment(id: string): Promise<void>;
+  resolveComment(id: string): Promise<void>;
+  unresolveComment(id: string): Promise<void>;
   createRelation(from: string, to: string, type: string): Promise<string>;
   deleteRelation(id: string): Promise<void>;
   createLink(issue: string, url: string, title: string): Promise<string>;
@@ -132,7 +137,8 @@ const ISSUE = `id identifier url title description priority estimate dueDate upd
   relations(first: 25) { nodes { id type relatedIssue { ${REF} } } }
   inverseRelations(first: 25) { nodes { id type issue { ${REF} } } }
   subscribers(first: 25) { nodes { email } }
-  comments(first: 100) { nodes { id body createdAt parent { id } user { name email } reactions { emoji user { name email } } } }
+  comments(first: 100) { nodes { id body createdAt parent { id } user { name email } reactions { emoji user { name email } }
+    resolvedAt resolvingUser { name email } } }
   history(first: 50) { nodes { id createdAt actor { name } fromState { name } toState { name } fromAssignee { name }
     toAssignee { name } addedLabels { name } removedLabels { name } relationChanges { identifier type }
     attachment { title url } fromTitle toTitle fromPriority toPriority fromEstimate toEstimate fromDueDate toDueDate
@@ -212,6 +218,8 @@ interface RawIssue {
       parent: { id: string } | null;
       user: { name: string; email: string } | null;
       reactions: { emoji: string; user: { name: string; email: string } | null }[] | null;
+      resolvedAt: string | null;
+      resolvingUser: { name: string; email: string } | null;
     }[];
   };
   history: { nodes: RawHistory[] };
@@ -312,6 +320,9 @@ function issueOf(raw: RawIssue): LinearIssue {
         name: r.user?.name ?? 'Linear',
         email: r.user?.email.toLowerCase() ?? '',
       })),
+      resolvedAt: c.resolvedAt ?? '',
+      resolvedByName: c.resolvingUser?.name ?? '',
+      resolvedByEmail: c.resolvingUser?.email.toLowerCase() ?? '',
     })),
     assignee: raw.assignee ? personOf(raw.assignee) : null,
     parent: raw.parent ? refOf(raw.parent) : null,
@@ -442,6 +453,12 @@ export function sdkLinear(apiKey: string): LinearApi {
     },
     deleteComment: async (id) => {
       await ask('mutation($id: String!) { commentDelete(id: $id) { success } }', { id });
+    },
+    resolveComment: async (id) => {
+      await ask('mutation($id: String!) { commentResolve(id: $id) { success } }', { id });
+    },
+    unresolveComment: async (id) => {
+      await ask('mutation($id: String!) { commentUnresolve(id: $id) { success } }', { id });
     },
     createRelation: async (from, to, type) => {
       const data = await ask<{ issueRelationCreate: { issueRelation: { id: string } } }>(

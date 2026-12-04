@@ -311,6 +311,7 @@ export const comments = sqliteTable(
     shared: integer({ mode: 'boolean' }).notNull().default(false), // an agent's words its owner sent to Linear
     resolved: integer().notNull().default(0), // when its thread was resolved (0 : open); on a thread's first comment
     resolvedBy: text().notNull().default(''), // who resolved it, an actor key
+    linearResolved: integer({ mode: 'boolean' }).notNull().default(false), // the thread as Linear has it, last seen or sent
   },
   (t) => [index('comments_issue').on(t.issue, t.created), index('comments_linear').on(t.linearId)],
 );

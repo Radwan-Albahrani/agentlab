@@ -755,9 +755,9 @@ export const DEFS: Record<string, Def> = {
       comment: z.string(),
       resolved: z.boolean().optional().describe('false opens it again (default true)'),
     }),
-    run: (ctx, who, args) => {
+    run: async (ctx, who, args) => {
       const on = args['resolved'] !== false;
-      const { row } = resolveThread(ctx, who, str(args, 'comment'), on);
+      const { row } = await resolveThread(ctx, who, str(args, 'comment'), on);
       return { thread: row.id, resolved: on };
     },
   },

@@ -35,11 +35,12 @@ import { actorName, log } from '../history.ts';
 import { applyEdit, applyMove, createIssue, subscribe } from '../issues.ts';
 import { person } from '../people.ts';
 import { assigned, isRunning, runOf, unblocked } from '../runs.ts';
-import { insertComment, tellFollowers } from '../thread.ts';
+import { authorKey, insertComment, tellFollowers, type CommentRow } from '../thread.ts';
 import {
   linearTrouble,
   type IssueInput,
   type LinearApi,
+  type LinearCommentRow,
   type LinearIssue,
   type LinearStateRow,
   type LinearTeam,
@@ -47,7 +48,7 @@ import {
 
 const FIRST_PULL_DAYS = 90;
 const FRESH_MS = 15 * 60_000; // a Linear comment older than this is history: nobody is told of it
-export const REPAIR_VERSION = 1; // a board whose last full re-sync is older gets one when the service starts
+export const REPAIR_VERSION = 2; // a board whose last full re-sync is older gets one when the service starts
 
 export interface LinearDeps {
   secrets: string; // the service's secrets folder: linear/<board>.key
@@ -675,6 +676,12 @@ const EMOJI: Record<string, string> = {
   rocket: '🚀',
 };
 
+// Someone in Linear as Docket knows them: a member or person by email, else Linear's own person.
+type AuthorOf = (
+  name: string,
+  email: string,
+) => { kind: 'person'; email: string } | { kind: 'linear'; id: string; name: string };
+
 async function takeComments(
   ctx: Ctx,
   board: BoardRow,
@@ -682,11 +689,12 @@ async function takeComments(
   remote: LinearIssue,
   me: LinearPerson,
 ): Promise<void> {
-  const authorOf = (name: string, email: string) => {
+  const authorOf: AuthorOf = (name, email) => {
     const member = memberOf(ctx, board, me, '', email);
     const someone = member ?? (email ? person(ctx, email)?.email : undefined);
     return someone ? { kind: 'person' as const, email: someone } : { kind: 'linear' as const, id: email || name, name };
   };
+  const replied = new Set<string>(); // threads a reply from Linear just opened again here
   for (const c of [...remote.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     let row = ctx.db.select().from(comments).where(eq(comments.linearId, c.id)).get();
     if (row?.author.kind === 'linear' && !row.linearPending && row.body !== c.body.trim() && c.body.trim()) {
@@ -708,10 +716,33 @@ async function takeComments(
           linearId: c.id,
         },
       );
+      if (row.parent) replied.add(row.parent);
       if (ctx.now() - created < FRESH_MS) await tellFollowers(ctx, issue, board, row, new Set());
     }
     if (row) takeReactions(ctx, row.id, c.reactions, authorOf);
   }
+  for (const c of remote.comments) {
+    const row = c.parentId ? undefined : ctx.db.select().from(comments).where(eq(comments.linearId, c.id)).get();
+    if (row) takeResolved(ctx, row, c, replied.has(row.id), authorOf);
+  }
+}
+
+// A thread resolved or opened again in Linear follows here; one changed only here waits for its push.
+function takeResolved(ctx: Ctx, row: CommentRow, c: LinearCommentRow, replied: boolean, authorOf: AuthorOf): void {
+  const there = c.resolvedAt !== '';
+  if (there === row.linearResolved && !replied) return;
+  const a = authorOf(c.resolvedByName, c.resolvedByEmail);
+  // someone only Linear has is shown by name
+  const by = a.kind === 'person' ? authorKey(a) : a.id ? `linear:${a.name || a.id}` : 'linear';
+  ctx.db
+    .update(comments)
+    .set(
+      there
+        ? { resolved: Date.parse(c.resolvedAt) || ctx.now(), resolvedBy: by, linearResolved: true }
+        : { resolved: 0, resolvedBy: '', linearResolved: false },
+    )
+    .where(eq(comments.id, row.id))
+    .run();
 }
 
 // Linear's reactions on a comment, the emoji Docket has; ones taken off in Linear go here too.
@@ -719,10 +750,7 @@ function takeReactions(
   ctx: Ctx,
   comment: string,
   remote: { emoji: string; name: string; email: string }[],
-  authorOf: (
-    name: string,
-    email: string,
-  ) => { kind: 'person'; email: string } | { kind: 'linear'; id: string; name: string },
+  authorOf: AuthorOf,
 ): void {
   const want = new Map<string, { emoji: string; who: string; name: string }>();
   for (const r of remote) {
@@ -847,6 +875,18 @@ async function pushComments(ctx: Ctx, api: LinearApi, issue: string, remote: str
       await api.updateComment(c.linearId, body);
       ctx.db.update(comments).set({ linearPending: '' }).where(eq(comments.id, c.id)).run();
     }
+  }
+  // threads resolved or opened again here, Linear's own ones too
+  const threads = ctx.db
+    .select()
+    .from(comments)
+    .where(and(eq(comments.issue, issue), eq(comments.parent, '')))
+    .all();
+  for (const t of threads) {
+    const resolved = t.resolved > 0;
+    if (!t.linearId || t.deleted || resolved === t.linearResolved) continue;
+    await (resolved ? api.resolveComment(t.linearId) : api.unresolveComment(t.linearId));
+    ctx.db.update(comments).set({ linearResolved: resolved }).where(eq(comments.id, t.id)).run();
   }
 }
 

@@ -56,6 +56,7 @@ export function insertComment(
     shared: false,
     resolved: 0,
     resolvedBy: '',
+    linearResolved: false,
   };
   ctx.db.insert(comments).values(row).run();
   // a reply opens its resolved thread again

@@ -210,9 +210,15 @@ export async function deleteComment(ctx: Ctx, who: Who, id: string): Promise<Iss
   return issue;
 }
 
-// Resolves or opens again the thread `id` is in; it folds to one line on the issue, as in Linear.
-export function resolveThread(ctx: Ctx, who: Who, id: string, resolved: boolean): { row: CommentRow; issue: IssueRow } {
-  const { row, issue } = commentFor(ctx, who, id);
+// Resolves or opens again the thread `id` is in; it folds to one line on the issue, as in Linear, and a thread Linear
+// has follows there.
+export async function resolveThread(
+  ctx: Ctx,
+  who: Who,
+  id: string,
+  resolved: boolean,
+): Promise<{ row: CommentRow; issue: IssueRow }> {
+  const { row, issue, board } = commentFor(ctx, who, id);
   const root = row.parent ? commentById(ctx, row.parent) : row;
   if (!root) throw new DocketError('No such thread.', 404);
   if (resolved !== root.resolved > 0) {
@@ -221,6 +227,9 @@ export function resolveThread(ctx: Ctx, who: Who, id: string, resolved: boolean)
       .set(resolved ? { resolved: ctx.now(), resolvedBy: whoKey(who) } : { resolved: 0, resolvedBy: '' })
       .where(eq(comments.id, root.id))
       .run();
+    if (root.linearId && board.linear.on && board.linear.comments && issue.linearId) {
+      await ctx.jobs.linearPush(board.id, issue.id);
+    }
   }
   return { row: root, issue };
 }

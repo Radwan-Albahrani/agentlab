@@ -174,6 +174,9 @@ export class FakeLinear implements LinearApi {
         userName: 'API',
         userEmail: '',
         reactions: [],
+        resolvedAt: '',
+        resolvedByName: '',
+        resolvedByEmail: '',
       });
     }
     return Promise.resolve(id);
@@ -193,6 +196,21 @@ export class FakeLinear implements LinearApi {
     const found = this.commentOf(id);
     if (!found) return Promise.reject(new Error('Entity not found'));
     found.issue.comments = found.issue.comments.filter((c) => c.id !== id);
+    return Promise.resolve();
+  }
+  // as the key's user, the way Linear resolves a thread for whoever asks
+  resolveComment(id: string): Promise<void> {
+    this.calls.push(`resolveComment ${id}`);
+    const found = this.commentOf(id);
+    if (!found) return Promise.reject(new Error('Entity not found'));
+    Object.assign(found.c, { resolvedAt: this.stamp(), resolvedByName: ME.name, resolvedByEmail: ME.email });
+    return Promise.resolve();
+  }
+  unresolveComment(id: string): Promise<void> {
+    this.calls.push(`unresolveComment ${id}`);
+    const found = this.commentOf(id);
+    if (!found) return Promise.reject(new Error('Entity not found'));
+    Object.assign(found.c, { resolvedAt: '', resolvedByName: '', resolvedByEmail: '' });
     return Promise.resolve();
   }
   createRelation(from: string, to: string, type: string): Promise<string> {

@@ -9,7 +9,7 @@ import { commentsOf, reactionsOf } from '../src/comments.ts';
 import { boards, history, issues, relations } from '../src/db/schema.ts';
 import { historyOf } from '../src/history.ts';
 import { addLink, editIssue, findIssue, get, relate, unrelate } from '../src/issues.ts';
-import { pull, push, repair, setKey, setSettings } from '../src/linear/sync.ts';
+import { REPAIR_VERSION, pull, push, repair, setKey, setSettings } from '../src/linear/sync.ts';
 import { issueView } from '../src/shown.ts';
 import { OMAR, SARA, person } from './helpers.ts';
 import { BASEL, ME, OMAR_L, boardOf, changeInLinear, connected, findLinear, setup } from './linear-fake.ts';
@@ -213,6 +213,9 @@ describe('comments and history', () => {
           userName: 'Basel',
           userEmail: BASEL.email,
           reactions: [{ emoji: '+1', name: 'Kim', email: 'kim@x' }],
+          resolvedAt: '',
+          resolvedByName: '',
+          resolvedByEmail: '',
         },
         {
           id: 'lc-2',
@@ -222,6 +225,9 @@ describe('comments and history', () => {
           userName: 'Sara in Linear',
           userEmail: ME.email,
           reactions: [],
+          resolvedAt: '',
+          resolvedByName: '',
+          resolvedByEmail: '',
         },
       ],
       history: [
@@ -328,7 +334,7 @@ describe('the re-sync of every linked issue', () => {
     expect(s.w.ctx.db.select().from(issues).all()).toHaveLength(before);
     expect(s.w.ctx.db.select().from(relations).all()).toHaveLength(1);
     expect(s.w.ctx.db.select().from(history).all()).toHaveLength(historyCount);
-    expect(boardOf(s.w, s.board).linear.repaired).toBe(1);
+    expect(boardOf(s.w, s.board).linear.repaired).toBe(REPAIR_VERSION);
     expect(s.linear.calls).toEqual([]); // it only reads Linear
   });
 });
