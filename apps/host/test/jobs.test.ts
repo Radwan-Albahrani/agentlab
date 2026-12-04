@@ -23,6 +23,7 @@ import { now } from '../src/store.ts';
 import { fakeHost, fakeJob, rejection, type Fake } from './helpers.ts';
 
 const argv = (raw: unknown): string[] => command(Manage.parse(raw))[0];
+const live = new AbortController().signal; // a run nobody cancels
 
 describe('commands', () => {
   test('are checked and never options', () => {
@@ -256,7 +257,7 @@ describe('units', () => {
       const fake = fakeHost();
       const u = units(fake);
       const handler = handlers(fake.host, { pollMs: 5 }).find((h) => h.def.name === name);
-      const running = handler?.run({}, fakeJob(`${name}-1`));
+      const running = handler?.run({}, fakeJob(`${name}-1`), live);
       await Bun.sleep(20);
       const cmd = u.started[0] ?? [];
       const set = cmd.flatMap((c, i) => (cmd[i - 1] === '-p' && !c.startsWith('Standard') ? [c] : []));
@@ -275,7 +276,7 @@ describe('chores', () => {
     const janitorJob = handlers(fake.host, { main: '/release/apps/host/src/main.ts' }).find(
       (h) => h.def.name === 'janitor',
     );
-    expect(await janitorJob?.run({ why: 'scheduled' }, fakeJob('j-1'))).toEqual(result);
+    expect(await janitorJob?.run({ why: 'scheduled' }, fakeJob('j-1'), live)).toEqual(result);
     const [call] = fake.calls;
     expect(call?.cmd.slice(0, 6)).toEqual(['nice', '-n', '10', 'ionice', '-c', '3']);
     expect(call?.cmd.slice(-4)).toEqual(['/release/apps/host/src/main.ts', 'janitor', '--why', 'scheduled']);
@@ -286,7 +287,7 @@ describe('chores', () => {
     const fake = fakeHost();
     fake.answer = () => ({ code: 0, out: `result: ${JSON.stringify({ report: [], freed: 0, items: [] })}` });
     const preview = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 'janitor-preview');
-    expect(await preview?.run({}, fakeJob('p-1'))).toEqual({ report: [], freed: 0, items: [] });
+    expect(await preview?.run({}, fakeJob('p-1'), live)).toEqual({ report: [], freed: 0, items: [] });
     expect(fake.calls[0]?.cmd.slice(-5)).toEqual(['main.ts', 'janitor', '--dry', '--why', 'preview']);
   });
 
@@ -300,7 +301,7 @@ describe('chores', () => {
     };
     const preview = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 'janitor-preview');
     const job = fakeJob('p-1');
-    await preview?.run({}, job);
+    await preview?.run({}, job, live);
     expect((job as unknown as { progress: unknown[] }).progress).toEqual([
       { step: "Checking sara's processes…" },
       { step: "Looking for agentlab's leftovers on the host…" },
@@ -311,9 +312,9 @@ describe('chores', () => {
     const fake = fakeHost();
     fake.answer = () => ({ code: 1, out: 'walking\nError: EACCES: permission denied' });
     const deps = handlers(fake.host, {}).find((h) => h.def.name === 'deps-upgrade');
-    expect((await rejection(deps?.run({}, fakeJob('d-1')))).message).toBe('Error: EACCES: permission denied');
+    expect((await rejection(deps?.run({}, fakeJob('d-1'), live))).message).toBe('Error: EACCES: permission denied');
     fake.answer = () => ({ code: 0, out: 'no result line' });
-    expect((await rejection(deps?.run({}, fakeJob('d-2')))).message).toBe('no result line');
+    expect((await rejection(deps?.run({}, fakeJob('d-2'), live))).message).toBe('no result line');
   });
 });
 
@@ -324,7 +325,7 @@ describe('the manage worker', () => {
     const manage = handlers(fake.host, { pollMs: 5 }).find((h) => h.def.name === 'manage');
     const job = fakeJob('manage-5', {}, 0, 4);
     const data = { job: Manage.parse({ op: 'agent.set', id: 'omar', memory: '4g' }), by: 'admin@example.com' };
-    const running = manage?.run(data, job);
+    const running = manage?.run(data, job, live);
     await Bun.sleep(20);
     u.finish(1, 'error: omar has no such limit\n');
     expect(await rejection(running)).toBeInstanceOf(UnrecoverableError);
@@ -338,7 +339,7 @@ describe('the manage worker', () => {
     const u = units(fake);
     const manage = handlers(fake.host, { pollMs: 5 }).find((h) => h.def.name === 'manage');
     const data = { job: Manage.parse({ op: 'agent.remove', id: 'omar', deleteData: false }), by: 'a' };
-    const running = manage?.run(data, fakeJob('manage-6'));
+    const running = manage?.run(data, fakeJob('manage-6'), live);
     await Bun.sleep(20);
     u.finish(0, 'removed\n');
     expect(await running).toEqual({ ok: true, message: 'Done.' });
@@ -359,7 +360,7 @@ describe('the manage worker', () => {
     mkdirSync(fake.host.paths.state, { recursive: true });
     writeFileSync(state, JSON.stringify({ state: 'paused', why: 'host restarted' }));
     u.active.add('agentlab-convert-sara');
-    const running = convert?.run({ disk: 'sara', by: 'a' }, job);
+    const running = convert?.run({ disk: 'sara', by: 'a' }, job, live);
     await Bun.sleep(20);
     expect(u.started[0]?.slice(-4)).toEqual(['storage', 'convert', 'sara', '--start']);
     writeFileSync(state, JSON.stringify({ state: 'copying', copied: 10, total: 100 }));
@@ -380,7 +381,7 @@ describe('the manage worker', () => {
     (job as unknown as { updateProgress: () => Promise<void> }).updateProgress = () => Promise.resolve();
     mkdirSync(fake.host.paths.state, { recursive: true });
     writeFileSync(join(fake.host.paths.state, 'convert-sara.json'), JSON.stringify({ state: 'starting' }));
-    const running = convert?.run({ disk: 'sara', by: 'a' }, job);
+    const running = convert?.run({ disk: 'sara', by: 'a' }, job, live);
     await Bun.sleep(20);
     u.finish(0, 'started\n');
     expect((await rejection(running)).message).toBe("the conversion's unit stopped while starting");
@@ -396,7 +397,7 @@ describe('the manage worker', () => {
     const state = join(fake.host.paths.state, 'convert-omar.json');
     writeFileSync(state, JSON.stringify({ state: 'waiting' }));
     u.active.add('agentlab-convert-omar');
-    const running = convert?.run({ disk: 'omar', by: 'a' }, job);
+    const running = convert?.run({ disk: 'omar', by: 'a' }, job, live);
     await Bun.sleep(20);
     writeFileSync(state, JSON.stringify({ state: 'blocked', why: 'mkfs.btrfs is missing' }));
     expect(await rejection(running)).toBeInstanceOf(UnrecoverableError);
