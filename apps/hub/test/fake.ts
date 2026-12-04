@@ -85,6 +85,7 @@ export class Upstream {
   acts: { agent: string; path: string; body: unknown }[] = []; // every change asked of an agent
   down = new Set<string>(); // agents (or 'host-api', 'docket') that don't answer
   agentJobs: Record<string, JobView[]> = {};
+  companionJobs: Record<string, JobView[]> = {}; // each companion's own (reviews, turns, sends)
   forced: Record<string, { status: number; body: unknown }> = {}; // an agent answering this to everything
   // the Bark server: the device keys it gave out, every push it was sent, and what it answers a push
   barkKeys = new Set<string>();
@@ -319,6 +320,7 @@ export class Upstream {
   }
 
   private agentApps = new Map<string, FastifyInstance>();
+  private companionApps = new Map<string, FastifyInstance>();
   private hostApp: FastifyInstance | undefined;
   private docketApp: FastifyInstance | undefined;
   private barkApp: FastifyInstance | undefined;
@@ -449,6 +451,18 @@ export class Upstream {
       });
     }
     this.agentApps.set(agent, app);
+    return app;
+  }
+
+  // A companion's jobs API (only that: its other calls are not faked).
+  private companionApp(name: string): FastifyInstance {
+    const made = this.companionApps.get(name);
+    if (made) return made;
+    const app = Fastify();
+    useContracts(app);
+    serve(app, jobs.list, () => Promise.resolve({ jobs: this.companionJobs[name] ?? [] }));
+    this.jobControls(app, `companion:${name}`, () => this.companionJobs[name] ?? []);
+    this.companionApps.set(name, app);
     return app;
   }
 
@@ -606,6 +620,15 @@ export class Upstream {
       const [, agent = '', ...rest] = url.pathname.split('/');
       if (this.down.has(agent)) throw new TypeError('fetch failed: connection refused');
       app = this.agentApp(agent);
+      path = `/${rest.join('/')}${url.search}`;
+    } else if (
+      url.host === 'companions' &&
+      url.pathname.split('/')[2] === 'api' &&
+      url.pathname.includes('/api/jobs')
+    ) {
+      const [, name = '', ...rest] = url.pathname.split('/');
+      if (this.down.has(`companion:${name}`)) throw new TypeError('fetch failed: connection refused');
+      app = this.companionApp(name);
       path = `/${rest.join('/')}${url.search}`;
     } else if (url.host === 'host') {
       if (this.down.has('host-api')) throw new TypeError('fetch failed: no such socket');

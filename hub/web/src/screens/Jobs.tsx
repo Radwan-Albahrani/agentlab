@@ -77,6 +77,9 @@ const TONE: Record<JobGroup, Tone> = {
   done: 'ok',
 };
 
+// a state that looks unlike the rest of its group
+const ICON_OF: Partial<Record<HubJob['state'], string>> = { paused: 'pause', cancelled: 'x' };
+
 const GROUP_SUB: Partial<Record<JobGroup, string>> = {
   waiting: 'Next in line, or held until someone resumes them.',
   delayed: 'Each waits on something (the usage limit, a set time) and starts by itself.',
@@ -95,7 +98,11 @@ interface Ref {
 function cancelAsk(jobs: HubJob[]) {
   const running = jobs.some((j) => j.state === 'active');
   const what = jobs.length === 1 ? `“${jobs[0]?.title ?? ''}”` : plural(jobs.length, 'job');
-  const stops = running ? 'A running one stops now, and its chat or process is interrupted. ' : '';
+  const stops = !running
+    ? ''
+    : jobs.length === 1
+      ? 'It stops now, and its chat or process is interrupted. '
+      : 'A running one stops now, and its chat or process is interrupted. ';
   return {
     text: `Cancel ${what}? ${stops}A cancelled job is never run again.`,
     action: jobs.length === 1 ? 'Cancel job' : `Cancel ${jobs.length}`,
@@ -325,7 +332,8 @@ function JobRow({
   onOpen: () => void;
 }) {
   const act = useJobAct();
-  const now = useNow(30_000);
+  const now = useNow(30_000) * 1000;
+  const wide = useWide();
   const g = groupOf(j);
   const [first, ...rest] = actionsFor(j);
   const look = GROUPS.find((x) => x.key === g);
@@ -337,7 +345,7 @@ function JobRow({
         pickable ? (
           <Check on={picked} label={`Select ${j.title}`} onToggle={onPick} />
         ) : (
-          <IconBox icon={j.state === 'paused' ? 'pause' : (look?.icon ?? 'clock')} tone={TONE[g]} />
+          <IconBox icon={ICON_OF[j.state] ?? look?.icon ?? 'clock'} tone={j.state === 'cancelled' ? 'idle' : TONE[g]} />
         )
       }
       title={
@@ -353,10 +361,17 @@ function JobRow({
             {j.sourceLabel}
             {j.title !== kind && ` · ${kind}`}
             {!j.owned && ' · status only'}
+            {/* on a phone the time stays in the line, not under the buttons; a running job says when it started */}
+            {!wide && j.state !== 'active' && (
+              <>
+                {' · '}
+                <When t={jobTime(j) / 1000} plain />
+              </>
+            )}
           </span>
         </>
       }
-      meta={<When t={jobTime(j) / 1000} />}
+      meta={wide && <When t={jobTime(j) / 1000} />}
       live={j.state === 'active'}
       actions={
         !picking &&
@@ -412,7 +427,7 @@ function PausedQueue({ q }: { q: JobQueue }) {
 
 function Schedules({ list }: { list: JobSchedule[] }) {
   const act = useAct();
-  const now = useNow(60_000);
+  const now = useNow(60_000) * 1000;
   const post = (s: JobSchedule, action: string) =>
     act('/api/jobs/schedule', { source: s.source, queue: s.queue, name: s.name, action });
   return (
@@ -434,7 +449,7 @@ function Schedules({ list }: { list: JobSchedule[] }) {
               }
               actions={
                 <Inline gap="xs" nowrap>
-                  <Button label="Run now" icon="play" small onClick={() => post(s, 'run-now')} />
+                  <Button label="Run now" icon="next" small onClick={() => post(s, 'run-now')} />
                   <MoreMenu
                     label={`More for ${kindLabel(s.name)}`}
                     entries={[
@@ -526,11 +541,12 @@ function Detail({ at, onClose }: { at: Ref | null; onClose: () => void }) {
 
 function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: () => void }) {
   const act = useJobAct();
-  const now = useNow(30_000);
+  const now = useNow(30_000) * 1000;
   const g = groupOf(j);
   const s = (ms: number | null | undefined) => (ms ? <When t={ms / 1000} /> : '—');
   const items: [string, ReactNode][] = [
-    ['State', stateWords(j, now)],
+    // a failure's reason is in its own box above
+    ['State', g === 'failed' ? `Failed after ${plural(j.attempt, 'try', 'tries')}` : stateWords(j, now)],
     ['Where', j.sourceLabel],
     ['Kind', kindLabel(j.name)],
     ['Tries', `${j.attempt} of ${j.attempts}`],
@@ -547,7 +563,7 @@ function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: ()
           Someone else's job: what kind it is and where it stands, never what it is about.
         </Callout>
       )}
-      {g === 'failed' && j.failedReason && (
+      {j.owned && g === 'failed' && j.failedReason && (
         <Callout tone="bad" icon="alert" title="Why it failed">
           {j.failedReason}
         </Callout>
@@ -576,7 +592,6 @@ function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: ()
               {[...audit].reverse().map((e) => (
                 <Row
                   key={`${e.at}-${e.what}`}
-                  flat
                   title={e.why ? `${e.what}: ${e.why}` : e.what}
                   detail={<span {...stylex.props(styles.trail)}>{e.by === 'agentlab' ? 'agentlab itself' : e.by}</span>}
                   meta={<When t={e.at / 1000} />}

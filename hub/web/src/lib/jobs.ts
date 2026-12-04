@@ -63,7 +63,7 @@ export const ACTION_LOOK: Record<JobAction, { label: string; icon: string }> = {
   cancel: { label: 'Cancel', icon: 'x' },
   pause: { label: 'Pause', icon: 'pause' },
   resume: { label: 'Resume', icon: 'play' },
-  'run-now': { label: 'Run now', icon: 'play' },
+  'run-now': { label: 'Run now', icon: 'next' },
   retry: { label: 'Retry', icon: 'refresh' },
   dismiss: { label: 'Dismiss', icon: 'trash' },
 };
