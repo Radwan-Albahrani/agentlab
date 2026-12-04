@@ -1,5 +1,15 @@
 import { expect, test } from 'bun:test';
-import { GRACE_MS, parseImage, pick, shapeOf, tagFor, versionIn, withTag, type Published } from './index.ts';
+import {
+  firstError,
+  GRACE_MS,
+  parseImage,
+  pick,
+  shapeOf,
+  tagFor,
+  versionIn,
+  withTag,
+  type Published,
+} from './index.ts';
 
 const NOW = Date.parse('2026-12-03T00:00:00Z');
 const p = (version: string, ageMs: number): Published => ({ version, at: NOW - ageMs, tag: version });
@@ -39,4 +49,31 @@ test('image references: registry, repository, tag and digest', () => {
   expect(parseImage('localhost:5000/x').tag).toBe('latest');
   expect(withTag('ghcr.io/a/b:v1.0.0@sha256:abc', 'v1.1.0', 'sha256:def')).toBe('ghcr.io/a/b:v1.1.0@sha256:def');
   expect(withTag('localhost:5000/x', 'v2')).toBe('localhost:5000/x:v2');
+});
+
+test("a failed check's log said in a sentence: the step that failed and its first error, with where", () => {
+  const lint = [
+    "x typescript(no-meaningless-void-operator): void operator is useless here; it should only discard a call's return value",
+    '      ,-[apps/companion/test/reviews.test.ts:1702:1]',
+    ' 1702 | void stamp;',
+    'Found 0 warnings and 1 error.',
+    '$ oxlint --type-aware --deny-warnings packages apps scripts',
+    'error: script "lint" exited with code 1',
+    'error: script "verify" exited with code 1',
+  ].join('\n');
+  expect(firstError('verify', lint)).toBe(
+    'Lint failed: apps/companion/test/reviews.test.ts:1702 ' +
+      "void operator is useless here; it should only discard a call's return value (no-meaningless-void-operator)",
+  );
+  const types = 'apps/hub/src/x.ts(3,7): error TS2322: Type string is not number.\nerror: script "typecheck" exited';
+  expect(firstError('verify', types)).toBe(
+    'The type check failed: apps/hub/src/x.ts(3,7): error TS2322: Type string is not number.',
+  );
+  expect(firstError('test', '(pass) a\n(fail) the queue > keeps order [12ms]\n')).toBe(
+    'A test failed: the queue > keeps order [12ms]',
+  );
+  expect(firstError('download', 'Error: bun-linux-x64.zip: checksum mismatch')).toBe(
+    'The download failed: bun-linux-x64.zip: checksum mismatch',
+  );
+  expect(firstError('install', 'exited with code 200 and printed nothing')).toBe('Install failed.');
 });

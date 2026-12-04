@@ -6,7 +6,7 @@
 // itself (held.json, with the check that failed and its last lines; tried again once a newer version appears, or once
 // the checks change).
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { writeJsonAtomic } from '@agentlab/files';
 import { replaceFile } from '@agentlab/files/safe';
@@ -34,6 +34,7 @@ export interface Held {
   log: string; // its last lines
   at: number; // epoch ms
   checks: number; // the CHECKS it failed
+  release?: string; // the release it failed on: a newer one (a fix may be in it) tries it again
 }
 
 // Raised when the checks themselves change, so what only the old checks held back is tried again (2: the sandbox could
@@ -43,7 +44,16 @@ export const CHECKS = 2;
 type Outcome = { ok: true } | { ok: false; check: string; log: string };
 
 const key = (c: Candidate): string => `${c.kind}:${c.name}`;
-const tail = (text: string): string => text.trim().split('\n').slice(-30).join('\n');
+const tail = (text: string): string => text.trim().split('\n').slice(-80).join('\n');
+
+// The release a run starts from, by its folder's name (its commit): a hold made on another release is tried again.
+export function releaseOf(env: DepsEnv): string {
+  try {
+    return basename(realpathSync(env.release));
+  } catch {
+    return '';
+  }
+}
 
 // versions.json: {images: {name: image reference}, builds: {name: version}}.
 export interface Versions {
@@ -101,11 +111,13 @@ export function bunVersionOf(root: string): string {
   return readFileSync(join(root, '.bun-version'), 'utf8').trim();
 }
 
-// Every upgrade there is, minus the ones held at that very version.
+// Every upgrade there is, minus the ones held at that very version on this very release.
 export async function candidates(host: Host, env: DepsEnv, held: Record<string, Held>): Promise<Candidate[]> {
   const out: Candidate[] = [];
+  const release = releaseOf(env);
   const offer = (c: Candidate): void => {
-    if (held[key(c)]?.version !== c.to) out.push(c);
+    const h = held[key(c)];
+    if (h?.version !== c.to || h.release !== release) out.push(c);
   };
   for (const [name, from] of pinned(env.release)) {
     try {
@@ -412,7 +424,14 @@ export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Report> {
         if (outcome.ok) {
           passed.push(c);
         } else {
-          held[key(c)] = { version: c.to, check: outcome.check, log: outcome.log, at: Date.now(), checks: CHECKS };
+          held[key(c)] = {
+            version: c.to,
+            check: outcome.check,
+            log: outcome.log,
+            at: Date.now(),
+            checks: CHECKS,
+            release: releaseOf(env),
+          };
           report.held.push({ ...c, check: outcome.check });
         }
       }
@@ -431,11 +450,21 @@ export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Report> {
   rmSync(join(env.dir, 'scratch'), { recursive: true, force: true });
   const words = report.upgraded.map((c) => `${c.name} ${c.to}`).join(', ');
   const holds = report.held.map((c) => `${c.name} ${c.to} (${c.check})`).join(', ');
+  // a run that held some back still did its job: only one that took nothing it tried failed
   host.store.event(
     'deps',
-    report.upgraded.length ? `${report.upgraded.length} dependencies upgraded` : 'Dependencies up to date',
+    depsTitle(report),
     [words, holds && `held back: ${holds}`].filter(Boolean).join(' · '),
-    !report.held.length,
+    report.upgraded.length > 0 || !report.held.length,
   );
   return report;
+}
+
+export function depsTitle(report: Report): string {
+  const taken = report.upgraded.length;
+  const held = report.held.length;
+  if (!taken && !held) return 'Dependencies up to date';
+  if (!held) return `${taken} ${taken === 1 ? 'dependency' : 'dependencies'} upgraded`;
+  if (!taken) return `${held} held back, none upgraded`;
+  return `${taken} upgraded, ${held} held back`;
 }

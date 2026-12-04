@@ -13,10 +13,13 @@ import {
   type Sources,
 } from '../src/deps/sources.ts';
 import {
+  candidates,
   CHECKS,
+  depsTitle,
   depsUpgrade,
   pinned,
   prepare,
+  releaseOf,
   sandboxed,
   testDirs,
   versionsOf,
@@ -364,14 +367,23 @@ describe('the upgrade', () => {
     expect(held['npm:bullmq']?.log).toContain('bullmq broke the queue tests');
     // together, then each package alone on the passing set; the Files app's pin is not the workspace's to check
     expect(tried.length).toBe(3);
-    expect(fake.host.store.events(['deps'])[0]).toMatchObject({ ok: false });
+    // some taken, one held: the run did its job, said plainly
+    expect(fake.host.store.events(['deps'])[0]).toMatchObject({ title: '2 upgraded, 1 held back', ok: true });
     expect(fake.host.store.events(['deps'])[0]?.detail).toContain('held back: bullmq 6.8.0 (test)');
 
-    // the next day: nothing new for bullmq, so it isn't tried again
-    tried.length = 0;
-    const again = await depsUpgrade(fake.host, { ...env, release: join(env.dir, 'overlay') });
-    expect(again.upgraded).toEqual([]);
-    expect(tried).toEqual([]);
+    // the next day on the same agentlab: nothing new for bullmq, so it isn't tried again
+    expect(held['npm:bullmq']?.release).toBe(releaseOf(env));
+    const names = async (e: DepsEnv) => (await candidates(fake.host, e, held)).map((c) => c.name);
+    expect(await names(env)).not.toContain('bullmq');
+    // a newer agentlab may carry the fix: tried again
+    expect(await names({ ...env, release: join(env.dir, 'overlay') })).toContain('bullmq');
+  });
+
+  test('a run that took nothing and held some back failed; the title says what happened', () => {
+    const c = { kind: 'npm' as const, name: 'zod', from: '4.6.0', to: '4.7.0' };
+    expect(depsTitle({ upgraded: [], held: [{ ...c, check: 'verify' }] })).toBe('1 held back, none upgraded');
+    expect(depsTitle({ upgraded: [c], held: [] })).toBe('1 dependency upgraded');
+    expect(depsTitle({ upgraded: [c, c], held: [{ ...c, check: 'test' }] })).toBe('2 upgraded, 1 held back');
   });
 
   test("a newer Bun it can't verify is held, with why", async () => {
@@ -439,7 +451,7 @@ describe('the upgrade', () => {
       JSON.stringify({
         'npm:zod': { ...stale, version: '4.7.0' },
         'image:filebrowser': { ...stale, version: 'gtstef/filebrowser:2.1.0-stable' },
-        'npm:bullmq': { ...stale, version: '6.8.0', log: 'broke', checks: CHECKS },
+        'npm:bullmq': { ...stale, version: '6.8.0', log: 'broke', checks: CHECKS, release: releaseOf(env) },
       }),
     );
     const report = await depsUpgrade(fake.host, env);

@@ -142,6 +142,9 @@ export const HeldUpdate = z.object({
   check: z.string(),
   at: z.number(), // epoch ms
   rolledBack: z.boolean(),
+  error: z.string().optional(), // its first error, in a sentence
+  log: z.string().optional(), // the check's last lines
+  retryAt: z.number().nullable().optional(), // epoch ms: the dependency job's next run, which tries it again
 });
 export type HeldUpdate = z.infer<typeof HeldUpdate>;
 
