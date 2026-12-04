@@ -256,12 +256,12 @@ function sectionDetail(d: DocketBoard, s: Section): string {
 // --- presets: how much agents do on their own ------------------------------------------------------------------------
 
 export type Preset = 'careful' | 'balanced' | 'handsoff';
-type PresetValues = Pick<DocketPipeline, 'start' | 'plans' | 'merge'>;
+type PresetValues = Pick<DocketPipeline, 'start' | 'plans' | 'merge' | 'autoPickup'>;
 
 export const PRESETS: Record<Preset, PresetValues> = {
-  careful: { start: 'ask', plans: 'always', merge: 'ask' },
-  balanced: { start: 'auto', plans: 'risky', merge: 'ask' },
-  handsoff: { start: 'auto', plans: 'never', merge: 'low_risk' },
+  careful: { start: 'ask', plans: 'always', merge: 'ask', autoPickup: false },
+  balanced: { start: 'auto', plans: 'risky', merge: 'ask', autoPickup: false },
+  handsoff: { start: 'auto', plans: 'never', merge: 'low_risk', autoPickup: true },
 };
 export const PRESET_LABEL: Record<Preset | 'custom', string> = {
   careful: 'Careful',
@@ -274,8 +274,13 @@ const PRESET_ORDER: Preset[] = ['careful', 'balanced', 'handsoff'];
 /** The preset these settings are, or 'custom' when they match none. */
 export function presetOf(p: PresetValues): Preset | 'custom' {
   return (
-    PRESET_ORDER.find((k) => PRESETS[k].start === p.start && PRESETS[k].plans === p.plans && PRESETS[k].merge === p.merge) ??
-    'custom'
+    PRESET_ORDER.find(
+      (k) =>
+        PRESETS[k].start === p.start &&
+        PRESETS[k].plans === p.plans &&
+        PRESETS[k].merge === p.merge &&
+        PRESETS[k].autoPickup === p.autoPickup,
+    ) ?? 'custom'
   );
 }
 
@@ -285,7 +290,8 @@ const MERGE_WORDS = { ask: 'merge after your OK', low_risk: 'merge low-risk PRs 
 
 /** What the settings mean, in one plain line. */
 export function presetSummary(p: PresetValues): string {
-  const line = `Agents ${START_WORDS[p.start]}, ${PLAN_WORDS[p.plans]} and ${MERGE_WORDS[p.merge]}.`;
+  const pickup = p.autoPickup ? 'take Ready issues by themselves, ' : '';
+  const line = `Agents ${pickup}${START_WORDS[p.start]}, ${PLAN_WORDS[p.plans]} and ${MERGE_WORDS[p.merge]}.`;
   return presetOf(p) === 'custom' ? `Custom: ${line.charAt(0).toLowerCase()}${line.slice(1)}` : line;
 }
 
@@ -513,8 +519,7 @@ function AgentsSection({ d, act }: { d: DocketBoard; act: DocketAct }) {
               value={preset}
               options={PRESET_OPTIONS}
               onChange={(k: Preset | 'custom') => {
-                // Hands-off also picks up Ready issues; the others leave pickup as it is
-                if (k !== 'custom') void set({ ...PRESETS[k], ...(k === 'handsoff' ? { autoPickup: true } : {}) });
+                if (k !== 'custom') void set(PRESETS[k]);
               }}
             />
           </Setting>

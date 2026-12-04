@@ -140,18 +140,20 @@ describe('how much agents do on their own', () => {
     expect(presetOf(PRESETS.careful)).toBe('careful');
     expect(presetOf(PRESETS.balanced)).toBe('balanced');
     expect(presetOf(PRESETS.handsoff)).toBe('handsoff');
-    expect(presetOf({ start: 'auto', plans: 'risky', merge: 'ask' })).toBe('balanced'); // Docket's default
-    expect(presetOf({ start: 'auto', plans: 'always', merge: 'ask' })).toBe('custom');
-    expect(presetOf({ start: 'ask', plans: 'never', merge: 'never' })).toBe('custom');
+    expect(presetOf({ start: 'auto', plans: 'risky', merge: 'ask', autoPickup: false })).toBe('balanced'); // the default
+    // Balanced's three settings with pickup on are not Balanced: pickup is part of every preset
+    expect(presetOf({ start: 'auto', plans: 'risky', merge: 'ask', autoPickup: true })).toBe('custom');
+    expect(presetOf({ start: 'auto', plans: 'always', merge: 'ask', autoPickup: false })).toBe('custom');
+    expect(presetOf({ start: 'ask', plans: 'never', merge: 'never', autoPickup: false })).toBe('custom');
   });
 
-  it('gives each preset its three settings, and says them in one line', () => {
-    expect(PRESETS.careful).toEqual({ start: 'ask', plans: 'always', merge: 'ask' });
-    expect(PRESETS.balanced).toEqual({ start: 'auto', plans: 'risky', merge: 'ask' });
-    expect(PRESETS.handsoff).toEqual({ start: 'auto', plans: 'never', merge: 'low_risk' });
+  it('gives each preset its four settings, and says them in one line', () => {
+    expect(PRESETS.careful).toEqual({ start: 'ask', plans: 'always', merge: 'ask', autoPickup: false });
+    expect(PRESETS.balanced).toEqual({ start: 'auto', plans: 'risky', merge: 'ask', autoPickup: false });
+    expect(PRESETS.handsoff).toEqual({ start: 'auto', plans: 'never', merge: 'low_risk', autoPickup: true });
     expect(presetSummary(PRESETS.balanced)).toBe('Agents start on their own, ask about risky plans and merge after your OK.');
-    expect(presetSummary({ start: 'auto', plans: 'always', merge: 'never' })).toBe(
-      'Custom: agents start on their own, ask about every plan and never merge.',
+    expect(presetSummary({ start: 'auto', plans: 'risky', merge: 'ask', autoPickup: true })).toBe(
+      'Custom: agents take Ready issues by themselves, start on their own, ask about risky plans and merge after your OK.',
     );
   });
 });
