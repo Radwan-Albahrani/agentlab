@@ -20,7 +20,12 @@ function run(kind: Parameters<typeof alerts.fresh>[0], events: [alerts.AlertEven
 
 describe('the alert machine', () => {
   test('memory: a brief spike never alerts; held two minutes it alerts once; five good minutes recover it', () => {
-    expect(run('memory', [['bad', 0], ['good', 15]])).toEqual(['pressure', 'ok']);
+    expect(
+      run('memory', [
+        ['bad', 0],
+        ['good', 15],
+      ]),
+    ).toEqual(['pressure', 'ok']);
     expect(
       run('memory', [
         ['bad', 0],
@@ -72,7 +77,10 @@ describe('sensors', () => {
     const dir = join(host.paths.data, 'proc');
     mkdirSync(dir, { recursive: true });
     const files = { pressure: join(dir, 'pressure'), meminfo: join(dir, 'meminfo') };
-    writeFileSync(files.pressure, 'some avg10=31.50 avg60=10.00 avg300=2.00 total=1\nfull avg10=1.00 avg60=0 avg300=0 total=1\n');
+    writeFileSync(
+      files.pressure,
+      'some avg10=31.50 avg60=10.00 avg300=2.00 total=1\nfull avg10=1.00 avg60=0 avg300=0 total=1\n',
+    );
     writeFileSync(files.meminfo, 'MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:    4000000 kB\n');
     const s = alerts.readMemory(files);
     expect(s).toEqual({ some: 31.5, full: 1, available: 4_096_000_000, total: 16_384_000_000 });
@@ -93,14 +101,19 @@ describe('sensors', () => {
     let health = 'running starting';
     fake.answer = (cmd) => (cmd[1] === 'inspect' ? { code: 0, out: health } : { code: 0, out: '' });
     const first = await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 10);
-    expect(first.map((n) => [n.key, n.phase, n.title])).toEqual([['autoheal:jellyfin', 'alert', 'jellyfin restarted by autoheal']]);
+    expect(first.map((n) => [n.key, n.phase, n.title])).toEqual([
+      ['autoheal:jellyfin', 'alert', 'jellyfin restarted by autoheal'],
+    ]);
     expect(await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 25)).toEqual([]); // still starting
     health = 'running healthy';
     expect(await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 40)).toEqual([]);
     const back = await alerts.check(host, { pressure: '/none', meminfo: '/none' }, t + 200);
     expect(back.map((n) => [n.key, n.phase])).toEqual([['autoheal:jellyfin', 'recovered']]);
     expect(alerts.notices(host).map((n) => n.phase)).toEqual(['alert', 'recovered']);
-    expect(host.store.events(['alert']).map((e) => e.title)).toEqual(['jellyfin is healthy again', 'jellyfin restarted by autoheal']);
+    expect(host.store.events(['alert']).map((e) => e.title)).toEqual([
+      'jellyfin is healthy again',
+      'jellyfin restarted by autoheal',
+    ]);
   });
 
   test('services: crash loops and agentlab stacks exited with an error are down; a stop on purpose is not', () => {
@@ -143,9 +156,13 @@ describe('sensors', () => {
     fake.cfg = { ...fake.cfg, alerts: { watchdog_log: path } };
     const file = alerts.load(host);
     const first = alerts.apply(host, file, alerts.watchdogReadings(path, file, t), t);
-    expect(first.map((n) => [n.kind, n.phase, n.title])).toEqual([['watchdog', 'alert', 'The host froze and was restarted']]);
+    expect(first.map((n) => [n.kind, n.phase, n.title])).toEqual([
+      ['watchdog', 'alert', 'The host froze and was restarted'],
+    ]);
     expect(first[0]?.body).toContain('about 6 minutes');
-    const later = [t + 15, t + 30, t + 45].flatMap((at) => alerts.apply(host, file, alerts.watchdogReadings(path, file, at), at));
+    const later = [t + 15, t + 30, t + 45].flatMap((at) =>
+      alerts.apply(host, file, alerts.watchdogReadings(path, file, at), at),
+    );
     expect(later).toEqual([]);
     expect(file.machines).toEqual({});
     appendFileSync(path, `${stamp(new Date((t + 50) * 1000))} WSL frozen for about 8 minutes: shutting it down\r\n`);

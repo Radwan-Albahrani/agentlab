@@ -105,7 +105,7 @@ export function step(from: Persisted, event: AlertEvent): { to: Persisted; notic
   const [next, actions] = transition(alertMachine, snapshot, event);
   const names = actions.map((a) => a.type);
   const notice = names.includes('alert') ? 'alert' : names.includes('recover') ? 'recover' : null;
-  return { to: { value: next.value as AlertState, context: next.context }, notice };
+  return { to: { value: next.value, context: next.context }, notice };
 }
 
 // How long each kind waits before it alerts and before it has recovered; whether its recovery is worth a push.
@@ -359,7 +359,8 @@ export function servicesReadings(
     const key = `services:${c.name}`;
     seen.add(key);
     const isDown = down(c);
-    if (isDown || file.machines[key]) out.push({ key, kind: 'services', event: isDown ? 'bad' : 'good', ...texts(c, c.name) });
+    if (isDown || file.machines[key])
+      out.push({ key, kind: 'services', event: isDown ? 'bad' : 'good', ...texts(c, c.name) });
   }
   for (const key of open(file, 'services')) {
     if (!seen.has(key)) out.push({ key, kind: 'services', event: 'good', ...texts(undefined, key.slice(9)) }); // removed
@@ -413,7 +414,7 @@ export function watchdogReadings(path: string, file: AlertsFile, at = now()): Re
   const fresh = (text === null ? [] : firings(text)).filter((f) => f.at > seen);
   const last = fresh.at(-1);
   if (last) file.watchdog.seen = last.at;
-  else if (file.watchdog.seen === null) file.watchdog.seen = seen;
+  else file.watchdog.seen ??= seen;
   const texts = {
     alert: {
       title: 'The host froze and was restarted',
