@@ -13,9 +13,9 @@
 // (<handoff>/<run>/card.json, review.json), or from the PR's state on GitHub. Each step is a `pipeline-step` job; its
 // result goes to the machine, whose new stage is saved in runs.db and reported to the service (a `docket-report` job).
 // Nothing merges without a `decide` yes from the service (after its Undo) unless the board's merge rule is low_risk.
-import { mkdirSync, readdirSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Job } from 'bullmq';
 import { idle, waitOutUsageLimit } from '@agentlab/queue';
@@ -23,6 +23,7 @@ import type { toAgent } from '@agentlab/contracts/docket-link';
 import {
   begin,
   move,
+  repoFolder,
   restore,
   save,
   stageOf,
@@ -37,6 +38,7 @@ import { handovers, runs, type RunsDb } from '../db/index.ts';
 import { isRecord, readJsonLoose, str } from '../files.ts';
 import type { pipelineStep } from '../queue.ts';
 import type { Chats } from './chats.ts';
+import { pick, type Workspace } from './repos.ts';
 
 export type Dispatch = z.output<typeof toAgent.startRun.input>;
 export type Step = z.output<typeof pipelineStep.schema>;
@@ -47,7 +49,8 @@ const PR = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 const STOPPED: readonly Stage[] = ['stopped', 'failed', 'merged'];
 
 export interface Facts {
-  project: string; // the workspace folder of the board's repository
+  project: string; // the workspace folder of the board's repository, or the one the agent picked
+  picked: string; // why the agent picked it ('' : the settings named it, or it is the only one)
   thread: string; // the plan-and-work chat
   reviewThread: string;
   reviewBy: '' | 'agent' | 'companion';
@@ -68,6 +71,7 @@ export interface Facts {
 export function freshFacts(): Facts {
   return {
     project: '',
+    picked: '',
     thread: '',
     reviewThread: '',
     reviewBy: '',
@@ -89,6 +93,7 @@ export interface Report {
   detail?: string;
   pr?: { repo: string; number: number; url: string };
   ask?: { kind: Ask; text: string };
+  picked?: string;
 }
 
 export interface PipelineDeps {
@@ -101,7 +106,8 @@ export interface PipelineDeps {
   report(runId: string, stage: Stage, report: Report): Promise<void>;
   hasBot(): boolean; // the owner has a companion bot that can review a PR as its GitHub App
   pausedUntil(): Promise<number | undefined>; // a usage limit holds the agent until then
-  projects(): string[];
+  workspace: Workspace;
+  ask(prompt: string): Promise<string>; // one quick model call's answer ('' : none)
   pollMs: number;
   pickupS: number; // a review the companion has not picked up by then (down or stuck) is done by the agent itself
   companionWaitS: number; // so is one it picked up but has not handed back by then
@@ -360,23 +366,38 @@ export function lowRisk(facts: Facts, verdict: string, pr: PrState | undefined):
   );
 }
 
-// The board's repository as a workspace folder: its name (owner/name or name), or the only repository there is.
-export function projectOf(d: PipelineDeps, repo: string | undefined): string {
-  const names = d.projects();
-  const want = (repo ?? '').split('/').pop() ?? '';
-  if (want) return names.includes(want) ? want : '';
-  return names.length === 1 ? (names[0] ?? '') : '';
-}
-
-// The repositories in the workspace (folders with a .git).
-export function workspaceProjects(root: string): string[] {
-  try {
-    return readdirSync(root)
-      .sort()
-      .filter((n) => !n.startsWith('.') && existsSync(join(root, n, '.git')));
-  } catch {
-    return [];
+// The workspace folder the run works in: the one the board's (or the issue's project's) repository names, else the
+// agent's pick and why (repos.ts); an error, for the run's failure, when there is none.
+export async function projectOf(
+  d: PipelineDeps,
+  runId: string,
+  dispatch: Dispatch,
+): Promise<{ folder: string; why: string } | { error: string }> {
+  const repos = await d.workspace.repos();
+  const where = d.ctx.env.workspace;
+  const listed = repos.map((r) => r.folder).join(', ') || 'none';
+  const set = dispatch.settings.repo ?? '';
+  if (set) {
+    const folder = repoFolder(set, repos);
+    if (folder) return { folder, why: '' };
+    return {
+      error: `The repository set for it, ${set}, is not in ${where} (there: ${listed}). Clone it there or change the setting.`,
+    };
   }
+  const history = d.db
+    .select({ runId: runs.runId, dispatch: runs.dispatch, facts: runs.facts })
+    .from(runs)
+    .orderBy(desc(runs.updated))
+    .all()
+    .filter((r) => r.runId !== runId && (r.dispatch as Dispatch).issue.board.id === dispatch.issue.board.id)
+    .map((r) => str((r.facts as Partial<Facts>).project))
+    .filter(Boolean);
+  const hints = (dispatch as Partial<Dispatch>).hints ?? { comments: [], links: [] }; // none on a run from before them
+  const picked = await pick(d.workspace, (prompt) => d.ask(prompt), { issue: dispatch.issue, hints, history });
+  if (picked) return picked;
+  return {
+    error: `Couldn't tell which repository this is for (in ${where}: ${listed}). Name a file or the repository in the issue, or set the board's repository.`,
+  };
 }
 
 // --- waiting ---------------------------------------------------------------------------------------------------------
@@ -479,14 +500,14 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
   let thread = step.thread;
   if (stage === 'queued' && !thread) {
     await untilUnpaused(d);
-    const project = projectOf(d, run.dispatch.settings.repo);
-    if (!project) {
-      const where = d.ctx.env.workspace;
-      await fail(d, step.runId, `Which repository is this for? Set the board's repository (a folder in ${where}).`);
+    const found = await projectOf(d, step.runId, run.dispatch);
+    if ('error' in found) {
+      await fail(d, step.runId, found.error);
       return;
     }
+    const project = found.folder;
     run = patch(d, step.runId, (f) => {
-      f.project = project;
+      Object.assign(f, { project, picked: found.why });
     });
     rmSync(folder(d, step.runId), { recursive: true, force: true });
     mkdirSync(folder(d, step.runId), { recursive: true });
@@ -501,7 +522,7 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
     }
     thread = started.thread;
     await checkpoint({ thread });
-    await advance(d, step.runId, { type: 'begin' }, {}, (f) => {
+    await advance(d, step.runId, { type: 'begin' }, { picked: found.why }, (f) => {
       Object.assign(f, { thread, note: '', reviewThread: '', reviewBy: '', plan: [] });
     });
     stage = 'planning';
@@ -837,6 +858,7 @@ export async function startRun(d: PipelineDeps, dispatch: Dispatch): Promise<voi
     old.snapshot = restore({ stage: 'queued', context: { ...old.snapshot.context, settings } });
     old.facts = { ...freshFacts(), note: old.facts.note, seq: old.facts.seq };
     store(d, dispatch.runId, old);
+    d.db.update(runs).set({ dispatch }).where(eq(runs.runId, dispatch.runId)).run(); // the issue and settings as now
   } else {
     const snapshot = begin(settings);
     d.db

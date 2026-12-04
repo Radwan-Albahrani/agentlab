@@ -1215,6 +1215,7 @@ export interface DocketCard {
   ask: DocketAsk | null;
   pr: { repo: string; number: number; url: string } | null;
   note: string; // where its run stands, in a line
+  picked: string; // why its run's agent picked the repository it works in ('' : the board or project named it)
   waitsOn: DocketWaits;
   linear: { key: string; url: string; synced: '' | 'ok' | 'pending' | 'error' };
   archived: boolean;
@@ -1344,6 +1345,8 @@ export interface DocketBoard {
   issues: DocketCard[];
   jobs: { issue: string; job: JobView }[]; // calls about its issues that wait on another try or ran out of them
   me: DocketPerson & { agents: string[] };
+  repos: { agent: string; folder: string; github: string }[]; // in the viewer's agents' workspaces (owners only)
+  repoFolder: string; // the one of them the board's repository names ('' : none set, or none of them)
   scale: number[]; // the estimate scale ([] : estimates are off)
   reactions: string[];
 }

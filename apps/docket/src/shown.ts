@@ -1,6 +1,6 @@
 // What people see: a board, an issue whole, their boards with counts, and for admins the counts of boards they are not
 // on (never a title, a name of a private board, or a comment).
-import { REACTIONS, ESTIMATES, RUNNING, actorKey, type Tool } from '@agentlab/docket';
+import { REACTIONS, ESTIMATES, RUNNING, actorKey, repoFolder, type Tool } from '@agentlab/docket';
 import type { Board, Counts, Issue, IssueCard } from '@agentlab/contracts/docket';
 import { and, eq, inArray } from 'drizzle-orm';
 import {
@@ -15,7 +15,7 @@ import {
 } from './access.ts';
 import { labelsOf, otherBoards, projectsOf, statusesOf, statusLookup, viewsFor, type StatusOf } from './boards.ts';
 import { commentCounts, commentsOf } from './comments.ts';
-import { agentSets, companionsOf } from './companions.ts';
+import { agentSets, companionsOf, reposOf } from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import { companions, grants, invites, issues, members } from './db/schema.ts';
 import { actorName, historyOf } from './history.ts';
@@ -163,6 +163,7 @@ export function card(
     ask,
     pr: run?.pr ?? (prLink?.pr ? { repo: prLink.pr.repo, number: prLink.pr.number, url: prLink.url } : null),
     note,
+    picked: run?.picked ?? '',
     waitsOn: waitsOn(ctx, issue, run, viewer, board),
     linear: { key: issue.linearKey, url: issue.linearUrl, synced: issue.linearSync.state },
     archived: issue.archived,
@@ -234,6 +235,7 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
     .all()
     .filter((g) => role === 'owner' || g.by === who.email)
     .map((g) => ({ agent: g.agent, owner: g.by, level: g.level }));
+  const repos = role === 'owner' ? reposOf(ctx, agentsOf(ctx, who.email)) : []; // for its Repository setting
   return {
     board: {
       id: board.id,
@@ -297,6 +299,8 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
     issues: list.map((i) => card(ctx, i, board, who.email, got)),
     jobs: await troubles(ctx, new Set(list.map((i) => i.id))),
     me: { email: who.email, handle: me?.handle ?? '', name: me?.name ?? who.email, agents: agentsOf(ctx, who.email) },
+    repos,
+    repoFolder: repoFolder(board.pipeline.repo, repos),
     scale: [...ESTIMATES[board.estimates]],
     reactions: [...REACTIONS],
   };

@@ -210,6 +210,16 @@ const styles = stylex.create({
     fontSize: text.sm,
   },
   note: { margin: 0, fontSize: text.sm, color: colors.muted, overflowWrap: 'anywhere' },
+  picked: {
+    display: 'flex',
+    alignItems: 'baseline',
+    gap: space.xs,
+    margin: 0,
+    fontSize: text.xs,
+    color: colors.faint,
+    overflowWrap: 'anywhere',
+    minWidth: 0,
+  },
   bad: { color: colors.bad },
   // a call about the issue that waits on another try or ran out of them
   job: {
@@ -1373,6 +1383,13 @@ function Pipeline({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard;
         {card.stage ? <RunLine card={card} /> : <span {...stylex.props(styles.note)}>{idle}</span>}
         {running && card.waitsOn === '' && <LiveLine />}
       </div>
+      {/* the repository its agent picked, when nothing named one */}
+      {card.picked && card.stage && (
+        <p {...stylex.props(styles.picked)}>
+          <Icon name="files" size={12} />
+          <span>{card.picked}</span>
+        </p>
+      )}
       {card.note && <p {...stylex.props(styles.note)}>{card.note}</p>}
       {/* a desktop's PR sits atop the rail */}
       {card.pr && !wide && (

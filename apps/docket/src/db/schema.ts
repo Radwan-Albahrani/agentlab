@@ -9,6 +9,7 @@ import type {
   StatusRole,
   StatusType,
   Tool,
+  WorkspaceRepo,
 } from '@agentlab/docket';
 import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
@@ -97,7 +98,7 @@ export interface RunAsk {
   at: number;
 }
 
-// ask: its agent's owner says Start first (the board says so, someone else readied it, or it has no repository);
+// ask: its agent's owner says Start first (the board says so, or someone else readied it);
 // wip: the agent already runs as many as the board allows, so it starts when one ends;
 // blocked: an open issue blocks it, so it starts when the last of them closes
 export interface PendingStart {
@@ -387,6 +388,7 @@ export const runs = sqliteTable(
     attempt: integer().notNull(),
     stage: text().$type<Stage>().notNull(),
     detail: text().notNull().default(''),
+    picked: text().notNull().default(''), // why the agent picked the repository ('' : the board or project named it)
     pr: text({ mode: 'json' }).$type<RunPr>(),
     ask: text({ mode: 'json' }).$type<RunAsk>(),
     mergeAt: integer().notNull().default(0), // a merge's yes: when its Undo ends (0 : none pending)
@@ -401,6 +403,7 @@ export const runs = sqliteTable(
 export const agents = sqliteTable('agents', {
   id: text().primaryKey(),
   own: text({ mode: 'json' }).$type<Tool[]>().notNull(),
+  repos: text({ mode: 'json' }).$type<WorkspaceRepo[]>().notNull().default([]), // its workspace's repositories
   linked: integer().notNull().default(0), // when it last sent them
 });
 

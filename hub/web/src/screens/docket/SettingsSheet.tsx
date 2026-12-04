@@ -42,6 +42,17 @@ const styles = stylex.create({
   number: { minWidth: 28, textAlign: 'center', fontSize: text.lg, fontWeight: 600, fontVariantNumeric: 'tabular-nums' },
   note: { margin: 0, fontSize: text.sm, color: colors.muted },
   bad: { margin: 0, fontSize: text.sm, color: colors.bad },
+  repo: { display: 'grid', justifyItems: 'end', gap: space.xs, minWidth: 0 },
+  repoWarn: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: space.xs,
+    margin: 0,
+    fontSize: text.xs,
+    color: colors.warn,
+    textAlign: 'start',
+    overflowWrap: 'anywhere',
+  },
   typeHead: {
     display: 'flex',
     alignItems: 'center',
@@ -355,44 +366,42 @@ function BoardSection({ d, act, onPage }: { d: DocketBoard; act: DocketAct; onPa
   );
 }
 
-/** The repository agents work in: one the board already knows (its own, its projects', its pull requests'), or one
- * typed in. */
+/** The repository agents work in: one in the owner's agents' workspaces (a run can only work in one there), stored by
+ * its folder, or Automatic. A setting that names none of them (typed before, or its folder gone) shows as a warning. */
 function RepoPicker({ d, act }: { d: DocketBoard; act: DocketAct }) {
   const repo = d.board.pipeline.repo;
-  const known = [...new Set([repo, ...d.projects.map((p) => p.repo), ...d.issues.map((c) => c.pr?.repo ?? '')].filter(Boolean))];
-  const [typing, setTyping] = useState(known.length === 0);
+  const missing = repo !== '' && d.repoFolder === '';
+  const folders = [...new Map(d.repos.map((r) => [r.folder, r])).values()];
   const set = (value: string) => act('set-pipeline', { board: d.board.id, pipeline: { repo: value } });
-  if (typing)
-    return (
-      <TextField
-        value={repo}
-        label="Repository"
-        placeholder="acme/app"
-        onSave={async (value) => {
-          if ((await set(value)) && known.length > 0) setTyping(false);
-        }}
-      />
-    );
+  const value = missing ? repo : d.repoFolder;
   return (
-    <div>
+    <div {...stylex.props(styles.repo)}>
       <PickMenu
-        label={repo || 'Each project says'}
+        label={missing ? repo : d.repoFolder || 'Automatic'}
         icon="github"
-        value={repo}
+        value={value}
         options={[
-          ...known.map((r) => ({ value: r, label: r })),
-          { value: '', label: 'None: each project says' },
-          { value: TYPE_REPO, label: 'Another repository…' },
+          { value: '', label: 'Automatic: the agent picks', hint: AUTOMATIC },
+          ...folders.map((r) => ({ value: r.folder, label: r.folder, ...(r.github ? { hint: r.github } : {}) })),
+          ...(missing ? [{ value: repo, label: repo, hint: 'Not in the workspace' }] : []),
         ]}
-        onChange={(value) => {
-          if (value === TYPE_REPO) setTyping(true);
-          else if (value !== repo) void set(value);
+        onChange={(next) => {
+          if (next !== value) void set(next);
         }}
       />
+      {missing && (
+        <p {...stylex.props(styles.repoWarn)}>
+          <Icon name="alert" size={14} />
+          <span>
+            {repo} is not in {d.repos.length ? 'your agent’s workspace' : 'a workspace your agents told Docket of'}: runs fail
+            until it is cloned there. Pick one, or Automatic.
+          </span>
+        </p>
+      )}
     </div>
   );
 }
-const TYPE_REPO = '\u0000type';
+const AUTOMATIC = "From the issue's files and links, the board's earlier runs, or its name";
 
 /** The board's key, description and estimates, and archiving it: its owners'. */
 function Details({ d, act, onClose }: { d: DocketBoard; act: DocketAct; onClose: () => void }) {

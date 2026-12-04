@@ -32,12 +32,17 @@ export const toDocket = {
     input: z.object({ thread: z.string(), companion: Handle.optional(), message: JsonRpc }),
     output: z.object({ message: JsonRpc.nullable() }),
   }),
-  // the agent's companions as Docket knows them, and the tools of its own chats; sent on connect and on every change
+  // the agent's companions as Docket knows them, the tools of its own chats and the repositories in its workspace (a
+  // folder each, with its origin's owner/name on GitHub, '' : none there); sent on connect and on every change
   companions: call({
     method: 'POST',
     path: 'companions',
     input: z.object({
       own: z.array(Tool),
+      repos: z
+        .array(z.object({ folder: z.string().max(200), github: z.string().max(200) }))
+        .max(200)
+        .default([]),
       companions: z.array(
         z.object({ handle: Handle, displayName: z.string(), tools: z.array(Tool), bot: z.string() }), // bot: '' = none
       ),
@@ -55,6 +60,7 @@ export const toDocket = {
       detail: z.string().max(2000).default(''),
       pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
       ask: z.object({ kind: Ask, text: z.string().max(4000) }).optional(),
+      picked: z.string().max(300).optional(), // why the agent picked the repository the run works in
     }),
     output: Done,
   }),
@@ -97,6 +103,10 @@ export const toAgent = {
       runId: Id,
       issue: IssueBrief,
       companion: Handle.optional(), // the role it works the issue in
+      // what else may tell the agent the repository when the settings name none: the comments, the links (PRs too)
+      hints: z
+        .object({ comments: z.array(z.string()).max(50), links: z.array(z.string()).max(50) })
+        .default({ comments: [], links: [] }),
       settings: z.object({
         repo: z.string().optional(),
         plans: z.enum(['always', 'risky', 'never']),

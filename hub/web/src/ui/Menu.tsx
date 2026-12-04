@@ -10,6 +10,7 @@ import {
   MenuTrigger,
 } from 'liquid-glass-ui-sdk';
 import type { ReactNode } from 'react';
+import { colors, text } from '../theme/tokens.stylex';
 import { Hint, look } from './Button';
 import { Icon } from './Icon';
 
@@ -17,6 +18,9 @@ const styles = stylex.create({
   area: { display: 'block', minWidth: 0 },
   // a long pick gives way to an ellipsis in a narrow row, never pushing the row's other controls out
   pickLabel: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  // narrow enough that the menu never squeezes its check mark to make room
+  option: { display: 'grid', gap: 1, minWidth: 0, maxWidth: 'min(240px, calc(100vw - 150px))', paddingBlock: 6 },
+  optionHint: { fontSize: text.xs, color: colors.muted, overflowWrap: 'anywhere' },
 });
 
 const SHRINKS = { minWidth: 0, maxWidth: '100%' };
@@ -47,7 +51,7 @@ export function PickMenu<V extends string>({
   label: string;
   icon?: string; // none: the words alone, where a row is short of room
   value: V;
-  options: { value: V; label: string }[];
+  options: { value: V; label: string; hint?: string }[]; // hint: a second, smaller line
   onChange: (v: V) => void;
 }) {
   const current = options.find((o) => o.value === value);
@@ -65,7 +69,14 @@ export function PickMenu<V extends string>({
         <MenuRadioGroup value={value} onValueChange={onChange}>
           {options.map((o) => (
             <MenuRadioItem key={o.value} value={o.value} closeOnSelect>
-              {o.label}
+              {o.hint ? (
+                <span {...stylex.props(styles.option)}>
+                  <span>{o.label}</span>
+                  <span {...stylex.props(styles.optionHint)}>{o.hint}</span>
+                </span>
+              ) : (
+                o.label
+              )}
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>

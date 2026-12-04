@@ -6,7 +6,7 @@ import { setGrant, setPipeline, setProjects, statusesOf } from '../src/boards.ts
 import { comment } from '../src/comments.ts';
 import { setCompanions } from '../src/companions.ts';
 import { inbox, needs } from '../src/inbox.ts';
-import { archiveIssue, createIssue, editIssue, get, moveIssue } from '../src/issues.ts';
+import { addLink, archiveIssue, createIssue, editIssue, get, moveIssue } from '../src/issues.ts';
 import { decide, mergeOkRan, report, runOf, start, stop, undo } from '../src/runs.ts';
 import { card } from '../src/shown.ts';
 import { retrying, unreached } from '../src/unreached.ts';
@@ -87,11 +87,26 @@ describe('starting a run', () => {
     expect(get(w.ctx, b.id)).toMatchObject({ status: role('backlog'), start: null });
   });
 
-  test('no repository, or a board that starts on the owner’s Start, asks even the owner', async () => {
+  test('no repository: it starts, with the comments and links that may tell the agent which', async () => {
     const { w, board, role } = await setup({ repo: '' });
-    const a = await createIssue(w.ctx, person(OMAR), board, { title: 'A', assignee: OMARS, status: role('ready') });
-    expect(get(w.ctx, a.id).start?.why).toBe('It needs a project with a repository first.');
-    await refused(start(w.ctx, person(OMAR), get(w.ctx, a.id), board), 'a repository first');
+    const a = await createIssue(w.ctx, person(OMAR), board, { title: 'A', assignee: OMARS });
+    await comment(w.ctx, person(OMAR), a.id, 'It is in src/account-managers.tsx');
+    await addLink(w.ctx, person(OMAR), a.id, 'https://github.com/acme/web/pull/4', 'the PR');
+    await moveIssue(w.ctx, person(OMAR), a.id, role('ready'));
+    expect(get(w.ctx, a.id).start).toBeNull();
+    const [call] = w.jobs.calls('startRun');
+    expect(call?.call === 'startRun' && call.input.settings.repo).toBeUndefined();
+    expect(call?.call === 'startRun' && call.input.hints).toEqual({
+      comments: ['It is in src/account-managers.tsx'],
+      links: ['https://github.com/acme/web/pull/4'],
+    });
+    await say(w, a.id, 'planning', { picked: 'Picked web: the issue links github.com/acme/web' });
+    await say(w, a.id, 'plan_ok', { ask: { kind: 'plan', text: 'Touch auth.ts' } });
+    expect(card(w.ctx, get(w.ctx, a.id), board, OMAR).picked).toBe('Picked web: the issue links github.com/acme/web');
+  });
+
+  test('a board that starts on the owner’s Start asks even the owner', async () => {
+    const { w, board, role } = await setup();
     const asks = { ...board, pipeline: setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app', start: 'ask' }) };
     const b = await createIssue(w.ctx, person(OMAR), asks, { title: 'B', assignee: OMARS, status: role('ready') });
     expect(get(w.ctx, b.id).start?.why).toBe('The board starts runs on your Start.');

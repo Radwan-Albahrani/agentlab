@@ -26,6 +26,7 @@ import {
 } from '../src/boards.ts';
 import { createIssue, get } from '../src/issues.ts';
 import { byHandle, person as personRow, setHandle } from '../src/people.ts';
+import { setCompanions } from '../src/companions.ts';
 import { boardView } from '../src/shown.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
 
@@ -302,6 +303,31 @@ describe('a board as its viewer sees it', () => {
     const forOmar = await boardView(w.ctx, person(OMAR), board.id);
     expect(forOmar.people).toEqual([]); // a member adds no one
     expect(forOmar.me.agents).toEqual(['omar']);
+  });
+
+  test('its owner gets the repositories in their own agents’ workspaces, as each agent sent them', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    setCompanions(
+      w.ctx,
+      'sara',
+      [],
+      [],
+      [
+        { folder: 'web', github: 'acme/web' },
+        { folder: 'notes', github: '' },
+      ],
+    );
+    setCompanions(w.ctx, 'omar', [], [], [{ folder: 'secret', github: 'omar/secret' }]);
+    const shown = await boardView(w.ctx, person(SARA), board.id);
+    expect(shown.repos).toEqual([
+      { agent: 'sara', folder: 'notes', github: '' },
+      { agent: 'sara', folder: 'web', github: 'acme/web' },
+    ]);
+    expect(shown.repoFolder).toBe('');
+    setPipeline(w.ctx, person(SARA), board.id, { repo: 'Acme/Web' });
+    expect((await boardView(w.ctx, person(SARA), board.id)).repoFolder).toBe('web');
+    expect((await boardView(w.ctx, person(OMAR), board.id)).repos).toEqual([]); // a member sets no repository
   });
 
   test('the calls about its issues that failed or wait on another try, and none of another board’s', async () => {

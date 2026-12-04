@@ -6,7 +6,7 @@ import type { Handlers } from '@agentlab/contracts';
 import { refuse } from '@agentlab/contracts/fastify';
 import { add, handle, queueOf, workerOf } from '@agentlab/queue';
 import type { ConnectionOptions } from 'bullmq';
-import { releaseWorktrees } from './bridge.ts';
+import { releaseWorktrees, triage } from './bridge.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import type { RunsDb } from './db/index.ts';
@@ -15,6 +15,7 @@ import { Grants } from './docket/grants.ts';
 import { DocketLink, type SERVED, type ToDocket } from './docket/link.ts';
 import * as mentions from './docket/mentions.ts';
 import * as pipeline from './docket/pipeline.ts';
+import { realWorkspace, type Workspace } from './docket/repos.ts';
 import { AGENT, DOCKET, docketReport, mentionRun, pipelineStep, release, resume } from './queue.ts';
 import * as resumer from './resumer.ts';
 import { SignIns } from './signin.ts';
@@ -31,10 +32,19 @@ export interface Agent {
   mentions: mentions.MentionDeps;
 }
 
-// What the Docket service knows of this agent's companions and its own chats' tools.
-export async function tellCompanions(ctx: Ctx, client: ToDocket): Promise<void> {
+export function workspaceOf(ctx: Ctx): Workspace {
+  return realWorkspace(ctx.env.workspace, ctx.sh);
+}
+
+// What the Docket service knows of this agent's companions, its own chats' tools and its workspace's repositories.
+export async function tellCompanions(
+  ctx: Ctx,
+  client: ToDocket,
+  workspace: Workspace = workspaceOf(ctx),
+): Promise<void> {
   await client.companions({
     own: companions.ownTools(ctx),
+    repos: await workspace.repos(),
     companions: companions
       .list(ctx)
       .map((c) => ({ handle: c.handle, displayName: c.name, tools: c.tools, bot: c.container })),
@@ -45,7 +55,8 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   const agentQueue = queueOf(AGENT, connection);
   const docketQueue = queueOf(DOCKET, connection);
   const grants = new Grants(db);
-  const link = new DocketLink(ctx, (client) => tellCompanions(ctx, client));
+  const workspace = workspaceOf(ctx);
+  const link = new DocketLink(ctx, (client) => tellCompanions(ctx, client, workspace));
   const pausedUntil = () => resumer.pausedUntil(agentQueue, ctx.now());
   let reports = 0;
   const report: pipeline.PipelineDeps['report'] = async (runId, stage, r) => {
@@ -76,7 +87,11 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     report,
     hasBot: () => companions.hasBot(ctx),
     pausedUntil,
-    projects: () => pipeline.workspaceProjects(ctx.env.workspace),
+    workspace,
+    ask: async (prompt) => {
+      const r = await triage(ctx, prompt);
+      return r.ok ? r.text : '';
+    },
     pollMs: 5000,
     pickupS: pipeline.PICKUP_S,
     companionWaitS: 3 * 3600,
@@ -230,6 +245,27 @@ export function rolesOf(ctx: Ctx): pipeline.Roles {
       const c = handle ? companions.find(ctx, handle) : undefined;
       return c ? { name: c.name, role: c.role, prompt: c.prompt } : undefined;
     },
+  };
+}
+
+// Each minute: a repository cloned into the workspace or removed from it reaches the Docket service.
+export function reposLoop(a: Agent): () => void {
+  let told = '';
+  const tick = async () => {
+    const client = a.link.client;
+    if (!client) return;
+    try {
+      const now = JSON.stringify(await a.pipeline.workspace.repos());
+      if (now === told) return;
+      await tellCompanions(a.ctx, client, a.pipeline.workspace);
+      told = now;
+    } catch (error) {
+      a.ctx.log.warn('telling Docket our repositories failed:', error);
+    }
+  };
+  const timer = setInterval(() => void tick(), 60_000);
+  return () => {
+    clearInterval(timer);
   };
 }
 

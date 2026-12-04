@@ -13,12 +13,12 @@ import {
   type StatusRole,
 } from '@agentlab/docket';
 import type { toAgent, toDocket } from '@agentlab/contracts/docket-link';
-import { and, eq, gte, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import type { z } from 'zod';
 import { ownerOf, whoKey, type BoardRow, type IssueRow, type PersonWho, type Who } from './access.ts';
 import { newId, projectsOf, roleStatus, statusById, statusesOf, statusLookup, type StatusOf } from './boards.ts';
 import { DocketError, hubLink, type Ctx } from './ctx.ts';
-import { boards, history, issues, relations, runs, type PendingStart } from './db/schema.ts';
+import { boards, comments, history, issues, links, relations, runs, type PendingStart } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
 import { addNotice, identifier } from './inbox.ts';
 import { positionBefore } from './positions.ts';
@@ -96,6 +96,24 @@ function follow(ctx: Ctx, issue: IssueRow, board: BoardRow, stage: Stage, by: st
 function repoOf(ctx: Ctx, issue: IssueRow, board: BoardRow): string {
   const project = projectsOf(ctx, board.id).find((p) => p.id === issue.project);
   return project?.repo || board.pipeline.repo;
+}
+
+// What may tell the agent the repository when none is set: the issue's latest comments and its links.
+function hintsOf(ctx: Ctx, issueId: string): { comments: string[]; links: string[] } {
+  const said = ctx.db
+    .select({ body: comments.body })
+    .from(comments)
+    .where(and(eq(comments.issue, issueId), eq(comments.deleted, false)))
+    .orderBy(desc(comments.created))
+    .limit(50)
+    .all();
+  const linked = ctx.db
+    .select({ url: links.url })
+    .from(links)
+    .where(and(eq(links.issue, issueId), eq(links.gone, false)))
+    .limit(50)
+    .all();
+  return { comments: said.map((c) => c.body.slice(0, 4000)), links: linked.map((l) => l.url) };
 }
 
 function activeRuns(ctx: Ctx, agent: string, board: string): RunRow[] {
@@ -218,8 +236,7 @@ export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: s
   if (closed(ctx, issue)) throw new DocketError('It is closed: agents only start open issues.');
   const blockers = waitingOn(ctx, issue.id);
   if (blockers.length) throw new DocketError(`Waiting on ${blockers.join(', ')}: it starts when they close.`);
-  const repo = repoOf(ctx, issue, board);
-  if (!repo) throw new DocketError('Give it a project with a repository first (or the board a default one).');
+  const repo = repoOf(ctx, issue, board); // none: the agent picks one of its workspace's
   const agent = issue.assignee.agent;
   const attempt = ctx.db.select({ id: runs.id }).from(runs).where(eq(runs.issue, issue.id)).all().length + 1;
   const now = ctx.now();
@@ -231,6 +248,7 @@ export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: s
     attempt,
     stage: 'queued',
     detail: '',
+    picked: '',
     pr: null,
     ask: null,
     mergeAt: 0,
@@ -250,7 +268,13 @@ export async function startRun(ctx: Ctx, issue: IssueRow, board: BoardRow, by: s
       runId: run.id,
       issue: brief(ctx, issue, board),
       ...(issue.assignee.companion ? { companion: issue.assignee.companion } : {}),
-      settings: { repo, plans: board.pipeline.plans, merge: board.pipeline.merge, rounds: board.pipeline.rounds },
+      hints: hintsOf(ctx, issue.id),
+      settings: {
+        ...(repo ? { repo } : {}),
+        plans: board.pipeline.plans,
+        merge: board.pipeline.merge,
+        rounds: board.pipeline.rounds,
+      },
     },
   });
   return run;
@@ -297,8 +321,7 @@ export async function readied(ctx: Ctx, issue: IssueRow, board: BoardRow, by: Wh
     return;
   }
   let why = '';
-  if (!repoOf(ctx, issue, board)) why = 'It needs a project with a repository first.';
-  else if (!byOwner) why = `${nameOf(ctx, whoKey(by))} readied it.`;
+  if (!byOwner) why = `${nameOf(ctx, whoKey(by))} readied it.`;
   else why = unapproved(ctx, issue, owner);
   if (!why && board.pipeline.start === 'ask') why = 'The board starts runs on your Start.';
   if (why) {
@@ -434,6 +457,7 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
       stage: input.stage,
       detail: input.detail,
       ...(input.pr ? { pr: input.pr } : {}),
+      ...(input.picked !== undefined ? { picked: input.picked } : {}),
       ask,
       ...(input.stage === 'merge_ok' ? {} : { mergeAt: 0 }),
       updated: ctx.now(),

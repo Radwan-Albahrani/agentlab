@@ -168,7 +168,11 @@ describe('the settings sheet', () => {
     agent: '',
     autoPickup: false,
   };
-  const setup = (p: Partial<DocketPipeline> = {}, role: DocketBoard['board']['role'] = 'owner') => {
+  const setup = (
+    p: Partial<DocketPipeline> = {},
+    role: DocketBoard['board']['role'] = 'owner',
+    over: Partial<DocketBoard> = {},
+  ) => {
     const act = vi.fn<DocketAct>(() => Promise.resolve({ message: 'Saved.', issue: null }));
     const d = {
       board: {
@@ -191,6 +195,9 @@ describe('the settings sheet', () => {
       people: [],
       issues: [],
       me: { email: 'a@x', name: 'Admin', handle: 'admin', agents: ['admin'] },
+      repos: [],
+      repoFolder: '',
+      ...over,
     } as unknown as DocketBoard;
     render(
       <FeedbackProvider>
@@ -258,5 +265,37 @@ describe('the settings sheet', () => {
     expect(screen.queryByRole('textbox', { name: 'Board name' })).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Your handle' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Customize' })).toBeNull();
+  });
+
+  const REPOS = [
+    { agent: 'admin', folder: 'netzero-platform', github: 'netzerosa/platform' },
+    { agent: 'admin', folder: 'notes', github: '' },
+  ];
+
+  it('offers the agent’s workspace repositories by folder, or Automatic, and stores the folder', async () => {
+    const act = setup({ repo: 'netzerosa/platform' }, 'owner', { repos: REPOS, repoFolder: 'netzero-platform' });
+    await userEvent.click(within(screen.getByRole('list', { name: 'Settings' })).getByRole('button', { name: /^Board/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'netzero-platform' }));
+    const options = screen.getAllByRole('menuitemradio');
+    expect(options.map((o) => [o.textContent, o.getAttribute('aria-checked')])).toEqual([
+      ["Automatic: the agent picksFrom the issue's files and links, the board's earlier runs, or its name", 'false'],
+      ['netzero-platformnetzerosa/platform', 'true'],
+      ['notes', 'false'],
+    ]);
+    expect(screen.queryByText(/is not in your agent/)).toBeNull();
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'notes' }));
+    expect(act).toHaveBeenCalledWith('set-pipeline', { board: 'b1', pipeline: { repo: 'notes' } });
+  });
+
+  it('warns of a repository that is in no workspace, and Automatic clears it', async () => {
+    const act = setup({ repo: 'acme/app' }, 'owner', { repos: REPOS, repoFolder: '' });
+    await userEvent.click(within(screen.getByRole('list', { name: 'Settings' })).getByRole('button', { name: /^Board/ }));
+    expect(screen.getByText(/is not in your agent/).textContent).toBe(
+      'acme/app is not in your agent’s workspace: runs fail until it is cloned there. Pick one, or Automatic.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'acme/app' }));
+    expect(screen.getByRole('menuitemradio', { name: /^acme\/app/ }).textContent).toBe('acme/appNot in the workspace');
+    await userEvent.click(screen.getByRole('menuitemradio', { name: /^Automatic/ }));
+    expect(act).toHaveBeenCalledWith('set-pipeline', { board: 'b1', pipeline: { repo: '' } });
   });
 });

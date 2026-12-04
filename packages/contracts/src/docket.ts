@@ -86,7 +86,7 @@ export const Pipeline = z.object({
   merge: z.enum(['ask', 'low_risk', 'never']),
   rounds: z.number().int().min(0).max(10),
   wip: z.number().int().min(1).max(10), // runs at once per agent on this board
-  repo: z.string().max(200), // the default repository ('' : each issue's project says)
+  repo: z.string().max(200), // the default repository ('' : each issue's project says, else the agent picks)
   agent: z.string().max(40), // the board's default agent, one of its setter's own ('' : none)
   // Ready issues that are unassigned or its agent's owner's go to the default agent by themselves, most urgent and
   // oldest first, within `wip`; never another person's, a blocked or a closed one
@@ -210,6 +210,7 @@ export const IssueCard = z.object({
   ask: AskView.nullable(),
   pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).nullable(),
   note: z.string(), // where its run stands, in a line
+  picked: z.string(), // why its run's agent picked the repository it works in ('' : the board or project named it)
   waitsOn: z.enum(['', 'you', 'someone', 'stuck']),
   linear: z.object({ key: z.string(), url: z.string(), synced: z.enum(['', 'ok', 'pending', 'error']) }),
   archived: z.boolean(),
@@ -245,6 +246,9 @@ export const Board = z.object({
   // the issues' calls to agents that wait on another try or ran out of them, newest first
   jobs: z.array(z.object({ issue: Id, job: JobView })),
   me: Person.extend({ agents: z.array(z.string()) }), // the viewer and their own agents
+  // the repositories in the viewer's own agents' workspaces, as each agent last sent them
+  repos: z.array(z.object({ agent: z.string(), folder: z.string(), github: z.string() })),
+  repoFolder: z.string(), // the one of them the board's repository names ('' : none set, or none of them)
   scale: z.array(z.number()),
   reactions: z.array(z.string()),
 });

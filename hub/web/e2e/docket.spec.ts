@@ -404,8 +404,8 @@ test('board settings: Board, Agents and Linear; a preset for the pipeline, each 
   await page.getByRole('menuitem', { name: 'Board settings' }).click();
   const settings = sheet(page);
   await expect(settings.getByRole('radio')).toHaveText(['Board', 'Agents', 'Linear']);
-  // Board: the repository from the ones the board knows
-  await expect(settings.getByRole('button', { name: /example\/app/ })).toBeVisible();
+  // Board: the repository among the agent's workspace's, by its folder
+  await expect(settings.getByRole('button', { name: 'app', exact: true })).toBeVisible();
   await settings.getByRole('button', { name: 'Customize' }).click();
   await settings.getByRole('button', { name: /^Statuses/ }).click();
   await expect(settings.getByRole('textbox', { name: 'Name of Ready' })).toBeVisible();

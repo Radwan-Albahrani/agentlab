@@ -190,6 +190,11 @@ async function seed(jobs: Jobs): Promise<void> {
     'admin',
     ['search_issues', 'get_issue', 'comment'],
     [{ handle: 'qa', displayName: 'QA', tools: ['search_issues', 'get_issue', 'comment'], bot: '' }],
+    [
+      { folder: 'app', github: 'example/app' },
+      { folder: 'notes', github: '' },
+      { folder: 'website', github: 'example/website' },
+    ],
   );
   setCompanions(ctx, 'sara', ['search_issues', 'get_issue'], []);
 
@@ -265,7 +270,7 @@ async function seed(jobs: Jobs): Promise<void> {
     assignee: agentAdmin,
   });
   await run(limits, [
-    { stage: 'planning', detail: '' },
+    { stage: 'planning', detail: '', picked: 'Picked app: the issue names src/api/limits.ts, which is there' },
     { stage: 'working', detail: 'Adding a token bucket per key' },
     {
       stage: 'pr_open',

@@ -1,7 +1,7 @@
 // The Accounts app (supervisord `accounts`): `main.ts` serves :8790 and the Docket MCP relay on loopback and runs the
 // agent's queue workers; `main.ts code-mode` is code mode's service (supervisord `code-mode`, only while it is on).
 import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
-import { agentOf, scanLoop, workers } from './agent.ts';
+import { agentOf, reposLoop, scanLoop, workers } from './agent.ts';
 import * as codemode from './codemode.ts';
 import * as connectors from './connectors.ts';
 import { realCtx, type Ctx } from './ctx.ts';
@@ -40,6 +40,7 @@ async function accounts(ctx: Ctx): Promise<void> {
   process.on('SIGTERM', () => void stop());
   process.on('SIGINT', () => void stop());
   scanLoop(agent); // chats a usage limit stopped go on after the reset
+  reposLoop(agent); // the workspace's repositories, for the board settings' Repository menu
   const background = (label: string, work: Promise<unknown>) => {
     work.catch((error: unknown) => {
       ctx.log.error(`${label} failed:`, error);

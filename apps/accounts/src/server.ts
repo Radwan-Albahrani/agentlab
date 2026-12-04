@@ -121,7 +121,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
   const changed = () => {
     const client = a.link.client;
     if (client) {
-      void tellCompanions(ctx, client).catch((error: unknown) => {
+      void tellCompanions(ctx, client, a.pipeline.workspace).catch((error: unknown) => {
         ctx.log.warn('telling Docket our companions failed:', error);
       });
     }
