@@ -167,7 +167,7 @@ export function hostChecks(cfg: Cluster, c: Checks): void {
   );
   const total = host.memTotal();
   const want = sizeBytes(cfg.limits.total_memory);
-  const reserve = cfg.limits.host_reserve || '15%';
+  const reserve = cfg.limits.host_reserve || 'auto';
   c.add(
     'memory',
     total && want <= total - config.reserved(reserve, total),

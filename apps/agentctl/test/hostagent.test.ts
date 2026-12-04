@@ -13,8 +13,11 @@ import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from './h
 afterEach(() => {
   mock.restore();
   hostagent.host.unitPath = hostagent.UNIT_PATH;
+  hostagent.host.dropInPath = hostagent.DROP_IN_PATH;
   quiet();
 });
+
+const POOLED = `/agentlab.slice/${hostagent.UNIT}`;
 
 function on(sections: Sections = {}): config.Cluster {
   return resolve(ONE, { host_agent__enabled: true, host_agent__port: 7181, ...sections });
@@ -174,6 +177,7 @@ describe('Setup', () => {
     quiet();
     const added: string[] = [];
     spyOn(hostagent.host, 'active').mockReturnValue(false);
+    spyOn(hostagent.host, 'cgroup').mockReturnValue('');
     spyOn(hostagent.host, 'insideUnit').mockReturnValue(false);
     spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
     spyOn(hostagent.host, 'projects').mockImplementation(() => [
@@ -208,7 +212,14 @@ describe('Setup', () => {
         mkdirSync(dirname(`${root}${ha.home}/${rel}`), { recursive: true });
         writeFileSync(`${root}${ha.home}/${rel}`, '');
       }
+      const dropIn = `${root}${hostagent.DROP_IN_PATH}`;
+      mkdirSync(dirname(dropIn), { recursive: true });
+      writeFileSync(dropIn, '[Service]\nSlice=agentlab.slice\n');
+      writeFileSync(`${dirname(dropIn)}/20-mine.conf`, '[Service]\nNice=1\n');
       const got = await hostagent.setup(cfg, { dry: false, root });
+      expect(util.exists(dropIn)).toBe(false); // that one file only
+      expect(util.exists(`${dirname(dropIn)}/20-mine.conf`)).toBe(true);
+      expect(hostagent.host.dropInPath).toBe(hostagent.DROP_IN_PATH);
       expect(got.changes).toBeGreaterThan(0);
       expect(added).toEqual([project]);
       expect(runs.mock.calls.some(([cmd]) => cmd[0] === 'systemctl' || cmd[0] === 'systemd-run')).toBe(false);
@@ -230,6 +241,8 @@ describe('Setup', () => {
       for (const f of [home, `${folder}/run`, `${folder}/bin`, `${folder}/queue`, `${root}${ha.workspace}`]) {
         expect(mode(f)).toBe(0o700);
       }
+      expect(readFileSync(`${folder}/bin/docker`, 'utf8')).toBe(hostagent.dockerShim());
+      expect(mode(`${folder}/bin/docker`)).toBe(0o755);
       for (const f of [
         `${folder}/supervisord.conf`,
         `${folder}/applied.json`,
@@ -253,11 +266,20 @@ describe('Setup', () => {
       const cfg = fresh(d);
       mocks();
       hostagent.host.unitPath = `${d}/unit`;
+      hostagent.host.dropInPath = `${d}/10-agents-pool.conf`;
+      writeFileSync(hostagent.host.dropInPath, '[Service]\nSlice=agentlab.slice\n');
       await hostagent.ensure(cfg, new Plan(true));
       const said = OUT.messages.join('\n');
       expect(said).toContain(`would set the host agent's T3 defaultModelSelection`);
       expect(said).toContain('+  "defaultRuntimeMode": "auto",');
       expect(said).toContain(`+++ ${d}/unit (after)`);
+      expect(said).toContain('+Slice=agentlab.slice\n+CPUWeight=50');
+      expect(said).toContain(
+        `+  run|create) cmd=$1; shift; exec /usr/bin/docker "$cmd" --cgroup-parent=agentlab.slice "$@" ;;`,
+      );
+      expect(said).toContain(`would remove ${d}/10-agents-pool.conf (the unit sets the slice itself now)`);
+      expect(util.exists(hostagent.host.dropInPath)).toBe(true);
+      expect(util.exists(hostagent.dockerShimPath(cfg))).toBe(false);
       expect(util.exists(`${d}/unit`)).toBe(false);
       expect(util.exists(`${cfg.host_agent.home}/${hostagent.T3_SETTINGS}`)).toBe(false);
     } finally {
@@ -353,13 +375,55 @@ describe('Rendering', () => {
       'ExecStart=/usr/bin/supervisord -n -c /srv/agentlab/hostagent/supervisord.conf',
     );
   });
+
+  test("it runs in the agents' pool at half an agent's CPU weight, or the one set", () => {
+    expect(hostagent.unit(on())).toContain('\nSlice=agentlab.slice\nCPUWeight=50\n');
+    expect(hostagent.unit(on({ host_agent__cpu_weight: 200 }))).toContain('\nCPUWeight=200\n');
+    const port = { host_agent__enabled: true, host_agent__port: 7181 };
+    for (const bad of [0, 10001, 1.5, '50']) {
+      expect(problems(ONE, { ...port, host_agent__cpu_weight: bad })).toContain('cpu_weight must be a whole number');
+    }
+  });
+
+  test('its docker, ahead of /usr/bin on its PATH, puts the containers it runs or creates in the pool', () => {
+    const cfg = on();
+    const dirs = hostagent.path(cfg).split(':');
+    expect(hostagent.dockerShimPath(cfg)).toBe('/srv/agentlab/hostagent/bin/docker');
+    expect(dirs.indexOf('/srv/agentlab/hostagent/bin')).toBeLessThan(dirs.indexOf('/usr/bin'));
+    expect(dirs.indexOf('/srv/agentlab/hostagent/bin')).toBeLessThan(dirs.indexOf('/usr/local/bin'));
+    const [d, done] = tempDir();
+    try {
+      // a fake docker that prints what it was given
+      writeFileSync(`${d}/real`, '#!/bin/bash\necho "$*"\n');
+      chmodSync(`${d}/real`, 0o755);
+      writeFileSync(`${d}/docker`, hostagent.dockerShim().replaceAll(hostagent.DOCKER, `${d}/real`));
+      chmodSync(`${d}/docker`, 0o755);
+      const docker = (...args: string[]): string => util.run([`${d}/docker`, ...args])[1];
+      expect(docker('run', '--rm', 'alpine', 'true')).toBe('run --cgroup-parent=agentlab.slice --rm alpine true');
+      expect(docker('create', 'alpine')).toBe('create --cgroup-parent=agentlab.slice alpine');
+      expect(docker('container', 'run', '-d', 'x')).toBe('container run --cgroup-parent=agentlab.slice -d x');
+      expect(docker('container', 'ls')).toBe('container ls');
+      expect(docker('ps', '-a')).toBe('ps -a');
+      expect(docker('build', '-t', 'x', '.')).toBe('build -t x .'); // BuildKit's: outside the pool
+    } finally {
+      done();
+    }
+  });
 });
 
 describe('Apply', () => {
-  async function plan(cfg: config.Cluster, unitPath: string, active = false, inside = false): Promise<string[]> {
+  async function plan(
+    cfg: config.Cluster,
+    unitPath: string,
+    active = false,
+    inside = false,
+    cgroup = active ? POOLED : '',
+  ): Promise<string[]> {
     quiet();
     hostagent.host.unitPath = unitPath;
+    hostagent.host.dropInPath = `${unitPath}.d/10-agents-pool.conf`;
     spyOn(hostagent.host, 'active').mockReturnValue(active);
+    spyOn(hostagent.host, 'cgroup').mockReturnValue(cgroup);
     spyOn(hostagent.host, 'insideUnit').mockReturnValue(inside);
     spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
     await hostagent.ensure(cfg, new Plan(true));
@@ -374,6 +438,17 @@ describe('Apply', () => {
       expect(OUT.changes.at(-1)?.command).toEqual(hostagent.restartAfterExit(process.pid));
       expect(hostagent.restartAfterExit(42).at(-1)).toBe(
         `while kill -0 42 2>/dev/null; do sleep 1; done; exec systemctl restart ${hostagent.UNIT}`,
+      );
+      // outside the pool, the same hand-off stops and starts it once agentctl is gone
+      const moving = await plan(on({ cluster__data: d }), `${d}/unit`, true, true, `/system.slice/${hostagent.UNIT}`);
+      expect(moving.at(-1)).toBe(
+        `move the host agent (T3 on ${on().host_agent.address}:7181) into agentlab.slice: stop it, then start it ` +
+          'once this agentctl exits',
+      );
+      expect(OUT.changes.at(-1)?.command).toEqual(hostagent.restartAfterExit(process.pid, true));
+      expect(hostagent.restartAfterExit(42, true).at(-1)).toBe(
+        `while kill -0 42 2>/dev/null; do sleep 1; done; systemctl stop ${hostagent.UNIT}; ` +
+          `exec systemctl start ${hostagent.UNIT}`,
       );
     } finally {
       done();
@@ -413,7 +488,25 @@ describe('Apply', () => {
       const applied = { t3: hostagent.t3Defaults(cfg), projects: [] };
       writeIfChanged(hostagent.appliedPath(cfg), `${JSON.stringify(applied, null, 2)}\n`);
       writeIfChanged(`${ha.home}/${hostagent.T3_SETTINGS}`, JSON.stringify(hostagent.t3Defaults(cfg)));
+      writeIfChanged(hostagent.dockerShimPath(cfg), hostagent.dockerShim());
+      chmodSync(hostagent.dockerShimPath(cfg), 0o755);
       expect(await plan(cfg, `${d}/unit`, true)).toEqual([]);
+      // moved into the pool by hand: only the hand-made drop-in goes, no restart
+      mkdirSync(`${d}/unit.d`);
+      writeFileSync(`${d}/unit.d/10-agents-pool.conf`, '[Service]\nSlice=agentlab.slice\n');
+      expect(await plan(cfg, `${d}/unit`, true)).toEqual([
+        `remove ${d}/unit.d/10-agents-pool.conf (the unit sets the slice itself now)`,
+      ]);
+      // still outside the pool: a stop and a start, as a restart keeps its slice
+      expect(await plan(cfg, `${d}/unit`, true, false, `/system.slice/${hostagent.UNIT}`)).toEqual([
+        `remove ${d}/unit.d/10-agents-pool.conf (the unit sets the slice itself now)`,
+        `move the host agent (T3 on ${ha.address}:7181) into agentlab.slice: stop it, then start it`,
+      ]);
+      expect(OUT.changes.at(-1)?.command).toEqual([
+        'sh',
+        '-c',
+        `systemctl stop ${hostagent.UNIT}; exec systemctl start ${hostagent.UNIT}`,
+      ]);
       const off = resolve(ONE, { cluster__data: d });
       expect(await plan(off, `${d}/unit`)).toEqual([`turn the host agent off (its files stay in ${d}/hostagent)`]);
       expect(await plan(off, `${d}/none`)).toEqual([]);
@@ -445,11 +538,18 @@ describe('Status', () => {
     hostagent.checks(resolve(ONE), c);
     expect(c.items).toEqual([]);
     spyOn(hostagent.host, 'active').mockReturnValue(true);
+    const cgroup = spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
     spyOn(util, 'isRoot').mockReturnValue(false);
     hostagent.checks(on(), c);
-    expect(c.items.map((x) => x.id)).toEqual(['host-agent', 'host-agent-home']);
+    expect(c.items.map((x) => x.id)).toEqual(['host-agent', 'host-agent-pool', 'host-agent-home']);
     expect(c.items[0]?.ok).toBe(true);
     expect(c.items[0]?.message).toBe(`host agent: running, T3 on ${on().host_agent.address}:7181`);
+    expect(c.items[1]?.ok).toBe(true);
+    cgroup.mockReturnValue(`/system.slice/${hostagent.UNIT}`);
+    const outside = new Checks();
+    hostagent.checks(on(), outside);
+    expect(outside.items[1]?.ok).toBe(false);
+    expect(outside.items[1]?.message).toBe(`host agent: outside agentlab.slice (/system.slice/${hostagent.UNIT})`);
   });
 
   test('doctor flags full access, a T3 behind its config, and paths a container can write', () => {
@@ -460,6 +560,7 @@ describe('Status', () => {
         host_agent__projects: [{ name: 'Lab', path: `${d}/agents/lab` }],
       });
       spyOn(hostagent.host, 'active').mockReturnValue(true);
+      spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
       spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
       spyOn(hostagent.host, 'projects').mockReturnValue([]);
       spyOn(util, 'isRoot').mockReturnValue(true);

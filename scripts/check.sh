@@ -13,6 +13,8 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 SHELLCHECK=koalaman/shellcheck-alpine:v0.10.0
 BUN_IMAGE=oven/bun:$(cat "$REPO/.bun-version")  # the floor every target runs; the dependency job moves it
 VALKEY_IMAGE=$(sed -n 's/^ *"valkey": *"\([^"]*\)",\{0,1\}$/\1/p' "$REPO/versions.json")
+POOL=()  # on an agentlab host the checks' containers share the agents' memory pool (builds run in BuildKit, outside it)
+[ -d /sys/fs/cgroup/agentlab.slice ] && POOL=(--cgroup-parent=agentlab.slice)
 
 shell_scripts() {  # every shell script: a sh or bash shebang, or a `# shellcheck shell=` line (files that are sourced)
   local f
@@ -25,7 +27,7 @@ shell_scripts() {  # every shell script: a sh or bash shebang, or a `# shellchec
 part_shell() {
   local files
   mapfile -t files < <(shell_scripts)
-  docker run --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -w /repo "$SHELLCHECK" sh -c \
+  docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -w /repo "$SHELLCHECK" sh -c \
     'shellcheck -x -P SCRIPTDIR "$@" && echo "shellcheck ok ($# scripts)"' _ "${files[@]}"
 }
 part_hub() { "$REPO/hub/test.sh" check; }
@@ -48,7 +50,7 @@ in_ts() {  # in_ts [docker args...] -- <commands>: run in a copy of the repo wit
   image=$(ts_image) || return 1
   while [ "$1" != -- ]; do args+=("$1"); shift; done
   shift
-  docker run --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -v agentlab-check-ts-cache:/cache \
+  docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -v agentlab-check-ts-cache:/cache \
     -e BUN_INSTALL_CACHE_DIR=/cache "${args[@]}" "$image" bash -c "
       set -eo pipefail
       mkdir /work
@@ -58,7 +60,8 @@ in_ts() {  # in_ts [docker args...] -- <commands>: run in a copy of the repo wit
 }
 part_types() {
   if [ -n "${FIX:-}" ]; then  # Bun's own formatter needs no installed packages
-    docker run --label agentlab.check=1 --rm -v "$REPO:/repo" -w /repo "$BUN_IMAGE" bun run format >/dev/null || return 1
+    docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo" -w /repo "$BUN_IMAGE" bun run format \
+      >/dev/null || return 1
   fi
   in_ts -- '
     bun run typecheck
@@ -71,7 +74,7 @@ part_types() {
 part_tests() {
   local run="agentlab-check-tests-$$-$RANDOM" rc
   docker volume create --label agentlab.check=1 "$run" >/dev/null
-  docker run -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
+  docker run "${POOL[@]}" -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
     valkey-server --port 0 --unixsocket /data/valkey.sock --unixsocketperm 777 --save '' --appendonly no >/dev/null
   # shellcheck disable=SC2016  # expanded in the container; a test that builds a whole hub takes seconds under load
   # (a setDefaultTimeout in a shared helper only reaches the first file that imports it)

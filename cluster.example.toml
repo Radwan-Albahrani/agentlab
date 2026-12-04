@@ -60,7 +60,7 @@ person_size = "80G"                # per-person: each owner's disk (all their ag
 
 [limits]
 total_memory = "96g"               # all agents together (agentlab.slice); "auto" = RAM minus host_reserve
-# host_reserve = "15%"             # with total_memory "auto": RAM kept for the host (a size or a share)
+# host_reserve = "auto"            # with total_memory "auto": RAM kept for the host (a size, a share; "auto": 15%, 8g+)
 throttle_io_psi_max = 25           # heavy jobs wait while disk pressure is above this (%)
 
 [[agents]]
@@ -149,6 +149,8 @@ max_per_agent = 0                  # 0 = no cap
 # unit; its files stay in <data>/hostagent.
 # Its projects and context must be outside every folder a container can write (it runs as root): agentctl leaves
 # such a path out and doctor flags it. `agentctl host-agent setup --dry-run` shows what it would change.
+# It runs inside the agents' memory pool (agentlab.slice), and so do the containers it starts with docker run/create
+# (its docker adds --cgroup-parent); image builds run in Docker's BuildKit, outside the pool.
 # [host_agent]
 # enabled = true
 # port = 7181                       # T3's port on the host (not one of the published ports)
@@ -157,6 +159,7 @@ max_per_agent = 0                  # 0 = no cap
 # runtime_mode = "auto"             # auto (default), auto-accept-edits or approval-required; never full-access
 # thread_mode = "local"             # new chats run in the project folder (default), or "worktree" for a worktree of it
 # context = "/opt/homelab/hostagent/CONTEXT.md"   # read by its Claude Code and Codex at every session start (optional)
+# cpu_weight = 50                   # its share of CPU in the pool against the agents' 100 (1 to 10000)
 #
 # T3 projects it starts with; a git repository root doesn't own gets a safe.directory entry. One removed in T3 stays
 # removed, and T3 defaults changed in T3 stay as changed.

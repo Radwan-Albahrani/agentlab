@@ -49,6 +49,7 @@ export interface HostAgentCfg {
   thread_mode: 'local' | 'worktree'; // where T3 runs a new chat: in the project folder, or a worktree of it
   projects: HostAgentProject[]; // T3 projects it starts with
   context: string; // a file its Claude Code and Codex read at the start of every session ('' for none)
+  cpu_weight: number; // its systemd CPUWeight in agentlab.slice (the default, an agent's, is 100)
 }
 
 export const HOST_AGENT_RUNTIME_MODES = ['approval-required', 'auto-accept-edits', 'auto'] as const;
@@ -166,7 +167,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     host_reserve: '15%',
     filesystem: 'btrfs',
   },
-  limits: { total_memory: '96g', host_reserve: '15%', throttle_io_psi_max: 25 },
+  limits: { total_memory: '96g', host_reserve: 'auto', throttle_io_psi_max: 25 },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
   backups: { enabled: true, keep_days: 14, time: '03:30' },
   cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
@@ -190,6 +191,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     thread_mode: 'local',
     projects: [],
     context: '',
+    cpu_weight: 50,
   },
 };
 const SECTIONS = new Set([
@@ -316,15 +318,21 @@ function reserve(value: unknown, where: string, problems: string[]): string {
   return size(r, where, problems);
 }
 
+// The RAM [limits] host_reserve "auto" keeps for the host at least: room for what else it runs (media, Coolify)
+export const MIN_HOST_RESERVE = 8 * 2 ** 30;
+
 export function reserved(reserveText: string, total: number): number {
+  if (reserveText === 'auto') return Math.max(reserved('15%', total), MIN_HOST_RESERVE);
   return reserveText.endsWith('%')
     ? Math.floor((total * Number(reserveText.slice(0, -1))) / 100)
     : sizeBytes(reserveText);
 }
 
-// [limits] total_memory; "auto" is this host's RAM minus host_reserve
+// [limits] total_memory; "auto" is this host's RAM minus host_reserve ("auto": 15% of it, at least 8 GiB)
 function totalMemory(limits: Table, problems: string[], ramBytes: () => number): string {
-  limits['host_reserve'] = reserve(limits['host_reserve'], '[limits] host_reserve', problems);
+  const given = str(limits['host_reserve']).trim().toLowerCase();
+  limits['host_reserve'] =
+    given === 'auto' ? given : reserve(limits['host_reserve'], '[limits] host_reserve', problems);
   if (str(limits['total_memory']).trim().toLowerCase() !== 'auto') {
     return size(limits['total_memory'], '[limits] total_memory', problems);
   }
@@ -385,7 +393,12 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
     thread_mode: 'local',
     projects: [],
     context: str(s['context']),
+    cpu_weight: 50,
   };
+  const weight = s['cpu_weight'];
+  if (Number.isInteger(weight) && (weight as number) >= 1 && (weight as number) <= 10000)
+    out.cpu_weight = weight as number;
+  else problems.push('[host_agent] cpu_weight must be a whole number from 1 to 10000');
   if (typeof s['enabled'] !== 'boolean') problems.push('[host_agent] enabled must be true or false');
   const runtime = str(s['runtime_mode']);
   if (runtime === 'full-access') {

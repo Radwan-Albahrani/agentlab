@@ -138,6 +138,13 @@ it runs or loads comes from a path a container can write (its tools, settings an
 the Accounts port takes only the edge network, T3's port no container bridge at all (agents are refused any
 connection to the host anyway). Turning it off removes the unit; its folder stays.
 
+It shares the agents' memory pool: the unit runs in `agentlab.slice` with `CPUWeight=[host_agent] cpu_weight` (50
+unless set; an agent's is 100), and `<data>/hostagent/bin/docker`, ahead of `/usr/bin` on its PATH, adds
+`--cgroup-parent=agentlab.slice` to every `docker run` and `docker create` it makes, so the containers its checks
+start count against the pool too (image builds run in Docker's BuildKit, outside it). A running unit moves into the
+slice only on a stop and a start, which `apply` does when it finds it outside (after agentctl exits when run from the
+host agent itself). The hand-made `agentlab-host-agent.service.d/10-agents-pool.conf` that did this first is removed.
+
 Its setup comes from `[host_agent]` alone, so any admin gets the same end state (`agentctl host-agent setup`, also
 part of `apply`; `--dry-run` prints each change with a diff of every file and writes nothing; `--root DIR` writes a
 fresh setup under DIR and starts nothing, to inspect):
@@ -486,7 +493,7 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 
 | Unit | What |
 |---|---|
-| `agentlab.slice` | memory cap for all agents together (`limits.total_memory`) |
+| `agentlab.slice` | memory cap for all agents together, the host agent included (`limits.total_memory`; `"auto"` is RAM minus `limits.host_reserve`, whose default `"auto"` keeps 15% and at least 8 GiB) |
 | `agentlab-disks.service` | mounts the storage images (pool or per person) before Docker starts |
 | `agentlab-queue.service` | the host's queue: Valkey on `/run/agentlab/queue.sock` (root only), data in `<data>/queues/host` |
 | `agentlab-throttle.service` | admission control for heavy jobs across all agents |

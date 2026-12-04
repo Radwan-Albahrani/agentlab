@@ -101,7 +101,7 @@
   },
   "limits": {
     "total_memory": "96g",
-    "host_reserve": "15%",
+    "host_reserve": "auto",
     "throttle": {
       "agent_gb": 12.0,
       "pool_gb": 96.0,

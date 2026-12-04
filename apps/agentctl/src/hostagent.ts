@@ -45,6 +45,11 @@ import {
 
 export const UNIT = 'agentlab-host-agent.service';
 export const UNIT_PATH = `/etc/systemd/system/${UNIT}`;
+// The agents' memory pool: the host agent runs in it, and so do the containers it starts.
+export const POOL_SLICE = 'agentlab.slice';
+// Set the slice by hand before the unit did; apply removes this one file.
+export const DROP_IN_PATH = `/etc/systemd/system/${UNIT}.d/10-agents-pool.conf`;
+export const DOCKER = '/usr/bin/docker';
 export const TOOLS_SCRIPT = join(REPO, 'host', 'hostagent', 'tools.sh');
 export const WRAPPERS = ['agent-teamclaude']; // the image's scripts the Accounts app runs by name
 export const TOOLS: Record<string, string> = {
@@ -189,6 +194,28 @@ export function supervisord(cfg: Cluster): string {
   );
 }
 
+// Its docker, in its bin (on its PATH before /usr/bin): a container it runs or creates joins the agents' pool.
+export function dockerShimPath(cfg: Cluster): string {
+  return `${folder(cfg)}/bin/docker`;
+}
+
+export function dockerShim(): string {
+  const pool = `--cgroup-parent=${POOL_SLICE}`;
+  return (
+    '#!/bin/bash\n' +
+    `# agentlab: the host agent's docker, written by agentctl apply: containers it creates join ${POOL_SLICE}.\n` +
+    'case "$1" in\n' +
+    `  run|create) cmd=$1; shift; exec ${DOCKER} "$cmd" ${pool} "$@" ;;\n` +
+    '  container)\n' +
+    '    case "$2" in\n' +
+    `      run|create) cmd=$2; shift 2; exec ${DOCKER} container "$cmd" ${pool} "$@" ;;\n` +
+    '    esac ;;\n' +
+    'esac\n' +
+    "# builds run in BuildKit's own daemon, outside the pool\n" +
+    `exec ${DOCKER} "$@"\n`
+  );
+}
+
 export function unit(cfg: Cluster): string {
   const ha = cfg.host_agent;
   return (
@@ -200,6 +227,8 @@ export function unit(cfg: Cluster): string {
     '\n' +
     '[Service]\n' +
     `ExecStart=/usr/bin/supervisord -n -c ${supervisorConf(cfg)}\n` +
+    `Slice=${POOL_SLICE}\n` +
+    `CPUWeight=${ha.cpu_weight}\n` +
     'Restart=always\n' +
     'RestartSec=5\n' +
     'Nice=5\n' +
@@ -247,7 +276,13 @@ export function signedIn(home: string): Record<string, boolean> {
 
 export const host = {
   unitPath: UNIT_PATH,
+  dropInPath: DROP_IN_PATH,
   active: (): boolean => run(['systemctl', 'is-active', '-q', UNIT], { check: false })[0] === 0,
+  // the cgroup its running processes are in ('' when stopped), e.g. /agentlab.slice/agentlab-host-agent.service
+  cgroup: (): string => {
+    const [rc, out] = run(['systemctl', 'show', '-p', 'ControlGroup', '--value', UNIT], { check: false });
+    return rc ? '' : out.trim();
+  },
   insideUnit: (): boolean => inHostAgentCgroup(),
   projects: (home: string): LiveProject[] => liveProjects(home),
   // every container's writable bind mounts (none when Docker doesn't answer)
@@ -573,6 +608,12 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true): Promise<vo
     );
   }
   const confChanged = await write(plan, `write ${supervisorConf(cfg)}`, supervisorConf(cfg), supervisord(cfg));
+  const shim = dockerShimPath(cfg);
+  await write(plan, `write ${shim} (containers the host agent starts join ${POOL_SLICE})`, shim, dockerShim(), 0o755);
+  await chmod(plan, shim, 0o755);
+  const active = start && host.active();
+  // a running unit changes slice only on a stop and a start, never on a restart
+  const moving = active && !host.cgroup().startsWith(`/${POOL_SLICE}/`);
   const text = unit(cfg);
   const unitChanged = differs(host.unitPath, text);
   if (unitChanged) {
@@ -581,20 +622,31 @@ export async function ensure(cfg: Cluster, plan: Plan, start = true): Promise<vo
     });
     if (plan.dry) for (const line of diff(host.unitPath, text).split('\n')) say(`      ${line}`);
   }
-  if (!start || !(confChanged || unitChanged || !host.active())) return;
+  if (exists(host.dropInPath)) {
+    await plan.do(`remove ${host.dropInPath} (the unit sets the slice itself now)`, null, () => {
+      unlinkSync(host.dropInPath);
+      if (start) run(['systemctl', 'daemon-reload']);
+    });
+  }
+  if (!start || !(confChanged || unitChanged || moving || !active)) return;
+  const what = moving
+    ? `move the host agent (T3 on ${ha.address}:${ha.port}) into ${POOL_SLICE}: stop it, then start it`
+    : `${active ? 'restart' : 'start'} the host agent (T3 on ${ha.address}:${ha.port})`;
   if (host.insideUnit()) {
     // run from the host agent's own terminal: restarting it now would kill this agentctl before it is done
-    await plan.do(
-      `restart the host agent (T3 on ${ha.address}:${ha.port}) once this agentctl exits`,
-      restartAfterExit(process.pid),
-    );
+    await plan.do(`${what} once this agentctl exits`, restartAfterExit(process.pid, moving));
     return;
   }
-  await plan.do(`start the host agent (T3 on ${ha.address}:${ha.port})`, ['systemctl', 'restart', UNIT]);
+  await plan.do(what, moving ? ['sh', '-c', bounce(moving)] : ['systemctl', 'restart', UNIT]);
+}
+
+// Restarts the host agent; moving to another slice takes a stop and a start.
+export function bounce(moving: boolean): string {
+  return moving ? `systemctl stop ${UNIT}; exec systemctl start ${UNIT}` : `exec systemctl restart ${UNIT}`;
 }
 
 // A transient unit, outside the host agent's cgroup, that restarts the host agent once process pid is gone.
-export function restartAfterExit(pid: number): string[] {
+export function restartAfterExit(pid: number, moving = false): string[] {
   return [
     'systemd-run',
     '--collect',
@@ -603,7 +655,7 @@ export function restartAfterExit(pid: number): string[] {
     '--description=agentlab: restart the host agent after agentctl',
     'sh',
     '-c',
-    `while kill -0 ${pid} 2>/dev/null; do sleep 1; done; exec systemctl restart ${UNIT}`,
+    `while kill -0 ${pid} 2>/dev/null; do sleep 1; done; ${bounce(moving)}`,
   ];
 }
 
@@ -647,6 +699,7 @@ export async function setup(cfg: Cluster, opts: SetupOptions): Promise<{ root: s
     const ha = cfg.host_agent;
     target = { ...cfg, host_agent: { ...ha, home: `${root}${ha.home}`, workspace: `${root}${ha.workspace}` } };
     host.unitPath = `${root}${UNIT_PATH}`;
+    host.dropInPath = `${root}${DROP_IN_PATH}`;
   }
   const before = OUT.changes.length;
   say(`${opts.dry ? 'Dry run: ' : ''}the host agent${root ? ` under ${root} (systemd left alone)` : ''}`);
@@ -654,6 +707,7 @@ export async function setup(cfg: Cluster, opts: SetupOptions): Promise<{ root: s
     await ensure(target, new Plan(opts.dry), !root);
   } finally {
     host.unitPath = UNIT_PATH;
+    host.dropInPath = DROP_IN_PATH;
   }
   const changes = OUT.changes.length - before;
   if (!changes) say('  nothing to change');
@@ -740,6 +794,19 @@ export function checks(cfg: Cluster, c: Checks): void {
     active ? `host agent: running, T3 on ${ha.address}:${ha.port}` : `host agent: not running (${UNIT})`,
     `agentctl host-agent setup; then journalctl -u ${UNIT}`,
   );
+  if (active) {
+    const cgroup = host.cgroup();
+    const pooled = cgroup.startsWith(`/${POOL_SLICE}/`);
+    c.add(
+      'host-agent-pool',
+      pooled,
+      pooled
+        ? `host agent: in the agents' memory pool (${POOL_SLICE})`
+        : `host agent: outside ${POOL_SLICE} (${cgroup})`,
+      'agentctl host-agent setup (it stops and starts the host agent)',
+      'warning',
+    );
+  }
   if (ha.projects.length || ha.context) {
     const unsafe = unsafePaths(cfg, containerWritable(cfg));
     c.add(
