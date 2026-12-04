@@ -948,13 +948,20 @@ async function runReview(data: z.output<typeof ReviewData>, job: Job, cancelled:
   }
 }
 
-// The owner cancelled the review's job: its chat stops and the review ends, saying who stopped it.
+// The owner cancelled the review's job: its chat stops and the review ends, saying who stopped it; stopped only once
+// T3's database shows the chat settled, else failed with its chat still running.
 async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
   try {
     const task = state.tasks[(job.data as { task?: string }).task ?? ''];
-    if (task?.thread) await t3.stop(task.thread);
+    let why = '';
+    if (task?.thread) {
+      const res = await t3.stop(task.thread);
+      if (!res.ok) why = `T3 refused the stop (${t3.errorText(res).slice(0, 200)})`;
+      else if (!(await t3.settles(task.thread))) why = `T3 still shows it running after ${t3.SETTLE_WAIT_S} s`;
+    }
     const e = entryOf(id);
-    if (e && !verdictOf(e)) await finish(e, 'stopped', `Cancelled by ${by}`);
+    if (e && !verdictOf(e) && why) await finish(e, 'failed', `Cancelled by ${by}, but ${why}: stop it in T3`);
+    else if (e && !verdictOf(e)) await finish(e, 'stopped', `Cancelled by ${by}`);
   } catch (error) {
     log.warn('stopping a cancelled review:', id, errorText(error));
   }

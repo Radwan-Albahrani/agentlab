@@ -363,6 +363,20 @@ export function forgetOpenRuns(): void {
   openChats = [-OPEN_FOR, new Set()];
 }
 
+export const SETTLE_WAIT_S = 20; // how long a stopped chat is read for before it counts as still running
+
+// After a stop: whether T3's database shows the chat and its child chats with no open run within waitS (read each
+// second, never assumed from the stop's answer).
+export async function settles(tid: string, waitS = SETTLE_WAIT_S): Promise<boolean> {
+  const until = performance.now() + waitS * 1000;
+  for (;;) {
+    forgetOpenRuns();
+    if (!hasOpenRun(tid)) return true;
+    if (performance.now() >= until) return false;
+    await Bun.sleep(1000);
+  }
+}
+
 // A run of the chat was asked for after `iso`.
 export function runAfter(tid: string, iso: string): boolean {
   return read((db) =>
