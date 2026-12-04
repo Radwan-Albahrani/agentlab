@@ -8,6 +8,8 @@ import * as overlay from '../src/overlay.ts';
 import * as update from '../src/update.ts';
 import { BASE, quiet, REPO, resolve, tempDir } from './helpers.ts';
 
+// the dry run reads HEAD's files from git: a copy outside a checkout (the deps check's scratch) has none
+const IN_GIT = Bun.spawnSync(['git', '-C', REPO, 'rev-parse', 'HEAD']).exitCode === 0;
 let dir = '';
 let done: () => void = () => undefined;
 let release = '';
@@ -96,7 +98,7 @@ test('no overlay: nothing to take', () => {
   expect(versions()).toEqual(PINS);
 });
 
-test('update --dry-run says what the release for HEAD would take and writes nothing', () => {
+test.skipIf(!IN_GIT)('update --dry-run says what the release for HEAD would take and writes nothing', () => {
   const cfg: Cluster = resolve(BASE.replace('data = "/srv/agentlab"', `data = "${dir}"`));
   const head = (rel: string): string => Bun.spawnSync(['git', '-C', REPO, 'show', `HEAD:${rel}`]).stdout.toString();
   const pins = JSON.parse(head('versions.json')) as typeof PINS;
