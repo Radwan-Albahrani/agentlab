@@ -1,7 +1,7 @@
 // The resumer on a real Valkey (scripts/check.sh ts sets AGENTLAB_TEST_QUEUE): one delayed resume job per stopped run.
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { Queue, Worker } from 'bullmq';
-import { connection, handle, queueOf, workerOf } from '@agentlab/queue';
+import { CANCELLED_KEEP_MS, connection, handle, queueOf, workerOf } from '@agentlab/queue';
 import { AGENT, resume } from './queue.ts';
 import * as resumer from './resumer.ts';
 import { dig, testCtx, until } from './testing.ts';
@@ -125,7 +125,8 @@ describe.skipIf(!socket)('resume jobs', () => {
     queue = queueOf(AGENT, connection(socket));
     open.push(queue);
     await queue.obliterate({ force: true });
-    await (await resumer.valkey(queue)).del(resumer.CANCELLED);
+    // the record of cancelled jobs sits beside the queue's own keys, which obliterate leaves
+    await (await resumer.valkey(queue)).del(resumer.CANCELLED, queue.toKey('x:cancelled'));
   });
 
   async function delays(): Promise<Record<string, number>> {
@@ -426,10 +427,9 @@ describe.skipIf(!socket)('resume jobs', () => {
     // the same chat stopped again later: its new run is nudged
     await resumer.scan(ctx, queue, [...chats, stopped('r9', NOW + 900, NOW, 't-r1')], none);
     expect(await delays()).toEqual({ r2: 660_000, r9: 960_000 });
-    // kept as long as a nudge that is over is shown, then forgotten
-    ctx.now = () => NOW + resumer.KEEP_S;
-    await resumer.scan(ctx, queue, [], none);
-    expect((await resumer.cancelledOf(queue)).size).toBe(0);
+    // kept as long as the queue keeps a cancelled job from coming back, then forgotten
+    expect((await resumer.cancelledOf(queue, NOW + CANCELLED_KEEP_MS / 1000 - 1)).size).toBe(1);
+    expect((await resumer.cancelledOf(queue, NOW + CANCELLED_KEEP_MS / 1000)).size).toBe(0);
   });
 
   test('Undo schedules a cancelled nudge again for when it was due, or now; only a cancelled one', async () => {

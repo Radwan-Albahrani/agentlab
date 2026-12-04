@@ -158,7 +158,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
       await cancelJob(queue, job.id ?? '', 'owner@x.io', view(queue));
       expect(
         await until(
-          async () => aborted,
+          () => Promise.resolve(aborted),
           (a) => a,
         ),
       ).toBe(true);
@@ -189,7 +189,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
     await pauseJob(queue, delayed.id ?? '', 'owner@x.io');
     expect(await stateIn(queue, waiting.id ?? '')).toBe('paused');
     expect(await stateIn(queue, delayed.id ?? '')).toBe('paused');
-    worker.resume(); // the worker takes the paused waiting job and parks it
+    void worker.resume(); // the worker takes the paused waiting job and parks it
     expect(
       await until(
         () => waiting.getState(),
@@ -211,7 +211,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
       () => delayed.getState(),
       (s) => s === 'completed',
     );
-    expect(ran.toSorted()).toEqual([5, 6]);
+    expect(ran.toSorted((a, b) => a - b)).toEqual([5, 6]);
     expect((await auditOf(queue, delayed.id ?? '')).map((e) => e.what)).toEqual(['Paused', 'Resumed', 'Run now']);
   }, 30_000);
 
@@ -290,7 +290,7 @@ describe.skipIf(!socket)('job controls on a real queue', () => {
     );
     const job = must(await add(queue, work, { n: 9 }));
     await until(
-      async () => runs,
+      () => Promise.resolve(runs),
       (n) => n === 3,
     );
     const v = await until(

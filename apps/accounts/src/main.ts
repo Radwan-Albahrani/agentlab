@@ -9,6 +9,7 @@ import { openRuns } from './db/index.ts';
 import { ensureKey, listenRelay, register, relayServer } from './docket/relay.ts';
 import { migrate } from './migrate.ts';
 import * as pool from './pool.ts';
+import * as resumer from './resumer.ts';
 import { PORT } from '@agentlab/contracts/accounts';
 import { server } from './server.ts';
 import { FLOWS } from './signin.ts';
@@ -25,6 +26,7 @@ async function accounts(ctx: Ctx): Promise<void> {
   const queue = connection();
   const agent = agentOf(ctx, db, queue);
   await migrate(ctx, agent.agentQueue, db);
+  await resumer.carryOverCancelled(agent.agentQueue); // nudges cancelled before every job had a cancel stay cancelled
   ensureKey(ctx);
   const running = workers(agent, queue);
   for (const q of [agent.agentQueue, agent.docketQueue]) {

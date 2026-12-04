@@ -10,6 +10,7 @@ export interface RunOptions {
   env?: Record<string, string>;
   cwd?: string;
   onLine?: (line: string) => void; // each line of stdout as it comes
+  signal?: AbortSignal; // a cancelled job: the command is killed
 }
 
 // stdout's text, handing each finished line to `onLine` on the way.
@@ -60,9 +61,20 @@ export const run: Run = async (cmd, opts = {}) => {
       resolve('timeout');
     }, limit);
   });
-  const got = await Promise.race([reading, timedOut]);
+  let onAbort = (): void => undefined;
+  const cancelled = new Promise<'cancelled'>((resolve) => {
+    onAbort = () => {
+      proc.kill('SIGTERM');
+      resolve('cancelled');
+    };
+    if (opts.signal?.aborted) onAbort();
+    else opts.signal?.addEventListener('abort', onAbort, { once: true });
+  });
+  const got = await Promise.race([reading, timedOut, cancelled]);
   clearTimeout(timer);
+  opts.signal?.removeEventListener('abort', onAbort);
   if (got === 'timeout') return { code: 1, out: `TimeoutExpired: ${cmd.join(' ')} took over ${limit / 1000} s` };
+  if (got === 'cancelled') return { code: 1, out: `Cancelled: ${cmd.join(' ')} was stopped` };
   const [stdout, stderr, code] = got;
   return { code, out: (stdout + stderr).trim() };
 };

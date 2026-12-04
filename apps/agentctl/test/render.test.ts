@@ -460,6 +460,24 @@ describe('Rendering: queues and Docket', () => {
     );
   });
 
+  test("every queue's Valkey keeps an append-only file synced each second, so a crash loses at most a second of jobs", () => {
+    const durable = (text: string): boolean => /--appendonly"?,? ?"?yes.*--appendfsync"?,? ?"?everysec/.test(text);
+    const docs = [
+      render.core(cfg).services['queue'],
+      at(render.docket(cfg), 'services', 'queue'),
+      at(companionDoc(cfg, 0), 'services', 'queue'),
+    ];
+    for (const doc of docs) expect(durable(JSON.stringify(at(doc, 'command')))).toBe(true);
+    const repo = `${import.meta.dir}/../../..`;
+    // the agents' own queue (supervisord in the image) and the host's (its systemd unit)
+    for (const file of ['image/supervisord.conf', 'host/systemd/agentlab-queue.service']) {
+      const line = readFileSync(`${repo}/${file}`, 'utf8')
+        .split('\n')
+        .find((l) => l.includes('valkey-server') || l.includes('@VALKEY@'));
+      expect(durable(line ?? '')).toBe(true);
+    }
+  });
+
   test('the Docket stack shares a network with the hub and joins every agent', async () => {
     const doc = render.docket(cfg);
     expect(Object.keys(rec(at(doc, 'services', 'docket', 'networks')))).toEqual(['agentlab-docket']);

@@ -17,7 +17,7 @@ import type {
   RunPos,
 } from '@agentlab/companion-store';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/files';
-import { defineJob, delayUntil, handle, idle, reasonText } from '@agentlab/queue';
+import { defineJob, delayUntil, handle, idle, reasonText, waitOutUsageLimit } from '@agentlab/queue';
 import { addFlow } from '@agentlab/queue/flow';
 import { stamp } from '@agentlab/t3db';
 import { DelayedError, UnrecoverableError, type Job, type Queue } from 'bullmq';
@@ -910,8 +910,9 @@ async function later_(job: Job, seconds: number, why: string): Promise<never> {
 
 // The review job: open the chat (or follow the one a run before this opened), then hold the slot until the review
 // ended. Inline (tests) it returns once the chat is open: the pass follows it either way.
-async function runReview(data: z.output<typeof ReviewData>, job: Job): Promise<string> {
+async function runReview(data: z.output<typeof ReviewData>, job: Job, cancelled: AbortSignal): Promise<string> {
   const id = job.id ?? '';
+  cancelled.addEventListener('abort', () => void stopCancelled(id, job, String(cancelled.reason)));
   const item: Queued = { id: data.id, repo: data.repo, number: data.number, origin: data.origin };
   if (!data.task) {
     let e = entryOf(id);
@@ -939,9 +940,21 @@ async function runReview(data: z.output<typeof ReviewData>, job: Job): Promise<s
     const v = x ? verdictOf(x) : 'gone';
     if (v && !publishing.has(x?.task ?? '')) return v;
     // waiting on the usage limit or the owner is no work: the slot goes to another review until then
-    if (x && REVIEW.is(x.state, 'paused')) await delayUntil(pausedUntil(x), 'paused for the usage limit');
+    if (x && REVIEW.is(x.state, 'paused')) await waitOutUsageLimit(pausedUntil(x));
     if (x && REVIEW.is(x.state, 'waiting')) await delayUntil(Date.now() + LOOK_AGAIN * 1000, 'waiting for an answer');
     await idle(POLL * 1000);
+  }
+}
+
+// The owner cancelled the review's job: its chat stops and the review ends, saying who stopped it.
+async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
+  try {
+    const task = state.tasks[(job.data as { task?: string }).task ?? ''];
+    if (task?.thread) await t3.stop(task.thread);
+    const e = entryOf(id);
+    if (e && !verdictOf(e)) await finish(e, 'stopped', `Cancelled by ${by}`);
+  } catch (error) {
+    log.warn('stopping a cancelled review:', id, errorText(error));
   }
 }
 

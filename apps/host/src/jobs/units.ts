@@ -3,7 +3,7 @@
 // again after its worker died follows the same run instead of starting a second one.
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { idle } from '@agentlab/queue';
+import { CancelledError, idle, ReleasedError } from '@agentlab/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
 import type { Host } from '../context.ts';
@@ -131,12 +131,22 @@ export async function agentctlRun(
     run = await startAgentctl(host, job, argv, props);
     await job.updateData({ ...(job.data as object), run });
   }
+  let ended: Ended;
   try {
-    return await follow(host, run, pollMs);
-  } finally {
-    const { run: _done, ...rest } = job.data as { run?: unknown };
-    await job.updateData(rest);
+    ended = await follow(host, run, pollMs);
+  } catch (error) {
+    if (error instanceof ReleasedError) throw error; // a restart: the run goes on, and the job follows it again after
+    if (error instanceof CancelledError) await host.run(['systemctl', 'stop', run.unit]);
+    await forget(job);
+    throw error;
   }
+  await forget(job);
+  return ended;
+}
+
+async function forget(job: Job): Promise<void> {
+  const { run: _done, ...rest } = job.data as { run?: unknown };
+  await job.updateData(rest);
 }
 
 // The line worth showing: agentctl's error, else its last warning, else 'Done.'.

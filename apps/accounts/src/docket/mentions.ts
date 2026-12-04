@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { and, desc, eq, ne } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Companion } from '@agentlab/contracts/accounts';
-import { delayUntil, idle } from '@agentlab/queue';
+import { idle, waitOutUsageLimit } from '@agentlab/queue';
 import type { Ctx } from '../ctx.ts';
 import * as companions from '../companions.ts';
 import { mentions, type RunsDb } from '../db/index.ts';
@@ -178,7 +178,7 @@ export async function runMention(d: MentionDeps, m: Mention, checkpoint: Checkpo
   if (!reply) {
     if (!thread) {
       for (let until = await d.pausedUntil(); until !== undefined; until = await d.pausedUntil()) {
-        await delayUntil(until * 1000, 'the usage limit holds the agent'); // its slot is free until the reset
+        await waitOutUsageLimit(until * 1000); // its slot is free until the reset
         await idle(Math.max(d.pollMs, 1000));
       }
       thread = await earlier(d, m);

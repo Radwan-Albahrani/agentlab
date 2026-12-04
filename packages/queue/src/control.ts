@@ -107,7 +107,8 @@ export async function forgetCancelled(q: Base, id: string): Promise<void> {
   await client.hdel(key(q, 'cancelled'), id);
 }
 
-async function bury(q: Base, id: string, entry: Cancelled): Promise<void> {
+// Records job `id` as cancelled (cancelJob does it; a stack carrying over its own older record too).
+export async function recordCancelled(q: Base, id: string, entry: Cancelled): Promise<void> {
   const client = await redis(q);
   const k = key(q, 'cancelled');
   await client.hset(k, { [id]: JSON.stringify(entry) });
@@ -175,12 +176,12 @@ export async function cancelJob(
   id: string,
   by: string,
   view: (job: Job) => Promise<JobView>,
+  at = Date.now(),
 ): Promise<void> {
-  if (await cancelledJob(queue, id)) return;
+  if (await cancelledJob(queue, id, at)) return;
   const { job, state } = await found(queue, id);
   if (state === 'completed' || state === 'failed') throw new Refused('It already ended.');
-  const at = Date.now();
-  await bury(queue, id, { by, at, view: await view(job), data: job.data as unknown }); // first: a scan between sees it
+  await recordCancelled(queue, id, { by, at, view: await view(job), data: job.data as unknown }); // first: a scan between sees it
   await unpause(queue, id);
   await audit(queue, id, by, 'Cancelled');
   if (state === 'active') {
@@ -343,7 +344,7 @@ export async function pauseSchedule(queue: Queue, name: string, by: string): Pro
     pattern: s.pattern ?? null,
     every: s.every ?? null,
     tz: s.tz ?? null,
-    template: { data: s.template?.data ?? {}, opts: { ...(s.template?.opts ?? {}) } },
+    template: { data: s.template?.data ?? {}, opts: { ...s.template?.opts } },
     by,
     at: Date.now(),
   };

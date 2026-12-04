@@ -10,10 +10,11 @@
 import { DelayedError, type Job, type Queue } from 'bullmq';
 import { z } from 'zod';
 import type { Nudge } from '@agentlab/contracts/accounts';
-import { add, PREFIX } from '@agentlab/queue';
+import type { JobView } from '@agentlab/contracts/jobs';
+import { add, cancelJob, cancelledJobs, forgetCancelled, PREFIX, recordCancelled, viewOf } from '@agentlab/queue';
 import type { Ctx } from './ctx.ts';
 import { isRecord, str } from './files.ts';
-import { resume } from './queue.ts';
+import { MAX_TRIES, resume } from './queue.ts';
 import * as t3 from './t3.ts';
 
 export const AFTER_RESET_S = 60; // a minute's leeway: the pool's minutes are rounded
@@ -30,7 +31,7 @@ export const NUDGE =
   'because of that error.';
 export const DROPPED = 'started again before it was due';
 export const SETTLED = 'settled: '; // a dropped nudge's note, before why its chat is settled
-// {run: {data, at}}: the nudges the owner cancelled, kept as long as one that is over is shown
+// {run: {data, at}}: the nudges the owner cancelled, as the Accounts app kept them before (carryOverCancelled)
 export const CANCELLED = `${PREFIX}:resumer:cancelled`;
 
 type ResumeData = z.output<typeof resume.schema>;
@@ -74,19 +75,52 @@ export function valkey(queue: Queue) {
   return queue.getBackend().client;
 }
 
-// The nudges the owner cancelled, by run.
-export async function cancelledOf(queue: Queue): Promise<Map<string, z.output<typeof Cancelled>>> {
+// The nudges the owner cancelled, by run: the queue's own record of cancelled jobs (the Jobs page's cancel too).
+export async function cancelledOf(
+  queue: Queue,
+  now = Date.now() / 1000,
+): Promise<Map<string, z.output<typeof Cancelled>>> {
   const out = new Map<string, z.output<typeof Cancelled>>();
-  for (const [run, text] of Object.entries(await (await valkey(queue)).hgetall(CANCELLED))) {
+  for (const c of (await cancelledJobs(queue, now * 1000)).values()) {
+    if (c.view.name !== resume.name) continue;
+    const data = resume.schema.safeParse(c.data);
+    if (data.success) out.set(data.data.run, { data: data.data, at: c.at / 1000 });
+  }
+  return out;
+}
+
+// The record the Accounts app kept before the queue had its own (CANCELLED), carried over into it once.
+export async function carryOverCancelled(queue: Queue): Promise<number> {
+  const client = await valkey(queue);
+  let moved = 0;
+  for (const [run, text] of Object.entries(await client.hgetall(CANCELLED))) {
     let parsed;
     try {
       parsed = Cancelled.safeParse(JSON.parse(text) as unknown);
     } catch {
       continue;
     }
-    if (parsed.success) out.set(run, parsed.data);
+    if (!parsed.success) continue;
+    const { data, at } = parsed.data;
+    const view: JobView = {
+      queue: queue.name,
+      id: jobId(run),
+      name: resume.name,
+      title: resume.title(data),
+      state: 'cancelled',
+      attempt: 0,
+      attempts: MAX_TRIES,
+      nextTryAt: null,
+      failedReason: null,
+      progress: null,
+      createdAt: at * 1000,
+      finishedAt: at * 1000,
+    };
+    await recordCancelled(queue, jobId(run), { by: 'the owner', at: at * 1000, view, data });
+    moved += 1;
   }
-  return out;
+  await client.del(CANCELLED);
+  return moved;
 }
 
 // `t3 thread send` of NUDGE: an idle chat starts at once (a queued run T3 keeps behind the paused turn doesn't block).
@@ -117,9 +151,7 @@ export async function scan(
 ): Promise<void> {
   if (!stopped) return; // T3 could not say: change nothing
   const now = ctx.now();
-  const cancelled = await cancelledOf(queue);
-  const client = await valkey(queue);
-  for (const [run, c] of cancelled) if (now - c.at >= KEEP_S) await client.hdel(CANCELLED, run); // long past its stop
+  const cancelled = await cancelledOf(queue, now);
   for (const s of stopped) {
     if (cancelled.has(s.run)) continue;
     const due = dueOf(s);
@@ -230,7 +262,7 @@ export async function listing(queue: Queue, now = Date.now() / 1000): Promise<Nu
       if (n) byId.set(job.id ?? n.run, n); // a job that moved on while we looked is shown as it is now
     }
   }
-  for (const [run, { data: d, at }] of await cancelledOf(queue)) {
+  for (const [run, { data: d, at }] of await cancelledOf(queue, now)) {
     if (byId.has(jobId(run))) continue; // scheduled again
     byId.set(jobId(run), {
       run,
@@ -320,9 +352,9 @@ export async function nudgeAll(
   return { continued: go.length - refused.length, refused, settled: done };
 }
 
-// The hub's "Don't continue": a scheduled or failed nudge's job removed and its run kept as cancelled, so no scan adds
-// it again; '' or why not.
-export async function cancel(ctx: Ctx, queue: Queue, run: string): Promise<string> {
+// The hub's "Don't continue": a scheduled or failed nudge's job cancelled as every job is (the Jobs page's cancel), so
+// no scan adds it again; '' or why not.
+export async function cancel(ctx: Ctx, queue: Queue, run: string, by = 'the owner'): Promise<string> {
   const job = await queue.getJob(jobId(run));
   const state = job ? await job.getState() : 'missing';
   const parsed = resume.schema.safeParse(job?.data);
@@ -330,25 +362,18 @@ export async function cancel(ctx: Ctx, queue: Queue, run: string): Promise<strin
   if (!job || !parsed.success || (state !== 'delayed' && state !== 'waiting')) {
     return 'nothing is waiting to be nudged there';
   }
-  const client = await valkey(queue);
-  await client.hset(CANCELLED, { [run]: JSON.stringify({ data: parsed.data, at: ctx.now() }) }); // before: a scan between
-  try {
-    await job.remove();
-  } catch {
-    await client.hdel(CANCELLED, run); // a worker took it meanwhile
-    return 'it is being sent right now';
-  }
+  await cancelJob(queue, jobId(run), by, (j) => viewOf(queue, j, resume.title(parsed.data)), ctx.now() * 1000);
   ctx.log.info(`resumer: ${parsed.data.thread} cancelled`);
   return '';
 }
 
 // The hub's Undo of a cancel: the nudge scheduled again for when it was due (now, if that passed); '' or why not.
 export async function restore(ctx: Ctx, queue: Queue, run: string): Promise<string> {
-  const c = (await cancelledOf(queue)).get(run);
+  const c = (await cancelledOf(queue, ctx.now())).get(run);
   if (!c) return "that nudge isn't cancelled";
   const data: ResumeData = { ...c.data, by: 'schedule' };
+  await forgetCancelled(queue, jobId(run));
   await add(queue, resume, data, { jobId: jobId(run), delay: Math.max(0, (data.due - ctx.now()) * 1000) });
-  await (await valkey(queue)).hdel(CANCELLED, run);
   ctx.log.info(`resumer: ${data.thread} scheduled again`);
   return '';
 }

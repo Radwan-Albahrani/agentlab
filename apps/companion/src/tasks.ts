@@ -264,7 +264,14 @@ async function runSend(d: SendData, job: Job): Promise<void> {
 }
 
 jobs.register(
-  handle(turnJob, (d, job) => inTurn(d.task, () => (d.kind === 'start' ? runStart(d, job) : runSend(d, job)))),
+  handle(turnJob, (d, job, cancelled) => {
+    // cancelled by the owner: the chat this turn started or spoke to stops
+    cancelled.addEventListener('abort', () => {
+      const thread = state.tasks[d.task]?.thread;
+      if (thread) void t3.stop(thread).catch(() => undefined);
+    });
+    return inTurn(d.task, () => (d.kind === 'start' ? runStart(d, job) : runSend(d, job)));
+  }),
 );
 
 // --- starting a task ----------------------------------------------------------------------------------------------

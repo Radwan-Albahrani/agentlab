@@ -27,7 +27,12 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
   stops.push(close);
   const grants = new Grants(db);
   const added: unknown[] = [];
-  const agentQueue = { name: 'agent', add: (...a: unknown[]) => Promise.resolve(added.push(a)) } as unknown as Queue;
+  const agentQueue = {
+    name: 'agent',
+    add: (...a: unknown[]) => Promise.resolve(added.push(a)),
+    toKey: (k: string) => `agentlab:agent:${k}`,
+    backend: { client: Promise.resolve({ hget: () => Promise.resolve(null) }) }, // nothing cancelled
+  } as unknown as Queue;
   const app: FastifyInstance = Fastify();
   useContracts(app);
   serveBridge(app, { ctx, db, grants, agentQueue });

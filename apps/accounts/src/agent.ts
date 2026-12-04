@@ -148,6 +148,14 @@ export function docketHandlers(a: Agent): Handlers<typeof SERVED> {
   };
 }
 
+// When the job is cancelled, the T3 chat it drives (as it stands then) is interrupted.
+export function stopChatOn(cancelled: AbortSignal, chats: Chats, thread: () => string | undefined): void {
+  cancelled.addEventListener('abort', () => {
+    const t = thread();
+    if (t) void chats.stop(t).catch(() => undefined);
+  });
+}
+
 export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
   const { ctx } = a;
   const agentWorker = workerOf(
@@ -163,17 +171,23 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
   const docketWorker = workerOf(
     DOCKET,
     [
-      handle(pipelineStep, async (data, job) => {
+      handle(pipelineStep, async (data, job, cancelled) => {
+        // cancelled by its owner: the step's chat stops and its run fails, saying who stopped it
+        stopChatOn(cancelled, a.pipeline.chats, () => (job.data as { thread?: string }).thread);
+        cancelled.addEventListener('abort', () => {
+          void pipeline.stepFailed(a.pipeline, data, `Cancelled by ${String(cancelled.reason)}`).catch(() => undefined);
+        });
         try {
           await pipeline.runStep(a.pipeline, rolesOf(ctx), data, pipeline.checkpointOf(job, data));
         } catch (error) {
-          if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
+          if (!cancelled.aborted && job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
             await pipeline.stepFailed(a.pipeline, data, error instanceof Error ? error.message : String(error));
           }
           throw error;
         }
       }),
-      handle(mentionRun, (data, job) => {
+      handle(mentionRun, (data, job, cancelled) => {
+        stopChatOn(cancelled, a.mentions.chats, () => (job.data as { thread?: string }).thread);
         let kept = data;
         return mentions.runMention(a.mentions, data, async (change) => {
           kept = { ...kept, ...change };

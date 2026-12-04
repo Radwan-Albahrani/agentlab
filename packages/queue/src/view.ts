@@ -39,17 +39,20 @@ export interface Marks {
 
 export async function viewOf(
   queue: Queue,
-  job: Job,
+  read: Job,
   title: string,
   marks?: Marks,
   withAudit = false,
 ): Promise<JobView> {
-  const id = job.id ?? '';
+  const id = read.id ?? '';
+  const bull = await read.getState();
+  // it ended after its fields were read: read them again, so its state and its reason agree
+  const job =
+    (bull === 'failed' || bull === 'completed') && !read.finishedOn ? ((await queue.getJob(id)) ?? read) : read;
   const { cancelled, paused } = marks ?? {
     cancelled: await cancelledJob(queue, id),
     paused: await pausedJob(queue, id),
   };
-  const bull = await job.getState();
   let state = stateOf(bull, job.attemptsMade);
   if (cancelled) state = 'cancelled';
   else if (paused && (state === 'waiting' || state === 'delayed' || state === 'retrying')) state = 'paused';

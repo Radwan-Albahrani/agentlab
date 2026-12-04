@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Job } from 'bullmq';
-import { delayUntil, idle } from '@agentlab/queue';
+import { idle, waitOutUsageLimit } from '@agentlab/queue';
 import type { toAgent } from '@agentlab/contracts/docket-link';
 import {
   begin,
@@ -391,7 +391,7 @@ async function chatEnded(d: PipelineDeps, runId: string, thread: string, stage: 
 // after the reset; outside a worker it waits here.
 export async function untilUnpaused(d: PipelineDeps): Promise<void> {
   for (let until = await d.pausedUntil(); until !== undefined; until = await d.pausedUntil()) {
-    await delayUntil(until * 1000, 'the usage limit holds the agent');
+    await waitOutUsageLimit(until * 1000);
     await idle(Math.max(d.pollMs, 1000));
   }
 }

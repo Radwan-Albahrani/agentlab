@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { companionAgent } from '@agentlab/cluster';
-import { handle, idle, type Handler } from '@agentlab/queue';
+import { handle, idle, jobCancelled, type Handler } from '@agentlab/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '../context.ts';
 import { unitActive } from '../run.ts';
@@ -70,7 +70,11 @@ export async function inChild(
     if (!job || !line.startsWith(STEP)) return;
     job.updateProgress({ step: line.slice(STEP.length).trim() }).catch(() => undefined); // only a hint for the page
   };
-  const { code, out } = await host.run(['nice', '-n', '10', 'ionice', '-c', '3', ...program], { timeoutMs, onLine });
+  const { code, out } = await host.run(['nice', '-n', '10', 'ionice', '-c', '3', ...program], {
+    timeoutMs,
+    onLine,
+    signal: jobCancelled(), // a person cancelled the job: its process stops
+  });
   const lines = out.split('\n').filter((l) => l.trim());
   const result = lines.findLast((l) => l.startsWith(RESULT));
   if (code !== 0 || result === undefined) {
