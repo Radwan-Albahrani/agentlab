@@ -79,6 +79,8 @@ export class Upstream {
       r3: { ...nudge('r3', 'Docket phone screens', 'failed', 2400, -60), note: 'usage limit reached' },
     },
   };
+  settled = new Set<string>(); // nudges whose chat is settled, left alone by Nudge all
+  cancelled = new Map<string, Nudge['state']>(); // a cancelled nudge's run -> its state before
   pairBodies: Record<string, unknown>[] = [];
   acts: { agent: string; path: string; body: unknown }[] = []; // every change asked of an agent
   down = new Set<string>(); // agents (or 'host-api', 'docket') that don't answer
@@ -371,8 +373,30 @@ export class Upstream {
     });
     serve(app, accounts.nudgeAll, () => {
       const open = Object.values(this.nudges[agent] ?? {}).filter((n) => ['scheduled', 'failed'].includes(n.state));
-      for (const n of open) Object.assign(n, { state: 'sent', at: Date.now() / 1000, by: 'hub', tries: n.tries + 1 });
-      return Promise.resolve({ continued: open.length, refused: [] });
+      const settled = open.filter((n) => this.settled.has(n.run));
+      for (const n of settled) Object.assign(n, { state: 'dropped', at: Date.now() / 1000, note: 'settled: archived' });
+      const go = open.filter((n) => !this.settled.has(n.run));
+      for (const n of go) Object.assign(n, { state: 'sent', at: Date.now() / 1000, by: 'hub', tries: n.tries + 1 });
+      return Promise.resolve({
+        continued: go.length,
+        refused: [],
+        settled: settled.map((n) => ({ run: n.run, title: n.title, why: 'archived' })),
+      });
+    });
+    serve(app, accounts.nudgeCancel, (input) => {
+      const n = this.nudges[agent]?.[input.run];
+      if (!n || !['scheduled', 'failed'].includes(n.state)) throw refuse(409, 'nothing is waiting to be nudged there');
+      this.cancelled.set(input.run, n.state);
+      Object.assign(n, { state: 'cancelled', at: Date.now() / 1000 });
+      return Promise.resolve({ ok: true as const });
+    });
+    serve(app, accounts.nudgeRestore, (input) => {
+      const n = this.nudges[agent]?.[input.run];
+      const was = this.cancelled.get(input.run);
+      if (n?.state !== 'cancelled' || !was) throw refuse(409, "that nudge isn't cancelled");
+      this.cancelled.delete(input.run);
+      Object.assign(n, { state: was, at: Date.now() / 1000 });
+      return Promise.resolve({ ok: true as const });
     });
     serve(app, accounts.envValue, () => Promise.resolve({ key: 'EXAMPLE_TOKEN', value: 'example-value' }));
     for (const c of [accounts.envSet, accounts.envDelete, accounts.envImport] as const) {

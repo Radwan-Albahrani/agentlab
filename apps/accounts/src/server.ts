@@ -94,6 +94,16 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     return { ok: true as const };
   });
   serve(app, accounts.nudgeAll, () => resumer.nudgeAll(ctx, a.agentQueue));
+  serve(app, accounts.nudgeCancel, async (input) => {
+    const why = await resumer.cancel(ctx, a.agentQueue, input.run);
+    if (why) throw refuse(409, why);
+    return { ok: true as const };
+  });
+  serve(app, accounts.nudgeRestore, async (input) => {
+    const why = await resumer.restore(ctx, a.agentQueue, input.run);
+    if (why) throw refuse(409, why);
+    return { ok: true as const };
+  });
   serve(app, accounts.envValue, (input) =>
     Promise.resolve({ key: input.k, value: envfile.load(ctx.paths.envFile)[input.k] ?? null }),
   );

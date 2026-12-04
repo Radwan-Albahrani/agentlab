@@ -153,7 +153,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
   const agentWorker = workerOf(
     AGENT,
     [
-      handle(resume, (data, job) => resumer.runResume(ctx, data, undefined, undefined, () => resumer.postpone(job))),
+      handle(resume, (data, job) => resumer.runResume(ctx, data, { later: () => resumer.postpone(job) })),
       handle(release, (data) => releaseWorktrees(ctx, data.thread)),
     ],
     connection,
