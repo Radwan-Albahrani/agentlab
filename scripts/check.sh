@@ -134,7 +134,9 @@ part_tests() {
   # shellcheck disable=SC2016  # expanded in the container; a test that builds a whole hub takes seconds under load
   # (a setDefaultTimeout in a shared helper only reaches the first file that imports it). Each folder in a process of
   # its own, so one app's leak never stacks on another's; timeout 0 is none (CI has its job's own)
-  in_ts -v "$run:/queue" -e AGENTLAB_TEST_QUEUE=/queue/valkey.sock -e TARGETS="$targets" -e LIMIT_S="${LIMIT_S:-0}" -- '
+  # the test guard (scripts/test-guard.ts) kills a bun test past AGENTLAB_TEST_RSS_MB, well before the container's cap
+  in_ts -v "$run:/queue" -e AGENTLAB_TEST_QUEUE=/queue/valkey.sock -e TARGETS="$targets" -e LIMIT_S="${LIMIT_S:-0}" \
+    -e AGENTLAB_TEST_RSS_MB="${AGENTLAB_TEST_RSS_MB:-1536}" -- '
     for _ in $(seq 50); do [ -S /queue/valkey.sock ] && break; sleep 0.1; done
     rc=0
     for t in $TARGETS; do

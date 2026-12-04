@@ -53,6 +53,8 @@ jobs:
       - run: scripts/check.sh tests
         env:
           TESTS: ${{ matrix.folder }}
+          CHECK_MEMORY: 4g # the folder's container; the test guard stops a bun test at 1.5 GB before that
+          AGENTLAB_TEST_RSS_MB: 1536
 
   # The hub built as its image and clicked through in a browser (Playwright) over the example data, each hub beside a
   # real Docket of its own built from its image and seeded.
