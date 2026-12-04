@@ -43,6 +43,7 @@ import {
 import { agentRunning, handOff, handOffAll, todoSections } from '../../lib/todo';
 import { useFeedback } from '../../lib/feedback';
 import { plural } from '../../lib/format';
+import { useEvent } from '../../lib/useEvent';
 import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
 import { colors, radius, space, text } from '../../theme/tokens.stylex';
@@ -394,7 +395,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
   const [commanding, setCommanding] = useState(false);
   // a selected issue that left the board (archived, filtered out) is no longer selected
   const shownIds = useMemo(() => new Set(cards.map((c) => c.id)), [cards]);
-  const picked = selected.filter((id) => shownIds.has(id));
+  const picked = useMemo(() => selected.filter((id) => shownIds.has(id)), [selected, shownIds]);
   const select = (id: string, shift: boolean) => {
     setSelected(shift ? selectRange(shownOrder(), picked, anchor, id) : toggleIn(picked, id));
     setAnchor(id);
@@ -553,6 +554,20 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     };
   }, [latest]);
 
+  // the rows' handlers keep their identity across renders, so a poll or a fold redraws only the rows that changed
+  const onSelect = useEvent(select);
+  const onMove = useEvent(move);
+  const onOpen = useEvent(setOpen);
+  const onAssign = useEvent(assign);
+  const onSwipe = useEvent((id: string) => {
+    pick('status', [id]);
+  });
+  const onHandOff = useEvent(handOffCard);
+  const onStatus = useEvent((c: DocketCard, s: string) => bulk([c.id], { status: s }));
+  const onDisplay = useEvent(setDisplay);
+  const onShowOptions = useEvent(() => {
+    setOptions('display');
+  });
   const props: BoardProps = {
     d,
     cards,
@@ -560,23 +575,17 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     now,
     filtered,
     selected: picked,
-    onSelect: canEdit ? select : undefined,
-    onMove: canEdit ? move : undefined,
-    onStatus: canEdit ? (c, s) => bulk([c.id], { status: s }) : undefined,
-    onOpen: setOpen,
-    onAssign: canEdit && mine ? assign : undefined,
+    onSelect: canEdit ? onSelect : undefined,
+    onMove: canEdit ? onMove : undefined,
+    onStatus: canEdit ? onStatus : undefined,
+    onOpen,
+    onAssign: canEdit && mine ? onAssign : undefined,
     onCreate: canEdit ? setCreating : undefined,
-    onSwipe: canEdit
-      ? (id) => {
-          pick('status', [id]);
-        }
-      : undefined,
+    onSwipe: canEdit ? onSwipe : undefined,
     display,
-    onDisplay: setDisplay,
+    onDisplay,
     hidden: hiddenCanceled,
-    onShowOptions: () => {
-      setOptions('display');
-    },
+    onShowOptions,
   };
   const pickedCards = picking ? d.issues.filter((c) => picking.ids.includes(c.id)) : [];
   const openSettings = () => {
@@ -786,7 +795,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
               }
             />
           ) : view === 'todo' ? (
-            <TodoView {...props} onHandOff={canEdit && mine ? handOffCard : undefined} />
+            <TodoView {...props} onHandOff={canEdit && mine ? onHandOff : undefined} />
           ) : view === 'list' ? (
             <ListView {...props} group={group} sort={sort} />
           ) : wide ? (

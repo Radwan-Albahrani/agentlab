@@ -1,11 +1,12 @@
 import * as stylex from '@stylexjs/stylex';
-import { useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import type { DocketCard, DocketStatus } from '../../api/types';
 import { myAgent } from '../../lib/docket';
 import { canHandOff, RECENT_DAYS, todoLine, todoSections, type TodoSection } from '../../lib/todo';
 import { colors, font, media, motion, radius, space, text } from '../../theme/tokens.stylex';
 import { Button, Pressable } from '../../ui/Button';
 import { Card } from '../../ui/Card';
+import { FoldBody } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
 import { TaskRing } from '../../ui/marks';
 import { ContextMenu, type MenuEntry } from '../../ui/Menu';
@@ -196,14 +197,7 @@ export function TodoView({ onHandOff, ...p }: BoardProps & { onHandOff?: (card: 
   return (
     <div {...stylex.props(styles.list)}>
       {sections.map((s) => (
-        <Section
-          key={s.key}
-          s={s}
-          folded={folded.has(s.key)}
-          onFold={() => {
-            fold(s.key);
-          }}
-        >
+        <Section key={s.key} s={s} folded={folded.has(s.key)} onFold={fold}>
           <ul {...stylex.props(styles.rows)} aria-label={s.title}>
             {s.cards.map((card, i) => (
               <li key={card.id} data-card={card.id} {...stylex.props(styles.item)}>
@@ -217,11 +211,29 @@ export function TodoView({ onHandOff, ...p }: BoardProps & { onHandOff?: (card: 
   );
 }
 
-function Section({ s, folded, onFold, children }: { s: TodoSection; folded: boolean; onFold: () => void; children: ReactNode }) {
+function Section({
+  s,
+  folded,
+  onFold,
+  children,
+}: {
+  s: TodoSection;
+  folded: boolean;
+  onFold: (key: string) => void;
+  children: ReactNode;
+}) {
   const id = `todo-${s.key}`;
   return (
     <section {...stylex.props(styles.section)} aria-label={s.title}>
-      <button type="button" {...stylex.props(styles.head)} aria-expanded={!folded} aria-controls={id} onClick={onFold}>
+      <button
+        type="button"
+        {...stylex.props(styles.head)}
+        aria-expanded={!folded}
+        aria-controls={id}
+        onClick={() => {
+          onFold(s.key);
+        }}
+      >
         <span {...stylex.props(styles.headIcon, s.key === 'you' && styles.you)}>
           {s.key === 'you' ? <Icon name="alert" size={15} /> : <StatusMark status={s.status} decorative />}
         </span>
@@ -233,9 +245,9 @@ function Section({ s, folded, onFold, children }: { s: TodoSection; folded: bool
           <Icon name="chevron" size={16} />
         </span>
       </button>
-      <div id={id} hidden={folded}>
-        {!folded && <Card>{children}</Card>}
-      </div>
+      <FoldBody id={id} open={!folded}>
+        <Card>{children}</Card>
+      </FoldBody>
     </section>
   );
 }
@@ -250,7 +262,8 @@ const RING_WORD = {
   canceled: 'Canceled',
 } as const;
 
-function TodoRow({
+// a row draws again only when what it was given changes: a fold or another row's change leaves it be
+const TodoRow = memo(function TodoRow({
   d,
   card,
   statuses,
@@ -338,4 +351,4 @@ function TodoRow({
       </SwipeAction>
     </ContextMenu>
   );
-}
+});

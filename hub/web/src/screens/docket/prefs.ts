@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 // How each person likes to see Docket, kept in their browser: storage can be off (a private tab) or full, so every
 // read and write may fail and the page works without it.
@@ -35,14 +35,19 @@ export function useFolded(key: string, fallback: string[]): [Set<string>, (secti
       return fallback;
     }
   });
-  return [
-    new Set(folded),
+  const set = useMemo(() => new Set(folded), [folded]);
+  // one function for the list's life, so its sections need not draw again when another one folds
+  const fold = useCallback(
     (section: string) => {
-      const next = folded.includes(section) ? folded.filter((k) => k !== section) : [...folded, section];
-      setFolded(next);
-      write(key, JSON.stringify(next));
+      setFolded((was) => {
+        const next = was.includes(section) ? was.filter((k) => k !== section) : [...was, section];
+        write(key, JSON.stringify(next));
+        return next;
+      });
     },
-  ];
+    [key],
+  );
+  return [set, fold];
 }
 
 /** A remembered choice among `options`, `fallback` until one is made. */
