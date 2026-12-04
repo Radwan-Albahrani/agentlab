@@ -178,7 +178,7 @@ export function ImportLinear({ onClose }: { onClose: (board?: string) => void })
               />
             </Field>
             <p {...stylex.props(styles.note)}>
-              Linear’s workflow becomes its statuses. Each issue links to its Linear one, and changes go both ways.
+              Linear’s workflow becomes its statuses. Each issue keeps its Linear key, and changes go both ways.
             </p>
           </>
         )}
