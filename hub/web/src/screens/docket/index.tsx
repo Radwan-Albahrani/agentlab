@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { useDocketAct, useDocketBoard, useDocketBoards, useDocketInbox, usePrefetchBoard } from '../../api/docket';
@@ -64,15 +64,18 @@ import { DeskBoard, PhoneBoard, type BoardProps } from './BoardView';
 import { BoardTitle, NewBoard, NoBoards, OtherBoards } from './Boards';
 import { BulkBar, BulkPicker, MoveIssues, moveTargets, type PickKind } from './Bulk';
 import { CommandBar, commands, scopeOf } from './CommandBar';
-import { CreateIssue, type IssuePreset } from './CreateIssue';
+import type { IssuePreset } from './CreateIssue';
 import { InboxSheet } from './Inbox';
 import { ImportLinear } from './ImportLinear';
-import { IssuePanel } from './IssuePanel';
 import { ListView } from './ListView';
 import { TodoView } from './TodoView';
 import { CARD_PROPS, keepBoard, lastBoard, useDisplay, usePref, type CardProp, type Display } from './prefs';
 import { SettingsSheet, type SettingsPage } from './SettingsSheet';
 import { SaveView, ViewMenu, viewList } from './Views';
+
+// the issue and create sheets (with the editor and Markdown) load beside the board, so its first paint doesn't wait
+const IssuePanel = lazy(() => import('./IssuePanel').then((m) => ({ default: m.IssuePanel })));
+const CreateIssue = lazy(() => import('./CreateIssue').then((m) => ({ default: m.CreateIssue })));
 
 const styles = stylex.create({
   page: { display: 'grid', gap: space.xl, minWidth: 0 },
@@ -856,36 +859,38 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
         </>
       )}
       {all.others.length > 0 && <OtherBoards others={all.others} />}
-      <IssuePanel
-        d={d}
-        issue={open}
-        side={wide}
-        act={act}
-        boards={all.boards}
-        onMove={(id, to, before) => {
-          captureFlip();
-          return move(id, to, before);
-        }}
-        onOpen={setOpen}
-        onCreate={setCreating}
-        onClose={() => {
-          setOpen(null);
-        }}
-      />
-      <CreateIssue
-        d={d}
-        all={all}
-        open={creating !== null}
-        preset={creating ?? {}}
-        onClose={() => {
-          setCreating(null);
-        }}
-        onCreated={created}
-        onNewBoard={(kind) => {
-          setCreating(null);
-          setNewBoard(kind);
-        }}
-      />
+      <Suspense>
+        <IssuePanel
+          d={d}
+          issue={open}
+          side={wide}
+          act={act}
+          boards={all.boards}
+          onMove={(id, to, before) => {
+            captureFlip();
+            return move(id, to, before);
+          }}
+          onOpen={setOpen}
+          onCreate={setCreating}
+          onClose={() => {
+            setOpen(null);
+          }}
+        />
+        <CreateIssue
+          d={d}
+          all={all}
+          open={creating !== null}
+          preset={creating ?? {}}
+          onClose={() => {
+            setCreating(null);
+          }}
+          onCreated={created}
+          onNewBoard={(kind) => {
+            setCreating(null);
+            setNewBoard(kind);
+          }}
+        />
+      </Suspense>
       <BulkPicker
         d={d}
         kind={picking?.kind ?? null}
