@@ -44,6 +44,7 @@ export async function viewOf(queue: Queue, job: Job, title: string): Promise<Job
     failedReason: job.failedReason || null,
     progress: progressOf(job.progress),
     createdAt: job.timestamp,
+    startedAt: job.processedOn ?? null,
     finishedAt: job.finishedOn ?? null,
   };
 }

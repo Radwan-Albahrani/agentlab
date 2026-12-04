@@ -20,6 +20,7 @@ export const JobView = z.object({
   failedReason: z.string().nullable(), // the last try's error
   progress: z.union([z.number(), z.record(z.string(), z.unknown())]).nullable(),
   createdAt: z.number(),
+  startedAt: z.number().nullable().optional(), // epoch ms its current try began
   finishedAt: z.number().nullable(),
 });
 export type JobView = z.infer<typeof JobView>;
