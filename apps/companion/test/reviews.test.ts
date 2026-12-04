@@ -397,16 +397,16 @@ describe('asking in a chat', () => {
     expect([task?.channel, task?.thread_ts]).toEqual(['C1', '50.1']);
   });
 
-  test('a review never starts on the fast model', async () => {
+  test('a review always starts on the default model', async () => {
     const asked: string[] = [];
-    const fast: boolean[] = [];
+    const tiers: string[] = [];
     spyOn(t3, 'triage').mockImplementation((prompt) => {
       asked.push(prompt);
-      return Promise.resolve({ ok: true, text: 'quick', error: '' });
+      return Promise.resolve({ ok: true, text: 'standard', error: '' });
     });
-    spyOn(t3, 'startThread').mockImplementation((_p, _t, _m, _r, isFast) => {
-      fast.push(isFast ?? false);
-      return Promise.resolve([`T${fast.length}`, '']);
+    spyOn(t3, 'startThread').mockImplementation((_p, _t, _m, _r, tier) => {
+      tiers.push(tier ?? 'default');
+      return Promise.resolve([`T${tiers.length}`, '']);
     });
     for (const [ts, said] of [
       ['51.1', `review https://github.com/${REPO}/pull/5922`],
@@ -415,7 +415,7 @@ describe('asking in a chat', () => {
       await receive(route, { channel: 'C1', ts, user: OWNER, text: `<@BCOMPANION> ${said}` }, true);
     }
     await poll();
-    expect(fast).toEqual([false, false]);
+    expect(tiers).toEqual(['default', 'default']);
     expect(asked).toEqual([]); // never sized: the big model
   });
 

@@ -20,7 +20,6 @@ import {
   SETTLE,
   STATUS_EVERY,
   autoRetry,
-  fastStart,
   isOwner,
   log,
   slackForGithub,
@@ -124,7 +123,7 @@ const TurnData = z.discriminatedUnion('kind', [
     project: z.string(),
     title: z.string(),
     message: z.string(),
-    fast: z.boolean(),
+    tier: z.enum(['standard', 'default']).default('default'),
     asker: z.string(),
     chan: z.string(),
     guest: z.string(),
@@ -202,7 +201,7 @@ async function runStart(d: StartData, job: Job): Promise<void> {
       d.title,
       d.message,
       job.id ?? turnId(d.task, task.trigger_ts),
-      d.fast,
+      d.tier,
     );
     if (!id) {
       const [limited, reset] = limits.parse(err);
@@ -225,7 +224,7 @@ async function runStart(d: StartData, job: Job): Promise<void> {
   const o = d.opening;
   if (o && !task.case) await cases.openCase(task, o.ask, o.where, o.card, o.before, o.files);
   save();
-  log.info('started', d.task, tid, 'for', d.guest || 'owner', d.fast ? 'on the fast model' : '');
+  log.info('started', d.task, tid, 'for', d.guest || 'owner', `on the ${d.tier} model`);
   COMP.event('started', d.title, {
     task: d.task,
     detail: `task from ${d.asker} in ` + (d.chan ? `#${d.chan}` : 'a DM'),
@@ -298,7 +297,7 @@ export async function start(
   const fresh = !elsewhere && threadTs === triggerTs;
   await chat.react(channel, triggerTs, 'eyes');
   // the quick model's verdict comes while the thread is read (it takes about 2 s)
-  const sized = fastStart() ? t3.triage(prompts.quickOrDeep(text)) : null;
+  const sized = t3.triage(prompts.standardOrDeep(text));
   const folder = `${channel}-${threadTs.replaceAll('.', '')}`;
   const msgs = elsewhere ? elsewhere[1] : await chat.threadMessages(channel, threadTs, triggerTs);
   const [lines, files] = await chat.transcript(msgs, folder);
@@ -340,8 +339,8 @@ export async function start(
     conversation: channel,
   });
   prompt += instructionsFor(channel, notices.about(channel, 'task', guest, whereTo.project, ask));
-  const fast = await quick(sized);
-  if (fast) prompt += prompts.fastStart(prompts.outbox(folder));
+  const tier = await tierOf(sized);
+  if (tier === 'standard') prompt += prompts.standardStart(prompts.outbox(folder));
   const status = await postLine(channel, threadTs, THINKING);
   if (elsewhere) via ||= `in ${elsewhere[0]}`;
   const how = audit(guest || owner, via || chat.via(channel), approved ? owner : null);
@@ -350,7 +349,7 @@ export async function start(
     party: machine.partyOf(guest, null, owner),
   });
   if (notices.needsApproval(notices.event(task))) task.preview = true; // a routing rule: every post waits for the owner
-  if (fast) task.model = 'fast';
+  task.model = tier;
   machine.beginTurn(task, machine.isColleague(task) ? 'colleague' : 'owner', 'thread');
   let opening: z.input<typeof Opening> | null = null;
   if (machine.isColleague(task)) {
@@ -374,7 +373,7 @@ export async function start(
       project: whereTo.project,
       title,
       message: prompt,
-      fast,
+      tier,
       asker,
       chan,
       guest: guest ?? '',
@@ -384,11 +383,10 @@ export async function start(
   );
 }
 
-export const TRIAGE_WAIT = 8; // seconds the quick model gets to size an ask; no verdict by then: the default model
+export const TRIAGE_WAIT = 8; // seconds the quick model gets to size an ask; no verdict by then: the standard model
 
-// The quick model said the ask is quick: its chat starts on the fast model. Unsure, failed or slow: the default.
-export async function quick(sized: ReturnType<typeof t3.triage> | null): Promise<boolean> {
-  if (!sized) return false;
+// The quick model said the ask is deep: its chat starts on the default model. Anything else, failed or slow: standard.
+export async function tierOf(sized: ReturnType<typeof t3.triage>): Promise<'standard' | 'default'> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const slow = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
@@ -398,17 +396,17 @@ export async function quick(sized: ReturnType<typeof t3.triage> | null): Promise
   const res = await Promise.race([sized.catch(() => null), slow]);
   clearTimeout(timer);
   if (!res) {
-    log.info('sizing the ask took too long: the default model');
-    return false;
+    log.info('sizing the ask took too long: the standard model');
+    return 'standard';
   }
   const word = res.ok ? res.text.trim().toLowerCase() : '';
-  return word.split(/\s+/)[0] === 'quick';
+  return word.split(/\s+/)[0] === 'deep' ? 'default' : 'standard';
 }
 
-// The fast model hands the task on (outbox "escalate"): the same chat goes on with the default model, its next turn
-// told to do the work. Once per chat; the turn goes on until that run is over (tick).
+// The standard model hands the task on (outbox "escalate"): the same chat goes on with the default model, its next
+// turn told to do the work. Once per chat; the turn goes on until that run is over (tick).
 export async function escalate(task: Task, why: string): Promise<void> {
-  if (task.model !== 'fast') {
+  if (task.model !== 'standard') {
     log.info('escalate ignored: already on the default model', task.thread);
     return;
   }
@@ -999,7 +997,6 @@ export function resumeIfRunning(task: Task): boolean {
 export async function tick(task: Task): Promise<void> {
   if (!task.thread) return; // its chat is still starting (a turn job)
   if (!machine.running(task) && !resumeIfRunning(task)) return;
-  if (machine.inT3(task) && !isReview(task)) await tellInT3(task);
   const s = t3.snapshot(task.thread, task.seen);
   const at = now();
   await takenToT3(task, s);
@@ -1049,20 +1046,12 @@ async function takenToT3(task: Task, s: t3.Snapshot): Promise<void> {
   machine.retakeTurn(task, 't3', 't3');
   await closeLine(task, 'continued in T3');
   log.info('the owner took the turn over in T3', task.thread);
-  await tellInT3(task);
-}
-
-// Once per task, when the owner first writes to it in T3: the agent decides whether what it ends with still belongs
-// in the chat, knowing its answers no longer go there by themselves.
-async function tellInT3(task: Task): Promise<void> {
-  if (task.told_t3 || !task.outbox || isReview(task)) return;
-  if ((await t3.send(task.thread, prompts.takenToT3(prompts.outbox(task.outbox)))).ok) task.told_t3 = true;
 }
 
 export const ESCALATE_GRACE = 90; // seconds an escalated chat's next run gets to start before its turn ends as it stands
 
-// The fast model handed the task on and the default model's run has yet to start: the turn is not over, and the fast
-// model's last words are never its answer.
+// The standard model handed the task on and the default model's run has yet to start: the turn is not over, and the
+// standard model's last words are never its answer.
 function handingOn(task: Task, at: number): boolean {
   const since = task.escalated;
   return Boolean(since) && !t3.runAfter(task.thread, since ?? '') && at - epoch(since) < ESCALATE_GRACE;

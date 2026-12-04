@@ -11,6 +11,7 @@ import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, str } from './files.ts';
 
 const LOW_EFFORT: Record<string, string> = { claudeAgent: 'effort=low', codex: 'reasoningEffort=low' }; // by driver
+const SONNET = 'claude-sonnet-5-5'; // a companion's standard model
 
 // The running server's own t3: a newer installed CLI refuses its database until the server restarts onto it.
 export function binary(t3Home: string): string {
@@ -72,16 +73,33 @@ export function fastModel(ctx: Ctx): Json | undefined {
   return same && str(fast['model']) && fast['model'] !== def['model'] ? fast : undefined;
 }
 
+function driverOf(ctx: Ctx, instance: string): string {
+  const instances = t3Settings(ctx)['providerInstances'];
+  const one = isRecord(instances) && isRecord(instances[instance]) ? instances[instance] : {};
+  return str(one['driver']) || instance;
+}
+
 // `t3 thread start` flags for the fast model at low effort; [] (the default model) when there is none.
 export function fastArgs(ctx: Ctx): string[] {
   const fast = fastModel(ctx);
   if (!fast) return [];
   const instance = str(fast['instanceId']);
-  const instances = t3Settings(ctx)['providerInstances'];
-  const one = isRecord(instances) && isRecord(instances[instance]) ? instances[instance] : {};
-  const driver = str(one['driver']) || instance;
-  const effort = LOW_EFFORT[driver];
+  const effort = LOW_EFFORT[driverOf(ctx, instance)];
   return ['--provider', instance, '--model', str(fast['model']), ...(effort ? ['--option', effort] : [])];
+}
+
+// Sonnet on the default model's instance when that runs Claude and is another model; T3 has no setting for it.
+export function standardModel(ctx: Ctx): Json | undefined {
+  const def = defaultSelection(ctx);
+  const instance = str(def?.['instanceId']);
+  if (!instance || driverOf(ctx, instance) !== 'claudeAgent' || def?.['model'] === SONNET) return undefined;
+  return { instanceId: instance, model: SONNET };
+}
+
+// `t3 thread start` flags for Sonnet at T3's default effort; [] (the default model) when there is none.
+export function standardArgs(ctx: Ctx): string[] {
+  const standard = standardModel(ctx);
+  return standard ? ['--provider', str(standard['instanceId']), '--model', SONNET] : [];
 }
 
 // A new chat (fast: on T3's quick model): its thread id, or why not.

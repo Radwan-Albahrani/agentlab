@@ -87,14 +87,14 @@ export async function agentUp(): Promise<boolean> {
   return ok;
 }
 
-// Start a chat (fast: on the agent's fast model) -> [threadId, error]. requestId makes a retried start get the chat the
-// first one opened.
+// Start a chat (standard: on Sonnet, which hands bigger work to the default model) -> [threadId, error]. requestId
+// makes a retried start get the chat the first one opened.
 export async function startThread(
   project: string,
   title: string,
   message: string,
   requestId: string,
-  fast = false,
+  tier: 'standard' | 'default' = 'default',
 ): Promise<[string | null, string]> {
   try {
     const { threadId } = await api().start({
@@ -103,7 +103,7 @@ export async function startThread(
       title: title.slice(0, 120),
       message,
       companion: ID,
-      tier: fast ? 'fast' : 'default',
+      tier,
     });
     return [threadId, ''];
   } catch (error) {

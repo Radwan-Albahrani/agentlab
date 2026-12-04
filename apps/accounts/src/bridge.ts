@@ -55,7 +55,7 @@ export function start(b: BridgeDeps, input: StartInput): Promise<string> {
 
 async function startNew(b: BridgeDeps, input: StartInput): Promise<string> {
   const title = input.title ? ['--title', input.title.slice(0, 120)] : [];
-  const model = input.tier === 'fast' ? t3.fastArgs(b.ctx) : [];
+  const model = input.tier === 'standard' ? t3.standardArgs(b.ctx) : [];
   const args = ['start', '--json', ...title, ...model, input.project, '-'];
   const p = companions.ofContainer(b.ctx, input.companion ?? '');
   const role = p?.prompt ? `You work as ${p.name}. The owner describes your role:\n${p.prompt}\n\n` : '';

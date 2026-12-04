@@ -16,7 +16,7 @@ export const StartInput = z.object({
   title: z.string().max(120).optional(),
   message: z.string(),
   companion: z.string().optional(), // its name: the chat gets this companion's Docket tools and role
-  tier: z.enum(['default', 'fast']).default('default'),
+  tier: z.enum(['default', 'standard']).default('default'), // standard: Sonnet on a Claude agent, else the default
 });
 
 // T3's delivery of a sent message: 'queued' when the chat reads it only after its current step ends

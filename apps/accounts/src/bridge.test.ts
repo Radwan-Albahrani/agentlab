@@ -52,6 +52,7 @@ function t3Settings(ctx: TestCtx, settings: Record<string, unknown>): void {
 
 const OPUS = { instanceId: 'claudeAgent', model: 'opus' };
 const HAIKU = { instanceId: 'claudeAgent', model: 'haiku' };
+const SONNET = 'claude-sonnet-5-5';
 
 describe('the bridge', () => {
   test('runs the t3 of the running server', () => {
@@ -155,32 +156,41 @@ describe('the bridge', () => {
     expect(added).toEqual([['release', { thread: 'a:b' }, expect.objectContaining({ jobId: 'release-a_b' })]]);
   });
 
-  test("a fast start runs on T3's quick model at low effort; no tier is the default model", async () => {
+  test('a standard start runs on Sonnet at its default effort; no tier is the default model', async () => {
     const ctx = testCtx();
     t3Settings(ctx, { defaultModelSelection: OPUS, textGenerationModelSelection: HAIKU });
     ctx.sh.answer = (argv) =>
       argv[1] === 'thread' ? { code: 0, stdout: '{"threadId": "t1"}', stderr: '' } : undefined;
     const { post } = await bridged(ctx);
-    expect(await post('/api/t3/start', { requestId: 'j1', project: '/p', message: 'hi', tier: 'fast' })).toEqual({
+    expect(await post('/api/t3/start', { requestId: 'j1', project: '/p', message: 'hi', tier: 'standard' })).toEqual({
       status: 200,
       body: { threadId: 't1' },
     });
     const starts = () => ctx.sh.execs.filter((e) => e.argv[1] === 'thread').map((e) => e.argv.slice(2));
-    expect(starts().at(-1)).toEqual([
-      'start',
-      '--json',
-      '--provider',
-      'claudeAgent',
-      '--model',
-      'haiku',
-      '--option',
-      'effort=low',
-      '/p',
-      '-',
-    ]);
+    expect(starts().at(-1)).toEqual(['start', '--json', '--provider', 'claudeAgent', '--model', SONNET, '/p', '-']);
     await post('/api/t3/start', { requestId: 'j2', project: '/p', message: 'hi' });
     expect(starts().at(-1)).toEqual(['start', '--json', '/p', '-']);
     expect(ctx.sh.execs.find((e) => e.argv[1] === 'thread')?.opts.cwd).toBe(ctx.env.workspace);
+    expect((await post('/api/t3/start', { requestId: 'j3', message: 'hi', tier: 'fast' })).status).toBe(400);
+    // Docket's fast chats still run on T3's quick model at low effort
+    expect(t3.fastArgs(ctx)).toEqual(['--provider', 'claudeAgent', '--model', 'haiku', '--option', 'effort=low']);
+  });
+
+  test('Sonnet only on a Claude default that is not Sonnet already; else the default model', () => {
+    const ctx = testCtx();
+    const instances = {
+      claudeAgent: { driver: 'claudeAgent' },
+      work: { driver: 'codex' },
+      mine: { driver: 'claudeAgent' },
+    };
+    t3Settings(ctx, { defaultModelSelection: { instanceId: 'mine', model: 'opus' }, providerInstances: instances });
+    expect(t3.standardModel(ctx)).toEqual({ instanceId: 'mine', model: SONNET });
+    t3Settings(ctx, { defaultModelSelection: { instanceId: 'work', model: 'gpt' }, providerInstances: instances });
+    expect(t3.standardArgs(ctx)).toEqual([]);
+    t3Settings(ctx, { defaultModelSelection: { instanceId: 'claudeAgent', model: SONNET } });
+    expect(t3.standardArgs(ctx)).toEqual([]);
+    t3Settings(ctx, {});
+    expect(t3.standardArgs(ctx)).toEqual([]);
   });
 
   test('a start retried with its request id gets the chat the first one opened', async () => {

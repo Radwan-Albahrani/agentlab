@@ -89,6 +89,9 @@ export function task(t: TaskPrompt): string {
     '\n\n## Your final message\nIt is posted word for word as your reply in this thread, for everyone in it:' +
     ' the answer, readable on its own, not how you got there (no tool or character counts, no "I sent an edit").' +
     ' If there is nothing new to say, end with exactly one line `NO_REPLY: <short reason>` and nothing is posted.' +
+    ` If ${t.owner} writes to you in T3 during this task, your final message from then on stays in T3 and is not` +
+    ' posted to the chat; if what you end up with is still meant for the chat, send it yourself' +
+    ` (${box}/send.json, "to": "thread").` +
     sending(
       box,
       t.owner,
@@ -103,23 +106,24 @@ export function task(t: TaskPrompt): string {
 }
 
 // For the quick model: does this ask need the agent's big model?
-export function quickOrDeep(ask: string): string {
+export function standardOrDeep(ask: string): string {
   return (
     'An AI assistant with tools (code, GitHub, issue tracker, browser, work apps) got this message. Classify it:\n' +
-    '- quick: small talk, thanks, a greeting, or a question answered directly or with one or two simple lookups\n' +
-    '- deep: changing or reviewing code, investigating a bug, multi-step research, writing a document, sending' +
-    ' messages or anything for other people, approvals, or anything risky or unclear\n' +
-    'Reply with one word: quick or deep.\n\n' +
+    '- standard: small talk, a question, lookups and gathering information (CI results, stats, metrics), summaries,' +
+    ' research, drafting or sending messages, or a simple change to one file\n' +
+    '- deep: real code changes across several files, reviewing a pull request, hard debugging, architecture, or' +
+    ' anything risky\n' +
+    'When unsure, say standard. Reply with one word: standard or deep.\n\n' +
     `Message:\n${ask.slice(0, 4000)}`
   );
 }
 
-// The task prompt's part for a chat started on the fast model.
-export function fastStart(box: string): string {
+// The task prompt's part for a chat started on the standard model (Sonnet).
+export function standardStart(box: string): string {
   return (
-    '\n\n## You are on the fast model\nAnswer directly when you can: small talk, a direct answer, a simple' +
-    ' lookup. When the request needs more (changing or reviewing code, investigating, multi-step research, writing' +
-    ' a document, sending anything to other people, approvals, anything risky), do not start it: write' +
+    '\n\n## You are on the standard model\nDo the work yourself: answers, lookups, gathering information,' +
+    ' summaries, research, drafting messages, small code changes. When the request needs a big code change across' +
+    ' several files, a pull request review or hard debugging, or when you are stuck, do not carry on: write' +
     ` {"type": "escalate", "why": "<a few words>"} to ${box}/send.json, then end your turn with exactly` +
     ' `NO_REPLY: escalated`. The default model then carries on in this same chat, with everything so far.'
   );
@@ -128,18 +132,8 @@ export function fastStart(box: string): string {
 // The message that continues an escalated chat on the default model.
 export function escalated(why: string): string {
   return (
-    `You are on the default model now: the fast model handed this over (${why || 'it needs more'}). Do what the` +
+    `You are on the default model now: the standard model handed this over (${why || 'it needs more'}). Do what the` +
     ' request asks, as if it had just come in, following all the instructions above.'
-  );
-}
-
-// After the owner writes into a chat-started turn from T3: the agent's last words stay in T3 now, so it is told.
-export function takenToT3(box: string): string {
-  return (
-    `(${NAME}) Your owner wrote to you here in T3, so your final message now stays in T3 and is not posted to the chat` +
-    ' this request came from. Do what they asked. If what you end up with is still meant for that chat (the request' +
-    ` came from there), send it yourself: ${box}/send.json with "to": "thread", as the Sending rules above say. If it` +
-    ' is only for your owner, just answer here.'
   );
 }
 

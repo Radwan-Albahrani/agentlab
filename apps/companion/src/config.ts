@@ -220,14 +220,6 @@ export const SCHEMA: Field[] = [
     help: 'Says "continue" after 30 s, 90 s and 3 min when a run fails on capacity or rate limits.',
     group: 'advanced',
   },
-  {
-    key: 'fast_start',
-    label: 'Quick answers on the fast model',
-    type: 'bool',
-    default: true,
-    help: "Simple asks start on the agent's fast model, which hands bigger work to its default model.",
-    group: 'advanced',
-  },
 ];
 
 export const COMP = new CompanionStore({ name: ID, agent: AGENT, dir: DATA, schema: SCHEMA });
@@ -326,10 +318,6 @@ export function giveAccess(user: string, on: boolean): boolean {
 
 export function autoRetry(): boolean {
   return COMP.setting('auto_retry') === true;
-}
-
-export function fastStart(): boolean {
-  return COMP.setting('fast_start') === true;
 }
 
 export function org(): string {

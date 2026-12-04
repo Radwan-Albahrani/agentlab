@@ -283,9 +283,8 @@ export const Task = z.strictObject({
   mirror: Mirror.optional(),
   summary: CaseSummary.optional(),
   headline: z.string().optional(),
-  model: z.enum(['fast', 'default']).optional(),
+  model: z.enum(['standard', 'default']).optional(),
   escalated: z.string().optional(),
-  told_t3: z.boolean().optional(), // the agent was told its answers in T3 stay there unless it sends them
 });
 export type Task = z.infer<typeof Task>;
 

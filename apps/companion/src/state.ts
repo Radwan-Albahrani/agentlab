@@ -7,7 +7,7 @@ import type { JobLink } from '@agentlab/contracts/jobs';
 import { stamp } from '@agentlab/t3db';
 
 // task fields a newer companion no longer keeps: dropped on load, so the next save rewrites the task without them
-export const RETIRED_TASK_FIELDS = ['nudged'];
+export const RETIRED_TASK_FIELDS = ['nudged', 'told_t3'];
 // a review's start retries the Python companion counted itself (the review job's attempts now)
 const RETIRED_ENTRY_FIELDS = ['tries', 'retry_at'];
 const TRANSPORT_ROWS = ['tg:', 'wa:'];
@@ -24,6 +24,7 @@ function filled(raw: unknown): unknown {
   if (!isRecord(raw)) return raw;
   const t: Record<string, unknown> = { ...raw };
   for (const f of RETIRED_TASK_FIELDS) delete t[f];
+  if (t['model'] === 'fast') t['model'] = 'standard'; // a chat started on the retired fast model hands on alike
   const start = typeof t['start'] === 'string' ? t['start'] : stamp(0);
   const defaults: Record<string, unknown> = {
     title: '',

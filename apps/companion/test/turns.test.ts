@@ -352,12 +352,12 @@ function sizedAs(word: string): string[] {
   return asked;
 }
 
-// Every chat started: [prompt, fast]; a DM with nothing before the ask.
-function starts(): [string, boolean][] {
+// Every chat started: [prompt, tier]; a DM with nothing before the ask.
+function starts(): [string, string][] {
   spyOn(bot.conversations, 'history').mockResolvedValue({ ok: true, messages: [] });
-  const begun: [string, boolean][] = [];
-  spyOn(t3, 'startThread').mockImplementation((_p, _t, message, _id, fast) => {
-    begun.push([message, fast]);
+  const begun: [string, string][] = [];
+  spyOn(t3, 'startThread').mockImplementation((_p, _t, message, _id, tier) => {
+    begun.push([message, tier ?? 'default']);
     return Promise.resolve(['T_NEW', '']);
   });
   return begun;
@@ -369,52 +369,54 @@ function onlyTask(): Task {
   return all[0];
 }
 
-test('a simple question starts on the fast model and is answered there', async () => {
+test('a question starts on the standard model and is answered there', async () => {
   t3Quiet();
-  const asked = sizedAs('quick');
+  const asked = sizedAs('standard');
   const begun = starts();
-  await tasks.start('D_OWNER', '70.1', '70.1', 'what time is the standup?');
+  await tasks.start('D_OWNER', '70.1', '70.1', 'how many CI runs failed this week?');
   expect(begun).toHaveLength(1);
-  const [prompt, fast] = begun[0] ?? ['', false];
-  expect(fast).toBe(true);
-  expect(asked[0]).toContain('what time is the standup?');
+  const [prompt, tier] = begun[0] ?? ['', ''];
+  expect(tier).toBe('standard');
+  expect(asked[0]).toContain('how many CI runs failed this week?');
+  expect(asked[0]).toContain('Reply with one word: standard or deep.');
+  expect(prompt).toContain('## You are on the standard model');
   expect(prompt).toContain('"type": "escalate"');
   const t = onlyTask();
-  expect(t.model).toBe('fast');
-  snap('completed', 'At 10:00.');
+  expect(t.model).toBe('standard');
+  snap('completed', '3 of 41.');
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('answered');
-  expect(bot.text()).toContain('At 10:00.');
+  expect(bot.text()).toContain('3 of 41.');
 });
 
 for (const verdict of [
-  { ok: true, text: 'deep', error: '' },
   { ok: false, text: '', error: 'down' },
+  { ok: true, text: 'maybe', error: '' },
 ]) {
-  test(`a big or unsized ask starts on the default model: ${verdict.text || verdict.error}`, async () => {
+  test(`an unsized ask starts on the standard model: ${verdict.text || verdict.error}`, async () => {
     t3Quiet();
     spyOn(t3, 'triage').mockResolvedValue(verdict);
     const begun = starts();
-    await tasks.start('D_OWNER', '71.1', '71.1', 'fix the flaky login test and open a PR');
-    expect(begun).toHaveLength(1);
-    const [prompt, fast] = begun[0] ?? ['', true];
-    expect(fast).toBe(false);
-    expect(prompt).not.toContain('escalate');
-    expect('model' in onlyTask()).toBe(false);
+    await tasks.start('D_OWNER', '71.1', '71.1', 'hi');
+    expect(begun.map(([, tier]) => tier)).toEqual(['standard']);
   });
 }
 
-test('with the setting off nothing is sized and all starts on the default model', async () => {
+test('a deep ask starts on the default model with no hand-on', async () => {
   t3Quiet();
-  setSettings({ fast_start: false });
-  const asked = sizedAs('quick');
+  sizedAs('deep');
   const begun = starts();
-  await tasks.start('D_OWNER', '72.1', '72.1', 'hi');
-  expect(asked).toEqual([]);
-  expect(begun.map(([, fast]) => fast)).toEqual([false]);
+  await tasks.start('D_OWNER', '72.1', '72.1', 'fix the flaky login test across the auth modules and open a PR');
+  expect(begun).toHaveLength(1);
+  const [prompt, tier] = begun[0] ?? ['', ''];
+  expect(tier).toBe('default');
+  expect(prompt).not.toContain('escalate');
+  // the owner writing in T3 keeps the answer there unless the agent sends it
+  expect(prompt).toContain('writes to you in T3 during this task, your final message from then on stays in T3');
+  expect(onlyTask().model).toBe('default');
 });
 
-test('a task too big for the fast model moves once to the default model in the same chat', async () => {
+test('a task too big for the standard model moves once to the default model in the same chat', async () => {
   t3Quiet();
   const switched: string[] = [];
   const sent: [string, string][] = [];
@@ -428,7 +430,7 @@ test('a task too big for the fast model moves once to the default model in the s
     return Promise.resolve({ ok: true });
   });
   spyOn(t3, 'runAfter').mockImplementation(() => runs.after);
-  const t = aTask({ extra: { model: 'fast' } });
+  const t = aTask({ extra: { model: 'standard' } });
   await agentSends(t, [{ type: 'escalate', why: 'needs a code change' }]);
   expect(switched).toEqual(['T1']);
   expect(t.model).toBe('default');
@@ -436,7 +438,7 @@ test('a task too big for the fast model moves once to the default model in the s
   expect(sent[0]?.[0]).toBe('T1');
   expect(sent[0]?.[1]).toContain('needs a code change'); // the same chat: it has the whole conversation
   snap('completed', 'NO_REPLY: escalated');
-  await tasks.tick(t); // the fast run is over, the default model's has yet to start: the turn goes on
+  await tasks.tick(t); // the standard run is over, the default model's has yet to start: the turn goes on
   expect(machine.running(t)).toBe(true);
   expect(bot.text()).not.toContain('escalated');
   runs.after = true;
@@ -481,9 +483,9 @@ function midTurn(typed: string | null, status: string | null = null, answer: str
 
 test('a message typed in T3 mid-turn takes the turn there and nothing reaches Slack unless the agent sends it', async () => {
   t3Quiet();
-  const told: [string, string][] = [];
-  spyOn(t3, 'send').mockImplementation((tid, msg) => {
-    told.push([tid, msg]);
+  const told: string[] = [];
+  spyOn(t3, 'send').mockImplementation((_tid, msg) => {
+    told.push(msg);
     return Promise.resolve({ ok: true });
   });
   const t = aTask();
@@ -492,9 +494,7 @@ test('a message typed in T3 mid-turn takes the turn there and nothing reaches Sl
   expect(machine.running(t)).toBe(true);
   expect(machine.inT3(t)).toBe(true);
   expect(t.line).toBeNull();
-  // the agent is told its answer stays in T3, and how to still send it to the chat
-  expect(told.map(([tid]) => tid)).toEqual(['T1']);
-  expect(told[0]?.[1]).toContain('send.json with "to": "thread"');
+  expect(told).toEqual([]); // the task's prompt already says its answer then stays in T3
   const before = bot.messages.length;
   midTurn('Why the PR title change', 'completed', "I didn't rename #6832.");
   await tasks.tick(t);
