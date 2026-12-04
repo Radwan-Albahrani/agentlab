@@ -6,7 +6,7 @@ import { serve, useContracts } from '@agentlab/contracts/fastify';
 import { accounts, type Flow, type Nudge, type Page, type Summary } from '@agentlab/contracts/accounts';
 import { docket } from '@agentlab/contracts/docket';
 import { host, type CleanupLog, type Container, type Event, type Manage, type Usage } from '@agentlab/contracts/host';
-import { jobs, type JobView } from '@agentlab/contracts/jobs';
+import { jobs, type JobView, type ScheduleView } from '@agentlab/contracts/jobs';
 import { refuse } from '@agentlab/contracts/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
@@ -132,6 +132,8 @@ export class Upstream {
     { at: NOW - 3600, kind: 'cleanup', title: 'Nightly cleanup', detail: 'freed 2.1 GB', ok: true },
   ];
   hostJobs: JobView[] = [];
+  hostSchedules: ScheduleView[] = [];
+  jobActs: { stack: string; call: string; input: unknown }[] = []; // every Jobs-page control a stack was asked for
   cleanupLog: CleanupLog = {
     preview: null,
     runs: [
@@ -438,6 +440,7 @@ export class Upstream {
       return Promise.resolve({ ok: true as const });
     });
     serve(app, jobs.list, () => Promise.resolve({ jobs: this.agentJobs[agent] ?? [] }));
+    this.jobControls(app, agent, () => this.agentJobs[agent] ?? []);
     for (const c of [jobs.retry, jobs.dismiss]) {
       serve(app, c, (input) => {
         did(c.path, input);
@@ -447,6 +450,50 @@ export class Upstream {
     }
     this.agentApps.set(agent, app);
     return app;
+  }
+
+  // The Jobs page's calls on a stack's queues: each control recorded with the stack it reached and who asked.
+  private jobControls(app: FastifyInstance, stack: string, list: () => JobView[]): void {
+    const known = (id: string): JobView => {
+      const found = list().find((j) => j.id === id);
+      if (!found) throw refuse(404, 'That job is gone.');
+      return found;
+    };
+    serve(app, jobs.get, (input) => Promise.resolve({ job: known(input.id), log: [`log of ${input.id}`] }));
+    serve(app, jobs.queues, () =>
+      Promise.resolve({
+        queues: [...new Set(list().map((j) => j.queue))].map((name) => ({
+          name,
+          paused: false,
+          counts: {},
+          audit: [],
+        })),
+        schedules: stack === 'host' ? this.hostSchedules : [],
+      }),
+    );
+    serve(app, jobs.act, (input) => {
+      const j = known(input.id);
+      if (input.action === 'retry' && j.state !== 'failed') throw refuse(409, 'Only a failed job can be retried.');
+      this.jobActs.push({ stack, call: 'act', input });
+      return Promise.resolve({ ok: true as const });
+    });
+    serve(app, jobs.bulk, (input) => {
+      this.jobActs.push({ stack, call: 'bulk', input });
+      const ids = new Set(list().map((j) => j.id));
+      return Promise.resolve({
+        results: input.jobs.map((r) => ({
+          ...r,
+          ok: ids.has(r.id),
+          ...(ids.has(r.id) ? {} : { error: 'That job is gone.' }),
+        })),
+      });
+    });
+    for (const c of [jobs.queue, jobs.schedule]) {
+      serve(app, c, (input) => {
+        this.jobActs.push({ stack, call: c.path, input });
+        return Promise.resolve({ ok: true as const });
+      });
+    }
   }
 
   private host(): FastifyInstance {
@@ -501,6 +548,7 @@ export class Upstream {
       return Promise.resolve(ref());
     });
     serve(app, jobs.list, () => Promise.resolve({ jobs: this.hostJobs }));
+    this.jobControls(app, 'host', () => this.hostJobs);
     for (const c of [jobs.retry, jobs.dismiss]) {
       serve(app, c, (input) => {
         asked(c.path, input);

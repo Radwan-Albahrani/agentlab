@@ -101,7 +101,8 @@ describe('screens and routes', () => {
     };
     expect(nav.agents.map((a) => a.name)).toEqual(['sara', 'lab']);
     expect(nav.agents[0]?.companions.map((c) => c.name)).toEqual(['helper']);
-    expect(nav.system.map((s) => s.key)).toEqual(['storage', 'notifications', 'activity']); // her own phone
+    // her own jobs and phone
+    expect(nav.system.map((s) => s.key)).toEqual(['jobs', 'storage', 'notifications', 'activity']);
     expect(nav.colors).toEqual({ sara: 'green' });
     const agents = (await get(t, '/api/agents', SARA)).json as { agents: { name: string }[] };
     expect(agents.agents.map((a) => a.name)).toEqual(['sara', 'lab']);

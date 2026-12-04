@@ -44,6 +44,7 @@ import { reviewSummary } from './companion.ts';
 type Json = Record<string, unknown>;
 
 const SYSTEM: [string, string, string][] = [
+  ['jobs', '/jobs', 'Jobs'],
   ['manage', '/manage', 'Manage agents'],
   ['services', '/services', 'Services'],
   ['config', '/config', 'Configs'],
