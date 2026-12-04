@@ -80,6 +80,15 @@ export function ConfirmDialog({ ask, onAnswer }: { ask: Confirm | null; onAnswer
 // a side panel: the whole height, beside the page rather than over its middle
 const SIDE = { width: 'min(480px, calc(100vw - 32px))', height: 'calc(100dvh - 16px)', margin: 8 };
 const SIDE_WIDE = { ...SIDE, width: 'min(940px, calc(100vw - 32px))' };
+// named for screen readers only: the sheet's own top bar says what it is
+const UNSEEN = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clipPath: 'inset(50%)',
+  whiteSpace: 'nowrap',
+} as const;
 
 /** A glass sheet from the bottom edge (focus trap, Esc, outside press, swipe down), titled by `label`; `side` makes it
  * a panel from the right edge instead (a desktop's detail beside its list), 'wide' one with room for a side rail.
@@ -90,6 +99,7 @@ export function Sheet({
   label,
   side,
   snapPoints = [1],
+  hideLabel = false,
   children,
 }: {
   open: boolean;
@@ -97,13 +107,14 @@ export function Sheet({
   label: string;
   side?: boolean | 'wide';
   snapPoints?: number[];
+  hideLabel?: boolean;
   children: ReactNode;
 }) {
   return (
     // a form: open at full height, so its buttons are in reach
     <KitSheet open={open} onOpenChange={onOpenChange} snapPoints={snapPoints} side={side ? 'right' : undefined}>
       <SheetContent style={side === 'wide' ? SIDE_WIDE : side ? SIDE : undefined}>
-        <SheetTitle>{label}</SheetTitle>
+        <SheetTitle style={hideLabel ? UNSEEN : undefined}>{label}</SheetTitle>
         {children}
       </SheetContent>
     </KitSheet>

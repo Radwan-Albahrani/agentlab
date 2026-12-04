@@ -458,6 +458,7 @@ export function IssuePanel({ d, issue, side, ...h }: { d: DocketBoard; issue: st
       }}
       label={card ? card.identifier : 'Issue'}
       side="wide"
+      hideLabel
     >
       {card && issue !== null && <Body key={card.id} issueRef={issue} card={card} d={d} whole={whole.data} {...h} />}
     </Sheet>

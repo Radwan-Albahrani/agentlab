@@ -51,7 +51,9 @@ function useConnection() {
   const lost = nav.isError || (nav.dataUpdatedAt > 0 && now * 1000 - nav.dataUpdatedAt > 60_000);
   const running = agents.reduce((n, a) => n + a.running + a.background, 0);
   const needs = nav.data?.attention ?? 0;
-  const line = lost ? 'Reconnecting…' : `Live · ${running} running · ${needs} need${needs === 1 ? 's' : ''} you`;
+  // chats, not Docket issues: a board says itself how many of its issues an agent is running
+  const chats = `${running} chat${running === 1 ? '' : 's'} running`;
+  const line = lost ? 'Reconnecting…' : `Live · ${chats} · ${needs} need${needs === 1 ? 's' : ''} you`;
   return { lost, line };
 }
 
