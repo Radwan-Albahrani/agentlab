@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { writeThreads } from './db/t3-fixture.ts';
-import { appIds } from './t3.ts';
-import { testCtx } from './testing.ts';
+import { appIds, dispatchCommand, interrupt, t3Socket } from './t3.ts';
+import { fakeT3Mcp, t3Sessions, testCtx } from './testing.ts';
 
 describe("the T3 app's ids", () => {
   test("none before T3 has run, then its environment and the owner's newest chat", () => {
@@ -19,3 +19,54 @@ describe("the T3 app's ids", () => {
     expect(appIds(ctx)).toEqual({ environment: 'env-1', newest: 'mine' });
   });
 });
+
+describe("changes to a chat over T3's WebSocket RPC", () => {
+  test('a stop goes as T3 Stop with a fresh command id, on a token revoked after', async () => {
+    const t3 = fakeT3Mcp({});
+    try {
+      const ctx = testCtx();
+      ctx.env.t3Mcp = t3.url;
+      t3Sessions(ctx.sh);
+      await interrupt(ctx, 'mcp:t1');
+      await interrupt(ctx, 'mcp:t1');
+      expect(t3.calls).toMatchObject([
+        { tool: 'thread.stop', arguments: { type: 'thread.stop', threadId: 'mcp:t1' } },
+        { tool: 'thread.stop', arguments: { type: 'thread.stop', threadId: 'mcp:t1' } },
+      ]);
+      const ids = t3.calls.map((c) => String(c.arguments['commandId']));
+      expect(ids.every((id) => id.startsWith('agentlab:'))).toBe(true);
+      expect(new Set(ids).size).toBe(2);
+      expect(ctx.sh.execs.filter((e) => e.argv[1] === 'auth' && e.argv[3] === 'revoke')).toHaveLength(2);
+    } finally {
+      t3.stop();
+    }
+  });
+
+  test("T3's refusal, a refused token and a T3 that is down are errors, never a quiet stop", async () => {
+    const t3 = fakeT3Mcp({ 'thread.stop': () => new Error('Run r1 is not interruptible.') });
+    try {
+      const ctx = testCtx();
+      ctx.env.t3Mcp = t3.url;
+      t3Sessions(ctx.sh);
+      expect(await failure(interrupt(ctx, 'mcp:t1'))).toBe('Run r1 is not interruptible.');
+      const url = t3Socket(ctx);
+      expect(url).toStartWith('ws://127.0.0.1:');
+      expect(url).toEndWith('/ws?orchestrationProtocol=2');
+      const refused = failure(dispatchCommand(url, 'wrong', { type: 'thread.archive', threadId: 't1' }));
+      expect(await refused).toStartWith('T3 closed the connection');
+    } finally {
+      t3.stop();
+    }
+    expect(await failure(dispatchCommand('ws://127.0.0.1:9/ws', 't0k', {}, 2000))).toStartWith(
+      'T3 closed the connection',
+    );
+  });
+});
+
+// What the promise failed with ('' when it did not fail).
+async function failure(p: Promise<unknown>): Promise<string> {
+  return p.then(
+    () => '',
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+  );
+}

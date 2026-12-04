@@ -216,8 +216,13 @@ async function answer(d: MentionDeps, m: Mention, thread: string, started: numbe
   for (;;) {
     while (await d.chats.running(thread)) {
       if (d.ctx.now() - started > GIVE_UP_S) {
-        await d.chats.stop(thread);
-        await fail(d, m, 'it took over an hour');
+        const unstopped = await d.chats.stop(thread).then(
+          () => '',
+          (error: unknown) =>
+            `, and its T3 chat could not be stopped (${error instanceof Error ? error.message : String(error)}): ` +
+            'stop it in T3',
+        );
+        await fail(d, m, `it took over an hour${unstopped}`);
         return undefined;
       }
       await idle(d.pollMs);

@@ -89,13 +89,11 @@ describe('the bridge', () => {
     });
   });
 
-  test("respond, stop and archive go to T3's own tools", async () => {
+  test("respond reads T3's tools, and its answer, stop and archive go as T3's own app sends them", async () => {
     const mcp = fakeT3Mcp({
       t3_pending_request_list: () => ({ requestIds: ['q1'] }),
       t3_pending_request_read: () => ({ questions: [{ id: 'a' }, { id: 'b' }] }),
-      t3_pending_request_respond: () => ({}),
-      t3_thread_interrupt: () => new Error('no run'),
-      t3_thread_organize: () => ({ archived: true }),
+      'thread.stop': () => new Error('Thread t1 is gone.'),
     });
     stops.push(mcp.stop);
     const ctx = testCtx();
@@ -104,18 +102,27 @@ describe('the bridge', () => {
       status: 200,
       body: { ok: true },
     });
-    expect(mcp.calls.at(-1)).toEqual({
-      tool: 't3_pending_request_respond',
+    expect(mcp.calls.at(-1)).toMatchObject({
+      tool: 'runtime-request.respond',
       arguments: { threadId: 't1', requestId: 'q1', answers: { a: 'yes', b: 'yes' } },
     });
     const stopped = await post('/api/t3/stop', { thread: 't1' });
     expect(stopped.status).toBe(502);
-    expect(String(stopped.body['error'])).toContain('no run');
+    expect(String(stopped.body['error'])).toContain('Thread t1 is gone.');
+    expect(mcp.calls.at(-1)).toMatchObject({ tool: 'thread.stop', arguments: { threadId: 't1' } });
     expect((await post('/api/t3/archive', { thread: 't1' })).status).toBe(200);
-    expect(mcp.calls.at(-1)).toEqual({ tool: 't3_thread_organize', arguments: { threadId: 't1', action: 'archive' } });
+    expect(mcp.calls.at(-1)).toMatchObject({ tool: 'thread.archive', arguments: { threadId: 't1' } });
+    // reads on an MCP token, changes on another (T3 takes an MCP token on /mcp only)
+    const issued = ctx.sh.execs.filter((e) => e.argv[1] === 'auth' && e.argv[3] === 'issue');
+    expect(issued.map((e) => e.argv[e.argv.indexOf('--subject') + 1])).toEqual([
+      'mcp-client',
+      'agentlab-accounts',
+      'agentlab-accounts',
+      'agentlab-accounts',
+    ]);
     // each call's token is revoked straight after, in the agent's own workspace
     const revoked = ctx.sh.execs.filter((e) => e.argv[1] === 'auth' && e.argv[3] === 'revoke');
-    expect(revoked).toHaveLength(3);
+    expect(revoked).toHaveLength(4);
     expect(revoked.every((e) => e.opts.cwd === ctx.env.workspace)).toBe(true);
   });
 
@@ -243,11 +250,13 @@ describe('the bridge', () => {
     t3Settings(ctx, { defaultModelSelection: OPUS, textGenerationModelSelection: { instanceId: 'codex' } });
     expect(t3.fastModel(ctx)).toBeUndefined();
     expect(t3.fastArgs(ctx)).toEqual([]);
-    const mcp = fakeT3Mcp({ t3_thread_configure: () => ({}) });
+    const mcp = fakeT3Mcp({});
     stops.push(mcp.stop);
     const { post } = await bridged(ctx, mcp);
     expect(await post('/api/t3/escalate', { thread: 't1' })).toEqual({ status: 200, body: { ok: true } });
-    expect(mcp.calls).toEqual([{ tool: 't3_thread_configure', arguments: { threadId: 't1', modelSelection: OPUS } }]);
+    expect(mcp.calls).toMatchObject([
+      { tool: 'thread.model-selection.set', arguments: { threadId: 't1', modelSelection: OPUS } },
+    ]);
     expect((await post('/api/t3/escalate', {})).status).toBe(400);
     t3Settings(ctx, {});
     expect(await post('/api/t3/escalate', { thread: 't1' })).toEqual({

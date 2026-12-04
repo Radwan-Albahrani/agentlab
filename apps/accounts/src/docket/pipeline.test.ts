@@ -36,6 +36,7 @@ class World implements Chats {
     files: [{ path: 'app/login.py' }],
   };
   mergeOk = true;
+  stopRefused = ''; // T3 refuses a stop, saying this
   bot = false;
   paused: number | undefined;
   readonly ctx: TestCtx;
@@ -91,6 +92,7 @@ class World implements Chats {
   }
 
   stop(thread: string) {
+    if (this.stopRefused) return Promise.reject(new Error(this.stopRefused));
     this.stopped.push(thread);
     this.live.delete(thread);
     return Promise.resolve();
@@ -463,6 +465,59 @@ describe('the card pipeline', () => {
     expect(w.started[1]?.message).toContain('attempt 2');
     await pipeline.stopRun(w.deps, 'run1', 'owner');
     await again;
+  });
+
+  test("a chat T3 won't stop shows on the card and fails the stop, and the service's retry stops it", async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.stopRefused = 'runtime_mode_escalation_denied';
+    const refused = await pipeline.stopRun(w.deps, 'run1', 'owner').then(
+      () => '',
+      (error: unknown) => String(error),
+    );
+    expect(refused).toBe('Error: its T3 chat could not be stopped: runtime_mode_escalation_denied');
+    expect(w.stage()).toBe('stopped');
+    expect(w.reports.at(-1)).toEqual({
+      runId: 'run1',
+      stage: 'stopped',
+      report: {
+        detail:
+          'stopped by owner, but its T3 chat could not be stopped (runtime_mode_escalation_denied): it may still ' +
+          'work; stop it in T3.',
+      },
+    });
+    expect(w.live.has('t1')).toBe(true);
+    w.stopRefused = '';
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+    expect(w.stopped).toEqual(['t1']);
+    expect(w.reports.at(-1)).toEqual({ runId: 'run1', stage: 'stopped', report: { detail: 'stopped by owner' } });
+  });
+
+  test('a run that fails says so when its chat will not stop', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.stopRefused = 'T3 closed the connection (1006)';
+    const queued = w.queue.length;
+    await pipeline.stepFailed(w.deps, { runId: 'run1', step: 'plan', attempt: 1 } as pipeline.Step, 'it broke');
+    expect(w.stage()).toBe('failed');
+    expect(w.reports.at(-1)?.report.detail).toBe(
+      'plan failed: it broke, but its T3 chat could not be stopped (T3 closed the connection (1006)): it may still ' +
+        'work; stop it in T3.',
+    );
+    expect(w.queue.length).toBe(queued);
+    w.end('t1');
+    await step;
   });
 
   test('a re-sent dispatch of a run that goes on is a no-op', async () => {

@@ -150,10 +150,13 @@ export function docketHandlers(a: Agent): Handlers<typeof SERVED> {
 }
 
 // When the job is cancelled, the T3 chat it drives (as it stands then) is interrupted.
-export function stopChatOn(cancelled: AbortSignal, chats: Chats, thread: () => string | undefined): void {
+export function stopChatOn(cancelled: AbortSignal, ctx: Ctx, chats: Chats, thread: () => string | undefined): void {
   cancelled.addEventListener('abort', () => {
     const t = thread();
-    if (t) void chats.stop(t).catch(() => undefined);
+    if (t)
+      void chats.stop(t).catch((error: unknown) => {
+        ctx.log.error(`a cancelled job's chat ${t} could not be stopped:`, error);
+      });
   });
 }
 
@@ -174,7 +177,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
     [
       handle(pipelineStep, async (data, job, cancelled) => {
         // cancelled by its owner: the step's chat stops and its run fails, saying who stopped it
-        stopChatOn(cancelled, a.pipeline.chats, () => (job.data as { thread?: string }).thread);
+        stopChatOn(cancelled, ctx, a.pipeline.chats, () => (job.data as { thread?: string }).thread);
         cancelled.addEventListener('abort', () => {
           void pipeline.stepFailed(a.pipeline, data, `Cancelled by ${String(cancelled.reason)}`).catch(() => undefined);
         });
@@ -188,7 +191,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
         }
       }),
       handle(mentionRun, (data, job, cancelled) => {
-        stopChatOn(cancelled, a.mentions.chats, () => (job.data as { thread?: string }).thread);
+        stopChatOn(cancelled, ctx, a.mentions.chats, () => (job.data as { thread?: string }).thread);
         let kept = data;
         return mentions.runMention(a.mentions, data, async (change) => {
           kept = { ...kept, ...change };

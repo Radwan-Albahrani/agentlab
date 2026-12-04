@@ -24,6 +24,7 @@ class World implements Chats {
   reports: { id: string; state: string; extra: { thread?: string; reason?: string } }[] = [];
   mcp: { thread: string; companion: string | undefined; message: Message }[] = [];
   refuseReply = '';
+  stopRefused = ''; // T3 refuses a stop, saying this
   paused: number | undefined;
   readonly ctx: TestCtx;
   readonly grants: Grants;
@@ -73,6 +74,7 @@ class World implements Chats {
   }
 
   stop(thread: string) {
+    if (this.stopRefused) return Promise.reject(new Error(this.stopRefused));
     this.stopped.push(thread);
     this.live.delete(thread);
     return Promise.resolve();
@@ -295,6 +297,17 @@ describe('mention runs', () => {
     w.end('t2', 'm3', 'hi');
     await refused;
     expect(w.reports.at(-1)?.extra.reason).toBe('Docket did not take the reply: the issue is archived');
+    w.stopRefused = 'T3 is down';
+    const stuck = w.run(mention('m4'));
+    await until(
+      () => w.started.length,
+      (n) => n === 3,
+    );
+    now += 3601;
+    await stuck;
+    expect(w.reports.at(-1)?.extra.reason).toBe(
+      'it took over an hour, and its T3 chat could not be stopped (T3 is down): stop it in T3',
+    );
   });
 
   test('a run picked up again after a crash posts the reply it already had, without a new chat', async () => {

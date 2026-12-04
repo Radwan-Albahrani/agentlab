@@ -1,6 +1,6 @@
-// The agent's T3: its CLI for starting chats and sending to them, its own MCP tools (with a short-lived token) for
-// what the CLI can't do (answer a question, interrupt, change a chat's model, archive), and its database read-only for
-// whether a chat still runs.
+// The agent's T3: its CLI for starting chats and sending to them, its WebSocket RPC (with a short-lived token) for
+// what the CLI can't do (answer a question, stop, change a chat's model, archive), its own MCP tools for reading a
+// chat's questions, and its database read-only for whether a chat still runs.
 import { accessSync, constants } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -153,11 +153,12 @@ export interface Tools {
   call(name: string, args: Json): Promise<unknown>;
 }
 
-// Runs work with T3's tools on a token revoked straight after.
-export async function withTools<T>(ctx: Ctx, label: string, work: (t3: Tools) => Promise<T>): Promise<T> {
+// Runs work on a 5-minute T3 bearer token (reading and operating chats only), revoked straight after. T3 takes an
+// `mcp-client` token only on /mcp, and any other only off it.
+async function withToken<T>(ctx: Ctx, label: string, subject: string, work: (token: string) => Promise<T>): Promise<T> {
   const bin = binary(ctx.paths.t3Home);
   const issued = await ctx.sh.exec(
-    [bin, 'auth', 'session', 'issue', '--json', '--ttl', '5m', '--label', label, '--subject', 'mcp-client'].concat([
+    [bin, 'auth', 'session', 'issue', '--json', '--ttl', '5m', '--label', label, '--subject', subject].concat([
       '--scope',
       'orchestration:read',
       '--scope',
@@ -174,63 +175,139 @@ export async function withTools<T>(ctx: Ctx, label: string, work: (t3: Tools) =>
   const t = isRecord(got) ? got : {};
   const token = str(t['token']) || str(t['accessToken']) || str(t['bearerToken']);
   const session = str(t['sessionId']) || str(t['id']);
-  const client = new Client({ name: 'companion-bridge', version: '1' });
   try {
-    const transport = new StreamableHTTPClientTransport(new URL(ctx.env.t3Mcp), {
-      requestInit: { headers: { Authorization: `Bearer ${token}` } },
-    });
-    await client.connect(transport, { timeout: 60_000 });
-    return await work({
-      call: async (name, args) => {
-        const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 60_000 });
-        const content = Array.isArray(res['content']) ? (res['content'] as unknown[]) : [];
-        const text = content.map((c) => (isRecord(c) ? str(c['text']) : '')).join('');
-        if (res['isError']) throw new Error(text.slice(0, 400));
-        if (res['structuredContent'] !== undefined) return res['structuredContent'];
-        try {
-          return JSON.parse(text) as unknown;
-        } catch {
-          return text;
-        }
-      },
-    });
+    return await work(token);
   } finally {
-    await client.close().catch(() => undefined);
     if (session)
       await ctx.sh.exec([bin, 'auth', 'session', 'revoke', session], { cwd: ctx.env.workspace, timeoutMs: 30_000 });
   }
 }
 
+// Runs work with T3's tools. They only read here: an MCP token is held to approval-required mode, and T3 refuses it
+// any change to a chat that runs above that (every chat here runs in auto), so changes go through orchestrate.
+export function withTools<T>(ctx: Ctx, label: string, work: (t3: Tools) => Promise<T>): Promise<T> {
+  return withToken(ctx, label, 'mcp-client', async (token) => {
+    const client = new Client({ name: 'companion-bridge', version: '1' });
+    try {
+      const transport = new StreamableHTTPClientTransport(new URL(ctx.env.t3Mcp), {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      });
+      await client.connect(transport, { timeout: 60_000 });
+      return await work({
+        call: async (name, args) => {
+          const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 60_000 });
+          const content = Array.isArray(res['content']) ? (res['content'] as unknown[]) : [];
+          const text = content.map((c) => (isRecord(c) ? str(c['text']) : '')).join('');
+          if (res['isError']) throw new Error(text.slice(0, 400));
+          if (res['structuredContent'] !== undefined) return res['structuredContent'];
+          try {
+            return JSON.parse(text) as unknown;
+          } catch {
+            return text;
+          }
+        },
+      });
+    } finally {
+      await client.close().catch(() => undefined);
+    }
+  });
+}
+
+// T3's WebSocket RPC, as its own app speaks it.
+export function t3Socket(ctx: Ctx): string {
+  const url = new URL('/ws?orchestrationProtocol=2', ctx.env.t3Mcp);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.href;
+}
+
+// A failed RPC's reason, from its Effect cause ([{_tag: 'Fail', error: {message, detail}}] or a defect).
+function causeText(cause: unknown): string {
+  const first: unknown = Array.isArray(cause) ? cause[0] : cause;
+  const error = isRecord(first) ? (first['error'] ?? first['defect']) : undefined;
+  const text = isRecord(error) ? str(error['detail']) || str(error['message']) : str(error);
+  return (text || JSON.stringify(cause) || 'T3 refused it').slice(0, 400);
+}
+
+// Sends one orchestration command over T3's WebSocket RPC; its result, or why T3 refused it.
+export function dispatchCommand(url: string, token: string, command: Json, timeoutMs = 30_000): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
+    let settled = false;
+    const end = (error: Error | undefined, value?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ws.close();
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const timer = setTimeout(() => {
+      end(new Error('T3 did not answer in time'));
+    }, timeoutMs);
+    ws.addEventListener('open', () => {
+      const request = { _tag: 'Request', id: '1', tag: 'orchestration.dispatchCommand', payload: command, headers: [] };
+      ws.send(JSON.stringify(request));
+    });
+    ws.addEventListener('message', (e: MessageEvent) => {
+      let msg: unknown;
+      try {
+        msg = JSON.parse(String(e.data));
+      } catch {
+        return;
+      }
+      if (!isRecord(msg) || msg['_tag'] !== 'Exit' || msg['requestId'] !== '1') return;
+      const exit = isRecord(msg['exit']) ? msg['exit'] : {};
+      if (exit['_tag'] === 'Success') end(undefined, exit['value']);
+      else end(new Error(causeText(exit['cause'])));
+    });
+    ws.addEventListener('close', (e: CloseEvent) => {
+      end(new Error(`T3 closed the connection (${e.reason || e.code})`));
+    });
+  });
+}
+
+// One change to a chat, made the way the owner makes it in T3's app: a token T3 holds to a mode can't change a chat
+// that runs in a broader one, and only T3's own CLI and its OAuth sign-in can issue a broader token.
+export async function orchestrate(ctx: Ctx, label: string, command: Json): Promise<void> {
+  await withToken(ctx, label, 'agentlab-accounts', (token) =>
+    dispatchCommand(t3Socket(ctx), token, { ...command, commandId: `agentlab:${crypto.randomUUID()}` }),
+  );
+}
+
 // Answers every question the chat waits on with message; false when it waits on none.
-export function answer(ctx: Ctx, threadId: string, message: string): Promise<boolean> {
-  return withTools(ctx, 'companion answer', async (t3) => {
+export async function answer(ctx: Ctx, threadId: string, message: string): Promise<boolean> {
+  const replies = await withTools(ctx, 'companion answer', async (t3) => {
     const listed = await t3.call('t3_pending_request_list', { threadId });
     const pending = isRecord(listed) && Array.isArray(listed['requestIds']) ? listed['requestIds'].map(str) : [];
-    if (!pending.length) return false;
+    const out: { requestId: string; answers: Record<string, string> }[] = [];
     for (const requestId of pending) {
       const read = await t3.call('t3_pending_request_read', { threadId, requestId });
       const questions = isRecord(read) && Array.isArray(read['questions']) ? read['questions'].filter(isRecord) : [];
       const answers: Record<string, string> = {};
       for (const q of questions) answers[str(q['id'])] = message;
       if (!questions.length) answers['0'] = message;
-      await t3.call('t3_pending_request_respond', { threadId, requestId, answers });
+      out.push({ requestId, answers });
     }
-    return true;
+    return out;
   });
+  for (const r of replies)
+    await orchestrate(ctx, 'companion answer', { type: 'runtime-request.respond', threadId, ...r });
+  return replies.length > 0;
 }
 
+// Stops the chat like T3's Stop: its run, the messages queued after it, and the tasks it started.
 export async function interrupt(ctx: Ctx, threadId: string): Promise<void> {
-  await withTools(ctx, 'companion stop', (t3) => t3.call('t3_thread_interrupt', { threadId }));
+  await orchestrate(ctx, 'companion stop', { type: 'thread.stop', threadId, reason: 'Stopped by agentlab' });
 }
 
-// The chat's next turn runs on this model (T3 modelSelection), with the same conversation.
+// The chat's next turn runs on this model (T3 modelSelection, on the chat's own provider), with the same conversation.
 export async function configure(ctx: Ctx, threadId: string, modelSelection: Json): Promise<void> {
-  await withTools(ctx, 'companion model', (t3) => t3.call('t3_thread_configure', { threadId, modelSelection }));
+  await orchestrate(ctx, 'companion model', { type: 'thread.model-selection.set', threadId, modelSelection });
 }
 
 // A finished chat, out of the way in T3's thread list.
 export async function archive(ctx: Ctx, threadId: string): Promise<void> {
-  await withTools(ctx, 'companion archive', (t3) => t3.call('t3_thread_organize', { threadId, action: 'archive' }));
+  await orchestrate(ctx, 'companion archive', { type: 'thread.archive', threadId });
 }
 
 // What `agent-t3 <args>` prints, parsed; undefined when it fails or prints no JSON (callers check the shape).

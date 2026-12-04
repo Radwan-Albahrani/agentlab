@@ -195,7 +195,7 @@ async function fail(d: PipelineDeps, runId: string, note: string): Promise<void>
   await advance(d, runId, { type: 'fail' }, { detail: note.slice(0, 2000) }, (f) => {
     f.note = note.slice(0, 300);
   });
-  await stopChats(d, run.facts);
+  await stopChats(d, runId, run.facts, note.slice(0, 1000));
 }
 
 // --- the hand-over files ---------------------------------------------------------------------------------------------
@@ -856,14 +856,20 @@ export async function startRun(d: PipelineDeps, dispatch: Dispatch): Promise<voi
   await enqueue(d, dispatch.runId, 'plan');
 }
 
-// Its chats stop; a run already over (or merging) stays as it is.
+// Its chats stop; a run already over (or merging) stays as it is. A chat that can't be stopped fails the call, which
+// the service tries again: stopping a stopped run again stops a chat still going.
 export async function stopRun(d: PipelineDeps, runId: string, by: string): Promise<void> {
   const run = load(d, runId);
-  if (!run || STOPPED.includes(stageOf(run.snapshot)) || !run.snapshot.can({ type: 'stop' })) return;
-  await advance(d, runId, { type: 'stop' }, { detail: `stopped by ${by}` });
-  for (const thread of [run.facts.thread, run.facts.reviewThread]) {
-    if (thread && (await d.chats.running(thread))) await d.chats.stop(thread);
-  }
+  if (!run) return;
+  const detail = `stopped by ${by}`;
+  const stage = stageOf(run.snapshot);
+  const again = stage === 'stopped';
+  if (!STOPPED.includes(stage) && run.snapshot.can({ type: 'stop' }))
+    await advance(d, runId, { type: 'stop' }, { detail });
+  else if (!again) return;
+  const why = await stopChats(d, runId, run.facts, detail);
+  if (why) throw new Error(`its T3 chat could not be stopped: ${why}`);
+  if (again) await d.report(runId, 'stopped', { detail }); // no longer "could not be stopped"
 }
 
 export type Decision = z.output<typeof toAgent.decide.input>;
@@ -908,7 +914,7 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
       },
     );
     if (next === 'working') await enqueue(d, decision.runId, 'work');
-    else await stopChats(d, run.facts);
+    else await stopChats(d, decision.runId, run.facts, 'plan declined');
     return;
   }
   if (decision.ask === 'merge') {
@@ -942,10 +948,23 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
   if (step) await enqueue(d, decision.runId, step, { thread: run.facts.thread });
 }
 
-async function stopChats(d: PipelineDeps, facts: Facts): Promise<void> {
+// The run's chats still going stop. One that can't be stopped shows on the card (the run's detail goes on with it),
+// so the run never reads as over while its chat works on; why, or '' when they all stopped.
+async function stopChats(d: PipelineDeps, runId: string, facts: Facts, detail: string): Promise<string> {
+  const failed: string[] = [];
   for (const thread of [facts.thread, facts.reviewThread]) {
-    if (thread && (await d.chats.running(thread))) await d.chats.stop(thread);
+    try {
+      if (thread && (await d.chats.running(thread))) await d.chats.stop(thread);
+    } catch (error) {
+      failed.push(error instanceof Error ? error.message : String(error));
+    }
   }
+  if (!failed.length) return '';
+  const why = failed.join('; ').slice(0, 300);
+  const run = load(d, runId);
+  const said = `${detail}, but its T3 chat could not be stopped (${why}): it may still work; stop it in T3.`;
+  if (run) await d.report(runId, stageOf(run.snapshot), { detail: said.slice(0, 2000) });
+  return why;
 }
 
 // The owner's plain comment on the issue reaches the run's work chat, like a message in it, while a chat of the run
