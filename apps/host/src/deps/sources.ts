@@ -56,6 +56,7 @@ export async function bunCandidate(src: Sources, current: string, now = Date.now
   return pick(await githubReleases(src, 'oven-sh/bun', { prefix: 'bun-v' }), current, now)?.version;
 }
 
+const STABLE = /^\d+\.\d+\.\d+$/;
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // The newest image of `name` past the pinned `ref` and the grace period, in the pin's tag shape (2.0.2-stable moves
@@ -75,8 +76,9 @@ export async function imageCandidate(
     feed === 'node'
       ? await nodeVersions(src)
       : await githubReleases(src, feed, { prefix: `v?`, suffix: shape.suffix ? escape(shape.suffix) : '' });
+  // stable releases only: Node's index lists its alphas and release candidates too
   const aged = published
-    .filter((p) => newer(p.version, current) && now - p.at >= GRACE_MS)
+    .filter((p) => STABLE.test(p.version) && newer(p.version, current) && now - p.at >= GRACE_MS)
     .sort((a, b) => Bun.semver.order(b.version, a.version));
   for (const p of aged) {
     const next = withTag(ref, tagFor(shape, p.version));

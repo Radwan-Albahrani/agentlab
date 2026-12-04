@@ -6,7 +6,7 @@
 #   shell    shellcheck over every shell script
 #   hub      the hub's web app: types, lint, format, unit tests, production build (hub/test.sh check)
 #   browser  the hub's image over the example data, clicked through in Playwright (hub/test.sh browser)
-# FIX=1 formats the workspace and lets the web app's linter fix first.
+# FIX=1 formats the workspace and lets the web app's linter fix first. CHECK_MEMORY=6g caps the workspace's containers.
 # Parts run side by side; each prints its output when done, in order.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,6 +50,9 @@ in_ts() {  # in_ts [docker args...] -- <commands>: run in a copy of the repo wit
   image=$(ts_image) || return 1
   while [ "$1" != -- ]; do args+=("$1"); shift; done
   shift
+  if [ -n "${CHECK_MEMORY:-}" ]; then  # a cap, no swap and a small CPU share (the dependency job's checks)
+    args+=(--memory "$CHECK_MEMORY" --memory-swap "$CHECK_MEMORY" --cpu-shares 205)
+  fi
   docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -v agentlab-check-ts-cache:/cache \
     -e BUN_INSTALL_CACHE_DIR=/cache "${args[@]}" "$image" bash -c "
       set -eo pipefail

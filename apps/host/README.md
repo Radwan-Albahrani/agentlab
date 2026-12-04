@@ -48,11 +48,15 @@ and retries or dismisses failed jobs through the jobs API on the same socket.
 `deps-upgrade` (`src/deps/`): every pinned npm package, Bun and the third-party pins in `versions.json` (the stacks'
 images by their project's GitHub releases, each new tag checked in its registry; the agent image's Node base, git, ttyd
 and pctx) moved to the newest version published at least 7 days ago (Drizzle on its rc/beta line;
-`@agentlab/releases`), in a scratch copy of the current release; install with network, then
-`bun run verify`, `bun test` and hub/web's vitest in a sandboxed unit (no network, a dynamic user, read-only system).
-What passes becomes `<data>/state/deps/overlay/` (the one before kept as `overlay.prev`); when the whole set fails, each
-upgrade is tried alone on the passing set and the ones that fail are held in `held.json` with the check and its last
-lines, tried again once a newer version appears. A new Bun is downloaded from its GitHub release, the checksum list's
+`@agentlab/releases`; stable releases only, in the tag's variant), in a scratch copy of the current release. Packages
+and Bun are checked there: install with network, then `bun run verify` and hub/web's vitest in a sandboxed unit (no
+network, a dynamic user, read-only system, in `agentlab.slice` capped at 6 GB without swap), and the tests as
+`scripts/check.sh tests` runs them, one workspace part at a time in a container capped the same. Images and build pins
+are checked where they run (the registry has the tag; the deploy's rollout and the agent image build roll back and
+hold). What passes becomes `<data>/state/deps/overlay/` (the one before kept as `overlay.prev`); when the whole set
+fails, each package is tried alone on the passing set and the ones that fail are held in `held.json` with the check and
+its last lines (or the exit code when it printed nothing), tried again once a newer version appears or the checks change
+(`CHECKS`). A new Bun is downloaded from its GitHub release, the checksum list's
 signature checked with `cli/bun-release-key.asc` from the release. `status.json` is what `agentctl status` reports;
 `held.json` and agentctl's `rolled-back.json` (updates that broke a service once deployed) are what the host API's
 `held` call gives the hub.

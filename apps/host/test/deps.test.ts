@@ -12,7 +12,17 @@ import {
   npmCandidate,
   type Sources,
 } from '../src/deps/sources.ts';
-import { depsUpgrade, pinned, prepare, versionsOf, type DepsEnv, type Held } from '../src/deps/upgrade.ts';
+import {
+  CHECKS,
+  depsUpgrade,
+  pinned,
+  prepare,
+  sandboxed,
+  testDirs,
+  versionsOf,
+  type DepsEnv,
+  type Held,
+} from '../src/deps/upgrade.ts';
 import { fakeHost, type Fake } from './helpers.ts';
 
 const NOW = Date.parse('2026-12-03T00:00:00Z');
@@ -149,6 +159,28 @@ describe('images and build pins', () => {
     expect(await imageCandidate(src, 'valkey', 'valkey:9.2.0-alpine', NOW)).toBe('valkey:9.2.1-alpine');
   });
 
+  test('Node moves only to a stable release, in its Debian variant, never to an alpha', async () => {
+    const index = [
+      { version: 'v27.0.0-alpha.0.2.0', date: daysAgo(9).slice(0, 10) },
+      { version: 'v26.14.0-rc.1', date: daysAgo(12).slice(0, 10) },
+      { version: 'v26.13.2', date: daysAgo(10).slice(0, 10) },
+      { version: 'v26.13.1', date: daysAgo(40).slice(0, 10) },
+    ];
+    const base = sources({}, {}, [
+      'library/node:27.0.0-alpha.0.2.0-bookworm',
+      'library/node:26.14.0-rc.1-bookworm',
+      'library/node:26.13.2-bookworm',
+    ]);
+    const src: Sources = {
+      ...base,
+      fetch: (url, init) =>
+        url === 'https://node.test/index.json'
+          ? Promise.resolve(new Response(JSON.stringify(index)))
+          : base.fetch(url, init),
+    };
+    expect(await buildCandidate(src, 'node', 'node:26.13.1-bookworm', NOW)).toBe('node:26.13.2-bookworm');
+  });
+
   test('pctx comes with its archive checksum, from the release', async () => {
     const src = sources(
       {},
@@ -190,10 +222,41 @@ function release(): string {
     )}\n`,
   );
   write('apps/host/package.json', JSON.stringify({ dependencies: { bullmq: '6.7.9', zod: '4.6.7' } }));
+  write('apps/host/test/queue.test.ts', '');
+  write('scripts/boundaries.test.ts', '');
   write('bun.lock', '{}\n');
   write('.bun-version', '1.4.5\n');
   return root;
 }
+
+test('the test suites run one at a time, each workspace part with tests and the scripts', () => {
+  expect(testDirs(release())).toEqual(['apps/host', 'scripts']);
+});
+
+test('a check runs capped in the agents’ pool, unable to reach the network, with the Bun it is given', () => {
+  const argv = sandboxed('/data/state/deps/scratch', '/data/state/deps/bun/1.4.6/bun-linux-x64/bun', 'hub/web', [
+    'run',
+    'verify',
+  ]);
+  const props = argv.flatMap((a, i) => (argv[i - 1] === '-p' ? [a] : []));
+  for (const p of [
+    'Slice=agentlab.slice',
+    'MemoryHigh=5G',
+    'MemoryMax=6G',
+    'MemorySwapMax=0',
+    'CPUWeight=20',
+    'DynamicUser=yes',
+    'PrivateNetwork=yes',
+    'BindPaths=/data/state/deps/scratch:/run/deps-check',
+    'BindReadOnlyPaths=/data/state/deps/bun/1.4.6/bun-linux-x64:/run/deps-bun',
+    'WorkingDirectory=/run/deps-check/hub/web',
+  ]) {
+    expect(props).toContain(p);
+  }
+  expect(argv).toContain('PATH=/run/deps-bun:/usr/local/bin:/usr/bin:/bin');
+  expect(argv.slice(-4)).toEqual(['/usr/bin/env', '/run/deps-bun/bun', 'run', 'verify']);
+  expect(argv).not.toContain('--quiet'); // systemd says how a unit that printed nothing ended
+});
 
 test('pinned versions across the workspace, the highest where two differ; links are not ours to move', () => {
   const root = release();
@@ -223,19 +286,19 @@ test('the scratch copy gets the set applied to every manifest and pin', () => {
   );
 });
 
-// Installs always work; a check fails while the scratch copy pins any of `bad`.
+// Installs always work; the tests fail while the scratch copy pins any of `bad`. Each verify run records the pins.
 function checksFailWith(fake: Fake, bad: Record<string, string>): string[][] {
   const tried: string[][] = [];
   fake.answer = (cmd, opts) => {
     if (cmd[1] === 'install') return { code: 0, out: 'installed' };
-    if (cmd[0] !== 'systemd-run') return { code: 0, out: '' };
-    const cwd = cmd.find((c) => c.startsWith('WorkingDirectory='))?.slice('WorkingDirectory='.length) ?? '';
-    const pins = Object.fromEntries(pinned(cwd));
-    if (cmd.at(-1) === 'verify') tried.push(Object.entries(pins).map(([n, v]) => `${n}@${v}`));
+    const pins = Object.fromEntries(pinned(String(opts.cwd ?? '')));
+    if (cmd[0] === 'systemd-run' && cmd.at(-1) === 'verify') {
+      tried.push(Object.entries(pins).map(([n, v]) => `${n}@${v}`));
+    }
     const broken = Object.entries(bad).find(([n, v]) => pins[n] === v);
-    return broken && cmd.at(-1) === 'test'
+    return broken && cmd[0]?.endsWith('scripts/check.sh') && cmd[1] === 'tests'
       ? { code: 1, out: `1 fail\n${broken[0]} broke the queue tests` }
-      : { code: 0, out: String(opts.cwd ?? '') };
+      : { code: 0, out: '' };
   };
   return tried;
 }
@@ -299,7 +362,8 @@ describe('the upgrade', () => {
     const held = JSON.parse(readFileSync(join(env.dir, 'held.json'), 'utf8')) as Record<string, Held>;
     expect(held['npm:bullmq']).toMatchObject({ version: '6.8.0', check: 'test' });
     expect(held['npm:bullmq']?.log).toContain('bullmq broke the queue tests');
-    expect(tried.length).toBe(5); // together, each of 3 alone on the passing set, then the passing set again
+    // together, then each package alone on the passing set; the Files app's pin is not the workspace's to check
+    expect(tried.length).toBe(3);
     expect(fake.host.store.events(['deps'])[0]).toMatchObject({ ok: false });
     expect(fake.host.store.events(['deps'])[0]?.detail).toContain('held back: bullmq 6.8.0 (test)');
 
@@ -319,6 +383,70 @@ describe('the upgrade', () => {
     expect(report.held).toEqual([{ kind: 'bun', name: 'bun', from: '1.4.5', to: '1.4.6', check: 'download' }]);
     const held = JSON.parse(readFileSync(join(env.dir, 'held.json'), 'utf8')) as Record<string, Held>;
     expect(held['bun:bun']?.log).toContain('no Bun release key');
+  });
+
+  test('a check that dies silently is held with how it ended; images and build pins are not the workspace’s to check', async () => {
+    const fake = fakeHost();
+    fake.answer = (cmd) => (cmd[0] === 'systemd-run' ? { code: 200, out: '' } : { code: 0, out: '' });
+    const env: DepsEnv = {
+      release: release(),
+      dir: join(fake.host.paths.state, 'deps'),
+      sources: registry(),
+      bun: 'bun',
+    };
+    const report = await depsUpgrade(fake.host, env);
+    expect(report.upgraded.map((c) => c.name)).toEqual(['filebrowser']);
+    expect(report.held.map((c) => [c.name, c.check])).toEqual([
+      ['bullmq', 'verify'],
+      ['zod', 'verify'],
+    ]);
+    const held = JSON.parse(readFileSync(join(env.dir, 'held.json'), 'utf8')) as Record<string, Held>;
+    expect(held['npm:zod']).toMatchObject({ checks: CHECKS, log: 'exited with code 200 and printed nothing' });
+    expect(versionsOf(join(env.dir, 'overlay')).images['filebrowser']).toBe('gtstef/filebrowser:2.1.0-stable');
+  });
+
+  test('only pins moved: no install and no checks, straight into the overlay', async () => {
+    const fake = fakeHost();
+    const env: DepsEnv = {
+      release: release(),
+      dir: join(fake.host.paths.state, 'deps'),
+      sources: sources(
+        { bullmq: { '6.7.10': daysAgo(40) }, zod: {}, oxlint: {} },
+        { 'gtsteffaniak/filebrowser': FILEBROWSER },
+        ['gtstef/filebrowser:2.1.0-stable'],
+      ),
+      bun: 'bun',
+    };
+    const report = await depsUpgrade(fake.host, env);
+    expect(report.upgraded.map((c) => c.name)).toEqual(['filebrowser']);
+    expect(fake.calls).toEqual([]);
+    expect(readFileSync(join(env.dir, 'overlay', 'bun.lock'), 'utf8')).toBe('{}\n');
+  });
+
+  test('what only older checks held back is tried again; what these checks held stays held', async () => {
+    const fake = fakeHost();
+    const tried = checksFailWith(fake, {});
+    const env: DepsEnv = {
+      release: release(),
+      dir: join(fake.host.paths.state, 'deps'),
+      sources: registry(),
+      bun: 'bun',
+    };
+    mkdirSync(env.dir, { recursive: true });
+    const stale = { check: 'verify', log: '', at: 1 };
+    writeFileSync(
+      join(env.dir, 'held.json'),
+      JSON.stringify({
+        'npm:zod': { ...stale, version: '4.7.0' },
+        'image:filebrowser': { ...stale, version: 'gtstef/filebrowser:2.1.0-stable' },
+        'npm:bullmq': { ...stale, version: '6.8.0', log: 'broke', checks: CHECKS },
+      }),
+    );
+    const report = await depsUpgrade(fake.host, env);
+    expect(report.upgraded.map((c) => c.name)).toEqual(['zod', 'filebrowser']);
+    expect(tried).toEqual([['oxlint@1.95.0', 'bullmq@6.7.10', 'zod@4.7.0']]);
+    const held = JSON.parse(readFileSync(join(env.dir, 'held.json'), 'utf8')) as Record<string, Held>;
+    expect(Object.keys(held)).toEqual(['npm:bullmq']);
   });
 
   test('up to date says so', async () => {

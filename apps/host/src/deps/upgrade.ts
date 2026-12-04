@@ -1,15 +1,17 @@
 // The daily `deps-upgrade` job: our dependencies, Bun and the third-party pins in versions.json (the stacks' images,
 // the agent image's base and tools) moved to their newest versions past the grace period, in a scratch copy of the
-// current release; the checks run there in a sandboxed unit, and only what passes is
-// kept, as the accepted overlay the next `agentctl update` builds a release from. When the whole set fails, each upgrade
-// is tried alone on top of the ones that passed, so one bad package holds back only itself (held.json, with the check
-// that failed and its last lines; tried again once a newer version appears).
+// current release; the workspace's checks run there for its packages and Bun, and only what passes is kept, as the
+// accepted overlay the next `agentctl update` builds a release from (the pins with it, checked where they run). When
+// the whole set fails, each upgrade is tried alone on top of the ones that passed, so one bad package holds back only
+// itself (held.json, with the check that failed and its last lines; tried again once a newer version appears, or once
+// the checks change).
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { writeJsonAtomic } from '@agentlab/files';
 import { replaceFile } from '@agentlab/files/safe';
 import type { Host } from '../context.ts';
+import type { Ran } from '../run.ts';
 import { buildCandidate, bunCandidate, imageCandidate, npmCandidate, type Sources } from './sources.ts';
 
 export interface DepsEnv {
@@ -31,7 +33,12 @@ export interface Held {
   check: string; // which check failed: install, verify, test, web, download
   log: string; // its last lines
   at: number; // epoch ms
+  checks: number; // the CHECKS it failed
 }
+
+// Raised when the checks themselves change, so what only the old checks held back is tried again (2: the sandbox could
+// not reach the scratch copy, so every candidate failed `verify` with no output).
+export const CHECKS = 2;
 
 type Outcome = { ok: true } | { ok: false; check: string; log: string };
 
@@ -222,16 +229,33 @@ export async function fetchBun(host: Host, env: DepsEnv, version: string): Promi
   return binary;
 }
 
-// The checks in a sandbox: no network, no write outside the scratch copy, a user of its own.
-function sandboxed(scratch: string, cwd: string, argv: readonly string[]): string[] {
+// Where the sandbox sees the scratch copy and the Bun it runs: bound there, as the dynamic user can't pass through the
+// root-only state folder they live in.
+export const SANDBOX_SCRATCH = '/run/deps-check';
+export const SANDBOX_BUN = '/run/deps-bun';
+
+// A check is a guest on the host: in the agents' pool, capped, never swapping it out (an uncapped `bun test` once took
+// 28 GB and froze it).
+export const SANDBOX_LIMITS = [
+  'Slice=agentlab.slice',
+  'MemoryHigh=5G',
+  'MemoryMax=6G',
+  'MemorySwapMax=0',
+  'CPUWeight=20',
+];
+
+// A check in a sandbox: no network, no write outside the scratch copy, a user of its own, a memory cap. `bun` (on
+// PATH too, for the scripts that call it) and `cwd` (relative to the scratch copy) as the sandbox sees them.
+export function sandboxed(scratch: string, bun: string, cwd: string, args: readonly string[]): string[] {
   return [
     'systemd-run',
     '--wait',
     '--pipe',
     '--collect',
-    '--quiet',
     '-p',
     'DynamicUser=yes',
+    '-p',
+    'UMask=0000', // each check runs as another user, and the next one writes where it wrote
     '-p',
     'PrivateNetwork=yes',
     '-p',
@@ -240,18 +264,38 @@ function sandboxed(scratch: string, cwd: string, argv: readonly string[]): strin
     'ProtectHome=yes',
     '-p',
     'PrivateTmp=yes',
+    ...SANDBOX_LIMITS.flatMap((p) => ['-p', p]),
     '-p',
-    `ReadWritePaths=${scratch}`,
+    `BindPaths=${scratch}:${SANDBOX_SCRATCH}`,
     '-p',
-    `WorkingDirectory=${cwd}`,
+    `BindReadOnlyPaths=${dirname(bun)}:${SANDBOX_BUN}`,
+    '-p',
+    `WorkingDirectory=${join(SANDBOX_SCRATCH, cwd)}`,
     '-E',
     'HOME=/tmp',
-    ...argv,
+    '-E',
+    `PATH=${SANDBOX_BUN}:/usr/local/bin:/usr/bin:/bin`,
+    // systemd-run looks the program up outside the sandbox, where the bound path isn't
+    '/usr/bin/env',
+    join(SANDBOX_BUN, basename(bun)),
+    ...args,
   ];
 }
 
-// Install (with network), then each check in the sandbox; the first failure says which and how it ended.
-export async function tryOut(host: Host, env: DepsEnv, set: readonly Candidate[]): Promise<Outcome> {
+// The workspace's checks matter for what the workspace runs on: its packages and Bun. Images and build pins are
+// checked where they run: the registry has the tag (sources.ts), the stack comes up healthy after the deploy
+// (agentctl's rollout) and the agent image builds and its agents come up (agentctl update), each rolled back and held.
+export const checked = (c: Candidate): boolean => c.kind === 'npm' || c.kind === 'bun';
+
+// What a failed command said, or that it said nothing.
+export function why(ran: Ran): string {
+  return tail(ran.out) || `exited with code ${ran.code} and printed nothing`;
+}
+
+// The scratch copy with `set` applied, installed (with network) when the workspace's packages or Bun moved, then (with
+// `check`) each check: verify and hub/web's vitest in the sandbox, the tests as `scripts/check.sh tests` runs them (as
+// root in a container, on a Valkey of their own); the first failure says which and how it ended.
+export async function tryOut(host: Host, env: DepsEnv, set: readonly Candidate[], check = true): Promise<Outcome> {
   const bunUp = set.find((c) => c.kind === 'bun');
   let bun = env.bun;
   if (bunUp) {
@@ -262,21 +306,40 @@ export async function tryOut(host: Host, env: DepsEnv, set: readonly Candidate[]
     }
   }
   const scratch = prepare(env, set);
+  if (!set.some(checked)) return { ok: true };
   const install = await host.run([bun, 'install'], { cwd: scratch, timeoutMs: 1_800_000 });
-  if (install.code !== 0) return { ok: false, check: 'install', log: tail(install.out) };
-  await host.run(['chmod', '-R', 'a+rwX', scratch]); // the sandbox's user is none of ours
-  const checks: [string, string, string[]][] = [
-    ['verify', scratch, [bun, 'run', 'verify']],
-    ['test', scratch, [bun, 'test']],
-  ];
-  if (existsSync(join(scratch, 'hub', 'web', 'package.json'))) {
-    checks.push(['web', join(scratch, 'hub', 'web'), [bun, 'x', 'vitest', 'run']]);
+  if (install.code !== 0) return { ok: false, check: 'install', log: why(install) };
+  if (!check) return { ok: true };
+  const web = existsSync(join(scratch, 'hub', 'web', 'package.json'));
+  if (web) {
+    const got = await host.run([bun, 'install', '--frozen-lockfile'], {
+      cwd: join(scratch, 'hub', 'web'),
+      timeoutMs: 1_800_000,
+    });
+    if (got.code !== 0) return { ok: false, check: 'install', log: why(got) };
   }
-  for (const [name, cwd, argv] of checks) {
-    const ran = await host.run(sandboxed(scratch, cwd, argv), { timeoutMs: 3_600_000 });
-    if (ran.code !== 0) return { ok: false, check: name, log: tail(ran.out) };
+  await host.run(['chmod', '-R', 'a+rwX', scratch]); // the sandbox's user is none of ours
+  const checks: [string, string[], Record<string, string>?][] = [
+    ['verify', sandboxed(scratch, bun, '.', ['run', 'verify'])],
+  ];
+  if (web) checks.push(['web', sandboxed(scratch, bun, 'hub/web', ['--bun', 'vitest', 'run', '--maxWorkers=2'])]);
+  for (const dir of testDirs(scratch)) {
+    checks.push(['test', [join(scratch, 'scripts', 'check.sh'), 'tests'], { TESTS: dir, CHECK_MEMORY: '6g' }]);
+  }
+  for (const [name, argv, vars] of checks) {
+    const ran = await host.run(argv, { cwd: scratch, timeoutMs: 3_600_000, ...(vars ? { env: vars } : {}) });
+    if (ran.code !== 0) return { ok: false, check: name, log: why(ran) };
   }
   return { ok: true };
+}
+
+// The test suites one at a time, as the owner runs them: each workspace package and app with tests, then the scripts'.
+export function testDirs(root: string): string[] {
+  const hasTests = (dir: string): boolean =>
+    readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' }).some(
+      (f) => f.endsWith('.test.ts') && !f.split('/').includes('node_modules'),
+    );
+  return [...manifests(root).slice(1).map(dirname), 'scripts'].filter((d) => existsSync(join(root, d)) && hasTests(d));
 }
 
 // The passing scratch copy's dependency files become the accepted overlay (the one before it kept for a rollback).
@@ -314,12 +377,15 @@ export function accept(env: DepsEnv, scratch: string, set: readonly Candidate[])
   replaceFile(next, current);
 }
 
-function readHeld(env: DepsEnv): Record<string, Held> {
+// The holds the current checks made; older ones are dropped, so their versions are tried again.
+export function readHeld(env: DepsEnv): Record<string, Held> {
+  let all: Record<string, Held>;
   try {
-    return JSON.parse(readFileSync(join(env.dir, 'held.json'), 'utf8')) as Record<string, Held>;
+    all = JSON.parse(readFileSync(join(env.dir, 'held.json'), 'utf8')) as Record<string, Held>;
   } catch {
     return {};
   }
+  return Object.fromEntries(Object.entries(all).filter(([, h]) => h.checks === CHECKS));
 }
 
 export interface Report {
@@ -333,23 +399,29 @@ export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Report> {
   const all = await candidates(host, env, held);
   const report: Report = { upgraded: [], held: [] };
   if (all.length) {
-    const together = await tryOut(host, env, all);
+    const code = all.filter(checked);
+    const pins = all.filter((c) => !checked(c));
+    const passed: Candidate[] = [];
+    const together = code.length ? await tryOut(host, env, all) : { ok: true };
     if (together.ok) {
-      report.upgraded = all;
+      passed.push(...code);
     } else {
       // one at a time on top of what passed, so a bad one holds back only itself
-      for (const c of all) {
-        const outcome = await tryOut(host, env, [...report.upgraded, c]);
+      for (const c of code) {
+        const outcome = await tryOut(host, env, [...passed, c, ...pins]);
         if (outcome.ok) {
-          report.upgraded.push(c);
-          delete held[key(c)];
+          passed.push(c);
         } else {
-          held[key(c)] = { version: c.to, check: outcome.check, log: outcome.log, at: Date.now() };
+          held[key(c)] = { version: c.to, check: outcome.check, log: outcome.log, at: Date.now(), checks: CHECKS };
           report.held.push({ ...c, check: outcome.check });
         }
       }
-      // the scratch copy last holds a failed try: rebuild it from the passing set
-      if (report.upgraded.length) await tryOut(host, env, report.upgraded);
+    }
+    report.upgraded = [...passed, ...pins];
+    // the scratch copy holds the last try, which may have failed: made again from what is taken, its lock installed
+    if (!together.ok || !code.length) {
+      const settled = await tryOut(host, env, report.upgraded, false);
+      if (!settled.ok) throw new Error(`deps: the passing set no longer installs: ${settled.log}`);
     }
     if (report.upgraded.length) accept(env, join(env.dir, 'scratch'), report.upgraded);
     for (const c of report.upgraded) delete held[key(c)];
