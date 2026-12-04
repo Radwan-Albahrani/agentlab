@@ -210,6 +210,21 @@ export async function deleteComment(ctx: Ctx, who: Who, id: string): Promise<Iss
   return issue;
 }
 
+// Resolves or opens again the thread `id` is in; it folds to one line on the issue, as in Linear.
+export function resolveThread(ctx: Ctx, who: Who, id: string, resolved: boolean): { row: CommentRow; issue: IssueRow } {
+  const { row, issue } = commentFor(ctx, who, id);
+  const root = row.parent ? commentById(ctx, row.parent) : row;
+  if (!root) throw new DocketError('No such thread.', 404);
+  if (resolved !== root.resolved > 0) {
+    ctx.db
+      .update(comments)
+      .set(resolved ? { resolved: ctx.now(), resolvedBy: whoKey(who) } : { resolved: 0, resolvedBy: '' })
+      .where(eq(comments.id, root.id))
+      .run();
+  }
+  return { row: root, issue };
+}
+
 // Toggles `who`'s reaction (on: sets it as given).
 export function react(ctx: Ctx, who: Who, id: string, emoji: string, on?: boolean): CommentRow {
   if (who.kind === 'agent' && !(REACTIONS as readonly string[]).includes(emoji)) {
@@ -267,6 +282,8 @@ export function commentsOf(ctx: Ctx, issue: string, viewer = '') {
       reactions: reactionsOf(ctx, c.id, viewer),
       mentions: c.mentions,
       linear: c.linearId !== '',
+      resolved: c.resolved,
+      resolvedBy: c.resolvedBy ? nameOf(ctx, c.resolvedBy) : '',
     }));
 }
 

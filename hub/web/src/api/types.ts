@@ -1060,6 +1060,7 @@ export interface DocketBoardSummary {
   role: DocketBoardRole;
   counts: DocketCounts;
   linear: boolean;
+  members: number; // people on it (a private board: its owner)
 }
 
 /** A person's boards; an admin also gets how much is on the boards they are not on, never what. */
@@ -1361,6 +1362,8 @@ export interface DocketComment {
   reactions: { emoji: string; people: string[]; mine: boolean }[];
   mentions: string[];
   linear: boolean; // Linear has it
+  resolved: number; // when its thread was resolved (0 : open); set on a thread's first comment
+  resolvedBy: string; // their name
 }
 
 export interface DocketLogEntry {

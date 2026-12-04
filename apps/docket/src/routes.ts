@@ -21,7 +21,7 @@ import {
   setProjects,
   setStatuses,
 } from './boards.ts';
-import { comment, deleteComment, editComment, react, shareComment } from './comments.ts';
+import { comment, deleteComment, editComment, react, resolveThread, shareComment } from './comments.ts';
 import { DocketError, type Ctx, type JobInfo } from './ctx.ts';
 import { inbox, needs, readInbox } from './inbox.ts';
 import { DispatchData } from './jobs/defs.ts';
@@ -330,6 +330,13 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       const who = viewerOf(ctx, deps, req);
       const row = react(ctx, who, i.comment, i.emoji);
       return acted(who, '', get(ctx, row.issue));
+    }),
+  );
+  serve(app, docket.resolveThread, async (i, req) =>
+    guarded(() => {
+      const who = viewerOf(ctx, deps, req);
+      const { issue } = resolveThread(ctx, who, i.comment, i.resolved);
+      return acted(who, i.resolved ? 'Resolved.' : 'Opened again.', issue);
     }),
   );
   serve(app, docket.shareComment, async (i, req) =>

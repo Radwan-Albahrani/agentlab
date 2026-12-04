@@ -31,6 +31,7 @@ import {
 } from '../../lib/docket';
 import { toggleTask } from '../../lib/editing';
 import { useFeedback } from '../../lib/feedback';
+import { plural } from '../../lib/format';
 import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
@@ -46,7 +47,7 @@ import { LiveLine, PulseDot } from '../../ui/motion';
 import { PickList, ToggleChip } from '../../ui/PickList';
 import { Avatar } from '../../ui/status';
 import { When } from '../../ui/When';
-import { BulkPicker, MoveIssues, moveTargets, type PickKind } from './Bulk';
+import { BulkPicker, MoveIssues, moveOptions, moveTargets, type PickKind } from './Bulk';
 import { PrLine, RunLine, Waits } from './CardFace';
 import type { IssuePreset } from './CreateIssue';
 import { Editor, FORMAT_KEYS, type EditorHandle } from './Editor';
@@ -286,6 +287,57 @@ const styles = stylex.create({
     paddingInlineStart: space.xl,
   },
   comment: { display: 'grid', gap: space.xs, padding: space.lg, minWidth: 0 },
+  // a resolved thread, folded: its mark, who started it and their first line, in one row
+  folded: {
+    appearance: 'none',
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.sm,
+    width: '100%',
+    minWidth: 0,
+    minHeight: { default: 40, [media.coarse]: 44 },
+    paddingInline: space.lg,
+    borderWidth: 0,
+    backgroundColor: { default: 'transparent', ':hover': colors.hover },
+    color: colors.muted,
+    fontFamily: 'inherit',
+    fontSize: text.sm,
+    textAlign: 'start',
+    cursor: 'pointer',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: -2,
+  },
+  foldedMark: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    width: 18,
+    height: 18,
+    borderRadius: '50%',
+    backgroundColor: colors.ok,
+    color: colors.panel,
+  },
+  foldedText: { flexGrow: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  foldedChevron: { display: 'inline-flex', flexShrink: 0, color: colors.faint },
+  foldedCount: { flexShrink: 0, whiteSpace: 'nowrap' },
+  // Fold and Unresolve at the bar's end, on a line of their own where it is narrow
+  resolvedActions: { display: 'flex', gap: space.xs, marginInlineStart: 'auto' },
+  // under an opened resolved thread: who resolved it, and folding or opening it again
+  resolvedBar: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: space.sm,
+    minWidth: 0,
+    paddingBlock: space.xs,
+    paddingInline: space.lg,
+    borderTopWidth: 1,
+    borderTopStyle: 'solid',
+    borderTopColor: colors.line,
+    fontSize: text.sm,
+    color: colors.muted,
+  },
   commentHead: {
     display: 'flex',
     flexWrap: 'wrap',
@@ -559,13 +611,7 @@ function IssueMenu({
         onOpenChange={setMoveOpen}
         label="Move to board"
         placeholder="Move to board…"
-        options={elsewhere.map((b) => ({
-          value: b.key,
-          label: b.name,
-          icon: <Icon name={b.kind === 'private' ? 'lock' : 'agents'} size={15} />,
-          hint: b.kind === 'private' ? 'Private' : 'Team',
-          group: b.kind === 'private' ? 'Private' : 'Team',
-        }))}
+        options={moveOptions(elsewhere)}
         selected={[]}
         onPick={(key) => {
           setTo(elsewhere.find((b) => b.key === key) ?? null);
@@ -1678,6 +1724,8 @@ function useComments(act: DocketAct, issueRef: string, card: DocketCard, d: Dock
       reactions: [],
       mentions: [],
       linear: false,
+      resolved: 0,
+      resolvedBy: '',
     };
     const reply = await act(
       'comment',
@@ -1825,21 +1873,72 @@ function Thread({
 }) {
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState('');
+  // a resolved thread folds to one line, as in Linear; a tap opens it
+  const [opened, setOpened] = useState(false);
+  const { root } = entry;
+  const resolved = root.resolved > 0;
   const send = async () => {
     const body = draft;
     if (!body.trim()) return;
     setDraft('');
-    if (!(await comments.send(body, entry.root.id))) setDraft(body);
+    if (!(await comments.send(body, root.id))) setDraft(body);
+  };
+  const resolve = async (on: boolean) => {
+    setOpened(false);
+    await act(
+      'resolve-thread',
+      { comment: root.id, resolved: on },
+      {
+        quiet: true,
+        issue: comments.patch(root.id, (x) => ({
+          ...x,
+          resolved: on ? Date.now() : 0,
+          resolvedBy: on ? d.me.name : '',
+        })),
+      },
+    );
   };
   const shared = { d, card, act, comments };
+  const name = authorName(d, root);
+  if (resolved && !opened) {
+    const said = root.deleted ? 'This comment was deleted.' : (root.body.split('\n').find((l) => l.trim()) ?? '');
+    const replies = entry.replies.length;
+    return (
+      <article {...stylex.props(styles.thread)} aria-label={`Resolved thread by ${name}`}>
+        <Pressable
+          look={styles.folded}
+          label={`Resolved thread by ${name}: ${said}. Show it`}
+          onClick={() => {
+            setOpened(true);
+          }}
+        >
+          <span {...stylex.props(styles.foldedMark)}>
+            <Icon name="check" size={13} />
+          </span>
+          <Face
+            kind={root.author.kind === 'agent' ? (root.author.companion ? 'companion' : 'agent') : 'person'}
+            name={root.authorName}
+            size={18}
+          />
+          <span {...stylex.props(styles.who)}>{name}</span>
+          <span {...stylex.props(styles.foldedText)}>{said}</span>
+          {replies > 0 && <span {...stylex.props(styles.mark, styles.foldedCount)}>{plural(replies, 'reply', 'replies')}</span>}
+          <span {...stylex.props(styles.foldedChevron)}>
+            <Icon name="chevron" size={14} />
+          </span>
+        </Pressable>
+      </article>
+    );
+  }
   return (
-    <article {...stylex.props(styles.thread)} aria-label={`Comment by ${authorName(d, entry.root)}`}>
+    <article {...stylex.props(styles.thread)} aria-label={`Comment by ${name}`}>
       <Comment
-        c={entry.root}
+        c={root}
         {...shared}
         onReply={() => {
           setReplying(true);
         }}
+        onResolve={resolved ? undefined : () => resolve(true)}
       />
       {(entry.replies.length > 0 || entry.runs.length > 0 || replying) && (
         <div {...stylex.props(styles.replies)}>
@@ -1880,6 +1979,27 @@ function Thread({
           )}
         </div>
       )}
+      {resolved && (
+        <div {...stylex.props(styles.resolvedBar)}>
+          <span {...stylex.props(styles.foldedMark)}>
+            <Icon name="check" size={13} />
+          </span>
+          <span {...stylex.props(styles.foldedText)}>
+            Resolved{root.resolvedBy ? ` by ${root.resolvedBy === d.me.name ? 'you' : root.resolvedBy}` : ''}
+          </span>
+          <span {...stylex.props(styles.resolvedActions)}>
+            <Button
+              label="Fold"
+              variant="quiet"
+              small
+              onClick={() => {
+                setOpened(false);
+              }}
+            />
+            <Button label="Unresolve" variant="quiet" small onClick={() => resolve(false)} />
+          </span>
+        </div>
+      )}
     </article>
   );
 }
@@ -1894,6 +2014,7 @@ function Comment({
   act,
   comments,
   onReply,
+  onResolve,
 }: {
   d: DocketBoard;
   card: DocketCard;
@@ -1901,6 +2022,7 @@ function Comment({
   act: DocketAct;
   comments: Comments;
   onReply?: () => void;
+  onResolve?: () => unknown; // a thread's first comment, while its thread is open
 }) {
   const { confirm } = useFeedback();
   const [editing, setEditing] = useState(false);
@@ -1935,6 +2057,7 @@ function Comment({
   // an answer from one of the viewer's own agents or companions goes to Linear only when its owner shares it
   const shareable = a.kind === 'agent' && d.me.agents.includes(a.agent) && !c.linear && !!card.linear.key;
   const menu = [
+    ...(onResolve ? [{ label: 'Resolve thread', icon: 'check', onSelect: onResolve }] : []),
     ...(mine && !c.deleted
       ? [
           {

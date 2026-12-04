@@ -47,6 +47,7 @@ export const BoardSummary = z.object({
   role: BoardRole,
   counts: Counts,
   linear: z.boolean(),
+  members: z.number().int(), // people on it (a private board: its owner)
 });
 
 // A board an admin is not on: how much is on it, never what (a private board is named by its person only).
@@ -265,6 +266,8 @@ export const CommentView = z.object({
   reactions: z.array(z.object({ emoji: z.string(), people: z.array(z.string()), mine: z.boolean() })),
   mentions: z.array(z.string()),
   linear: z.boolean(), // Linear has it
+  resolved: z.number(), // when its thread was resolved (0 : open); set on a thread's first comment
+  resolvedBy: z.string(), // their name
 });
 
 export const HistoryEntry = z.object({
@@ -501,6 +504,8 @@ export const docket = {
   editComment: act('edit-comment', z.object({ comment: Id, body: z.string().max(20_000) })),
   deleteComment: act('delete-comment', z.object({ comment: Id })),
   react: act('react', z.object({ comment: Id, emoji: z.string().min(1).max(16) })),
+  // resolves (or opens again) the thread a comment is in
+  resolveThread: act('resolve-thread', z.object({ comment: Id, resolved: z.boolean() })),
   // an agent's (or its companion's) comment its owner sends to Linear
   shareComment: act('share-comment', z.object({ comment: Id })),
 

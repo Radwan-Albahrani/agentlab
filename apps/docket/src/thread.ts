@@ -54,8 +54,12 @@ export function insertComment(
     linearId: opts.linearId ?? '',
     linearPending: '',
     shared: false,
+    resolved: 0,
+    resolvedBy: '',
   };
   ctx.db.insert(comments).values(row).run();
+  // a reply opens its resolved thread again
+  if (row.parent) ctx.db.update(comments).set({ resolved: 0, resolvedBy: '' }).where(eq(comments.id, row.parent)).run();
   const name = author.kind === 'linear' ? author.name : authorKey(author);
   log(ctx, issue.id, 'commented', authorKey(author), '', '', `${name}: ${body.slice(0, 200)}`);
   ctx.db.update(issues).set({ updated: ctx.now() }).where(eq(issues.id, issue.id)).run();

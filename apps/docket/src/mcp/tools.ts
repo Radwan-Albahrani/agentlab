@@ -21,7 +21,7 @@ import {
   type Level,
 } from '../access.ts';
 import { roleStatus, statusById, statusByRef, statusesOf, labelsOf, projectsOf } from '../boards.ts';
-import { comment, react } from '../comments.ts';
+import { comment, react, resolveThread } from '../comments.ts';
 import { companionsOf } from '../companions.ts';
 import { DocketError, type Ctx } from '../ctx.ts';
 import { companions, issues, members } from '../db/schema.ts';
@@ -746,6 +746,21 @@ export const DEFS: Record<string, Def> = {
       });
     },
   },
+  resolve_thread: {
+    title: 'Resolve a thread',
+    description:
+      'Resolve a comment thread once its point is settled (it folds to one line for people), or open it again with resolved false; comment is any comment id in the thread, from get_issue.',
+    needs: ['comment'],
+    input: z.object({
+      comment: z.string(),
+      resolved: z.boolean().optional().describe('false opens it again (default true)'),
+    }),
+    run: (ctx, who, args) => {
+      const on = args['resolved'] !== false;
+      const { row } = resolveThread(ctx, who, str(args, 'comment'), on);
+      return { thread: row.id, resolved: on };
+    },
+  },
   react: {
     title: 'React',
     description: 'Toggle your reaction on a comment.',
@@ -813,7 +828,10 @@ const GRANTS: Record<Tool, { title: string; description: string }> = {
     title: 'Move issues',
     description: 'Change an issue’s status, or move it to another board (update_issue’s status, move_to_board).',
   },
-  comment: { title: 'Comment', description: 'Comment and reply in threads (create_comment).' },
+  comment: {
+    title: 'Comment',
+    description: 'Comment and reply in threads, and resolve them (create_comment, resolve_thread).',
+  },
   react: { title: 'React', description: 'React to comments (react).' },
   link_issues: {
     title: 'Relate issues',

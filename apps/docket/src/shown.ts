@@ -340,6 +340,7 @@ export function boardsView(ctx: Ctx, who: PersonWho) {
     role,
     counts: countsOf(ctx, board),
     linear: board.linear.on,
+    members: memberList(ctx, board).length,
   }));
   const others = who.admin
     ? otherBoards(ctx, who.email).map((b) => ({

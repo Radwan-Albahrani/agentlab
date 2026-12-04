@@ -309,6 +309,8 @@ export const comments = sqliteTable(
     linearId: text().notNull().default(''),
     linearPending: text().$type<'' | 'update' | 'delete'>().notNull().default(''), // a change Linear lacks yet
     shared: integer({ mode: 'boolean' }).notNull().default(false), // an agent's words its owner sent to Linear
+    resolved: integer().notNull().default(0), // when its thread was resolved (0 : open); on a thread's first comment
+    resolvedBy: text().notNull().default(''), // who resolved it, an actor key
   },
   (t) => [index('comments_issue').on(t.issue, t.created), index('comments_linear').on(t.linearId)],
 );

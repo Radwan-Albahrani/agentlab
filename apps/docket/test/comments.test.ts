@@ -3,7 +3,7 @@
 // and the hub hearing counts and identifiers only.
 import { describe, expect, test } from 'bun:test';
 import { setGrant, setMember } from '../src/boards.ts';
-import { comment, commentsOf, deleteComment, editComment, react } from '../src/comments.ts';
+import { comment, commentsOf, deleteComment, editComment, react, resolveThread } from '../src/comments.ts';
 import { setCompanions } from '../src/companions.ts';
 import { inbox, needs, readInbox } from '../src/inbox.ts';
 import { createIssue } from '../src/issues.ts';
@@ -53,6 +53,21 @@ describe('threads', () => {
       ['Reply', false],
     ]);
     await refused(editComment(w.ctx, person(SARA), lone.comment.id, 'Back'), 'No such comment.');
+  });
+
+  test('a thread resolves from any of its comments, names who did, and a reply opens it again', async () => {
+    const { w, issue } = await setup();
+    const first = await comment(w.ctx, person(SARA), issue.id, 'First');
+    const reply = await comment(w.ctx, person(OMAR), issue.id, 'Reply', first.comment.id);
+    const thread = () => commentsOf(w.ctx, issue.id).find((c) => c.id === first.comment.id);
+    expect(resolveThread(w.ctx, person(OMAR), reply.comment.id, true).row.id).toBe(first.comment.id);
+    expect(thread()).toMatchObject({ resolved: w.ctx.now(), resolvedBy: 'Omar' });
+    resolveThread(w.ctx, person(SARA), first.comment.id, false);
+    expect(thread()).toMatchObject({ resolved: 0, resolvedBy: '' });
+    resolveThread(w.ctx, person(SARA), first.comment.id, true);
+    await comment(w.ctx, person(SARA), issue.id, 'One more thing', reply.comment.id);
+    expect(thread()?.resolved).toBe(0);
+    expect(() => resolveThread(w.ctx, person(SARA), 'nope', true)).toThrow('No such comment.');
   });
 
   test('a viewer comments; an agent comments as itself or as its companion, named so', async () => {

@@ -3,6 +3,7 @@ import { useDocketAct, useDocketBoard } from '../../api/docket';
 import type { DocketBoard, DocketBoardSummary, DocketCard } from '../../api/types';
 import { actorKey, labelChange, myAgent, orderStatuses, sharedLabels, type BulkValues } from '../../lib/docket';
 import { useFeedback } from '../../lib/feedback';
+import { plural } from '../../lib/format';
 import { FloatBar, FloatButton, WideOnly } from '../../ui/FloatBar';
 import { Icon } from '../../ui/Icon';
 import { PickList } from '../../ui/PickList';
@@ -90,13 +91,7 @@ export function BulkPicker({
           onOpenChange={opening('board').onOpenChange}
           label="Move to board"
           placeholder="Move to board…"
-          options={elsewhere.map((b) => ({
-            value: b.key,
-            label: b.name,
-            icon: <Icon name={b.kind === 'private' ? 'lock' : 'agents'} size={15} />,
-            hint: b.kind === 'private' ? 'Private' : 'Team',
-            group: b.kind === 'private' ? 'Private' : 'Team',
-          }))}
+          options={moveOptions(elsewhere)}
           selected={[]}
           onPick={(key) => {
             const to = elsewhere.find((b) => b.key === key);
@@ -141,6 +136,16 @@ export function BulkPicker({
 /** The boards issues can move to: the viewer's others they can add to. */
 export const moveTargets = (boards: DocketBoardSummary[], here: string) =>
   boards.filter((b) => b.key !== here && b.role !== 'viewer');
+
+/** Those boards as Move to board offers them: who is on each, as its header's chip says (Private, or its members). */
+export const moveOptions = (boards: DocketBoardSummary[]) =>
+  boards.map((b) => ({
+    value: b.key,
+    label: b.name,
+    icon: <Icon name={b.kind === 'private' ? 'lock' : 'agents'} size={15} />,
+    hint: b.kind === 'private' ? 'Private' : plural(b.members, 'member'),
+    group: b.kind === 'private' ? 'Private' : 'Team',
+  }));
 
 /** What moving `cards` to `to` asks first: where each status lands (by type, as Docket moves them), who newly sees
  * them, and Linear's link. `target` is the other board, read whole. */

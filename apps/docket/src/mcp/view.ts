@@ -151,7 +151,10 @@ export function threads(ctx: Ctx, who: AgentWho, issueId: string, limit: number,
   const start = Math.max(0, end - limit);
   const shown = roots.slice(start, end).map((root) => ({
     ...commentOut(root, mine),
-    ...tidy({ replies: all.filter((c) => c.parent === root.id).map((c) => commentOut(c, mine)) }),
+    ...tidy({
+      resolved: root.resolved ? { at: when(root.resolved), by: root.resolvedBy } : null,
+      replies: all.filter((c) => c.parent === root.id).map((c) => commentOut(c, mine)),
+    }),
   }));
   return { threads: shown, older: start, comments: all.filter((c) => !c.deleted).length };
 }

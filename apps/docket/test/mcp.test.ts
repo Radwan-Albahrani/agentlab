@@ -183,6 +183,7 @@ describe('which tools a chat gets', () => {
       'get_issue_history',
       'get_branch_name',
       'create_comment',
+      'resolve_thread',
     ]);
     expect(await chat.ok('get_issue', { issue: 'ENG-1' })).toMatchObject({
       identifier: 'ENG-1',
@@ -217,6 +218,7 @@ describe('which tools a chat gets', () => {
       'add_link',
       'remove_link',
       'create_comment',
+      'resolve_thread',
       'start_work',
     ]);
     setCompanions(w.ctx, 'omar', ['search_issues'], []);
@@ -705,6 +707,21 @@ describe('writes', () => {
         replies: [{ body: 'Done the first half.' }],
       },
     ]);
+  });
+
+  test('resolve_thread folds a thread for get_issue, and opens it again', async () => {
+    const { w, board, chat } = await setup();
+    await createIssue(w.ctx, person(SARA), board, { title: 'Talk' });
+    const first = await chat.ok('create_comment', { issue: 'ENG-1', body: 'Is the copy final?' });
+    const reply = await chat.ok('create_comment', { issue: 'ENG-1', body: 'Yes.', reply_to: first['comment'] });
+    expect(await chat.ok('resolve_thread', { comment: reply['comment'] })).toEqual({
+      thread: first['comment'],
+      resolved: true,
+    });
+    const threads = async () => (await chat.ok('get_issue', { issue: 'ENG-1' }))['threads'] as Message[];
+    expect((await threads())[0]).toMatchObject({ resolved: { by: 'omar' } });
+    await chat.ok('resolve_thread', { comment: first['comment'], resolved: false });
+    expect((await threads())[0]?.['resolved']).toBeUndefined();
   });
 
   test('move_to_board: only to a board it works on', async () => {
