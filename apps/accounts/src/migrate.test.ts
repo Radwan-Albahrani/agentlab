@@ -204,3 +204,25 @@ describe("the Python Docket's companion parts", () => {
     expect(migrate.grantsFromDocket(ctx, db)).toBe(0);
   });
 });
+
+describe('companion bots from before records', () => {
+  test('each gets its record once, named as its bot, with the read tools; one deleted after stays deleted', () => {
+    const ctx = testCtx();
+    put(
+      ctx.paths.liveCompanions,
+      JSON.stringify([{ name: 'leafy', display_name: 'Leafy', apps: ['slack'] }, { name: 'scout' }]),
+    );
+    companions.save(ctx, { name: 'Scout', handle: 'scout', container: 'scout' }); // has one already
+    expect(migrate.botRecords(ctx, {})).toEqual(['leafy']);
+    const leafy = companions.ofContainer(ctx, 'leafy');
+    expect([leafy?.name, leafy?.handle, leafy?.tools]).toEqual([
+      'Leafy',
+      'leafy',
+      ['search_issues', 'get_issue', 'board_info'],
+    ]);
+    companions.remove(ctx, leafy?.id ?? '');
+    const did = JSON.parse(readFileSync(join(ctx.paths.state, '.migrations.json'), 'utf8')) as Record<string, string>;
+    expect(migrate.botRecords(ctx, did)).toEqual([]);
+    expect(companions.ofContainer(ctx, 'leafy')).toBeUndefined();
+  });
+});
