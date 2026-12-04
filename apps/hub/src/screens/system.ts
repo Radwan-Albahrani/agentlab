@@ -347,6 +347,7 @@ export async function notifications(v: View): Promise<Json> {
       encrypt: s.encrypt,
       encKey: s.enc_key,
     },
+    alerts: v.ctx.viewer.admin ? s.alerts : null, // homelab alerts: admins only
     recent,
   };
 }

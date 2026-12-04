@@ -877,8 +877,12 @@ export interface Notifications {
   agents: number; // their own agents: an agent's pings go to its owner only
   watching: number;
   settings: { deviceKey: string; minMinutes: number; muted: boolean; encrypt: boolean; encKey: string };
+  /** Homelab alerts, each kind on or off; null for someone who isn't an admin. */
+  alerts: Record<AlertKind, boolean> | null;
   recent: Event[];
 }
+
+export type AlertKind = 'memory' | 'autoheal' | 'services' | 'watchdog';
 
 export type DisplayMode = 'show' | 'present' | 'hide';
 

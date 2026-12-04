@@ -1,5 +1,5 @@
 // The hub: the web app and its API on :8080 (behind the edge), the Docket service's notices on :8081 (its network
-// only), the phone-ping and web-push loops, and the workers of its own queue.
+// only), the phone-ping, homelab-alert and web-push loops, and the workers of its own queue.
 import { Failing, logger } from '@agentlab/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { LOCAL } from '@agentlab/scope';
@@ -9,6 +9,7 @@ import { loadDisplay } from './display.ts';
 import { readEnv } from './env.ts';
 import { makeHub } from './hub.ts';
 import { migrate } from './migrate.ts';
+import { Alerts, POLL as ALERTS_POLL } from './notify/alerts.ts';
 import { Pusher, POLL as PUSH_POLL } from './notify/pusher.ts';
 import { POLL as PING_POLL, Watcher } from './notify/watcher.ts';
 import { Queues, workers } from './queue.ts';
@@ -64,6 +65,15 @@ if (env.barkUrl) {
   );
   hub.watcher = watcher;
   void loop('phone pings', PING_POLL * 1000, () => watcher.round(ids(hub.cluster())));
+  const alerts = new Alerts({
+    settings: hub.phones,
+    notices: async () => (await hub.host.api.alerts({})).notices,
+    admins: () => hub.cluster().auth.admins,
+    deliver: (p) => queues.bark(p),
+  });
+  void loop('homelab alerts', ALERTS_POLL * 1000, async () => {
+    await alerts.round();
+  });
 }
 
 const pusher = new Pusher(hub.webpush, queues, (person) => {

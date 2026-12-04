@@ -344,7 +344,7 @@ export const POST: readonly Route[] = [
   route('POST', '/api/secrets/(save|create|delete|restore)', 'page.secrets', (v, m, b) =>
     actions.secret(v.hub, m[0] ?? '', { ...b, name: ownSecret(v, str(b['name'])) }),
   ),
-  route('POST', '/api/notify/(test|mute|encrypt|minutes|enckey|key|unlink)', 'page.notifications', (v, m, b) =>
+  route('POST', '/api/notify/(test|mute|encrypt|minutes|enckey|key|unlink|alert)', 'page.notifications', (v, m, b) =>
     actions.notification(v.hub, v.ctx, m[0] ?? '', b),
   ),
   route('POST', '/api/display/mode', 'display', (v, _m, b) => actions.displayMode(v.hub, v.ctx, b)),
