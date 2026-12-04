@@ -203,6 +203,14 @@ function Manage({ name, d, parts }: { name: string; d: AgentPage; parts: Record<
       tile: true,
       detail: <RestartsNote agent={name} />,
     },
+    d.mine &&
+      canSee('/jobs') && {
+        to: `/jobs?where=${encodeURIComponent(`agent:${name}`)}`,
+        title: 'Jobs',
+        icon: <Icon name="list" size={18} />,
+        tile: true,
+        detail: 'Reviews, Docket steps and restarts in the background',
+      },
     parts.containers && {
       to: `/agents/${name}#containers`,
       title: 'Containers',

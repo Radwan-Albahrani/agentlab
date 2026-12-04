@@ -6,6 +6,7 @@ export interface Confirm {
   text: string;
   action: string;
   danger?: boolean;
+  keep?: string; // the other button's word, where "Cancel" would read as the action ("Keep it")
 }
 
 /** Toasts and confirmations (ui/feedback's FeedbackProvider shows them); here so src/api's useAct can use them. */

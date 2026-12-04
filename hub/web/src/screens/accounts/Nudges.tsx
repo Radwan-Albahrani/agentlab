@@ -4,7 +4,7 @@ import { useNudges, useRestoreNudge } from '../../api/queries';
 import type { Nudge, NudgeState } from '../../api/types';
 import { clock } from '../../lib/format';
 import { colors, font, text } from '../../theme/tokens.stylex';
-import { Button } from '../../ui/Button';
+import { Button, LinkButton } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { useAct } from '../../api/useAct';
 import { useFeedback } from '../../lib/feedback';
@@ -96,21 +96,21 @@ export function Nudges({ agent }: { agent: string }) {
           : 'Nothing paused now. A chat a usage limit stops gets "continue" a minute after it resets.'
       }
       right={
-        (open.length > 1 || past.length > 0) && (
-          <>
-            <NudgeAll agent={agent} />
-            {past.length > 0 && (
-              <Button
-                label={showPast ? 'Hide past' : `Show past ${past.length}`}
-                variant="quiet"
-                small
-                onClick={() => {
-                  setShowPast((s) => !s);
-                }}
-              />
-            )}
-          </>
-        )
+        <>
+          {(open.length > 1 || past.length > 0) && <NudgeAll agent={agent} />}
+          {past.length > 0 && (
+            <Button
+              label={showPast ? 'Hide past' : `Show past ${past.length}`}
+              variant="quiet"
+              small
+              onClick={() => {
+                setShowPast((s) => !s);
+              }}
+            />
+          )}
+          {/* each restart is a job: the Jobs page pauses, cancels or runs it now with every other one */}
+          <LinkButton label="Jobs" icon="list" variant="quiet" small to={`/jobs?where=${encodeURIComponent(`agent:${agent}`)}`} />
+        </>
       }
     >
       {nudges.length > 0 && (

@@ -69,6 +69,7 @@ export function ConfirmDialog({ ask, onAnswer }: { ask: Confirm | null; onAnswer
       title={title}
       text={text || undefined}
       confirmLabel={shown?.action}
+      cancelLabel={shown?.keep}
       destructive={shown?.danger}
       confirmProps={mark}
       onAnswer={onAnswer}

@@ -194,6 +194,16 @@ export const useStorage = () => useQuery({ queryKey: ['storage'], queryFn: api.s
 /** Quick while a cleanup job waits or runs, so its state drives the page; slow otherwise. */
 export const useCleanup = () =>
   useQuery({ queryKey: ['cleanup'], queryFn: api.cleanup, refetchInterval: (q) => (q.state.data?.running ? 2000 : 30_000) });
+const running = (d: T.JobsPage | undefined) => !!d?.jobs.some((j) => j.state === 'active');
+export const useJobs = () =>
+  useQuery({ queryKey: ['jobs'], queryFn: api.jobs, refetchInterval: (q) => (running(q.state.data) ? 3000 : 15_000) });
+export const useJob = (ref: { source: string; queue: string; id: string } | null) =>
+  useQuery({
+    queryKey: ['job', ref?.source, ref?.queue, ref?.id],
+    queryFn: () => api.job(ref?.source ?? '', ref?.queue ?? '', ref?.id ?? ''),
+    enabled: ref !== null,
+    refetchInterval: (q) => (q.state.data?.job.state === 'active' ? 2000 : 15_000),
+  });
 const working = (m: T.Manage | undefined) => !!m?.jobs.some((j) => j.state === 'queued' || j.state === 'running');
 export const useManage = () =>
   useQuery({ queryKey: ['manage'], queryFn: api.manage, refetchInterval: (q) => (working(q.state.data) ? 1500 : 10_000) });

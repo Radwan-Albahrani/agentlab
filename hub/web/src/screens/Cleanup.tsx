@@ -6,7 +6,7 @@ import { Screen } from '../app/Screen';
 import { ago, clock, duration, gb, plural } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
-import { Button } from '../ui/Button';
+import { Button, LinkButton } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Disclosure } from '../ui/controls';
 import { Tiles } from '../ui/layout';
@@ -101,6 +101,7 @@ function Page({ d }: { d: Data }) {
       <PageHead
         title="Cleanup"
         sub="What agentlab made and no longer uses: finished test containers, orphaned processes, idle worktrees and caches. Never anything it didn't make."
+        right={<LinkButton label="Its jobs" icon="list" variant="quiet" small to="/jobs?where=host&kind=janitor" />}
       />
       {!d.reported && (
         <Callout tone="warn" icon="alert" title="The host isn't answering">

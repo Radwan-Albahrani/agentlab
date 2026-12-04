@@ -84,6 +84,9 @@ export const api = {
   config: (id: string) => get<T.ConfigFile>(`/api/config?${q({ id })}`),
   storage: () => get<T.Storage>('/api/storage'),
   cleanup: () => get<T.Cleanup>('/api/cleanup'),
+  jobs: () => get<T.JobsPage>('/api/jobs'),
+  job: (source: string, queue: string, id: string) =>
+    get<{ job: T.HubJob; log: string[] }>(`/api/jobs/one?${q({ source, queue, id })}`),
   manage: () => get<T.Manage>('/api/manage'),
   jobLog: (id: string) => get<{ text: string }>(`/api/manage/jobs/${id}/log`),
   secrets: () => get<T.Secrets>('/api/secrets'),

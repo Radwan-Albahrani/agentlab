@@ -31,6 +31,7 @@ const SYSTEM_ICONS: Record<string, string> = {
   config: 'sliders',
   storage: 'disk',
   cleanup: 'broom',
+  jobs: 'list',
   secrets: 'key',
   notifications: 'bell',
   activity: 'history',

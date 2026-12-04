@@ -1185,13 +1185,77 @@ export interface JobView {
   id: string;
   name: string;
   title: string;
-  state: 'waiting' | 'delayed' | 'active' | 'retrying' | 'failed' | 'completed';
+  state: JobState;
   attempt: number;
   attempts: number;
   nextTryAt: number | null;
   failedReason: string | null;
+  progress?: number | Record<string, unknown> | null;
   createdAt: number;
+  startedAt?: number | null;
   finishedAt: number | null;
+  why?: string | null; // what a delayed or paused job waits on
+  audit?: JobAudit[]; // newest last
+}
+
+export type JobState = 'waiting' | 'paused' | 'delayed' | 'active' | 'retrying' | 'failed' | 'cancelled' | 'completed';
+export type JobAction = 'cancel' | 'pause' | 'resume' | 'run-now' | 'retry' | 'dismiss';
+
+/** What was done to a job, a queue or a schedule, by whom ('agentlab' for itself). */
+export interface JobAudit {
+  at: number; // ms
+  by: string;
+  what: string;
+  why?: string;
+}
+
+export type JobSourceKind = 'host' | 'agent' | 'companion' | 'hub';
+
+/** A job on the Jobs page: where it runs and whether the viewer controls it (else its status only). */
+export interface HubJob extends JobView {
+  source: string;
+  sourceLabel: string;
+  kind: JobSourceKind;
+  agent: string;
+  owned: boolean;
+}
+
+export interface JobSource {
+  key: string;
+  label: string;
+  kind: JobSourceKind;
+  agent: string;
+  owned: boolean;
+  reachable: boolean;
+}
+
+export interface JobQueue {
+  name: string;
+  paused: boolean;
+  counts: Record<string, number>;
+  audit: JobAudit[];
+  source: string;
+  sourceLabel: string;
+}
+
+export interface JobSchedule {
+  queue: string;
+  name: string;
+  job: string;
+  pattern: string | null;
+  every: number | null;
+  tz: string | null;
+  next: number | null; // ms
+  paused: boolean;
+  source: string;
+  sourceLabel: string;
+}
+
+export interface JobsPage {
+  sources: JobSource[];
+  jobs: HubJob[];
+  queues: JobQueue[];
+  schedules: JobSchedule[];
 }
 
 export interface DocketBoard {

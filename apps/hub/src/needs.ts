@@ -412,6 +412,11 @@ export interface FailedJobs {
   companions: [string, JobView][]; // the viewer's own companions' own jobs (reviews, turns, sends): [companion, job]
 }
 
+// The job's detail on the Jobs page (web lib/jobs.ts jobKey).
+function jobLink(source: string, j: JobView): string {
+  return `/jobs?state=failed&job=${encodeURIComponent(`${source}|${j.queue}|${j.id}`)}`;
+}
+
 function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
   for (const [agent, list] of f.agents) {
     for (const j of list) {
@@ -426,6 +431,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
         [retry],
         {
           since: (j.finishedAt ?? j.createdAt) / 1000,
+          to: jobLink(`agent:${agent}`, j),
         },
       );
     }
@@ -435,7 +441,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
     retry.body = { queue: j.queue, id: j.id };
     yield item('page.manage', 'bad', 'alert', `${j.title} failed`, j.failedReason ?? 'It ran out of tries.', [retry], {
       since: (j.finishedAt ?? j.createdAt) / 1000,
-      to: '/manage',
+      to: jobLink('host', j),
     });
   }
   for (const [name, j] of f.asks) {

@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import type { Nudge } from '../../api/types';
 import { Nudges } from './Nudges';
 
@@ -50,7 +51,11 @@ function show(nudges: Nudge[]) {
   mocks.nudges = nudges;
   mocks.asked = [];
   mocks.undos = [];
-  render(<Nudges agent="admin" />);
+  render(
+    <MemoryRouter>
+      <Nudges agent="admin" />
+    </MemoryRouter>,
+  );
 }
 
 describe('Nudges', () => {

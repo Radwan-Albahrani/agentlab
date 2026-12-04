@@ -46,6 +46,23 @@ them runs (see [packages/README.md](../packages/README.md)); each app is its own
 (`agentlab-queue.service`), the hub's, Docket's, each agent's (supervisord's `queue`) and each companion's. A queue
 never crosses an isolation boundary: each one is reached only over a unix socket in its stack's own folder.
 
+Every stack serves the same job controls (contracts' `jobs`, `packages/queue` control.ts): cancel (a waiting or
+delayed job is removed, a running one aborted through its handler's signal: a review, turn, Docket step or mention
+stops its T3 chat, a host chore its process, an agentctl run its unit), pause and resume (a job, a queue, a
+schedule), run now, retry and dismiss, alone or in bulk. A cancel is recorded (`x:cancelled`, 7 days) so nothing adds
+the job again: not the Accounts resumer's scan, not a schedule. Every action is recorded on the job and its queue
+(`x:audit`, the last 50, 30 days) with who and when; that list is the only write beyond BullMQ's own. A job out of
+usage waits on one policy (`waitOutUsageLimit`: delayed until the reset, its why "the usage limit"). The hub's Jobs page
+lists every job a person may see (theirs whole; an admin others' status only, never a title, reason or log) and sends
+each control to the stack that owns the job in their name; a companion's owner does the same from any chat with plain
+words read by code (`jobs`, `cancel 2`, `cancel all reviews` then `yes`), which works when the agent is out of usage.
+
+Recovery is BullMQ's and Valkey's: every queue's Valkey keeps an append-only file synced each second
+(`--appendonly yes --appendfsync everysec`), so a crash loses at most a second of queue changes; a worker that dies
+mid-job leaves it active until stalled-job recovery hands it to the next worker (a planned stop releases its jobs at
+once). After a crash nothing is to be done by hand: start the stack and its jobs carry on. A job stuck anyway is
+cancelled or retried from the Jobs page; a queue's whole state is its `<data>/queues/<stack>/` folder.
+
 ## Access modes
 
 How people reach the cluster and prove who they are is pluggable (`[auth]` in `cluster.toml`). Everything behind
