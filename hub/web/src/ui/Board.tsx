@@ -8,8 +8,13 @@ import {
   type TransferLists,
 } from '@ui-sdk/core';
 import { createParts } from '@ui-sdk/react/primitive';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { colors, motion, radius, space } from '../theme/tokens.stylex';
+
+// a long column draws its first cards, and more as the page nears its end: a card's height until it is drawn
+const CARD = 110;
+const FIRST = 40;
+const MORE = 60;
 
 // Cards in columns, moved between and within them by dragging a card, or from the keyboard: Space picks the focused
 // card up, Up and Down place it, Left and Right change column, Space drops it and Escape puts it back. UI SDK's
@@ -106,7 +111,12 @@ const styles = stylex.create({
     outlineOffset: 2,
     transitionProperty: 'opacity',
     transitionDuration: { default: '120ms', [motion.still]: '0s' },
+    // a card out of view is not laid out or painted: a scroll down a long board draws only what comes in
+    contentVisibility: 'auto',
+    containIntrinsicSize: `auto ${CARD}px`,
   },
+  // room for the cards not drawn yet, so the column is its whole height from the start
+  rest: (height: number) => ({ height, flexShrink: 0 }),
 });
 
 /** The columns, each `column(id, cards)` drawn by the caller around `BoardColumn`; a drop reports the card, its new
@@ -156,13 +166,49 @@ export function BoardColumn({
   cards: string[];
   children: (key: string) => ReactNode;
 }) {
+  const [shown, setShown] = useState(FIRST);
+  const rest = useRef<HTMLDivElement>(null);
+  const latest = useRef(cards);
+  useEffect(() => {
+    latest.current = cards;
+  });
+  const more = cards.length - shown;
+  // the room left for the undrawn cards, nearing the view, draws the next of them
+  useEffect(() => {
+    const el = rest.current;
+    if (!el || more <= 0) return;
+    const near = new IntersectionObserver(
+      (seen) => {
+        if (seen.some((s) => s.isIntersecting)) setShown((n) => n + MORE);
+      },
+      { rootMargin: '1500px 0px' },
+    );
+    near.observe(el);
+    return () => {
+      near.disconnect();
+    };
+  }, [shown, more]);
+  // j, k or a link naming an undrawn card draws it and the ones before it
+  useEffect(() => {
+    const onReveal = (e: Event) => {
+      const at = latest.current.indexOf((e as CustomEvent<string>).detail);
+      if (at < 0) return;
+      e.preventDefault();
+      setShown((n) => Math.max(n, at + MORE));
+    };
+    window.addEventListener('reveal-row', onReveal);
+    return () => {
+      window.removeEventListener('reveal-row', onReveal);
+    };
+  }, []);
   return (
     <parts.Column value={id} aria-label={label} {...stylex.props(styles.column)}>
-      {cards.map((key) => (
+      {(more > 0 ? cards.slice(0, shown) : cards).map((key) => (
         <parts.Card key={key} value={key} data-card={key} data-flip={key} {...stylex.props(styles.card)}>
           {children(key)}
         </parts.Card>
       ))}
+      {more > 0 && <div ref={rest} aria-hidden {...stylex.props(styles.rest(more * CARD))} />}
     </parts.Column>
   );
 }
