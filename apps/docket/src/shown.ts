@@ -32,7 +32,7 @@ import {
 } from './issues.ts';
 import { mentionsOf } from './mentions.ts';
 import { displayName, emailsOf, person, syncPeople } from './people.ts';
-import { closed, runsOf, waitingOnAll, waitsOn, type RunRow } from './runs.ts';
+import { closed, runsOf, startWhy, waitingOnAll, waitsOn, type RunRow } from './runs.ts';
 
 export function countsOf(ctx: Ctx, board: BoardRow): Counts {
   const roles = new Map(statusesOf(ctx, board.id).map((s) => [s.id, s]));
@@ -118,7 +118,13 @@ export function card(
       ?.owner.toLowerCase() ?? '';
   const ask =
     issue.start?.state === 'ask'
-      ? { kind: 'start' as const, text: issue.start.why, at: issue.start.at, to: ownerEmail, mergeAt: 0 }
+      ? {
+          kind: 'start' as const,
+          text: issue.start.about ? startWhy(ctx, issue.start.about) : issue.start.why,
+          at: issue.start.at,
+          to: ownerEmail,
+          mergeAt: 0,
+        }
       : run?.ask && RUNNING.includes(run.stage)
         ? { kind: run.ask.kind, text: run.ask.text, at: run.ask.at, to: ownerEmail, mergeAt: run.mergeAt }
         : null;

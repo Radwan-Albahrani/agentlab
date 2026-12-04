@@ -10,7 +10,7 @@ import { actorName, historyOf, nameOf } from '../history.ts';
 import { identifier } from '../inbox.ts';
 import { followers, linkRows, refView, relationsOf } from '../issues.ts';
 import { person } from '../people.ts';
-import { closed, runOf, waitingOn } from '../runs.ts';
+import { closed, runOf, startWhy, waitingOn } from '../runs.ts';
 
 export const PRIORITY_NAMES = ['none', 'urgent', 'high', 'medium', 'low'] as const;
 
@@ -294,7 +294,9 @@ export function whole(ctx: Ctx, who: AgentWho, issue: IssueRow, board: BoardRow,
             step: run?.detail ?? '',
             attempt: run?.attempt,
             asks: run?.ask ? `${run.ask.kind}: ${run.ask.text}` : '',
-            pending_start: issue.start ? `${issue.start.state}: ${issue.start.why}` : '',
+            pending_start: issue.start
+              ? `${issue.start.state}: ${issue.start.about ? startWhy(ctx, issue.start.about) : issue.start.why}`
+              : '',
             started: run ? when(run.started) : '',
           })
         : null,

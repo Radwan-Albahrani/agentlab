@@ -113,7 +113,9 @@ export interface PendingStart {
   state: 'ask' | 'wip' | 'blocked';
   by: string; // the actor key that readied it
   at: number;
-  why: string;
+  why: string; // as it read when asked; an ask with `about` is told from it afresh, with names as they are now
+  // why it asks: someone else readied it (`who` did), someone else wrote its text (`who`, '' when unknown), or the board
+  about?: { reason: 'readied' | 'text' | 'board'; who: string };
 }
 
 // The title and description as a person last wrote or OK'd them: an agent runs an issue unasked only on its owner's.

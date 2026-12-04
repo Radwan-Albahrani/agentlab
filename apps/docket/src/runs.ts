@@ -296,12 +296,33 @@ export function textOf(issue: Pick<IssueRow, 'title' | 'body'>): string {
   return `${issue.title}\n${issue.body}`;
 }
 
-// Why the agent's owner must OK the issue's text before a run: someone else (a colleague, an agent, Linear) wrote it
-// or changed it since they did. '' : the text is theirs.
-export function unapproved(ctx: Ctx, issue: IssueRow, owner: string): string {
-  if (issue.approved?.by === owner && issue.approved.text === textOf(issue)) return '';
-  const writer = issue.approved?.by ? `person:${issue.approved.by}` : issue.linearId ? '' : actorKey(issue.creator);
-  return `${writer ? nameOf(ctx, writer) : 'Someone else'} wrote it: it runs on this text, as it is now.`;
+// The same text once Linear's markdown rewrites are undone: its bullets (- * +), line ends, trailing spaces, escapes
+// and blank-line runs. Only the words count as a change.
+export function sameWords(a: string, b: string): boolean {
+  const plain = (t: string) =>
+    t
+      .replace(/\r\n?/g, '\n')
+      .replace(/\\([\\`*_{}[\]()#+\-.!>|~])/g, '$1')
+      .replace(/^(\s*)[-*+](\s)/gm, '$1-$2')
+      .replace(/[ \t]+$/gm, '')
+      .replace(/\n{2,}/g, '\n\n')
+      .trim();
+  return plain(a) === plain(b);
+}
+
+// The agent's owner OKs the issue's text before a run when someone else (a colleague, an agent, Linear) wrote it or
+// changed it since they did: who, as an ask's `about` ('' who: unknown); undefined when the text is the owner's.
+function unapprovedBy(issue: IssueRow, owner: string): PendingStart['about'] {
+  if (issue.approved?.by === owner && sameWords(issue.approved.text, textOf(issue))) return undefined;
+  const who = issue.approved?.by ? `person:${issue.approved.by}` : issue.linearId ? '' : actorKey(issue.creator);
+  return { reason: 'text', who };
+}
+
+// An ask's reason in words, with each name as it is now.
+export function startWhy(ctx: Ctx, about: NonNullable<PendingStart['about']>): string {
+  if (about.reason === 'readied') return `${nameOf(ctx, about.who)} readied it.`;
+  if (about.reason === 'board') return 'The board starts runs on your Start.';
+  return `${about.who ? nameOf(ctx, about.who) : 'Someone else'} wrote it: it runs on this text, as it is now.`;
 }
 
 function approve(ctx: Ctx, issue: IssueRow, owner: string): void {
@@ -312,8 +333,16 @@ function approve(ctx: Ctx, issue: IssueRow, owner: string): void {
     .run();
 }
 
-async function askStart(ctx: Ctx, issue: IssueRow, board: BoardRow, owner: string, by: string, why: string) {
-  setStart(ctx, issue, { state: 'ask', by, at: ctx.now(), why });
+async function askStart(
+  ctx: Ctx,
+  issue: IssueRow,
+  board: BoardRow,
+  owner: string,
+  by: string,
+  about: NonNullable<PendingStart['about']>,
+) {
+  const why = startWhy(ctx, about);
+  setStart(ctx, issue, { state: 'ask', by, at: ctx.now(), why, about });
   log(ctx, issue.id, 'asked', 'pipeline', '', '', `start: ${why}`);
   await addNotice(ctx, { person: owner, board, issue, kind: 'ask', by: 'pipeline' });
 }
@@ -332,12 +361,12 @@ export async function readied(ctx: Ctx, issue: IssueRow, board: BoardRow, by: Wh
     log(ctx, issue.id, 'waiting', 'pipeline', '', blockers.join(', '), 'blocked by open issues');
     return;
   }
-  let why = '';
-  if (!byOwner) why = `${nameOf(ctx, whoKey(by))} readied it.`;
-  else why = unapproved(ctx, issue, owner);
-  if (!why && board.pipeline.start === 'ask') why = 'The board starts runs on your Start.';
-  if (why) {
-    await askStart(ctx, issue, board, owner, whoKey(by), why);
+  let about: PendingStart['about'];
+  if (!byOwner) about = { reason: 'readied', who: whoKey(by) };
+  else about = unapprovedBy(issue, owner);
+  if (!about && board.pipeline.start === 'ask') about = { reason: 'board', who: '' };
+  if (about) {
+    await askStart(ctx, issue, board, owner, whoKey(by), about);
     return;
   }
   if (activeRuns(ctx, agent, board.id).length >= board.pipeline.wip) {
@@ -436,9 +465,9 @@ export async function nextWaiting(ctx: Ctx, agent: string, board: BoardRow): Pro
       continue;
     }
     // its text changed while it waited (someone else's edit): its owner OKs it first
-    const why = unapproved(ctx, next, owner);
-    if (why) {
-      await askStart(ctx, next, board, owner, next.start?.by ?? 'pipeline', why);
+    const about = unapprovedBy(next, owner);
+    if (about) {
+      await askStart(ctx, next, board, owner, next.start?.by ?? 'pipeline', about);
       continue;
     }
     await startRun(ctx, next, board, next.start?.by ?? 'pipeline');

@@ -9,7 +9,8 @@ import { historyOf } from '../src/history.ts';
 import { setCompanions } from '../src/companions.ts';
 import { inbox, needs } from '../src/inbox.ts';
 import { addLink, archiveIssue, createIssue, editIssue, get, moveIssue } from '../src/issues.ts';
-import { decide, mergeOkRan, report, runOf, start, stop, undo } from '../src/runs.ts';
+import { decide, mergeOkRan, report, runOf, sameWords, start, stop, undo } from '../src/runs.ts';
+import { setHandle } from '../src/people.ts';
 import { card } from '../src/shown.ts';
 import { retrying, unreached } from '../src/unreached.ts';
 import { OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
@@ -400,6 +401,26 @@ describe('whose words a run works on', () => {
     await moveIssue(w.ctx, person(OMAR), mine.id, role('backlog'));
     await moveIssue(w.ctx, person(OMAR), mine.id, role('ready'));
     expect(runOf(w.ctx, get(w.ctx, mine.id))?.stage).toBe('queued');
+  });
+
+  test('Linear rewriting the owner’s markdown (bullets, escapes, line ends) is no one else’s words', () => {
+    const mine = 'Title\nSteps:\n   - one\n   - two_three\n\n\n4. done';
+    expect(sameWords(mine, 'Title\r\nSteps:\n   * one\n   * two\\_three\n\n4. done  ')).toBe(true);
+    expect(sameWords(mine, 'Title\nSteps:\n   - one\n   - two_four\n\n4. done')).toBe(false);
+  });
+
+  test('the ask names whoever wrote it as they are called now, after a handle is set', async () => {
+    const { w, board, role } = await setup();
+    const a = await createIssue(w.ctx, person(SARA), board, { title: 'Sara’s', body: 'Do X', assignee: OMARS });
+    await moveIssue(w.ctx, person(OMAR), a.id, role('ready'));
+    setHandle(w.ctx, SARA, 'sara-b'); // no name chosen: she goes by her handle, not the name from her email
+    expect(card(w.ctx, get(w.ctx, a.id), board, OMAR).ask?.text).toBe(
+      'sara-b wrote it: it runs on this text, as it is now.',
+    );
+    setHandle(w.ctx, SARA, 'sara-b', 'Sara B.');
+    expect(card(w.ctx, get(w.ctx, a.id), board, OMAR).ask?.text).toBe(
+      'Sara B. wrote it: it runs on this text, as it is now.',
+    );
   });
 
   test('one waiting for a free slot whose text a colleague changed asks instead of starting', async () => {
