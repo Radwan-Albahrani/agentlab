@@ -68,6 +68,7 @@ export function clusterOf(
     limits: { total_memory: '', host_reserve: '', throttle: { agent_gb: 0, pool_gb: 0, io_psi_max: 0 } },
     android: { enabled: false, system_image: '' },
     backups: { enabled: false, keep_days: 7, time: '03:00' },
+    alerts: { watchdog_log: '' },
     companions: [],
     companion_policy: { self_service: true, max_per_agent: 3 },
     updates: {

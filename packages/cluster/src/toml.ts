@@ -181,6 +181,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   limits: { total_memory: '96g', host_reserve: 'auto', throttle_io_psi_max: 25 },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
   backups: { enabled: true, keep_days: 14, time: '03:30' },
+  alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
   cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
   coolify: { url: 'http://127.0.0.1:8000', token_file: '', project: 'agentlab' },
   images: { registry: '', tag: 'latest' },
@@ -216,6 +217,7 @@ const SECTIONS = new Set([
   'limits',
   'android',
   'backups',
+  'alerts',
   'cloudflare',
   'coolify',
   'images',
@@ -691,6 +693,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const limits = section(raw['limits'] ?? {}, 'limits', problems);
   const android = section(raw['android'] ?? {}, 'android', problems);
   const backups = section(raw['backups'] ?? {}, 'backups', problems);
+  const alerts = section(raw['alerts'] ?? {}, 'alerts', problems);
+  const watchdogLog = str(alerts['watchdog_log']);
+  if (watchdogLog && !watchdogLog.startsWith('/')) problems.push('[alerts] watchdog_log must be an absolute path');
   const cloudflare = section(raw['cloudflare'] ?? {}, 'cloudflare', problems);
   if (!['auto', 'http2', 'quic'].includes(str(cloudflare['protocol']))) {
     problems.push('[cloudflare] protocol must be "http2", "quic" or "auto"');
@@ -1001,6 +1006,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       keep_days: backups['keep_days'] as number,
       time: str(backups['time']),
     },
+    alerts: { watchdog_log: watchdogLog },
     companions,
     seed: seeds.map((x) => x.name),
     companion_policy: { self_service: policy['self_service'] as boolean, max_per_agent: cap as number },

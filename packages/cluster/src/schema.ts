@@ -85,6 +85,8 @@ export const ClusterJson = z.object({
   }),
   android: z.object({ enabled: z.boolean(), system_image: z.string() }),
   backups: z.object({ enabled: z.boolean(), keep_days: z.number().int(), time: z.string() }),
+  // the out-of-band watchdog's log (a Windows host's freeze watchdog), whose firings the watcher reports; '' none
+  alerts: z.object({ watchdog_log: z.string() }).default({ watchdog_log: '' }),
   companions: z.array(Companion),
   companion_policy: z.object({ self_service: z.boolean(), max_per_agent: z.number().int() }),
   updates: z.object({

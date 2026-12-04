@@ -20,6 +20,14 @@ export const SCAN_EVERY_S = 3 * 3600; // per-folder breakdown of what each agent
 export const SCAN_MIN_BYTES = 200_000_000; // smaller folders are left out of the breakdown
 export const SCAN_DEPTH = 4; // deep enough to name what fills a folder (home/.local/share/docker)
 
+// Alerts to admins' phones (watch/alerts.ts): how often it looks, and when memory counts as under pressure.
+export const ALERTS_EVERY_MS = 15_000;
+export const MEMORY_SOME_AVG10 = 20; // % of the last 10 s some task stalled on memory (PSI)
+export const MEMORY_FULL_AVG10 = 5; // % of the last 10 s every task stalled on memory
+export const MEMORY_AVAILABLE_MIN = 10; // % of RAM available; earlyoom acts at 6
+export const ALERT_BACKLOG_S = 30 * 60; // older restarts and watchdog firings than this, found on a first look, stay quiet
+export const NOTICES_KEPT = 50;
+
 export const CHECK_EVERY_MS = 30_000;
 export const REQUEST_POLL_MS = 1000;
 export const EVENTS_KEPT = 1000;

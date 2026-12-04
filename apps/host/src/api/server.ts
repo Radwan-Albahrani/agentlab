@@ -14,6 +14,7 @@ import { cleanupLog } from '../janitor/janitor.ts';
 import { listSchedules, previewCleanup, runNow } from '../jobs/schedules.ts';
 import { logTail } from '../jobs/units.ts';
 import { JOB_LOG_TAIL, LOG_TAIL_LINES } from '../settings.ts';
+import { notices as alertNotices } from '../watch/alerts.ts';
 import { startScan } from '../watch/storage.ts';
 
 const EMPTY_USAGE: Usage = { at: 0, disks: {}, people: {}, units: {}, pool: null, converts: {}, images: [] };
@@ -91,6 +92,10 @@ export function app(host: Host, queues: Queues): FastifyInstance {
       .map((k) => k.trim())
       .filter(Boolean);
     return { events: host.store.events(kinds, input.limit ?? 200) };
+  });
+  serve(server, calls.alerts, async () => {
+    await Promise.resolve();
+    return { notices: alertNotices(host) };
   });
   serve(server, calls.restart, async (input) => {
     if (!knownContainer(host, input.container, false)) throw refuse(404, 'unknown container');

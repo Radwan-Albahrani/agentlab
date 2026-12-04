@@ -1,11 +1,12 @@
-// The watcher's sensing loops: every 30 s storage, secrets and containers (each fix it finds becomes a job); every second
-// the agents' request folders. They produce jobs; they aren't jobs themselves.
+// The watcher's sensing loops: every 30 s storage, secrets and containers (each fix it finds becomes a job); every 15 s
+// the alerts; every second the agents' request folders. They produce jobs and notices; they aren't jobs themselves.
 import { readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Request } from '@agentlab/requests';
 import type { Queue } from 'bullmq';
 import type { Host } from '../context.ts';
-import { CHECK_EVERY_MS, REQUEST_POLL_MS } from '../settings.ts';
+import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from '../settings.ts';
+import * as alerts from './alerts.ts';
 import { intake } from './agent-requests.ts';
 import { networkFixes, snapshot } from './inventory.ts';
 import * as secrets from './secrets.ts';
@@ -84,5 +85,14 @@ export async function watch(
       stop,
     ),
     every(REQUEST_POLL_MS, () => guarded(host, 'agent requests', () => intake(host, queueRequest)), stop),
+    // its own pace: under memory pressure the container checks above slow down, and this must not
+    every(
+      ALERTS_EVERY_MS,
+      () =>
+        guarded(host, 'alerts', async () => {
+          await alerts.check(host);
+        }),
+      stop,
+    ),
   ]);
 }

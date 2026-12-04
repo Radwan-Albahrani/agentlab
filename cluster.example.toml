@@ -109,6 +109,9 @@ enabled = true                     # nightly backups of chats and companion data
 keep_days = 14
 time = "03:30"
 
+[alerts]
+watchdog_log = ""                  # a freeze watchdog's log whose firings admins get pushed (Windows: its watchdog.log)
+
 [updates]
 agentlab = "off"                   # "daily": `agentctl update` every night (git pull, images, apply)
 time = "04:30"
