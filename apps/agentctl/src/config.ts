@@ -33,7 +33,7 @@ export const DEFAULT_PATH = process.env['AGENTLAB_CONFIG'] ?? '/etc/agentlab/clu
 export const COMPANION_APPS = CHAT_APPS; // the container gets its list as COMPANION_APPS
 export const DEFAULT_DATA = '/srv/agentlab';
 
-export function load(path: string = DEFAULT_PATH): Cluster {
+export function load(path: string = DEFAULT_PATH, rewrite = true): Cluster {
   let text: string;
   try {
     text = readFileSync(path, 'utf8');
@@ -44,7 +44,7 @@ export function load(path: string = DEFAULT_PATH): Cluster {
     throw error;
   }
   const migrated = migrateToml(text);
-  if (migrated !== text) {
+  if (migrated !== text && rewrite) {
     // an unattended update must not stop on a key a newer agentlab renamed: rewrite it, keep the old
     writeFileSync(`${path}.before-migrate`, text);
     writeFileSync(path, migrated);

@@ -7,12 +7,14 @@ import type { AgentCfg, Cluster } from './config.ts';
 import type * as convert from './convert.ts';
 import type { StackKind } from './coolify.ts';
 import * as deploy from './deploy.ts';
+import * as deps from './deps.ts';
 import * as health from './health.ts';
 import * as images from './images.ts';
 import * as install from './install.ts';
 import * as lock from './lock.ts';
 import * as pins from './pins.ts';
 import { machine, moveTo, stateOf } from './machine.ts';
+import * as overlay from './overlay.ts';
 import * as privileges from './privileges.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
@@ -229,6 +231,25 @@ export async function waitForAgents(
     deferred: [...step].filter(([, s]) => s === 'deferred').map(([id]) => id),
     resumed,
   };
+}
+
+// What the next release would take from the accepted dependency upgrades, onto the checkout's HEAD as it is (no
+// fetch): read only, for `agentctl update --dry-run`.
+export function preview(cfg: Cluster): { deps: string[] } {
+  const dir = join(deps.dir(cfg), 'overlay');
+  const got = overlay.read(dir);
+  const show = (rel: string): string | undefined => {
+    const p = Bun.spawnSync(['git', '-C', CHECKOUT, 'show', `HEAD:${rel}`], { stdout: 'pipe', stderr: 'ignore' });
+    return p.success ? p.stdout.toString() : undefined;
+  };
+  let lines: string[];
+  if (!got) lines = ['deps: no accepted upgrades'];
+  else if (got.baseLock !== overlay.lockHash(show('bun.lock') ?? '')) lines = [overlay.STALE];
+  else lines = overlay.changes(got, show, dir);
+  if (!lines.length) lines = ['deps: the accepted upgrades change nothing'];
+  say(`  dry run: the release for ${head()} would take (nothing pulled, built or deployed)`);
+  for (const l of lines) say(`  ${l}`);
+  return { deps: lines };
 }
 
 // Run this same command again on the code just pulled: the launcher builds its release first.

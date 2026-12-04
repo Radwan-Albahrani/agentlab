@@ -271,6 +271,7 @@ export const CLI: Command = {
           kind: 'flag',
           help: "don't wait for busy agents: restart them now and resume their chats",
         },
+        { ...dryRun, help: 'print the accepted dependency upgrades the next release would take, change nothing' },
       ],
     },
     'host-agent': {
@@ -474,6 +475,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
     return { ...(await setup.setup(path, flags)) };
   }
   if (cmd === 'config' && action === 'edit') return { ...init.edit(path) };
+  if (cmd === 'update' && dry) return update.preview(config.load(path, false));
   if (cmd === 'update' && !args.flag('pulled')) {
     try {
       config.load(path);

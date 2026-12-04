@@ -128,6 +128,13 @@ fi
 commit=$(git -C "$CHECKOUT" rev-parse HEAD 2>/dev/null) || die "$CHECKOUT is not a git checkout"
 name="$commit-$overlay_sum"
 
+# A dry run builds nothing: it runs the current release when there is one.
+dry=no
+for arg in "$@"; do [ "$arg" = --dry-run ] && dry=yes; done
+if [ "$dry" = yes ] && [ -f "$RELEASES/current/.built" ] && [ -x "$BUN_ROOT/current/bun" ]; then
+  exec "$BUN_ROOT/current/bun" "$RELEASES/current/apps/agentctl/src/main.ts" "$@"
+fi
+
 # Build the release for HEAD (and the overlay) when current is another one: someone pulled, or upgrades were accepted.
 if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -x "$BUN_ROOT/current/bun" ]; then
   need_root "agentctl's release for ${commit%"${commit#????????????}"} is not built yet" "$@"
@@ -138,13 +145,14 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
     rm -rf "$RELEASES/$name.tmp"
     mkdir -p "$RELEASES/$name.tmp"
     git -C "$CHECKOUT" archive HEAD | tar -x -C "$RELEASES/$name.tmp"
-    if [ "$overlay_sum" != none ]; then
-      (cd "$OVERLAY" && find . -type f ! -name overlay.json -print) | while read -r rel; do
-        mkdir -p "$(dirname "$RELEASES/$name.tmp/$rel")"
-        cp -f "$OVERLAY/$rel" "$RELEASES/$name.tmp/$rel"
-      done
-    fi
     floor=$(version_of "$CHECKOUT")
+    if [ "$overlay_sum" != none ]; then
+      [ -x "$BUN_ROOT/$floor/bun" ] || install_bun "$floor"
+      "$BUN_ROOT/$floor/bun" "$RELEASES/$name.tmp/apps/agentctl/src/overlay.ts" "$RELEASES/$name.tmp" "$OVERLAY" ||
+        die "the accepted dependency upgrades could not be applied to $RELEASES/$name.tmp"
+    elif [ -f "$OVERLAY/overlay.json" ]; then
+      say "deps: the accepted upgrades were made against another bun.lock (main moved on): skipped, the next deps run makes them again"
+    fi
     wanted=$(version_of "$RELEASES/$name.tmp")
     at_least "$wanted" "$floor" || wanted=$floor
     use_bun "$wanted"
