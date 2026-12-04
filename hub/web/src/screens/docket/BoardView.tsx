@@ -4,7 +4,7 @@ import type { DocketBoard, DocketCard, DocketStatus } from '../../api/types';
 import { beforeIn, columnCards, movedIn, ROLE_MEANS, sec } from '../../lib/docket';
 import { plural } from '../../lib/format';
 import { colors, radius, space, text } from '../../theme/tokens.stylex';
-import { Board, BoardColumn, laidOnce, useLaidOnce } from '../../ui/Board';
+import { Board, BoardColumn, laidOnce, laidWhenIdle, useLaidOnce, useLaidWhenIdle } from '../../ui/Board';
 import { Button, Pressable } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
 import { captureFlip, useFlip } from '../../ui/motion';
@@ -218,6 +218,7 @@ export function DeskBoard(p: BoardProps) {
   // a column shown or hidden: the others slide over, the new one pops in
   const flipRoot = useRef<HTMLDivElement>(null);
   useFlip(flipRoot, p.cards, asked);
+  useLaidWhenIdle(flipRoot);
   const toggleAsked = (id: string) => {
     captureFlip();
     toggleFolded(id);
@@ -282,8 +283,8 @@ export function DeskBoard(p: BoardProps) {
               const card = byId.get(key);
               return (
                 card && (
-                  <li key={key} data-card={key} data-flip={key}>
-                    {<MenuCard card={card} {...p} />}
+                  <li key={key} data-card={key} data-flip={key} {...stylex.props(laidWhenIdle)}>
+                    <MenuCard card={card} {...p} laid />
                   </li>
                 )
               );
@@ -310,7 +311,7 @@ export function DeskBoard(p: BoardProps) {
               <BoardColumn id={s.id} label={s.name} cards={keys}>
                 {(key) => {
                   const card = byId.get(key);
-                  return card && <MenuCard card={card} {...p} />;
+                  return card && <MenuCard card={card} {...p} laid />;
                 }}
               </BoardColumn>,
             );

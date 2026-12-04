@@ -609,7 +609,7 @@ export function CardFace({
   card: DocketCard;
   handle?: ReactNode;
   display?: Display;
-  laid?: boolean; // its wrapper skips it out of view once laid out (useLaidOnce), so it must not skip itself first
+  laid?: boolean; // its wrapper skips it out of view (useLaidOnce, useLaidWhenIdle), so it must not skip itself first
 } & CardHandlers &
   Picking) {
   const running = isRunning(card) && card.waitsOn === '';
