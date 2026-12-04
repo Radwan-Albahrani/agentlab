@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
-import { HALT_TRIES, type WorkspaceRepo } from '@agentlab/docket';
+import { HALT_CHECK_MS, HALT_TRIES, type WorkspaceRepo } from '@agentlab/docket';
 import { handovers, openRuns } from '../db/index.ts';
 import { testCtx, until, type TestCtx } from '../testing.ts';
 import type { Chats } from './chats.ts';
@@ -38,6 +38,7 @@ class World implements Chats {
   };
   mergeOk = true;
   stopRefused = ''; // T3 refuses a stop, saying this
+  stopIgnored = false; // T3 takes a stop, but the chat's run goes on
   bot = false;
   paused: number | undefined;
   repos: WorkspaceRepo[] = [{ folder: 'app', github: 'acme/app' }]; // the workspace's
@@ -104,10 +105,17 @@ class World implements Chats {
     return Promise.resolve(this.live.has(thread));
   }
 
+  // T3's database: a live chat's run is going; a stopped one's was interrupted, an ended one's completed
+  runs(thread: string) {
+    const live = this.live.has(thread);
+    const last = live ? 'running' : this.stopped.includes(thread) ? 'interrupted' : 'completed';
+    return Promise.resolve({ going: live ? [{ thread, status: 'running' }] : [], last });
+  }
+
   stop(thread: string) {
     if (this.stopRefused) return Promise.reject(new Error(this.stopRefused));
     this.stopped.push(thread);
-    this.live.delete(thread);
+    if (!this.stopIgnored) this.live.delete(thread);
     return Promise.resolve();
   }
 
@@ -297,9 +305,11 @@ describe('the card pipeline', () => {
     w.live.add('t1'); // the owner talks in the chat meanwhile
     await pipeline.decide(w.deps, { runId: 'run1', ask: 'plan', yes: false, by: 'owner' });
     expect(w.stage()).toBe('stopped');
-    expect(w.reports.at(-1)?.report).toMatchObject({ detail: 'plan declined', halt: { state: 'halting' } });
-    await w.next(); // stop: its chats halt
+    expect(w.reports.at(-1)?.report).toMatchObject({ detail: 'plan declined', halt: { state: 'requesting' } });
+    await w.next(); // stop: T3 takes it
     expect(w.stopped).toEqual(['t1']);
+    expect(w.reports.at(-1)?.report).toMatchObject({ detail: 'plan declined', halt: { state: 'confirming' } });
+    await w.next(); // T3 read again: settled
     expect(w.reports.at(-1)?.report).toMatchObject({ detail: 'plan declined', halt: { state: 'halted' } });
     expect(pipeline.decide(w.deps, { runId: 'run1', ask: 'plan', yes: true, by: 'owner' })).rejects.toThrow(
       'Nothing waits on that answer here.',
@@ -467,12 +477,18 @@ describe('the card pipeline', () => {
     await pipeline.stopRun(w.deps, 'run1', 'owner');
     await step; // the waiting step sees the run moved on and ends
     expect(w.stage()).toBe('stopped');
-    await w.next(); // stop: its chats halt
+    await w.next(); // stop: T3 takes it
     expect(w.stopped).toEqual(['t1']);
+    expect(w.reports.at(-1)?.report.halt).toEqual({ state: 'confirming', why: 'T3 took the stop for the chat' });
+    expect(w.queue.at(-1)?.delayMs).toBe(HALT_CHECK_MS[0]);
+    await w.next(); // T3 read again: the chat's run settled
     expect(w.reports.at(-1)).toEqual({
       runId: 'run1',
       stage: 'stopped',
-      report: { detail: 'stopped by owner', halt: { state: 'halted', why: '' } },
+      report: {
+        detail: 'stopped by owner',
+        halt: { state: 'halted', why: "T3 shows the chat's run settled (status interrupted)" },
+      },
     });
     const reports = w.reports.length;
     await pipeline.stopRun(w.deps, 'run1', 'owner'); // a stopped run stays as it is
@@ -504,19 +520,70 @@ describe('the card pipeline', () => {
     await step;
     expect(w.stage()).toBe('stopped');
     const halt = () => [w.reports.at(-1)?.report.detail, w.reports.at(-1)?.report.halt];
-    expect(halt()).toEqual(['stopped by owner', { state: 'halting', why: '' }]);
+    expect(halt()).toEqual(['stopped by owner', { state: 'requesting', why: '' }]);
+    const refused = { state: 'requesting' as const, why: 'the chat: runtime_mode_escalation_denied' };
     const delays: number[] = [];
     for (let n = 1; n < HALT_TRIES; n++) {
       await w.next();
-      expect(halt()).toEqual(['stopped by owner', { state: 'halting', why: 'runtime_mode_escalation_denied' }]);
+      expect(halt()).toEqual(['stopped by owner', refused]);
       delays.push(w.queue.at(-1)?.delayMs ?? 0);
     }
     expect(delays).toEqual([pipeline.HALT_RETRY_MS, pipeline.HALT_RETRY_MS * 2]);
     await w.next();
     expect(w.stage()).toBe('stopped');
-    expect(halt()).toEqual(['stopped by owner', { state: 'stuck', why: 'runtime_mode_escalation_denied' }]);
+    expect(halt()).toEqual(['stopped by owner', { ...refused, state: 'stuck' }]);
     expect([w.queue.length, w.live.has('t1')]).toEqual([0, true]);
     await pipeline.stopRun(w.deps, 'run1', 'owner'); // a stuck run stays as it is
+    expect(w.queue).toHaveLength(0);
+  });
+
+  test('a stop T3 takes but whose chat goes on is never halted: read again, stopped again, then stuck', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.stopIgnored = true;
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+    const states: string[] = [];
+    const delays: number[] = [];
+    while (w.queue.length) {
+      await w.next();
+      states.push(w.reports.at(-1)?.report.halt?.state ?? '');
+      delays.push(w.queue.at(0)?.delayMs ?? -1);
+    }
+    const reads = HALT_CHECK_MS.map(() => 'confirming').slice(1); // the last read sends it back to requesting
+    const round = ['confirming', ...reads, 'requesting'];
+    expect(states).toEqual([...round, ...round, 'confirming', ...reads, 'stuck']);
+    const waits = [...HALT_CHECK_MS, 0];
+    expect(delays).toEqual([...waits, ...waits, ...HALT_CHECK_MS, -1]);
+    expect(w.stopped).toEqual(Array.from({ length: HALT_TRIES }, () => 't1'));
+    expect(w.reports.at(-1)?.report.halt).toEqual({
+      state: 'stuck',
+      why: 'T3 still shows running: the chat (status running)',
+    });
+  });
+
+  test('a stopped run whose chat had already ended halts on the read alone, sending no stop', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.end('t1');
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+    await w.next();
+    expect(w.stopped).toEqual([]);
+    expect(w.reports.at(-1)?.report.halt).toEqual({
+      state: 'halted',
+      why: "T3 shows the chat's run settled (status completed)",
+    });
     expect(w.queue).toHaveLength(0);
   });
 
@@ -535,12 +602,14 @@ describe('the card pipeline', () => {
     await w.next();
     expect(w.reports.at(-1)?.report).toEqual({
       detail: 'plan failed: it broke',
-      halt: { state: 'halting', why: 'T3 closed the connection (1006)' },
+      halt: { state: 'requesting', why: 'the chat: T3 closed the connection (1006)' },
     });
     w.stopRefused = '';
     await w.next();
     expect(w.stopped).toEqual(['t1']);
-    expect(w.reports.at(-1)?.report.halt).toEqual({ state: 'halted', why: '' });
+    expect(w.reports.at(-1)?.report.halt?.state).toBe('confirming');
+    await w.next();
+    expect(w.reports.at(-1)?.report.halt?.state).toBe('halted');
     expect(w.queue).toHaveLength(0);
   });
 

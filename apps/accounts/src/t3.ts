@@ -5,8 +5,8 @@ import { accessSync, constants } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { newestOwnerChat, Run, SETTLED, readT3 } from '@agentlab/t3db';
-import { and, eq, notInArray } from 'drizzle-orm';
+import { newestOwnerChat, parentOf, Run, SETTLED, Thread, readT3 } from '@agentlab/t3db';
+import { and, desc, eq, inArray, notInArray } from 'drizzle-orm';
 import type { Ctx } from './ctx.ts';
 import { isRecord, readJsonLoose, readText, str } from './files.ts';
 
@@ -134,6 +134,37 @@ export function chatRunning(ctx: Ctx, threadId: string): boolean {
         .all(),
     ).length > 0
   );
+}
+
+export interface ChatRuns {
+  going: { thread: string; status: string }[]; // its runs, and those of chats it started, with no finished status
+  last: string; // the status of its own newest run ('' : none)
+}
+
+// What T3's database shows of the chat's runs and of the chats it started (which T3's stop stops with it).
+export function chatRuns(ctx: Ctx, threadId: string): ChatRuns {
+  return readT3(ctx.paths.t3Db, (db) => {
+    const kids = db
+      .select({ id: Thread.threadId })
+      .from(Thread)
+      .where(eq(parentOf(Thread.payload), threadId))
+      .all()
+      .map((t) => t.id);
+    const going = db
+      .select({ thread: Run.threadId, status: Run.status })
+      .from(Run)
+      .where(and(inArray(Run.threadId, [threadId, ...kids]), notInArray(Run.status, SETTLED)))
+      .all()
+      .map((r) => ({ thread: r.thread, status: r.status ?? '' }));
+    const last = db
+      .select({ status: Run.status })
+      .from(Run)
+      .where(eq(Run.threadId, threadId))
+      .orderBy(desc(Run.requestedAt))
+      .limit(1)
+      .get();
+    return { going, last: last?.status ?? '' };
+  });
 }
 
 // T3's environment id and the owner's newest chat, for links into the T3 app ('' each until there is one).

@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { writeThreads } from './db/t3-fixture.ts';
-import { appIds, dispatchCommand, interrupt, t3Socket } from './t3.ts';
+import { writeRuns, writeThreads } from './db/t3-fixture.ts';
+import { appIds, chatRuns, dispatchCommand, interrupt, t3Socket } from './t3.ts';
 import { fakeT3Mcp, t3Sessions, testCtx } from './testing.ts';
 
 describe("the T3 app's ids", () => {
@@ -17,6 +17,35 @@ describe("the T3 app's ids", () => {
       { id: 'gone', updated: '2026-12-03T10:00:00.000Z', deleted: '2026-12-03', createdBy: 'user' },
     ]);
     expect(appIds(ctx)).toEqual({ environment: 'env-1', newest: 'mine' });
+  });
+});
+
+describe("a chat's runs as T3's database shows them", () => {
+  test("its runs and its workers' still going, with their status, and its own newest run's status", () => {
+    const ctx = testCtx();
+    mkdirSync(dirname(ctx.paths.t3Db), { recursive: true });
+    writeThreads(ctx.paths.t3Db, [
+      { id: 'lead', updated: '2026-12-01T10:00:00.000Z', deleted: null, createdBy: 'user' },
+      { id: 'other', updated: '2026-12-01T10:00:00.000Z', deleted: null, createdBy: 'user' },
+    ]);
+    const at = '2026-12-01T11:00:00.000Z';
+    const runs = (status: string) => [
+      { id: 'r1', thread: 'lead', status: 'completed', requested: '2026-12-01T10:00:00.000Z', completed: at },
+      { id: 'r2', thread: 'lead', status, requested: at, completed: null },
+      { id: 'r3', thread: 'kid', status, requested: at, completed: null },
+      { id: 'r4', thread: 'other', status: 'running', requested: at, completed: null },
+    ];
+    writeRuns(ctx.paths.t3Db, runs('running'), [['kid', 'lead']]);
+    expect(chatRuns(ctx, 'lead')).toEqual({
+      going: [
+        { thread: 'lead', status: 'running' },
+        { thread: 'kid', status: 'running' },
+      ],
+      last: 'running',
+    });
+    writeRuns(ctx.paths.t3Db, runs('interrupted'));
+    expect(chatRuns(ctx, 'lead')).toEqual({ going: [], last: 'interrupted' });
+    expect(chatRuns(ctx, 'none')).toEqual({ going: [], last: '' });
   });
 });
 

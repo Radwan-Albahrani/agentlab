@@ -493,8 +493,9 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
     .run();
   const by = `agent:${agent}`;
   if (input.stage !== run.stage) log(ctx, issue.id, 'stage', by, run.stage, input.stage, input.detail);
-  // detail: T3's raw reason, which the hub words plainly
-  if (halt?.state === 'stuck' && run.halt?.state !== 'stuck') log(ctx, issue.id, 'unstopped', by, '', '', halt.why);
+  // detail: what the agent saw in T3 (its refusal raw, which the hub words plainly)
+  if (halt && halt.state !== run.halt?.state)
+    log(ctx, issue.id, 'halt', by, run.halt?.state ?? '', halt.state, halt.why);
   if (issue.run === run.id) follow(ctx, issue, board, input.stage, by);
   if (input.stage === 'merged') await released(ctx, issue.id);
   const owner = ownerOf(ctx, agent);
@@ -522,13 +523,15 @@ export async function start(ctx: Ctx, who: PersonWho, issue: IssueRow, board: Bo
   return 'Started: it plans first.';
 }
 
-// Stops the run here at once (the card shows it) and tells the agent (a job, retried while its link is down).
+// Stops the run here at once and tells the agent (a job, retried while its link is down); its chats show requesting
+// until the agent reports what T3 did with the stop.
 export async function stopRun(ctx: Ctx, issue: IssueRow, by: string, why: string): Promise<boolean> {
   const run = runOf(ctx, issue);
   if (!isRunning(run) || !canMove(run.stage, 'stopped')) return false;
+  const halt: RunHalt = { state: 'requesting', why: '', at: ctx.now() };
   ctx.db
     .update(runs)
-    .set({ stage: 'stopped', ask: null, mergeAt: 0, updated: ctx.now() })
+    .set({ stage: 'stopped', ask: null, halt, mergeAt: 0, updated: ctx.now() })
     .where(eq(runs.id, run.id))
     .run();
   await ctx.jobs.undoMerge(run.id);
@@ -544,7 +547,7 @@ export async function stop(ctx: Ctx, who: PersonWho, issue: IssueRow): Promise<s
   if (!isRunning(run)) throw new DocketError('It is not running.');
   mustOwn(ctx, who, run.agent);
   await stopRun(ctx, issue, `person:${who.email}`, 'stopped by its owner');
-  return 'Stopped. Its worktree is kept.';
+  return 'Stopping its T3 chat. Its worktree is kept.';
 }
 
 async function sendDecide(ctx: Ctx, run: RunRow, ask: Ask, yes: boolean, by: string, text = ''): Promise<void> {

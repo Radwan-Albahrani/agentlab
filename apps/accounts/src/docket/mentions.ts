@@ -18,7 +18,7 @@ import * as companions from '../companions.ts';
 import { mentions, type RunsDb } from '../db/index.ts';
 import { isRecord, readJsonLoose, str } from '../files.ts';
 import type { mentionRun } from '../queue.ts';
-import type { Chats } from './chats.ts';
+import { seen, type Chats } from './chats.ts';
 import type { Grants } from './grants.ts';
 import {
   freshMention,
@@ -52,7 +52,10 @@ export interface MentionDeps {
     companion: string | undefined,
     message: Record<string, unknown>,
   ): Promise<Record<string, unknown> | null>;
+  stopping(m: Mention): Promise<void>; // a job that drives a cancelled run's stop
   pollMs: number;
+  checkMs: readonly number[]; // after a stop is sent, T3 is read after each in turn (HALT_CHECK_MS)
+  retryMs: number; // another stop is sent after this (HALT_RETRY_MS)
 }
 
 export function handoff(ctx: Ctx, mentionId: string): string {
@@ -193,8 +196,14 @@ async function earlier(d: MentionDeps, m: Mention): Promise<string> {
 }
 
 // The job: each step moves the run's machine on, until it is over (answered, failed or stuck).
-export async function runMention(d: MentionDeps, m: Mention, checkpoint: Checkpoint): Promise<void> {
+export async function runMention(
+  d: MentionDeps,
+  m: Mention,
+  checkpoint: Checkpoint,
+  cancelled?: AbortSignal,
+): Promise<void> {
   for (let run = mentionOf(d, m.mentionId) ?? freshMention(); ;) {
+    if (cancelled?.aborted) return; // cancel() took the run over
     switch (mentionState(run)) {
       case 'dispatched':
         run = await startChat(d, m, checkpoint);
@@ -206,8 +215,9 @@ export async function runMention(d: MentionDeps, m: Mention, checkpoint: Checkpo
       case 'replied':
         run = await post(d, m, run);
         break;
-      case 'overdue':
-        run = await stopOverdue(d, m, run);
+      case 'stopping':
+      case 'confirming':
+        run = await stopChat(d, m, run);
         break;
       case 'answered':
       case 'failed':
@@ -247,10 +257,18 @@ async function startChat(d: MentionDeps, m: Mention, checkpoint: Checkpoint): Pr
 // overdue.
 async function answer(d: MentionDeps, m: Mention, run: MentionSnapshot): Promise<MentionSnapshot> {
   const { thread, started } = run.context;
+  const movedOn = () => {
+    const now = mentionOf(d, m.mentionId);
+    return now && mentionState(now) !== mentionState(run) ? now : undefined; // cancelled meanwhile
+  };
   while (await d.chats.running(thread)) {
+    const moved = movedOn();
+    if (moved) return moved;
     if (d.ctx.now() - started > GIVE_UP_S) return advance(d, m, { type: 'overdue' });
     await idle(d.pollMs);
   }
+  const moved = movedOn();
+  if (moved) return moved;
   const got = readJsonLoose(handoff(d.ctx, m.mentionId));
   const reply = isRecord(got) ? str(got['reply']).trim() : '';
   if (reply) {
@@ -267,14 +285,34 @@ async function answer(d: MentionDeps, m: Mention, run: MentionSnapshot): Promise
   return advance(d, m, { type: 'ended_silent' });
 }
 
-// An overdue chat is stopped; one T3 won't stop leaves the run stuck, its owner told to stop it in T3.
-async function stopOverdue(d: MentionDeps, m: Mention, run: MentionSnapshot): Promise<MentionSnapshot> {
+// An overdue or cancelled run's chat is stopped, one fact for its machine per pass, each read from T3 or its stop
+// call. stopping: T3's database is read, and a chat it shows running is sent a stop (interrupt_sent, or
+// interrupt_failed with T3's error), else it settled (chat_settled); confirming: it is read again after checkMs
+// (chat_settled, or still_running). A stop sent again waits retryMs; the machine says when the run is stuck.
+async function stopChat(d: MentionDeps, m: Mention, run: MentionSnapshot): Promise<MentionSnapshot> {
+  const { thread, halts = 0, checks = 0 } = run.context;
+  const confirming = mentionState(run) === 'confirming';
+  if (confirming) await idle(d.checkMs[checks] ?? d.retryMs);
+  else if (halts) await idle(d.retryMs);
+  const runs = await d.chats.runs(thread);
+  const saw = seen('the chat', thread, runs);
+  if (!runs.going.length) return advance(d, m, { type: 'chat_settled', why: saw });
+  if (confirming) return advance(d, m, { type: 'still_running', why: saw });
   try {
-    await d.chats.stop(run.context.thread);
+    await d.chats.stop(thread);
   } catch (error) {
-    return advance(d, m, { type: 'chat_unstopped', why: error instanceof Error ? error.message : String(error) });
+    return advance(d, m, { type: 'interrupt_failed', why: error instanceof Error ? error.message : String(error) });
   }
-  return advance(d, m, { type: 'chat_stopped' });
+  return advance(d, m, { type: 'interrupt_sent', why: 'T3 took the stop' });
+}
+
+// Its job was cancelled: a run with a chat going stops it in a job of its own (the cancelled one is over), and one
+// without fails at once.
+export async function cancel(d: MentionDeps, m: Mention, by: string): Promise<void> {
+  const run = mentionOf(d, m.mentionId);
+  if (!run?.can({ type: 'cancel', by })) return;
+  const after = await advance(d, m, { type: 'cancel', by });
+  if (mentionState(after) === 'stopping') await d.stopping(m);
 }
 
 // The reply as the companion's comment in the asking thread, through the chat's own MCP session with the service.

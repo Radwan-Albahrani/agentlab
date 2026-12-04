@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { HALT_CHECKS, HALT_TRIES } from '@agentlab/docket';
 import {
   freshMention,
   MENTION_STATES,
@@ -42,18 +43,42 @@ describe('the mention run machine', () => {
     expect(mentionState(run([CHAT, { type: 'ended_silent' }, { type: 'replied', reply: 'late' }]))).toBe('replied');
   });
 
-  test('an overdue chat is stopped: failed, or stuck when T3 would not stop it', () => {
+  test('an overdue or cancelled chat is stopped: stopping, confirming, then failed once T3 shows it settled', () => {
     for (const before of [[CHAT], [CHAT, { type: 'ended_silent' }]] as MentionEvent[][]) {
-      expect(mentionState(run([...before, { type: 'overdue' }]))).toBe('overdue');
+      expect(mentionState(run([...before, { type: 'overdue' }]))).toBe('stopping');
+      expect(mentionState(run([...before, { type: 'cancel', by: 'owner' }]))).toBe('stopping');
     }
-    const failed = run([CHAT, { type: 'overdue' }, { type: 'chat_stopped' }]);
+    const sent = run([CHAT, { type: 'overdue' }, { type: 'interrupt_sent', why: 'T3 took the stop' }]);
+    expect([mentionState(sent), sent.context.halts, reportOf(sent)]).toEqual(['confirming', 1, null]);
+    expect(sent.can({ type: 'interrupt_sent', why: '' })).toBe(false); // a sent stop is not a stopped chat
+    const failed = moveMention(sent, { type: 'chat_settled', why: "T3 shows the chat's run settled" });
     expect(reportOf(failed)).toEqual({ state: 'failed', reason: 'it took over an hour' });
-    const stuck = run([CHAT, { type: 'overdue' }, { type: 'chat_unstopped', why: 'T3 is down' }]);
-    expect([mentionState(stuck), stuck.status]).toEqual(['stuck', 'done']);
+    const cancelled = run([CHAT, { type: 'cancel', by: 'owner' }, { type: 'chat_settled', why: 'ended' }]);
+    expect(reportOf(cancelled)).toEqual({ state: 'failed', reason: 'cancelled by owner' });
+    expect(reportOf(run([{ type: 'cancel', by: 'owner' }]))).toEqual({ state: 'failed', reason: 'cancelled by owner' });
+  });
+
+  test('HALT_TRIES stops refused, or whose chat T3 still shows running, leave it stuck with what was seen', () => {
+    const refused = Array.from({ length: HALT_TRIES }, (): MentionEvent => ({
+      type: 'interrupt_failed',
+      why: 'T3 is down',
+    }));
+    const stuck = run([CHAT, { type: 'overdue' }, ...refused]);
+    expect([mentionState(stuck), stuck.status, stuck.context.halts]).toEqual(['stuck', 'done', HALT_TRIES]);
     expect(reportOf(stuck)).toEqual({
       state: 'failed',
-      reason: 'it took over an hour, and its T3 chat could not be stopped (T3 is down): stop it in T3',
+      reason: 'it took over an hour, and its T3 chat is still running (T3 is down): stop it in T3',
     });
+    const reads = Array.from({ length: HALT_CHECKS }, (): MentionEvent => ({ type: 'still_running', why: 'running' }));
+    const round: MentionEvent[] = [{ type: 'interrupt_sent', why: '' }, ...reads];
+    expect(mentionState(run([CHAT, { type: 'overdue' }, ...round]))).toBe('stopping');
+    const ignored = run([CHAT, { type: 'overdue' }, ...Array.from({ length: HALT_TRIES }, () => round).flat()]);
+    expect([mentionState(ignored), ignored.context.haltWhy]).toEqual(['stuck', 'running']);
+  });
+
+  test('a row saved overdue comes back stopping', () => {
+    const old = restoreMention('overdue', { thread: 't1', started: 1, reply: '', why: '' });
+    expect([mentionState(old), old.context.why, old.context.halts]).toEqual(['stopping', 'it took over an hour', 0]);
   });
 
   test('no chat, or a reply Docket refused, fails with why', () => {
@@ -73,8 +98,11 @@ describe('the mention run machine', () => {
       { type: 'ended_silent' },
       { type: 'replied', reply: 'x' },
       { type: 'overdue' },
-      { type: 'chat_stopped' },
-      { type: 'chat_unstopped', why: 'x' },
+      { type: 'cancel', by: 'x' },
+      { type: 'interrupt_sent', why: 'x' },
+      { type: 'interrupt_failed', why: 'x' },
+      { type: 'chat_settled', why: 'x' },
+      { type: 'still_running', why: 'x' },
       { type: 'posted' },
       { type: 'fail', why: 'x' },
     ];

@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import type { Queue, Worker } from 'bullmq';
 import type { Handlers } from '@agentlab/contracts';
 import { refuse } from '@agentlab/contracts/fastify';
+import { HALT_CHECK_MS } from '@agentlab/docket';
 import { add, handle, queueOf, workerOf } from '@agentlab/queue';
 import type { ConnectionOptions } from 'bullmq';
 import { releaseWorktrees, triage } from './bridge.ts';
@@ -112,7 +113,12 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
       if (!client) throw new Error('Docket is not linked to this agent right now');
       return (await client.mcp({ thread, ...(companion ? { companion } : {}), message })).message;
     },
+    stopping: async (m) => {
+      await add(docketQueue, mentionRun, m, { jobId: `mention-${safe(m.mentionId)}-stop` });
+    },
     pollMs: 5000,
+    checkMs: HALT_CHECK_MS,
+    retryMs: pipeline.HALT_RETRY_MS,
   };
   const agent: Agent = {
     ctx,
@@ -207,11 +213,20 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
       }),
       handle(mentionRun, (data, job, cancelled) => {
         stopChatOn(cancelled, ctx, a.mentions.chats, () => (job.data as { thread?: string }).thread);
-        let kept = data;
-        return mentions.runMention(a.mentions, data, async (change) => {
-          kept = { ...kept, ...change };
-          await job.updateData(kept);
+        // cancelled by its owner: its machine stops the chat in a job of its own, which sees T3 settle it
+        cancelled.addEventListener('abort', () => {
+          void mentions.cancel(a.mentions, job.data as typeof data, String(cancelled.reason)).catch(() => undefined);
         });
+        let kept = data;
+        return mentions.runMention(
+          a.mentions,
+          data,
+          async (change) => {
+            kept = { ...kept, ...change };
+            await job.updateData(kept);
+          },
+          cancelled,
+        );
       }),
       handle(docketReport, async (data) => {
         const client = a.link.client;

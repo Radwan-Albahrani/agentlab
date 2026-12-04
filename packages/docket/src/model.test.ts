@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Actor, canHalt, canMove, handlesIn, IDENTIFIER, roleAtLeast, Stage, STAGES } from './model.ts';
+import { Actor, canHalt, canMove, Halt, handlesIn, IDENTIFIER, roleAtLeast, Stage, STAGES } from './model.ts';
 
 describe('roles', () => {
   test('owner covers member covers viewer, and no role covers nothing', () => {
@@ -22,14 +22,24 @@ describe('pipeline stages', () => {
     expect(canMove('failed', 'queued')).toBe(true);
   });
 
-  test('a halt goes from halting to halted or stuck, never back; the same one again is a report sent again', () => {
+  test('a halt goes between requesting and confirming to halted or stuck, never out of those; the same one again is a report sent again', () => {
     expect(canHalt(null, 'stuck')).toBe(true);
-    expect(canHalt('halting', 'halting')).toBe(true);
-    expect(canHalt('halting', 'halted')).toBe(true);
-    expect(canHalt('halting', 'stuck')).toBe(true);
+    expect(canHalt('requesting', 'requesting')).toBe(true);
+    expect(canHalt('requesting', 'confirming')).toBe(true);
+    expect(canHalt('confirming', 'requesting')).toBe(true);
+    expect(canHalt('requesting', 'halted')).toBe(true);
+    expect(canHalt('confirming', 'halted')).toBe(true);
+    expect(canHalt('confirming', 'stuck')).toBe(true);
     expect(canHalt('stuck', 'stuck')).toBe(true);
     expect(canHalt('stuck', 'halted')).toBe(false);
-    expect(canHalt('halted', 'halting')).toBe(false);
+    expect(canHalt('halted', 'requesting')).toBe(false);
+    expect(canHalt('halted', 'confirming')).toBe(false);
+  });
+
+  test('a halt saved as halting, before requesting and confirming, reads as requesting', () => {
+    expect(Halt.parse('halting')).toBe('requesting');
+    expect(Halt.parse('confirming')).toBe('confirming');
+    expect(() => Halt.parse('stopped')).toThrow();
   });
 });
 

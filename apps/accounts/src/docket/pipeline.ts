@@ -22,6 +22,7 @@ import { idle, waitOutUsageLimit } from '@agentlab/queue';
 import type { toAgent } from '@agentlab/contracts/docket-link';
 import {
   begin,
+  HALT_CHECK_MS,
   haltOf,
   move,
   repoFolder,
@@ -39,7 +40,7 @@ import type { Ctx } from '../ctx.ts';
 import { handovers, runs, type RunsDb } from '../db/index.ts';
 import { isRecord, readJsonLoose, str } from '../files.ts';
 import type { pipelineStep } from '../queue.ts';
-import type { Chats } from './chats.ts';
+import { seen, type ChatRuns, type Chats } from './chats.ts';
 import { handoverOver, moveHandover } from './handover-machine.ts';
 import { pick, type Workspace } from './repos.ts';
 
@@ -50,7 +51,7 @@ type StepInput = z.input<typeof pipelineStep.schema>;
 const RISKY = /migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission/i;
 const PR = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 const STOPPED: readonly Stage[] = ['stopped', 'failed', 'merged'];
-export const HALT_RETRY_MS = 15_000; // a stopped run's chat that could not be stopped is tried again after this, doubling
+export const HALT_RETRY_MS = 15_000; // a stop T3 refused is sent again after this, doubling
 
 export interface Facts {
   project: string; // the workspace folder of the board's repository, or the one the agent picked
@@ -970,26 +971,46 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
   if (step) await enqueue(d, decision.runId, step, { thread: run.facts.thread });
 }
 
-// The `stop` step of a stopped or failed run: its chats still going stop, and the machine hears whether they did. A
-// try that could not is tried again by a later step, after HALT_RETRY_MS, doubling, until the machine says stuck.
+// The `stop` step of a stopped or failed run, one fact for its machine per step, each read from T3 or its stop call.
+// requesting: T3's database is read, and the chats it shows running are sent a stop (interrupt_sent, or
+// interrupt_failed with T3's error), or none runs (chats_settled); confirming: it is read again (chats_settled, or
+// still_running). The next step follows from where the machine went: a read after HALT_CHECK_MS, another stop at once
+// when the reads ran out, or after HALT_RETRY_MS, doubling, when T3 refused; none once halted or stuck.
 async function halt(d: PipelineDeps, step: Step): Promise<void> {
   const run = load(d, step.runId);
-  if (!run || haltOf(run.snapshot) !== 'halting') return;
-  const failed: string[] = [];
-  for (const thread of [run.facts.thread, run.facts.reviewThread]) {
-    try {
-      if (thread && (await d.chats.running(thread))) await d.chats.stop(thread);
-    } catch (error) {
-      failed.push(error instanceof Error ? error.message : String(error));
+  const state = run ? haltOf(run.snapshot) : null;
+  if (!run || (state !== 'requesting' && state !== 'confirming')) return;
+  const chats = [
+    { name: 'the chat', thread: run.facts.thread },
+    { name: 'the review chat', thread: run.facts.reviewThread },
+  ].filter((c) => c.thread);
+  const read: { name: string; thread: string; runs: ChatRuns }[] = [];
+  for (const c of chats) read.push({ ...c, runs: await d.chats.runs(c.thread) });
+  const going = read.filter((c) => c.runs.going.length);
+  const saw = (list: typeof read) => list.map((c) => seen(c.name, c.thread, c.runs)).join('; ');
+  let event: PipelineEvent;
+  if (!going.length) event = { type: 'chats_settled', why: saw(read) || 'the run started no T3 chat' };
+  else if (state === 'confirming') event = { type: 'still_running', why: saw(going) };
+  else {
+    const refused: string[] = [];
+    for (const c of going) {
+      try {
+        await d.chats.stop(c.thread);
+      } catch (error) {
+        refused.push(`${c.name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
+    event = refused.length
+      ? { type: 'interrupt_failed', why: refused.join('; ') }
+      : { type: 'interrupt_sent', why: `T3 took the stop for ${going.map((c) => c.name).join(' and ')}` };
   }
-  const event: PipelineEvent = failed.length
-    ? { type: 'chats_unstopped', why: failed.join('; ') }
-    : { type: 'chats_stopped' };
   await advance(d, step.runId, event, { detail: run.facts.ended });
-  const after = load(d, step.runId);
-  if (after && haltOf(after.snapshot) === 'halting')
-    await enqueue(d, step.runId, 'stop', {}, HALT_RETRY_MS * 2 ** (after.snapshot.context.halts - 1));
+  const after = load(d, step.runId)?.snapshot;
+  if (!after) return;
+  const { halts, checks } = after.context;
+  if (haltOf(after) === 'confirming') await enqueue(d, step.runId, 'stop', {}, HALT_CHECK_MS[checks]);
+  else if (haltOf(after) === 'requesting')
+    await enqueue(d, step.runId, 'stop', {}, event.type === 'still_running' ? 0 : HALT_RETRY_MS * 2 ** (halts - 1));
 }
 
 // The owner's plain comment on the issue reaches the run's work chat, like a message in it, while a chat of the run

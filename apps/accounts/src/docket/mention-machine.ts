@@ -3,8 +3,11 @@
 // throws. Its snapshot is kept on the mention's row in runs.db, so a job picked up again goes on from it.
 //
 //   dispatched -> started (its chat runs) -> reminded (the chat ended without a reply: told once) -> replied (handed
-//   over) -> answered (posted as its comment); a chat still going after GIVE_UP_S is overdue and stopped: failed, or
-//   stuck when T3 would not stop it (its owner stops it in T3). failed: it could not go on, with why.
+//   over) -> answered (posted as its comment). A chat still going after GIVE_UP_S, or whose job was cancelled, is
+//   stopped: stopping (a stop must be sent to T3) -> confirming (sent; T3 is read until its run shows settled) ->
+//   failed, with why; HALT_CHECKS reads that still see it running send another stop, and HALT_TRIES stops (sent or
+//   refused) that did not settle it leave it stuck (its owner stops it in T3). failed: it could not go on, with why.
+import { HALT_CHECKS, HALT_TRIES } from '@agentlab/docket';
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 
 export const MENTION_STATES = [
@@ -12,7 +15,8 @@ export const MENTION_STATES = [
   'started',
   'reminded',
   'replied',
-  'overdue',
+  'stopping',
+  'confirming',
   'answered',
   'failed',
   'stuck',
@@ -23,7 +27,10 @@ export interface MentionContext {
   thread: string;
   started: number; // when its chat started, for GIVE_UP_S
   reply: string;
-  why: string; // why it failed or is stuck
+  why: string; // why it failed, is being stopped, or is stuck
+  halts?: number; // stops sent to T3 (or that it refused) since it was stopping; none on a row from before them
+  checks?: number; // reads of T3 since the last stop was sent
+  haltWhy?: string; // what the last stop step saw: T3's refusal, its run still going, or settled
 }
 
 export type MentionEvent =
@@ -31,35 +38,53 @@ export type MentionEvent =
   | { type: 'ended_silent' } // the chat ended without handing over a reply
   | { type: 'replied'; reply: string }
   | { type: 'overdue' } // GIVE_UP_S passed with the chat still going
-  | { type: 'chat_stopped' }
-  | { type: 'chat_unstopped'; why: string }
+  | { type: 'cancel'; by: string } // its job was cancelled
+  // its chat's stop, each a fact read from T3 or got from its stop call (why: what it saw)
+  | { type: 'interrupt_sent'; why: string }
+  | { type: 'interrupt_failed'; why: string }
+  | { type: 'chat_settled'; why: string } // T3's database shows no run of the chat going
+  | { type: 'still_running'; why: string }
   | { type: 'posted' }
   | { type: 'fail'; why: string };
 
-const OVERDUE = { overdue: { target: 'overdue' } } as const;
+const STOP = {
+  overdue: { target: 'stopping', actions: { type: 'why', params: { why: 'it took over an hour' } } },
+  cancel: { target: 'stopping', actions: 'cancelWhy' },
+} as const;
 
 export const mentionMachine = setup({
   types: { context: {} as MentionContext, events: {} as MentionEvent },
+  guards: {
+    haltTriesLeft: ({ context }) => (context.halts ?? 0) + 1 < HALT_TRIES,
+    haltTriesSent: ({ context }) => (context.halts ?? 0) >= HALT_TRIES,
+    haltChecksLeft: ({ context }) => (context.checks ?? 0) + 1 < HALT_CHECKS,
+  },
   actions: {
     chat: assign(({ event }) => (event.type === 'chat' ? { thread: event.thread, started: event.at } : {})),
     reply: assign({ reply: ({ context, event }) => (event.type === 'replied' ? event.reply : context.reply) }),
     why: assign({
       why: (_, params: { why?: string }) => params.why ?? '',
     }),
-    eventWhy: assign({
-      why: ({ event }) => (event.type === 'fail' || event.type === 'chat_unstopped' ? event.why.slice(0, 2000) : ''),
-    }),
+    eventWhy: assign({ why: ({ event }) => (event.type === 'fail' ? event.why.slice(0, 2000) : '') }),
+    cancelWhy: assign({ why: ({ event }) => (event.type === 'cancel' ? `cancelled by ${event.by}` : '') }),
+    countHalt: assign({ halts: ({ context }) => (context.halts ?? 0) + 1, checks: 0 }),
+    countCheck: assign({ checks: ({ context }) => (context.checks ?? 0) + 1 }),
+    haltWhy: assign({ haltWhy: ({ event }) => ('why' in event ? event.why.slice(0, 2000) : '') }),
   },
 }).createMachine({
   id: 'mention',
   initial: 'dispatched',
-  context: { thread: '', started: 0, reply: '', why: '' },
+  context: { thread: '', started: 0, reply: '', why: '', halts: 0, checks: 0, haltWhy: '' },
   states: {
     dispatched: {
-      on: { chat: { target: 'started', actions: 'chat' }, fail: { target: 'failed', actions: 'eventWhy' } },
+      on: {
+        chat: { target: 'started', actions: 'chat' },
+        fail: { target: 'failed', actions: 'eventWhy' },
+        cancel: { target: 'failed', actions: 'cancelWhy' }, // no chat started yet
+      },
     },
     started: {
-      on: { ended_silent: { target: 'reminded' }, replied: { target: 'replied', actions: 'reply' }, ...OVERDUE },
+      on: { ended_silent: { target: 'reminded' }, replied: { target: 'replied', actions: 'reply' }, ...STOP },
     },
     reminded: {
       on: {
@@ -68,14 +93,34 @@ export const mentionMachine = setup({
           actions: { type: 'why', params: { why: 'the chat ended without an answer' } },
         },
         replied: { target: 'replied', actions: 'reply' },
-        ...OVERDUE,
+        ...STOP,
       },
     },
-    replied: { on: { posted: { target: 'answered' }, fail: { target: 'failed', actions: 'eventWhy' } } },
-    overdue: {
+    replied: {
       on: {
-        chat_stopped: { target: 'failed', actions: { type: 'why', params: { why: 'it took over an hour' } } },
-        chat_unstopped: { target: 'stuck', actions: 'eventWhy' },
+        posted: { target: 'answered' },
+        fail: { target: 'failed', actions: 'eventWhy' },
+        cancel: { target: 'failed', actions: 'cancelWhy' }, // its chat had ended
+      },
+    },
+    stopping: {
+      on: {
+        chat_settled: { target: 'failed', actions: 'haltWhy' },
+        interrupt_sent: { target: 'confirming', actions: ['countHalt', 'haltWhy'] },
+        interrupt_failed: [
+          { guard: 'haltTriesLeft', actions: ['countHalt', 'haltWhy'] },
+          { target: 'stuck', actions: ['countHalt', 'haltWhy'] },
+        ],
+      },
+    },
+    confirming: {
+      on: {
+        chat_settled: { target: 'failed', actions: 'haltWhy' },
+        still_running: [
+          { guard: 'haltChecksLeft', actions: ['countCheck', 'haltWhy'] },
+          { guard: 'haltTriesSent', target: 'stuck', actions: ['countCheck', 'haltWhy'] },
+          { target: 'stopping', actions: ['countCheck', 'haltWhy'] },
+        ],
       },
     },
     answered: { type: 'final' },
@@ -90,8 +135,11 @@ export function freshMention(): MentionSnapshot {
   return initialTransition(mentionMachine)[0];
 }
 
-export function restoreMention(state: MentionState, context: MentionContext): MentionSnapshot {
-  return mentionMachine.resolveState({ value: state, context });
+// A row saved overdue (before stopping and confirming) comes back stopping, so its stop is sent and confirmed.
+export function restoreMention(state: MentionState | 'overdue', context: MentionContext): MentionSnapshot {
+  const value = state === 'overdue' ? 'stopping' : state;
+  const why = state === 'overdue' ? 'it took over an hour' : context.why;
+  return mentionMachine.resolveState({ value, context: { halts: 0, checks: 0, haltWhy: '', ...context, why } });
 }
 
 export function mentionState(snapshot: MentionSnapshot): MentionState {
@@ -108,7 +156,7 @@ export function moveMention(snapshot: MentionSnapshot, event: MentionEvent): Men
 export function reportOf(
   snapshot: MentionSnapshot,
 ): { state: 'started' | 'answered' | 'failed'; reason?: string } | null {
-  const { why } = snapshot.context;
+  const { why, haltWhy } = snapshot.context;
   switch (mentionState(snapshot)) {
     case 'started':
       return { state: 'started' };
@@ -117,14 +165,12 @@ export function reportOf(
     case 'failed':
       return { state: 'failed', reason: why };
     case 'stuck':
-      return {
-        state: 'failed',
-        reason: `it took over an hour, and its T3 chat could not be stopped (${why}): stop it in T3`,
-      };
+      return { state: 'failed', reason: `${why}, and its T3 chat is still running (${haltWhy}): stop it in T3` };
     case 'dispatched':
     case 'reminded':
     case 'replied':
-    case 'overdue':
+    case 'stopping':
+    case 'confirming':
       return null;
   }
 }

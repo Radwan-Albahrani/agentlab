@@ -2,6 +2,7 @@
 // agent's reports move the issue, what the owner answers (a merge's yes after its Undo window), and when a run stops.
 import { describe, expect, test } from 'bun:test';
 import type { Stage } from '@agentlab/docket';
+import { toDocket } from '@agentlab/contracts/docket-link';
 import { setGrant, setPipeline, setProjects, statusesOf } from '../src/boards.ts';
 import { comment } from '../src/comments.ts';
 import { historyOf } from '../src/history.ts';
@@ -276,24 +277,26 @@ describe('stopping a run', () => {
     await refused(start(w.ctx, person(SARA), get(w.ctx, other.id), board), 'Only omar@');
     expect(await start(w.ctx, person(OMAR), get(w.ctx, other.id), board)).toBe('Started: it plans first.');
     await refused(start(w.ctx, person(OMAR), get(w.ctx, other.id), board), 'already running');
-    expect(await stop(w.ctx, person(OMAR), get(w.ctx, other.id))).toBe('Stopped. Its worktree is kept.');
+    expect(await stop(w.ctx, person(OMAR), get(w.ctx, other.id))).toBe('Stopping its T3 chat. Its worktree is kept.');
     expect(inbox(w.ctx, OMAR).items.some((n) => n.kind === 'assigned')).toBe(false); // his own doing
     await createIssue(w.ctx, person(SARA), board, { title: 'For omar', assignee: OMARS });
     expect(inbox(w.ctx, OMAR).items[0]).toMatchObject({ kind: 'assigned', issue: 'ENG-3', by: 'Sara' });
   });
 
-  test('a stopped run’s chats halt as the agent reports them; a stuck one shows on the card and waits on its owner', async () => {
+  test('a stopped run’s chats show requesting at once, then as the agent reports what T3 did; each change is in its history', async () => {
     const { w, role, board } = await setup();
     const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
     await say(w, issue.id, 'planning');
-    expect(await stop(w.ctx, person(OMAR), get(w.ctx, issue.id))).toBe('Stopped. Its worktree is kept.');
+    expect(await stop(w.ctx, person(OMAR), get(w.ctx, issue.id))).toBe('Stopping its T3 chat. Its worktree is kept.');
     const shown = () => card(w.ctx, get(w.ctx, issue.id), board, OMAR);
-    expect([shown().stage, shown().halt, shown().waitsOn]).toEqual(['stopped', null, '']);
+    expect([shown().stage, shown().halt, shown().waitsOn]).toEqual(['stopped', { state: 'requesting', why: '' }, '']);
     const halt = (state: string, why = '') => ({ detail: 'stopped by x', halt: { state, why } });
-    await say(w, issue.id, 'stopped', halt('halting'));
-    expect(shown().halt).toEqual({ state: 'halting', why: '' });
+    await say(w, issue.id, 'stopped', halt('requesting'));
+    await say(w, issue.id, 'stopped', halt('confirming', 'T3 took the stop for the chat'));
+    expect(shown().halt).toEqual({ state: 'confirming', why: 'T3 took the stop for the chat' });
+    await say(w, issue.id, 'stopped', halt('requesting', 'T3 still shows running: the chat (status running)'));
     const late = w.clock.now;
-    await say(w, issue.id, 'stopped', halt('halting', 'denied'));
+    await say(w, issue.id, 'stopped', halt('requesting', 'denied'));
     await say(w, issue.id, 'stopped', halt('stuck', 'denied'));
     expect([shown().stage, shown().halt, shown().waitsOn, shown().note]).toEqual([
       'stopped',
@@ -301,26 +304,54 @@ describe('stopping a run', () => {
       'stuck',
       'stopped by x',
     ]);
-    expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({
-      kind: 'unstopped',
-      detail: 'denied',
-    });
+    const halts = historyOf(w.ctx, issue.id).filter((h) => h.kind === 'halt');
+    expect(halts.map((h) => [h.from, h.to, h.detail])).toEqual([
+      ['requesting', 'stuck', 'denied'],
+      ['confirming', 'requesting', 'T3 still shows running: the chat (status running)'],
+      ['requesting', 'confirming', 'T3 took the stop for the chat'],
+    ]);
     // a report that comes late leaves the newer halt; a halt that can't follow is refused
-    await report(w.ctx, 'omar', { runId: runId(w, issue.id), stage: 'stopped', at: late, ...halt('halting') });
+    await report(w.ctx, 'omar', { runId: runId(w, issue.id), stage: 'stopped', at: late, ...halt('requesting') });
     expect(shown().halt?.state).toBe('stuck');
     await refused(say(w, issue.id, 'stopped', halt('halted')), 'can’t go from stuck to halted');
     expect(card(w.ctx, get(w.ctx, issue.id), board, SARA).waitsOn).toBe('stuck');
   });
 
-  test('a failed run halts too, and a run that goes on has none', async () => {
+  test('a failed run halts too, with what T3 showed; a run that goes on has none', async () => {
     const { w, role, board } = await setup();
     const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
     await say(w, issue.id, 'planning');
-    await say(w, issue.id, 'failed', { detail: 'it broke', halt: { state: 'halting', why: '' } });
-    await say(w, issue.id, 'failed', { detail: 'it broke', halt: { state: 'halted', why: '' } });
+    const settled = "T3 shows the chat's run settled (status interrupted)";
+    await say(w, issue.id, 'failed', { detail: 'it broke', halt: { state: 'requesting', why: '' } });
+    await say(w, issue.id, 'failed', { detail: 'it broke', halt: { state: 'confirming', why: '' } });
+    await say(w, issue.id, 'failed', { detail: 'it broke', halt: { state: 'halted', why: settled } });
     const shown = card(w.ctx, get(w.ctx, issue.id), board, OMAR);
-    expect([shown.stage, shown.halt, shown.waitsOn]).toEqual(['failed', { state: 'halted', why: '' }, 'stuck']);
-    await refused(say(w, issue.id, 'planning', { halt: { state: 'halting', why: '' } }), 'A run can’t go from failed');
+    expect([shown.stage, shown.halt, shown.waitsOn]).toEqual(['failed', { state: 'halted', why: settled }, 'stuck']);
+    expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({
+      kind: 'halt',
+      from: 'confirming',
+      to: 'halted',
+      detail: settled,
+    });
+    await refused(say(w, issue.id, 'failed', { halt: { state: 'requesting', why: '' } }), 'can’t go from halted');
+    await refused(
+      say(w, issue.id, 'planning', { halt: { state: 'requesting', why: '' } }),
+      'A run can’t go from failed',
+    );
+  });
+
+  test('a halt an agent saved as halting, before requesting and confirming, reads as requesting', async () => {
+    const { w, role, board } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    await say(w, issue.id, 'planning');
+    const input = {
+      runId: runId(w, issue.id),
+      stage: 'failed',
+      at: w.clock.now + 1,
+      halt: { state: 'halting', why: '' },
+    };
+    await report(w.ctx, 'omar', toDocket.report.input.parse(input));
+    expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).halt).toEqual({ state: 'requesting', why: '' });
   });
 
   test('a merge yes waiting in its Undo window is dropped when the run stops', async () => {
@@ -400,6 +431,27 @@ describe('a call the agent never took', () => {
     await say(w, issue.id, 'planning'); // the agent took it this time
     await unreached(w.ctx, call, 'late'); // a stale give-up changes nothing
     expect(runOf(w.ctx, get(w.ctx, issue.id))?.stage).toBe('planning');
+  });
+
+  test('a stop that never reached the agent leaves its chat stuck, still running, until the retry asks again', async () => {
+    const { w, board, role } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    await say(w, issue.id, 'planning');
+    await stop(w.ctx, person(OMAR), get(w.ctx, issue.id));
+    const call = w.jobs.calls('stopRun')[0];
+    if (!call) throw new Error('no stop');
+    await unreached(w.ctx, call, 'omar is not reachable');
+    const shown = () => card(w.ctx, get(w.ctx, issue.id), board, OMAR);
+    expect([shown().halt, shown().waitsOn]).toEqual([
+      { state: 'stuck', why: 'the stop did not reach omar: omar is not reachable' },
+      'stuck',
+    ]);
+    expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'halt', from: 'requesting', to: 'stuck' });
+    retrying(w.ctx, call);
+    expect(shown().halt).toEqual({ state: 'requesting', why: '' });
+    await say(w, issue.id, 'stopped', { halt: { state: 'confirming', why: '' } }); // the agent took it this time
+    await unreached(w.ctx, call, 'late'); // a stale give-up changes nothing
+    expect(shown().halt?.state).toBe('confirming');
   });
 
   test('an answer that never reached the agent is asked again; a mention run fails in its thread', async () => {

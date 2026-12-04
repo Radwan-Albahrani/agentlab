@@ -13,7 +13,7 @@ import {
   type PipelineEvent,
   type PipelineSettings,
 } from './machine.ts';
-import { HALT_TRIES, STAGES } from './model.ts';
+import { HALT_CHECKS, HALT_TRIES, STAGES } from './model.ts';
 
 const SETTINGS: PipelineSettings = { plans: 'risky', merge: 'ask', rounds: 3 };
 
@@ -23,10 +23,19 @@ function run(events: PipelineEvent[], settings: Partial<PipelineSettings> = {}) 
   return actor.getSnapshot();
 }
 
-// n tries at stopping a run's chats that T3 refused, the nth saying `no n`
-function unstopped(n: number): PipelineEvent[] {
-  return Array.from({ length: n }, (_, i) => ({ type: 'chats_unstopped', why: `no ${i + 1}` }));
+// n stops of a run's chats that T3 refused, the nth saying `no n`
+function refused(n: number): PipelineEvent[] {
+  return Array.from({ length: n }, (_, i) => ({ type: 'interrupt_failed', why: `no ${i + 1}` }));
 }
+
+// a stop T3 took, then HALT_CHECKS reads that still see the chat running
+function unsettled(): PipelineEvent[] {
+  const reads = Array.from({ length: HALT_CHECKS }, (): PipelineEvent => ({ type: 'still_running', why: 'running' }));
+  return [{ type: 'interrupt_sent', why: 'took it' }, ...reads];
+}
+
+const SAW = "T3 shows the chat's run settled (status interrupted)";
+const SETTLED: PipelineEvent = { type: 'chats_settled', why: SAW };
 
 describe('the pipeline machine', () => {
   test('every move it makes is one the stages allow, and it knows every stage', () => {
@@ -137,62 +146,98 @@ describe('the pipeline machine', () => {
     expect(stageOf(run([{ type: 'fail' }, { type: 'requeue' }]))).toBe('queued');
   });
 
-  test('a stopped, failed or declined run halts its chats: halting, then halted', () => {
+  test('a stopped, failed or declined run halts its chats: requesting, confirming, then halted when T3 shows it', () => {
     const stop = run([{ type: 'begin' }, { type: 'stop' }]);
-    expect(haltOf(stop)).toBe('halting');
-    expect(haltOf(run([{ type: 'begin' }, { type: 'stop' }, { type: 'chats_stopped' }]))).toBe('halted');
-    const failed = run([{ type: 'begin' }, { type: 'fail' }, { type: 'chats_stopped' }]);
+    expect(haltOf(stop)).toBe('requesting');
+    const sent = move(stop, { type: 'interrupt_sent', why: 'T3 took the stop for the chat' });
+    expect([haltOf(sent), sent.context.halts, sent.context.checks]).toEqual(['confirming', 1, 0]);
+    const halted = move(sent, SETTLED);
+    expect([haltOf(halted), halted.context.haltWhy]).toEqual(['halted', SAW]);
+    const failed = run([{ type: 'begin' }, { type: 'fail' }, { type: 'interrupt_sent', why: '' }, SETTLED]);
     expect([stageOf(failed), haltOf(failed)]).toEqual(['failed', 'halted']);
+    // nothing was running when it was read: settled, with no stop sent
+    expect(haltOf(run([{ type: 'begin' }, { type: 'stop' }, SETTLED]))).toBe('halted');
     const declined = run([
       { type: 'begin' },
       { type: 'planned', risky: true },
       { type: 'plan_answer', yes: false, change: false },
     ]);
-    expect([stageOf(declined), haltOf(declined)]).toEqual(['stopped', 'halting']);
+    expect([stageOf(declined), haltOf(declined)]).toEqual(['stopped', 'requesting']);
     expect(haltOf(run([{ type: 'begin' }]))).toBeNull();
   });
 
-  test('a chat that cannot be stopped is tried HALT_TRIES times, then the run is stuck with why', () => {
-    const once = run([{ type: 'begin' }, { type: 'stop' }, ...unstopped(1)]);
-    expect([haltOf(once), once.context.halts, once.context.haltWhy]).toEqual(['halting', 1, 'no 1']);
-    const later = move(once, { type: 'chats_stopped' });
-    expect([haltOf(later), later.context.haltWhy]).toEqual(['halted', '']);
-    const stuck = run([{ type: 'begin' }, { type: 'fail' }, ...unstopped(HALT_TRIES)]);
+  test('a sent stop is never taken for a stopped chat: only a read of T3 that sees it settled halts it', () => {
+    const sent = run([{ type: 'begin' }, { type: 'stop' }, { type: 'interrupt_sent', why: '' }]);
+    expect(sent.can({ type: 'interrupt_sent', why: '' })).toBe(false);
+    const read = move(sent, { type: 'still_running', why: 'T3 still shows running: the chat (status running)' });
+    expect([haltOf(read), read.context.checks, read.context.haltWhy]).toEqual([
+      'confirming',
+      1,
+      'T3 still shows running: the chat (status running)',
+    ]);
+    expect(haltOf(move(read, SETTLED))).toBe('halted');
+    // HALT_CHECKS reads that still see it running: another stop is requested, counted
+    const again = run([{ type: 'begin' }, { type: 'stop' }, ...unsettled()]);
+    expect([haltOf(again), again.context.halts, again.context.checks]).toEqual(['requesting', 1, HALT_CHECKS]);
+    expect(again.can({ type: 'still_running', why: '' })).toBe(false);
+    const next = move(again, { type: 'interrupt_sent', why: '' });
+    expect([haltOf(next), next.context.halts, next.context.checks]).toEqual(['confirming', 2, 0]);
+  });
+
+  test('HALT_TRIES stops, sent or refused, that did not settle its chats leave the run stuck with what it saw', () => {
+    const once = run([{ type: 'begin' }, { type: 'stop' }, ...refused(1)]);
+    expect([haltOf(once), once.context.halts, once.context.haltWhy]).toEqual(['requesting', 1, 'no 1']);
+    const stuck = run([{ type: 'begin' }, { type: 'fail' }, ...refused(HALT_TRIES)]);
     expect([stageOf(stuck), haltOf(stuck), stuck.context.halts, stuck.context.haltWhy]).toEqual([
       'failed',
       'stuck',
       HALT_TRIES,
       `no ${HALT_TRIES}`,
     ]);
-    expect(stuck.can({ type: 'chats_unstopped', why: 'again' })).toBe(false);
-    expect(stuck.can({ type: 'chats_stopped' })).toBe(false);
-    expect(() => move(stuck, { type: 'chats_stopped' })).toThrow('a run in failed cannot take chats_stopped');
-    const halted = run([{ type: 'begin' }, { type: 'stop' }, { type: 'chats_stopped' }]);
-    expect(halted.can({ type: 'chats_unstopped', why: 'x' })).toBe(false);
+    const unsettledStops = Array.from({ length: HALT_TRIES }, unsettled).flat();
+    const ignored = run([{ type: 'begin' }, { type: 'stop' }, ...unsettledStops]);
+    expect([haltOf(ignored), ignored.context.halts, ignored.context.haltWhy]).toEqual(['stuck', HALT_TRIES, 'running']);
+    const mixed = run([{ type: 'begin' }, { type: 'stop' }, ...refused(1), ...unsettled(), ...refused(1)]);
+    expect([haltOf(mixed), mixed.context.halts]).toEqual(['stuck', HALT_TRIES]);
+    for (const over of [stuck, ignored]) {
+      for (const e of [...refused(1), ...unsettled(), SETTLED]) expect(over.can(e)).toBe(false);
+    }
+    expect(() => move(stuck, SETTLED)).toThrow('a run in failed cannot take chats_settled');
+    const halted = run([{ type: 'begin' }, { type: 'stop' }, SETTLED]);
+    expect(halted.can({ type: 'interrupt_failed', why: 'x' })).toBe(false);
     expect(halted.can({ type: 'stop' })).toBe(false);
-    expect(run([{ type: 'begin' }]).can({ type: 'chats_stopped' })).toBe(false);
+    expect(run([{ type: 'begin' }]).can(SETTLED)).toBe(false);
   });
 
   test('a stuck run can be queued again, its halt counted afresh', () => {
-    const again = run([{ type: 'stop' }, ...unstopped(HALT_TRIES), { type: 'requeue' }]);
-    expect([stageOf(again), again.context.halts, again.context.haltWhy, again.context.attempt]).toEqual([
+    const again = run([{ type: 'stop' }, ...refused(HALT_TRIES), { type: 'requeue' }]);
+    expect([stageOf(again), again.context.halts, again.context.checks, again.context.haltWhy]).toEqual([
       'queued',
       0,
+      0,
       '',
-      2,
     ]);
+    expect(again.context.attempt).toBe(2);
+    const confirming = run([{ type: 'stop' }, { type: 'interrupt_sent', why: '' }, { type: 'requeue' }]);
+    expect(stageOf(confirming)).toBe('queued');
   });
 
-  test('a saved run comes back as it was; a stopped or failed one saved before halts comes back halted', () => {
-    const saved = save(run([{ type: 'begin' }, { type: 'stop' }, ...unstopped(HALT_TRIES)]));
+  test('a saved run comes back as it was; one saved before halts comes back halted, one saved halting requesting', () => {
+    const saved = save(run([{ type: 'begin' }, { type: 'stop' }, ...refused(HALT_TRIES)]));
     expect(saved).toMatchObject({ stage: 'stopped', halt: 'stuck' });
     expect(haltOf(restore(saved))).toBe('stuck');
+    const confirming = save(run([{ type: 'begin' }, { type: 'stop' }, { type: 'interrupt_sent', why: '' }]));
+    expect(confirming).toMatchObject({ halt: 'confirming', context: { halts: 1, checks: 0 } });
+    expect(haltOf(restore(confirming))).toBe('confirming');
     expect(save(run([{ type: 'begin' }])).halt).toBeUndefined();
-    const { halts: _h, haltWhy: _w, ...before } = run([{ type: 'begin' }]).context;
+    const { halts: _h, checks: _c, haltWhy: _w, ...before } = run([{ type: 'begin' }]).context;
     for (const stage of ['stopped', 'failed'] as const) {
       const old = restore({ stage, context: before });
       expect([stageOf(old), haltOf(old), old.context.halts]).toEqual([stage, 'halted', 0]);
       expect(stageOf(move(old, { type: 'requeue' }))).toBe('queued');
+      const halting = restore({ stage, halt: 'halting', context: { ...before, halts: 1, haltWhy: 'no 1' } });
+      expect([haltOf(halting), halting.context.halts, halting.context.checks]).toEqual(['requesting', 1, 0]);
+      expect(haltOf(move(halting, { type: 'interrupt_sent', why: '' }))).toBe('confirming');
     }
     expect(stageOf(restore({ stage: 'working', context: before }))).toBe('working');
   });

@@ -1,7 +1,7 @@
 // The card pipeline as a machine: which stage a run may go to from which, on what fact. Pure: the agent's jobs do the
 // side effects (chats, pull requests, merges) and send it what happened; a move it does not allow throws.
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
-import { canMove, HALT_TRIES, type Ask, type Halt, type Stage } from './model.ts';
+import { canMove, HALT_CHECKS, HALT_TRIES, type Ask, type Halt, type Stage } from './model.ts';
 
 export interface PipelineSettings {
   plans: 'always' | 'risky' | 'never'; // when the owner OKs a plan
@@ -16,8 +16,9 @@ export interface PipelineContext {
   blockedFrom: Stage | null;
   verdict: '' | 'approve' | 'changes';
   risky: boolean; // the plan touches something risky (or says high risk)
-  halts: number; // tries at stopping its chats since it stopped or failed
-  haltWhy: string; // why the last try could not stop them
+  halts: number; // stops sent to T3 (or that T3 refused) since it stopped or failed
+  checks: number; // reads of T3 since the last stop was sent
+  haltWhy: string; // what the last halt step saw: T3's refusal, its chats' runs still going, or settled
 }
 
 export type PipelineEvent =
@@ -36,22 +37,38 @@ export type PipelineEvent =
   | { type: 'merge_failed' } // no right to merge: the owner merges on GitHub, the run follows
   | { type: 'stop' }
   | { type: 'fail' }
-  | { type: 'chats_stopped' } // a stopped or failed run's chats all stopped (or none was going)
-  | { type: 'chats_unstopped'; why: string } // one could not be stopped: tried again later, until HALT_TRIES
+  // a stopped or failed run's chats, each a fact the agent read from T3 or got from its stop call (why: what it saw)
+  | { type: 'interrupt_sent'; why: string } // T3 took the stop for every chat that was running
+  | { type: 'interrupt_failed'; why: string } // T3 refused it, or did not answer
+  | { type: 'chats_settled'; why: string } // T3's database shows none of its chats' runs going
+  | { type: 'still_running'; why: string } // T3's database still shows one going
   | { type: 'requeue' };
 
 const STOPPABLE = { stop: { target: 'stopped' }, fail: { target: 'failed' } } as const;
 
-// stopped and failed: the run is over, while its chats are halting, then halted, or stuck after HALT_TRIES tries.
+// stopped and failed: the run is over, and its chats halt. requesting: a stop must be sent; confirming: it was, and
+// T3 is read until its chats' runs show settled (halted); HALT_CHECKS reads that still see one going send another
+// stop, and HALT_TRIES stops (sent or refused) that did not settle them leave it stuck.
 const HALTING = {
-  initial: 'halting',
+  initial: 'requesting',
   states: {
-    halting: {
+    requesting: {
       on: {
-        chats_stopped: { target: 'halted', actions: 'clearHaltWhy' },
-        chats_unstopped: [
-          { guard: 'haltTriesLeft', target: 'halting', reenter: true, actions: 'countHalt' },
-          { target: 'stuck', actions: 'countHalt' },
+        chats_settled: { target: 'halted', actions: 'rememberHaltWhy' },
+        interrupt_sent: { target: 'confirming', actions: ['countHalt', 'rememberHaltWhy'] },
+        interrupt_failed: [
+          { guard: 'haltTriesLeft', actions: ['countHalt', 'rememberHaltWhy'] },
+          { target: 'stuck', actions: ['countHalt', 'rememberHaltWhy'] },
+        ],
+      },
+    },
+    confirming: {
+      on: {
+        chats_settled: { target: 'halted', actions: 'rememberHaltWhy' },
+        still_running: [
+          { guard: 'haltChecksLeft', actions: ['countCheck', 'rememberHaltWhy'] },
+          { guard: 'haltTriesSent', target: 'stuck', actions: ['countCheck', 'rememberHaltWhy'] },
+          { target: 'requesting', actions: ['countCheck', 'rememberHaltWhy'] },
         ],
       },
     },
@@ -82,6 +99,8 @@ export const pipeline = setup({
     fromPlanning: ({ context }) => context.blockedFrom === 'planning',
     fromFixing: ({ context }) => context.blockedFrom === 'fixing',
     haltTriesLeft: ({ context }) => context.halts + 1 < HALT_TRIES,
+    haltTriesSent: ({ context }) => context.halts >= HALT_TRIES,
+    haltChecksLeft: ({ context }) => context.checks + 1 < HALT_CHECKS,
   },
   actions: {
     blockFrom: assign({ blockedFrom: (_, params: { from: Stage }) => params.from }),
@@ -89,17 +108,16 @@ export const pipeline = setup({
     rememberVerdict: assign({ verdict: ({ event }) => (event.type === 'reviewed' ? event.verdict : '') }),
     countRound: assign({ rounds: ({ context }) => context.rounds + 1 }),
     resetRounds: assign({ rounds: 0 }),
-    countHalt: assign({
-      halts: ({ context }) => context.halts + 1,
-      haltWhy: ({ event }) => (event.type === 'chats_unstopped' ? event.why.slice(0, 300) : ''),
-    }),
-    clearHaltWhy: assign({ haltWhy: '' }),
+    countHalt: assign({ halts: ({ context }) => context.halts + 1, checks: 0 }),
+    countCheck: assign({ checks: ({ context }) => context.checks + 1 }),
+    rememberHaltWhy: assign({ haltWhy: ({ event }) => ('why' in event ? event.why.slice(0, 300) : '') }),
     nextAttempt: assign({
       attempt: ({ context }) => context.attempt + 1,
       rounds: 0,
       verdict: '',
       blockedFrom: null,
       halts: 0,
+      checks: 0,
       haltWhy: '',
     }),
   },
@@ -114,6 +132,7 @@ export const pipeline = setup({
     verdict: '',
     risky: false,
     halts: 0,
+    checks: 0,
     haltWhy: '',
   }),
   states: {
@@ -194,11 +213,12 @@ export const pipeline = setup({
 export type PipelineSnapshot = SnapshotFrom<typeof pipeline>;
 
 // What a run keeps of its machine (in the agent's runs.db), and the snapshot it comes back as. halt: a stopped or
-// failed run's; one saved before halts existed comes back halted, as its stop or failure had already run its course.
+// failed run's; one saved before halts existed comes back halted, as its stop or failure had already run its course,
+// and one saved halting (before requesting and confirming) comes back requesting, so a stop is sent and confirmed.
 export interface SavedRun {
   stage: Stage;
-  halt?: Halt;
-  context: Omit<PipelineContext, 'halts' | 'haltWhy'> & Partial<PipelineContext>;
+  halt?: Halt | 'halting';
+  context: Omit<PipelineContext, 'halts' | 'checks' | 'haltWhy'> & Partial<PipelineContext>;
 }
 
 export function begin(settings: PipelineSettings, attempt = 1): PipelineSnapshot {
@@ -217,9 +237,10 @@ export function save(snapshot: PipelineSnapshot): SavedRun {
 }
 
 export function restore(saved: SavedRun): PipelineSnapshot {
-  const context = { halts: 0, haltWhy: '', ...saved.context };
+  const context = { halts: 0, checks: 0, haltWhy: '', ...saved.context };
   const over = saved.stage === 'stopped' || saved.stage === 'failed';
-  const value = over ? { [saved.stage]: saved.halt ?? 'halted' } : saved.stage;
+  const halt = saved.halt === 'halting' ? 'requesting' : (saved.halt ?? 'halted');
+  const value = over ? { [saved.stage]: halt } : saved.stage;
   return pipeline.resolveState({ value, context });
 }
 
