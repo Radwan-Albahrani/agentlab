@@ -16,7 +16,7 @@ import type { toAgent, toDocket } from '@agentlab/contracts/docket-link';
 import { and, eq, gte, inArray } from 'drizzle-orm';
 import type { z } from 'zod';
 import { ownerOf, whoKey, type BoardRow, type IssueRow, type PersonWho, type Who } from './access.ts';
-import { newId, projectsOf, roleStatus, statusById, statusesOf } from './boards.ts';
+import { newId, projectsOf, roleStatus, statusById, statusesOf, statusLookup, type StatusOf } from './boards.ts';
 import { DocketError, hubLink, type Ctx } from './ctx.ts';
 import { boards, history, issues, relations, runs, type PendingStart } from './db/schema.ts';
 import { log, nameOf } from './history.ts';
@@ -33,6 +33,25 @@ export function isRunning(run: RunRow | undefined): run is RunRow {
 
 export function runOf(ctx: Ctx, issue: IssueRow): RunRow | undefined {
   return issue.run ? ctx.db.select().from(runs).where(eq(runs.id, issue.run)).get() : undefined;
+}
+
+// runOf for many issues at once, by issue id.
+export function runsOf(ctx: Ctx, list: IssueRow[]): Map<string, RunRow> {
+  const ids = list.map((i) => i.run).filter(Boolean);
+  const byId = new Map(
+    ctx.db
+      .select()
+      .from(runs)
+      .where(inArray(runs.id, ids))
+      .all()
+      .map((r) => [r.id, r]),
+  );
+  const out = new Map<string, RunRow>();
+  for (const i of list) {
+    const run = i.run ? byId.get(i.run) : undefined;
+    if (run) out.set(i.id, run);
+  }
+  return out;
 }
 
 export function brief(ctx: Ctx, issue: IssueRow, board: BoardRow): Brief {
@@ -103,29 +122,58 @@ function setStart(ctx: Ctx, issue: IssueRow, start: PendingStart | null): void {
 const LINEAR_CLOSED = ['completed', 'canceled', 'duplicate'];
 
 // Done, canceled or a duplicate: agents never start it.
-export function closed(ctx: Ctx, issue: Pick<IssueRow, 'board' | 'status'>): boolean {
-  const type = statusById(ctx, issue.board, issue.status)?.type;
+export function closed(
+  ctx: Ctx,
+  issue: Pick<IssueRow, 'board' | 'status'>,
+  statusOf: StatusOf = (board, id) => statusById(ctx, board, id),
+): boolean {
+  const type = statusOf(issue.board, issue.status)?.type;
   return type === 'completed' || type === 'canceled';
 }
 
 // The open issues that block this one, by identifier: on the board (not archived or closed), or only in Linear (by
 // its state there).
 export function waitingOn(ctx: Ctx, issueId: string): string[] {
-  const out: string[] = [];
+  return waitingOnAll(ctx, [issueId]).get(issueId) ?? [];
+}
+
+// waitingOn for many issues at once, by issue id.
+export function waitingOnAll(ctx: Ctx, issueIds: string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
   const rows = ctx.db
     .select()
     .from(relations)
-    .where(and(eq(relations.to, issueId), eq(relations.type, 'blocks'), eq(relations.gone, false)))
+    .where(and(inArray(relations.to, issueIds), eq(relations.type, 'blocks'), eq(relations.gone, false)))
     .all();
+  const others = new Map(
+    ctx.db
+      .select()
+      .from(issues)
+      .where(inArray(issues.id, rows.map((r) => r.issue).filter(Boolean)))
+      .all()
+      .map((i) => [i.id, i]),
+  );
+  const boardIds = [...new Set([...others.values()].map((i) => i.board))];
+  const boardRows = new Map(
+    ctx.db
+      .select()
+      .from(boards)
+      .where(inArray(boards.id, boardIds))
+      .all()
+      .map((b) => [b.id, b]),
+  );
+  const statusOf = statusLookup(ctx, boardIds);
   for (const r of rows) {
+    const list = out.get(r.to) ?? [];
+    out.set(r.to, list);
     if (!r.issue) {
-      if (r.ref && !LINEAR_CLOSED.includes(r.ref.type)) out.push(r.ref.identifier);
+      if (r.ref && !LINEAR_CLOSED.includes(r.ref.type)) list.push(r.ref.identifier);
       continue;
     }
-    const other = ctx.db.select().from(issues).where(eq(issues.id, r.issue)).get();
-    if (!other || other.archived || closed(ctx, other)) continue;
-    const board = ctx.db.select().from(boards).where(eq(boards.id, other.board)).get();
-    if (board) out.push(identifier(board, other));
+    const other = others.get(r.issue);
+    if (!other || other.archived || closed(ctx, other, statusOf)) continue;
+    const board = boardRows.get(other.board);
+    if (board) list.push(identifier(board, other));
   }
   return out;
 }

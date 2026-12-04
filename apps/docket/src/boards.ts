@@ -11,7 +11,7 @@ import {
   type StatusRole,
   type StatusType,
 } from '@agentlab/docket';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { agentsOf, boardFor, findBoard, ownerOf, roleOn, type BoardRow, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import {
@@ -314,6 +314,24 @@ export function statusById(ctx: Ctx, board: string, id: string): StatusRow | und
     .from(statuses)
     .where(and(eq(statuses.board, board), eq(statuses.id, id)))
     .get();
+}
+
+export type StatusOf = (board: string, id: string) => StatusRow | undefined;
+
+// statusById over these boards' statuses, read at once.
+export function statusLookup(ctx: Ctx, boardIds: string[]): StatusOf {
+  const byId = new Map(
+    ctx.db
+      .select()
+      .from(statuses)
+      .where(inArray(statuses.board, boardIds))
+      .all()
+      .map((s) => [s.id, s]),
+  );
+  return (board, id) => {
+    const s = byId.get(id);
+    return s?.board === board ? s : undefined;
+  };
 }
 
 // A status by its id or its name (case aside).

@@ -1,7 +1,7 @@
 // Issues: made, edited (each change in their history), moved between statuses, related, archived, in bulk. A change
 // to an issue's assignee, status or archive also tells the pipeline (runs.ts); one to a linked issue goes to Linear.
 import { ESTIMATES, PRIORITIES, actorKey, type Actor, type Assignee } from '@agentlab/docket';
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import {
   actorOf,
   agentLevel,
@@ -480,13 +480,14 @@ export function refView(ctx: Ctx, id: string, ref: LinearRef | null) {
   };
 }
 
+const live = (r: typeof relations.$inferSelect) => !r.gone && (r.issue === '' || r.to === '' || r.issue !== r.to);
+
 // Both ways, as Linear shows them.
 export function relationsOf(ctx: Ctx, issue: string) {
   const out: (ReturnType<typeof refView> & {
     id: string;
     type: 'blocks' | 'blocked_by' | 'related' | 'duplicate' | 'duplicated_by';
   })[] = [];
-  const live = (r: typeof relations.$inferSelect) => !r.gone && (r.issue === '' || r.to === '' || r.issue !== r.to);
   for (const r of ctx.db.select().from(relations).where(eq(relations.issue, issue)).all().filter(live)) {
     out.push({ id: r.id, type: r.type, ...refView(ctx, r.to, r.ref) });
   }
@@ -498,7 +499,23 @@ export function relationsOf(ctx: Ctx, issue: string) {
 
 // The issue it duplicates, by identifier ('' : none).
 export function duplicateOf(ctx: Ctx, issue: string): string {
-  return relationsOf(ctx, issue).find((r) => r.type === 'duplicate')?.identifier ?? '';
+  return duplicatesOf(ctx, [issue]).get(issue) ?? '';
+}
+
+// duplicateOf for many issues at once, by issue id (only those that duplicate one): each one's first live 'duplicate'
+// relation, as relationsOf lists them.
+export function duplicatesOf(ctx: Ctx, issueIds: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const rows = ctx.db
+    .select()
+    .from(relations)
+    .where(and(inArray(relations.issue, issueIds), eq(relations.type, 'duplicate')))
+    .all()
+    .filter(live);
+  for (const r of rows) {
+    if (!out.has(r.issue)) out.set(r.issue, refView(ctx, r.to, r.ref).identifier);
+  }
+  return out;
 }
 
 // --- links: pull requests and other URLs, as Linear's attachments ------------------------------------------------
@@ -506,12 +523,24 @@ export function duplicateOf(ctx: Ctx, issue: string): string {
 export type LinkRow = typeof links.$inferSelect;
 
 export function linkRows(ctx: Ctx, issue: string): LinkRow[] {
-  return ctx.db
+  return linkRowsOf(ctx, [issue]).get(issue) ?? [];
+}
+
+// linkRows for many issues at once, by issue id (only those with a link).
+export function linkRowsOf(ctx: Ctx, issueIds: string[]): Map<string, LinkRow[]> {
+  const out = new Map<string, LinkRow[]>();
+  const rows = ctx.db
     .select()
     .from(links)
-    .where(and(eq(links.issue, issue), eq(links.gone, false)))
+    .where(and(inArray(links.issue, issueIds), eq(links.gone, false)))
     .all()
     .sort((a, b) => b.at - a.at);
+  for (const l of rows) {
+    const list = out.get(l.issue) ?? [];
+    list.push(l);
+    out.set(l.issue, list);
+  }
+  return out;
 }
 
 export async function addLink(ctx: Ctx, who: Who, ref: string, url: string, title: string): Promise<IssueRow> {

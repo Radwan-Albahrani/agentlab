@@ -1,8 +1,8 @@
 // What people see: a board, an issue whole, their boards with counts, and for admins the counts of boards they are not
 // on (never a title, a name of a private board, or a comment).
-import { REACTIONS, ESTIMATES, RUNNING, type Assignee, type Tool } from '@agentlab/docket';
+import { REACTIONS, ESTIMATES, RUNNING, actorKey, type Tool } from '@agentlab/docket';
 import type { Board, Counts, Issue, IssueCard } from '@agentlab/contracts/docket';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import {
   agentsOf,
   boardFor,
@@ -13,17 +13,26 @@ import {
   type IssueRow,
   type PersonWho,
 } from './access.ts';
-import { labelsOf, otherBoards, projectsOf, statusById, statusesOf, viewsFor } from './boards.ts';
-import { commentCount, commentsOf } from './comments.ts';
+import { labelsOf, otherBoards, projectsOf, statusesOf, statusLookup, viewsFor, type StatusOf } from './boards.ts';
+import { commentCounts, commentsOf } from './comments.ts';
 import { agentSets, companionsOf } from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import { companions, grants, invites, issues, members } from './db/schema.ts';
 import { actorName, historyOf } from './history.ts';
 import { identifier } from './inbox.ts';
-import { duplicateOf, issueFor, linkRows, linksOf, refView, relationsOf, subscribed } from './issues.ts';
+import {
+  duplicatesOf,
+  issueFor,
+  linkRowsOf,
+  linksOf,
+  refView,
+  relationsOf,
+  subscribed,
+  type LinkRow,
+} from './issues.ts';
 import { mentionsOf } from './mentions.ts';
 import { displayName, emailsOf, person, syncPeople } from './people.ts';
-import { runOf, waitingOn, waitsOn } from './runs.ts';
+import { closed, runsOf, waitingOnAll, waitsOn, type RunRow } from './runs.ts';
 
 export function countsOf(ctx: Ctx, board: BoardRow): Counts {
   const roles = new Map(statusesOf(ctx, board.id).map((s) => [s.id, s]));
@@ -32,6 +41,7 @@ export function countsOf(ctx: Ctx, board: BoardRow): Counts {
     .from(issues)
     .where(and(eq(issues.board, board.id), eq(issues.archived, false)))
     .all();
+  const runs = runsOf(ctx, live);
   const out: Counts = { open: 0, ready: 0, working: 0, review: 0, waiting: 0 };
   for (const i of live) {
     const s = roles.get(i.status);
@@ -39,30 +49,67 @@ export function countsOf(ctx: Ctx, board: BoardRow): Counts {
     if (s?.role === 'ready') out.ready++;
     if (s?.role === 'working') out.working++;
     if (s?.role === 'review') out.review++;
-    const run = runOf(ctx, i);
+    const run = runs.get(i.id);
     if (i.start?.state === 'ask' || (run && RUNNING.includes(run.stage) && run.ask)) out.waiting++;
   }
   return out;
 }
 
-function assigneeName(ctx: Ctx, a: Assignee | null): string {
-  return a ? actorName(ctx, a) : '';
+// What cards read besides their issue rows, read once for all of them.
+interface Lookups {
+  kids: Map<string, string[]>; // by parent: its children's statuses (not archived)
+  blockers: Map<string, string[]>;
+  runs: Map<string, RunRow>;
+  links: Map<string, LinkRow[]>;
+  comments: Map<string, number>;
+  duplicates: Map<string, string>;
+  names: Map<string, string>; // by assignee's actor key
+  statusOf: StatusOf;
 }
 
-function done(ctx: Ctx, board: string, status: string): boolean {
-  const s = statusById(ctx, board, status);
-  return s?.type === 'completed' || s?.type === 'canceled';
-}
-
-export function card(ctx: Ctx, issue: IssueRow, board: BoardRow, viewer: string): IssueCard {
-  const kids = ctx.db
-    .select({ status: issues.status })
+function lookups(ctx: Ctx, list: IssueRow[]): Lookups {
+  const ids = list.map((i) => i.id);
+  const kids = new Map<string, string[]>();
+  const kidRows = ctx.db
+    .select({ parent: issues.parent, status: issues.status })
     .from(issues)
-    .where(and(eq(issues.parent, issue.id), eq(issues.archived, false)))
+    .where(and(inArray(issues.parent, ids), eq(issues.archived, false)))
     .all();
-  const blockers = waitingOn(ctx, issue.id);
-  const run = runOf(ctx, issue);
-  const prLink = linkRows(ctx, issue.id).find((l) => l.pr);
+  for (const k of kidRows) {
+    const statuses = kids.get(k.parent) ?? [];
+    statuses.push(k.status);
+    kids.set(k.parent, statuses);
+  }
+  const names = new Map<string, string>();
+  for (const i of list) {
+    if (i.assignee && !names.has(actorKey(i.assignee))) names.set(actorKey(i.assignee), actorName(ctx, i.assignee));
+  }
+  return {
+    kids,
+    blockers: waitingOnAll(ctx, ids),
+    runs: runsOf(ctx, list),
+    links: linkRowsOf(ctx, ids),
+    comments: commentCounts(ctx, ids),
+    duplicates: duplicatesOf(ctx, ids),
+    names,
+    statusOf: statusLookup(ctx, [...new Set(list.map((i) => i.board))]),
+  };
+}
+
+// One issue's card; a board passes `got`, the lookups of all its issues.
+export function card(
+  ctx: Ctx,
+  issue: IssueRow,
+  board: BoardRow,
+  viewer: string,
+  got: Lookups = lookups(ctx, [issue]),
+): IssueCard {
+  const kids = got.kids.get(issue.id) ?? [];
+  const blockers = got.blockers.get(issue.id) ?? [];
+  const run = got.runs.get(issue.id);
+  const links = got.links.get(issue.id) ?? [];
+  const prLink = links.find((l) => l.pr);
+  const done = (status: string) => closed(ctx, { board: issue.board, status }, got.statusOf);
   const owner = issue.assignee?.kind === 'agent' ? issue.assignee.agent : (run?.agent ?? '');
   const ownerEmail =
     ctx
@@ -93,7 +140,7 @@ export function card(ctx: Ctx, issue: IssueRow, board: BoardRow, viewer: string)
     labels: issue.labels,
     project: issue.project,
     assignee: issue.assignee,
-    assigneeName: issue.assignee ? assigneeName(ctx, issue.assignee) : (issue.linearAssignee?.name ?? ''),
+    assigneeName: issue.assignee ? (got.names.get(actorKey(issue.assignee)) ?? '') : (issue.linearAssignee?.name ?? ''),
     linearAssignee: issue.assignee ? null : issue.linearAssignee,
     mine:
       issue.assignee?.kind === 'person'
@@ -102,15 +149,15 @@ export function card(ctx: Ctx, issue: IssueRow, board: BoardRow, viewer: string)
     estimate: issue.estimate,
     due: issue.due,
     parent: issue.parent,
-    children: [kids.filter((k) => done(ctx, issue.board, k.status)).length, kids.length],
-    comments: commentCount(ctx, issue.id),
+    children: [kids.filter(done).length, kids.length],
+    comments: got.comments.get(issue.id) ?? 0,
     blocked: blockers.length > 0,
     waitingOn: blockers,
-    closed: done(ctx, issue.board, issue.status),
-    duplicateOf: duplicateOf(ctx, issue.id),
+    closed: done(issue.status),
+    duplicateOf: got.duplicates.get(issue.id) ?? '',
     cycle: issue.cycle,
     milestone: issue.milestone,
-    links: linkRows(ctx, issue.id).length,
+    links: links.length,
     creator: issue.creator,
     stage: run?.stage ?? null,
     ask,
@@ -161,6 +208,7 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
     .where(and(eq(issues.board, board.id), eq(issues.archived, false)))
     .all()
     .sort((a, b) => a.position - b.position);
+  const got = lookups(ctx, list);
   const all = statusesOf(ctx, board.id);
   const team = memberList(ctx, board);
   const me = person(ctx, who.email);
@@ -246,7 +294,7 @@ export async function boardView(ctx: Ctx, who: PersonWho, ref: string): Promise<
     grants: visibleGrants,
     assignable,
     companions: companionsOf(ctx, agentsOf(ctx, who.email)),
-    issues: list.map((i) => card(ctx, i, board, who.email)),
+    issues: list.map((i) => card(ctx, i, board, who.email, got)),
     jobs: await troubles(ctx, new Set(list.map((i) => i.id))),
     me: { email: who.email, handle: me?.handle ?? '', name: me?.name ?? who.email, agents: agentsOf(ctx, who.email) },
     scale: [...ESTIMATES[board.estimates]],

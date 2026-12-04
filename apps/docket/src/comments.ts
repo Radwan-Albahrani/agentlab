@@ -2,7 +2,7 @@
 // on a team board an invitation for its owners to accept; the writer's own companions run on the writer's agent),
 // edits and deletes of one's own, and reactions.
 import { REACTIONS, handlesIn, type Actor, type Stage } from '@agentlab/docket';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
 import {
   actorOf,
   agentsOf,
@@ -271,9 +271,16 @@ export function commentsOf(ctx: Ctx, issue: string, viewer = '') {
 }
 
 export function commentCount(ctx: Ctx, issue: string): number {
-  return ctx.db
-    .select({ id: comments.id })
+  return commentCounts(ctx, [issue]).get(issue) ?? 0;
+}
+
+// commentCount for many issues at once, by issue id (only those with a comment).
+export function commentCounts(ctx: Ctx, issueIds: string[]): Map<string, number> {
+  const rows = ctx.db
+    .select({ issue: comments.issue, n: count() })
     .from(comments)
-    .where(and(eq(comments.issue, issue), eq(comments.deleted, false)))
-    .all().length;
+    .where(and(inArray(comments.issue, issueIds), eq(comments.deleted, false)))
+    .groupBy(comments.issue)
+    .all();
+  return new Map(rows.map((r) => [r.issue, r.n]));
 }
