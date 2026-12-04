@@ -232,6 +232,25 @@ describe('cleanup', () => {
       ['admin', 'agentlab/t3code-9f2c'], // their own
       ['sara', 'a worktree'],
     ]);
+    // the schedule's next run is not one waiting its turn
+    t.up.hostJobs = [
+      {
+        queue: 'host-chores',
+        id: 'repeat:janitor:1',
+        name: 'janitor',
+        title: 'Cleanup (scheduled)',
+        state: 'delayed',
+        attempt: 0,
+        attempts: 1,
+        nextTryAt: Date.now() + 3_600_000,
+        failedReason: null,
+        progress: null,
+        createdAt: Date.now(),
+        finishedAt: null,
+      },
+    ];
+    t.hub.host.forget();
+    expect((await cleanup(as('admin@example.com')))['running']).toBeNull();
     t.up.hostJobs = [
       {
         queue: 'host-chores',

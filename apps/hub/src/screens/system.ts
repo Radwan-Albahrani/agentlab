@@ -386,7 +386,8 @@ export async function cleanup(v: View): Promise<Json> {
   const snapshot = await v.hub.host.snapshot();
   const [log, schedules] = await Promise.allSettled([v.hub.host.api.cleanup({}), v.hub.host.api.schedules({})]);
   const jobs = snapshot.jobs.filter((j) => JANITOR_JOBS.includes(j.name)).sort((a, b) => b.createdAt - a.createdAt);
-  const live = jobs.find((j) => ['waiting', 'delayed', 'active', 'retrying'].includes(j.state));
+  // a delayed one is the schedule's next run, shown as `next`, not one waiting its turn
+  const live = jobs.find((j) => ['waiting', 'active', 'retrying'].includes(j.state));
   const failed = jobs.find((j) => j.state === 'failed');
   const janitor =
     schedules.status === 'fulfilled' ? schedules.value.schedules.find((s) => s.name === 'janitor') : undefined;
