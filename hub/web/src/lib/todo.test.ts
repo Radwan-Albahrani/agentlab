@@ -118,8 +118,23 @@ describe('the To do ring and line', () => {
     const stuck = card({ stage: 'stopped', waitsOn: 'stuck', halt: { state: 'stuck', why: 'denied' } });
     expect(todoLine(stuck, S.working, NOW)).toEqual({
       ring: 'stuck',
-      lead: 'Stopped',
-      rest: 'its T3 chat is still running',
+      lead: 'Stuck',
+      rest: 'Still running in T3 — couldn’t stop it',
+      tone: 'bad',
+    });
+    // never Stopped or Failed before T3 was seen to stop its chat
+    const stopping = card({ stage: 'stopped', halt: { state: 'confirming', why: '' } });
+    expect(todoLine(stopping, S.working, NOW)).toEqual({
+      ring: 'working',
+      lead: 'Stopping…',
+      rest: 'Stop sent — waiting for T3 to confirm.',
+      tone: '',
+    });
+    const failing = card({ stage: 'failed', waitsOn: 'stuck', halt: { state: 'requesting', why: '' } });
+    expect(todoLine(failing, S.working, NOW)).toEqual({
+      ring: 'stuck',
+      lead: 'Failing…',
+      rest: 'Sending T3 the stop…',
       tone: 'bad',
     });
     const job = { title: 'startRun on mine', failedReason: 'mine is not reachable', state: 'failed' as const };

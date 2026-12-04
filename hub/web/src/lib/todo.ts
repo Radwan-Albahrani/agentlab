@@ -3,7 +3,9 @@ import {
   addDays,
   byPosition,
   dueState,
+  haltLine,
   isClosedType,
+  isHalting,
   isMineCard,
   isRunning,
   myAgent,
@@ -91,14 +93,15 @@ export function todoLine(
     return { ring: 'you', lead: 'Needs you', rest: ask, tone: 'warn' };
   }
   if (card.waitsOn === 'stuck' || card.stage === 'failed') {
-    if (card.halt?.state === 'stuck')
-      return { ring: 'stuck', lead: card.stage === 'failed' ? 'Failed' : 'Stopped', rest: STILL_RUNNING, tone: 'bad' };
+    if (card.halt?.state === 'stuck') return { ring: 'stuck', lead: 'Stuck', rest: STILL_RUNNING, tone: 'bad' };
+    if (isHalting(card)) return { ring: 'stuck', lead: 'Failing…', rest: haltLine(card), tone: 'bad' };
     const rest = card.stage === 'failed' ? firstLine(card.note) : card.linear.synced === 'error' ? 'Linear did not sync' : '';
     return { ring: 'stuck', lead: card.stage === 'failed' ? 'Failed' : 'Stuck', rest, tone: 'bad' };
   }
   if (job?.state === 'failed')
     return { ring: 'stuck', lead: 'Failed', rest: firstLine(job.failedReason ?? job.title), tone: 'bad' };
   if (card.waitsOn === 'someone') return { ring: 'started', lead: '', rest: join('Waiting on someone', pr), tone: '' };
+  if (isHalting(card)) return { ring: 'working', lead: 'Stopping…', rest: haltLine(card), tone: '' };
   if (isRunning(card))
     return { ring: 'working', lead: '', rest: firstLine(card.note) || join(stageLabel(card.stage), pr), tone: '' };
   const agent = card.assignee?.kind === 'agent' ? card.assigneeName || card.assignee.agent : '';

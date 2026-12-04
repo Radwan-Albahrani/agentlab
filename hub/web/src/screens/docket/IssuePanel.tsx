@@ -20,6 +20,7 @@ import {
   haltLine,
   historyLine,
   isClosedType,
+  isHalting,
   isRunning,
   myAgent,
   RELATION_KINDS,
@@ -1380,8 +1381,8 @@ function Pipeline({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard;
         })}
       </ol>
       <div {...stylex.props(styles.live)}>
-        {/* a chat that would not stop says so in its run line, not as a second chip */}
-        {!card.ask && card.halt?.state !== 'stuck' && <Waits card={card} />}
+        {/* a chat being stopped, or that would not stop, says so in its run line, not as a second chip */}
+        {!card.ask && card.halt?.state !== 'stuck' && !isHalting(card) && <Waits card={card} />}
         {card.stage ? <RunLine card={card} /> : <span {...stylex.props(styles.note)}>{idle}</span>}
         {running && card.waitsOn === '' && <LiveLine />}
       </div>

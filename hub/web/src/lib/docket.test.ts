@@ -6,6 +6,7 @@ import {
   bulkShown,
   haltLine,
   haltWhy,
+  runLabel,
   labelChange,
   MINE,
   sameFilters,
@@ -217,13 +218,29 @@ describe('docket', () => {
     expect(stageTone(card({ stage: 'working' }))).toBe('info');
     expect(stageTone(card({ stage: 'plan_ok', waitsOn: 'you' }))).toBe('warn');
     expect(stageTone(card({ stage: 'failed', waitsOn: 'stuck' }))).toBe('bad');
-    expect(haltLine(card({ stage: 'stopped', halt: { state: 'halting', why: '' } }))).toBe('Stopping its T3 chat…');
+    expect(haltLine(card({ stage: 'stopped', halt: { state: 'requesting', why: '' } }))).toBe('Sending T3 the stop…');
+    expect(haltLine(card({ stage: 'stopped', halt: { state: 'confirming', why: '' } }))).toBe(
+      'Stop sent — waiting for T3 to confirm.',
+    );
+    const again = { state: 'requesting' as const, why: 'T3 still shows running: the chat (status running)' };
+    expect(haltLine(card({ stage: 'stopped', halt: again }))).toBe('T3 still showed it running — sending another stop…');
     expect(haltLine(card({ stage: 'stopped', halt: { state: 'stuck', why: 'denied' } }))).toBe(
       'T3 refused to stop it — stop it in T3 yourself.',
     );
-    expect(haltWhy('thread 1: runtime_mode_escalation_denied')).toBe('T3 refused: the chat runs in auto mode');
+    expect(haltWhy('the chat: runtime_mode_escalation_denied')).toBe('T3 refused: the chat runs in auto mode');
     expect(haltWhy('T3 did not answer in time')).toBe('T3 didn’t answer');
-    expect(haltLine(card({ stage: 'failed', halt: { state: 'halted', why: '' } }))).toBe('');
+    expect(haltWhy('the stop did not reach omar: down')).toBe('The stop didn’t reach the agent');
+    expect(haltLine(card({ stage: 'failed', halt: { state: 'halted', why: 'settled' } }))).toBe('');
+    // never Stopped or Failed before T3 was seen to stop its chats
+    expect(runLabel(card({ stage: 'stopped', halt: { state: 'requesting', why: '' } }))).toBe('Stopping…');
+    expect(runLabel(card({ stage: 'stopped', halt: { state: 'confirming', why: '' } }))).toBe('Stopping…');
+    expect(runLabel(card({ stage: 'failed', halt: { state: 'confirming', why: '' } }))).toBe('Failing…');
+    expect(runLabel(card({ stage: 'failed', halt: { state: 'stuck', why: '' } }))).toBe('Still running in T3 — couldn’t stop it');
+    expect(runLabel(card({ stage: 'stopped', halt: { state: 'halted', why: '' } }))).toBe('Stopped');
+    expect(runLabel(card({ stage: 'failed', halt: null }))).toBe('Failed');
+    expect(stageTone(card({ stage: 'stopped', halt: { state: 'confirming', why: '' } }))).toBe('info');
+    expect(stageTone(card({ stage: 'stopped', halt: { state: 'stuck', why: '' } }))).toBe('bad');
+    expect(stageTone(card({ stage: 'stopped', halt: { state: 'halted', why: '' } }))).toBe('idle');
     // Docket's times are milliseconds, the clock's seconds
     expect(ageIn(card({ entered: 0 }), 3 * 86400 + 7200)).toBe('3 d');
   });
@@ -280,6 +297,19 @@ describe('docket', () => {
       historyLine({ at: 0, kind, by: 'Radwan', from: '', to: '', detail: '', ...over }, issue, 'Radwan')?.text;
     expect(line('moved', { from: 'Ready', to: 'Working' })).toBe('You moved it from Ready to Working');
     expect(line('moved', { by: 'Sam', from: 'Ready', to: 'Working' })).toBe('Sam moved it from Ready to Working');
+    // a run's chats halting: each change says what the agent saw in T3
+    expect(line('halt', { from: 'requesting', to: 'confirming' })).toBe('Sent T3 the stop for its chat');
+    const settled = "T3 shows the chat's run settled (status interrupted)";
+    expect(line('halt', { from: 'confirming', to: 'halted', detail: settled })).toBe(`Its T3 chat stopped: ${settled}`);
+    expect(line('halt', { to: 'requesting', detail: 'T3 still shows running: the chat (status running)' })).toBe(
+      'T3 still showed it running — sending another stop',
+    );
+    expect(line('halt', { to: 'stuck', detail: 'the chat: runtime_mode_escalation_denied' })).toBe(
+      'Its T3 chat didn’t stop: T3 refused: the chat runs in auto mode — stop it in T3 yourself.',
+    );
+    expect(line('unreached', { detail: 'Your comment did not reach the run (down).' })).toBe(
+      'Your comment did not reach the run (down).',
+    );
     expect(line('edited', { by: 'linear', detail: 'priority', to: '2' })).toBe('Linear set the priority to High');
     expect(line('edited', { detail: 'body' })).toBe('You changed the description');
     expect(line('edited', { detail: 'parent', to: 'ADM-2' })).toBe('You put it under ADM-2');
