@@ -80,7 +80,7 @@ test('a pass over many running tasks reads T3 off the event loop and never block
     db.close();
     noT3Rows();
   }
-});
+}, 30_000); // 300 chats take a while on a busy host: the loop's budget is what counts
 
 test('a slow pass says which step took its time', async () => {
   const now = Date.now() / 1000;

@@ -57,6 +57,7 @@ export const LOG_PER_CHAT = 500;
 export const LOG_CHATS = 200;
 export const LOG_TEXT = 4096;
 export const IDS_MAX = 5000;
+export const REPLY_CONTEXT = 15; // a reply to its message: the chat's messages before it, since its last one there
 // a person (by number or hidden id) or a group: never status, broadcast lists or channels
 export const CHATS = ['@s.whatsapp.net', '@lid', '@g.us'];
 export const UNLINKED = 'unlinked@s.whatsapp.net'; // the owner's chat before they linked: a chat maySend never allows
@@ -129,6 +130,7 @@ export interface Entry {
   at: number;
   files?: Json[];
   mentioned?: boolean;
+  quoted?: string; // a call by a WhatsApp reply: the id of its own message replied to
   upload?: string; // its media type ('image', 'video', 'document')
   edited?: boolean;
   status?: boolean; // a call's status message
@@ -1010,6 +1012,7 @@ export class WhatsappTransport implements Transport {
       at: at ?? now(),
       files,
       mentioned,
+      ...(this.quotesIt(chat, quoted) ? { quoted } : {}),
     });
     this.flush(true);
     this.changed(chat, thread ?? ts);
@@ -1335,12 +1338,17 @@ export class WhatsappTransport implements Transport {
     return ts;
   }
 
+  // What a message in `thread` quotes: the latest call there, the one it answers (a follow-up by a reply is a call of
+  // its own), else the thread's root.
   private reply(chat: string, thread: string | null): Json {
-    const wid = this.waId(chat, thread);
+    const call = thread
+      ? (this.logs.get(chat) ?? []).filter((e) => !e.me && (e.ts === thread || e.thread === thread)).at(-1)
+      : undefined;
+    const wid = call ? String(call.id) : this.waId(chat, thread);
     return wid ? { reply_message_id: wid } : {};
   }
 
-  // Send rendered text, signed, as at most fmt.MESSAGES messages quoting the thread's root; longer: its start, then the
+  // Send rendered text, signed, as at most fmt.MESSAGES messages quoting the thread's call; longer: its start, then the
   // whole of it as a file. -> the first message's ts.
   private async postBody(chat: string, thread: string | null, body: string): Promise<string | null> {
     const text = fmt.signature(NAME) + body;
@@ -1719,9 +1727,22 @@ export class WhatsappTransport implements Transport {
 
   // The messages just before a new call, from GOWA's store, people's names and all: read for this turn only, never
   // kept.
-  private async leadUp(channel: string, call: Entry): Promise<ThreadMessage[]> {
+  private leadUp(channel: string, call: Entry): Promise<ThreadMessage[]> {
     const dm = this.selfChats().has(channel);
     const [span, most] = dm ? [RECENT_DM, DM_LINES] : [RECENT, 12];
+    return this.storedBefore(channel, call, call.at - span, most);
+  }
+
+  // The chat's last `most` messages from `from` until the call, from GOWA's store, but for those in `skip` (ids):
+  // read for this turn only, never kept.
+  private async storedBefore(
+    channel: string,
+    call: Entry,
+    from: number,
+    most: number,
+    skip: ReadonlySet<string> = new Set(),
+  ): Promise<ThreadMessage[]> {
+    const dm = this.selfChats().has(channel);
     let got: Results;
     try {
       got = await this.call('GET', '/chat/{chat}/messages', { query: { limit: 30 }, ids: { chat: channel } });
@@ -1734,7 +1755,7 @@ export class WhatsappTransport implements Transport {
     for (const m of arr(got['data'])) {
       const at = until(m['timestamp']);
       const mid = str(m['id']);
-      if (mid === call.id || !(call.at - span <= at && at < call.at)) continue;
+      if (mid === call.id || skip.has(mid) || !(from <= at && at < call.at)) continue;
       const raw = str(m['content']);
       const mine = this.sent.includes(mid) || raw.startsWith(fmt.signature(NAME));
       const user = m['is_from_me'] ? this.meta.owner : this.bare(str(m['sender_jid']));
@@ -1759,8 +1780,9 @@ export class WhatsappTransport implements Transport {
     return out.sort((a, b) => Number(a.ts) - Number(b.ts)).slice(-most);
   }
 
-  // The thread from its own log; for a new call, the call and the few messages before it (GOWA's store). since: a ts;
-  // only messages from it on.
+  // The thread from its own log; for a new call, the call and the few messages before it (GOWA's store); for a call
+  // by a reply to its own message, that message too (withQuoted). since: a ts; only messages from it on (and the
+  // quoted one).
   async threadMessages(
     channel: string,
     thread: string,
@@ -1769,13 +1791,26 @@ export class WhatsappTransport implements Transport {
   ): Promise<ThreadMessage[]> {
     const chat = String(channel);
     const root = String(thread || '');
+    const call = this.entry(chat, triggerTs);
     let msgs: ThreadMessage[];
     if (root && root !== triggerTs) msgs = (await this.replies(chat, root)) ?? [];
-    else {
-      const call = this.entry(chat, triggerTs);
-      msgs = call ? [...(await this.leadUp(chat, call)), this.threadMessage(call)] : [];
-    }
-    return since ? msgs.filter((m) => Number(m.ts) >= Number(since)) : msgs;
+    else msgs = call ? [...(await this.leadUp(chat, call)), this.threadMessage(call)] : [];
+    if (call?.quoted && !call.me) msgs = await this.withQuoted(chat, call, msgs);
+    return since ? msgs.filter((m) => m.quoted === true || Number(m.ts) >= Number(since)) : msgs;
+  }
+
+  // A call by a WhatsApp reply to its own message: the thread, then the chat's messages since its last message there
+  // (at most REPLY_CONTEXT, people's names and all, from GOWA's store), then the message replied to, marked, then the
+  // call. What others wrote is context for this turn only, never kept.
+  private async withQuoted(chat: string, call: Entry, msgs: ThreadMessage[]): Promise<ThreadMessage[]> {
+    const log = this.logs.get(chat) ?? [];
+    const quoted = log.find((e) => e.id === call.quoted && e.me);
+    const lastOwn = Math.max(0, ...log.filter((e) => e.me && e.at < call.at).map((e) => Number(e.at)));
+    const thread = new Set(log.filter((e) => msgs.some((m) => m.ts === e.ts)).map((e) => String(e.id)));
+    const around = (await this.storedBefore(chat, call, lastOwn, REPLY_CONTEXT, thread)).filter((m) => !m.me);
+    const rest = msgs.filter((m) => m.ts !== call.ts && m.ts !== quoted?.ts);
+    const said = msgs.find((m) => m.ts === call.ts) ?? this.threadMessage(call);
+    return [...rest, ...around, ...(quoted ? [{ ...this.threadMessage(quoted), quoted: true }] : []), said];
   }
 
   keep(): void {}
@@ -1784,13 +1819,16 @@ export class WhatsappTransport implements Transport {
     return Number(msg.ts); // minted from the time it came or went
   }
 
-  // Messages -> ['[Oct 28 12:30] Name: text' lines, downloaded file paths], skipping its own.
+  // Messages -> ['[Oct 28 12:30] Name: text' lines, downloaded file paths], skipping its own but the one a call replies
+  // to.
   async transcript(msgs: readonly ThreadMessage[], folder: string | null = null): Promise<[string[], string[]]> {
     const lines: string[] = [];
     const files: string[] = [];
     for (const m of msgs) {
-      if (m.me) continue;
-      lines.push(`[${say(Number(m.ts), 'stamp')}] ${m.name}: ${m.raw_text.trim()}`);
+      if (m.me && !m.quoted) continue;
+      const who = m.quoted ? `${m.name} (your own earlier message; the new message is a reply to it)` : m.name;
+      const said = m.quoted ? m.raw_text.replace(fmt.signature(NAME), '') : m.raw_text;
+      lines.push(`[${say(Number(m.ts), 'stamp')}] ${who}: ${said.trim()}`);
       const got = folder && m.files.length ? await this.download(m.files, folder) : [];
       if (got.length) lines.push(`    attached: ${got.map((g) => basename(g)).join(', ')}`);
       files.push(...got);

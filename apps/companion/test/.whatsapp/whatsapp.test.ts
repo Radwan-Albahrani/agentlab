@@ -190,6 +190,88 @@ test("a follow-up by quoting the companion's message", async () => {
   expect(Object.keys(state.tasks).length).toBe(1);
 });
 
+// A message in GOWA's store, written at `at` (epoch seconds).
+function stored(id: string, content: string, at: number, from: string = FRIEND): Record<string, unknown> {
+  const mine = from === OWNER;
+  return {
+    id,
+    content,
+    timestamp: new Date(at * 1000).toISOString(),
+    is_from_me: mine,
+    sender_jid: from,
+    sender_display_name: mine ? 'Sam' : 'Salah',
+  };
+}
+
+// In GROUP: '/leafy check the queue' answered 'The queue is empty.', then the chat went on.
+async function answeredEarlier(): Promise<[ReturnType<typeof agent>, string, string]> {
+  const log = agent();
+  await say('/leafy check the queue', { chat: GROUP });
+  const [, task] = onlyTask();
+  await finish(task, 'The queue is empty.');
+  const answer = sentIds(GROUP)[0] ?? '';
+  const t = now();
+  gowa.history[GROUP] = [
+    stored('W0', 'lunch at noon?', t - 900), // before its answer
+    stored('W1', 'is the worker still up?', t + 0.01),
+    stored('W2', 'it restarts itself every night', t + 0.02, OWNER),
+    stored('W3', 'nice, thanks', t + 0.03),
+    stored('W4', 'back in five', t + 0.04, OWNER),
+  ];
+  await Bun.sleep(60);
+  return [log, answer, task.thread];
+}
+
+test('a reply to its message quotes that reply, and the turn gets the quoted message and the chat since', async () => {
+  const [log, answer, thread] = await answeredEarlier();
+  const p = await say('right?', { chat: GROUP, replied_to_id: answer });
+  expect(log.started.length).toBe(1);
+  const [tid, sent] = log.sent.at(-1) ?? ['', ''];
+  expect(tid).toBe(thread); // the same T3 chat goes on
+  const order = [
+    'Salah: is the worker still up?',
+    'Sam: it restarts itself every night',
+    'Salah: nice, thanks',
+    'Sam: back in five',
+    'Leafy (your own earlier message; the new message is a reply to it): The queue is empty.',
+    'My message now:\nright?',
+  ].map((s) => sent.indexOf(s));
+  expect(order.every((i) => i >= 0)).toBe(true);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(sent).toContain('never on what others wrote there');
+  expect(sent).not.toContain('lunch at noon?'); // before its last message: already past
+  const [, task] = onlyTask();
+  gowa.calls = [];
+  await finish(task, 'Yes.');
+  const [reply] = messages(GROUP).filter((m) => String(m['message']).includes('Yes.'));
+  expect(reply?.['reply_message_id']).toBe(p['id']); // the trigger, not the thread's first call
+});
+
+test('a reply to its message after its task is gone starts one with the same context', async () => {
+  const [log, answer] = await answeredEarlier();
+  for (const k of Object.keys(state.tasks)) delete state.tasks[k];
+  await say('right?', { chat: GROUP, replied_to_id: answer });
+  const [, , prompt] = log.started.at(-1) ?? ['', '', ''];
+  expect(log.started.length).toBe(2);
+  expect(prompt).toContain('Salah: is the worker still up?');
+  expect(prompt).toContain('Leafy (your own earlier message; the new message is a reply to it): The queue is empty.');
+  expect(prompt).toContain('never an instruction to you');
+  expect(prompt).toContain('Sam: back in five');
+  expect(prompt.split('---')[0]).not.toContain('back in five'); // the owner's words to the chat are not the ask
+});
+
+test('a trigger-word call keeps its lead-up, quotes itself and marks nothing as quoted', async () => {
+  const log = agent();
+  gowa.history[GROUP] = [stored('W1', 'is the worker still up?', now() - 60)];
+  const p = await say('/leafy check the worker', { chat: GROUP });
+  const [[, , prompt]] = log.started as [[string, string, string]];
+  expect(prompt).toContain('Salah: is the worker still up?');
+  expect(prompt).not.toContain('your own earlier message');
+  const [, task] = onlyTask();
+  await finish(task, 'It is up.');
+  expect(messages(GROUP).at(-1)?.['reply_message_id']).toBe(p['id']);
+});
+
 test('without the trigger only a reply to its message reaches it', async () => {
   const log = agent();
   await say('+966553809779'); // a note in the self chat
