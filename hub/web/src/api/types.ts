@@ -814,7 +814,8 @@ export interface Cleanup {
   reported: boolean; // the host answered
   next: number | null; // epoch ms of the next scheduled run
   pattern: string | null;
-  running: { preview: boolean; state: 'queued' | 'running'; since: number } | null; // since: epoch ms
+  // since: epoch ms; step: what it is doing now ("Checking netzero's processes…"), once it says
+  running: { preview: boolean; state: 'queued' | 'running'; since: number; step?: string | null } | null;
   failed: { reason: string; at: number | null } | null;
   preview: CleanupRun | null;
   runs: CleanupRun[];

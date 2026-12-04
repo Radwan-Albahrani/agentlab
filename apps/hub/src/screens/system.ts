@@ -381,6 +381,12 @@ function cleanupRun(v: View, r: CleanupRun): Json {
   };
 }
 
+// The step a cleanup's job last reported ({step: "Checking netzero's processes…"}).
+function stepOf(progress: JobView['progress']): string | null {
+  const step = progress && typeof progress === 'object' ? progress['step'] : undefined;
+  return typeof step === 'string' && step ? step : null;
+}
+
 // The Cleanup page: the janitor's schedule, the job under way (its state drives the page), its last failure, the
 // preview and every run kept.
 export async function cleanup(v: View): Promise<Json> {
@@ -403,6 +409,7 @@ export async function cleanup(v: View): Promise<Json> {
           preview: live.name === 'janitor-preview',
           state: live.state === 'active' ? 'running' : 'queued',
           since: live.createdAt,
+          step: live.state === 'active' ? stepOf(live.progress) : null, // what it is doing now, in words
         }
       : null,
     failed:

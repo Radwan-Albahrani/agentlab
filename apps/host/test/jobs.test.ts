@@ -233,6 +233,13 @@ describe('units', () => {
     expect(Date.now() - started).toBeLessThan(3000);
   });
 
+  test('a command can be followed line by line as it prints, and still gives its whole output', async () => {
+    const seen: string[] = [];
+    const ran = await run(['sh', '-c', 'echo one; sleep 0.1; printf "two\\nthree"'], { onLine: (l) => seen.push(l) });
+    expect(seen).toEqual(['one', 'two', 'three']);
+    expect(ran).toEqual({ code: 0, out: 'one\ntwo\nthree' });
+  });
+
   test("agentctl in a unit gets the watcher's config, which a transient unit would not inherit", () => {
     expect(agentctlEnv({ AGENTLAB_CONFIG: '/etc/agentlab/x.toml', HOME: '/root' })).toEqual([
       '--setenv=AGENTLAB_CONFIG=/etc/agentlab/x.toml',
@@ -281,6 +288,23 @@ describe('chores', () => {
     const preview = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 'janitor-preview');
     expect(await preview?.run({}, fakeJob('p-1'))).toEqual({ report: [], freed: 0, items: [] });
     expect(fake.calls[0]?.cmd.slice(-5)).toEqual(['main.ts', 'janitor', '--dry', '--why', 'preview']);
+  });
+
+  test("each step the cleanup's process prints becomes its job's progress", async () => {
+    const fake = fakeHost();
+    fake.answer = (_cmd, o) => {
+      o?.onLine?.("step: Checking sara's processes…");
+      o?.onLine?.('sara: no worktrees');
+      o?.onLine?.("step: Looking for agentlab's leftovers on the host…");
+      return { code: 0, out: `result: ${JSON.stringify({ report: [], freed: 0 })}` };
+    };
+    const preview = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 'janitor-preview');
+    const job = fakeJob('p-1');
+    await preview?.run({}, job);
+    expect((job as unknown as { progress: unknown[] }).progress).toEqual([
+      { step: "Checking sara's processes…" },
+      { step: "Looking for agentlab's leftovers on the host…" },
+    ]);
   });
 
   test('a chore whose process failed fails the try with its last line', async () => {

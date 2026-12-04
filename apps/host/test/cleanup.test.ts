@@ -295,13 +295,19 @@ describe("agentlab's leftovers on the host", () => {
           ]),
         };
       }
-      if (cmd[2] === 'inspect') return { code: 0, out: cmd.at(-1) === 'agentlab-busy' ? '1' : '0' };
+      if (cmd[2] === 'inspect') {
+        return { code: 0, out: cmd.slice(5).map((n) => `${n} ${n === 'agentlab-busy' ? 1 : 0}`).join('\n') };
+      }
       return { code: 0, out: '' };
     };
     const items = await networks(fake.host, false, NOW);
     expect(items.map((i) => [i.name, i.outcome])).toEqual([
       ['agentlab-gone', 'cleaned'],
       ['agentlab-busy', 'skipped'],
+    ]);
+    // one inspect for every network
+    expect(fake.calls.filter((c) => c.cmd[2] === 'inspect').map((c) => c.cmd.slice(5))).toEqual([
+      ['agentlab-gone', 'agentlab-busy'],
     ]);
     expect(fake.calls.filter((c) => c.cmd[2] === 'rm').map((c) => c.cmd.at(-1))).toEqual(['agentlab-gone']);
   });

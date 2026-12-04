@@ -262,7 +262,7 @@ describe('cleanup', () => {
         attempts: 1,
         nextTryAt: null,
         failedReason: null,
-        progress: null,
+        progress: { step: "Checking sara's processes…" },
         createdAt: Date.now(),
         finishedAt: null,
       },
@@ -271,6 +271,7 @@ describe('cleanup', () => {
     expect((await cleanup(as('admin@example.com')))['running']).toMatchObject({
       preview: true,
       state: 'running',
+      step: "Checking sara's processes…",
     });
     const navPaths = (who: string) =>
       nav(as(who)).then((n) => (n as { system: { path: string }[] }).system.map((s) => s.path));

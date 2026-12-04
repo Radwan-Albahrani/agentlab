@@ -137,7 +137,9 @@ function Status({ d }: { d: Data }) {
     ? null
     : running.state === 'queued'
       ? 'Waiting its turn…'
-      : running.preview
+      : running.step
+        ? running.step
+        : running.preview
         ? 'Looking for what it would clean…'
         : 'Cleaning up…';
   return (

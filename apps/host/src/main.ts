@@ -12,7 +12,7 @@ import { depsUpgrade } from './deps/upgrade.ts';
 import { CHORES, CONCURRENCY, HOST, NETWORK, QUEUES, REQUESTS } from './jobs/defs.ts';
 import { enqueueOf, type Queues } from './jobs/enqueue.ts';
 import { syncSchedules } from './jobs/schedules.ts';
-import { handlers, RESULT } from './jobs/worker.ts';
+import { handlers, RESULT, STEP } from './jobs/worker.ts';
 import { janitor } from './janitor/janitor.ts';
 import { migrate } from './migrate.ts';
 import { mountStorage } from './mount-storage.ts';
@@ -165,7 +165,10 @@ async function main(argv: string[]): Promise<number> {
       const [flag, why, ...extra] = dry ? rest.slice(1) : rest;
       if (extra.length || (flag !== undefined && (flag !== '--why' || !why))) break;
       const log = logger('host-janitor');
-      const done = await janitor(hostOf(await clusterOf(log), log, NO_QUEUE), dry, undefined, why);
+      const step = (text: string): void => {
+        process.stdout.write(`${STEP}${text}\n`);
+      };
+      const done = await janitor(hostOf(await clusterOf(log), log, NO_QUEUE), dry, undefined, why, step);
       process.stdout.write(`${done.report.join('\n')}\n`);
       process.stdout.write(`${RESULT}${JSON.stringify({ report: done.report, freed: done.freed })}\n`);
       return 0;

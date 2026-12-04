@@ -9,6 +9,25 @@ export interface RunOptions {
   stdin?: string;
   env?: Record<string, string>;
   cwd?: string;
+  onLine?: (line: string) => void; // each line of stdout as it comes
+}
+
+// stdout's text, handing each finished line to `onLine` on the way.
+async function lines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<string> {
+  const decoder = new TextDecoder();
+  let all = '';
+  let partial = '';
+  for await (const chunk of stream) {
+    const text = decoder.decode(chunk, { stream: true });
+    all += text;
+    const parts = (partial + text).split('\n');
+    partial = parts.pop() ?? '';
+    for (const line of parts) onLine(line);
+  }
+  const rest = decoder.decode();
+  all += rest;
+  if (partial + rest) onLine(partial + rest);
+  return all;
 }
 
 export type Run = (cmd: readonly string[], opts?: RunOptions) => Promise<Ran>;
@@ -31,7 +50,8 @@ export const run: Run = async (cmd, opts = {}) => {
     await proc.stdin.end();
   }
   const limit = opts.timeoutMs ?? 120_000;
-  const reading = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const reader = opts.onLine ? lines(proc.stdout, opts.onLine) : new Response(proc.stdout).text();
+  const reading = Promise.all([reader, new Response(proc.stderr).text(), proc.exited]);
   let timer: Timer | undefined;
   // on a timeout the command is killed and not waited for further: a child it left behind may hold its output open
   const timedOut = new Promise<'timeout'>((resolve) => {

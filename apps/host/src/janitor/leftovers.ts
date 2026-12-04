@@ -118,10 +118,19 @@ export async function networks(host: Host, dry: boolean, now = Date.now() / 1000
     .filter((n) => (n.labels[NETWORK] === cfg.name && n.name.startsWith('agentlab-')) || CHECK in n.labels)
     .filter((n) => !keep.has(n.name));
   const out: CleanupItem[] = [];
+  if (!found.length) return out;
+  const using = new Map<string, number>(); // network -> how many containers use it, all asked at once
+  const fmt = '{{.Name}} {{len .Containers}}';
+  for (const line of (await host.run(['docker', 'network', 'inspect', '-f', fmt, ...found.map((n) => n.name)])).out.split(
+    '\n',
+  )) {
+    const [name, count] = line.trim().split(' ');
+    if (name) using.set(name, Number(count));
+  }
   for (const n of found) {
     const grace = (CHECK in n.labels ? CHECK_HOURS : LEFTOVER_HOURS) * 3600;
     const why = CHECK in n.labels ? "a check's" : 'its agent is no longer in the cluster';
-    const users = Number((await host.run(['docker', 'network', 'inspect', '-f', '{{len .Containers}}', n.name])).out);
+    const users = using.get(n.name) ?? Number.NaN;
     if (!Number.isFinite(users) || users > 0)
       out.push(item('network', n.name, 'skipped', `${why}, but containers still use it`));
     else if (now - n.created < grace)
