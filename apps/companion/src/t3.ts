@@ -153,6 +153,11 @@ export async function handovers(): Promise<{ id: string; kind: 'review'; repo: s
   return (await api().handovers({})).items;
 }
 
+// The companion started on a hand-over: the agent waits for its answer instead of reviewing the PR itself.
+export async function takeHandover(id: string): Promise<void> {
+  await api().take({ id });
+}
+
 export async function handBack(input: Parameters<Client<typeof bridge>['handBack']>[0]): Promise<void> {
   await api().handBack(input);
 }

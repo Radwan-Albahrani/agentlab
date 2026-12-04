@@ -284,4 +284,28 @@ describe('the bridge', () => {
     expect([row?.state, row?.verdict, row?.summary]).toEqual(['done', 'approve', 'fine']);
     expect((await app.inject({ method: 'GET', url: '/api/handovers', headers: KEY })).json()).toEqual({ items: [] });
   });
+
+  test('a hand-over the companion takes is marked taken once, still offered, and answered from there', async () => {
+    const ctx = testCtx();
+    const { app, db, post } = await bridged(ctx);
+    db.insert(handovers)
+      .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'open', created: 1 })
+      .run();
+    expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
+    const taken = db.select().from(handovers).get();
+    expect(taken?.state).toBe('taken');
+    expect(taken?.taken).toBeGreaterThan(1);
+    // taking it again keeps the first time
+    expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
+    expect(db.select().from(handovers).get()?.taken).toBe(taken?.taken ?? null);
+    // a companion that lost its job for it finds it again
+    expect((await app.inject({ method: 'GET', url: '/api/handovers', headers: KEY })).json()).toEqual({
+      items: [{ id: 'h1', kind: 'review', repo: 'o/r', number: 4 }],
+    });
+    expect((await post('/api/handovers/done', { id: 'h1', state: 'refused', problem: 'no App' })).status).toBe(200);
+    expect(db.select().from(handovers).get()).toMatchObject({ state: 'refused', problem: 'no App' });
+    // a refused one is never taken again
+    expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
+    expect(db.select().from(handovers).get()?.state).toBe('refused');
+  });
 });

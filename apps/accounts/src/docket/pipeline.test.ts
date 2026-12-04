@@ -68,6 +68,7 @@ class World implements Chats {
       pausedUntil: () => Promise.resolve(this.paused),
       projects: () => ['app'],
       pollMs: 2,
+      pickupS: 3600,
       companionWaitS: 3600,
     };
   }
@@ -622,6 +623,69 @@ describe('with a companion', () => {
     expect(w.started[1]?.title.startsWith('Review ')).toBe(true);
     expect(w.facts()?.reviewBy).toBe('agent');
     expect(w.reports.some((r) => r.report.detail?.includes('GitHub App is not set up'))).toBe(true);
+    w.end('t2', 'review.json', { verdict: 'approve' });
+    await step;
+    expect(w.stage()).toBe('merge_ok');
+  });
+
+  test('one that never picks it up (down or stuck) leaves it to the agent after the pickup window', async () => {
+    const w = world();
+    w.bot = true;
+    w.deps.pickupS = 0.05;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 2,
+    );
+    expect(w.started[1]?.title.startsWith('Review ')).toBe(true);
+    expect(w.facts()?.reviewBy).toBe('agent');
+    expect(w.deps.db.select().from(handovers).all()).toMatchObject([
+      { state: 'refused', problem: 'the companion did not pick it up within 0 minutes' },
+    ]);
+    expect(w.reports.some((r) => r.report.detail?.includes('did not pick it up'))).toBe(true);
+    w.end('t2', 'review.json', { verdict: 'approve' });
+    await step;
+    expect(w.stage()).toBe('merge_ok');
+  });
+
+  test('one it picked up is waited for past the pickup window, up to the answer cap', async () => {
+    const w = world();
+    w.bot = true;
+    w.deps.pickupS = 0.05;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.deps.db.select().from(handovers).all(),
+      (rows) => rows.length === 1,
+    );
+    w.deps.db.update(handovers).set({ state: 'taken', taken: w.ctx.now() }).run();
+    await Bun.sleep(150);
+    expect(w.started).toHaveLength(1); // no review chat of its own
+    expect(w.deps.db.select().from(handovers).all()).toMatchObject([{ state: 'taken' }]);
+    w.deps.db.update(handovers).set({ state: 'done', verdict: 'approve', summary: 'good' }).run();
+    await step;
+    expect(w.stage()).toBe('merge_ok');
+  });
+
+  test('one it picked up but never answers is left to the agent after the answer cap', async () => {
+    const w = world();
+    w.bot = true;
+    w.deps.companionWaitS = 0.05;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.deps.db.select().from(handovers).all(),
+      (rows) => rows.length === 1,
+    );
+    w.deps.db.update(handovers).set({ state: 'taken', taken: w.ctx.now() }).run();
+    await until(
+      () => w.started.length,
+      (n) => n === 2,
+    );
+    expect(w.deps.db.select().from(handovers).all()).toMatchObject([
+      { state: 'refused', problem: 'no answer from the companion' },
+    ]);
     w.end('t2', 'review.json', { verdict: 'approve' });
     await step;
     expect(w.stage()).toBe('merge_ok');

@@ -15,7 +15,7 @@
 // Nothing merges without a `decide` yes from the service (after its Undo) unless the board's merge rule is low_risk.
 import { mkdirSync, readdirSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Job } from 'bullmq';
 import { idle, waitOutUsageLimit } from '@agentlab/queue';
@@ -103,8 +103,11 @@ export interface PipelineDeps {
   pausedUntil(): Promise<number | undefined>; // a usage limit holds the agent until then
   projects(): string[];
   pollMs: number;
-  companionWaitS: number; // a review the companion has not handed back by then is done by the agent itself
+  pickupS: number; // a review the companion has not picked up by then (down or stuck) is done by the agent itself
+  companionWaitS: number; // so is one it picked up but has not handed back by then
 }
+
+export const PICKUP_S = 300; // the companion looks for hand-overs every minute: five minutes is it being down
 
 export class StepError extends Error {}
 
@@ -181,7 +184,8 @@ async function enqueue(
     f.seq += 1;
   });
   const attempt = run.snapshot.context.attempt;
-  await d.enqueue(`${runId}-${run.facts.seq}-${step}`, { runId, step, attempt, ...extra }, delayMs);
+  const card = { card: run.dispatch.issue.identifier, cardUrl: run.dispatch.issue.url };
+  await d.enqueue(`${runId}-${run.facts.seq}-${step}`, { runId, step, attempt, ...card, ...extra }, delayMs);
 }
 
 // The run fails, and a chat of it still going is stopped.
@@ -576,7 +580,8 @@ async function worked(d: PipelineDeps, step: Step, checkpoint: Checkpoint, threa
 }
 
 // A review handed to the companion (review only: merges are the owner's), made once, and its answer; a refusal when
-// none came in time; undefined when the run moved on meanwhile.
+// the companion did not pick it up within pickupS (it is down or stuck) or did not answer within companionWaitS of
+// picking it up; undefined when the run moved on meanwhile.
 async function handover(
   d: PipelineDeps,
   runId: string,
@@ -584,7 +589,6 @@ async function handover(
   pr: { repo: string; number: number },
 ): Promise<typeof handovers.$inferSelect | undefined> {
   const stage: Stage = 'reviewing';
-  const waitS = d.companionWaitS;
   d.db
     .insert(handovers)
     .values({ id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', created: d.ctx.now() })
@@ -593,18 +597,28 @@ async function handover(
   for (;;) {
     const row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();
     if (!row) return undefined;
-    if (row.state !== 'open') return row;
+    if (row.state === 'done' || row.state === 'refused') return row;
     if (stageOfRun(d, runId) !== stage) return undefined;
-    if (d.ctx.now() - row.created >= waitS) {
+    const late =
+      row.state === 'open'
+        ? d.ctx.now() - row.created >= d.pickupS && `the companion did not pick it up within ${minutes(d.pickupS)}`
+        : d.ctx.now() - (row.taken ?? row.created) >= d.companionWaitS && 'no answer from the companion';
+    if (late) {
+      // only while it is still as read: an answer that came meanwhile wins
       d.db
         .update(handovers)
-        .set({ state: 'refused', problem: 'no answer from the companion', answered: d.ctx.now() })
-        .where(eq(handovers.id, id))
+        .set({ state: 'refused', problem: late, answered: d.ctx.now() })
+        .where(and(eq(handovers.id, id), eq(handovers.state, row.state)))
         .run();
-      return { ...row, state: 'refused', problem: 'no answer from the companion' };
+      continue;
     }
     await idle(d.pollMs);
   }
+}
+
+function minutes(s: number): string {
+  const m = Math.round(s / 60);
+  return m === 1 ? '1 minute' : `${m} minutes`;
 }
 
 async function review(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Promise<void> {

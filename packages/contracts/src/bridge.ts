@@ -71,6 +71,13 @@ export const bridge = {
     input: z.object({}),
     output: z.object({ items: z.array(Handover) }),
   }),
+  // the companion started on one: the pipeline then waits for its answer instead of reviewing it itself
+  take: call({
+    method: 'POST',
+    path: '/api/handovers/take',
+    input: z.object({ id: z.string().min(1) }),
+    output: Done,
+  }),
   handBack: call({ method: 'POST', path: '/api/handovers/done', input: HandBack, output: Done }),
 } as const;
 

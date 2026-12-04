@@ -44,11 +44,13 @@ export const handovers = sqliteTable('handovers', {
   kind: text('kind', { enum: ['review'] }).notNull(), // review only: merges are the owner's, never a GitHub App's
   repo: text('repo').notNull(),
   number: integer('number').notNull(),
-  state: text('state', { enum: ['open', 'done', 'refused'] }).notNull(),
+  // open: not picked up yet; taken: the companion started on it
+  state: text('state', { enum: ['open', 'taken', 'done', 'refused'] }).notNull(),
   verdict: text('verdict').notNull().default(''),
   summary: text('summary').notNull().default(''),
   url: text('url').notNull().default(''),
   problem: text('problem').notNull().default(''),
   created: real('created').notNull(),
+  taken: real('taken'),
   answered: real('answered'),
 });

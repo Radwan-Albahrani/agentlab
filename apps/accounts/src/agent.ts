@@ -78,6 +78,7 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     pausedUntil,
     projects: () => pipeline.workspaceProjects(ctx.env.workspace),
     pollMs: 5000,
+    pickupS: pipeline.PICKUP_S,
     companionWaitS: 3 * 3600,
   };
   const ment: mentions.MentionDeps = {
