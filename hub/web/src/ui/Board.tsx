@@ -10,6 +10,7 @@ import {
 import { createParts } from '@ui-sdk/react/primitive';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { colors, motion, radius, space } from '../theme/tokens.stylex';
+import { useRevealRow } from './VirtualRows';
 
 // a long column draws its first cards, and more as the page nears its end: a card's height until it is drawn
 const CARD = 110;
@@ -168,10 +169,6 @@ export function BoardColumn({
 }) {
   const [shown, setShown] = useState(FIRST);
   const rest = useRef<HTMLDivElement>(null);
-  const latest = useRef(cards);
-  useEffect(() => {
-    latest.current = cards;
-  });
   const more = cards.length - shown;
   // the room left for the undrawn cards, nearing the view, draws the next of them
   useEffect(() => {
@@ -189,18 +186,12 @@ export function BoardColumn({
     };
   }, [shown, more]);
   // j, k or a link naming an undrawn card draws it and the ones before it
-  useEffect(() => {
-    const onReveal = (e: Event) => {
-      const at = latest.current.indexOf((e as CustomEvent<string>).detail);
-      if (at < 0) return;
-      e.preventDefault();
-      setShown((n) => Math.max(n, at + MORE));
-    };
-    window.addEventListener('reveal-row', onReveal);
-    return () => {
-      window.removeEventListener('reveal-row', onReveal);
-    };
-  }, []);
+  useRevealRow((key) => {
+    const at = cards.indexOf(key);
+    if (at < shown) return false;
+    setShown(at + MORE);
+    return true;
+  });
   return (
     <parts.Column value={id} aria-label={label} {...stylex.props(styles.column)}>
       {(more > 0 ? cards.slice(0, shown) : cards).map((key) => (

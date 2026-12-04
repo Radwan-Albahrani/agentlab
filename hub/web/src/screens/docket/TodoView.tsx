@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { DocketCard, DocketStatus } from '../../api/types';
 import { myAgent } from '../../lib/docket';
 import { canHandOff, RECENT_DAYS, todoLine, todoSections, type TodoSection } from '../../lib/todo';
@@ -13,6 +13,7 @@ import { ContextMenu, type MenuEntry } from '../../ui/Menu';
 import { EmptyCard } from '../../ui/page';
 import { Badge, Pill } from '../../ui/status';
 import { SwipeAction } from '../../ui/Swipe';
+import { useRevealRow } from '../../ui/VirtualRows';
 import type { BoardProps } from './BoardView';
 import { cardMenu, SpokenOnly } from './CardFace';
 import { StatusMark, StatusPicker } from './pickers';
@@ -22,6 +23,8 @@ import { useFolded } from './prefs';
 const RING = 24;
 const INSET = `calc(${space.xxl} + ${RING}px + ${space.lg})`;
 const HOVER = '@media (hover: hover)';
+const ROWS = 20;
+const MORE_ROWS = 100;
 
 const styles = stylex.create({
   // one readable column on a desktop, the page's width on a phone
@@ -148,6 +151,31 @@ const styles = stylex.create({
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: 1,
   },
+  // the row after a long section's drawn ones that draws the next of them
+  more: {
+    appearance: 'none',
+    position: 'relative',
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.sm,
+    width: '100%',
+    minHeight: 48,
+    margin: 0,
+    paddingBlock: 0,
+    paddingInlineStart: INSET,
+    paddingInlineEnd: space.xxl,
+    borderWidth: 0,
+    backgroundColor: { default: 'transparent', ':hover': { default: null, [HOVER]: colors.hover } },
+    color: colors.accent,
+    fontFamily: 'inherit',
+    fontSize: text.md,
+    fontWeight: 550,
+    textAlign: 'start',
+    cursor: 'pointer',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: -2,
+  },
+  moreLeft: { color: colors.faint, fontWeight: 400 },
   handTouch: {
     position: { default: null, [media.coarse]: 'absolute' },
     width: { default: null, [media.coarse]: 1 },
@@ -168,6 +196,22 @@ export function TodoView({ onHandOff, ...p }: BoardProps & { onHandOff?: (card: 
     [p.cards, p.d.statuses, p.d.me, failed, p.now],
   );
   const [folded, fold] = useFolded('todo.folded', ['backlog']);
+  // how many rows each section draws: a long one (Done of a busy week) starts with ROWS and shows more on asking
+  const [limits, setLimits] = useState<Partial<Record<string, number>>>({});
+  const limit = (key: string) => limits[key] ?? ROWS;
+  const showMore = useCallback((key: string) => {
+    setLimits((l) => ({ ...l, [key]: (l[key] ?? ROWS) + MORE_ROWS }));
+  }, []);
+  useRevealRow((id) => {
+    for (const s of sections) {
+      const at = s.cards.findIndex((c) => c.id === id);
+      if (at < 0) continue;
+      if (at < limit(s.key)) return false;
+      setLimits((l) => ({ ...l, [s.key]: at + MORE_ROWS }));
+      return true;
+    }
+    return false;
+  });
   if (sections.length === 0)
     return (
       <EmptyCard
@@ -196,17 +240,21 @@ export function TodoView({ onHandOff, ...p }: BoardProps & { onHandOff?: (card: 
     );
   return (
     <div {...stylex.props(styles.list)}>
-      {sections.map((s) => (
-        <Section key={s.key} s={s} folded={folded.has(s.key)} onFold={fold}>
-          <ul {...stylex.props(styles.rows)} aria-label={s.title}>
-            {s.cards.map((card, i) => (
-              <li key={card.id} data-card={card.id} {...stylex.props(styles.item)}>
-                <TodoRow {...p} card={card} first={i === 0} failed={failed.has(card.id)} onHandOff={onHandOff} />
-              </li>
-            ))}
-          </ul>
-        </Section>
-      ))}
+      {sections.map((s) => {
+        const rest = s.cards.length - limit(s.key);
+        return (
+          <Section key={s.key} s={s} folded={folded.has(s.key)} onFold={fold}>
+            <ul {...stylex.props(styles.rows)} aria-label={s.title}>
+              {(rest > 0 ? s.cards.slice(0, limit(s.key)) : s.cards).map((card, i) => (
+                <li key={card.id} data-card={card.id} {...stylex.props(styles.item)}>
+                  <TodoRow {...p} card={card} first={i === 0} failed={failed.has(card.id)} onHandOff={onHandOff} />
+                </li>
+              ))}
+            </ul>
+            {rest > 0 && <ShowMore section={s.key} rest={rest} onShow={showMore} />}
+          </Section>
+        );
+      })}
     </div>
   );
 }
@@ -249,6 +297,20 @@ function Section({
         <Card>{children}</Card>
       </FoldBody>
     </section>
+  );
+}
+
+function ShowMore({ section, rest, onShow }: { section: string; rest: number; onShow: (section: string) => void }) {
+  return (
+    <Pressable
+      look={[styles.more, styles.divided]}
+      onClick={() => {
+        onShow(section);
+      }}
+    >
+      {`Show ${Math.min(rest, MORE_ROWS)} more`}
+      {rest > MORE_ROWS && <span {...stylex.props(styles.moreLeft)}>{`${rest} not shown`}</span>}
+    </Pressable>
   );
 }
 
