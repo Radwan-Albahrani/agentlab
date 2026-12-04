@@ -165,7 +165,7 @@ export type PairLink =
   { available: true; kind: 'browser' | 'app'; url: string; expires: string; id: string } | { available: false; reason: string };
 
 // A chat a usage limit stopped and the "continue" its agent's resumer sends it (image/accounts/resumer.py)
-export type NudgeState = 'scheduled' | 'sent' | 'failed' | 'dropped' | 'gave_up';
+export type NudgeState = 'scheduled' | 'sent' | 'failed' | 'dropped' | 'gave_up' | 'cancelled';
 export interface Nudge {
   run: string;
   thread: string;

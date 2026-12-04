@@ -275,6 +275,19 @@ export function useSnooze() {
 }
 
 /** Takes back an approval the hub still holds (UNDO_MS); resolves to the hub's word, rejects once it has gone. */
+/** Schedules a nudge cancelled with "Don't continue" again (its Undo); resolves to what the hub said. */
+export function useRestoreNudge(agent: string) {
+  const qc = useQueryClient();
+  return useCallback(
+    async (run: string) => {
+      const said = await post(`/api/agents/${agent}/nudges/restore`, { run });
+      await qc.invalidateQueries({ queryKey: ['nudges', agent] });
+      return said;
+    },
+    [agent, qc],
+  );
+}
+
 export function useUndo(name: string) {
   return useCallback((id: string) => post(`/api/companions/${name}/undo`, { id }), [name]);
 }
