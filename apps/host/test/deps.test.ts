@@ -1,7 +1,7 @@
 // The daily dependency upgrade (new in the TypeScript host): the 7-day grace per source, the overlay it accepts, and the
 // bisect that holds back only what fails.
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -287,6 +287,18 @@ test('the scratch copy gets the set applied to every manifest and pin', () => {
   expect(readFileSync(join(scratch, 'versions.json'), 'utf8')).toContain(
     '\n    "valkey": "valkey/valkey:9.2.1-alpine"\n',
   );
+});
+
+test('a release reached through its `current` link is copied, never written to', () => {
+  const root = release();
+  const before = readFileSync(join(root, 'versions.json'), 'utf8');
+  const link = join(mkdtempSync(join(tmpdir(), 'deps-rel-')), 'current');
+  symlinkSync(root, link);
+  const env: DepsEnv = { release: link, dir: mkdtempSync(join(tmpdir(), 'deps-')), sources: sources({}), bun: 'bun' };
+  const scratch = prepare(env, [{ kind: 'image', name: 'valkey', from: 'a', to: 'valkey/valkey:9.2.1-alpine' }]);
+  expect(lstatSync(scratch).isSymbolicLink()).toBe(false);
+  expect(versionsOf(scratch).images['valkey']).toBe('valkey/valkey:9.2.1-alpine');
+  expect(readFileSync(join(root, 'versions.json'), 'utf8')).toBe(before);
 });
 
 // Installs always work; the tests fail while the scratch copy pins any of `bad`. Each verify run records the pins.

@@ -156,7 +156,11 @@ export async function candidates(host: Host, env: DepsEnv, held: Record<string, 
 export function prepare(env: DepsEnv, set: readonly Candidate[]): string {
   const scratch = join(env.dir, 'scratch');
   rmSync(scratch, { recursive: true, force: true });
-  cpSync(env.release, scratch, { recursive: true, filter: (src) => !src.split('/').includes('node_modules') });
+  // the release's folder, not its `current` link: a copied link made every try write into the live release
+  cpSync(realpathSync(env.release), scratch, {
+    recursive: true,
+    filter: (src) => !src.split('/').includes('node_modules'),
+  });
   const npm = new Map(set.filter((c) => c.kind === 'npm').map((c) => [c.name, c.to]));
   for (const rel of manifests(scratch)) {
     const path = join(scratch, rel);
