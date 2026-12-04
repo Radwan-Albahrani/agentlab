@@ -84,7 +84,6 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
           d={p.d}
           card={card}
           status={statusOf.get(card.status)}
-          now={p.now}
           onOpen={p.onOpen}
           onAssign={onAssign}
           onSelect={onSelect}

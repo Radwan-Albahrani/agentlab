@@ -3,6 +3,7 @@ import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { DocketCard, DocketStatus } from '../../api/types';
 import { myAgent } from '../../lib/docket';
 import { canHandOff, RECENT_DAYS, todoLine, todoSections, type TodoSection } from '../../lib/todo';
+import { useNowFor } from '../../lib/useNow';
 import { colors, font, media, motion, radius, space, text } from '../../theme/tokens.stylex';
 import { Button, Pressable } from '../../ui/Button';
 import { Card } from '../../ui/Card';
@@ -329,7 +330,6 @@ const TodoRow = memo(function TodoRow({
   d,
   card,
   statuses,
-  now,
   first,
   failed,
   onOpen,
@@ -340,6 +340,11 @@ const TodoRow = memo(function TodoRow({
 }: BoardProps & { card: DocketCard; first: boolean; failed: boolean; onHandOff?: (card: DocketCard) => unknown }) {
   const status: DocketStatus | undefined = d.statuses.find((s) => s.id === card.status);
   const job = failed ? d.jobs.find((j) => j.issue === card.id)?.job : undefined;
+  // its line says how long ago it ended or when it is due: drawn again when that wording changes
+  const now = useNowFor((n) => {
+    const l = todoLine(card, status, n, job);
+    return `${l.lead}|${l.rest}|${l.tone}`;
+  });
   const line = todoLine(card, status, now, job);
   const agentId = myAgent(d);
   const agentName = d.assignable.find((a) => a.assignee.kind === 'agent' && a.assignee.agent === agentId)?.name || agentId;

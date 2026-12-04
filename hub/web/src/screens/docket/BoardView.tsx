@@ -4,7 +4,7 @@ import type { DocketBoard, DocketCard, DocketStatus } from '../../api/types';
 import { beforeIn, columnCards, movedIn, ROLE_MEANS, sec } from '../../lib/docket';
 import { plural } from '../../lib/format';
 import { colors, radius, space, text } from '../../theme/tokens.stylex';
-import { Board, BoardColumn } from '../../ui/Board';
+import { Board, BoardColumn, laidOnce, useLaidOnce } from '../../ui/Board';
 import { Button, Pressable } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
 import { captureFlip, useFlip } from '../../ui/motion';
@@ -359,7 +359,12 @@ export function DeskBoard(p: BoardProps) {
 }
 
 // a card draws again only when what it was given changes: opening an issue or another card's change leaves it be
-const MenuCard = memo(function MenuCard({ card, handle, ...p }: BoardProps & { card: DocketCard; handle?: ReactNode }) {
+const MenuCard = memo(function MenuCard({
+  card,
+  handle,
+  laid,
+  ...p
+}: BoardProps & { card: DocketCard; handle?: ReactNode; laid?: boolean }) {
   const selected = p.selected.includes(card.id);
   const { onMove, onAssign, onSelect } = p;
   return (
@@ -385,7 +390,6 @@ const MenuCard = memo(function MenuCard({ card, handle, ...p }: BoardProps & { c
       <CardFace
         d={p.d}
         card={card}
-        now={p.now}
         onOpen={p.onOpen}
         onAssign={onAssign}
         onSelect={onSelect}
@@ -393,6 +397,7 @@ const MenuCard = memo(function MenuCard({ card, handle, ...p }: BoardProps & { c
         selected={selected}
         showPick={p.selected.length > 0}
         handle={handle}
+        laid={laid}
         display={p.display}
       />
     </ContextMenu>
@@ -403,6 +408,7 @@ const MenuCard = memo(function MenuCard({ card, handle, ...p }: BoardProps & { c
  * reorders it. */
 export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: string; onColumn: (status: string) => void }) {
   const area = useRef<HTMLDivElement>(null);
+  useLaidOnce(area);
   const ids = p.statuses.map((s) => s.id);
   const at = Math.max(0, ids.indexOf(column));
   const status = p.statuses[at];
@@ -515,8 +521,8 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
               const card = byId.get(key);
               return (
                 card && (
-                  <div data-card={key}>
-                    <MenuCard card={card} {...p} handle={<SortHandle item={key} label={`Reorder ${card.title}`} />} />
+                  <div data-card={key} {...stylex.props(laidOnce)}>
+                    <MenuCard card={card} {...p} handle={<SortHandle item={key} label={`Reorder ${card.title}`} />} laid />
                   </div>
                 )
               );
@@ -525,8 +531,8 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
         ) : (
           <ul {...stylex.props(styles.list)} aria-label={status.name}>
             {cards.map((card) => (
-              <li key={card.id} data-card={card.id}>
-                <MenuCard card={card} {...p} />
+              <li key={card.id} data-card={card.id} {...stylex.props(laidOnce)}>
+                <MenuCard card={card} {...p} laid />
               </li>
             ))}
           </ul>

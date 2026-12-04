@@ -243,7 +243,8 @@ const KEY_PICKS: Partial<Record<string, PickKind>> = { s: 'status', m: 'status',
 
 function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoards; issue: string | null; inbox: boolean }) {
   const wide = useWide();
-  const now = useNow(30_000);
+  // the past week Done and To do show; cards and rows keep their own times (useNowFor), so a tick draws none of them
+  const now = useNow(600_000);
   const navigate = useNavigate();
   const key = d.board.key;
   const act = useDocketAct(key);

@@ -14,6 +14,7 @@ import {
   ymd,
 } from '../../lib/docket';
 import { ago, dayMonth } from '../../lib/format';
+import { useNowFor } from '../../lib/useNow';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Pressable } from '../../ui/Button';
 import { Check } from '../../ui/controls';
@@ -41,10 +42,9 @@ const styles = stylex.create({
     overflow: 'hidden',
     transitionProperty: 'border-color',
     transitionDuration: '120ms',
-    // a long column lays out and paints only the cards near the view
-    contentVisibility: 'auto',
-    containIntrinsicSize: 'auto 88px',
   },
+  // a long column lays out and paints only the cards near the view
+  offView: { contentVisibility: 'auto', containIntrinsicSize: 'auto 88px' },
   // the status mark, or the agent's ring, before the title
   titleRow: { display: 'flex', alignItems: 'flex-start', gap: space.xs, minWidth: 0 },
   titleMark: { display: 'inline-flex', flexShrink: 0, paddingBlockStart: 2 },
@@ -311,7 +311,9 @@ export function Waits({ card }: { card: DocketCard }) {
 }
 
 /** Where its run stands: "Planning · 2 min", or nothing before a run. */
-export function RunLine({ card, now }: { card: DocketCard; now: number }) {
+export function RunLine({ card }: { card: DocketCard }) {
+  const since = (now: number) => (isRunning(card) ? ago(sec(card.updated), now) : '');
+  const now = useNowFor(since);
   if (!card.stage) return null;
   const tone = stageTone(card);
   return (
@@ -319,10 +321,18 @@ export function RunLine({ card, now }: { card: DocketCard; now: number }) {
       {isRunning(card) && card.waitsOn !== 'you' ? <Icon name="bot" size={13} /> : null}
       <span {...stylex.props(styles.statusText)}>
         {stageLabel(card.stage)}
-        {isRunning(card) ? ` · ${ago(sec(card.updated), now)}` : ''}
+        {isRunning(card) ? ` · ${since(now)}` : ''}
       </span>
     </span>
   );
+}
+
+const today = (now: number) => ymd(new Date(now * 1000));
+
+/** How long it has been in its status: "3 d". */
+function AgeIn({ card }: { card: DocketCard }) {
+  const now = useNowFor((n) => ageIn(card, n));
+  return <span title="In this status">{ageIn(card, now)}</span>;
 }
 
 /** The pull request's number, its repository in the hint. */
@@ -393,10 +403,11 @@ function SyncMark({ card, short }: { card: DocketCard; short?: boolean }) {
   );
 }
 
-/** The due date as a small chip: red once it has passed, amber when it is close. `now` in seconds. */
-export function DueChip({ due, now }: { due: string; now: number }) {
+/** The due date as a small chip: red once it has passed, amber when it is close. */
+export function DueChip({ due }: { due: string }) {
+  const now = useNowFor(today);
   if (!due) return null;
-  const state = dueState(due, ymd(new Date(now * 1000)));
+  const state = dueState(due, today(now));
   return (
     <span {...stylex.props(styles.due, state === 'overdue' && styles.dueOverdue, state === 'soon' && styles.dueSoon)}>
       <Icon name="calendar" size={12} />
@@ -407,7 +418,7 @@ export function DueChip({ due, now }: { due: string; now: number }) {
 }
 
 /** Its smaller marks: sub-issues done of all, comments, the due date. */
-function Counts({ card, now }: { card: DocketCard; now: number }) {
+function Counts({ card }: { card: DocketCard }) {
   const [done, all] = card.children;
   return (
     <>
@@ -431,7 +442,7 @@ function Counts({ card, now }: { card: DocketCard; now: number }) {
           {waitingLine(card)}
         </span>
       )}
-      <DueChip due={card.due} now={now} />
+      <DueChip due={card.due} />
     </>
   );
 }
@@ -525,7 +536,7 @@ export const waitingLine = (card: Pick<DocketCard, 'blocked' | 'waitingOn'>) => 
 
 /** The card's properties as one row of quiet chips, those the display shows: priority, estimate, labels, the PR,
  * comments, sub-issues, the due date; where its run stands, and Blocked whatever the display says. */
-function Chips({ d, card, now, display }: { d: DocketBoard; card: DocketCard; now: number; display: Display }) {
+function Chips({ d, card, display }: { d: DocketBoard; card: DocketCard; display: Display }) {
   const on = (p: CardProp) => display.props.includes(p);
   const [done, all] = card.children;
   const run = card.stage && card.waitsOn !== 'you' && card.waitsOn !== 'stuck';
@@ -550,7 +561,7 @@ function Chips({ d, card, now, display }: { d: DocketBoard; card: DocketCard; no
         <PrLine card={card} />
       </span>
     ),
-    run && <RunLine key="run" card={card} now={now} />,
+    run && <RunLine key="run" card={card} />,
     on('comments') && card.comments > 0 && (
       <span key="comments" {...stylex.props(styles.meta)}>
         <Icon name="chat" size={12} />
@@ -571,7 +582,7 @@ function Chips({ d, card, now, display }: { d: DocketBoard; card: DocketCard; no
         {waitingLine(card)}
       </span>
     ),
-    on('due') && card.due && <DueChip key="due" due={card.due} now={now} />,
+    on('due') && card.due && <DueChip key="due" due={card.due} />,
   ].filter(Boolean);
   if (!chips.length) return null;
   return <div {...stylex.props(styles.marks)}>{chips}</div>;
@@ -584,7 +595,6 @@ function Chips({ d, card, now, display }: { d: DocketBoard; card: DocketCard; no
 export function CardFace({
   d,
   card,
-  now,
   onOpen,
   onAssign,
   onSelect,
@@ -593,7 +603,15 @@ export function CardFace({
   showPick,
   handle,
   display = DEFAULT_DISPLAY,
-}: { d: DocketBoard; card: DocketCard; now: number; handle?: ReactNode; display?: Display } & CardHandlers & Picking) {
+  laid,
+}: {
+  d: DocketBoard;
+  card: DocketCard;
+  handle?: ReactNode;
+  display?: Display;
+  laid?: boolean; // its wrapper skips it out of view once laid out (useLaidOnce), so it must not skip itself first
+} & CardHandlers &
+  Picking) {
   const running = isRunning(card) && card.waitsOn === '';
   const job = d.jobs.some((j) => j.issue === card.id);
   const status = d.statuses.find((s) => s.id === card.status);
@@ -604,6 +622,7 @@ export function CardFace({
       {...stylex.props(
         stylex.defaultMarker(),
         styles.card,
+        laid !== true && styles.offView,
         card.waitsOn === 'you' && styles.cardYou,
         card.waitsOn === 'stuck' && styles.cardStuck,
         selected === true && styles.cardPicked,
@@ -655,7 +674,7 @@ export function CardFace({
           </span>
         </Pressable>
       </div>
-      <Chips d={d} card={card} now={now} display={display} />
+      <Chips d={d} card={card} display={display} />
       {display.props.includes('created') && (
         <span {...stylex.props(styles.created)}>Created {dayMonth(ymd(new Date(card.created)))}</span>
       )}
@@ -676,14 +695,13 @@ export function CardRow({
   d,
   card,
   status,
-  now,
   onOpen,
   onAssign,
   onSelect,
   onStatus,
   selected,
   showPick,
-}: { d: DocketBoard; card: DocketCard; status: DocketStatus | undefined; now: number } & CardHandlers & Picking) {
+}: { d: DocketBoard; card: DocketCard; status: DocketStatus | undefined } & CardHandlers & Picking) {
   const running = isRunning(card) && card.waitsOn === '';
   const agent = card.assignee?.kind === 'agent' ? card.assigneeName || card.assignee.agent : '';
   const urgent = card.waitsOn === 'you' || card.waitsOn === 'stuck';
@@ -735,12 +753,12 @@ export function CardRow({
         )}
         <span {...stylex.props(styles.rowDeskOnly)}>
           <Waits card={card} />
-          {!urgent && <RunLine card={card} now={now} />}
+          {!urgent && <RunLine card={card} />}
           {card.pr && <PrLine card={card} />}
           <JobLine d={d} card={card} />
           <SyncMark card={card} />
-          <Counts card={card} now={now} />
-          <span title="In this status">{ageIn(card, now)}</span>
+          <Counts card={card} />
+          <AgeIn card={card} />
         </span>
         <span {...stylex.props(styles.above)}>
           <Assignee d={d} card={card} />

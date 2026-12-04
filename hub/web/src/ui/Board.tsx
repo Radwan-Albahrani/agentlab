@@ -8,7 +8,7 @@ import {
   type TransferLists,
 } from '@ui-sdk/core';
 import { createParts } from '@ui-sdk/react/primitive';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { colors, motion, radius, space } from '../theme/tokens.stylex';
 import { useRevealRow } from './VirtualRows';
 
@@ -118,7 +118,36 @@ const styles = stylex.create({
   },
   // room for the cards not drawn yet, so the column is its whole height from the start
   rest: (height: number) => ({ height, flexShrink: 0 }),
+  // a card out of view is not laid out or painted, once it was laid out at its own height (see useLaidOnce)
+  laidOnce: {
+    contentVisibility: { default: 'visible', ':is([data-laid])': 'auto' },
+    containIntrinsicSize: `auto ${CARD}px`,
+  },
 });
+
+/** The look for a card under `useLaidOnce`. */
+export const laidOnce = styles.laidOnce;
+
+/**
+ * Marks the `[data-card]`s under `root` laid out (data-laid) two frames after they come: a card out of view then
+ * skips its layout and paint and keeps the height it was drawn at. Skipped from the start, it stands at a guess until
+ * it is scrolled to and then grows, resizing the page under the scroll, which has the kit draw every first press
+ * over again. Worth it where all of a list comes at once (a phone's column); the desktop's columns, drawn in batches
+ * as the page nears them, skip from the start, as laying a batch out costs more.
+ */
+export function useLaidOnce(root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        for (const card of root.current?.querySelectorAll('[data-card]:not([data-laid])') ?? [])
+          card.setAttribute('data-laid', '');
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  });
+}
 
 /** The columns, each `column(id, cards)` drawn by the caller around `BoardColumn`; a drop reports the card, its new
  * column and the card it now sits before (null: last). */

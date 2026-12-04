@@ -651,7 +651,6 @@ function Body({
   ...h
 }: { issueRef: string; card: DocketCard; d: DocketBoard; whole: DocketIssue | undefined } & PanelHandlers) {
   const wide = useWide();
-  const now = useNow(30_000);
   const copy = useCopyLink(card);
   const canEdit = roleAtLeast(d.board.role, 'member');
   const [editing, setEditing] = useState(false);
@@ -983,7 +982,7 @@ function Body({
                 </a>
                 {card.stage && (
                   <div {...stylex.props(styles.live)}>
-                    <RunLine card={card} now={now} />
+                    <RunLine card={card} />
                     {isRunning(card) && card.waitsOn === '' && <LiveLine />}
                   </div>
                 )}
@@ -1283,7 +1282,6 @@ function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; act: Doc
  * owner, after their OK. */
 function Pipeline({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; canEdit: boolean } & PanelHandlers) {
   const wide = useWide();
-  const now = useNow(30_000);
   const running = isRunning(card);
   const step = stepOf(card);
   const closed = isClosedType(d.statuses.find((s) => s.id === card.status)?.type ?? 'backlog');
@@ -1326,7 +1324,7 @@ function Pipeline({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard;
       </ol>
       <div {...stylex.props(styles.live)}>
         {!card.ask && <Waits card={card} />}
-        {card.stage ? <RunLine card={card} now={now} /> : <span {...stylex.props(styles.note)}>{idle}</span>}
+        {card.stage ? <RunLine card={card} /> : <span {...stylex.props(styles.note)}>{idle}</span>}
         {running && card.waitsOn === '' && <LiveLine />}
       </div>
       {card.note && <p {...stylex.props(styles.note)}>{card.note}</p>}
