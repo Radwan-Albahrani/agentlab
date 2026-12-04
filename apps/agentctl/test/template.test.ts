@@ -56,6 +56,10 @@ function treeBytes(folder: string): Record<string, string> {
   return out;
 }
 
+beforeEach(() => {
+  template.host.inside = () => null; // no agent container: the host's git
+});
+
 afterEach(() => {
   mock.restore();
   Object.assign(template.host, SAVED);
@@ -162,6 +166,56 @@ describe('Template', () => {
     expect(asked).toEqual([['helper', 'bot/prompts.py']]);
     expect(restarts).toHaveLength(1);
     expect((await runUpdate()).result).toBe('up-to-date');
+  });
+
+  test("with its agent running, git runs in the agent's container on the paths it mounts", async () => {
+    const workspace = `${tmp}/agents/sara/workspace`;
+    const map = template.mountMap([
+      { Source: `${tmp}/agents/sara/home`, Destination: '/home/agent' },
+      { Source: workspace, Destination: '/workspace' },
+    ]);
+    template.host.inside = () => ({ container: 'agent-c1', map });
+    const real = util.run;
+    const back = (v: string): string => (v.startsWith('/workspace') ? workspace + v.slice('/workspace'.length) : v);
+    const execs: string[][] = [];
+    // the fake container: its git is the host's here, run on the paths the container's map points back to
+    spyOn(util, 'run').mockImplementation((cmd, opts) => {
+      if (cmd[0] !== 'docker' || cmd[1] !== 'exec') return real(cmd, opts);
+      execs.push(cmd);
+      const env: Record<string, string> = {};
+      let i = 4;
+      for (; cmd[i] === '-e'; i += 2) {
+        const [k = '', ...v] = (cmd[i + 1] ?? '').split('=');
+        env[k] = back(v.join('='));
+      }
+      expect(cmd.slice(2, 4)).toEqual(['-u', `${lstatSync(co).uid}:${lstatSync(co).uid}`]);
+      expect(cmd[i]).toBe('agent-c1');
+      return real(cmd.slice(i + 1).map(back), { ...opts, env: { ...process.env, ...env } });
+    });
+    agentCommits('src/main.ts', 'console.log("hello from sara");\n', 'feat: greet');
+    write(`${src}/package.json`, DEPS_NEW);
+    expect((await template.updateAll(cfg, new Plan(true)))['helper']?.result).toBe('would-update');
+    const r = await runUpdate();
+    expect(r.result).toBe('merged');
+    expect(readFileSync(`${co}/package.json`, 'utf8')).toContain('"@slack/bolt": "4.5.0"');
+    expect(readFileSync(`${co}/src/main.ts`, 'utf8')).toBe('console.log("hello from sara");\n');
+    expect(execs.length).toBeGreaterThan(0);
+    for (const cmd of execs)
+      expect(cmd.slice(cmd.indexOf('-C'), cmd.indexOf('-C') + 2)).toEqual(['-C', '/workspace/companions/helper']);
+    // the template copy and index lived under the checkout's .git, which the container mounts, and are gone
+    expect(readdirSync(`${co}/.git`).filter((n) => n.startsWith('agentlab-'))).toEqual([]);
+    expect(sh(co, 'status', '--porcelain')).toBe('');
+  });
+
+  test("a checkout the host's git is too old for is skipped and says why", async () => {
+    sh(co, 'config', 'extensions.agentlabnewer', 'true');
+    sh(co, 'config', 'core.repositoryformatversion', '1'); // as the agent's newer git leaves it (relativeWorktrees)
+    write(`${src}/package.json`, DEPS_NEW);
+    const r = await runUpdate();
+    expect(r.result).toBe('skipped');
+    expect(r.detail).toContain("this host's git is too old for the checkout");
+    expect(r.detail).toContain('agentlabnewer');
+    expect(restarts).toEqual([]);
   });
 
   test('up to date is a no-op', async () => {
@@ -406,6 +460,21 @@ describe('Reachable', () => {
     expect(seen).toEqual([[co, lstatSync(co).uid]]);
     expect(gits.length).toBeGreaterThan(0);
     for (const cmd of gits) expect(cmd.slice(cmd.indexOf('-C'), cmd.indexOf('-C') + 2)).toEqual(['-C', view]);
+  });
+});
+
+describe('MountMap', () => {
+  test("a host path reads as the container's through the deepest bind holding it", () => {
+    const map = template.mountMap([
+      { Source: '/opt/agents/sara/workspace/', Destination: '/workspace' },
+      { Source: '/opt/agents/sara/workspace/companions/helper', Destination: '/helper' },
+      { Type: 'volume', Name: 'x' },
+    ]);
+    expect(map('/opt/agents/sara/workspace/companions/leafy/.git')).toBe('/workspace/companions/leafy/.git');
+    expect(map('/opt/agents/sara/workspace/companions/helper/src')).toBe('/helper/src');
+    expect(map('/opt/agents/sara/workspace')).toBe('/workspace');
+    expect(map('/opt/agents/sara/workspacex')).toBeNull();
+    expect(template.mountMap('not mounts')('/opt')).toBeNull();
   });
 });
 
