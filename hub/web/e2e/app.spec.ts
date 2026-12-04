@@ -1010,9 +1010,9 @@ test('needs you: one inbox across companions, what keeps a colleague waiting fir
   // how everything is doing: a row below (one "All good" line when nothing is wrong), the dashboard a tap away
   const status = page.getByRole('link', { name: /^(All good|\d+ things? not right)/ });
   await expect(status).toHaveAttribute('href', '/status');
-  // recent activity under it, failures and storage first, the whole feed a tap away
+  // recent activity under it, newest first, the whole feed a tap away
   const recent = page.locator('section', { has: page.getByRole('heading', { name: 'Recent' }) });
-  await expect(recent).toContainText('Nightly cleanup');
+  await expect(recent).toContainText('coolify.token changed');
   await recent.getByRole('link', { name: 'All activity' }).click();
   await expect(page).toHaveURL(/\/activity$/);
   await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
