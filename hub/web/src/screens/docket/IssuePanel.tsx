@@ -1380,7 +1380,8 @@ function Pipeline({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard;
         })}
       </ol>
       <div {...stylex.props(styles.live)}>
-        {!card.ask && <Waits card={card} />}
+        {/* a chat that would not stop says so in its run line, not as a second chip */}
+        {!card.ask && card.halt?.state !== 'stuck' && <Waits card={card} />}
         {card.stage ? <RunLine card={card} /> : <span {...stylex.props(styles.note)}>{idle}</span>}
         {running && card.waitsOn === '' && <LiveLine />}
       </div>
@@ -1392,8 +1393,11 @@ function Pipeline({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard;
         </p>
       )}
       {card.note && <p {...stylex.props(styles.note)}>{card.note}</p>}
-      {haltLine(card) && <p {...stylex.props(styles.note, card.halt?.state === 'stuck' && styles.bad)}>{haltLine(card)}</p>}
-      {card.halt?.state === 'stuck' && card.halt.why && <p {...stylex.props(styles.note)}>{card.halt.why}</p>}
+      {haltLine(card) && (
+        <p {...stylex.props(styles.note)} title={card.halt?.state === 'stuck' ? card.halt.why : undefined}>
+          {haltLine(card)}
+        </p>
+      )}
       {/* a desktop's PR sits atop the rail */}
       {card.pr && !wide && (
         <div {...stylex.props(styles.row)}>

@@ -5,6 +5,7 @@ import {
   beforeIn,
   bulkShown,
   haltLine,
+  haltWhy,
   labelChange,
   MINE,
   sameFilters,
@@ -218,8 +219,10 @@ describe('docket', () => {
     expect(stageTone(card({ stage: 'failed', waitsOn: 'stuck' }))).toBe('bad');
     expect(haltLine(card({ stage: 'stopped', halt: { state: 'halting', why: '' } }))).toBe('Stopping its T3 chat…');
     expect(haltLine(card({ stage: 'stopped', halt: { state: 'stuck', why: 'denied' } }))).toBe(
-      'Its T3 chat couldn’t be stopped — stop it in T3.',
+      'T3 refused to stop it — stop it in T3 yourself.',
     );
+    expect(haltWhy('thread 1: runtime_mode_escalation_denied')).toBe('T3 refused: the chat runs in auto mode');
+    expect(haltWhy('T3 did not answer in time')).toBe('T3 didn’t answer');
     expect(haltLine(card({ stage: 'failed', halt: { state: 'halted', why: '' } }))).toBe('');
     // Docket's times are milliseconds, the clock's seconds
     expect(ageIn(card({ entered: 0 }), 3 * 86400 + 7200)).toBe('3 d');

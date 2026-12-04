@@ -10,6 +10,7 @@ import {
   sec,
   stageLabel,
   stageTone,
+  STILL_RUNNING,
   WAITS_LABEL,
   ymd,
 } from '../../lib/docket';
@@ -310,18 +311,21 @@ export function Waits({ card }: { card: DocketCard }) {
   );
 }
 
-/** Where its run stands: "Planning · 2 min", or nothing before a run. */
+/** Where its run stands: "Planning · 2 min", "Stopped · its T3 chat is still running", or nothing before a run. */
 export function RunLine({ card }: { card: DocketCard }) {
   const since = (now: number) => (isRunning(card) ? ago(sec(card.updated), now) : '');
   const now = useNowFor(since);
   if (!card.stage) return null;
   const tone = stageTone(card);
+  const unstopped = card.halt?.state === 'stuck';
   return (
     <span {...stylex.props(styles.status, styles[tone])}>
       {isRunning(card) && card.waitsOn !== 'you' ? <Icon name="bot" size={13} /> : null}
+      {unstopped ? <Icon name="x" size={13} /> : null}
       <span {...stylex.props(styles.statusText)}>
         {stageLabel(card.stage)}
         {isRunning(card) ? ` · ${since(now)}` : ''}
+        {unstopped ? ` · ${STILL_RUNNING}` : ''}
       </span>
     </span>
   );

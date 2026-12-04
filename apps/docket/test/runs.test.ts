@@ -303,7 +303,7 @@ describe('stopping a run', () => {
     ]);
     expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({
       kind: 'unstopped',
-      detail: "Its T3 chat couldn't be stopped (denied): stop it in T3.",
+      detail: 'denied',
     });
     // a report that comes late leaves the newer halt; a halt that can't follow is refused
     await report(w.ctx, 'omar', { runId: runId(w, issue.id), stage: 'stopped', at: late, ...halt('halting') });

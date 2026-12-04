@@ -107,12 +107,26 @@ export function stageTone(c: DocketCard): 'info' | 'warn' | 'bad' | 'ok' | 'idle
   return isRunning(c) ? 'info' : 'idle';
 }
 
+// T3's reasons for not stopping a chat, in plain words (matched within the agent's reported error)
+const T3_REFUSALS: [string, string][] = [
+  ['runtime_mode_escalation_denied', 'T3 refused: the chat runs in auto mode'],
+  ['did not answer in time', 'T3 didn’t answer'],
+];
+
+/** Why T3 did not stop a run's chat, in plain words; the raw reason belongs in a tooltip. */
+export function haltWhy(why: string): string {
+  return T3_REFUSALS.find(([code]) => why.includes(code))?.[1] ?? 'T3 refused to stop it';
+}
+
 /** What a stopped or failed run's T3 chats are doing, read from its halt ('' : nothing to say). */
 export function haltLine(c: Pick<DocketCard, 'halt'>): string {
   if (c.halt?.state === 'halting') return 'Stopping its T3 chat…';
-  if (c.halt?.state === 'stuck') return 'Its T3 chat couldn’t be stopped — stop it in T3.';
+  if (c.halt?.state === 'stuck') return `${haltWhy(c.halt.why)} — stop it in T3 yourself.`;
   return '';
 }
+
+/** A stopped or failed run whose T3 chat would not stop says so beside its stage. */
+export const STILL_RUNNING = 'its T3 chat is still running';
 
 export const WAITS_LABEL: Record<Exclude<DocketWaits, ''>, string> = {
   you: 'Needs you',
@@ -670,7 +684,7 @@ export function historyLine(
       return { icon: 'alert', text: `Conflict with Linear: ${e.detail}` };
     case 'unreached':
     case 'unstopped':
-      return { icon: 'alert', text: e.detail };
+      return { icon: 'alert', text: `Its T3 chat didn’t stop: ${haltWhy(e.detail)} — stop it in T3 yourself.` };
     case 'commented':
     case 'comment_deleted':
     case 'reordered':

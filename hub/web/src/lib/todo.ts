@@ -10,6 +10,7 @@ import {
   priorityRank,
   sec,
   stageLabel,
+  STILL_RUNNING,
   ymd,
   type BulkValues,
   type Me,
@@ -90,14 +91,9 @@ export function todoLine(
     return { ring: 'you', lead: 'Needs you', rest: ask, tone: 'warn' };
   }
   if (card.waitsOn === 'stuck' || card.stage === 'failed') {
-    const rest =
-      card.halt?.state === 'stuck'
-        ? 'Its T3 chat couldn’t be stopped'
-        : card.stage === 'failed'
-          ? firstLine(card.note)
-          : card.linear.synced === 'error'
-            ? 'Linear did not sync'
-            : '';
+    if (card.halt?.state === 'stuck')
+      return { ring: 'stuck', lead: card.stage === 'failed' ? 'Failed' : 'Stopped', rest: STILL_RUNNING, tone: 'bad' };
+    const rest = card.stage === 'failed' ? firstLine(card.note) : card.linear.synced === 'error' ? 'Linear did not sync' : '';
     return { ring: 'stuck', lead: card.stage === 'failed' ? 'Failed' : 'Stuck', rest, tone: 'bad' };
   }
   if (job?.state === 'failed')

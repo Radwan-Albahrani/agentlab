@@ -493,9 +493,8 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
     .run();
   const by = `agent:${agent}`;
   if (input.stage !== run.stage) log(ctx, issue.id, 'stage', by, run.stage, input.stage, input.detail);
-  if (halt?.state === 'stuck' && run.halt?.state !== 'stuck') {
-    log(ctx, issue.id, 'unstopped', by, '', '', `Its T3 chat couldn't be stopped (${halt.why}): stop it in T3.`);
-  }
+  // detail: T3's raw reason, which the hub words plainly
+  if (halt?.state === 'stuck' && run.halt?.state !== 'stuck') log(ctx, issue.id, 'unstopped', by, '', '', halt.why);
   if (issue.run === run.id) follow(ctx, issue, board, input.stage, by);
   if (input.stage === 'merged') await released(ctx, issue.id);
   const owner = ownerOf(ctx, agent);
