@@ -46,6 +46,7 @@ const styles = stylex.create({
   unit: { fontFamily: font.mono, fontSize: text.lg, color: colors.faint, marginInlineStart: space.xs, letterSpacing: 0 },
   line: { fontSize: text.md, color: colors.muted, overflowWrap: 'anywhere' },
   live: { display: 'flex', alignItems: 'center', gap: space.sm, fontSize: text.md, fontWeight: 500, color: colors.info },
+  liveText: { minWidth: 0 }, // a long step wraps as one text beside the dot
   buttons: {
     display: 'flex',
     gap: space.sm,
@@ -133,15 +134,9 @@ function Status({ d }: { d: Data }) {
   const last = d.runs[0];
   const running = d.running;
   const busy = running !== null;
-  const words = !running
-    ? null
-    : running.state === 'queued'
-      ? 'Waiting its turn…'
-      : running.step
-        ? running.step
-        : running.preview
-        ? 'Looking for what it would clean…'
-        : 'Cleaning up…';
+  // the step its job last named ("Checking netzero's processes…") once it has one
+  const started = running?.preview ? 'Looking for what it would clean…' : 'Cleaning up…';
+  const words = !running ? null : running.state === 'queued' ? 'Waiting its turn…' : running.step || started;
   return (
     <section {...stylex.props(styles.hero, busy && styles.heroLive)} aria-label="Cleanup status">
       <div {...stylex.props(styles.facts)}>
@@ -158,8 +153,10 @@ function Status({ d }: { d: Data }) {
         {words ? (
           <output {...stylex.props(styles.live)}>
             <PulseDot tone="info" />
-            {words}
-            {running && ` · ${duration(now - running.since / 1000)}`}
+            <span {...stylex.props(styles.liveText)}>
+              {words}
+              {running && ` · ${duration(now - running.since / 1000)}`}
+            </span>
           </output>
         ) : (
           d.next && (

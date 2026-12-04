@@ -256,7 +256,7 @@ describe('the preview', () => {
       running.delete(a.id);
       return { lines: [`${a.id}: done`], freed: 1, items: [] };
     };
-    const parts = { tidy, trim: async () => [], leftovers: async () => [] };
+    const parts = { tidy, trim: () => Promise.resolve([]), leftovers: () => Promise.resolve([]) };
     const dry = await janitor.janitor(fake.host, true, parts);
     expect([most, together]).toEqual([2, true]);
     expect(dry.report).toEqual(['a: done', 'b: done', 'c: done', 'd: done']); // in the cluster's order

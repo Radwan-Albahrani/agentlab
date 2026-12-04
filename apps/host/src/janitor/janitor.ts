@@ -1,5 +1,6 @@
 // The cleanup, the host queue's `janitor` job (twice a day, at 90 % full, or from the hub; `janitor-preview` is the
-// same with `dry`, which only lists). Per agent: orphaned processes (procs.ts), Docker leftovers (old unused volumes
+// same with `dry`, which only lists, in seconds: it sizes no folder by walking it and leaves sharing package files to the
+// real run). Per agent: orphaned processes (procs.ts), Docker leftovers (old unused volumes
 // too), idle worktrees, rebuildable folders in scratch projects left alone for a week, old Turborepo cache entries, old
 // agent transcripts, shared package files, and caches when storage is full. On the host: agentlab's own leftover
 // containers, networks, volumes and temporary folders (leftovers.ts). Each run is kept in cleanup.json for the hub.

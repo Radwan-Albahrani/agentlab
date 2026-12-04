@@ -121,9 +121,9 @@ export async function networks(host: Host, dry: boolean, now = Date.now() / 1000
   if (!found.length) return out;
   const using = new Map<string, number>(); // network -> how many containers use it, all asked at once
   const fmt = '{{.Name}} {{len .Containers}}';
-  for (const line of (await host.run(['docker', 'network', 'inspect', '-f', fmt, ...found.map((n) => n.name)])).out.split(
-    '\n',
-  )) {
+  for (const line of (
+    await host.run(['docker', 'network', 'inspect', '-f', fmt, ...found.map((n) => n.name)])
+  ).out.split('\n')) {
     const [name, count] = line.trim().split(' ');
     if (name) using.set(name, Number(count));
   }

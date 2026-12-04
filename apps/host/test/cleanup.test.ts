@@ -296,7 +296,13 @@ describe("agentlab's leftovers on the host", () => {
         };
       }
       if (cmd[2] === 'inspect') {
-        return { code: 0, out: cmd.slice(5).map((n) => `${n} ${n === 'agentlab-busy' ? 1 : 0}`).join('\n') };
+        return {
+          code: 0,
+          out: cmd
+            .slice(5)
+            .map((n) => `${n} ${n === 'agentlab-busy' ? 1 : 0}`)
+            .join('\n'),
+        };
       }
       return { code: 0, out: '' };
     };

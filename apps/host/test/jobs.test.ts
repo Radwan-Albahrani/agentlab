@@ -293,9 +293,9 @@ describe('chores', () => {
   test("each step the cleanup's process prints becomes its job's progress", async () => {
     const fake = fakeHost();
     fake.answer = (_cmd, o) => {
-      o?.onLine?.("step: Checking sara's processes…");
-      o?.onLine?.('sara: no worktrees');
-      o?.onLine?.("step: Looking for agentlab's leftovers on the host…");
+      o.onLine?.("step: Checking sara's processes…");
+      o.onLine?.('sara: no worktrees');
+      o.onLine?.("step: Looking for agentlab's leftovers on the host…");
       return { code: 0, out: `result: ${JSON.stringify({ report: [], freed: 0 })}` };
     };
     const preview = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 'janitor-preview');

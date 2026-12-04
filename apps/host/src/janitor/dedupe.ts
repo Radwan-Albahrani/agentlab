@@ -80,15 +80,16 @@ async function* packageFiles(tops: readonly string[]): AsyncGenerator<PackageFil
   await proc.exited;
 }
 
+const BUFFER = Buffer.alloc(1 << 20); // one for every file: tens of thousands are hashed in a run
+
 function digest(path: string): string {
   const hash = createHash('sha256');
   const fd = openSync(path, 'r');
   try {
-    const buf = Buffer.alloc(1 << 20);
     for (;;) {
-      const n = readSync(fd, buf, 0, buf.length, null);
+      const n = readSync(fd, BUFFER, 0, BUFFER.length, null);
       if (!n) break;
-      hash.update(buf.subarray(0, n));
+      hash.update(BUFFER.subarray(0, n));
     }
   } finally {
     closeSync(fd);
