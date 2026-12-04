@@ -144,7 +144,7 @@ export function docketHandlers(a: Agent): Handlers<typeof SERVED> {
     runMention: async (input) => {
       if (!mentions.fromOwner(a.ctx, input.comment.by))
         throw refuse(403, "only this agent's owner starts its companions");
-      mentions.dispatched(a.mentions, { ...input, thread: '', started: 0, reminded: false, reply: '' });
+      mentions.dispatched(a.mentions, input);
       await add(a.docketQueue, mentionRun, input, { jobId: `mention-${safe(input.mentionId)}` });
       return { ok: true as const };
     },

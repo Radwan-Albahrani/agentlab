@@ -1,5 +1,6 @@
 // runs.db: what the Accounts app keeps between restarts besides its queue's jobs. Small; the agent user's alone.
 import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { MENTION_STATES, type MentionContext } from '../docket/mention-machine.ts';
 
 // Which companion a T3 chat speaks for (its id in companions.json): its Docket tools and role. A chat with no row is
 // one of the agent's own.
@@ -33,7 +34,8 @@ export const mentions = sqliteTable('mentions', {
   root: text('root').notNull(), // the thread's first comment
   companion: text('companion').notNull(), // the handle asked; '' for the agent itself
   thread: text('thread').notNull().default(''),
-  state: text('state', { enum: ['dispatched', 'started', 'answered', 'failed'] }).notNull(),
+  state: text('state', { enum: MENTION_STATES }).notNull(), // its machine's (mention-machine.ts)
+  context: text('context', { mode: 'json' }).$type<MentionContext>(), // ...and its context; null on a row from before
   at: real('at').notNull(),
 });
 

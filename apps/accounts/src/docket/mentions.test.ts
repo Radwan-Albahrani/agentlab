@@ -3,7 +3,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as companions from '../companions.ts';
-import { openRuns } from '../db/index.ts';
+import { eq } from 'drizzle-orm';
+import { mentions as rows, openRuns } from '../db/index.ts';
+import { freshMention, mentionState } from './mention-machine.ts';
 import { testCtx, until, type TestCtx } from '../testing.ts';
 import type { Chats } from './chats.ts';
 import { Grants } from './grants.ts';
@@ -121,9 +123,6 @@ function mention(id: string, over: Partial<mentions.Mention> = {}): mentions.Men
       byName: 'Sara',
     },
     thread: '',
-    started: 0,
-    reminded: false,
-    reply: '',
     ...over,
   };
 }
@@ -310,12 +309,38 @@ describe('mention runs', () => {
     );
   });
 
-  test('a run picked up again after a crash posts the reply it already had, without a new chat', async () => {
+  test('a run picked up again after a crash posts the reply its machine kept, without a new chat', async () => {
     const w = new World();
     maya(w.ctx);
-    await w.run(mention('m1', { thread: 't7', started: 1, reply: 'kept' }));
+    const m = mention('m1');
+    mentions.dispatched(w.deps, m);
+    const context = { thread: 't7', started: 1, reply: 'kept', why: '' };
+    w.deps.db.update(rows).set({ state: 'replied', context }).where(eq(rows.mentionId, 'm1')).run();
+    await w.run(m);
     expect(w.started).toHaveLength(0);
-    expect(w.mcp.find((m) => m.message['method'] === 'tools/call')?.thread).toBe('t7');
-    expect(w.reports.at(-1)?.state).toBe('answered');
+    expect(w.mcp.find((x) => x.message['method'] === 'tools/call')?.thread).toBe('t7');
+    expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'answered', extra: { thread: 't7' } });
+    expect(mentionState(mentions.mentionOf(w.deps, 'm1') ?? freshMention())).toBe('answered');
+    await w.run(m); // an answered run is over
+    expect(w.reports).toHaveLength(1);
+  });
+
+  test('a row from before machines comes back in its state, its chat from the row', async () => {
+    const w = new World();
+    maya(w.ctx);
+    const m = mention('m1');
+    mentions.dispatched(w.deps, m);
+    w.deps.db
+      .update(rows)
+      .set({ state: 'started', thread: 't9', context: null, at: w.ctx.now() })
+      .where(eq(rows.mentionId, 'm1'))
+      .run();
+    w.live.add('t9');
+    const run = w.run(m);
+    await Bun.sleep(20);
+    w.end('t9', 'm1', 'from before');
+    await run;
+    expect(w.started).toHaveLength(0);
+    expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'answered', extra: { thread: 't9' } });
   });
 });

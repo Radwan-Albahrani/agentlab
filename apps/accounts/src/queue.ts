@@ -100,12 +100,8 @@ export const pipelineStep = defineJob({
 export const mentionRun = defineJob({
   queue: DOCKET,
   name: 'mention-run',
-  schema: toAgent.runMention.input.extend({
-    thread: z.string().default(''), // checkpoints: the chat it started, when, and the reply it handed over
-    started: z.number().default(0),
-    reminded: z.boolean().default(false),
-    reply: z.string().default(''),
-  }),
+  // thread: the chat it started, for its link and for a cancel to stop (the run's state is its machine's, in runs.db)
+  schema: toAgent.runMention.input.extend({ thread: z.string().default('') }),
   title: (d) => `Answer @${d.companion ?? 'agent'} on ${d.issue.identifier}: “${short(d.issue.title)}”`,
   link: (d) => chat(d.thread) ?? { label: d.issue.identifier, href: d.issue.url },
 });

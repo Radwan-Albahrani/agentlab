@@ -5,7 +5,8 @@
 // with which it changes the board live. Its answer is handed over as a file, which becomes the companion's reply in
 // the thread (a file rather than the comment tool: the run then knows its reply, a silent chat is reminded once, and
 // the reply always lands in the asking thread). No companion named: the agent itself answers, with its own chats'
-// tools. A later mention of the same companion in the same thread goes on in the same chat.
+// tools. A later mention of the same companion in the same thread goes on in the same chat. The run's states are its
+// machine's (mention-machine.ts), kept on its row; each step here does one side effect and sends the machine its fact.
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { and, desc, eq, ne } from 'drizzle-orm';
@@ -19,6 +20,15 @@ import { isRecord, readJsonLoose, str } from '../files.ts';
 import type { mentionRun } from '../queue.ts';
 import type { Chats } from './chats.ts';
 import type { Grants } from './grants.ts';
+import {
+  freshMention,
+  mentionState,
+  moveMention,
+  reportOf,
+  restoreMention,
+  type MentionEvent,
+  type MentionSnapshot,
+} from './mention-machine.ts';
 
 export type Mention = z.output<typeof mentionRun.schema>;
 type Checkpoint = (patch: Partial<Mention>) => Promise<void>;
@@ -114,12 +124,13 @@ export function fromOwner(ctx: Ctx, by: Mention['comment']['by']): boolean {
   return by.kind === 'person' && owner !== '' && by.email.toLowerCase() === owner;
 }
 
-function rootOf(m: Mention): string {
+function rootOf(m: Pick<Mention, 'root' | 'comment'>): string {
   return m.root ?? m.comment.id;
 }
 
 // Noted as soon as the service's dispatch arrives, so a re-sent one is seen as the same.
-export function dispatched(d: MentionDeps, m: Mention): void {
+export function dispatched(d: MentionDeps, m: Pick<Mention, 'mentionId' | 'issue' | 'root' | 'comment' | 'companion'>) {
+  const first = freshMention();
   d.db
     .insert(mentions)
     .values({
@@ -127,25 +138,39 @@ export function dispatched(d: MentionDeps, m: Mention): void {
       issue: m.issue.identifier,
       root: rootOf(m),
       companion: m.companion ?? '',
-      state: 'dispatched',
+      state: mentionState(first),
+      context: first.context,
       at: d.ctx.now(),
     })
     .onConflictDoNothing()
     .run();
 }
 
-function note(d: MentionDeps, m: Mention, state: 'started' | 'answered' | 'failed', thread?: string): void {
-  dispatched(d, m);
-  d.db
-    .update(mentions)
-    .set({ state, at: d.ctx.now(), ...(thread ? { thread } : {}) })
-    .where(eq(mentions.mentionId, m.mentionId))
-    .run();
+// The run's machine as its row keeps it; a row from before machines comes back in its state, its chat from the row.
+export function mentionOf(d: MentionDeps, mentionId: string): MentionSnapshot | undefined {
+  const row = d.db.select().from(mentions).where(eq(mentions.mentionId, mentionId)).get();
+  if (!row) return undefined;
+  return restoreMention(row.state, row.context ?? { thread: row.thread, started: row.at, reply: '', why: '' });
 }
 
-async function fail(d: MentionDeps, m: Mention, why: string): Promise<void> {
-  note(d, m, 'failed');
-  await d.report(m.mentionId, 'failed', { reason: why.slice(0, 2000) });
+// The machine takes event; its new state is kept, and told to the service when it shows there.
+async function advance(d: MentionDeps, m: Mention, event: MentionEvent): Promise<MentionSnapshot> {
+  dispatched(d, m);
+  const before = mentionOf(d, m.mentionId) ?? freshMention();
+  const after = moveMention(before, event);
+  const state = mentionState(after);
+  d.db
+    .update(mentions)
+    .set({ state, context: after.context, thread: after.context.thread, at: d.ctx.now() })
+    .where(eq(mentions.mentionId, m.mentionId))
+    .run();
+  const told = reportOf(after);
+  if (told && state !== mentionState(before)) {
+    const { thread } = after.context;
+    const extra = told.reason !== undefined ? { reason: told.reason.slice(0, 2000) } : thread ? { thread } : {};
+    await d.report(m.mentionId, told.state, extra);
+  }
+  return after;
 }
 
 // The chat this companion already has in this thread, when it takes the follow-up.
@@ -167,84 +192,94 @@ async function earlier(d: MentionDeps, m: Mention): Promise<string> {
   return '';
 }
 
+// The job: each step moves the run's machine on, until it is over (answered, failed or stuck).
 export async function runMention(d: MentionDeps, m: Mention, checkpoint: Checkpoint): Promise<void> {
-  const who = m.companion ? companions.find(d.ctx, m.companion) : undefined;
-  if (m.companion && !who) {
-    await fail(d, m, `@${m.companion} is no companion of this agent any more`);
-    return;
-  }
-  let reply = m.reply;
-  let thread = m.thread;
-  if (!reply) {
-    if (!thread) {
-      for (let until = await d.pausedUntil(); until !== undefined; until = await d.pausedUntil()) {
-        await waitOutUsageLimit(until * 1000); // its slot is free until the reset
-        await idle(Math.max(d.pollMs, 1000));
-      }
-      thread = await earlier(d, m);
-      if (!thread) {
-        mkdirSync(join(d.ctx.paths.handoff, 'mentions'), { recursive: true });
-        const title = `@${who?.handle ?? d.ctx.env.agentId} on ${m.issue.identifier} ${m.issue.title}`;
-        const text = prompt(d.ctx, m, who, companions.ownTools(d.ctx));
-        const started = await d.grants.granting(async () => {
-          const got = await d.chats.start(d.ctx.env.workspace, title, text, who?.model === 'fast');
-          if ('thread' in got && who) d.grants.grant(got.thread, who.id, d.ctx.now());
-          return got;
-        });
-        if ('error' in started) {
-          await fail(d, m, `T3 did not start the chat: ${started.error}`);
-          return;
-        }
-        thread = started.thread;
-      }
-      await checkpoint({ thread, started: d.ctx.now() });
-      note(d, m, 'started', thread);
-      await d.report(m.mentionId, 'started', { thread });
+  for (let run = mentionOf(d, m.mentionId) ?? freshMention(); ;) {
+    switch (mentionState(run)) {
+      case 'dispatched':
+        run = await startChat(d, m, checkpoint);
+        break;
+      case 'started':
+      case 'reminded':
+        run = await answer(d, m, run);
+        break;
+      case 'replied':
+        run = await post(d, m, run);
+        break;
+      case 'overdue':
+        run = await stopOverdue(d, m, run);
+        break;
+      case 'answered':
+      case 'failed':
+      case 'stuck':
+        return;
     }
-    const got = await answer(d, m, thread, m.started || d.ctx.now(), checkpoint);
-    if (got === undefined) return;
-    reply = got;
-    rmSync(handoff(d.ctx, m.mentionId), { force: true });
-    await checkpoint({ reply });
   }
-  await post(d, m, thread, reply);
 }
 
-// The chat's reply once it ended (one reminder when it ended without one); undefined when it failed.
-async function answer(d: MentionDeps, m: Mention, thread: string, started: number, checkpoint: Checkpoint) {
-  let reminded = m.reminded;
-  for (;;) {
-    while (await d.chats.running(thread)) {
-      if (d.ctx.now() - started > GIVE_UP_S) {
-        const unstopped = await d.chats.stop(thread).then(
-          () => '',
-          (error: unknown) =>
-            `, and its T3 chat could not be stopped (${error instanceof Error ? error.message : String(error)}): ` +
-            'stop it in T3',
-        );
-        await fail(d, m, `it took over an hour${unstopped}`);
-        return undefined;
-      }
-      await idle(d.pollMs);
-    }
-    const got = readJsonLoose(handoff(d.ctx, m.mentionId));
-    const reply = isRecord(got) ? str(got['reply']).trim() : '';
-    if (reply) return reply;
-    if (reminded) {
-      await fail(d, m, 'the chat ended without an answer');
-      return undefined;
-    }
+// Its chat: the thread's earlier one for this companion, else a new one in its role, once a usage limit lifts.
+async function startChat(d: MentionDeps, m: Mention, checkpoint: Checkpoint): Promise<MentionSnapshot> {
+  const who = m.companion ? companions.find(d.ctx, m.companion) : undefined;
+  if (m.companion && !who)
+    return advance(d, m, { type: 'fail', why: `@${m.companion} is no companion of this agent any more` });
+  for (let until = await d.pausedUntil(); until !== undefined; until = await d.pausedUntil()) {
+    await waitOutUsageLimit(until * 1000); // its slot is free until the reset
+    await idle(Math.max(d.pollMs, 1000));
+  }
+  let thread = await earlier(d, m);
+  if (!thread) {
+    mkdirSync(join(d.ctx.paths.handoff, 'mentions'), { recursive: true });
+    const title = `@${who?.handle ?? d.ctx.env.agentId} on ${m.issue.identifier} ${m.issue.title}`;
+    const text = prompt(d.ctx, m, who, companions.ownTools(d.ctx));
+    const started = await d.grants.granting(async () => {
+      const got = await d.chats.start(d.ctx.env.workspace, title, text, who?.model === 'fast');
+      if ('thread' in got && who) d.grants.grant(got.thread, who.id, d.ctx.now());
+      return got;
+    });
+    if ('error' in started) return advance(d, m, { type: 'fail', why: `T3 did not start the chat: ${started.error}` });
+    thread = started.thread;
+  }
+  await checkpoint({ thread }); // the job's link to its chat, and the chat a cancel stops
+  return advance(d, m, { type: 'chat', thread, at: d.ctx.now() });
+}
+
+// Once its chat ended: the reply it handed over, else one reminder, then a failure; a chat going on past GIVE_UP_S is
+// overdue.
+async function answer(d: MentionDeps, m: Mention, run: MentionSnapshot): Promise<MentionSnapshot> {
+  const { thread, started } = run.context;
+  while (await d.chats.running(thread)) {
+    if (d.ctx.now() - started > GIVE_UP_S) return advance(d, m, { type: 'overdue' });
+    await idle(d.pollMs);
+  }
+  const got = readJsonLoose(handoff(d.ctx, m.mentionId));
+  const reply = isRecord(got) ? str(got['reply']).trim() : '';
+  if (reply) {
+    const replied = await advance(d, m, { type: 'replied', reply });
+    rmSync(handoff(d.ctx, m.mentionId), { force: true });
+    return replied;
+  }
+  if (mentionState(run) === 'started') {
     await d.chats.send(
       thread,
       `Docket is waiting for ${handoff(d.ctx, m.mentionId)}. Write it now, then end your turn.`,
     );
-    reminded = true;
-    await checkpoint({ reminded: true });
   }
+  return advance(d, m, { type: 'ended_silent' });
+}
+
+// An overdue chat is stopped; one T3 won't stop leaves the run stuck, its owner told to stop it in T3.
+async function stopOverdue(d: MentionDeps, m: Mention, run: MentionSnapshot): Promise<MentionSnapshot> {
+  try {
+    await d.chats.stop(run.context.thread);
+  } catch (error) {
+    return advance(d, m, { type: 'chat_unstopped', why: error instanceof Error ? error.message : String(error) });
+  }
+  return advance(d, m, { type: 'chat_stopped' });
 }
 
 // The reply as the companion's comment in the asking thread, through the chat's own MCP session with the service.
-async function post(d: MentionDeps, m: Mention, thread: string, reply: string): Promise<void> {
+async function post(d: MentionDeps, m: Mention, run: MentionSnapshot): Promise<MentionSnapshot> {
+  const { thread, reply } = run.context;
   const init = {
     jsonrpc: '2.0',
     id: `init-${m.mentionId}`,
@@ -267,9 +302,7 @@ async function post(d: MentionDeps, m: Mention, thread: string, reply: string): 
     const why = isRecord(error)
       ? str(error['message'])
       : content.map((c) => (isRecord(c) ? str(c['text']) : '')).join(' ');
-    await fail(d, m, `Docket did not take the reply: ${why}`);
-    return;
+    return advance(d, m, { type: 'fail', why: `Docket did not take the reply: ${why}` });
   }
-  note(d, m, 'answered');
-  await d.report(m.mentionId, 'answered', { thread });
+  return advance(d, m, { type: 'posted' });
 }
