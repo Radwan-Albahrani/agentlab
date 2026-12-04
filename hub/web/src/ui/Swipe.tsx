@@ -213,7 +213,11 @@ export function SwipeAction({
       if (Math.abs(dx) < 10) return;
       d.moved = dragged.current = true;
       // the finger keeps the row even when it strays off it
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      } catch {
+        // a pointer already gone (or a synthetic one) has nothing to capture; the swipe goes on without it
+      }
       reveal(true);
     }
     const dt = e.timeStamp - d.t;
