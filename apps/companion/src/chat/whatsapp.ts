@@ -134,6 +134,7 @@ export interface Entry {
   status?: boolean; // a call's status message
   word?: string; // ...what it says now
   shown?: number; // ...when it last changed
+  moved?: string; // ...the ts of the status message that took over once this one could no longer be edited
 }
 
 interface Due {
@@ -1434,10 +1435,9 @@ export class WhatsappTransport implements Transport {
   }
 
   // The ts of the call's status message, sent now if it has none yet (one per call).
-  private async statusMessage(chat: string, thread: string): Promise<string | null> {
+  private async statusMessage(chat: string, thread: string, word = this.statusWord(now())): Promise<string | null> {
     const had = this.statusOf(chat, thread);
     if (had) return had.ts;
-    const word = this.statusWord(now());
     const ts = await this.postBody(chat, thread, word);
     const e = ts ? this.entry(chat, ts) : undefined;
     if (e) {
@@ -1449,9 +1449,9 @@ export class WhatsappTransport implements Transport {
 
   // Edit a status message to `word`: at most every STATUS_GAP s (DONE at once), and never once WhatsApp no longer
   // allows the edit or it said DONE.
-  private async setStatus(chat: string, e: Entry, word: string): Promise<void> {
+  private async setStatus(chat: string, e: Entry, word: string, atOnce = false): Promise<void> {
     const t = now();
-    if (e.word === word || e.word === DONE || (word !== DONE && t - Number(e.shown) < STATUS_GAP)) return;
+    if (e.word === word || e.word === DONE || (word !== DONE && !atOnce && t - Number(e.shown) < STATUS_GAP)) return;
     if (t - Number(e.at) < STATUS_EDITABLE) {
       const message = fmt.signature(NAME) + word;
       if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return;
@@ -1486,11 +1486,35 @@ export class WhatsappTransport implements Transport {
     return e.ts;
   }
 
-  // The status message a thinking line's ts stands for (one still due has none yet).
+  // The status message a thinking line's ts stands for (one still due has none yet), following it to the one that
+  // took over when it could no longer be edited.
   private statusAt(channel: string, ts: string): Entry | undefined {
     const d = this.due.get(ts);
-    const e = d ? this.statusOf(channel, d.thread) : this.entry(channel, ts);
+    let e = d ? this.statusOf(channel, d.thread) : this.entry(channel, ts);
+    for (let hops = 0; e?.moved && hops < 10; hops++) e = this.entry(channel, e.moved);
     return e?.status ? e : undefined;
+  }
+
+  // A call's status message saying what is happening in words that hold nothing private (a turn waiting out the
+  // usage limit): edited at once while WhatsApp allows it, else sent anew, the new one standing for the call.
+  private async statusSays(channel: string, ts: string, word: string): Promise<void> {
+    const d = this.due.get(ts);
+    const e = this.statusAt(channel, ts);
+    if (!e) {
+      if (d) await this.statusMessage(channel, d.thread, word);
+      return;
+    }
+    if (e.word === word || e.word === DONE) return;
+    if (now() - Number(e.at) < STATUS_EDITABLE) {
+      await this.setStatus(channel, e, word, true);
+      return;
+    }
+    const sent = await this.postBody(channel, e.thread || null, word);
+    const fresh = sent ? this.entry(channel, sent) : undefined;
+    if (!fresh) return;
+    Object.assign(fresh, { status: true, word, shown: now() });
+    Object.assign(e, { status: false, moved: fresh.ts });
+    this.dirty.add(channel);
   }
 
   // A turn's thinking line closes: in the self chat as it says; a call's status message says DONE (one still due is
@@ -1522,7 +1546,8 @@ export class WhatsappTransport implements Transport {
     opts: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'> = {},
   ): Promise<boolean> {
     const status = this.statusAt(channel, ts);
-    if (status) await this.setStatus(channel, status, this.statusWord(Number(status.at)));
+    if (opts.aloud && (status || this.due.has(ts))) await this.statusSays(channel, ts, opts.aloud);
+    else if (status) await this.setStatus(channel, status, this.statusWord(Number(status.at)));
     if (status || this.due.has(ts)) return true;
     const e = this.own(channel, ts, 'self chat');
     if (typeof e === 'string') {

@@ -28,17 +28,20 @@ import {
   ENDPOINTS,
   HUB_LINE,
   RECONNECT,
+  STATUS_EDITABLE,
   WhatsAppError,
   WhatsappTransport,
 } from '../../src/chat/whatsapp.ts';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as ledger from '../../src/ledger.ts';
+import * as machine from '../../src/machine.ts';
 import * as notices from '../../src/notices.ts';
 import * as publish from '../../src/publish.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
+import { say as when } from '../../src/when.ts';
 import { FRIEND, GROUP, OWNER, OWNER_LID, event, payload, signature } from '../fakes/gowa.ts';
 
 const SIGNED = fmt.signature('Leafy');
@@ -604,6 +607,41 @@ for (const [where, label] of [
     expect(JSON.stringify(gowa.sends(where))).not.toContain('invoices.pdf');
   });
 }
+
+test('a call held by the usage limit says so, and says it anew once WhatsApp no longer allows the edit', async () => {
+  agent();
+  await say('/leafy what happens when ur out of usage', { chat: FRIEND });
+  const [, task] = onlyTask();
+  await runDue(); // STATUS_DELAY passes: "Thinking…"
+  const reset = Math.floor(now()) + 3600;
+  const limited = { type: 'error', failure: { class: 'usage_limit', resetAt: stamp(reset) } };
+  spyOn(t3, 'runError').mockReturnValue(JSON.stringify(limited));
+  spyOn(t3, 'snapshot').mockImplementation(snapshot('failed', null, { last_done: stamp() }));
+  task.quiet_since = 1;
+  await tasks.tick(task);
+  await settled();
+  const held = (at: number): string => `Out of usage until ${when(at, 'near')}; I'll answer then.`;
+  expect(inTheirChat(FRIEND)).toEqual([
+    ['react', '👀'],
+    ['send', 'Thinking…'],
+    ['edit', held(reset)],
+  ]);
+  // hours later the status can't be edited, and the limit moved: the watchdog says it in a new status message
+  const [status] = (wa.logs.get(FRIEND) ?? []).filter((e) => e.status);
+  if (!status || !task.paused || !task.line) throw new Error('not held');
+  status.at -= STATUS_EDITABLE + 60;
+  task.line.since -= tasks.LINE_STALE + 60;
+  task.paused.resumes_at = reset + 3600;
+  task.last_status_at = 0;
+  await tasks.watchLine(task, now());
+  await settled();
+  expect(inTheirChat(FRIEND).at(-1)).toEqual(['send', held(reset + 3600)]);
+  // the agent answers once the limit resets: the answer takes the new status message's place
+  await finish(task, 'I answer late, never not at all.');
+  const [kind = '', words = ''] = inTheirChat(FRIEND).at(-1) ?? [];
+  expect([kind, words.startsWith('I answer late, never not at all.')]).toEqual(['edit', true]);
+  expect(machine.running(task)).toBe(false);
+});
 
 test('an answer too long for the status goes out first and only then the status says done', async () => {
   agent();

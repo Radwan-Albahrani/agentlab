@@ -29,6 +29,7 @@ export interface PostOptions {
   broadcast?: boolean;
   noteBelow?: boolean;
   previews?: boolean;
+  aloud?: string | null; // plain words a WhatsApp call's status message may show too (it otherwise says only how long)
 }
 
 export interface Transport {

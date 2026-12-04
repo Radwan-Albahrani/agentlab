@@ -355,7 +355,7 @@ export async function update(
   channel: string,
   ts: string,
   text: string,
-  opts: { md?: string | null; note?: string | null; buttons?: readonly Button[] | null } = {},
+  opts: { md?: string | null; note?: string | null; buttons?: readonly Button[] | null; aloud?: string | null } = {},
 ): Promise<boolean> {
   if (isPaused(channel)) return false;
   const t = on(channel);

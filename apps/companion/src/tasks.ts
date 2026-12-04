@@ -199,7 +199,9 @@ async function runStart(d: StartData, job: Job): Promise<void> {
       d.fast,
     );
     if (!id) {
+      const [limited, reset] = limits.parse(err);
       if (lastTry(job)) await startFailed(task, d, err);
+      else if (limited) await sayLine(task, pausedLine(reset), ':double_vertical_bar:');
       else if (task.line)
         await setLine(
           task,
@@ -863,9 +865,19 @@ export function limitHit(task: Task, s: t3.Snapshot): limits.Hit {
 
 export const RESUMER_AFTER = 60; // the agent's resumer says "continue" this long after the reset
 
+// What a turn waiting out the usage limit says where it was asked: when the agent can answer again.
 export function pausedLine(resumesAt: number | null): string {
-  const when = resumesAt ? `at ${say(resumesAt + RESUMER_AFTER, 'near')}` : 'an hour after it stopped';
-  return `:double_vertical_bar: Paused for the usage limit · the agent says "continue" ${when}`;
+  return `Out of usage until ${resumesAt ? say(resumesAt, 'near') : 'the limit resets'}; I'll answer then.`;
+}
+
+// The turn's line says what is happening, in words every chat app shows as they are (a WhatsApp call's status
+// message too, which otherwise only says how long).
+async function sayLine(task: Task, words: string, emoji: string): Promise<void> {
+  if (quiet(task)) return;
+  const note = `${emoji} ${words}`;
+  task.line ??= await postLine(...where(task), note);
+  if (task.line) await chat.update(task.line.ch, task.line.ts, words, { note, aloud: words });
+  Object.assign(task, { last_status: note, last_status_at: now() });
 }
 
 // Wait for T3 to resume the chat at the reset: no retries, no failure.
@@ -873,9 +885,7 @@ export async function pause(task: Task, resumesAt: number | null, run: string | 
   const first = !machine.paused(task);
   resetRetry(task);
   machine.pause(task, at, resumesAt, run);
-  const line = pausedLine(resumesAt);
-  if (task.line && !quiet(task)) await setLine(task, 'Paused for the usage limit', line);
-  else if (!quiet(task)) task.line = await postLine(...where(task), line);
+  await sayLine(task, pausedLine(resumesAt), ':double_vertical_bar:');
   if (first) {
     log.info('paused for the usage limit', task.thread, resumesAt);
     COMP.event('paused', `Paused for the usage limit: ${(task.title || '').slice(0, 80)}`, {
@@ -911,6 +921,32 @@ export async function holdForLimit(task: Task, s: t3.Snapshot, at: number): Prom
   }
   await pause(task, resumesAt, s.last_done, at);
   return true;
+}
+
+export const LINE_STALE = 5 * 60; // seconds a turn's line may stand unchanged before the watchdog says what is going on
+
+// The watchdog: a running turn's line unchanged for LINE_STALE says what is actually happening (waiting out the
+// usage limit, a chat not started yet, the agent down, or simply still working), so no line says "thinking…" forever.
+export async function watchLine(task: Task, at: number): Promise<void> {
+  const line = task.line;
+  if (!line || quiet(task) || !machine.running(task) || machine.asking(task)) return; // a question says it all
+  if (at - Math.max(line.since, task.last_status_at) < LINE_STALE) return;
+  const p = machine.paused(task);
+  let said: [string, string];
+  if (p) said = [pausedLine(p.resumes_at), ':double_vertical_bar:'];
+  else if (!task.thread) said = [`Waiting for ${AGENT} to start the chat; I keep trying.`, ':hourglass_flowing_sand:'];
+  else if (!(await t3.agentUp())) {
+    said = [`${AGENT} isn't answering right now; I'll carry on once it is back.`, ':hourglass_flowing_sand:'];
+  } else if (task.last_status) {
+    task.last_status_at = at; // the pass keeps this line current: nothing stale
+    return;
+  } else said = [`Still working on it (${mins(at - line.since)} so far).`, ':seedling:'];
+  const [words, emoji] = said;
+  if (`${emoji} ${words}` === task.last_status) {
+    task.last_status_at = at;
+    return;
+  }
+  await sayLine(task, words, emoji);
 }
 
 export const FOLLOW_FOR = 3 * 86400; // seconds a finished task's chat is watched for a turn started in T3

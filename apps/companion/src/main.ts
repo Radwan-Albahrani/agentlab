@@ -74,6 +74,7 @@ export async function pollOnce(): Promise<Pass> {
     for (const [k, task] of followed) {
       let took = await p.step('tasks', () => outbox.tick(task), `outbox ${task.thread}`);
       took += await p.step('tasks', () => tasks.tick(task), `tick ${task.thread}`);
+      took += await p.step('tasks', () => tasks.watchLine(task, now), `line ${task.thread}`);
       p.task(k, took);
       await new Promise((resolve) => setImmediate(resolve)); // Slack's socket and the chat apps' events get their turn
     }
