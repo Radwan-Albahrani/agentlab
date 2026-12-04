@@ -1,8 +1,16 @@
-import type { DocketBoard, DocketBoards, DocketCard } from '../../api/types';
+import * as stylex from '@stylexjs/stylex';
+import type { DocketActor, DocketBoard, DocketBoards, DocketCard } from '../../api/types';
+import { actorKey, myAgent, type BulkValues } from '../../lib/docket';
+import { space } from '../../theme/tokens.stylex';
 import { Icon } from '../../ui/Icon';
 import { PickList, type PickOption } from '../../ui/PickList';
-import type { PickKind } from './Bulk';
+import { Pill } from '../../ui/status';
+import { moveTargets, type PickKind } from './Bulk';
 import { StatusMark } from './pickers';
+
+const styles = stylex.create({
+  scope: { display: 'flex', paddingInline: space.xs, paddingBlockEnd: space.sm },
+});
 
 export interface Command extends PickOption {
   run: () => unknown;
@@ -28,6 +36,9 @@ export function commands({
   onInbox,
   onBoard,
   onSelectAll,
+  onBulk,
+  onHandOff,
+  onArchive,
 }: {
   d: DocketBoard;
   all: DocketBoards;
@@ -36,6 +47,9 @@ export function commands({
   views: { id: string; name: string }[];
   layout: 'board' | 'list';
   onPick: (kind: PickKind) => void;
+  onBulk?: (values: BulkValues) => unknown; // a change to the targets at once (Assign to me)
+  onHandOff?: () => unknown;
+  onArchive?: () => unknown;
   onCreate: () => void;
   onOpen: (id: string) => void;
   onLayout: (layout: 'board' | 'list') => void;
@@ -60,16 +74,41 @@ export function commands({
     },
   });
   const status = (c: DocketCard) => d.statuses.find((s) => s.id === c.status);
+  const me: DocketActor = { kind: 'person', email: d.me.email };
+  const allMine = targets.length > 0 && targets.every((c) => actorKey(c.assignee) === actorKey(me));
+  const agentName = d.assignable.find((a) => a.assignee.kind === 'agent' && a.assignee.agent === myAgent(d))?.name;
+  const run = (value: string, label: string, name: string, go: () => unknown, hint?: string): Command => ({
+    value,
+    label,
+    icon: icon(name),
+    hint,
+    group: what,
+    run: go,
+  });
   return [
     ...(targets.length && canEdit
       ? [
+          change('assignee', 'Assign to', 'user', 'A'),
+          ...(onBulk
+            ? [
+                run(
+                  'assign-me',
+                  allMine ? 'Un-assign from me' : 'Assign to me',
+                  'user',
+                  () => onBulk({ assignee: allMine ? null : me }),
+                  'I',
+                ),
+              ]
+            : []),
           change('status', 'Change status', 'next', 'S'),
           change('priority', 'Change priority', 'sort', 'P'),
-          change('assignee', 'Assign to', 'user', 'A'),
-          change('labels', 'Change labels', 'tag', 'L'),
-          ...(d.scale.length ? [change('estimate', 'Set the estimate', 'triangle')] : []),
-          change('due', 'Set the due date', 'calendar'),
-          change('more', 'More actions', 'more'),
+          ...(d.projects.length ? [change('project', 'Add to project', 'files', '⇧P')] : []),
+          change('labels', 'Change or add labels', 'tag', 'L'),
+          ...(d.scale.length ? [change('estimate', 'Change estimate', 'triangle', '⇧E')] : []),
+          change('due', 'Set due date', 'calendar'),
+          ...(onHandOff && agentName ? [run('hand', `Hand to ${agentName}`, 'bot', onHandOff)] : []),
+          ...(moveTargets(all.boards, d.board.key).length ? [change('board', 'Move to board', 'board')] : []),
+          ...(onArchive ? [run('archive', 'Archive…', 'trash', onArchive)] : []),
         ]
       : []),
     ...(canEdit ? [{ value: 'create', label: 'New issue', icon: icon('plus'), hint: 'C', group: 'Docket', run: onCreate }] : []),
@@ -133,18 +172,41 @@ export function commands({
   ];
 }
 
-/** Cmd+K: every command of the page, searched as typed (a dialog, a sheet on a phone). */
-export function CommandBar({ open, onOpenChange, list }: { open: boolean; onOpenChange: (o: boolean) => void; list: Command[] }) {
+/** Cmd+K: every command of the page, searched as typed (a dialog, a sheet on a phone). With issues picked it acts on
+ * them first, named in a chip atop ("2 issues"); a property opens its own menu in its place. */
+export function CommandBar({
+  open,
+  onOpenChange,
+  list,
+  scope,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  list: Command[];
+  scope?: string; // what the changes act on
+}) {
   return (
     <PickList
       label="Command bar"
       roomy
-      placeholder="Type a command or search issues…"
+      placeholder="Type a command or search…"
       open={open}
       onOpenChange={onOpenChange}
+      head={scope ? <ScopeChip>{scope}</ScopeChip> : undefined}
       options={list}
       selected={[]}
       onPick={(v) => list.find((c) => c.value === v)?.run()}
     />
   );
 }
+
+/** The palette's targets, as Linear's chip: "2 issues". */
+const ScopeChip = ({ children }: { children: string }) => (
+  <div {...stylex.props(styles.scope)}>
+    <Pill>{children}</Pill>
+  </div>
+);
+
+/** What the palette's chip says: the one issue, or how many. */
+export const scopeOf = (targets: Pick<DocketCard, 'identifier'>[]) =>
+  targets.length === 1 ? (targets[0]?.identifier ?? '') : targets.length ? `${targets.length} issues` : '';

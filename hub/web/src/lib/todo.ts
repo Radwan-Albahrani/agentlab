@@ -4,7 +4,7 @@ import {
   byPosition,
   dueState,
   isClosedType,
-  isMine,
+  isMineCard,
   isRunning,
   myAgent,
   priorityRank,
@@ -114,6 +114,13 @@ export function todoLine(
   };
 }
 
+/** Whether an agent runs it right now, as To do's spinning ring says: the counts on the board use it too. */
+export const agentRunning = (
+  card: DocketCard,
+  status: Pick<DocketStatus, 'type' | 'role' | 'name'> | undefined,
+  job?: Pick<JobView, 'title' | 'failedReason' | 'state'>,
+) => todoLine(card, status, 0, job).ring === 'working';
+
 /** The section a card shows in: Needs you (asks, stuck runs and failed calls), else by its status's type; a run under
  * way is In progress wherever its status is. */
 export function todoSection(
@@ -131,7 +138,7 @@ export function todoSection(
 
 /** Whether a card is the person's to see here: theirs or their agents', no one's yet, or waiting on them. */
 export const isTodo = (card: DocketCard, me: Pick<Me, 'email' | 'agents'>) =>
-  card.assignee === null || isMine(card.assignee, me) || card.waitsOn === 'you';
+  (card.assignee === null && !card.linearAssignee) || isMineCard(card, me) || card.waitsOn === 'you';
 
 /** How long Done keeps an issue in sight. */
 export const RECENT_DAYS = 7;
@@ -202,6 +209,23 @@ export function handOff(
   const role = d.statuses.find((s) => s.id === card.status)?.role;
   const ready = d.statuses.find((s) => s.role === 'ready');
   return { assignee: { kind: 'agent', agent }, ...(role === 'backlog' && ready ? { status: ready.id } : {}) };
+}
+
+/** handOff over several cards, as few bulk changes as it takes (the ones in Backlog also move into Ready). */
+export function handOffAll(
+  cards: DocketCard[],
+  d: Pick<DocketBoard, 'assignable' | 'me'> & { statuses: Pick<DocketStatus, 'id' | 'role'>[] },
+): { ids: string[]; values: BulkValues }[] {
+  const out = new Map<string, { ids: string[]; values: BulkValues }>();
+  for (const c of cards) {
+    const values = handOff(c, d);
+    if (!values) continue;
+    const key = JSON.stringify(values);
+    const group = out.get(key) ?? { ids: [], values };
+    group.ids.push(c.id);
+    out.set(key, group);
+  }
+  return [...out.values()];
 }
 
 /** Whether the swipe's Agent action is offered on a card: an open one not on an agent yet. */

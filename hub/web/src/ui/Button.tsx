@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { Button as ButtonRoot } from '@ui-sdk/react/button';
 import { buttonLook, pressRef, Tooltip, usePressRef, type ButtonVariant } from 'liquid-glass-ui-sdk';
-import { cloneElement, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { cloneElement, type ComponentProps, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { colors, media, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
@@ -205,8 +205,8 @@ export function Button({
         // a returned promise keeps the button pending, so it can't run twice
         onClick,
         disabled: !!disabled || !!busy,
-        // stays focusable while busy, and while disabled so its hint can say why
-        focusableWhenDisabled: !!busy || !!hint,
+        // stays focusable while busy, and while disabled so its tooltip (a hint, or an icon's name) can say why
+        focusableWhenDisabled: !!busy || !!tip,
         'aria-busy': busy ? true : undefined,
         'aria-label': l.iconOnly ? l.label : undefined,
       }}
@@ -226,7 +226,7 @@ export function Pressable({
   children,
 }: {
   look: stylex.StyleXStyles;
-  onClick?: () => unknown;
+  onClick?: (e: MouseEvent<HTMLElement>) => unknown;
   label?: string; // for a control without visible text
   disabled?: boolean;
   title?: string;

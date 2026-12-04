@@ -127,6 +127,8 @@ function Form({
   const [parent, setParent] = useState(preset.parent ?? '');
   const [linear, setLinear] = useState(linearOn(here));
   const [more, setMore] = useState(false);
+  // every property's chip, not just the set ones
+  const [every, setEvery] = useState(false);
   const [busy, setBusy] = useState(false);
   // another board has its own statuses, people and issues: what was picked from this one goes
   const [shownBoard, setShownBoard] = useState(d.board.id);
@@ -257,6 +259,7 @@ function Form({
         />
       </div>
       <Dock label="Properties and formatting">
+        {/* the title and description first: a property shows once it is set, the rest behind More */}
         <ChipRow label="Properties" wrap={wide}>
           {agent && (
             <ToggleChip on={handed} onToggle={handTo}>
@@ -264,19 +267,23 @@ function Form({
               Hand to {agentName}
             </ToggleChip>
           )}
-          <StatusPicker d={d} value={status} onChange={setStatus} />
-          <AssigneePicker d={d} value={assignee} onChange={setAssignee} />
-          <PriorityPicker value={priority} onChange={setPriority} />
-          <EstimatePicker d={d} value={estimate} onChange={setEstimate} />
-          <LabelPicker d={d} value={labels} onChange={setLabels} />
-          <DuePicker value={due} onChange={setDue} />
-          <IssuePicker d={d} label="Parent issue" value={parent} onChange={setParent} none="No parent" />
-          {linearOn(d) && (
+          {(every || status !== (preset.status ?? firstOpen(d))) && <StatusPicker d={d} value={status} onChange={setStatus} />}
+          {(every || (assignee !== null && !handed)) && <AssigneePicker d={d} value={assignee} onChange={setAssignee} />}
+          {(every || priority !== 0) && <PriorityPicker value={priority} onChange={setPriority} />}
+          {(every || estimate !== null) && <EstimatePicker d={d} value={estimate} onChange={setEstimate} />}
+          {(every || labels.length > 0) && <LabelPicker d={d} value={labels} onChange={setLabels} />}
+          {(every || !!due) && <DuePicker value={due} onChange={setDue} />}
+          {(every || !!parent) && <IssuePicker d={d} label="Parent issue" value={parent} onChange={setParent} none="No parent" />}
+          {every && linearOn(d) && (
             <ToggleChip on={linear} onToggle={setLinear}>
               <Brand name="linear" />
               Also in Linear
             </ToggleChip>
           )}
+          <ToggleChip on={every} onToggle={setEvery}>
+            <Icon name="more" size={14} />
+            More
+          </ToggleChip>
         </ChipRow>
         <FormatBar
           keys={FORMAT_KEYS}

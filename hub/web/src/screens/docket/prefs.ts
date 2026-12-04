@@ -59,3 +59,46 @@ export function usePref<V extends string>(key: string, options: readonly V[], fa
     },
   ];
 }
+
+/** What a card shows, beyond its identifier, title and assignee. */
+export const CARD_PROPS = ['priority', 'estimate', 'labels', 'pr', 'comments', 'subs', 'due', 'created'] as const;
+export type CardProp = (typeof CARD_PROPS)[number];
+
+/** How the board shows: the cards' properties, empty columns, and how far back Done goes. */
+export interface Display {
+  props: CardProp[];
+  empty: boolean; // empty columns show as columns, else in the Hidden columns list
+  done: 'week' | 'all'; // Done shows the past week, or everything
+}
+
+export const DEFAULT_DISPLAY: Display = { props: [...CARD_PROPS], empty: false, done: 'week' };
+
+/** A kept Display, its unknown or missing parts the defaults. */
+export function displayOf(kept: unknown): Display {
+  const k = (kept && typeof kept === 'object' ? kept : {}) as Record<string, unknown>;
+  const props = Array.isArray(k.props) ? CARD_PROPS.filter((p) => (k.props as unknown[]).includes(p)) : DEFAULT_DISPLAY.props;
+  return {
+    props,
+    empty: typeof k.empty === 'boolean' ? k.empty : DEFAULT_DISPLAY.empty,
+    done: k.done === 'all' || k.done === 'week' ? k.done : DEFAULT_DISPLAY.done,
+  };
+}
+
+/** The person's display options, kept in their browser. */
+export function useDisplay(): [Display, (change: Partial<Display>) => void] {
+  const [display, setDisplay] = useState<Display>(() => {
+    try {
+      return displayOf(JSON.parse(read('display') ?? 'null'));
+    } catch {
+      return DEFAULT_DISPLAY;
+    }
+  });
+  return [
+    display,
+    (change: Partial<Display>) => {
+      const next = { ...display, ...change };
+      setDisplay(next);
+      write('display', JSON.stringify(next));
+    },
+  ];
+}

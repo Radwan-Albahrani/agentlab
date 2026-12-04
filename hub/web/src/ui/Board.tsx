@@ -159,7 +159,7 @@ export function BoardColumn({
   return (
     <parts.Column value={id} aria-label={label} {...stylex.props(styles.column)}>
       {cards.map((key) => (
-        <parts.Card key={key} value={key} data-card={key} {...stylex.props(styles.card)}>
+        <parts.Card key={key} value={key} data-card={key} data-flip={key} {...stylex.props(styles.card)}>
           {children(key)}
         </parts.Card>
       ))}

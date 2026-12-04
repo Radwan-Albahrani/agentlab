@@ -18,19 +18,20 @@ import { colors, font, media, radius, space, text } from '../../theme/tokens.sty
 import { Pressable } from '../../ui/Button';
 import { Check } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
-import { LabelPill, PriorityIcon } from '../../ui/marks';
+import { LabelPill, PriorityIcon, TaskRing } from '../../ui/marks';
 import type { MenuEntry } from '../../ui/Menu';
 import { LiveLine } from '../../ui/motion';
 import { Avatar, Badge } from '../../ui/status';
-import { StatusMark } from './pickers';
+import { estimateLabel, StatusMark, StatusPicker } from './pickers';
+import { DEFAULT_DISPLAY, type CardProp, type Display } from './prefs';
 
 const styles = stylex.create({
   card: {
     position: 'relative',
     display: 'grid',
-    gap: space.xs,
-    paddingBlock: space.md,
-    paddingInline: space.lg,
+    gap: space.sm,
+    paddingBlock: space.sm,
+    paddingInline: space.md,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderStyle: 'solid',
@@ -42,7 +43,37 @@ const styles = stylex.create({
     transitionDuration: '120ms',
     // a long column lays out and paints only the cards near the view
     contentVisibility: 'auto',
-    containIntrinsicSize: 'auto 96px',
+    containIntrinsicSize: 'auto 88px',
+  },
+  // the status mark, or the agent's ring, before the title
+  titleRow: { display: 'flex', alignItems: 'flex-start', gap: space.xs, minWidth: 0 },
+  titleMark: { display: 'inline-flex', flexShrink: 0, paddingBlockStart: 2 },
+  created: { fontSize: text.xxs, color: colors.faint },
+  // a card's property, as Linear's: a quiet outlined chip
+  chip: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.xxs,
+    height: 20,
+    paddingInline: space.xs,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    whiteSpace: 'nowrap',
+    fontVariantNumeric: 'tabular-nums',
+  },
+  // the offer to hand an unassigned card to the agent waits for a hover or focus (a finger always sees it)
+  offer: {
+    opacity: {
+      default: 0,
+      ':focus-within': 1,
+      [stylex.when.ancestor(':hover')]: 1,
+      [stylex.when.ancestor(':focus-within')]: 1,
+      [media.coarse]: 1,
+    },
+    transitionProperty: 'opacity',
+    transitionDuration: '120ms',
   },
   // what needs you is framed in amber, whole; never a stripe or a fill
   cardYou: { borderColor: { default: colors.warnLine, ':hover': colors.warn } },
@@ -171,6 +202,8 @@ const styles = stylex.create({
     outlineOffset: 1,
   },
   agentOn: { borderColor: colors.line2, backgroundColor: colors.raised, color: colors.fg, paddingInlineEnd: space.sm },
+  // a card's corner: the agent's badge alone
+  agentFace: { paddingInline: 0, paddingInlineEnd: 0, borderColor: 'transparent', backgroundColor: 'transparent' },
   agentOff: {
     borderColor: { default: 'transparent', ':hover': colors.line },
     backgroundColor: 'transparent',
@@ -181,11 +214,11 @@ const styles = stylex.create({
     position: 'relative',
     display: 'grid',
     gridTemplateColumns: {
-      default: '22px 16px 14px 64px minmax(0, 1fr) auto auto',
+      default: '22px 16px 64px 16px minmax(0, 1fr) auto auto',
       [media.phone]: '16px auto minmax(0, 1fr) auto',
     },
     gridTemplateAreas: {
-      default: '"pick prio status key title marks meta"',
+      default: '"pick prio key status title marks meta"',
       [media.phone]: '"status key title meta"',
     },
     alignItems: 'center',
@@ -202,9 +235,16 @@ const styles = stylex.create({
     minWidth: 0,
   },
   // once picking has begun a phone's rows show their boxes too
+  // (a null default would drop the desktop's template, so it says it again)
   rowPicking: {
-    gridTemplateColumns: { default: null, [media.phone]: '22px 16px auto minmax(0, 1fr) auto' },
-    gridTemplateAreas: { default: null, [media.phone]: '"pick status key title meta"' },
+    gridTemplateColumns: {
+      default: '22px 16px 64px 16px minmax(0, 1fr) auto auto',
+      [media.phone]: '22px 16px auto minmax(0, 1fr) auto',
+    },
+    gridTemplateAreas: {
+      default: '"pick prio key status title marks meta"',
+      [media.phone]: '"pick status key title meta"',
+    },
   },
   rowPrio: { gridArea: 'prio', display: { default: 'flex', [media.phone]: 'none' }, alignItems: 'center' },
   rowStatus: { gridArea: 'status', display: 'flex', alignItems: 'center', justifyContent: 'center' },
@@ -314,26 +354,26 @@ export function JobLine({ d, card }: { d: Pick<DocketBoard, 'jobs'>; card: Docke
 
 /** The agent's mark, which is also its switch: its badge and name (the companion's when it works as one) when the
  * card is assigned to an agent, a faint offer to give it to the viewer's agent when not. */
-export function AgentToggle({ card, onToggle }: { card: DocketCard; onToggle?: () => unknown }) {
+export function AgentToggle({ card, onToggle, face }: { card: DocketCard; onToggle?: () => unknown; face?: boolean }) {
   const a = card.assignee;
   const on = a?.kind === 'agent';
   const name = on ? card.assigneeName || a.agent : '';
   if (!on && !onToggle) return null;
   if (!onToggle)
     return (
-      <span {...stylex.props(styles.agent, styles.agentOn)}>
+      <span {...stylex.props(styles.agent, styles.agentOn, face && styles.agentFace)} title={face ? name : undefined}>
         <Badge name={name} size="xxs" />
-        {name}
+        {face ? <SpokenOnly>{`Assigned to ${name}`}</SpokenOnly> : name}
       </span>
     );
   return (
     <Pressable
-      look={[styles.agent, on ? styles.agentOn : styles.agentOff]}
+      look={[styles.agent, on ? styles.agentOn : styles.agentOff, on && face && styles.agentFace]}
       onClick={onToggle}
       label={on ? `Assigned to ${name}: take “${card.title}” off it` : `Assign “${card.title}” to your agent`}
     >
       {on ? <Badge name={name} size="xxs" /> : <Icon name="bot" size={14} />}
-      {on ? name : null}
+      {on && !face ? name : null}
     </Pressable>
   );
 }
@@ -385,10 +425,10 @@ function Counts({ card, now }: { card: DocketCard; now: number }) {
           <SpokenOnly>{card.comments === 1 ? ' comment' : ' comments'}</SpokenOnly>
         </span>
       )}
-      {card.blocked && (
+      {waitingLine(card) && (
         <span {...stylex.props(styles.meta, styles.bad)}>
           <Icon name="alert" size={12} />
-          Blocked
+          {waitingLine(card)}
         </span>
       )}
       <DueChip due={card.due} now={now} />
@@ -400,6 +440,41 @@ export interface CardHandlers {
   onOpen: (id: string) => void;
   onAssign?: (card: DocketCard) => unknown; // gives it to the viewer's agent, or takes it off an agent
   onSelect?: (id: string, shift: boolean) => void;
+  onStatus?: (card: DocketCard, status: string) => unknown; // its status icon is the status menu
+}
+
+const coarse = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
+/** A press on a card's title: Cmd/Ctrl toggles it in the selection, Shift takes the range, a tap while picking on a
+ * touch screen adds it; else it opens. */
+export function pressCard(e: Pick<MouseEvent, 'metaKey' | 'ctrlKey' | 'shiftKey'>, id: string, h: CardHandlers & Picking) {
+  const { onSelect } = h;
+  if (onSelect && (e.metaKey || e.ctrlKey || e.shiftKey || (h.showPick === true && coarse()))) {
+    onSelect(id, e.shiftKey);
+    return 'select';
+  }
+  h.onOpen(id);
+  return 'open';
+}
+
+/** The status icon as the status menu's face (the agent's ring stands in while it works); a mark alone without one. */
+function StatusFace({
+  d,
+  card,
+  mark,
+  onStatus,
+}: {
+  d: DocketBoard;
+  card: DocketCard;
+  mark: ReactNode;
+  onStatus?: CardHandlers['onStatus'];
+}) {
+  if (!onStatus) return <>{mark}</>;
+  return (
+    <span {...stylex.props(styles.above)}>
+      <StatusPicker d={d} look="bare" value={card.status} mark={mark} onChange={(s) => s !== card.status && onStatus(card, s)} />
+    </span>
+  );
 }
 
 /** Whether a card is selected, and whether its box shows without a hover (something is selected, or a phone's list). */
@@ -429,19 +504,83 @@ const colorOf = (d: DocketBoard, name: string) => d.labels.find((l) => l.name.to
 /** The person it is assigned to, as a face (an agent shows as its own mark). */
 function Assignee({ d, card }: { d: DocketBoard; card: DocketCard }) {
   const a = card.assignee;
-  if (a?.kind !== 'person') return null;
-  const name = assigneeName(a, card.assigneeName, d.me);
+  // someone in Linear who is not on the board, by name only
+  const external = card.linearAssignee?.name ?? '';
+  if (a?.kind !== 'person' && !external) return null;
+  const name = a?.kind === 'person' ? assigneeName(a, card.assigneeName, d.me) : external;
   return (
     <span title={name}>
-      <Avatar name={card.assigneeName || a.email} size={20} />
+      <Avatar name={a?.kind === 'person' ? card.assigneeName || a.email : external} size={20} />
       <SpokenOnly>{`Assigned to ${name}`}</SpokenOnly>
     </span>
   );
 }
 
-/** A card on the board, like Linear's: its identifier, the person on it and the agent's mark; the title (two
- * lines); priority, labels, sub-issues, comments and the due date; where its run stands and whom it waits on. A
- * running card has the live line along its foot. */
+/** What blocks it, in a few words: "Waiting on ENG-12", "Waiting on ENG-12 +2", or Blocked. */
+export const waitingLine = (card: Pick<DocketCard, 'blocked' | 'waitingOn'>) => {
+  const [first, ...rest] = card.waitingOn;
+  if (!first) return card.blocked ? 'Blocked' : '';
+  return `Waiting on ${first}${rest.length ? ` +${rest.length}` : ''}`;
+};
+
+/** The card's properties as one row of quiet chips, those the display shows: priority, estimate, labels, the PR,
+ * comments, sub-issues, the due date; where its run stands, and Blocked whatever the display says. */
+function Chips({ d, card, now, display }: { d: DocketBoard; card: DocketCard; now: number; display: Display }) {
+  const on = (p: CardProp) => display.props.includes(p);
+  const [done, all] = card.children;
+  const run = card.stage && card.waitsOn !== 'you' && card.waitsOn !== 'stuck';
+  const chips = [
+    on('priority') && card.priority > 0 && (
+      <span key="priority" {...stylex.props(styles.chip)}>
+        <PriorityIcon priority={card.priority} label={`${PRIORITY_LABEL[card.priority]} priority`} size={13} />
+      </span>
+    ),
+    on('estimate') && card.estimate !== null && d.scale.length > 0 && (
+      <span key="estimate" {...stylex.props(styles.chip)} title="Estimate">
+        <Icon name="triangle" size={11} />
+        {d.board.estimates === 'tshirt' ? estimateLabel(d, card.estimate) : card.estimate}
+        <SpokenOnly>{` estimate ${estimateLabel(d, card.estimate)}`}</SpokenOnly>
+      </span>
+    ),
+    ...(on('labels') ? card.labels : []).map((l) => (
+      <LabelPill key={`label-${l}`} name={l} color={colorOf(d, l) || 'currentColor'} />
+    )),
+    on('pr') && card.pr && (
+      <span key="pr" {...stylex.props(styles.chip)}>
+        <PrLine card={card} />
+      </span>
+    ),
+    run && <RunLine key="run" card={card} now={now} />,
+    on('comments') && card.comments > 0 && (
+      <span key="comments" {...stylex.props(styles.meta)}>
+        <Icon name="chat" size={12} />
+        {card.comments}
+        <SpokenOnly>{card.comments === 1 ? ' comment' : ' comments'}</SpokenOnly>
+      </span>
+    ),
+    on('subs') && all > 0 && (
+      <span key="subs" {...stylex.props(styles.meta)} title="Sub-issues done">
+        <Icon name="layers" size={12} />
+        {done}/{all}
+        <SpokenOnly> sub-issues done</SpokenOnly>
+      </span>
+    ),
+    waitingLine(card) && (
+      <span key="blocked" {...stylex.props(styles.meta, styles.bad)}>
+        <Icon name="alert" size={12} />
+        {waitingLine(card)}
+      </span>
+    ),
+    on('due') && card.due && <DueChip key="due" due={card.due} now={now} />,
+  ].filter(Boolean);
+  if (!chips.length) return null;
+  return <div {...stylex.props(styles.marks)}>{chips}</div>;
+}
+
+/** A card on the board, like Linear's: its identifier and who has it (a person's face, the agent's badge, a Linear
+ * name's initials); its status (the agent's turning ring while it works) and title in two lines; a row of property
+ * chips the display picks; when it was made; whom it waits on and a call that failed. A running card has the live
+ * line along its foot. */
 export function CardFace({
   d,
   card,
@@ -449,13 +588,17 @@ export function CardFace({
   onOpen,
   onAssign,
   onSelect,
+  onStatus,
   selected,
   showPick,
   handle,
-}: { d: DocketBoard; card: DocketCard; now: number; handle?: ReactNode } & CardHandlers & Picking) {
+  display = DEFAULT_DISPLAY,
+}: { d: DocketBoard; card: DocketCard; now: number; handle?: ReactNode; display?: Display } & CardHandlers & Picking) {
   const running = isRunning(card) && card.waitsOn === '';
   const job = d.jobs.some((j) => j.issue === card.id);
-  const pipeline = !!(card.waitsOn || card.stage || card.pr || job);
+  const status = d.statuses.find((s) => s.id === card.status);
+  const agent = card.assignee?.kind === 'agent';
+  const toggle = onAssign && (() => onAssign(card));
   return (
     <div
       {...stylex.props(
@@ -475,33 +618,50 @@ export function CardFace({
         <span {...stylex.props(styles.grow)} />
         <span {...stylex.props(styles.above)}>
           <Assignee d={d} card={card} />
-          <AgentToggle card={card} onToggle={onAssign && (() => onAssign(card))} />
+          {agent ? (
+            <AgentToggle card={card} onToggle={toggle} face />
+          ) : (
+            toggle && (
+              <span {...stylex.props(styles.offer)}>
+                <AgentToggle card={card} onToggle={toggle} />
+              </span>
+            )
+          )}
         </span>
       </div>
-      <Pressable
-        look={styles.open}
-        onClick={() => {
-          onOpen(card.id);
-        }}
-      >
-        <span data-open={card.id} {...stylex.props(styles.clamp)}>
-          {card.title}
+      <div {...stylex.props(styles.titleRow)}>
+        <span {...stylex.props(styles.titleMark)}>
+          <StatusFace
+            d={d}
+            card={card}
+            onStatus={onStatus}
+            mark={
+              running ? (
+                <TaskRing state="working" label="An agent works on it" size={15} />
+              ) : (
+                <StatusMark status={status} size={15} decorative={!!onStatus} />
+              )
+            }
+          />
         </span>
-      </Pressable>
-      <div {...stylex.props(styles.marks)}>
-        {card.priority > 0 && (
-          <PriorityIcon priority={card.priority} label={`${PRIORITY_LABEL[card.priority]} priority`} size={14} />
-        )}
-        {card.labels.map((l) => (
-          <LabelPill key={l} name={l} color={colorOf(d, l) || 'currentColor'} />
-        ))}
-        <Counts card={card} now={now} />
+        <Pressable
+          look={styles.open}
+          onClick={(e) => {
+            pressCard(e, card.id, { onOpen, onSelect, showPick });
+          }}
+        >
+          <span data-open={card.id} {...stylex.props(styles.clamp)}>
+            {card.title}
+          </span>
+        </Pressable>
       </div>
-      {pipeline && (
+      <Chips d={d} card={card} now={now} display={display} />
+      {display.props.includes('created') && (
+        <span {...stylex.props(styles.created)}>Created {dayMonth(ymd(new Date(card.created)))}</span>
+      )}
+      {(card.waitsOn || job) && (
         <div {...stylex.props(styles.foot)}>
           <Waits card={card} />
-          {card.waitsOn !== 'you' && card.waitsOn !== 'stuck' && <RunLine card={card} now={now} />}
-          {card.pr && <PrLine card={card} />}
           <JobLine d={d} card={card} />
         </div>
       )}
@@ -520,6 +680,7 @@ export function CardRow({
   onOpen,
   onAssign,
   onSelect,
+  onStatus,
   selected,
   showPick,
 }: { d: DocketBoard; card: DocketCard; status: DocketStatus | undefined; now: number } & CardHandlers & Picking) {
@@ -536,13 +697,13 @@ export function CardRow({
         <PriorityIcon priority={card.priority} label={`${PRIORITY_LABEL[card.priority]} priority`} size={14} />
       </span>
       <span {...stylex.props(styles.rowStatus)}>
-        <StatusMark status={status} />
+        <StatusFace d={d} card={card} onStatus={onStatus} mark={<StatusMark status={status} decorative={!!onStatus} />} />
       </span>
       <span {...stylex.props(styles.key, styles.rowKey)}>{card.identifier}</span>
       <Pressable
         look={[styles.open, styles.rowTitle]}
-        onClick={() => {
-          onOpen(card.id);
+        onClick={(e) => {
+          pressCard(e, card.id, { onOpen, onSelect, showPick });
         }}
       >
         <span data-open={card.id} {...stylex.props(styles.clamp, styles.clampOne)}>

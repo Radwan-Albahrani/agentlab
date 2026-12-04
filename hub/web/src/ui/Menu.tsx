@@ -54,7 +54,7 @@ export function PickMenu<V extends string>({
   return (
     <Menu>
       <Hint
-        tip={current ? `${label}: ${current.label}` : label}
+        tip={current && current.label !== label ? `${label}: ${current.label}` : label}
         names={false}
         render={<MenuTrigger variant="tinted" size="sm" style={SHRINKS} />}
       >

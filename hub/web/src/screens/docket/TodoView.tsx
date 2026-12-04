@@ -14,7 +14,7 @@ import { Badge, Pill } from '../../ui/status';
 import { SwipeAction } from '../../ui/Swipe';
 import type { BoardProps } from './BoardView';
 import { cardMenu, SpokenOnly } from './CardFace';
-import { StatusMark } from './pickers';
+import { StatusMark, StatusPicker } from './pickers';
 import { useFolded } from './prefs';
 
 // the ring's column and the gap after it: a row's hairline starts past them, as iOS insets its separators
@@ -261,6 +261,7 @@ function TodoRow({
   onMove,
   onAssign,
   onHandOff,
+  onStatus,
 }: BoardProps & { card: DocketCard; first: boolean; failed: boolean; onHandOff?: (card: DocketCard) => unknown }) {
   const status: DocketStatus | undefined = d.statuses.find((s) => s.id === card.status);
   const job = failed ? d.jobs.find((j) => j.issue === card.id)?.job : undefined;
@@ -291,7 +292,17 @@ function TodoRow({
       <SwipeAction label="Agent" icon="bot" onAction={hand}>
         <div {...stylex.props(styles.row, !first && styles.divided)}>
           <span {...stylex.props(styles.ring)}>
-            <TaskRing state={line.ring} label={RING_WORD[line.ring]} />
+            {onStatus ? (
+              <StatusPicker
+                d={d}
+                look="bare"
+                value={card.status}
+                mark={<TaskRing state={line.ring} label={RING_WORD[line.ring]} />}
+                onChange={(s) => s !== card.status && onStatus(card, s)}
+              />
+            ) : (
+              <TaskRing state={line.ring} label={RING_WORD[line.ring]} />
+            )}
           </span>
           <span {...stylex.props(styles.text)}>
             <Pressable look={styles.title} onClick={open}>

@@ -1,17 +1,20 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { DocketBoard, DocketCard, DocketStatus } from '../../api/types';
-import { beforeIn, columnCards, movedIn, ROLE_MEANS } from '../../lib/docket';
+import { beforeIn, columnCards, movedIn, ROLE_MEANS, sec } from '../../lib/docket';
+import { plural } from '../../lib/format';
 import { colors, radius, space, text } from '../../theme/tokens.stylex';
 import { Board, BoardColumn } from '../../ui/Board';
-import { Button } from '../../ui/Button';
+import { Button, Pressable } from '../../ui/Button';
+import { Icon } from '../../ui/Icon';
+import { captureFlip, useFlip } from '../../ui/motion';
 import { ContextMenu } from '../../ui/Menu';
 import { Section } from '../../ui/page';
 import { Sortable, SortHandle } from '../../ui/Sortable';
 import { CardFace, cardMenu, type CardHandlers } from './CardFace';
 import type { IssuePreset } from './CreateIssue';
 import { StatusMark } from './pickers';
-import { QuickAdd } from './QuickAdd';
+import { useFolded, type Display } from './prefs';
 
 const styles = stylex.create({
   // the columns side by side; a window too narrow for them scrolls them inside this box, never the page
@@ -39,7 +42,6 @@ const styles = stylex.create({
   title: { display: 'flex', alignItems: 'center', gap: space.sm, margin: 0, fontSize: text.base, fontWeight: 600, minWidth: 0 },
   grow: { flexGrow: 1 },
   count: { fontSize: text.sm, fontWeight: 500, color: colors.faint, fontVariantNumeric: 'tabular-nums' },
-  means: { margin: 0, fontSize: text.xs, color: colors.faint },
   empty: {
     margin: 0,
     paddingBlock: space.lg,
@@ -58,6 +60,58 @@ const styles = stylex.create({
   dot: { width: 6, height: 6, borderRadius: '50%', backgroundColor: colors.line2 },
   dotOn: { backgroundColor: colors.fg },
   phoneColumn: { display: 'grid', gap: space.sm, minWidth: 0, touchAction: 'pan-y' },
+  // the shown columns, then the hidden ones as a narrow list at the right
+  desk: { display: 'grid', gap: space.md, minWidth: 0 },
+  deskRow: { display: 'flex', alignItems: 'flex-start', gap: space.lg, minWidth: 0 },
+  deskColumns: { flexGrow: 1, minWidth: 0 },
+  window: { fontSize: text.sm, fontWeight: 400, color: colors.faint },
+  hiddenList: { display: 'grid', gap: space.xs, flexShrink: 0, width: 220, paddingBlockStart: space.xs },
+  hiddenHead: { margin: 0, paddingInline: space.xs, fontSize: text.sm, fontWeight: 600, color: colors.muted },
+  hiddenRow: {
+    appearance: 'none',
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.sm,
+    width: '100%',
+    minHeight: 36,
+    paddingInline: space.md,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    backgroundColor: { default: colors.sunk, ':hover': colors.hover },
+    color: colors.fg,
+    fontFamily: 'inherit',
+    fontSize: text.sm,
+    textAlign: 'start',
+    cursor: 'pointer',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+  },
+  more: { display: 'flex', justifyContent: 'center' },
+  foot: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.sm,
+    fontSize: text.sm,
+    color: colors.faint,
+  },
+  footCount: { color: colors.muted, fontWeight: 600, fontVariantNumeric: 'tabular-nums' },
+  auto: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.xxs,
+    height: 20,
+    paddingInline: space.xs,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    fontSize: text.xs,
+    color: colors.muted,
+    whiteSpace: 'nowrap',
+  },
 });
 
 /** What the board and the list show and do; a viewer's has no moves, picks or new issues. */
@@ -71,6 +125,10 @@ export interface BoardProps extends CardHandlers {
   onMove?: (id: string, status: string, before: string | null) => unknown;
   onCreate?: (preset: IssuePreset) => void;
   onSwipe?: (id: string) => void; // a row swiped left: its status picker
+  display: Display;
+  onDisplay?: (change: Partial<Display>) => void;
+  hidden: number; // issues the display options hide outside the board's own (canceled ones)
+  onShowOptions?: () => void; // opens the display options
 }
 
 /** Where an issue in this status is added from a line at its top: the ones not started yet. */
@@ -86,20 +144,43 @@ const EMPTY: Partial<Record<NonNullable<DocketStatus['role']>, string>> = {
 const emptyText = (s: DocketStatus, filtered: boolean) =>
   filtered ? 'No issues match here.' : ((s.role && EMPTY[s.role]) ?? `Nothing in ${s.name}.`);
 const meansOf = (s: DocketStatus) => (s.role ? ROLE_MEANS[s.role] : '');
+const WEEK = 7 * 86_400;
 
-function ColumnHead({ s, count, onCreate }: { s: DocketStatus; count: number; onCreate?: (preset: IssuePreset) => void }) {
-  const means = meansOf(s);
+/** Agents pick up what is in Ready on their own (a board setting the pipeline may carry). */
+const autoPickup = (d: DocketBoard, s: DocketStatus) => s.role === 'ready' && d.board.pipeline.on && d.board.pipeline.autoPickup;
+
+function ColumnHead({
+  d,
+  s,
+  count,
+  onCreate,
+  since,
+  onHide,
+}: {
+  d: DocketBoard;
+  s: DocketStatus;
+  count: number;
+  onCreate?: (preset: IssuePreset) => void;
+  since?: string; // how far back it shows (Done's past week)
+  onHide?: () => void; // an empty column shown on request goes back to the hidden list
+}) {
   return (
     <div {...stylex.props(styles.head)}>
       <div {...stylex.props(styles.titleRow)}>
         <h2 {...stylex.props(styles.title)} id={`docket-${s.id}`}>
-          <StatusMark status={s} decorative />
+          {/* what the status means to agents, on a hover of its mark */}
+          <span title={meansOf(s) || undefined}>
+            <StatusMark status={s} decorative />
+          </span>
           {s.name}
           <span {...stylex.props(styles.count)} aria-label={`${count} issues`}>
             {count}
           </span>
+          {since && <span {...stylex.props(styles.window)}>{since}</span>}
         </h2>
+        {autoPickup(d, s) && <AutoMark />}
         <span {...stylex.props(styles.grow)} />
+        {onHide && <Button label={`Hide ${s.name}`} icon="eye" iconOnly variant="quiet" small onClick={onHide} />}
         {onCreate && s.type !== 'completed' && s.type !== 'canceled' && (
           <Button
             label={`New issue in ${s.name}`}
@@ -113,59 +194,105 @@ function ColumnHead({ s, count, onCreate }: { s: DocketStatus; count: number; on
           />
         )}
       </div>
-      {means && <p {...stylex.props(styles.means)}>{means}</p>}
     </div>
   );
 }
 
-/** The desktop board: a column per status side by side, cards dragged between and within them (or picked up with
- * Space). A viewer's board only shows them. */
+/** "auto" by Ready's name: agents pick up what is there without being asked. */
+function AutoMark() {
+  return (
+    <span {...stylex.props(styles.auto)} title="Agents pick up what's here">
+      <Icon name="bot" size={12} />
+      auto
+    </span>
+  );
+}
+
+/** The desktop board, as Linear's: a column per status side by side, cards dragged between and within them (or
+ * picked up with Space); empty columns wait in a Hidden columns list at the right until shown, Done shows its past
+ * week, and a line under the board counts what the display options hide. A viewer's board only shows them. */
 export function DeskBoard(p: BoardProps) {
-  const ids = p.statuses.map((s) => s.id);
-  const lists = Object.fromEntries(ids.map((s) => [s, columnCards(p.cards, s).map((x) => x.id)]));
+  const { onMove, onCreate, onDisplay, onShowOptions, display } = p;
+  // the empty columns the person asked to see, per board
+  const [asked, toggleFolded] = useFolded(`shown-columns.${p.d.board.key}`, []);
+  // a column shown or hidden: the others slide over, the new one pops in
+  const flipRoot = useRef<HTMLDivElement>(null);
+  useFlip(flipRoot, p.cards, asked);
+  const toggleAsked = (id: string) => {
+    captureFlip();
+    toggleFolded(id);
+  };
+  const all = Object.fromEntries(p.statuses.map((s) => [s.id, columnCards(p.cards, s.id)]));
+  // Done's past week, unless the display shows all of it
+  const windowed = (s: DocketStatus) => s.type === 'completed' && display.done === 'week';
+  const inWindow = (c: DocketCard) => sec(c.entered) >= p.now - WEEK;
+  const lists = Object.fromEntries(
+    p.statuses.map((s) => [s.id, (all[s.id] ?? []).filter((c) => !windowed(s) || inWindow(c)).map((c) => c.id)]),
+  );
+  const older = (s: DocketStatus) => (all[s.id]?.length ?? 0) - (lists[s.id]?.length ?? 0);
+  const outside = p.statuses.reduce((n, s) => n + older(s), 0);
+  const empty = (s: DocketStatus) => (all[s.id]?.length ?? 0) === 0;
+  const shownStatuses = p.statuses.filter((s) => display.empty || !empty(s) || asked.has(s.id));
+  const hiddenStatuses = p.statuses.filter((s) => !shownStatuses.includes(s));
+  const ids = shownStatuses.map((s) => s.id);
   const byId = new Map(p.cards.map((c) => [c.id, c]));
   const name = (s: string) => p.statuses.find((x) => x.id === s)?.name ?? s;
-  const { onMove, onCreate } = p;
+  const hiddenCount = p.hidden + outside;
   const column = (s: DocketStatus, keys: string[], cards: ReactNode) => (
-    <section key={s.id} {...stylex.props(styles.column)} aria-labelledby={`docket-${s.id}`}>
-      <ColumnHead s={s} count={lists[s.id]?.length ?? 0} onCreate={onCreate} />
-      {onCreate && quickAdds(s) && (
-        <QuickAdd
-          label={s.name}
-          onAdd={() => {
-            onCreate({ status: s.id });
-          }}
-        />
-      )}
+    <section key={s.id} {...stylex.props(styles.column)} aria-labelledby={`docket-${s.id}`} data-flip={`col:${s.id}`}>
+      <ColumnHead
+        d={p.d}
+        s={s}
+        count={lists[s.id]?.length ?? 0}
+        onCreate={onCreate}
+        since={windowed(s) ? 'Past week' : undefined}
+        onHide={
+          !display.empty && empty(s) && asked.has(s.id)
+            ? () => {
+                toggleAsked(s.id);
+              }
+            : undefined
+        }
+      />
       {keys.length === 0 && <p {...stylex.props(styles.empty)}>{emptyText(s, p.filtered)}</p>}
       {cards}
+      {windowed(s) && older(s) > 0 && onDisplay && (
+        <div {...stylex.props(styles.more)}>
+          <Button
+            label={`${older(s)} more · Show all`}
+            variant="quiet"
+            small
+            onClick={() => {
+              onDisplay({ done: 'all' });
+            }}
+          />
+        </div>
+      )}
     </section>
   );
-  if (!onMove)
-    return (
-      <div {...stylex.props(styles.columns(ids.length))}>
-        {p.statuses.map((s) => {
-          const keys = lists[s.id] ?? [];
-          return column(
-            s,
-            keys,
-            <ul {...stylex.props(styles.list)} aria-label={s.name}>
-              {keys.map((key) => {
-                const card = byId.get(key);
-                return (
-                  card && (
-                    <li key={key} data-card={key}>
-                      {<MenuCard card={card} {...p} />}
-                    </li>
-                  )
-                );
-              })}
-            </ul>,
-          );
-        })}
-      </div>
-    );
-  return (
+  const columns = !onMove ? (
+    <div {...stylex.props(styles.columns(ids.length))}>
+      {shownStatuses.map((s) => {
+        const keys = lists[s.id] ?? [];
+        return column(
+          s,
+          keys,
+          <ul {...stylex.props(styles.list)} aria-label={s.name}>
+            {keys.map((key) => {
+              const card = byId.get(key);
+              return (
+                card && (
+                  <li key={key} data-card={key} data-flip={key}>
+                    {<MenuCard card={card} {...p} />}
+                  </li>
+                )
+              );
+            })}
+          </ul>,
+        );
+      })}
+    </div>
+  ) : (
     <div {...stylex.props(styles.columns(ids.length))}>
       <Board
         lists={lists}
@@ -175,7 +302,7 @@ export function DeskBoard(p: BoardProps) {
         onMove={(id, status, before) => onMove(id, status, before)}
       >
         {(shown) =>
-          p.statuses.map((s) => {
+          shownStatuses.map((s) => {
             const keys = shown[s.id] ?? [];
             return column(
               s,
@@ -190,6 +317,43 @@ export function DeskBoard(p: BoardProps) {
           })
         }
       </Board>
+    </div>
+  );
+  return (
+    <div {...stylex.props(styles.desk)}>
+      <div ref={flipRoot} data-flip-root {...stylex.props(styles.deskRow)}>
+        <div {...stylex.props(styles.deskColumns)}>{columns}</div>
+        {hiddenStatuses.length > 0 && (
+          <section {...stylex.props(styles.hiddenList)} aria-labelledby="docket-hidden-columns" data-flip="hidden-columns">
+            <h2 {...stylex.props(styles.hiddenHead)} id="docket-hidden-columns">
+              Hidden columns
+            </h2>
+            {hiddenStatuses.map((s) => (
+              <div key={s.id} data-flip={`hidden:${s.id}`}>
+                <Pressable
+                  look={styles.hiddenRow}
+                  label={`Show ${s.name}, ${all[s.id]?.length ?? 0} issues`}
+                  onClick={() => {
+                    toggleAsked(s.id);
+                  }}
+                >
+                  <StatusMark status={s} decorative />
+                  <span {...stylex.props(styles.grow)}>{s.name}</span>
+                  <span {...stylex.props(styles.count)}>{all[s.id]?.length ?? 0}</span>
+                </Pressable>
+              </div>
+            ))}
+          </section>
+        )}
+      </div>
+      {hiddenCount > 0 && (
+        <p {...stylex.props(styles.foot)}>
+          <span>
+            <span {...stylex.props(styles.footCount)}>{plural(hiddenCount, 'issue')}</span> hidden by display options
+          </span>
+          {onShowOptions && <Button label="Show options" variant="quiet" small onClick={onShowOptions} />}
+        </p>
+      )}
     </div>
   );
 }
@@ -224,9 +388,11 @@ function MenuCard({ card, handle, ...p }: BoardProps & { card: DocketCard; handl
         onOpen={p.onOpen}
         onAssign={onAssign}
         onSelect={onSelect}
+        onStatus={p.onStatus}
         selected={selected}
         showPick={p.selected.length > 0}
         handle={handle}
+        display={p.display}
       />
     </ContextMenu>
   );
@@ -275,7 +441,6 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
   if (!status) return null;
   const cards = columnCards(p.cards, status.id);
   const byId = new Map(cards.map((c) => [c.id, c]));
-  const means = meansOf(status);
   const count = counts.get(status.id) ?? 0;
   const { onMove } = p;
   // the column's name is its switch, as a hub section's is; the arrows and dots step through the columns
@@ -283,7 +448,16 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
     <Section
       title={status.name}
       lead={<StatusMark status={status} decorative />}
-      sub={count}
+      sub={
+        autoPickup(p.d, status) ? (
+          <span {...stylex.props(styles.titleRow)}>
+            {count}
+            <AutoMark />
+          </span>
+        ) : (
+          count
+        )
+      }
       views={{
         sections: p.statuses.map((s) => ({ value: s.id, label: s.name, icon: 'board', count: counts.get(s.id) ?? 0 })),
         value: status.id,
@@ -322,7 +496,6 @@ export function PhoneBoard({ column, onColumn, ...p }: BoardProps & { column: st
       }
     >
       <div ref={area} {...stylex.props(styles.phoneColumn)}>
-        {means && <p {...stylex.props(styles.means)}>{means}</p>}
         {cards.length === 0 && <p {...stylex.props(styles.empty)}>{emptyText(status, p.filtered)}</p>}
         {onMove ? (
           <Sortable

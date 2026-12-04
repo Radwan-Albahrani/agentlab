@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import type { DocketCard } from '../../api/types';
 import { groupCards, isClosedType, ROLE_MEANS, type GroupBy, type SortBy } from '../../lib/docket';
 import { useWide } from '../../lib/useMedia';
@@ -9,6 +9,7 @@ import { Card } from '../../ui/Card';
 import { ContextMenu } from '../../ui/Menu';
 import { Section } from '../../ui/page';
 import { SwipeRows } from '../../ui/Swipe';
+import { useFlip } from '../../ui/motion';
 import { WindowRows } from '../../ui/VirtualRows';
 import { quickAdds, type BoardProps } from './BoardView';
 import { CardRow, cardMenu } from './CardFace';
@@ -50,6 +51,9 @@ const styles = stylex.create({
 export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; sort: SortBy }) {
   const groups = useMemo(() => groupCards(p.cards, group, sort, p.statuses, p.d.me), [p.cards, group, sort, p.statuses, p.d.me]);
   const statusOf = useMemo(() => new Map(p.d.statuses.map((s) => [s.id, s])), [p.d.statuses]);
+  // a row whose status changes slides to its new group
+  const flipRoot = useRef<HTMLDivElement>(null);
+  useFlip(flipRoot, p.cards);
   const wide = useWide();
   // the boxes show once anything is selected (a hover shows one on a desktop; a long press selects on a phone)
   const showPick = p.selected.length > 0;
@@ -84,6 +88,7 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
           onOpen={p.onOpen}
           onAssign={onAssign}
           onSelect={onSelect}
+          onStatus={p.onStatus}
           selected={selected}
           showPick={showPick}
         />
@@ -91,7 +96,7 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
     );
   };
   return (
-    <div {...stylex.props(styles.list)}>
+    <div ref={flipRoot} data-flip-root {...stylex.props(styles.list)}>
       {groups.map((g) => {
         const s = g.status;
         const means = s?.role ? ROLE_MEANS[s.role] : '';
@@ -155,7 +160,7 @@ export function ListView({ group, sort, ...p }: BoardProps & { group: GroupBy; s
                   >
                     <ul {...stylex.props(styles.rows)} aria-label={g.label}>
                       {g.cards.map((card) => (
-                        <li key={card.id} data-card={card.id} {...stylex.props(styles.item)}>
+                        <li key={card.id} data-card={card.id} data-flip={card.id} {...stylex.props(styles.item)}>
                           {row(card)}
                         </li>
                       ))}

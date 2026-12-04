@@ -1110,6 +1110,8 @@ export interface DocketPipeline {
   rounds: number;
   wip: number; // runs at once per agent on this board
   repo: string; // the default repository ('' : each issue's project says)
+  agent: string; // the board's default agent, one of its setter's own ('' : none)
+  autoPickup: boolean; // Ready issues unassigned or the owner's go to the default agent by themselves
 }
 
 export interface DocketLinear {
@@ -1120,6 +1122,39 @@ export interface DocketLinear {
   note: string;
   at: number; // the last sync
   teams: { id: string; key: string; name: string }[];
+  me: string; // the key's Linear user, by name ('' : not known yet)
+  // the re-sync of every linked issue: "Re-syncing 340 of 1,214" while running
+  repair: { state: '' | 'running' | 'done' | 'error'; done: number; total: number; changed: number; at: number; note: string };
+}
+
+/** Someone in Linear who is not on the board, as Linear shows them; read-only. */
+export interface DocketLinearPerson {
+  id: string;
+  name: string;
+  email: string;
+  avatar: string;
+}
+
+/** An issue at the other end of a relation, or a parent: on the board (issue is its id), or only in Linear (issue '',
+ * read-only). */
+export interface DocketIssueRef {
+  issue: string;
+  identifier: string;
+  title: string;
+  state: string; // its status's name, or Linear's state's
+  closed: boolean;
+  url: string; // Linear's ('' : on the board only)
+}
+
+/** A pull request or another link on an issue. */
+export interface DocketLink {
+  id: string;
+  url: string;
+  title: string;
+  pr: { repo: string; number: number; state: string } | null;
+  by: string;
+  at: number;
+  linear: boolean; // Linear has it
 }
 
 /** Whom an issue can be assigned to on a board: its members, their agents and those agents' companions' roles. */
@@ -1160,12 +1195,20 @@ export interface DocketCard {
   project: string; // a project id ('' : none)
   assignee: DocketActor | null;
   assigneeName: string;
+  linearAssignee: DocketLinearPerson | null; // Linear's assignee when not on the board (assignee is then null)
+  mine: boolean; // assigned to the viewer or one of their agents
   estimate: number | null;
   due: string; // YYYY-MM-DD or ''
   parent: string; // the issue it is under ('' : none)
   children: [number, number]; // sub-issues [done, all]
   comments: number;
   blocked: boolean; // an open issue blocks it
+  waitingOn: string[]; // the open issues blocking it, by identifier
+  closed: boolean; // in a done or canceled status
+  duplicateOf: string; // the issue it duplicates, by identifier ('' : none)
+  cycle: { id: string; number: number; name: string; starts: string; ends: string } | null; // Linear's
+  milestone: { id: string; name: string } | null; // Linear's
+  links: number; // its links and PRs
   creator: DocketActor;
   stage: DocketStage | null;
   ask: DocketAsk | null;
@@ -1342,10 +1385,10 @@ export interface DocketMentionRun {
   ended: number;
 }
 
-export interface DocketRelation {
+/** A relation, each both ways as Linear shows them; `issue` '' when the other end is only in Linear (read-only). */
+export interface DocketRelation extends DocketIssueRef {
   id: string;
   type: 'blocks' | 'blocked_by' | 'related' | 'duplicate' | 'duplicated_by';
-  issue: string;
 }
 
 /** One issue whole. */
@@ -1354,6 +1397,8 @@ export interface DocketIssue {
   comments: DocketComment[];
   history: DocketLogEntry[];
   relations: DocketRelation[];
+  parentRef: DocketIssueRef | null; // its parent, also when only in Linear
+  links: DocketLink[]; // newest first
   children: string[];
   mentions: DocketMentionRun[];
   jobs: JobView[];
@@ -1401,6 +1446,15 @@ export interface DocketImported {
 export interface DocketReply {
   message: string;
   issue: DocketCard | null;
+  results?: DocketMoveResult[]; // move-issues' outcome per issue
+}
+
+/** One issue's outcome of a move to another board: moved, with its new key, or why it stayed. */
+export interface DocketMoveResult {
+  issue: string;
+  moved: boolean;
+  to: string;
+  why: string;
 }
 
 /** A companion as its owner keeps it on the agent (GET /api/agents/<id>/companions): role, prompt, model, tools. */

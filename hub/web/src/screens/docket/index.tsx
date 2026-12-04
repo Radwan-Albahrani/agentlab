@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { useDocketAct, useDocketBoard, useDocketBoards, useDocketInbox } from '../../api/docket';
-import type { DocketBoard, DocketBoards, DocketCard } from '../../api/types';
+import type { DocketActor, DocketBoard, DocketBoards, DocketBoardSummary, DocketCard } from '../../api/types';
 import { useActions } from '../../app/pageTitle';
 import { Screen } from '../../app/Screen';
 import {
@@ -16,7 +16,7 @@ import {
   findCard,
   groupCards,
   IDENTIFIER,
-  isClosedType,
+  resyncLine,
   matches,
   MINE,
   moveCard,
@@ -40,35 +40,37 @@ import {
   type GroupBy,
   type SortBy,
 } from '../../lib/docket';
-import { handOff, todoSections } from '../../lib/todo';
+import { agentRunning, handOff, handOffAll, todoSections } from '../../lib/todo';
 import { useFeedback } from '../../lib/feedback';
 import { plural } from '../../lib/format';
 import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
-import { colors, space, text } from '../../theme/tokens.stylex';
-import { Button } from '../../ui/Button';
+import { colors, radius, space, text } from '../../theme/tokens.stylex';
+import { Button, Pressable } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Segments, Switch } from '../../ui/controls';
 import { Sheet } from '../../ui/Dialog';
 import { Icon } from '../../ui/Icon';
 import { SearchInput } from '../../ui/inputs';
 import { PickMenu } from '../../ui/Menu';
-import { LinkList } from '../../ui/chrome';
+import { captureFlip, PulseDot } from '../../ui/motion';
 import { Callout, Empty, EmptyCard, Loading, PageHead, Section } from '../../ui/page';
+import { ToggleChip } from '../../ui/PickList';
+import { Setting, Settings } from '../../ui/Settings';
+import { Chip } from '../../ui/status';
 import { revealRow } from '../../ui/VirtualRows';
 import { DeskBoard, PhoneBoard, type BoardProps } from './BoardView';
 import { BoardTitle, NewBoard, NoBoards, OtherBoards } from './Boards';
-import { BulkBar, BulkPicker, type PickKind } from './Bulk';
-import { CommandBar, commands } from './CommandBar';
+import { BulkBar, BulkPicker, MoveIssues, moveTargets, type PickKind } from './Bulk';
+import { CommandBar, commands, scopeOf } from './CommandBar';
 import { CreateIssue, type IssuePreset } from './CreateIssue';
 import { InboxSheet } from './Inbox';
 import { ImportLinear } from './ImportLinear';
 import { IssuePanel } from './IssuePanel';
 import { ListView } from './ListView';
 import { TodoView } from './TodoView';
-import { MembersSheet } from './Members';
-import { keepBoard, lastBoard, usePref } from './prefs';
-import { SettingsSheet } from './SettingsSheet';
+import { CARD_PROPS, keepBoard, lastBoard, useDisplay, usePref, type CardProp, type Display } from './prefs';
+import { SettingsSheet, type SettingsPage } from './SettingsSheet';
 import { SaveView, ViewMenu, viewList } from './Views';
 
 const styles = stylex.create({
@@ -77,14 +79,40 @@ const styles = stylex.create({
   selecting: { paddingBlockEnd: 72 },
   bar: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, minWidth: 0 },
   filterBar: { display: 'grid', gap: space.sm, minWidth: 0 },
-  option: { display: 'inline-flex', alignItems: 'center', gap: space.xs, fontSize: text.sm, color: colors.muted },
-  // a phone's one row: the view, then round tools at its end
+  // one row: the views, then round tools at its end
   phoneBar: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0 },
-  // the view's name gives way (to an ellipsis) before the circles do
+  // the views give way (scrolling, or the name's ellipsis) before the circles do
   views: { display: 'flex', alignItems: 'center', gap: space.xxs, flexGrow: 1, minWidth: 0 },
   tools: { display: 'flex', alignItems: 'center', gap: space.xxs, flexShrink: 0 },
-  head: { display: 'flex', alignItems: 'center', gap: space.xs },
+  head: { display: 'flex', alignItems: 'center', gap: space.md, flexGrow: 1, minWidth: 0 },
+  grow: { flexGrow: 1 },
+  // a phone's line under the large title: the board's kind, then its numbers
+  subLine: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.sm },
+  stats: {
+    display: 'inline-flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: space.xs,
+    fontSize: text.sm,
+    color: colors.muted,
+    fontVariantNumeric: 'tabular-nums',
+  },
+  stat: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.xs,
+    paddingInline: space.xs,
+    marginInline: `calc(-1 * ${space.xs})`,
+    borderRadius: radius.sm,
+    color: { default: colors.info, ':hover': colors.fg },
+    backgroundColor: { default: 'transparent', ':hover': colors.hover },
+  },
+  statOn: { backgroundColor: colors.infoSoft },
+  faint: { color: colors.faint },
+  needs: { color: colors.warn, fontWeight: 600 },
   display: { display: 'grid', gap: space.huge, paddingBlockEnd: space.lg },
+  props: { display: 'flex', flexWrap: 'wrap', gap: space.xs, margin: 0, padding: 0, borderWidth: 0, minWidth: 0 },
+  legend: { padding: 0, marginBlockEnd: space.sm, fontSize: text.sm, fontWeight: 600, color: colors.muted },
 });
 
 /** Where the address points: a board (its key) and maybe an issue in it (/docket/ENG-12, or a push's ?issue=). */
@@ -190,6 +218,8 @@ const typing = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
 
 // a dialog still fading out after a pick does not hold the keys back
+// when an Undo runs out
+const undoUntil = (ms: number) => Date.now() + ms;
 const dialogOpen = () => !!document.querySelector('[role="dialog"][data-open]:not([data-ending-style])');
 
 // Linear's keys for a property of the selected issues, or the focused one (M, v1's move, is S)
@@ -221,12 +251,13 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
       ? workingId
       : (ordered.find((s) => s.role === 'ready')?.id ?? ordered[0]?.id ?? ''),
   );
-  // the view picked (All issues, My issues or a saved one) sets the filters; the filters change on top of it
+  // the view picked (Assigned to me, the person's first, All or a saved one) sets the filters; the filters change on
+  // top of it
   const views = d.views;
   const [viewId, setViewId] = usePref(
     `saved-view.${key}`,
     useMemo(() => viewList(views).map((v) => v.id), [views]),
-    ALL_ISSUES,
+    MY_ISSUES,
   );
   const viewOf = (id: string) => views.find((v) => v.id === id);
   const filtersOfView = (id: string) =>
@@ -266,16 +297,33 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
   );
   const [inboxOpen, setInboxOpen] = useState(inbox);
   const [creating, setCreating] = useState<IssuePreset | null>(null);
-  const [settings, setSettings] = useState(false);
-  const [members, setMembers] = useState(false);
+  // the settings sheet, open at a page (Members from an invitation or Add people)
+  const [settings, setSettings] = useState<SettingsPage | 'open' | null>(null);
   const [newBoard, setNewBoard] = useState<'team' | 'private' | null>(null);
+  const [display, setDisplay] = useDisplay();
+  // the sheets of the toolbar's Filter and Display (a phone's one sheet holds both)
+  const [options, setOptions] = useState<'filter' | 'display' | null>(null);
+  const failed = useMemo(() => new Set(d.jobs.filter((j) => j.job.state === 'failed').map((j) => j.issue)), [d.jobs]);
+  // the agents stat narrows the board to the issues agents run right now
+  const [runningOnly, setRunningOnly] = useState(false);
+  const running = useMemo(() => {
+    const byId = new Map(d.statuses.map((s) => [s.id, s]));
+    const failedJob = { title: '', failedReason: null, state: 'failed' as const };
+    return new Set(
+      d.issues.filter((c) => agentRunning(c, byId.get(c.status), failed.has(c.id) ? failedJob : undefined)).map((c) => c.id),
+    );
+  }, [d.issues, d.statuses, failed]);
   const shownStatuses = useMemo(() => new Set(statuses.map((s) => s.id)), [statuses]);
   const cards = useMemo(
-    () => d.issues.filter((c) => shownStatuses.has(c.status) && matches(c, filters, d.me)),
+    () => d.issues.filter((c) => shownStatuses.has(c.status) && matches(c, filters, d.me) && (!runningOnly || running.has(c.id))),
+    [d.issues, shownStatuses, filters, d.me, runningOnly, running],
+  );
+  // canceled issues the display hides, for the board's foot
+  const hiddenCanceled = useMemo(
+    () => d.issues.filter((c) => !shownStatuses.has(c.status) && matches(c, filters, d.me)).length,
     [d.issues, shownStatuses, filters, d.me],
   );
-  const filtered = filtersOn(filters) > 0 || !!filters.q.trim();
-  const failed = useMemo(() => new Set(d.jobs.filter((j) => j.job.state === 'failed').map((j) => j.issue)), [d.jobs]);
+  const filtered = filtersOn(filters) > 0 || !!filters.q.trim() || runningOnly;
   const statusName = (id: string) => d.statuses.find((s) => s.id === id)?.name ?? id;
 
   const move = async (id: string, to: string, before: string | null) => {
@@ -289,7 +337,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     if (!reply) return;
     undoable(
       `Moved to ${statusName(to)}.`,
-      Date.now() + 5000,
+      undoUntil(5000),
       async () => {
         const back = await act(
           'move-issue',
@@ -355,8 +403,15 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
         setPicking({ kind, ids });
       }, 300);
   };
-  const bulk = (ids: string[], values: BulkValues) =>
-    act('bulk', { issues: ids, values }, { shown: (x) => ({ ...x, issues: bulkShown(x.issues, ids, values, Date.now()) }) });
+  const bulk = (ids: string[], values: BulkValues) => {
+    // a new status moves the cards: they slide there
+    if (values.status) captureFlip();
+    return act(
+      'bulk',
+      { issues: ids, values },
+      { shown: (x) => ({ ...x, issues: bulkShown(x.issues, ids, values, Date.now()) }) },
+    );
+  };
   // the card's agent mark: on to the viewer's agent, or off whichever agent has it
   const mine = myAgent(d);
   const assign = (card: DocketCard) =>
@@ -366,6 +421,28 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     const values = handOff(card, d);
     return values && bulk([card.id], values);
   };
+  // several at once to the viewer's agent, the ones in Backlog on into Ready
+  const handOffMany = (ids: string[]) =>
+    Promise.all(
+      handOffAll(
+        d.issues.filter((c) => ids.includes(c.id)),
+        d,
+      ).map((g) => bulk(g.ids, g.values)),
+    );
+  // I: assigned to the viewer, or off them when they all are already
+  const assignMe = (ids: string[]) => {
+    const me: DocketActor = { kind: 'person', email: d.me.email };
+    const allMine = ids.every((id) => actorKey(d.issues.find((c) => c.id === id)?.assignee ?? null) === actorKey(me));
+    return bulk(ids, { assignee: allMine ? null : me });
+  };
+  const [moving, setMoving] = useState<{ ids: string[]; to: DocketBoardSummary } | null>(null);
+  // what Cmd+K acts on: the selection, else the issue under the cursor when it opened, else the open one
+  const [cursorIssue, setCursorIssue] = useState<string | null>(null);
+  const targets = commanding ? d.issues.filter((c) => targetsOf(picked, cursorIssue ?? open).includes(c.id)) : [];
+  const command = (here: string | null) => {
+    setCursorIssue(here);
+    setCommanding(true);
+  };
   const archive = async (ids: string[]) => {
     const what = ids.length === 1 ? 'this issue' : `these ${ids.length} issues`;
     const linear = d.board.linear.state !== 'off' ? '; Linear keeps its copy' : '';
@@ -373,7 +450,20 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     if (await bulk(ids, { archive: true })) setSelected([]);
   };
 
-  const keys = { shownOrder, focused, picked, anchor, select, pick, setSelected, setAnchor, setCreating, setCommanding, canEdit };
+  const keys = {
+    shownOrder,
+    focused,
+    picked,
+    anchor,
+    select,
+    pick,
+    assignMe,
+    setSelected,
+    setAnchor,
+    setCreating,
+    command,
+    canEdit,
+  };
   const latest = useLatest(keys);
   useEffect(() => {
     const focusCard = (id: string) => {
@@ -388,18 +478,31 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
           requestAnimationFrame(go);
         });
     };
-    // Cmd+K is Docket's command bar here, before the hub's own search hears it
+    // the issue under the pointer, which the property keys change when none is focused
+    let hovered: string | null = null;
+    const onHover = (e: MouseEvent) => {
+      hovered = ((e.target as Element | null)?.closest('[data-card]') as HTMLElement | null)?.dataset.card ?? null;
+    };
+    const hoveredCard = () => (hovered && document.querySelector(`[data-card="${hovered}"]`) ? hovered : null);
+    // Cmd+K is Docket's command bar here, before the hub's own search hears it; Cmd+A selects every issue shown
     const onCommand = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || dialogOpen()) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      latest.current.setCommanding(true);
+      if (!(e.metaKey || e.ctrlKey) || dialogOpen()) return;
+      const key = e.key.toLowerCase();
+      if (key === 'k') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        latest.current.command(latest.current.focused() ?? hoveredCard());
+      } else if (key === 'a' && !e.shiftKey && !typing(e.target) && latest.current.canEdit) {
+        e.preventDefault();
+        latest.current.setSelected(latest.current.shownOrder());
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || dialogOpen()) return;
       const k = latest.current;
-      const here = k.focused();
+      const here = k.focused() ?? hoveredCard();
       const key = e.key.toLowerCase();
+      const targets = targetsOf(k.picked, here);
       if (key === 'j' || key === 'k') {
         const next = stepFocus(k.shownOrder(), here, key === 'j' ? 1 : -1);
         if (!next) return;
@@ -419,19 +522,28 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
       } else if (key === 'c' && !e.shiftKey && k.canEdit) {
         e.preventDefault();
         k.setCreating({});
-      } else if (key in KEY_PICKS) {
+      } else if (e.shiftKey && (key === 'p' || key === 'e')) {
+        if (!targets.length) return;
+        e.preventDefault();
+        k.pick(key === 'p' ? 'project' : 'estimate', targets);
+      } else if (key === 'i' && !e.shiftKey && targets.length && k.canEdit) {
+        e.preventDefault();
+        void k.assignMe(targets);
+      } else if (key in KEY_PICKS && !e.shiftKey) {
         const kind = KEY_PICKS[key];
-        if (kind && (k.picked.length || here)) {
+        if (kind && targets.length) {
           e.preventDefault();
-          k.pick(kind);
+          k.pick(kind, targets);
         }
       }
     };
     window.addEventListener('keydown', onCommand, true);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('mouseover', onHover);
     return () => {
       window.removeEventListener('keydown', onCommand, true);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mouseover', onHover);
     };
   }, [latest]);
 
@@ -444,6 +556,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     selected: picked,
     onSelect: canEdit ? select : undefined,
     onMove: canEdit ? move : undefined,
+    onStatus: canEdit ? (c, s) => bulk([c.id], { status: s }) : undefined,
     onOpen: setOpen,
     onAssign: canEdit && mine ? assign : undefined,
     onCreate: canEdit ? setCreating : undefined,
@@ -452,20 +565,16 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
           pick('status', [id]);
         }
       : undefined,
+    display,
+    onDisplay: setDisplay,
+    hidden: hiddenCanceled,
+    onShowOptions: () => {
+      setOptions('display');
+    },
   };
-  const closed = new Set(d.statuses.filter((s) => isClosedType(s.type)).map((s) => s.id));
-  const waiting = d.issues.filter((c) => c.waitsOn === 'you').length;
-  const working = d.issues.filter((c) => c.status === workingId).length;
-  const sub = [
-    plural(d.issues.filter((c) => !closed.has(c.status)).length, 'open issue'),
-    working ? `${working} working` : '',
-    waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
   const pickedCards = picking ? d.issues.filter((c) => picking.ids.includes(c.id)) : [];
   const openSettings = () => {
-    setSettings(true);
+    setSettings('open');
   };
   const openInbox = () => {
     setInboxOpen(true);
@@ -473,19 +582,20 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
   const team = d.board.kind === 'team';
   const openMembers = team
     ? () => {
-        setMembers(true);
+        setSettings('members');
       }
     : undefined;
   const inboxLabel = unread ? `Inbox, ${unread} new` : 'Inbox';
-  // the board's own actions in the shell's ••• menu too: an empty board has no row of tools
+  // the board's own actions in the shell's ••• menu: settings, its people and the command bar live there, and the
+  // inbox too, as an empty board has no row of tools
   useActions(
     useMemo(
       () => [
         {
-          label: inboxLabel,
-          icon: 'bell',
+          label: 'Board settings',
+          icon: 'sliders',
           onSelect: () => {
-            setInboxOpen(true);
+            setSettings('open');
           },
         },
         ...(team
@@ -494,28 +604,31 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
                 label: 'Members',
                 icon: 'user',
                 onSelect: () => {
-                  setMembers(true);
+                  setSettings('members');
                 },
               },
             ]
           : []),
         {
-          label: 'Board settings',
-          icon: 'sliders',
+          label: inboxLabel,
+          icon: 'bell',
           onSelect: () => {
-            setSettings(true);
+            setInboxOpen(true);
+          },
+        },
+        {
+          label: 'Command bar',
+          icon: 'search',
+          onSelect: () => {
+            setCommanding(true);
           },
         },
       ],
-      [inboxLabel, team],
+      [inboxLabel, team, setSettings, setInboxOpen, setCommanding],
     ),
   );
-  const settingsButton = <Button label="Board settings" icon="sliders" iconOnly small onClick={openSettings} />;
   const inboxButton = (
     <Button label={inboxLabel} icon="bell" iconOnly small variant={unread ? 'primary' : 'default'} onClick={openInbox} />
-  );
-  const membersButton = openMembers && (
-    <Button label={`Members, ${d.members.length}`} icon="user" iconOnly small onClick={openMembers} />
   );
   const newIssue = canEdit && d.issues.length > 0 && (
     <Button
@@ -529,9 +642,23 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
       }}
     />
   );
+  const kindChip = <KindChip d={d} onMembers={openMembers} />;
+  const stats = d.issues.length > 0 && (
+    <BoardStats
+      d={d}
+      running={running.size}
+      on={runningOnly}
+      onRunning={() => {
+        setRunningOnly((on) => !on);
+      }}
+    />
+  );
+  const viewChanged = !sameFilters(filters, filtersOfView(viewId));
+  const nothingMine = viewId === MY_ISSUES && !viewChanged && !runningOnly && cards.length === 0 && view !== 'todo';
   return (
     <div {...stylex.props(styles.page, picked.length > 0 && styles.selecting)}>
       <PageHead
+        compact={wide}
         title={
           <BoardTitle
             all={all}
@@ -541,27 +668,37 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
             }}
           />
         }
+        // a desktop's one row: the name, its kind and counts, then the inbox and New issue; a phone's large title
+        // stands alone, as the hub's others do, its tools the row under it and the ••• menu
         sub={
-          d.issues.length
-            ? sub
-            : d.board.kind === 'private'
-              ? 'Your private board: only you see it'
-              : d.board.description || undefined
+          wide ? undefined : d.issues.length ? (
+            <span {...stylex.props(styles.subLine)}>
+              {kindChip}
+              {stats}
+            </span>
+          ) : (
+            <span {...stylex.props(styles.subLine)}>
+              {kindChip}
+              {d.board.description}
+            </span>
+          )
         }
-        // a phone's large title stands alone, as the hub's others do: its tools are the row under it and the ••• menu
         right={
           wide && (
             <span {...stylex.props(styles.head)}>
+              {kindChip}
+              {stats}
+              <span {...stylex.props(styles.grow)} />
               {inboxButton}
-              {membersButton}
               {newIssue}
             </span>
           )
         }
+        beside={wide}
       />
       {!canEdit && (
         <Callout tone="info" icon="eye" title="You can read this board">
-          You are a viewer here: you can comment and @mention, not change issues. Its owners can make you a member.
+          You can comment and @mention here. An owner can make you a member.
         </Callout>
       )}
       {d.board.linear.state === 'error' && (
@@ -576,42 +713,31 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
       )}
       {d.issues.length === 0 ? (
         <Welcome
-          d={d}
           canEdit={canEdit}
           onCreate={() => {
             setCreating({});
           }}
-          onMembers={openMembers}
-          onSettings={openSettings}
+          onMembers={canOwn ? openMembers : undefined}
         />
       ) : (
         <>
-          <FilterBar
-            d={d}
+          <Toolbar
             f={filters}
             onChange={setFilters}
-            view={view}
-            group={group}
-            sort={sort}
-            onGroup={setGroup}
-            onSort={setSort}
-            onSave={
-              filtered && !sameFilters(filters, filtersOfView(viewId))
-                ? () => {
-                    setSavingView(true);
-                  }
-                : undefined
-            }
+            filtersShown={filtersOn(filters) + (runningOnly ? 1 : 0)}
             views={
               <ViewMenu
-                short={!wide}
+                tabs={wide}
                 saved={views}
                 value={viewId}
-                changed={!sameFilters(filters, filtersOfView(viewId))}
+                changed={viewChanged}
                 onRemove={async (id) => {
-                  if (await act('delete-view', { board: key, view: id })) pickView(ALL_ISSUES);
+                  if (await act('delete-view', { board: key, view: id })) pickView(MY_ISSUES);
                 }}
-                onPick={pickView}
+                onPick={(id) => {
+                  setRunningOnly(false);
+                  pickView(id);
+                }}
                 onUpdate={() => {
                   const own = viewOf(viewId);
                   return own && saveView(own.name, own.shared, own.id);
@@ -620,7 +746,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
             }
             layout={
               <Segments
-                label="View"
+                label="Layout"
                 value={view}
                 options={[
                   { value: 'todo', label: 'To do', icon: 'check' },
@@ -630,43 +756,30 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
                 onChange={setView}
               />
             }
-            command={
-              <Button
-                label="Command bar"
-                icon="search"
-                iconOnly
-                small
-                hint="Command bar (⌘K)"
-                onClick={() => {
-                  setCommanding(true);
-                }}
-              />
-            }
-            settings={settingsButton}
+            onOptions={setOptions}
             tools={
               <>
                 {inboxButton}
                 {newIssue}
               </>
             }
-            onMembers={openMembers}
-            onSettings={openSettings}
-            tail={
-              d.statuses.some((s) => s.type === 'canceled') && (
-                <span {...stylex.props(styles.option)}>
-                  <Switch
-                    on={canceled === 'show'}
-                    label="Show canceled"
-                    onToggle={() => {
-                      setCanceled(canceled === 'show' ? 'hide' : 'show');
-                    }}
-                  />
-                  Canceled
-                </span>
-              )
-            }
           />
-          {view === 'todo' ? (
+          {nothingMine ? (
+            <EmptyCard
+              icon="user"
+              title="Nothing assigned to you"
+              text="Issues on you or your agents show here."
+              action={
+                <Button
+                  label="Show all issues"
+                  small
+                  onClick={() => {
+                    pickView(ALL_ISSUES);
+                  }}
+                />
+              }
+            />
+          ) : view === 'todo' ? (
             <TodoView {...props} onHandOff={canEdit && mine ? handOffCard : undefined} />
           ) : view === 'list' ? (
             <ListView {...props} group={group} sort={sort} />
@@ -675,6 +788,50 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
           ) : (
             <PhoneBoard {...props} column={column} onColumn={setColumn} />
           )}
+          <ViewOptions
+            d={d}
+            part={wide ? options : options && 'both'}
+            onClose={() => {
+              setOptions(null);
+            }}
+            f={filters}
+            onChange={(f) => {
+              setFilters(f);
+            }}
+            running={runningOnly}
+            onRunning={setRunningOnly}
+            onSave={
+              filtered && viewChanged
+                ? () => {
+                    setOptions(null);
+                    setSavingView(true);
+                  }
+                : undefined
+            }
+            layout={
+              <Segments
+                label="Layout"
+                value={view}
+                options={[
+                  { value: 'todo', label: 'To do', icon: 'check' },
+                  { value: 'board', label: 'Board', icon: 'board' },
+                  { value: 'list', label: 'List', icon: 'rows' },
+                ]}
+                onChange={setView}
+              />
+            }
+            view={view}
+            group={group}
+            sort={sort}
+            onGroup={setGroup}
+            onSort={setSort}
+            canceled={canceled === 'show'}
+            onCanceled={(show) => {
+              setCanceled(show ? 'show' : 'hide');
+            }}
+            display={display}
+            onDisplay={setDisplay}
+          />
         </>
       )}
       {all.others.length > 0 && <OtherBoards others={all.others} />}
@@ -683,7 +840,11 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
         issue={open}
         side={wide}
         act={act}
-        onMove={move}
+        boards={all.boards}
+        onMove={(id, to, before) => {
+          captureFlip();
+          return move(id, to, before);
+        }}
         onOpen={setOpen}
         onCreate={setCreating}
         onClose={() => {
@@ -716,29 +877,60 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
           if (picking) setPicking({ kind, ids: picking.ids });
         }}
         onArchive={() => picking && archive(picking.ids)}
+        boards={all.boards}
+        onHandOff={mine ? () => picking && handOffMany(picking.ids) : undefined}
+        onMove={(to) => {
+          if (picking) setMoving({ ids: picking.ids, to });
+        }}
+      />
+      <MoveIssues
+        d={d}
+        cards={moving ? d.issues.filter((c) => moving.ids.includes(c.id)) : []}
+        to={moving?.to ?? null}
+        onDone={(moved) => {
+          setMoving(null);
+          if (moved) setSelected([]);
+        }}
       />
       <BulkBar
-        count={picked.length}
+        count={canEdit ? picked.length : 0}
         onPick={(kind) => {
           pick(kind, picked);
         }}
         onClear={() => {
           setSelected([]);
         }}
+        onHandOff={mine ? () => handOffMany(picked) : undefined}
+        onArchive={() => archive(picked)}
+        canMove={moveTargets(all.boards, d.board.key).length > 0}
       />
       <CommandBar
         open={commanding}
-        onOpenChange={setCommanding}
+        onOpenChange={(o) => {
+          setCommanding(o);
+          if (!o) setCursorIssue(null);
+        }}
+        scope={canEdit ? scopeOf(targets) : undefined}
         list={commands({
           d,
           all,
           canEdit,
-          targets: d.issues.filter((c) => targetsOf(picked, focused()).includes(c.id)),
+          targets,
           views: viewList(views),
           layout: listOrBoard,
           onPick: (kind) => {
-            pick(kind);
+            pick(
+              kind,
+              targets.map((c) => c.id),
+            );
           },
+          onBulk: (values) =>
+            bulk(
+              targets.map((c) => c.id),
+              values,
+            ),
+          onHandOff: mine ? () => handOffMany(targets.map((c) => c.id)) : undefined,
+          onArchive: () => archive(targets.map((c) => c.id)),
           onCreate: () => {
             setCreating({});
           },
@@ -750,7 +942,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
           },
           onSettings: openSettings,
           onMembers: () => {
-            setMembers(true);
+            setSettings('members');
           },
           onInbox: () => {
             setInboxOpen(true);
@@ -773,17 +965,10 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
       />
       <SettingsSheet
         d={d}
-        open={settings}
+        open={settings !== null}
+        page={settings === 'open' || settings === null ? undefined : settings}
         onClose={() => {
-          setSettings(false);
-        }}
-        act={act}
-      />
-      <MembersSheet
-        d={d}
-        open={members}
-        onClose={() => {
-          setMembers(false);
+          setSettings(null);
         }}
         act={act}
       />
@@ -799,7 +984,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
         }}
         onBoard={(b) => {
           setInboxOpen(false);
-          if (b === key) setMembers(true);
+          if (b === key) setSettings('members');
           else void navigate(`/docket/${b}`);
         }}
       />
@@ -833,148 +1018,41 @@ const WAITS_OPTIONS = [
   { value: 'someone', label: 'Waiting on someone' },
   { value: 'stuck', label: 'Stuck' },
 ] as const;
+const PROP_LABEL: Record<CardProp, string> = {
+  priority: 'Priority',
+  estimate: 'Estimate',
+  labels: 'Labels',
+  pr: 'Pull request',
+  comments: 'Comments',
+  subs: 'Sub-issues',
+  due: 'Due date',
+  created: 'Created',
+};
 
-function FilterBar({
-  d,
+type OptionsPart = 'filter' | 'display';
+
+/** The board's one row of tools: the views (a desktop's tabs, a phone's menu), then the layout, search, Filter and
+ * Display, as Linear's; a phone's Filter holds Display too, and its row ends with the inbox and New issue. Search
+ * opens a field under the row. */
+function Toolbar({
   f,
   onChange,
-  view,
-  group,
-  sort,
-  onGroup,
-  onSort,
+  filtersShown,
   views,
   layout,
-  command,
-  settings,
+  onOptions,
   tools,
-  onMembers,
-  onSettings,
-  tail,
-  onSave,
 }: {
-  d: DocketBoard;
   f: Filters;
   onChange: (f: Filters) => void;
-  onSave?: () => void; // the filters differ from the view's: they can be kept as a view
-  view: (typeof VIEWS)[number];
-  group: GroupBy;
-  sort: SortBy;
-  onGroup: (g: GroupBy) => void;
-  onSort: (s: SortBy) => void;
-  views: ReactNode; // the saved views' menu
-  layout: ReactNode; // board or list
-  command: ReactNode;
-  settings: ReactNode; // a desktop's board settings button
+  filtersShown: number;
+  views: ReactNode;
+  layout: ReactNode; // To do, board or list
+  onOptions: (part: OptionsPart) => void;
   tools: ReactNode; // a phone's inbox and new issue, at the row's end
-  onMembers?: () => void; // a team board's people, from a phone's display sheet
-  onSettings: () => void;
-  tail: ReactNode; // what the view shows (canceled issues)
 }) {
-  const [searching, setSearching] = useState(false);
-  const [displaying, setDisplaying] = useState(false);
-  const agentLabel = AGENT_OPTIONS.find((o) => o.value === f.agent)?.label ?? 'Anyone';
-  const waitsLabel = WAITS_OPTIONS.find((o) => o.value === f.waits)?.label ?? 'Anyone';
-  const who = d.assignable.find((a) => actorKey(a.assignee) === f.assignee);
   const wide = useWide();
-  const on = filtersOn(f);
-  const assigneeLabel =
-    f.assignee === 'none'
-      ? 'No assignee'
-      : f.assignee === 'mine'
-        ? 'Mine'
-        : who
-          ? assigneeName(who.assignee, who.name, d.me)
-          : 'Assignee';
-  const filters = (
-    <div {...stylex.props(styles.bar)}>
-      <PickMenu
-        label={assigneeLabel}
-        icon="user"
-        value={f.assignee}
-        options={[
-          { value: '', label: 'Anyone' },
-          { value: 'mine', label: 'Me and my agents' },
-          ...d.assignable.map((a) => ({ value: actorKey(a.assignee), label: assigneeName(a.assignee, a.name, d.me) })),
-          { value: 'none', label: 'No assignee' },
-        ]}
-        onChange={(assignee) => {
-          onChange({ ...f, assignee });
-        }}
-      />
-      <PickMenu
-        label={f.agent ? agentLabel : 'Agent'}
-        icon="bot"
-        value={f.agent}
-        options={AGENT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-        onChange={(agent) => {
-          onChange({ ...f, agent });
-        }}
-      />
-      {d.labels.length > 0 && (
-        <PickMenu
-          label={f.label || 'Label'}
-          icon="tag"
-          value={f.label}
-          options={[{ value: '', label: 'Any label' }, ...d.labels.map((l) => ({ value: l.name, label: l.name }))]}
-          onChange={(label) => {
-            onChange({ ...f, label });
-          }}
-        />
-      )}
-      <PickMenu
-        label={f.priority === null ? 'Priority' : PRIORITY_LABEL[f.priority]}
-        icon="sort"
-        value={f.priority === null ? 'any' : String(f.priority)}
-        options={[
-          { value: 'any', label: 'Any priority' },
-          ...PRIORITIES.map((p) => ({ value: String(p), label: PRIORITY_LABEL[p] })),
-        ]}
-        onChange={(v) => {
-          onChange({ ...f, priority: v === 'any' ? null : (PRIORITIES.find((p) => String(p) === v) ?? null) });
-        }}
-      />
-      <PickMenu
-        label={f.waits ? waitsLabel : 'Waits on'}
-        icon="alert"
-        value={f.waits}
-        options={WAITS_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-        onChange={(waits) => {
-          onChange({ ...f, waits });
-        }}
-      />
-      {view === 'list' && (
-        <>
-          <PickMenu
-            label={`By ${GROUP_LABEL[group].toLowerCase()}`}
-            icon="layers"
-            value={group}
-            options={GROUPS.map((g) => ({ value: g, label: `Group by ${GROUP_LABEL[g].toLowerCase()}` }))}
-            onChange={onGroup}
-          />
-          <PickMenu
-            label={SORT_LABEL[sort]}
-            icon="sort"
-            value={sort}
-            options={SORTS.map((s) => ({ value: s, label: SORT_LABEL[s] }))}
-            onChange={onSort}
-          />
-        </>
-      )}
-      {tail}
-      {onSave && <Button label="Save as a view" icon="plus" variant="quiet" small onClick={onSave} />}
-      {(on > 0 || f.q) && (
-        <Button
-          label="Clear"
-          variant="quiet"
-          small
-          onClick={() => {
-            onChange(NO_FILTERS);
-          }}
-        />
-      )}
-    </div>
-  );
+  const [searching, setSearching] = useState(false);
   const search = (
     <SearchInput
       value={f.q}
@@ -984,31 +1062,12 @@ function FilterBar({
       label="Search issues"
     />
   );
-  if (wide)
-    return (
-      <div {...stylex.props(styles.filterBar)}>
-        <div {...stylex.props(styles.bar)}>
-          {search}
-          {views}
-          {layout}
-          {command}
-          {settings}
-        </div>
-        {filters}
-      </div>
-    );
-  // from the display sheet, which steps aside for the sheet it opens
-  const fromSheet = (open: () => void) => () => {
-    setDisplaying(false);
-    open();
-  };
-  // a phone's one row, as Linear's: the view, then search, display, the inbox and a new issue; the issues start right
-  // under it
   return (
     <div {...stylex.props(styles.filterBar)}>
       <div {...stylex.props(styles.phoneBar)}>
         <span {...stylex.props(styles.views)}>{views}</span>
         <span {...stylex.props(styles.tools)}>
+          {wide && layout}
           <Button
             label="Search issues"
             icon="search"
@@ -1020,51 +1079,283 @@ function FilterBar({
             }}
           />
           <Button
-            label={on ? `Display, ${on} filter${on === 1 ? '' : 's'} on` : 'Display'}
+            label={filtersShown ? `Filter, ${filtersShown} on` : 'Filter'}
             icon="filter"
             iconOnly
             small
-            variant={on ? 'primary' : 'default'}
+            variant={filtersShown ? 'primary' : 'default'}
             onClick={() => {
-              setDisplaying(true);
+              onOptions('filter');
             }}
           />
-          {tools}
+          {wide ? (
+            <Button
+              label="Display"
+              icon="sliders"
+              iconOnly
+              small
+              onClick={() => {
+                onOptions('display');
+              }}
+            />
+          ) : (
+            tools
+          )}
         </span>
       </div>
       {(searching || !!f.q) && <AutoFocus>{search}</AutoFocus>}
-      <Sheet open={displaying} onOpenChange={setDisplaying} label="Display" snapPoints={[0.75, 1]}>
-        <div {...stylex.props(styles.display)}>
-          {layout}
-          <Section title="Filters">{filters}</Section>
-          <LinkList
-            label="Board"
-            rows={[
-              ...(onMembers
-                ? [
-                    {
-                      to: '',
-                      id: 'members',
-                      onPress: fromSheet(onMembers),
-                      title: 'Members',
-                      icon: <Icon name="user" />,
-                      tile: true,
-                    },
-                  ]
-                : []),
-              {
-                to: '',
-                id: 'settings',
-                onPress: fromSheet(onSettings),
-                title: 'Board settings',
-                icon: <Icon name="sliders" />,
-                tile: true,
-              },
-            ]}
-          />
-        </div>
-      </Sheet>
     </div>
+  );
+}
+
+/** Filter and Display in a sheet: who and what the board shows, then how (grouping and order for the list, canceled
+ * issues, empty columns, Done's window and what the cards show). A phone's holds both, its layout first. */
+function ViewOptions({
+  d,
+  part,
+  onClose,
+  f,
+  onChange,
+  running,
+  onRunning,
+  onSave,
+  layout,
+  view,
+  group,
+  sort,
+  onGroup,
+  onSort,
+  canceled,
+  onCanceled,
+  display,
+  onDisplay,
+}: {
+  d: DocketBoard;
+  part: OptionsPart | 'both' | null;
+  onClose: () => void;
+  f: Filters;
+  onChange: (f: Filters) => void;
+  running: boolean; // only the issues agents run now
+  onRunning: (on: boolean) => void;
+  onSave?: () => void; // the filters differ from the view's: they can be kept as a view
+  layout: ReactNode;
+  view: (typeof VIEWS)[number];
+  group: GroupBy;
+  sort: SortBy;
+  onGroup: (g: GroupBy) => void;
+  onSort: (s: SortBy) => void;
+  canceled: boolean;
+  onCanceled: (show: boolean) => void;
+  display: Display;
+  onDisplay: (change: Partial<Display>) => void;
+}) {
+  const wide = useWide();
+  // the last part stays drawn while the sheet closes
+  const [last, setLast] = useState(part);
+  if (part && part !== last) setLast(part);
+  const shown = part ?? last;
+  const agentLabel = AGENT_OPTIONS.find((o) => o.value === f.agent)?.label ?? 'Anyone';
+  const waitsLabel = WAITS_OPTIONS.find((o) => o.value === f.waits)?.label ?? 'Anyone';
+  const who = d.assignable.find((a) => actorKey(a.assignee) === f.assignee);
+  const assigneeLabel =
+    f.assignee === 'none'
+      ? 'No assignee'
+      : f.assignee === 'mine'
+        ? 'Mine'
+        : who
+          ? assigneeName(who.assignee, who.name, d.me)
+          : 'Assignee';
+  // a part under its own heading only when the sheet holds both: alone, the sheet's title names it
+  const titled = (title: string, children: ReactNode) =>
+    shown === 'both' ? <Section title={title}>{children}</Section> : children;
+  const filters = titled(
+    'Filter',
+    <>
+      <div {...stylex.props(styles.bar)}>
+        <PickMenu
+          label={assigneeLabel}
+          icon="user"
+          value={f.assignee}
+          options={[
+            { value: '', label: 'Anyone' },
+            { value: 'mine', label: 'Me and my agents' },
+            ...d.assignable.map((a) => ({ value: actorKey(a.assignee), label: assigneeName(a.assignee, a.name, d.me) })),
+            { value: 'none', label: 'No assignee' },
+          ]}
+          onChange={(assignee) => {
+            onChange({ ...f, assignee });
+          }}
+        />
+        <PickMenu
+          label={f.agent ? agentLabel : 'Agent'}
+          icon="bot"
+          value={f.agent}
+          options={AGENT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+          onChange={(agent) => {
+            onChange({ ...f, agent });
+          }}
+        />
+        {d.labels.length > 0 && (
+          <PickMenu
+            label={f.label || 'Label'}
+            icon="tag"
+            value={f.label}
+            options={[{ value: '', label: 'Any label' }, ...d.labels.map((l) => ({ value: l.name, label: l.name }))]}
+            onChange={(label) => {
+              onChange({ ...f, label });
+            }}
+          />
+        )}
+        <PickMenu
+          label={f.priority === null ? 'Priority' : PRIORITY_LABEL[f.priority]}
+          icon="sort"
+          value={f.priority === null ? 'any' : String(f.priority)}
+          options={[
+            { value: 'any', label: 'Any priority' },
+            ...PRIORITIES.map((p) => ({ value: String(p), label: PRIORITY_LABEL[p] })),
+          ]}
+          onChange={(v) => {
+            onChange({ ...f, priority: v === 'any' ? null : (PRIORITIES.find((p) => String(p) === v) ?? null) });
+          }}
+        />
+        <PickMenu
+          label={f.waits ? waitsLabel : 'Waits on'}
+          icon="alert"
+          value={f.waits}
+          options={WAITS_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+          onChange={(waits) => {
+            onChange({ ...f, waits });
+          }}
+        />
+      </div>
+      <Settings>
+        <Setting label="Agents running now" help="Only the issues an agent is working on.">
+          <Switch
+            on={running}
+            label="Agents running now"
+            onToggle={() => {
+              onRunning(!running);
+            }}
+          />
+        </Setting>
+      </Settings>
+      {(!!onSave || filtersOn(f) > 0 || !!f.q || running) && (
+        <div {...stylex.props(styles.bar)}>
+          {onSave && <Button label="Save as a view" icon="plus" small onClick={onSave} />}
+          {(filtersOn(f) > 0 || f.q || running) && (
+            <Button
+              label="Clear"
+              variant="quiet"
+              small
+              onClick={() => {
+                onChange(NO_FILTERS);
+                onRunning(false);
+              }}
+            />
+          )}
+        </div>
+      )}
+    </>,
+  );
+  const board = view === 'board';
+  const displayPart = titled(
+    'Display',
+    <>
+      {shown === 'both' && layout}
+      <Settings>
+        {view === 'list' && (
+          <>
+            <Setting label="Grouping">
+              <PickMenu
+                label={GROUP_LABEL[group]}
+                icon="layers"
+                value={group}
+                options={GROUPS.map((g) => ({ value: g, label: GROUP_LABEL[g] }))}
+                onChange={onGroup}
+              />
+            </Setting>
+            <Setting label="Ordering">
+              <PickMenu
+                label={SORT_LABEL[sort]}
+                icon="sort"
+                value={sort}
+                options={SORTS.map((s) => ({ value: s, label: SORT_LABEL[s] }))}
+                onChange={onSort}
+              />
+            </Setting>
+          </>
+        )}
+        {board && (
+          <>
+            <Setting label="Empty columns" help="Off: they wait in Hidden columns.">
+              <Switch
+                on={display.empty}
+                label="Show empty columns"
+                onToggle={() => {
+                  onDisplay({ empty: !display.empty });
+                }}
+              />
+            </Setting>
+            <Setting label="Done">
+              <Segments
+                label="Done shows"
+                value={display.done}
+                options={[
+                  { value: 'week', label: 'Past week' },
+                  { value: 'all', label: 'All' },
+                ]}
+                onChange={(done) => {
+                  onDisplay({ done });
+                }}
+              />
+            </Setting>
+          </>
+        )}
+        {d.statuses.some((s) => s.type === 'canceled') && (
+          <Setting label="Canceled issues">
+            <Switch
+              on={canceled}
+              label="Show canceled"
+              onToggle={() => {
+                onCanceled(!canceled);
+              }}
+            />
+          </Setting>
+        )}
+      </Settings>
+      {view !== 'todo' && (
+        <fieldset aria-label="On cards" {...stylex.props(styles.props)}>
+          <legend {...stylex.props(styles.legend)}>On cards</legend>
+          {CARD_PROPS.map((p) => (
+            <ToggleChip
+              key={p}
+              on={display.props.includes(p)}
+              onToggle={(on) => {
+                onDisplay({ props: on ? [...display.props, p] : display.props.filter((x) => x !== p) });
+              }}
+            >
+              {PROP_LABEL[p]}
+            </ToggleChip>
+          ))}
+        </fieldset>
+      )}
+    </>,
+  );
+  return (
+    <Sheet
+      open={part !== null}
+      onOpenChange={(o) => {
+        if (!o) onClose();
+      }}
+      label={shown === 'filter' ? 'Filter' : shown === 'display' ? 'Display' : 'Filter and display'}
+      side={wide}
+      snapPoints={wide ? [1] : [0.75, 1]}
+    >
+      <div {...stylex.props(styles.display)}>
+        {shown !== 'display' && filters}
+        {shown !== 'filter' && displayPart}
+      </div>
+    </Sheet>
   );
 }
 
@@ -1076,22 +1367,69 @@ function AutoFocus({ children }: { children: ReactNode }) {
   return <div ref={focus}>{children}</div>;
 }
 
-/** An empty board, as the hub says nothing is here: one line, New issue, and the board's people or Linear as the quiet
- * other ways in. A viewer is told whom to ask. */
-function Welcome({
-  d,
-  canEdit,
-  onCreate,
-  onMembers,
-  onSettings,
-}: {
-  d: DocketBoard;
-  canEdit: boolean;
-  onCreate: () => void;
-  onMembers?: () => void;
-  onSettings: () => void;
-}) {
-  const owner = d.board.role === 'owner';
+/** Whose board it is, beside its name: only yours, or a team's (a tap opens its members). */
+function KindChip({ d, onMembers }: { d: DocketBoard; onMembers?: () => void }) {
+  if (d.board.kind === 'private')
+    return (
+      <Chip>
+        <Icon name="lock" size={12} />
+        Private
+      </Chip>
+    );
+  return (
+    <Chip onPress={onMembers}>
+      <Icon name="agents" size={12} />
+      Team · {plural(d.members.length, 'member')}
+    </Chip>
+  );
+}
+
+/** The board in numbers: open, in progress, the agents running now (a tap shows just those) and what needs you. */
+function BoardStats({ d, running, on, onRunning }: { d: DocketBoard; running: number; on: boolean; onRunning: () => void }) {
+  const type = new Map(d.statuses.map((s) => [s.id, s.type]));
+  const open = d.issues.filter((c) => !c.closed).length;
+  const started = d.issues.filter((c) => !c.closed && type.get(c.status) === 'started').length;
+  const needs = d.issues.filter((c) => c.waitsOn === 'you').length;
+  const resyncing = resyncLine(d.board.linear);
+  return (
+    <span {...stylex.props(styles.stats)}>
+      {resyncing && (
+        <>
+          <output {...stylex.props(styles.faint)}>{resyncing}</output>
+          <span aria-hidden>·</span>
+        </>
+      )}
+      <span>{open} open</span>
+      <span aria-hidden>·</span>
+      <span>{started} in progress</span>
+      <span aria-hidden>·</span>
+      {running > 0 || on ? (
+        <Pressable
+          look={[styles.stat, on && styles.statOn]}
+          onClick={onRunning}
+          title={on ? 'Showing just these: tap for every issue' : 'Show just these'}
+        >
+          {running > 0 && <PulseDot tone="info" />}
+          {running === 1 ? '1 agent running' : `${running} agents running`}
+        </Pressable>
+      ) : (
+        <span {...stylex.props(styles.faint)}>no agent running</span>
+      )}
+      {needs > 0 && (
+        <>
+          <span aria-hidden>·</span>
+          <span {...stylex.props(styles.needs)}>
+            {needs} need{needs === 1 ? 's' : ''} you
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** An empty board, as the hub says nothing is here: one line, New issue, and for a team's owner Add people. A viewer
+ * is told whom to ask. */
+function Welcome({ canEdit, onCreate, onMembers }: { canEdit: boolean; onCreate: () => void; onMembers?: () => void }) {
   return (
     <section aria-label="An empty board">
       <EmptyCard
@@ -1099,18 +1437,10 @@ function Welcome({
         title="No issues yet"
         text={canEdit ? 'Issues you, your people and your agents add show here.' : 'Issues show here once its members add them.'}
         action={
-          (canEdit || owner) && (
+          (canEdit || onMembers) && (
             <>
               {canEdit && <Button label="New issue" icon="plus" variant="primary" small onClick={onCreate} />}
-              {owner && onMembers && <Button label="Add people" icon="agents" small onClick={onMembers} />}
-              {owner && (
-                <Button
-                  label={d.board.linear.state !== 'off' ? 'Linear settings' : 'Connect Linear'}
-                  variant="quiet"
-                  small
-                  onClick={onSettings}
-                />
-              )}
+              {onMembers && <Button label="Add people" icon="agents" small onClick={onMembers} />}
             </>
           )
         }

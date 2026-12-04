@@ -47,7 +47,7 @@ export function BoardTitle({
         ...ordered.map((b) => ({
           value: b.key,
           label: b.kind === 'private' ? `${b.name} (private)` : b.name,
-          icon: b.kind === 'private' ? 'lock' : 'board',
+          icon: b.kind === 'private' ? 'lock' : 'agents',
           count: b.counts.open,
         })),
         ...(onNew
@@ -177,7 +177,7 @@ function NewBoardForm({ start, onClose }: { start: Kind; onClose: () => void }) 
 }
 
 const countsLine = (c: DocketCounts) =>
-  [plural(c.open, 'open issue'), c.working ? `${c.working} working` : '', c.waiting ? `${c.waiting} waiting` : '']
+  [plural(c.open, 'open issue'), c.working ? `${c.working} in progress` : '', c.waiting ? `${c.waiting} waiting` : '']
     .filter(Boolean)
     .join(' · ');
 
@@ -188,7 +188,7 @@ export function OtherBoards({ others }: { others: DocketBoards['others'] }) {
       <Card>
         <List>
           {others.map((b) => (
-            <Row key={b.id} icon={b.kind === 'private' ? 'lock' : 'board'} title={b.label} detail={countsLine(b.counts)} />
+            <Row key={b.id} icon={b.kind === 'private' ? 'lock' : 'agents'} title={b.label} detail={countsLine(b.counts)} />
           ))}
         </List>
       </Card>

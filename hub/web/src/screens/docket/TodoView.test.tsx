@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { DocketBoard, DocketCard, DocketStatus } from '../../api/types';
+import { DEFAULT_DISPLAY } from './prefs';
 import { TodoView } from './TodoView';
 
 const ME = 'me@example.com';
@@ -41,6 +42,14 @@ const card = (id: string, title: string, over: Partial<DocketCard> = {}): Docket
   children: [0, 0],
   comments: 0,
   blocked: false,
+  waitingOn: [],
+  closed: false,
+  duplicateOf: '',
+  cycle: null,
+  milestone: null,
+  links: 0,
+  linearAssignee: null,
+  mine: false,
   creator: { kind: 'person', email: ME },
   stage: null,
   ask: null,
@@ -95,6 +104,8 @@ function view(agents = ['mine']) {
       now={NOW}
       filtered={false}
       selected={[]}
+      display={DEFAULT_DISPLAY}
+      hidden={0}
       onOpen={onOpen}
       onHandOff={onHandOff}
     />,

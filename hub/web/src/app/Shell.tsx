@@ -51,7 +51,7 @@ function useConnection() {
   const lost = nav.isError || (nav.dataUpdatedAt > 0 && now * 1000 - nav.dataUpdatedAt > 60_000);
   const running = agents.reduce((n, a) => n + a.running + a.background, 0);
   const needs = nav.data?.attention ?? 0;
-  const line = lost ? 'Reconnecting…' : `Live · ${running} working · ${needs} need${needs === 1 ? 's' : ''} you`;
+  const line = lost ? 'Reconnecting…' : `Live · ${running} running · ${needs} need${needs === 1 ? 's' : ''} you`;
   return { lost, line };
 }
 

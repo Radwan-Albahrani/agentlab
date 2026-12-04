@@ -14,13 +14,22 @@ function docketOf(base: string): string {
   return url.origin;
 }
 
-async function fresh(page: Page, empty = false) {
+async function fresh(page: Page, empty = false, mine = false) {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const base = test.info().project.use.baseURL ?? '';
   const reset = await page.request.post(`${docketOf(base)}/test/reset`, { data: { empty } });
   expect(reset.ok()).toBe(true);
+  if (!mine) await allIssues(page);
   return errors;
+}
+
+// A board opens on the person's own issues (Assigned to me); these tests start from All, until a view is picked.
+async function allIssues(page: Pick<Page, 'addInitScript'>) {
+  await page.addInitScript(() => {
+    for (const board of ['ENG', 'DES', 'NOTES', 'PO', 'MT'])
+      if (!localStorage.getItem(`docket.saved-view.${board}`)) localStorage.setItem(`docket.saved-view.${board}`, 'all');
+  });
 }
 
 async function open(page: Page, view?: 'todo' | 'board' | 'list', path = '/docket/ENG') {
@@ -44,6 +53,7 @@ async function asSara(browser: Browser) {
     extraHTTPHeaders: { 'X-Agentlab-User': SARA },
     viewport: { width: 1400, height: 1000 },
   });
+  await allIssues(context);
   return { context, page: await context.newPage() };
 }
 
@@ -89,6 +99,9 @@ test('create an issue with C: a title, a Markdown description with a checklist, 
   await expect(dialog.getByRole('button', { name: /^Board: Engineering/ })).toBeVisible();
   await dialog.getByRole('textbox', { name: 'Issue title' }).fill('Write the upgrade guide');
   await dialog.getByRole('textbox', { name: 'Description' }).fill('Steps:\n- [ ] list the breaking changes');
+  // the unset properties wait behind More
+  await expect(dialog.getByRole('button', { name: /^Priority:/ })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'More', exact: true }).click();
   await dialog.getByRole('button', { name: /^Priority:/ }).click();
   await option(page, 'High').click();
   await dialog.getByRole('button', { name: /^Labels:/ }).click();
@@ -254,17 +267,18 @@ test('the command bar, views (My issues, a shared view) and the list @one-theme'
   await expect(page.getByRole('list', { name: 'Working' }).getByRole('listitem')).toHaveCount(1);
   await expect(page.getByRole('dialog')).toHaveCount(0); // the bar has faded
 
-  await page.getByRole('button', { name: /^View:/ }).click();
-  await page.getByRole('menuitemradio', { name: 'My issues' }).click();
+  await page.getByRole('radio', { name: 'Assigned to me' }).click();
   await expect(card(page, 'Rate-limit the public API')).toBeVisible(); // admin's agent's
   await expect(card(page, 'Sign in with a passkey')).toHaveCount(0); // sara's
 
-  // a view for the whole board: urgent ones
-  await page.getByRole('button', { name: /^View:/ }).click();
-  await page.getByRole('menuitemradio', { name: 'All issues' }).click();
-  await page.getByRole('button', { name: 'Priority', exact: true }).click();
+  // a view for the whole board: urgent ones, from the Filter sheet
+  await page.getByRole('radio', { name: 'All', exact: true }).click();
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  const filter = page.getByRole('dialog', { name: 'Filter' });
+  await filter.getByRole('button', { name: 'Priority', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Urgent' }).click();
-  await page.getByRole('button', { name: 'Save as a view' }).click();
+  await expect(page.getByRole('button', { name: 'Filter, 1 on' })).toBeVisible();
+  await filter.getByRole('button', { name: 'Save as a view' }).click();
   await page.getByRole('textbox', { name: 'View name' }).fill('Fires');
   await page.getByRole('switch', { name: 'Share with the board' }).click();
   await page.getByRole('button', { name: 'Save view' }).click();
@@ -272,8 +286,7 @@ test('the command bar, views (My issues, a shared view) and the list @one-theme'
 
   const sara = await asSara(browser);
   await sara.page.goto('/docket/ENG');
-  await sara.page.getByRole('button', { name: /^View:/ }).click();
-  await expect(sara.page.getByRole('menuitemradio', { name: /Fires/ })).toBeVisible();
+  await expect(sara.page.getByRole('radio', { name: /Fires/ })).toBeVisible();
   await sara.context.close();
 
   await page.keyboard.press('ControlOrMeta+k');
@@ -382,19 +395,53 @@ test('no board yet: what a board is, and the two ways to start one @one-theme', 
   expect(errors).toEqual([]);
 });
 
-test('board settings: the pipeline and its merge policy, and Linear stays optional @one-theme', async ({ page }) => {
+test('board settings: Board, Agents and Linear; a preset for the pipeline, each setting in Fine-tune @one-theme', async ({
+  page,
+}) => {
   const errors = await fresh(page);
   await open(page, 'list');
-  await page.getByRole('button', { name: 'Board settings' }).click();
+  await page.getByRole('button', { name: 'More', exact: true }).first().click();
+  await page.getByRole('menuitem', { name: 'Board settings' }).click();
   const settings = sheet(page);
-  await settings.getByRole('radio', { name: 'Pipeline' }).click();
+  await expect(settings.getByRole('radio')).toHaveText(['Board', 'Agents', 'Linear']);
+  // Board: the repository from the ones the board knows
+  await expect(settings.getByRole('button', { name: /example\/app/ })).toBeVisible();
+  await settings.getByRole('button', { name: 'Customize' }).click();
+  await settings.getByRole('button', { name: /^Statuses/ }).click();
+  await expect(settings.getByRole('textbox', { name: 'Name of Ready' })).toBeVisible();
+  await settings.getByRole('button', { name: 'Board', exact: true }).click();
+
+  await settings.getByRole('radio', { name: 'Agents' }).click();
   await expect(settings.getByRole('switch', { name: 'Agents work here' })).toBeChecked();
-  await expect(settings.getByRole('radio', { name: 'Ask' }).last()).toBeChecked(); // merges wait on the owner's OK
-  await expect(settings.getByRole('textbox', { name: 'Repository' })).toHaveValue('example/app');
+  const question = settings.getByRole('radiogroup', { name: 'How much do agents do on their own?' });
+  // the seed's starts wait on a Start, with Balanced's plans and merges: no preset, so Custom
+  await expect(settings.getByText(/^Custom: agents ask before they start/)).toBeVisible();
+  await settings.getByRole('button', { name: 'Fine-tune' }).click();
+  const merging = settings.getByRole('radiogroup', { name: 'Merging' });
+  await expect(merging.getByRole('radio', { name: 'Ask' })).toBeChecked(); // merges wait on the owner's OK
+  await question.getByRole('radio', { name: 'Balanced' }).click();
+  await expect(question.getByRole('radio', { name: 'Balanced' })).toBeChecked();
+  await question.getByRole('radio', { name: 'Careful' }).click();
+  await expect(settings.getByRole('radiogroup', { name: 'Starting' }).getByRole('radio', { name: 'Ask' })).toBeChecked();
+  // a setting of its own makes it Custom
+  await merging.getByRole('radio', { name: 'Never' }).click();
+  await expect(settings.getByText(/^Custom: /)).toBeVisible();
+
   await settings.getByRole('radio', { name: 'Linear' }).click();
   await expect(settings.getByRole('textbox', { name: /Linear API key/ })).toBeVisible();
-  await settings.getByRole('radio', { name: 'Statuses' }).click();
-  await expect(settings.getByRole('textbox', { name: 'Name of Ready' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a board opens on what is assigned to you, and keeps the view you pick', async ({ page }) => {
+  const errors = await fresh(page, false, true);
+  await open(page, 'list');
+  await expect(page.getByRole('radio', { name: 'Assigned to me' })).toBeChecked();
+  await expect(card(page, 'Rate-limit the public API')).toBeVisible(); // admin's agent's
+  await expect(card(page, 'Sign in with a passkey')).toHaveCount(0); // sara's
+  await page.getByRole('radio', { name: 'All', exact: true }).click();
+  await expect(card(page, 'Sign in with a passkey')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('radio', { name: 'All', exact: true })).toBeChecked();
   expect(errors).toEqual([]);
 });
 
@@ -520,6 +567,7 @@ for (const width of [390, 320])
 
     // the board is the pill atop the sheet, as Linear's team; a chip opens its picker as a sheet with a search
     await expect(form.getByRole('button', { name: /^Board: Engineering/ })).toBeInViewport();
+    await chips.getByRole('button', { name: 'More', exact: true }).click();
     await chips.getByRole('button', { name: /^Priority:/ }).click();
     await page.getByRole('combobox', { name: 'Priority' }).fill('high');
     await page.keyboard.press('Enter');

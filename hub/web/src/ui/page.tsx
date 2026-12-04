@@ -51,6 +51,8 @@ const styles = stylex.create({
     gap: space.md,
     flexWrap: 'wrap',
   },
+  headCompact: { alignItems: 'center', flexWrap: 'nowrap' },
+  h1Compact: { fontSize: text.xl, fontWeight: 650, marginBlock: 0, letterSpacing: 0 },
   lede: { margin: 0, color: colors.muted, maxWidth: '72ch', fontSize: text.body },
   actions: { display: 'flex', gap: space.sm, flexWrap: 'wrap' },
   section: { display: 'grid', gap: space.lg, minWidth: 0, scrollMarginTop: 80 },
@@ -208,6 +210,7 @@ export function PageHead({
   eyebrow,
   icon,
   beside,
+  compact,
 }: {
   title: ReactNode;
   sub?: ReactNode;
@@ -215,9 +218,10 @@ export function PageHead({
   eyebrow?: ReactNode;
   icon?: string;
   beside?: boolean; // `right` stays beside the title, never wrapped under it
+  compact?: boolean; // a work surface's head (a desktop board): one small row, its tools beside the title
 }) {
   return (
-    <header {...stylex.props(styles.head)}>
+    <header {...stylex.props(styles.head, compact && styles.headCompact)}>
       <div {...stylex.props(styles.headMain, beside && styles.headMainBeside)}>
         {icon && (
           <span {...stylex.props(styles.headIcon)}>
@@ -226,7 +230,7 @@ export function PageHead({
         )}
         <div>
           {eyebrow && <div {...stylex.props(styles.kicker)}>{eyebrow}</div>}
-          <h1 {...stylex.props(styles.h1)}>{title}</h1>
+          <h1 {...stylex.props(styles.h1, compact && styles.h1Compact)}>{title}</h1>
           {sub && <p {...stylex.props(styles.lede)}>{sub}</p>}
         </div>
       </div>

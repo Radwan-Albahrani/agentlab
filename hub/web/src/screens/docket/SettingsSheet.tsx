@@ -12,13 +12,16 @@ import type {
   DocketStatus,
   DocketStatusType,
 } from '../../api/types';
-import { ago } from '../../lib/format';
+import { resyncLine } from '../../lib/docket';
+import { ago, plural } from '../../lib/format';
 import { useFeedback } from '../../lib/feedback';
 import { useWide } from '../../lib/useMedia';
 import { colors, media, radius, space, text } from '../../theme/tokens.stylex';
 import { Button, Pressable } from '../../ui/Button';
-import { Segments, Switch } from '../../ui/controls';
+import { LinkList } from '../../ui/chrome';
+import { Disclosure, Segments, Switch } from '../../ui/controls';
 import { Sheet } from '../../ui/Dialog';
+import { Icon } from '../../ui/Icon';
 import { InlineForm, TextInput } from '../../ui/inputs';
 import { PickMenu } from '../../ui/Menu';
 import { Select } from '../../ui/Select';
@@ -26,10 +29,14 @@ import { Setting, Settings } from '../../ui/Settings';
 import { Sortable, SortHandle } from '../../ui/Sortable';
 import { Pill, Tag } from '../../ui/status';
 import { Note } from '../../ui/text';
+import { Members } from './Members';
 import { colorName, PALETTE, Palette, Personas, Swatch } from './Personas';
 
 const styles = stylex.create({
   body: { display: 'grid', gap: space.xxl, minWidth: 0 },
+  // a pushed page: back to where it came from, then its name
+  pageHead: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0, marginInlineStart: `calc(-1 * ${space.xs})` },
+  pageTitle: { margin: 0, fontSize: text.lg, fontWeight: 650, minWidth: 0 },
   section: { display: 'grid', gap: space.lg, minWidth: 0 },
   row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, minWidth: 0 },
   number: { minWidth: 28, textAlign: 'center', fontSize: text.lg, fontWeight: 600, fontVariantNumeric: 'tabular-nums' },
@@ -85,45 +92,50 @@ const styles = stylex.create({
   grow: { flexGrow: '1', flexShrink: '1', flexBasis: '200px', minWidth: 0 },
 });
 
-type Section = 'general' | 'pipeline' | 'projects' | 'statuses' | 'labels' | 'linear' | 'companions';
-const SECTIONS: { value: Section; label: string; owner: boolean }[] = [
-  { value: 'general', label: 'General', owner: false },
-  { value: 'pipeline', label: 'Pipeline', owner: true },
-  { value: 'projects', label: 'Projects', owner: true },
-  { value: 'statuses', label: 'Statuses', owner: true },
-  { value: 'labels', label: 'Labels', owner: true },
-  { value: 'linear', label: 'Linear', owner: true },
-  { value: 'companions', label: 'Companions', owner: false },
-];
+type Section = 'board' | 'agents' | 'linear';
+/** A page under Board: its people, its details and what Customize opens. */
+type Sub = 'members' | 'details' | 'projects' | 'statuses' | 'labels';
+export type SettingsPage = Section | Sub;
 
-/** The board's settings, by section: on a phone a full-height sheet, on a desktop a wide panel at the right. Its
- * owners change the board; everyone sets their own @handle and their agents' companions. */
-export function SettingsSheet({ d, open, onClose, act }: { d: DocketBoard; open: boolean; onClose: () => void; act: DocketAct }) {
+const SECTIONS: { value: Section; label: string; icon: string; owner: boolean }[] = [
+  { value: 'board', label: 'Board', icon: 'board', owner: false },
+  { value: 'agents', label: 'Agents', icon: 'bot', owner: false },
+  { value: 'linear', label: 'Linear', icon: 'link', owner: true },
+];
+const SUB_TITLE: Record<Sub, string> = {
+  members: 'Members',
+  details: 'Key and details',
+  projects: 'Projects',
+  statuses: 'Statuses',
+  labels: 'Labels',
+};
+const isSub = (p: SettingsPage): p is Sub => p in SUB_TITLE;
+
+/** The board's settings in three sections, Board, Agents and Linear: on a phone a list that pushes each one as a page,
+ * on a desktop a wide panel at the right with the three as segments. Board's Members and Customize push pages of
+ * their own. Its owners change the board; everyone sets their own @handle and their agents' companions. `page` is
+ * where it opens. */
+export function SettingsSheet({
+  d,
+  open,
+  page,
+  onClose,
+  act,
+}: {
+  d: DocketBoard;
+  open: boolean;
+  page?: SettingsPage;
+  onClose: () => void;
+  act: DocketAct;
+}) {
   const wide = useWide();
-  const owner = d.board.role === 'owner';
-  const sections = SECTIONS.filter((s) => owner || !s.owner);
-  const [section, setSection] = useState<Section>('general');
-  const current = sections.find((s) => s.value === section) ?? sections[0];
-  const shown = current?.value ?? 'general';
-  const body = (
-    <div {...stylex.props(styles.body)}>
-      {/* a phone has no room for seven segments: a menu names the section */}
-      {wide || sections.length <= 3 ? (
-        <Segments label="Settings section" value={shown} options={sections} onChange={setSection} />
-      ) : (
-        <div>
-          <PickMenu label={current?.label ?? 'General'} icon="sliders" value={shown} options={sections} onChange={setSection} />
-        </div>
-      )}
-      {shown === 'general' && <General d={d} act={act} onClose={onClose} />}
-      {shown === 'pipeline' && <PipelineSection d={d} act={act} />}
-      {shown === 'projects' && <ProjectsEditor d={d} act={act} />}
-      {shown === 'statuses' && <StatusesEditor d={d} act={act} />}
-      {shown === 'labels' && <LabelsEditor d={d} act={act} />}
-      {shown === 'linear' && <LinearSection d={d} act={act} />}
-      {shown === 'companions' && <Personas agents={d.me.agents} handle={d.me.handle} />}
-    </div>
-  );
+  // each opening starts at its page
+  const [round, setRound] = useState(0);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setRound((n) => n + 1);
+  }
   // a panel at the right on a desktop, as the issue is: a long section scrolls under its glass, not out of it
   return (
     <Sheet
@@ -134,9 +146,136 @@ export function SettingsSheet({ d, open, onClose, act }: { d: DocketBoard; open:
       label={`${d.board.name} settings`}
       side={wide ? 'wide' : undefined}
     >
-      {body}
+      <Pages key={round} d={d} act={act} onClose={onClose} start={page ?? null} wide={wide} />
     </Sheet>
   );
+}
+
+function Pages({
+  d,
+  act,
+  onClose,
+  start,
+  wide,
+}: {
+  d: DocketBoard;
+  act: DocketAct;
+  onClose: () => void;
+  start: SettingsPage | null;
+  wide: boolean;
+}) {
+  const owner = d.board.role === 'owner';
+  const sections = SECTIONS.filter((s) => owner || !s.owner);
+  // null: a phone's list of the sections (a desktop shows Board)
+  const [at, setAt] = useState<SettingsPage | null>(start);
+  const page: SettingsPage | null = at ?? (wide ? 'board' : null);
+  const section: Section | null = page === null ? null : isSub(page) ? 'board' : page;
+  const back =
+    page && isSub(page) ? { label: 'Board', to: 'board' as const } : !wide && page ? { label: 'Settings', to: null } : null;
+  return (
+    <div {...stylex.props(styles.body)}>
+      {back ? (
+        <div {...stylex.props(styles.pageHead)}>
+          <Button
+            label={back.label}
+            icon="back"
+            variant="quiet"
+            small
+            onClick={() => {
+              setAt(back.to);
+            }}
+          />
+          <h3 {...stylex.props(styles.pageTitle)}>
+            {page && isSub(page) ? SUB_TITLE[page] : sections.find((s) => s.value === page)?.label}
+          </h3>
+        </div>
+      ) : (
+        wide &&
+        section && (
+          <Segments
+            label="Settings section"
+            value={section}
+            options={sections.map((s) => ({ value: s.value, label: s.label }))}
+            onChange={setAt}
+          />
+        )
+      )}
+      {page === null && (
+        <LinkList
+          label="Settings"
+          rows={sections.map((s) => ({
+            to: '',
+            id: s.value,
+            onPress: () => {
+              setAt(s.value);
+            },
+            title: s.label,
+            detail: sectionDetail(d, s.value),
+            icon: <Icon name={s.icon} />,
+            tile: true,
+          }))}
+        />
+      )}
+      {page === 'board' && <BoardSection d={d} act={act} onPage={setAt} />}
+      {page === 'agents' && <AgentsSection d={d} act={act} />}
+      {page === 'linear' && <LinearSection d={d} act={act} />}
+      {page === 'members' && <Members d={d} act={act} onClose={onClose} />}
+      {page === 'details' && <Details d={d} act={act} onClose={onClose} />}
+      {page === 'projects' && <ProjectsEditor d={d} act={act} />}
+      {page === 'statuses' && <StatusesEditor d={d} act={act} />}
+      {page === 'labels' && <LabelsEditor d={d} act={act} />}
+    </div>
+  );
+}
+
+/** A section's row on the phone's list says where it stands. */
+function sectionDetail(d: DocketBoard, s: Section): string {
+  if (s === 'board') return d.board.kind === 'team' ? plural(d.members.length, 'member') : 'Private';
+  if (s === 'agents') return d.board.pipeline.on ? PRESET_LABEL[presetOf(d.board.pipeline)] : 'Off';
+  const l = d.board.linear;
+  return l.state === 'ok'
+    ? `Synced with ${l.team}`
+    : l.state === 'error'
+      ? 'Not syncing'
+      : l.state === 'setup'
+        ? 'Set up'
+        : 'Off';
+}
+
+// --- presets: how much agents do on their own ------------------------------------------------------------------------
+
+export type Preset = 'careful' | 'balanced' | 'handsoff';
+type PresetValues = Pick<DocketPipeline, 'start' | 'plans' | 'merge'>;
+
+export const PRESETS: Record<Preset, PresetValues> = {
+  careful: { start: 'ask', plans: 'always', merge: 'ask' },
+  balanced: { start: 'auto', plans: 'risky', merge: 'ask' },
+  handsoff: { start: 'auto', plans: 'never', merge: 'low_risk' },
+};
+export const PRESET_LABEL: Record<Preset | 'custom', string> = {
+  careful: 'Careful',
+  balanced: 'Balanced',
+  handsoff: 'Hands-off',
+  custom: 'Custom',
+};
+const PRESET_ORDER: Preset[] = ['careful', 'balanced', 'handsoff'];
+
+/** The preset these settings are, or 'custom' when they match none. */
+export function presetOf(p: PresetValues): Preset | 'custom' {
+  return (
+    PRESET_ORDER.find((k) => PRESETS[k].start === p.start && PRESETS[k].plans === p.plans && PRESETS[k].merge === p.merge) ??
+    'custom'
+  );
+}
+
+const START_WORDS = { auto: 'start on their own', ask: 'ask before they start' } as const;
+const PLAN_WORDS = { always: 'ask about every plan', risky: 'ask about risky plans', never: 'plan on their own' } as const;
+const MERGE_WORDS = { ask: 'merge after your OK', low_risk: 'merge low-risk PRs themselves', never: 'never merge' } as const;
+
+/** What the settings mean, in one plain line. */
+export function presetSummary(p: PresetValues): string {
+  const line = `Agents ${START_WORDS[p.start]}, ${PLAN_WORDS[p.plans]} and ${MERGE_WORDS[p.merge]}.`;
+  return presetOf(p) === 'custom' ? `Custom: ${line.charAt(0).toLowerCase()}${line.slice(1)}` : line;
 }
 
 const ESTIMATES: { value: DocketEstimates; label: string; help: string }[] = [
@@ -150,9 +289,113 @@ const ESTIMATES: { value: DocketEstimates; label: string; help: string }[] = [
 export const BOARD_KEY = /^[A-Z][A-Z0-9]{0,9}$/;
 const HANDLE = /^[a-z][a-z0-9_-]{1,29}$/;
 
-/** The board's name, key, description and estimates (its owners'), archiving it, and the viewer's own @handle. */
-function General({ d, act, onClose }: { d: DocketBoard; act: DocketAct; onClose: () => void }) {
+/** Board: its name, people and repository, the viewer's own @handle, and Customize's pages (details, projects,
+ * statuses, labels). A non-owner sets their handle and sees the people. */
+function BoardSection({ d, act, onPage }: { d: DocketBoard; act: DocketAct; onPage: (p: SettingsPage) => void }) {
   const owner = d.board.role === 'owner';
+  const row = (page: Sub, icon: string, detail?: string) => ({
+    to: '',
+    id: page,
+    onPress: () => {
+      onPage(page);
+    },
+    title: SUB_TITLE[page],
+    detail,
+    icon: <Icon name={icon} />,
+    tile: true,
+  });
+  return (
+    <>
+      <Settings>
+        {owner && (
+          <>
+            <Setting label="Name">
+              <TextField
+                value={d.board.name}
+                label="Board name"
+                placeholder="Engineering"
+                onSave={(name) => act('edit-board', { board: d.board.id, name })}
+              />
+            </Setting>
+            <Setting label="Repository" help="Where agents work. A project can name another.">
+              <RepoPicker d={d} act={act} />
+            </Setting>
+          </>
+        )}
+        <Setting label="Your @handle" help="How people @mention you.">
+          <TextField
+            value={d.me.handle}
+            label="Your handle"
+            placeholder="you"
+            clean={(v) => v.replace(/^@/, '').toLowerCase()}
+            check={(v) =>
+              v === '' || HANDLE.test(v) ? '' : 'A handle is 2 to 30 letters, digits, - or _, starting with a letter.'
+            }
+            onSave={(handle) => act('set-handle', { handle })}
+          />
+        </Setting>
+      </Settings>
+      {d.board.kind === 'team' && (
+        <LinkList label="People" rows={[row('members', 'agents', plural(d.members.length, 'member'))]} />
+      )}
+      {owner && (
+        <Disclosure label="Customize">
+          <LinkList
+            label="Customize"
+            rows={[
+              row('details', 'sliders', d.board.key),
+              row('projects', 'layers', plural(d.projects.length, 'project')),
+              row('statuses', 'board', plural(d.statuses.length, 'status', 'statuses')),
+              row('labels', 'tag', plural(d.labels.length, 'label')),
+            ]}
+          />
+        </Disclosure>
+      )}
+    </>
+  );
+}
+
+/** The repository agents work in: one the board already knows (its own, its projects', its pull requests'), or one
+ * typed in. */
+function RepoPicker({ d, act }: { d: DocketBoard; act: DocketAct }) {
+  const repo = d.board.pipeline.repo;
+  const known = [...new Set([repo, ...d.projects.map((p) => p.repo), ...d.issues.map((c) => c.pr?.repo ?? '')].filter(Boolean))];
+  const [typing, setTyping] = useState(known.length === 0);
+  const set = (value: string) => act('set-pipeline', { board: d.board.id, pipeline: { repo: value } });
+  if (typing)
+    return (
+      <TextField
+        value={repo}
+        label="Repository"
+        placeholder="acme/app"
+        onSave={async (value) => {
+          if ((await set(value)) && known.length > 0) setTyping(false);
+        }}
+      />
+    );
+  return (
+    <div>
+      <PickMenu
+        label={repo || 'Each project says'}
+        icon="github"
+        value={repo}
+        options={[
+          ...known.map((r) => ({ value: r, label: r })),
+          { value: '', label: 'None: each project says' },
+          { value: TYPE_REPO, label: 'Another repository…' },
+        ]}
+        onChange={(value) => {
+          if (value === TYPE_REPO) setTyping(true);
+          else if (value !== repo) void set(value);
+        }}
+      />
+    </div>
+  );
+}
+const TYPE_REPO = '\u0000type';
+
+/** The board's key, description and estimates, and archiving it: its owners'. */
+function Details({ d, act, onClose }: { d: DocketBoard; act: DocketAct; onClose: () => void }) {
   const navigate = useNavigate();
   const { confirm } = useFeedback();
   const edit = (values: Record<string, unknown>) => act('edit-board', { board: d.board.id, ...values });
@@ -168,127 +411,167 @@ function General({ d, act, onClose }: { d: DocketBoard; act: DocketAct; onClose:
   };
   return (
     <Settings>
-      {owner && (
-        <>
-          <Setting label="Name">
-            <TextField value={d.board.name} label="Board name" placeholder="Engineering" onSave={(name) => edit({ name })} />
-          </Setting>
-          <Setting
-            label="Key"
-            help={`Issues here are numbered ${d.board.key}-1, ${d.board.key}-2… Changing it renumbers none of them: old links keep working.`}
-          >
-            <TextField
-              value={d.board.key}
-              label="Board key"
-              placeholder="ENG"
-              clean={(v) => v.toUpperCase()}
-              check={(v) => (BOARD_KEY.test(v) ? '' : 'A capital letter, then up to 9 capitals or digits.')}
-              onSave={async (key) => {
-                // the board's address is its key
-                if (await edit({ key })) void navigate(`/docket/${key}`, { replace: true });
-              }}
-            />
-          </Setting>
-          <Setting label="Description" help="What the board is for, under its name.">
-            <TextField
-              value={d.board.description}
-              label="Description"
-              placeholder="What it is for"
-              onSave={(description) => edit({ description })}
-            />
-          </Setting>
-          <Setting label="Estimates" help="The scale on issues.">
-            <Select label="Estimates" value={d.board.estimates} options={ESTIMATES} onChange={(v) => edit({ estimates: v })} />
-          </Setting>
-        </>
-      )}
-      <Setting label="Your @handle" help="How teammates @mention you on every board. Empty: from your address.">
+      <Setting label="Key" help={`Issues are ${d.board.key}-1, ${d.board.key}-2… Old links keep working.`}>
         <TextField
-          value={d.me.handle}
-          label="Your handle"
-          placeholder="you"
-          clean={(v) => v.replace(/^@/, '').toLowerCase()}
-          check={(v) =>
-            v === '' || HANDLE.test(v) ? '' : 'A handle is 2 to 30 letters, digits, - or _, starting with a letter.'
-          }
-          onSave={(handle) => act('set-handle', { handle })}
+          value={d.board.key}
+          label="Board key"
+          placeholder="ENG"
+          clean={(v) => v.toUpperCase()}
+          check={(v) => (BOARD_KEY.test(v) ? '' : 'A capital letter, then up to 9 capitals or digits.')}
+          onSave={async (key) => {
+            // the board's address is its key
+            if (await edit({ key })) void navigate(`/docket/${key}`, { replace: true });
+          }}
         />
       </Setting>
-      {owner && (
-        <Setting label="Archive the board" help="It leaves everyone's boards. Only an admin brings it back.">
-          <Button label="Archive board" icon="trash" variant="danger" small onClick={archive} />
-        </Setting>
-      )}
+      <Setting label="Description" help="Shown under its name.">
+        <TextField
+          value={d.board.description}
+          label="Description"
+          placeholder="What it is for"
+          onSave={(description) => edit({ description })}
+        />
+      </Setting>
+      <Setting label="Estimates" help="The scale on issues.">
+        <Select label="Estimates" value={d.board.estimates} options={ESTIMATES} onChange={(v) => edit({ estimates: v })} />
+      </Setting>
+      <Setting label="Archive the board" help="Only an admin brings it back.">
+        <Button label="Archive board" icon="trash" variant="danger" small onClick={archive} />
+      </Setting>
     </Settings>
   );
 }
 
-/** How agents work the board: on or off, when they start, the OKs they ask for, and the repository. */
-function PipelineSection({ d, act }: { d: DocketBoard; act: DocketAct }) {
+const PRESET_OPTIONS = PRESET_ORDER.map((value) => ({ value, label: PRESET_LABEL[value] }));
+
+/** Agents: on or off, one question with three answers, and Fine-tune with each setting and the viewer's companions.
+ * A non-owner reads how the board is set and writes their companions. */
+function AgentsSection({ d, act }: { d: DocketBoard; act: DocketAct }) {
   const p = d.board.pipeline;
+  const owner = d.board.role === 'owner';
   const set = (pipeline: Partial<DocketPipeline>) => act('set-pipeline', { board: d.board.id, pipeline });
+  const preset = presetOf(p);
+  const agents = d.me.agents;
+  const companions = <Personas agents={d.me.agents} handle={d.me.handle} />;
+  if (!owner)
+    return (
+      <>
+        <p {...stylex.props(styles.note)}>
+          {p.on ? presetSummary(p) : 'Agents only answer @mentions here.'} Its owners set this.
+        </p>
+        <section {...stylex.props(styles.section)} aria-label="Your companions">
+          <h4 {...stylex.props(styles.typeName)}>Your companions</h4>
+          {companions}
+        </section>
+      </>
+    );
+  return (
+    <>
+      <Settings>
+        <Setting label="Agents work here" help="Off: they only answer @mentions.">
+          <Switch on={p.on} label="Agents work here" onToggle={() => set({ on: !p.on })} />
+        </Setting>
+        {p.on && (
+          <Setting
+            label="Pick up Ready issues automatically"
+            help="Your agent starts anything in Ready that's unassigned or yours. No need to assign it."
+          >
+            <div {...stylex.props(styles.row)}>
+              <Switch
+                on={p.autoPickup}
+                label="Pick up Ready issues automatically"
+                onToggle={() => set({ autoPickup: !p.autoPickup })}
+              />
+              {p.autoPickup && agents.length > 1 && (
+                <PickMenu
+                  label={`Agent: ${p.agent || agents[0]}`}
+                  icon="bot"
+                  value={p.agent || (agents[0] ?? '')}
+                  options={agents.map((a) => ({ value: a, label: a }))}
+                  onChange={(agent) => {
+                    void set({ agent });
+                  }}
+                />
+              )}
+            </div>
+          </Setting>
+        )}
+        {p.on && (
+          <Setting label="How much do agents do on their own?" help={presetSummary(p)}>
+            <Segments
+              label="How much do agents do on their own?"
+              // Custom matches none of the three: no segment is on
+              value={preset}
+              options={PRESET_OPTIONS}
+              onChange={(k: Preset | 'custom') => {
+                // Hands-off also picks up Ready issues; the others leave pickup as it is
+                if (k !== 'custom') void set({ ...PRESETS[k], ...(k === 'handsoff' ? { autoPickup: true } : {}) });
+              }}
+            />
+          </Setting>
+        )}
+      </Settings>
+      <Disclosure label="Fine-tune">
+        <div {...stylex.props(styles.section)}>
+          {p.on && <FineTune p={p} set={set} />}
+          <section {...stylex.props(styles.section)} aria-label="Companions">
+            <h4 {...stylex.props(styles.typeName)}>Companions</h4>
+            {companions}
+          </section>
+        </div>
+      </Disclosure>
+    </>
+  );
+}
+
+/** Each of the pipeline's settings on its own. */
+function FineTune({ p, set }: { p: DocketPipeline; set: (pipeline: Partial<DocketPipeline>) => unknown }) {
   return (
     <Settings>
-      <Setting
-        label="Agents work here"
-        help="On: an issue assigned to an agent is planned, worked in its own worktree, opened as a draft PR, reviewed and merged after its owner's OK. Off: agents only answer @mentions."
-      >
-        <Switch on={p.on} label="Agents work here" onToggle={() => set({ on: !p.on })} />
+      <Setting label="Starting" help="Auto: starts what is in Ready. Ask: waits for you.">
+        <Segments
+          label="Starting"
+          value={p.start}
+          options={[
+            { value: 'auto', label: 'Auto' },
+            { value: 'ask', label: 'Ask' },
+          ]}
+          onChange={(start) => set({ start })}
+        />
       </Setting>
-      {p.on && (
-        <>
-          <Setting
-            label="Starting"
-            help="Auto: an agent starts what is assigned to it in Ready. Ask: each start waits for its owner."
-          >
-            <Segments
-              label="Starting"
-              value={p.start}
-              options={[
-                { value: 'auto', label: 'Auto' },
-                { value: 'ask', label: 'Ask' },
-              ]}
-              onChange={(start) => set({ start })}
-            />
-          </Setting>
-          <Setting label="OK on plans" help="Risky: plans that touch auth, migrations, infra, secrets, dependencies or deploys.">
-            <Segments
-              label="OK on plans"
-              value={p.plans}
-              options={[
-                { value: 'always', label: 'Always' },
-                { value: 'risky', label: 'Risky' },
-                { value: 'never', label: 'Never' },
-              ]}
-              onChange={(plans) => set({ plans })}
-            />
-          </Setting>
-          <Setting
-            label="Merging"
-            help="Ask: every merge waits for the agent owner's OK, with 6 s to undo; it merges as them. Low risk: a clean, green, low-risk PR merges alone. Never: people merge."
-          >
-            <Segments
-              label="Merging"
-              value={p.merge}
-              options={[
-                { value: 'ask', label: 'Ask' },
-                { value: 'low_risk', label: 'Low risk' },
-                { value: 'never', label: 'Never' },
-              ]}
-              onChange={(merge) => set({ merge })}
-            />
-          </Setting>
-          <Setting label="Fix rounds" help="Review rounds before it stops and asks its owner.">
-            <Stepper label="Fix rounds" value={p.rounds} min={0} onChange={(rounds) => set({ rounds })} />
-          </Setting>
-          <Setting label="At once" help="Runs each agent has going on this board at the same time.">
-            <Stepper label="Runs at once" value={p.wip} min={1} onChange={(wip) => set({ wip })} />
-          </Setting>
-          <Setting label="Repository" help="Where agents work by default, as owner/name; an issue's project can name another.">
-            <TextField value={p.repo} label="Repository" placeholder="acme/app" onSave={(repo) => set({ repo })} />
-          </Setting>
-        </>
-      )}
+      <Setting label="OK on plans" help="Risky: auth, migrations, infra, secrets, dependencies, deploys.">
+        <Segments
+          label="OK on plans"
+          value={p.plans}
+          options={[
+            { value: 'always', label: 'Always' },
+            { value: 'risky', label: 'Risky' },
+            { value: 'never', label: 'Never' },
+          ]}
+          onChange={(plans) => set({ plans })}
+        />
+      </Setting>
+      <Setting
+        label="Merging"
+        help="Ask: waits for your OK, 6 s to undo. Low risk: clean, green PRs merge alone. Never: people merge."
+      >
+        <Segments
+          label="Merging"
+          value={p.merge}
+          options={[
+            { value: 'ask', label: 'Ask' },
+            { value: 'low_risk', label: 'Low risk' },
+            { value: 'never', label: 'Never' },
+          ]}
+          onChange={(merge) => set({ merge })}
+        />
+      </Setting>
+      <Setting label="Fix rounds" help="Review rounds before it asks you.">
+        <Stepper label="Fix rounds" value={p.rounds} min={0} onChange={(rounds) => set({ rounds })} />
+      </Setting>
+      <Setting label="At once" help="Runs per agent on this board.">
+        <Stepper label="Runs at once" value={p.wip} min={1} onChange={(wip) => set({ wip })} />
+      </Setting>
     </Settings>
   );
 }
@@ -853,13 +1136,25 @@ function LinearSection({ d, act }: { d: DocketBoard; act: DocketAct }) {
       comments: l.comments,
       ...values,
     });
+  const resyncing = resyncLine(l);
+  const repaired =
+    l.repair.state === 'done'
+      ? `Re-synced ${ago(l.repair.at / 1000)}: ${plural(l.repair.changed, 'issue')} corrected.`
+      : l.repair.state === 'error'
+        ? l.repair.note || 'The re-sync stopped.'
+        : '';
   return (
     <div {...stylex.props(styles.section)}>
       <p {...stylex.props(styles.note)}>
         {l.state === 'ok'
-          ? `Synced with ${l.team}${l.at ? `, last ${ago(l.at / 1000)}` : ''}. The team's issues show here and changes go both ways.`
+          ? `Synced with ${l.team}${l.me ? ` as ${l.me}` : ''}${l.at ? `, last ${ago(l.at / 1000)}` : ''}. The team's issues show here and changes go both ways.`
           : l.note || 'Optional: without Linear the board works on its own.'}
       </p>
+      {resyncing && (
+        <output {...stylex.props(styles.note)}>
+          {resyncing} · {plural(l.repair.changed, 'issue')} corrected so far
+        </output>
+      )}
       <Settings>
         <Setting
           label="API key"
@@ -889,6 +1184,17 @@ function LinearSection({ d, act }: { d: DocketBoard; act: DocketAct }) {
             <Setting label="Status comments" help="Short comments on the issue when it starts, opens a PR and merges.">
               <Switch on={l.comments} label="Status comments" onToggle={() => set({ comments: !l.comments })} />
             </Setting>
+            {l.state === 'ok' && (
+              <Setting label="Re-sync" help={repaired || 'Reads every linked issue from Linear again and corrects what differs.'}>
+                <Button
+                  label={resyncing ? 'Re-syncing…' : 'Re-sync all issues'}
+                  icon="refresh"
+                  small
+                  busy={!!resyncing}
+                  onClick={() => act('linear-resync', { board: d.board.id })}
+                />
+              </Setting>
+            )}
           </>
         )}
       </Settings>

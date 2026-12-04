@@ -123,6 +123,16 @@ const styles = stylex.create({
     borderColor: { default: colors.line, ':hover': colors.line2 },
     minHeight: { default: null, [media.coarse]: 44 },
   },
+  chipButton: {
+    appearance: 'none',
+    // a chip's size, a finger's target still
+    minHeight: { default: 0, [media.coarse]: 30 },
+    lineHeight: 1.4,
+    fontFamily: 'inherit',
+    cursor: 'pointer',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: 2,
+  },
   chipWarn: { backgroundColor: colors.warnSoft, borderColor: 'transparent', color: colors.warn },
   chipAvatar: { paddingBlock: space.xxs, paddingInlineStart: space.xxs, paddingInlineEnd: space.md, gap: space.sm },
   face: {
@@ -268,8 +278,32 @@ export function Faces({
 
 export const Tag = KitTag;
 
-export function Chip({ to, warn, avatar, children }: { to?: string; warn?: boolean; avatar?: boolean; children: ReactNode }) {
-  const props = stylex.props(styles.chip, !!to && styles.chipLink, warn && styles.chipWarn, avatar && styles.chipAvatar);
+export function Chip({
+  to,
+  onPress,
+  warn,
+  avatar,
+  children,
+}: {
+  to?: string;
+  onPress?: () => void; // a button that opens something on the page
+  warn?: boolean;
+  avatar?: boolean;
+  children: ReactNode;
+}) {
+  const props = stylex.props(
+    styles.chip,
+    (!!to || !!onPress) && styles.chipLink,
+    !!onPress && styles.chipButton,
+    warn && styles.chipWarn,
+    avatar && styles.chipAvatar,
+  );
+  if (onPress)
+    return (
+      <button type="button" {...props} onClick={onPress}>
+        {children}
+      </button>
+    );
   return to ? (
     <Link {...props} to={to}>
       {children}

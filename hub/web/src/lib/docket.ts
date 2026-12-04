@@ -3,6 +3,7 @@ import type {
   DocketBoard,
   DocketBoardRole,
   DocketCard,
+  DocketLinear,
   DocketLogEntry,
   DocketPriority,
   DocketRelation,
@@ -12,7 +13,7 @@ import type {
   DocketStatusType,
   DocketWaits,
 } from '../api/types';
-import { span } from './format';
+import { span, thousands } from './format';
 
 // Docket's pure logic: statuses and their marks, priorities, who an issue is for, filters, list grouping and sorting,
 // the optimistic move the board shows before Docket answers, @mentions, relations, due dates and the history's lines.
@@ -190,6 +191,15 @@ export interface Me {
 export const isMine = (a: DocketActor | null, me: Pick<Me, 'email' | 'agents'>) =>
   !!a && (a.kind === 'person' ? a.email === me.email : me.agents.includes(a.agent));
 
+/** Whether a card is assigned to the viewer or their agents: Docket's `mine` (a Linear assignee who is the viewer
+ * too), or its assignee as just changed here. */
+export const isMineCard = (c: Pick<DocketCard, 'assignee' | 'mine'>, me: Pick<Me, 'email' | 'agents'>) =>
+  c.assignee ? isMine(c.assignee, me) : c.mine;
+
+/** The Linear re-sync while it runs, as a line ("Re-syncing 340 of 1,214"); '' otherwise. */
+export const resyncLine = ({ repair }: Pick<DocketLinear, 'repair'>) =>
+  repair.state === 'running' ? `Re-syncing ${thousands(repair.done)} of ${thousands(repair.total)}` : '';
+
 /** The viewer's own agent an issue on this board can go to ('' : none of theirs is on it). */
 export const myAgent = (d: Pick<DocketBoard, 'assignable' | 'me'>) =>
   d.me.agents.find((a) =>
@@ -228,7 +238,7 @@ export function matches(c: DocketCard, f: Filters, me: Pick<Me, 'email' | 'agent
   if (f.priority !== null && c.priority !== f.priority) return false;
   if (f.label && !c.labels.some((l) => l.toLowerCase() === f.label.toLowerCase())) return false;
   if (f.assignee === 'none' && c.assignee !== null) return false;
-  if (f.assignee === 'mine' && !isMine(c.assignee, me)) return false;
+  if (f.assignee === 'mine' && !isMineCard(c, me)) return false;
   if (f.assignee && f.assignee !== 'none' && f.assignee !== 'mine' && actorKey(c.assignee) !== f.assignee) return false;
   if (f.agent && (c.assignee?.kind === 'agent') !== (f.agent === 'yes')) return false;
   if (f.waits && c.waitsOn !== f.waits) return false;

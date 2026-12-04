@@ -1,6 +1,6 @@
 import type { DocketCard, DocketStatus } from '../api/types';
 import { addDays, ymd } from './docket';
-import { canHandOff, dueHint, handOff, isTodo, todoLine, todoSection, todoSections } from './todo';
+import { canHandOff, dueHint, handOff, handOffAll, isTodo, todoLine, todoSection, todoSections } from './todo';
 
 const ME = { email: 'me@example.com', agents: ['mine'] };
 const me = { kind: 'person' as const, email: ME.email };
@@ -26,6 +26,14 @@ const card = (over: Partial<DocketCard>): DocketCard => ({
   children: [0, 0],
   comments: 0,
   blocked: false,
+  waitingOn: [],
+  closed: false,
+  duplicateOf: '',
+  cycle: null,
+  milestone: null,
+  links: 0,
+  linearAssignee: null,
+  mine: false,
   creator: me,
   stage: null,
   ask: null,
@@ -197,6 +205,18 @@ describe('the hand-off to the person’s agent', () => {
     expect(handOff(card({ status: 'ready' }), d)).toEqual({ assignee: myAgent });
     expect(handOff(card({ status: 'backlog' }), d)).toEqual({ assignee: myAgent, status: 'ready' });
     expect(handOff(card({ status: 'working' }), d)).toEqual({ assignee: myAgent });
+  });
+
+  it('hands several over in as few changes as it takes', () => {
+    const cards = [
+      card({ id: 'a', status: 'backlog' }),
+      card({ id: 'b', status: 'ready' }),
+      card({ id: 'c', status: 'backlog' }),
+    ];
+    expect(handOffAll(cards, d)).toEqual([
+      { ids: ['a', 'c'], values: { assignee: myAgent, status: 'ready' } },
+      { ids: ['b'], values: { assignee: myAgent } },
+    ]);
   });
 
   it('is not there for someone with no agent on the board', () => {
