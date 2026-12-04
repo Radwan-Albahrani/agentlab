@@ -61,6 +61,10 @@ export const HUB_QUEUE_UID = 999; // the Valkey image's own user: the hub runs a
 export const INGRESS_PORT = 8088;
 export const HUB_INGRESS_PORT = 8090;
 export const ROUTED = '127.0.0.1:8089';
+// The edge's health check: Traefik's /ping on an entrypoint of its own, loopback only; `traefik healthcheck` needs the
+// same flags to find it.
+export const PING = '127.0.0.1:8082';
+const PING_FLAGS = [`--entrypoints.ping.address=${PING}`, '--ping=true', '--ping.entrypoint=ping'];
 // X-Agentlab-Proof: the gate's signature over the other three, which the hub checks in every signed-in mode
 export const IDENTITY = ['X-Agentlab-User', 'X-Agentlab-Admin', 'X-Agentlab-Agent', 'X-Agentlab-Proof'];
 export const CLIENT_HEADERS = [...IDENTITY, 'X-Agentlab-Site', 'X-Agentlab-Target'];
@@ -175,6 +179,7 @@ export function edgeService(cfg: Cluster): Doc {
   const command = [
     `--entrypoints.ingress.address=:${ingress}`,
     `--entrypoints.routed.address=${ROUTED}`, // pass 2: only the edge itself can reach it
+    ...PING_FLAGS,
     '--providers.file.directory=/etc/traefik/dynamic',
     '--providers.file.watch=true',
     '--api.dashboard=false',
@@ -222,6 +227,13 @@ export function edgeService(cfg: Cluster): Doc {
     extra_hosts: ['host.docker.internal:host-gateway'],
     // Aliases make Docker's DNS answer the private names (cloudflared asks it, not its hosts file).
     networks: { [EDGE_NETWORK]: { aliases: ['edge', ...privateNames(cfg)], ipv4_address: EDGE_IP } },
+    healthcheck: {
+      test: ['CMD', 'traefik', 'healthcheck', ...PING_FLAGS],
+      interval: '30s',
+      timeout: '5s',
+      retries: 3,
+      start_period: '10s',
+    },
     mem_limit: '256m',
   };
   if (Object.keys(environment).length) out['environment'] = environment;

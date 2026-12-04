@@ -97,6 +97,15 @@ describe('Rendering', () => {
     expect(at(render.edgeService(cfg), 'ports')).toEqual(['127.0.0.1:8088:8088']);
   });
 
+  test("the edge's health check pings it on loopback with the flags it runs with", () => {
+    const edge = render.edgeService(cfg);
+    const check = strings(at(edge, 'healthcheck', 'test'));
+    expect(check.slice(0, 3)).toEqual(['CMD', 'traefik', 'healthcheck']);
+    expect(check).toContain('--entrypoints.ping.address=127.0.0.1:8082');
+    for (const flag of check.slice(3)) expect(at(edge, 'command')).toContain(flag);
+    expect(rec(render.core(cfg).services['edge'])).toHaveProperty('healthcheck');
+  });
+
   test('agents publish nothing and have a fixed address', () => {
     const body = agentDoc(cfg, 0);
     const svc = rec(at(body, 'services', 'agent'));
