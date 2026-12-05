@@ -239,6 +239,47 @@ describe('the lifecycle', () => {
     expect(actor.status()).toMatchObject({ state: 'failed', reason: 'retries_exhausted', retries: RETRY_CAP });
   });
 
+  test('a service start connects an offline channel at once with its retries reset; a failed one waits for Restart', async () => {
+    const [open, s] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    s.endServe(new Error('socket closed'));
+    await Bun.sleep(0);
+    for (let n = 0; n < RETRY_CAP - 1; n++) {
+      actor.life.send({ type: 'RETRY' });
+      actor.life.send({ type: 'DROPPED' });
+    }
+    expect(actor.status()).toMatchObject({ state: 'offline', retries: RETRY_CAP - 1 });
+    await actor.stop();
+    const restarted = run(SLACK, w); // the service started again, from the persisted snapshot
+    await restarted.start();
+    expect(restarted.status()).toMatchObject({ state: 'live', retries: 0 });
+    restarted.life.send({ type: 'FATAL', reason: 'token_revoked' });
+    await restarted.stop();
+    const failed = run(SLACK, w);
+    await failed.start();
+    expect(failed.status()).toMatchObject({ state: 'failed', reason: 'token_revoked' });
+    await failed.control('RESTART');
+    expect(failed.status()).toMatchObject({ state: 'live', retries: 0 });
+  });
+
+  test("a person's Restart of an offline channel connects it now, its retries reset", async () => {
+    const [open, s] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    s.endServe(new Error('socket closed'));
+    await Bun.sleep(0);
+    actor.life.send({ type: 'RETRY' });
+    actor.life.send({ type: 'DROPPED' });
+    expect(actor.status()).toMatchObject({ state: 'offline', retries: 1 });
+    await actor.control('RESTART');
+    expect(actor.status()).toMatchObject({ state: 'live', retries: 0 });
+  });
+
   test('paused: nothing heard is routed, every send is refused; resumed, it connects again', async () => {
     const [open, s] = scripted();
     const w = world(open);

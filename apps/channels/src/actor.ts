@@ -250,10 +250,8 @@ export class ChannelActor {
       return;
     }
     if (state === 'unconfigured') this.move({ type: 'SECRETS_SET' });
-    if (state === 'offline') {
-      this.scheduleRetry();
-      return;
-    }
+    // a (re)start is a fresh start: an offline channel connects now, its retries reset; a failed one waits for Restart
+    if (state === 'offline') this.move({ type: 'RESTART' });
     await this.connect();
   }
 
@@ -353,7 +351,7 @@ export class ChannelActor {
         if (this.life.state === 'connecting') await this.connect();
         break;
       case 'RESTART':
-        if (this.life.state === 'failed') this.move({ type: 'RESTART' });
+        if (this.life.state === 'failed' || this.life.state === 'offline') this.move({ type: 'RESTART' });
         else if (this.life.state !== 'connecting') throw new Refused(`a ${this.life.state} channel has no Restart`);
         await this.connect();
         break;
