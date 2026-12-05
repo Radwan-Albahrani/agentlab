@@ -7,6 +7,18 @@ import { expect, test, type APIResponse, type Browser, type Locator, type Page }
 
 const SARA = 'sara@example.com';
 
+// Headless WebKit has no GPU here: it draws backdrop filters in software, the scroll edges' stacked blurs at about a
+// frame a second, and every click (it waits for a still frame) and transition waits on frames. iOS draws them on its
+// GPU, and the WebKit tests check what the keyboard moves, not the frosting: they run without them.
+test.beforeEach(async ({ page, browserName }) => {
+  if (browserName !== 'webkit') return;
+  await page.addInitScript(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('*, ::before, ::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
+});
+
 // the hub's Docket answers 50 ports above it (hub/test.sh)
 function docketOf(base: string): string {
   const url = new URL(base);
@@ -506,10 +518,7 @@ const bottomOf = async (l: Locator) => {
 for (const width of [390, 320])
   test(`a phone at ${width}: a new issue fills the screen, its chips and keys ride the keyboard, nothing floats over it @phone @keyboard`, async ({
     page,
-    browserName,
   }) => {
-    // headless WebKit draws the hub a frame every few seconds at 360 px and under (any page): Chromium covers 320
-    test.skip(browserName === 'webkit' && width < 375, 'headless WebKit barely renders frames this narrow');
     const errors = await fresh(page);
     const height = 800;
     await page.setViewportSize({ width, height });
