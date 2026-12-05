@@ -8,9 +8,9 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [toaster] = useState(() => createToaster<string>());
   const [ask, setAsk] = useState<(Confirm & { resolve: (ok: boolean) => void }) | null>(null);
   const toast = useCallback(
-    (msg: string, bad = false) => {
-      // an error stays until it is dismissed: on a phone it is easily gone before it is read
-      toaster(msg, { type: bad ? 'error' : 'success', duration: bad ? Infinity : 3200 });
+    (msg: string, bad = false, pending = false) => {
+      // an error stays until it is dismissed: on a phone it is easily gone before it is read; a pending one gets no ✓
+      toaster(msg, { type: bad ? 'error' : pending ? 'info' : 'success', duration: bad ? Infinity : 3200 });
     },
     [toaster],
   );
