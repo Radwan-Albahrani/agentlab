@@ -2,7 +2,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
-import { Button } from './Button';
+import { Button, LinkButton } from './Button';
 import { Search, type SearchEntry } from './Search';
 import { ChipFilter, Disclosure, Fold, FoldPanel, FoldTrigger, InfoTip, RadioCards, Segments, Switch } from './controls';
 import { ConfirmDialog, Dialog } from './Dialog';
@@ -631,6 +631,25 @@ describe('Button', () => {
     render(<Button label="Send" busy onClick={() => runs++} />);
     await user.click(screen.getByRole('button', { name: 'Send' }));
     expect(runs).toBe(0);
+  });
+
+  it.each([
+    ['a button', <Button key="b" label="Save" />],
+    ['an in-app link', <LinkButton key="l" label="Jobs" to="/jobs" />],
+    ['an outside link', <LinkButton key="o" label="Docs" to="https://example.com" />],
+  ])('%s lets go of its press, and the press rehearsal, once it unmounts', (_, control) => {
+    // each press rehearsal listens for the page being shown again until it's stopped
+    const add = vi.spyOn(document, 'addEventListener');
+    const remove = vi.spyOn(document, 'removeEventListener');
+    const shown = (spy: typeof add) => spy.mock.calls.filter(([type]) => type === 'visibilitychange').map(([, fn]) => fn);
+    const { unmount } = render(<MemoryRouter>{control}</MemoryRouter>);
+    const listening = shown(add);
+    unmount();
+    const stopped = shown(remove);
+    add.mockRestore();
+    remove.mockRestore();
+    expect(listening.length).toBeGreaterThan(0);
+    expect(listening.filter((fn) => !stopped.includes(fn))).toEqual([]);
   });
 });
 

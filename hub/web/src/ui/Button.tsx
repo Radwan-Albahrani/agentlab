@@ -1,7 +1,15 @@
 import * as stylex from '@stylexjs/stylex';
 import { Button as ButtonRoot } from '@ui-sdk/react/button';
-import { buttonLook, pressRef, Tooltip, usePressRef, type ButtonVariant } from 'liquid-glass-ui-sdk';
-import { cloneElement, type ComponentProps, type MouseEvent, type ReactElement, type ReactNode } from 'react';
+import { buttonLook, pressRef, Tooltip, type ButtonVariant } from 'liquid-glass-ui-sdk';
+import {
+  cloneElement,
+  useCallback,
+  useRef,
+  type ComponentProps,
+  type MouseEvent,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { Link } from 'react-router';
 import { colors, media, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
@@ -149,7 +157,12 @@ export function Peek({ tip, look: own, children }: { tip: string; look?: stylex.
 }
 
 function Pressed({ tip, names, props, children }: { tip?: string; names: boolean; props: RootProps; children: ReactNode }) {
-  const ref = usePressRef<HTMLButtonElement>(pressRef);
+  // let go on the null call, not by a returned cleanup: react-router's Link merges refs and drops that cleanup
+  const unpress = useRef<(() => void) | undefined>(undefined);
+  const ref = useCallback((el: HTMLButtonElement | null) => {
+    unpress.current?.();
+    unpress.current = el ? pressRef(el) : undefined;
+  }, []);
   const root = (
     <ButtonRoot {...props} ref={ref}>
       {children}
