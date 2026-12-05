@@ -817,25 +817,26 @@ function SecretSheet({
 /** Its log, following new lines, with a copy in the bar. */
 export function Logs({ name }: { name: string }) {
   const logs = useCompanionLogs(name).data;
+  // the log itself above its group: a list holds rows only
   return (
-    <Group
-      header={logs?.at ? `Log · updated ${ago(logs.at)}` : 'Log'}
-      footer={logs?.text ? 'Refreshes by itself.' : 'It appears once the companion has started.'}
-    >
-      {logs?.text ? (
-        <>
-          <Console label={`${name}’s log`}>{logs.text}</Console>
+    <>
+      {logs?.text && <Console label={`${name}’s log`}>{logs.text}</Console>}
+      <Group
+        header={logs?.at ? `Log · updated ${ago(logs.at)}` : 'Log'}
+        footer={logs?.text ? 'Refreshes by itself.' : 'It appears once the companion has started.'}
+      >
+        {logs?.text ? (
           <Row
             icon={<GlyphTile icon="share" />}
             title="Copy the log"
             variant="action"
             render={press(() => void copyText(logs.text, 'Log copied'))}
           />
-        </>
-      ) : (
-        <Row icon={<GlyphTile icon="terminal" />} title="No log yet" />
-      )}
-    </Group>
+        ) : (
+          <Row icon={<GlyphTile icon="terminal" />} title="No log yet" />
+        )}
+      </Group>
+    </>
   );
 }
 

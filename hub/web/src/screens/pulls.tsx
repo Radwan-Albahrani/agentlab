@@ -44,24 +44,29 @@ function verdict(r: PullReview): [string, Tone] {
   return [`Clean${qa}`, 'ok'];
 }
 
-/** Where its review stands, at the row's end. */
-function ReviewState({ p, starting }: { p: Pull; starting: boolean }) {
+interface ReviewWord {
+  /** One or two words, leading the detail line. */
+  word: string;
+  tone: Tone;
+  live?: boolean;
+  toned?: boolean;
+  /** The rest, first in the detail line: "2 of 3", "QA ✓", "new commits". */
+  more: string[];
+}
+
+/** Where its review stands. */
+function reviewWord(p: Pull, starting: boolean): ReviewWord | null {
   const r = p.review;
-  if (starting)
-    return (
-      <Status tone="info" live>
-        Starting…
-      </Status>
-    );
+  if (starting) return { word: 'Starting…', tone: 'info', live: true, more: [] };
   if (!r) return null;
-  const place = r.run && !r.run.done ? ` · ${r.run.n} of ${r.run.of}` : '';
-  if (r.status === 'queued') return <Status tone="idle">{`Queued${place}`}</Status>;
-  if (r.status === 'paused') return <Status tone="warn">{`Paused · ${resumesLabel(r.resumes_at)}`}</Status>;
-  if (r.status === 'waiting') return <Status tone="warn" toned>{`Needs you${place}`}</Status>;
-  if (r.status === 'working') return <Status tone="info" live>{`Reviewing${place}`}</Status>;
-  if (r.status !== 'done') return <Status tone="bad">{r.status === 'failed' ? 'Review failed' : 'Stopped'}</Status>;
-  const [words, tone] = verdict(r);
-  return <Status tone={tone}>{outdated(p) ? `${words} · new commits` : words}</Status>;
+  const place = r.run && !r.run.done ? [`${r.run.n} of ${r.run.of}`] : [];
+  if (r.status === 'queued') return { word: 'Queued', tone: 'idle', more: place };
+  if (r.status === 'paused') return { word: 'Paused', tone: 'warn', more: [resumesLabel(r.resumes_at)] };
+  if (r.status === 'waiting') return { word: 'Needs you', tone: 'warn', toned: true, more: place };
+  if (r.status === 'working') return { word: 'Reviewing', tone: 'info', live: true, more: place };
+  if (r.status !== 'done') return { word: r.status === 'failed' ? 'Review failed' : 'Stopped', tone: 'bad', more: [] };
+  const [word = '', ...rest] = verdict(r)[0].split(' · ');
+  return { word, tone: verdict(r)[1], more: [...rest, ...(outdated(p) ? ['new commits'] : [])] };
 }
 
 function PullRow({ p, name, onOpen }: { p: Pull; name: string; onOpen: () => void }) {
@@ -79,22 +84,36 @@ function PullRow({ p, name, onOpen }: { p: Pull; name: string; onOpen: () => voi
   };
   const going = r && (r.status === 'queued' || r.status === 'working' || r.status === 'waiting' || r.status === 'paused');
   const ci = p.ci === 'passing' ? 'checks pass' : p.ci === 'failing' ? 'checks fail' : p.ci === 'running' ? 'checks running' : '';
+  const state = reviewWord(p, starting);
   return (
     <Row
       icon={<GlyphTile icon="branch" tone={p.outcome === 'blocking' ? 'bad' : p.draft ? undefined : 'info'} />}
       title={p.title}
-      detail={[
-        p.draft && 'Draft',
-        `#${p.number}`,
-        p.author,
-        `updated ${ago(Date.parse(p.updated) / 1000)}`,
-        `+${thousands(p.additions)} −${thousands(p.deletions)}`,
-        ci,
-        ...p.labels.map((l) => l.name),
-      ]
-        .filter(Boolean)
-        .join(' · ')}
-      trailing={<ReviewState p={p} starting={starting} />}
+      // the review's state leads the line: at the end it took a phone's room from the title
+      detail={
+        <>
+          {state && (
+            <>
+              <Status tone={state.tone} live={state.live} toned={state.toned}>
+                {state.word}
+              </Status>
+              {' · '}
+            </>
+          )}
+          {[
+            ...(state?.more ?? []),
+            p.draft && 'Draft',
+            `#${p.number}`,
+            p.author,
+            `updated ${ago(Date.parse(p.updated) / 1000)}`,
+            `+${thousands(p.additions)} −${thousands(p.deletions)}`,
+            ci,
+            ...p.labels.map((l) => l.name),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </>
+      }
       accessory={
         <RowMenu
           label={`#${p.number}: actions`}

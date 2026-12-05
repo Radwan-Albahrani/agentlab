@@ -198,7 +198,7 @@ export default function Design() {
             title="Row that opens a page"
             detail="One detail line · never a sentence"
             chevron
-            render={page('/design')}
+            render={page('/')}
           />
           <SwitchRow
             icon={<GlyphTile icon="bell" />}
@@ -247,7 +247,6 @@ export default function Design() {
           elapsed="4 min"
           steps={['Plan', 'Work', 'PR', 'Review', 'Merge']}
           at={1}
-          to="/design"
         />
         <LiveCard
           mark={<AgentMark name="lab" />}
@@ -257,7 +256,7 @@ export default function Design() {
           elapsed="12 min"
           steps={['Plan', 'Work', 'PR', 'Review', 'Merge']}
           at={4}
-          to="/design"
+          to="/docket"
         />
       </Stack>
 

@@ -20,6 +20,7 @@ import {
   type SentTo,
 } from '../lib/companion';
 import { ago, capitalize, dayLabel, fromLocalInput, pct, plural, timeOfDay, toLocalInput } from '../lib/format';
+import { linksIn, tidy, unlinked } from '../lib/markdown';
 import { useNow } from '../lib/useNow';
 import {
   BodyField,
@@ -60,6 +61,12 @@ function taskActions(t: Task, app: string) {
   return [
     ...(t.slack ? [{ label: `Open in ${app}`, icon: 'chat', onSelect: () => window.open(t.slack, '_blank', 'noopener') }] : []),
     ...(t.t3 ? [{ label: 'Open in T3', icon: 'terminal', onSelect: () => window.open(t.t3, '_blank', 'noopener') }] : []),
+    // what its outcome links to (a posted review), here since a row's line can't hold a link
+    ...linksIn(tidy(t.outcome)).map(([text, url]) => ({
+      label: `Open ${text}`,
+      icon: 'external',
+      onSelect: () => window.open(url, '_blank', 'noopener'),
+    })),
   ];
 }
 
@@ -358,7 +365,7 @@ export function TaskHistory({ d }: { d: Companion }) {
                     {t.outcome && (
                       <>
                         {' · '}
-                        <Markdown text={t.outcome} inline />
+                        <Markdown text={unlinked(tidy(t.outcome))} inline />
                       </>
                     )}
                   </>

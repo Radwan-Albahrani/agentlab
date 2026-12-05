@@ -33,6 +33,7 @@ import { RoutingPage } from './routing';
 
 // hashes and tabs older links carry, and where each now lives, so links and bookmarks still land
 const MOVED: Record<string, string> = {
+  work: '',
   pulls: 'pulls',
   logs: 'settings/diagnostics',
   channels: 'settings/channels',
@@ -411,9 +412,10 @@ export default function Companion() {
   const { hash, search } = useLocation();
   const read = useCompanion(name);
   const [kind = '', sub = ''] = rest.split('/');
-  const moved = !kind ? MOVED[hash.slice(1)] : undefined;
+  // an old #hash on the companion, or an old page name (/channels, /logs) under it
+  const moved = !kind ? MOVED[hash.slice(1)] : MOVED[kind] !== kind ? MOVED[kind] : undefined;
   const d = read.data;
-  if (moved) return <Navigate to={`/companions/${name}/${moved}${search}`} replace />;
+  if (moved !== undefined) return <Navigate to={`/companions/${name}${moved ? `/${moved}` : ''}${search}`} replace />;
   const back = kind ? { label: name, to: `/companions/${name}` } : { label: 'Companions', to: '/companions' };
   const title = KIND_TITLE[kind] ?? (kind === 'pulls' ? 'Pull requests' : name);
   if (read.isError)

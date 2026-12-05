@@ -41,3 +41,11 @@ export function tidy(s: string): string {
     )
     .join('');
 }
+
+const LINK = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+
+/** The links in Markdown, as [text, address] pairs. */
+export const linksIn = (s: string): [string, string][] => [...s.matchAll(LINK)].map((m) => [m[1] ?? '', m[2] ?? '']);
+
+/** Markdown with each link turned into its text: for a line that can't hold a control (a row's detail). */
+export const unlinked = (s: string) => s.replace(LINK, '$1');

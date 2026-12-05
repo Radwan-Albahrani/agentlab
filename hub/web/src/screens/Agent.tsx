@@ -196,7 +196,6 @@ function AgentView({ name, title, d }: { name: string; title: string; d?: AgentP
               title={AGENT_STATES[work.state].label}
               step={work.step}
               waiting={work.state === 'you'}
-              to={`/agents/${name}`}
             />
           )}
           {now && <RightNow name={name} chat={now.chat} line={nowLine(now)} own={own} limited={now.limited} />}

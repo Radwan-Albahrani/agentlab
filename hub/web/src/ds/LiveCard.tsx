@@ -90,12 +90,13 @@ interface LiveCardProps {
   /** The steps it goes through and the one it is on (0-based). */
   steps?: readonly string[];
   at?: number;
-  to: string;
+  /** Where it opens; none on the page it is about. */
+  to?: string;
 }
 
 export function LiveCard({ mark, title, step, waiting, elapsed, steps, at = 0, to }: LiveCardProps) {
-  return (
-    <Link to={to} {...stylex.props(styles.card)} aria-label={`${title}: ${step}`}>
+  const body = (
+    <>
       {mark}
       <span {...stylex.props(styles.body)}>
         <span {...stylex.props(styles.title)}>{title}</span>
@@ -104,7 +105,7 @@ export function LiveCard({ mark, title, step, waiting, elapsed, steps, at = 0, t
         </span>
       </span>
       <span {...stylex.props(styles.end)}>
-        <Icon name="forward" {...stylex.props(styles.chevron)} />
+        {to && <Icon name="forward" {...stylex.props(styles.chevron)} />}
         {elapsed && <span {...stylex.props(styles.elapsed)}>{elapsed}</span>}
       </span>
       {steps && steps.length > 1 && (
@@ -131,7 +132,14 @@ export function LiveCard({ mark, title, step, waiting, elapsed, steps, at = 0, t
           </span>
         </>
       )}
+    </>
+  );
+  return to ? (
+    <Link to={to} {...stylex.props(styles.card)}>
+      {body}
     </Link>
+  ) : (
+    <section {...stylex.props(styles.card)}>{body}</section>
   );
 }
 
@@ -179,10 +187,10 @@ const pin = stylex.create({
 
 /** The live process pinned over every screen, as a Live Activity stays on the lock screen: the first one, and how many
  * more run. */
-export function LivePin({ live, more, away }: { live: LiveCardProps; more: number; away?: boolean }) {
+export function LivePin({ live, more, away }: { live: LiveCardProps & { to: string }; more: number; away?: boolean }) {
   return (
     <div {...stylex.props(pin.dock, away && pin.away)}>
-      <Link to={live.to} aria-label={`${live.title}: ${live.step}`} {...stylex.props(pin.pill)}>
+      <Link to={live.to} {...stylex.props(pin.pill)}>
         {live.mark}
         <span {...stylex.props(pin.text)}>
           <span {...stylex.props(pin.title)}>{live.title}</span>
