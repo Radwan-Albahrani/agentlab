@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { HALT_CHECK_MS, HALT_TRIES, type WorkspaceRepo } from '@agentlab/docket';
 import { handovers, openRuns } from '../db/index.ts';
+import { pipelineStep } from '../queue.ts';
 import { testCtx, until, type TestCtx } from '../testing.ts';
 import type { Chats } from './chats.ts';
 import * as pipeline from './pipeline.ts';
@@ -63,7 +64,7 @@ class World implements Chats {
       },
       enqueue: (jobId, data, delayMs = 0) => {
         if (!this.queue.some((q) => q.jobId === jobId)) {
-          this.queue.push({ jobId, data: data as pipeline.Step, delayMs });
+          this.queue.push({ jobId, data: pipelineStep.schema.parse(data), delayMs }); // with its defaults, as queued
         }
         return Promise.resolve();
       },
@@ -854,6 +855,31 @@ describe('with a companion', () => {
         .all()
         .map((h) => h.kind),
     ).toEqual(['review']);
+  });
+
+  test('the owner’s yes merges only a green PR: a running CI is waited for, a failing one goes back to them', async () => {
+    const w = world();
+    w.bot = true;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.deps.db.select().from(handovers).all(),
+      (rows) => rows.length === 1,
+    );
+    w.deps.db.update(handovers).set({ state: 'done', verdict: 'approve' }).run();
+    await step;
+    await w.next(); // offer-merge
+    w.pr.statusCheckRollup = [{ conclusion: '' }]; // still running
+    await pipeline.decide(w.deps, { runId: 'run1', ask: 'merge', yes: true, by: 'owner' });
+    await w.next();
+    expect(w.stage()).toBe('merging');
+    expect(w.queue.at(-1)).toMatchObject({ delayMs: 60_000, data: { step: 'merge', round: 1 } });
+    w.pr.statusCheckRollup = [{ conclusion: 'FAILURE' }];
+    await w.next();
+    expect(w.stage()).toBe('merge_ok');
+    expect(w.facts()?.note).toContain('Not merged: CI is failing');
+    expect(w.ghCalls.filter((c) => c[1] === 'merge')).toHaveLength(0);
+    expect(w.queue.at(-1)?.data.step).toBe('follow-merge');
   });
 });
 
