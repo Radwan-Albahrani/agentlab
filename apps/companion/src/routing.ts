@@ -108,7 +108,7 @@ export async function route(msg: Message): Promise<void> {
   }
   if (!(mentioned || (inDm && (await ownDm(ch))))) {
     // the owner can turn errands off
-    if (chat.actsAsOwner(ch) && feature(chat.appOf(ch), 'errands')) await requests.notice(ev);
+    if (chat.actsAsOwner(ch) && feature(chat.keyOf(ch), 'errands')) await requests.notice(ev);
     return;
   }
   if (

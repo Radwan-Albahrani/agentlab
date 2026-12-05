@@ -35,6 +35,7 @@ const message = (text: string): Inbound => ({
     bot: false,
     native: null,
   },
+  lookups: [],
 });
 
 describe.skipIf(!socket)('on a real queue', () => {

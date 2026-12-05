@@ -9,6 +9,13 @@ import { call, Done } from './rpc.ts';
 export const CHANNELS_PORT = 8794; // queries and control, on the person's channels network
 export const WEBHOOK_PORT = 8791; // GOWA's webhook, on each WhatsApp channel's own network
 export const HOOKS_VERSION = 1; // a companion's hooks answer for this version, or are not called
+export const GOWA_PORT = 3000; // each WhatsApp channel's GOWA, on that channel's own network
+export const CHANNELS_UID = 10003; // the service's user, who owns the channels' secrets (gate 10001, Docket 10002)
+
+// Each WhatsApp channel's GOWA container, as the service reaches it (agentctl renders it under this name).
+export function gowaHost(channel: string): string {
+  return `gowa-${channel}`;
+}
 
 // A channel's id: cluster-unique, a companion name's rules (leafy-slack, work-whatsapp).
 export const ChannelId = z.string().regex(/^[a-z][a-z0-9-]{1,40}$/);
@@ -58,6 +65,48 @@ export const Channel = z.strictObject({
 });
 export type Channel = z.infer<typeof Channel>;
 
+// An attachment's trigger words: its own, or `/<companion>`.
+export function triggersOf(a: Attachment): string[] {
+  return a.triggers.length ? a.triggers : [`/${a.companion}`];
+}
+
+// Why these attachments can't share one channel, or '': two triggers (or names) one message could match both of, a
+// companion attached twice, or two defaults. The service checks it when attachments are applied (so routing never has
+// to choose), and agentctl and the hub before they ask for one.
+export function collision(attach: readonly Attachment[]): string {
+  const words = new Map<string, string>();
+  const companions = new Set<string>();
+  let defaults = 0;
+  for (const a of attach) {
+    if (companions.has(a.companion)) return `${a.companion} is attached twice`;
+    companions.add(a.companion);
+    if (a.default) defaults++;
+    for (const w of [...triggersOf(a), `@${a.name}`]) {
+      const key = w.toLowerCase();
+      const other = words.get(key);
+      if (other && other !== a.companion) return `${w} would address both ${other} and ${a.companion}`;
+      words.set(key, a.companion);
+    }
+  }
+  return defaults > 1 ? 'a channel has at most one default companion' : '';
+}
+
+// What a channel takes over from the companion that ran its app before: its transport's store rows (agentctl's cutover
+// writes <data>/carry/<channel>.json once; they replace the channel's store before the channel first starts).
+export const CARRY_DIR = 'carry';
+export const Carry = z.strictObject({ channel: ChannelId, store: z.record(z.string(), z.unknown()) });
+export type Carry = z.infer<typeof Carry>;
+
+export const WhatsappLink = z.strictObject({
+  state: z.enum(['qr', 'code', 'failed']),
+  qr: z.string().optional(),
+  code: z.string().optional(),
+  expires: z.number().optional(),
+  error: z.string().optional(),
+  at: z.number().optional(),
+});
+export type WhatsappLink = z.infer<typeof WhatsappLink>;
+
 // What anyone allowed to see a channel sees; admins see app, state and reason only (the hub cuts the rest).
 export const ChannelStatus = z.strictObject({
   id: ChannelId,
@@ -66,8 +115,87 @@ export const ChannelStatus = z.strictObject({
   reason: FailReason.nullable(), // set in `failed` only
   retries: z.number().int().min(0),
   attached: z.array(CompanionName),
+  detail: z.string(), // the transport's own words on its connection: what pairing waits for, why it is offline
+  link: WhatsappLink.nullable(), // a WhatsApp channel's QR or pairing code while the person links it
 });
 export type ChannelStatus = z.infer<typeof ChannelStatus>;
+
+// --- lookups: a transport's sync answers, kept by the companion's RemoteTransport -----------------------------------
+// The Transport contract answers some calls at once (a person's name, whether a chat is a DM, a message's link). The
+// service answers them from the real transport ahead of time: for everything an inbound event names, everything a
+// query or a send returns, and the whole directory on connect; a call it never answered is asked for (lookup).
+
+export const LOOKUPS = [
+  'name',
+  'avatar',
+  'mention',
+  'findUser',
+  'isDm',
+  'channelName',
+  'channelRef',
+  'via',
+  'isGuest',
+  'guestPrivate',
+  'accessIn',
+  'link',
+  'permalink',
+  'readable',
+  'ask',
+] as const;
+export const LookupFn = z.enum(LOOKUPS);
+export type LookupFn = z.infer<typeof LookupFn>;
+export const LookupCall = z.tuple([LookupFn], z.string());
+export type LookupCall = z.infer<typeof LookupCall>;
+export const Lookup = z.tuple([z.string(), z.unknown()]); // [lookupKey(call), the transport's answer]
+export type Lookup = z.infer<typeof Lookup>;
+
+export function lookupKey(call: readonly [LookupFn, ...string[]]): string {
+  return call.join('\u0001');
+}
+
+export const Person = z.strictObject({ id: z.string(), name: z.string(), avatar: z.string() });
+export const Conversation = z.strictObject({ id: z.string(), name: z.string(), member: z.boolean() });
+
+// The transport's capability flags (contract.ts Transport), as the companion's RemoteTransport repeats them.
+export const Flags = z.strictObject({
+  APP: z.enum(['Slack', 'Telegram', 'WhatsApp', 'Discord']),
+  ACTS_AS_OWNER: z.boolean(),
+  HISTORY: z.boolean(),
+  KNOWS_DELETIONS: z.boolean(),
+  PUBLIC_BOT: z.boolean(),
+  TOPICS: z.boolean(),
+  GROUP_TOPICS: z.boolean(),
+  OWN_ACCOUNT: z.boolean(),
+  REPLIES_ONLY: z.boolean(),
+  TRIGGER: z.boolean(),
+  NATIVE: z.boolean(),
+  SIGNS: z.boolean(),
+  GROUP_DIRECT: z.boolean(),
+  TEAM_GROUPS: z.boolean(),
+  GROUP_ACCESS: z.boolean(),
+  GUEST_FILES: z.boolean(),
+  AUTO_SETTLE: z.boolean(),
+  ROUTE_BY_NAME: z.boolean(),
+  GONE: z.array(z.string()),
+});
+export type Flags = z.infer<typeof Flags>;
+
+// Who and what a channel knows now: sent on connect, whenever it changes, and asked for (directory query).
+export const Directory = z.strictObject({
+  flags: Flags,
+  workspace: z.string(),
+  botUser: z.string(),
+  owner: z.string(), // the owner's id on the app ('' on WhatsApp until they link it)
+  dmOwner: z.string(),
+  connected: z.boolean(),
+  paired: z.boolean(),
+  pairingDetail: z.string(),
+  connectionError: z.string(),
+  colleagues: z.array(Person),
+  conversations: z.array(Conversation),
+  lookups: z.array(Lookup),
+});
+export type Directory = z.infer<typeof Directory>;
 
 // --- inbound: queue `channel-in.<companion>`, job id `<channel>.<app event id>` --------------------------------------
 
@@ -97,16 +225,31 @@ export const InAction = z.strictObject({
   thread: z.string().nullable(),
 });
 
+const Lookups = z.array(Lookup).default([]); // the sync answers for what the event names
+
 export const Inbound = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('message'), channel: ChannelId, message: InMessage }),
-  z.strictObject({ kind: z.literal('action'), channel: ChannelId, action: InAction }),
-  z.strictObject({ kind: z.literal('change'), channel: ChannelId, conversation: z.string(), ts: z.string() }),
+  z.strictObject({ kind: z.literal('message'), channel: ChannelId, message: InMessage, lookups: Lookups }),
+  z.strictObject({ kind: z.literal('action'), channel: ChannelId, action: InAction, lookups: Lookups }),
+  z.strictObject({
+    kind: z.literal('change'),
+    channel: ChannelId,
+    conversation: z.string(),
+    ts: z.string(),
+    lookups: Lookups,
+  }),
   z.strictObject({ kind: z.literal('status'), channel: ChannelId, status: ChannelStatus }),
+  z.strictObject({ kind: z.literal('directory'), channel: ChannelId, directory: Directory }),
+  // the owner gave `user` access (or took it back) in the chat itself (WhatsApp's /allow): the companion keeps it
+  z.strictObject({ kind: z.literal('grant'), channel: ChannelId, user: z.string(), on: z.boolean() }),
 ]);
 export type Inbound = z.infer<typeof Inbound>;
 
 export const inboundQueue = (companion: string): string => `channel-in.${companion}`;
 export const outboundQueue = (channel: string): string => `channel-out.${channel}`;
+export const INBOUND_JOB = 'inbound';
+export const OUTBOUND_JOB = 'send';
+// a channel that is down for a while: its queued sends wait, up to ~an hour of tries
+export const OUTBOUND_TRIES = { attempts: 12, backoff: { type: 'exponential', delay: 5_000 } } as const;
 
 // BullMQ job ids may not hold ':': an app id that does (Discord's, WhatsApp's chat JIDs) is kept readable without it.
 export function jobKey(...parts: readonly string[]): string {
@@ -114,6 +257,9 @@ export function jobKey(...parts: readonly string[]): string {
 }
 
 // --- outbound: queue `channel-out.<channel>`, job id `<companion>.<key>` (a retry never sends twice) -----------------
+
+// The Slack Web API writes a companion's Slack-only features make through its channel (the bot's token only).
+export const SLACK_WRITES = ['chat.postMessage', 'chat.update', 'files.uploadV2'] as const;
 
 const Look = z.strictObject({
   md: z.string().nullable().optional(),
@@ -162,8 +308,9 @@ export const Send = z.discriminatedUnion('op', [
     op: z.literal('upload'),
     conversation: z.string(),
     thread: z.string().nullable(),
-    files: z.array(z.string().min(1)).min(1), // spool paths, as mounted in both
+    files: z.array(z.string().min(1)).min(1), // paths in the companion's spool folder, relative to it
     comment: z.string().nullable(),
+    find: z.boolean().optional(), // look for the upload's message afterwards where the app doesn't say it
   }),
   z.strictObject({ op: z.literal('updateCaption'), conversation: z.string(), ts: z.string(), md: z.string() }),
   z.strictObject({ op: z.literal('renameThread'), conversation: z.string(), thread: z.string(), title: z.string() }),
@@ -174,17 +321,61 @@ export const Send = z.discriminatedUnion('op', [
     md: z.string(),
     outcome: z.string(),
   }),
+  z.strictObject({
+    op: z.literal('endLine'),
+    conversation: z.string(),
+    ts: z.string(),
+    text: z.string(),
+    note: z.string(),
+    waiting: z.boolean(),
+    inT3: z.boolean(),
+  }),
+  z.strictObject({ op: z.literal('reactDone'), conversation: z.string(), ts: z.string() }),
+  z.strictObject({ op: z.literal('keep'), conversation: z.string(), thread: z.string() }),
+  z.strictObject({ op: z.literal('guestClosed'), conversation: z.string() }),
+  // the thinking lines (by ts) the companion's tasks still show, for apps that show one as a status of their own
+  z.strictObject({
+    op: z.literal('lines'),
+    conversation: z.literal(''),
+    shown: z.array(z.tuple([z.string(), z.string().nullable()])).max(500),
+  }),
+  // a Slack Web API write the companion's Slack-only features make (SLACK_WRITES), into `conversation` only; a
+  // files.uploadV2's file_uploads name files in its spool folder
+  z.strictObject({
+    op: z.literal('slackApi'),
+    conversation: z.string(),
+    method: z.enum(SLACK_WRITES),
+    args: Json,
+  }),
 ]);
 export type Send = z.infer<typeof Send>;
+
+// The Slack Web API calls a companion may make through its channel, and as whom: reads with the bot's token or the
+// owner's (their user token, read-only), writes with the bot's only, as outbound sends the floor checks.
+export const SLACK_READS = [
+  'auth.test',
+  'conversations.history',
+  'conversations.info',
+  'conversations.list',
+  'conversations.open',
+  'conversations.replies',
+  'files.info',
+  'team.info',
+  'users.info',
+  'users.list',
+] as const;
 
 export const Outbound = z.strictObject({ companion: CompanionName, send: Send });
 export type Outbound = z.infer<typeof Outbound>;
 
-// A send's result: the message's ts (and a started thread's), or why it was refused; a send never throws.
+// A send's result: the message's ts (and a started thread's), or why it was refused; a send never throws. A Slack API
+// write gives the API's answer too.
 export const Sent = z.strictObject({
   ts: z.string().nullable(),
   thread: z.string().nullable(),
   refused: z.string().nullable(),
+  answer: Json.nullable().optional(),
+  lookups: z.array(Lookup).optional(),
 });
 export type Sent = z.infer<typeof Sent>;
 
@@ -204,8 +395,26 @@ export const Query = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('botIn'), conversation: z.string() }),
   z.strictObject({ op: z.literal('openDm'), user: z.string() }),
   z.strictObject({ op: z.literal('findUpload'), conversation: z.string(), since: z.string() }),
+  z.strictObject({ op: z.literal('lookup'), calls: z.array(LookupCall).max(200) }),
+  z.strictObject({ op: z.literal('directory') }),
+  z.strictObject({ op: z.literal('transcript'), msgs: z.array(Json), folder: z.string().nullable() }),
+  z.strictObject({ op: z.literal('fetch'), file: Json, folder: z.string() }),
+  z.strictObject({ op: z.literal('checkSetup') }),
+  z.strictObject({ op: z.literal('replay'), conversation: z.string() }),
+  z.strictObject({ op: z.literal('forgetChannels') }),
+  z.strictObject({ op: z.literal('threadFor'), conversation: z.string(), ts: z.string(), title: z.string() }),
+  z.strictObject({ op: z.literal('slackApi'), method: z.enum(SLACK_READS), args: Json, owner: z.boolean() }),
 ]);
 export type Query = z.infer<typeof Query>;
+
+// What a companion decides about who may use a channel through it, pushed whenever it changes (its settings): the
+// transport reads the default (else sole) attached companion's dry run and features, and everyone's access lists.
+export const Policy = z.strictObject({
+  access: z.array(z.string().min(1)).max(2000),
+  dryRun: z.boolean(),
+  features: z.record(z.string(), z.unknown()),
+});
+export type Policy = z.infer<typeof Policy>;
 
 // --- hooks: a companion's own handling, called by the channels service ---------------------------------------------
 // Opt-in, per concern. Each call has HOOK_TIMEOUT_MS; a hook that is missing, slow, throws, answers another version or
@@ -268,7 +477,21 @@ export const channels = {
     method: 'POST',
     path: '/api/channels/query',
     input: z.strictObject({ channel: ChannelId, query: Query }),
-    output: z.strictObject({ result: z.unknown() }),
+    output: z.strictObject({ result: z.unknown(), lookups: z.array(Lookup) }),
+  }),
+  // a companion's key: its policy for a channel it is attached to
+  policy: call({
+    method: 'POST',
+    path: '/api/channels/policy',
+    input: z.strictObject({ channel: ChannelId, policy: Policy }),
+    output: Done,
+  }),
+  // the control key's: start linking a WhatsApp channel to the person's phone (a QR code, or a code for `phone`)
+  link: call({
+    method: 'POST',
+    path: '/api/channels/link',
+    input: z.strictObject({ channel: ChannelId, phone: z.string().max(32) }),
+    output: Done,
   }),
   // the control key's: the person's channels and attachments as the cluster now has them, applied live
   apply: call({

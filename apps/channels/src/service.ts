@@ -1,12 +1,11 @@
 // The person's channels, run: an actor per channel, applied live from what the cluster says (a new channel starts, a
 // removed one stops, an attach or detach changes routing at once without reconnecting). Attachments that would collide
 // on a shared channel (one trigger word for two companions, two defaults) are refused before anything changes.
-import type { Channel, ChannelStatus } from '@agentlab/contracts/channels';
+import { collision, type Channel, type ChannelStatus } from '@agentlab/contracts/channels';
 import type { Logger } from '@agentlab/log';
 import type { Worker } from 'bullmq';
 import { ChannelActor, type ActorDeps } from './actor.ts';
 import { Refused } from './errors.ts';
-import { collision } from './routing.ts';
 
 // Why this set of channels can't be applied, or ''.
 export function invalid(list: readonly Channel[]): string {
@@ -23,6 +22,8 @@ export function invalid(list: readonly Channel[]): string {
 export interface ServiceDeps extends ActorDeps {
   // a channel's send worker, started with its actor (none in tests that drive sends directly)
   worker?: (actor: ChannelActor) => Worker;
+  // rows a channel takes over from the companion that ran its app before, read before its transport first starts
+  carry?: (channel: Channel) => void;
 }
 
 export class ChannelsService {
@@ -50,9 +51,12 @@ export class ChannelsService {
       const had = this.actors.get(c.id);
       if (had && had.channel.app !== c.app) throw new Refused(`${c.id} is a ${had.channel.app} channel, not ${c.app}`);
       if (had) {
+        const attachedBefore = JSON.stringify(had.channel.attach);
         had.channel = c; // routing, policy and identity read it at each event
+        if (JSON.stringify(c.attach) !== attachedBefore) void had.tellDirectory(true); // a new companion learns it
         continue;
       }
+      this.deps.carry?.(c);
       const actor = new ChannelActor(c, { ...this.deps, log: this.log });
       this.actors.set(c.id, actor);
       if (this.deps.worker) this.workers.set(c.id, this.deps.worker(actor));

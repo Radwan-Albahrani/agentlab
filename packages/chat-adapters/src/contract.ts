@@ -227,6 +227,41 @@ export interface ChannelPolicy {
   triggers(): string[]; // the words that call it on a shared channel, one per attachment ([] : its own alone)
 }
 
+// Where the host that runs a transport put the app's other end: a sidecar's address (WhatsApp's GOWA) and who serves
+// the webhook it posts to ('own': the transport listens itself; 'host': the host routes it to webhook()).
+export interface Connection {
+  base?: string;
+  webhook?: 'own' | 'host';
+}
+
+// A transport whose app posts its events to a webhook (WhatsApp's GOWA): what the host hands it when it serves it.
+export interface WebhookTransport extends Transport {
+  webhook(req: Request): Promise<Response>;
+}
+
+// A transport whose app has a raw API a companion's app-only features call (Slack's Web API), as the bot or as the
+// owner (a read-only token of theirs).
+export interface ApiTransport extends Transport {
+  api(method: string, args: Json, owner: boolean): Promise<Json>;
+}
+
+// A transport the person links to their own account (WhatsApp): a QR code, or a code for their phone number.
+export interface LinkingTransport extends Transport {
+  linkDevice(phone?: string): Promise<void>;
+}
+
+export function hasWebhook(t: Transport): t is WebhookTransport {
+  return typeof (t as Partial<WebhookTransport>).webhook === 'function';
+}
+
+export function hasApi(t: Transport): t is ApiTransport {
+  return typeof (t as Partial<ApiTransport>).api === 'function';
+}
+
+export function canLink(t: Transport): t is LinkingTransport {
+  return typeof (t as Partial<LinkingTransport>).linkDevice === 'function';
+}
+
 // Who a transport is and what it may use.
 export interface ChannelContext {
   app: ChatApp;
@@ -238,6 +273,7 @@ export interface ChannelContext {
   agentFiles: string; // the same folder as the agent sees it
   store: ChannelStore;
   policy: ChannelPolicy;
+  connection?: Connection; // none: the app's defaults (the companion's own stack)
 }
 
 // One chat app: what @agentlab/cluster's registry names, made runnable.

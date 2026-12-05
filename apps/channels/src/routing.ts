@@ -1,25 +1,22 @@
-// Which companion gets an inbound message (design section 2, "Attachments and routing"): the thread's owner first,
-// then the attachment whose trigger word or name the message starts with, then the channel's default for a message
-// that addresses the channel itself (a DM, the self chat, a bare mention), else nobody. One message reaches at most one
-// companion. Hooks may decide whether a message triggers a companion (isTriggered), who takes it (route) and whether
-// its sender may give that companion work (canGiveWork); the defaults hold when they don't answer.
-import type { Attachment, Channel, InMessage } from '@agentlab/contracts/channels';
+// Which companion gets an inbound message (design section 2, "Attachments and routing"). A channel's only companion
+// hears everything its transport hears, as it did in its own stack: who may give it work, and what it answers, are its
+// own handling. On a shared channel: the thread's owner first, then the attachment whose trigger word or name the
+// message starts with, then the channel's default for a message that addresses the channel itself (a DM, the self
+// chat, a bare mention), else nobody; and the routed companion's sender must have access there. One message reaches at
+// most one companion. Hooks may decide whether a message triggers a companion (isTriggered), who takes it (route) and
+// whether its sender may give that companion work (canGiveWork); the defaults hold when they don't answer.
+import { triggersOf, type Attachment, type Channel, type InMessage } from '@agentlab/contracts/channels';
 import type { z } from 'zod';
 import type { Hooks } from './hooks.ts';
 
 export type Incoming = z.infer<typeof InMessage>;
 
-export type Why = 'thread' | 'trigger' | 'default';
+export type Why = 'only' | 'thread' | 'trigger' | 'default';
 
 export interface Routed {
   companion: string;
   why: Why;
   message: Incoming; // as the companion gets it: a trigger word that addressed it is cut off the text
-}
-
-// An attachment's trigger words: its own, or `/<companion>`.
-export function triggersOf(a: Attachment): string[] {
-  return a.triggers.length ? a.triggers : [`/${a.companion}`];
 }
 
 function startsWith(text: string, word: string): string | null {
@@ -39,26 +36,6 @@ export function addressed(a: Attachment, text: string): string | null {
   return null;
 }
 
-// Why these attachments can't share one channel, or '': two triggers (or names) one message could match both of, a
-// companion attached twice, or two defaults. Checked when attachments are applied, so routing never has to choose.
-export function collision(attach: readonly Attachment[]): string {
-  const words = new Map<string, string>();
-  const companions = new Set<string>();
-  let defaults = 0;
-  for (const a of attach) {
-    if (companions.has(a.companion)) return `${a.companion} is attached twice`;
-    companions.add(a.companion);
-    if (a.default) defaults++;
-    for (const w of [...triggersOf(a), `@${a.name}`]) {
-      const key = w.toLowerCase();
-      const other = words.get(key);
-      if (other && other !== a.companion) return `${w} would address both ${other} and ${a.companion}`;
-      words.set(key, a.companion);
-    }
-  }
-  return defaults > 1 ? 'a channel has at most one default companion' : '';
-}
-
 export interface RouteInput {
   channel: Channel;
   message: Incoming;
@@ -66,7 +43,8 @@ export interface RouteInput {
   threadOwner: (thread: string) => string | null; // affinity, as channels.db has it
 }
 
-// May `user` give `a` work here: the owner and its access list, unless its canGiveWork hook says otherwise.
+// May `user` give `a` work here: its canGiveWork hook's answer; else on a shared channel the owner and its access
+// list, and on a channel of its own anyone (it refuses who it refuses itself, as it always did).
 async function mayGiveWork(hooks: Hooks, input: RouteInput, a: Attachment): Promise<boolean> {
   const user = input.message.user ?? '';
   const asked = await hooks.ask(a.hooks, {
@@ -76,20 +54,25 @@ async function mayGiveWork(hooks: Hooks, input: RouteInput, a: Attachment): Prom
     conversation: input.message.channel,
   });
   if (asked) return asked.allow;
+  if (input.channel.attach.length === 1) return true;
   return Boolean(user) && (user === input.owner || a.access.includes(user));
 }
 
 async function triggered(hooks: Hooks, input: RouteInput, a: Attachment): Promise<Incoming | null> {
-  // the raw text first: an app may already have cut a trigger word it knows off `text` (WhatsApp)
-  const rest = addressed(a, input.message.raw_text) ?? addressed(a, input.message.text);
-  const asked = await hooks.ask(a.hooks, { hook: 'isTriggered', channel: input.channel.id, message: input.message });
-  if (asked) return asked.triggered ? { ...input.message, text: rest ?? input.message.text } : null;
-  return rest === null ? null : { ...input.message, text: rest };
+  const { message } = input;
+  // an app may already have cut a trigger word it knows off `text` (WhatsApp): the raw text still starts with it
+  const rest = addressed(a, message.text);
+  const word = rest !== null || addressed(a, message.raw_text) !== null;
+  const asked = await hooks.ask(a.hooks, { hook: 'isTriggered', channel: input.channel.id, message });
+  if (asked ? !asked.triggered : !word) return null;
+  return { ...message, text: rest ?? message.text };
 }
 
 // The default answer, before any route hook.
 async function byDefault(hooks: Hooks, input: RouteInput): Promise<Routed | null> {
   const { channel, message } = input;
+  const [only, ...more] = channel.attach;
+  if (only && !more.length) return { companion: only.companion, why: 'only', message };
   const thread = message.thread ?? message.ts;
   const owner = input.threadOwner(thread);
   const own = channel.attach.find((a) => a.companion === owner);

@@ -30,6 +30,7 @@ const SLACK_ONLY = new Set([
   'chat/slack.ts',
   'chat/slack-mirror.ts',
   'chat/slack-ref.ts',
+  'chat/remote-slack.ts',
   'requests.ts',
   'errands.ts',
   'chat/adapters.ts',
@@ -143,7 +144,7 @@ test('Slack implements everything chat calls', () => {
   const t = s();
   expect([t.APP, t.HISTORY, t.ACTS_AS_OWNER, t.KNOWS_DELETIONS]).toEqual(['Slack', true, true, true]);
   expect([t.PUBLIC_BOT, t.TOPICS]).toEqual([false, false]);
-  expect(chat.APP_IDS).toEqual(['slack']);
+  expect(chat.KEYS).toEqual(['slack']);
   expect(config.APP_IDS).toEqual(['slack']);
   expect(chat.APP()).toBe('Slack');
   expect(chat.slackTransport()).toBe(s());
@@ -158,7 +159,7 @@ test.each([
   for (const name of called)
     expect(`${name}: ${typeof (other.prototype as unknown as Json)[name]}`).toBe(`${name}: function`);
   expect(s().GONE.length).toBeGreaterThan(0); // each app's own "gone" error texts
-  expect(chat.APP_IDS).toEqual(['slack']); // the other transports are imported here, not run
+  expect(chat.KEYS).toEqual(['slack']); // the other transports are imported here, not run
 });
 
 // --- what comes in ------------------------------------------------------------------------------------------------

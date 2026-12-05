@@ -33,7 +33,7 @@ import { channelContext } from '../../src/chat/context.ts';
 
 export { COMPANION_DIR, ROOT, ROUTE, setSettings, t3Quiet } from '../harness.ts';
 
-if (chat.APP_IDS.join(',') !== 'discord' || chat.actsAsOwnerAnywhere())
+if (chat.KEYS.join(',') !== 'discord' || chat.actsAsOwnerAnywhere())
   throw new Error('the Discord suite needs COMPANION_APPS=discord');
 
 export const OWNER = `discord:${OWNER_ID}`; // as the core knows the owner

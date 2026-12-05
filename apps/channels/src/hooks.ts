@@ -31,13 +31,16 @@ interface Known {
 export class HttpHooks implements Hooks {
   private readonly known = new Map<string, Known>();
   private readonly log: Logger;
-  private readonly headers: Record<string, string>;
+  private readonly headers: (base: string) => Record<string, string>; // how the service shows who it is to that companion
   private readonly timeoutMs: number;
   private readonly fetcher: typeof fetch;
 
-  constructor(log: Logger, opts: { headers?: Record<string, string>; timeoutMs?: number; fetch?: typeof fetch } = {}) {
+  constructor(
+    log: Logger,
+    opts: { headers?: (base: string) => Record<string, string>; timeoutMs?: number; fetch?: typeof fetch } = {},
+  ) {
     this.log = log;
-    this.headers = opts.headers ?? {};
+    this.headers = opts.headers ?? (() => ({}));
     this.timeoutMs = opts.timeoutMs ?? HOOK_TIMEOUT_MS;
     this.fetcher = opts.fetch ?? fetch;
   }
@@ -75,7 +78,7 @@ export class HttpHooks implements Hooks {
     timeoutMs: number;
     fetch: typeof fetch;
   } {
-    return { base, headers: this.headers, timeoutMs: this.timeoutMs, fetch: this.fetcher };
+    return { base, headers: this.headers(base), timeoutMs: this.timeoutMs, fetch: this.fetcher };
   }
 }
 

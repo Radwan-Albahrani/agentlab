@@ -58,10 +58,12 @@ function reconnected(client: SocketSender, waitMs: number): Promise<void> {
 // The Socket Mode session of one Slack app install (bot-token.txt, app-token.txt): events in, the bot's Web API client
 // as app.client, Bolt's event and action routing for the transport.
 export function slackApp(secret: Secret, log: Logger): App {
+  const clientOptions = apiOptions(secret);
   const receiver = new SocketModeReceiver({
     appToken: secret.optional('app-token.txt') || 'xapp-missing',
     logLevel: LogLevel.WARN,
     clientPingTimeout: PING_TIMEOUT,
+    installerOptions: { clientOptions },
   });
   resendWhenReady(receiver.client as unknown as SocketSender, RESEND_FOR, log);
   return new App({
@@ -69,11 +71,24 @@ export function slackApp(secret: Secret, log: Logger): App {
     receiver,
     logLevel: LogLevel.WARN,
     tokenVerificationEnabled: false,
+    clientOptions,
   });
+}
+
+// The install's Web API base, when it isn't slack.com's (api-url.txt: GovSlack's https://slack-gov.com/api/).
+export function apiUrl(secret: Secret): string {
+  return secret.optional(API_URL_FILE).trim();
+}
+
+export const API_URL_FILE = 'api-url.txt';
+
+function apiOptions(secret: Secret): { slackApiUrl?: string } {
+  const url = apiUrl(secret);
+  return url ? { slackApiUrl: url } : {};
 }
 
 // The owner's own Web API client (user-token.txt), or null without one.
 export function ownerClient(secret: Secret): WebClient | null {
   const token = secret.optional('user-token.txt');
-  return token ? new WebClient(token) : null;
+  return token ? new WebClient(token, apiOptions(secret)) : null;
 }

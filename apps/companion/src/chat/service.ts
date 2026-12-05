@@ -1,0 +1,142 @@
+// The companion's channels on the person's channels service (config.REMOTE): a RemoteTransport per attached channel,
+// keyed as config.keyFor says, the one inbound worker that hands each channel its events in order, and the companion's
+// policy (who may give it work, dry run, its features per channel) told to each channel whenever it changes.
+import { inboundQueue, INBOUND_JOB, Inbound, type Policy } from '@agentlab/contracts/channels';
+import { connection, defineJob, handle, stopWorkers, workerOf } from '@agentlab/queue';
+import type { Worker } from 'bullmq';
+import { normalise, type Field } from '@agentlab/companion-store';
+import type { ChatApp } from '@agentlab/cluster';
+import type { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
+import * as config from '../config.ts';
+import { channelContext } from './context.ts';
+import * as chat from './index.ts';
+import { Outbox, Service, ServiceLink, SyncLookups } from './link.ts';
+import { RemoteTransport, SEPARATOR, type ChannelLink } from '@agentlab/chat-adapters/remote';
+import { remoteSlack } from './remote-slack.ts';
+import { useSlack } from './slack-ref.ts';
+
+const env = process.env;
+export const QUEUE = env['COMPANION_CHANNELS_QUEUE'] || '/channels-queue/valkey.sock'; // the person's channels Valkey
+
+const remotes = new Map<string, { key: string; t: RemoteTransport; link: ChannelLink }>(); // by channel id
+let outbox: Outbox | null = null;
+let lookups: SyncLookups | null = null;
+let inbound: Worker | null = null;
+const told = new Map<string, string>(); // the policy last told each channel
+
+export function inboundJob(companion: string): ReturnType<typeof defineJob<typeof Inbound>> {
+  return defineJob({
+    queue: inboundQueue(companion),
+    name: INBOUND_JOB,
+    schema: Inbound,
+    title: (d) => `${d.kind} on ${d.channel}`,
+  });
+}
+
+// The service's own link for a channel: its HTTP API, the outbound queue, the lookup thread.
+function serviceLink(channel: string): ChannelLink {
+  const service = new Service(config.CHANNELS_URL, config.CHANNELS_KEY);
+  outbox ??= new Outbox(connection(QUEUE));
+  lookups ??= new SyncLookups(service);
+  return new ServiceLink({ companion: config.ID, channel, service, outbox, lookups, log: config.log });
+}
+
+// A RemoteTransport per attached channel, plugged into chat (main.ts, before anything speaks through them; tests with
+// links of their own).
+export function plug(linkFor: (channel: string) => ChannelLink = serviceLink): void {
+  for (const c of config.CHANNELS) {
+    const key = config.keyFor(c);
+    const link = linkFor(c.channel);
+    const t = new RemoteTransport({
+      channel: c.channel,
+      app: c.app as ChatApp,
+      legacy: c.legacy,
+      link,
+      spool: config.SPOOL,
+      files: config.FILES,
+      agentFiles: config.AGENT_FILES,
+      log: config.log,
+      onDirectory: (it) => {
+        config.learnOwner(key, it.owner());
+      },
+    });
+    remotes.set(c.channel, { key, t, link });
+    chat.use(key, t);
+  }
+}
+
+// After connecting: the Slack-only features get the companion's first Slack channel (a Slack transport whose calls go
+// through it), and each channel learns the companion's policy.
+export async function connected(): Promise<void> {
+  const slack = chat.slackTransport();
+  const remote = [...remotes.values()].find((r) => r.t === slack);
+  if (remote) {
+    const ctx = channelContext('slack', remote.key);
+    const prefix = remote.t.legacy ? null : `${remote.t.id}${SEPARATOR}`;
+    const it: SlackTransport = remoteSlack(
+      ctx,
+      { prefix, link: remote.link, spool: config.SPOOL },
+      remote.t.ACTS_AS_OWNER,
+    );
+    useSlack(it);
+  }
+  await tellPolicies();
+}
+
+// What the companion decides for one channel: the people (of that channel) who may give it work, dry run, and its
+// feature settings there, each normalised with its field.
+export function policyFor(key: string, t: RemoteTransport): Policy {
+  const access = config
+    .accessList()
+    .filter((id) => chat.keyOf(id) === key)
+    .map((id) => t.down(id));
+  const features = Object.fromEntries(
+    Object.values<Field>(config.FEATURES).map((f) => [f.key, normalise(f, config.feature(key, f.key))[0]]),
+  );
+  return { access, dryRun: config.dryRun(), features };
+}
+
+// Tell each channel the companion's policy when it changed (start, and every publish beat).
+export async function tellPolicies(): Promise<void> {
+  for (const { key, t } of remotes.values()) {
+    const policy = policyFor(key, t);
+    const text = JSON.stringify(policy);
+    if (told.get(t.id) === text) continue;
+    try {
+      await t.pushPolicy(policy);
+      told.set(t.id, text);
+    } catch (error) {
+      config.log.info(`${t.id}: policy not told yet:`, String(error));
+    }
+  }
+}
+
+// One event of a channel, in order: the owner's grant in the chat goes to the companion's settings, the rest to its
+// transport.
+export async function heard(ev: Inbound): Promise<void> {
+  const r = remotes.get(ev.channel);
+  if (!r) return; // detached since: agentctl restarts the companion with its channels
+  if (ev.kind === 'grant') {
+    config.giveAccess(r.t.up(ev.user), ev.on);
+    told.delete(r.t.id);
+    return;
+  }
+  await r.t.deliver(ev);
+}
+
+// Hear the channels: from here on their events reach the handlers wired up (main.ts, just before serving).
+export function listen(): void {
+  inbound ??= workerOf(
+    inboundQueue(config.ID),
+    [handle(inboundJob(config.ID), async (ev) => heard(ev))],
+    connection(QUEUE),
+    { concurrency: 1 },
+  );
+}
+
+export async function close(): Promise<void> {
+  if (inbound) await stopWorkers([inbound]);
+  inbound = null;
+  await outbox?.close();
+  lookups?.close();
+}

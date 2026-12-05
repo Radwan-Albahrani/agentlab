@@ -11,6 +11,7 @@ import {
 } from '@agentlab/companion-store';
 import { ADAPTERS, adapter, isChatApp, qualify } from '@agentlab/cluster';
 import { logger } from '@agentlab/log';
+import { z } from 'zod';
 
 const env = process.env;
 
@@ -36,6 +37,31 @@ const listed = (env['COMPANION_APPS'] || 'slack')
 export const APP_IDS: readonly string[] = listed.length ? listed : ['slack'];
 // Its other chat apps, still missing required secrets (the launcher leaves them out of COMPANION_APPS).
 export const NEEDS_SETUP: string[] = (env['COMPANION_NEEDS_SETUP'] ?? '').split(',').filter(Boolean);
+
+// The person's channels service, when the companion talks to its chat apps through it (it then runs none itself), and
+// the channels it is attached to there, its default channel first (agentctl renders both).
+export const CHANNELS_URL = env['COMPANION_CHANNELS_URL'] ?? '';
+export const REMOTE = CHANNELS_URL !== '';
+export const CHANNELS_KEY = env['COMPANION_CHANNELS_KEY'] || '/channels/key';
+export const SPOOL = env['COMPANION_SPOOL'] || '/spool'; // its folder in the service's spool
+const Attached = z.array(z.strictObject({ channel: z.string(), app: z.string(), legacy: z.boolean() }));
+export type Attached = z.infer<typeof Attached>[number];
+export const CHANNELS: readonly Attached[] = REMOTE
+  ? Attached.parse(JSON.parse(env['COMPANION_CHANNELS'] || '[]'))
+  : [];
+
+// A channel's key, by which the companion keeps everything about it (owners, features, notices, ids' routing): its app
+// for the companion's own channel of that app from before (so all it stored keeps its key), else the channel's id.
+export function keyFor(c: Attached): string {
+  return c.legacy ? c.app : c.channel;
+}
+
+// What the companion talks in: its channels' keys, or (running its apps itself) its apps.
+export const KEYS: readonly string[] = REMOTE ? CHANNELS.map(keyFor) : APP_IDS;
+
+export function appOfKey(key: string): string {
+  return CHANNELS.find((c) => keyFor(c) === key)?.app ?? key;
+}
 // Each app's secrets, by file. WhatsApp has no owner file: the account linked to it is the owner's own (learnOwner).
 export const OWNER_FILES: Readonly<Record<string, string>> = Object.fromEntries(
   ADAPTERS.filter((a) => a.secrets.owner).map((a) => [a.id, a.secrets.owner]),
@@ -44,16 +70,17 @@ export const TOKEN_FILES: Readonly<Record<string, string>> = Object.fromEntries(
   ADAPTERS.map((a) => [a.id, a.secrets.token]),
 );
 // The owner's user id in each app it runs, as its transport hands ids out (qualified for a qualified app): the only
-// person it works for, whichever app they write from.
+// person it works for, whichever app they write from. Keyed like KEYS; through the channels service each channel says
+// its owner (learnOwner).
 export const OWNERS = new Map<string, string>();
-for (const app of APP_IDS) {
+for (const app of REMOTE ? [] : APP_IDS) {
   const file = OWNER_FILES[app];
   if (file) OWNERS.set(app, qualify(app, secret(file)));
 }
 
 // The owner in its first app; '' for WhatsApp until they link it.
 export function owner(): string {
-  return OWNERS.get(APP_IDS[0] ?? '') ?? '';
+  return OWNERS.get(KEYS[0] ?? '') ?? '';
 }
 
 // The owner, whichever app they write from (each app's ids are its own, so they never collide).
@@ -95,7 +122,7 @@ export { DM_LINES, RECENT, RECENT_DM } from '@agentlab/chat-adapters'; // a new 
 export const HISTORY_DAYS = 3;
 
 // Team and dry-run modes, and errands, read the owner's own conversations: only Slack's user token can.
-export const OWNER_MODES = APP_IDS.some((app) => isChatApp(app) && adapter(app).workspace);
+export const OWNER_MODES = KEYS.map(appOfKey).some((app) => isChatApp(app) && adapter(app).workspace);
 export const ALL_MODES: Choice[] = [
   {
     value: 'tag',

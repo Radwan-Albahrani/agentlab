@@ -1,0 +1,195 @@
+// How the companion reaches the person's channels service (remote.ts ChannelLink): reads over its HTTP API with the
+// companion's key, sends as jobs on each channel's outbound queue whose result it waits for, and the lookups a
+// RemoteTransport must answer at once through a worker thread it waits on.
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import {
+  channels as api,
+  jobKey,
+  OUTBOUND_JOB,
+  OUTBOUND_TRIES,
+  Outbound,
+  outboundQueue,
+  Sent,
+  type Lookup,
+  type LookupCall,
+  type Policy,
+  type Query,
+  type Send,
+} from '@agentlab/contracts/channels';
+import { invoke } from '@agentlab/contracts';
+import type { Logger } from '@agentlab/log';
+import { add, defineJob, eventsOf, queueOf, type JobDef } from '@agentlab/queue';
+import type { ConnectionOptions, Job, Queue, QueueEvents } from 'bullmq';
+import type { ChannelLink } from '@agentlab/chat-adapters/remote';
+
+export const SEND_WAIT_MS = 30_000; // a send the channel hasn't taken by then is "not sent", as a dropped connection's
+const LOOKUP_WAIT_MS = 2_500;
+const LOOKUP_BYTES = 1 << 20;
+
+export interface LookupAsk {
+  sab: SharedArrayBuffer;
+  url: string;
+  key: string;
+  body: string;
+}
+
+export function outboundJob(channel: string): JobDef<typeof Outbound> {
+  return defineJob({
+    queue: outboundQueue(channel),
+    name: OUTBOUND_JOB,
+    schema: Outbound,
+    title: (d) => `${d.send.op} by ${d.companion}`,
+    options: { ...OUTBOUND_TRIES, backoff: { ...OUTBOUND_TRIES.backoff } },
+  });
+}
+
+// The service's address and the companion's key (read on each call: agentctl may replace the file).
+export class Service {
+  readonly base: string;
+  private readonly keyFile: string;
+
+  constructor(base: string, keyFile: string) {
+    this.base = base.replace(/\/$/, '');
+    this.keyFile = keyFile;
+  }
+
+  key(): string {
+    return readFileSync(this.keyFile, 'utf8').trim();
+  }
+
+  headers(): Record<string, string> {
+    return { authorization: `Bearer ${this.key()}` };
+  }
+}
+
+// The lookups a sync call needs now: asked on a worker thread while this one waits (a few ms; nothing past 2.5 s).
+export class SyncLookups {
+  private worker: Worker | null = null;
+  private readonly service: Service;
+
+  constructor(service: Service) {
+    this.service = service;
+  }
+
+  ask(channel: string, calls: LookupCall[]): Lookup[] {
+    this.worker ??= new Worker(new URL('./lookup-worker.ts', import.meta.url).href);
+    this.worker.unref();
+    const sab = new SharedArrayBuffer(8 + LOOKUP_BYTES);
+    const flag = new Int32Array(sab, 0, 2);
+    const body = JSON.stringify({ channel, query: { op: 'lookup', calls } });
+    const ask: LookupAsk = { sab, url: this.service.base + api.query.path, key: this.service.key(), body };
+    this.worker.postMessage(ask);
+    if (Atomics.wait(flag, 0, 0, LOOKUP_WAIT_MS) === 'timed-out' || !flag[1]) return [];
+    try {
+      const got = api.query.output.parse(JSON.parse(new TextDecoder().decode(new Uint8Array(sab, 8, flag[1]).slice())));
+      return got.lookups;
+    } catch {
+      return [];
+    }
+  }
+
+  close(): void {
+    this.worker?.terminate();
+    this.worker = null;
+  }
+}
+
+// Each channel's outbound queue and the events that say a send is done.
+export class Outbox {
+  private readonly conn: ConnectionOptions;
+  private readonly queues = new Map<string, { q: Queue; events: QueueEvents; def: JobDef<typeof Outbound> }>();
+
+  constructor(conn: ConnectionOptions) {
+    this.conn = conn;
+  }
+
+  private of(channel: string): { q: Queue; events: QueueEvents; def: JobDef<typeof Outbound> } {
+    let it = this.queues.get(channel);
+    if (!it) {
+      const def = outboundJob(channel);
+      it = {
+        q: queueOf(def.queue, this.conn),
+        events: eventsOf(def.queue, this.conn),
+        def,
+      };
+      this.queues.set(channel, it);
+    }
+    return it;
+  }
+
+  async add(channel: string, data: Outbound): Promise<Job | null> {
+    const { q, def } = this.of(channel);
+    return add(q, def, data, { jobId: jobKey(data.companion, randomUUID()) });
+  }
+
+  // The send's result; a send still waiting for the channel after SEND_WAIT_MS is taken back and refused.
+  async result(channel: string, job: Job): Promise<Sent> {
+    const { events } = this.of(channel);
+    for (let round = 0; ; round++) {
+      try {
+        return Sent.parse(await job.waitUntilFinished(events, SEND_WAIT_MS));
+      } catch (error) {
+        const state = await job.getState();
+        if (state === 'failed')
+          return { ts: null, thread: null, refused: `not sent: ${job.failedReason || String(error)}` };
+        if (state === 'waiting' || state === 'delayed' || state === 'prioritized' || round > 0) {
+          await job.remove().catch(() => undefined);
+          return { ts: null, thread: null, refused: 'not sent: the channel is not live' };
+        }
+      }
+    }
+  }
+
+  async close(): Promise<void> {
+    for (const { q, events } of this.queues.values()) {
+      await events.close();
+      await q.close();
+    }
+    this.queues.clear();
+  }
+}
+
+// One channel, for one companion.
+export class ServiceLink implements ChannelLink {
+  private readonly o: {
+    companion: string;
+    channel: string;
+    service: Service;
+    outbox: Outbox;
+    lookups: SyncLookups;
+    log: Logger;
+  };
+
+  constructor(o: ServiceLink['o']) {
+    this.o = o;
+  }
+
+  private opts(): { base: string; headers: Record<string, string>; timeoutMs: number } {
+    return { base: this.o.service.base, headers: this.o.service.headers(), timeoutMs: 60_000 };
+  }
+
+  async query(q: Query): Promise<{ result: unknown; lookups: Lookup[] }> {
+    return invoke(api.query, { channel: this.o.channel, query: q }, this.opts());
+  }
+
+  async send(send: Send): Promise<Sent> {
+    const job = await this.o.outbox.add(this.o.channel, { companion: this.o.companion, send });
+    if (!job) return { ts: null, thread: null, refused: 'not sent: cancelled' };
+    return this.o.outbox.result(this.o.channel, job);
+  }
+
+  sendLater(send: Send): void {
+    this.o.outbox.add(this.o.channel, { companion: this.o.companion, send }).catch((error: unknown) => {
+      this.o.log.warn(`${this.o.channel}: ${send.op} not queued:`, String(error));
+    });
+  }
+
+  lookupNow(calls: LookupCall[]): Lookup[] {
+    return this.o.lookups.ask(this.o.channel, calls);
+  }
+
+  async policy(policy: Policy): Promise<void> {
+    await invoke(api.policy, { channel: this.o.channel, policy }, this.opts());
+  }
+}

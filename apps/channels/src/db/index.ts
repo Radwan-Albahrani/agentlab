@@ -9,6 +9,7 @@ import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import type { MigrationsJournal } from 'drizzle-orm/migrator';
 import { primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { Policy } from '@agentlab/contracts/channels';
 
 export const channels = sqliteTable('channels', {
   id: text('id').primaryKey(),
@@ -58,15 +59,18 @@ export const owners = sqliteTable('owners', {
   owner: text('owner').notNull(),
 });
 
-// Access the owner gave in the chat itself (WhatsApp's /allow), on top of the attachment's applied access list.
-export const grants = sqliteTable(
-  'grants',
+// What each attached companion decided about the channel (contracts/channels Policy): pushed by the companion whenever
+// its settings change; access the owner gives in the chat (WhatsApp's /allow) lands here at once, and in the
+// companion's own settings through a `grant` event.
+export const policies = sqliteTable(
+  'policies',
   {
     channel: text('channel').notNull(),
     companion: text('companion').notNull(),
-    user: text('user').notNull(),
+    policy: text('policy', { mode: 'json' }).notNull(),
+    at: real('at').notNull(),
   },
-  (t) => [primaryKey({ columns: [t.channel, t.companion, t.user] })],
+  (t) => [primaryKey({ columns: [t.channel, t.companion] })],
 );
 
 // A WhatsApp channel's QR code or pairing code while the person links it (the hub shows it).
@@ -90,8 +94,8 @@ CREATE TABLE IF NOT EXISTS store (channel TEXT NOT NULL, key TEXT NOT NULL, valu
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS owners (channel TEXT PRIMARY KEY, owner TEXT NOT NULL);
 --> statement-breakpoint
-CREATE TABLE IF NOT EXISTS grants (channel TEXT NOT NULL, companion TEXT NOT NULL, user TEXT NOT NULL,
-  PRIMARY KEY (channel, companion, user));
+CREATE TABLE IF NOT EXISTS policies (channel TEXT NOT NULL, companion TEXT NOT NULL, policy JSON NOT NULL,
+  at FLOAT NOT NULL, PRIMARY KEY (channel, companion));
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS links (channel TEXT PRIMARY KEY, link JSON NOT NULL, at FLOAT NOT NULL);
 `;
@@ -114,6 +118,16 @@ export function openDb(path: string): Db {
 
 export function now(): number {
   return Date.now() / 1000;
+}
+
+// A channel's transport rows carried over from the companion that ran its app before (agentctl's cutover writes
+// <data>/carry/<channel>.json): they replace the channel's whole store, since the companion ran the app last (rows
+// left by a cutover that was rolled back are older than the companion's).
+export function carryIn(db: Db, channel: string, rows: Record<string, unknown>): void {
+  db.transaction((tx) => {
+    tx.delete(store).where(eq(store.channel, channel)).run();
+    for (const [key, value] of Object.entries(rows)) tx.insert(store).values({ channel, key, value }).run();
+  });
 }
 
 export function threadOwner(db: Db, channel: string, conversation: string, thread: string): string | null {
@@ -151,4 +165,22 @@ export function contactedSince(db: Db, channel: string, conversation: string, si
       .where(and(eq(contacts.channel, channel), eq(contacts.conversation, conversation), gte(contacts.at, since)))
       .get(),
   );
+}
+
+// A companion's pushed policy for a channel, or null when it never pushed one.
+export function policyOf(db: Db, channel: string, companion: string): Policy | null {
+  const row = db
+    .select({ policy: policies.policy })
+    .from(policies)
+    .where(and(eq(policies.channel, channel), eq(policies.companion, companion)))
+    .get();
+  const parsed = Policy.safeParse(row?.policy);
+  return parsed.success ? parsed.data : null;
+}
+
+export function setPolicy(db: Db, channel: string, companion: string, policy: Policy): void {
+  db.insert(policies)
+    .values({ channel, companion, policy, at: now() })
+    .onConflictDoUpdate({ target: [policies.channel, policies.companion], set: { policy, at: now() } })
+    .run();
 }

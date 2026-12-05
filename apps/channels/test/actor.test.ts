@@ -58,7 +58,7 @@ function world(open: Opener, hooks: Hooks = NO_HOOKS): World {
   const dir = mkdtempSync(join(tmpdir(), 'channels-'));
   const db = openDb('');
   const sink = new MemorySink();
-  const paths = { secrets: join(dir, 'secrets'), files: join(dir, 'files'), spool: join(dir, 'spool') };
+  const paths = { secrets: join(dir, 'secrets'), spool: join(dir, 'spool') };
   return { db, sink, dir, deps: { db, log, sink, hooks, open, paths, watchMs: 60_000 } };
 }
 
@@ -113,11 +113,14 @@ function scripted(): [Opener, Script] {
       close: () => Promise.resolve(),
       connected: () => s.up,
       paired: () => s.paired,
+      pairingDetail: () => (s.paired ? '' : 'not linked'),
+      connectionError: () => (s.up ? '' : 'reconnecting'),
       onMessage: (fn: (m: Message) => Promise<void>) => {
         s.heard = fn;
       },
       onAction: () => undefined,
       onChange: () => undefined,
+      watchLines: () => undefined,
       SIGNS: false,
       dmOwner: () => 'D_OWNER',
       lastError: () => '',
@@ -516,7 +519,8 @@ describe('the service and its API: attach and detach live', () => {
     expect(svc.get('home-slack')).toBe(actor);
     expect(await actor.heard(slackMessage('/sage look', { channel: 'C_TEAM', ts: '1.1' }))).toBe('sage');
     expect((await apply([SLACK])).statusCode).toBe(200);
-    expect(await actor.heard(slackMessage('/sage look', { channel: 'C_TEAM', ts: '1.2' }))).toBeNull();
+    // Sage never gets it again; the channel's only companion hears everything once more
+    expect(await actor.heard(slackMessage('/sage look', { channel: 'C_TEAM', ts: '1.2' }))).toBe('leafy');
     const list = await app.inject({
       method: 'GET',
       url: '/api/channels',

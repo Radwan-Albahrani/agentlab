@@ -48,11 +48,24 @@ test('WhatsApp: reacting or editing in a chat that never wrote is refused too', 
   expect(new Floor().check(input('whatsapp', react), NOW)).not.toBe('');
 });
 
-test('at most PER_MINUTE sends a minute per channel, then room again a minute later', () => {
+test('at most PER_MINUTE new messages a minute per channel, then room again a minute later', () => {
   const floor = new Floor();
   for (let i = 0; i < PER_MINUTE; i++) expect(floor.check(input('slack', post('D_OWNER')), NOW)).toBe('');
   expect(floor.check(input('slack', post('D_OWNER')), NOW)).toContain('a minute');
   expect(floor.check(input('slack', post('D_OWNER')), NOW + 61)).toBe('');
+});
+
+test("edits and reactions don't count towards it (a thinking line is edited every few seconds)", () => {
+  const floor = new Floor();
+  const edit: Send = { op: 'update', conversation: 'D_OWNER', ts: '1.0', text: 'thinking' };
+  for (let i = 0; i < PER_MINUTE * 3; i++) expect(floor.check(input('slack', edit), NOW)).toBe('');
+  for (let i = 0; i < PER_MINUTE; i++) expect(floor.check(input('slack', post('D_OWNER')), NOW)).toBe('');
+});
+
+test('bookkeeping that writes nothing passes, but not on a paused channel', () => {
+  const keep: Send = { op: 'keep', conversation: 'C_NEVER', thread: '1.0' };
+  expect(new Floor().check(input('whatsapp', keep), NOW)).toBe('');
+  expect(new Floor().check(input('whatsapp', keep, { state: 'paused' }), NOW)).toContain('paused');
 });
 
 test('never bulk: at most NEW_PER_HOUR conversations an hour that did not write first', () => {

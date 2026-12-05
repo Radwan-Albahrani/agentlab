@@ -1,8 +1,11 @@
-// The chat apps the companion lives in: one interface, a transport per app. Everything outside the transports talks to
-// the chat apps only through this module. Routing is explicit: a call about a conversation, a message or a person goes
-// to that id's app (appOf: Discord's ids are "discord:<snowflake>", WhatsApp's hold an @, Telegram's are numbers, Slack's
-// letters and digits: the registry in @agentlab/cluster), so an answer
-// goes back only where its message came in. A call about none takes `app`, else the home app.
+// The chat apps the companion lives in: one interface, a transport per channel. Everything outside the transports talks
+// to the chat apps only through this module. A channel is keyed by its app when the companion runs that app itself or
+// it is the companion's own channel of that app from before the channels service, else by the channel's id
+// (config.KEYS). Routing is explicit: a call about a conversation, a message or a person goes to that id's channel
+// (keyOf: an id a channel qualified as "<channel>/<app id>" names it; otherwise the app's id rules, Discord's
+// "discord:<snowflake>", WhatsApp's @, Telegram's numbers, Slack's letters and digits from @agentlab/cluster, name the
+// app, and its channel keyed by the app takes it), so an answer goes back only where its message came in. A call about
+// none takes `key`, else the home channel.
 import { appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from '@agentlab/cluster';
 import type { Channel, Field } from '@agentlab/companion-store';
 import * as config from '../config.ts';
@@ -17,59 +20,80 @@ import type {
   Problem,
   Transport,
 } from '@agentlab/chat-adapters';
+import { FILE_CHANNEL, SEPARATOR } from '@agentlab/chat-adapters/remote';
 
-for (const app of config.APP_IDS) {
-  if (!isChatApp(app)) throw new Error(`COMPANION_APPS: '${app}' is not ${CHAT_APPS.join(', ')}`);
+for (const key of config.KEYS) {
+  const app = config.appOfKey(key);
+  if (!isChatApp(app)) throw new Error(`'${app}' (${key}) is not ${CHAT_APPS.join(', ')}`);
 }
 
-export const APP_IDS = config.APP_IDS as readonly ChatApp[];
-export const MAIN_APP: ChatApp = APP_IDS[0] ?? 'slack';
-const transports = new Map<ChatApp, Transport>();
-// The apps the owner turned off on the hub, read once (pausing restarts the companion): loaded, so their ids still
+export const KEYS = config.KEYS;
+export const MAIN_KEY = KEYS[0] ?? 'slack';
+const transports = new Map<string, Transport>();
+// The channels the owner turned off on the hub, read once (pausing restarts the companion): loaded, so their ids still
 // resolve, but not served, and every send to them is refused.
 export let PAUSED: ReadonlySet<string> = new Set();
 
-// Plug in each app's transport (main.ts at start; tests with fakes).
-export function use(app: ChatApp, transport: Transport): void {
-  transports.set(app, transport);
-  PAUSED = new Set(config.paused().filter((a) => transports.has(a as ChatApp)));
+// Plug in each channel's transport (main.ts at start; tests with fakes).
+export function use(key: string, transport: Transport): void {
+  transports.set(key, transport);
+  PAUSED = new Set(config.paused().filter((k) => transports.has(k)));
 }
 
-// The app's transport out again (tests that plug in another app for a while).
-export function unuse(app: ChatApp): void {
-  transports.delete(app);
-  PAUSED = new Set(config.paused().filter((a) => transports.has(a as ChatApp)));
+// The channel's transport out again (tests that plug in another app for a while).
+export function unuse(key: string): void {
+  transports.delete(key);
+  PAUSED = new Set(config.paused().filter((k) => transports.has(k)));
 }
 
-export function setPaused(apps: readonly string[]): void {
-  PAUSED = new Set(apps);
+export function setPaused(keys: readonly string[]): void {
+  PAUSED = new Set(keys);
 }
 
-export function transportOf(app: ChatApp): Transport | undefined {
-  return transports.get(app);
+export function transportOf(key: string): Transport | undefined {
+  return transports.get(key);
 }
 
-// Where what belongs to no conversation reaches the owner: the app they made home while it runs and isn't paused,
-// else the main app.
-export function home(): ChatApp {
-  const made = config.home() as ChatApp;
-  return transports.has(made) && !PAUSED.has(made) ? made : MAIN_APP;
+// Where what belongs to no conversation reaches the owner: the channel they made home while it runs and isn't paused,
+// else the main one.
+export function home(): string {
+  const made = config.home();
+  return transports.has(made) && !PAUSED.has(made) ? made : MAIN_KEY;
 }
 
-export function appOf(ident: string | null | undefined): ChatApp {
+// The channel an id belongs to: the one it is qualified with, else the one keyed by its app, else the first of its app.
+export function keyOf(ident: string | null | undefined): string {
   if (!ident) return home();
-  return appOfId(ident) ?? 'slack'; // an id no app owns was always taken for Slack's
+  const cut = ident.indexOf(SEPARATOR);
+  if (cut > 0 && transports.has(ident.slice(0, cut))) return ident.slice(0, cut);
+  const app = appOfId(ident) ?? 'slack'; // an id no app owns was always taken for Slack's
+  if (transports.has(app)) return app;
+  return [...transports.keys()].find((k) => config.appOfKey(k) === app) ?? app;
 }
 
-function on(ident?: string | null, app?: string | null): Transport {
-  const which = (app || appOf(ident)) as ChatApp;
+// The chat app an id is from (its app's instructions, its words and markup).
+export function appOf(ident: string | null | undefined): ChatApp {
+  return config.appOfKey(keyOf(ident)) as ChatApp;
+}
+
+// The channel a message's file came in on: the one it names, else its app's.
+function keyOfFile(file: Json): string {
+  const named = file[FILE_CHANNEL];
+  if (typeof named === 'string' && transports.has(named)) return named;
+  const app = appOfFile(file);
+  if (transports.has(app)) return app;
+  return [...transports.keys()].find((k) => config.appOfKey(k) === app) ?? app;
+}
+
+function on(ident?: string | null, key?: string | null): Transport {
+  const which = key || keyOf(ident);
   const t = transports.get(which);
-  if (!t) throw new Error(`${which} is not connected to this companion (it has ${APP_IDS.join(', ')})`);
+  if (!t) throw new Error(`${which} is not connected to this companion (it has ${KEYS.join(', ')})`);
   return t;
 }
 
 export function APP(): string {
-  return on(null, MAIN_APP).APP;
+  return on(null, MAIN_KEY).APP;
 }
 
 // Reading as the owner (errands, team mode) needs Slack's user token.
@@ -78,7 +102,7 @@ export function actsAsOwnerAnywhere(): boolean {
 }
 
 export function actsAsOwner(where: string): boolean {
-  return Boolean(transports.get(appOf(where))?.ACTS_AS_OWNER);
+  return Boolean(transports.get(keyOf(where))?.ACTS_AS_OWNER);
 }
 
 export function appName(where?: string | null): string {
@@ -114,29 +138,38 @@ export function ownAccount(where: string): boolean {
   return on(where).OWN_ACCOUNT;
 }
 
+// The first channel of an app (the one keyed by the app first).
+function firstOf(app: ChatApp): string | undefined {
+  if (transports.has(app)) return app;
+  return [...transports.keys()].find((k) => config.appOfKey(k) === app);
+}
+
 export function whatsappTransport(): Transport | undefined {
-  return transports.get('whatsapp');
+  const key = firstOf('whatsapp');
+  return key ? transports.get(key) : undefined;
 }
 
 // The Slack transport for the Slack-only features: for a conversation only when it is a Slack one.
 export function slackTransport(where?: string | null): Transport | undefined {
-  if (where !== undefined && where !== null && appOf(where) !== 'slack') return undefined;
-  return transports.get('slack');
+  if (where !== undefined && where !== null) return appOf(where) === 'slack' ? transports.get(keyOf(where)) : undefined;
+  const key = firstOf('slack');
+  return key ? transports.get(key) : undefined;
 }
 
 // --- connection ---------------------------------------------------------------------------------------------------
 
 export async function connect(): Promise<string> {
   let out = '';
-  for (const [app, t] of transports) {
+  for (const [key, t] of transports) {
     const url = await t.connect();
-    if (app === MAIN_APP) out = url;
+    if (key === MAIN_KEY) out = url;
   }
   return out;
 }
 
-export function workspace(app?: string): string {
-  return on(null, app ?? home()).workspace();
+export function workspace(key?: string): string {
+  const which = key ?? home();
+  return transports.has(which) ? on(null, which).workspace() : '';
 }
 
 export async function checkSetup(): Promise<Problem[]> {
@@ -145,36 +178,36 @@ export async function checkSetup(): Promise<Problem[]> {
   return out;
 }
 
-// Receive every app's events (a paused app is not served) until the process ends.
+// Receive every channel's events (a paused one is not served) until the process ends.
 export async function serve(): Promise<void> {
-  await Promise.all([...transports].filter(([app]) => !PAUSED.has(app)).map(([, t]) => t.serve()));
+  await Promise.all([...transports].filter(([key]) => !PAUSED.has(key)).map(([, t]) => t.serve()));
 }
 
 export async function close(): Promise<void> {
   for (const t of transports.values()) await t.close();
 }
 
-export function connected(app?: string): boolean {
-  if (app) return on(null, app).connected();
-  return [...transports].every(([a, t]) => PAUSED.has(a) || t.connected());
+export function connected(key?: string): boolean {
+  if (key) return on(null, key).connected();
+  return [...transports].every(([k, t]) => PAUSED.has(k) || t.connected());
 }
 
-export function paired(app: string): boolean {
-  return on(null, app).paired();
+export function paired(key: string): boolean {
+  return on(null, key).paired();
 }
 
-export function pairingDetail(app: string): string {
-  return on(null, app).pairingDetail();
+export function pairingDetail(key: string): string {
+  return on(null, key).pairingDetail();
 }
 
-// Can a message reach the owner on this app now: it runs here, isn't paused, is connected and paired?
-export function reachable(app: string): boolean {
-  return transports.has(app as ChatApp) && !PAUSED.has(app) && connected(app) && paired(app);
+// Can a message reach the owner on this channel now: it runs here, isn't paused, is connected and paired?
+export function reachable(key: string): boolean {
+  return transports.has(key) && !PAUSED.has(key) && connected(key) && paired(key);
 }
 
-// The features the owner can turn on or off for this app: config.FEATURES whose capability its transport has.
-export function features(app: string): Field[] {
-  const t = transports.get(app as ChatApp);
+// The features the owner can turn on or off for this channel: config.FEATURES whose capability its transport has.
+export function features(key: string): Field[] {
+  const t = transports.get(key);
   if (!t) return [];
   return (Object.entries(config.FEATURES) as [keyof typeof config.FEATURES, Field][])
     .filter(([cap]) => t[cap])
@@ -185,7 +218,7 @@ export function features(app: string): Field[] {
 // group_direct), or always a guest mention in someone's private chat (the owner doesn't see others' private talk).
 export function groupDirect(channel: string | null | undefined): boolean {
   if (!channel) return false;
-  return (!isDm(channel) && featureOn(appOf(channel), 'group_direct')) || guestPrivate(channel);
+  return (!isDm(channel) && featureOn(keyOf(channel), 'group_direct')) || guestPrivate(channel);
 }
 
 // A chat the app only answers in as a guest (Telegram guest mode); false where the app has none.
@@ -209,17 +242,17 @@ export async function turnEnded(channel: string, ts: string, md: string, outcome
   await on(channel).turnEnded(channel, ts, md, outcome);
 }
 
-// Is this feature on for the app's channels: its transport has the capability and the owner turned it on?
-export function featureOn(app: string, key: string): boolean {
-  return features(app).some((f) => f.key === key) && config.feature(app, key) === true;
+// Is this feature on in the channel (its key, keyOf): its transport has the capability and the owner turned it on?
+export function featureOn(channel: string, feature: string): boolean {
+  return features(channel).some((f) => f.key === feature) && config.feature(channel, feature) === true;
 }
 
-export function connectionError(app: string): string {
-  return on(null, app).connectionError();
+export function connectionError(key: string): string {
+  return on(null, key).connectionError();
 }
 
 export function connections(): Record<string, boolean> {
-  return Object.fromEntries([...transports].map(([app, t]) => [app, t.connected()]));
+  return Object.fromEntries([...transports].map(([key, t]) => [key, t.connected()]));
 }
 
 export function onMessage(handler: OnMessage): void {
@@ -245,13 +278,13 @@ export async function replay(channel: string): Promise<void> {
 
 // --- people and places --------------------------------------------------------------------------------------------
 
-// The owner's user id in the app of `where` (or `app`; else the home app); '' on WhatsApp before they linked it.
-export function owner(where?: string | null, app?: string | null): string {
-  return config.ownerIn(app || appOf(where));
+// The owner's user id in the channel of `where` (or `key`; else the home one); '' on WhatsApp before they linked it.
+export function owner(where?: string | null, key?: string | null): string {
+  return config.ownerIn(key || keyOf(where));
 }
 
-export function botUser(app?: string): string {
-  return on(null, app ?? home()).botUser();
+export function botUser(key?: string): string {
+  return on(null, key ?? home()).botUser();
 }
 
 export function name(uid: string): string {
@@ -276,9 +309,9 @@ export function colleagues(): Person[] {
     .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 }
 
-// The owner's private channel with the bot, in the app of `where`, or `app`, else the home app.
-export function dmOwner(where?: string | null, app?: string | null): string {
-  return on(where, app).dmOwner();
+// The owner's private channel with the bot, in the channel of `where`, or `key`, else the home one.
+export function dmOwner(where?: string | null, key?: string | null): string {
+  return on(where, key).dmOwner();
 }
 
 export async function openDm(uid: string): Promise<string> {
@@ -291,8 +324,8 @@ export function isDm(channel: string): boolean {
 
 // Channels the hub may offer, every app's, cached; app says which.
 export function channels(): Channel[] {
-  return [...transports].flatMap(([app, t]) =>
-    t.channels().map((c) => ({ id: c.id, name: c.name, member: c.member, app })),
+  return [...transports].flatMap(([key, t]) =>
+    t.channels().map((c) => ({ id: c.id, name: c.name, member: c.member, app: config.appOfKey(key) })),
   );
 }
 
@@ -344,7 +377,7 @@ function sent<R>(t: Transport, result: R): R {
 }
 
 function isPaused(where: string): boolean {
-  if (!PAUSED.has(appOf(where))) return false;
+  if (!PAUSED.has(keyOf(where))) return false;
   last = null;
   return true;
 }
@@ -374,7 +407,7 @@ export async function post(
 
 export function lastError(): string {
   if (last === null) return 'paused';
-  return (last ?? on(null, MAIN_APP)).lastError();
+  return (last ?? on(null, MAIN_KEY)).lastError();
 }
 
 export class RefusedError extends Error {
@@ -474,7 +507,7 @@ export async function findUpload(channel: string, since: string | number): Promi
 }
 
 export async function fetchFile(file: Json, folder: string): Promise<[string, string]> {
-  return on(null, appOfFile(file)).fetch(file, folder);
+  return on(null, keyOfFile(file)).fetch(file, folder);
 }
 
 // Save a message's files under FILES/<folder>; the paths as the agent sees them.
@@ -482,7 +515,7 @@ export async function download(files: readonly Json[] | null | undefined, folder
   const list = files ?? [];
   const first = list[0];
   if (!first) return [];
-  return on(null, appOfFile(first)).download(list, folder);
+  return on(null, keyOfFile(first)).download(list, folder);
 }
 
 export async function replies(channel: string, thread: string): Promise<ThreadMessage[] | null> {

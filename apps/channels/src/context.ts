@@ -1,23 +1,29 @@
 // What a channel's transport gets from the service (the adapter contract's ChannelContext): its secrets, files and rows
-// in channels.db, and the defaults for every handling decision, made from the channel's attachments. The transport
-// admits anyone some attachment admits and hears every attachment's trigger words; routing then picks one companion.
+// in channels.db, where its app's other end is, and every handling decision, made from the channel's attachments and
+// what their companions pushed (their policies). The transport admits anyone some attachment admits and hears every
+// attachment's trigger words; routing then picks one companion.
 import { join } from 'node:path';
-import type { ChannelContext, ChannelPolicy, ChannelStore } from '@agentlab/chat-adapters';
+import type { ChannelContext, ChannelPolicy, ChannelStore, Connection } from '@agentlab/chat-adapters';
 import { secretsIn } from '@agentlab/chat-adapters/secret';
 import { adapter as registered, qualify } from '@agentlab/cluster';
 import type { WhatsappLink } from '@agentlab/companion-store';
-import type { Channel } from '@agentlab/contracts/channels';
+import {
+  GOWA_PORT,
+  gowaHost,
+  triggersOf,
+  type Attachment,
+  type Channel,
+  type Policy,
+} from '@agentlab/contracts/channels';
 import type { Logger } from '@agentlab/log';
 import { and, eq, inArray } from 'drizzle-orm';
-import { grants, links, now, owners, store, type Db } from './db/index.ts';
-import { triggersOf } from './routing.ts';
+import { links, now, owners, policyOf, setPolicy, store, type Db } from './db/index.ts';
 
 export const GUEST_HOLD = 8;
 
 export interface Paths {
   secrets: string; // <secrets>/<channel id>/ holds its secret files
-  files: string; // <data>/files/<channel id>/: what the transport downloads
-  spool: string; // <data>/spool/: files handed between the service and companions, by companion
+  spool: string; // <data>/spool/: files handed between the service and companions, a folder each; transports save here
 }
 
 // channels.db rows of one channel, as the transport's store.
@@ -71,8 +77,21 @@ export class DbStore implements ChannelStore {
   }
 }
 
-// The defaults, read from the channel as last applied (`current()`), so an attach or detach applies at once.
-export function channelPolicy(db: Db, current: () => Channel, secrets: ChannelContext['secret']): ChannelPolicy {
+// The companion whose decisions a transport takes where only one can decide (dry run, features, the owner's in-chat
+// grants): the channel's default companion, else its only one.
+export function deciding(channel: Channel): Attachment | null {
+  return channel.attach.find((a) => a.default) ?? (channel.attach.length === 1 ? (channel.attach[0] ?? null) : null);
+}
+
+// What the transport asks about handling, read from the channel as last applied (`current()`) and what its companions
+// pushed (policies), so an attach, a detach or a changed setting applies at once. `granted` tells the deciding companion
+// about access the owner gave or took back in the chat, so its own settings keep it.
+export function channelPolicy(
+  db: Db,
+  current: () => Channel,
+  secrets: ChannelContext['secret'],
+  granted: (companion: string, user: string, on: boolean) => void = () => undefined,
+): ChannelPolicy {
   const id = (): string => current().id;
   const fromFile = (): string => {
     const { app } = current();
@@ -81,20 +100,18 @@ export function channelPolicy(db: Db, current: () => Channel, secrets: ChannelCo
     return raw ? qualify(app, raw) : '';
   };
   const owner = (): string => db.select().from(owners).where(eq(owners.channel, id())).get()?.owner ?? fromFile();
-  const granted = (companion: string): string[] =>
-    db
-      .select({ user: grants.user })
-      .from(grants)
-      .where(and(eq(grants.channel, id()), eq(grants.companion, companion)))
-      .all()
-      .map((r) => r.user);
-  // who the owner's in-chat /allow and /deny change: the channel's default companion, else its only one
-  const granting = (): string | null => {
-    const { attach } = current();
-    return (attach.find((a) => a.default) ?? (attach.length === 1 ? attach[0] : undefined))?.companion ?? null;
+  const decider = (): Policy | null => {
+    const a = deciding(current());
+    return a ? policyOf(db, id(), a.companion) : null;
   };
+  // everyone some attachment admits: its applied list, and its companion's own (not while that one is in dry run)
   const accessList = (): string[] => [
-    ...new Set(current().attach.flatMap((a) => [...a.access, ...granted(a.companion)])),
+    ...new Set(
+      current().attach.flatMap((a) => {
+        const p = policyOf(db, id(), a.companion);
+        return [...a.access, ...(p && !p.dryRun ? p.access : [])];
+      }),
+    ),
   ];
   return {
     owner,
@@ -109,41 +126,42 @@ export function channelPolicy(db: Db, current: () => Channel, secrets: ChannelCo
     hasAccess: (uid) => Boolean(uid) && (uid === owner() || accessList().includes(uid ?? '')),
     accessList,
     giveAccess: (uid, on) => {
-      const companion = granting();
-      if (!companion || granted(companion).includes(uid) === on) return false;
-      if (on) db.insert(grants).values({ channel: id(), companion, user: uid }).onConflictDoNothing().run();
-      else {
-        db.delete(grants)
-          .where(and(eq(grants.channel, id()), eq(grants.companion, companion), eq(grants.user, uid)))
-          .run();
-      }
+      const a = deciding(current());
+      if (!a) return false;
+      const had = policyOf(db, id(), a.companion) ?? { access: [], dryRun: false, features: {} };
+      if (had.access.includes(uid) === on) return false;
+      const access = on ? [...had.access, uid] : had.access.filter((u) => u !== uid);
+      setPolicy(db, id(), a.companion, { ...had, access });
+      granted(a.companion, uid, on);
       return true;
     },
-    dryRun: () => false,
-    feature: () => undefined,
+    dryRun: () => decider()?.dryRun ?? false,
+    feature: (key) => decider()?.features[key],
     replaceChannel: () => [],
     guestHold: () => GUEST_HOLD,
     triggers: () => current().attach.flatMap(triggersOf),
   };
 }
 
-// The attachment's access list with what the owner granted in the chat.
-export function accessWithGrants(db: Db, channel: string, companion: string, access: readonly string[]): string[] {
-  const extra = db
-    .select({ user: grants.user })
-    .from(grants)
-    .where(and(eq(grants.channel, channel), eq(grants.companion, companion)))
-    .all()
-    .map((r) => r.user);
-  return [...new Set([...access, ...extra])];
+// Where the host put the app's other end for this channel: each WhatsApp channel's own GOWA, whose webhook the service
+// serves for all of them (main.ts).
+export function connectionOf(channel: Channel): Connection | undefined {
+  if (channel.app !== 'whatsapp') return undefined;
+  return { base: `http://${gowaHost(channel.id)}:${GOWA_PORT}`, webhook: 'host' };
 }
 
 // The transport's whole context for `current()`.
-export function channelContext(db: Db, current: () => Channel, paths: Paths, log: Logger): ChannelContext {
+export function channelContext(
+  db: Db,
+  current: () => Channel,
+  paths: Paths,
+  log: Logger,
+  granted?: (companion: string, user: string, on: boolean) => void,
+): ChannelContext {
   const channel = current();
   const secret = secretsIn(join(paths.secrets, channel.id));
   const sole = channel.attach.length === 1 ? channel.attach[0] : undefined;
-  return {
+  const ctx: ChannelContext = {
     app: channel.app,
     id: channel.id,
     // the signature of what the transport writes on its own (a companion's sends carry its own): its only companion's
@@ -151,9 +169,11 @@ export function channelContext(db: Db, current: () => Channel, paths: Paths, log
     name: sole?.name ?? (channel.label || channel.id),
     log,
     secret,
-    files: join(paths.files, channel.id),
-    agentFiles: join(paths.files, channel.id),
+    files: paths.spool, // a read names the companion's folder in it (actor.ts spoolFolder)
+    agentFiles: paths.spool,
     store: new DbStore(db, channel.id, log),
-    policy: channelPolicy(db, current, secret),
+    policy: channelPolicy(db, current, secret, granted),
   };
+  const connection = connectionOf(channel);
+  return connection ? { ...ctx, connection } : ctx;
 }

@@ -9,7 +9,7 @@ import type { Attachment, Json, Task } from '../shapes.ts';
 import { firstSentence } from '@agentlab/chat-adapters/text';
 import { say } from '@agentlab/chat-adapters/when';
 import * as chat from './index.ts';
-import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
+import { slack } from './slack-ref.ts';
 
 export const SKIPPED = ['channel_join', 'channel_leave', 'group_join', 'group_leave']; // Slack's notices, not words
 export const ACTING = ['actions', 'input']; // buttons and inputs belong to the original: a copy can't act for it
@@ -17,12 +17,6 @@ export const MAX_BLOCKS = 50;
 const MENTION = /<@([A-Z][A-Z0-9_]*)(?:\|[^>]*)?>/g;
 const SPECIAL = /<!(here|channel|everyone)(?:\|[^>]*)?>/g;
 const GROUP = /<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g;
-
-function slack(): SlackTransport {
-  const t = chat.slackTransport();
-  if (!(t instanceof SlackTransport)) throw new Error('Slack is not connected to this companion');
-  return t;
-}
 
 function rec(v: unknown): Json {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};

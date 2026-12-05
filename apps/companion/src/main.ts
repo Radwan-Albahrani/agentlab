@@ -7,7 +7,23 @@ import type { Worker } from 'bullmq';
 import { z } from 'zod';
 import * as chat from './chat/index.ts';
 import { transportFor } from './chat/adapters.ts';
-import { AGENT, API_PORT, BRIDGE, COMP, DATA, FILES, NAME, POLL, SLOW_POLL, log, mode, owner } from './config.ts';
+import type { ChatApp } from '@agentlab/cluster';
+import * as channels from './chat/service.ts';
+import {
+  AGENT,
+  API_PORT,
+  BRIDGE,
+  COMP,
+  DATA,
+  FILES,
+  NAME,
+  POLL,
+  REMOTE,
+  SLOW_POLL,
+  log,
+  mode,
+  owner,
+} from './config.ts';
 import * as drafts from './drafts.ts';
 import * as handovers from './handovers.ts';
 import * as jobs from './jobs.ts';
@@ -87,6 +103,7 @@ export async function pollOnce(): Promise<Pass> {
   await p.step('drafts', () => drafts.tickDue());
   await p.step('save', save);
   await p.step('publish', () => publish.tick());
+  if (REMOTE) await p.step('policies', () => channels.tellPolicies());
   return p;
 }
 
@@ -139,8 +156,13 @@ async function schedule(): Promise<void> {
   }
 }
 
+// Its channels on the channels service, or (not moved to it yet) a transport per app it runs itself.
 async function transports(): Promise<void> {
-  for (const app of chat.APP_IDS) chat.use(app, await transportFor(app));
+  if (REMOTE) {
+    channels.plug();
+    return;
+  }
+  for (const app of chat.KEYS) chat.use(app, await transportFor(app as ChatApp));
 }
 
 // Say on the hub what a chat app's setup lacks (Slack: scopes its manifest asks for): messages go unseen.
@@ -158,6 +180,7 @@ export async function run(): Promise<void> {
     `${NAME} for ${AGENT}: owner ${owner()}, bridge ${BRIDGE}, ${Object.keys(state.tasks).length} known threads, mode ${mode()}`,
   );
   await chat.connect(); // verifies the tokens
+  if (REMOTE) await channels.connected();
   await wire();
   COMP.event('live', `${NAME} started`, { detail: `mode: ${mode()}` });
   await checkSetup();
@@ -177,11 +200,13 @@ export async function run(): Promise<void> {
     await api.close();
     await stopWorkers(workers); // a review's job goes back in line and follows the same chat after the restart
     await jobs.closeQueues();
+    if (REMOTE) await channels.close();
     await chat.close();
     process.exit(0);
   };
   process.on('SIGTERM', () => void stop());
   process.on('SIGINT', () => void stop());
+  if (REMOTE) channels.listen();
   await chat.serve();
 }
 

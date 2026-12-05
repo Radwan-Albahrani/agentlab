@@ -1,33 +1,71 @@
 // One channel, run: its transport (the adapter from the registry), its lifecycle machine, what it hears routed to one
 // attached companion's inbound queue, and the sends its companions queue, checked by their hooks and then the floor.
 import { mkdirSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
-import type { Action, Button, ChannelContext, Message, PostOptions, Transport } from '@agentlab/chat-adapters';
+import { relative, resolve, sep } from 'node:path';
+import {
+  canLink,
+  hasApi,
+  hasWebhook,
+  type Action,
+  type Button,
+  type ChannelContext,
+  type Json,
+  type Message,
+  type PostOptions,
+  type ThreadMessage,
+  type Transport,
+} from '@agentlab/chat-adapters';
 import { loadAdapter } from '@agentlab/chat-adapters/registry';
 import { writingAs } from '@agentlab/chat-adapters/writer';
 import { adapter as registered } from '@agentlab/cluster';
 import {
   jobKey,
+  WhatsappLink,
   type Attachment,
   type Channel,
   type ChannelStatus,
+  type Directory,
   type FailReason,
   type Inbound,
+  type Lookup,
+  type LookupCall,
+  type Policy,
   type Query,
   type Send,
   type Sent,
 } from '@agentlab/contracts/channels';
 import type { Logger } from '@agentlab/log';
 import { eq } from 'drizzle-orm';
-import { accessWithGrants, channelContext, type Paths } from './context.ts';
-import { channels, contacted, contactedSince, now, ownThread, threadOwner, type Db } from './db/index.ts';
+import { channelContext, type Paths } from './context.ts';
+import {
+  channels,
+  contacted,
+  contactedSince,
+  links,
+  now,
+  ownThread,
+  policyOf,
+  setPolicy,
+  threadOwner,
+  type Db,
+} from './db/index.ts';
 import { NotLive, Refused } from './errors.ts';
 import { Floor } from './floor.ts';
 import type { Hooks } from './hooks.ts';
+import {
+  aboutConversation,
+  aboutHeard,
+  aboutMessage,
+  aboutPerson,
+  aboutThread,
+  answers,
+  directoryOf,
+} from './lookups.ts';
 import { backoffMs, Lifecycle, RETRY_CAP, type ChannelEvent } from './machine.ts';
 import { route, type Incoming } from './routing.ts';
 
 export const WATCH_MS = 5_000; // how often the transport's connection is looked at
+export const DIRECTORY_EVERY = 12; // watches between looks at whether the directory changed (a minute)
 
 // Where inbound events go: the attached companion's queue, deduplicated by job id.
 export interface Sink {
@@ -70,6 +108,25 @@ function lookOf(l: Look | undefined, sign: (md: string) => string): PostOptions 
   };
 }
 
+// Sends that answer with no message (their ts is what they acted on, or none): never "not sent" for that.
+const QUIET = new Set<Send['op']>([
+  'keep',
+  'guestClosed',
+  'lines',
+  'renameThread',
+  'turnEnded',
+  'endLine',
+  'reactDone',
+]);
+// Sends that write into a thread the sender then owns.
+const WRITES_THREAD = new Set<Send['op']>(['post', 'startThread', 'upload', 'noteOnly', 'slackApi']);
+
+function threadOf(send: Send): string | null {
+  if ('thread' in send && typeof send.thread === 'string') return send.thread;
+  if (send.op === 'slackApi' && typeof send.args['thread_ts'] === 'string') return send.args['thread_ts'];
+  return null;
+}
+
 export class ChannelActor {
   channel: Channel;
   readonly life: Lifecycle;
@@ -81,6 +138,9 @@ export class ChannelActor {
   private watch: ReturnType<typeof setInterval> | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private stopping = false;
+  private told = ''; // the directory last sent to the attached companions, as JSON
+  private readonly shown = new Map<string, Map<string, { thread: string | null }>>(); // companion -> its lines
+  private watches = 0;
 
   constructor(channel: Channel, deps: ActorDeps) {
     this.channel = channel;
@@ -104,13 +164,22 @@ export class ChannelActor {
 
   status(): ChannelStatus {
     const { retries, reason } = this.life.context;
+    const t = this.transport;
+    const state = this.life.state;
+    let detail = '';
+    if (t && state === 'pairing') detail = t.pairingDetail();
+    else if (t && (state === 'offline' || state === 'connecting')) detail = t.connectionError();
+    const row = this.deps.db.select().from(links).where(eq(links.channel, this.channel.id)).get();
+    const link = WhatsappLink.safeParse(row?.link);
     return {
       id: this.channel.id,
       app: this.channel.app,
-      state: this.life.state,
-      reason: this.life.state === 'failed' ? reason : null,
+      state,
+      reason: state === 'failed' ? reason : null,
       retries,
       attached: this.channel.attach.map((a) => a.companion),
+      detail,
+      link: link.success ? link.data : null,
     };
   }
 
@@ -121,7 +190,7 @@ export class ChannelActor {
     if (after === before) return;
     this.log.info(`${this.channel.id}: ${before} -> ${after} (${event.type})`);
     if (after === 'offline') this.scheduleRetry();
-    void this.tellAll();
+    void this.tellAll().then(() => (after === 'live' ? this.tellDirectory(true) : undefined));
   }
 
   private moveIfCan(event: ChannelEvent): void {
@@ -140,8 +209,20 @@ export class ChannelActor {
     }
   }
 
+  private context(): ChannelContext {
+    return channelContext(
+      this.deps.db,
+      () => this.channel,
+      this.deps.paths,
+      this.log,
+      (companion, user, on) => {
+        void this.grant(companion, user, on);
+      },
+    );
+  }
+
   private configured(): boolean {
-    const ctx = channelContext(this.deps.db, () => this.channel, this.deps.paths, this.log);
+    const ctx = this.context();
     return registered(this.channel.app).secrets.required.every((f) => ctx.secret.optional(f) !== '');
   }
 
@@ -164,7 +245,7 @@ export class ChannelActor {
 
   private async connect(): Promise<void> {
     await this.closeTransport();
-    const ctx = channelContext(this.deps.db, () => this.channel, this.deps.paths, this.log);
+    const ctx = this.context();
     mkdirSync(ctx.files, { recursive: true });
     let t: Transport;
     try {
@@ -214,6 +295,7 @@ export class ChannelActor {
     } else if (state === 'live') {
       if (!up) this.move({ type: 'DROPPED' });
       else if (!paired) this.move({ type: 'LOGGED_OUT' });
+      else if (++this.watches % DIRECTORY_EVERY === 0) void this.tellDirectory(false);
     }
   }
 
@@ -280,9 +362,99 @@ export class ChannelActor {
     this.life.stop();
   }
 
+  // --- what companions are told besides events ---------------------------------------------------------------------
+
+  // The transport's answers to these calls; none while it isn't running.
+  private about(calls: Parameters<typeof answers>[1]): Lookup[] {
+    const t = this.transport;
+    return t ? answers(t, calls, this.log) : [];
+  }
+
+  // A companion's sync calls the transport answers now (the `lookup` query).
+  lookup(companion: string, calls: LookupCall[]): Lookup[] {
+    if (!this.attachment(companion)) throw new Refused(`${companion} is not attached to ${this.channel.id}`);
+    return this.about(calls);
+  }
+
+  // The directory, or null when the transport has none to give (not running, or it can't answer yet).
+  directory(): Directory | null {
+    const t = this.transport;
+    if (!t) return null;
+    try {
+      return directoryOf(t, this.owner(), this.log);
+    } catch (error) {
+      this.log.info(`${this.channel.id}: no directory yet:`, String(error));
+      return null;
+    }
+  }
+
+  // Every attached companion gets the directory: on going live and after an attach (`force`), else when it changed.
+  async tellDirectory(force: boolean): Promise<void> {
+    const directory = this.directory();
+    if (!directory) return;
+    const text = JSON.stringify(directory);
+    if (!force && text === this.told) return;
+    this.told = text;
+    const key = jobKey(this.channel.id, 'directory', String(Date.now()));
+    for (const a of this.channel.attach) {
+      await this.deps.sink
+        .deliver(a.companion, { kind: 'directory', channel: this.channel.id, directory }, key)
+        .catch((error: unknown) => {
+          this.log.warn(`the directory for ${a.companion} was not delivered:`, String(error));
+        });
+    }
+  }
+
+  // The task (by its line's ts) still showing a thinking line, as its companion last said (a `lines` send).
+  private lineShown(ts: string): { thread: string | null } | null {
+    for (const lines of this.shown.values()) {
+      const line = lines.get(ts);
+      if (line) return line;
+    }
+    return null;
+  }
+
+  // The owner gave or took back access in the chat: the companion that decides keeps it in its own settings.
+  private async grant(companion: string, user: string, on: boolean): Promise<void> {
+    const key = jobKey(this.channel.id, 'grant', user, String(on), String(Date.now()));
+    await this.deps.sink
+      .deliver(companion, { kind: 'grant', channel: this.channel.id, user, on }, key)
+      .catch((error: unknown) => {
+        this.log.warn(`the grant for ${companion} was not delivered:`, String(error));
+      });
+  }
+
+  // A companion's policy for this channel (its settings changed, or it just started).
+  policy(companion: string, policy: Policy): void {
+    if (!this.attachment(companion)) throw new Refused(`${companion} is not attached to ${this.channel.id}`);
+    setPolicy(this.deps.db, this.channel.id, companion, policy);
+  }
+
+  // GOWA's webhook call for this channel, from the service's webhook server.
+  async webhook(req: Request): Promise<Response> {
+    const t = this.transport;
+    if (!t || !hasWebhook(t) || this.life.state === 'paused') return new Response(null, { status: 503 });
+    return t.webhook(req);
+  }
+
+  // The person's "Link your phone": a QR code to scan, or a code for `phone`, renewed by the transport until the phone
+  // is linked or it expires; the hub shows it from status().link. Started here, never awaited by the caller.
+  startLink(phone: string): Promise<void> {
+    const t = this.transport;
+    if (!t || !canLink(t)) return Promise.reject(new Refused(`${this.channel.id} is not linked to a phone`));
+    const state = this.life.state;
+    if (state !== 'pairing' && state !== 'connecting' && state !== 'live')
+      return Promise.reject(new Refused(`a ${state} channel can't be linked now`));
+    void t.linkDevice(phone).catch((error: unknown) => {
+      this.log.warn(`${this.channel.id}: linking failed:`, String(error));
+    });
+    return Promise.resolve();
+  }
+
   // --- inbound ------------------------------------------------------------------------------------------------------
 
   private wire(t: Transport): void {
+    t.watchLines((ts) => this.lineShown(ts));
     t.onMessage(async (m) => {
       await this.heard(m);
     });
@@ -295,15 +467,15 @@ export class ChannelActor {
   }
 
   private owner(): string {
-    return channelContext(this.deps.db, () => this.channel, this.deps.paths, this.log).policy.owner();
+    return this.context().policy.owner();
   }
 
-  // The channel as routing sees it: each attachment's access list with what the owner granted in the chat.
-  private withGrants(): Channel {
-    const attach = this.channel.attach.map((a) => ({
-      ...a,
-      access: accessWithGrants(this.deps.db, this.channel.id, a.companion, a.access),
-    }));
+  // The channel as routing sees it: each attachment's access list with its companion's own (unless in dry run).
+  private withPolicies(): Channel {
+    const attach = this.channel.attach.map((a) => {
+      const p = policyOf(this.deps.db, this.channel.id, a.companion);
+      return { ...a, access: [...new Set([...a.access, ...(p && !p.dryRun ? p.access : [])])] };
+    });
     return { ...this.channel, attach };
   }
 
@@ -315,7 +487,7 @@ export class ChannelActor {
       native: m.native ? { ...m.native } : null,
     };
     const routed = await route(this.deps.hooks, {
-      channel: this.withGrants(),
+      channel: this.withPolicies(),
       message,
       owner: this.owner(),
       threadOwner: (thread) => threadOwner(this.deps.db, this.channel.id, m.channel, thread),
@@ -325,7 +497,7 @@ export class ChannelActor {
     ownThread(this.deps.db, this.channel.id, m.channel, m.thread ?? m.ts, routed.companion);
     await this.deps.sink.deliver(
       routed.companion,
-      { kind: 'message', channel: this.channel.id, message: routed.message },
+      { kind: 'message', channel: this.channel.id, message: routed.message, lookups: this.about(aboutHeard(m)) },
       jobKey(this.channel.id, m.channel, m.ts),
     );
     return routed.companion;
@@ -340,7 +512,16 @@ export class ChannelActor {
     if (!owner || !this.channel.attach.some((x) => x.companion === owner)) return null;
     await this.deps.sink.deliver(
       owner,
-      { kind: 'action', channel: this.channel.id, action: { ...a } },
+      {
+        kind: 'action',
+        channel: this.channel.id,
+        action: { ...a },
+        lookups: this.about([
+          ...aboutPerson(a.user),
+          ...aboutConversation(a.channel),
+          ...aboutMessage(a.channel, a.ts),
+        ]),
+      },
       jobKey(this.channel.id, a.channel, a.ts, a.action, a.value, String(Date.now())),
     );
     return owner;
@@ -351,7 +532,17 @@ export class ChannelActor {
     if (!owner) return;
     const key = jobKey(this.channel.id, conversation, ts, 'change', String(Date.now()));
     await this.deps.sink
-      .deliver(owner, { kind: 'change', channel: this.channel.id, conversation, ts }, key)
+      .deliver(
+        owner,
+        {
+          kind: 'change',
+          channel: this.channel.id,
+          conversation,
+          ts,
+          lookups: this.about(aboutMessage(conversation, ts)),
+        },
+        key,
+      )
       .catch((error: unknown) => {
         this.log.warn('a change was not delivered:', String(error));
       });
@@ -404,16 +595,14 @@ export class ChannelActor {
     if (why) return refused(why);
     const t = this.transport;
     const sent = await writingAs(a.name, () => this.deliver(t, a, send));
-    if (!sent.ts && !sent.refused) return refused(t.lastError() || 'not sent');
-    if (
-      sent.ts &&
-      (send.op === 'post' || send.op === 'startThread' || send.op === 'upload' || send.op === 'noteOnly')
-    ) {
-      const thread = sent.thread ?? ('thread' in send ? send.thread : null) ?? sent.ts;
+    if (!sent.ts && !sent.refused && !QUIET.has(send.op)) return refused(t.lastError() || 'not sent');
+    if (sent.ts && WRITES_THREAD.has(send.op)) {
+      const thread = sent.thread ?? threadOf(send) ?? sent.ts;
       ownThread(this.deps.db, this.channel.id, send.conversation, thread, companion);
       if (thread !== sent.ts) ownThread(this.deps.db, this.channel.id, send.conversation, sent.ts, companion);
     }
-    return sent;
+    const lookups = sent.ts ? this.about(aboutMessage(send.conversation, sent.ts)) : [];
+    return { ...sent, lookups };
   }
 
   // The companion's render hook turns Markdown into the text that goes out.
@@ -466,7 +655,7 @@ export class ChannelActor {
         const files = send.files.map((f) => this.spooled(a.companion, f));
         if (files.includes(null))
           return { ts: null, thread: null, refused: 'not sent: a file outside its spool folder' };
-        return ok(await t.upload(send.conversation, send.thread, files as string[], send.comment));
+        return ok(await t.upload(send.conversation, send.thread, files as string[], send.comment, send.find ?? false));
       }
       case 'updateCaption':
         await t.updateCaption(send.conversation, send.ts, send.md);
@@ -477,6 +666,33 @@ export class ChannelActor {
       case 'turnEnded':
         await t.turnEnded(send.conversation, send.ts, send.md, send.outcome);
         return ok(send.ts);
+      case 'endLine':
+        await t.endLine(send.conversation, send.ts, send.text, send.note, send.waiting, send.inT3);
+        return ok(send.ts);
+      case 'reactDone':
+        await t.reactDone(send.conversation, send.ts);
+        return ok(send.ts);
+      case 'keep':
+        t.keep(send.conversation, send.thread);
+        return ok(send.thread);
+      case 'guestClosed':
+        t.guestClosed(send.conversation);
+        return ok(null);
+      case 'lines':
+        this.shown.set(a.companion, new Map(send.shown.map(([ts, thread]) => [ts, { thread }])));
+        return ok(null);
+      case 'slackApi': {
+        if (!hasApi(t)) return { ts: null, thread: null, refused: `not sent: ${this.channel.app} has no raw API` };
+        const args: Json =
+          send.method === 'files.uploadV2'
+            ? { ...send.args, channel_id: send.conversation, file_uploads: this.spooledUploads(a.companion, send.args) }
+            : { ...send.args, channel: send.conversation };
+        if (args['file_uploads'] === null)
+          return { ts: null, thread: null, refused: 'not sent: a file outside its spool folder' };
+        const answer = await t.api(send.method, args, false);
+        const ts = typeof answer['ts'] === 'string' ? answer['ts'] : null;
+        return { ts, thread: null, refused: null, answer };
+      }
     }
   }
 
@@ -487,22 +703,66 @@ export class ChannelActor {
     return full.startsWith(root + sep) ? full : null;
   }
 
+  // A files.uploadV2's file_uploads with each file at its spool path, or null when one is outside the folder.
+  private spooledUploads(companion: string, args: Json): Json[] | null {
+    const uploads = Array.isArray(args['file_uploads']) ? (args['file_uploads'] as Json[]) : [];
+    const out: Json[] = [];
+    for (const u of uploads) {
+      const file = typeof u['file'] === 'string' ? this.spooled(companion, u['file']) : null;
+      if (!file) return null;
+      out.push({ ...u, file });
+    }
+    return out;
+  }
+
+  // A folder a read saves files into, as the transport takes it: relative to the spool (its files folder), inside the
+  // companion's own spool folder.
+  private spoolFolder(companion: string, folder: string): string {
+    const full = this.spooled(companion, folder);
+    if (!full) throw new Refused('files go into its own spool folder only');
+    mkdirSync(full, { recursive: true });
+    return relative(this.deps.paths.spool, full);
+  }
+
+  // A file the transport saved, as the companion names it: relative to its own spool folder.
+  private handedBack(companion: string, path: string): string {
+    const root = resolve(this.deps.paths.spool, companion);
+    const full = resolve(path);
+    if (!full.startsWith(root + sep)) throw new Error(`${path} is outside ${companion}'s spool folder`);
+    return relative(root, full);
+  }
+
   // --- queries ------------------------------------------------------------------------------------------------------
 
-  async query(companion: string, q: Query): Promise<unknown> {
+  // A read, with the sync answers about what it returned.
+  async query(companion: string, q: Query): Promise<{ result: unknown; lookups: Lookup[] }> {
     if (!this.attachment(companion)) throw new Refused(`${companion} is not attached to ${this.channel.id}`);
     const t = this.transport;
+    if (q.op === 'directory') return { result: this.directory(), lookups: [] };
+    if (q.op === 'lookup') return { result: null, lookups: this.lookup(companion, q.calls) };
     if (!t || this.life.state !== 'live') throw new NotLive(this.life.state);
+    const result = await this.read(t, companion, q);
+    let lookups: Lookup[] = [];
+    if (q.op === 'replies' || q.op === 'threadMessages') {
+      const msgs = Array.isArray(result) ? (result as ThreadMessage[]) : [];
+      for (const m of msgs) m.at = t.sentAt(m); // each app knows when its messages were sent: the companion reads `at`
+      lookups = this.about(aboutThread(q.conversation, msgs));
+    } else if (q.op === 'openDm' && typeof result === 'string') lookups = this.about(aboutConversation(result));
+    return { result, lookups };
+  }
+
+  private async read(t: Transport, companion: string, q: Query): Promise<unknown> {
     switch (q.op) {
+      case 'lookup':
+      case 'directory':
+        return null;
       case 'replies':
         return t.replies(q.conversation, q.thread);
       case 'threadMessages':
         return t.threadMessages(q.conversation, q.thread, q.triggerTs, q.since);
       case 'download': {
-        const folder = this.spooled(companion, q.folder);
-        if (!folder) throw new Refused('a download goes into its spool folder only');
-        mkdirSync(folder, { recursive: true });
-        return t.download(q.files, folder);
+        const folder = this.spoolFolder(companion, q.folder);
+        return (await t.download(q.files, folder)).map((p) => this.handedBack(companion, p));
       }
       case 'isAdmin':
         return t.isAdmin(q.conversation, q.user);
@@ -512,6 +772,29 @@ export class ChannelActor {
         return t.openDm(q.user);
       case 'findUpload':
         return t.findUpload(q.conversation, q.since);
+      case 'transcript': {
+        const folder = q.folder === null ? null : this.spoolFolder(companion, q.folder);
+        const [lines, files] = await t.transcript(q.msgs as unknown as ThreadMessage[], folder);
+        return [lines, files.map((p) => this.handedBack(companion, p))];
+      }
+      case 'fetch': {
+        const [path, why] = await t.fetch(q.file, this.spoolFolder(companion, q.folder));
+        return [path ? this.handedBack(companion, path) : '', why];
+      }
+      case 'checkSetup':
+        return t.checkSetup();
+      case 'replay':
+        await t.replay(q.conversation);
+        return null;
+      case 'forgetChannels':
+        await t.forgetChannels();
+        return null;
+      case 'threadFor':
+        return t.threadFor(q.conversation, q.ts, q.title);
+      case 'slackApi': {
+        if (!hasApi(t)) throw new Refused(`${this.channel.app} has no raw API`);
+        return t.api(q.method, q.args, q.owner);
+      }
     }
   }
 }

@@ -19,11 +19,13 @@
     "./whatsapp": "./src/whatsapp/index.ts",
     "./whatsapp/*": "./src/whatsapp/*.ts",
     "./discord": "./src/discord/index.ts",
-    "./discord/*": "./src/discord/*.ts"
+    "./discord/*": "./src/discord/*.ts",
+    "./remote": "./src/remote/transport.ts"
   },
   "dependencies": {
     "@agentlab/cluster": "workspace:*",
     "@agentlab/companion-store": "workspace:*",
+    "@agentlab/contracts": "workspace:*",
     "@agentlab/log": "workspace:*",
     "@slack/bolt": "5.1.0",
     "@slack/web-api": "8.5.0",

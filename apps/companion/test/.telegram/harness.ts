@@ -24,7 +24,7 @@ import { channelContext } from '../../src/chat/context.ts';
 
 export { COMPANION_DIR, got, ROOT, ROUTE, setFeatures, setSettings, t3Quiet, taskAt } from '../harness.ts';
 
-if (chat.APP_IDS.join(',') !== 'telegram' || chat.actsAsOwnerAnywhere())
+if (chat.KEYS.join(',') !== 'telegram' || chat.actsAsOwnerAnywhere())
   throw new Error('the Telegram suite needs COMPANION_APPS=telegram');
 
 export const OWNER = '1001';

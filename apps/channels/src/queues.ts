@@ -3,9 +3,12 @@
 // keeps the order), and each channel's sends from `channel-out.<channel>` (job id `<companion>.<key>` from the
 // companion, so a retry never sends twice), run one at a time.
 import {
+  INBOUND_JOB,
   inboundQueue,
   Inbound,
   Outbound,
+  OUTBOUND_JOB,
+  OUTBOUND_TRIES,
   outboundQueue,
   type Inbound as InboundData,
   type Sent,
@@ -18,7 +21,7 @@ import { NotLive } from './errors.ts';
 export function inboundJob(companion: string): JobDef<typeof Inbound> {
   return defineJob({
     queue: inboundQueue(companion),
-    name: 'inbound',
+    name: INBOUND_JOB,
     schema: Inbound,
     title: (d) => `${d.kind} on ${d.channel}`,
   });
@@ -27,11 +30,10 @@ export function inboundJob(companion: string): JobDef<typeof Inbound> {
 export function outboundJob(channel: string): JobDef<typeof Outbound> {
   return defineJob({
     queue: outboundQueue(channel),
-    name: 'send',
+    name: OUTBOUND_JOB,
     schema: Outbound,
     title: (d) => `${d.send.op} by ${d.companion}`,
-    // a channel that is down for a while: its sends wait, up to ~an hour of tries
-    options: { attempts: 12, backoff: { type: 'exponential', delay: 5_000 } },
+    options: { ...OUTBOUND_TRIES, backoff: { ...OUTBOUND_TRIES.backoff } },
   });
 }
 

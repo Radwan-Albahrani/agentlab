@@ -2,10 +2,10 @@
 // nobody; a shared channel with two companions on different triggers; collisions refused when attachments are
 // applied; and hooks that take a concern over, or fail and leave it to the default.
 import { describe, expect, test } from 'bun:test';
-import type { Attachment, Channel, HookAnswer, HookAsk } from '@agentlab/contracts/channels';
+import { collision, type Attachment, type Channel, type HookAnswer, type HookAsk } from '@agentlab/contracts/channels';
 import type { AnswerOf, AskOf, Hooks } from '../src/hooks.ts';
 import { NO_HOOKS } from '../src/hooks.ts';
-import { addressed, collision, route, type Incoming, type RouteInput } from '../src/routing.ts';
+import { addressed, route, type Incoming, type RouteInput } from '../src/routing.ts';
 import { invalid } from '../src/service.ts';
 
 const OWNER = 'U_OWNER';
@@ -41,6 +41,8 @@ function input(c: Channel, m: Incoming, threads: Record<string, string> = {}): R
 }
 
 // Hooks that answer from a table by companion base URL; a missing answer is "not there".
+const LEAFY = 'http://leafy:8790';
+
 function hooksFrom(answers: Record<string, Partial<Record<HookAsk['hook'], HookAnswer>>>): Hooks & { asked: string[] } {
   const asked: string[] = [];
   return {
@@ -53,36 +55,33 @@ function hooksFrom(answers: Record<string, Partial<Record<HookAsk['hook'], HookA
   };
 }
 
-describe('one companion', () => {
+describe("a channel's only companion hears everything, as in its own stack", () => {
   const c = channel(attach('leafy', { default: true }));
 
-  test('its trigger word addresses it, and is cut off what it gets', async () => {
-    const r = await route(NO_HOOKS, input(c, msg('/leafy what is on today')));
-    expect(r?.companion).toBe('leafy');
-    expect(r?.why).toBe('trigger');
-    expect(r?.message.text).toBe('what is on today');
+  test('addressed or not, in a DM or a group, with its words as the app gave them', async () => {
+    for (const m of [msg('/leafy what is on today'), msg('just chatting'), msg('hello', { dm: true })]) {
+      const r = await route(NO_HOOKS, input(c, m));
+      expect(r?.companion).toBe('leafy');
+      expect(r?.why).toBe('only');
+      expect(r?.message.text).toBe(m.text);
+    }
   });
 
-  test('its name addresses it too, and a longer word is not its trigger', async () => {
-    expect((await route(NO_HOOKS, input(c, msg('@Leafy, look'))))?.companion).toBe('leafy');
+  test('a stranger reaches it too: whom it refuses is its own handling', async () => {
+    expect((await route(NO_HOOKS, input(c, msg('/leafy hi', { user: 'U_STRANGER' }))))?.companion).toBe('leafy');
+  });
+
+  test('its own hooks still decide: canGiveWork refuses, onInbound drops', async () => {
+    const own = channel(attach('leafy', { hooks: LEAFY }));
+    const refuses = hooksFrom({ [LEAFY]: { canGiveWork: { hook: 'canGiveWork', allow: false } } });
+    expect(await route(refuses, input(own, msg('hi')))).toBeNull();
+    const drops = hooksFrom({ [LEAFY]: { onInbound: { hook: 'onInbound', message: null } } });
+    expect(await route(drops, input(own, msg('hi')))).toBeNull();
+  });
+
+  test('its name addresses it on a shared channel, and a longer word is not its trigger', () => {
+    expect(addressed(attach('leafy'), '@Leafy, look')).toBe('look');
     expect(addressed(attach('leafy'), '/leafyness is a word')).toBeNull();
-  });
-
-  test('a DM or a bare mention goes to the default; a group chat that addresses nobody goes nowhere', async () => {
-    expect((await route(NO_HOOKS, input(c, msg('hello', { dm: true }))))?.why).toBe('default');
-    expect((await route(NO_HOOKS, input(c, msg('hello', { mentioned: true }))))?.why).toBe('default');
-    expect(await route(NO_HOOKS, input(c, msg('just chatting')))).toBeNull();
-  });
-
-  test('a message in a thread it owns goes to it without its trigger', async () => {
-    const r = await route(NO_HOOKS, input(c, msg('and then?', { thread: '90.0' }), { '90.0': 'leafy' }));
-    expect(r?.why).toBe('thread');
-  });
-
-  test('someone without access is not routed, however they address it', async () => {
-    expect(await route(NO_HOOKS, input(c, msg('/leafy hi', { user: 'U_STRANGER' })))).toBeNull();
-    const open = channel(attach('leafy', { access: ['U_FRIEND'] }));
-    expect((await route(NO_HOOKS, input(open, msg('/leafy hi', { user: 'U_FRIEND' }))))?.companion).toBe('leafy');
   });
 });
 
@@ -107,6 +106,23 @@ describe('a shared channel: two companions with their own triggers', () => {
   test('a thread owned by a companion detached since then routes like a new message', async () => {
     const r = await route(NO_HOOKS, input(c, msg('/sage hi', { thread: '90.0' }), { '90.0': 'gone' }));
     expect(r?.companion).toBe('sage');
+  });
+
+  test('its trigger word is cut off what it gets; a word the app already cut stays cut', async () => {
+    const r = await route(NO_HOOKS, input(c, msg('/sage what is on today')));
+    expect(r?.message.text).toBe('what is on today');
+    const cut = await route(NO_HOOKS, input(c, msg('what is on today', { raw_text: '/sage what is on today' })));
+    expect(cut?.companion).toBe('sage');
+    expect(cut?.message.text).toBe('what is on today');
+  });
+
+  test('a thread it owns needs no trigger', async () => {
+    const r = await route(NO_HOOKS, input(c, msg('and then?', { thread: '90.0' }), { '90.0': 'sage' }));
+    expect(r?.why).toBe('thread');
+  });
+
+  test('someone without access is not routed, however they address it', async () => {
+    expect(await route(NO_HOOKS, input(c, msg('/sage hi', { user: 'U_STRANGER' })))).toBeNull();
   });
 
   test("each companion's access list is its own", async () => {
@@ -156,7 +172,6 @@ describe('collisions are refused when attachments are applied', () => {
 });
 
 describe('hooks', () => {
-  const LEAFY = 'http://leafy:8790';
   const SAGE = 'http://sage:8790';
   const c = channel(attach('leafy', { default: true, hooks: LEAFY }), attach('sage', { hooks: SAGE }));
 

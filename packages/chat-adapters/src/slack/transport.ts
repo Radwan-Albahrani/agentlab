@@ -26,7 +26,7 @@ import {
   type Person,
   type PostOptions,
   type Problem,
-  type Transport,
+  type ApiTransport,
 } from '../contract.ts';
 import type { Logger } from '@agentlab/log';
 
@@ -90,7 +90,7 @@ export function memberName(u: Json): string {
   return str(p['display_name']) || str(u['real_name']) || str(u['name']) || str(u['id']);
 }
 
-export class SlackTransport implements Transport {
+export class SlackTransport implements ApiTransport {
   readonly ctx: ChannelContext;
   private readonly log: Logger;
   readonly APP = 'Slack' as const;
@@ -161,6 +161,15 @@ export class SlackTransport implements Transport {
   ownerClient(): WebClient {
     if (!this.user) throw new Error('no user token');
     return this.user;
+  }
+
+  // One Web API call as the bot, or as the owner with their read-only user token: what the channels service runs for a
+  // companion's Slack-only features (contracts/channels SLACK_READS and SLACK_WRITES).
+  async api(method: string, args: Json, owner: boolean): Promise<Json> {
+    const client = owner ? this.ownerClient() : this.client;
+    const answer: unknown =
+      method === 'files.uploadV2' ? await client.filesUploadV2(args as never) : await client.apiCall(method, args);
+    return rec(answer);
   }
 
   onChange(fn: OnChange): void {

@@ -49,7 +49,7 @@ import {
   type Person,
   type PostOptions,
   type Problem,
-  type Transport,
+  type WebhookTransport,
 } from '../contract.ts';
 import type { Logger } from '@agentlab/log';
 import { adapter } from '@agentlab/cluster';
@@ -183,6 +183,15 @@ function why(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// The store row naming the GOWA device a session was linked under, when it was linked elsewhere first (a companion's
+// own bridge, before the channels service took the session over): the same device, so the phone stays linked.
+export const DEVICE_KEY = 'wa:device';
+
+// The GOWA device this channel speaks as: the one its session was linked under, else its own id.
+export function deviceOf(ctx: ChannelContext): string {
+  return str(ctx.store.storeAll()[DEVICE_KEY]) || ctx.id;
+}
+
 function arr(v: unknown): Json[] {
   return Array.isArray(v) ? v.map(rec) : [];
 }
@@ -229,7 +238,7 @@ function fresh(): { meta: Meta; status: WhatsappTransport['status'] } {
   };
 }
 
-export class WhatsappTransport implements Transport {
+export class WhatsappTransport implements WebhookTransport {
   readonly ctx: ChannelContext;
   private readonly log: Logger;
   readonly APP = 'WhatsApp' as const;
@@ -299,10 +308,11 @@ export class WhatsappTransport implements Transport {
   ) {
     this.ctx = ctx;
     this.log = ctx.log;
+    const base = opts.base ?? ctx.connection?.base;
     this.gowa = new GowaLink({
-      device: ctx.id,
+      device: deviceOf(ctx),
       env: () => this.ctx.secret.required(adapter('whatsapp').secrets.token),
-      ...(opts.base ? { base: opts.base } : {}),
+      ...(base ? { base } : {}),
       ...(opts.fetcher ? { fetcher: opts.fetcher } : {}),
     });
     this.comp = opts.comp ?? this.ctx.store;
@@ -674,7 +684,7 @@ export class WhatsappTransport implements Transport {
   async serve(): Promise<void> {
     this.load();
     this.stopped = false;
-    this.server = this.listen();
+    if (this.ctx.connection?.webhook !== 'host') this.server = this.listen();
     await background.guarded(this.log, 'whatsapp status', () => this.heartbeat());
     this.beat = setInterval(
       () => void background.guarded(this.log, 'whatsapp status', () => this.heartbeat()),
@@ -710,8 +720,9 @@ export class WhatsappTransport implements Transport {
   // POST /whatsapp from GOWA: the signature is checked before anything is read from the body.
   async webhook(req: Request): Promise<Response> {
     const size = Number(req.headers.get('Content-Length') ?? 0);
-    if (new URL(req.url).pathname !== '/whatsapp' || req.method !== 'POST' || !(size > 0 && size <= MAX_BODY))
-      return new Response(null, { status: 404 });
+    const path = new URL(req.url).pathname;
+    const ours = path === '/whatsapp' || path === `/whatsapp/${this.ctx.id}`;
+    if (!ours || req.method !== 'POST' || !(size > 0 && size <= MAX_BODY)) return new Response(null, { status: 404 });
     const body = new Uint8Array(await req.arrayBuffer());
     if (body.length > MAX_BODY) return new Response(null, { status: 404 });
     if (!this.signed(body, req.headers.get('X-Hub-Signature-256') ?? '')) {

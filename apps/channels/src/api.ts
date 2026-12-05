@@ -50,10 +50,31 @@ export function buildApp(service: ChannelsService, keys: () => Keys): FastifyIns
     const caller = callerOf(req, keys());
     if (caller.control) throw refuse(403, 'a read goes through a companion attached to the channel');
     try {
-      return { result: await service.get(input.channel).query(caller.companion, input.query) };
+      return await service.get(input.channel).query(caller.companion, input.query);
     } catch (error) {
       throw refusal(error);
     }
+  });
+  serve(app, api.policy, async (input, req) => {
+    const caller = callerOf(req, keys());
+    if (caller.control) throw refuse(403, "a policy is a companion's own");
+    try {
+      service.get(input.channel).policy(caller.companion, input.policy);
+    } catch (error) {
+      throw refusal(error);
+    }
+    return Promise.resolve({ ok: true as const });
+  });
+  serve(app, api.link, async (input, req) => {
+    controlOnly(callerOf(req, keys()));
+    const actor = service.get(input.channel);
+    try {
+      // linking runs until the phone is linked or the code expires; the hub follows it through the status's link
+      await actor.startLink(input.phone);
+    } catch (error) {
+      throw refusal(error);
+    }
+    return { ok: true as const };
   });
   serve(app, api.apply, async (input, req) => {
     controlOnly(callerOf(req, keys()));
