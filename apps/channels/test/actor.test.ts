@@ -646,6 +646,38 @@ describe('the service and its API: attach and detach live', () => {
     await svc.stop();
   });
 
+  test("a companion's key reads, sets policy and lists only where it is attached, and loses them once moved off", async () => {
+    const [svc, app] = service();
+    await svc.apply([SLACK]);
+    running.push(svc.get('home-slack'));
+    const as = (who: string, url: string, payload: object) =>
+      app.inject({ method: 'POST', url, headers: bearer(KEYS.companions.get(who) ?? ''), payload });
+    const read = { channel: 'home-slack', query: { op: 'directory' } };
+    const policy = { channel: 'home-slack', policy: { access: [], dryRun: false, features: {} } };
+    expect((await as('leafy', '/api/channels/query', read)).statusCode).toBe(200);
+    expect((await as('sage', '/api/channels/query', read)).statusCode).toBe(409);
+    expect((await as('sage', '/api/channels/policy', policy)).statusCode).toBe(409);
+    await svc.apply([{ ...SLACK, attach: [attach('sage', { default: true })] }]);
+    expect((await as('leafy', '/api/channels/query', read)).statusCode).toBe(409);
+    expect((await as('leafy', '/api/channels/policy', policy)).statusCode).toBe(409);
+    const listed = await app.inject({
+      method: 'GET',
+      url: '/api/channels',
+      headers: bearer(KEYS.companions.get('leafy') ?? ''),
+    });
+    expect(listed.json()).toEqual([]);
+    expect((await as('sage', '/api/channels/query', read)).statusCode).toBe(200);
+    // another person's companion has no key on this person's service at all
+    const stranger = await app.inject({
+      method: 'POST',
+      url: '/api/channels/query',
+      headers: bearer('o'.repeat(32)),
+      payload: read,
+    });
+    expect(stranger.statusCode).toBe(401);
+    await svc.stop();
+  });
+
   test("keys: none is refused, a companion's key sees only its channels and can't apply or control", async () => {
     const [svc, app] = service();
     await svc.apply([SLACK]);
