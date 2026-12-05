@@ -16,7 +16,9 @@
 //   neutral words (statusMessage) before its answer: no edits elsewhere.
 //   The owner's /allow or /deny in a 1:1 chat gets ✅ and one line there (they said it openly), for COMMAND_REPLY.
 // - send() is the only caller of GOWA's send and change routes, and asks maySend first; call() refuses any route not
-//   in ENDPOINTS. Every message starts with the companion's name (fmt.signature), so people see who writes.
+//   in ENDPOINTS. Every message starts with its writer's name (fmt.signature of writer(): the companion that sent it on
+//   a shared channel), so people see who writes. Its own messages coming back are known by the ids it sent (`sent`,
+//   kept under `wa:sent`), never by their text: a person's message that starts like a signature is still theirs.
 // Ids: a chat is its JID; ts are minted here (WhatsApp's message ids are not numbers) and mapped to (chat, message id);
 // a thread is the ts of a reply chain's root. GOWA keeps its own store; what the companion took as a call and what it
 // sent are logged here, capped, under `wa:` in the companion store; nothing else is kept.
@@ -30,6 +32,7 @@ import * as background from '../later.ts';
 import type { Json, Message, ThreadMessage } from '../contract.ts';
 import { EMOJI } from '../text.ts';
 import { say } from '../when.ts';
+import { writer } from '../writer.ts';
 import * as fmt from './format.ts';
 import {
   DM_LINES,
@@ -238,6 +241,7 @@ export class WhatsappTransport implements Transport {
   readonly REPLIES_ONLY = true; // only the trigger word or a reply to its own message reaches it (onWaMessage)
   readonly TRIGGER = true; // the owner picks the word that calls it (config.FEATURES)
   readonly NATIVE = false;
+  readonly SIGNS = true;
   readonly GROUP_DIRECT = false;
   readonly TEAM_GROUPS = false;
   readonly GROUP_ACCESS = false;
@@ -849,8 +853,7 @@ export class WhatsappTransport implements Transport {
     if (!chat || !wid) return null;
     const raw = str(p['body']) || this.captionOf(p);
     await this.sending; // an echo of a send still under way waits here until its id is recorded
-    if (this.sent.includes(wid) || this.seen.includes(wid)) return null;
-    if (raw.startsWith(fmt.signature(this.ctx.name))) return null; // its own words, however they came back
+    if (this.sent.includes(wid) || this.seen.includes(wid)) return null; // its own sends, by id: never a call
     const quoted = str(p['replied_to_id']);
     const own = this.selfChats().has(chat);
     const trigger = this.triggered(raw);
@@ -902,14 +905,7 @@ export class WhatsappTransport implements Transport {
     const raw = str(p['body']) || this.captionOf(p);
     const quoted = str(p['replied_to_id']);
     const called = this.triggered(raw) || this.quotesIt(chat, quoted);
-    if (
-      !who ||
-      !called ||
-      this.seen.includes(wid) ||
-      this.sent.includes(wid) ||
-      raw.startsWith(fmt.signature(this.ctx.name))
-    )
-      return null;
+    if (!who || !called || this.seen.includes(wid) || this.sent.includes(wid)) return null;
     // GOWA's sender_display_name is the name the owner saved for them, else their own (from_name)
     const shown = str(p['sender_display_name']) || str(p['from_name']);
     if (shown) this.meta.names[who] = shown;
@@ -1069,13 +1065,7 @@ export class WhatsappTransport implements Transport {
       }
       return null;
     }
-    if (
-      this.seen.includes(wid) ||
-      this.sent.includes(wid) ||
-      !this.triggered(raw) ||
-      raw.startsWith(fmt.signature(this.ctx.name))
-    )
-      return null;
+    if (this.seen.includes(wid) || this.sent.includes(wid) || !this.triggered(raw)) return null;
     const msg = this.record(chat, wid, '', raw, [], this.selfChats().has(chat), true);
     return () => this.deliver(msg);
   }
@@ -1358,7 +1348,7 @@ export class WhatsappTransport implements Transport {
       id: str(got['message_id']) || ts,
       thread: thread ?? '',
       user: this.botUser(),
-      name: this.ctx.name,
+      name: writer(this.ctx),
       me: true,
       text,
       at: now(),
@@ -1380,7 +1370,7 @@ export class WhatsappTransport implements Transport {
   // Send rendered text, signed, as at most fmt.MESSAGES messages quoting the thread's call; longer: its start, then the
   // whole of it as a file. -> the first message's ts.
   private async postBody(chat: string, thread: string | null, body: string): Promise<string | null> {
-    const text = fmt.signature(this.ctx.name) + body;
+    const text = fmt.signature(writer(this.ctx)) + body;
     const parts = fmt.pieces(text);
     if (!parts.length) return this.asFile(chat, thread, body);
     let first: string | null = null;
@@ -1404,7 +1394,7 @@ export class WhatsappTransport implements Transport {
       mkdirSync(folder, { recursive: true });
       const path = join(folder, `answer-${first.replace('.', '')}.md`);
       writeFileSync(path, body, 'utf8');
-      await this.sendFile(chat, thread, path, `${fmt.signature(this.ctx.name)}The whole answer`);
+      await this.sendFile(chat, thread, path, `${fmt.signature(writer(this.ctx))}The whole answer`);
     }
     return first;
   }
@@ -1503,7 +1493,7 @@ export class WhatsappTransport implements Transport {
   private async editStatus(chat: string, e: Entry, word: string): Promise<boolean> {
     const t = now();
     if (t - Number(e.at) < STATUS_EDITABLE) {
-      const message = fmt.signature(this.ctx.name) + word;
+      const message = fmt.signature(writer(this.ctx)) + word;
       if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return false;
       e.text = message;
     }
@@ -1532,7 +1522,7 @@ export class WhatsappTransport implements Transport {
   // edit -> its ts; it is a plain message from then on (a later turn gets a status message of its own).
   private async intoStatus(chat: string, thread: string | null, body: string): Promise<string | null> {
     const e = thread && !this.selfChats().has(chat) ? this.statusOf(chat, thread) : undefined;
-    const message = fmt.signature(this.ctx.name) + body;
+    const message = fmt.signature(writer(this.ctx)) + body;
     if (e?.call !== 'working' || message.length > fmt.LIMIT || now() - Number(e.at) >= STATUS_EDITABLE) return null;
     if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return null;
     Object.assign(e, { text: message.slice(0, LOG_TEXT), call: CALL_STATUS.to(e.call, 'answer') });
@@ -1619,7 +1609,7 @@ export class WhatsappTransport implements Transport {
       return false;
     }
     const body = fmt.render(opts.md ?? text, opts.note ?? null) + (opts.buttons?.length ? `\n\n${HUB_LINE}` : '');
-    const message = (fmt.signature(this.ctx.name) + body).slice(0, fmt.LIMIT);
+    const message = (fmt.signature(writer(this.ctx)) + body).slice(0, fmt.LIMIT);
     if ((await this.send('/message/{id}/update', channel, { phone: channel, message }, null, e.id)) === null)
       return false;
     e.text = message.slice(0, LOG_TEXT);
@@ -1718,11 +1708,16 @@ export class WhatsappTransport implements Transport {
   ): Promise<string | null> {
     let first: string | null = null;
     await this.statusDone(String(channel), thread);
-    const signedComment = comment ? fmt.signature(this.ctx.name) + fmt.render(comment) : '';
+    const signedComment = comment ? fmt.signature(writer(this.ctx)) + fmt.render(comment) : '';
     let caption = comment ? fmt.caption(signedComment) : null;
     if (comment && caption === null) first = await this.post(channel, thread, comment, { md: comment });
     for (const path of paths) {
-      const ts = await this.sendFile(channel, thread, path, caption ?? fmt.signature(this.ctx.name) + basename(path));
+      const ts = await this.sendFile(
+        channel,
+        thread,
+        path,
+        caption ?? fmt.signature(writer(this.ctx)) + basename(path),
+      );
       caption = null;
       first ??= ts;
     }
@@ -1737,7 +1732,7 @@ export class WhatsappTransport implements Transport {
   async updateCaption(channel: string, ts: string, md: string): Promise<void> {
     const e = this.own(channel, ts, 'self chat');
     if (typeof e === 'string') throw new Error(e);
-    const message = (fmt.signature(this.ctx.name) + fmt.render(md)).slice(0, fmt.CAPTION);
+    const message = (fmt.signature(writer(this.ctx)) + fmt.render(md)).slice(0, fmt.CAPTION);
     const body = { phone: channel, message, media_type: e.upload || 'image' };
     if ((await this.send('/message/{id}/update', channel, body, null, e.id)) === null) throw new Error(this.failedWhy);
     e.text = message;
@@ -1810,7 +1805,7 @@ export class WhatsappTransport implements Transport {
     return {
       ts: String(e.ts),
       user: String(e.user),
-      name: me ? this.ctx.name : e.name || this.name(e.user),
+      name: me ? e.name || this.ctx.name : e.name || this.name(e.user), // its own: whoever wrote it there
       text: me ? raw.trim() : this.ask(raw),
       raw_text: raw,
       files: [...(e.files ?? [])],
@@ -1858,7 +1853,7 @@ export class WhatsappTransport implements Transport {
   private fromStore(channel: string, m: Json): ThreadMessage {
     const mid = str(m['id']);
     const raw = str(m['content']);
-    const mine = this.sent.includes(mid) || raw.startsWith(fmt.signature(this.ctx.name));
+    const mine = this.sent.includes(mid);
     const user = m['is_from_me'] ? this.meta.owner : this.bare(str(m['sender_jid']));
     // in the self chat each of the owner's messages is a call of its own, never the start of this one
     const called = this.seen.includes(mid) || (this.selfChats().has(channel) && Boolean(m['is_from_me']));
@@ -1982,7 +1977,7 @@ export class WhatsappTransport implements Transport {
         : m.replied
           ? `${m.name} (the message the new message replies to)`
           : m.name;
-      const said = (m.quoted || m.me ? m.raw_text.replace(fmt.signature(this.ctx.name), '') : m.raw_text).trim();
+      const said = (m.quoted || m.me ? m.raw_text.replace(fmt.signature(m.name), '') : m.raw_text).trim();
       const at = Number(m.ts) ? say(Number(m.ts), 'stamp') : 'earlier';
       lines.push(`[${at}] ${who}:${said ? ` ${said}` : ''}`);
       if (!folder) continue;

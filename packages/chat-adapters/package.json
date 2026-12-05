@@ -10,6 +10,7 @@
     "./when": "./src/when.ts",
     "./fsm": "./src/fsm.ts",
     "./later": "./src/later.ts",
+    "./writer": "./src/writer.ts",
     "./testing": "./src/testing.ts",
     "./slack": "./src/slack/index.ts",
     "./slack/*": "./src/slack/*.ts",

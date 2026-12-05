@@ -331,6 +331,7 @@ export class TelegramTransport implements Transport {
   readonly REPLIES_ONLY = false;
   readonly TRIGGER = false;
   readonly NATIVE = true;
+  readonly SIGNS = false;
   readonly GROUP_DIRECT = true;
   readonly TEAM_GROUPS = true;
   readonly GROUP_ACCESS = true;

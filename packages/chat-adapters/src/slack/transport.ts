@@ -99,6 +99,7 @@ export class SlackTransport implements Transport {
   readonly REPLIES_ONLY = false;
   readonly TRIGGER = false;
   readonly NATIVE = false;
+  readonly SIGNS = false;
   readonly GROUP_DIRECT = false;
   readonly TEAM_GROUPS = false;
   readonly GROUP_ACCESS = false;
