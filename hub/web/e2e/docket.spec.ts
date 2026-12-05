@@ -840,8 +840,7 @@ test('a phone’s swipe on a Needs-you row brings up its ask; the answer is a ta
       await ask.getByRole('button', { name: 'Not now', exact: true }).tap();
       await expect(page.getByText('Moved to Backlog.').first()).toBeVisible();
       await expect(ask).toBeHidden();
-      // it asks nothing any more (the test's agent is unreachable, so a failed call may still keep it under Needs you)
-      await expect(page.locator('li[data-card]').filter({ hasText: title })).not.toContainText('say Start');
+      await expect(needs.locator('li[data-card]').filter({ hasText: title })).toHaveCount(0);
     } else await page.keyboard.press('Escape');
   }
   expect(errors).toEqual([]);
