@@ -98,3 +98,26 @@ describe('channel move', () => {
     expect(applied).toEqual([]);
   });
 });
+
+describe('channel rename', () => {
+  test('names it, trimmed, and applies only its channels stack; the same name applies nothing', async () => {
+    expect(await channelops.rename(path, 'home-whatsapp', ' Family WhatsApp ')).toEqual({
+      channel: 'home-whatsapp',
+      label: 'Family WhatsApp',
+    });
+    expect(channel('home-whatsapp')?.label).toBe('Family WhatsApp');
+    expect(channel('home-whatsapp')?.attach).toEqual([]);
+    expect(applied).toEqual([new Set([`agentlab-channels-${SARA}`])]);
+    await channelops.rename(path, 'home-whatsapp', 'Family WhatsApp');
+    expect(applied).toHaveLength(1);
+  });
+
+  test('an empty, long or odd name, or one of their other channels, is refused', async () => {
+    expect(await refused(channelops.rename(path, 'home-slack', ''))).toMatch(/1-40/);
+    expect(await refused(channelops.rename(path, 'home-slack', 'x'.repeat(41)))).toMatch(/1-40/);
+    expect(await refused(channelops.rename(path, 'home-slack', '--yes'))).toMatch(/1-40/);
+    expect(await refused(channelops.rename(path, 'home-slack', 'whatsapp'))).toMatch(/already \(home-whatsapp\)/);
+    expect(channel('home-slack')?.label).toBe('Slack');
+    expect(applied).toEqual([]);
+  });
+});

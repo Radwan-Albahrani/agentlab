@@ -154,7 +154,7 @@ describe('Channel actions', () => {
   });
 
   test("someone else's channel is refused, an admin's view included", async () => {
-    for (const what of ['pause', 'remove', 'secret', 'attach', 'move'])
+    for (const what of ['pause', 'remove', 'secret', 'attach', 'move', 'rename'])
       expect(await refusal(channelAct(admin(), 'sara-telegram', what, {}))).toContain('Only the person');
     expect(t.up.manageAsked).toEqual([]);
     expect(t.up.channelsAsked).toEqual([]);
@@ -280,5 +280,28 @@ describe('Channel actions', () => {
     });
     expect(await move('sara-telegram', 'quill')).toContain('No companion');
     expect(t.up.manageAsked).toEqual([]);
+  });
+
+  test('renaming is a host job with the name trimmed', async () => {
+    expect(await channelAct(sara(), 'sara-whatsapp', 'rename', { label: '  Family WhatsApp ' })).toContain(
+      'Family WhatsApp',
+    );
+    expect(t.up.manageAsked.map((m) => m.job)).toEqual([
+      { op: 'channel.rename', id: 'sara-whatsapp', label: 'Family WhatsApp' },
+    ]);
+  });
+
+  test('a name that is empty, too long, odd or already one of theirs is refused; the same name changes nothing', async () => {
+    const rename = (label: string) => refusal(channelAct(sara(), 'sara-whatsapp', 'rename', { label }));
+    expect(await rename('')).toContain('40 at most');
+    expect(await rename('x'.repeat(41))).toContain('40 at most');
+    expect(await rename('-label')).toContain('40 at most');
+    expect(await rename('telegram')).toContain('already');
+    expect(await channelAct(sara(), 'sara-whatsapp', 'rename', { label: 'WhatsApp' })).toBe('No change.');
+    // another person's channel of that name is theirs alone
+    expect(await channelAct(sara(), 'sara-whatsapp', 'rename', { label: 'Work Slack' })).toContain('in a moment');
+    expect(t.up.manageAsked.map((m) => m.job)).toEqual([
+      { op: 'channel.rename', id: 'sara-whatsapp', label: 'Work Slack' },
+    ]);
   });
 });

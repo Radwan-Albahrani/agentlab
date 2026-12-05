@@ -73,6 +73,13 @@ describe('commands', () => {
       'work-slack',
       'helper',
     ]);
+    expect(argv({ op: 'channel.rename', id: 'work-slack', label: ' Work Slack ' })).toEqual([
+      'channel',
+      'rename',
+      'work-slack',
+      '--label',
+      'Work Slack',
+    ]);
     for (const bad of [
       { op: 'disk.remove', disk: '../etc' },
       { op: 'disk.peek', disk: '--config=/x' },
@@ -89,6 +96,8 @@ describe('commands', () => {
       { op: 'channel.add', id: 'work-irc', app: 'irc', owner: 'a@b.co', label: 'IRC' },
       { op: 'companion.remove', companion: '-rf' },
       { op: 'channel.move', id: 'work-slack', companion: '--yes' },
+      { op: 'channel.rename', id: 'work-slack', label: '--config=/x' },
+      { op: 'channel.rename', id: 'work-slack', label: 'x'.repeat(41) },
       { op: 'shell' },
     ]) {
       expect(Manage.safeParse(bad).success).toBe(false);

@@ -315,7 +315,7 @@ export const POST: readonly Route[] = [
   route('POST', '/api/channels', 'page.channels', (v, _m, b) => channelAdd(v, b)),
   route(
     'POST',
-    '/api/channels/([a-z][a-z0-9-]{1,40})/(secret|pause|resume|restart|whatsapp-link|remove|attach|detach|move)',
+    '/api/channels/([a-z][a-z0-9-]{1,40})/(secret|pause|resume|restart|whatsapp-link|remove|attach|detach|move|rename)',
     'page.channels',
     (v, m, b) => channelAct(v, m[0] ?? '', m[1] ?? '', b),
   ),

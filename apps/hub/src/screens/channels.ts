@@ -12,7 +12,7 @@ import {
   type ChannelStatus,
 } from '@agentlab/contracts/channels';
 import { COMPANION_PORT } from '@agentlab/contracts/hub-companion';
-import { PERSON_ID, Words, type Manage } from '@agentlab/contracts/host';
+import { ChannelLabel, PERSON_ID, Words, type Manage } from '@agentlab/contracts/host';
 import { companions, displayName } from '../cluster.ts';
 import { mineChannel, mineCompanion, person } from '../ctx.ts';
 import type { Json } from '../routes.ts';
@@ -171,6 +171,16 @@ async function job(v: View, m: Manage): Promise<void> {
   await v.hub.host.manage(v.ctx.viewer.email, m);
 }
 
+// A channel's name: its rules, and none of the person's other channels named the same.
+function checkLabel(v: View, owner: string, label: string, id: string): void {
+  if (!ChannelLabel.safeParse(label).success)
+    throw new Refusal('Name it with letters, digits and spaces (40 at most).');
+  const taken = v.ctx.cluster.channels.some(
+    (c) => c.owner === owner && c.id !== id && c.label.toLowerCase() === label.toLowerCase(),
+  );
+  if (taken) throw new Refusal(`You have a channel named ${label} already.`);
+}
+
 export async function channelAdd(v: View, b: Json): Promise<string> {
   const email = person(v.ctx);
   if (!email || !v.ctx.cluster.agents.some((a) => personOf(a.owner) === personOf(email)))
@@ -178,10 +188,7 @@ export async function channelAdd(v: View, b: Json): Promise<string> {
   const app = str(b['app']);
   if (!isChatApp(app)) throw new Refusal(`Pick ${ADAPTERS.map((a) => a.name).join(', ')}.`);
   const label = str(b['label']).trim() || adapter(app).name;
-  if (!named(label)) throw new Refusal('Name it with letters, digits and spaces (60 at most).');
-  const mine = v.ctx.cluster.channels.filter((c) => c.owner === personOf(email));
-  if (mine.some((c) => c.label.toLowerCase() === label.toLowerCase()))
-    throw new Refusal(`You have a channel named ${label} already.`);
+  checkLabel(v, personOf(email), label, '');
   const id = newId(label, app, new Set(v.ctx.cluster.channels.map((c) => c.id)));
   await job(v, { op: 'channel.add', id, app, owner: email, label });
   return `Adding ${label}; it shows here in a moment.`;
@@ -243,6 +250,13 @@ export async function channelAct(v: View, id: string, what: string, b: Json): Pr
       if (c.attach.some((a) => a.companion === companion)) throw new Refusal(`${nice} is on ${c.label} already.`);
       await job(v, { op: 'channel.move', id, companion });
       return `${c.label} moves to ${nice} in a moment.`;
+    }
+    case 'rename': {
+      const label = str(b['label']).trim();
+      if (label === c.label) return 'No change.';
+      checkLabel(v, owner, label, id);
+      await job(v, { op: 'channel.rename', id, label });
+      return `${c.label} is named ${label} in a moment.`;
     }
     default:
       throw new Refusal('Unknown action.');

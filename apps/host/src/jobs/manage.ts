@@ -69,5 +69,7 @@ export function command(m: Manage): [argv: string[], title: string] {
       return [['channel', 'detach', m.id, m.companion], `${m.companion} stops listening on ${m.id}`];
     case 'channel.move':
       return [['channel', 'move', m.id, m.companion], `${m.id} moves to ${m.companion}`];
+    case 'channel.rename':
+      return [['channel', 'rename', m.id, '--label', m.label], `Rename the channel ${m.id} to ${m.label}`];
   }
 }

@@ -280,6 +280,11 @@ export const CLI: Command = {
           help: "a bot channel's companion is swapped for another of the person's",
           pos: [{ name: 'id' }, { name: 'companion' }],
         },
+        rename: {
+          help: "a channel's name on the hub, such as 'Family WhatsApp'",
+          pos: [{ name: 'id' }],
+          opts: [{ flag: '--label', kind: 'value', help: 'its new name (40 characters at most)' }],
+        },
         pause: { help: 'pause a channel (its service stops listening there)', pos: [{ name: 'id' }] },
         resume: { help: 'resume a paused channel', pos: [{ name: 'id' }] },
         restart: { help: 'reconnect a channel (after its secrets changed)', pos: [{ name: 'id' }] },
@@ -488,6 +493,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
   if (cmd === 'channel' && action === 'detach')
     return channelops.detach(path, need(args, 'id'), need(args, 'companion'));
   if (cmd === 'channel' && action === 'move') return channelops.move(path, need(args, 'id'), need(args, 'companion'));
+  if (cmd === 'channel' && action === 'rename') return channelops.rename(path, need(args, 'id'), need(args, 'label'));
   if (cmd === 'channel' && (action === 'pause' || action === 'resume' || action === 'restart'))
     return channelops.control(
       path,

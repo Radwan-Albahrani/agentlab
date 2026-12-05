@@ -1,5 +1,5 @@
-// `agentctl channel add|remove|list|attach|detach|move`: each one change to <data>/state/channels.json (the source of
-// truth), then an apply of the stacks it touches. The service picks a changed attachment up from its rendered file.
+// `agentctl channel add|remove|list|attach|detach|move|rename`: each one change to <data>/state/channels.json (the
+// source of truth), then an apply of the stacks it touches. The service picks a changed attachment up from its rendered file.
 import {
   adapter as registered,
   isChatApp,
@@ -10,6 +10,7 @@ import {
 } from '@agentlab/cluster';
 import { invoke } from '@agentlab/contracts';
 import { channels as api, CHANNELS_PORT, ChannelId, collision, Trigger } from '@agentlab/contracts/channels';
+import { ChannelLabel } from '@agentlab/contracts/host';
 import { COMPANION_PORT } from '@agentlab/contracts/hub-companion';
 import { dirname, join } from 'node:path';
 import * as apply from './apply.ts';
@@ -95,7 +96,7 @@ export async function add(
     id,
     app,
     owner: who,
-    label: (label || registered(app).name).slice(0, 80),
+    label: labelOf(label || registered(app).name),
     attach: [],
   };
   await change(configPath, cfg, id, channel, [channels.stackName(who)]);
@@ -226,6 +227,31 @@ export async function move(
   ]);
   say(`${id} moved from ${was.companion} to ${companion}`);
   return { channel: id, from: was.companion, companion };
+}
+
+// A channel's name on the hub; its WhatsApp bridge, named after it, reconnects with its session.
+export async function rename(
+  configPath: string,
+  id: string,
+  label: string,
+): Promise<{ channel: string; label: string }> {
+  needRoot('agentctl channel rename');
+  const cfg = config.load(configPath);
+  const c = find(cfg, id);
+  const name = labelOf(label);
+  const taken = cfg.channels.find(
+    (x) => x.owner === c.owner && x.id !== id && x.label.toLowerCase() === name.toLowerCase(),
+  );
+  if (taken) throw new Failed(`${c.owner} has a channel named ${name} already (${taken.id})`);
+  if (name !== c.label) await change(configPath, cfg, id, { ...c, label: name }, [channels.stackName(c.owner)]);
+  say(`${id} is named ${name}`);
+  return { channel: id, label: name };
+}
+
+function labelOf(label: string): string {
+  const parsed = ChannelLabel.safeParse(label);
+  if (!parsed.success) throw new Failed(`'${label}': a channel name is 1-40 letters, digits and spaces`);
+  return parsed.data;
 }
 
 const DONE = { PAUSE: 'paused', RESUME: 'connecting again', RESTART: 'reconnecting' } as const;

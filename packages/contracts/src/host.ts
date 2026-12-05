@@ -32,6 +32,8 @@ export const Words = z
   .string()
   .trim()
   .regex(/^[\p{L}\p{N}][\p{L}\p{N} '’._&()-]{0,59}$/u, 'a name of letters, digits and spaces');
+// a channel's label: the person's name for it, such as "Family WhatsApp"
+export const ChannelLabel = Words.max(40, 'a channel name of 40 characters at most');
 export const PERSON_ID = /^[A-Za-z0-9][A-Za-z0-9@._:/+-]{0,120}$/; // a chat app's person id, maybe channel-qualified
 
 // What the admin's Manage screens ask for: each becomes one agentctl command, run by a `manage` job.
@@ -67,7 +69,7 @@ export const Manage = z.discriminatedUnion('op', [
     id: ChannelId,
     app: CHAT_APP,
     owner: lower(EMAIL, 'not an email address'),
-    label: Words,
+    label: ChannelLabel,
   }),
   z.object({ op: z.literal('channel.remove'), id: ChannelId }),
   z.object({
@@ -82,6 +84,7 @@ export const Manage = z.discriminatedUnion('op', [
   z.object({ op: z.literal('channel.detach'), id: ChannelId, companion: Companion }),
   // a bot channel's one companion swapped for another of the person's
   z.object({ op: z.literal('channel.move'), id: ChannelId, companion: Companion }),
+  z.object({ op: z.literal('channel.rename'), id: ChannelId, label: ChannelLabel }),
 ]);
 export type Manage = z.output<typeof Manage>;
 
