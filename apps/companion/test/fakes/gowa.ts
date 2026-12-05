@@ -44,7 +44,6 @@ export class FakeGOWA {
   loggedIn = true;
   connected = true;
   history: Record<string, Json[]> = {}; // chat -> [MessageInfo] for /chat/<jid>/messages
-  media: Record<string, string | null> = {}; // message id -> where /message/<id>/download saved it (null: no media)
   groups: Json[] = [{ JID: GROUP, Name: 'Team' }];
   duringSend: ((mid: string) => void) | null = null;
   loginAfter: number | null = null;
@@ -108,13 +107,8 @@ export class FakeGOWA {
       }
       return answer({ message_id: mid, status: 'sent' });
     }
-    if (path.startsWith('/message/') && path.endsWith('/download')) {
-      const id = path.split('/')[2] ?? '';
-      const saved = id in this.media ? this.media[id] : 'statics/media/photo.jpg';
-      if (saved === null)
-        return answer(null, 500, `message ${id} does not contain downloadable media`, 'INTERNAL_SERVER_ERROR');
-      return answer({ message_id: id, file_path: saved });
-    }
+    if (path.startsWith('/message/') && path.endsWith('/download'))
+      return answer({ file_path: 'statics/media/photo.jpg' });
     if (path.startsWith('/message/')) return answer({ message_id: path.split('/')[2], status: 'done' });
     if (path.startsWith('/chat/')) return answer({ data: this.history[path.split('/')[2] ?? ''] ?? [] });
     if (path === '/user/my/groups') return answer({ data: this.groups });
@@ -144,7 +138,6 @@ export class FakeGOWA {
     this.loggedIn = true;
     this.connected = true;
     this.history = {};
-    this.media = {};
     this.groups = [{ JID: GROUP, Name: 'Team' }];
     this.duringSend = null;
     this.loginAfter = null;
