@@ -132,10 +132,6 @@ export async function ask(state: unknown, where: string): Promise<Record<string,
     // no key: quiet
   }
   if (!apiKey && which !== 'ollaya') return null;
-  const abort = new AbortController();
-  const timer = setTimeout(() => {
-    abort.abort();
-  }, AUTO_REPLY_WAIT * 1000);
   try {
     const answers: unknown = await judge({
       adapter: adapterFor(
@@ -146,21 +142,13 @@ export async function ask(state: unknown, where: string): Promise<Record<string,
       ) as never,
       state: state as never,
       questions: QUESTIONS as never, // the library's types clash with exactOptionalPropertyTypes
-      abortSignal: abort.signal,
       timeout: AUTO_REPLY_WAIT * 1000,
     });
     return answers as Record<string, unknown>;
   } catch (error) {
     const status = (error as { status?: unknown }).status;
-    log.info(
-      'auto-reply',
-      where,
-      which,
-      abort.signal.aborted ? 'timeout' : typeof status === 'number' ? `HTTP ${status}` : (error as Error).name,
-    );
+    log.info('auto-reply', where, which, typeof status === 'number' ? `HTTP ${status}` : (error as Error).name);
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

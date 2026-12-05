@@ -311,8 +311,7 @@ export function defaultOf(
 export function feature(app: string, key: string): unknown {
   const field = Object.values(FEATURES).find((f) => f.key === key);
   if (!field) throw new Error(`no feature ${key}`);
-  const stored: Record<string, unknown> = { ...COMP.config().features[app] };
-  if (key === 'auto_reply' && !(key in stored) && 'jev' in stored) stored[key] = stored['jev']; // saved as `jev` before the rename
+  const stored = COMP.config().features[app] ?? {};
   return normalise(field, key in stored ? stored[key] : defaultOf(field, app))[0];
 }
 

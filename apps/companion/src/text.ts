@@ -185,7 +185,7 @@ export function withoutMention(text: string | null | undefined, addressed: Reado
 }
 
 // Addressing the companion by name, no tag: the name opens the message ("Kai, …", "hey @kai …") or closes it after a comma ("…, Kai?").
-// A longer word or a possessive ("Jevons", "Jev's") is not the name.
+// A longer word or a possessive ("Kaiser", "Kai's") is not the name.
 const NOT_WORD = String.raw`(?![\p{L}\p{N}_'’])`;
 function nameOpens(name: string): RegExp {
   return new RegExp(
