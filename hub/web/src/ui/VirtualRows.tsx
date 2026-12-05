@@ -120,7 +120,7 @@ export function WindowRows({
   useEffect(() => {
     const onReveal = (e: Event) => {
       const at = latest.current.keys.indexOf((e as CustomEvent<string>).detail);
-      if (at < 0) return;
+      if (at === -1) return;
       e.preventDefault();
       latest.current.v.scrollToIndex(at, { align: 'center' });
     };

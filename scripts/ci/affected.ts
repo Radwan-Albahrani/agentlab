@@ -1,0 +1,142 @@
+// What a pull request's diff can reach, so its checks run only that; a merge group, main and deps/* run everything.
+// Usage: bun scripts/ci/affected.ts [base]   (base: the PR's base branch; none means everything). Prints one line per
+// output and appends them to $GITHUB_OUTPUT:
+//   tests   the workspace folders whose tests run ("all", or a space-separated list, or "" for none)
+//   lint    the workspace folders the type-aware lint checks, the same way (a file's lint reads its imports' types)
+//   web     the web app's checks (hub/web)          e2e     the browser suite        shell   shellcheck
+//   images  a JSON list of the images to build
+// Imports between workspace members follow their package.json (scripts/boundaries.ts holds every import to it), so a
+// change in a member reaches every member that depends on it. A test that reads a file outside its own folder
+// (cluster.example.json, host/, cli/, the web app's types...) is why any change outside apps/<x>/ and packages/<x>/
+// selects every test: those reads are invisible to the graph.
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dir, '..', '..');
+const IMAGES = ['image', 'apps/gate', 'apps/hub', 'apps/docket', 'apps/companion'] as const;
+
+interface Member {
+  name: string;
+  dir: string;
+  deps: string[];
+}
+
+function members(): Member[] {
+  const out: Member[] = [];
+  for (const top of ['packages', 'apps']) {
+    for (const entry of readdirSync(join(ROOT, top)).sort()) {
+      const manifest = join(ROOT, top, entry, 'package.json');
+      if (!existsSync(manifest)) continue;
+      const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as {
+        name: string;
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
+      const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter((d) =>
+        d.startsWith('@agentlab/'),
+      );
+      out.push({ name: pkg.name, dir: `${top}/${entry}`, deps });
+    }
+  }
+  return out;
+}
+
+// The members a change in `changed` reaches: those members and every member that depends on one, transitively.
+export function reached(all: Member[], changed: Set<string>): Set<string> {
+  const byName = new Map(all.map((m) => [m.name, m]));
+  const hit = new Set(changed);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const m of all) {
+      if (hit.has(m.dir)) continue;
+      if (m.deps.some((d) => hit.has(byName.get(d)?.dir ?? ''))) {
+        hit.add(m.dir);
+        grew = true;
+      }
+    }
+  }
+  return hit;
+}
+
+export interface Selection {
+  tests: string;
+  lint: string;
+  web: boolean;
+  e2e: boolean;
+  shell: boolean;
+  images: string[];
+}
+
+const EVERYTHING: Selection = { tests: 'all', lint: 'all', web: true, e2e: true, shell: true, images: [...IMAGES] };
+
+// Files whose change can reach anything: the toolchain, the CI itself and the root configs.
+const GLOBAL = [
+  /^\.github\//,
+  /^scripts\/(ci\/|test-guard\.ts|test-watch\.ts|check\.sh)/,
+  /^(package\.json|bun\.lock|bunfig\.toml|tsconfig\.json|\.oxlintrc\.json|\.bun-version|versions\.json|\.dockerignore)$/,
+];
+
+export function select(files: string[], all: Member[]): Selection {
+  if (files.some((f) => GLOBAL.some((g) => g.test(f)))) return EVERYTHING;
+  const dirs = new Set(all.map((m) => m.dir));
+  const memberOf = (f: string) => f.split('/').slice(0, 2).join('/');
+  const webApp = (f: string) => f.startsWith('hub/web/') && !f.startsWith('hub/web/e2e/');
+  // the hub's tests hold the web app's API types to the contracts; the browser suite is the e2e output's
+  const outside = files.filter((f) => !dirs.has(memberOf(f)) && !webApp(f) && !f.startsWith('hub/web/e2e/'));
+  const inMembers = new Set(files.map(memberOf).filter((d) => dirs.has(d)));
+  if (files.some(webApp)) inMembers.add('apps/hub');
+  const hit = reached(all, inMembers);
+  // anything else outside the members (scripts/, host/, cli/, image/, skills/...) may be read by a test: all of them
+  const tests = outside.some((f) => !/^(docs\/|[^/]+\.md$)/.test(f)) ? 'all' : [...hit].sort().join(' ');
+  // the lint reads only imports: the members a member change reaches, and scripts/ (it imports members) with any
+  const changed = new Set(files.map(memberOf).filter((d) => dirs.has(d)));
+  const linted = [...reached(all, changed)];
+  if (linted.length || files.some((f) => f.startsWith('scripts/') && /\.tsx?$/.test(f))) linted.push('scripts');
+  const lint = linted.sort().join(' ');
+  const web = files.some(webApp);
+  const e2e = files.some((f) => f.startsWith('hub/')) || ['apps/hub', 'apps/docket'].some((d) => hit.has(d));
+  const shell = files.some(
+    (f) => !f.endsWith('.ts') && !f.endsWith('.tsx') && !f.endsWith('.md') && !f.endsWith('.json'),
+  );
+  // An image is built for what changes how it builds: its Dockerfile, what it installs from (a member's package.json),
+  // and its own build inputs. Source alone builds the same steps, which typecheck and the tests check here; the merge
+  // queue builds every image anyway. The browser suite builds the hub's and Docket's images whenever it runs.
+  const installs = files.some((f) => dirs.has(memberOf(f)) && f.endsWith('/package.json'));
+  const own: Record<(typeof IMAGES)[number], (f: string) => boolean> = {
+    image: (f) => f.startsWith('image/') || f.startsWith('host/valkey/'),
+    'apps/gate': (f) => f === 'apps/gate/Dockerfile',
+    'apps/hub': (f) =>
+      f === 'apps/hub/Dockerfile' || /^hub\/web\/(package\.json|bun\.lock|bunfig\.toml|vite\.config\.ts)$/.test(f),
+    'apps/docket': (f) => f === 'apps/docket/Dockerfile',
+    'apps/companion': (f) =>
+      f === 'apps/companion/Dockerfile' ||
+      f.startsWith('apps/companion/launcher/') ||
+      f === 'apps/agentctl/src/prebuild.ts',
+  };
+  const images = IMAGES.filter((img) => installs || files.some(own[img]));
+  return { tests, lint, web, e2e, shell, images };
+}
+
+function changedFiles(base: string): string[] {
+  const out = execFileSync('git', ['diff', '--name-only', `origin/${base}...HEAD`], { cwd: ROOT, encoding: 'utf8' });
+  return out.split('\n').filter(Boolean);
+}
+
+if (import.meta.main) {
+  const base = process.argv[2] ?? '';
+  const files = base ? changedFiles(base) : [];
+  const picked = base ? select(files, members()) : EVERYTHING;
+  const lines = [
+    `tests=${picked.tests}`,
+    `lint=${picked.lint}`,
+    `web=${picked.web}`,
+    `e2e=${picked.e2e}`,
+    `shell=${picked.shell}`,
+    `images=${JSON.stringify(picked.images)}`,
+  ];
+  console.log(base ? `${files.length} changed file(s) against ${base}` : 'everything (no base: not a pull request)');
+  for (const l of lines) console.log(`  ${l}`);
+  if (process.env['GITHUB_OUTPUT']) appendFileSync(process.env['GITHUB_OUTPUT'], `${lines.join('\n')}\n`);
+}

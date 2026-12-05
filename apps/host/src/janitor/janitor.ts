@@ -253,7 +253,7 @@ export async function container(host: Host, agentId: string): Promise<string | u
     '--filter',
     'label=com.docker.compose.service=agent',
   ]);
-  return out.split(/\s+/).filter(Boolean)[0];
+  return out.split(/\s+/).find(Boolean);
 }
 
 function used(path: string): [number, number] {
@@ -424,6 +424,8 @@ export interface Parts {
   leftovers: typeof leftovers;
 }
 
+const PARTS: Parts = { tidy, trim, leftovers };
+
 const AGENTS_AT_ONCE = 2;
 
 // `work` on every item, at most `limit` at a time.
@@ -459,7 +461,7 @@ export function record(store: Store, run: CleanupRun): void {
 export async function janitor(
   host: Host,
   dry = false,
-  parts: Parts = { tidy, trim, leftovers },
+  parts = PARTS,
   why = 'by hand',
   step: Step = () => undefined,
 ): Promise<{ report: string[]; freed: number; items: CleanupItem[] }> {

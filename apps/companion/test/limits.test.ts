@@ -108,7 +108,11 @@ test('a usage limit pauses until T3 resumes, then finishes without a failure', a
   expect(bot.text()).toContain(`Out of usage until ${say(t.paused?.resumes_at ?? 0, 'near')}; I'll answer then.`);
   expect(bot.text()).not.toContain('failed');
   const card = publish.card('k', t);
-  expect([card.status, card.phase, card.resumes_at]).toEqual(['paused', 'paused', t.paused?.resumes_at ?? null]);
+  expect<unknown[]>([card.status, card.phase, card.resumes_at]).toEqual([
+    'paused',
+    'paused',
+    t.paused?.resumes_at ?? null,
+  ]);
 
   await tasks.tick(t); // still the same failed run: waits
   expect(machine.running(t)).toBe(true);

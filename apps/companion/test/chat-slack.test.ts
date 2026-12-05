@@ -1,5 +1,5 @@
 // The Slack transport behind chat/index.ts, and the rule that shared code only talks to chat.
-import { COMPANION_DIR, OWNER, bot, fresh, receive, slack, t3Quiet, user } from './harness.ts';
+import { COMPANION_DIR, OWNER, bot, fresh, got, receive, slack, t3Quiet, user } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -129,7 +129,7 @@ test('shared modules never touch Slack itself', () => {
 // The transport methods chat/index.ts calls (its flags left out).
 function calledByChat(): Set<string> {
   const src = readFileSync(join(SRC, 'chat', 'index.ts'), 'utf8');
-  const called = new Set([...src.matchAll(/\b(?:t|on\([^()]*\))\.(\w+)/g)].map((m) => m[1]));
+  const called = new Set([...src.matchAll(/\b(?:t|on\([^()]*\))\.(\w+)/g)].flatMap((m) => m[1] ?? []));
   for (const flag of called) if (/^[A-Z_]+$/.test(flag)) called.delete(flag);
   return called;
 }
@@ -316,7 +316,7 @@ test("thread messages are normalised with Slack's own kept", async () => {
     ['2.0', 'U_SALAH', false, false, false],
     ['1.0', 'BCOMPANION', true, true, false], // FakeSlack numbers its own posts from 1.0
   ]);
-  const first = msgs[0];
+  const first = got(msgs[0], 'reply');
   expect([first.name, first.text, first.raw_text]).toEqual(['Salah', 'look', '<@BCOMPANION> look']);
   expect(first.files).toEqual([{ id: 'F1', name: 'a.png' }]);
   expect(first.native?.['ts']).toBe('1.0');
@@ -410,13 +410,13 @@ test('a note line keeps Slack links in its notification text', async () => {
 });
 
 test('a refused post says why Slack refused', async () => {
-  spyOn(bot.chat, 'postMessage').mockImplementation(() => {
-    return Promise.reject(
+  spyOn(bot.chat, 'postMessage').mockImplementation(() =>
+    Promise.reject(
       Object.assign(new Error('An API error occurred: not_in_channel'), {
         data: { ok: false, error: 'not_in_channel' },
       }),
-    );
-  });
+    ),
+  );
   expect(await chat.post('C_TECH', null, 'Hello', { md: 'Hello' })).toBeNull();
   expect(chat.lastError()).toContain('not_in_channel');
 });

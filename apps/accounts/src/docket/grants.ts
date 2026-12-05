@@ -10,7 +10,7 @@ export const GRANT_WAIT_MS = 20_000; // below Claude Code's MCP start timeout
 export class Grants {
   private readonly db: RunsDb;
   private pending = 0;
-  private waiters: (() => void)[] = [];
+  private readonly waiters: (() => void)[] = [];
 
   constructor(db: RunsDb) {
     this.db = db;

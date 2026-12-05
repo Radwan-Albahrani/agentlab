@@ -48,7 +48,7 @@ export function readJsonl(path: string, limit: number): Json[] {
       // a line being written, or a broken one: skipped
     }
   }
-  return out.reverse();
+  return out.toReversed();
 }
 
 // Whole or not at all, 0644, in the format the Python hub wrote (json.dumps, indent 1; null: on one line).
@@ -69,7 +69,7 @@ export function writeInPlace(path: string, text: string): void {
 // Kept versions in `folder`, newest first (names are timestamps).
 export function versions(folder: string): string[] {
   try {
-    return readdirSync(folder).sort().reverse();
+    return readdirSync(folder).sort().toReversed();
   } catch {
     return [];
   }

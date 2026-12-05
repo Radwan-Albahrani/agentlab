@@ -56,8 +56,8 @@ export class Api {
   async server(): Promise<string> {
     const servers = list(await this.call('GET', '/servers'));
     if (!servers.length) throw new Failed('Coolify has no server yet: finish its first-run setup');
-    const local = servers.filter((s) => ['host.docker.internal', 'localhost', '127.0.0.1'].includes(String(s['ip'])));
-    return String((local[0] ?? servers[0])?.['uuid']);
+    const local = servers.find((s) => ['host.docker.internal', 'localhost', '127.0.0.1'].includes(String(s['ip'])));
+    return String((local ?? servers[0])?.['uuid']);
   }
 
   async project(): Promise<string> {

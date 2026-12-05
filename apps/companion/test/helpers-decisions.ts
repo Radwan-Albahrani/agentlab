@@ -40,7 +40,7 @@ export interface Errand {
 
 // A person's name, looked up: the Slack transport fetches an unknown one in the background (Python asked at once).
 export async function knowName(uid: string): Promise<string> {
-  for (let i = 0; i < 50 && chat.name(uid) === uid; i++) await new Promise((r) => setTimeout(r, 1));
+  for (let i = 0; i < 50 && chat.name(uid) === uid; i++) await new Promise((resolve) => setTimeout(resolve, 1));
   return chat.name(uid);
 }
 

@@ -32,7 +32,7 @@ function channel(): void {
   });
   spyOn(reviews, 'fromSlack').mockImplementation((_ch, _tts, ts, text, opts) => {
     if (!text.includes('github.com')) return Promise.resolve(false);
-    calls.push(['review', ts, opts.by ?? null]);
+    calls.push(['review', ts, opts?.by ?? null]);
     return Promise.resolve(true);
   });
 }
@@ -52,7 +52,7 @@ async function asked(
   await receive(routing.route, ev, tag);
 }
 
-function card(): Json {
+function card(): (typeof bot.messages)[number] {
   const c = bot.messages.find((m) => m.channel === 'D_OWNER' && !m['thread_ts']);
   if (!c) throw new Error('no card');
   return c;
@@ -110,7 +110,7 @@ test('declined they are told and nothing runs', async () => {
   channel();
   await asked();
   await decide(false);
-  const told = bot.messages.filter((m) => m.channel === 'C_REQ').at(-1);
+  const told = bot.messages.findLast((m) => m.channel === 'C_REQ');
   expect(told?.['thread_ts']).toBe('90.1');
   expect(blocks(told)[0]?.['text']).toBe(':no_entry_sign: Sam declined this request.');
   expect(calls).toEqual([]);
@@ -118,7 +118,7 @@ test('declined they are told and nothing runs', async () => {
 
 async function ownerReplies(): Promise<void> {
   const head = card();
-  const c = bot.messages.findIndex((m) => m === head) + 1;
+  const c = bot.messages.indexOf(head) + 1;
   await receive(
     routing.route,
     { channel: 'D_OWNER', ts: '91.1', thread_ts: `${c}.0`, user: OWNER, text: 'not this week' },

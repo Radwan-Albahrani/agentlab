@@ -604,7 +604,7 @@ describe('needs', () => {
   });
 
   test('a review paused by a usage limit counts as in review', () => {
-    expect(outcome({ review: { status: 'paused', resumes_at: 1794783000.0, counts: null } })).toBe('reviewing');
+    expect(outcome({ review: { status: 'paused', resumes_at: 1794783000, counts: null } })).toBe('reviewing');
     expect(outcome({ review: { status: 'failed' } })).toBe('failed');
   });
 

@@ -281,7 +281,7 @@ export class WhatsappTransport implements Transport {
   gone = new Set<string>(); // chats whose log was dropped
   loaded = false;
   private keyCache: Record<string, string> | null = null;
-  private watchers: OnChange[] = [];
+  private readonly watchers: OnChange[] = [];
   private paced = new Map<string, number>();
   private saved = new Map<string, string>(); // '<folder>/<message id>/<kind>' -> where fetch() saved that media
   private minute: number[] = [];
@@ -555,7 +555,8 @@ export class WhatsappTransport implements Transport {
   }
 
   private changed(channel: string, ts: string | null | undefined): void {
-    for (const fn of this.watchers.slice()) {
+    const watchers = [...this.watchers];
+    for (const fn of watchers) {
       try {
         fn(channel, ts ?? '');
       } catch (error) {
@@ -822,7 +823,8 @@ export class WhatsappTransport implements Transport {
   }
 
   private async deliver(msg: Message): Promise<void> {
-    for (const handler of this.handlers.slice()) await handler(msg);
+    const handlers = [...this.handlers];
+    for (const handler of handlers) await handler(msg);
   }
 
   // The word that calls it (the owner's, on the hub), checked: a slash and 1-30 letters, digits or dashes.
@@ -1421,7 +1423,7 @@ export class WhatsappTransport implements Transport {
   // its own), else the thread's root.
   private reply(chat: string, thread: string | null): Json {
     const call = thread
-      ? (this.logs.get(chat) ?? []).filter((e) => !e.me && (e.ts === thread || e.thread === thread)).at(-1)
+      ? (this.logs.get(chat) ?? []).findLast((e) => !e.me && (e.ts === thread || e.thread === thread))
       : undefined;
     const wid = call ? String(call.id) : this.waId(chat, thread);
     return wid ? { reply_message_id: wid } : {};

@@ -16,7 +16,7 @@ const NOW = 1_800_000_000;
 const closers: (() => Promise<void> | void)[] = [];
 
 afterAll(async () => {
-  for (const close of closers.reverse()) await close();
+  for (const close of closers.toReversed()) await close();
 });
 
 function put(path: string, text: string, mode = 0o600): void {

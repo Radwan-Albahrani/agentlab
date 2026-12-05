@@ -238,8 +238,7 @@ export async function importStates(ctx: Ctx, deps: LinearDeps, who: PersonWho, r
     }));
   const taken = new Set<number>();
   for (const role of STATUS_ROLES) {
-    const of = rows.map((r, n) => ({ r, n })).filter(({ r, n }) => r.type === ROLE_TYPE[role] && !taken.has(n));
-    const pick = of[0];
+    const pick = rows.map((r, n) => ({ r, n })).find(({ r, n }) => r.type === ROLE_TYPE[role] && !taken.has(n));
     if (pick) {
       pick.r.role = role;
       taken.add(pick.n);

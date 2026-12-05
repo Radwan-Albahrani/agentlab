@@ -122,8 +122,7 @@ export function accountsUrl(c: ClusterJson, agentUrl: string, agentId: string): 
 }
 
 // The request's host (from its Host header), for published-port links; anything odd reads as ''.
-export function requestHost(header: string | undefined): string {
-  const raw = header ?? '';
+export function requestHost(raw = ''): string {
   if (raw.includes(']')) return '';
   const host = raw.trim().toLowerCase();
   const colon = host.lastIndexOf(':');

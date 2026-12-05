@@ -247,7 +247,7 @@ export class FakeDiscord implements Link {
         content_type: 'application/octet-stream',
       };
     });
-    const m = this.make(channel, opts.by ?? OWNER, text, {
+    const m = this.make(channel, { ...(opts.by ?? OWNER) }, text, {
       attachments,
       ...(opts.reply ? { message_reference: { message_id: opts.reply, channel_id: channel } } : {}),
       ...(opts.type !== undefined ? { type: opts.type } : {}),
@@ -438,7 +438,7 @@ export class FakeDiscord implements Link {
         message_reference: { message_id: from, channel_id: channel },
       }),
     );
-    return this.channel(from);
+    return { ...this.channel(from) };
   }
 
   // The bytes of an attachment's CDN link.

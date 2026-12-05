@@ -22,7 +22,7 @@ export function inbox(needs: NeedItem[]): InboxRow[] {
   const rows = needs.flatMap((need): InboxRow[] =>
     need.decisions?.length ? need.decisions.map((d) => ({ need, d })) : need.count > 0 ? [{ need }] : [],
   );
-  return rows.sort((a, b) => Number(!whoWaits(a)) - Number(!whoWaits(b)) || since(a) - since(b));
+  return rows.toSorted((a, b) => Number(!whoWaits(a)) - Number(!whoWaits(b)) || since(a) - since(b));
 }
 
 /** A row's key, the same across reloads and devices: its companion and decision, else the item's title. */

@@ -159,7 +159,7 @@ async function conversation(ev: Json): Promise<[Json[], Json]> {
       msgs = (res.messages ?? []) as Json[];
     } else {
       const res = await owner.conversations.history({ channel: ch, latest: ts, inclusive: true, limit: 15 });
-      msgs = ((res.messages ?? []) as Json[]).reverse();
+      msgs = ((res.messages ?? []) as Json[]).toReversed();
     }
     const info = await owner.conversations.info({ channel: ch });
     return [msgs, (info.channel ?? {}) as Json];
@@ -209,7 +209,7 @@ export async function ownerTagged(ev: Json): Promise<void> {
       const res = await s
         .ownerClient()
         .conversations.replies({ channel: ch, ts: thr, latest: ts, inclusive: true, limit: 50 });
-      msgs = ((res.messages ?? []) as Json[]).reverse();
+      msgs = ((res.messages ?? []) as Json[]).toReversed();
     } else {
       const res = await s.ownerClient().conversations.history({ channel: ch, latest: ts, inclusive: true, limit: 15 });
       msgs = (res.messages ?? []) as Json[];
@@ -228,7 +228,7 @@ export async function ownerTagged(ev: Json): Promise<void> {
   }
   const own = s.ask(str(ev['text'])).trim();
   const texts = theirs.length
-    ? [...theirs].reverse().map((m) => s.readable(str(m['text'])))
+    ? theirs.toReversed().map((m) => s.readable(str(m['text'])))
     : [own || '(see the conversation)'];
   if (own && theirs.length) texts.push(`(${s.name(owner)} added: ${own})`);
   const first = theirs[0];
@@ -296,7 +296,8 @@ export async function notice(ev: Json): Promise<void> {
   const thr = str(ev['thread_ts']) || null;
   const conv = `${ch} ${thr ?? (im ? 'dm' : ts)}`;
   const all = pending();
-  const p = (all[conv] ??= { ch, ts, thread_ts: thr, user, im, texts: [], files: [] });
+  all[conv] ??= { ch, ts, thread_ts: thr, user, im, texts: [], files: [] };
+  const p = all[conv];
   p.texts.push(s.readable(text));
   if (Array.isArray(ev['files'])) p.files.push(...(ev['files'] as Json[]));
   p.last = Date.now() / 1000;
@@ -322,10 +323,10 @@ export async function triage(p: Request): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
   const owner = s.name(ownerIn('slack'));
-  let msgs: Json[] = [];
+  let msgs: Json[];
   try {
     const res = await s.ownerClient().conversations.history({ channel: p.ch, latest: p.ts, limit: 8 });
-    msgs = ((res.messages ?? []) as Json[]).reverse();
+    msgs = ((res.messages ?? []) as Json[]).toReversed();
   } catch {
     msgs = [];
   }

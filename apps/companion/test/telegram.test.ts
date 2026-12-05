@@ -1,4 +1,4 @@
-import { fresh } from './harness.ts';
+import { fresh, got } from './harness.ts';
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -499,7 +499,7 @@ test('no fallback when the chat is gone', async () => {
 
 test('long text is split across messages', async () => {
   const para = 'word '.repeat(200).trim(); // 999 chars
-  const md = Array(40).fill(para).join('\n\n'); // ~40k
+  const md = Array.from({ length: 40 }, () => para).join('\n\n'); // ~40k
   await tg.post(OWNER, null, 't', { md, note: 'end', buttons: [['a', 'A', '', null]] });
   const sent = api.of('sendRichMessage');
   const bodies = sent.map((p) => String((p['rich_message'] as Json)['markdown']));
@@ -749,7 +749,7 @@ function http(replies: Reply[], sleeps: number[] = []): { t: TelegramTransport; 
       const r = replies.shift();
       if (!r) throw new Error('no reply');
       if (r instanceof Error) throw r;
-      return Promise.resolve(new Response(JSON.stringify(r[1]), { status: r[0] }));
+      return Promise.resolve(Response.json(r[1], { status: r[0] }));
     },
   });
   return { t, seen };
@@ -1126,7 +1126,7 @@ test("replies reads the thread back from the log, with edits and the bot's own w
   const thread = await tg.threadFor(OWNER, '211', 'Look'); // a topic, whose first message is the root
   await feed(message(`@${BOT_NAME} and this`, { mid: 212, message_thread_id: Number(thread) }));
   api.ids.set(OWNER, 249); // Telegram numbers a chat's messages in the order they were sent
-  const botTs = await tg.post(OWNER, thread, 'Working on it', { md: '**Working** on it' });
+  const botTs = got(await tg.post(OWNER, thread, 'Working on it', { md: '**Working** on it' }), 'posted ts');
   await feed(
     message(null, { mid: 251, message_thread_id: Number(thread), document: { file_id: 'D1', file_name: 'a.pdf' } }),
   );
@@ -1293,8 +1293,8 @@ test('findUpload by an epoch time', async () => {
   const p = file('a.png', '1');
   setSystemTime(new Date(2_000_000_000_000));
   const ts = await tg.upload(OWNER, null, [p]);
-  expect(await tg.findUpload(OWNER, 1_999_999_990.0)).toBe(ts);
-  expect(await tg.findUpload(OWNER, 2_000_000_001.0)).toBeNull();
+  expect(await tg.findUpload(OWNER, 1_999_999_990)).toBe(ts);
+  expect(await tg.findUpload(OWNER, 2_000_000_001)).toBeNull();
 });
 
 test('post ignores noteBelow and shows link previews only when asked', async () => {

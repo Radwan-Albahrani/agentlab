@@ -25,7 +25,13 @@ vi.mock('../../api/queries', () => ({
   },
 }));
 
-const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
+const settle = () =>
+  act(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      }),
+  );
 
 /** The sidebar layout (900px and up) or a phone's. */
 function wide(on: boolean) {

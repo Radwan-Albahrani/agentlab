@@ -23,9 +23,9 @@ describe('format', () => {
     expect(ago(now - 600, now)).toBe('10 min ago');
     expect(ago(now - 7200, now)).toBe('2 h ago');
     expect(ago(0, now)).toBe('');
-    expect(ago(now - 3 * 86400, now)).toBe(clock(now - 3 * 86400));
-    const old = new Date((now - 30 * 86400) * 1000);
-    expect(ago(now - 30 * 86400, now)).toBe(new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(old));
+    expect(ago(now - 3 * 86_400, now)).toBe(clock(now - 3 * 86_400));
+    const old = new Date((now - 30 * 86_400) * 1000);
+    expect(ago(now - 30 * 86_400, now)).toBe(new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(old));
   });
 
   it('formats durations without zero padding, and sizes', () => {
@@ -69,15 +69,15 @@ describe('format', () => {
   it('groups by Today, Yesterday, then the date', () => {
     const noon = new Date(2026, 10, 16, 12).getTime() / 1000;
     expect(dayLabel(noon - 3600, noon)).toBe('Today');
-    expect(dayLabel(noon - 86400, noon)).toBe('Yesterday');
-    expect(dayLabel(noon - 4 * 86400, noon)).toBe(dateLabel(noon - 4 * 86400));
+    expect(dayLabel(noon - 86_400, noon)).toBe('Yesterday');
+    expect(dayLabel(noon - 4 * 86_400, noon)).toBe(dateLabel(noon - 4 * 86_400));
   });
 
   it('says megabytes as gigabytes and big counts with separators', () => {
     expect(gbFromMB(1536)).toBe('1.5');
-    expect(gbFromMB(65536, 0)).toBe('64');
+    expect(gbFromMB(65_536, 0)).toBe('64');
     expect(gbFromMB(0)).toBe('0.0');
-    expect(thousands(12345)).toBe((12345).toLocaleString());
+    expect(thousands(12_345)).toBe((12_345).toLocaleString());
   });
 
   it('cleans labels', () => {

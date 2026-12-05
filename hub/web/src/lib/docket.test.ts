@@ -249,7 +249,7 @@ describe('docket', () => {
     expect(stageTone(card({ stage: 'stopping', halt: { state: 'stuck', why: '' } }))).toBe('bad');
     expect(stageTone(card({ stage: 'stopped', halt: { state: 'halted', why: '' } }))).toBe('idle');
     // Docket's times are milliseconds, the clock's seconds
-    expect(ageIn(card({ entered: 0 }), 3 * 86400 + 7200)).toBe('3 d');
+    expect(ageIn(card({ entered: 0 }), 3 * 86_400 + 7200)).toBe('3 d');
   });
 
   it('steps the keyboard focus through the cards, held at the ends', () => {
@@ -278,7 +278,7 @@ describe('docket', () => {
     expect(list.map((m) => m.handle)).toEqual(['radwan', 'sam', 'maya', 'qa', 'admin']);
     expect(matchMentions(list, 'q').map((m) => m.handle)).toEqual(['qa', 'maya']); // a handle first, then a name's word
     expect(matchMentions(list, 'lee').map((m) => m.handle)).toEqual(['sam']);
-    expect(matchMentions(list, '').length).toBe(5);
+    expect(matchMentions(list, '')).toHaveLength(5);
   });
 
   it('puts the picked @handle in place of the @word, with one space after', () => {

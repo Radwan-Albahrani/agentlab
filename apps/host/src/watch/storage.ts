@@ -74,7 +74,8 @@ export function alertChange(pct: number, alerted: number): ['up' | 'down', numbe
 
 export async function alert(host: Host, state: StorageState, key: string, label: string, use: Use): Promise<void> {
   const pct = use.size ? (100 * use.used) / use.size : 0;
-  const alerted = (state.alerted ??= {});
+  state.alerted ??= {};
+  const alerted = state.alerted;
   const change = alertChange(pct, alerted[key] ?? 0);
   if (change?.[0] === 'up') {
     host.store.event('alert', `💾 ${label} ${pct.toFixed(0)}% full`, `${(use.avail / 1e9).toFixed(0)} GB left`, false);

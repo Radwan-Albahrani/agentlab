@@ -40,7 +40,7 @@ const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const open: (Queue | Worker)[] = [];
 
 afterAll(async () => {
-  for (const q of open.reverse()) await q.close();
+  for (const q of open.toReversed()) await q.close();
 });
 
 async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean, ms = 15_000): Promise<T> {

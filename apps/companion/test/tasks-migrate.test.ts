@@ -1,5 +1,5 @@
 // The first start after the Python companion: what its outbox and turns left pending goes on as jobs, once.
-import { bot, fresh, OWNER, t3Quiet } from './harness.ts';
+import { bot, fresh, OWNER, t3Quiet, taskAt } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -51,9 +51,9 @@ function pythonTask(extra: Record<string, unknown> = {}): Record<string, unknown
     quiet_since: 0,
     options: {},
     party: { kind: 'owner', user: OWNER },
-    turn: { n: 1, by: 'owner', place: 'thread', state: 'running', outcome: '', at: 1796200000.0, ended: 0 },
+    turn: { n: 1, by: 'owner', place: 'thread', state: 'running', outcome: '', at: 1796200000, ended: 0 },
     phase: 'working',
-    phases: [['working', 1796200000.0]],
+    phases: [['working', 1796200000]],
     ...extra,
   };
 }
@@ -86,7 +86,7 @@ test('unsent outbox items of the Python companion are delivered once', async () 
   reload();
   const queued = await outbox.migrateUnsent();
   expect(queued).toEqual(['deliver-C_TECH-300.1-1']);
-  const t = state.tasks['C_TECH:300.1'];
+  const t = taskAt('C_TECH', '300.1');
   expect(ledger.items(t).map((i) => [i.id, i.state, i.text])).toEqual([
     ['1', 'sent', 'First, recorded'],
     ['2', 'awaiting_owner', 'Waits for you'],

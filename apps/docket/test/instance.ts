@@ -114,6 +114,8 @@ const fakeLinear = (teams: LinearTeam[]): LinearApi => ({
   createComment: () => Promise.reject(new Error('read-only')),
   updateComment: () => Promise.resolve(),
   deleteComment: () => Promise.resolve(),
+  resolveComment: () => Promise.resolve(),
+  unresolveComment: () => Promise.resolve(),
   createRelation: () => Promise.reject(new Error('read-only')),
   deleteRelation: () => Promise.resolve(),
   createLink: () => Promise.reject(new Error('read-only')),

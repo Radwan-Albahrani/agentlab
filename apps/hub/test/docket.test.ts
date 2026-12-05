@@ -70,7 +70,7 @@ describe('forwarding', () => {
   });
 
   test('nobody unproven reaches Docket, and Docket down says so', async () => {
-    const { ['x-agentlab-proof']: _proof, ...unproven } = proved('sara@example.com');
+    const { 'x-agentlab-proof': _proof, ...unproven } = proved('sara@example.com');
     const signedIn = testHub(); // in a signed-in mode, where the gate's proof decides
     useMode(signedIn, 'cloudflare-access');
     expect((await get(signedIn, '/api/docket/boards', unproven)).status).toBe(403);

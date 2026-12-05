@@ -21,7 +21,7 @@ function Columns() {
 
 // the cards with the attribute, in page order
 const marked = (container: HTMLElement, attribute: string) =>
-  [...container.querySelectorAll(`[${attribute}]`)].map((card) => card.getAttribute('data-card'));
+  [...container.querySelectorAll<HTMLElement>(`[${attribute}]`)].map((card) => card.dataset.card);
 
 const wait = (ms: number) => {
   act(() => {

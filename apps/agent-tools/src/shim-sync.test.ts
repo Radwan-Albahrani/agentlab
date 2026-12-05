@@ -65,7 +65,12 @@ test('exactly the installed heavy tools get a shim; strays go, the git shim stay
 test('a tool installed later, even in a folder that did not exist yet, is noticed', async () => {
   const next = nextChange(o);
   tool('bun', join(dir, 'later', 'bin'));
-  await Promise.race([next.changed, Bun.sleep(3000).then(() => Promise.reject(new Error('no change seen')))]);
+  await Promise.race([
+    next.changed,
+    Bun.sleep(3000).then(() => {
+      throw new Error('no change seen');
+    }),
+  ]);
   next.close();
   sync(new Set(['bun']), o);
   expect(readdirSync(o.shims)).toEqual(['bun']);

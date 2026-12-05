@@ -32,7 +32,7 @@ import { When } from '../ui/When';
 import { UnusedDisks } from './UnusedDisks';
 
 const ALERT_AT = 80; // matches the Needs you alert
-const ALERT_PCT = String(ALERT_AT) + ' %'; // no-break space in a string: the lint allows it there, not in a template
+const ALERT_PCT = `${String(ALERT_AT)}\u00A0%`; // a no-break space, escaped: the lint allows no raw one in a template
 
 const styles = stylex.create({
   hero: {
@@ -448,7 +448,7 @@ function Capacity({ disk, title, side, fs }: { disk: Pool; title: string; side: 
 }
 
 function Cleanup({ events }: { events: Event[] }) {
-  const last = events.filter((e) => e.kind === 'cleanup').sort((a, b) => b.at - a.at)[0];
+  const last = events.filter((e) => e.kind === 'cleanup').toSorted((a, b) => b.at - a.at)[0];
   return (
     <div {...stylex.props(styles.cleanup)}>
       <div {...stylex.props(styles.cleanupHead)}>

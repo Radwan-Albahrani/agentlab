@@ -35,7 +35,7 @@ const Genie = import.meta.env.DEV ? lazy(() => import('genie-react').then((m) =>
 startLive(queryClient);
 registerWorker();
 
-const root = document.getElementById('root');
+const root = document.querySelector('#root');
 if (!root) throw new Error('index.html has no #root');
 
 createRoot(root).render(

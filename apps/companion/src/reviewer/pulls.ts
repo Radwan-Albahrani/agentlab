@@ -495,7 +495,7 @@ export async function qaComment(app: GitHub, f: Target, body: string): Promise<s
     f.installation,
     500,
   );
-  const last = listed.filter((c) => c.user.login === bot && (c.body ?? '').includes(QA_MARK)).at(-1);
+  const last = listed.findLast((c) => c.user.login === bot && (c.body ?? '').includes(QA_MARK));
   const r = last
     ? await app.call<Url>('PATCH', `/repos/${f.repo}/issues/comments/${last.id}`, { body: text }, on)
     : await app.call<Url>('POST', `/repos/${f.repo}/issues/${f.number}/comments`, { body: text }, on);

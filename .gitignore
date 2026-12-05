@@ -13,3 +13,9 @@ playwright-report/
 .pytest_cache/
 # genie-react's dev-server discovery files (hub/web)
 .genie/
+# CI: test and browser timings, a browser shard's list and report
+.test-timings.json
+.e2e-timings.json
+hub/web/e2e/.shard.txt
+hub/web/e2e/.report.json
+hub/web/.oxlintrc.ci.json

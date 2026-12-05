@@ -58,7 +58,7 @@ const made = new Map<Queue | Worker, string>();
 
 function track<T extends Queue | Worker>(it: T): T {
   for (const q of made.keys()) if (q.closing) made.delete(q);
-  made.set(it, process.env['NODE_ENV'] === 'test' ? (new Error().stack ?? '') : '');
+  made.set(it, process.env['NODE_ENV'] === 'test' ? (new Error('made here').stack ?? '') : '');
   return it;
 }
 

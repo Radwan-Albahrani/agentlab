@@ -211,10 +211,13 @@ export function buildGate(gate: Gate): FastifyInstance {
     const decision = cfg.decide(place, email, cookie(h.cookie, VIEW), admin);
     if (!decision.ok) return deny(reply, h, host, email, decision.why);
     const agent = decision.agent;
-    if (place === 'domain' && cfg.owned(email).includes(agent) && isT3Path(h['x-forwarded-uri'])) {
-      if (await gate.onboarding.pending(agent, cfg.upstream(agent))) {
-        return send(reply, 302, TEXT, '', [['Location', `${cfg.hubUrl()}/agents/${agent}/onboarding`]]);
-      }
+    if (
+      place === 'domain' &&
+      cfg.owned(email).includes(agent) &&
+      isT3Path(h['x-forwarded-uri']) &&
+      (await gate.onboarding.pending(agent, cfg.upstream(agent)))
+    ) {
+      return send(reply, 302, TEXT, '', [['Location', `${cfg.hubUrl()}/agents/${agent}/onboarding`]]);
     }
     const front = place === 'domain' ? frontDoor(cfg, h) : undefined;
     if (front) return send(reply, 302, TEXT, '', front);

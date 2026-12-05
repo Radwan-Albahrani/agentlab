@@ -220,7 +220,7 @@ export function TodoView({ onHandOff, act, ...p }: BoardProps & { onHandOff?: (c
   useRevealRow((id) => {
     for (const s of sections) {
       const at = s.cards.findIndex((c) => c.id === id);
-      if (at < 0) continue;
+      if (at === -1) continue;
       if (at < limit(s.key)) return false;
       setLimits((l) => ({ ...l, [s.key]: at + MORE_ROWS }));
       return true;

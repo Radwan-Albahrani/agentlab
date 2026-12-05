@@ -299,7 +299,7 @@ function Filters({
   set: (k: string, v: string) => void;
 }) {
   const where = [...new Map(d.jobs.map((j) => [j.source, j.sourceLabel])).entries()];
-  const kinds = [...new Set(d.jobs.map((j) => j.name))].sort();
+  const kinds = [...new Set(d.jobs.map((j) => j.name))].toSorted();
   const groups = GROUPS.filter((g) => d.jobs.some((j) => groupOf(j) === g.key));
   const whereLabel = where.find(([k]) => k === f.where)?.[1];
   const groupLabel = GROUPS.find((g) => g.key === f.group)?.title;
@@ -737,7 +737,7 @@ function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: ()
         <Section title="What was done" icon="history">
           <Card>
             <List>
-              {[...audit].reverse().map((e) => (
+              {audit.toReversed().map((e) => (
                 <Row
                   key={`${e.at}-${e.what}`}
                   title={e.why ? `${e.what}: ${e.why}` : e.what}

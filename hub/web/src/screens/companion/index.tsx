@@ -284,7 +284,7 @@ function healthOf(d: Data, now: number) {
       ...(offline
         ? stale
         : ([
-            h.agentUp == null ? 'Unknown' : h.agentUp ? 'Reaching it' : 'Not reaching it',
+            h.agentUp === null || h.agentUp === undefined ? 'Unknown' : h.agentUp ? 'Reaching it' : 'Not reaching it',
             h.agentUp ? 'ok' : h.agentUp === false ? 'bad' : 'idle',
           ] as [string, Tone])),
     ],

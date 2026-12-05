@@ -74,7 +74,7 @@ export function copyTree(src: string, dst: string): void {
 }
 
 // The @agentlab/* packages a package.json lists, and theirs, in the order found.
-function workspaceDeps(manifest: string, seen: Set<string> = new Set()): string[] {
+function workspaceDeps(manifest: string, seen = new Set<string>()): string[] {
   let pkg: unknown;
   try {
     pkg = JSON.parse(readFileSync(manifest, 'utf8'));
@@ -215,7 +215,7 @@ export class Checkout {
   }
 
   root(): string {
-    return this.git(['rev-list', '--max-parents=0', 'HEAD'])[1].split(/\s+/).filter(Boolean).at(-1) ?? '';
+    return this.git(['rev-list', '--max-parents=0', 'HEAD'])[1].split(/\s+/).findLast(Boolean) ?? '';
   }
 
   ensureBranch(): boolean {
@@ -677,11 +677,9 @@ export async function updateAll(cfg: Cluster, plan: Plan): Promise<Record<string
         r.detail += `; its agent was asked to merge it (${render.agentOf(cfg, comp).id})`;
       }
     }
-    if (r.result === 'merged' && r.python_changes && r.files) {
-      if (host.askAgent(cfg, comp, r.files, r.python_changes)) {
-        r.asked_agent = r.template_to;
-        r.detail += `; its agent was asked to port them (${render.agentOf(cfg, comp).id})`;
-      }
+    if (r.result === 'merged' && r.python_changes && r.files && host.askAgent(cfg, comp, r.files, r.python_changes)) {
+      r.asked_agent = r.template_to;
+      r.detail += `; its agent was asked to port them (${render.agentOf(cfg, comp).id})`;
     }
     delete r.files;
     r.at = stamp();

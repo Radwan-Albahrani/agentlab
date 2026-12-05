@@ -49,7 +49,7 @@ function relative(value: unknown, at = ''): unknown {
 }
 
 function* differences(now: unknown, was: unknown, at = ''): Generator<string> {
-  const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+  const isObj = (x: unknown): x is Record<string, unknown> => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
   if (isObj(now) && isObj(was)) {
     for (const k of [...new Set([...Object.keys(now), ...Object.keys(was)])].sort()) {
       yield* differences(k in now ? now[k] : '<missing>', k in was ? was[k] : '<missing>', `${at}.${k}`);

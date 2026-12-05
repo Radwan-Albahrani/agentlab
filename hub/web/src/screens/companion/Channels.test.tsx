@@ -113,7 +113,7 @@ describe('companion Channels', () => {
     show([app({ id: 'telegram', name: 'Telegram', home: true })]);
     expect(within(card('Telegram')).getByRole('button', { name: 'Send me a test' })).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Add a channel' }));
-    expect(await screen.findByRole('button', { name: 'Add Slack' })).toBeTruthy();
+    await expect(screen.findByRole('button', { name: 'Add Slack' })).resolves.toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add Telegram' })).toBeNull();
     expect(screen.getByRole('radio', { name: /WhatsApp/ })).toBeTruthy();
   });
@@ -149,7 +149,7 @@ describe('companion Channels', () => {
     mocks.link = { state: 'qr', qr: 'data:image/png;base64,AA', expires: Date.now() / 1000 + 50 };
     await userEvent.click(within(wa).getByRole('button', { name: 'Show a QR code' }));
     expect(mocks.asked).toEqual([['/api/companions/leafy/whatsapp-link', {}]]);
-    expect(await within(wa).findByRole('img', { name: 'WhatsApp code to link Leafy' })).toBeTruthy();
+    await expect(within(wa).findByRole('img', { name: 'WhatsApp code to link Leafy' })).resolves.toBeTruthy();
     expect(within(wa).getByText(/Linked devices → Link a device/)).toBeTruthy();
   });
 
@@ -164,7 +164,7 @@ describe('companion Channels', () => {
     mocks.link = { state: 'code', code: 'ABCD-EFGH', expires: Date.now() / 1000 + 120 };
     await userEvent.click(within(wa).getByRole('button', { name: 'Get a code' }));
     expect(mocks.asked).toEqual([['/api/companions/leafy/whatsapp-link', { phone: '+49 170 1234567' }]]);
-    expect(await within(wa).findByText('ABCD-EFGH')).toBeTruthy();
+    await expect(within(wa).findByText('ABCD-EFGH')).resolves.toBeTruthy();
     expect(within(wa).getByText(/Link with phone number instead/)).toBeTruthy();
   });
 

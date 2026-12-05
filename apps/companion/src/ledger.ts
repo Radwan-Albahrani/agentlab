@@ -160,7 +160,7 @@ export function pending(task: Task, kind?: ItemKind): Item[] {
 }
 
 export function latest(task: Task, kind: ItemKind, states: readonly ItemState[] = OPEN): Item | undefined {
-  return [...items(task)].reverse().find((i) => i.kind === kind && states.includes(i.state));
+  return items(task).findLast((i) => i.kind === kind && states.includes(i.state));
 }
 
 // What the turn under way produced.

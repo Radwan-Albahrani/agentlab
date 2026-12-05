@@ -77,16 +77,18 @@ export class FakeCloudflare {
       return { policies: [{ permission_groups: this.ownGroups.map((name) => ({ name })) }] };
     }
     const appWrite = fullPath.includes('/access/apps') && (method === 'POST' || method === 'PUT');
-    if (appWrite && body?.['allow_authenticate_via_warp']) {
-      if (!this.org['warp_auth_session_duration'] || this.refuseAppFlag) {
-        throw new Refused(400, [
-          {
-            code: 12130,
-            message:
-              'allow_authenticate_via_warp cannot be set until a Cloudflare One Client Authentication session duration is set',
-          },
-        ]);
-      }
+    if (
+      appWrite &&
+      body?.['allow_authenticate_via_warp'] &&
+      (!this.org['warp_auth_session_duration'] || this.refuseAppFlag)
+    ) {
+      throw new Refused(400, [
+        {
+          code: 12130,
+          message:
+            'allow_authenticate_via_warp cannot be set until a Cloudflare One Client Authentication session duration is set',
+        },
+      ]);
     }
     if (appWrite && body?.['domain']) {
       const destinations = (body['destinations'] ?? []) as Json[];

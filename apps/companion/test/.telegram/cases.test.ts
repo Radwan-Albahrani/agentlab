@@ -9,6 +9,7 @@ import {
   body,
   feed,
   fresh,
+  got,
   joinGroup,
   say,
   sent,
@@ -52,7 +53,7 @@ async function settled(task: Task): Promise<void> {
 function onlyTask(): Task {
   const all = Object.values(state.tasks);
   expect(all).toHaveLength(1);
-  return all[0];
+  return got(all[0], 'task');
 }
 
 // [chat, name, id] of the topics the bot created, in order (the fake numbers them from 9000).
@@ -83,7 +84,8 @@ test("a colleague writing privately opens a case of two topics in the owner's ch
   const task = onlyTask();
   expect(machine.party(task)).toEqual({ kind: 'colleague', user: '3003' });
   // their own chat gets the task's topic, the owner's chat the case's two: the copy and the private one
-  const [theirs, mineCopy, minePrivate] = topics();
+  const made = topics();
+  const [theirs, mineCopy, minePrivate] = [got(made[0]), got(made[1]), got(made[2])];
   expect(theirs[0]).toBe(3003);
   expect(mineCopy.slice(0, 2)).toEqual([1001, '📋 Salah']);
   expect(minePrivate.slice(0, 2)).toEqual([1001, '🔒 Salah']);

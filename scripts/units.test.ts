@@ -27,7 +27,7 @@ test('every systemd-run agentlab builds names agentlab.slice, a MemoryMax and no
   expect(builders.length).toBeGreaterThan(0);
   const missing = builders.filter((f) => {
     const text = readFileSync(join(ROOT, f), 'utf8');
-    return !text.includes('Slice=agentlab.slice') || !/MemoryMax=/.test(text) || !text.includes('MemorySwapMax=0');
+    return !text.includes('Slice=agentlab.slice') || !text.includes('MemoryMax=') || !text.includes('MemorySwapMax=0');
   });
   expect(missing).toEqual([]);
 });

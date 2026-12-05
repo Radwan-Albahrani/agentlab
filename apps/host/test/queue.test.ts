@@ -15,7 +15,7 @@ const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const open: (Queue | Worker)[] = [];
 
 afterAll(async () => {
-  for (const q of open.reverse()) await q.close();
+  for (const q of open.toReversed()) await q.close();
 });
 
 // The four host queues, emptied (each check run has a Valkey of its own; the tests here run one after another).

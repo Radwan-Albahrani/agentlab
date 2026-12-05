@@ -222,9 +222,14 @@ describe("agentlab's leftovers on the host", () => {
   test("finished checks and replaced or orphaned stack containers go; the cluster's own and others' stay", async () => {
     const fake = fakeHost();
     write(join(fake.host.paths.compose, 'agentlab-core', 'docker-compose.yml'), 'services: {}\n');
-    const finished: Record<string, number> = { c1: NOW - 8 * H, c2: NOW - H, c3: NOW - 2 * 86400, c4: NOW - 2 * 86400 };
-    finished['c5'] = NOW - 2 * 86400;
-    finished['c7'] = NOW - 2 * 86400;
+    const finished: Record<string, number> = {
+      c1: NOW - 8 * H,
+      c2: NOW - H,
+      c3: NOW - 2 * 86400,
+      c4: NOW - 2 * 86400,
+      c5: NOW - 2 * 86400,
+      c7: NOW - 2 * 86400,
+    };
     fake.answer = (cmd) => {
       if (cmd[1] === 'ps') {
         return {

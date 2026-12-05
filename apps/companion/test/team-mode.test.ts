@@ -8,7 +8,7 @@ import { state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import './helpers-decisions.ts';
 
-let started: string[] = [];
+let started: (string | undefined)[] = [];
 
 beforeEach(async () => {
   mock.restore();

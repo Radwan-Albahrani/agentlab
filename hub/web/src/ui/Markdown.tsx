@@ -132,7 +132,7 @@ const components: Components = {
 };
 
 // one line inside a sentence (an outcome, a status): its paragraph adds nothing around the words
-const inlineComponents: Components = { ...components, p: ({ children }) => <>{children}</> };
+const inlineComponents: Components = { ...components, p: ({ children }) => children };
 
 /** Text as it was meant to look: Markdown (tables, lists, code, links, :emoji:), line breaks as written, never raw
  * HTML. `slack`: written in Slack's own markup (a message copied from Slack), read as Markdown first. `inline`: a

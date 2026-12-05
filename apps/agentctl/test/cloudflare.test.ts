@@ -66,7 +66,8 @@ describe('Cloudflare', () => {
   test('setup builds everything and records the audience', async () => {
     await runSetup();
     expect(config.load(configPath).auth.cloudflare.audience).toBe('aud1');
-    const ingress = fake.configs['t1']?.['config']['ingress'] as Record<string, unknown>[];
+    const tunnel = fake.configs['t1']?.['config'] as Record<string, unknown>;
+    const ingress = tunnel['ingress'] as Record<string, unknown>[];
     expect(ingress.at(-1)).toEqual({ service: 'http_status:404' });
     const hosts = new Set(ingress.slice(0, -1).map((r) => r['hostname']));
     expect(hosts).toEqual(

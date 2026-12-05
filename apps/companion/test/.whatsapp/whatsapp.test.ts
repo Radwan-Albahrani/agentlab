@@ -79,7 +79,7 @@ test('a self chat message starts a task and is answered there', async () => {
   expect(k.startsWith(OWNER)).toBe(true);
   gowa.calls = [];
   await finish(task, 'Three are open. **Nothing** overdue.');
-  const [answer] = messages().filter((m) => String(m['message']).includes('Three are open'));
+  const answer = messages().find((m) => String(m['message']).includes('Three are open'));
   expect(answer?.['phone']).toBe(OWNER);
   expect(answer?.['reply_message_id']).toBe(p['id']); // quotes the call
   expect(String(answer?.['message']).startsWith(SIGNED)).toBe(true);
@@ -244,7 +244,7 @@ test('a reply to its message quotes that reply, and the turn gets the quoted mes
   const [, task] = onlyTask();
   gowa.calls = [];
   await finish(task, 'Yes.');
-  const [reply] = messages(GROUP).filter((m) => String(m['message']).includes('Yes.'));
+  const reply = messages(GROUP).find((m) => String(m['message']).includes('Yes.'));
   expect(reply?.['reply_message_id']).toBe(p['id']); // the trigger, not the thread's first call
 });
 
@@ -299,7 +299,7 @@ test('a question says to reply to its message', async () => {
   spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'Which month?', { asked: [item] }));
   await tasks.tick(task);
   await settled();
-  const [question] = messages().filter((m) => String(m['message']).includes('Which month?'));
+  const question = messages().find((m) => String(m['message']).includes('Which month?'));
   expect(String(question?.['message'])).toContain('Reply to this message with a number or in your own words.');
 });
 
@@ -662,10 +662,11 @@ for (const [where, label] of [
     await say('/leafy sort my invoices', { chat: where });
     const [, task] = onlyTask();
     await runDue(); // STATUS_DELAY passes without an answer
-    const [status] = (wa.logs.get(where) ?? []).filter((e) => e.call === 'working');
+    const status = (wa.logs.get(where) ?? []).find((e) => e.call === 'working');
     if (!status) throw new Error('no status message');
     for (const minutes of [2, 5]) {
-      status.at = status.shown = now() - minutes * 60;
+      status.shown = now() - minutes * 60;
+      status.at = status.shown;
       Object.assign(task, { last_status: '', last_status_at: 0 });
       const running = snapshot('running', null, {
         running: true,
@@ -710,7 +711,7 @@ test('a call held by the usage limit says so, and says it anew once WhatsApp no 
     ['edit', held(reset)],
   ]);
   // hours later the status can't be edited, and the limit moved: the watchdog says it in a new status message
-  const [status] = (wa.logs.get(FRIEND) ?? []).filter((e) => e.call === 'working');
+  const status = (wa.logs.get(FRIEND) ?? []).find((e) => e.call === 'working');
   if (!status || !task.paused || !task.line) throw new Error('not held');
   status.at -= STATUS_EDITABLE + 60;
   task.line.since -= tasks.LINE_STALE + 60;
