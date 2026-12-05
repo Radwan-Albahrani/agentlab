@@ -9,11 +9,12 @@
 // lines) is tried again once main moves on or a newer version appears. The run is a machine saved in run.json; a job
 // started while a run is in flight joins it instead of starting another.
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { writeJsonAtomic } from '@agentlab/files';
 import { replaceFile } from '@agentlab/files/safe';
 import { firstError } from '@agentlab/releases';
+import { CHECKS, liveHolds, manifests, pinned, readManifest, type DepsHold as Held } from '@agentlab/releases/held';
 import type { Host } from '../context.ts';
 import type { Ran } from '../run.ts';
 import { attribute } from './attribute.ts';
@@ -60,21 +61,6 @@ export interface Candidate {
   to: string;
 }
 
-export interface Held {
-  version: string;
-  check: string; // which check failed: download, install, typecheck, ci
-  log: string; // its last lines (for ci: why it is the upgrade's, the run, the failed job and its errors)
-  at: number; // epoch ms
-  checks: number; // the CHECKS it failed
-  main?: string; // the commit of main it failed on: a newer one (a fix may be in it) tries it again
-  url?: string; // the CI run that failed it
-}
-
-// Raised when the checks themselves change, so what only the old checks held back is tried again (2: the sandbox could
-// not reach the scratch copy; 3: CI decides; 4: a red base no longer holds anything; 5: runs start from main, CI runs
-// only what a change affects and a red job is attributed before anything is held).
-export const CHECKS = 5;
-
 type Outcome = { ok: true } | { ok: false; check: string; log: string };
 
 const key = (c: Candidate): string => `${c.kind}:${c.name}`;
@@ -84,45 +70,6 @@ const tail = (text: string): string => text.trim().split('\n').slice(-80).join('
 export interface Versions {
   images: Record<string, string>;
   builds: Record<string, string>;
-}
-
-// The workspace's manifests, relative to its root.
-export function manifests(root: string): string[] {
-  const out = ['package.json'];
-  for (const top of ['packages', 'apps']) {
-    let names: string[] = [];
-    try {
-      names = readdirSync(join(root, top)).sort();
-    } catch {
-      continue;
-    }
-    for (const n of names) if (existsSync(join(root, top, n, 'package.json'))) out.push(`${top}/${n}/package.json`);
-  }
-  return out;
-}
-
-type Manifest = { dependencies?: Record<string, string>; devDependencies?: Record<string, string> } & Record<
-  string,
-  unknown
->;
-
-function readManifest(path: string): Manifest {
-  return JSON.parse(readFileSync(path, 'utf8')) as Manifest;
-}
-
-// {package: the version it is pinned at} across the workspace (the highest, if two manifests differ); workspace links
-// and ranges are not ours to move.
-export function pinned(root: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const rel of manifests(root)) {
-    const m = readManifest(join(root, rel));
-    for (const [name, version] of Object.entries({ ...m.dependencies, ...m.devDependencies })) {
-      if (!/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(version)) continue;
-      const known = out.get(name);
-      if (known === undefined || Bun.semver.order(version, known) > 0) out.set(name, version);
-    }
-  }
-  return out;
 }
 
 export function versionsOf(root: string): Versions {
@@ -439,15 +386,15 @@ export function accept(env: DepsEnv, passing: string): void {
   replaceFile(next, current);
 }
 
-// The holds the current checks made; older ones are dropped, so their versions are tried again.
+// The holds that still count against the base: older checks' holds and versions the base already has are dropped.
 export function readHeld(env: DepsEnv): Record<string, Held> {
-  let all: Record<string, Held>;
+  let raw: unknown;
   try {
-    all = JSON.parse(readFileSync(join(env.dir, 'held.json'), 'utf8')) as Record<string, Held>;
+    raw = JSON.parse(readFileSync(join(env.dir, 'held.json'), 'utf8'));
   } catch {
     return {};
   }
-  return Object.fromEntries(Object.entries(all).filter(([, h]) => h.checks === CHECKS));
+  return liveHolds(raw, baseTree(env));
 }
 
 export interface Report {

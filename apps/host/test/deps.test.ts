@@ -22,21 +22,19 @@ import {
   baseTree,
   candidates,
   capped,
-  CHECKS,
   copyDepFiles,
   CI_POLL_MS,
   depsTitle,
   depsUpgrade,
   LEASE_GRACE_MS,
-  pinned,
   prepare,
   sandboxed,
   versionsOf,
   type DepsEnv,
-  type Held,
   type Report,
 } from '../src/deps/upgrade.ts';
-import { depsRun } from '../src/api/server.ts';
+import { CHECKS, pinned, type DepsHold as Held } from '@agentlab/releases/held';
+import { depsRun, heldUpdates } from '../src/api/server.ts';
 import { fakeHost, rejection, type Fake } from './helpers.ts';
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
@@ -877,6 +875,21 @@ describe('the upgrade, decided by CI', () => {
       'valkey@valkey/valkey:9.2.0-alpine',
     ]);
     expect(Object.keys(heldIn(env))).toEqual(['npm:bullmq']);
+  });
+
+  test('a hold on a version main or the release already has is gone from the card at once and from held.json', async () => {
+    const fake = fakeHost();
+    const ci = fakeCi();
+    const env = envOf(fake, ci);
+    mkdirSync(env.dir, { recursive: true });
+    const by = { check: 'ci', log: 'red', at: 1, checks: CHECKS, main: MAIN };
+    writeFileSync(
+      join(env.dir, 'held.json'),
+      JSON.stringify({ 'npm:oxlint': { ...by, version: '1.95.0' }, 'npm:zod': { ...by, version: '4.7.0' } }),
+    );
+    expect(heldUpdates(env.dir, env.release).map((h) => h.name)).toEqual(['npm:zod']);
+    await untilDone(fake.host, env);
+    expect(Object.keys(heldIn(env))).toEqual(['npm:zod']);
   });
 
   test('up to date says so, and pushes nothing', async () => {

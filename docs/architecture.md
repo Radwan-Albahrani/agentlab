@@ -769,6 +769,10 @@ Two layers, both of which never cut off a running T3 turn by default:
     alone on top of what passed, at most 4 a run (the rest wait for the next run).
   - **Retried once per change.** A hold is tried again only when main has moved on (a fix may be in it) or a newer
     version is out, never silently every day.
+  - **A hold ends when its version arrives.** A hold counts only while the tree it is judged against has not reached
+    its version (`@agentlab/releases/held`, `liveHolds`): the job judges against its base, the hub's card and
+    `agentctl status` against the running release. When main takes the version another way, or a newer one replaces
+    it, the hold is gone from the card on the next deploy and from `held.json` on the next run.
   - **Durable and bounded.** The run is an XState machine (`machine.ts`) saved in `<data>/state/deps/run.json` after
     every move: `finding → checking → pushing → awaiting_ci → accepting → done`, with `attributing → awaiting_reruns`
     (and `rerun_push_failed`) for a red run, `bisecting` (where to next), `push_failed` (a failed push tried again in

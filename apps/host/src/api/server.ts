@@ -3,7 +3,8 @@
 import { chmodSync, chownSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Containers, DepsRun, host as calls, Usage, type HeldUpdate } from '@agentlab/contracts/host';
-import { firstError, Holds } from '@agentlab/releases';
+import { firstError, Holds, type Hold } from '@agentlab/releases';
+import { liveHolds, pinsAt } from '@agentlab/releases/held';
 import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
 import { serveJobs } from '@agentlab/queue/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -13,7 +14,7 @@ import type { Queues } from '../jobs/enqueue.ts';
 import { cleanupLog } from '../janitor/janitor.ts';
 import { listSchedules, previewCleanup, runNow } from '../jobs/schedules.ts';
 import { logTail } from '../jobs/units.ts';
-import { JOB_LOG_TAIL, LOG_TAIL_LINES } from '../settings.ts';
+import { CURRENT_RELEASE, JOB_LOG_TAIL, LOG_TAIL_LINES } from '../settings.ts';
 import { notices as alertNotices } from '../watch/alerts.ts';
 import { startScan } from '../watch/storage.ts';
 
@@ -24,23 +25,30 @@ function containers(host: Host): Containers {
   return parsed.success ? parsed.data : { at: 0, items: [], stacks: [] };
 }
 
-// held.json (the dependency job's: tried again at its next run, `retryAt`) and rolled-back.json (agentctl update's),
-// newest first, each with its first error in a sentence and its log.
-export function heldUpdates(dir: string, retryAt: number | null = null): HeldUpdate[] {
+function holdsIn(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+// The updates held back on the running release, newest first, each with its first error in a sentence and its log:
+// the dependency job's (held.json, tried again at its next run, `retryAt`) while the release has not reached that
+// version, and agentctl update's rollbacks (rolled-back.json) while the release's pin still names that version.
+export function heldUpdates(dir: string, release: string, retryAt: number | null = null): HeldUpdate[] {
   const out: HeldUpdate[] = [];
-  for (const [file, rolledBack] of [
-    ['held.json', false],
-    ['rolled-back.json', true],
-  ] as const) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(readFileSync(join(dir, file), 'utf8'));
-    } catch {
-      continue;
-    }
-    const parsed = Holds.safeParse(raw);
-    if (!parsed.success) continue;
-    for (const [name, h] of Object.entries(parsed.data)) {
+  const pins = pinsAt(release);
+  const rolled = Holds.safeParse(holdsIn(join(dir, 'rolled-back.json')) ?? {});
+  const rolledBackNow: Record<string, Hold> = rolled.success
+    ? Object.fromEntries(Object.entries(rolled.data).filter(([name, h]) => pins.get(name) === h.version))
+    : {};
+  const sources: [Record<string, Hold>, boolean][] = [
+    [liveHolds(holdsIn(join(dir, 'held.json')), release), false],
+    [rolledBackNow, true],
+  ];
+  for (const [holds, rolledBack] of sources) {
+    for (const [name, h] of Object.entries(holds)) {
       out.push({
         name,
         version: h.version,
@@ -94,7 +102,7 @@ export function app(host: Host, queues: Queues): FastifyInstance {
   serve(server, calls.held, async () => {
     const next = (await queues[CHORES].getJobScheduler('deps-upgrade'))?.next ?? null;
     const dir = join(host.paths.state, 'deps');
-    return { held: heldUpdates(dir, next), run: depsRun(dir) };
+    return { held: heldUpdates(dir, CURRENT_RELEASE, next), run: depsRun(dir) };
   });
   serve(server, calls.events, async (input) => {
     await Promise.resolve();

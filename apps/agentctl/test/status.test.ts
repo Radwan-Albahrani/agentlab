@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { JobView } from '@agentlab/contracts';
+import { CHECKS, pinned } from '@agentlab/releases/held';
 import type { Cluster } from '../src/config.ts';
 import * as convert from '../src/convert.ts';
 import * as deps from '../src/deps.ts';
@@ -73,8 +74,20 @@ describe('Dependencies', () => {
     expect(deps.line(deps.read(cfg))).toBe('up to date');
     writeDeps({ at: NOW, upgraded: ['npm:zod', 'npm:jose', 'bun:bun'] }, undefined);
     expect(deps.line(deps.read(cfg))).toMatch(/^3 upgraded on 2026-12-0\d$/);
-    writeDeps(undefined, { 'npm:zod': { version: '4.7.0', check: 'bun test', at: NOW } });
-    expect(deps.line(deps.read(cfg))).toMatch(/^3 upgraded on 2026-12-0\d; held: zod@4\.7\.0 \(bun test\)$/);
+    writeDeps(undefined, { 'npm:zod': { version: '99.0.0', check: 'bun test', at: NOW, checks: CHECKS } });
+    expect(deps.line(deps.read(cfg))).toMatch(/^3 upgraded on 2026-12-0\d; held: zod@99\.0\.0 \(bun test\)$/);
+  });
+
+  test('a hold on a version this release already has, or from older checks, is not held', () => {
+    const zod = pinned(util.REPO).get('zod') ?? '';
+    writeDeps(
+      { at: NOW, upgraded: [] },
+      {
+        'npm:zod': { version: zod, check: 'ci', at: NOW, checks: CHECKS },
+        'npm:jose': { version: '99.0.0', check: 'ci', at: NOW, checks: CHECKS - 1 },
+      },
+    );
+    expect(deps.line(deps.read(cfg))).toBe('up to date');
   });
 
   test('doctor: nothing held is ok; held a while is a note, held two weeks a warning', () => {
@@ -83,14 +96,19 @@ describe('Dependencies', () => {
     doctor.dependencies(cfg, c, NOW);
     expect(c.items.map((i) => [i.id, i.ok, i.message])).toEqual([['dependencies', true, 'dependencies: up to date']]);
     writeDeps(undefined, {
-      'npm:zod': { version: '4.7.0', check: 'bun test', at: NOW - 3 * DAY },
-      'valkey:valkey': { version: '9.1.0', check: 'queue smoke test', at: NOW - deps.HELD_WARN_DAYS * DAY },
+      'npm:zod': { version: '99.0.0', check: 'bun test', at: NOW - 3 * DAY, checks: CHECKS },
+      'valkey:valkey': {
+        version: '9.1.0',
+        check: 'queue smoke test',
+        at: NOW - deps.HELD_WARN_DAYS * DAY,
+        checks: CHECKS,
+      },
     });
     c = new Checks();
     doctor.dependencies(cfg, c, NOW);
     const items = Object.fromEntries(c.items.map((i) => [i.id, i]));
     expect(items['dependency-npm:zod']?.severity).toBe('info');
-    expect(items['dependency-npm:zod']?.message).toBe('zod 4.7.0 held back for 3 days: it fails bun test');
+    expect(items['dependency-npm:zod']?.message).toBe('zod 99.0.0 held back for 3 days: it fails bun test');
     expect(items['dependency-valkey:valkey']?.severity).toBe('warning');
     expect(items['dependency-valkey:valkey']?.fix).toContain('deps-upgrade job');
   });
