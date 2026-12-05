@@ -1,7 +1,7 @@
 // The case thread's copy of a colleague's thread (mirror.ts, with chat/slack-mirror.ts on Slack): every message,
 // anyone's, exactly as it is there, with who wrote it, where and when; edits and deletions follow; each copy in an
 // explicit state.
-import { OWNER, bot, fresh, receive, setSettings, slack, t3Quiet } from './harness.ts';
+import { OWNER, bot, fresh, receive, setSettings, slack, t3Quiet, taskAt } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,7 +17,7 @@ import * as mirror from '../src/mirror.ts';
 import * as publish from '../src/publish.ts';
 import * as routing from '../src/routing.ts';
 import type { Json, Task } from '../src/shapes.ts';
-import { key, keyOf, state } from '../src/state.ts';
+import { keyOf } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
 import { agentSends } from './helpers-decisions.ts';
@@ -49,7 +49,7 @@ async function aCase(): Promise<Task> {
   if (slack) spyOn(slack, 'threadMessages').mockResolvedValue([slack.threadMessage(first)]);
   await tasks.start(SALAH_DM, '60.1', '60.1', String(first['text']), null, 'U_SALAH');
   await settled();
-  return state.tasks[key(SALAH_DM, '60.1')];
+  return taskAt(SALAH_DM, '60.1');
 }
 
 beforeEach(async () => {

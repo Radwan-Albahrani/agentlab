@@ -13,7 +13,7 @@ import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
 import * as jobs from '../src/jobs.ts';
 import * as machine from '../src/machine.ts';
 import { settled } from '../src/later.ts';
-import { state } from '../src/state.ts';
+import { key, state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import type { Action, Json, Message, Outcome, Task } from '../src/shapes.ts';
 import { COMPANION_DIR, OWNERS } from './env.ts';
@@ -147,6 +147,17 @@ export async function click(actionId: string, who: string = OWNER, nth = -1): Pr
     message: { ts },
   });
   return ts;
+}
+
+// A value the test expects to be there, failing the test when it is missing.
+export function got<T>(value: T | null | undefined, what = 'value'): T {
+  if (value === null || value === undefined) throw new Error(`expected a ${what}, got ${String(value)}`);
+  return value;
+}
+
+// The task kept for a chat message, which the test expects to exist.
+export function taskAt(ch: string, ts: string): Task {
+  return got(state.tasks[key(ch, ts)], `task at ${ch}/${ts}`);
 }
 
 // End the turn under way, as a finished chat would.

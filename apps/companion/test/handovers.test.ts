@@ -108,7 +108,8 @@ test("a hand-over's job says what it is and links its PR", () => {
 test('a clean published review is handed back as approve', async () => {
   latestIs(reviewTask(stamp()));
   expect(await handovers.follow(item('card-1'), '2020-01-01T00:00:00.000Z')).toBe(true);
-  expect(back[0]?.verdict).toBe('approve');
+  const handed = back[0];
+  expect(handed?.state === 'done' && handed.verdict).toBe('approve');
 });
 
 test('without a github app or a published review the agent is told to review itself', async () => {

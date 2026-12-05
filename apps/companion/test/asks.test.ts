@@ -1,4 +1,4 @@
-import { COMPANION_DIR, OWNER, bot, click, ended, fresh, press, slack, t3Quiet } from './harness.ts';
+import { COMPANION_DIR, OWNER, bot, click, ended, fresh, got, press, slack, t3Quiet, taskAt } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,7 +18,7 @@ import * as posts from '../src/posts.ts';
 import * as projects from '../src/projects.ts';
 import * as publish from '../src/publish.ts';
 import type { Json, Poll, Task } from '../src/shapes.ts';
-import { key, state } from '../src/state.ts';
+import { state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
 import { say } from '@agentlab/chat-adapters/when';
@@ -59,7 +59,7 @@ async function started(text: string, channel: string, review: boolean): Promise<
   await take({ type: 'task', text, channel, review });
   const all = Object.values(state.tasks);
   expect(all).toHaveLength(1);
-  const task = all[0];
+  const task = got(all[0], 'task');
   const box = join(outbox.OUTBOX, task.outbox);
   mkdirSync(box, { recursive: true });
   return [task, box, told[0] ?? ''];
@@ -188,7 +188,7 @@ test("a post waits for the owner's tap and only the owner can give it", async ()
   expect(channelPosts('C_TECH')).toEqual([]);
   const pending = ledger.pending(task);
   expect(pending).toHaveLength(1);
-  const it = pending[0];
+  const it = got(pending[0], 'pending item');
   expect(it.state).toBe('awaiting_owner');
   expect(publish.card('k', task).waiting).toBe('post');
   await click('post_send', 'U_SALAH');
@@ -269,7 +269,7 @@ async function aPoll(): Promise<[Task, Poll]> {
   ]);
   const all = Object.values(state.polls);
   expect(all).toHaveLength(1);
-  return [task, all[0]];
+  return [task, got(all[0], 'poll')];
 }
 
 async function vote(p: Poll, who: string, option: string): Promise<void> {
@@ -342,7 +342,7 @@ async function tagged(): Promise<[Task, string, string]> {
   projects.useProfiles(() => new Map());
   await tasks.start('C_RANDOM', '70.1', '70.2', '<@BCOMPANION> make a poll ends at 2pm');
   await settled();
-  const task = state.tasks[key('C_RANDOM', '70.1')];
+  const task = taskAt('C_RANDOM', '70.1');
   const box = join(outbox.OUTBOX, task.outbox);
   mkdirSync(box, { recursive: true });
   return [task, box, told[0] ?? ''];
@@ -365,7 +365,7 @@ test('the agent is told it can post here without a preview', async () => {
 test('a poll asked for in a channel is a new message there at once', async () => {
   const [task] = await tagged();
   await agentSends(task, [LUNCH]);
-  const [p] = Object.values(state.polls);
+  const p = got(Object.values(state.polls)[0], 'poll');
   const pollMsg = bot.messages.find((m) => m.channel === 'C_RANDOM' && m['text'] === 'Where do we eat?');
   expect(pollMsg).toBeDefined();
   expect(pollMsg && 'thread_ts' in pollMsg).toBe(false);
@@ -443,7 +443,7 @@ test('multiple choice lets people pick several and take one back', async () => {
       poll: { question: 'Which days?', options: ['Mon', 'Tue', 'Wed'], closes: IN_AN_HOUR, multiple: true },
     },
   ]);
-  const p = Object.values(state.polls)[0];
+  const p = got(Object.values(state.polls)[0], 'poll');
   await vote(p, 'U_A', 'Mon');
   await vote(p, 'U_A', 'Wed');
   await vote(p, 'U_B', 'Wed');
