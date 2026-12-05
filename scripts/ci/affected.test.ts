@@ -20,13 +20,21 @@ test('a change reaches its member and every member that depends on it, transitiv
   expect([...reached(ws, new Set(['apps/gate']))]).toEqual(['apps/gate']);
 });
 
-test('a member change runs the tests it reaches and builds every image, without the web app', () => {
+test('a member change runs the tests it reaches, without the web app or the image builds', () => {
   const s = select(['packages/files/src/index.ts'], ws);
   expect(s.tests).toBe('apps/host apps/hub packages/files');
   expect(s.web).toBe(false);
   expect(s.e2e).toBe(true); // the hub depends on files
-  expect(s.images).toHaveLength(5);
+  expect(s.images).toEqual([]);
   expect(select(['apps/gate/src/main.ts'], ws).e2e).toBe(false);
+});
+
+test('an image builds when how it builds changes: its Dockerfile, its own inputs, or what any member installs', () => {
+  expect(select(['apps/gate/Dockerfile'], ws).images).toEqual(['apps/gate']);
+  expect(select(['apps/companion/launcher/launcher.ts'], ws).images).toEqual(['apps/companion']);
+  expect(select(['hub/web/package.json'], ws).images).toEqual(['apps/hub']);
+  expect(select(['host/valkey/Dockerfile'], ws).images).toEqual(['image']);
+  expect(select(['apps/host/package.json'], ws).images).toHaveLength(5);
 });
 
 test('a file outside the members that a test may read runs every test', () => {
@@ -41,11 +49,11 @@ test('the CI, the toolchain and the root configs run everything', () => {
   }
 });
 
-test("the web app runs its own checks, the hub's tests (they read its API types), the hub image and the browser", () => {
+test("the web app runs its own checks, the hub's tests (they read its API types) and the browser", () => {
   const s = select(['hub/web/src/api/types.ts'], ws);
   expect(s.tests).toBe('apps/hub');
   expect([s.web, s.e2e]).toEqual([true, true]);
-  expect(s.images).toEqual(['apps/hub']);
+  expect(s.images).toEqual([]);
 });
 
 test('the browser specs run only the browser suite; docs run nothing', () => {

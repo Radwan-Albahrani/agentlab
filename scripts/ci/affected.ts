@@ -93,15 +93,22 @@ export function select(files: string[], all: Member[]): Selection {
   const shell = files.some(
     (f) => !f.endsWith('.ts') && !f.endsWith('.tsx') && !f.endsWith('.md') && !f.endsWith('.json'),
   );
-  // every image copies the whole workspace (apps/, packages/); the agent image also image/ and host/valkey, the hub's
-  // also the web app
-  const workspace = files.some((f) => dirs.has(memberOf(f)));
-  const images = IMAGES.filter(
-    (img) =>
-      workspace ||
-      (img === 'image' && files.some((f) => f.startsWith('image/') || f.startsWith('host/valkey/'))) ||
-      (img === 'apps/hub' && files.some(webApp)),
-  );
+  // An image is built for what changes how it builds: its Dockerfile, what it installs from (a member's package.json),
+  // and its own build inputs. Source alone builds the same steps, which typecheck and the tests check here; the merge
+  // queue builds every image anyway. The browser suite builds the hub's and Docket's images whenever it runs.
+  const installs = files.some((f) => dirs.has(memberOf(f)) && f.endsWith('/package.json'));
+  const own: Record<(typeof IMAGES)[number], (f: string) => boolean> = {
+    image: (f) => f.startsWith('image/') || f.startsWith('host/valkey/'),
+    'apps/gate': (f) => f === 'apps/gate/Dockerfile',
+    'apps/hub': (f) =>
+      f === 'apps/hub/Dockerfile' || /^hub\/web\/(package\.json|bun\.lock|bunfig\.toml|vite\.config\.ts)$/.test(f),
+    'apps/docket': (f) => f === 'apps/docket/Dockerfile',
+    'apps/companion': (f) =>
+      f === 'apps/companion/Dockerfile' ||
+      f.startsWith('apps/companion/launcher/') ||
+      f === 'apps/agentctl/src/prebuild.ts',
+  };
+  const images = IMAGES.filter((img) => installs || files.some(own[img]));
   return { tests, web, e2e, shell, images };
 }
 
