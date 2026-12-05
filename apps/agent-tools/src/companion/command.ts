@@ -473,7 +473,7 @@ export class Command {
   async connect(name: string, app: string, displayName: string): Promise<void> {
     if (!isChatApp(app)) fail(`app must be one of ${CHAT_APPS.join(', ')}`);
     if (this.appsOf(name).includes(app)) fail(`${name} is already on ${app}`);
-    await this.request({ ...this.base(name), action: 'connect', app: app }, this.d.createWaitS);
+    await this.request({ ...this.base(name), action: 'connect', app }, this.d.createWaitS);
     this.say(this.setupSteps(name, displayName || title(name), app));
     const keys = this.secretsOf([app], false)
       .filter((k) => !this.generated(k))
