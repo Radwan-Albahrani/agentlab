@@ -50,7 +50,7 @@ function bare(value: unknown, prefix: string): unknown {
 }
 
 function answer(body: unknown): Response {
-  return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  return Response.json(body, { status: 200 });
 }
 
 export interface RemoteSlackOptions {

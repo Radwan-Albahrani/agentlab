@@ -71,6 +71,8 @@ export function clusterOf(
     alerts: { watchdog_log: '' },
     companions: [],
     companion_policy: { self_service: true, max_per_agent: 3 },
+    channels: [],
+    moved: [],
     updates: {
       agentlab: 'off',
       time: '04:00',

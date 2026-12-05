@@ -558,7 +558,7 @@ async function one(cfg: Cluster, comp: CompanionCfg, plan: Plan, opts: Options, 
   }
   const who = channels.personOf(cfg, comp);
   const why = await refusal(cfg, comp, opts.templates?.[comp.name]);
-  const known = why ? why : await identities(cfg, comp);
+  const known = why || (await identities(cfg, comp));
   if (typeof known === 'string') {
     warn(`${comp.name} stays on its own ${comp.apps.join(' and ')}: ${known}`);
     if (!plan.dry) {
@@ -771,7 +771,7 @@ export async function preview(cfg: Cluster): Promise<string[]> {
   for (const comp of pending(cfg)) {
     const who = channels.personOf(cfg, comp);
     const why = await refusal(cfg, comp, undefined, true);
-    const known = why ? why : await identities(cfg, comp);
+    const known = why || (await identities(cfg, comp));
     const names = comp.apps.map((app) => registered(app).name).join(' and ');
     if (typeof known === 'string') out.push(`channels: ${comp.name} stays on its own ${names}: ${known}`);
     else {

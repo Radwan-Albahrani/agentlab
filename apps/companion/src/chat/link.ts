@@ -73,7 +73,7 @@ export class SyncLookups {
   }
 
   ask(channel: string, calls: LookupCall[]): Lookup[] {
-    this.worker ??= new Worker(new URL('./lookup-worker.ts', import.meta.url).href);
+    this.worker ??= new Worker(new URL('lookup-worker.ts', import.meta.url).href);
     this.worker.unref();
     const sab = new SharedArrayBuffer(8 + LOOKUP_BYTES);
     const flag = new Int32Array(sab, 0, 2);

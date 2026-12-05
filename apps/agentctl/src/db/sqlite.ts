@@ -67,8 +67,9 @@ export function chatSettings(path: string): ChatSettings {
       feature: string;
       value: string | null;
     }[]) {
-      const mine = (features[f.app] ??= {});
+      const mine = features[f.app] ?? {};
       mine[f.feature] = f.value === null ? null : (JSON.parse(f.value) as unknown);
+      features[f.app] = mine;
     }
     return {
       home: settings.find((s) => s.home)?.app ?? '',

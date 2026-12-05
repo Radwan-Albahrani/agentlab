@@ -679,13 +679,11 @@ export class RemoteTransport implements Transport {
   }
 
   ask(text: string | null | undefined): string {
-    const t = text ?? '';
-    return t ? this.askCall('ask', t) : '';
+    return text ? this.askCall('ask', text) : '';
   }
 
   readable(text: string | null | undefined): string {
-    const t = text ?? '';
-    return t ? this.askCall('readable', t) : '';
+    return text ? this.askCall('readable', text) : '';
   }
 
   private askCall(fn: 'ask' | 'readable', text: string): string {

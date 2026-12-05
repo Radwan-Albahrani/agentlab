@@ -16,13 +16,13 @@ import {
 } from './config.ts';
 import * as channels from './channels.ts';
 import { agentOf, external, GOWA_EVENTS, GOWA_UID, queue, QUEUE_MOUNT, queueDir, QUEUE_SOCKET } from './compose.ts';
-
-export { agentOf, external, GOWA_EVENTS, GOWA_UID, queue, QUEUE_MOUNT, queueDir, QUEUE_SOCKET };
 import type { StackKind } from './coolify.ts';
 import * as images from './images.ts';
 import * as pins from './pins.ts';
 import { differs, writeIfChanged, type Plan } from './util.ts';
 import { dump, type Doc } from './yaml.ts';
+
+export { agentOf, external, GOWA_EVENTS, GOWA_UID, queue, QUEUE_MOUNT, queueDir, QUEUE_SOCKET };
 
 // Third-party images (Traefik, cloudflared, File Browser, Bark, GOWA, Valkey, Tinyauth) come from versions.json (pins.ts).
 export const PORTS = { t3: 3773, accounts: 8790, browser: 6080, terminal: 7681 } as const;
