@@ -281,7 +281,7 @@ test('companion polls: results with voters, and the open ones can be changed (in
     await closes.fill('2030-01-01T12:00');
     await closes.press('Enter');
     await expect.poll(() => sent.length).toBe(2);
-    expect(sent[1].closes).toBe(new Date('2030-01-01T12:00').getTime() / 1000);
+    expect(sent[1]?.['closes']).toBe(new Date('2030-01-01T12:00').getTime() / 1000);
   }
 });
 

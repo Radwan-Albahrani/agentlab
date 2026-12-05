@@ -8,10 +8,10 @@ start=$(date +%s%N)
 base=$(git merge-base HEAD '@{upstream}' 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null) || exit 0
 mapfile -t files < <(git diff --name-only --diff-filter=d "$base" -- '*.ts' '*.tsx' '*.json')
 [ ${#files[@]} -gt 0 ] || exit 0
-ws=() web=()
+ws=() web=() e2e=()
 for f in "${files[@]}"; do
   case "$f" in
-    hub/web/e2e/*) ;;
+    hub/web/e2e/*) e2e+=("${f#hub/web/e2e/}") ;;
     hub/web/*) web+=("${f#hub/web/}") ;;
     apps/* | packages/* | scripts/*) ws+=("$f") ;;
   esac
@@ -35,6 +35,14 @@ if [ ${#web[@]} -gt 0 ]; then
     [ ${#lint[@]} -eq 0 ] || ./node_modules/.bin/oxlint --type-aware --deny-warnings --quiet "${lint[@]}" || exit 1
     bun check --no-script
   ) || { rc=1; echo "pre-push: the web app's checks failed" >&2; }
+fi
+if [ ${#e2e[@]} -gt 0 ]; then
+  (
+    cd hub/web/e2e || exit 1
+    [ -d node_modules/@playwright/test ] || bun install --frozen-lockfile >/dev/null
+    (cd .. && bun fmt --no-script --check "${e2e[@]/#/e2e/}") || exit 1
+    bun check --no-script
+  ) || { rc=1; echo "pre-push: the browser tests' checks failed" >&2; }
 fi
 echo "pre-push: format, lint and types in $((($(date +%s%N) - start) / 1000000)) ms"
 exit $rc
