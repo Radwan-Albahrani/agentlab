@@ -1,6 +1,6 @@
 {
   "name": "example",
-  "domain": "agents.example.com",
+  "domain": "agents.example.org",
   "timezone": "UTC",
   "data": "/srv/agentlab",
   "deploy": "compose",
