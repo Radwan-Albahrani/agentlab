@@ -1,8 +1,9 @@
 # Pull requests are squash-merged, so the title becomes the commit message on main: it must be a Conventional Commit.
 name: PR title
 
+# pull_request, not pull_request_target: GitHub blocks pull_request_target on public repositories, and reading the title needs no secrets.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
