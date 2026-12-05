@@ -1,15 +1,20 @@
 // The dependency upgrades' accepted overlay (apps/host deps-upgrade, <data>/state/deps/overlay) taken into a release:
-// the launcher (cli/agentctl) runs this file on the release it builds, before installing it, when the overlay was made
-// against that release's own bun.lock. Its image and build pins are merged into versions.json key by key (the
-// overlay's versions.json is from the base it was made on), Bun into .bun-version, and the manifests and lock only
-// when packages moved. The pins then roll out through the health-checked deploy (rollout.ts), which holds what fails.
+// the launcher (cli/agentctl) runs this file on the release it builds, before installing it. Its image and build pins
+// are merged into versions.json key by key (the overlay's versions.json is from the base it was made on), Bun into
+// .bun-version, and the manifests and lock only when packages moved and the overlay was made against the release's
+// own bun.lock; made against another (main moved on), the packages are left out and the rest still applies. The pins
+// then roll out through the health-checked deploy (rollout.ts), which holds what fails. The commit's own dependency
+// files are kept in the release's BASE folder, so the next deps run accepts everything it differs from them by.
 // Node modules only: it runs before the release has its packages.
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+// The commit's own dependency files in a release built with an overlay (apps/host deps' accept() reads them).
+export const BASE = '.deps-base';
 
 export interface Overlay {
-  baseLock: string; // sha256 of the bun.lock it was made against, as upgrade.ts's accept() hashes it
+  baseLock: string; // sha256 of the commit's bun.lock it was made against, as upgrade.ts's accept() hashes it
   npm: Record<string, string>;
   bun: string | null;
   images: Record<string, string>;
@@ -26,8 +31,16 @@ interface Manifest {
   devDependencies?: Record<string, string>;
 }
 
-export const STALE =
-  'deps: the accepted upgrades were made against another bun.lock (main moved on): skipped, the next deps run makes them again';
+// The line for packages left out because the overlay was made against another bun.lock.
+export function stale(npm: Record<string, string>): string {
+  const names = Object.entries(npm)
+    .map(([name, to]) => `${name} ${to}`)
+    .join(', ');
+  return (
+    `deps: main's bun.lock moved on since the upgrades were accepted: the package upgrades (${names}) are skipped ` +
+    'and the next deps run makes them again; the image, build and Bun pins still apply'
+  );
+}
 
 export function lockHash(bytes: Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex');
@@ -86,15 +99,41 @@ export function changes(overlay: Overlay, base: (rel: string) => string | undefi
   return lines;
 }
 
-// The overlay in `dir` written into the release tree `release`: the lines it applied, or STALE (and nothing written)
-// when it was made against another bun.lock.
-export function apply(release: string, dir: string): string[] {
+// What a release whose bun.lock is `lock` takes of the overlay: all of it when it was made against that lock, else
+// all but the packages (their manifests and lock were made against another lock), which are `skipped`.
+export function fit(overlay: Overlay, lock: string | Uint8Array): { take: Overlay; skipped: Record<string, string> } {
+  if (overlay.baseLock === lockHash(lock)) return { take: overlay, skipped: {} };
+  return { take: { ...overlay, npm: {} }, skipped: overlay.npm };
+}
+
+// The lines for what the overlay does to a release whose files `base` reads.
+export function plan(overlay: Overlay, base: (rel: string) => string | undefined, dir: string): string[] {
+  const { take, skipped } = fit(overlay, base('bun.lock') ?? '');
+  return [...(Object.keys(skipped).length ? [stale(skipped)] : []), ...changes(take, base, dir)];
+}
+
+// The packages the overlay's upgrades left out of `release` (built with it), from the lock kept in its BASE.
+export function skippedIn(release: string, dir: string): Record<string, string> {
   const overlay = read(dir);
-  if (!overlay) return [];
-  if (overlay.baseLock !== lockHash(readFileSync(join(release, 'bun.lock')))) return [STALE];
+  const lock = join(release, BASE, 'bun.lock');
+  if (!overlay || !existsSync(lock)) return {};
+  return fit(overlay, readFileSync(lock)).skipped;
+}
+
+// The overlay in `dir` written into the release tree `release`: the lines it applied (the stale line first when the
+// packages were left out).
+export function apply(release: string, dir: string): string[] {
+  const got = read(dir);
+  if (!got) return [];
   const base = (rel: string): string | undefined =>
     existsSync(join(release, rel)) ? readFileSync(join(release, rel), 'utf8') : undefined;
-  const lines = changes(overlay, base, dir);
+  const lines = plan(got, base, dir);
+  const overlay = fit(got, readFileSync(join(release, 'bun.lock'))).take;
+  for (const rel of [...manifests(release), 'bun.lock', '.bun-version', 'versions.json']) {
+    if (!existsSync(join(release, rel))) continue;
+    mkdirSync(dirname(join(release, BASE, rel)), { recursive: true });
+    cpSync(join(release, rel), join(release, BASE, rel));
+  }
   const versionsPath = join(release, 'versions.json');
   if (Object.keys(overlay.images).length || Object.keys(overlay.builds).length) {
     const pins = JSON.parse(readFileSync(versionsPath, 'utf8')) as Versions;

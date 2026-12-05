@@ -5,7 +5,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -45,7 +47,7 @@ describe('Launcher', () => {
   });
 
   test.skipIf(!IN_GIT || process.getuid?.() !== 0)(
-    'it builds the release for HEAD once, and another one for an accepted overlay',
+    'it builds the release for HEAD once, and another for an accepted overlay, full or partial',
     () => {
       const d = mkdtempSync(join(tmpdir(), 'agentctl-launcher-'));
       try {
@@ -66,16 +68,35 @@ describe('Launcher', () => {
         mkdirSync(`${d}/data/state/deps/overlay`, { recursive: true });
         writeFileSync(`${d}/data/state/deps/overlay/overlay.json`, `{"baseLock": "${lock}", "npm": {}}\n`);
         expect(run([LAUNCHER, '--help'], env).code).toBe(0);
-        expect(readlinkSync(`${d}/rel/current`)).toMatch(new RegExp(`^${head}-[0-9a-f]{12}$`));
-        // an overlay made against another lock is stale: HEAD's release as it is
-        writeFileSync(`${d}/data/state/deps/overlay/overlay.json`, '{"baseLock": "0000", "npm": {}}\n');
+        const full = readlinkSync(`${d}/rel/current`);
+        expect(full).toMatch(new RegExp(`^${head}-[0-9a-f]{12}$`));
+        // made against another lock: a release of its own that takes the pins, not the packages, and says which
+        const traefik = 'traefik:v99.0.0';
+        writeFileSync(
+          `${d}/data/state/deps/overlay/overlay.json`,
+          JSON.stringify({ baseLock: '0000', npm: { zod: '99.0.0' }, images: { traefik } }, null, 2),
+        );
+        const partial = run([LAUNCHER, '--help'], env);
+        expect(partial.code).toBe(0);
+        expect(partial.out).toContain('(zod 99.0.0) are skipped');
+        const name = readlinkSync(`${d}/rel/current`);
+        expect(name).toMatch(new RegExp(`^${head}-[0-9a-f]{12}-partial$`));
+        expect(name).not.toBe(full);
+        expect(readFileSync(`${d}/rel/${name}/versions.json`, 'utf8')).toContain(traefik);
+        expect(readFileSync(`${d}/rel/${name}/bun.lock`, 'utf8')).toBe(
+          run(['git', '-C', REPO, 'show', 'HEAD:bun.lock']).out,
+        );
+        // held after a rollback: current stays, the partial release isn't built again
+        symlinkSync(full, `${d}/rel/current.new`);
+        renameSync(`${d}/rel/current.new`, `${d}/rel/current`);
+        writeFileSync(`${d}/rel/held`, `${name}\n`);
         expect(run([LAUNCHER, '--help'], env).code).toBe(0);
-        expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
+        expect(readlinkSync(`${d}/rel/current`)).toBe(full);
       } finally {
         rmSync(d, { recursive: true, force: true });
       }
     },
-    60_000,
+    180_000,
   );
 
   test.skipIf(!IN_GIT || process.getuid?.() !== 0)(
