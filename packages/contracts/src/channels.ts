@@ -1,7 +1,7 @@
 // Channels <-> companions: a person's channels service (apps/channels) owns their chat-app connections and serves the
-// companions attached to them. Inbound events go to a queue per companion, outbound sends to a queue per channel,
-// reads are HTTP calls; a companion may take over parts of the handling with hooks it serves itself. Served by the
-// channels service, except `hooks`, which a companion serves.
+// companions attached to them. Inbound events go to a queue per companion, outbound sends to a queue per channel and
+// companion, reads are HTTP calls; a companion may take over parts of the handling with hooks it serves itself. Served
+// by the channels service, except `hooks`, which a companion serves.
 import { accountProblem, CHAT_APPS, type ChatApp } from '@agentlab/cluster';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
@@ -242,7 +242,12 @@ export const Inbound = z.discriminatedUnion('kind', [
 export type Inbound = z.infer<typeof Inbound>;
 
 export const inboundQueue = (companion: string): string => `channel-in.${companion}`;
-export const outboundQueue = (channel: string): string => `channel-out.${channel}`;
+// a queue per channel and companion: who sent a job is the queue it is on, which only that companion's Valkey user
+// may write
+export const outboundQueue = (channel: string, companion: string): string => `channel-out.${channel}.${companion}`;
+// The Valkey users of a person's channels queue: the service's (every key) and each companion's (its own queues only).
+export const SERVICE_QUEUE_USER = 'channels';
+export const companionQueueUser = (companion: string): string => `companion-${companion}`;
 export const INBOUND_JOB = 'inbound';
 export const OUTBOUND_JOB = 'send';
 // a channel that is down for a while: its queued sends wait, up to ~an hour of tries
@@ -253,7 +258,7 @@ export function jobKey(...parts: readonly string[]): string {
   return parts.map((p) => p.replaceAll(':', '_')).join('.');
 }
 
-// --- outbound: queue `channel-out.<channel>`, job id `<companion>.<key>` (a retry never sends twice) -----------------
+// --- outbound: queue `channel-out.<channel>.<companion>`, job id `<key>` (a retry never sends twice) -----------------
 
 // The Slack Web API writes a companion's Slack-only features make through its channel (the bot's token only).
 export const SLACK_WRITES = ['chat.postMessage', 'chat.update', 'files.uploadV2'] as const;
@@ -362,7 +367,7 @@ export const SLACK_READS = [
   'users.list',
 ] as const;
 
-export const Outbound = z.strictObject({ companion: CompanionName, send: Send });
+export const Outbound = z.strictObject({ send: Send }); // its sender is its queue (outboundQueue)
 export type Outbound = z.infer<typeof Outbound>;
 
 // A send's result: the message's ts (and a started thread's), or why it was refused; a send never throws. A Slack API

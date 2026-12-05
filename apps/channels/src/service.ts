@@ -22,13 +22,14 @@ export function invalid(list: readonly Channel[]): string {
 }
 
 export interface ServiceDeps extends ActorDeps {
-  // a channel's send worker, started with its actor (none in tests that drive sends directly)
-  worker?: (actor: ChannelActor) => Worker;
+  // an attached companion's send worker on a channel, kept while it is attached (none in tests that drive sends
+  // directly)
+  worker?: (actor: ChannelActor, companion: string) => Worker;
 }
 
 export class ChannelsService {
   readonly actors = new Map<string, ChannelActor>();
-  private readonly workers = new Map<string, Worker>();
+  private readonly workers = new Map<string, Map<string, Worker>>(); // channel -> companion -> its send worker
   private readonly deps: ServiceDeps;
   private readonly log: Logger;
 
@@ -55,18 +56,35 @@ export class ChannelsService {
         for (const a of had.channel.attach)
           if (!c.attach.some((x) => x.companion === a.companion)) dropThreads(this.deps.db, c.id, a.companion);
         had.channel = c; // routing, policy and identity read it at each event
+        await this.sendWorkers(had);
         if (JSON.stringify(c.attach) !== attachedBefore) void had.tellDirectory(true); // a new companion learns it
         continue;
       }
       const actor = new ChannelActor(c, { ...this.deps, log: this.log });
       this.actors.set(c.id, actor);
-      if (this.deps.worker) this.workers.set(c.id, this.deps.worker(actor));
+      await this.sendWorkers(actor);
       await actor.start();
     }
   }
 
+  // A send worker for each companion attached to the channel now, and none for one detached.
+  private async sendWorkers(actor: ChannelActor): Promise<void> {
+    const make = this.deps.worker;
+    if (!make) return;
+    const id = actor.channel.id;
+    const mine = this.workers.get(id) ?? new Map<string, Worker>();
+    this.workers.set(id, mine);
+    const attached = new Set(actor.channel.attach.map((a) => a.companion));
+    for (const [companion, w] of mine) {
+      if (attached.has(companion)) continue;
+      await w.close();
+      mine.delete(companion);
+    }
+    for (const companion of attached) if (!mine.has(companion)) mine.set(companion, make(actor, companion));
+  }
+
   private async drop(id: string): Promise<void> {
-    await this.workers.get(id)?.close();
+    for (const w of this.workers.get(id)?.values() ?? []) await w.close();
     this.workers.delete(id);
     await this.actors.get(id)?.stop();
     this.actors.delete(id);

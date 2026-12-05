@@ -1,11 +1,10 @@
 // How the companion reaches the person's channels service (remote.ts ChannelLink): reads over its HTTP API with the
-// companion's key, sends as jobs on each channel's outbound queue whose result it waits for, and the lookups a
+// companion's key, sends as jobs on its own outbound queue of each channel whose result it waits for, and the lookups a
 // RemoteTransport must answer at once through a worker thread it waits on.
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
   channels as api,
-  jobKey,
   OUTBOUND_JOB,
   OUTBOUND_TRIES,
   Outbound,
@@ -34,12 +33,12 @@ export interface LookupAsk {
   body: string;
 }
 
-export function outboundJob(channel: string): JobDef<typeof Outbound> {
+export function outboundJob(channel: string, companion: string): JobDef<typeof Outbound> {
   return defineJob({
-    queue: outboundQueue(channel),
+    queue: outboundQueue(channel, companion),
     name: OUTBOUND_JOB,
     schema: Outbound,
-    title: (d) => `${d.send.op} by ${d.companion}`,
+    title: (d) => `${d.send.op} by ${companion}`,
     options: { ...OUTBOUND_TRIES, backoff: { ...OUTBOUND_TRIES.backoff } },
   });
 }
@@ -98,16 +97,18 @@ export class SyncLookups {
 // Each channel's outbound queue and the events that say a send is done.
 export class Outbox {
   private readonly conn: ConnectionOptions;
+  private readonly companion: string;
   private readonly queues = new Map<string, { q: Queue; events: QueueEvents; def: JobDef<typeof Outbound> }>();
 
-  constructor(conn: ConnectionOptions) {
+  constructor(conn: ConnectionOptions, companion: string) {
     this.conn = conn;
+    this.companion = companion;
   }
 
   private of(channel: string): { q: Queue; events: QueueEvents; def: JobDef<typeof Outbound> } {
     let it = this.queues.get(channel);
     if (!it) {
-      const def = outboundJob(channel);
+      const def = outboundJob(channel, this.companion);
       it = {
         q: queueOf(def.queue, this.conn),
         events: eventsOf(def.queue, this.conn),
@@ -120,7 +121,7 @@ export class Outbox {
 
   async add(channel: string, data: Outbound): Promise<Job | null> {
     const { q, def } = this.of(channel);
-    return add(q, def, data, { jobId: jobKey(data.companion, randomUUID()) });
+    return add(q, def, data, { jobId: randomUUID() });
   }
 
   // The send's result; a send still waiting for the channel after SEND_WAIT_MS is taken back and refused.
@@ -153,7 +154,6 @@ export class Outbox {
 // One channel, for one companion.
 export class ServiceLink implements ChannelLink {
   private readonly o: {
-    companion: string;
     channel: string;
     service: Service;
     outbox: Outbox;
@@ -174,13 +174,13 @@ export class ServiceLink implements ChannelLink {
   }
 
   async send(send: Send): Promise<Sent> {
-    const job = await this.o.outbox.add(this.o.channel, { companion: this.o.companion, send });
+    const job = await this.o.outbox.add(this.o.channel, { send });
     if (!job) return { ts: null, thread: null, refused: 'not sent: cancelled' };
     return this.o.outbox.result(this.o.channel, job);
   }
 
   sendLater(send: Send): void {
-    this.o.outbox.add(this.o.channel, { companion: this.o.companion, send }).catch((error: unknown) => {
+    this.o.outbox.add(this.o.channel, { send }).catch((error: unknown) => {
       this.o.log.warn(`${this.o.channel}: ${send.op} not queued:`, String(error));
     });
   }

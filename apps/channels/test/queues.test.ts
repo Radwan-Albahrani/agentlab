@@ -46,7 +46,7 @@ describe.skipIf(!socket)('on a real queue', () => {
 
   beforeAll(async () => {
     conn = { ...connection(socket), db: 11 };
-    for (const name of [inboundQueue('leafy'), inboundQueue('sage'), outboundQueue('home-slack')]) {
+    for (const name of [inboundQueue('leafy'), inboundQueue('sage'), outboundQueue('home-slack', 'leafy')]) {
       const q = queueOf(name, conn);
       await q.obliterate({ force: true });
       queues.push(q);
@@ -78,14 +78,14 @@ describe.skipIf(!socket)('on a real queue', () => {
     const ran: Outbound[] = [];
     let live = false;
     workers.push(
-      sendWorker('home-slack', conn, (data): Promise<Sent> => {
+      sendWorker('home-slack', 'leafy', conn, (data): Promise<Sent> => {
         if (!live) return Promise.reject(new NotLive('connecting'));
         ran.push(data);
         return Promise.resolve({ ts: `${ran.length}.0`, thread: null, refused: null });
       }),
     );
-    const def = outboundJob('home-slack');
-    const send: Outbound = { companion: 'leafy', send: { op: 'post', conversation: 'D1', thread: null, text: 'hi' } };
+    const def = outboundJob('home-slack', 'leafy');
+    const send: Outbound = { send: { op: 'post', conversation: 'D1', thread: null, text: 'hi' } };
     await add(out, def, send, { jobId: 'leafy.answer-1', backoff: { type: 'fixed', delay: 100 } });
     await add(out, def, send, { jobId: 'leafy.answer-1' });
     const tried = await until(

@@ -292,6 +292,7 @@ google_client_secret_file = "/s/secret"
       'COMPANION_CHANNELS',
       'COMPANION_CHANNELS_KEY',
       'COMPANION_CHANNELS_QUEUE',
+      'COMPANION_CHANNELS_QUEUE_KEY',
       'COMPANION_CHANNELS_URL',
       'COMPANION_ID',
       'COMPANION_NAME',

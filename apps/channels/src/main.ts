@@ -1,9 +1,10 @@
 // The channels service: the person's chat-app connections, each a channel actor with its lifecycle, inbound events on
-// their companions' queues, sends from each channel's queue, the HTTP API, and the webhook server every WhatsApp
-// channel's GOWA posts to. It starts with the channels last applied (channels.db), then applies the person's channels
+// their companions' queues, sends from each attached companion's queue on a channel, the HTTP API, and the webhook
+// server every WhatsApp channel's GOWA posts to. It starts with the channels last applied (channels.db), then applies the person's channels
 // as agentctl renders them (config.ts) at start and whenever that file changes.
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Channel, WEBHOOK_PORT } from '@agentlab/contracts/channels';
+import { Channel, SERVICE_QUEUE_USER, WEBHOOK_PORT } from '@agentlab/contracts/channels';
 import { logger } from '@agentlab/log';
 import { connection, stopWorkers } from '@agentlab/queue';
 import type { Worker } from 'bullmq';
@@ -20,7 +21,10 @@ async function main(): Promise<void> {
   const env = readEnv();
   const log = logger('channels');
   const db = openDb(join(env.data, 'channels.db'));
-  const conn = connection();
+  const conn = connection(undefined, {
+    username: SERVICE_QUEUE_USER,
+    password: readFileSync(env.queueKey, 'utf8').trim(),
+  });
   const sink = new QueueSink(conn);
   const workers: Worker[] = [];
   // a companion's hooks know the service by that companion's own key
@@ -37,8 +41,8 @@ async function main(): Promise<void> {
     sink,
     hooks: new HttpHooks(log, { headers: hookHeaders }),
     paths: { secrets: env.secrets, spool: join(env.data, 'spool') },
-    worker: (actor) => {
-      const w = sendWorker(actor.channel.id, conn, async (job) => actor.send(job.companion, job.send));
+    worker: (actor, companion) => {
+      const w = sendWorker(actor.channel.id, companion, conn, async (job) => actor.sendQueued(companion, job.send));
       workers.push(w);
       return w;
     },

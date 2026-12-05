@@ -12,7 +12,8 @@ import type { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transpo
 import { OWNER, SECRET, event, payload, fakeChannel as whatsappFake } from '@agentlab/chat-adapters/whatsapp/fake';
 import { fakeChannel as telegramFake } from '@agentlab/chat-adapters/telegram/fake';
 import type { FakeChannel, MakeFakeChannel } from '@agentlab/chat-adapters/testing';
-import type { Attachment, Channel, HookAsk, Inbound } from '@agentlab/contracts/channels';
+import type { Attachment, Channel, HookAsk, Inbound, Send } from '@agentlab/contracts/channels';
+import type { Worker } from 'bullmq';
 import { logger } from '@agentlab/log';
 import { ChannelActor, type Opener, type Sink } from '../src/actor.ts';
 import { buildApp } from '../src/api.ts';
@@ -658,6 +659,65 @@ describe('the service and its API: attach and detach live', () => {
     expect(await actor.heard(slackMessage('and this?', { channel: 'C_TEAM', ts: '1.2', thread: '1.1' }))).toBe('sage');
     expect(told).toEqual([['sage']]);
     await svc.stop();
+  });
+
+  test('each attached companion has a send worker of its own on the channel, made and closed as it attaches or moves', async () => {
+    const [open] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    secrets(w, 'home-self', { 'whatsapp-gowa.env': 'APP_BASIC_AUTH=channels:x\n' });
+    const workers: { channel: string; companion: string; closed: boolean }[] = [];
+    const svc = new ChannelsService({
+      ...w.deps,
+      worker: (actor, companion) => {
+        const it = { channel: actor.channel.id, companion, closed: false };
+        workers.push(it);
+        return {
+          close: () => {
+            it.closed = true;
+            return Promise.resolve();
+          },
+        } as unknown as Worker;
+      },
+    });
+    const live = (): string[] => workers.filter((x) => !x.closed).map((x) => `${x.channel}/${x.companion}`);
+    await svc.apply([SLACK, SELF]);
+    running.push(svc.get('home-slack'), svc.get('home-self'));
+    expect(live()).toEqual(['home-slack/leafy', 'home-self/leafy']);
+    const shared = { ...SELF, attach: [...SELF.attach, attach('sage', { triggers: ['/sage'], access: ['U_OWNER'] })] };
+    await svc.apply([SLACK, shared]);
+    expect(live()).toEqual(['home-slack/leafy', 'home-self/leafy', 'home-self/sage']);
+    // the bot channel moved to sage: leafy's queue there is no longer read, so it can't send there
+    await svc.apply([{ ...SLACK, attach: [attach('sage', { default: true })] }, shared]);
+    expect(live()).toEqual(['home-self/leafy', 'home-self/sage', 'home-slack/sage']);
+    await svc.apply([]);
+    expect(live()).toEqual([]);
+    await svc.stop();
+  });
+
+  test('a channel sends its queued sends one at a time', async () => {
+    const [scriptedOpen, s] = scripted();
+    let going = 0;
+    let most = 0;
+    const open: Opener = async (ctx) => ({
+      ...(await scriptedOpen(ctx)),
+      post: async (_c: string, _t: string | null, text: string) => {
+        most = Math.max(most, ++going);
+        await Bun.sleep(20);
+        going--;
+        s.posts.push(text);
+        return `${s.posts.length}.0`;
+      },
+    });
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    const post = (text: string): Send => ({ op: 'post', conversation: 'C_TEAM', thread: null, text });
+    const sent = await Promise.all([actor.sendQueued('leafy', post('one')), actor.sendQueued('leafy', post('two'))]);
+    expect(sent.map((x) => x.refused)).toEqual([null, null]);
+    expect(s.posts).toHaveLength(2);
+    expect(most).toBe(1);
   });
 
   test('a trigger collision is refused whole, and nothing changes', async () => {

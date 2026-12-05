@@ -1,9 +1,10 @@
 // The companion's channels on the person's channels service: a RemoteTransport per attached channel,
 // keyed as config.keyFor says, the one inbound worker that hands each channel its events in order, and the companion's
 // policy (who may give it work, dry run, its features per channel) told to each channel whenever it changes.
-import { inboundQueue, INBOUND_JOB, Inbound, type Policy } from '@agentlab/contracts/channels';
+import { readFileSync } from 'node:fs';
+import { companionQueueUser, inboundQueue, INBOUND_JOB, Inbound, type Policy } from '@agentlab/contracts/channels';
 import { connection, defineJob, handle, stopWorkers, workerOf } from '@agentlab/queue';
-import type { Worker } from 'bullmq';
+import type { ConnectionOptions, Worker } from 'bullmq';
 import { normalise, type Field } from '@agentlab/companion-store';
 import type { ChatApp } from '@agentlab/cluster';
 import type { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
@@ -33,12 +34,18 @@ export function inboundJob(companion: string): ReturnType<typeof defineJob<typeo
   });
 }
 
+// The person's channels queue as the companion's own Valkey user, which reaches only the companion's own queues there.
+function channelsQueue(): ConnectionOptions {
+  const password = readFileSync(config.CHANNELS_QUEUE_KEY, 'utf8').trim();
+  return connection(QUEUE, { username: companionQueueUser(config.ID), password });
+}
+
 // The service's own link for a channel: its HTTP API, the outbound queue, the lookup thread.
 function serviceLink(channel: string): ChannelLink {
   const service = new Service(config.CHANNELS_URL, config.CHANNELS_KEY);
-  outbox ??= new Outbox(connection(QUEUE));
+  outbox ??= new Outbox(channelsQueue(), config.ID);
   lookups ??= new SyncLookups(service);
-  return new ServiceLink({ companion: config.ID, channel, service, outbox, lookups, log: config.log });
+  return new ServiceLink({ channel, service, outbox, lookups, log: config.log });
 }
 
 // A RemoteTransport per attached channel, plugged into chat (main.ts, before anything speaks through them; tests with
@@ -129,7 +136,7 @@ export function listen(): void {
   inbound ??= workerOf(
     inboundQueue(config.ID),
     [handle(inboundJob(config.ID), async (ev) => heard(ev))],
-    connection(QUEUE),
+    channelsQueue(),
     { concurrency: 1 },
   );
 }

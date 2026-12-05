@@ -155,6 +155,7 @@ export class ChannelActor {
   private told = ''; // the directory last sent to the attached companions, as JSON
   private readonly shown = new Map<string, Map<string, { thread: string | null }>>(); // companion -> its lines
   private watches = 0;
+  private sending: Promise<unknown> = Promise.resolve(); // the queued send going out now
 
   constructor(channel: Channel, deps: ActorDeps) {
     this.channel = channel;
@@ -585,6 +586,14 @@ export class ChannelActor {
   // under (writingAs); elsewhere the app shows the bot as sender, so on a shared channel the words start with the name.
   private signed(t: Transport, a: Attachment, text: string): string {
     return this.channel.attach.length > 1 && !t.SIGNS ? `${a.name}: ${text}` : text;
+  }
+
+  // A send from a companion's queue, once the channel's queued sends before it are done: each companion has a queue of
+  // its own, and the channel sends one at a time.
+  async sendQueued(companion: string, send: Send): Promise<Sent> {
+    const turn = this.sending.then(() => this.send(companion, send));
+    this.sending = turn.catch(() => undefined);
+    return turn;
   }
 
   // A companion's send: its hooks may change or refuse it, then the floor decides, then the transport sends.

@@ -34,6 +34,7 @@ export const ID = env['COMPANION_ID'] || NAME.toLowerCase();
 // its default channel first (agentctl renders both).
 export const CHANNELS_URL = env['COMPANION_CHANNELS_URL'] ?? '';
 export const CHANNELS_KEY = env['COMPANION_CHANNELS_KEY'] || '/channels/key';
+export const CHANNELS_QUEUE_KEY = env['COMPANION_CHANNELS_QUEUE_KEY'] || '/channels/queue-key'; // its Valkey password
 export const SPOOL = env['COMPANION_SPOOL'] || '/spool'; // its folder in the service's spool
 const Attached = z.array(z.strictObject({ channel: z.string(), app: z.string(), bare: z.boolean() }));
 export type Attached = z.infer<typeof Attached>[number];
