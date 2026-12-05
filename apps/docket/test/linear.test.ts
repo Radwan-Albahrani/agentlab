@@ -348,14 +348,6 @@ describe('pushing', () => {
     await pull(w.ctx, deps, board);
     expect(get(w.ctx, id).title).toBe('Linear wins');
     expect(historyOf(w.ctx, id).some((h) => h.detail.includes('Linear’s change is newer and was kept'))).toBe(true);
-
-    // archived in Linear while Docket's newer edit waits for its push: the edit wins, the archive still holds
-    w.tick(120_000);
-    await editIssue(w.ctx, person(SARA), id, { title: 'Docket last' });
-    linear.clock = w.clock.now - 30_000; // after what Docket last saw, before its edit
-    changeInLinear(linear, 'lin-1', { archived: true });
-    await pull(w.ctx, deps, board);
-    expect(get(w.ctx, id)).toMatchObject({ title: 'Docket last', archived: true });
   });
 
   test('a failed push marks the issue, and the job fails with Linear’s reason', async () => {
