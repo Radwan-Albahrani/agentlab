@@ -52,7 +52,7 @@ async function asked(
   await receive(routing.route, ev, tag);
 }
 
-function card(): Json {
+function card(): (typeof bot.messages)[number] {
   const c = bot.messages.find((m) => m.channel === 'D_OWNER' && !m['thread_ts']);
   if (!c) throw new Error('no card');
   return c;
