@@ -22,34 +22,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The type-aware lint, over shards: the web app is one, and the workspace's members are dealt to the others, each to
-  # the one with the fewest files so far (every member lands in one, new ones too).
+  # The type-aware lint, over shards: the workspace's members over three, the web app's folders over two, each dealt
+  # by its files (scripts/ci/deal.sh: every path lands in one shard, new ones too).
   lint:
-    name: lint (${{ matrix.shard }}/4)
+    name: lint (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.of }})
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 3
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        include:
+          - { part: workspace, shard: 1, of: 3 }
+          - { part: workspace, shard: 2, of: 3 }
+          - { part: workspace, shard: 3, of: 3 }
+          - { part: web, shard: 1, of: 2 }
+          - { part: web, shard: 2, of: 2 }
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
       - uses: ./.github/actions/setup
-        with: { modules: "${{ matrix.shard == 4 && 'web' || 'root' }}" }
-      - if: matrix.shard == 4
-        working-directory: hub/web
-        run: ../../scripts/ci/budget.sh 5 'lint (web)' -- ./node_modules/.bin/oxlint --type-aware --deny-warnings src vite.config.ts
-      - if: matrix.shard != 4
+        with: { modules: "${{ matrix.part == 'web' && 'web' || 'root' }}" }
+      - if: matrix.part == 'workspace'
         env:
-          SHARD: ${{ matrix.shard }}
+          SHARD: ${{ matrix.shard }}/${{ matrix.of }}
         run: |
-          mapfile -t mine < <(for m in apps/* packages/* scripts; do
-              echo "$(find "$m" -name node_modules -prune -o -name '*.ts' -print | wc -l) $m"
-            done | sort -k1,1nr -k2 | awk -v n=3 -v me="$SHARD" '
-              { b = 1; for (i = 2; i <= n; i++) if (size[i] < size[b]) b = i; size[b] += $1; if (b == me) print $2 }')
+          mapfile -t mine < <(scripts/ci/deal.sh ${{ matrix.of }} ${{ matrix.shard }} apps/*/ packages/*/ scripts/)
           echo "members: ${mine[*]}"
-          scripts/ci/budget.sh 5 "lint (workspace $SHARD/3)" -- ./node_modules/.bin/oxlint --type-aware --deny-warnings "${mine[@]}"
+          scripts/ci/budget.sh 5 "lint (workspace $SHARD)" -- ./node_modules/.bin/oxlint --type-aware --deny-warnings "${mine[@]}"
+      - if: matrix.part == 'web'
+        working-directory: hub/web
+        env:
+          SHARD: ${{ matrix.shard }}/${{ matrix.of }}
+        run: |
+          mapfile -t mine < <(../../scripts/ci/deal.sh ${{ matrix.of }} ${{ matrix.shard }} src/* vite.config.ts)
+          echo "paths: ${mine[*]}"
+          ../../scripts/ci/budget.sh 5 "lint (web $SHARD)" -- ./node_modules/.bin/oxlint --type-aware --deny-warnings "${mine[@]}"
 
   # types, format, the workspace's import rules and shellcheck: each a few seconds
   types:
@@ -230,13 +237,13 @@ jobs:
   # each shard with hubs of its own. The images build with Docker's own builder: a diff that reaches them changes the
   # layers a cache would keep, and setting up a cache costs more than it saves.
   browser:
-    name: browser (${{ matrix.shard }}/8)
+    name: browser (${{ matrix.shard }}/10)
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
