@@ -1,10 +1,12 @@
-// Which companion gets an inbound message (design section 2, "Attachments and routing"). A channel's only companion
-// hears everything its transport hears, as it did in its own stack: who may give it work, and what it answers, are its
-// own handling. On a shared channel: the thread's owner first, then the attachment whose trigger word or name the
+// Which companion gets an inbound message (design section 2, "Attachments and routing"). A bot channel's one companion
+// (never called by trigger words), or a shared channel's only one, hears everything its transport hears: who may give
+// it work, and what it answers, are its own handling. On a shared channel: the thread's owner first, then the
+// attachment whose trigger word or name the
 // message starts with, then the channel's default for a message that addresses the channel itself (a DM, the self
 // chat, a bare mention), else nobody; and the routed companion's sender must have access there. One message reaches at
 // most one companion. Hooks may decide whether a message triggers a companion (isTriggered), who takes it (route) and
 // whether its sender may give that companion work (canGiveWork); the defaults hold when they don't answer.
+import { sharable } from '@agentlab/cluster';
 import { triggersOf, type Attachment, type Channel, type InMessage } from '@agentlab/contracts/channels';
 import type { z } from 'zod';
 import type { Hooks } from './hooks.ts';
@@ -72,6 +74,8 @@ async function triggered(hooks: Hooks, input: RouteInput, a: Attachment): Promis
 async function byDefault(hooks: Hooks, input: RouteInput): Promise<Routed | null> {
   const { channel, message } = input;
   const [only, ...more] = channel.attach;
+  // a bot channel's one companion takes everything addressed to the bot: it has no trigger words
+  if (!sharable(channel.app)) return only ? { companion: only.companion, why: 'only', message } : null;
   if (only && !more.length) return { companion: only.companion, why: 'only', message };
   const thread = message.thread ?? message.ts;
   const owner = input.threadOwner(thread);

@@ -4,6 +4,7 @@ import * as channels from '../src/channels.ts';
 import * as config from '../src/config.ts';
 import * as render from '../src/render.ts';
 import * as wslhost from '../src/wslhost.ts';
+import { OUT } from '../src/util.ts';
 import { at, BASE, quiet, raw } from './helpers.ts';
 
 beforeAll(() => {
@@ -171,5 +172,33 @@ describe('A companion', () => {
       ],
     });
     expect(c.channels.map((x) => x.attach)).toEqual([[]]);
+  });
+
+  test('a bot channel with a second companion or a trigger word is skipped, saying why; a shared one is kept', () => {
+    quiet();
+    const idle = stored(attach('idle', 'Idle', false), false);
+    const worded = stored({ ...attach('idle', 'Idle'), triggers: ['/idle'] }, false);
+    const c = cluster([
+      {
+        id: 'two-slack',
+        app: 'slack',
+        owner: SARA,
+        label: 'Two',
+        attach: [stored(attach('leafy', 'Leafy'), true), idle],
+      },
+      { id: 'worded-discord', app: 'discord', owner: SARA, label: 'Worded', attach: [worded] },
+      {
+        id: 'home-whatsapp',
+        app: 'whatsapp',
+        owner: SARA,
+        label: 'Home',
+        attach: [worded, stored(attach('leafy', 'Leafy', false), true)],
+      },
+    ]);
+    expect(c.channels.map((x) => x.id)).toEqual(['leafy-slack', 'leafy-whatsapp', 'home-whatsapp']);
+    expect(OUT.warnings.join('\n')).toContain(
+      '"two-slack": a Slack channel signs in as its own bot, so it holds one companion',
+    );
+    expect(OUT.warnings.join('\n')).toContain('"worded-discord": a Discord channel has no trigger words');
   });
 });

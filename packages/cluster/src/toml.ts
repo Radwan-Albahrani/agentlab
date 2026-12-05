@@ -102,7 +102,8 @@ export function channelsFromState(
   for (const entry of state.channels) {
     const parsed = ClusterChannel.safeParse(entry);
     if (!parsed.success || channels.some((c) => c.id === parsed.data.id)) {
-      warn(`state/channels.json: skipped a broken or repeated channel ${JSON.stringify(entry['id'] ?? '')}`);
+      const why = parsed.success ? '' : `: ${parsed.error.issues.map((i) => i.message).join('; ')}`;
+      warn(`state/channels.json: skipped a broken or repeated channel ${JSON.stringify(entry['id'] ?? '')}${why}`);
       continue;
     }
     channels.push({ ...parsed.data, attach: parsed.data.attach.filter((a) => names.has(a.companion)) });

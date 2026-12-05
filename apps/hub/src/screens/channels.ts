@@ -2,7 +2,7 @@
 // the companions attached to it with their own triggers, access and name there. A channel is its owner's alone; an
 // admin sees everyone else's app and state only. Adding, removing, attaching and detaching are host jobs (agentctl
 // changes the cluster's channels and applies them); pausing, resuming, restarting and linking WhatsApp ask the service.
-import { adapter, ADAPTERS, isChatApp, person as personOf, type ClusterChannel } from '@agentlab/cluster';
+import { adapter, ADAPTERS, isChatApp, person as personOf, sharable, type ClusterChannel } from '@agentlab/cluster';
 import {
   ChannelId,
   collision,
@@ -64,14 +64,19 @@ function ownCompanions(v: View): { name: string; display: string }[] {
     .map((name) => ({ name, display: displayName(v.ctx.cluster, name) }));
 }
 
-function attachView(v: View, a: Attachment): Json {
+// The words that call it there: none on a bot channel, where its one companion is addressed by @mention, DM or reply.
+function wordsOf(app: string, a: Attachment): string[] {
+  return sharable(app) ? triggersOf(a) : [];
+}
+
+function attachView(v: View, app: string, a: Attachment): Json {
   return {
     companion: a.companion,
     display: displayName(v.ctx.cluster, a.companion),
     name: a.name,
     default: a.default,
     triggers: a.triggers,
-    words: triggersOf(a),
+    words: wordsOf(app, a),
     access: a.access,
   };
 }
@@ -86,7 +91,10 @@ function mineView(v: View, c: ClusterChannel, status: ChannelStatus | undefined,
     retries: status?.retries ?? 0,
     detail: status?.detail ?? '',
     link: status?.link ?? null,
-    attach: c.attach.map((a) => attachView(v, a)),
+    attach: c.attach.map((a) => attachView(v, c.app, a)),
+    // a bot channel holds one companion; a channel on the owner's own account is shared through trigger words
+    shared: sharable(c.app),
+    takesMore: sharable(c.app) || c.attach.length === 0,
     secrets: appSecrets(v, c.app).map((s) => ({ ...s, set: isSet(v, c.id, s.file) })),
   };
 }
@@ -107,6 +115,7 @@ export async function channelsPage(v: View): Promise<Json> {
       icon: a.icon,
       about: a.words.about,
       pairing: a.pairing,
+      account: a.account,
       secrets: appSecrets(v, a.id),
     })),
     mine: all.filter((c) => c.owner === who).map((c) => mineView(v, c, statusOf(c), reachable)),
@@ -131,7 +140,9 @@ export function listensOn(v: View, companion: string): Json[] {
   if (!mineCompanion(v.ctx, companion)) return [];
   return v.ctx.cluster.channels.flatMap((c) => {
     const a = c.attach.find((x) => x.companion === companion);
-    return a ? [{ id: c.id, app: c.app, label: c.label, name: a.name, default: a.default, words: triggersOf(a) }] : [];
+    return a
+      ? [{ id: c.id, app: c.app, label: c.label, name: a.name, default: a.default, words: wordsOf(c.app, a) }]
+      : [];
   });
 }
 
@@ -251,7 +262,7 @@ async function attach(v: View, c: ClusterChannel, b: Json): Promise<string> {
     access,
     hooks: `http://companion-${companion}:${COMPANION_PORT}`,
   };
-  const why = collision([...(c.attach as Attachment[]).filter((a) => a.companion !== companion), mine]);
+  const why = collision(c.app, [...(c.attach as Attachment[]).filter((a) => a.companion !== companion), mine]);
   if (why) throw new Refusal(`Not saved: ${why}.`);
   await job(v, { op: 'channel.attach', id: c.id, companion, name, default: mine.default, triggers, access });
   return `${nice} listens on ${c.label} in a moment.`;

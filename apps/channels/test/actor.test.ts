@@ -267,15 +267,16 @@ describe('the lifecycle', () => {
   });
 });
 
-test('where the app shows the bot as sender, a shared channel signs each send once with its companion; a sole one not', async () => {
-  const [open, s] = scripted();
+test("on a shared channel whose transport doesn't sign, each send is signed once with its companion; a sole one not", async () => {
+  const [open, s] = scripted(); // a transport that doesn't sign (SIGNS false)
   const w = world(open);
-  secrets(w, 'home-slack', SLACK_SECRETS);
-  const actor = run(SLACK, w);
+  const self: Channel = { ...SLACK, id: 'home-self', app: 'whatsapp' };
+  secrets(w, 'home-self', { 'whatsapp-gowa.env': 'APP_BASIC_AUTH=channels:x\n' });
+  const actor = run(self, w);
   await actor.start();
   const post = (text: string) => ({ op: 'post' as const, conversation: 'D_OWNER', thread: null, text });
   await actor.send('leafy', post('alone'));
-  actor.channel = { ...SLACK, attach: [...SLACK.attach, attach('sage', { triggers: ['/sage'] })] };
+  actor.channel = { ...self, attach: [...self.attach, attach('sage', { triggers: ['/sage'] })] };
   await actor.send('sage', post('shared'));
   await actor.send('leafy', post('shared too'));
   expect(s.posts).toEqual(['alone', 'Sage: shared', 'Leafy: shared too']);
@@ -559,29 +560,33 @@ describe('the service and its API: attach and detach live', () => {
     ]),
   };
 
+  // a channel on the owner's own account, which companions share through trigger words
+  const SELF: Channel = { ...SLACK, id: 'home-self', app: 'whatsapp' };
+
   function service(): [ChannelsService, ReturnType<typeof buildApp>, Script] {
     const [open, s] = scripted();
     const w = world(open);
     secrets(w, 'home-slack', SLACK_SECRETS);
+    secrets(w, 'home-self', { 'whatsapp-gowa.env': 'APP_BASIC_AUTH=channels:x\n' });
     const svc = new ChannelsService(w.deps);
     return [svc, buildApp(svc, () => KEYS), s];
   }
 
   const bearer = (key: string): Record<string, string> => ({ authorization: `Bearer ${key}` });
+  const applying = (app: ReturnType<typeof buildApp>, channels: Channel[]) =>
+    app.inject({ method: 'POST', url: '/api/channels/apply', headers: bearer(KEYS.control), payload: { channels } });
 
   test('applying attaches Sage to a running channel at once, without reconnecting; detaching stops its routing', async () => {
     const [svc, app] = service();
-    const apply = (channels: Channel[]) =>
-      app.inject({ method: 'POST', url: '/api/channels/apply', headers: bearer(KEYS.control), payload: { channels } });
-    expect((await apply([SLACK])).statusCode).toBe(200);
-    const actor = svc.get('home-slack');
+    expect((await applying(app, [SELF])).statusCode).toBe(200);
+    const actor = svc.get('home-self');
     running.push(actor);
     expect(actor.status().state).toBe('live');
-    const shared = { ...SLACK, attach: [...SLACK.attach, attach('sage', { triggers: ['/sage'] })] };
-    expect((await apply([shared])).statusCode).toBe(200);
-    expect(svc.get('home-slack')).toBe(actor);
+    const shared = { ...SELF, attach: [...SELF.attach, attach('sage', { triggers: ['/sage'], access: ['U_OWNER'] })] };
+    expect((await applying(app, [shared])).statusCode).toBe(200);
+    expect(svc.get('home-self')).toBe(actor);
     expect(await actor.heard(slackMessage('/sage look', { channel: 'C_TEAM', ts: '1.1' }))).toBe('sage');
-    expect((await apply([SLACK])).statusCode).toBe(200);
+    expect((await applying(app, [SELF])).statusCode).toBe(200);
     // Sage never gets it again; the channel's only companion hears everything once more
     expect(await actor.heard(slackMessage('/sage look', { channel: 'C_TEAM', ts: '1.2' }))).toBe('leafy');
     const list = await app.inject({
@@ -595,18 +600,28 @@ describe('the service and its API: attach and detach live', () => {
 
   test('a trigger collision is refused whole, and nothing changes', async () => {
     const [svc, app] = service();
+    await svc.apply([SELF]);
+    running.push(svc.get('home-self'));
+    const bad = { ...SELF, attach: [...SELF.attach, attach('sage', { triggers: ['/leafy'] })] };
+    const res = await applying(app, [bad]);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: 'home-self: /leafy would address both leafy and sage' });
+    expect(svc.get('home-self').channel.attach.map((a) => a.companion)).toEqual(['leafy']);
+    await svc.stop();
+  });
+
+  test('a bot channel refuses a second companion and a trigger word, and nothing changes', async () => {
+    const [svc, app] = service();
     await svc.apply([SLACK]);
     running.push(svc.get('home-slack'));
-    const bad = { ...SLACK, attach: [...SLACK.attach, attach('sage', { triggers: ['/leafy'] })] };
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/channels/apply',
-      headers: bearer(KEYS.control),
-      payload: { channels: [bad] },
+    const two = await applying(app, [{ ...SLACK, attach: [...SLACK.attach, attach('sage')] }]);
+    expect(two.statusCode).toBe(409);
+    expect(two.json()).toEqual({
+      error: 'home-slack: a Slack channel signs in as its own bot, so it holds one companion (leafy, sage)',
     });
-    expect(res.statusCode).toBe(409);
-    expect(res.json()).toEqual({ error: 'home-slack: /leafy would address both leafy and sage' });
-    expect(svc.get('home-slack').channel.attach.map((a) => a.companion)).toEqual(['leafy']);
+    const worded = await applying(app, [{ ...SLACK, attach: [attach('leafy', { triggers: ['/leafy'] })] }]);
+    expect(worded.statusCode).toBe(409);
+    expect(svc.get('home-slack').channel.attach).toEqual(SLACK.attach);
     await svc.stop();
   });
 

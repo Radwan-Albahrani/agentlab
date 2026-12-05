@@ -166,7 +166,7 @@ export async function attach(
     bare_ids: c.attach.find((a) => a.companion === companion)?.bare_ids ?? false, // changing it would rekey its data
   };
   const list = [...c.attach.filter((a) => a.companion !== companion), mine];
-  const why = collision(list);
+  const why = collision(c.app, list);
   if (why) throw new Failed(`${id}: ${why}`);
   await change(configPath, cfg, id, { ...c, attach: list }, [
     channels.stackName(c.owner),

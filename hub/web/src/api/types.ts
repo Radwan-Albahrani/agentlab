@@ -1577,6 +1577,8 @@ export interface MyChannel {
   detail: string;
   link: WhatsappLink | null; // a WhatsApp channel's linking, while one is asked for
   attach: ChannelAttach[];
+  shared: boolean; // on the owner's own account: several companions, each called by its trigger words
+  takesMore: boolean; // can take another companion (a bot channel holds one)
   secrets: ChannelSecret[];
 }
 

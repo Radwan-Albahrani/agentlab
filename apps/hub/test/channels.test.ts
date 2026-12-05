@@ -76,7 +76,12 @@ describe('The Channels page', () => {
       ['sara-whatsapp', 'pairing'],
     ]);
     expect(mine[1]?.['detail']).toBe('waiting for the QR code to be scanned');
-    expect((mine[0]?.['attach'] as Json[] | undefined)?.[0]).toMatchObject({ companion: OTHER, words: [`/${OTHER}`] });
+    // a bot channel has no trigger words, and holds one companion; WhatsApp is the owner's own, shared through them
+    expect((mine[0]?.['attach'] as Json[] | undefined)?.[0]).toMatchObject({ companion: OTHER, words: [] });
+    expect(mine.map((c) => [c['shared'], c['takesMore']])).toEqual([
+      [false, false],
+      [true, true],
+    ]);
     expect((mine[0]?.['secrets'] as Json[] | undefined)?.map((s) => [s['file'], s['required'], s['set']])).toEqual([
       ['telegram-owner.txt', true, false],
       ['telegram-bot-token.txt', true, false],
@@ -125,7 +130,7 @@ describe('The Channels page', () => {
   test("a companion lists the channels it listens on; another person's lists none", () => {
     const page = companionPage(sara(), OTHER);
     expect(page['listensOn']).toEqual([
-      { id: 'sara-telegram', app: 'telegram', label: 'Telegram', name: 'Helper', default: true, words: [`/${OTHER}`] },
+      { id: 'sara-telegram', app: 'telegram', label: 'Telegram', name: 'Helper', default: true, words: [] },
     ]);
     expect(listensOn(sara(), 'scout')).toEqual([]);
   });
@@ -186,28 +191,42 @@ describe('Channel actions', () => {
   });
 
   test('attaching is a host job with the attachment as given', async () => {
-    const said = await channelAct(sara(), 'sara-telegram', 'attach', {
+    const said = await channelAct(sara(), 'sara-whatsapp', 'attach', {
       companion: 'quill',
       name: 'Quill',
       default: false,
       triggers: ['/quill', '/q'],
-      access: ['12345'],
+      access: ['491701234567@s.whatsapp.net'],
     });
-    expect(said).toContain('Quill listens on Telegram');
+    expect(said).toContain('Quill listens on WhatsApp');
     expect(t.up.manageAsked.at(-1)?.job).toEqual({
       op: 'channel.attach',
-      id: 'sara-telegram',
+      id: 'sara-whatsapp',
       companion: 'quill',
       name: 'Quill',
       default: false,
       triggers: ['/quill', '/q'],
-      access: ['12345'],
+      access: ['491701234567@s.whatsapp.net'],
     });
   });
 
+  test('a bot channel takes no second companion and no trigger word', async () => {
+    expect(await refusal(channelAct(sara(), 'sara-telegram', 'attach', { companion: 'quill' }))).toBe(
+      `Not saved: a Telegram channel signs in as its own bot, so it holds one companion (${OTHER}, quill).`,
+    );
+    expect(
+      await refusal(channelAct(sara(), 'sara-telegram', 'attach', { companion: OTHER, triggers: ['/help'] })),
+    ).toContain('has no trigger words');
+    expect(t.up.manageAsked).toEqual([]);
+  });
+
   test('a trigger, a name or a default that collides with another companion is refused inline, naming it', async () => {
+    editCluster(t, (conf) => {
+      for (const c of conf['channels'] as Json[])
+        if (c['id'] === 'sara-whatsapp') c['attach'] = [attach(OTHER, 'Helper')];
+    });
     const tryAttach = (b: Json): Promise<string> =>
-      refusal(channelAct(sara(), 'sara-telegram', 'attach', { companion: 'quill', name: 'Quill', ...b }));
+      refusal(channelAct(sara(), 'sara-whatsapp', 'attach', { companion: 'quill', name: 'Quill', ...b }));
     expect(await tryAttach({ triggers: [`/${OTHER}`] })).toBe(
       `Not saved: /${OTHER} would address both ${OTHER} and quill.`,
     );

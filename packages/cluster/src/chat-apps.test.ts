@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'bun:test';
-import { ADAPTERS, adapter, appOfFile, appOfId, CHAT_APPS, isPersonId, qualify, rawId } from './chat-apps.ts';
+import {
+  accountProblem,
+  ADAPTERS,
+  adapter,
+  appOfFile,
+  appOfId,
+  CHAT_APPS,
+  isPersonId,
+  qualify,
+  rawId,
+  sharable,
+} from './chat-apps.ts';
 
 describe('chat app registry', () => {
   it('lists every adapter once, in CHAT_APPS order', () => {
@@ -57,5 +68,31 @@ describe('chat app registry', () => {
 
   it('refuses an unknown app', () => {
     expect(() => adapter('icq')).toThrow("'icq' is not a chat app");
+  });
+});
+
+describe('how each app signs in', () => {
+  it('Slack, Telegram and Discord as a bot of their own; WhatsApp as the owner', () => {
+    expect(ADAPTERS.map((a) => [a.id, a.account])).toEqual([
+      ['slack', 'bot'],
+      ['telegram', 'bot'],
+      ['whatsapp', 'self'],
+      ['discord', 'bot'],
+    ]);
+    expect(CHAT_APPS.filter(sharable)).toEqual(['whatsapp']);
+  });
+
+  it('a bot channel holds at most one companion and no trigger words; a self one is not limited here', () => {
+    const one = { companion: 'leafy', triggers: [] };
+    expect(accountProblem('slack', [])).toBe('');
+    expect(accountProblem('slack', [one])).toBe('');
+    expect(accountProblem('slack', [one, { companion: 'sage', triggers: [] }])).toContain('holds one companion');
+    expect(accountProblem('discord', [{ companion: 'leafy', triggers: ['/leafy'] }])).toContain('no trigger words');
+    expect(
+      accountProblem('whatsapp', [
+        { ...one, triggers: ['/l'] },
+        { companion: 'sage', triggers: ['/s'] },
+      ]),
+    ).toBe('');
   });
 });

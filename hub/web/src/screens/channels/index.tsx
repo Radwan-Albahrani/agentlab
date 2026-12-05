@@ -234,15 +234,20 @@ function Channel({ page, c, onAsked }: { page: ChannelsPage; c: MyChannel; onAsk
                   setOpen({ kind: 'attach', a });
                 },
               })),
-              {
-                id: 'attach',
-                title: 'Attach a companion',
-                icon: <Icon name="plus" size={18} />,
-                tile: true as const,
-                onPress: () => {
-                  setOpen({ kind: 'attach' });
-                },
-              },
+              // a bot channel holds one companion
+              ...(c.takesMore
+                ? [
+                    {
+                      id: 'attach',
+                      title: 'Attach a companion',
+                      icon: <Icon name="plus" size={18} />,
+                      tile: true as const,
+                      onPress: () => {
+                        setOpen({ kind: 'attach' });
+                      },
+                    },
+                  ]
+                : []),
             ]}
           />
         </Section>

@@ -2,7 +2,7 @@
 // companions attached to them. Inbound events go to a queue per companion, outbound sends to a queue per channel,
 // reads are HTTP calls; a companion may take over parts of the handling with hooks it serves itself. Served by the
 // channels service, except `hooks`, which a companion serves.
-import { CHAT_APPS } from '@agentlab/cluster';
+import { accountProblem, CHAT_APPS, type ChatApp } from '@agentlab/cluster';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -70,10 +70,13 @@ export function triggersOf(a: Attachment): string[] {
   return a.triggers.length ? a.triggers : [`/${a.companion}`];
 }
 
-// Why these attachments can't share one channel, or '': two triggers (or names) one message could match both of, a
-// companion attached twice, or two defaults. The service checks it when attachments are applied (so routing never has
-// to choose), and agentctl and the hub before they ask for one.
-export function collision(attach: readonly Attachment[]): string {
+// Why these attachments can't share one channel of `app`, or '': a second companion or a trigger word on a bot
+// channel, two triggers (or names) one message could match both of, a companion attached twice, or two defaults. The
+// service checks it when attachments are applied (so routing never has to choose), and agentctl and the hub before
+// they ask for one.
+export function collision(app: ChatApp, attach: readonly Attachment[]): string {
+  const account = accountProblem(app, attach);
+  if (account) return account;
   const words = new Map<string, string>();
   const companions = new Set<string>();
   let defaults = 0;

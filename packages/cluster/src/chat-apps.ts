@@ -10,6 +10,9 @@
 
 export type Markup = 'slack' | 'markdown';
 export type Pairing = 'bot' | 'device';
+// How a channel of it signs in: as a bot of its own (one companion, addressed by @mention, DM or a reply), or as the
+// owner's own account (several companions, each called by its trigger words).
+export type Account = 'bot' | 'self';
 
 export interface ChatAdapter {
   readonly id: string;
@@ -42,6 +45,7 @@ export interface ChatAdapter {
   };
   readonly markup: Markup;
   readonly pairing: Pairing;
+  readonly account: Account;
   readonly byNumber: boolean; // its people are added by phone number (WhatsApp)
   readonly workspace: boolean; // has a workspace: team mode, errands as the owner, "everyone" review requests (Slack)
   readonly requestsChannel: boolean; // can hold the review-requests channel
@@ -75,6 +79,7 @@ const SLACK: ChatAdapter = {
   },
   markup: 'slack',
   pairing: 'bot',
+  account: 'bot',
   byNumber: false,
   workspace: true,
   requestsChannel: true,
@@ -107,6 +112,7 @@ const TELEGRAM: ChatAdapter = {
   },
   markup: 'markdown',
   pairing: 'bot',
+  account: 'bot',
   byNumber: false,
   workspace: false,
   requestsChannel: true,
@@ -142,6 +148,7 @@ const WHATSAPP: ChatAdapter = {
   },
   markup: 'markdown',
   pairing: 'device',
+  account: 'self',
   byNumber: true,
   workspace: false,
   requestsChannel: false,
@@ -176,6 +183,7 @@ const DISCORD: ChatAdapter = {
   },
   markup: 'markdown',
   pairing: 'bot',
+  account: 'bot',
   byNumber: false,
   workspace: false,
   requestsChannel: true,
@@ -209,6 +217,26 @@ export function adapter(app: string): ChatAdapter {
 
 export function isChatApp(app: string): app is ChatApp {
   return BY_ID.has(app);
+}
+
+// May a channel of `app` hold several companions: only one that signs in as the owner's own account.
+export function sharable(app: string): boolean {
+  return adapter(app).account === 'self';
+}
+
+// Why these attachments can't be on a channel of `app`, or '': a bot channel holds at most one companion and has no
+// trigger words, since its companion is addressed by @mention, a DM or a reply to the bot.
+export function accountProblem(
+  app: string,
+  attach: readonly { companion: string; triggers: readonly string[] }[],
+): string {
+  const a = adapter(app);
+  if (a.account === 'self') return '';
+  if (attach.length > 1)
+    return `a ${a.name} channel signs in as its own bot, so it holds one companion (${attach.map((x) => x.companion).join(', ')})`;
+  if (attach.some((x) => x.triggers.length))
+    return `a ${a.name} channel has no trigger words: its companion is addressed by @mention, a DM or a reply to the bot`;
+  return '';
 }
 
 // "discord:123" for a qualified app; bare ids stay bare for legacy apps.

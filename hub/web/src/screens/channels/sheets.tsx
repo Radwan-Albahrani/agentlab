@@ -186,11 +186,14 @@ export function AttachSheet({
                 }}
               />
             </div>
-            <Noted note={own} bad>
-              <Field label={`Trigger words (up to ${MAX_TRIGGERS})`}>
-                <TextInput value={triggers} onChange={edit(setTriggers)} label="Trigger words" placeholder="/helper /h" mono />
-              </Field>
-            </Noted>
+            {/* a bot channel's companion is addressed by @mention, DM or reply, never a trigger word */}
+            {c.shared && (
+              <Noted note={own} bad>
+                <Field label={`Trigger words (up to ${MAX_TRIGGERS})`}>
+                  <TextInput value={triggers} onChange={edit(setTriggers)} label="Trigger words" placeholder="/helper /h" mono />
+                </Field>
+              </Noted>
+            )}
             <Field label="Who else can give it work">
               <TextInput
                 value={access}

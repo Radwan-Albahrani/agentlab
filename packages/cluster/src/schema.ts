@@ -1,6 +1,6 @@
 // cluster.json: the resolved cluster.toml agentctl writes, the only config the gate, hub, edge, host and agents read.
 import { z } from 'zod';
-import { CHAT_APPS } from './chat-apps.ts';
+import { accountProblem, CHAT_APPS } from './chat-apps.ts';
 
 export const AUTH_MODES = ['cloudflare-access', 'tailscale', 'tinyauth', 'none'] as const;
 export const INGRESSES = ['cloudflared', 'tailscale', 'public', 'loopback'] as const;
@@ -43,13 +43,18 @@ export const ChannelAttach = z.object({
 });
 export type ChannelAttach = z.infer<typeof ChannelAttach>;
 
-export const ClusterChannel = z.object({
-  id: z.string().regex(/^[a-z][a-z0-9-]{1,40}$/),
-  app: z.enum(CHAT_APPS),
-  owner: z.string(), // the person (person() of an agent owner)
-  label: z.string(),
-  attach: z.array(ChannelAttach),
-});
+export const ClusterChannel = z
+  .object({
+    id: z.string().regex(/^[a-z][a-z0-9-]{1,40}$/),
+    app: z.enum(CHAT_APPS),
+    owner: z.string(), // the person (person() of an agent owner)
+    label: z.string(),
+    attach: z.array(ChannelAttach),
+  })
+  .superRefine((c, ctx) => {
+    const why = accountProblem(c.app, c.attach);
+    if (why) ctx.addIssue({ code: 'custom', path: ['attach'], message: why });
+  });
 export type ClusterChannel = z.infer<typeof ClusterChannel>;
 
 export const Auth = z.object({

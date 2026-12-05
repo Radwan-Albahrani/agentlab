@@ -1,6 +1,7 @@
 // The person's channels, run: an actor per channel, applied live from what the cluster says (a new channel starts, a
-// removed one stops, an attach or detach changes routing at once without reconnecting). Attachments that would collide
-// on a shared channel (one trigger word for two companions, two defaults) are refused before anything changes.
+// removed one stops, an attach or detach changes routing at once without reconnecting). Attachments a channel can't take
+// (a second companion or a trigger word on a bot channel; on a shared one a trigger word for two companions, two
+// defaults) are refused before anything changes.
 import { collision, type Channel, type ChannelStatus } from '@agentlab/contracts/channels';
 import type { Logger } from '@agentlab/log';
 import type { Worker } from 'bullmq';
@@ -13,7 +14,7 @@ export function invalid(list: readonly Channel[]): string {
   for (const c of list) {
     if (ids.has(c.id)) return `channel ${c.id} is listed twice`;
     ids.add(c.id);
-    const why = collision(c.attach);
+    const why = collision(c.app, c.attach);
     if (why) return `${c.id}: ${why}`;
   }
   return '';
