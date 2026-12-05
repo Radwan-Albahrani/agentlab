@@ -392,6 +392,28 @@ describe("channels: the agent's owner's, changed through agentctl", () => {
     ]);
   });
 
+  test('moving a bot channel to a companion with no bot yet makes its bot first; rename passes the label', async () => {
+    expect(await ask('sara', { action: 'channel-move', channel: 'sara-slack', companion: 'qa-bot' })).toMatchObject({
+      ok: true,
+    });
+    expect(await ask('sara', { action: 'channel-move', channel: 'sara-slack', companion: 'helper' })).toMatchObject({
+      ok: true,
+    });
+    expect(await ask('sara', { action: 'channel-rename', channel: 'sara-slack', label: 'Day job' })).toMatchObject({
+      ok: true,
+    });
+    expect(await ask('sara', { action: 'channel-move', channel: 'sara-slack', companion: 'boss-bot' })).toMatchObject({
+      ok: false,
+      message: 'boss-bot is not one of your companions',
+    });
+    expect(agentctlCalls().map((argv) => argv.slice(1))).toEqual([
+      ['companion', 'create', 'sara', 'qa-bot', '--display-name', 'Qa Bot'],
+      ['channel', 'move', 'sara-slack', 'qa-bot'],
+      ['channel', 'move', 'sara-slack', 'helper'],
+      ['channel', 'rename', 'sara-slack', 'Day job'],
+    ]);
+  });
+
   test("a bot that can't be made is the answer, and nothing is attached", async () => {
     agentctlReplies(fake, () => ({ ok: false, error: 'the cluster allows 2 companions per agent', messages: [] }));
     const attach = { action: 'channel-attach', channel: 'sara-slack', default: true, triggers: [], access: [] };

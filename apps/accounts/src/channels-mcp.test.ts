@@ -5,7 +5,8 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { THREAD_HEADER } from '@agentlab/contracts/mcp';
 import { REQUESTS_DIR, RESULTS_DIR, type ChannelRequest, type Result } from '@agentlab/requests';
-import { ChannelsMcp, ChannelTools, fileAsk, newChannelId, type Ask } from './channels-mcp.ts';
+import { botMade, ChannelsMcp, ChannelTools, fileAsk, newChannelId, type Ask } from './channels-mcp.ts';
+import * as companions from './companions.ts';
 import { openRuns } from './db/index.ts';
 import { Grants } from './docket/grants.ts';
 import { DocketLink } from './docket/link.ts';
@@ -101,7 +102,8 @@ test('a bot channel takes one companion and no triggers; a self channel shares w
       attached: [{ companion: 'leafy', yours: true, name: 'Leafy', default: true, triggers: ['/leafy'], access: [] }],
     }),
   ];
-  const tools = new ChannelTools(host.ask, noSleep);
+  const made: string[] = [];
+  const tools = new ChannelTools(host.ask, noSleep, undefined, (name) => made.push(name));
   expect(text(await tools.attach('work-slack', 'scout', { triggers: ['/scout'] }))).toContain('no trigger words');
   expect(text(await tools.attach('taken-slack', 'scout', {}))).toContain('one companion per bot channel');
   expect((await tools.attach('work-slack', 'scout', { access: ['U0X'] })).isError).toBeUndefined();
@@ -135,12 +137,16 @@ test('a bot channel takes one companion and no triggers; a self channel shares w
     { channel: 'work-slack', action: 'channel-rename', label: 'Day job' },
     { channel: 'my-whatsapp', action: 'channel-detach', companion: 'scout' },
   ]);
+  expect(made).toEqual(['scout', 'scout', 'scout']); // each attach and move the host made
 });
 
 test("the host's refusal is the tool's error, word for word", async () => {
   const host = new FakeHost();
   host.answer = () => ({ ok: false, message: "their-slack is not one of your owner's channels" });
-  const tools = new ChannelTools(host.ask, noSleep);
+  const made: string[] = [];
+  const tools = new ChannelTools(host.ask, noSleep, undefined, (name) => made.push(name));
+  expect((await tools.move('their-slack', 'scout')).isError).toBe(true);
+  expect(made).toEqual([]);
   const out = await tools.rename('their-slack', 'Mine');
   expect(out.isError).toBe(true);
   expect(text(out)).toBe("their-slack is not one of your owner's channels");
@@ -305,6 +311,17 @@ test('a request is a private file in the home; its answer is read and removed', 
   );
   expect(none).toMatchObject({ ok: false });
   expect(readdirSync(join(home, REQUESTS_DIR))).toEqual([]); // never left for the host to take later
+});
+
+test("a companion's first channel names its bot in its record; a record with one keeps it", () => {
+  const scout = companions.save(ctx, { name: 'Scout', handle: 'scout' });
+  const kept = companions.save(ctx, { name: 'Kept', handle: 'kept', container: 'kept-bot' });
+  botMade(ctx, 'scout');
+  botMade(ctx, 'kept');
+  botMade(ctx, 'nobody');
+  expect(companions.find(ctx, scout.id)?.container).toBe('scout');
+  expect(companions.ofContainer(ctx, 'scout')?.id).toBe(scout.id); // the bridge finds it so
+  expect(companions.find(ctx, kept.id)?.container).toBe('kept-bot');
 });
 
 test("only the agent's own chats get the channels tools, with this agent's key", async () => {

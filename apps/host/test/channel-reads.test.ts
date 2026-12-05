@@ -245,13 +245,18 @@ test("attach, detach, move and rename refuse the other person's channel and the 
   expect(linked).toEqual([]);
 });
 
-test('their own move and rename become jobs', async () => {
+test('their own move (also to a companion with no bot yet) and rename become jobs', async () => {
   await ask('sara', { action: 'channel-move', channel: 'sara-slack', companion: 'helper' });
+  await ask('sara', { action: 'channel-move', channel: 'sara-slack', companion: 'new-bot' });
   await ask('sara', { action: 'channel-rename', channel: 'sara-slack', label: 'Day job' });
   expect(jobs).toEqual([
     { agent: 'sara', action: 'channel-move' },
+    { agent: 'sara', action: 'channel-move' },
     { agent: 'sara', action: 'channel-rename' },
   ]);
+  expect((await ask('sara', { action: 'channel-rename', channel: 'sara-slack', label: 'x'.repeat(41) })).ok).toBe(
+    false,
+  );
 });
 
 test("a person's service that is down: the list still answers, from the cluster, without states", async () => {
