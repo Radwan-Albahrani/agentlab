@@ -281,9 +281,8 @@ export const CLI: Command = {
           pos: [{ name: 'id' }, { name: 'companion' }],
         },
         rename: {
-          help: "a channel's name on the hub, such as 'Family WhatsApp'",
-          pos: [{ name: 'id' }],
-          opts: [{ flag: '--label', kind: 'value', help: 'its new name (40 characters at most)' }],
+          help: "a channel's name on the hub, such as 'Family WhatsApp' (40 characters at most)",
+          pos: [{ name: 'id' }, { name: 'label' }],
         },
         pause: { help: 'pause a channel (its service stops listening there)', pos: [{ name: 'id' }] },
         resume: { help: 'resume a paused channel', pos: [{ name: 'id' }] },

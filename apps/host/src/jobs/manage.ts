@@ -70,6 +70,6 @@ export function command(m: Manage): [argv: string[], title: string] {
     case 'channel.move':
       return [['channel', 'move', m.id, m.companion], `${m.id} moves to ${m.companion}`];
     case 'channel.rename':
-      return [['channel', 'rename', m.id, '--label', m.label], `Rename the channel ${m.id} to ${m.label}`];
+      return [['channel', 'rename', m.id, m.label], `Rename the channel ${m.id} to ${m.label}`];
   }
 }

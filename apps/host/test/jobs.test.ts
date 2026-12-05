@@ -77,7 +77,6 @@ describe('commands', () => {
       'channel',
       'rename',
       'work-slack',
-      '--label',
       'Work Slack',
     ]);
     for (const bad of [
