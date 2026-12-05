@@ -56,9 +56,6 @@ export function refreshWeek(at = new Date()): string {
 
 export const PREVIOUS_AGENT = 'agentlab/agent:previous';
 export const BUILDS_LABEL = 'agentlab.builds';
-// Coolify's nightly cleanup removes every tagged image no container runs unless it carries this label, which took
-// images built for a deploy that had not started yet.
-export const KEEP = ['--label', 'coolify.managed=true'];
 
 // The build pins an image was built from (its label), or null for an image without them.
 export function builtFrom(image: string): Record<string, string> | null {
@@ -93,7 +90,6 @@ export async function buildValkey(cfg: Cluster, plan: Plan): Promise<string> {
     '--progress=plain', // a failure's log then ends with its cause, not only the step's command
     '-t',
     image,
-    ...KEEP,
     '--build-arg',
     `VALKEY_VERSION=${version}`,
     join(REPO, 'host', 'valkey'),
@@ -138,7 +134,6 @@ export async function build(cfg: Cluster, plan: Plan, names?: ImageName[], force
       image,
       '-f',
       dockerfile,
-      ...KEEP,
       ...args,
       REPO,
     ]);
