@@ -73,15 +73,14 @@ test("the companion's own name never routes to its own folder", () => {
 
 test('a named project wins and says so', () => {
   t3db();
-  expect(projects.route('task', 'Leafy, check the node-api timeout', '', 'general')).toEqual(
+  expect(projects.route('task', 'Leafy, check the node-api timeout')).toEqual(
     projects.made('/workspace/netzero-platform/apps/node-api', 'named', 'the ask names "node-api"'),
   );
 });
 
-test('the channel, thread and topic each route with their reason', () => {
+test('the thread and topic each route with their reason', () => {
   t3db();
-  expect(projects.route('task', 'look at this', '', 'frontend-team').by).toBe('channel');
-  expect(projects.route('task', 'look at this', 'Ali: the frontend build broke', 'general').by).toBe('thread');
+  expect(projects.route('task', 'look at this', 'Ali: the frontend build broke').by).toBe('thread');
   const topic = projects.route('task', 'the allocated report is slow again');
   expect([topic.project, topic.by]).toEqual(['/workspace/netzero-platform/apps/node-api', 'topic']);
 });
@@ -102,10 +101,10 @@ test('a default set to a companion folder is not used', () => {
 
 test("a review goes to its repository's project or a checkout", () => {
   t3db();
-  expect(projects.route('review', '', '', '', 'NetzeroSA/platform')).toEqual(
+  expect(projects.route('review', '', '', 'NetzeroSA/platform')).toEqual(
     projects.made('/workspace/netzero-platform/apps/node-api', 'repo', 'NetzeroSA/platform'),
   );
-  const other = projects.route('review', '', '', '', 'someone/else');
+  const other = projects.route('review', '', '', 'someone/else');
   expect([other.project, other.by]).toEqual(['/workspace/netzero-platform', 'checkout']);
 });
 
@@ -124,14 +123,13 @@ test('unknown routes and purposes are refused', () => {
 
 test('by name only, words a thread or a topic shares with another project do not move the ask there', () => {
   t3db();
-  const thread = ['task', 'look at this', 'Ali: the frontend build broke', 'general'] as const;
+  const thread = ['task', 'look at this', 'Ali: the frontend build broke'] as const;
   expect(projects.route(...thread).by).toBe('thread');
   expect(projects.route(...thread, '', true)).toEqual(
     projects.made('/workspace/netzero-platform', 'default', 'nothing named a project'),
   );
-  const topic = projects.route('task', 'the allocated report is slow again', '', '', '', true);
+  const topic = projects.route('task', 'the allocated report is slow again', '', '', true);
   expect(topic.by).toBe('default');
-  // a name in the ask, or in the channel, still routes
-  expect(projects.route('task', 'check the node-api timeout', '', 'general', '', true).by).toBe('named');
-  expect(projects.route('task', 'look at this', '', 'frontend-team', '', true).by).toBe('channel');
+  // a name in the ask still routes
+  expect(projects.route('task', 'check the node-api timeout', '', '', true).by).toBe('named');
 });

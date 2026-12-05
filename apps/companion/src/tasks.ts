@@ -328,7 +328,6 @@ export async function start(
     'task',
     ask,
     dm && fresh ? '' : lines.join('\n'),
-    chan,
     '',
     chat.featureOn(chat.appOf(channel), 'route_by_name'),
   );

@@ -341,7 +341,7 @@ export const FEATURES: Readonly<Record<Capability, Field>> = {
   ROUTE_BY_NAME: {
     key: 'route_by_name',
     label: 'Pick a project only when it is named',
-    help: `On: a new chat goes to a project other than the default only when the ask or its channel names that project. Off: ${NAME} may also pick a project from what the conversation is about.`,
+    help: `On: a new chat opens in a project other than the default only when the ask names that project. Off: ${NAME} may also pick one from what the thread and the ask are about. A channel's name never picks it.`,
     type: 'bool',
     default: false,
   },

@@ -176,14 +176,7 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<void
   const where = channel ? chat.channelRef(channel) : 'a channel the agent picks';
   const dm = notices.dm(channel || null); // in the app it posts to, else home
   const owner = chat.owner(dm);
-  const whereTo = projects.route(
-    'ask',
-    text,
-    '',
-    channel ? chat.channelName(channel) : '',
-    '',
-    chat.featureOn(chat.appOf(dm), 'route_by_name'),
-  );
+  const whereTo = projects.route('ask', text, '', '', chat.featureOn(chat.appOf(dm), 'route_by_name'));
   // off on the hub, unless a routing rule says this work always waits for the owner
   const work = notices.about(dm, 'post', null, whereTo.project, text);
   const review = ask.review || notices.needsApproval(work);

@@ -16,8 +16,8 @@ import { dbPath } from './t3.ts';
 export type Kind = 'work' | 'home' | 'none';
 export type Purpose = 'task' | 'ask' | 'review' | 'errand' | 'draft';
 export const PURPOSES: Readonly<Record<Purpose, readonly RouteBy[]>> = {
-  task: ['named', 'channel', 'thread', 'topic', 'default'],
-  ask: ['named', 'channel', 'thread', 'topic', 'default'],
+  task: ['named', 'thread', 'topic', 'default'],
+  ask: ['named', 'thread', 'topic', 'default'],
   review: ['repo', 'checkout'],
   errand: ['default'],
   draft: ['default'],
@@ -57,9 +57,9 @@ export function useProfiles(fn: (() => Map<string, Profile>) | null): void {
 }
 
 // The route for a new chat; never throws for a known purpose and never lands outside a work project.
-// byName (config.FEATURES route_by_name): only a name in the ask or its channel moves it off the default project; no
-// guesses from words the thread or other chats share.
-export function route(purpose: Purpose, ask = '', context = '', channel = '', repo = '', byName = false): Route {
+// byName (config.FEATURES route_by_name): only a name in the ask moves it off the default project; no guesses from
+// words the thread or other chats share.
+export function route(purpose: Purpose, ask = '', context = '', repo = '', byName = false): Route {
   let profiles = new Map<string, Profile>();
   let failed = '';
   try {
@@ -73,8 +73,8 @@ export function route(purpose: Purpose, ask = '', context = '', channel = '', re
     return root ? made(root, 'repo', repo) : made(home, 'checkout', `no project for ${repo}`);
   }
   if (PURPOSES[purpose].includes('named') && profiles.size) {
-    const found = scored(profiles, ask, context, channel);
-    if (found && !(byName && found.by !== 'named' && found.by !== 'channel')) return found;
+    const found = scored(profiles, ask, context);
+    if (found && !(byName && found.by !== 'named')) return found;
   }
   return made(home, 'default', failed ? `T3 unreadable (${failed})` : 'nothing named a project');
 }
@@ -203,26 +203,21 @@ export function hit(name: string, text: string): boolean {
 }
 
 // The best-evidenced work project as a route, or null when nothing points anywhere.
-function scored(profiles: Map<string, Profile>, ask: string, context: string, channel: string): Route | null {
+// A channel's name never counts: one channel (#engineering-core) carries work for many projects.
+function scored(profiles: Map<string, Profile>, ask: string, context: string): Route | null {
   const askL = ask.toLowerCase();
   const ctxL = context.toLowerCase();
-  const chan = ` ${channel.toLowerCase().replace(/[_\-.]+/g, ' ')} `;
-  const topicWords = wordsOf(`${ask} ${context}${chan}`);
+  const topicWords = wordsOf(`${ask} ${context}`);
   const scores: [number, number, string, RouteBy, string][] = [];
   for (const p of profiles.values()) {
     const names = [...p.names];
     const named = names.filter((n) => hit(n, askL));
-    const inChannel = names.filter((n) => !n.includes('/') && hit(n.replaceAll('-', ' '), chan));
     const inThread = names.filter((n) => hit(n, ctxL));
     const topical = [...p.vocab].filter((w) => topicWords.has(w)).sort();
     const score =
-      100 * Number(named.length > 0) +
-      30 * Number(inChannel.length > 0) +
-      5 * inThread.length +
-      (topical.length >= 2 ? Math.min(topical.length, 6) : 0);
+      100 * Number(named.length > 0) + 5 * inThread.length + (topical.length >= 2 ? Math.min(topical.length, 6) : 0);
     if (!score) continue;
     if (named[0] !== undefined) scores.push([score, p.root.length, p.root, 'named', `the ask names "${named[0]}"`]);
-    else if (inChannel.length) scores.push([score, p.root.length, p.root, 'channel', `#${channel}`]);
     else if (inThread[0] !== undefined)
       scores.push([score, p.root.length, p.root, 'thread', `the thread mentions "${inThread[0]}"`]);
     else scores.push([score, p.root.length, p.root, 'topic', topical.slice(0, 4).join(', ')]);
