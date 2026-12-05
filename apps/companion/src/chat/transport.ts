@@ -43,6 +43,7 @@ export interface Transport {
   readonly OWN_ACCOUNT: boolean; // it is the owner's own account (WhatsApp)
   readonly REPLIES_ONLY: boolean; // only the trigger word or a reply to its message reaches it
   readonly TRIGGER: boolean; // the owner picks the word that calls it
+  readonly AUTO_REPLY: boolean; // auto-reply: it answers when needed, untagged (config.FEATURES)
   readonly GONE: readonly string[]; // its errors meaning a message is gone or can't be changed
 
   connect(): Promise<string>;
