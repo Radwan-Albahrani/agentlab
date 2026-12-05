@@ -50,6 +50,7 @@ export const PHASE_PILL: Record<Phase, Pill> = {
 /** What became of an item (companion/bot/ledger.py), as a pill. */
 export const ITEM_PILL: Record<ItemState, Pill> = {
   received: ['Received', 'idle'],
+  archived: ['Archived', 'idle'],
   awaiting_owner: ['Needs you', 'warn'],
   approved: ['Approved', 'ok'],
   sent: ['Sent', 'ok'],
