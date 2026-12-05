@@ -3,7 +3,19 @@
 //   asks: what the hub asks a companion (an answer to a decision, a task to start, a refresh), retried while the
 //         companion can't take it. An approval waits HOLD_MS as a delayed job first, so the owner can undo it.
 import type { JobView } from '@agentlab/contracts/jobs';
-import { add, defineJob, handle, queueOf, viewOf, workerOf, type JobDef } from '@agentlab/queue';
+import {
+  add,
+  cancelledJob,
+  defineJob,
+  handle,
+  jobsApi,
+  queueOf,
+  retryFailed,
+  viewOf,
+  workerOf,
+  type JobDef,
+  type JobsApi,
+} from '@agentlab/queue';
 import type { ConnectionOptions, Job, Queue, Worker } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
 import { createHash } from 'node:crypto';
@@ -95,6 +107,24 @@ export interface Background {
   failedAsks(companion: string): Promise<JobView[]>;
   // one of those tried again, or dismissed; false when it is no such job
   againAsk(companion: string, id: string, act: 'retry' | 'dismiss'): Promise<boolean>;
+  // the hub's own queues for the Jobs page: their API, and whose each job is (a person's push, a companion's ask)
+  readonly jobsApi: JobsApi | null;
+  whose(queue: string, id: string, data?: unknown): Promise<Whose>;
+}
+
+// Whom a job of the hub's own is for: the person a push goes to, the companion an ask goes to.
+export interface Whose {
+  person?: string;
+  companion?: string;
+}
+
+export function whoseData(queue: string, data: unknown): Whose {
+  if (queue === PUSH) {
+    const p = (data as { person?: unknown } | null)?.person;
+    return typeof p === 'string' ? { person: p } : {};
+  }
+  const c = (data as { companion?: unknown } | null)?.companion;
+  return typeof c === 'string' ? { companion: c } : {};
 }
 
 export function holdId(companion: string, decision: string): string {
@@ -105,9 +135,21 @@ export class Queues implements Background {
   readonly push: Queue;
   readonly asks: Queue;
 
+  readonly jobsApi: JobsApi;
+
   constructor(connection: ConnectionOptions) {
     this.push = queueOf(PUSH, connection);
     this.asks = queueOf(ASKS, connection);
+    this.jobsApi = jobsApi(this.all, DEFS);
+  }
+
+  async whose(queue: string, id: string, data?: unknown): Promise<Whose> {
+    if (data !== undefined) return whoseData(queue, data);
+    const q = this.all.find((x) => x.name === queue);
+    const job = await q?.getJob(id);
+    if (job) return whoseData(queue, job.data);
+    const c = q ? await cancelledJob(q, id) : undefined; // cancelled and gone: its record keeps its data
+    return whoseData(queue, c?.data);
   }
 
   get all(): Queue[] {
@@ -157,7 +199,7 @@ export class Queues implements Background {
     const job = await this.asks.getJob(id);
     const parsed = askJob.schema.safeParse(job?.data);
     if (!job || !parsed.success || parsed.data.companion !== companion || !(await job.isFailed())) return false;
-    if (act === 'retry') await job.retry('failed');
+    if (act === 'retry') await retryFailed(this.asks, job);
     else await job.remove();
     return true;
   }

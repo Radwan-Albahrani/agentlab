@@ -17,7 +17,7 @@ import type {
   RunPos,
 } from '@agentlab/companion-store';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/files';
-import { defineJob, handle } from '@agentlab/queue';
+import { defineJob, delayUntil, handle, idle, reasonText, waitOutUsageLimit } from '@agentlab/queue';
 import { addFlow } from '@agentlab/queue/flow';
 import { stamp } from '@agentlab/t3db';
 import { DelayedError, UnrecoverableError, type Job, type Queue } from 'bullmq';
@@ -49,7 +49,7 @@ import {
   type ReviewStack,
   type Task,
 } from './shapes.ts';
-import { key, keyOf, newTask, reviewOf, save, state } from './state.ts';
+import { key, keyOf, newTask, reviewOf, save, state, taskChat } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
 import { firstSentence, noEmoji, str } from './text.ts';
@@ -629,7 +629,7 @@ export async function jobState(e: ReviewEntry): Promise<JobState> {
   const job = id ? await q.getJob(id) : undefined;
   if (!job) return { state: 'gone', ahead: 0, nextTryAt: null, reason: '' };
   const bull = await job.getState();
-  const reason = job.failedReason || '';
+  const reason = reasonText(job.failedReason) ?? '';
   if (bull === 'delayed') {
     const client = await q.backend.client;
     const score = await client.zscore(q.keys['delayed'] ?? '', id);
@@ -815,6 +815,8 @@ export const reviewJob = defineJob({
   name: 'review',
   schema: ReviewData,
   title: (d) => `Review ${d.id}`,
+  // its chat once it started, else the PR
+  link: (d) => taskChat(d.task) ?? { label: d.id, href: `https://github.com/${d.repo}/pull/${d.number}` },
 });
 
 const BatchData = z.object({ first: z.string() });
@@ -823,7 +825,7 @@ export const batchJob = defineJob({
   queue: jobs.QUEUES.reviews,
   name: 'review-batch',
   schema: BatchData,
-  title: () => 'Review batch: all done',
+  title: () => 'Report on the batch of PR reviews once all are done',
 });
 
 export const AGENT_WAIT = 15; // seconds a start waits while the agent restarts, without using up a try
@@ -910,8 +912,9 @@ async function later_(job: Job, seconds: number, why: string): Promise<never> {
 
 // The review job: open the chat (or follow the one a run before this opened), then hold the slot until the review
 // ended. Inline (tests) it returns once the chat is open: the pass follows it either way.
-async function runReview(data: z.output<typeof ReviewData>, job: Job): Promise<string> {
+async function runReview(data: z.output<typeof ReviewData>, job: Job, cancelled: AbortSignal): Promise<string> {
   const id = job.id ?? '';
+  cancelled.addEventListener('abort', () => void stopCancelled(id, job, String(cancelled.reason)));
   const item: Queued = { id: data.id, repo: data.repo, number: data.number, origin: data.origin };
   if (!data.task) {
     let e = entryOf(id);
@@ -938,8 +941,46 @@ async function runReview(data: z.output<typeof ReviewData>, job: Job): Promise<s
     const x = entryOf(id);
     const v = x ? verdictOf(x) : 'gone';
     if (v && !publishing.has(x?.task ?? '')) return v;
-    await Bun.sleep(POLL * 1000);
+    // waiting on the usage limit or the owner is no work: the slot goes to another review until then
+    if (x && REVIEW.is(x.state, 'paused')) await waitOutUsageLimit(pausedUntil(x));
+    if (x && REVIEW.is(x.state, 'waiting')) await delayUntil(Date.now() + LOOK_AGAIN * 1000, 'waiting for an answer');
+    await idle(POLL * 1000);
   }
+}
+
+// The owner cancelled the review's job: its chat stops and the review ends, saying who stopped it; stopped only once
+// T3's database shows the chat settled, else failed with its chat still running.
+async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
+  try {
+    const task = state.tasks[(job.data as { task?: string }).task ?? ''];
+    let why = '';
+    if (task?.thread) {
+      const res = await t3.stop(task.thread);
+      if (!res.ok) why = `T3 refused the stop (${t3.errorText(res).slice(0, 200)})`;
+      else if (!(await t3.settles(task.thread))) why = `T3 still shows it running after ${t3.SETTLE_WAIT_S} s`;
+    }
+    const e = entryOf(id);
+    if (e && !verdictOf(e) && why) await finish(e, 'failed', `Cancelled by ${by}, but ${why}: stop it in T3`);
+    else if (e && !verdictOf(e)) await finish(e, 'stopped', `Cancelled by ${by}`);
+  } catch (error) {
+    log.warn('stopping a cancelled review:', id, errorText(error));
+  }
+}
+
+export const LOOK_AGAIN = 60; // seconds between looks at a review that waits on the owner or a limit with no known end
+
+// When a paused review's job looks again: just after the limit's reset, or in a minute when its reset is unknown.
+function pausedUntil(e: ReviewEntry): number {
+  return e.paused && e.paused * 1000 > Date.now() ? e.paused * 1000 + 5000 : Date.now() + LOOK_AGAIN * 1000;
+}
+
+// Whether a review job that failed only because restarts left it stalled can go on: it has not opened its chat yet,
+// or that chat is still known here (the run again follows it, never opens another).
+export function resumable(job: Job): boolean {
+  if (job.name !== reviewJob.name) return true;
+  const data = ReviewData.safeParse(job.data);
+  if (!data.success) return false;
+  return !data.data.task || Boolean(state.tasks[data.data.task]);
 }
 
 // The batch's end, once every review in it ended (its children ran) and no stack has more to come.

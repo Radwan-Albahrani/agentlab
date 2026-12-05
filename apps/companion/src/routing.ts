@@ -5,6 +5,7 @@ import * as chat from './chat/index.ts';
 import { COMP, dryRun, feature, hasAccess, isOwner, requestsChannel } from './config.ts';
 import * as drafts from './drafts.ts';
 import * as inbox from './inbox.ts';
+import * as jobCommands from './jobcommands.ts';
 import { later } from './later.ts';
 import * as machine from './machine.ts';
 import * as requests from './requests.ts';
@@ -70,6 +71,15 @@ export async function route(msg: Message): Promise<void> {
   const followed = thr ? taskIn(ch, thr) : undefined;
   if (followed) cases.inThread(followed, msg); // a case follows its whole thread, whoever writes, tagged or not
   if (ch === requestsChannel() && inbox.route(msg)) return;
+  const words = chat.ask(text, ch).trim();
+  if (
+    isOwner(user) &&
+    jobCommands.parse(words) &&
+    (mentioned || (inDm && (await ownDm(ch)))) &&
+    (await jobCommands.handle(ch, tts, words, `the owner in ${chat.appName(ch)}`))
+  ) {
+    return;
+  }
   const ownerTag = mentioned && isOwner(user) && chat.actsAsOwner(ch);
   const im = ev['channel_type'] === 'im' || ev['channel_type'] === 'mpim';
   if (ownerTag && im && !(await requests.ownDm(ch))) {

@@ -78,6 +78,20 @@ test("their trigger in their chat is their request, the owner sees it, and it's 
   expect(new Set(gowa.sends().map(([, b]) => b['phone']))).toEqual(new Set([OWNER, FRIEND]));
 });
 
+test('their call the owner took over in T3 just says done: nothing of the owner’s side shows', async () => {
+  allowed();
+  agent();
+  await theirs('/leafy when is the invoice due?');
+  const [, task] = onlyTask();
+  gowa.calls = [];
+  const running = { running: true, last_status: '', last_done: '', typed: 'Check with finance first' };
+  spyOn(t3, 'snapshot').mockImplementation(snapshot(null, null, running));
+  await tasks.tick(task);
+  await settled();
+  expect(machine.inT3(task)).toBe(true);
+  expect(inTheirChat(FRIEND)).toEqual([['edit', 'Done.']]);
+});
+
 test('nothing else of theirs is a call', async () => {
   allowed();
   const log = agent();
@@ -228,7 +242,7 @@ test('their status says only how long while it works, and the case ticks and mir
   agent();
   await theirs('/leafy sort my invoices');
   const [, task] = onlyTask();
-  const [status] = (wa.logs.get(FRIEND) ?? []).filter((e) => e.status);
+  const [status] = (wa.logs.get(FRIEND) ?? []).filter((e) => e.call === 'working');
   if (!status) throw new Error('no status message');
   const step = 'Reading invoices.pdf; waiting for Sam to approve';
   for (const minutes of [2, 5, 9, 20]) {

@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { jobs } from '@agentlab/contracts/jobs';
 import { useContracts } from '@agentlab/contracts/fastify';
 import { client } from '@agentlab/contracts';
-import type { Queue, Worker } from 'bullmq';
+import type { Job, Queue, Worker } from 'bullmq';
 import Fastify from 'fastify';
 import { z } from 'zod';
 import { serveJobs } from './fastify.ts';
@@ -13,10 +13,17 @@ import {
   add,
   connection,
   defineJob,
+  delayUntil,
+  describeJob,
   handle,
+  idle,
   queueOf,
+  reasonText,
+  recoverStalled,
   serverArgs,
+  STALLED,
   stateOf,
+  stopWorkers,
   titleOf,
   viewOf,
   workerOf,
@@ -38,6 +45,11 @@ async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean, ms = 
   }
 }
 
+function must(job: Job | null): Job {
+  if (!job) throw new Error('not added');
+  return job;
+}
+
 function fresh(): { name: string; queue: Queue } {
   const name = `test-${randomBytes(4).toString('hex')}`;
   const queue = queueOf(name, connection(socket));
@@ -52,6 +64,37 @@ describe('pure parts', () => {
     expect(stateOf('prioritized', 0)).toBe('waiting');
     expect(stateOf('waiting-children', 0)).toBe('waiting');
     expect(stateOf('failed', 8)).toBe('failed');
+  });
+
+  test('a failure only restarts caused is said in plain words', () => {
+    expect(reasonText(STALLED)).toBe('Stopped by a restart while it ran');
+    expect(reasonText('T3 did not answer')).toBe('T3 did not answer');
+    expect(reasonText('')).toBeNull();
+  });
+
+  test('outside a worker, idle waits and delayUntil returns', async () => {
+    await idle(1);
+    await delayUntil(Date.now() + 60_000, 'later');
+  });
+
+  test("a job's title and link come from its definition; data that does not fit says only its name", () => {
+    const review = defineJob({
+      queue: 'q',
+      name: 'review',
+      schema: z.object({ pr: z.string(), thread: z.string() }),
+      title: (d) => `Review ${d.pr}`,
+      link: (d) => (d.thread ? { label: 'T3 chat', thread: d.thread } : undefined),
+    });
+    const plain = defineJob({ queue: 'q', name: 'plain', schema: z.object({}), title: () => 'Plain' });
+    expect(describeJob([review], { name: 'review', data: { pr: 'a/b#1', thread: 't1' } })).toEqual({
+      title: 'Review a/b#1',
+      link: { label: 'T3 chat', thread: 't1' },
+    });
+    expect(describeJob([review], { name: 'review', data: { pr: 'a/b#1', thread: '' } })).toEqual({
+      title: 'Review a/b#1',
+    });
+    expect(describeJob([review, plain], { name: 'plain', data: {} })).toEqual({ title: 'Plain' });
+    expect(describeJob([review], { name: 'review', data: { pr: 1 } })).toEqual({ title: 'review' });
   });
 
   test('no socket, no connection', () => {
@@ -91,7 +134,7 @@ describe.skipIf(!socket)('on a real queue', () => {
         connection(socket),
       ),
     );
-    const job = await add(queue, review, { pr: 'acme/app#7' }, { jobId: 'review-acme/app#7' });
+    const job = must(await add(queue, review, { pr: 'acme/app#7' }, { jobId: 'review-acme/app#7' }));
     const retrying = await until(
       async () => viewOf(queue, (await queue.getJob(job.id ?? '')) ?? job, 'x'),
       (v) => v.state === 'retrying',
@@ -128,7 +171,7 @@ describe.skipIf(!socket)('on a real queue', () => {
         connection(socket),
       ),
     );
-    const job = await add(queue, send, { to: 'owner' });
+    const job = must(await add(queue, send, { to: 'owner' }));
     await until(
       () => job.getState(),
       (s) => s === 'failed',
@@ -186,7 +229,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     serveJobs(app, [queue], [post]);
     const base = await app.listen({ port: 0, host: '127.0.0.1' });
     try {
-      const job = await add(queue, post, { channel: '#releases' });
+      const job = must(await add(queue, post, { channel: '#releases' }));
       await until(
         () => job.getState(),
         (s) => s === 'failed',
@@ -216,7 +259,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     const long = defineJob({ queue: name, name: 'long', schema: z.object({}), title: () => 'Long' });
     const fast = { lockDuration: 1000, stalledInterval: 500 };
     const dying = workerOf(name, [handle(long, () => new Promise<never>(() => undefined))], connection(socket), fast);
-    const job = await add(queue, long, {});
+    const job = must(await add(queue, long, {}));
     await until(
       () => job.getState(),
       (s) => s === 'active',
@@ -244,5 +287,150 @@ describe.skipIf(!socket)('on a real queue', () => {
       ),
     ).toBe('completed');
     expect(resumed).toBe(true);
+  }, 30_000);
+
+  test('a stopping worker puts its running job back in line: no try, no stall, and the next run goes on', async () => {
+    const { name, queue } = fresh();
+    const long = defineJob({ queue: name, name: 'long', schema: z.object({ step: z.number() }), title: () => 'Long' });
+    const runs: number[] = [];
+    const first = workerOf(
+      name,
+      [
+        handle(long, async (data, job) => {
+          runs.push(data.step);
+          await job.updateData({ step: data.step + 1 }); // its checkpoint
+          for (;;) await idle(60_000);
+        }),
+      ],
+      connection(socket),
+    );
+    const job = must(await add(queue, long, { step: 1 }));
+    await until(
+      () => job.getState(),
+      (s) => s === 'active',
+    );
+    await until(
+      () => Promise.resolve(runs.length),
+      (n) => n === 1,
+    );
+    const began = Date.now();
+    await stopWorkers([first]);
+    expect(Date.now() - began).toBeLessThan(3000); // idle let go at once, not after the grace
+    expect(await job.getState()).toBe('waiting');
+    const client = await queue.backend.client;
+    expect(await client.hget(queue.toKey(job.id ?? ''), 'stc')).toBeNull();
+    const second = workerOf(
+      name,
+      [
+        handle(long, async (data) => {
+          runs.push(data.step);
+          await Promise.resolve();
+        }),
+      ],
+      connection(socket),
+    );
+    open.push(second);
+    expect(
+      await until(
+        () => job.getState(),
+        (s) => s === 'completed',
+      ),
+    ).toBe('completed');
+    expect(runs).toEqual([1, 2]); // carried on from its checkpoint
+    expect((await queue.getJob(job.id ?? ''))?.attemptsMade).toBe(1);
+  }, 30_000);
+
+  test('a job still busy when its worker stops is let go after the grace', async () => {
+    const { name, queue } = fresh();
+    const busy = defineJob({ queue: name, name: 'busy', schema: z.object({}), title: () => 'Busy' });
+    const worker = workerOf(
+      name,
+      [handle(busy, () => new Promise<never>(() => undefined))],
+      connection(socket),
+      {},
+      200,
+    );
+    const job = must(await add(queue, busy, {}));
+    await until(
+      () => job.getState(),
+      (s) => s === 'active',
+    );
+    await stopWorkers([worker]);
+    expect(await job.getState()).toBe('waiting');
+  }, 30_000);
+
+  test('a job waiting on something outside it is delayed, its slot free, and runs again with its data', async () => {
+    const { name, queue } = fresh();
+    const wait = defineJob({ queue: name, name: 'wait', schema: z.object({ asked: z.boolean() }), title: () => 'W' });
+    let runs = 0;
+    open.push(
+      workerOf(
+        name,
+        [
+          handle(wait, async (data, job) => {
+            runs += 1;
+            if (!data.asked) {
+              await job.updateData({ asked: true });
+              await delayUntil(Date.now() + 1500, 'the usage limit');
+            }
+            return 'answered';
+          }),
+        ],
+        connection(socket),
+        { concurrency: 1 },
+      ),
+    );
+    const job = must(await add(queue, wait, { asked: false }));
+    expect(
+      await until(
+        () => job.getState(),
+        (s) => s === 'delayed',
+      ),
+    ).toBe('delayed');
+    expect(await queue.getActiveCount()).toBe(0);
+    const view = await viewOf(queue, (await queue.getJob(job.id ?? '')) as Job, 'W');
+    expect(view.state).toBe('delayed'); // not a retry: no try was used
+    expect(
+      await until(
+        () => job.getState(),
+        (s) => s === 'completed',
+      ),
+    ).toBe('completed');
+    expect(runs).toBe(2);
+  }, 30_000);
+
+  test('a job failed only as stalled is retried once on start, with a fresh stall count', async () => {
+    const { name, queue } = fresh();
+    const gone = defineJob({ queue: name, name: 'gone', schema: z.object({}), title: () => 'Gone' });
+    const worker = workerOf(
+      name,
+      [
+        handle(gone, () => {
+          throw new Error(STALLED); // as BullMQ fails a job its restarts left stalled
+        }),
+      ],
+      connection(socket),
+    );
+    const job = must(await add(queue, gone, {}, { attempts: 1 }));
+    await until(
+      () => job.getState(),
+      (s) => s === 'failed',
+    );
+    await worker.pause();
+    const client = await queue.backend.client;
+    await client.hset(queue.toKey(job.id ?? ''), { stc: 3 });
+    const view = await viewOf(queue, (await queue.getJob(job.id ?? '')) as Job, 'Gone');
+    expect(view.failedReason).toBe('Stopped by a restart while it ran');
+    expect(await recoverStalled(queue, () => false)).toEqual([]); // its work can't go on
+    expect(await recoverStalled(queue)).toEqual([job.id ?? '']);
+    expect(await job.getState()).toBe('waiting');
+    expect(await client.hget(queue.toKey(job.id ?? ''), 'stc')).toBeNull();
+    await worker.resume(); // it stalls out again: no second automatic retry
+    await until(
+      () => job.getState(),
+      (s) => s === 'failed',
+    );
+    await stopWorkers([worker]);
+    expect(await recoverStalled(queue)).toEqual([]);
   }, 30_000);
 });

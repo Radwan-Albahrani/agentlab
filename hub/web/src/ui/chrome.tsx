@@ -39,7 +39,7 @@ import { SwipeRows } from './Swipe';
 export const backdropMark = backdrop;
 
 const styles = stylex.create({
-  // the tab bar's five labels don't fit a phone under 380 px: its icons alone show, their names still read out
+  // the tab bar's labels don't fit a phone under 380 px: its icons alone show, their names still read out
   tabLabel: {
     position: { default: null, [media.tiny]: 'absolute' },
     width: { default: null, [media.tiny]: 1 },
@@ -190,8 +190,19 @@ interface MoreChoice {
   onChange: (on: boolean) => void;
 }
 
-/** The glass "more" circle: the page's own actions first, then the look's switches; its menu grows out of the circle. */
-export function MoreCircle({ look, page = [], size }: { look: MoreChoice[]; page?: MenuEntry[]; size?: 'sm' | 'md' }) {
+/** The glass "more" circle: the page's own actions first, then places the tab bar has no room for, then the look's
+ * switches; its menu grows out of the circle. */
+export function MoreCircle({
+  look,
+  page = [],
+  places = [],
+  size,
+}: {
+  look: MoreChoice[];
+  page?: MenuEntry[];
+  places?: MenuEntry[];
+  size?: 'sm' | 'md';
+}) {
   return (
     <Menu>
       <MenuTrigger variant="circle" size={size} aria-label="More">
@@ -199,6 +210,7 @@ export function MoreCircle({ look, page = [], size }: { look: MoreChoice[]; page
       </MenuTrigger>
       <MenuContent align="end">
         {page.length > 0 && <MenuGroup>{menuItems(page)}</MenuGroup>}
+        {places.length > 0 && <MenuGroup>{menuItems(places)}</MenuGroup>}
         <MenuGroup>
           <MenuGroupLabel>Appearance</MenuGroupLabel>
           {look.map((c) => (

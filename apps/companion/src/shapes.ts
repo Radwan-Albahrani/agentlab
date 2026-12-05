@@ -285,7 +285,7 @@ export const Task = z.strictObject({
   owner_dm: z.string().optional(), // a group task's own thread in the owner's private chat (cases.ownerDm)
   summary: CaseSummary.optional(),
   headline: z.string().optional(),
-  model: z.enum(['fast', 'default']).optional(),
+  model: z.enum(['standard', 'default']).optional(),
   escalated: z.string().optional(),
 });
 export type Task = z.infer<typeof Task>;
@@ -530,4 +530,6 @@ export interface ThreadMessage {
   notice: boolean;
   native: Json | null;
   at?: number;
+  quoted?: boolean; // its own message that the call replies to (WhatsApp)
+  replied?: boolean; // someone's message (not its own) that the call replies to (WhatsApp)
 }

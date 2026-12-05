@@ -491,7 +491,8 @@ test('a usage limit pauses and resumes with plain lines', async () => {
   expect(task.phase).toBe('paused');
   const paused = sent(api).map(([, p]) => p); // said once as a message; the status stops
   expect(paused).toHaveLength(1);
-  expect(body(paused[0] ?? {})).toContain('Paused for the usage limit');
+  expect(body(paused[0] ?? {})).toContain('Out of usage until');
+  expect(body(paused[0] ?? {})).toContain("; I'll answer then.");
   expect(tg.live.size).toBe(0);
   // T3 resumes: a run is going again, the pause is lifted
   snap('', null, { running: true });

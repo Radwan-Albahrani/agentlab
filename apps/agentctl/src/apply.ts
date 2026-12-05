@@ -17,6 +17,7 @@ import {
 import * as convert from './convert.ts';
 import * as deploy from './deploy.ts';
 import * as disks from './disks.ts';
+import * as earlyoom from './earlyoom.ts';
 import * as health from './health.ts';
 import * as hostagent from './hostagent.ts';
 import * as hostsfile from './hostsfile.ts';
@@ -24,6 +25,7 @@ import * as images from './images.ts';
 import * as install from './install.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
+import * as safeguards from './safeguards.ts';
 import * as template from './template.ts';
 import {
   AGENT_UID,
@@ -520,6 +522,8 @@ export async function apply(
   const first = !exists(join(cfg.data, 'rendered', 'cluster.json'));
   const existing = first ? cfg.agents.filter((a) => isDir(`${a.path}/home`)) : [];
   await install.basePackages(plan); // before the disks: a conversion needs btrfs-progs
+  await earlyoom.ensure(plan, install.aptInstall);
+  await safeguards.ensure(cfg, plan, wslhost.isWsl());
   await folders(cfg, plan);
   if (!dry && cfg.seed.length) persistSeeds(cfg);
   const conversions: convert.Launch[] = [];

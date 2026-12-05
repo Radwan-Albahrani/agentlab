@@ -22,12 +22,14 @@ RUN bun install --frozen-lockfile --production --silent --filter @agentlab/accou
 
 # A current git, built here: Debian ships 2.39 and the git project publishes source only. 2.48+ links worktrees by
 # relative paths, so git run on a repository from another path (the host's) never takes its worktrees for gone.
+# NO_RUST: 2.55+ builds its Rust parts by default and needs cargo; they are optional until git 3.0. The build's
+# output goes to a log whose tail is printed when it fails.
 FROM ${NODE_IMAGE} AS git
 ARG GIT_VERSION
 RUN test -n "${GIT_VERSION}" && apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev \
  && curl -fsSL "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" | tar -xJ -C /tmp \
- && make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 \
-      DESTDIR=/out install >/dev/null
+ && { make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_RUST=1 \
+      DESTDIR=/out install >/tmp/git-build.log 2>&1 || { tail -n 40 /tmp/git-build.log >&2; exit 1; }; }
 
 # Node >= 24.22.1 carries the CA list without the distrusted emSign root (see the CA step below).
 FROM ${NODE_IMAGE}

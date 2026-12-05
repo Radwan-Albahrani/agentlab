@@ -1,5 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
-import { colors, radius, space, text } from '../theme/tokens.stylex';
+import { colors, motion, radius, space, text } from '../theme/tokens.stylex';
+
+const spin = stylex.keyframes({ to: { transform: 'rotate(360deg)' } });
 
 // Linear's issue marks, drawn small and crisp: a priority's bars and a status's circle. Each carries its name for a
 // screen reader unless `decorative` (when a word beside it already says it).
@@ -35,7 +37,88 @@ const styles = stylex.create({
   pillText: { overflow: 'hidden', textOverflow: 'ellipsis' },
   dot: { width: 8, height: 8, flexShrink: 0, borderRadius: '50%' },
   dotColor: (color: string) => ({ backgroundColor: color }),
+  ringOpen: { color: colors.control },
+  ringStarted: { color: colors.muted },
+  ringWorking: { color: colors.info },
+  ringYou: { color: colors.warn },
+  ringStuck: { color: colors.bad },
+  ringDone: { color: colors.fg },
+  ringCanceled: { color: colors.faint },
+  track: { stroke: 'currentColor', opacity: 0.22 },
+  // the arc turns about the ring's centre; a person who asks for less motion sees it still
+  spin: {
+    transformBox: 'view-box',
+    transformOrigin: 'center',
+    animationName: { default: spin, [motion.still]: 'none' },
+    animationDuration: '1.1s',
+    animationTimingFunction: 'linear',
+    animationIterationCount: 'infinite',
+  },
+  onRing: { stroke: colors.panel },
 });
+
+const RING_STYLE = {
+  open: styles.ringOpen,
+  started: styles.ringStarted,
+  working: styles.ringWorking,
+  you: styles.ringYou,
+  stuck: styles.ringStuck,
+  done: styles.ringDone,
+  canceled: styles.ringCanceled,
+} as const;
+
+// the circle's length at radius 9.25, for an arc drawn as a dash
+const RING_C = 2 * Math.PI * 9.25;
+
+/** Where a task stands, as a ring at a row's start: open an empty circle, started a still partial ring, working a
+ * partial ring that turns (still under reduced motion), you and stuck a whole ring in amber or red with a dot, done a
+ * filled check, canceled a filled cross. */
+export function TaskRing({
+  state,
+  label,
+  size = 22,
+}: {
+  state: 'open' | 'started' | 'working' | 'you' | 'stuck' | 'done' | 'canceled';
+  label: string;
+  size?: number;
+}) {
+  const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.75 };
+  const arc = state === 'working' || state === 'started';
+  return (
+    <svg {...stylex.props(styles.svg, RING_STYLE[state])} width={size} height={size} viewBox="0 0 24 24" {...named(label)}>
+      {(state === 'open' || state === 'you' || state === 'stuck') && <circle cx="12" cy="12" r="9.25" {...stroke} />}
+      {arc && (
+        <>
+          <circle cx="12" cy="12" r="9.25" {...stroke} {...stylex.props(styles.track)} />
+          <circle
+            cx="12"
+            cy="12"
+            r="9.25"
+            {...stroke}
+            strokeLinecap="round"
+            strokeDasharray={`${RING_C * (state === 'working' ? 0.3 : 0.5)} ${RING_C}`}
+            transform="rotate(-90 12 12)"
+            {...stylex.props(state === 'working' && styles.spin)}
+          />
+        </>
+      )}
+      {(state === 'working' || state === 'you' || state === 'stuck') && <circle cx="12" cy="12" r="3" fill="currentColor" />}
+      {(state === 'done' || state === 'canceled') && (
+        <>
+          <circle cx="12" cy="12" r="10.5" fill="currentColor" />
+          <path
+            d={state === 'done' ? 'M7.6 12.3l3 3 5.8-6.4' : 'M8.6 8.6l6.8 6.8M15.4 8.6l-6.8 6.8'}
+            fill="none"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            {...stylex.props(styles.onRing)}
+          />
+        </>
+      )}
+    </svg>
+  );
+}
 
 /** A label's colour, a small dot (in a picker's row, or several side by side). */
 export const LabelDot = ({ color }: { color: string }) => (

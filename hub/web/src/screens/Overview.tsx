@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useDecide, useNav, useNowBoard, useOverview, useSnooze, useUndo } from '../api/queries';
 import type { Decision, Event, Nav, NeedItem, NowAgent, Overview as Data } from '../api/types';
-import { HOST_AGENT, HOST_AGENT_NOTE } from '../app/menu';
+import { HOST_AGENT, HOST_AGENT_NOTE, HOST_GROUP } from '../app/menu';
 import { Screen } from '../app/Screen';
 import { agentState, ONLINE } from '../lib/agentState';
 import { useFeedback } from '../lib/feedback';
@@ -23,7 +23,7 @@ import { PageHead, Section } from '../ui/page';
 import { List, Row } from '../ui/Row';
 import { StateLine } from '../ui/StateLine';
 import { isHostAgent } from '../theme/hues';
-import { Avatar, Badge, Pill } from '../ui/status';
+import { Avatar, Badge, HostTag, Pill } from '../ui/status';
 import { DecisionCard, UNDO_MS } from './companion/Approvals';
 import { ChatAppContext } from './companion/chatApp';
 
@@ -297,8 +297,11 @@ function ApproveAll({ name, who, decisions, onDone }: { name: string; who: strin
   );
 }
 
-/** Worth seeing on Home: what failed, and storage work (a disk filling, a conversion copying). */
-const notable = (e: Event) => e.ok === false || e.group === 'storage';
+/** Worth seeing on Home: what failed that no later run of the same kind put right, and storage work (a disk filling, a
+ * conversion copying). `all` is newest first. */
+export const notable = (e: Event, i: number, all: readonly Event[]) =>
+  e.group === 'storage' ||
+  (e.ok === false && !all.slice(0, i).some((n) => n.ok === true && n.kind === e.kind && n.source === e.source));
 
 /** How everything is doing, calm: one "All good" line when nothing is wrong (with the newest notable event, so work
  * under way is never invisible), else a row for each thing that is. The dashboard is a tap away. */
@@ -332,9 +335,9 @@ function StatusRow({ d, now }: { d: Data; now: number }) {
   );
 }
 
-/** The last few events worth seeing, failures and storage first, with the whole feed a tap away. */
+/** The last few events, newest first, with the whole feed a tap away. */
 function Recent({ events }: { events: Event[] }) {
-  const shown = [...events.filter(notable), ...events.filter((e) => !notable(e))].slice(0, 5);
+  const shown = events.slice(0, 5);
   return (
     <Section title="Recent" right={<LinkButton label="All activity" icon="next" variant="quiet" small to="/activity" />}>
       <Card>
@@ -346,13 +349,13 @@ function Recent({ events }: { events: Event[] }) {
 
 /** The host agent on its own, above the people's agents: how it is and, while it works, what it is doing. Admins
  *  only (the nav lists it to them alone). */
-function ThisMachine({ host, live }: { host: Nav['agents'][number]; live?: NowAgent }) {
+function HostAgent({ host, live }: { host: Nav['agents'][number]; live?: NowAgent }) {
   const off = host.state !== 'online' ? ONLINE[host.state] : null;
   const busy = live && agentState(live);
   return (
-    <Section title="This machine">
+    <Section title={HOST_GROUP} icon="server">
       <LinkList
-        label="This machine"
+        label={HOST_AGENT}
         rows={[
           {
             to: `/agents/${host.name}`,
@@ -363,7 +366,9 @@ function ThisMachine({ host, live }: { host: Nav['agents'][number]; live?: NowAg
               <Pill tone={off.tone} dot>
                 {off.label}
               </Pill>
-            ) : undefined,
+            ) : (
+              <HostTag />
+            ),
           },
         ]}
       />
@@ -372,13 +377,13 @@ function ThisMachine({ host, live }: { host: Nav['agents'][number]; live?: NowAg
 }
 
 /** Your agents that are not idle, each in its state (counts only, never what the chats are about). */
-function AtWork({ agents }: { agents: NowAgent[] }) {
+function AtWork({ agents, titled }: { agents: NowAgent[]; titled: boolean }) {
   const busy = agents
     .filter((a) => !isHostAgent(a.name))
     .map((a) => ({ a, s: agentState(a) }))
     .filter(({ s }) => s.state !== 'done');
   if (!busy.length) return null;
-  return (
+  const list = (
     <LinkList
       label="Agents at work"
       rows={busy.map(({ a, s }) => ({
@@ -388,6 +393,14 @@ function AtWork({ agents }: { agents: NowAgent[] }) {
         icon: <Badge name={a.name} size="sm" />,
       }))}
     />
+  );
+  // below the host agent's section, the container agents get their own heading
+  return titled ? (
+    <Section title="Container agents" icon="container">
+      {list}
+    </Section>
+  ) : (
+    list
   );
 }
 
@@ -414,8 +427,8 @@ function OverviewView({ d, agents }: { d: Data; agents?: NowAgent[] }) {
           </Card>
         </Section>
       )}
-      {host && <ThisMachine host={host} live={agents?.find((a) => a.name === host.name)} />}
-      {agents && <AtWork agents={agents} />}
+      {host && <HostAgent host={host} live={agents?.find((a) => a.name === host.name)} />}
+      {agents && <AtWork agents={agents} titled={!!host} />}
       <StatusRow d={d} now={now} />
       {!!d.activity?.length && <Recent events={d.activity} />}
     </>

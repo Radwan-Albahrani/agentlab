@@ -305,7 +305,7 @@ test('the prompts name only types and thread words the outbox takes', () => {
     prompts.errand('Salah', 'Slack', 'Radwan', 'send the invoice', [], [], 'f'),
     prompts.hubAsk('x', 'Radwan', 'C1', [], 'f', true, 'p1: Lunch?'),
   ];
-  texts[0] += prompts.fastStart('f'); // a chat started on the fast model
+  texts[0] += prompts.standardStart('f'); // a chat started on the standard model
   const named = new Set(texts.flatMap((p) => [...p.matchAll(/"type": "(\w+)"/g)].map((m) => m[1] ?? '')));
   expect([...named].sort()).toEqual([...gate.ITEM_TYPES].sort()); // every type described is taken, and the reverse
   for (const p of texts) expect(p).toContain('never wrapped in another object');

@@ -111,6 +111,7 @@ export const useFound = (q: string) =>
     queryKey: ['search', q],
     queryFn: () => api.search(q),
     enabled: q.trim().length >= 2,
+    refetchInterval: false, // what it finds is looked up once per search
     staleTime: 30_000,
     placeholderData: keepPreviousData,
   });
@@ -121,7 +122,7 @@ export const useCompanion = (name: string) =>
   useQuery({ queryKey: ['companion', name], queryFn: () => api.companion(name), refetchInterval: every(5000) });
 export const useDevices = (name: string) => useQuery({ queryKey: ['devices', name], queryFn: () => api.devices(name) });
 export const useNudges = (name: string) =>
-  useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: 15000 });
+  useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: every(15000) });
 export const useCompanionCases = (name: string, show: string, limit: number) =>
   useQuery({
     queryKey: ['companion-cases', name, show, limit],
@@ -197,6 +198,17 @@ export const useStorage = () => useQuery({ queryKey: ['storage'], queryFn: api.s
 /** Quick while a cleanup job waits or runs, so its state drives the page; slow otherwise. */
 export const useCleanup = () =>
   useQuery({ queryKey: ['cleanup'], queryFn: api.cleanup, refetchInterval: (q) => (q.state.data?.running ? 2000 : 30_000) });
+const going = (s: T.JobState) => s === 'active' || s === 'cancelling'; // a cancelling one shows cancelled soon
+const running = (d: T.JobsPage | undefined) => !!d?.jobs.some((j) => going(j.state));
+export const useJobs = () =>
+  useQuery({ queryKey: ['jobs'], queryFn: api.jobs, refetchInterval: (q) => (running(q.state.data) ? 3000 : 15_000) });
+export const useJob = (ref: { source: string; queue: string; id: string } | null) =>
+  useQuery({
+    queryKey: ['job', ref?.source, ref?.queue, ref?.id],
+    queryFn: () => api.job(ref?.source ?? '', ref?.queue ?? '', ref?.id ?? ''),
+    enabled: ref !== null,
+    refetchInterval: (q) => (q.state.data && going(q.state.data.job.state) ? 2000 : 15_000),
+  });
 const working = (m: T.Manage | undefined) => !!m?.jobs.some((j) => j.state === 'queued' || j.state === 'running');
 export const useManage = () =>
   useQuery({ queryKey: ['manage'], queryFn: api.manage, refetchInterval: (q) => (working(q.state.data) ? 1500 : 10_000) });
@@ -278,6 +290,19 @@ export function useSnooze() {
 }
 
 /** Takes back an approval the hub still holds (UNDO_MS); resolves to the hub's word, rejects once it has gone. */
+/** Schedules a nudge cancelled with "Don't continue" again (its Undo); resolves to what the hub said. */
+export function useRestoreNudge(agent: string) {
+  const qc = useQueryClient();
+  return useCallback(
+    async (run: string) => {
+      const said = await post(`/api/agents/${agent}/nudges/restore`, { run });
+      await qc.invalidateQueries({ queryKey: ['nudges', agent] });
+      return said;
+    },
+    [agent, qc],
+  );
+}
+
 export function useUndo(name: string) {
   return useCallback((id: string) => post(`/api/companions/${name}/undo`, { id }), [name]);
 }

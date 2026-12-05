@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Nudge } from '@agentlab/contracts/accounts';
 import * as actions from '../src/actions.ts';
 import { accessSetup } from '../src/screens/system.ts';
 import { editCluster, get, post, proved, refusal, testHub, viewAs, type Answer, type TestHub } from './harness.ts';
@@ -58,6 +59,35 @@ describe('routes', () => {
   test('nudge all says continue to every open one, then has nothing left', async () => {
     expect(said(await post(t, '/api/agents/admin/nudges/all', {}, ADMIN))).toBe('Said continue to 2 chats.');
     expect((await post(t, '/api/agents/admin/nudges/all', {}, ADMIN)).status).toBe(400);
+  });
+
+  test('nudge all leaves settled chats alone and says so', async () => {
+    t.up.settled.add('r3');
+    expect(said(await post(t, '/api/agents/admin/nudges/all', {}, ADMIN))).toBe(
+      'Said continue to 1 chat. Left 1 chat alone: settled.',
+    );
+    expect(t.up.nudges['admin']?.['r3']?.state).toBe('dropped');
+    t.up.nudges['admin'] = { r4: { ...(t.up.nudges['admin']?.['r2'] as Nudge), run: 'r4', state: 'scheduled' } };
+    t.up.settled.add('r4');
+    expect(said(await post(t, '/api/agents/admin/nudges/all', {}, ADMIN))).toBe('Left 1 chat alone: settled.');
+  });
+
+  test("don't continue cancels an open nudge, undo schedules it again, and neither works twice", async () => {
+    const state = () => t.up.nudges['admin']?.['r1']?.state;
+    expect(said(await post(t, '/api/agents/admin/nudges/cancel', { run: 'r1' }, ADMIN))).toBe("It won't be continued.");
+    expect(state()).toBe('cancelled');
+    expect(said(await post(t, '/api/agents/admin/nudges/cancel', { run: 'r1' }, ADMIN))).toBe(
+      'nothing is waiting to be nudged there',
+    );
+    expect(said(await post(t, '/api/agents/admin/nudges/now', { run: 'r1' }, ADMIN))).toBe(
+      'nothing is waiting to be nudged there',
+    );
+    expect(said(await post(t, '/api/agents/admin/nudges/all', {}, ADMIN))).toBe('Said continue to 1 chat.'); // r3 only
+    expect(state()).toBe('cancelled');
+    expect(said(await post(t, '/api/agents/admin/nudges/restore', { run: 'r1' }, ADMIN))).toBe('Scheduled again.');
+    expect(state()).toBe('scheduled');
+    expect((await post(t, '/api/agents/admin/nudges/restore', { run: 'r1' }, ADMIN)).status).toBe(400);
+    expect((await post(t, '/api/agents/admin/nudges/cancel', { run: 'r2' }, ADMIN)).status).toBe(400); // already sent
   });
 
   test('a deploy is a job for the host', async () => {

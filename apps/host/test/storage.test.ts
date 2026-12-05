@@ -124,7 +124,9 @@ test('the storage check reports every agent', async () => {
   expect(Object.keys(usage.disks).sort()).toEqual(['omar', 'sara']);
   expect(usage.pool).toBeTruthy();
   // no breakdown yet: a scan unit is started
-  expect(calls.some((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-scan'))).toBe(true);
+  const scan = calls.find((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-scan'))?.cmd ?? [];
+  expect(scan).toContain('Slice=agentlab.slice');
+  expect(scan).toContain('MemoryMax=1G');
 });
 
 test('disk conversions reach the hub with whose disk it is', async () => {

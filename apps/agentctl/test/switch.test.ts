@@ -1,14 +1,12 @@
-// Ported from cli/tests/test_cli.py: WslAutostart (the Windows task that keeps the distro up) and SafeSwitch (moving
-// between public and private names without a moment where nobody gets in).
+// Ported from cli/tests/test_cli.py: SafeSwitch (moving between public and private names without a moment where nobody
+// gets in). The WSL host's Windows tasks are in wslhost.test.ts.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as cloudflare from '../src/cloudflare.ts';
 import * as config from '../src/config.ts';
-import type { Cluster } from '../src/config.ts';
-import { Needs, OUT, Plan } from '../src/util.ts';
-import * as wslhost from '../src/wslhost.ts';
+import { Needs, Plan } from '../src/util.ts';
 import { FakeCloudflare } from './fake-cloudflare.ts';
-import { BASE, quiet, resolve, tempDir } from './helpers.ts';
+import { BASE, quiet, tempDir } from './helpers.ts';
 
 type Json = Record<string, unknown>;
 
@@ -24,75 +22,6 @@ afterEach(() => {
   mock.restore();
   done();
   quiet();
-});
-
-describe('WslAutostart', () => {
-  let cfg: Cluster;
-  let calls: string[];
-  let saved: string | undefined;
-
-  beforeEach(() => {
-    cfg = resolve();
-    cfg.data = tmp;
-    cfg.wsl_autostart = true;
-    calls = [];
-    saved = process.env['WSL_DISTRO_NAME'];
-    spyOn(wslhost.host, 'isWsl').mockReturnValue(true);
-    spyOn(wslhost.host, 'canRun').mockReturnValue(true);
-  });
-
-  afterEach(() => {
-    if (saved === undefined) delete process.env['WSL_DISTRO_NAME'];
-    else process.env['WSL_DISTRO_NAME'] = saved;
-  });
-
-  async function ensure(answer: string, distroName?: string): Promise<string> {
-    if (distroName !== undefined) process.env['WSL_DISTRO_NAME'] = distroName;
-    spyOn(wslhost, 'ps').mockImplementation((command) => {
-      calls.push(command);
-      return [0, answer];
-    });
-    OUT.warnings = [];
-    await wslhost.ensure(cfg, new Plan(false));
-    return OUT.warnings.join(' ');
-  }
-
-  test('the task runs the loop itself, for this distro', () => {
-    const args = wslhost.taskArguments('Ubuntu-24.04');
-    const code = Buffer.from(args.split(' ').at(-1) ?? '', 'base64').toString('utf16le');
-    expect(code).toStartWith("$Distro = 'Ubuntu-24.04'\n");
-    expect(code).toContain('wsl.exe -d $Distro -u root --exec /bin/sleep infinity');
-    expect(code.split('\n')[1]).not.toContain('# ');
-  });
-
-  test('one call registers it, and the distro name is remembered for systemd runs', async () => {
-    await ensure('boot', 'Ubuntu-24.04');
-    expect(calls.length).toBe(1);
-    expect(calls[0]).toContain('-AtStartup');
-    process.env['WSL_DISTRO_NAME'] = '';
-    expect(wslhost.distro(cfg)).toBe('Ubuntu-24.04');
-  });
-
-  test('falling back to sign-in says how to start at boot', async () => {
-    expect(await ensure('sign-in', 'Ubuntu')).toContain('administrator');
-  });
-
-  test('without a distro name nothing is registered', async () => {
-    expect(await ensure('boot', '')).toContain('from a WSL terminal');
-    expect(calls).toEqual([]);
-  });
-
-  test('turned off, it removes an existing task', async () => {
-    cfg.wsl_autostart = false;
-    await ensure('found');
-    expect(calls.at(-1)).toContain('Unregister-ScheduledTask');
-  });
-
-  test('not WSL does nothing', async () => {
-    spyOn(wslhost.host, 'isWsl').mockReturnValue(false);
-    await ensure('boot', 'Ubuntu');
-    expect(calls).toEqual([]);
-  });
 });
 
 describe('SafeSwitch', () => {

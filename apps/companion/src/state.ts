@@ -3,10 +3,11 @@
 // (Telegram tg:*, WhatsApp wa:*), which this leaves alone.
 import { COMP } from './config.ts';
 import { State, Task, type Line, type Review, type Route } from './shapes.ts';
+import type { JobLink } from '@agentlab/contracts/jobs';
 import { stamp } from '@agentlab/t3db';
 
 // task fields a newer companion no longer keeps: dropped on load, so the next save rewrites the task without them
-export const RETIRED_TASK_FIELDS = ['nudged'];
+export const RETIRED_TASK_FIELDS = ['nudged', 'told_t3'];
 // a review's start retries the Python companion counted itself (the review job's attempts now)
 const RETIRED_ENTRY_FIELDS = ['tries', 'retry_at'];
 const TRANSPORT_ROWS = ['tg:', 'wa:'];
@@ -23,6 +24,7 @@ function filled(raw: unknown): unknown {
   if (!isRecord(raw)) return raw;
   const t: Record<string, unknown> = { ...raw };
   for (const f of RETIRED_TASK_FIELDS) delete t[f];
+  if (t['model'] === 'fast') t['model'] = 'standard'; // a chat started on the retired fast model hands on alike
   const start = typeof t['start'] === 'string' ? t['start'] : stamp(0);
   const defaults: Record<string, unknown> = {
     title: '',
@@ -93,6 +95,18 @@ export function load(): State {
 }
 
 export let state: State = load();
+
+// A job about task `k`, said in its titles: the task's title in quotes, or "a chat" before it has one.
+export function taskName(k: string): string {
+  const title = state.tasks[k]?.title.trim();
+  return title ? `“${title.length > 60 ? `${title.slice(0, 59)}…` : title}”` : 'a chat';
+}
+
+// The task's T3 chat, as a job's link (the hub makes it a link into the agent's T3).
+export function taskChat(k: string | undefined): JobLink | undefined {
+  const thread = k ? state.tasks[k]?.thread : undefined;
+  return thread ? { label: 'T3 chat', thread } : undefined;
+}
 
 // Read the store again (a test's restart; the migration after it rewrote rows).
 export function reload(): State {

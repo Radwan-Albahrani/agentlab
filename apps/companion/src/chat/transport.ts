@@ -31,6 +31,7 @@ export interface PostOptions {
   broadcast?: boolean;
   noteBelow?: boolean;
   previews?: boolean;
+  aloud?: string | null; // plain words a WhatsApp call's status message may show too (it otherwise says only how long)
 }
 
 export interface Transport {
@@ -103,7 +104,7 @@ export interface Transport {
     text: string,
     opts?: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'>,
   ): Promise<boolean>;
-  endLine(channel: string, ts: string, text: string, note: string, waiting: boolean): Promise<void>;
+  endLine(channel: string, ts: string, text: string, note: string, waiting: boolean, inT3: boolean): Promise<void>;
   noteOnly(channel: string, thread: string | null, line: string): Promise<string | null>;
   // The turn the message (channel, ts) started is over with this final Markdown and outcome (Telegram guest mode rewrites
   // the one reply to the mention with it; nothing elsewhere).

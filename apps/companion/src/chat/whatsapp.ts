@@ -27,6 +27,7 @@ import type { Server } from 'bun';
 import type { Channel, CompanionStore } from '@agentlab/companion-store';
 import * as config from '../config.ts';
 import { AGENT_FILES, DM_LINES, FILES, ID, NAME, RECENT, RECENT_DM, TOKEN_FILES, log } from '../config.ts';
+import { CALL_STATUS, STATUS_DUE, type CallStatusState, type StatusDueState } from '../fsm.ts';
 import { guarded, later } from '../later.ts';
 import type { Json, Message, ThreadMessage } from '../shapes.ts';
 import { EMOJI } from '../text.ts';
@@ -42,6 +43,7 @@ export const CALL_WINDOW = 24 * 3600; // a call opens its chat for a day; each n
 export const STATUS_GAP = 45;
 export const STATUS_EDITABLE = 14 * 60;
 export const DONE = 'Done.';
+export const IN_T3 = 'Continued in T3.'; // the owner's call they took over in T3: its answer is there
 export const COMMAND_REPLY = 60; // the owner's /allow or /deny in a 1:1 chat opens it this long, for its answer there
 export const STATUS_DELAY = 5; // the owner's call outside the self chat shows a status message only when slower
 export const STATUS_EVERY = 30; // seconds between reads of the link's state
@@ -57,6 +59,18 @@ export const LOG_PER_CHAT = 500;
 export const LOG_CHATS = 200;
 export const LOG_TEXT = 4096;
 export const IDS_MAX = 5000;
+export const REPLY_CONTEXT = 15; // a reply to its message: the chat's messages before it, since its last one there
+export const REPLIED_LOOKUP = 100; // a reply to someone's message: how far back GOWA's store is read for it (its max)
+// GOWA's media types (its webhook's fields and its store's media_type): [extension when unnamed, what people call it]
+export const MEDIA: Readonly<Record<string, readonly [string, string]>> = {
+  image: ['.jpg', 'photo'],
+  video: ['.mp4', 'video'],
+  video_note: ['.mp4', 'video note'],
+  audio: ['.ogg', 'voice note or audio, no transcript'],
+  document: ['', 'document'],
+  sticker: ['.webp', 'sticker'],
+};
+const NO_MEDIA = 'does not contain downloadable media'; // GOWA's answer to a download of a message without media
 // a person (by number or hidden id) or a group: never status, broadcast lists or channels
 export const CHATS = ['@s.whatsapp.net', '@lid', '@g.us'];
 export const UNLINKED = 'unlinked@s.whatsapp.net'; // the owner's chat before they linked: a chat maySend never allows
@@ -129,17 +143,41 @@ export interface Entry {
   at: number;
   files?: Json[];
   mentioned?: boolean;
+  quoted?: string; // a call by a WhatsApp reply: the id of its own message replied to
+  replied?: Replied; // a call by a WhatsApp reply to someone else's message: that message
   upload?: string; // its media type ('image', 'video', 'document')
   edited?: boolean;
-  status?: boolean; // a call's status message
+  call?: CallStatusState; // a call's status message, where it stands (fsm.CALL_STATUS)
+  status?: boolean; // ...as a log from before CALL_STATUS had it (read once into `call` on load)
   word?: string; // ...what it says now
   shown?: number; // ...when it last changed
+  moved?: string; // ...the ts of the status message that took over once this one could no longer be edited
+}
+
+// The message a call replies to, as GOWA's webhook carried it: its id, its sender's JID and its words (or caption).
+export interface Replied {
+  id: string;
+  from: string;
+  text: string;
 }
 
 interface Due {
   chat: string;
   thread: string;
-  done: boolean;
+  state: StatusDueState;
+}
+
+const END_WORD = { done: DONE, in_t3: IN_T3 } as const;
+
+// A call's status message, ended or not (one edited into the answer or moved on is a plain message now).
+function isStatus(e: Entry): boolean {
+  return e.call === 'working' || e.call === 'done' || e.call === 'in_t3';
+}
+
+// A log entry from before CALL_STATUS: its status flag and last word read as the state they meant.
+function callOf(e: Entry): CallStatusState | undefined {
+  if (e.status) return e.word === DONE ? 'done' : e.word === IN_T3 ? 'in_t3' : 'working';
+  return e.moved ? 'moved' : undefined;
 }
 
 type Results = Json;
@@ -252,6 +290,7 @@ export class WhatsappTransport implements Transport {
   private keyCache: Record<string, string> | null = null;
   private watchers: OnChange[] = [];
   private paced = new Map<string, number>();
+  private saved = new Map<string, string>(); // '<folder>/<message id>/<kind>' -> where fetch() saved that media
   private minute: number[] = [];
   private flushed = 0;
   private failedWhy = '';
@@ -299,6 +338,7 @@ export class WhatsappTransport implements Transport {
     this.dirty = new Set();
     this.gone = new Set();
     this.paced = new Map();
+    this.saved = new Map();
     this.minute = [];
     this.flushed = 0;
     this.failedWhy = '';
@@ -421,6 +461,12 @@ export class WhatsappTransport implements Transport {
       if (!k.startsWith('wa:log:')) continue;
       const chat = k.slice(7);
       const list = (Array.isArray(entries) ? entries : []) as Entry[];
+      for (const e of list) {
+        if (e.status === undefined) continue;
+        const call = callOf(e);
+        delete e.status;
+        if (call) e.call = call;
+      }
       this.logs.set(chat, list);
       this.index.set(chat, new Map(list.map((e) => [e.id, e.ts])));
     }
@@ -829,18 +875,30 @@ export class WhatsappTransport implements Transport {
   // Descriptors of a call's media, for fetch(): GOWA downloads one only when asked.
   private filesOf(p: Json, chat: string, wid: string): Json[] {
     const out: Json[] = [];
-    for (const [kind, ext] of [
-      ['image', '.jpg'],
-      ['video', '.mp4'],
-      ['document', ''],
-      ['audio', '.ogg'],
-    ] as const) {
+    for (const [kind, [ext]] of Object.entries(MEDIA)) {
       if (!p[kind]) continue;
       const m = rec(p[kind]);
       const fname = str(m['filename']) || `${kind}_${wid.slice(0, 12)}${ext}`;
-      out.push({ wa_id: wid, chat, name: fname, mime: str(m['mimetype']) });
+      out.push({ wa_id: wid, chat, name: fname, kind, mime: str(m['mimetype']) });
     }
     return out;
+  }
+
+  // The descriptor of a stored message's media (GOWA's store: media_type, filename, file_length), for fetch().
+  private storedFiles(m: Json, chat: string): Json[] {
+    const kind = str(m['media_type']);
+    const known = MEDIA[kind];
+    if (!known) return [];
+    const wid = str(m['id']);
+    const name = str(m['filename']) || `${kind}_${wid.slice(0, 12)}${known[0]}`;
+    return [{ wa_id: wid, chat, name, kind, size: Number(m['file_length'] || 0) }];
+  }
+
+  // The message a call replies to, when it is not one of its own (quotesIt): as the webhook carried it.
+  private repliedOf(p: Json, chat: string): Replied | null {
+    const id = str(p['replied_to_id']);
+    if (!id || this.quotesIt(chat, id)) return null;
+    return { id, from: str(p['replied_to_sender']), text: str(p['quoted_body']).slice(0, LOG_TEXT) };
   }
 
   private captionOf(p: Json): string {
@@ -875,7 +933,18 @@ export class WhatsappTransport implements Transport {
     }
     if (!(trigger || this.quotesIt(chat, quoted))) return null; // the self chat too: the owner's notes are no call
     if (p['from_name']) this.meta.names[this.meta.owner] = str(p['from_name']);
-    const msg = this.record(chat, wid, quoted, raw, this.filesOf(p, chat, wid), own, true, '', at);
+    const msg = this.record(
+      chat,
+      wid,
+      quoted,
+      raw,
+      this.filesOf(p, chat, wid),
+      own,
+      true,
+      '',
+      at,
+      this.repliedOf(p, chat),
+    );
     return () => this.deliver(msg);
   }
 
@@ -912,7 +981,18 @@ export class WhatsappTransport implements Transport {
     const last = Number(this.meta.guests[chat]?.at ?? 0);
     this.meta.guests[chat] = { who, at: Math.max(last, at ?? now()) };
     this.dirty.add('meta');
-    const msg = this.record(chat, wid, quoted, raw, this.filesOf(p, chat, wid), false, true, who, at);
+    const msg = this.record(
+      chat,
+      wid,
+      quoted,
+      raw,
+      this.filesOf(p, chat, wid),
+      false,
+      true,
+      who,
+      at,
+      this.repliedOf(p, chat),
+    );
     return () => this.deliver(msg);
   }
 
@@ -994,6 +1074,7 @@ export class WhatsappTransport implements Transport {
     mentioned: boolean,
     user = '',
     at: number | null = null,
+    replied: Replied | null = null,
   ): Message {
     const root = quoted ? this.tsOf(chat, quoted) : undefined;
     const rootEntry = root ? this.entry(chat, root) : undefined;
@@ -1016,6 +1097,8 @@ export class WhatsappTransport implements Transport {
       at: at ?? now(),
       files,
       mentioned,
+      ...(this.quotesIt(chat, quoted) ? { quoted } : {}),
+      ...(replied ? { replied } : {}),
     });
     this.flush(true);
     this.changed(chat, thread ?? ts);
@@ -1341,12 +1424,17 @@ export class WhatsappTransport implements Transport {
     return ts;
   }
 
+  // What a message in `thread` quotes: the latest call there, the one it answers (a follow-up by a reply is a call of
+  // its own), else the thread's root.
   private reply(chat: string, thread: string | null): Json {
-    const wid = this.waId(chat, thread);
+    const call = thread
+      ? (this.logs.get(chat) ?? []).filter((e) => !e.me && (e.ts === thread || e.thread === thread)).at(-1)
+      : undefined;
+    const wid = call ? String(call.id) : this.waId(chat, thread);
     return wid ? { reply_message_id: wid } : {};
   }
 
-  // Send rendered text, signed, as at most fmt.MESSAGES messages quoting the thread's root; longer: its start, then the
+  // Send rendered text, signed, as at most fmt.MESSAGES messages quoting the thread's call; longer: its start, then the
   // whole of it as a file. -> the first message's ts.
   private async postBody(chat: string, thread: string | null, body: string): Promise<string | null> {
     const text = fmt.signature(NAME) + body;
@@ -1403,7 +1491,7 @@ export class WhatsappTransport implements Transport {
     let ts = [...this.due].find(([, d]) => d.chat === channel && d.thread === thread)?.[0] ?? '';
     if (!ts) {
       ts = this.mint();
-      this.due.set(ts, { chat: channel, thread, done: false });
+      this.due.set(ts, { chat: channel, thread, state: STATUS_DUE.first('due') });
       while (this.due.size > LOG_CHATS) this.due.delete(this.due.keys().next().value ?? '');
       this.schedule(STATUS_DELAY, (arg) => this.statusDue(arg), ts);
     }
@@ -1413,12 +1501,15 @@ export class WhatsappTransport implements Transport {
   // A call outside the self chat gets 👀 and one status message, edited as the work goes on, in these words only: how
   // long, never what (no step, no file, nothing of the owner's side such as approvals or pauses), so it shows nothing
   // of the owner talking to the companion privately. It says DONE when the answer comes or the turn ends with nothing
-  // for the owner. The owner's own call shows it only when the answer is slow: a quick one gets 👀 and the answer alone.
+  // for the owner, IN_T3 when the owner took their own call over in T3 (a person's says DONE: nothing of the owner's
+  // side shows). The owner's own call shows it only when the answer is slow: a quick one gets 👀 and the answer alone.
 
   // STATUS_DELAY after the owner's call: its status message, unless the answer came or the turn ended.
   async statusDue(ts: string): Promise<void> {
     const d = this.due.get(ts);
-    if (d && !d.done) await this.statusMessage(d.chat, d.thread);
+    if (d?.state !== 'due') return;
+    d.state = STATUS_DUE.to(d.state, 'sent');
+    await this.statusMessage(d.chat, d.thread);
   }
 
   // The call `ts` outside the self chat: the owner's (by the trigger or a quote), or the person's with access in their
@@ -1437,47 +1528,61 @@ export class WhatsappTransport implements Transport {
 
   // The status message of the call `thread` in this chat, if it has one.
   private statusOf(chat: string, thread: string | null): Entry | undefined {
-    return this.logs.get(chat)?.find((e) => e.status && e.thread === thread);
+    return this.logs.get(chat)?.find((e) => isStatus(e) && e.thread === thread);
   }
 
   // The ts of the call's status message, sent now if it has none yet (one per call).
-  private async statusMessage(chat: string, thread: string): Promise<string | null> {
+  private async statusMessage(chat: string, thread: string, word = this.statusWord(now())): Promise<string | null> {
     const had = this.statusOf(chat, thread);
     if (had) return had.ts;
-    const word = this.statusWord(now());
     const ts = await this.postBody(chat, thread, word);
     const e = ts ? this.entry(chat, ts) : undefined;
     if (e) {
-      Object.assign(e, { status: true, word, shown: now() });
+      Object.assign(e, { call: CALL_STATUS.first('working'), word, shown: now() });
       this.dirty.add(chat);
     }
     return ts;
   }
 
-  // Edit a status message to `word`: at most every STATUS_GAP s (DONE at once), and never once WhatsApp no longer
-  // allows the edit or it said DONE.
-  private async setStatus(chat: string, e: Entry, word: string): Promise<void> {
+  // Edit a working status message to `word`: at most every STATUS_GAP s, unless atOnce.
+  private async setStatus(chat: string, e: Entry, word: string, atOnce = false): Promise<void> {
+    if (e.call !== 'working' || e.word === word || (!atOnce && now() - Number(e.shown) < STATUS_GAP)) return;
+    await this.editStatus(chat, e, word);
+  }
+
+  // A working status message's last word, at once; it is never edited again.
+  private async endStatus(chat: string, e: Entry, end: 'done' | 'in_t3'): Promise<void> {
+    if (e.call !== 'working') return;
+    if (await this.editStatus(chat, e, END_WORD[end])) e.call = CALL_STATUS.to(e.call, end);
+  }
+
+  // The status message says `word` (in WhatsApp too while it still allows the edit); false when WhatsApp refused it.
+  private async editStatus(chat: string, e: Entry, word: string): Promise<boolean> {
     const t = now();
-    if (e.word === word || e.word === DONE || (word !== DONE && t - Number(e.shown) < STATUS_GAP)) return;
     if (t - Number(e.at) < STATUS_EDITABLE) {
       const message = fmt.signature(NAME) + word;
-      if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return;
+      if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return false;
       e.text = message;
     }
     Object.assign(e, { word, shown: t });
     this.dirty.add(chat);
+    return true;
   }
 
-  // An answer to a call is on its way: a status message still due is never sent.
+  // An answer to a call is on its way, or its turn ended: a status message still due is never sent.
+  private statusOff(d: Due | undefined): void {
+    if (d && STATUS_DUE.can(d.state, 'off')) d.state = STATUS_DUE.to(d.state, 'off');
+  }
+
   private noStatusDue(chat: string, thread: string | null): void {
-    for (const d of this.due.values()) if (d.chat === chat && d.thread === thread) d.done = true;
+    for (const d of this.due.values()) if (d.chat === chat && d.thread === thread) this.statusOff(d);
   }
 
   // The answer to a call went out: its status message says DONE.
   private async statusDone(chat: string, thread: string | null): Promise<void> {
     if (!thread || this.selfChats().has(chat)) return;
     const e = this.statusOf(chat, thread);
-    if (e) await this.setStatus(chat, e, DONE);
+    if (e) await this.endStatus(chat, e, 'done');
   }
 
   // The call's status message edited into the answer, when the answer fits one message and WhatsApp still allows the
@@ -1485,29 +1590,62 @@ export class WhatsappTransport implements Transport {
   private async intoStatus(chat: string, thread: string | null, body: string): Promise<string | null> {
     const e = thread && !this.selfChats().has(chat) ? this.statusOf(chat, thread) : undefined;
     const message = fmt.signature(NAME) + body;
-    if (!e || e.word === DONE || message.length > fmt.LIMIT || now() - Number(e.at) >= STATUS_EDITABLE) return null;
+    if (e?.call !== 'working' || message.length > fmt.LIMIT || now() - Number(e.at) >= STATUS_EDITABLE) return null;
     if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return null;
-    Object.assign(e, { text: message.slice(0, LOG_TEXT), status: false });
+    Object.assign(e, { text: message.slice(0, LOG_TEXT), call: CALL_STATUS.to(e.call, 'answer') });
     this.dirty.add(chat);
     this.changed(chat, thread ?? e.ts);
     return e.ts;
   }
 
-  // The status message a thinking line's ts stands for (one still due has none yet).
+  // The status message a thinking line's ts stands for (one still due has none yet), following it to the one that
+  // took over when it could no longer be edited.
   private statusAt(channel: string, ts: string): Entry | undefined {
     const d = this.due.get(ts);
-    const e = d ? this.statusOf(channel, d.thread) : this.entry(channel, ts);
-    return e?.status ? e : undefined;
+    let e = d ? this.statusOf(channel, d.thread) : this.entry(channel, ts);
+    for (let hops = 0; e?.moved && hops < 10; hops++) e = this.entry(channel, e.moved);
+    return e && isStatus(e) ? e : undefined;
   }
 
-  // A turn's thinking line closes: in the self chat as it says; a call's status message says DONE (one still due is
-  // never sent), unless the turn waits for the owner (it then keeps saying how long, as if still working).
-  async endLine(channel: string, ts: string, text: string, note: string, waiting: boolean): Promise<void> {
+  // A call's status message saying what is happening in words that hold nothing private (a turn waiting out the
+  // usage limit): edited at once while WhatsApp allows it, else sent anew, the new one standing for the call.
+  private async statusSays(channel: string, ts: string, word: string): Promise<void> {
+    const d = this.due.get(ts);
+    const e = this.statusAt(channel, ts);
+    if (!e) {
+      if (d) await this.statusMessage(channel, d.thread, word);
+      return;
+    }
+    if (e.call !== 'working' || e.word === word) return;
+    if (now() - Number(e.at) < STATUS_EDITABLE) {
+      await this.setStatus(channel, e, word, true);
+      return;
+    }
+    const sent = await this.postBody(channel, e.thread || null, word);
+    const fresh = sent ? this.entry(channel, sent) : undefined;
+    if (!fresh) return;
+    Object.assign(fresh, { call: CALL_STATUS.first('working'), word, shown: now() });
+    Object.assign(e, { call: CALL_STATUS.to(e.call, 'moved'), moved: fresh.ts });
+    this.dirty.add(channel);
+  }
+
+  // A turn's thinking line closes: in the self chat as it says; a call's status message says DONE, or IN_T3 for the
+  // owner's own call taken over in T3 (one still due is never sent), unless the turn waits for the owner (it then
+  // keeps saying how long, as if still working).
+  async endLine(
+    channel: string,
+    ts: string,
+    text: string,
+    note: string,
+    waiting: boolean,
+    inT3: boolean,
+  ): Promise<void> {
     const e = this.statusAt(channel, ts);
     const d = this.due.get(ts);
-    if (d && !waiting) d.done = true;
+    if (!waiting) this.statusOff(d);
     if (e) {
-      if (!waiting) await this.setStatus(channel, e, DONE);
+      const owners = this.callEntry(channel, e.thread)?.user === this.meta.owner;
+      if (!waiting) await this.endStatus(channel, e, inT3 && owners ? 'in_t3' : 'done');
     } else if (!d) await this.update(channel, ts, text, { note });
   }
 
@@ -1529,7 +1667,8 @@ export class WhatsappTransport implements Transport {
     opts: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'> = {},
   ): Promise<boolean> {
     const status = this.statusAt(channel, ts);
-    if (status) await this.setStatus(channel, status, this.statusWord(Number(status.at)));
+    if (opts.aloud && (status || this.due.has(ts))) await this.statusSays(channel, ts, opts.aloud);
+    else if (status) await this.setStatus(channel, status, this.statusWord(Number(status.at)));
     if (status || this.due.has(ts)) return true;
     const e = this.own(channel, ts, 'self chat');
     if (typeof e === 'string') {
@@ -1665,28 +1804,43 @@ export class WhatsappTransport implements Transport {
     return Promise.resolve(newer.length ? newer.reduce((a, b) => (Number(b.ts) > Number(a.ts) ? b : a)).ts : null);
   }
 
-  // [path here, ''] of one file of an owner's call, saved under FILES/<folder>, else ['', why not].
+  // [path here, ''] of one file of a message, saved under FILES/<folder> (once: a message read again keeps its copy),
+  // else ['', why not].
   async fetch(file: Json, folder: string): Promise<[string, string]> {
+    const key = `${folder}/${str(file['wa_id'])}/${str(file['kind'])}`;
+    const had = this.saved.get(key);
+    if (had && existsSync(had)) return [had, ''];
+    const size = Number(file['size'] || 0);
+    if (size > MAX_FILE) return ['', `it is ${Math.ceil(size / 1024 / 1024)} MB, over the 50 MB it downloads`];
     let data: Uint8Array;
+    let served: string;
     try {
       const got = await this.call('GET', '/message/{id}/download', {
         query: { phone: str(file['chat']) },
         ids: { id: str(file['wa_id']) },
       });
-      data = await this.staticFile(`/${str(got['file_path']).replace(/^\/+/, '')}`);
+      served = str(got['file_path']).replace(/^\/+/, '');
+      data = await this.staticFile(`/${served.split('/').map(encodeURIComponent).join('/')}`);
     } catch (error) {
       if (!(error instanceof WhatsAppError)) throw error;
       return ['', `couldn't download it: ${error.message}`];
     }
     const dest = join(FILES, folder);
     mkdirSync(dest, { recursive: true });
-    const fname = (str(file['name']) || str(file['wa_id'])).replace(/[^\p{L}\p{N}_.-]+/gu, '_').slice(0, 80);
+    let fname = (str(file['name']) || str(file['wa_id'])).replace(/[^\p{L}\p{N}_.-]+/gu, '_').slice(0, 80);
+    // a file named before its kind was known (a replied-to message) takes the extension GOWA saved it with
+    if (!extname(fname))
+      fname += extname(served)
+        .replace(/[^\p{L}\p{N}.]+/gu, '')
+        .slice(0, 10);
     const ext = extname(fname);
     const stem = ext ? fname.slice(0, -ext.length) : fname;
     let path = join(dest, fname);
     for (let n = 2; existsSync(path); n++) path = join(dest, `${stem}_${n}${ext}`);
     writeFileSync(path, data);
     chmodSync(path, 0o644);
+    this.saved.set(key, path);
+    if (this.saved.size > IDS_MAX) this.saved.delete(this.saved.keys().next().value ?? '');
     return [path, ''];
   }
 
@@ -1731,48 +1885,74 @@ export class WhatsappTransport implements Transport {
 
   // The messages just before a new call, from GOWA's store, people's names and all: read for this turn only, never
   // kept.
-  private async leadUp(channel: string, call: Entry): Promise<ThreadMessage[]> {
+  private leadUp(channel: string, call: Entry): Promise<ThreadMessage[]> {
     const dm = this.selfChats().has(channel);
     const [span, most] = dm ? [RECENT_DM, DM_LINES] : [RECENT, 12];
-    let got: Results;
+    // the message the call replies to comes once, marked, just before the call (withReplied)
+    const skip = new Set(call.replied ? [call.replied.id] : []);
+    return this.storedBefore(channel, call, call.at - span, most, skip);
+  }
+
+  // The chat's newest `limit` messages in GOWA's store; [] when GOWA doesn't answer (logged with `what`).
+  private async stored(channel: string, limit: number, what: string): Promise<Json[]> {
     try {
-      got = await this.call('GET', '/chat/{chat}/messages', { query: { limit: 30 }, ids: { chat: channel } });
+      return arr(
+        (await this.call('GET', '/chat/{chat}/messages', { query: { limit }, ids: { chat: channel } }))['data'],
+      );
     } catch (error) {
       if (!(error instanceof WhatsAppError)) throw error;
-      log.warn('whatsapp: no lead-up for a call:', error.message);
+      log.warn(`whatsapp: no ${what}:`, error.message);
       return [];
     }
+  }
+
+  // One message of GOWA's store, its media as files for fetch(): read for this turn only, never kept.
+  private fromStore(channel: string, m: Json): ThreadMessage {
+    const mid = str(m['id']);
+    const raw = str(m['content']);
+    const mine = this.sent.includes(mid) || raw.startsWith(fmt.signature(NAME));
+    const user = m['is_from_me'] ? this.meta.owner : this.bare(str(m['sender_jid']));
+    // in the self chat each of the owner's messages is a call of its own, never the start of this one
+    const called = this.seen.includes(mid) || (this.selfChats().has(channel) && Boolean(m['is_from_me']));
+    return {
+      ts: until(m['timestamp']).toFixed(6),
+      user,
+      name: mine ? NAME : str(m['sender_display_name']) || this.name(user),
+      text: mine ? raw : this.ask(raw),
+      raw_text: raw,
+      files: this.storedFiles(m, channel),
+      bot: mine,
+      me: mine,
+      mentioned: called,
+      edited: false,
+      deleted: false,
+      notice: false,
+      native: null,
+    };
+  }
+
+  // The chat's last `most` messages from `from` until the call, from GOWA's store, but for those in `skip` (ids):
+  // read for this turn only, never kept.
+  private async storedBefore(
+    channel: string,
+    call: Entry,
+    from: number,
+    most: number,
+    skip: ReadonlySet<string> = new Set(),
+  ): Promise<ThreadMessage[]> {
     const out: ThreadMessage[] = [];
-    for (const m of arr(got['data'])) {
+    for (const m of await this.stored(channel, 30, 'lead-up for a call')) {
       const at = until(m['timestamp']);
       const mid = str(m['id']);
-      if (mid === call.id || !(call.at - span <= at && at < call.at)) continue;
-      const raw = str(m['content']);
-      const mine = this.sent.includes(mid) || raw.startsWith(fmt.signature(NAME));
-      const user = m['is_from_me'] ? this.meta.owner : this.bare(str(m['sender_jid']));
-      // in the self chat each of the owner's messages is a call of its own, never the start of this one
-      const called = this.seen.includes(mid) || (dm && Boolean(m['is_from_me']));
-      out.push({
-        ts: at.toFixed(6),
-        user,
-        name: mine ? NAME : str(m['sender_display_name']) || this.name(user),
-        text: mine ? raw : this.ask(raw),
-        raw_text: raw,
-        files: [],
-        bot: mine,
-        me: mine,
-        mentioned: called,
-        edited: false,
-        deleted: false,
-        notice: false,
-        native: null,
-      });
+      if (mid === call.id || skip.has(mid) || !(from <= at && at < call.at)) continue;
+      out.push(this.fromStore(channel, m));
     }
     return out.sort((a, b) => Number(a.ts) - Number(b.ts)).slice(-most);
   }
 
-  // The thread from its own log; for a new call, the call and the few messages before it (GOWA's store). since: a ts;
-  // only messages from it on.
+  // The thread from its own log; for a new call, the call and the few messages before it (GOWA's store); for a call
+  // by a reply to its own message, that message too (withQuoted); for one by a reply to someone else's message, that
+  // message (withReplied). since: a ts; only messages from it on (and the message replied to).
   async threadMessages(
     channel: string,
     thread: string,
@@ -1781,13 +1961,57 @@ export class WhatsappTransport implements Transport {
   ): Promise<ThreadMessage[]> {
     const chat = String(channel);
     const root = String(thread || '');
+    const call = this.entry(chat, triggerTs);
     let msgs: ThreadMessage[];
     if (root && root !== triggerTs) msgs = (await this.replies(chat, root)) ?? [];
-    else {
-      const call = this.entry(chat, triggerTs);
-      msgs = call ? [...(await this.leadUp(chat, call)), this.threadMessage(call)] : [];
-    }
-    return since ? msgs.filter((m) => Number(m.ts) >= Number(since)) : msgs;
+    else msgs = call ? [...(await this.leadUp(chat, call)), this.threadMessage(call)] : [];
+    if (call?.quoted && !call.me) msgs = await this.withQuoted(chat, call, msgs);
+    if (call?.replied && !call.me) msgs = await this.withReplied(chat, call, call.replied, msgs);
+    return since ? msgs.filter((m) => m.quoted === true || m.replied === true || Number(m.ts) >= Number(since)) : msgs;
+  }
+
+  // A call by a WhatsApp reply to someone else's message: that message, marked, just before the call, with its media.
+  // From GOWA's store; else as the reply carried it (no time, and its media only if a download finds some).
+  private async withReplied(chat: string, call: Entry, r: Replied, msgs: ThreadMessage[]): Promise<ThreadMessage[]> {
+    const page = await this.stored(chat, REPLIED_LOOKUP, 'message a call replies to');
+    const found = page.find((m) => str(m['id']) === r.id);
+    const user = this.bare(r.from) || r.from;
+    // the name WhatsApp shows for them, from another of their messages there
+    const shown = page.find((m) => this.bare(str(m['sender_jid'])) === user && m['sender_display_name']);
+    const replied: ThreadMessage = found
+      ? this.fromStore(chat, found)
+      : {
+          ts: '0',
+          user,
+          name: str(shown?.['sender_display_name']) || this.name(user),
+          text: this.ask(r.text),
+          raw_text: r.text,
+          files: [{ wa_id: r.id, chat, name: `replied_${r.id.slice(0, 12)}`, kind: '', probe: true }],
+          bot: false,
+          me: false,
+          mentioned: false,
+          edited: false,
+          deleted: false,
+          notice: false,
+          native: null,
+        };
+    const rest = msgs.filter((m) => m.ts !== call.ts);
+    const said = msgs.find((m) => m.ts === call.ts) ?? this.threadMessage(call);
+    return [...rest, { ...replied, replied: true }, said];
+  }
+
+  // A call by a WhatsApp reply to its own message: the thread, then the chat's messages since its last message there
+  // (at most REPLY_CONTEXT, people's names and all, from GOWA's store), then the message replied to, marked, then the
+  // call. What others wrote is context for this turn only, never kept.
+  private async withQuoted(chat: string, call: Entry, msgs: ThreadMessage[]): Promise<ThreadMessage[]> {
+    const log = this.logs.get(chat) ?? [];
+    const quoted = log.find((e) => e.id === call.quoted && e.me);
+    const lastOwn = Math.max(0, ...log.filter((e) => e.me && e.at < call.at).map((e) => Number(e.at)));
+    const thread = new Set(log.filter((e) => msgs.some((m) => m.ts === e.ts)).map((e) => String(e.id)));
+    const around = (await this.storedBefore(chat, call, lastOwn, REPLY_CONTEXT, thread)).filter((m) => !m.me);
+    const rest = msgs.filter((m) => m.ts !== call.ts && m.ts !== quoted?.ts);
+    const said = msgs.find((m) => m.ts === call.ts) ?? this.threadMessage(call);
+    return [...rest, ...around, ...(quoted ? [{ ...this.threadMessage(quoted), quoted: true }] : []), said];
   }
 
   keep(): void {}
@@ -1798,16 +2022,36 @@ export class WhatsappTransport implements Transport {
     return Number(msg.ts); // minted from the time it came or went
   }
 
-  // Messages -> ['[Oct 28 12:30] Name: text' lines, downloaded file paths], skipping its own.
+  // Messages -> ['[Oct 28 12:30] Name: text' lines, downloaded file paths], skipping its own but the one a call replies
+  // to. Each file is either attached or said plainly not to be, with why.
   async transcript(msgs: readonly ThreadMessage[], folder: string | null = null): Promise<[string[], string[]]> {
     const lines: string[] = [];
     const files: string[] = [];
     for (const m of msgs) {
-      if (m.me) continue;
-      lines.push(`[${say(Number(m.ts), 'stamp')}] ${m.name}: ${m.raw_text.trim()}`);
-      const got = folder && m.files.length ? await this.download(m.files, folder) : [];
-      if (got.length) lines.push(`    attached: ${got.map((g) => basename(g)).join(', ')}`);
-      files.push(...got);
+      if (m.me && !m.quoted && !m.replied) continue;
+      const who = m.quoted
+        ? `${m.name} (your own earlier message; the new message is a reply to it)`
+        : m.replied
+          ? `${m.name} (the message the new message replies to)`
+          : m.name;
+      const said = (m.quoted || m.me ? m.raw_text.replace(fmt.signature(NAME), '') : m.raw_text).trim();
+      const at = Number(m.ts) ? say(Number(m.ts), 'stamp') : 'earlier';
+      lines.push(`[${at}] ${who}:${said ? ` ${said}` : ''}`);
+      if (!folder) continue;
+      const got: string[] = [];
+      for (const f of m.files) {
+        const word = MEDIA[str(f['kind'])]?.[1] ?? 'attachment';
+        const [path, why] = await this.fetch(f, folder);
+        if (path) {
+          files.push(`${AGENT_FILES}/${folder}/${basename(path)}`);
+          got.push(`${basename(path)} (${word})`);
+        } else if (!(f['probe'] && why.includes(NO_MEDIA))) {
+          const whose = m.replied ? 'replied-to ' : '';
+          const reason = why.replace(/^couldn't download it: /, '');
+          lines.push(`    not attached: the ${whose}${word} could not be downloaded: ${reason}`);
+        }
+      }
+      if (got.length) lines.push(`    attached: ${got.join(', ')}`);
     }
     return [lines, files];
   }

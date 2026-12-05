@@ -11,6 +11,7 @@ import * as gate from '../src/gate.ts';
 import { settled } from '../src/later.ts';
 import * as ledger from '../src/ledger.ts';
 import * as publish from '../src/publish.ts';
+import * as t3 from '../src/t3.ts';
 import { keyOf } from '../src/state.ts';
 import type { Json } from '../src/shapes.ts';
 import { agentSends, errand, receipts, toSalah } from './helpers-decisions.ts';
@@ -158,6 +159,20 @@ test('a card that keeps its buttons is not silent', async () => {
   expect(
     bot.messages.some((m) => JSON.stringify(m).includes("Couldn't update the card") && m.channel === 'D_OWNER'),
   ).toBe(true);
+});
+
+test('Stop says stopped only once T3 shows the chat settled, never on T3 taking the stop alone', async () => {
+  const said = () => bot.messages.map((m) => JSON.stringify(m)).join('\n');
+  const { task } = await errand();
+  spyOn(t3, 'stop').mockResolvedValue({ ok: true });
+  const settles = spyOn(t3, 'settles').mockResolvedValue(false);
+  await errands.stop(task, 'k');
+  expect(said()).toContain('T3 took the stop, but still shows it running');
+  expect(said()).not.toContain('Nothing more will be done');
+  settles.mockResolvedValue(true);
+  await errands.stop(task, 'k');
+  expect(said()).toContain('Stopped. Nothing more will be done or sent.');
+  expect(settles).toHaveBeenCalledWith(task.thread);
 });
 
 test('the beat publishes what waits on the owner for the hub', async () => {

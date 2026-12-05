@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { READ_TOOLS, TOOLS } from '@agentlab/docket';
 import { add } from '@agentlab/queue';
 import { settings } from './codemode.ts';
+import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import { grants, type RunsDb } from './db/index.ts';
 import { oldGrants } from './db/old-docket.ts';
@@ -159,4 +160,41 @@ export async function migrate(ctx: Ctx, agentQueue: Queue, db: RunsDb): Promise<
     done(ctx, 'grants');
     if (carried) ctx.log.info(`migrate: ${carried} companion chats keep their companion`);
   }
+  for (const name of botRecords(ctx, did))
+    ctx.log.info(`migrate: companion bot ${name} has its record, @${name} on Docket`);
+}
+
+// The display names of the agent's companion bots, from the host's list (the bot's name when it gives none).
+function botNames(ctx: Ctx): Record<string, string> {
+  const read = readJsonLoose(ctx.paths.liveCompanions);
+  const live: unknown = isRecord(read) ? read['companions'] : read;
+  const out: Record<string, string> = {};
+  for (const x of Array.isArray(live) ? (live as unknown[]) : []) {
+    if (isRecord(x) && typeof x['name'] === 'string' && typeof x['display_name'] === 'string') {
+      out[x['name']] = x['display_name'];
+    }
+  }
+  return out;
+}
+
+// Each companion bot from before records (one `companion edit` never gave a record) gets one, once: it can then be
+// mentioned on Docket, with the read tools. A record deleted after that stays deleted. The bots given a record.
+export function botRecords(ctx: Ctx, did: Record<string, string>): string[] {
+  const names = botNames(ctx);
+  const made: string[] = [];
+  for (const name of Object.keys(companions.liveApps(ctx))) {
+    const step = `bot-record:${name}`;
+    if (did[step]) continue;
+    if (!companions.ofContainer(ctx, name) && !companions.find(ctx, name)) {
+      try {
+        const display = names[name] || name.charAt(0).toUpperCase() + name.slice(1);
+        companions.save(ctx, { name: display, handle: name, container: name, tools: [...READ_TOOLS] });
+        made.push(name);
+      } catch (error) {
+        ctx.log.warn(`migrate: companion bot ${name} gets no record: ${String(error)}`);
+      }
+    }
+    done(ctx, step);
+  }
+  return made;
 }

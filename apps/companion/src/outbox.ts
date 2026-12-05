@@ -17,7 +17,7 @@
 //   {"type": "credential", "for", "service", "url", "username", "password", "note"}
 //   {"type": "poll_change", "poll": "<id>", ...the fields that change}
 //   {"type": "review", "prs": ["<pull request or stack links>"]}  hands them to the review queue (reviews.fromTask)
-//   {"type": "escalate", "why": "..."}                      a chat on the fast model hands on (tasks.escalate)
+//   {"type": "escalate", "why": "..."}                      a chat on Sonnet hands on (tasks.escalate)
 // review.json is a PR review's own hand-over (reviews.ts).
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { writeFileAtomic } from '@agentlab/files';
@@ -39,7 +39,7 @@ import * as polls from './polls.ts';
 import * as posts from './posts.ts';
 import * as reviews from './reviews.ts';
 import type { Item, ItemData, Json, Task } from './shapes.ts';
-import { keyOf, reviewOf, state } from './state.ts';
+import { keyOf, reviewOf, state, taskChat, taskName } from './state.ts';
 import * as tasks from './tasks.ts';
 import { str } from './text.ts';
 
@@ -201,8 +201,25 @@ export const deliverJob = defineJob({
   queue: jobs.QUEUES.outbox,
   name: 'deliver',
   schema: DeliverData,
-  title: (d) => `Item ${d.item} of ${d.task}`,
+  title: (d) => {
+    const task = state.tasks[d.task];
+    const it = task ? ledger.get(task, d.item) : undefined;
+    return `${DELIVER_WORDS[it?.kind ?? 'message']} from ${taskName(d.task)}`;
+  },
+  link: (d) => taskChat(d.task),
 });
+
+// What delivering each kind of the agent's item does, in words.
+const DELIVER_WORDS: Record<Item['kind'], string> = {
+  in: 'Take in a message',
+  final: 'Post the final answer',
+  message: 'Send a message',
+  edit: 'Edit a sent message',
+  approval: 'Ask for your approval',
+  credential: 'Ask for a credential',
+  poll_change: 'Change a poll',
+  review: 'Start a PR review',
+};
 
 // The deliver job of a ledger item: queueing it again is a no-op (a job id holds no ':').
 export function deliverId(taskKey: string, item: string): string {

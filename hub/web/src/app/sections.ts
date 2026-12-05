@@ -3,8 +3,12 @@ import { capitalize } from '../lib/format';
 import { isHostAgent } from '../theme/hues';
 import { HOST_AGENT, type Menu } from './menu';
 
-/** The phone's five jobs, each a section with a first page: the tab bar along the foot switches between them, and so does the large title's menu. */
+/** The phone's five jobs, each a section with a first page. The tab bar along the foot holds the first four, as iOS
+ * holds four tabs beside its search; System, the machine's settings, opens from the bar's ••• menu. */
 export type SectionKey = 'needs' | 'docket' | 'agents' | 'companions' | 'system';
+
+/** The sections the tab bar holds. */
+export const TABS: SectionKey[] = ['needs', 'docket', 'agents', 'companions'];
 
 export const SECTION_ROOT: Record<SectionKey, string> = {
   needs: '/',
@@ -26,8 +30,11 @@ const ICON: Record<SectionKey, string> = {
   docket: 'board',
   agents: 'agents',
   companions: 'bot',
-  system: 'sliders',
+  system: 'disk',
 };
+
+/** System, as the ••• menu offers it on a phone. */
+export const SYSTEM = { label: LABEL.system, icon: ICON.system, to: SECTION_ROOT.system };
 
 // a companion's pushed pages (/agents/<agent>/<companion>/<kind>/…) and the list each sits in
 const COMPANION_PAGE_PARENT: Record<string, { hash: string; label: string }> = {
@@ -67,20 +74,18 @@ export function parentOf(pathname: string): { to: string; label: string } | null
   return { to: SECTION_ROOT[section], label: LABEL[section] };
 }
 
-/** The sections with what waits in each: needs you counts the hub's one number, agents the ones not there, companions
- * their asks. */
+/** The tab bar's sections with what waits in each: needs you counts the hub's one number, agents the ones not there,
+ * companions their asks. */
 export function sections(menu: Menu): Section[] {
   const companions = menu.agents.filter((i) => 'companionOf' in i.mark).reduce((n, i) => n + (i.count ?? 0), 0);
   // agents: those offline or not answering (one starting is on its way)
   const down = [...menu.host, ...menu.agents].filter((i) => i.state === 'offline' || i.state === 'not answering').length;
-  const count: Record<SectionKey, number | undefined> = {
+  const count: Partial<Record<SectionKey, number>> = {
     needs: menu.main[0]?.count,
-    docket: undefined,
     agents: down || undefined,
     companions,
-    system: undefined,
   };
-  return (Object.keys(SECTION_ROOT) as SectionKey[]).map((key) => ({
+  return TABS.map((key) => ({
     value: key,
     label: LABEL[key],
     icon: ICON[key],

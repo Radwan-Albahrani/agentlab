@@ -404,6 +404,8 @@ describe('DiskSizes: starting a conversion', () => {
     expect(launch.slice(0, 3)).toEqual(['systemd-run', '--unit', 'agentlab-convert-sara']);
     expect(launch).toContain('IOSchedulingClass=idle');
     expect(launch).toContain('MemoryHigh=2G'); // its cache capped: no writeback bursts that stall the agents
+    expect(launch).toContain('MemoryMax=3G');
+    expect(launch).toContain('Slice=agentlab.slice');
     expect(launch.slice(-5)).toEqual(['--config', '/etc/agentlab/cluster.toml', 'storage', 'convert', 'sara']);
   });
 

@@ -23,6 +23,9 @@ agentctl storage | disk | update [--resume] | status
 agentctl host-agent pair [--label L]    a one-time T3 pairing link for the host agent ([host_agent]; the hub has a button)
 agentctl host-agent setup [--dry-run] [--root DIR]   the host agent's part of apply alone; --dry-run diffs every file,
                                         --root writes a fresh setup under DIR and starts nothing
+agentctl wsl setup [--dry-run]          on WSL: the Windows boot task and freeze watchdog alone (apply's part; [wsl]);
+                                        --dry-run diffs the scripts and lists the hand-made tasks it retires
+agentctl wsl remove [--dry-run]         on WSL: unregister those tasks and delete their scripts
 agentctl config [edit]                  the resolved config; `edit` opens $EDITOR (sudoedit) and validates
 ```
 

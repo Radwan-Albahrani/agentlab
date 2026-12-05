@@ -20,3 +20,28 @@ export function writeThreads(path: string, threads: FixtureThread[]): void {
     db.close();
   }
 }
+
+export interface FixtureRun {
+  id: string;
+  thread: string;
+  status: string;
+  requested: string;
+  completed: string | null;
+}
+
+// T3's runs table with the runs a test describes (again: their statuses changed), and worker chats of a lead chat.
+export function writeRuns(path: string, runs: FixtureRun[], workers: [string, string][] = []): void {
+  const db = new Database(path, { create: true });
+  try {
+    db.run(`create table if not exists orchestration_v2_projection_runs (run_id text primary key, thread_id text not null,
+      status text, requested_at text, completed_at text)`);
+    const add = db.prepare('insert or replace into orchestration_v2_projection_runs values (?, ?, ?, ?, ?)');
+    for (const r of runs) add.run(r.id, r.thread, r.status, r.requested, r.completed);
+    const worker = db.prepare(
+      "insert into orchestration_v2_projection_threads values (?, 'p', ?, null, null, null, ?)",
+    );
+    for (const [id, lead] of workers) worker.run(id, id, JSON.stringify({ lineage: { parentThreadId: lead } }));
+  } finally {
+    db.close();
+  }
+}

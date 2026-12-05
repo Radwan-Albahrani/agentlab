@@ -2,15 +2,21 @@
 // people (admin, who owns agent admin; sara, who owns sara and lab), sign-in off and admin the one at the host port,
 // seeded with team and private boards, issues with every property, runs and a failed call. Its agents are not there:
 // what it would send them stays in its queue. POST /test/reset puts the seed back ({ empty: true }: no boards).
+// Linear is a fake (lin_api_test… keys), POST /test/import moves an import's job along, and POST /test/report a run
+// as its agent would.
 // Usage: DOCKET_PORT=<port> bun apps/docket/test/instance.ts
+import type { JobView } from '@agentlab/contracts/jobs';
 import { logger } from '@agentlab/log';
+import { AuthenticationLinearError, NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
 import { buildApp } from '../src/app.ts';
 import { setCompanions } from '../src/companions.ts';
-import type { Ctx } from '../src/ctx.ts';
+import type { Ctx, JobInfo } from '../src/ctx.ts';
 import { openDb } from '../src/db/index.ts';
 import { issues } from '../src/db/schema.ts';
-import { sdkLinear } from '../src/linear/api.ts';
+import { findIssue } from '../src/issues.ts';
+import type { LinearApi, LinearTeam } from '../src/linear/api.ts';
+import { runImport } from '../src/linear/sync.ts';
 import { report } from '../src/runs.ts';
 import { clusterOf, RecordedJobs } from './memory.ts';
 
@@ -18,14 +24,111 @@ const ADMIN = 'admin@example.com';
 const SARA = 'sara@example.com';
 const DAY = 86_400_000;
 
-// a retried call goes back to the queue, as BullMQ moves it
+// a retried call goes back to the queue, as BullMQ moves it; an import waits, and POST /test/import moves it
 class Jobs extends RecordedJobs {
+  importView: JobView | null = null;
+
   override async retry(id: string): Promise<boolean> {
     const known = await super.retry(id);
     if (known) await this.dismiss(id);
     return known;
   }
+  override async linearImport(board: string, person: string): Promise<string> {
+    const id = await super.linearImport(board, person);
+    this.importView = {
+      queue: 'docket',
+      id,
+      name: 'linear-import',
+      title: 'Import a board from Linear',
+      state: 'waiting',
+      attempt: 0,
+      attempts: 3,
+      nextTryAt: null,
+      failedReason: null,
+      progress: null,
+      createdAt: Date.now(),
+      finishedAt: null,
+    };
+    return id;
+  }
+  override async find(id: string): Promise<JobInfo | undefined> {
+    const view = this.importView;
+    if (view?.id !== id) return super.find(id);
+    return { view, issue: '', agent: '', person: this.imports.at(-1)?.person ?? '', data: undefined };
+  }
 }
+
+// Linear for the import's sheet: lin_api_test… sees two teams, lin_api_down finds Linear down, lin_api_none sees no
+// team, any other key is refused.
+const STATES = [
+  { id: 's-backlog', name: 'Backlog', type: 'backlog', color: '#bec2c8', position: 0 },
+  { id: 's-todo', name: 'Todo', type: 'unstarted', color: '#e2e2e2', position: 1 },
+  { id: 's-doing', name: 'In Progress', type: 'started', color: '#f2c94c', position: 2 },
+  { id: 's-review', name: 'In Review', type: 'started', color: '#0f783c', position: 3 },
+  { id: 's-done', name: 'Done', type: 'completed', color: '#5e6ad2', position: 4 },
+  { id: 's-canceled', name: 'Canceled', type: 'canceled', color: '#95a2b3', position: 5 },
+];
+const LINEAR_ISSUES = [
+  ['Checkout fails on Safari 17', 's-doing', 'started', 2],
+  ['Export invoices as CSV', 's-todo', 'unstarted', 3],
+  ['Dark mode for emails', 's-backlog', 'backlog', 4],
+  ['Rate-limit the login form', 's-review', 'started', 1],
+  ['Ship the pricing page', 's-done', 'completed', 2],
+] as const;
+const linearIssues = () =>
+  LINEAR_ISSUES.map(([title, stateId, stateType, priority], n) => ({
+    id: `lin-${n}`,
+    identifier: `PROD-${n + 1}`,
+    url: `https://linear.app/example/issue/PROD-${n + 1}`,
+    title,
+    description: '',
+    priority,
+    estimate: null,
+    dueDate: null,
+    updatedAt: new Date(Date.now() - n * DAY).toISOString(),
+    archived: false,
+    stateId,
+    stateType,
+    stateName: STATES.find((s) => s.id === stateId)?.name ?? '',
+    labels: [],
+    comments: [],
+    assignee: null,
+    parent: null,
+    cycle: null,
+    project: null,
+    milestone: null,
+    attachments: [],
+    relations: [],
+    subscribers: [],
+    history: [],
+  }));
+const fakeLinear = (teams: LinearTeam[]): LinearApi => ({
+  teams: () => Promise.resolve(teams),
+  viewer: () => Promise.resolve({ id: 'u-admin', name: 'Admin', email: ADMIN, avatar: '' }),
+  users: () => Promise.resolve([]),
+  states: () => Promise.resolve({ states: STATES, labels: [] }),
+  issuesSince: () => Promise.resolve(linearIssues()),
+  issuesByIds: (ids) => Promise.resolve(linearIssues().filter((i) => ids.includes(i.id))),
+  createIssue: () => Promise.reject(new Error('read-only')),
+  updateIssue: () => Promise.reject(new Error('read-only')),
+  createComment: () => Promise.reject(new Error('read-only')),
+  updateComment: () => Promise.resolve(),
+  deleteComment: () => Promise.resolve(),
+  createRelation: () => Promise.reject(new Error('read-only')),
+  deleteRelation: () => Promise.resolve(),
+  createLink: () => Promise.reject(new Error('read-only')),
+  deleteLink: () => Promise.resolve(),
+});
+const linearOf = (key: string): LinearApi => {
+  if (key === 'lin_api_down') throw new NetworkLinearError({ message: 'fetch failed' }, []);
+  if (key === 'lin_api_none') return fakeLinear([]);
+  if (!key.startsWith('lin_api_test')) throw new AuthenticationLinearError({ message: 'Authentication required' }, []);
+  return fakeLinear([
+    { id: 't-prod', key: 'PROD', name: 'Product', issues: 340 },
+    { id: 't-web', key: 'WEB', name: 'Website', issues: 58 },
+  ]);
+};
+const linear = { secrets: '/tmp/docket-secrets', api: linearOf };
 
 const cluster = clusterOf(
   [
@@ -39,7 +142,7 @@ const cluster = clusterOf(
 const ctx: Ctx = { db: openDb(''), now: Date.now, cluster: () => cluster, jobs: new Jobs(), log: logger('docket') };
 const app = buildApp(ctx, {
   trust: () => ({ key: undefined, publishedOwner: ADMIN, allowNone: true }),
-  linear: { secrets: '/tmp/docket-secrets', api: sdkLinear },
+  linear,
 });
 
 interface Made {
@@ -89,6 +192,11 @@ async function seed(jobs: Jobs): Promise<void> {
     'admin',
     ['search_issues', 'get_issue', 'comment'],
     [{ handle: 'qa', displayName: 'QA', tools: ['search_issues', 'get_issue', 'comment'], bot: '' }],
+    [
+      { folder: 'app', github: 'example/app' },
+      { folder: 'notes', github: '' },
+      { folder: 'website', github: 'example/website' },
+    ],
   );
   setCompanions(ctx, 'sara', ['search_issues', 'get_issue'], []);
 
@@ -164,7 +272,7 @@ async function seed(jobs: Jobs): Promise<void> {
     assignee: agentAdmin,
   });
   await run(limits, [
-    { stage: 'planning', detail: '' },
+    { stage: 'planning', detail: '', picked: 'Picked app: the issue names src/api/limits.ts, which is there' },
     { stage: 'working', detail: 'Adding a token bucket per key' },
     {
       stage: 'pr_open',
@@ -241,6 +349,110 @@ async function reset(empty: boolean): Promise<void> {
 
 app.post('/test/reset', async (req) => {
   await reset((req.body as { empty?: boolean } | undefined)?.empty === true);
+  return { ok: true };
+});
+
+// A board the size of a busy team's, for the hub's speed checks: { count } issues on BIG (default 1,000), { working }
+// of them admin's in progress (default 45), the rest admin's, sara's or no one's across every status.
+const WORDS = [
+  'checkout',
+  'invoices',
+  'search',
+  'webhooks',
+  'sign-in',
+  'settings',
+  'uploads',
+  'billing',
+  'emails',
+  'export',
+];
+const DOINGS = [
+  'Fix',
+  'Speed up',
+  'Redesign',
+  'Test',
+  'Document',
+  'Retry',
+  'Cache',
+  'Rate-limit',
+  'Translate',
+  'Audit',
+];
+const ESTIMATES = [1, 2, 3, 5, 8];
+app.post('/test/many', async (req) => {
+  const b = (req.body ?? {}) as { count?: number; working?: number; done?: number };
+  const count = b.count ?? 1000;
+  const working = b.working ?? 45;
+  await act(ADMIN, 'create-board', { key: 'BIG', name: 'Platform', kind: 'team' });
+  await act(ADMIN, 'set-member', { board: 'BIG', email: SARA, role: 'member' });
+  // admin's agent works here too, so To do's rows hand off with a swipe
+  await act(ADMIN, 'set-grant', { board: 'BIG', agent: 'admin', level: 'work' });
+  await act(ADMIN, 'set-labels', {
+    board: 'BIG',
+    labels: [
+      { name: 'api', color: '#4ea7fc' },
+      { name: 'ui', color: '#f2994a' },
+      { name: 'bug', color: '#eb5757' },
+    ],
+  });
+  const status = Object.fromEntries(
+    await Promise.all(
+      ['Backlog', 'Ready', 'Working', 'Review', 'Done'].map(async (s) => [s, await idOf(ADMIN, 'BIG', 'statuses', s)]),
+    ),
+  ) as Record<string, string>;
+  const labels = ['api', 'ui', 'bug'];
+  // done: that many more of admin's, all Done (a long Done group in To do)
+  for (let n = 0; n < count + (b.done ?? 0); n++) {
+    const mine = n < working || n >= count;
+    const at =
+      n >= count
+        ? 'Done'
+        : mine
+          ? n % 4 === 0
+            ? 'Review'
+            : 'Working'
+          : (['Backlog', 'Ready', 'Working', 'Backlog', 'Done'][n % 5] ?? 'Backlog');
+    // the others' work in progress is sara's, so admin's To do holds exactly `working` in progress
+    const who = mine || (at !== 'Working' && n % 3 === 0) ? ADMIN : at === 'Working' || n % 3 === 1 ? SARA : '';
+    const assignee = who ? { kind: 'person', email: who } : null;
+    const id = await issue(ADMIN, {
+      board: 'BIG',
+      title: `${DOINGS[n % DOINGS.length]} the ${WORDS[(n * 7) % WORDS.length]} flow, part ${n + 1}`,
+      body: 'Steps to reproduce, what should happen and what does.\n\n- one\n- two',
+      status: status[at === 'Done' ? 'Ready' : at],
+      priority: n % 5,
+      labels: [labels[n % 3]],
+      estimate: n % 2 ? ESTIMATES[n % ESTIMATES.length] : undefined,
+      due: n % 6 === 0 ? day((n % 20) - 5) : undefined,
+      ...(assignee ? { assignee } : {}),
+    });
+    if (at === 'Done') await act(ADMIN, 'move-issue', { issue: id, status: status['Done'] });
+  }
+  return { ok: true };
+});
+
+// What agent admin reports of an issue's run, as its pipeline would: { issue (its key), stage, halt, detail }.
+app.post('/test/report', async (req) => {
+  const b = req.body as Step & { issue: string };
+  const runId = findIssue(ctx, b.issue)?.run ?? '';
+  await report(ctx, 'admin', { ...b, runId, at: Date.now() });
+  return { ok: true };
+});
+
+// The import as its job would go: { state, done, total, reason }; completed pulls the fake team's issues for real.
+app.post('/test/import', async (req) => {
+  const jobs = ctx.jobs as Jobs;
+  const board = jobs.imports.at(-1)?.board;
+  const b = req.body as { state: JobView['state']; done?: number; total?: number; reason?: string };
+  if (!jobs.importView || !board) return { ok: false };
+  if (b.state === 'completed') await runImport(ctx, linear, board, true, () => Promise.resolve());
+  jobs.importView = {
+    ...jobs.importView,
+    state: b.state,
+    progress: b.total === undefined ? jobs.importView.progress : { done: b.done ?? 0, total: b.total },
+    failedReason: b.reason ?? null,
+    finishedAt: b.state === 'completed' || b.state === 'failed' ? Date.now() : null,
+  };
   return { ok: true };
 });
 

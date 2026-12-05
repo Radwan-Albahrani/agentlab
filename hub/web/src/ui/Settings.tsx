@@ -14,17 +14,33 @@ const styles = stylex.create({
     borderTopStyle: 'solid',
     borderTopColor: colors.line,
   },
+  // a sheet's row: flush with the headings over it
+  flush: { gridTemplateColumns: '1fr', gap: space.md, paddingBlock: space.lg, paddingInline: 0 },
+  end: { gridTemplateColumns: 'minmax(0, 1fr) auto', gap: space.lg, alignItems: 'center' },
   label: { fontWeight: 700 },
+  flushLabel: { fontWeight: 500 },
   help: { marginBlockStart: space.xxs, marginBlockEnd: '0', marginInline: 0, color: colors.muted, fontSize: text.md },
 });
 
 export const Settings = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.list)}>{children}</div>;
 
-export function Setting({ label, help, children }: { label: string; help?: string; children: ReactNode }) {
+/** A setting: its label and help, the control beside them (under them when narrow). `flush`: a sheet's row, flush
+ * with the headings over it, its control at the row's end (a switch, a menu) or below the label (a wide one). */
+export function Setting({
+  label,
+  help,
+  flush,
+  children,
+}: {
+  label: string;
+  help?: string;
+  flush?: 'end' | 'below';
+  children: ReactNode;
+}) {
   return (
-    <div {...stylex.props(styles.setting)}>
+    <div {...stylex.props(styles.setting, !!flush && styles.flush, flush === 'end' && styles.end)}>
       <div>
-        <div {...stylex.props(styles.label)}>{label}</div>
+        <div {...stylex.props(styles.label, !!flush && styles.flushLabel)}>{label}</div>
         {help && <p {...stylex.props(styles.help)}>{help}</p>}
       </div>
       {children}

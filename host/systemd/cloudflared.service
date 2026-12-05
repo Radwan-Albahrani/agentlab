@@ -1,6 +1,8 @@
 # Token comes from a root-only file, never the command line (readable by every local user).
 [Unit]
 Description=cloudflared tunnel for agentlab
+# never give up restarting: it is always on
+StartLimitIntervalSec=0
 After=network-online.target
 Wants=network-online.target
 
@@ -8,6 +10,7 @@ Wants=network-online.target
 ExecStart=/bin/sh -c 'TUNNEL_TOKEN="$(cat @DATA@/secrets/cloudflare-tunnel.token)" exec /usr/bin/cloudflared --no-autoupdate tunnel --protocol @TUNNEL_PROTOCOL@ run'
 Restart=always
 RestartSec=5
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target

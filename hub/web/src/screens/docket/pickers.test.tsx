@@ -91,6 +91,19 @@ describe('the pickers', () => {
     expect(picked).toHaveBeenLastCalledWith(['api', 'docs']);
   });
 
+  it('picks with a number key until something is typed, and names its key', async () => {
+    const picked = vi.fn<(v: unknown) => void>();
+    render(<PriorityPicker value={0} onChange={picked} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Priority: No priority' }));
+    expect(screen.getByRole('combobox', { name: 'Priority' }).getAttribute('placeholder')).toBe('Change priority…');
+    await userEvent.type(screen.getByRole('combobox', { name: 'Priority' }), '2');
+    expect(picked).toHaveBeenCalledWith(2);
+    await userEvent.click(screen.getByRole('button', { name: /Priority:/ }));
+    await userEvent.type(screen.getByRole('combobox', { name: 'Priority' }), 'u1');
+    expect(picked).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('combobox', { name: 'Priority' })).toHaveProperty('value', 'u1');
+  });
+
   it('shows a viewer the value with nothing to open', () => {
     render(<StatusPicker d={d} value="working" onChange={vi.fn<(v: unknown) => void>()} readOnly />);
     expect(screen.queryByRole('button', { name: /Status/ })).toBeNull();

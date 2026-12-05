@@ -19,7 +19,7 @@ import * as projects from './projects.ts';
 import * as prompts from './prompts.ts';
 import * as publish from './publish.ts';
 import * as reviews from './reviews.ts';
-import { key, newTask, state } from './state.ts';
+import { key, newTask, state, taskChat, taskName } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
 import { firstSentence, quote } from './text.ts';
@@ -37,8 +37,40 @@ export const askJob = defineJob({
   queue: jobs.QUEUES.asks,
   name: 'ask',
   schema: AskData,
-  title: (d) => (d.ask.type === 'task' ? `From the hub: ${firstSentence(d.ask.text, 60)}` : `Hub ask: ${d.ask.type}`),
+  title: (d) => askTitle(d.ask),
+  link: (d) =>
+    d.ask.type === 'review'
+      ? { label: `${d.ask.repo}#${d.ask.number}`, href: `https://github.com/${d.ask.repo}/pull/${d.ask.number}` }
+      : d.ask.type === 'remirror'
+        ? taskChat(d.ask.task)
+        : undefined,
 });
+
+// What the hub asked, in words.
+function askTitle(ask: HubAsk): string {
+  switch (ask.type) {
+    case 'task':
+      return `From the hub: ${firstSentence(ask.text, 60)}`;
+    case 'decide':
+      return ask.approve ? 'Pass on your approval' : 'Pass on your refusal';
+    case 'change':
+      return 'Pass on your change to a decision';
+    case 'poll':
+      return 'Change a poll';
+    case 'pulls':
+      return 'Refresh the PR list';
+    case 'channels':
+      return 'Refresh the channel list';
+    case 'review':
+      return `Review ${ask.repo}#${ask.number}`;
+    case 'remirror':
+      return `Copy ${taskName(ask.task)} to the chat app again`;
+    case 'test':
+      return `Send a test message on ${ask.app}`;
+    case 'whatsapp_link':
+      return 'Link WhatsApp';
+  }
+}
 
 // The job id of the hub's ask `id` (BullMQ refuses ':').
 export function jobId(id: string): string {

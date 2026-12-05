@@ -2,6 +2,7 @@
 import { fresh } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { Handover } from '@agentlab/contracts/bridge';
+import { titleOf } from '@agentlab/queue';
 import { stamp } from '@agentlab/t3db';
 import * as handovers from '../src/handovers.ts';
 import * as jobs from '../src/jobs.ts';
@@ -15,6 +16,7 @@ type Back = Parameters<typeof t3.handBack>[0];
 let asked: [string, number][];
 let back: Back[];
 let waiting: Item[];
+let taken: string[];
 
 afterEach(() => {
   mock.restore();
@@ -25,9 +27,14 @@ beforeEach(async () => {
   asked = [];
   back = [];
   waiting = [];
+  taken = [];
   spyOn(reviews, 'request').mockImplementation((repo, number) => {
     asked.push([repo, number]);
     return Promise.resolve('');
+  });
+  spyOn(t3, 'takeHandover').mockImplementation((id) => {
+    taken.push(id);
+    return Promise.resolve();
   });
   spyOn(reviews, 'queued').mockReturnValue(false);
   spyOn(t3, 'handovers').mockImplementation(() => Promise.resolve(waiting));
@@ -85,6 +92,17 @@ test('a handed pr is reviewed and its verdict handed back', async () => {
   ]);
   await handovers.tick(); // the same hand-over again: its job already ran
   expect(asked).toHaveLength(1);
+  expect(taken).toEqual(['card-1']); // marked taken once, before its review was asked for
+});
+
+test("a hand-over's job says what it is and links its PR", () => {
+  expect(titleOf([handovers.handoverJob], { name: 'handover', data: item('card-1') })).toBe(
+    'Review acme/app#12 for Docket',
+  );
+  expect(handovers.handoverJob.link?.(item('card-1'))).toEqual({
+    label: 'acme/app#12',
+    href: 'https://github.com/acme/app/pull/12',
+  });
 });
 
 test('a clean published review is handed back as approve', async () => {
@@ -97,6 +115,7 @@ test('without a github app or a published review the agent is told to review its
   spyOn(reviews, 'request').mockResolvedValue('the GitHub App is not set up yet');
   waiting = [item('card-1'), item('card-2', 1, 'review', 'not a repo')];
   await handovers.tick();
+  // refused at once: the agent does not wait out any window
   expect(back).toEqual([
     { id: 'card-1', state: 'refused', problem: 'the GitHub App is not set up yet' },
     { id: 'card-2', state: 'refused', problem: 'the GitHub App is not set up yet' },

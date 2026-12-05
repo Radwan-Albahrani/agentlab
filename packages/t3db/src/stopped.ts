@@ -1,9 +1,9 @@
 // The chats a usage limit stopped, read from T3's database: the resumer's list of chats to say "continue" to, and the
 // hub's way to tell a limit stop from a real failure.
 import { and, eq, gte, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm';
-import { epoch, field, inProgress, stamp, type T3 } from './index.ts';
+import { epoch, field, inProgress, parentOf, stamp, typedInT3, type T3 } from './index.ts';
 import { fromRun, type Hit } from './limits.ts';
-import { Run, Thread, TurnItem } from './schema.ts';
+import { Message, Run, Thread, TurnItem } from './schema.ts';
 
 // A chat a usage limit stopped, with nothing run in it since.
 export interface Limited {
@@ -101,6 +101,68 @@ export function limited(db: T3, now: number, recent: number = RECENT_S): Limited
     const [hit, resets] = stops.get(r.run) ?? [false, null];
     if (hit)
       out.push({ thread: r.thread, title: r.title ?? '', run: r.run, stopped: epoch(r.done), resets_at: resets });
+  }
+  return out;
+}
+
+// Why a chat a limit stopped needs no "continue" any more. T3 settles a child chat (a subagent's, a delegated task's)
+// itself when its run ends, limit or not, so only a top-level chat's settle counts: the owner's, or a companion's
+// review that settled itself once done.
+export const SETTLED_BY = {
+  deleted: 'deleted',
+  archived: 'archived',
+  marked: 'marked settled in T3',
+  wrote: 'you wrote in it since',
+  finished: 'a later run finished',
+  started: 'started again since',
+} as const;
+
+// {run: why its chat is settled} for those of these stopped runs whose chat is; a run T3 no longer has counts as
+// deleted. Three queries: the runs and their chats, the later runs, the owner's messages.
+export function settled(db: T3, runs: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!runs.length) return out;
+  const rows = db
+    .select({
+      run: Run.runId,
+      thread: Run.threadId,
+      done: Run.completedAt,
+      deleted: Thread.deletedAt,
+      payload: Thread.payload,
+      parent: parentOf(Thread.payload),
+    })
+    .from(Run)
+    .leftJoin(Thread, eq(Thread.threadId, Run.threadId))
+    .where(inArray(Run.runId, [...runs]))
+    .all();
+  const found = new Map(rows.map((r) => [r.run, r]));
+  const open: { run: string; thread: string; stopped: number }[] = [];
+  for (const run of runs) {
+    const r = found.get(run);
+    const p = r?.payload;
+    if (!r || !p || r.deleted || p['deletedAt']) out[run] = SETTLED_BY.deleted;
+    else if (p['archivedAt']) out[run] = SETTLED_BY.archived;
+    else if (p['settledOverride'] === 'settled' && !r.parent) out[run] = SETTLED_BY.marked;
+    else open.push({ run, thread: r.thread, stopped: epoch(r.done) });
+  }
+  if (!open.length) return out;
+  const threads = [...new Set(open.map((o) => o.thread))];
+  const later = db
+    .select({ run: Run.runId, thread: Run.threadId, status: Run.status, asked: Run.requestedAt, done: Run.completedAt })
+    .from(Run)
+    .where(and(inArray(Run.threadId, threads), ne(Run.status, 'queued'))) // a queued run waits behind the paused turn
+    .all();
+  const wrote = db
+    .select({ thread: Message.threadId, at: Message.createdAt })
+    .from(Message)
+    .where(and(inArray(Message.threadId, threads), typedInT3()))
+    .all();
+  for (const o of open) {
+    const since = (at: string | null) => epoch(at) > o.stopped;
+    const next = later.filter((l) => l.thread === o.thread && l.run !== o.run && (since(l.asked) || since(l.done)));
+    if (wrote.some((m) => m.thread === o.thread && since(m.at))) out[o.run] = SETTLED_BY.wrote;
+    else if (next.some((l) => l.status === 'completed')) out[o.run] = SETTLED_BY.finished;
+    else if (next.length) out[o.run] = SETTLED_BY.started;
   }
   return out;
 }

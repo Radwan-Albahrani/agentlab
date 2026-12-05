@@ -1,29 +1,27 @@
 // The agent's T3: actions through the Accounts bridge (contracts' `bridge`, keyed by agent-key.txt), progress read
 // from its database (read-only, @agentlab/t3db).
+import { existsSync } from 'node:fs';
 import { CallError, client, type Client } from '@agentlab/contracts';
 import { bridge, health, KEY_HEADER } from '@agentlab/contracts/bridge';
 import {
   Message,
   Request,
   Run,
-  Thread,
   TurnItem,
   answeredByMessage,
   epoch,
-  field,
-  isAsk,
   isOpen,
-  parentOf,
   readT3,
   textOf,
-  typedInT3,
   type T3,
 } from '@agentlab/t3db';
-import { and, asc, desc, eq, gt, inArray, like, not, sql } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
-import { BRIDGE, ID, T3 as T3_DIR, secret } from './config.ts';
-import type { Json } from './shapes.ts';
+import { and, asc, desc, eq, gt, inArray, not, sql } from 'drizzle-orm';
+import { BRIDGE, ID, T3 as T3_DIR, log, secret } from './config.ts';
+import { batchKey, openChatsIn, runErrorIn, snapshotIn, type Batch, type Snapshot } from './t3reads.ts';
+import type { Ask } from './t3worker.ts';
 import { say } from './when.ts';
+
+export { subagentBusy, type Snapshot } from './t3reads.ts';
 
 export type Reply = { ok: true; delivery?: string } | { ok: false; error: string };
 
@@ -89,14 +87,14 @@ export async function agentUp(): Promise<boolean> {
   return ok;
 }
 
-// Start a chat (fast: on the agent's fast model) -> [threadId, error]. requestId makes a retried start get the chat the
-// first one opened.
+// Start a chat (standard: on Sonnet, which hands bigger work to the default model) -> [threadId, error]. requestId
+// makes a retried start get the chat the first one opened.
 export async function startThread(
   project: string,
   title: string,
   message: string,
   requestId: string,
-  fast = false,
+  tier: 'standard' | 'default' = 'default',
 ): Promise<[string | null, string]> {
   try {
     const { threadId } = await api().start({
@@ -105,7 +103,7 @@ export async function startThread(
       title: title.slice(0, 120),
       message,
       companion: ID,
-      tier: fast ? 'fast' : 'default',
+      tier,
     });
     return [threadId, ''];
   } catch (error) {
@@ -155,177 +153,75 @@ export async function handovers(): Promise<{ id: string; kind: 'review'; repo: s
   return (await api().handovers({})).items;
 }
 
+// The companion started on a hand-over: the agent waits for its answer instead of reviewing the PR itself.
+export async function takeHandover(id: string): Promise<void> {
+  await api().take({ id });
+}
+
 export async function handBack(input: Parameters<Client<typeof bridge>['handBack']>[0]): Promise<void> {
   await api().handBack(input);
 }
 
-// A chat's state at a glance: its runs, new answers, open questions, workers and pull requests.
-export interface Snapshot {
-  running: boolean;
-  last_status: string | null;
-  last_done: string | null;
-  messages: [string, string | null, string | null][]; // [id, created_at, text] of new answers
-  requests: [string, string | null, Json][]; // [id, kind, its turn item] of questions the chat waits on
-  asked: Json[]; // questions answered by any message (the turn ended on them)
-  workers: [string, string | null, boolean][]; // [thread id, title, running]
-  prs: Json[];
-  interrupted_at: string | null;
-  typed: string | null; // the chat's latest ask when the owner typed it in T3 itself, else null
-  title?: string | null; // the chat's title now (it is renamed by the agent or in T3)
+// --- the pass's reads, off the event loop ------------------------------------------------------------------------
+
+type Answer = { id: number; ok: true; batch: Batch } | { id: number; ok: false; error: string };
+
+let reader: Worker | null = null;
+let asks = 0;
+const waiting = new Map<number, (a: Answer) => void>();
+
+// The T3 reader thread (t3worker.ts), started on first use; one that crashed fails what waited on it and is replaced.
+function readerThread(): Worker {
+  if (reader) return reader;
+  const w = new Worker(new URL('./t3worker.ts', import.meta.url).href);
+  w.unref(); // it never keeps the companion (or a test run) alive
+  w.onmessage = (event: MessageEvent<Answer>) => {
+    waiting.get(event.data.id)?.(event.data);
+    waiting.delete(event.data.id);
+  };
+  w.onerror = (event: ErrorEvent) => {
+    for (const [id, done] of waiting) done({ id, ok: false, error: event.message || 'the T3 reader stopped' });
+    waiting.clear();
+    if (reader === w) reader = null;
+    w.terminate();
+  };
+  reader = w;
+  return w;
 }
 
-function isJson(v: unknown): v is Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
+// readBatch on the reader thread: the event loop waits for nothing while T3's database is slow.
+export async function readOffLoop(chats: [string, string][]): Promise<Batch> {
+  const ask: Ask = { id: ++asks, path: dbPath(), chats, now: Date.now() / 1000 };
+  const a = await new Promise<Answer>((resolve) => {
+    waiting.set(ask.id, resolve);
+    readerThread().postMessage(ask);
+  });
+  if (!a.ok) throw new Error(a.error);
+  return a.batch;
 }
 
-function list(v: unknown): Json[] {
-  return Array.isArray(v) ? v.filter(isJson) : [];
+let batch: Batch | null = null;
+
+// Read every chat the pass will look at (thread, since) in one go off the loop; until forgetBatch, snapshot and
+// runError answer from it, and the open chats are known. A failed read leaves them reading for themselves.
+export async function prefetch(chats: [string, string][]): Promise<void> {
+  batch = null;
+  if (!existsSync(dbPath())) return; // T3 has not started yet
+  try {
+    const got = await readOffLoop(chats);
+    batch = got;
+    openChats = [performance.now(), new Set(got.open)];
+  } catch (error) {
+    log.warn('T3 read failed:', error instanceof Error ? error.message : String(error));
+  }
 }
 
-// [status, completed_at] of each chat's latest run, an open one first, then by completion.
-function lastRuns(db: T3, tids: string[]): Map<string, [string | null, string | null]> {
-  const ranked = db
-    .select({
-      thread: Run.threadId,
-      status: Run.status,
-      done: Run.completedAt,
-      rn: sql<number>`row_number() over (partition by ${Run.threadId} order by (${Run.completedAt} is null) desc, ${Run.completedAt} desc)`.as(
-        'rn',
-      ),
-    })
-    .from(Run)
-    .where(inArray(Run.threadId, tids))
-    .as('ranked');
-  const rows = db.select().from(ranked).where(eq(ranked.rn, 1)).all();
-  return new Map(rows.map((r) => [r.thread, [r.status, r.done]]));
-}
-
-const NATIVE_AGENT = /native-thread.*?([0-9a-f]{12,})$/;
-const SUBAGENT_STALE = 20 * 60;
-
-// A Claude subagent's chat has no T3 runs: it is working until the lead hears its report (by its agent id).
-export function subagentBusy(wTid: string, updated: string | null, reported: readonly string[], now?: number): boolean {
-  const m = NATIVE_AGENT.exec(wTid);
-  const id = m?.[1];
-  if (!id) return false;
-  if (reported.some((text) => text.includes(id))) return false;
-  return (now ?? Date.now() / 1000) - epoch(updated) < SUBAGENT_STALE;
-}
-
-// The text of the chat's latest ask when the owner typed it in T3; null when the companion sent it.
-function lastAsk(db: T3, tid: string): string | null {
-  const row = db
-    .select({ typed: typedInT3(), text: textOf(Message.payload) })
-    .from(Message)
-    .where(and(eq(Message.threadId, tid), eq(Message.role, 'user'), isAsk()))
-    .orderBy(desc(Message.createdAt))
-    .limit(1)
-    .get();
-  return row && Number(row.typed) ? (row.text ?? '') : null;
+export function forgetBatch(): void {
+  batch = null;
 }
 
 export function snapshot(tid: string, sinceIso: string): Snapshot {
-  return read((db) => {
-    const openRun = db
-      .select({ id: Run.runId })
-      .from(Run)
-      .where(and(eq(Run.threadId, tid), isOpen()))
-      .limit(1)
-      .get();
-    const msgs = db
-      .select({ id: Message.messageId, at: Message.createdAt, text: textOf(Message.payload) })
-      .from(Message)
-      .where(
-        and(
-          eq(Message.threadId, tid),
-          eq(Message.role, 'assistant'),
-          eq(Message.streaming, 0),
-          gt(Message.createdAt, sinceIso),
-        ),
-      )
-      .orderBy(asc(Message.createdAt))
-      .all()
-      .map((m): [string, string | null, string | null] => [m.id, m.at, m.text]);
-    const pending = db
-      .select({ id: Request.runtimeRequestId, kind: Request.kind, byMessage: answeredByMessage() })
-      .from(Request)
-      .where(and(eq(Request.threadId, tid), eq(Request.status, 'pending')))
-      .all()
-      .map((r) => ({ id: r.id, kind: r.kind, byMessage: Boolean(Number(r.byMessage)) }));
-    const items = new Map<string, Json>();
-    if (pending.length) {
-      const recent = db
-        .select({ payload: TurnItem.payload })
-        .from(TurnItem)
-        .where(and(eq(TurnItem.threadId, tid), like(TurnItem.type, '%request%')))
-        .orderBy(desc(TurnItem.ordinal))
-        .limit(20)
-        .all()
-        .map((r) => r.payload);
-      for (const p of pending) {
-        const found = recent.find((it) => it['requestId'] === p.id);
-        if (found) items.set(p.id, found);
-      }
-    }
-    const child = alias(Thread, 'child');
-    const running = sql<number>`exists (select 1 from ${Run} where ${Run.threadId} = ${child.threadId} and ${Run.completedAt} is null)`;
-    const found = db
-      .select({ id: child.threadId, title: child.title, running, updated: child.updatedAt })
-      .from(child)
-      .where(eq(parentOf(child.payload), tid))
-      .all();
-    const reported = db
-      .select({ text: textOf(Message.payload) })
-      .from(Message)
-      .where(and(eq(Message.threadId, tid), eq(Message.role, 'user')))
-      .all()
-      .map((r) => r.text ?? '');
-    const workers = found.map((w): [string, string | null, boolean] => [
-      w.id,
-      w.title,
-      Boolean(Number(w.running)) || subagentBusy(w.id, w.updated, reported),
-    ]);
-    const typed = lastAsk(db, tid);
-    const chats = [tid, ...workers.map(([w]) => w)];
-    const runs = lastRuns(db, chats);
-    const lastRun = runs.get(tid);
-    const interrupted = chats
-      .map((t) => runs.get(t))
-      .filter((r): r is [string | null, string | null] => r?.[0] === 'interrupted' && Boolean(r[1]))
-      .map((r) => r[1] ?? '');
-    const payloads = new Map(
-      db
-        .select({ id: Thread.threadId, payload: Thread.payload })
-        .from(Thread)
-        .where(inArray(Thread.threadId, chats))
-        .all()
-        .map((r) => [r.id, r.payload]),
-    );
-    const lead = payloads.get(tid);
-    const title = db.select({ title: Thread.title }).from(Thread).where(eq(Thread.threadId, tid)).get()?.title ?? null;
-    const prs = lead ? list(lead['pullRequests']) : [];
-    for (const [w] of workers) {
-      const pl = payloads.get(w);
-      if (!pl) continue;
-      prs.push(...list(pl['pullRequests']));
-      if (isJson(pl['branchPullRequest'])) prs.push(pl['branchPullRequest']);
-    }
-    return {
-      running: Boolean(openRun),
-      last_status: lastRun?.[0] ?? null,
-      last_done: lastRun?.[1] ?? null,
-      messages: msgs,
-      requests: pending
-        .filter((p) => !p.byMessage)
-        .map((p): [string, string | null, Json] => [p.id, p.kind, items.get(p.id) ?? {}]),
-      asked: pending.filter((p) => p.byMessage).map((p) => items.get(p.id) ?? {}),
-      workers,
-      prs,
-      interrupted_at: interrupted.length ? (interrupted.sort().at(-1) ?? null) : null,
-      typed,
-      title,
-    };
-  });
+  return batch?.snapshots[batchKey(tid, sinceIso)] ?? read((db) => snapshotIn(db, tid, sinceIso, Date.now() / 1000));
 }
 
 const STEP_TEXT: Readonly<Record<string, string>> = {
@@ -454,18 +350,7 @@ let openChats: [number, Set<string>] = [-OPEN_FOR, new Set()];
 // The chats with an open run, and their parents: one query a second, not a scan per task.
 function runningChats(): Set<string> {
   if (performance.now() - openChats[0] < OPEN_FOR) return openChats[1];
-  const rows = read((db) =>
-    db
-      .select({ thread: Run.threadId, parent: field(Thread.payload, 'lineage.parentThreadId') })
-      .from(Run)
-      .leftJoin(Thread, eq(Thread.threadId, Run.threadId))
-      .where(isOpen())
-      .all(),
-  );
-  openChats = [
-    performance.now(),
-    new Set(rows.flatMap((r) => [r.thread, r.parent]).filter((t): t is string => Boolean(t))),
-  ];
+  openChats = [performance.now(), new Set(read(openChatsIn))];
   return openChats[1];
 }
 
@@ -476,6 +361,20 @@ export function hasOpenRun(tid: string): boolean {
 
 export function forgetOpenRuns(): void {
   openChats = [-OPEN_FOR, new Set()];
+}
+
+export const SETTLE_WAIT_S = 20; // how long a stopped chat is read for before it counts as still running
+
+// After a stop: whether T3's database shows the chat and its child chats with no open run within waitS (read each
+// second, never assumed from the stop's answer).
+export async function settles(tid: string, waitS = SETTLE_WAIT_S): Promise<boolean> {
+  const until = performance.now() + waitS * 1000;
+  for (;;) {
+    forgetOpenRuns();
+    if (!hasOpenRun(tid)) return true;
+    if (performance.now() >= until) return false;
+    await Bun.sleep(1000);
+  }
 }
 
 // A run of the chat was asked for after `iso`.
@@ -541,15 +440,5 @@ export function waitingQuestion(tid: string): boolean {
 
 // The chat's latest `error` turn item, as T3 wrote it (JSON), or ''.
 export function runError(tid: string): string {
-  const payload = read(
-    (db) =>
-      db
-        .select({ payload: TurnItem.payload })
-        .from(TurnItem)
-        .where(and(eq(TurnItem.threadId, tid), eq(TurnItem.type, 'error')))
-        .orderBy(desc(TurnItem.ordinal))
-        .limit(1)
-        .get()?.payload,
-  );
-  return payload ? JSON.stringify(payload) : '';
+  return batch?.errors[tid] ?? read((db) => runErrorIn(db, tid));
 }

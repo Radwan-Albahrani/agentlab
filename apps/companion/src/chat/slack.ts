@@ -2,7 +2,7 @@
 // Slack-only code (requests, errands, the mirror's Slack copies, poll blocks) uses its extra methods directly.
 import { mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { App, LogLevel } from '@slack/bolt';
+import { App, LogLevel, SocketModeReceiver } from '@slack/bolt';
 import type { Channel } from '@agentlab/companion-store';
 import { WebClient, type ChatPostMessageArguments } from '@slack/web-api';
 import { AGENT_FILES, DM_LINES, FILES, RECENT, RECENT_DM, log, optionalSecret, ownerIn, secret } from '../config.ts';
@@ -67,6 +67,48 @@ export function missingScopes(granted: string | null | undefined, kind: string):
   return wanted.filter((s) => !have.has(s));
 }
 
+export const PING_TIMEOUT = 15_000; // ms Slack's pong may take: a busy moment is not a dead socket
+export const RESEND_FOR = 60_000; // ms a send made while the socket reconnects waits for the new connection
+const NOT_READY = ['slack_socket_mode_send_while_not_ready_error', 'slack_socket_mode_send_while_disconnected_error'];
+
+// The part of Socket Mode's client a send goes through (Bolt's acks of events).
+export interface SocketSender {
+  send(id: string, body?: object, socket?: unknown): Promise<void>;
+  websocket?: { isActive(): boolean };
+  once(event: 'connected', fn: () => void): unknown;
+  off(event: 'connected', fn: () => void): unknown;
+}
+
+// A send made while the socket reconnects (an ack, say) waits for the new connection and goes out on it, instead of
+// failing unhandled and leaving Slack to deliver the event again.
+export function resendWhenReady(client: SocketSender, waitMs = RESEND_FOR): void {
+  const send = client.send.bind(client);
+  client.send = async (id, body, socket) => {
+    try {
+      await send(id, body, socket);
+    } catch (error) {
+      if (!NOT_READY.includes(str(rec(error)['code']))) throw error;
+      if (!client.websocket?.isActive()) await reconnected(client, waitMs);
+      log.info('Slack socket back: sending what waited for it');
+      await send(id, body); // on the new connection
+    }
+  };
+}
+
+function reconnected(client: SocketSender, waitMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const back = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      client.off('connected', back);
+      reject(new Error(`the Slack socket was not back within ${waitMs / 1000} s`));
+    }, waitMs);
+    client.once('connected', back);
+  });
+}
+
 export function memberName(u: Json): string {
   const p = rec(u['profile']);
   return str(p['display_name']) || str(u['real_name']) || str(u['name']) || str(u['id']);
@@ -116,15 +158,16 @@ export class SlackTransport implements Transport {
 
   constructor(opts: { client?: WebClient; user?: WebClient | null; app?: App } = {}) {
     const token = secret('bot-token.txt');
-    this.app =
-      opts.app ??
-      new App({
-        token,
+    if (opts.app) this.app = opts.app;
+    else {
+      const receiver = new SocketModeReceiver({
         appToken: optionalSecret('app-token.txt') || 'xapp-missing',
-        socketMode: true,
         logLevel: LogLevel.WARN,
-        tokenVerificationEnabled: false,
+        clientPingTimeout: PING_TIMEOUT,
       });
+      resendWhenReady(receiver.client as unknown as SocketSender);
+      this.app = new App({ token, receiver, logLevel: LogLevel.WARN, tokenVerificationEnabled: false });
+    }
     this.client = opts.client ?? this.app.client;
     const userToken = optionalSecret('user-token.txt');
     this.user = opts.user !== undefined ? opts.user : userToken ? new WebClient(userToken) : null;

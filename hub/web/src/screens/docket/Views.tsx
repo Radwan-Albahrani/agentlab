@@ -4,7 +4,7 @@ import type { DocketView } from '../../api/types';
 import { ALL_ISSUES, MY_ISSUES } from '../../lib/docket';
 import { colors, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
-import { Switch } from '../../ui/controls';
+import { Segments, Switch } from '../../ui/controls';
 import { Dialog, DialogActions } from '../../ui/Dialog';
 import { TextInput } from '../../ui/inputs';
 import { MoreMenu, PickMenu } from '../../ui/Menu';
@@ -14,16 +14,18 @@ const styles = stylex.create({
   option: { display: 'inline-flex', alignItems: 'center', gap: space.xs, fontSize: text.sm, color: colors.muted },
 });
 
-/** The views to pick: all issues, My issues, then the saved ones the viewer sees (theirs, and the board's shared
- * ones), kept on the board so every device has them. */
+/** The views to pick: Assigned to me (the viewer's and their agents'), All, then the saved ones the viewer sees
+ * (theirs, and the board's shared ones), kept on the board so every device has them. */
 export const viewList = (saved: DocketView[]) => [
-  { id: ALL_ISSUES, name: 'All issues' },
-  { id: MY_ISSUES, name: 'My issues' },
+  { id: MY_ISSUES, name: 'Assigned to me' },
+  { id: ALL_ISSUES, name: 'All' },
   ...saved.map((v) => ({ id: v.id, name: v.shared ? `${v.name} (shared)` : v.name })),
 ];
 
-/** The view picker, and for a saved view a menu to update or remove it. */
+/** The view picker (`tabs`: a desktop's row of them, else a menu), and for a saved view a menu to update or remove
+ * it. */
 export function ViewMenu({
+  tabs,
   saved,
   value,
   changed,
@@ -31,6 +33,7 @@ export function ViewMenu({
   onPick,
   onUpdate,
 }: {
+  tabs?: boolean;
   saved: DocketView[];
   value: string;
   changed: boolean; // the filters differ from the view's own
@@ -43,13 +46,21 @@ export function ViewMenu({
   const own = saved.find((v) => v.id === value);
   return (
     <>
-      <PickMenu
-        label={`View: ${current?.name ?? 'All issues'}`}
-        icon="layers"
-        value={current?.id ?? ALL_ISSUES}
-        options={list.map((v) => ({ value: v.id, label: v.name }))}
-        onChange={onPick}
-      />
+      {tabs ? (
+        <Segments
+          label="View"
+          value={current?.id ?? MY_ISSUES}
+          options={list.map((v) => ({ value: v.id, label: v.name }))}
+          onChange={onPick}
+        />
+      ) : (
+        <PickMenu
+          label={current?.name ?? 'Assigned to me'}
+          value={current?.id ?? MY_ISSUES}
+          options={list.map((v) => ({ value: v.id, label: v.name }))}
+          onChange={onPick}
+        />
+      )}
       {own && (
         <MoreMenu
           label={`More for the view ${own.name}`}

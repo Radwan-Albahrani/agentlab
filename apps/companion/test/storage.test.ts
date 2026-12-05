@@ -61,7 +61,6 @@ test('the page gets a heartbeat, the settings schema and task cards', async () =
     ['advanced', 'org'],
     ['advanced', 'default_project'],
     ['advanced', 'auto_retry'],
-    ['advanced', 'fast_start'],
   ]);
   const row = COMP.db.select().from(taskTable).where(eq(taskTable.id, 'C1:3.1')).get();
   expect([row?.title, row?.status, row?.kind, row?.party, row?.phase]).toEqual([
@@ -122,9 +121,11 @@ test('a retired task field is dropped on load and on the next save', () => {
   state.newTask('C1', '7.1', 'T7', 'Old', 'f7', '7.1', null, ROUTE);
   state.save();
   const row = COMP.storeAll()['task:C1:7.1'] as Record<string, unknown>;
-  COMP.storePut({ 'task:C1:7.1': { ...row, nudged: 2 } });
+  COMP.storePut({ 'task:C1:7.1': { ...row, nudged: 2, told_t3: true, model: 'fast' } });
   const restarted = state.reload();
   expect('nudged' in (restarted.tasks['C1:7.1'] ?? {})).toBe(false);
+  expect('told_t3' in (restarted.tasks['C1:7.1'] ?? {})).toBe(false);
+  expect(restarted.tasks['C1:7.1']?.model).toBe('standard'); // a chat on the retired fast model hands on alike
   expect(restarted.tasks['C1:7.1']?.title).toBe('Old');
   state.save();
   expect('nudged' in (COMP.storeAll()['task:C1:7.1'] as Record<string, unknown>)).toBe(false);

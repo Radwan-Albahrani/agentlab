@@ -2,6 +2,8 @@
 # schedules (the janitor, backups, updates and dependency upgrades).
 [Unit]
 Description=agentlab: watcher for the hub
+# never give up restarting: it is always on
+StartLimitIntervalSec=0
 After=docker.service agentlab-disks.service agentlab-queue.service
 Requires=agentlab-queue.service
 
@@ -14,6 +16,10 @@ RestartSec=5
 Nice=5
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7
+# its jobs' own work (a dependency upgrade's install) runs here; heavy checks run in their own capped units
+MemoryHigh=3G
+MemoryMax=4G
+MemorySwapMax=0
 
 [Install]
 WantedBy=multi-user.target

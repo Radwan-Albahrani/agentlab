@@ -30,6 +30,7 @@ export const handoverJob = defineJob({
   name: 'handover',
   schema: Handover,
   title: (d) => `Review ${d.repo}#${d.number} for Docket`,
+  link: (d) => ({ label: `${d.repo}#${d.number}`, href: `https://github.com/${d.repo}/pull/${d.number}` }),
 });
 
 // The job id of a hand-over: its own id, without ':'.
@@ -75,6 +76,7 @@ export async function follow(item: Handover, asked: string): Promise<boolean> {
 async function run(data: Handover, job: Job): Promise<void> {
   let asked = data.asked;
   if (!asked) {
+    await t3.takeHandover(data.id); // a companion that never gets here leaves it to the agent after a few minutes
     const took = await take(data);
     if ('problem' in took) {
       log.info('docket review refused:', data.id, took.problem);

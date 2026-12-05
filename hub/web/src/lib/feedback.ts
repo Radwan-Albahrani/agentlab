@@ -6,11 +6,12 @@ export interface Confirm {
   text: string;
   action: string;
   danger?: boolean;
+  keep?: string; // the other button's word, where "Cancel" would read as the action ("Keep it")
 }
 
 /** Toasts and confirmations (ui/feedback's FeedbackProvider shows them); here so src/api's useAct can use them. */
 export interface Feedback {
-  toast: (msg: string, bad?: boolean) => void;
+  toast: (msg: string, bad?: boolean, pending?: boolean) => void;
   confirm: (text: string, how: Omit<Confirm, 'text'>) => Promise<boolean>;
   /** `msg` with a countdown to `until` (ms) and an Undo; `undo` resolves to what to say, or rejects with why not.
    * `lead` starts the countdown's line ("Goes out in" 4 s). */

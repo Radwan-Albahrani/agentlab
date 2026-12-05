@@ -75,15 +75,25 @@ yourself.
 ## After a crash or reboot
 
 On Linux, systemd brings everything back: the storage images mount, then Docker restarts every container. On WSL,
-Windows has to start the distro first, so `apply` registers a Windows task (`\agentlab\Autostart`) that starts it at
-boot and again within 15 s whenever it stops: a crash, Windows killing WSL when RAM runs out, a `wsl --shutdown`. It
-backs off to every 5 minutes while the distro keeps failing; its log is `%LOCALAPPDATA%\agentlab\autostart.log`.
+Windows has to start the distro first, so `apply` registers two Windows tasks, with their scripts and logs in
+`C:\ProgramData\agentlab`:
 
-- Registering it to start at boot needs admin: run `apply` once from a WSL terminal opened as administrator.
-  Otherwise it starts when you sign in to Windows, and `doctor` says which.
-- To keep WSL down on purpose (to compact or copy its disk), stop the task first:
-  `Stop-ScheduledTask -TaskPath '\agentlab\' -TaskName Autostart`.
-- If something else already starts the distro (your own boot task), set `[cluster] wsl_autostart = false`.
+- `\agentlab\agentlab-boot` attaches `[wsl] vhds`, starts the distro, mounts `[wsl] mounts`, and starts it again
+  within 15 s whenever it stops (a crash, Windows killing WSL when RAM runs out, a `wsl --shutdown`), backing off to
+  every 5 minutes while it keeps failing. Log: `boot.log`.
+- `\agentlab\agentlab-watchdog` probes WSL every 2 minutes; after 3 unanswered probes (about 6 minutes frozen) it runs
+  `wsl --shutdown` and the boot task brings everything back. It also restarts a stopped boot task. Each firing is a
+  line in `watchdog.jsonl`, which the host turns into one alert after boot; `doctor` shows the last one. Log:
+  `watchdog.log`.
+
+- Registering them to start at boot needs admin: run `apply` (or `agentctl wsl setup`) once from a WSL terminal
+  opened as administrator. Otherwise they start when you sign in to Windows, and `doctor` says which.
+- To keep WSL down on purpose (to compact or copy its disk), disable the boot task, then stop it (the watchdog
+  restarts a stopped one, never a disabled one): `Disable-ScheduledTask -TaskPath '\agentlab\' -TaskName
+  agentlab-boot; Stop-ScheduledTask -TaskPath '\agentlab\' -TaskName agentlab-boot`. After:
+  `Enable-ScheduledTask ...; Start-ScheduledTask ...` with the same names.
+- Your own boot or watchdog tasks: list them in `[wsl] retire_tasks` and `apply` replaces them (see
+  `cluster.example.toml`); `agentctl wsl remove` takes agentlab's tasks away again.
 
 ## Backups
 

@@ -12,7 +12,10 @@ export interface DocketNeeds {
   unread: number; // mentions, replies, assignments and invitations they haven't read
   unreadAt: number | null;
   failed: number; // the viewer's agents' Docket jobs that ran out of tries
+  version: string; // changes whenever anything in Docket does
 }
+
+export const NEEDS_FRESH = 1_000; // ms: one look serves a pass's menu, Home and live check
 
 export interface Forwarded {
   status: number;
@@ -23,6 +26,7 @@ export interface Forwarded {
 export class Docket {
   readonly base: string;
   private readonly fetcher: typeof fetch;
+  private readonly looked = new Map<string, [number, Promise<DocketNeeds | null>]>(); // viewer -> (when asked, answer)
 
   constructor(base: string, fetcher: typeof fetch = fetch) {
     this.base = base;
@@ -34,12 +38,16 @@ export class Docket {
   }
 
   // Home's Docket rows for the viewer the identity headers prove; null when Docket doesn't answer (Home goes on).
-  async needs(identity: Record<string, string>): Promise<DocketNeeds | null> {
-    try {
-      return await this.api(identity).needs({});
-    } catch {
-      return null;
-    }
+  needs(identity: Record<string, string>): Promise<DocketNeeds | null> {
+    const who = JSON.stringify(identity);
+    const kept = this.looked.get(who);
+    if (kept && performance.now() - kept[0] < NEEDS_FRESH) return kept[1];
+    const asked = this.api(identity)
+      .needs({})
+      .catch(() => null);
+    this.looked.set(who, [performance.now(), asked]);
+    for (const [k, [at]] of this.looked) if (performance.now() - at >= NEEDS_FRESH) this.looked.delete(k);
+    return asked;
   }
 
   // One request to /api/docket/*, passed on with only the identity headers and the body's type.

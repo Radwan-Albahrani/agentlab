@@ -313,17 +313,23 @@ tasks.onTurnEnd(async (task: Task, outcome: Outcome, completed: boolean) => {
   await afterTurn(task, completed);
 });
 
+// The owner's Stop: said stopped only once T3's database shows its chat settled, not when T3 took the stop.
 export async function stop(task: Task, k: string): Promise<void> {
   const res = await t3.stop(task.thread);
   await afterTurn(task, false);
-  COMP.event('stopped', `You stopped: ${task.title}`, { task: k, ok: res.ok });
-  if (res.ok) {
+  const settled = res.ok && (await t3.settles(task.thread));
+  COMP.event('stopped', `You stopped: ${task.title}`, { task: k, ok: settled });
+  if (settled) {
     await closeHead(task, ':black_square_for_stop: Stopped by you', 'black_square_for_stop');
     await chat.post(task.channel, task.thread_ts, 'Stopped', {
       md: ':black_square_for_stop: Stopped. Nothing more will be done or sent.',
     });
+  } else if (res.ok) {
+    await chat.post(task.channel, task.thread_ts, 'Still running', {
+      md: `:warning: T3 took the stop, but still shows it running after ${t3.SETTLE_WAIT_S} s: stop it in T3.`,
+    });
   } else {
-    await chat.post(task.channel, task.thread_ts, 'Stopped', {
+    await chat.post(task.channel, task.thread_ts, 'Not stopped', {
       md: `:warning: Couldn't stop it: ${t3.errorText(res).slice(0, 200)}`,
     });
   }
