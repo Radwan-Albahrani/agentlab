@@ -93,12 +93,19 @@ describe('scope', () => {
     const made = await teamBoard(w);
     const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
     const ready = statusesOf(w.ctx, board.id).find((s) => s.role === 'ready')?.id ?? '';
-    await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: { kind: 'agent', agent: 'omar' }, status: ready });
+    await createIssue(w.ctx, person(OMAR), board, {
+      title: 'R',
+      assignee: { kind: 'agent', agent: 'omar' },
+      status: ready,
+    });
     const a = app(w);
     expect((await post(a, '/api/docket/stop', as(OMAR), { issue: 'ENG-1' })).status).toBe(200);
     const halt = { stage: 'stopping', halt: { state: 'requesting', why: '' } };
     expect(await get(a, '/api/docket/issue?ref=ENG-1', as(OMAR))).toMatchObject({ status: 200, body: { issue: halt } });
-    expect(await get(a, '/api/docket/board?board=ENG', as(OMAR))).toMatchObject({ status: 200, body: { issues: [halt] } });
+    expect(await get(a, '/api/docket/board?board=ENG', as(OMAR))).toMatchObject({
+      status: 200,
+      body: { issues: [halt] },
+    });
   });
 
   test('admins get counts of boards they are not on, private ones named by their person only', async () => {
