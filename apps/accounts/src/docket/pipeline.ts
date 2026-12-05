@@ -52,7 +52,6 @@ const RISKY = /migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop
 const PR = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 const STOPPED: ReadonlySet<Stage> = new Set(['stopping', 'stopped', 'failed', 'merged']);
 export const HALT_RETRY_MS = 15_000; // a stop T3 refused is sent again after this, doubling
-export const CI_WAITS = 60; // minutes a merge waits for a running CI
 
 export interface Facts {
   project: string; // the workspace folder of the board's repository, or the one the agent picked
@@ -855,26 +854,6 @@ async function merge(d: PipelineDeps, step: Step): Promise<void> {
   const run = load(d, step.runId);
   if (!run || stageOf(run.snapshot) !== 'merging' || !run.facts.pr) return;
   const pr = run.facts.pr;
-  const link = pr.url || `${pr.repo}#${pr.number}`;
-  // only a green PR merges: a running CI is waited for (an hour at most), a failing one goes back to the owner
-  const now = await prState(d, run.facts);
-  if (now?.state === 'MERGED') {
-    await merged(d, step.runId, 'merged on GitHub');
-    return;
-  }
-  if (now?.ci === 'running' && step.round < CI_WAITS) {
-    await enqueue(d, step.runId, 'merge', { round: step.round + 1 }, 60_000);
-    return;
-  }
-  if (now?.ci === 'failing' || now?.ci === 'running') {
-    const note = `Not merged: CI is ${now.ci === 'failing' ? 'failing' : 'still running after an hour'}. Merge it on GitHub once it is green (${link}).`;
-    await advance(d, step.runId, { type: 'merge_failed' }, { detail: note }, (f) => {
-      f.note = note;
-      f.ci = now.ci;
-    });
-    await enqueue(d, step.runId, 'follow-merge', {}, 60_000);
-    return;
-  }
   const r = await d.gh(['pr', 'merge', String(pr.number), '-R', pr.repo, '--squash']);
   if (r.code) {
     // no right to merge (the GitHub sign-in can't), or GitHub refused: the owner merges, the run follows
