@@ -370,12 +370,10 @@ test('replies reads a reply chain from the DM history', async () => {
   const dm = dc.dmOwner();
   const raw = dm.slice(8);
   const a = api.human(raw, 'first task');
-  const other = api.human(raw, 'another thing');
+  api.human(raw, 'another thing');
   const rootId = String((a.d as { id: string }).id);
   const bot = (await dc.post(dm, rootId, 'on it')) ?? '';
-  const follow = api.human(raw, 'and also', { reply: bot });
-  void other;
-  void follow;
+  api.human(raw, 'and also', { reply: bot });
   const msgs = (await dc.replies(dm, rootId)) ?? [];
   expect(msgs.map((m) => m.raw_text)).toEqual(['first task', 'on it', 'and also']);
 });
@@ -385,12 +383,11 @@ test('replies is null when the channel cannot be read', async () => {
 });
 
 test('threadMessages: the thread, a thread since a message, or the minutes before a new message', async () => {
-  const a = api.human(GENERAL, 'earlier');
+  api.human(GENERAL, 'earlier');
   const b = api.human(GENERAL, `${BOT} now`);
   const bid = String((b.d as { id: string }).id);
   const ctx = await dc.threadMessages(`discord:${GENERAL}`, bid, bid);
   expect(ctx.map((m) => m.raw_text)).toEqual(['earlier', `${BOT} now`]);
-  void a;
   await dc.threadFor(`discord:${GENERAL}`, bid, 'now');
   const reply = (await dc.post(`discord:${GENERAL}`, bid, 'on it')) ?? '';
   const c = api.human(bid, 'more');

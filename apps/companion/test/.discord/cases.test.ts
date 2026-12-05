@@ -8,7 +8,6 @@ import {
   agentSends,
   api,
   body,
-  dc,
   dmOf,
   feed,
   fresh,
@@ -26,7 +25,7 @@ import * as mirror from '../../src/mirror.ts';
 import type { Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
-import { BOT_ID, FRIEND, GENERAL, apiError } from '../fakes/discord.ts';
+import { BOT_ID, FRIEND, apiError } from '../fakes/discord.ts';
 
 const BOT = `<@${BOT_ID}>`;
 const SALAH = `discord:${FRIEND.id}`;
@@ -185,7 +184,6 @@ test('a colleague tagging the bot in a server channel is a case with a real thre
   // their follow-up in the thread reaches the copy
   await say(`${BOT} and the deploy?`, { channel: mid, by: FRIEND });
   expect(copies(task).some((b) => b.includes('and the deploy?'))).toBe(true);
-  void GENERAL;
 });
 
 test('the copy of a thread the bot cannot read back is skipped, not deleted', async () => {
@@ -208,5 +206,4 @@ test('the head of a case chain is edited where it was posted', async () => {
   expect(edits).toHaveLength(1);
   expect(edits[0]?.[1]).toBe(`/channels/${raw(ownerDm())}/messages/${c.private.ts}`);
   expect(body(edits[0]?.[2])).toContain('new head');
-  void dc;
 });

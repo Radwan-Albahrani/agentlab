@@ -1,7 +1,6 @@
 // Messages to a channel or people (previewed with buttons in the owner's chat, then out), button polls, hub asks and
 // product-update drafts, on Discord.
 import {
-  OWNER,
   SERVER,
   UPDATES,
   agent,
@@ -12,7 +11,6 @@ import {
   dc,
   dmOf,
   everything,
-  feed,
   fresh,
   ownerDm,
   press,
@@ -456,7 +454,3 @@ test('a refused upload is not reported as posted', async () => {
   expect(everything()).toContain('Posting failed');
   expect(everything()).not.toContain('Posted to');
 });
-
-void feed;
-void dmOf;
-void OWNER;

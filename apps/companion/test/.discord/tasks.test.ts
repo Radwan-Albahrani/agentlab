@@ -11,7 +11,6 @@ import {
   dc,
   dmOf,
   everything,
-  feed,
   fresh,
   ownerDm,
   say,
@@ -411,5 +410,4 @@ test('the hub heartbeat names the Discord app', async () => {
   expect(hb['app']).toBe('discord');
   expect(hb['mode']).toBe('tag');
   expect(hb['workspace'] === '' || String(hb['workspace']).startsWith('https://discord.com/')).toBe(true);
-  void feed;
 });
