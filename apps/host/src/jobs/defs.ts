@@ -3,7 +3,7 @@
 // `host-chores` tidies and upgrades beside them; `host-network` fixes networks at once, never behind a long chore (an
 // agent left on a network Coolify added could reach past its firewall).
 import { DISK, Manage } from '@agentlab/contracts/host';
-import { Request } from '@agentlab/requests';
+import { isChannelRequest, Request } from '@agentlab/requests';
 import { defineJob } from '@agentlab/queue';
 import { z } from 'zod';
 import { command } from './manage.ts';
@@ -66,10 +66,26 @@ const REQUEST_WORDS: Record<Request['action'], string> = {
   restart: 'Restart',
   stop: 'Stop',
   start: 'Start',
+  'channel-create': 'Add',
+  'channel-remove': 'Remove',
+  'channel-secret': 'Store a secret for',
+  'channel-attach': 'Attach a companion to',
+  'channel-detach': 'Detach a companion from',
+  'channel-pause': 'Pause',
+  'channel-resume': 'Resume',
+  'channel-restart': 'Reconnect',
 };
 
-// An agent's companion request; a secret never gets here (written at intake), nor does its value.
-const NoSecret = Request.refine((r) => r.action !== 'secret', 'a secret request never enters a job');
+function requestTitle(r: Request, agent: string): string {
+  const what = isChannelRequest(r) ? `the ${r.channel} channel` : `the ${r.companion} companion`;
+  return `${REQUEST_WORDS[r.action]} ${what} for ${agent}`;
+}
+
+// An agent's companion or channel request; a secret never gets here (written at intake), nor does its value.
+const NoSecret = Request.refine(
+  (r) => r.action !== 'secret' && r.action !== 'channel-secret',
+  'a secret request never enters a job',
+);
 export const requestJob = defineJob({
   queue: REQUESTS,
   name: 'request',
@@ -79,7 +95,7 @@ export const requestJob = defineJob({
     legacy: z.string().optional(), // the old <action>~companion~<name> file's name: its result is answered in that form
     run,
   }),
-  title: (d) => `${REQUEST_WORDS[d.request.action]} the ${d.request.companion} companion for ${d.agent}`,
+  title: (d) => requestTitle(d.request, d.agent),
   options: { attempts: 5 },
 });
 

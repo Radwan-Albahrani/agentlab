@@ -17,7 +17,15 @@ import {
 } from '@agentlab/cluster';
 import type { Companion, Companions, CompanionInput } from '@agentlab/contracts/accounts';
 import { READ_TOOLS, TOOLS } from '@agentlab/docket';
-import { newRequestId, Result, RESULTS_DIR, writeRequest, type Request } from '@agentlab/requests';
+import {
+  isChannelRequest,
+  newRequestId,
+  Result,
+  RESULTS_DIR,
+  subjectOf,
+  writeRequest,
+  type Request,
+} from '@agentlab/requests';
 import type { z } from 'zod';
 import { appsOf, LIVE, names } from './live.ts';
 
@@ -349,9 +357,11 @@ export class Command {
 
   // Hands one request to the host watcher and waits for its result; exits when none comes or it is not ok.
   async request(request: Request, waitS = this.d.waitS): Promise<Result> {
+    const command = isChannelRequest(request) ? 'channel' : 'companion';
+    const { companion, channel } = subjectOf(request);
     const path = writeRequest(this.d.home, request);
     const result = join(this.d.home, RESULTS_DIR, `${request.id}.json`);
-    this.d.err(`asked the host to ${request.action} ${request.companion}; waiting up to ${waitS} s...\n`);
+    this.d.err(`asked the host to ${request.action} ${channel || companion}; waiting up to ${waitS} s...\n`);
     const deadline = Date.now() + waitS * 1000;
     while (Date.now() < deadline) {
       let out: Result | undefined;
@@ -362,14 +372,14 @@ export class Command {
         continue;
       }
       this.say(JSON.stringify(out, null, 2));
-      if (!out.ok) throw new Exit(`companion: ${out.message || `the host could not ${request.action} it`}`);
+      if (!out.ok) throw new Exit(`${command}: ${out.message || `the host could not ${request.action} it`}`);
       return out;
     }
-    if (request.action === 'secret') {
+    if (request.action === 'secret' || request.action === 'channel-secret') {
       rmSync(path, { force: true }); // don't leave the value on disk
-      fail(`no answer from the host after ${waitS} s; the secret was not set`);
+      throw new Exit(`${command}: no answer from the host after ${waitS} s; the secret was not set`);
     }
-    fail(`no answer from the host after ${waitS} s (the request stays queued: ${path})`);
+    throw new Exit(`${command}: no answer from the host after ${waitS} s (the request stays queued: ${path})`);
   }
 
   private base(name: string): { id: string; companion: string; at: number } {

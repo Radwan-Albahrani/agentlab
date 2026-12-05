@@ -1,19 +1,23 @@
-// Agents' companion requests, from ~/.agentlab/requests on each agent's own disk (read through SafeFolder: an agent's
+// Agents' companion and channel requests, from ~/.agentlab/requests on each agent's own disk (read through SafeFolder: an agent's
 // symlink never sends root elsewhere). Each file is taken at once; a secret is written here and now, so its value never
 // reaches a job, a result, an event or a log; everything else becomes a `request` job, answered in ~/.agentlab/results.
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { adapter, CHAT_APPS, COMPANION_NAME, isChatApp, type ClusterJson } from '@agentlab/cluster';
+import { adapter, CHAT_APPS, COMPANION_NAME, isChatApp, person, type ClusterJson } from '@agentlab/cluster';
+import { CHANNELS_UID } from '@agentlab/contracts/channels';
 import { SafeFolder } from '@agentlab/files/safe';
 import {
   MAX_PER_TICK,
   MAX_REQUEST_BYTES,
   newRequestId,
   parseRequest,
+  isChannelRequest,
   Request,
   REQUESTS_DIR,
   RESULTS_DIR,
   resultFile,
+  subjectOf,
+  type ChannelRequest,
 } from '@agentlab/requests';
 import type { Host } from '../context.ts';
 import { companionKeys, readMap } from './secrets.ts';
@@ -29,17 +33,24 @@ export function companionsOf(cfg: ClusterJson, agent: string): Map<string, strin
 }
 
 // The answer an agent finds in ~/.agentlab/results: the new form, or for a request of the old form, that form.
-export function writeResult(
-  home: string,
-  request: { id: string; action: string; companion: string },
-  answer: Answer,
-  legacy?: string,
-): void {
+export function writeResult(home: string, request: Shown, answer: Answer, legacy?: string): void {
   const [ok, message] = answer;
-  const { id, action, companion } = request; // named one by one: a secret request's value is never copied along
+  const { id, action, companion, channel = '' } = request; // one by one: a secret request's value is never copied
   using results = new SafeFolder(home, RESULTS_DIR, { create: true });
   if (legacy) results.writeJson(`${legacy}.json`, { at: Date.now() / 1000, action, companion, ok, message });
-  else results.writeJson(resultFile(id), { id, action, companion, ok, message, at: Date.now() });
+  else results.writeJson(resultFile(id), { id, action, companion, channel, ok, message, at: Date.now() });
+}
+
+// A request as its answer names it.
+export interface Shown {
+  id: string;
+  action: string;
+  companion: string;
+  channel?: string;
+}
+
+export function shownOf(request: Request): Shown {
+  return { id: request.id, action: request.action, ...subjectOf(request) };
 }
 
 // The answer to the agent and on the hub's feed. A results folder the agent broke (a link, a file) is noted on the feed
@@ -48,7 +59,7 @@ export function answerAgent(
   host: Host,
   agent: string,
   home: string,
-  request: { id: string; action: string; companion: string },
+  request: Shown,
   answer: Answer,
   legacy?: string,
 ): void {
@@ -59,7 +70,42 @@ export function answerAgent(
   } catch (error) {
     message += ` (result not written: ${(error as NodeJS.ErrnoException).code ?? (error as Error).name})`;
   }
-  host.store.event('companion', `${agent}: ${request.action} ${request.companion}`, message, ok);
+  const kind = request.channel ? 'channel' : 'companion';
+  host.store.event(kind, `${agent}: ${request.action} ${request.channel || request.companion}`, message, ok);
+}
+
+// Why an agent may not make this channel request, or '': channel requests follow the companion policy; a channel is
+// its owner's (the agent's owner's), and only the agent's own companions attach to it.
+export function channelRefusal(cfg: ClusterJson, agent: string, request: ChannelRequest): string {
+  if (!cfg.companion_policy.self_service)
+    return 'agents may not change channels here ([companion_policy] self_service = false): ask your owner to use the hub';
+  const owner = cfg.agents.find((a) => a.id === agent)?.owner ?? '';
+  const channel = cfg.channels.find((c) => c.id === request.channel);
+  if (request.action === 'channel-create') return channel ? `the channel ${request.channel} exists already` : '';
+  if (!channel || !owner || channel.owner !== person(owner))
+    return `${request.channel} is not one of your owner's channels`;
+  if (
+    (request.action === 'channel-attach' || request.action === 'channel-detach') &&
+    !companionsOf(cfg, agent).has(request.companion)
+  )
+    return `${request.companion} is not one of your companions`;
+  return '';
+}
+
+// A secret of one of the owner's channels, into that channel's secrets folder (0600, the channels service's uid). The
+// channel reconnects with it on `channel restart`.
+export function saveChannelSecret(host: Host, id: string, app: string, key: string, value: string): Answer {
+  const files = isChatApp(app) ? [...adapter(app).secrets.required, ...adapter(app).secrets.optional] : [];
+  const map = readMap(host.secretsMap);
+  const known = files.filter((f) => map[`companions/{companion}/${f}`]?.['generated'] !== true); // bridge keys: agentctl's
+  if (!known.includes(key))
+    return [false, `unknown secret '${key.slice(0, 60)}' for a ${app} channel; known: ${known.join(', ') || 'none'}`];
+  if (!value.trim()) return [false, 'the secret value must be a non-empty string'];
+  const base = join(host.paths.secrets, 'channels');
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  using folder = new SafeFolder(base, id, { create: true, uid: CHANNELS_UID });
+  folder.write(key, `${value.trim()}\n`, { mode: 0o600, uid: CHANNELS_UID });
+  return [true, `${key} saved for ${id}; \`channel restart ${id}\` reconnects it with it`];
 }
 
 // A secret for one of the agent's companions, into that companion's own secrets folder (0600, the companion's uid).
@@ -142,9 +188,23 @@ export async function take(
   queue: (request: Request) => Promise<unknown>,
   legacy?: string,
 ): Promise<void> {
+  if (isChannelRequest(request)) {
+    const cfg = host.cluster();
+    const why = channelRefusal(cfg, agent, request);
+    if (why) {
+      answerAgent(host, agent, home, shownOf(request), [false, why], legacy);
+    } else if (request.action === 'channel-secret') {
+      const app = cfg.channels.find((c) => c.id === request.channel)?.app ?? '';
+      const answer = saveChannelSecret(host, request.channel, app, request.key, request.value);
+      answerAgent(host, agent, home, shownOf(request), answer, legacy);
+    } else {
+      await queue(request);
+    }
+    return;
+  }
   const mine = companionsOf(host.cluster(), agent);
   const apps = mine.get(request.companion);
-  const shown = { id: request.id, action: request.action, companion: request.companion };
+  const shown = shownOf(request);
   let answer: Answer | undefined;
   if (request.action !== 'create' && !apps) answer = [false, `${request.companion} is not one of your companions`];
   else if (request.action === 'secret')
@@ -170,8 +230,8 @@ async function takeFile(
   try {
     await take(host, agent, home, request, queue, legacy);
   } catch (error) {
-    const shown = { id: request.id, action: request.action, companion: request.companion };
-    answerAgent(host, agent, home, shown, [false, `${request.action} failed: ${(error as Error).name}`], legacy);
+    const failed: Answer = [false, `${request.action} failed: ${(error as Error).name}`];
+    answerAgent(host, agent, home, shownOf(request), failed, legacy);
   }
 }
 

@@ -173,6 +173,7 @@
       "dependencies": {
         "@agentlab/cluster": "workspace:*",
         "@agentlab/companion-store": "workspace:*",
+        "@agentlab/contracts": "workspace:*",
         "@agentlab/log": "workspace:*",
         "@slack/bolt": "5.1.0",
         "@slack/web-api": "8.5.0",
@@ -241,6 +242,7 @@
       "name": "@agentlab/requests",
       "dependencies": {
         "@agentlab/cluster": "workspace:*",
+        "@agentlab/contracts": "workspace:*",
         "@agentlab/files": "workspace:*",
         "zod": "4.6.7",
       },

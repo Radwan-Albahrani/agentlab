@@ -1,10 +1,12 @@
 // What an agent asks the host about its companions: files on the agent's own disk, since it may not open connections to
 // the host. The agent writes ~/.agentlab/requests/<id>.json; the host watcher reads it (through its safe folder), acts,
-// removes it and writes ~/.agentlab/results/<id>.json. Ownership is the path: an agent only names its own companions.
+// removes it and writes ~/.agentlab/results/<id>.json. Ownership is the path: an agent only names its own companions,
+// and its owner's channels.
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { CHAT_APPS, COMPANION_NAME } from '@agentlab/cluster';
+import { ChannelId, Trigger } from '@agentlab/contracts/channels';
 import { writeFileAtomic } from '@agentlab/files';
 import { z } from 'zod';
 
@@ -21,7 +23,7 @@ const base = z.object({
   at: z.number(), // epoch ms the agent asked
 });
 
-export const Request = z.discriminatedUnion('action', [
+export const CompanionRequest = z.discriminatedUnion('action', [
   base.extend({
     action: z.literal('create'),
     displayName: z.string().trim().min(1).max(60),
@@ -37,13 +39,52 @@ export const Request = z.discriminatedUnion('action', [
   base.extend({ action: z.literal('settings'), settings: z.record(z.string(), z.unknown()) }),
   base.extend({ action: z.enum(['restart', 'stop', 'start']) }),
 ]);
+export type CompanionRequest = z.infer<typeof CompanionRequest>;
+
+// What an agent asks about its owner's channels (their chat-app connections): ownership is the agent's owner's, and an
+// attached companion must be the agent's own.
+const channelBase = z.object({
+  id: z.string().regex(REQUEST_ID),
+  channel: ChannelId,
+  at: z.number(),
+});
+
+export const ChannelRequest = z.discriminatedUnion('action', [
+  channelBase.extend({ action: z.literal('channel-create'), app: App, label: z.string().trim().min(1).max(60) }),
+  channelBase.extend({ action: z.literal('channel-remove') }),
+  // like a companion's secret: written at intake, never in a job
+  channelBase.extend({ action: z.literal('channel-secret'), key: z.string().min(1), value: z.string().trim().min(1) }),
+  channelBase.extend({
+    action: z.literal('channel-attach'),
+    companion: z.string().regex(COMPANION_NAME),
+    name: z.string().trim().max(60),
+    default: z.boolean(),
+    triggers: z.array(Trigger).max(5),
+    access: z.array(z.string().min(1).max(121)).max(200),
+  }),
+  channelBase.extend({ action: z.literal('channel-detach'), companion: z.string().regex(COMPANION_NAME) }),
+  channelBase.extend({ action: z.enum(['channel-pause', 'channel-resume', 'channel-restart']) }),
+]);
+export type ChannelRequest = z.infer<typeof ChannelRequest>;
+
+export const Request = z.discriminatedUnion('action', [CompanionRequest, ChannelRequest]);
 export type Request = z.infer<typeof Request>;
 export type Action = Request['action'];
+
+export function isChannelRequest(r: Request): r is ChannelRequest {
+  return 'channel' in r;
+}
+
+// What a request is about, as results and the hub's feed name it: its companion, or its channel.
+export function subjectOf(r: Request): { companion: string; channel: string } {
+  return isChannelRequest(r) ? { companion: '', channel: r.channel } : { companion: r.companion, channel: '' };
+}
 
 export const Result = z.object({
   id: z.string().regex(REQUEST_ID),
   action: z.string(),
   companion: z.string(),
+  channel: z.string().default(''),
   ok: z.boolean(),
   message: z.string(),
   at: z.number(),
@@ -93,7 +134,7 @@ export function parseRequest(fileName: string, bytes: Uint8Array): Parsed {
 
 // A request as it may be logged or kept: a secret's value left out.
 export function redacted(request: Request): Record<string, unknown> {
-  if (request.action !== 'secret') return { ...request };
+  if (request.action !== 'secret' && request.action !== 'channel-secret') return { ...request };
   const { value: _value, ...rest } = request;
   return rest;
 }

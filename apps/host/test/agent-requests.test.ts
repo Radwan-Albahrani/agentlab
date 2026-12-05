@@ -347,3 +347,104 @@ test('bad names and symlinks are removed and ignored', async () => {
   expect(fake.calls).toEqual([]);
   expect(existsSync(join(home('omar'), '.agentlab/results'))).toBe(false);
 });
+
+type Json = Record<string, unknown>;
+
+describe("channels: the agent's owner's, changed through agentctl", () => {
+  const SARA_SLACK = {
+    id: 'sara-slack',
+    app: 'slack' as const,
+    owner: 'sara-example-com',
+    label: 'Slack',
+    attach: [{ companion: 'helper', name: 'Helper', default: true, triggers: [], access: [], hooks: null }],
+  };
+  beforeEach(() => {
+    fake.cfg = { ...fake.cfg, channels: [SARA_SLACK] };
+  });
+
+  test('create, attach, detach, pause, resume, restart and remove are agentctl channel commands', async () => {
+    const asks: Record<string, unknown>[] = [
+      { action: 'channel-create', channel: 'sara-telegram', app: 'telegram', label: 'Phone' },
+      {
+        action: 'channel-attach',
+        channel: 'sara-slack',
+        companion: 'helper',
+        name: 'Helper',
+        default: true,
+        triggers: ['/helper'],
+        access: ['U0X'],
+      },
+      { action: 'channel-detach', channel: 'sara-slack', companion: 'helper' },
+      { action: 'channel-pause', channel: 'sara-slack' },
+      { action: 'channel-resume', channel: 'sara-slack' },
+      { action: 'channel-restart', channel: 'sara-slack' },
+      { action: 'channel-remove', channel: 'sara-slack' },
+    ];
+    for (const r of asks) expect(await ask('sara', r)).toMatchObject({ ok: true });
+    expect(agentctlCalls().map((argv) => argv.slice(argv.indexOf('channel')))).toEqual([
+      ['channel', 'add', 'sara-telegram', '--app', 'telegram', '--owner', 'sara', '--label', 'Phone'],
+      [
+        'channel',
+        'attach',
+        'sara-slack',
+        'helper',
+        '--name',
+        'Helper',
+        '--default',
+        '--trigger',
+        '/helper',
+        '--access',
+        'U0X',
+      ],
+      ['channel', 'detach', 'sara-slack', 'helper'],
+      ['channel', 'pause', 'sara-slack'],
+      ['channel', 'resume', 'sara-slack'],
+      ['channel', 'restart', 'sara-slack'],
+      ['channel', 'remove', 'sara-slack'],
+    ]);
+    const results = join(home('sara'), '.agentlab/results');
+    const named = readdirSync(results).map(
+      (f) => (JSON.parse(readFileSync(join(results, f), 'utf8')) as Json)['channel'],
+    );
+    expect(new Set(named)).toEqual(new Set(['sara-telegram', 'sara-slack'])); // each result names its channel
+  });
+
+  test("another person's channel, another agent's companion, a taken id and a closed policy are refused, and nothing runs", async () => {
+    expect(await ask('omar', { action: 'channel-pause', channel: 'sara-slack' })).toMatchObject({
+      ok: false,
+      message: "sara-slack is not one of your owner's channels",
+    });
+    expect(await ask('sara', { action: 'channel-detach', channel: 'sara-slack', companion: 'boss-bot' })).toMatchObject(
+      {
+        ok: false,
+        message: 'boss-bot is not one of your companions',
+      },
+    );
+    expect(
+      await ask('sara', { action: 'channel-create', channel: 'sara-slack', app: 'slack', label: 'Again' }),
+    ).toMatchObject({
+      ok: false,
+      message: 'the channel sara-slack exists already',
+    });
+    fake.cfg = { ...fake.cfg, companion_policy: { self_service: false, max_per_agent: 0 } };
+    expect((await ask('sara', { action: 'channel-pause', channel: 'sara-slack' })).message).toContain(
+      'self_service = false',
+    );
+    expect(jobs).toEqual([]);
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("a secret is written at intake into the channel's folder, private to the service, and never a job", async () => {
+    const value = 'xoxb-channel-secret';
+    const result = await ask('sara', { action: 'channel-secret', channel: 'sara-slack', key: 'bot-token.txt', value });
+    expect(result).toMatchObject({ ok: true });
+    const path = join(fake.host.paths.secrets, 'channels/sara-slack/bot-token.txt');
+    expect(readFileSync(path, 'utf8')).toBe(`${value}\n`);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(JSON.stringify(result)).not.toContain(value);
+    expect(readFileSync(join(fake.host.paths.watch, 'events.jsonl'), 'utf8')).not.toContain(value);
+    expect(jobs).toEqual([]);
+    for (const key of ['telegram-bot-token.txt', 'whatsapp-gowa.env', '../x'])
+      expect((await ask('sara', { action: 'channel-secret', channel: 'sara-slack', key, value: 'v' })).ok).toBe(false);
+  });
+});

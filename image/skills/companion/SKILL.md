@@ -257,8 +257,9 @@ transport, formatting and test fake), built from a `ChannelContext` whose `polic
 who may give it work, its trigger words, features. Edit the policy (`src/chat/context.ts`) or the companion's own code
 to change handling; edit an adapter only to fix it, and tell the person (it belongs in agentlab).
 
-agentlab is moving chat connections into a **channels service** per person (`apps/channels`, not in use yet). Then the
-connection, its lifecycle and a safety floor are agentlab's, and handling stays yours in two ways:
+Once `agentctl update` has moved a companion onto its person's **channels service** (`apps/channels`; the hub's
+companion page then shows "Listens on"), the connection, its lifecycle and a safety floor are agentlab's, and handling
+stays yours in two ways:
 
 - **Defaults with hooks.** The service routes each message to one companion (the thread's owner, then a trigger word
   or name, then the channel's default for a DM, else nobody) with complete defaults. To take a concern over, serve
@@ -273,6 +274,26 @@ connection, its lifecycle and a safety floor are agentlab's, and handling stays 
 Never loosened by any hook or setting: a paused channel sends nothing; on WhatsApp it writes only in the owner's self
 chat or a chat that wrote to it in the last day; at most 30 sends a minute and 5 new conversations an hour per channel.
 On a channel shared by several companions each message carries exactly one signature, its companion's.
+
+## Channels: the person's chat-app connections
+
+On the channels service a connection (a Slack app, a Telegram bot, a WhatsApp number, a Discord bot) is a **channel**
+of the person's, and companions listen on it. One channel may serve several companions, each with its own trigger
+words, access list and name there; a person may have several channels of one app. The hub's Channels page shows them
+with their state; you change them with `channel` (each a request the host acts on, as with `companion`):
+
+- `channel add <id> <slack|telegram|whatsapp|discord> [--label "Name"]`, then each secret through a `request_secret`
+  card into `channel secret <id> <key>` (the same files as a companion's: e.g. `bot-token.txt`, `app-token.txt`,
+  `owner.txt`), which reconnects it. A WhatsApp channel needs no secret: the person links their phone on the hub's
+  Channels page.
+- `channel attach <id> <companion> [--name "Name"] [--default] [--trigger /word]... [--access <person id>]...`: run it
+  again to change them. A trigger or name another companion there already answers to is refused, naming it; at most
+  one companion is the channel's default.
+- `channel detach <id> <companion>`, `channel pause|resume|restart <id>`, and (ask first, in a yes/no card)
+  `channel remove <id>`, which logs a WhatsApp phone out and archives the channel's secrets.
+
+Only the person's own channels, and only your own companions. A companion still running its own apps (no "Listens on"
+yet) moves at the next `agentctl update`; until then `companion connect` adds apps as before.
 
 ## Settings and secrets
 
