@@ -4,8 +4,9 @@ import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { setMember, statusesOf } from '../src/boards.ts';
 import { issues } from '../src/db/schema.ts';
-import { historyOf } from '../src/history.ts';
+import { historyOf, log } from '../src/history.ts';
 import {
+  archivedOf,
   archiveIssue,
   bulk,
   createIssue,
@@ -18,12 +19,13 @@ import {
   relationsOf,
   searchText,
   setSubscribed,
+  unarchiveIssue,
   unrelate,
 } from '../src/issues.ts';
 import { comment, deleteComment } from '../src/comments.ts';
 import { positionBefore } from '../src/positions.ts';
 import { boardView, card } from '../src/shown.ts';
-import { OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
+import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
 
 async function setup() {
   const w = world();
@@ -206,6 +208,26 @@ describe('archive and followers', () => {
     await refused(editIssue(w.ctx, person(SARA), issue.id, { title: 'New' }), 'No such issue.');
     expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'archived', by: 'Omar' });
     expect((await boardView(w.ctx, person(SARA), board.id)).issues).toHaveLength(0);
+  });
+
+  test('an archived issue is listed with who archived it, and comes back as it was; one Linear archived stays', async () => {
+    const { w, board, role } = await setup();
+    const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Old', status: role('working') });
+    await archiveIssue(w.ctx, person(OMAR), issue.id);
+    expect(archivedOf(w.ctx, board)).toEqual([
+      { id: issue.id, identifier: 'ENG-1', title: 'Old', at: w.clock.now, by: 'Omar', linear: false },
+    ]);
+    await refused(unarchiveIssue(w.ctx, person(ADA), issue.id), 'No such issue.'); // not on the board
+    const back = await unarchiveIssue(w.ctx, person(SARA), 'ENG-1');
+    expect([back.archived, back.status]).toEqual([false, role('working')]);
+    expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'unarchived', by: 'Sara' });
+    expect((await boardView(w.ctx, person(SARA), board.id)).issues.map((i) => i.id)).toEqual([issue.id]);
+    expect(archivedOf(w.ctx, board)).toEqual([]);
+    const synced = await createIssue(w.ctx, person(SARA), board, { title: 'From Linear' });
+    w.ctx.db.update(issues).set({ archived: true }).where(eq(issues.id, synced.id)).run();
+    log(w.ctx, synced.id, 'archived', 'linear');
+    expect(archivedOf(w.ctx, board)[0]).toMatchObject({ id: synced.id, by: 'Linear', linear: true });
+    await refused(unarchiveIssue(w.ctx, person(SARA), synced.id), 'unarchive it in Linear');
   });
 
   test('search finds words in descriptions and live comments, on the board asked only', async () => {

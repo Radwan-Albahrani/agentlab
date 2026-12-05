@@ -1447,6 +1447,11 @@ export interface DocketInbox {
   items: DocketNotice[];
 }
 
+/** A board's archived issues, last archived first; `linear`: Linear archived it, so it is unarchived there. */
+export interface DocketArchived {
+  issues: { id: string; identifier: string; title: string; at: number; by: string; linear: boolean }[];
+}
+
 /** Docket's MCP tools, and the sets the viewer's agents and companions have. */
 export interface DocketTools {
   tools: { name: string; title: string; description: string; writes: boolean }[];

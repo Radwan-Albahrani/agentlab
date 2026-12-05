@@ -509,6 +509,25 @@ export const docket = {
   addLink: act('add-link', z.object({ issue: Ref, url: z.url().max(2000), title: z.string().max(200).default('') })),
   removeLink: act('remove-link', z.object({ issue: Ref, link: Id })),
   archiveIssue: act('archive-issue', z.object({ issue: Ref })),
+  unarchiveIssue: act('unarchive-issue', z.object({ issue: Ref })),
+  // the board's archived issues, last archived first (linear: Linear archived it, so it is unarchived there)
+  archived: call({
+    method: 'GET',
+    path: '/api/docket/archived',
+    input: z.object({ board: BoardRef }),
+    output: z.object({
+      issues: z.array(
+        z.object({
+          id: Id,
+          identifier: z.string(),
+          title: z.string(),
+          at: z.number(),
+          by: z.string(),
+          linear: z.boolean(),
+        }),
+      ),
+    }),
+  }),
   subscribe: act('subscribe', z.object({ issue: Ref, on: z.boolean() })),
 
   comment: act(

@@ -555,15 +555,26 @@ const subscribeEntry = (card: DocketCard, whole: DocketIssue | undefined, act: D
       ]
     : [];
 
-/** Archiving the issue, after a confirm; the panel closes once it is gone. */
+/** Archiving the issue, after a confirm; the panel closes once it is gone, and Undo brings it back for a few seconds
+ * (later, from the board's settings). */
 function useArchive(card: DocketCard, act: DocketAct, onClose: () => void) {
-  const { confirm } = useFeedback();
+  const { confirm, undoable } = useFeedback();
   return async () => {
     const ok = await confirm(
       `Archive “${card.title}”? It leaves the board${card.linear.key ? '; in Linear it is canceled, never deleted' : ''}.`,
       { action: 'Archive', danger: true },
     );
-    if (ok && (await act('archive-issue', { issue: card.id }))) onClose();
+    if (!ok || !(await act('archive-issue', { issue: card.id }, { quiet: true }))) return;
+    onClose();
+    undoable(
+      `Archived ${card.identifier}.`,
+      Date.now() + 6000,
+      async () => {
+        await act('unarchive-issue', { issue: card.id }, { quiet: true, rethrow: true });
+        return `${card.identifier} is back.`;
+      },
+      'Undo for',
+    );
   };
 }
 

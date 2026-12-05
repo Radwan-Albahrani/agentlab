@@ -30,6 +30,10 @@ export const useDocketSearch = (board: string, words: string) =>
     retry: false,
   });
 
+/** Board `board`'s archived issues, while its Archived page is open. */
+export const useDocketArchived = (board: string) =>
+  useQuery({ queryKey: ['docket', 'archived', board], queryFn: () => api.docketArchived(board), retry: false });
+
 /** Starts reading board `ref` ahead of its page, without re-rendering the caller as the read goes on. */
 export function usePrefetchBoard(ref: string) {
   const qc = useQueryClient();

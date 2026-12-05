@@ -1,7 +1,7 @@
 // Issues: made, edited (each change in their history), moved between statuses, related, archived, in bulk. A change
 // to an issue's assignee, status or archive also tells the pipeline (runs.ts); one to a linked issue goes to Linear.
 import { ESTIMATES, PRIORITIES, actorKey, type Actor, type Assignee } from '@agentlab/docket';
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   actorOf,
   agentsOf,
@@ -23,6 +23,7 @@ import {
   boards,
   comments,
   companions,
+  history,
   issues,
   links,
   redirects,
@@ -405,6 +406,56 @@ export async function archiveIssue(ctx: Ctx, who: Who, ref: string): Promise<Iss
   ctx.db.update(issues).set({ archived: true, updated: ctx.now() }).where(eq(issues.id, issue.id)).run();
   log(ctx, issue.id, 'archived', whoKey(who));
   await archived(ctx, issue, who);
+  return get(ctx, issue.id);
+}
+
+// Who archived it last and when ('linear': it was archived in Linear).
+function lastArchive(ctx: Ctx, issue: string): { by: string; at: number } {
+  const row = ctx.db
+    .select({ by: history.by, at: history.at })
+    .from(history)
+    .where(and(eq(history.issue, issue), eq(history.kind, 'archived')))
+    .orderBy(desc(history.at), desc(history.id))
+    .get();
+  return row ?? { by: '', at: 0 };
+}
+
+// The board's archived issues, last archived first, with who archived them.
+export function archivedOf(ctx: Ctx, board: BoardRow) {
+  return ctx.db
+    .select()
+    .from(issues)
+    .where(and(eq(issues.board, board.id), eq(issues.archived, true)))
+    .all()
+    .map((i) => {
+      const last = lastArchive(ctx, i.id);
+      return {
+        id: i.id,
+        identifier: identifier(board, i),
+        title: i.title,
+        at: last.at || i.updated,
+        by: last.by ? nameOf(ctx, last.by) : '',
+        linear: last.by === 'linear',
+      };
+    })
+    .sort((a, b) => b.at - a.at);
+}
+
+// An archived issue back on its board, as it was; one Linear archived is unarchived there (its sync would archive it
+// again here).
+export async function unarchiveIssue(ctx: Ctx, who: Who, ref: string): Promise<IssueRow> {
+  const issue = findIssue(ctx, ref);
+  if (!issue) throw new DocketError('No such issue.', 404);
+  const board = need(ctx, who, issue, 'work');
+  if (!issue.archived) return issue;
+  if (lastArchive(ctx, issue.id).by === 'linear') {
+    throw new DocketError('Linear archived it: unarchive it in Linear and it comes back here.');
+  }
+  ctx.db.update(issues).set({ archived: false, updated: ctx.now() }).where(eq(issues.id, issue.id)).run();
+  log(ctx, issue.id, 'unarchived', whoKey(who));
+  const after = get(ctx, issue.id);
+  const role = statusById(ctx, board.id, after.status)?.role ?? null;
+  if (role === 'ready') await moved(ctx, after, board, role, who);
   return get(ctx, issue.id);
 }
 

@@ -29,6 +29,7 @@ import { Setting, Settings } from '../../ui/Settings';
 import { Sortable, SortHandle } from '../../ui/Sortable';
 import { Pill, Tag } from '../../ui/status';
 import { Note } from '../../ui/text';
+import { Archived } from './Archived';
 import { Members } from './Members';
 import { colorName, PALETTE, Palette, Personas, Swatch } from './Personas';
 
@@ -104,8 +105,8 @@ const styles = stylex.create({
 });
 
 type Section = 'board' | 'agents' | 'linear';
-/** A page under Board: its people, its details and what Customize opens. */
-type Sub = 'members' | 'details' | 'projects' | 'statuses' | 'labels';
+/** A page under Board: its people, its archived issues, its details and what Customize opens. */
+type Sub = 'members' | 'archived' | 'details' | 'projects' | 'statuses' | 'labels';
 export type SettingsPage = Section | Sub;
 
 const SECTIONS: { value: Section; label: string; icon: string; owner: boolean }[] = [
@@ -115,6 +116,7 @@ const SECTIONS: { value: Section; label: string; icon: string; owner: boolean }[
 ];
 const SUB_TITLE: Record<Sub, string> = {
   members: 'Members',
+  archived: 'Archived issues',
   details: 'Key and details',
   projects: 'Projects',
   statuses: 'Statuses',
@@ -231,6 +233,7 @@ function Pages({
       {page === 'agents' && <AgentsSection d={d} act={act} />}
       {page === 'linear' && <LinearSection d={d} act={act} />}
       {page === 'members' && <Members d={d} act={act} onClose={onClose} />}
+      {page === 'archived' && <Archived d={d} act={act} />}
       {page === 'details' && <Details d={d} act={act} onClose={onClose} />}
       {page === 'projects' && <ProjectsEditor d={d} act={act} />}
       {page === 'statuses' && <StatusesEditor d={d} act={act} />}
@@ -352,9 +355,14 @@ function BoardSection({ d, act, onPage }: { d: DocketBoard; act: DocketAct; onPa
           />
         </Setting>
       </Settings>
-      {d.board.kind === 'team' && (
-        <LinkList label="People" rows={[row('members', 'agents', plural(d.members.length, 'member'))]} />
-      )}
+      <LinkList
+        label="People and archive"
+        rows={[
+          ...(d.board.kind === 'team' ? [row('members', 'agents', plural(d.members.length, 'member'))] : []),
+          row('archived', 'trash'),
+        ]}
+      />
+
       {owner && (
         <Disclosure label="Customize">
           <LinkList

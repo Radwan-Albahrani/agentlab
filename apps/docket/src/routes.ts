@@ -27,6 +27,7 @@ import { inbox, needs, readInbox } from './inbox.ts';
 import { DispatchData } from './jobs/defs.ts';
 import {
   addLink,
+  archivedOf,
   archiveIssue,
   bulk,
   createIssue,
@@ -40,6 +41,7 @@ import {
   removeLink,
   searchText,
   setSubscribed,
+  unarchiveIssue,
   unrelate,
 } from './issues.ts';
 import type { LinearDeps } from './linear/sync.ts';
@@ -299,6 +301,15 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       await archiveIssue(ctx, viewerOf(ctx, deps, req), i.issue);
       return { message: 'Archived.', issue: null };
     }),
+  );
+  serve(app, docket.unarchiveIssue, async (i, req) =>
+    guarded(async () => {
+      const who = viewerOf(ctx, deps, req);
+      return acted(who, 'Back on the board.', await unarchiveIssue(ctx, who, i.issue));
+    }),
+  );
+  serve(app, docket.archived, async (i, req) =>
+    guarded(() => ({ issues: archivedOf(ctx, boardFor(ctx, viewerOf(ctx, deps, req), i.board, 'viewer')) })),
   );
   serve(app, docket.subscribe, async (i, req) =>
     guarded(() => {

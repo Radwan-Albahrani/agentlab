@@ -467,13 +467,13 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
         setPicking({ kind, ids });
       }, 300);
   };
-  const bulk = (ids: string[], values: BulkValues) => {
+  const bulk = (ids: string[], values: BulkValues, quiet = false) => {
     // a new status moves the cards: they slide there
     if (values.status) captureFlip();
     return act(
       'bulk',
       { issues: ids, values },
-      { shown: (x) => ({ ...x, issues: bulkShown(x.issues, ids, values, Date.now()) }) },
+      { shown: (x) => ({ ...x, issues: bulkShown(x.issues, ids, values, Date.now()) }), quiet },
     );
   };
   // the card's agent mark: on to the viewer's agent, or off whichever agent has it
@@ -511,7 +511,18 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     const what = ids.length === 1 ? 'this issue' : `these ${ids.length} issues`;
     const linear = d.board.linear.state !== 'off' ? '; Linear keeps its copy' : '';
     if (!(await confirm(`Archive ${what}? It leaves the board${linear}.`, { action: 'Archive', danger: true }))) return;
-    if (await bulk(ids, { archive: true })) setSelected([]);
+    if (!(await bulk(ids, { archive: true }, true))) return;
+    setSelected([]);
+    const n = ids.length === 1 ? '' : ` ${ids.length} issues`;
+    undoable(
+      `Archived${n}.`,
+      Date.now() + 6000,
+      async () => {
+        for (const id of ids) await act('unarchive-issue', { issue: id }, { quiet: true, rethrow: true });
+        return `Unarchived${n}.`;
+      },
+      'Undo for',
+    );
   };
 
   const keys = {

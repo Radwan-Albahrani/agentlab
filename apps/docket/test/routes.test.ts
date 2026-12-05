@@ -71,6 +71,23 @@ describe('scope', () => {
     expect(made.status).toBe(404);
   });
 
+  test('archived issues are listed for the board’s people and come back with unarchive', async () => {
+    const w = world();
+    const board = await teamBoard(w);
+    await createIssue(w.ctx, person(SARA), board, { title: 'Old' });
+    const a = app(w);
+    expect((await post(a, '/api/docket/archive-issue', as(OMAR), { issue: 'ENG-1' })).status).toBe(200);
+    const listed = await get(a, '/api/docket/archived?board=ENG', as(OMAR));
+    expect(listed.body).toMatchObject({ issues: [{ identifier: 'ENG-1', title: 'Old', by: 'Omar', linear: false }] });
+    expect((await get(a, '/api/docket/archived?board=ENG', as(ADA))).status).toBe(404);
+    const back = await post(a, '/api/docket/unarchive-issue', as(SARA), { issue: 'ENG-1' });
+    expect(back).toMatchObject({
+      status: 200,
+      body: { message: 'Back on the board.', issue: { identifier: 'ENG-1', archived: false } },
+    });
+    expect((await get(a, '/api/docket/archived?board=ENG', as(SARA))).body).toEqual({ issues: [] });
+  });
+
   test('admins get counts of boards they are not on, private ones named by their person only', async () => {
     const w = world();
     const board = await teamBoard(w);
