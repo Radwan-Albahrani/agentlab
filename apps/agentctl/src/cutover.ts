@@ -626,7 +626,10 @@ async function one(cfg: Cluster, comp: CompanionCfg, plan: Plan, opts: Options, 
     // stopped by its compose file as it still is (the new one has no bridge to stop), the bridge then removed
     await deploy.stop(cfg, oldStack(comp), plan);
     if (!(await waitGone(cfg, oldStack(comp), sleep))) throw new Failed(`${oldStack(comp)} did not stop`);
-    for (const cid of deploy.containers(cfg, oldStack(comp), 'whatsapp', true)) run(['docker', 'rm', cid]);
+    // Coolify may remove the stopped bridge itself meanwhile: what counts is that none is left, checked below
+    for (const cid of deploy.containers(cfg, oldStack(comp), 'whatsapp', true)) {
+      run(['docker', 'rm', cid], { check: false });
+    }
     if (deploy.containers(cfg, oldStack(comp), 'whatsapp', true).length)
       throw new Failed("the companion's own WhatsApp bridge is still there");
     await render.writeRendered(after, plan);

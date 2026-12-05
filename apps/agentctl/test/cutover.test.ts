@@ -30,6 +30,7 @@ let configPath = '';
 let running = new Map<string, Set<string>>();
 let present = new Map<string, Set<string>>();
 let newJid = JID;
+let rmFindsGone = false; // docker rm finds the container already removed (Coolify got there first)
 let carried: Record<string, unknown> = {};
 let states: Record<string, ChannelStatus['state']> = {};
 let server: ReturnType<typeof Bun.serve> | null = null;
@@ -127,6 +128,7 @@ beforeEach(() => {
   running = new Map([[OLD, new Set(['companion', 'queue', 'whatsapp'])]]);
   present = new Map([[OLD, new Set(['companion', 'queue', 'whatsapp'])]]);
   newJid = JID;
+  rmFindsGone = false;
   carried = {};
   states = {};
   const base = fakeService();
@@ -135,7 +137,9 @@ beforeEach(() => {
     if (cmd[0] === 'docker' && cmd[1] === 'rm') {
       const [stack = '', service = ''] = (cmd[2] ?? '').split('/');
       present.get(stack)?.delete(service);
-      return [0, ''];
+      if (!rmFindsGone) return [0, ''];
+      if (opts?.check !== false) throw new Failed(`docker rm ${cmd[2] ?? ''} failed (1): No such container`);
+      return [1, 'Error response from daemon: No such container'];
     }
     // a container's name and logs, as the rollback keeps them
     if (cmd[0] === 'docker' && cmd[1] === 'inspect' && cmd[3] === '{{.Name}}') return [0, `/${cmd[4] ?? ''}`];
@@ -232,6 +236,12 @@ describe('Channels cutover', () => {
     const doc = readFileSync(deploy.composeFile(after, OLD), 'utf8');
     expect(doc).toContain('COMPANION_CHANNELS_URL');
     expect(doc).not.toContain('whatsapp:\n');
+  });
+
+  test('a bridge removed by someone else between the look and the remove still moves', async () => {
+    rmFindsGone = true; // as the live run found it
+    const after = await move();
+    expect(cutover.load(after)['leafy']?.state).toBe('done');
   });
 
   test('a failed check rolls it back: the session, the state file and the companion’s own stack as before', async () => {
