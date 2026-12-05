@@ -1,6 +1,6 @@
 // The Slack transport itself, for the Slack-only features (errands, team mode, the requests channel's raw reads): set
 // by main.ts when the companion runs Slack.
-import type { SlackTransport } from './slack.ts';
+import type { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
 
 let current: SlackTransport | null = null;
 

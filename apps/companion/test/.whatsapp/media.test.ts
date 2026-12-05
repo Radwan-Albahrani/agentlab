@@ -7,7 +7,7 @@ import { beforeEach, expect, test } from 'bun:test';
 import { AGENT_FILES, FILES } from '../../src/config.ts';
 import { SEE } from '../../src/prompts.ts';
 import * as tasks from '../../src/tasks.ts';
-import { FRIEND, OWNER, PNG } from '../fakes/gowa.ts';
+import { FRIEND, OWNER, PNG } from '@agentlab/chat-adapters/whatsapp/fake';
 
 beforeEach(freshWa);
 

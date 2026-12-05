@@ -22,7 +22,7 @@ import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
 import { agentSends } from './helpers-decisions.ts';
 import { knowPeople } from './helpers-routing.ts';
-import { slackError } from './fakes/slack.ts';
+import { slackError } from '@agentlab/chat-adapters/slack/fake';
 
 const SALAH_DM = 'D_U_SALAH';
 const ROOT_DIR = process.env['COMPANION_TEST_ROOT'] ?? '';

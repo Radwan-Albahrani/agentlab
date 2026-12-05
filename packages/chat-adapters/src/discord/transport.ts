@@ -18,17 +18,29 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { qualify, rawId } from '@agentlab/cluster';
+import { adapter, qualify, rawId } from '@agentlab/cluster';
 import type { Channel } from '@agentlab/companion-store';
-import { DiscordError, DiscordJs, type Call, type Link, type Packet } from '@agentlab/chat-links/discord';
-import * as config from '../config.ts';
-import { AGENT_FILES, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, ownerIn, secret } from '../config.ts';
-import { guarded, later } from '../later.ts';
-import type { Action, Button, Json, Message, ThreadMessage } from '../shapes.ts';
+import { DiscordError, DiscordJs, type Call, type Link, type Packet } from './link.ts';
+import * as background from '../later.ts';
+import type { Action, Button, Json, Message, ThreadMessage } from '../contract.ts';
 import { EMOJI, cap, freeName, head, emoji as shortcodes } from '../text.ts';
 import { say } from '../when.ts';
-import * as fmt from './discord-format.ts';
-import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
+import * as fmt from './format.ts';
+import {
+  DM_LINES,
+  RECENT,
+  RECENT_DM,
+  type ChannelContext,
+  type Matcher,
+  type OnAction,
+  type OnChange,
+  type OnMessage,
+  type Person,
+  type PostOptions,
+  type Problem,
+  type Transport,
+} from '../contract.ts';
+import type { Logger } from '@agentlab/log';
 
 export const MAX_UPLOAD = 10 * 1024 * 1024; // a file in a server without boosts (10 MiB); larger ones are skipped
 export const MAX_DOWNLOAD = 100 * 1024 * 1024;
@@ -84,7 +96,7 @@ export interface DiscordOptions {
   fetch?: Fetcher; // the HTTP client of attachment downloads
   token?: string;
   store?: Store;
-  files?: string; // where downloads are saved (FILES)
+  files?: string; // where downloads are saved (ctx.files)
 }
 
 interface Chan {
@@ -145,6 +157,8 @@ export function snowflake(sec: number): string {
 }
 
 export class DiscordTransport implements Transport {
+  readonly ctx: ChannelContext;
+  private readonly log: Logger;
   readonly APP = 'Discord' as const;
   readonly ACTS_AS_OWNER = false;
   readonly HISTORY = true; // messages are fetched from Discord
@@ -198,12 +212,14 @@ export class DiscordTransport implements Transport {
   private flags: number | null = null; // the application's flags (intents granted)
   private readonly saved = new Map<string, string>(); // downloaded path -> its attachment id
 
-  constructor(opts: DiscordOptions = {}) {
+  constructor(ctx: ChannelContext, opts: DiscordOptions = {}) {
+    this.ctx = ctx;
+    this.log = ctx.log;
     this.tokenValue = opts.token ?? '';
     this.link_ = opts.link ?? new DiscordJs(() => this.token());
     this.http = opts.fetch ?? ((url, init) => fetch(url, init));
-    this.store = opts.store ?? config.COMP;
-    this.files = opts.files ?? FILES;
+    this.store = opts.store ?? this.ctx.store;
+    this.files = opts.files ?? this.ctx.files;
     this.link_.onPacket((p) => {
       this.run(p);
     });
@@ -234,7 +250,7 @@ export class DiscordTransport implements Transport {
   }
 
   private token(): string {
-    if (!this.tokenValue) this.tokenValue = secret(TOKEN_FILES['discord'] ?? 'discord-bot-token.txt');
+    if (!this.tokenValue) this.tokenValue = this.ctx.secret.required(adapter('discord').secrets.token);
     return this.tokenValue;
   }
 
@@ -276,7 +292,7 @@ export class DiscordTransport implements Transport {
     try {
       rows = Object.fromEntries(Object.entries(this.store.storeAll()).filter(([k]) => k.startsWith('dc:')));
     } catch (error) {
-      log.warn('discord state unavailable:', String(error).slice(0, 80));
+      this.log.warn('discord state unavailable:', String(error).slice(0, 80));
       return;
     }
     for (const [k, v] of Object.entries(rec(rows['dc:people']))) this.people.set(k, v as PersonRow);
@@ -297,7 +313,7 @@ export class DiscordTransport implements Transport {
     try {
       this.store.storePut(payload);
     } catch (error) {
-      log.warn('discord state not saved:', String(error).slice(0, 80));
+      this.log.warn('discord state not saved:', String(error).slice(0, 80));
     }
   }
 
@@ -316,7 +332,7 @@ export class DiscordTransport implements Transport {
   }
 
   private ownerRaw(): string {
-    return rawId(ownerIn('discord'));
+    return rawId(this.ctx.policy.owner());
   }
 
   private changed(channel: string, ts: string | null | undefined): void {
@@ -324,7 +340,7 @@ export class DiscordTransport implements Transport {
       try {
         fn(channel, ts ?? '');
       } catch (error) {
-        log.warn('change watcher failed:', this.scrub(error));
+        this.log.warn('change watcher failed:', this.scrub(error));
       }
     }
   }
@@ -338,26 +354,26 @@ export class DiscordTransport implements Transport {
   async connect(): Promise<string> {
     this.load();
     const me = await this.get('/users/@me');
-    this.me = { id: str(me['id']), name: str(me['global_name']) || str(me['username']) || NAME };
+    this.me = { id: str(me['id']), name: str(me['global_name']) || str(me['username']) || this.ctx.name };
     try {
       this.flags = Number(rec(await this.get('/applications/@me'))['flags'] ?? 0) || 0;
     } catch (error) {
-      log.warn('discord application unreadable:', this.scrub(error).slice(0, 80));
+      this.log.warn('discord application unreadable:', this.scrub(error).slice(0, 80));
     }
     const owner = this.ownerRaw();
     if (owner) {
       try {
         this.see(await this.get(`/users/${owner}`), {}, ''); // their name, for what the core says about them
       } catch (error) {
-        log.warn('discord: the owner is unreadable:', this.scrub(error).slice(0, 80));
+        this.log.warn('discord: the owner is unreadable:', this.scrub(error).slice(0, 80));
       }
       try {
         this.ownerDm = await this.openRaw(owner);
       } catch (error) {
-        log.warn("discord: can't open the owner's DM (they share no server with the bot?):", this.scrub(error));
+        this.log.warn("discord: can't open the owner's DM (they share no server with the bot?):", this.scrub(error));
       }
     }
-    await guarded('discord channel list', () => this.refreshChannels());
+    await background.guarded(this.log, 'discord channel list', () => this.refreshChannels());
     return this.workspace();
   }
 
@@ -445,7 +461,7 @@ export class DiscordTransport implements Transport {
       const job = await this.ingest('MESSAGE_CREATE', { ...m, channel_id: ch });
       if (job) await job();
     }
-    log.info('replayed', channel, missed.length);
+    this.log.info('replayed', channel, missed.length);
   }
 
   private isMine(author: Json): boolean {
@@ -467,10 +483,10 @@ export class DiscordTransport implements Transport {
     this.chain = this.chain
       .then(() => this.ingest(p.t, p.d))
       .then((job) => {
-        if (job) later('discord handler', async () => this.guard(job));
+        if (job) background.later(this.log, 'discord handler', async () => this.guard(job));
       })
       .catch((error: unknown) => {
-        log.warn('discord packet dropped:', this.scrub(error));
+        this.log.warn('discord packet dropped:', this.scrub(error));
       });
   }
 
@@ -495,7 +511,7 @@ export class DiscordTransport implements Transport {
       case 'READY':
         this.up = true;
         this.downWhy = '';
-        this.me ??= { id: str(rec(d['user'])['id']), name: str(rec(d['user'])['username']) || NAME };
+        this.me ??= { id: str(rec(d['user'])['id']), name: str(rec(d['user'])['username']) || this.ctx.name };
         return null;
       case 'GUILD_CREATE':
         this.seeGuild(d);
@@ -755,7 +771,7 @@ export class DiscordTransport implements Transport {
       : str(rec(d['message_reference'])['message_id']) || str(d['id']);
     this.changed(this.cid(chan.parent || channelId), thread);
     if (!this.tags(str(d['content']), d) || this.seen.includes(`${str(d['id'])}:tagged`)) return null;
-    log.info('tag added by an edit', channelId, str(d['id']));
+    this.log.info('tag added by an edit', channelId, str(d['id']));
     return this.onCreate(d, true);
   }
 
@@ -823,7 +839,7 @@ export class DiscordTransport implements Transport {
         body: decoded ? { type: 6 } : { type: 4, data: { content: 'This button has expired.', flags: 64 } },
       });
     } catch (error) {
-      log.warn('discord: could not answer the button press:', this.scrub(error));
+      this.log.warn('discord: could not answer the button press:', this.scrub(error));
     }
     if (!decoded) return null;
     const ref = str(rec(msg['message_reference'])['message_id']);
@@ -848,7 +864,7 @@ export class DiscordTransport implements Transport {
           return;
         }
       }
-      log.warn('discord: no handler for button', action.action);
+      this.log.warn('discord: no handler for button', action.action);
     };
   }
 
@@ -874,7 +890,7 @@ export class DiscordTransport implements Transport {
 
   // The people who write where the bot is (in a server the owner is in) or were given access: who the owner may mean.
   private colleagueRows(): PersonRow[] {
-    const given = new Set(config.accessList().map(rawId));
+    const given = new Set(this.ctx.policy.accessList().map(rawId));
     const owner = this.ownerRaw();
     return [...this.people.values()].filter(
       (p) => p.id !== owner && (given.has(p.id) || p.guilds.some((g) => this.trusted(g))),
@@ -943,14 +959,14 @@ export class DiscordTransport implements Transport {
   channels(): Channel[] {
     if (now() - this.list.at > 300) {
       this.list.at = now();
-      void guarded('discord channel list', () => this.refreshChannels());
+      void background.guarded(this.log, 'discord channel list', () => this.refreshChannels());
     }
     return this.list.channels;
   }
 
   async forgetChannels(): Promise<void> {
     this.list.at = now();
-    await guarded('discord channel list', () => this.refreshChannels());
+    await background.guarded(this.log, 'discord channel list', () => this.refreshChannels());
   }
 
   async refreshChannels(): Promise<void> {
@@ -1119,7 +1135,7 @@ export class DiscordTransport implements Transport {
       if (error instanceof DiscordError && error.code === 160004)
         this.real.set(`${ch} ${ts}`, true); // it has one
       else {
-        log.warn('discord: could not start a thread, using a reply chain instead:', this.scrub(error));
+        this.log.warn('discord: could not start a thread, using a reply chain instead:', this.scrub(error));
         this.real.set(`${ch} ${ts}`, false);
       }
     }
@@ -1191,7 +1207,7 @@ export class DiscordTransport implements Transport {
         this.sentTo(rawId(channel), to, id);
       }
     } catch (error) {
-      log.warn('discord send failed:', this.scrub(error));
+      this.log.warn('discord send failed:', this.scrub(error));
       this.failedWhy = this.scrub(error);
     }
     return ids;
@@ -1252,7 +1268,7 @@ export class DiscordTransport implements Transport {
         },
       });
     } catch (error) {
-      log.warn('discord edit failed:', this.scrub(error));
+      this.log.warn('discord edit failed:', this.scrub(error));
       this.failedWhy = this.scrub(error);
       return false;
     }
@@ -1322,7 +1338,7 @@ export class DiscordTransport implements Transport {
       return true;
     } catch (error) {
       if (error instanceof DiscordError && error.code === 10008) return true;
-      log.warn('not deleted:', channel, ts, this.scrub(error).slice(0, 120));
+      this.log.warn('not deleted:', channel, ts, this.scrub(error).slice(0, 120));
       return false;
     }
   }
@@ -1344,7 +1360,7 @@ export class DiscordTransport implements Transport {
       try {
         const n = statSync(p).size;
         if (n > MAX_UPLOAD) {
-          log.warn(`discord: file too big to send (${MAX_UPLOAD / 1024 / 1024} MiB limit):`, basename(p));
+          this.log.warn(`discord: file too big to send (${MAX_UPLOAD / 1024 / 1024} MiB limit):`, basename(p));
           continue;
         }
         if (cur.length >= FILES_PER_MESSAGE || (cur.length && size + n > MAX_UPLOAD)) {
@@ -1355,7 +1371,7 @@ export class DiscordTransport implements Transport {
         cur.push({ name: freeName(basename(p), taken), data: new Uint8Array(readFileSync(p)) });
         size += n;
       } catch (error) {
-        log.warn('discord: file unreadable:', basename(p), String(error));
+        this.log.warn('discord: file unreadable:', basename(p), String(error));
       }
     }
     if (cur.length) batches.push(cur);
@@ -1417,7 +1433,7 @@ export class DiscordTransport implements Transport {
     return new Uint8Array(await res.arrayBuffer());
   }
 
-  // [path here, ''] of one attachment saved under FILES/<folder>, else ['', why not].
+  // [path here, ''] of one attachment saved under ctx.files/<folder>, else ['', why not].
   async fetch(file: Json, folder: string): Promise<[string, string]> {
     return this.save(file, folder, new Set());
   }
@@ -1431,7 +1447,7 @@ export class DiscordTransport implements Transport {
     let path: string;
     try {
       if (Number(file['size'] || 0) > MAX_DOWNLOAD) {
-        log.warn(`discord: attachment too big to download (${MAX_DOWNLOAD / 1024 / 1024} MiB limit):`, fname);
+        this.log.warn(`discord: attachment too big to download (${MAX_DOWNLOAD / 1024 / 1024} MiB limit):`, fname);
         return ['', `it is over the ${MAX_DOWNLOAD / 1024 / 1024} MB limit`];
       }
       const data = await this.fetchBytes(url);
@@ -1445,19 +1461,19 @@ export class DiscordTransport implements Transport {
       writeFileSync(path, data);
       chmodSync(path, 0o644);
     } catch (error) {
-      log.warn('discord: file download failed:', fname, this.scrub(error).slice(0, 80));
+      this.log.warn('discord: file download failed:', fname, this.scrub(error).slice(0, 80));
       return ['', `couldn't download it: ${this.scrub(error).slice(0, 100)}`];
     }
     return [path, ''];
   }
 
-  // Save a message's files under FILES/<folder>; the paths as the agent sees them.
+  // Save a message's files under ctx.files/<folder>; the paths as the agent sees them.
   async download(files: readonly Json[], folder: string): Promise<string[]> {
     const used = new Set<string>();
     const out: string[] = [];
     for (const f of files) {
       const [p] = await this.save(f, folder, used);
-      if (p) out.push(`${AGENT_FILES}/${folder}/${basename(p)}`);
+      if (p) out.push(`${this.ctx.agentFiles}/${folder}/${basename(p)}`);
     }
     return out;
   }
@@ -1475,7 +1491,9 @@ export class DiscordTransport implements Transport {
     return {
       ts: str(m['id']),
       user: bot && !me ? '' : this.cid(uid),
-      name: me ? NAME : this.people.get(uid)?.name || str(author['global_name']) || str(author['username']) || 'An app',
+      name: me
+        ? this.ctx.name
+        : this.people.get(uid)?.name || str(author['global_name']) || str(author['username']) || 'An app',
       text: me ? raw.trim() : this.ask(raw).trim(),
       raw_text: raw,
       files: this.filesOf(m),
@@ -1544,7 +1562,7 @@ export class DiscordTransport implements Transport {
       }
       return chain.length ? this.sorted(chain) : null;
     } catch (error) {
-      log.warn('thread unreadable:', channel, thread, this.scrub(error).slice(0, 120));
+      this.log.warn('thread unreadable:', channel, thread, this.scrub(error).slice(0, 120));
       return null;
     }
   }
@@ -1583,7 +1601,7 @@ export class DiscordTransport implements Transport {
       });
       return this.sorted(got.filter((m) => seconds(str(m['id'])) >= oldest));
     } catch (error) {
-      log.warn('context failed:', this.scrub(error).slice(0, 120));
+      this.log.warn('context failed:', this.scrub(error).slice(0, 120));
       return [];
     }
   }

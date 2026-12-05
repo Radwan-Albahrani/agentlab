@@ -3,7 +3,7 @@
 import { App, LogLevel, SocketModeReceiver } from '@slack/bolt';
 import { WebClient } from '@slack/web-api';
 import type { Logger } from '@agentlab/log';
-import type { Secret } from './secret.ts';
+import type { Secret } from '../secret.ts';
 
 export const PING_TIMEOUT = 15_000; // ms Slack's pong may take: a busy moment is not a dead socket
 export const RESEND_FOR = 60_000; // ms a send made while the socket reconnects waits for the new connection

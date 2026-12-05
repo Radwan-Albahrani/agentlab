@@ -32,7 +32,7 @@ import type { Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { BOT_ID, FRIEND, GENERAL, OWNER_ID, STRANGER, apiError } from '../fakes/discord.ts';
+import { BOT_ID, FRIEND, GENERAL, OWNER_ID, STRANGER, apiError } from '@agentlab/chat-adapters/discord/fake';
 
 beforeEach(fresh);
 afterEach(() => {

@@ -3,7 +3,7 @@ import type { Channel } from '@agentlab/companion-store';
 import * as chat from './chat/index.ts';
 import { AGENT_FILES, NAME, RECENT, RECENT_DM, org, workTools } from './config.ts';
 import * as gate from './gate.ts';
-import { RULE, say } from './when.ts';
+import { RULE, say } from '@agentlab/chat-adapters/when';
 
 type Channels = readonly Channel[];
 

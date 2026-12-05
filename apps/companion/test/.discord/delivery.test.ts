@@ -27,7 +27,7 @@ import * as polls from '../../src/polls.ts';
 import type { Item, Json, Poll, Task } from '../../src/shapes.ts';
 import { keyOf, state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
-import { BOT_ID, FRIEND, GENERAL, OTHER, STRANGER, apiError, user } from '../fakes/discord.ts';
+import { BOT_ID, FRIEND, GENERAL, OTHER, STRANGER, apiError, user } from '@agentlab/chat-adapters/discord/fake';
 
 beforeEach(fresh);
 afterEach(() => {

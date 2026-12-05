@@ -1,7 +1,7 @@
 // A fake Slack: the bot's WebClient and the owner's user-token client, recording what the bot sends (tests/fake_slack.py).
 import type { WebClient } from '@slack/web-api';
-import type { Json } from '../../src/shapes.ts';
-import { str } from '../../src/text.ts';
+import type { Json } from '../contract.ts';
+import { str } from '../text.ts';
 
 export const OWNER = 'U_OWNER';
 export const NAMES: Record<string, string> = { [OWNER]: 'Sam', U_SALAH: 'Salah', U_ALI: 'Ali Example' };

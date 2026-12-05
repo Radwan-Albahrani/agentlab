@@ -4,7 +4,8 @@
 import { FILE_STATES, ITEM_KINDS, ITEM_STATES, PHASES, ROUTE_BY } from '@agentlab/companion-store';
 import { z } from 'zod';
 
-export type Json = Record<string, unknown>;
+export type { Json } from '@agentlab/chat-adapters';
+
 const Any = z.record(z.string(), z.unknown());
 
 export const PARTY_KINDS = ['owner', 'colleague', 'errand'] as const;
@@ -484,52 +485,5 @@ export const State = z.strictObject({
 });
 export type State = z.infer<typeof State>;
 
-// --- the chat seam: what the transports hand the core, not kept in State --------------------------------------
-
-export type Style = 'primary' | 'danger' | null;
-export type Button = readonly [action: string, label: string, value: string, style: Style];
-
-// A message someone sent, as the transport hands it to the message handler.
-export interface Message {
-  channel: string;
-  ts: string;
-  thread: string | null;
-  user: string | null;
-  text: string; // readable, without the mention that addressed the bot
-  raw_text: string; // as the app sent it
-  files: Json[];
-  mentioned: boolean;
-  dm: boolean;
-  bot: boolean;
-  native: Json | null; // the transport's own event, read only by Slack-only code
-}
-
-// A button press.
-export interface Action {
-  action: string;
-  value: string;
-  user: string;
-  channel: string;
-  ts: string; // the message holding the button
-  thread: string | null;
-}
-
-// A message read back from the app, anyone's, the bot's own too.
-export interface ThreadMessage {
-  ts: string;
-  user: string;
-  name: string;
-  text: string;
-  raw_text: string;
-  files: Json[];
-  bot: boolean;
-  me: boolean;
-  mentioned: boolean;
-  edited: boolean;
-  deleted: boolean;
-  notice: boolean;
-  native: Json | null;
-  at?: number;
-  quoted?: boolean; // its own message that the call replies to (WhatsApp)
-  replied?: boolean; // someone's message (not its own) that the call replies to (WhatsApp)
-}
+// --- the chat seam: what the transports hand the core, not kept in State (@agentlab/chat-adapters) -------------
+export type { Action, Button, Message, Style, ThreadMessage } from '@agentlab/chat-adapters';

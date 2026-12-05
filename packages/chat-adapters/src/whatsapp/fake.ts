@@ -2,7 +2,7 @@
 // request and answering like the real one (checked against the v9.11.0 image: {code, message, results}), and the
 // signed webhook events GOWA would post.
 import { createHmac } from 'node:crypto';
-import type { Json } from '../../src/shapes.ts';
+import type { Json } from '../contract.ts';
 
 export const OWNER_NUMBER = '491700000001';
 export const OWNER = `${OWNER_NUMBER}@s.whatsapp.net`; // the linked account: the owner

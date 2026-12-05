@@ -20,8 +20,8 @@ import type { Button, Item, Json, Outcome, Request, Route, Task } from './shapes
 import { key, keyOf, newTask, save } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, quote, str } from './text.ts';
-import { say } from './when.ts';
+import { firstSentence, quote, str } from '@agentlab/chat-adapters/text';
+import { say } from '@agentlab/chat-adapters/when';
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

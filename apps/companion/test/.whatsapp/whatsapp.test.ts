@@ -22,8 +22,8 @@ import { join } from 'node:path';
 import { beforeEach, expect, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3db';
 import * as chat from '../../src/chat/index.ts';
-import { ENDPOINTS, WhatsAppError } from '@agentlab/chat-links/whatsapp';
-import * as fmt from '../../src/chat/whatsapp-format.ts';
+import { ENDPOINTS, WhatsAppError } from '@agentlab/chat-adapters/whatsapp/link';
+import * as fmt from '@agentlab/chat-adapters/whatsapp/format';
 import {
   CALL_WINDOW,
   HUB_LINE,
@@ -31,7 +31,7 @@ import {
   RECONNECT,
   STATUS_EDITABLE,
   WhatsappTransport,
-} from '../../src/chat/whatsapp.ts';
+} from '@agentlab/chat-adapters/whatsapp/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as ledger from '../../src/ledger.ts';
@@ -41,8 +41,8 @@ import * as publish from '../../src/publish.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { say as when } from '../../src/when.ts';
-import { FRIEND, GROUP, OWNER, OWNER_LID, event, payload, signature } from '../fakes/gowa.ts';
+import { say as when } from '@agentlab/chat-adapters/when';
+import { FRIEND, GROUP, OWNER, OWNER_LID, event, payload, signature } from '@agentlab/chat-adapters/whatsapp/fake';
 
 const SIGNED = fmt.signature('Leafy');
 
@@ -502,7 +502,10 @@ test('only the listed endpoints', async () => {
   expect(await refusal(wa.call('POST', '/send/poll', { body: { phone: OWNER } }))).toMatch(/not a route/);
   const refused = await wa.call('POST', '/message/{id}/read', { ids: { id: 'x' } }).catch((e: unknown) => e);
   expect(refused).toBeInstanceOf(WhatsAppError);
-  const src = readFileSync(join(import.meta.dir, '../../src/chat/whatsapp.ts'), 'utf8');
+  const src = readFileSync(
+    join(import.meta.dir, '../../../../packages/chat-adapters/src/whatsapp/transport.ts'),
+    'utf8',
+  );
   const routes = [...src.matchAll(/'(\/send\/\w+)'/g)].map((m) => m[1] ?? '');
   const listed = new Set([...ENDPOINTS].map((e) => e.split(' ')[1]));
   expect(routes.length).toBeGreaterThan(0);

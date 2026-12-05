@@ -1,8 +1,8 @@
 // One companion on Slack, Telegram and WhatsApp at once (tests_apps/conftest.py): COMPANION_APPS is fixed when
 // config.ts first loads, so this folder runs in a `bun test --isolate` of its own (suites.test.ts):
 //   COMPANION_APPS=slack,telegram,whatsapp bun test --isolate ./apps/companion/test/.apps
-// Slack is faked at its client (fakes/slack.ts), Telegram at its Bot API (fakes/telegram.ts), WhatsApp at its GOWA
-// bridge (fakes/gowa.ts, the owner's phone linked), T3 at its calls.
+// Slack is faked at its client (slack/fake.ts in @agentlab/chat-adapters), Telegram at its Bot API (telegram/fake.ts), WhatsApp at its GOWA
+// bridge (whatsapp/fake.ts in @agentlab/chat-adapters, the owner's phone linked), T3 at its calls.
 import './apps.ts';
 import { bot, fresh, receive, setSettings } from '../harness.ts';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -10,16 +10,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spyOn } from 'bun:test';
 import * as chat from '../../src/chat/index.ts';
-import { TelegramTransport } from '../../src/chat/telegram.ts';
-import { WhatsappTransport } from '../../src/chat/whatsapp.ts';
+import { TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
+import { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as routing from '../../src/routing.ts';
 import type { Json } from '../../src/shapes.ts';
 import * as t3 from '../../src/t3.ts';
 import { ROOT } from '../env.ts';
-import { FakeGOWA, SECRET, event, payload } from '../fakes/gowa.ts';
-import { FakeStore, FakeTelegram, OWNER_ID, user } from '../fakes/telegram.ts';
+import { FakeGOWA, SECRET, event, payload } from '@agentlab/chat-adapters/whatsapp/fake';
+import { FakeStore, FakeTelegram, OWNER_ID, user } from '@agentlab/chat-adapters/telegram/fake';
+import { channelContext } from '../../src/chat/context.ts';
 
 export { COMPANION_DIR, OWNER as SLACK_OWNER, bot, setSettings, slack } from '../harness.ts';
 export { agentSends } from '../helpers-decisions.ts';
@@ -32,7 +33,7 @@ writeFileSync(
 
 export const api = new FakeTelegram();
 export const tgStore = new FakeStore();
-export const tg = new TelegramTransport({
+export const tg = new TelegramTransport(channelContext('telegram'), {
   call: api.call,
   store: tgStore,
   files: mkdtempSync(join(tmpdir(), 'tg-files-')),
@@ -40,7 +41,7 @@ export const tg = new TelegramTransport({
   sleep: async () => {},
 });
 export const gowa = new FakeGOWA();
-export const wa = new WhatsappTransport({ fetcher: gowa.fetch, sleep: async () => {} });
+export const wa = new WhatsappTransport(channelContext('whatsapp'), { fetcher: gowa.fetch, sleep: async () => {} });
 chat.use('telegram', tg);
 chat.use('whatsapp', wa);
 

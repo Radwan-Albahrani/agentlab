@@ -5,20 +5,33 @@ import { basename, join } from 'node:path';
 import type { App } from '@slack/bolt';
 import type { Channel } from '@agentlab/companion-store';
 import type { ChatPostMessageArguments, WebClient } from '@slack/web-api';
-import { ownerClient, slackApp } from '@agentlab/chat-links/slack';
-import { AGENT_FILES, DM_LINES, FILES, RECENT, RECENT_DM, SECRET, log, ownerIn, secret } from '../config.ts';
-import { guarded } from '../later.ts';
-import type { Action, Button, Json, Message, ThreadMessage } from '../shapes.ts';
+import { ownerClient, slackApp } from './link.ts';
+import * as background from '../later.ts';
+import type { Action, Button, Json, Message, ThreadMessage } from '../contract.ts';
 import { toSlack, withoutMention } from '../text.ts';
 import { say } from '../when.ts';
-import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
+import {
+  DM_LINES,
+  RECENT,
+  RECENT_DM,
+  type ChannelContext,
+  type Matcher,
+  type OnAction,
+  type OnChange,
+  type OnMessage,
+  type Person,
+  type PostOptions,
+  type Problem,
+  type Transport,
+} from '../contract.ts';
+import type { Logger } from '@agentlab/log';
 
 export const IGNORED = ['message_changed', 'message_deleted', 'bot_message', 'channel_join'];
 export const WORDS = [undefined, 'thread_broadcast', 'file_share', 'bot_message', 'tombstone'];
 const VIDEOS = ['.mp4', '.mov', '.webm'];
 const SHARE_TRIES = 30;
 const SHARE_EVERY = 2_000;
-export const MANIFEST = join(import.meta.dir, '..', '..', 'slack-manifest.yml');
+export const MANIFEST = join(import.meta.dir, 'manifest.yml');
 export const BROADCASTS = new Set(['here', 'channel', 'everyone']);
 // code, Slack's own <…> tokens (mentions, links) and bare URLs: never tagged
 const UNTOUCHED = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<[^>\n]*>|https?:\/\/\S+/g;
@@ -74,6 +87,8 @@ export function memberName(u: Json): string {
 }
 
 export class SlackTransport implements Transport {
+  readonly ctx: ChannelContext;
+  private readonly log: Logger;
   readonly APP = 'Slack' as const;
   readonly HISTORY = true;
   readonly KNOWS_DELETIONS = true; // a deleted message stays as a tombstone, or is gone from conversations.replies
@@ -116,10 +131,12 @@ export class SlackTransport implements Transport {
     pattern: null,
   };
 
-  constructor(opts: { client?: WebClient; user?: WebClient | null; app?: App } = {}) {
-    this.app = opts.app ?? slackApp(SECRET, log);
+  constructor(ctx: ChannelContext, opts: { client?: WebClient; user?: WebClient | null; app?: App } = {}) {
+    this.ctx = ctx;
+    this.log = ctx.log;
+    this.app = opts.app ?? slackApp(ctx.secret, ctx.log);
     this.client = opts.client ?? this.app.client;
-    this.user = opts.user !== undefined ? opts.user : ownerClient(SECRET);
+    this.user = opts.user !== undefined ? opts.user : ownerClient(this.ctx.secret);
     this.ACTS_AS_OWNER = this.user !== null;
   }
 
@@ -150,7 +167,7 @@ export class SlackTransport implements Transport {
       try {
         fn(channel, ts ?? '');
       } catch (error) {
-        log.warn('change watcher failed:', error);
+        this.log.warn('change watcher failed:', error);
       }
     }
   }
@@ -168,7 +185,7 @@ export class SlackTransport implements Transport {
         if (!cursor) break;
       }
     } catch (error) {
-      log.warn('people list unavailable:', errorOf(error).slice(0, 80));
+      this.log.warn('people list unavailable:', errorOf(error).slice(0, 80));
       this.people.at = Date.now();
       return;
     }
@@ -183,13 +200,13 @@ export class SlackTransport implements Transport {
   peopleList(): Json[] {
     if (Date.now() - this.people.at > 600_000) {
       this.people.at = Date.now();
-      void guarded('slack people', () => this.refreshPeople());
+      void background.guarded(this.log, 'slack people', () => this.refreshPeople());
     }
     return this.people.list;
   }
 
   colleagues(): Person[] {
-    const owner = ownerIn('slack');
+    const owner = this.ctx.policy.owner();
     return this.peopleList()
       .filter((u) => u['id'] !== owner && !(u['is_restricted'] || u['is_ultra_restricted'] || u['id'] === 'USLACKBOT'))
       .map((u) => ({ id: str(u['id']), name: memberName(u), avatar: str(rec(u['profile'])['image_48']) }))
@@ -200,7 +217,7 @@ export class SlackTransport implements Transport {
     this.peopleList();
     const m = this.people.byId.get(uid) ?? this.others.get(uid);
     if (m) return m;
-    void guarded('slack users.info', async () => {
+    void background.guarded(this.log, 'slack users.info', async () => {
       const res = await this.client.users.info({ user: uid });
       if (res.user) this.others.set(uid, rec(res.user));
     });
@@ -294,7 +311,7 @@ export class SlackTransport implements Transport {
   }
 
   ask(text: string | null | undefined): string {
-    return this.readable(withoutMention(text, new Set([this.botUser(), ownerIn('slack')])));
+    return this.readable(withoutMention(text, new Set([this.botUser(), this.ctx.policy.owner()])));
   }
 
   botUser(): string {
@@ -336,7 +353,7 @@ export class SlackTransport implements Transport {
     const known = this.names.get(channel) ?? this.channels().find((c) => c.id === channel)?.name;
     if (known !== undefined) return known;
     this.names.set(channel, '');
-    void guarded('slack channel name', async () => {
+    void background.guarded(this.log, 'slack channel name', async () => {
       const res = await this.client.conversations.info({ channel });
       this.names.set(channel, str(rec(res.channel)['name']));
     });
@@ -367,14 +384,14 @@ export class SlackTransport implements Transport {
   channels(): Channel[] {
     if (Date.now() - this.chans.at > 300_000) {
       this.chans.at = Date.now();
-      void guarded('slack channel list', () => this.refreshChannels());
+      void background.guarded(this.log, 'slack channel list', () => this.refreshChannels());
     }
     return this.chans.list;
   }
 
   async forgetChannels(): Promise<void> {
     this.chans.at = Date.now();
-    await guarded('slack channel list', () => this.refreshChannels());
+    await background.guarded(this.log, 'slack channel list', () => this.refreshChannels());
   }
 
   // Asked live, as an invite or a removal must count at once (a tag waiting for the invite starts within seconds).
@@ -463,7 +480,7 @@ export class SlackTransport implements Transport {
       } catch (error) {
         const why = errorOf(error);
         if (legacy || !why.includes('invalid_blocks')) {
-          log.warn('slack send failed:', why);
+          this.log.warn('slack send failed:', why);
           this.failedWhy = why;
           break;
         }
@@ -606,7 +623,7 @@ export class SlackTransport implements Transport {
         const why = errorOf(error);
         if (why === 'message_not_found') return true;
         if (why !== 'ratelimited') {
-          log.warn('not deleted:', channel, ts, why);
+          this.log.warn('not deleted:', channel, ts, why);
           return false;
         }
         const after = Number(rec(rec(error)['data'])['retryAfter'] ?? 3);
@@ -647,7 +664,7 @@ export class SlackTransport implements Transport {
             for (const s of arr(rec(shares[kind])[channel])) if (str(s['ts'])) return str(s['ts']);
           }
         } catch (error) {
-          log.warn('files.info failed:', id, errorOf(error));
+          this.log.warn('files.info failed:', id, errorOf(error));
         }
       }
       if (i < SHARE_TRIES - 1) await Bun.sleep(SHARE_EVERY);
@@ -666,7 +683,7 @@ export class SlackTransport implements Transport {
           if (found[0]) return str(found[0]['ts']);
         }
       } catch (error) {
-        log.warn('upload not found:', errorOf(error).slice(0, 120));
+        this.log.warn('upload not found:', errorOf(error).slice(0, 120));
         return '';
       }
       await Bun.sleep(500 * (n + 1));
@@ -718,7 +735,7 @@ export class SlackTransport implements Transport {
           if (!r.has_more || !cursor) return out.map((m) => this.threadMessage(m));
         }
       } catch (error) {
-        log.warn('thread unreadable:', channel, ts, errorOf(error).slice(0, 120));
+        this.log.warn('thread unreadable:', channel, ts, errorOf(error).slice(0, 120));
       }
     }
     return null;
@@ -741,19 +758,19 @@ export class SlackTransport implements Transport {
     const url = str(f['url_private_download']) || str(f['url_private']);
     if (!url) return ['', 'Slack gave no link to it'];
     const fname = (str(f['name']) || str(f['id']) || 'file').replace(/[^\w.-]+/g, '_').slice(0, 80);
-    const dir = join(FILES, folder);
+    const dir = join(this.ctx.files, folder);
     const path = join(dir, fname);
     try {
       mkdirSync(dir, { recursive: true });
       const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${secret('bot-token.txt')}` },
+        headers: { Authorization: `Bearer ${this.ctx.secret.required('bot-token.txt')}` },
         signal: AbortSignal.timeout(60_000),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       writeFileSync(path, new Uint8Array(await res.arrayBuffer()));
       chmodSync(path, 0o644);
     } catch (error) {
-      log.warn('file download failed:', fname, error);
+      this.log.warn('file download failed:', fname, error);
       return ['', `couldn't download it: ${String(error instanceof Error ? error.message : error).slice(0, 100)}`];
     }
     return [path, ''];
@@ -763,7 +780,7 @@ export class SlackTransport implements Transport {
     const out: string[] = [];
     for (const f of files) {
       const [p] = await this.fetch(f, folder);
-      if (p) out.push(`${AGENT_FILES}/${folder}/${basename(p)}`);
+      if (p) out.push(`${this.ctx.agentFiles}/${folder}/${basename(p)}`);
     }
     return out;
   }
@@ -829,7 +846,7 @@ export class SlackTransport implements Transport {
         .reverse()
         .map((m) => this.threadMessage(m));
     } catch (error) {
-      log.warn('context failed:', errorOf(error));
+      this.log.warn('context failed:', errorOf(error));
       return [];
     }
   }
@@ -841,10 +858,10 @@ export class SlackTransport implements Transport {
     this.me = str(me.user_id);
     this.workspaceUrl = str(me.url);
     this.scopes['bot'] = str(rec(rec(me)['response_metadata'])['scopes'] ?? '') || null;
-    const owner = ownerIn('slack');
+    const owner = this.ctx.policy.owner();
     if (owner) this.ownerDm = await this.openDm(owner);
-    await guarded('slack people', () => this.refreshPeople());
-    await guarded('slack channel list', () => this.refreshChannels());
+    await background.guarded(this.log, 'slack people', () => this.refreshPeople());
+    await background.guarded(this.log, 'slack channel list', () => this.refreshChannels());
     return this.workspaceUrl;
   }
 
@@ -860,14 +877,14 @@ export class SlackTransport implements Transport {
         const r = rec(await this.user.auth.test());
         tokens.push(['user', str(rec(r['response_metadata'])['scopes']) || null]);
       } catch (error) {
-        log.warn('user token check failed:', errorOf(error));
+        this.log.warn('user token check failed:', errorOf(error));
       }
     }
     const out: Problem[] = [];
     for (const [kind, granted] of tokens) {
       const missing = missingScopes(granted, kind);
       if (missing.length) {
-        log.warn(`Slack ${kind} token is missing scopes:`, missing.join(', '));
+        this.log.warn(`Slack ${kind} token is missing scopes:`, missing.join(', '));
         out.push([
           `The Slack app is missing ${kind} scopes: ${missing.join(', ')}`,
           `Add them under OAuth & Permissions (${kind} token scopes), then reinstall the app. Until then some messages are never seen.`,
@@ -958,7 +975,7 @@ export class SlackTransport implements Transport {
     let tagged = mentioned;
     let once = str(event['ts']);
     if (edited) {
-      log.info('tag added by an edit', str(event['channel']), str(edited['ts']));
+      this.log.info('tag added by an edit', str(event['channel']), str(edited['ts']));
       ev = edited;
       tagged = true;
       once = `${str(edited['ts'])}:tagged`;
@@ -970,11 +987,11 @@ export class SlackTransport implements Transport {
   onMessage(handler: OnMessage): void {
     this.handlers.push(handler);
     this.app.event('app_mention', async ({ event }) => {
-      await guarded('slack mention', () => this.incoming(handler, rec(event), true));
+      await background.guarded(this.log, 'slack mention', () => this.incoming(handler, rec(event), true));
     });
     this.app.event('message', async ({ event }) => {
       const ev = rec(event);
-      await guarded('slack message', () =>
+      await background.guarded(this.log, 'slack message', () =>
         this.incoming(handler, ev, str(ev['text']).includes(`<@${this.botUser()}>`)),
       );
     });
@@ -996,7 +1013,7 @@ export class SlackTransport implements Transport {
         );
       }
     }
-    log.info('replayed', channel, missed.length);
+    this.log.info('replayed', channel, missed.length);
   }
 
   action(body: Json): Action {
@@ -1017,7 +1034,7 @@ export class SlackTransport implements Transport {
     this.actions.push([matcher, handler]);
     this.app.action(matcher, async ({ ack, body }) => {
       await ack();
-      await guarded(`slack action ${String(matcher)}`, () => handler(this.action(rec(body))));
+      await background.guarded(this.log, `slack action ${String(matcher)}`, () => handler(this.action(rec(body))));
     });
   }
 

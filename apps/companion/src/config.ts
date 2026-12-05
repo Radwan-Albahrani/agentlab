@@ -1,6 +1,6 @@
 // Environment, secrets and paths (read once at start) and the hub-editable settings (re-read on every use).
 import { join } from 'node:path';
-import { secretsIn } from '@agentlab/chat-links/secret';
+import { secretsIn } from '@agentlab/chat-adapters/secret';
 import {
   CompanionStore,
   normalise,

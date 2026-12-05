@@ -23,19 +23,32 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { Server } from 'bun';
-import { GowaLink, WhatsAppError, type Fetcher, type Files } from '@agentlab/chat-links/whatsapp';
-import type { Channel, CompanionStore } from '@agentlab/companion-store';
-import * as config from '../config.ts';
-import { AGENT_FILES, DM_LINES, FILES, ID, NAME, RECENT, RECENT_DM, TOKEN_FILES, log } from '../config.ts';
-import { CALL_STATUS, STATUS_DUE, type CallStatusState, type StatusDueState } from '../fsm.ts';
-import { guarded, later } from '../later.ts';
-import type { Json, Message, ThreadMessage } from '../shapes.ts';
+import { GowaLink, WhatsAppError, type Fetcher, type Files } from './link.ts';
+import type { Channel } from '@agentlab/companion-store';
+import { CALL_STATUS, STATUS_DUE, type CallStatusState, type StatusDueState } from './machines.ts';
+import * as background from '../later.ts';
+import type { Json, Message, ThreadMessage } from '../contract.ts';
 import { EMOJI } from '../text.ts';
 import { say } from '../when.ts';
-import * as fmt from './whatsapp-format.ts';
-import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
+import * as fmt from './format.ts';
+import {
+  DM_LINES,
+  RECENT,
+  RECENT_DM,
+  type ChannelContext,
+  type ChannelStore,
+  type Matcher,
+  type OnAction,
+  type OnChange,
+  type OnMessage,
+  type Person,
+  type PostOptions,
+  type Problem,
+  type Transport,
+} from '../contract.ts';
+import type { Logger } from '@agentlab/log';
+import { adapter } from '@agentlab/cluster';
 
-export const DEVICE = ID; // GOWA serves several devices: this companion's is named after it
 export const PORT = 8791; // the webhook GOWA posts to (http://companion:8791/whatsapp)
 export const CALL_WINDOW = 24 * 3600; // a call opens its chat for a day; each new call there renews it
 // a person's status message: edited at most this often, and only while WhatsApp still lets it be edited (~15 min)
@@ -212,6 +225,8 @@ function fresh(): { meta: Meta; status: WhatsappTransport['status'] } {
 }
 
 export class WhatsappTransport implements Transport {
+  readonly ctx: ChannelContext;
+  private readonly log: Logger;
   readonly APP = 'WhatsApp' as const;
   readonly ACTS_AS_OWNER = false; // Slack's owner token (errands, team and dry-run modes): not this
   readonly HISTORY = false; // it keeps its own log of calls and answers
@@ -233,7 +248,7 @@ export class WhatsappTransport implements Transport {
 
   // What tests replace: GOWA's address and the fetch reaching it, the store, waiting, and the status timer.
   gowa: GowaLink;
-  comp: Pick<CompanionStore, 'storeAll' | 'storePut' | 'storeDelete' | 'whatsappLink' | 'event'>;
+  comp: ChannelStore;
   sleep: (seconds: number) => Promise<void>;
   schedule: (seconds: number, fn: (arg: string) => Promise<void>, arg: string) => void;
   linkFor = LINK_FOR;
@@ -268,6 +283,7 @@ export class WhatsappTransport implements Transport {
   private beat: ReturnType<typeof setInterval> | null = null;
 
   constructor(
+    ctx: ChannelContext,
     opts: {
       base?: string;
       fetcher?: Fetcher;
@@ -275,17 +291,19 @@ export class WhatsappTransport implements Transport {
       sleep?: (seconds: number) => Promise<void>;
     } = {},
   ) {
+    this.ctx = ctx;
+    this.log = ctx.log;
     this.gowa = new GowaLink({
-      device: DEVICE,
-      env: () => config.secret(TOKEN_FILES['whatsapp'] ?? 'whatsapp-gowa.env'),
+      device: ctx.id,
+      env: () => this.ctx.secret.required(adapter('whatsapp').secrets.token),
       ...(opts.base ? { base: opts.base } : {}),
       ...(opts.fetcher ? { fetcher: opts.fetcher } : {}),
     });
-    this.comp = opts.comp ?? config.COMP;
+    this.comp = opts.comp ?? this.ctx.store;
     this.sleep = opts.sleep ?? ((s) => Bun.sleep(s * 1000));
     this.schedule = (seconds, fn, arg) => {
       setTimeout(() => {
-        later('whatsapp status', () => fn(arg));
+        background.later(this.log, 'whatsapp status', () => fn(arg));
       }, seconds * 1000);
     };
     const start = fresh();
@@ -346,7 +364,7 @@ export class WhatsappTransport implements Transport {
     try {
       rows = Object.fromEntries(Object.entries(this.comp.storeAll()).filter(([k]) => k.startsWith('wa:')));
     } catch (error) {
-      log.warn('whatsapp state unavailable:', String(error).slice(0, 80));
+      this.log.warn('whatsapp state unavailable:', String(error).slice(0, 80));
       return;
     }
     Object.assign(this.meta, rec(rows['wa:meta']));
@@ -365,7 +383,7 @@ export class WhatsappTransport implements Transport {
       this.logs.set(chat, list);
       this.index.set(chat, new Map(list.map((e) => [e.id, e.ts])));
     }
-    config.learnOwner('whatsapp', this.meta.owner);
+    this.ctx.policy.learnOwner(this.meta.owner);
   }
 
   flush(force = false): void {
@@ -388,7 +406,7 @@ export class WhatsappTransport implements Transport {
       this.comp.storePut(payload);
       if (gone.length) this.comp.storeDelete(gone);
     } catch (error) {
-      log.warn('whatsapp state not saved:', String(error).slice(0, 80));
+      this.log.warn('whatsapp state not saved:', String(error).slice(0, 80));
     }
   }
 
@@ -461,7 +479,7 @@ export class WhatsappTransport implements Transport {
       try {
         fn(channel, ts ?? '');
       } catch (error) {
-        log.warn('change watcher failed:', error);
+        this.log.warn('change watcher failed:', error);
       }
     }
   }
@@ -486,9 +504,10 @@ export class WhatsappTransport implements Transport {
   // The account linked is `owner`'s: a different number than before replaces the owner and forgets every call.
   private linked(owner: string): void {
     if (owner !== this.meta.owner) {
-      if (this.meta.owner) log.info('whatsapp: linked to another number; the chats it was called in are forgotten');
+      if (this.meta.owner)
+        this.log.info('whatsapp: linked to another number; the chats it was called in are forgotten');
       Object.assign(this.meta, { owner, owner_lid: '', calls: {}, guests: {}, commands: {} });
-      config.learnOwner('whatsapp', owner);
+      this.ctx.policy.learnOwner(owner);
     }
     if (this.meta.hold.state === 'logged_out' || this.meta.hold.state === 'locked') this.meta.hold = {};
     this.dirty.add('meta');
@@ -496,8 +515,8 @@ export class WhatsappTransport implements Transport {
 
   // GOWA serves several devices: create the companion's once.
   private async ensureDevice(): Promise<void> {
-    if (await this.gowa.ensureDevice()) log.info('whatsapp: created its device in the bridge');
-    log.info('whatsapp: created its device in the bridge');
+    if (await this.gowa.ensureDevice()) this.log.info('whatsapp: created its device in the bridge');
+    this.log.info('whatsapp: created its device in the bridge');
   }
 
   // Read where the link stands from GOWA: reachable, logged in, connected, and as whom.
@@ -556,7 +575,7 @@ export class WhatsappTransport implements Transport {
       await this.ensureDevice();
     } catch (error) {
       this.status.error = error instanceof Error ? error.message : String(error);
-      log.warn('whatsapp: its bridge is not ready:', this.status.error);
+      this.log.warn('whatsapp: its bridge is not ready:', this.status.error);
     }
     await this.refresh();
     return this.workspace();
@@ -639,7 +658,7 @@ export class WhatsappTransport implements Transport {
   async heartbeat(): Promise<void> {
     await this.refresh();
     const nowUp = this.paired() && this.connected();
-    if (nowUp && !this.up) later('whatsapp replay', () => this.catchUp());
+    if (nowUp && !this.up) background.later(this.log, 'whatsapp replay', () => this.catchUp());
     this.up = nowUp;
     this.flush();
   }
@@ -649,8 +668,11 @@ export class WhatsappTransport implements Transport {
     this.load();
     this.stopped = false;
     this.server = this.listen();
-    await guarded('whatsapp status', () => this.heartbeat());
-    this.beat = setInterval(() => void guarded('whatsapp status', () => this.heartbeat()), STATUS_EVERY * 1000);
+    await background.guarded(this.log, 'whatsapp status', () => this.heartbeat());
+    this.beat = setInterval(
+      () => void background.guarded(this.log, 'whatsapp status', () => this.heartbeat()),
+      STATUS_EVERY * 1000,
+    );
   }
 
   async close(): Promise<void> {
@@ -687,7 +709,7 @@ export class WhatsappTransport implements Transport {
     if (body.length > MAX_BODY) return new Response(null, { status: 404 });
     if (!this.signed(body, req.headers.get('X-Hub-Signature-256') ?? '')) {
       this.badSignatures += 1;
-      log.warn('whatsapp: refused a webhook call with a wrong signature');
+      this.log.warn('whatsapp: refused a webhook call with a wrong signature');
       return new Response(null, { status: 401 });
     }
     let event: Json;
@@ -696,7 +718,7 @@ export class WhatsappTransport implements Transport {
     } catch {
       return new Response(null, { status: 400 });
     }
-    later('whatsapp event', () => this.handleEvent(event)); // after answering: GOWA retries what takes over 10 s
+    background.later(this.log, 'whatsapp event', () => this.handleEvent(event)); // after answering: GOWA retries what takes over 10 s
     return new Response(null, { status: 200 });
   }
 
@@ -727,8 +749,8 @@ export class WhatsappTransport implements Transport {
 
   // The word that calls it (the owner's, on the hub), checked: a slash and 1-30 letters, digits or dashes.
   trigger(): string {
-    const word = str(config.feature('whatsapp', 'trigger')).trim();
-    return /^\/[\p{L}\p{N}_-]{1,30}$/u.test(word) ? word : `/${ID}`;
+    const word = str(this.ctx.policy.feature('trigger')).trim();
+    return /^\/[\p{L}\p{N}_-]{1,30}$/u.test(word) ? word : `/${this.ctx.id}`;
   }
 
   private triggered(text: string): boolean {
@@ -814,7 +836,7 @@ export class WhatsappTransport implements Transport {
     const raw = str(p['body']) || this.captionOf(p);
     await this.sending; // an echo of a send still under way waits here until its id is recorded
     if (this.sent.includes(wid) || this.seen.includes(wid)) return null;
-    if (raw.startsWith(fmt.signature(NAME))) return null; // its own words, however they came back
+    if (raw.startsWith(fmt.signature(this.ctx.name))) return null; // its own words, however they came back
     const quoted = str(p['replied_to_id']);
     const own = this.selfChats().has(chat);
     const trigger = this.triggered(raw);
@@ -862,11 +884,17 @@ export class WhatsappTransport implements Transport {
     if (!this.meta.owner || !wid || !this.personChat(chat) || self.has(str(p['chat_lid']))) return null;
     const them = new Set([chat, str(p['chat_lid'])].filter(Boolean));
     const sender = new Set([this.bare(str(p['from'])), str(p['from_lid'])].filter(Boolean));
-    const who = [...them].sort().find((c) => sender.has(c) && config.hasAccess(c) && !self.has(c)) ?? '';
+    const who = [...them].sort().find((c) => sender.has(c) && this.ctx.policy.hasAccess(c) && !self.has(c)) ?? '';
     const raw = str(p['body']) || this.captionOf(p);
     const quoted = str(p['replied_to_id']);
     const called = this.triggered(raw) || this.quotesIt(chat, quoted);
-    if (!who || !called || this.seen.includes(wid) || this.sent.includes(wid) || raw.startsWith(fmt.signature(NAME)))
+    if (
+      !who ||
+      !called ||
+      this.seen.includes(wid) ||
+      this.sent.includes(wid) ||
+      raw.startsWith(fmt.signature(this.ctx.name))
+    )
       return null;
     // GOWA's sender_display_name is the name the owner saved for them, else their own (from_name)
     const shown = str(p['sender_display_name']) || str(p['from_name']);
@@ -905,7 +933,7 @@ export class WhatsappTransport implements Transport {
     let there: string;
     if (verb === 'allow') {
       await this.learnName(chat);
-      const changed = config.giveAccess(chat, true);
+      const changed = this.ctx.policy.giveAccess(chat, true);
       line = changed
         ? `**${this.who(chat)}** can call me now: in your chat with them, a message of theirs that starts with ` +
           `\`${word}\`. Anything sensitive waits for your OK. To undo: \`${word} /deny\` there.`
@@ -914,7 +942,7 @@ export class WhatsappTransport implements Transport {
         ? `${this.name(chat)} can now call me here: start a message with ${word}.`
         : `${this.name(chat)} could already call me here: a message that starts with ${word}.`;
     } else {
-      const changed = config.giveAccess(chat, false);
+      const changed = this.ctx.policy.giveAccess(chat, false);
       delete this.meta.guests[chat]; // their chat closes at once
       this.dirty.add('meta');
       line = changed ? `**${this.who(chat)}** can no longer call me.` : `**${this.who(chat)}** had no access.`;
@@ -1031,7 +1059,7 @@ export class WhatsappTransport implements Transport {
       this.seen.includes(wid) ||
       this.sent.includes(wid) ||
       !this.triggered(raw) ||
-      raw.startsWith(fmt.signature(NAME))
+      raw.startsWith(fmt.signature(this.ctx.name))
     )
       return null;
     const msg = this.record(chat, wid, '', raw, [], this.selfChats().has(chat), true);
@@ -1063,7 +1091,7 @@ export class WhatsappTransport implements Transport {
 
   // The 1:1 chats of the people with access now.
   private guestChats(): string[] {
-    return config.accessList().filter((c) => this.personChat(c));
+    return this.ctx.policy.accessList().filter((c) => this.personChat(c));
   }
 
   // Hand on the calls in this chat that GOWA's webhook didn't deliver (the companion was down, or GOWA gave up after 5
@@ -1080,7 +1108,7 @@ export class WhatsappTransport implements Transport {
     try {
       got = await this.call('GET', '/chat/{chat}/messages', { query, ids: { chat: channel } });
     } catch (error) {
-      log.warn('whatsapp: could not replay', channel, error instanceof Error ? error.message : error);
+      this.log.warn('whatsapp: could not replay', channel, error instanceof Error ? error.message : error);
       return;
     }
     const msgs = arr(got['data']).sort((a, b) => until(a['timestamp']) - until(b['timestamp']));
@@ -1137,13 +1165,16 @@ export class WhatsappTransport implements Transport {
   }
 
   findUser(): [string | null, string] {
-    return [null, `On WhatsApp ${NAME} only answers in the chat you called it from: it never writes to anyone else.`];
+    return [
+      null,
+      `On WhatsApp ${this.ctx.name} only answers in the chat you called it from: it never writes to anyone else.`,
+    ];
   }
 
   // The people with access here, named for the hub's list; it never writes to them first, so nobody else.
   colleagues(): Person[] {
     const self = this.selfChats();
-    return config
+    return this.ctx.policy
       .accessList()
       .filter((u) => u.includes('@') && !self.has(u))
       .map((u) => ({ id: u, name: this.who(u), avatar: '' }));
@@ -1178,7 +1209,7 @@ export class WhatsappTransport implements Transport {
         arr(got['data']).map((g) => [str(g['JID'] ?? g['jid']), str(g['Name'] ?? g['name'] ?? '')]),
       );
     } catch (error) {
-      log.warn('whatsapp: groups unavailable:', error instanceof Error ? error.message : error);
+      this.log.warn('whatsapp: groups unavailable:', error instanceof Error ? error.message : error);
     }
   }
 
@@ -1187,7 +1218,7 @@ export class WhatsappTransport implements Transport {
     if (!String(channel).endsWith('@g.us')) return '';
     if (now() - this.groups.at > 3600) {
       this.groups.at = now();
-      later('whatsapp groups', () => this.refreshGroups());
+      background.later(this.log, 'whatsapp groups', () => this.refreshGroups());
     }
     return this.groups.names[String(channel)] ?? '';
   }
@@ -1243,10 +1274,15 @@ export class WhatsappTransport implements Transport {
     if (this.selfChats().has(chat)) return '';
     if (now() - Number(this.meta.calls[chat] ?? 0) < CALL_WINDOW) return '';
     const guest = this.meta.guests[chat];
-    if (this.personChat(chat) && guest && now() - Number(guest.at || 0) < CALL_WINDOW && config.hasAccess(guest.who))
+    if (
+      this.personChat(chat) &&
+      guest &&
+      now() - Number(guest.at || 0) < CALL_WINDOW &&
+      this.ctx.policy.hasAccess(guest.who)
+    )
       return '';
     if (this.personChat(chat) && now() - Number(this.meta.commands[chat] ?? 0) < COMMAND_REPLY) return ''; // its answer
-    return `not sent: on WhatsApp ${NAME} writes only in a chat you called it from`;
+    return `not sent: on WhatsApp ${this.ctx.name} writes only in a chat you called it from`;
   }
 
   // Wait so that one chat gets a message at most every PER_CHAT_GAP seconds, all chats PER_MINUTE a minute.
@@ -1280,7 +1316,7 @@ export class WhatsappTransport implements Transport {
     const why = this.maySend(chat) || (await this.blocked());
     if (why) {
       this.failedWhy = why;
-      log.info('whatsapp:', why, chat);
+      this.log.info('whatsapp:', why, chat);
       return null;
     }
     return this.alone(async () => {
@@ -1290,7 +1326,7 @@ export class WhatsappTransport implements Transport {
         got = await this.call('POST', route, { body, ...(files ? { files } : {}), ids: { id: msg } });
       } catch (error) {
         this.failedWhy = error instanceof Error ? error.message : String(error);
-        log.warn('whatsapp send failed:', this.failedWhy);
+        this.log.warn('whatsapp send failed:', this.failedWhy);
         return null;
       }
       const mid = str(got['message_id']);
@@ -1308,7 +1344,7 @@ export class WhatsappTransport implements Transport {
       id: str(got['message_id']) || ts,
       thread: thread ?? '',
       user: this.botUser(),
-      name: NAME,
+      name: this.ctx.name,
       me: true,
       text,
       at: now(),
@@ -1330,7 +1366,7 @@ export class WhatsappTransport implements Transport {
   // Send rendered text, signed, as at most fmt.MESSAGES messages quoting the thread's call; longer: its start, then the
   // whole of it as a file. -> the first message's ts.
   private async postBody(chat: string, thread: string | null, body: string): Promise<string | null> {
-    const text = fmt.signature(NAME) + body;
+    const text = fmt.signature(this.ctx.name) + body;
     const parts = fmt.pieces(text);
     if (!parts.length) return this.asFile(chat, thread, body);
     let first: string | null = null;
@@ -1350,11 +1386,11 @@ export class WhatsappTransport implements Transport {
     const start = fmt.pieces(body.slice(0, fmt.LIMIT - 200))[0] ?? '';
     const first = await this.postBody(chat, thread, `${start}\n\n_(the whole answer is in the file)_`);
     if (first) {
-      const folder = join(FILES, 'whatsapp');
+      const folder = join(this.ctx.files, 'whatsapp');
       mkdirSync(folder, { recursive: true });
       const path = join(folder, `answer-${first.replace('.', '')}.md`);
       writeFileSync(path, body, 'utf8');
-      await this.sendFile(chat, thread, path, `${fmt.signature(NAME)}The whole answer`);
+      await this.sendFile(chat, thread, path, `${fmt.signature(this.ctx.name)}The whole answer`);
     }
     return first;
   }
@@ -1453,7 +1489,7 @@ export class WhatsappTransport implements Transport {
   private async editStatus(chat: string, e: Entry, word: string): Promise<boolean> {
     const t = now();
     if (t - Number(e.at) < STATUS_EDITABLE) {
-      const message = fmt.signature(NAME) + word;
+      const message = fmt.signature(this.ctx.name) + word;
       if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return false;
       e.text = message;
     }
@@ -1482,7 +1518,7 @@ export class WhatsappTransport implements Transport {
   // edit -> its ts; it is a plain message from then on (a later turn gets a status message of its own).
   private async intoStatus(chat: string, thread: string | null, body: string): Promise<string | null> {
     const e = thread && !this.selfChats().has(chat) ? this.statusOf(chat, thread) : undefined;
-    const message = fmt.signature(NAME) + body;
+    const message = fmt.signature(this.ctx.name) + body;
     if (e?.call !== 'working' || message.length > fmt.LIMIT || now() - Number(e.at) >= STATUS_EDITABLE) return null;
     if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return null;
     Object.assign(e, { text: message.slice(0, LOG_TEXT), call: CALL_STATUS.to(e.call, 'answer') });
@@ -1545,9 +1581,9 @@ export class WhatsappTransport implements Transport {
   // Its own message `ts` in `channel` (the log entry), or why it may not be changed.
   private own(channel: string, ts: string, where: 'self chat' | 'anywhere'): Entry | string {
     const e = this.entry(channel, ts);
-    if (!e || !e.me) return `not changed: on WhatsApp ${NAME} changes only its own messages`;
+    if (!e || !e.me) return `not changed: on WhatsApp ${this.ctx.name} changes only its own messages`;
     if (where === 'self chat' && !this.selfChats().has(channel))
-      return `not changed: on WhatsApp ${NAME} edits only in your self chat`;
+      return `not changed: on WhatsApp ${this.ctx.name} edits only in your self chat`;
     return e;
   }
 
@@ -1569,7 +1605,7 @@ export class WhatsappTransport implements Transport {
       return false;
     }
     const body = fmt.render(opts.md ?? text, opts.note ?? null) + (opts.buttons?.length ? `\n\n${HUB_LINE}` : '');
-    const message = (fmt.signature(NAME) + body).slice(0, fmt.LIMIT);
+    const message = (fmt.signature(this.ctx.name) + body).slice(0, fmt.LIMIT);
     if ((await this.send('/message/{id}/update', channel, { phone: channel, message }, null, e.id)) === null)
       return false;
     e.text = message.slice(0, LOG_TEXT);
@@ -1645,12 +1681,12 @@ export class WhatsappTransport implements Transport {
     let data: Uint8Array;
     try {
       if (statSync(path).size > MAX_FILE) {
-        log.warn('whatsapp: file too big to send (50 MB):', basename(path));
+        this.log.warn('whatsapp: file too big to send (50 MB):', basename(path));
         return null;
       }
       data = new Uint8Array(readFileSync(path));
     } catch (error) {
-      log.warn('whatsapp: file unreadable:', basename(path), error instanceof Error ? error.message : error);
+      this.log.warn('whatsapp: file unreadable:', basename(path), error instanceof Error ? error.message : error);
       return null;
     }
     const body = { phone: chat, caption, ...this.reply(chat, thread) };
@@ -1668,11 +1704,11 @@ export class WhatsappTransport implements Transport {
   ): Promise<string | null> {
     let first: string | null = null;
     await this.statusDone(String(channel), thread);
-    const signedComment = comment ? fmt.signature(NAME) + fmt.render(comment) : '';
+    const signedComment = comment ? fmt.signature(this.ctx.name) + fmt.render(comment) : '';
     let caption = comment ? fmt.caption(signedComment) : null;
     if (comment && caption === null) first = await this.post(channel, thread, comment, { md: comment });
     for (const path of paths) {
-      const ts = await this.sendFile(channel, thread, path, caption ?? fmt.signature(NAME) + basename(path));
+      const ts = await this.sendFile(channel, thread, path, caption ?? fmt.signature(this.ctx.name) + basename(path));
       caption = null;
       first ??= ts;
     }
@@ -1687,7 +1723,7 @@ export class WhatsappTransport implements Transport {
   async updateCaption(channel: string, ts: string, md: string): Promise<void> {
     const e = this.own(channel, ts, 'self chat');
     if (typeof e === 'string') throw new Error(e);
-    const message = (fmt.signature(NAME) + fmt.render(md)).slice(0, fmt.CAPTION);
+    const message = (fmt.signature(this.ctx.name) + fmt.render(md)).slice(0, fmt.CAPTION);
     const body = { phone: channel, message, media_type: e.upload || 'image' };
     if ((await this.send('/message/{id}/update', channel, body, null, e.id)) === null) throw new Error(this.failedWhy);
     e.text = message;
@@ -1702,7 +1738,7 @@ export class WhatsappTransport implements Transport {
     return Promise.resolve(newer.length ? newer.reduce((a, b) => (Number(b.ts) > Number(a.ts) ? b : a)).ts : null);
   }
 
-  // [path here, ''] of one file of a message, saved under FILES/<folder> (once: a message read again keeps its copy),
+  // [path here, ''] of one file of a message, saved under ctx.files/<folder> (once: a message read again keeps its copy),
   // else ['', why not].
   async fetch(file: Json, folder: string): Promise<[string, string]> {
     const key = `${folder}/${str(file['wa_id'])}/${str(file['kind'])}`;
@@ -1723,7 +1759,7 @@ export class WhatsappTransport implements Transport {
       if (!(error instanceof WhatsAppError)) throw error;
       return ['', `couldn't download it: ${error.message}`];
     }
-    const dest = join(FILES, folder);
+    const dest = join(this.ctx.files, folder);
     mkdirSync(dest, { recursive: true });
     let fname = (str(file['name']) || str(file['wa_id'])).replace(/[^\p{L}\p{N}_.-]+/gu, '_').slice(0, 80);
     // a file named before its kind was known (a replied-to message) takes the extension GOWA saved it with
@@ -1742,12 +1778,12 @@ export class WhatsappTransport implements Transport {
     return [path, ''];
   }
 
-  // Save a call's files under FILES/<folder>; -> the paths as the agent sees them.
+  // Save a call's files under ctx.files/<folder>; -> the paths as the agent sees them.
   async download(files: readonly Json[], folder: string): Promise<string[]> {
     const out: string[] = [];
     for (const f of files) {
       const [p] = await this.fetch(f, folder);
-      if (p) out.push(`${AGENT_FILES}/${folder}/${basename(p)}`);
+      if (p) out.push(`${this.ctx.agentFiles}/${folder}/${basename(p)}`);
     }
     return out;
   }
@@ -1760,7 +1796,7 @@ export class WhatsappTransport implements Transport {
     return {
       ts: String(e.ts),
       user: String(e.user),
-      name: me ? NAME : e.name || this.name(e.user),
+      name: me ? this.ctx.name : e.name || this.name(e.user),
       text: me ? raw.trim() : this.ask(raw),
       raw_text: raw,
       files: [...(e.files ?? [])],
@@ -1799,7 +1835,7 @@ export class WhatsappTransport implements Transport {
       );
     } catch (error) {
       if (!(error instanceof WhatsAppError)) throw error;
-      log.warn(`whatsapp: no ${what}:`, error.message);
+      this.log.warn(`whatsapp: no ${what}:`, error.message);
       return [];
     }
   }
@@ -1808,14 +1844,14 @@ export class WhatsappTransport implements Transport {
   private fromStore(channel: string, m: Json): ThreadMessage {
     const mid = str(m['id']);
     const raw = str(m['content']);
-    const mine = this.sent.includes(mid) || raw.startsWith(fmt.signature(NAME));
+    const mine = this.sent.includes(mid) || raw.startsWith(fmt.signature(this.ctx.name));
     const user = m['is_from_me'] ? this.meta.owner : this.bare(str(m['sender_jid']));
     // in the self chat each of the owner's messages is a call of its own, never the start of this one
     const called = this.seen.includes(mid) || (this.selfChats().has(channel) && Boolean(m['is_from_me']));
     return {
       ts: until(m['timestamp']).toFixed(6),
       user,
-      name: mine ? NAME : str(m['sender_display_name']) || this.name(user),
+      name: mine ? this.ctx.name : str(m['sender_display_name']) || this.name(user),
       text: mine ? raw : this.ask(raw),
       raw_text: raw,
       files: this.storedFiles(m, channel),
@@ -1932,7 +1968,7 @@ export class WhatsappTransport implements Transport {
         : m.replied
           ? `${m.name} (the message the new message replies to)`
           : m.name;
-      const said = (m.quoted || m.me ? m.raw_text.replace(fmt.signature(NAME), '') : m.raw_text).trim();
+      const said = (m.quoted || m.me ? m.raw_text.replace(fmt.signature(this.ctx.name), '') : m.raw_text).trim();
       const at = Number(m.ts) ? say(Number(m.ts), 'stamp') : 'earlier';
       lines.push(`[${at}] ${who}:${said ? ` ${said}` : ''}`);
       if (!folder) continue;
@@ -1941,7 +1977,7 @@ export class WhatsappTransport implements Transport {
         const word = MEDIA[str(f['kind'])]?.[1] ?? 'attachment';
         const [path, why] = await this.fetch(f, folder);
         if (path) {
-          files.push(`${AGENT_FILES}/${folder}/${basename(path)}`);
+          files.push(`${this.ctx.agentFiles}/${folder}/${basename(path)}`);
           got.push(`${basename(path)} (${word})`);
         } else if (!(f['probe'] && why.includes(NO_MEDIA))) {
           const whose = m.replied ? 'replied-to ' : '';
@@ -1957,7 +1993,7 @@ export class WhatsappTransport implements Transport {
   // --- linking the owner's phone (the hub's ask) ------------------------------------------------------------------
 
   // The hub's "Link your phone": a QR code to scan, or with `phone` (international digits) a code to type on the
-  // phone, written for the hub (CompanionStore.whatsappLink) and renewed until the phone is linked or linkFor has
+  // phone, written for the hub (ChannelStore.whatsappLink) and renewed until the phone is linked or linkFor has
   // passed; then the file goes. A newer ask takes over from this one.
   async linkDevice(phone = ''): Promise<void> {
     this.linking.gen += 1;
@@ -1987,7 +2023,7 @@ export class WhatsappTransport implements Transport {
     } catch (error) {
       if (!(error instanceof WhatsAppError)) throw error;
       if (!error.message.includes('already logged in')) {
-        log.warn('whatsapp: linking failed:', error.message);
+        this.log.warn('whatsapp: linking failed:', error.message);
         this.comp.whatsappLink({ state: 'failed', error: error.message.slice(0, 300) });
         this.linking.until = 0;
         return;

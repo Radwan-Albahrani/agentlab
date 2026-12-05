@@ -19,7 +19,7 @@ import { and, asc, desc, eq, gt, inArray, not, sql } from 'drizzle-orm';
 import { BRIDGE, ID, T3 as T3_DIR, log, secret } from './config.ts';
 import { batchKey, openChatsIn, runErrorIn, snapshotIn, type Batch, type Snapshot } from './t3reads.ts';
 import type { Ask } from './t3worker.ts';
-import { say } from './when.ts';
+import { say } from '@agentlab/chat-adapters/when';
 
 export { subagentBusy, type Snapshot } from './t3reads.ts';
 

@@ -1,6 +1,6 @@
 // The shared companion code running with the Telegram transport alone (COMPANION_APPS=telegram; tests_telegram/
 // conftest.py). Updates go through TelegramTransport.handleUpdate (the poll loop's code path) into routing and the real
-// shared modules; only the Bot API (fakes/telegram.ts), T3 and GitHub are faked, and every Bot API call is recorded.
+// shared modules; only the Bot API (telegram/fake.ts), T3 and GitHub are faked, and every Bot API call is recorded.
 // After every test, no Slack markup (or Markdown sent as plain text) may have reached the Bot API.
 import './env.ts';
 import { fresh as freshCompanion, setSettings } from '../harness.ts';
@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stamp } from '@agentlab/t3db';
 import * as chat from '../../src/chat/index.ts';
-import { TelegramTransport } from '../../src/chat/telegram.ts';
+import { TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as machine from '../../src/machine.ts';
@@ -18,8 +18,9 @@ import * as requests from '../../src/requests.ts';
 import type { Json, Outcome, Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
-import { FakeStore, FakeTelegram, group, message } from '../fakes/telegram.ts';
+import { FakeStore, FakeTelegram, group, message } from '@agentlab/chat-adapters/telegram/fake';
 import { ROOT } from '../env.ts';
+import { channelContext } from '../../src/chat/context.ts';
 
 export { COMPANION_DIR, ROOT, ROUTE, setFeatures, setSettings, t3Quiet } from '../harness.ts';
 
@@ -33,7 +34,7 @@ if (publishField) publishField.default = '-100555';
 
 export const api = new FakeTelegram();
 export const store = new FakeStore();
-export const tg = new TelegramTransport({
+export const tg = new TelegramTransport(channelContext('telegram'), {
   call: api.call,
   store,
   token: '123:TEST-TOKEN',

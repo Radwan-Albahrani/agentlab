@@ -65,7 +65,7 @@
     "apps/companion": {
       "name": "@agentlab/companion",
       "dependencies": {
-        "@agentlab/chat-links": "workspace:*",
+        "@agentlab/chat-adapters": "workspace:*",
         "@agentlab/cluster": "workspace:*",
         "@agentlab/companion-store": "workspace:*",
         "@agentlab/contracts": "workspace:*",
@@ -152,13 +152,17 @@
         "zod": "4.6.7",
       },
     },
-    "packages/chat-links": {
-      "name": "@agentlab/chat-links",
+    "packages/chat-adapters": {
+      "name": "@agentlab/chat-adapters",
       "dependencies": {
+        "@agentlab/cluster": "workspace:*",
+        "@agentlab/companion-store": "workspace:*",
         "@agentlab/log": "workspace:*",
         "@slack/bolt": "5.1.0",
         "@slack/web-api": "8.5.0",
         "discord.js": "14.28.1",
+        "xstate": "5.33.4",
+        "zod": "4.6.7",
       },
     },
     "packages/cluster": {
@@ -245,7 +249,7 @@
 
     "@agentlab/agentctl": ["@agentlab/agentctl@workspace:apps/agentctl"],
 
-    "@agentlab/chat-links": ["@agentlab/chat-links@workspace:packages/chat-links"],
+    "@agentlab/chat-adapters": ["@agentlab/chat-adapters@workspace:packages/chat-adapters"],
 
     "@agentlab/cluster": ["@agentlab/cluster@workspace:packages/cluster"],
 

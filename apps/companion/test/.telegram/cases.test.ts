@@ -17,7 +17,7 @@ import {
 } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import * as chat from '../../src/chat/index.ts';
-import { LIMITS } from '../../src/chat/telegram.ts';
+import { LIMITS } from '@agentlab/chat-adapters/telegram/transport';
 import { NAME } from '../../src/config.ts';
 import * as ledger from '../../src/ledger.ts';
 import * as machine from '../../src/machine.ts';
@@ -25,7 +25,7 @@ import * as mirror from '../../src/mirror.ts';
 import type { Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
-import { apiError, edited, message, priv, user } from '../fakes/telegram.ts';
+import { apiError, edited, message, priv, user } from '@agentlab/chat-adapters/telegram/fake';
 
 const SALAH = user(3003, 'Salah');
 const BOT = '@companion_bot';

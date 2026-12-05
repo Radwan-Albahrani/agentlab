@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as config from '../src/config.ts';
 import { AGENT_FILES } from '../src/config.ts';
-import * as fmt from '../src/chat/discord-format.ts';
-import { DiscordTransport, MAX_UPLOAD, cmp, seconds, snowflake } from '../src/chat/discord.ts';
+import * as fmt from '@agentlab/chat-adapters/discord/format';
+import { DiscordTransport, MAX_UPLOAD, cmp, seconds, snowflake } from '@agentlab/chat-adapters/discord/transport';
 import type { Action, Message } from '../src/shapes.ts';
 import {
   BOT_ID,
@@ -19,7 +19,8 @@ import {
   FakeDiscord,
   FakeStore,
   apiError,
-} from './fakes/discord.ts';
+} from '@agentlab/chat-adapters/discord/fake';
+import { channelContext } from '../src/chat/context.ts';
 
 // A promise's failure as text ('' when it didn't fail).
 async function failure(p: Promise<unknown>): Promise<string> {
@@ -41,7 +42,12 @@ let changes: [string, string][];
 let tmp: string;
 
 function transport(fake: FakeDiscord, st: FakeStore): DiscordTransport {
-  const t = new DiscordTransport({ link: fake, store: st, token: 'TEST-TOKEN', files: join(tmp, 'files') });
+  const t = new DiscordTransport(channelContext('discord'), {
+    link: fake,
+    store: st,
+    token: 'TEST-TOKEN',
+    files: join(tmp, 'files'),
+  });
   t.fetchBytes = fake.fetchBytes;
   return t;
 }

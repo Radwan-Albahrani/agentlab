@@ -15,8 +15,8 @@ import * as machine from './machine.ts';
 import type { Attachment, CopyRecord, Json, Mirror, Task, ThreadMessage } from './shapes.ts';
 import { keyOf, save, state } from './state.ts';
 import * as summary from './summary.ts';
-import { firstSentence, quote } from './text.ts';
-import { say } from './when.ts';
+import { firstSentence, quote } from '@agentlab/chat-adapters/text';
+import { say } from '@agentlab/chat-adapters/when';
 
 export const SWEEP_EVERY = 60;
 export const ALIVE = 24 * 3600; // a thread quiet this long is no longer swept; its next message syncs it again

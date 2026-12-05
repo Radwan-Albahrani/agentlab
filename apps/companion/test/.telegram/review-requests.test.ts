@@ -23,7 +23,7 @@ import type { Json, Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import { FakeGitHub, REPO } from '../fakes/github.ts';
-import { apiError, message, priv, user } from '../fakes/telegram.ts';
+import { apiError, message, priv, user } from '@agentlab/chat-adapters/telegram/fake';
 import { holdReviews, type ReviewQueue } from '../helpers-reviews.ts';
 
 const BOT = '@companion_bot';

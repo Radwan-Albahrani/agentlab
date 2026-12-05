@@ -20,7 +20,11 @@ const ONLY_IN: OnlyIn[] = [
   {
     pattern: /\bcreateHmac\(/,
     // GOWA's webhook signature, checked where the webhook arrives (and made by the tests' fake GOWA)
-    allowed: ['packages/scope/**', 'packages/chat-links/src/whatsapp.ts', 'apps/companion/test/fakes/gowa.ts'],
+    allowed: [
+      'packages/scope/**',
+      'packages/chat-adapters/src/whatsapp/link.ts',
+      'packages/chat-adapters/src/whatsapp/fake.ts',
+    ],
     why: 'keys and MACs are derived in @agentlab/scope alone',
   },
   {

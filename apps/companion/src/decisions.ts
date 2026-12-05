@@ -26,8 +26,8 @@ import * as posts from './posts.ts';
 import type { Draft, Item, Json, Task } from './shapes.ts';
 import { save, state } from './state.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, str } from './text.ts';
-import { say } from './when.ts';
+import { firstSentence, str } from '@agentlab/chat-adapters/text';
+import { say } from '@agentlab/chat-adapters/when';
 
 export const KEEP_S = 86400; // how long a hub answer's outcome stays listed
 // the hub's answers by id: deciding, then how it turned out (memory only). Exported for tests.

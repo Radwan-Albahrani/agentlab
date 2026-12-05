@@ -21,7 +21,7 @@ import type { Json, Poll, Task } from '../src/shapes.ts';
 import { key, state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
-import { say } from '../src/when.ts';
+import { say } from '@agentlab/chat-adapters/when';
 import { agentSends, receipts } from './helpers-decisions.ts';
 import { knowPeople, pythonAsk } from './helpers-routing.ts';
 

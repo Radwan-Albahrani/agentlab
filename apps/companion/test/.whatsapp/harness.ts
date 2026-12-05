@@ -2,7 +2,7 @@
 // fixed when config.ts first loads, so this folder runs in a `bun test --isolate` of its own (suites.test.ts):
 //   COMPANION_APPS=whatsapp bun test --isolate ./apps/companion/test/.whatsapp
 // Events go through the transport's handleEvent (the webhook's path after its signature check) into routing and the
-// real shared modules; only GOWA (fakes/gowa.ts), T3 and GitHub are faked. Every GOWA request is recorded.
+// real shared modules; only GOWA (whatsapp/fake.ts in @agentlab/chat-adapters), T3 and GitHub are faked. Every GOWA request is recorded.
 import './apps.ts';
 import { fresh, setSettings } from '../harness.ts';
 import { writeFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { spyOn } from 'bun:test';
 import type { WhatsappLink } from '@agentlab/companion-store';
 import * as chat from '../../src/chat/index.ts';
-import { WhatsappTransport } from '../../src/chat/whatsapp.ts';
+import { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as machine from '../../src/machine.ts';
@@ -18,10 +18,11 @@ import type { Json, Outcome, Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { FakeGOWA, SECRET, event, payload } from '../fakes/gowa.ts';
-import { signature } from '../../src/chat/whatsapp-format.ts';
+import { FakeGOWA, SECRET, event, payload } from '@agentlab/chat-adapters/whatsapp/fake';
+import { signature } from '@agentlab/chat-adapters/whatsapp/format';
 import { snapshot } from '../helpers-tasks.ts';
 import { ROOT } from '../env.ts';
+import { channelContext } from '../../src/chat/context.ts';
 
 export { agentSends } from '../helpers-decisions.ts';
 export { snapshot } from '../helpers-tasks.ts';
@@ -33,7 +34,7 @@ writeFileSync(
 );
 
 export const gowa = new FakeGOWA();
-export const wa = new WhatsappTransport({ fetcher: gowa.fetch, sleep: async () => {} });
+export const wa = new WhatsappTransport(channelContext('whatsapp'), { fetcher: gowa.fetch, sleep: async () => {} });
 export const links: (WhatsappLink | null)[] = []; // what it wrote for the hub's link card
 if (config.APP_IDS.includes('whatsapp')) chat.use('whatsapp', wa);
 

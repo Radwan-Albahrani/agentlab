@@ -3,67 +3,9 @@
 // and to() refuses any move the machine doesn't have with IllegalStateError, a bug, never something to work around.
 // machine.ts (tasks), ledger.ts (items) and the machines below are the whole of the companion's lifecycle state.
 import type { ChannelState, DecisionState, FileState } from '@agentlab/companion-store';
-import { createMachine, type AnyStateMachine } from 'xstate';
+import { Machine } from '@agentlab/chat-adapters/fsm';
 
-export class IllegalStateError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'IllegalStateError';
-  }
-}
-
-export class Machine<S extends string> {
-  readonly name: string;
-  readonly moves: ReadonlyMap<S, ReadonlySet<S>>;
-  private readonly machine: AnyStateMachine;
-
-  constructor(name: string, moves: Readonly<Record<S, readonly S[]>>) {
-    this.name = name;
-    const table = new Map<S, ReadonlySet<S>>();
-    for (const [from, to] of Object.entries(moves) as [S, readonly S[]][]) table.set(from, new Set(to));
-    for (const to of table.values()) {
-      const unknown = [...to].filter((s) => !table.has(s));
-      if (unknown.length)
-        throw new IllegalStateError(`${name}: a move to an unknown state ${unknown.sort().join(', ')}`);
-    }
-    this.moves = table;
-    const states: Record<string, { on: Record<string, string> }> = {};
-    for (const [from, to] of table) {
-      states[from] = { on: Object.fromEntries([...to].map((t) => [`to.${t}`, t])) };
-    }
-    const first = [...table.keys()][0];
-    this.machine = createMachine({ id: name, initial: first, states });
-  }
-
-  // A stored state, checked: anything the machine doesn't name raises.
-  of(state: string | null | undefined): S {
-    if (state === null || state === undefined || !this.moves.has(state as S)) {
-      throw new IllegalStateError(`${this.name} in no known state: ${JSON.stringify(state ?? null)}`);
-    }
-    return state as S;
-  }
-
-  is(state: string | null | undefined, ...states: S[]): boolean {
-    return states.includes(this.of(state));
-  }
-
-  // The state a new record starts in (or an old record is read as).
-  first(state: S): S {
-    return this.of(state);
-  }
-
-  can(state: string | null | undefined, to: S): boolean {
-    const snapshot = this.machine.resolveState({ value: this.of(state), context: undefined });
-    return snapshot.can({ type: `to.${to}` });
-  }
-
-  // `next`, when the machine allows the move from `state` to it.
-  to(state: string | null | undefined, next: S): S {
-    const old = this.of(state);
-    if (!this.can(old, next)) throw new IllegalStateError(`${this.name}: ${old} -> ${next}`);
-    return next;
-  }
-}
+export { IllegalStateError, Machine } from '@agentlab/chat-adapters/fsm';
 
 export type DraftState = 'pending' | 'posted' | 'revising' | 'editing' | 'discarded';
 export type AskState = 'pending' | 'approved' | 'declined';
@@ -144,36 +86,6 @@ export const RETRY = new Machine<RetryState>('retry', {
 });
 
 export const POLL = new Machine<PollState>('poll', { open: ['closed'], closed: [] });
-
-export type CallStatusState = 'working' | 'done' | 'in_t3' | 'answer' | 'moved';
-export type StatusDueState = 'due' | 'sent' | 'off';
-
-// A WhatsApp call's one status message: working (it says how long, edited as the work goes on), then its end: done or
-// in_t3 (its last word, never edited again), answer (edited into the answer itself), or moved (a fresh one took over
-// once WhatsApp no longer allowed the edit).
-export const CALL_STATUS = new Machine<CallStatusState>('call-status', {
-  working: ['done', 'in_t3', 'answer', 'moved'],
-  done: [],
-  in_t3: [],
-  answer: [],
-  moved: [],
-});
-
-// The owner's own call's status message before it shows: due STATUS_DELAY after the call, sent once that passed, off
-// when the answer came or the turn ended (before it showed, it never does).
-export const STATUS_DUE = new Machine<StatusDueState>('status-due', { due: ['sent', 'off'], sent: ['off'], off: [] });
-
-export type GuestState = 'held' | 'shown' | 'answered' | 'moved';
-
-// A Telegram guest conversation's one reply: held (the mention's query waits for its first words), shown (the reply is
-// out and the turn goes on), answered (the turn ended on it), moved (continued in private: its chat starts a new one).
-// A new mention in the conversation holds a new query again.
-export const GUEST = new Machine<GuestState>('guest-reply', {
-  held: ['held', 'shown', 'answered', 'moved'],
-  shown: ['held', 'answered', 'moved'],
-  answered: ['held', 'moved'],
-  moved: [],
-});
 
 // One message of a colleague's thread, copied into the case's copy thread.
 export const COPY = new Machine<CopyState>('copy', {

@@ -12,22 +12,29 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSyn
 import { basename, extname, join } from 'node:path';
 import type { Channel } from '@agentlab/companion-store';
 import { z } from 'zod';
-import {
-  POLL_SECONDS,
-  TelegramError,
-  TelegramLink,
-  type CallOptions,
-  type Fetcher,
-} from '@agentlab/chat-links/telegram';
-import * as config from '../config.ts';
-import { AGENT_FILES, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, ownerIn, secret } from '../config.ts';
-import { GUEST, type GuestState } from '../fsm.ts';
-import { guarded, later } from '../later.ts';
-import type { Action, Button, Json, Message, ThreadMessage } from '../shapes.ts';
+import { POLL_SECONDS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
+import { GUEST, type GuestState } from './machines.ts';
+import * as background from '../later.ts';
+import type { Action, Button, Json, Message, ThreadMessage } from '../contract.ts';
 import { cap, emoji, freeName, split } from '../text.ts';
 import { say } from '../when.ts';
-import * as fmt from './telegram-format.ts';
-import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
+import * as fmt from './format.ts';
+import {
+  DM_LINES,
+  RECENT,
+  RECENT_DM,
+  type ChannelContext,
+  type Matcher,
+  type OnAction,
+  type OnChange,
+  type OnMessage,
+  type Person,
+  type PostOptions,
+  type Problem,
+  type Transport,
+} from '../contract.ts';
+import type { Logger } from '@agentlab/log';
+import { adapter } from '@agentlab/cluster';
 
 export const RICH_LIMIT = 30000; // the API allows 32768 characters per rich message
 export const RICH_MAX = 32000; // ...counted after escaping
@@ -168,7 +175,7 @@ export interface TelegramOptions {
   api?: string;
   token?: string;
   store?: Store;
-  files?: string; // where downloads are saved (FILES)
+  files?: string; // where downloads are saved (ctx.files)
   groupWait?: number;
   sleep?: (seconds: number) => Promise<void>;
 }
@@ -311,6 +318,8 @@ function kindOf(path: string): 'photo' | 'video' | 'document' {
 }
 
 export class TelegramTransport implements Transport {
+  readonly ctx: ChannelContext;
+  private readonly log: Logger;
   readonly APP = 'Telegram' as const;
   readonly ACTS_AS_OWNER = false;
   readonly HISTORY = false;
@@ -378,25 +387,28 @@ export class TelegramTransport implements Transport {
   private liveLoop: ReturnType<typeof setInterval> | null = null;
   private lineOf: (ts: string) => { thread: string | null } | null = () => null; // a task still showing this line
   // Seconds a guest query is held for the answer itself; past it a bare "…" answers it and the answer replaces that.
-  // Telegram does not say how long a query stays answerable (config.GUEST_HOLD). A test holds it until the answer.
-  guestHold = config.GUEST_HOLD;
+  // Telegram does not say how long a query stays answerable (policy.guestHold). A test holds it until the answer.
+  guestHold: number;
   private readonly guests = new Map<string, GuestReply | null>(); // guest chat -> its reply (null: none stored)
   private readonly guestLines = new Map<string, string>(); // a thinking line's ts -> its guest chat
   private guestLastTs = 0;
   private guestChain: Promise<unknown> = Promise.resolve(); // one change to a guest reply at a time
 
-  constructor(opts: TelegramOptions = {}) {
+  constructor(ctx: ChannelContext, opts: TelegramOptions = {}) {
+    this.ctx = ctx;
+    this.log = ctx.log;
+    this.guestHold = ctx.policy.guestHold();
     this.caller = opts.call ?? null;
     this.bot = new TelegramLink({
       token: () => this.token(),
-      log,
+      log: ctx.log,
       ...(opts.api ? { api: opts.api } : {}),
       ...(opts.fetch ? { fetch: opts.fetch } : {}),
       sleep: (s) => this.sleep(s),
     });
     this.tokenValue = opts.token ?? '';
-    this.store = opts.store ?? config.COMP;
-    this.files = opts.files ?? FILES;
+    this.store = opts.store ?? this.ctx.store;
+    this.files = opts.files ?? this.ctx.files;
     this.groupWait = opts.groupWait ?? GROUP_WAIT;
     this.sleeper = opts.sleep ?? ((s) => Bun.sleep(s * 1000));
   }
@@ -433,7 +445,7 @@ export class TelegramTransport implements Transport {
   // --- Bot API ------------------------------------------------------------------------------------------------------
 
   private token(): string {
-    if (!this.tokenValue) this.tokenValue = secret(TOKEN_FILES['telegram'] ?? 'telegram-bot-token.txt');
+    if (!this.tokenValue) this.tokenValue = this.ctx.secret.required(adapter('telegram').secrets.token);
     return this.tokenValue;
   }
 
@@ -467,7 +479,7 @@ export class TelegramTransport implements Transport {
     try {
       rows = Object.fromEntries(Object.entries(this.store.storeAll()).filter(([k]) => k.startsWith('tg:')));
     } catch (error) {
-      log.warn('telegram state unavailable:', String(error).slice(0, 80));
+      this.log.warn('telegram state unavailable:', String(error).slice(0, 80));
       return;
     }
     const meta = rec(rows['tg:meta']);
@@ -543,7 +555,7 @@ export class TelegramTransport implements Transport {
       this.store.storePut(payload);
       if (gone.length) this.store.storeDelete(gone);
     } catch (error) {
-      log.warn('telegram state not saved:', String(error).slice(0, 80));
+      this.log.warn('telegram state not saved:', String(error).slice(0, 80));
     }
   }
 
@@ -672,7 +684,7 @@ export class TelegramTransport implements Transport {
     if (group && !next.groups.includes(group)) next.groups = [...next.groups, group].slice(-GROUPS_PER_PERSON);
     if (old && Bun.deepEquals(next, old)) return;
     this.people.set(uid, next);
-    const owner = ownerIn('telegram');
+    const owner = this.ctx.policy.owner();
     for (const k of this.people.keys()) {
       if (this.people.size <= this.limits.peopleMax) break;
       if (k !== owner) this.people.delete(k);
@@ -684,8 +696,9 @@ export class TelegramTransport implements Transport {
   // per ask, never written to the access list, so turning it off takes it back at once.
   accessIn(channel: string, user: string): boolean {
     const cid = String(channel);
-    if (config.dryRun() || this.isDm(cid) || this.isGuest(cid) || this.people.get(String(user))?.bot) return false;
-    return Boolean(this.chats.get(cid)?.trusted) && config.feature('telegram', 'group_access') === true;
+    if (this.ctx.policy.dryRun() || this.isDm(cid) || this.isGuest(cid) || this.people.get(String(user))?.bot)
+      return false;
+    return Boolean(this.chats.get(cid)?.trusted) && this.ctx.policy.feature('group_access') === true;
   }
 
   private seeChat(chat: Json, member = true, trusted: boolean | null = null): void {
@@ -711,7 +724,7 @@ export class TelegramTransport implements Transport {
       try {
         fn(channel, ts ?? '');
       } catch (error) {
-        log.warn('change watcher failed:', this.scrub(error));
+        this.log.warn('change watcher failed:', this.scrub(error));
       }
     }
   }
@@ -750,7 +763,7 @@ export class TelegramTransport implements Transport {
         // keep what was known
       }
     }
-    return Boolean(this.me?.topics) && Boolean(config.feature('telegram', 'topics'));
+    return Boolean(this.me?.topics) && Boolean(this.ctx.policy.feature('topics'));
   }
 
   // Check the token, drop any webhook (long polling needs none) and load what was persisted.
@@ -762,11 +775,11 @@ export class TelegramTransport implements Transport {
       await this.call('deleteWebhook');
     } catch (error) {
       if (!(error instanceof TelegramError)) throw error;
-      log.warn('telegram: could not delete the webhook:', error.message);
+      this.log.warn('telegram: could not delete the webhook:', error.message);
     }
-    const owner = ownerIn('telegram');
+    const owner = this.ctx.policy.owner();
     if (!/^\d+$/.test(owner)) {
-      log.warn(
+      this.log.warn(
         "telegram: owner.txt should hold the owner's numeric Telegram user id (message @userinfobot to find it)",
       );
     } else if (!this.people.has(owner)) {
@@ -776,11 +789,13 @@ export class TelegramTransport implements Transport {
         if (typeof who === 'object' && who !== null && (str(rec(who)['type']) || 'private') === 'private')
           this.see({ ...rec(who), id: int(owner) });
       } catch (error) {
-        log.warn('telegram: could not look up the owner:', this.scrub(error).slice(0, 80));
+        this.log.warn('telegram: could not look up the owner:', this.scrub(error).slice(0, 80));
       }
     }
     if (!me.topics)
-      log.info(`telegram: topics are off for private chats with @${me.username}, so each task becomes a reply chain`);
+      this.log.info(
+        `telegram: topics are off for private chats with @${me.username}, so each task becomes a reply chain`,
+      );
     this.workspaceUrl = me.username ? `https://t.me/${me.username}` : '';
     return this.workspaceUrl;
   }
@@ -798,7 +813,7 @@ export class TelegramTransport implements Transport {
         'Turn on topics for private chats in @BotFather (Bot Settings), then restart the companion.',
       ]);
     }
-    if (!/^\d+$/.test(ownerIn('telegram'))) {
+    if (!/^\d+$/.test(this.ctx.policy.owner())) {
       out.push([
         "The owner is not a numeric Telegram user id, so the bot can't tell who the owner is",
         "Put the owner's numeric user id in owner.txt (message @userinfobot to find it).",
@@ -834,19 +849,19 @@ export class TelegramTransport implements Transport {
         if (!this.running()) break;
         if (error instanceof TelegramError) {
           if (error.code === 409) {
-            log.warn('telegram: another process is polling this bot (or a webhook is set):', error.message);
+            this.log.warn('telegram: another process is polling this bot (or a webhook is set):', error.message);
             wait = 10;
           } else if (error.code === 401 || error.code === 404) {
-            log.error('telegram: the bot token was refused:', error.message);
+            this.log.error('telegram: the bot token was refused:', error.message);
             wait = 60;
           } else {
-            log.warn('telegram polling failed:', error.message);
+            this.log.warn('telegram polling failed:', error.message);
             wait = Math.min(wait * 2, 30);
           }
           this.pollError = this.scrub(error).slice(0, 200); // the hub shows it while the channel is down
           await this.stopWait(wait);
         } else {
-          log.warn('telegram update failed:', this.scrub(error));
+          this.log.warn('telegram update failed:', this.scrub(error));
           await this.stopWait(2);
         }
       }
@@ -872,7 +887,7 @@ export class TelegramTransport implements Transport {
       try {
         job = await this.ingest(u);
       } catch (error) {
-        log.warn('telegram update dropped:', this.scrub(error));
+        this.log.warn('telegram update dropped:', this.scrub(error));
       }
       if (job) this.run(job);
     }
@@ -885,7 +900,7 @@ export class TelegramTransport implements Transport {
 
   // A handler's job in the background, the token scrubbed from what its failure logs.
   private run(job: Job): void {
-    later('telegram handler', async () => {
+    background.later(this.log, 'telegram handler', async () => {
       try {
         await job();
       } catch (error) {
@@ -921,7 +936,7 @@ export class TelegramTransport implements Transport {
 
   // Has the owner pressed Start on the bot? Until then it can't write to them (Telegram bots never write first).
   paired(): boolean {
-    return Boolean(this.people.get(ownerIn('telegram'))?.dm);
+    return Boolean(this.people.get(this.ctx.policy.owner())?.dm);
   }
 
   pairingDetail(): string {
@@ -960,7 +975,7 @@ export class TelegramTransport implements Transport {
     const msg = m ? await this.normalise(m) : null;
     if (!m || !msg) return null;
     if (this.isStart(msg)) {
-      if (msg.user !== ownerIn('telegram')) return null; // a stranger's /start gets no answer at all
+      if (msg.user !== this.ctx.policy.owner()) return null; // a stranger's /start gets no answer at all
       return () => this.greet(msg.channel);
     }
     if (m['media_group_id'] && this.groupWait > 0) {
@@ -975,7 +990,7 @@ export class TelegramTransport implements Transport {
   }
 
   private async greet(channel: string): Promise<void> {
-    await this.post(channel, null, `Hi, I am ${NAME}. Tell me what to work on.`);
+    await this.post(channel, null, `Hi, I am ${this.ctx.name}. Tell me what to work on.`);
   }
 
   private isStart(msg: Message): boolean {
@@ -1022,7 +1037,7 @@ export class TelegramTransport implements Transport {
       );
     } else {
       const member = MEMBER.includes(status);
-      const byOwner = String(rec(ev['from'])['id']) === ownerIn('telegram');
+      const byOwner = String(rec(ev['from'])['id']) === this.ctx.policy.owner();
       const known = this.chats.get(String(chat['id']));
       if (member && !byOwner && !known?.trusted) {
         // anyone can add a bot to a group: only groups the owner added it to are kept (and offered on the hub)
@@ -1052,7 +1067,7 @@ export class TelegramTransport implements Transport {
     this.chats.set(newId, chat);
     this.chats.set(oldId, { ...was, member: false }); // it can't be posted into any more
     this.dirty.add('meta');
-    const moved = config.replaceChannel(oldId, newId);
+    const moved = this.ctx.policy.replaceChannel(oldId, newId);
     this.store.event('migrated', `${was.name || 'A group'} became a supergroup`, {
       detail:
         `Telegram gave it a new id (${newId}). ` +
@@ -1067,9 +1082,9 @@ export class TelegramTransport implements Transport {
   private async leave(chat: Json): Promise<void> {
     try {
       await this.call('leaveChat', { chat_id: int(String(chat['id'])) }, { wait: false });
-      log.info('telegram: left a group the owner did not add me to:', str(chat['title']) || String(chat['id']));
+      this.log.info('telegram: left a group the owner did not add me to:', str(chat['title']) || String(chat['id']));
     } catch (error) {
-      log.warn('telegram: could not leave an untrusted group:', this.scrub(error).slice(0, 80));
+      this.log.warn('telegram: could not leave an untrusted group:', this.scrub(error).slice(0, 80));
     }
   }
 
@@ -1179,7 +1194,7 @@ export class TelegramTransport implements Transport {
   // Are a group's topics the tasks' threads: a forum supergroup, and the owner's group_topics feature for this app on.
   private forumTopics(cid: string, chat?: Json): boolean {
     if (this.isDm(cid) || !(chat ? chat['is_forum'] : this.chats.get(cid)?.forum)) return false;
-    return Boolean(config.feature('telegram', 'group_topics'));
+    return Boolean(this.ctx.policy.feature('group_topics'));
   }
 
   private mentionRe(flags: string): RegExp | null {
@@ -1254,7 +1269,7 @@ export class TelegramTransport implements Transport {
     const thread = this.threadOf(m, chat);
     const mentioned = this.tagsMe(raw) || String(rec(r['from'])['id']) === me.id;
     const closes = thread && this.isTopic(cid, thread) && this.tagsMe(raw) && DONE.test(this.clean(raw));
-    if (closes && !priv && this.forumTopics(cid, chat) && (config.hasAccess(uid) || this.accessIn(cid, uid))) {
+    if (closes && !priv && this.forumTopics(cid, chat) && (this.ctx.policy.hasAccess(uid) || this.accessIn(cid, uid))) {
       await this.closeTopic(cid, thread, mid); // "@bot done": no turn for it
       return null;
     }
@@ -1324,10 +1339,11 @@ export class TelegramTransport implements Transport {
       if (raw !== undefined) {
         const got = GuestRow.safeParse(raw);
         if (got.success) st = guestReply(got.data);
-        else log.warn('telegram: a guest reply row does not parse, starting it afresh:', channel, got.error.message);
+        else
+          this.log.warn('telegram: a guest reply row does not parse, starting it afresh:', channel, got.error.message);
       }
     } catch (error) {
-      log.warn('telegram: guest reply not read from the store:', channel, this.scrub(error));
+      this.log.warn('telegram: guest reply not read from the store:', channel, this.scrub(error));
     }
     this.guests.set(channel, st);
     return st;
@@ -1338,7 +1354,7 @@ export class TelegramTransport implements Transport {
     try {
       this.store.storePut({ [`${GUEST_STATE}${channel}`]: { ...st } });
     } catch (error) {
-      log.warn('telegram: guest reply not saved (kept in memory):', channel, this.scrub(error));
+      this.log.warn('telegram: guest reply not saved (kept in memory):', channel, this.scrub(error));
     }
   }
 
@@ -1398,7 +1414,7 @@ export class TelegramTransport implements Transport {
       failure = error;
     }
     if (files.length && refused(failure)) {
-      log.warn('telegram: guest reply refused its media, sending the text alone:', this.scrub(failure));
+      this.log.warn('telegram: guest reply refused its media, sending the text alone:', this.scrub(failure));
       try {
         return await send({ rich_message: this.rich(this.richFit(body, null), null) });
       } catch (error) {
@@ -1422,14 +1438,14 @@ export class TelegramTransport implements Transport {
           result: {
             type: 'article',
             id: randomUUID().replaceAll('-', '').slice(0, 32),
-            title: NAME,
+            title: this.ctx.name,
             input_message_content: content,
           },
         }),
       );
       return str(rec(r)['inline_message_id']) || null;
     } catch (error) {
-      log.warn('telegram: guest reply refused:', this.scrub(error));
+      this.log.warn('telegram: guest reply refused:', this.scrub(error));
       return null;
     }
   }
@@ -1446,7 +1462,7 @@ export class TelegramTransport implements Transport {
         modified,
       );
     } catch (error) {
-      if (!modified(error)) log.warn('telegram: guest reply not updated:', this.scrub(error));
+      if (!modified(error)) this.log.warn('telegram: guest reply not updated:', this.scrub(error));
     }
   }
 
@@ -1482,7 +1498,7 @@ export class TelegramTransport implements Transport {
   ): Promise<string> {
     const ts = this.guestTs();
     const me = await this.ensureMe();
-    const mine = { user: me.id, name: me.name || NAME, bot: true, me: true, at: now(), files: [] };
+    const mine = { user: me.id, name: me.name || this.ctx.name, bot: true, me: true, at: now(), files: [] };
     const [first, ...more] = files;
     this.logAdd(channel, thread, { id: ts, ...mine, text, ...(first ? { upload: true, file: first } : {}) });
     for (const f of more)
@@ -1520,7 +1536,7 @@ export class TelegramTransport implements Transport {
     paths: string[],
     comment: string | null,
   ): Promise<string | null> {
-    const stage = str(config.feature('telegram', 'guest_files_chat')).trim();
+    const stage = str(this.ctx.policy.feature('guest_files_chat')).trim();
     if (!stage) {
       const names = paths.map((p) => basename(p)).join(', ');
       const said = comment || this.guestState(channel)?.shown || '';
@@ -1533,7 +1549,7 @@ export class TelegramTransport implements Transport {
       let r: Json;
       try {
         if (statSync(p).size > MAX_UPLOAD) {
-          log.warn('telegram: file too big to send (50 MB limit):', basename(p));
+          this.log.warn('telegram: file too big to send (50 MB limit):', basename(p));
           continue;
         }
         const kind = kindOf(p);
@@ -1545,14 +1561,14 @@ export class TelegramTransport implements Transport {
           ),
         );
       } catch (error) {
-        log.warn('telegram: file not staged for a guest reply:', basename(p), this.scrub(error));
+        this.log.warn('telegram: file not staged for a guest reply:', basename(p), this.scrub(error));
         continue;
       }
       const ref = fileRef(r);
       try {
         await this.call('deleteMessage', { chat_id: stage, message_id: int(idOf(r['message_id'])) });
       } catch (error) {
-        log.warn('telegram: a file staged for a guest reply stayed in the storage chat:', this.scrub(error));
+        this.log.warn('telegram: a file staged for a guest reply stayed in the storage chat:', this.scrub(error));
       }
       if (ref) refs.push(ref);
     }
@@ -1613,7 +1629,7 @@ export class TelegramTransport implements Transport {
     const qid = str(m['guest_query_id']);
     const chat = rec(m['chat']);
     const r = rec(m['reply_to_message']);
-    log.info(
+    this.log.info(
       `telegram: guest mention from ${idOf(frm['id'])} in a ${str(chat['type'])} chat`,
       m['is_topic_message'] ? `topic ${idOf(m['message_thread_id'])}` : '',
       r['message_id'] ? `replying to ${idOf(r['message_id'])}` : '',
@@ -1621,8 +1637,8 @@ export class TelegramTransport implements Transport {
     );
     if (!qid || !m['from'] || frm['is_bot']) return null;
     const uid = idOf(frm['id']);
-    if (!config.hasAccess(uid)) {
-      log.info('telegram: guest mention ignored: no access');
+    if (!this.ctx.policy.hasAccess(uid)) {
+      this.log.info('telegram: guest mention ignored: no access');
       return null; // a stranger's mention gets no answer at all
     }
     return async () => {
@@ -1670,7 +1686,7 @@ export class TelegramTransport implements Transport {
       if (this.guestHold >= 0) {
         const t = setTimeout(() => {
           this.timers.delete(t);
-          later('telegram guest hold', () => this.guestHoldOver(channel, qid));
+          background.later(this.log, 'telegram guest hold', () => this.guestHoldOver(channel, qid));
         }, this.guestHold * 1000);
         this.timers.add(t);
       }
@@ -1679,7 +1695,7 @@ export class TelegramTransport implements Transport {
         [`${GUEST_MSG}${cid}:${idOf(m['message_id'])}`]: { conv, at },
         [`${GUEST_LAST}${cid}`]: { conv, at },
       });
-      log.info('telegram: guest mention', first ? 'continues' : 'starts', channel);
+      this.log.info('telegram: guest mention', first ? 'continues' : 'starts', channel);
       await this.deliver(this.message(channel, ts, first, uid, text, files, true, false, false));
     };
   }
@@ -1707,7 +1723,7 @@ export class TelegramTransport implements Transport {
       if (old.length) this.store.storeDelete(old);
       for (const k of old) if (k.startsWith(GUEST_STATE)) this.guests.delete(k.slice(GUEST_STATE.length));
     } catch (error) {
-      log.warn('telegram: old guest rows not pruned:', this.scrub(error));
+      this.log.warn('telegram: old guest rows not pruned:', this.scrub(error));
     }
   }
 
@@ -1764,7 +1780,7 @@ export class TelegramTransport implements Transport {
       await this.call('answerCallbackQuery', { callback_query_id: cq['id'], ...ack }, { wait: false });
     } catch (error) {
       if (!(error instanceof TelegramError)) throw error;
-      log.warn('telegram: could not answer the button press:', error.message);
+      this.log.warn('telegram: could not answer the button press:', error.message);
     }
     if (!decoded) return null;
     const msg = rec(cq['message']);
@@ -1792,7 +1808,7 @@ export class TelegramTransport implements Transport {
           return;
         }
       }
-      log.warn('telegram: no handler for button', action.action);
+      this.log.warn('telegram: no handler for button', action.action);
     };
   }
 
@@ -1839,8 +1855,8 @@ export class TelegramTransport implements Transport {
   // People the owner may mean: those seen in a group the owner added the bot to (so they share it with the owner), or
   // who were given access. Not everyone who ever wrote to a bot that anyone can find.
   private colleagueRows(): PersonRow[] {
-    const given = new Set(config.accessList().map(String));
-    const owner = ownerIn('telegram');
+    const given = new Set(this.ctx.policy.accessList().map(String));
+    const owner = this.ctx.policy.owner();
     return [...this.people.values()].filter(
       (p) => !p.bot && p.id !== owner && (given.has(p.id) || p.groups.some((g) => Boolean(this.chats.get(g)?.trusted))),
     );
@@ -1853,14 +1869,14 @@ export class TelegramTransport implements Transport {
   }
 
   dmOwner(): string {
-    return ownerIn('telegram');
+    return this.ctx.policy.owner();
   }
 
   // The person's private chat (its id is their user id). Throws when they haven't started the bot: Telegram bots can't
   // message people first.
   async openDm(uid: string): Promise<string> {
     const id = String(uid);
-    if (id === ownerIn('telegram') || this.people.get(id)?.dm) return id;
+    if (id === this.ctx.policy.owner() || this.people.get(id)?.dm) return id;
     try {
       await this.call('getChat', { chat_id: int(id) });
     } catch {
@@ -1874,8 +1890,8 @@ export class TelegramTransport implements Transport {
   // the safer guard.
   async isAdmin(channel: string, user: string): Promise<boolean> {
     const cid = this.sourceChat(channel);
-    if (user === ownerIn('telegram') || this.isDm(cid) || this.guestPrivate(cid)) return true;
-    const team = str(config.feature('telegram', 'team_groups'))
+    if (user === this.ctx.policy.owner() || this.isDm(cid) || this.guestPrivate(cid)) return true;
+    const team = str(this.ctx.policy.feature('team_groups'))
       .split(',')
       .map((g) => g.trim());
     if (team.includes(cid)) return true;
@@ -1889,7 +1905,7 @@ export class TelegramTransport implements Transport {
           ),
         ];
       } catch (error) {
-        log.warn('telegram: no admin list for', cid, this.scrub(error).slice(0, 80));
+        this.log.warn('telegram: no admin list for', cid, this.scrub(error).slice(0, 80));
         return false;
       }
       this.admins.set(cid, got);
@@ -1910,7 +1926,7 @@ export class TelegramTransport implements Transport {
 
   // Read again whether the bot is still in each group it was added to (kicks aren't always reported).
   async forgetChannels(): Promise<void> {
-    await guarded('telegram channels', () => this.refreshChannels());
+    await background.guarded(this.log, 'telegram channels', () => this.refreshChannels());
   }
 
   async refreshChannels(): Promise<void> {
@@ -1934,13 +1950,13 @@ export class TelegramTransport implements Transport {
     const cid = String(channel);
     if (!this.chats.has(cid) && !this.isDm(cid) && !this.looking.has(cid)) {
       this.looking.add(cid);
-      later('telegram chat', async () => {
+      background.later(this.log, 'telegram chat', async () => {
         try {
           const chat = rec(await this.call('getChat', { chat_id: int(cid) }));
           const member = rec(await this.call('getChatMember', { chat_id: int(cid), user_id: int(this.botUser()) }));
           this.seeChat(chat, MEMBER.includes(str(member['status'])));
         } catch (error) {
-          log.warn('telegram chat unavailable:', this.scrub(error).slice(0, 80));
+          this.log.warn('telegram chat unavailable:', this.scrub(error).slice(0, 80));
         } finally {
           this.looking.delete(cid);
         }
@@ -1965,7 +1981,7 @@ export class TelegramTransport implements Transport {
 
   botIn(channel: string): boolean {
     if (this.isGuest(channel)) return true; // it answers there as a guest
-    if (this.isDm(channel)) return channel === ownerIn('telegram') || Boolean(this.people.get(channel)?.dm);
+    if (this.isDm(channel)) return channel === this.ctx.policy.owner() || Boolean(this.people.get(channel)?.dm);
     const info = this.chatInfo(channel);
     return Boolean(info?.member && info.trusted);
   }
@@ -2012,7 +2028,7 @@ export class TelegramTransport implements Transport {
       if (r['message_thread_id'] === undefined) throw new Error("createForumTopic gave no 'message_thread_id'");
       thread = idOf(r['message_thread_id']);
     } catch (error) {
-      log.warn('telegram: could not create a topic, using a reply chain instead:', this.scrub(error));
+      this.log.warn('telegram: could not create a topic, using a reply chain instead:', this.scrub(error));
       return null;
     }
     this.setKind(String(channel), thread, 'topic');
@@ -2030,7 +2046,7 @@ export class TelegramTransport implements Transport {
         name: head(emoji(title).trim() || 'Chat', 128),
       });
     } catch (error) {
-      if (!/not modified/i.test(String(error))) log.warn('telegram: could not rename a topic:', this.scrub(error));
+      if (!/not modified/i.test(String(error))) this.log.warn('telegram: could not rename a topic:', this.scrub(error));
     }
   }
 
@@ -2043,7 +2059,7 @@ export class TelegramTransport implements Transport {
         { wait: false },
       );
     } catch (error) {
-      log.warn('telegram: could not close the topic:', this.scrub(error));
+      this.log.warn('telegram: could not close the topic:', this.scrub(error));
       return;
     }
     await this.react(cid, mid, '+1');
@@ -2166,7 +2182,7 @@ export class TelegramTransport implements Transport {
     this.logAdd(cid, thread, {
       id: String(mid),
       user: this.me?.id ?? '',
-      name: this.me?.name || NAME,
+      name: this.me?.name || this.ctx.name,
       bot: true,
       me: true,
       text,
@@ -2205,7 +2221,7 @@ export class TelegramTransport implements Transport {
     } catch (error) {
       if (!(error instanceof TelegramError) || ![400, 404].includes(error.code) || NO_FALLBACK.test(error.description))
         throw error;
-      log.warn('telegram: rich message refused, sending HTML instead:', error.message);
+      this.log.warn('telegram: rich message refused, sending HTML instead:', error.message);
     }
     const ids: string[] = [];
     const pieces = split(chunk, HTML_LIMIT);
@@ -2230,7 +2246,7 @@ export class TelegramTransport implements Transport {
 
   // Native mode (config.FEATURES native): in groups it behaves like a member, with no footers or helper lines.
   private native(channel: string): boolean {
-    return !this.isDm(channel) && config.feature('telegram', 'native') === true;
+    return !this.isDm(channel) && this.ctx.policy.feature('native') === true;
   }
 
   // md with the first use of each group member's name made a mention, as a teammate would write it (names in code and
@@ -2287,7 +2303,7 @@ export class TelegramTransport implements Transport {
         ids.push(...(await this.sendOne(route, chunk, last ? note : null, rich, extra, opts.previews ?? false)));
       }
     } catch (error) {
-      log.warn('telegram send failed:', this.scrub(error));
+      this.log.warn('telegram send failed:', this.scrub(error));
       this.failedWhy = this.scrub(error);
     }
     return ids;
@@ -2342,7 +2358,7 @@ export class TelegramTransport implements Transport {
             error.description.includes('not modified')
           )
             throw error;
-          log.warn('telegram: rich edit refused, editing as HTML instead:', error.message);
+          this.log.warn('telegram: rich edit refused, editing as HTML instead:', error.message);
           let html = fmt.toHtml(fmt.truncate(body, HTML_LIMIT));
           if (note) html += `\n\n<i>${fmt.inlineHtml(emoji(note))}</i>`;
           await this.call('editMessageText', { text: html, parse_mode: 'HTML', ...base });
@@ -2393,7 +2409,7 @@ export class TelegramTransport implements Transport {
         kb: this.keyboard(opts.buttons),
       });
     } catch (error) {
-      log.warn('telegram edit failed:', this.scrub(error));
+      this.log.warn('telegram edit failed:', this.scrub(error));
       this.failedWhy = this.scrub(error);
       return false;
     }
@@ -2444,7 +2460,7 @@ export class TelegramTransport implements Transport {
         await this.call('sendChatAction', { chat_id: entry.route.chat_id, action: 'typing', ...where });
       }
     } catch (error) {
-      log.warn('telegram: status not shown:', this.scrub(error));
+      this.log.warn('telegram: status not shown:', this.scrub(error));
     }
     entry.sent = at;
   }
@@ -2543,7 +2559,7 @@ export class TelegramTransport implements Transport {
       await this.call('deleteMessage', { chat_id: this.chatId(channel), message_id: int(ts) });
       return true;
     } catch (error) {
-      log.warn('not deleted:', channel, ts, this.scrub(error).slice(0, 120));
+      this.log.warn('not deleted:', channel, ts, this.scrub(error).slice(0, 120));
       return false;
     }
   }
@@ -2580,7 +2596,7 @@ export class TelegramTransport implements Transport {
         return res.map((m) => String(m['message_id']));
       } catch (error) {
         if (!(error instanceof TelegramError)) throw error;
-        log.warn('telegram: album failed, sending the files one by one:', error.message);
+        this.log.warn('telegram: album failed, sending the files one by one:', error.message);
       }
     }
     const ids: string[] = [];
@@ -2599,7 +2615,7 @@ export class TelegramTransport implements Transport {
       } catch (error) {
         if (!(error instanceof TelegramError)) throw error;
         if (kind === 'document') {
-          log.warn('telegram: file not sent:', basename(path), error.message);
+          this.log.warn('telegram: file not sent:', basename(path), error.message);
           continue;
         }
         try {
@@ -2612,7 +2628,7 @@ export class TelegramTransport implements Transport {
           );
         } catch (again) {
           if (!(again instanceof TelegramError)) throw again;
-          log.warn('telegram: file not sent:', basename(path), again.message);
+          this.log.warn('telegram: file not sent:', basename(path), again.message);
           continue;
         }
       }
@@ -2643,12 +2659,12 @@ export class TelegramTransport implements Transport {
     for (const p of paths) {
       try {
         if (statSync(p).size > MAX_UPLOAD) {
-          log.warn('telegram: file too big to send (50 MB limit):', basename(p));
+          this.log.warn('telegram: file too big to send (50 MB limit):', basename(p));
           continue;
         }
         groups[kindOf(p)].push([p, new Uint8Array(readFileSync(p))]);
       } catch (error) {
-        log.warn('telegram: file unreadable:', basename(p), String(error));
+        this.log.warn('telegram: file unreadable:', basename(p), String(error));
       }
     }
     const media = [...groups.photo, ...groups.video];
@@ -2691,7 +2707,9 @@ export class TelegramTransport implements Transport {
           limit = Math.floor((limit * 3) / 4);
           html = fmt.toHtml(fmt.truncate(text, limit)).trim();
         }
-        log.warn(`telegram: the new caption is too long for a caption (${text.length} characters), sent shortened`);
+        this.log.warn(
+          `telegram: the new caption is too long for a caption (${text.length} characters), sent shortened`,
+        );
       }
       try {
         await this.call('editMessageCaption', {
@@ -2729,7 +2747,7 @@ export class TelegramTransport implements Transport {
     return Promise.resolve(newer.length ? String(Math.max(...newer)) : null);
   }
 
-  // [path here, ''] of one file of a message saved under FILES/<folder>, else ['', why not].
+  // [path here, ''] of one file of a message saved under ctx.files/<folder>, else ['', why not].
   async fetch(file: Json, folder: string): Promise<[string, string]> {
     return this.save(file, folder, new Set());
   }
@@ -2745,7 +2763,7 @@ export class TelegramTransport implements Transport {
       const big = Number(file['size'] || 0) > MAX_DOWNLOAD;
       const info = big ? {} : rec(await this.call('getFile', { file_id: fid }));
       if (big || Number(info['file_size'] || 0) > MAX_DOWNLOAD) {
-        log.warn('telegram: file too big for a bot to download (20 MB limit):', fname);
+        this.log.warn('telegram: file too big for a bot to download (20 MB limit):', fname);
         return ['', 'it is over the 20 MB a bot can download'];
       }
       const data = await this.fetchBytes(str(info['file_path']));
@@ -2759,19 +2777,19 @@ export class TelegramTransport implements Transport {
       writeFileSync(path, data);
       chmodSync(path, 0o644);
     } catch (error) {
-      log.warn('telegram: file download failed:', fname, this.scrub(error).slice(0, 80));
+      this.log.warn('telegram: file download failed:', fname, this.scrub(error).slice(0, 80));
       return ['', `couldn't download it: ${this.scrub(error).slice(0, 100)}`];
     }
     return [path, ''];
   }
 
-  // Save a message's files under FILES/<folder>; the paths as the agent sees them.
+  // Save a message's files under ctx.files/<folder>; the paths as the agent sees them.
   async download(files: readonly Json[], folder: string): Promise<string[]> {
     const used = new Set<string>();
     const out: string[] = [];
     for (const f of files) {
       const [p] = await this.save(f, folder, used);
-      if (p) out.push(`${AGENT_FILES}/${folder}/${basename(p)}`);
+      if (p) out.push(`${this.ctx.agentFiles}/${folder}/${basename(p)}`);
     }
     return out;
   }
@@ -2784,7 +2802,7 @@ export class TelegramTransport implements Transport {
     return {
       ts: String(e.id),
       user: e.bot && !me ? '' : String(e.user),
-      name: me ? NAME : e.name || this.name(e.user),
+      name: me ? this.ctx.name : e.name || this.name(e.user),
       text: me ? raw.trim() : this.clean(raw),
       raw_text: raw,
       files: [...e.files],

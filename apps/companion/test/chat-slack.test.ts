@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import * as asks from '../src/asks.ts';
 import * as chat from '../src/chat/index.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';
-import { resendWhenReady, type SocketSender } from '@agentlab/chat-links/slack';
-import { SlackTransport } from '../src/chat/slack.ts';
-import { TelegramTransport } from '../src/chat/telegram.ts';
-import type { Transport } from '../src/chat/transport.ts';
-import { WhatsappTransport } from '../src/chat/whatsapp.ts';
+import { resendWhenReady, type SocketSender } from '@agentlab/chat-adapters/slack/link';
+import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
+import { TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
+import type { Transport } from '@agentlab/chat-adapters';
+import { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
 import * as config from '../src/config.ts';
 import * as drafts from '../src/drafts.ts';
 import { settled } from '../src/later.ts';
@@ -513,7 +513,9 @@ test('people and places helpers', async () => {
 });
 
 test('connect learns the workspace, and checkSetup names missing scopes', async () => {
-  const granted = (await import('../src/chat/slack.ts')).wantedScopes('bot').filter((x) => x !== 'im:read');
+  const granted = (await import('@agentlab/chat-adapters/slack/transport'))
+    .wantedScopes('bot')
+    .filter((x) => x !== 'im:read');
   spyOn(bot.auth, 'test').mockResolvedValue({
     ok: true,
     user_id: 'BCOMPANION',

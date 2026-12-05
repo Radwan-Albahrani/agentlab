@@ -1,9 +1,9 @@
 // A fake Discord: stands in for DiscordTransport's Link (discord.js's gateway and REST client), keeps channels, threads
 // and messages like Discord, records every REST call, answers with Discord's own JSON and error codes, and builds the
 // gateway packets Discord sends (people write through human(), which stores the message and returns its packet).
-import { DiscordError, type Call, type Link, type Packet } from '@agentlab/chat-links/discord';
-import type { Store } from '../../src/chat/discord.ts';
-import type { Json } from '../../src/shapes.ts';
+import { DiscordError, type Call, type Link, type Packet } from './link.ts';
+import type { Store } from './transport.ts';
+import type { Json } from '../contract.ts';
 
 export const BOT_ID = '1200000000000000099';
 export const OWNER_ID = '1100000000000000001';
@@ -248,7 +248,7 @@ export class FakeDiscord implements Link {
         content_type: 'application/octet-stream',
       };
     });
-    const m = this.make(channel, opts.by ?? OWNER, text, {
+    const m = this.make(channel, { ...(opts.by ?? OWNER) }, text, {
       attachments,
       ...(opts.reply ? { message_reference: { message_id: opts.reply, channel_id: channel } } : {}),
       ...(opts.type !== undefined ? { type: opts.type } : {}),
@@ -439,7 +439,7 @@ export class FakeDiscord implements Link {
         message_reference: { message_id: from, channel_id: channel },
       }),
     );
-    return this.channel(from);
+    return { ...this.channel(from) };
   }
 
   // The bytes of an attachment's CDN link.

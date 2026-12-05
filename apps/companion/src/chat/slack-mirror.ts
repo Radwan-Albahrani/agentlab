@@ -6,10 +6,10 @@ import { NAME, log } from '../config.ts';
 import { ATTACHMENT } from '../fsm.ts';
 import { hashed, type SlackCopies } from '../mirror.ts';
 import type { Attachment, Json, Task } from '../shapes.ts';
-import { firstSentence } from '../text.ts';
-import { say } from '../when.ts';
+import { firstSentence } from '@agentlab/chat-adapters/text';
+import { say } from '@agentlab/chat-adapters/when';
 import * as chat from './index.ts';
-import { SlackTransport } from './slack.ts';
+import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
 
 export const SKIPPED = ['channel_join', 'channel_leave', 'group_join', 'group_leave']; // Slack's notices, not words
 export const ACTING = ['actions', 'input']; // buttons and inputs belong to the original: a copy can't act for it

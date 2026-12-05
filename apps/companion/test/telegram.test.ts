@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import * as config from '../src/config.ts';
 import { AGENT_FILES, NAME, log } from '../src/config.ts';
-import * as fmt from '../src/chat/telegram-format.ts';
-import { TelegramError } from '@agentlab/chat-links/telegram';
-import { RICH_LIMIT, RICH_MAX, CAPTION_LIMIT, TelegramTransport } from '../src/chat/telegram.ts';
-import { cap } from '../src/text.ts';
+import * as fmt from '@agentlab/chat-adapters/telegram/format';
+import { TelegramError } from '@agentlab/chat-adapters/telegram/link';
+import { RICH_LIMIT, RICH_MAX, CAPTION_LIMIT, TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
+import { cap } from '@agentlab/chat-adapters/text';
 import { settled } from '../src/later.ts';
 import type { Action, Json, Message } from '../src/shapes.ts';
-import * as text from '../src/text.ts';
+import * as text from '@agentlab/chat-adapters/text';
 import {
   BOT_ID,
   BOT_NAME,
@@ -25,7 +25,8 @@ import {
   message,
   priv,
   user,
-} from './fakes/telegram.ts';
+} from '@agentlab/chat-adapters/telegram/fake';
+import { channelContext } from '../src/chat/context.ts';
 
 const OWNER = String(OWNER_ID);
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
@@ -38,7 +39,7 @@ let changes: [string, string][];
 let tmp: string;
 
 function transport(fake: FakeTelegram, st: FakeStore): TelegramTransport {
-  const t = new TelegramTransport({
+  const t = new TelegramTransport(channelContext('telegram'), {
     call: fake.call,
     store: st,
     token: '123:SECRET-TOKEN',
@@ -738,7 +739,7 @@ type Reply = [status: number, body: Json] | Error;
 
 function http(replies: Reply[], sleeps: number[] = []): { t: TelegramTransport; seen: [string, RequestInit][] } {
   const seen: [string, RequestInit][] = [];
-  const t = new TelegramTransport({
+  const t = new TelegramTransport(channelContext('telegram'), {
     token: '123:SECRET',
     store: new FakeStore(),
     sleep: (s) => {

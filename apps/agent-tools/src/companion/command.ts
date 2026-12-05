@@ -58,6 +58,7 @@ The agent has no network path to the host, so every change to a bot goes through
 
 export const CODE = '/workspace/companions';
 export const STATE = '/workspace/.companion';
+export const SLACK_MANIFEST = 'packages/chat-adapters/src/slack/manifest.yml'; // in a companion's checkout
 export const SLACK_NEW_APP = 'https://api.slack.com/apps?new_app=1&manifest_yaml=';
 const BOT_ACTIONS = ['restart', 'stop', 'start'] as const;
 const RECORD_FLAGS: Record<string, RecordKey> = {
@@ -384,7 +385,7 @@ export class Command {
   slackManifest(name: string, displayName: string): string {
     let manifest: string;
     try {
-      manifest = readFileSync(join(this.d.code, name, 'slack-manifest.yml'), 'utf8');
+      manifest = readFileSync(join(this.d.code, name, SLACK_MANIFEST), 'utf8');
     } catch {
       return '';
     }
@@ -414,7 +415,7 @@ export class Command {
     }
     const shown = displayName || title(name);
     const manifest = this.slackManifest(name, shown);
-    if (!manifest) fail(`${this.d.code}/${name}/slack-manifest.yml is missing`);
+    if (!manifest) fail(`${this.d.code}/${name}/${SLACK_MANIFEST} is missing`);
     this.say('One click (opens Slack with everything filled in):');
     this.say(this.slackLink(name, shown));
     this.say('\nOr: https://api.slack.com/apps → Create New App → From a manifest → the workspace → YAML → paste:\n');

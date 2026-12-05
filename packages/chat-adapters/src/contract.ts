@@ -1,5 +1,10 @@
-// What a chat app's transport provides (slack.ts, telegram.ts, whatsapp.ts, discord.ts): one interface the rest of the companion
-// reaches only through chat/index.ts. Ids are opaque strings, whatever the app:
+// A chat app's adapter: one folder per app (slack/, telegram/, whatsapp/, discord/) behind this contract, listed once
+// in @agentlab/cluster's chat-apps registry. Each folder holds its raw link (link.ts: the session, raw receive and raw
+// calls), its transport (transport.ts: today's handling, with its defaults), its markup (format.ts) and its fake
+// (fake.ts, which the contract suite and the companion's tests drive). A transport never reads a process's config: it
+// gets a ChannelContext (who it is, its secrets, files and store) and a ChannelPolicy (the decisions a companion may
+// take over: who may give work, the trigger word, the features), so the companion and the channels service run the same
+// code. Ids are opaque strings, whatever the app:
 //   channel  a conversation (Slack channel/DM id; Telegram chat id; WhatsApp chat JID, every one holding an @; Discord
 //            "discord:<snowflake>"; Telegram also "guest_<chat>_<conversation>", a guest mention's chat: <chat> is the one it
 //            came from)
@@ -9,8 +14,65 @@
 //   user     a person (Discord "discord:<snowflake>")
 // Sends never throw (post, update, noteOnly, react): they log, return null/false and keep the app's reason for
 // lastError(); upload and updateCaption throw instead.
-import type { Channel, Field } from '@agentlab/companion-store';
-import type { Action, Button, Json, Message, ThreadMessage } from '../shapes.ts';
+import type { ChatApp } from '@agentlab/cluster';
+import type { Channel, Field, WhatsappLink } from '@agentlab/companion-store';
+import type { Logger } from '@agentlab/log';
+import type { Secret } from './secret.ts';
+
+export type Json = Record<string, unknown>;
+
+// A new message's context: the messages this long before it in a channel, and in a DM (up to DM_LINES messages).
+export const RECENT = 15 * 60;
+export const RECENT_DM = 3 * 86400;
+export const DM_LINES = 20;
+
+export type Style = 'primary' | 'danger' | null;
+export type Button = readonly [action: string, label: string, value: string, style: Style];
+
+// A message someone sent, as the transport hands it to the message handler.
+export interface Message {
+  channel: string;
+  ts: string;
+  thread: string | null;
+  user: string | null;
+  text: string; // readable, without the mention that addressed the bot
+  raw_text: string; // as the app sent it
+  files: Json[];
+  mentioned: boolean;
+  dm: boolean;
+  bot: boolean;
+  native: Json | null; // the transport's own event, read only by Slack-only code
+}
+
+// A button press.
+export interface Action {
+  action: string;
+  value: string;
+  user: string;
+  channel: string;
+  ts: string; // the message holding the button
+  thread: string | null;
+}
+
+// A message read back from the app, anyone's, the bot's own too.
+export interface ThreadMessage {
+  ts: string;
+  user: string;
+  name: string;
+  text: string;
+  raw_text: string;
+  files: Json[];
+  bot: boolean;
+  me: boolean;
+  mentioned: boolean;
+  edited: boolean;
+  deleted: boolean;
+  notice: boolean;
+  native: Json | null;
+  at?: number;
+  quoted?: boolean; // its own message that the call replies to (WhatsApp)
+  replied?: boolean; // someone's message (not its own) that the call replies to (WhatsApp)
+}
 
 export type Problem = readonly [what: string, fix: string];
 export type OnAction = (a: Action) => Promise<void> | void;
@@ -139,3 +201,46 @@ export interface Transport {
 
 // The features of an app's channel the owner can turn on or off (config.FEATURES, by capability).
 export type Features = Field[];
+
+// Where a transport keeps what it must remember (its rows carry the adapter's storeKeys prefix), and what it reports.
+export interface ChannelStore {
+  storeAll(): Record<string, unknown>;
+  storePut(values: Readonly<Record<string, unknown>>): void;
+  storeDelete(keys: readonly string[]): void;
+  event(kind: string, title: string, opts?: { detail?: unknown; ok?: boolean }): void;
+  whatsappLink(link: WhatsappLink | null): void; // a WhatsApp link's QR or code while the person links it
+}
+
+// The decisions about how a channel is handled that its user may take over (the companion's settings and code today;
+// in the channels service the attachment's settings, then a companion's hooks). Every one has a working default.
+export interface ChannelPolicy {
+  owner(): string; // the owner's user id here ('' on WhatsApp until they link it)
+  learnOwner(uid: string): void; // the owner is whoever linked their account (WhatsApp)
+  hasAccess(uid: string | null | undefined): boolean; // the owner, or someone they gave access to
+  accessList(): string[];
+  giveAccess(uid: string, on: boolean): boolean; // false when it already was so
+  dryRun(): boolean; // nothing goes to anyone but the owner
+  feature(key: string): unknown; // a feature's value (FEATURES), checked, else its default
+  replaceChannel(old: string, next: string): string[]; // settings naming `old` now name `next` (a group's new id)
+  guestHold(): number; // seconds a Telegram guest query is held for the answer itself
+}
+
+// Who a transport is and what it may use.
+export interface ChannelContext {
+  app: ChatApp;
+  id: string; // whose connection: the GOWA device name, the default trigger word (/<id>)
+  name: string; // the name it signs and introduces itself with
+  log: Logger;
+  secret: Secret;
+  files: string; // where downloads are saved, as mounted here
+  agentFiles: string; // the same folder as the agent sees it
+  store: ChannelStore;
+  policy: ChannelPolicy;
+}
+
+// One chat app: what @agentlab/cluster's registry names, made runnable.
+export interface ChannelAdapter {
+  readonly app: ChatApp;
+  readonly storeKeys: string; // the prefix of every row its transport keeps ('tg:'); '' when it keeps none
+  transport(ctx: ChannelContext): Transport;
+}

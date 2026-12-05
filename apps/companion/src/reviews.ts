@@ -52,8 +52,8 @@ import {
 import { key, keyOf, newTask, reviewOf, save, state, taskChat } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, noEmoji, str } from './text.ts';
-import { say } from './when.ts';
+import { firstSentence, noEmoji, str } from '@agentlab/chat-adapters/text';
+import { say } from '@agentlab/chat-adapters/when';
 
 export const APP_ID = 'github-app-id.txt';
 export const APP_KEY = 'github-app-key.pem';

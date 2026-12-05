@@ -9,7 +9,7 @@ import { App } from '@slack/bolt';
 import * as config from '../src/config.ts';
 import * as chat from '../src/chat/index.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';
-import { SlackTransport } from '../src/chat/slack.ts';
+import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
 import * as jobs from '../src/jobs.ts';
 import * as machine from '../src/machine.ts';
 import { settled } from '../src/later.ts';
@@ -17,7 +17,8 @@ import { state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import type { Action, Json, Message, Outcome, Task } from '../src/shapes.ts';
 import { COMPANION_DIR, OWNERS } from './env.ts';
-import { FakeSlack, FakeUserClient } from './fakes/slack.ts';
+import { FakeSlack, FakeUserClient } from '@agentlab/chat-adapters/slack/fake';
+import { channelContext } from '../src/chat/context.ts';
 
 export { COMPANION_DIR, ROOT, ROUTE, OWNERS } from './env.ts';
 export const OWNER = OWNERS.slack;
@@ -29,7 +30,7 @@ if (publish) publish.default = 'C_UPDATES';
 export const bot = new FakeSlack();
 export const user = new FakeUserClient();
 export const slack: SlackTransport | null = config.APP_IDS.includes('slack')
-  ? new SlackTransport({
+  ? new SlackTransport(channelContext('slack'), {
       client: bot.asClient(),
       user: user.asClient(),
       app: new App({ token: 'xoxb-test', appToken: 'xapp-test', socketMode: true, tokenVerificationEnabled: false }),

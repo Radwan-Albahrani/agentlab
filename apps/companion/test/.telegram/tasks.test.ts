@@ -35,7 +35,7 @@ import type { Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { apiError, group, message, priv, user } from '../fakes/telegram.ts';
+import { apiError, group, message, priv, user } from '@agentlab/chat-adapters/telegram/fake';
 
 beforeEach(fresh);
 afterEach(() => {

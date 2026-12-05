@@ -17,7 +17,7 @@ import * as prompts from '../src/prompts.ts';
 import type { Item, Json, Task } from '../src/shapes.ts';
 import { newTask } from '../src/state.ts';
 import * as tasks from '../src/tasks.ts';
-import { str } from '../src/text.ts';
+import { str } from '@agentlab/chat-adapters/text';
 import { agentSends, receipts } from './helpers-tasks.ts';
 
 beforeEach(async () => {

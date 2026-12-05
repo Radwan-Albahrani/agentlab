@@ -1,16 +1,13 @@
 // Each chat app's transport, loaded when the companion runs that app (the others' code never loads).
+import { loadAdapter } from '@agentlab/chat-adapters/registry';
+import type { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
+import type { Transport } from '@agentlab/chat-adapters';
 import type { ChatApp } from '@agentlab/cluster';
+import { channelContext } from './context.ts';
 import { useSlack } from './slack-ref.ts';
-import { SlackTransport } from './slack.ts';
-import type { Transport } from './transport.ts';
 
-export const TRANSPORTS: Record<ChatApp, () => Promise<Transport>> = {
-  slack: () => {
-    const slack = new SlackTransport();
-    useSlack(slack);
-    return Promise.resolve(slack);
-  },
-  telegram: async () => new (await import('./telegram.ts')).TelegramTransport(),
-  whatsapp: async () => new (await import('./whatsapp.ts')).WhatsappTransport(),
-  discord: async () => new (await import('./discord.ts')).DiscordTransport(),
-};
+export async function transportFor(app: ChatApp): Promise<Transport> {
+  const transport = (await loadAdapter(app)).transport(channelContext(app));
+  if (app === 'slack') useSlack(transport as SlackTransport);
+  return transport;
+}

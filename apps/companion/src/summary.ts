@@ -10,7 +10,7 @@ import * as prompts from './prompts.ts';
 import type { Task } from './shapes.ts';
 import { keyOf, save } from './state.ts';
 import * as t3 from './t3.ts';
-import { say } from './when.ts';
+import { say } from '@agentlab/chat-adapters/when';
 
 export const SUMMARY_AT = 25;
 export const SUMMARY_EVERY = 15;

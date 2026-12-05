@@ -7,7 +7,16 @@ import { appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from '@agentla
 import type { Channel, Field } from '@agentlab/companion-store';
 import * as config from '../config.ts';
 import type { Button, Json, ThreadMessage } from '../shapes.ts';
-import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
+import type {
+  Matcher,
+  OnAction,
+  OnChange,
+  OnMessage,
+  Person,
+  PostOptions,
+  Problem,
+  Transport,
+} from '@agentlab/chat-adapters';
 
 for (const app of config.APP_IDS) {
   if (!isChatApp(app)) throw new Error(`COMPANION_APPS: '${app}' is not ${CHAT_APPS.join(', ')}`);

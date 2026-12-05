@@ -8,7 +8,7 @@ import type { Job } from 'bullmq';
 import { z } from 'zod';
 import * as cases from './cases.ts';
 import * as chat from './chat/index.ts';
-import type { Transport } from './chat/transport.ts';
+import type { Transport } from '@agentlab/chat-adapters';
 import { COMP, log } from './config.ts';
 import * as decisions from './decisions.ts';
 import * as jobs from './jobs.ts';
@@ -22,7 +22,7 @@ import * as reviews from './reviews.ts';
 import { key, newTask, state, taskChat, taskName } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, quote } from './text.ts';
+import { firstSentence, quote } from '@agentlab/chat-adapters/text';
 
 type TaskAsk = Extract<HubAsk, { type: 'task' }>;
 

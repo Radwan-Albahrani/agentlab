@@ -398,7 +398,7 @@ customize its companions: add a feature, change the persona, remove a behaviour.
     settings the hub edits).
   - `restart` / `stop` / `start` / `remove` carry `{at}`. Every action works only on companions of the requesting agent.
 - **Slack app creation needs the person** (Slack has no API for it without an existing app token): `companion create`
-  prints a prefilled "create app from manifest" link (manifest from the checkout's `slack-manifest.yml` with the display
+  prints a prefilled "create app from manifest" link (manifest from the checkout's `packages/chat-adapters/src/slack/manifest.yml` with the display
   name), and the agent walks the person through installing it and pasting the two tokens to it, then sets them with
   `companion secret`. A Telegram bot is the person's too: `companion create --app telegram` (or `companion connect <name>
   telegram` for one it already has) prints the @BotFather
@@ -408,8 +408,9 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   User ID with Developer Mode); the agent stores `discord-bot-token.txt` and `discord-owner.txt`.
 - **Chat-app adapter registry.** What differs by chat app is declared once, in `packages/cluster/src/chat-apps.ts`
   (id, name, icon, secret files, wording, markup, pairing, setup text), and the companion, hub, host, agentctl and
-  agent-tools read it instead of naming an app. Adding an app = one entry there plus its transport in
-  `apps/companion/src/chat`, registered in `chat/adapters.ts`. Ids: a new app is qualified, every id it hands out
+  agent-tools read it instead of naming an app. Adding an app = one entry there plus its adapter folder
+  `packages/chat-adapters/src/<id>/` (raw link, transport, format, fake), loaded by id. Ids: a new app is qualified,
+  every id it hands out
   is `app:raw` (`discord:123…`; the prefix comes off only where it calls its own API), so ids never pass for another
   app's; Slack, Telegram and WhatsApp keep their legacy bare ids (recognised by shape), and nothing stored is migrated.
   Telegram also has guest chats, `guest_<chat>_<conversation>`: a guest mention (the bot is mentioned in a chat it is not

@@ -19,8 +19,8 @@ import {
 } from './harness.ts';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3db';
-import * as fmt from '../../src/chat/whatsapp-format.ts';
-import { CALL_WINDOW, COMMAND_REPLY } from '../../src/chat/whatsapp.ts';
+import * as fmt from '@agentlab/chat-adapters/whatsapp/format';
+import { CALL_WINDOW, COMMAND_REPLY } from '@agentlab/chat-adapters/whatsapp/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as machine from '../../src/machine.ts';
@@ -29,7 +29,7 @@ import type { Json } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { FRIEND, GROUP, OWNER, payload } from '../fakes/gowa.ts';
+import { FRIEND, GROUP, OWNER, payload } from '@agentlab/chat-adapters/whatsapp/fake';
 
 const STRANGER = '491700000003@s.whatsapp.net';
 
