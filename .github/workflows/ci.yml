@@ -258,7 +258,7 @@ jobs:
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
-        with: { modules: web, when: web }
+        with: { modules: web, when: web, start: hub/web/node_modules/.bin/oxlint }
       - if: steps.setup.outputs.needed == 'true'
         working-directory: hub/web
         # StyleX's rules alone, over the whole app (the lint shards run every other rule)
