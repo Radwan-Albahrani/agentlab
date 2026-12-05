@@ -324,6 +324,13 @@ jobs:
             *)
               docker buildx build "${own[@]}" -f "$IMAGE/Dockerfile" . ;;
           esac
+      # the channels image on a container network with its real transports against their far ends (fakes.ts)
+      - if: steps.pick.outputs.build == 'true' && matrix.image == 'apps/channels'
+        name: live
+        run: |
+          docker buildx build --load -t agentlab/channels:ci -f apps/channels/Dockerfile .
+          AGENTLAB_CHANNELS_IMAGE=agentlab/channels:ci scripts/ci/budget.sh 60 'channels live' -- \
+            bun test --timeout 180000 apps/channels/test/live
 
   # The hub's and Docket's images over the example data, clicked through in Playwright, the specs split over shards,
   # each shard with hubs of its own. The images build with Docker's own builder: a diff that reaches them changes the

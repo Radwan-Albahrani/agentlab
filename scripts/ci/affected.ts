@@ -117,7 +117,9 @@ export function select(files: string[], all: Member[]): Selection {
       f === 'apps/agentctl/src/prebuild.ts',
     'apps/channels': (f) => f === 'apps/channels/Dockerfile',
   };
-  const images = IMAGES.filter((img) => installs || files.some(own[img]));
+  // the channels image is also run against its far ends (apps/channels/test/live): built for any change that reaches it
+  const live = (img: (typeof IMAGES)[number]) => img === 'apps/channels' && hit.has(img);
+  const images = IMAGES.filter((img) => installs || files.some(own[img]) || live(img));
   return { tests, lint, web, e2e, shell, images };
 }
 

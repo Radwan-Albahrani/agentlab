@@ -46,6 +46,17 @@ test('an image builds when how it builds changes: its Dockerfile, its own inputs
   expect(select(['apps/host/package.json'], ws).images).toHaveLength(6);
 });
 
+test('the channels image, run against its far ends, builds for any change that reaches the channels service', () => {
+  const withChannels = [
+    ...ws,
+    { name: '@agentlab/chat-adapters', dir: 'packages/chat-adapters', deps: [] },
+    { name: '@agentlab/channels', dir: 'apps/channels', deps: ['@agentlab/chat-adapters'] },
+  ];
+  expect(select(['packages/chat-adapters/src/slack/transport.ts'], withChannels).images).toEqual(['apps/channels']);
+  expect(select(['apps/channels/src/actor.ts'], withChannels).images).toEqual(['apps/channels']);
+  expect(select(['apps/gate/src/main.ts'], withChannels).images).toEqual([]);
+});
+
 test('a file outside the members that a test may read runs every test', () => {
   for (const f of ['cluster.example.json', 'host/install', 'skills/agentlab/references/access.md', 'cli/agentctl'])
     expect(select([f], ws).tests).toBe('all');
