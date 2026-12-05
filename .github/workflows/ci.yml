@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [image, apps/gate, apps/hub, apps/docket, apps/companion]
+        image: [image, apps/gate, apps/hub, apps/docket, apps/companion, apps/channels]
     steps:
       - uses: actions/checkout@v7.0.1
       - name: build

@@ -1,0 +1,42 @@
+// The service's settings, from its environment (to be rendered by agentctl into the person's channels container).
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CHANNELS_PORT } from '@agentlab/contracts/channels';
+import type { Keys } from './api.ts';
+
+export interface Env {
+  port: number;
+  data: string; // <data>/channels/<person> mounted at /data: channels.db, files/, spool/
+  secrets: string; // <data>/secrets/channels mounted read-only: <channel id>/<secret files>
+  keys: string; // control.key, and companions/<name>.key for each companion that may attach
+}
+
+export function readEnv(env: Record<string, string | undefined> = process.env): Env {
+  return {
+    port: Number(env['CHANNELS_PORT'] ?? CHANNELS_PORT),
+    data: env['CHANNELS_DATA'] ?? '/data',
+    secrets: env['CHANNELS_SECRETS'] ?? '/secrets',
+    keys: env['CHANNELS_KEYS'] ?? '/keys',
+  };
+}
+
+function read(path: string): string {
+  try {
+    return readFileSync(path, 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+// The keys as they are on disk now (read at each call, so a new companion's key works without a restart).
+export function readKeys(dir: string): Keys {
+  const companions = new Map<string, string>();
+  let names: string[] = [];
+  try {
+    names = readdirSync(join(dir, 'companions'));
+  } catch {
+    names = [];
+  }
+  for (const f of names) if (f.endsWith('.key')) companions.set(f.slice(0, -4), read(join(dir, 'companions', f)));
+  return { control: read(join(dir, 'control.key')), companions };
+}

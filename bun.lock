@@ -62,6 +62,22 @@
         "zod": "4.6.7",
       },
     },
+    "apps/channels": {
+      "name": "@agentlab/channels",
+      "dependencies": {
+        "@agentlab/chat-adapters": "workspace:*",
+        "@agentlab/cluster": "workspace:*",
+        "@agentlab/companion-store": "workspace:*",
+        "@agentlab/contracts": "workspace:*",
+        "@agentlab/log": "workspace:*",
+        "@agentlab/queue": "workspace:*",
+        "bullmq": "6.7.10",
+        "drizzle-orm": "1.0.0-rc.6",
+        "fastify": "5.12.8",
+        "xstate": "5.33.4",
+        "zod": "4.6.7",
+      },
+    },
     "apps/companion": {
       "name": "@agentlab/companion",
       "dependencies": {
@@ -248,6 +264,8 @@
     "@agentlab/agent-tools": ["@agentlab/agent-tools@workspace:apps/agent-tools"],
 
     "@agentlab/agentctl": ["@agentlab/agentctl@workspace:apps/agentctl"],
+
+    "@agentlab/channels": ["@agentlab/channels@workspace:apps/channels"],
 
     "@agentlab/chat-adapters": ["@agentlab/chat-adapters@workspace:packages/chat-adapters"],
 
