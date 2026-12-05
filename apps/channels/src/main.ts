@@ -15,6 +15,7 @@ import { readEnv, readKeys } from './env.ts';
 import { HttpHooks } from './hooks.ts';
 import { QueueSink, sendWorker } from './queues.ts';
 import { ChannelsService } from './service.ts';
+import { clearStaging, STAGING_KEPT_MS } from './spool.ts';
 import { webhookServer } from './webhook.ts';
 
 async function main(): Promise<void> {
@@ -27,6 +28,15 @@ async function main(): Promise<void> {
   });
   const sink = new QueueSink(conn);
   const workers: Worker[] = [];
+  // copies left by sends and reads a crash or a stop cut short: all of them now, then any an hour old
+  const spool = join(env.data, 'spool');
+  const cleared = (names: string[]): void => {
+    if (names.length) log.info(`cleared ${names.length} staging copies left over`);
+  };
+  cleared(clearStaging(spool, 0));
+  const clearing = setInterval(() => {
+    cleared(clearStaging(spool, STAGING_KEPT_MS));
+  }, STAGING_KEPT_MS / 6);
   // a companion's hooks know the service by that companion's own key
   const hookHeaders = (base: string): Record<string, string> => {
     const companion = [...service.actors.values()]
@@ -40,7 +50,7 @@ async function main(): Promise<void> {
     log,
     sink,
     hooks: new HttpHooks(log, { headers: hookHeaders }),
-    paths: { secrets: env.secrets, spool: join(env.data, 'spool') },
+    paths: { secrets: env.secrets, spool },
     worker: (actor, companion) => {
       const w = sendWorker(actor.channel.id, companion, conn, async (job) => actor.sendQueued(companion, job.send));
       workers.push(w);
@@ -65,6 +75,7 @@ async function main(): Promise<void> {
   log.info(`listening on ${env.port} (webhooks on ${WEBHOOK_PORT}) with ${service.actors.size} channel(s)`);
   const stop = async (): Promise<void> => {
     config.stop();
+    clearInterval(clearing);
     await hooks.stop(true);
     await app.close();
     await stopWorkers(workers.filter((w) => !w.closing));

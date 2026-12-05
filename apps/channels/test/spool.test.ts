@@ -2,10 +2,20 @@
 // no link the companion makes (or swaps in) hands over or overwrites a file of the service's.
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Spool } from '../src/spool.ts';
+import { clearStaging, Spool, STAGING, STAGING_KEPT_MS } from '../src/spool.ts';
 
 const base = mkdtempSync(join(tmpdir(), 'spool-'));
 let dir = '';
@@ -73,5 +83,23 @@ describe('writing', () => {
   test("a name is a file's name, never a path", () => {
     expect(spool.write('notes', '../../service/secret.key', bytes('overwritten'))).toBe('notes/secret.key');
     expect(readFileSync(secret, 'utf8')).toBe('the service key');
+  });
+});
+
+describe('staging copies left over', () => {
+  test('at start all go; later only those an hour old, so a send still going keeps its copies', () => {
+    const spool = join(dir, 'spool');
+    const staging = join(spool, STAGING);
+    for (const name of ['old-1', 'new-1']) {
+      mkdirSync(join(staging, name), { recursive: true });
+      writeFileSync(join(staging, name, 'report.txt'), 'x');
+    }
+    const hourAgo = (Date.now() - STAGING_KEPT_MS - 1000) / 1000;
+    utimesSync(join(staging, 'old-1'), hourAgo, hourAgo);
+    expect(clearStaging(spool, STAGING_KEPT_MS)).toEqual(['old-1']);
+    expect(readdirSync(staging)).toEqual(['new-1']);
+    expect(clearStaging(spool, 0)).toEqual(['new-1']);
+    expect(readdirSync(staging)).toEqual([]);
+    expect(clearStaging(join(dir, 'none'), 0)).toEqual([]); // no staging folder yet
   });
 });

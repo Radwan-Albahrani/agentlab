@@ -9,16 +9,45 @@ import {
   fchmodSync,
   fstatSync,
   ftruncateSync,
+  lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, relative, resolve, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 
 const { O_CREAT, O_DIRECTORY, O_EXCL, O_NOFOLLOW, O_NONBLOCK, O_RDONLY, O_WRONLY } = constants;
+
+// The service's own copies of what goes to and comes from a transport: in the spool, which no companion mounts, beside
+// the companions' folders (a companion's name can't be this).
+export const STAGING = '.staging';
+export const STAGING_KEPT_MS = 60 * 60_000; // older than this, a copy is left over from a send or read cut short
+
+// Removes the staging copies not changed for `olderThanMs` (0: all of them, at start, before any is in use); the names
+// removed.
+export function clearStaging(spool: string, olderThanMs: number, now = Date.now()): string[] {
+  const dir = join(spool, STAGING);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names.filter((name) => {
+    try {
+      if (olderThanMs && now - lstatSync(join(dir, name)).mtimeMs < olderThanMs) return false;
+      rmSync(join(dir, name), { recursive: true, force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
 
 // The real path of an open file or folder.
 function whereIs(fd: number): string {

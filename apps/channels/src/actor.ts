@@ -63,7 +63,7 @@ import {
 } from './lookups.ts';
 import { backoffMs, Lifecycle, RETRY_CAP, type ChannelEvent } from './machine.ts';
 import { route, type Incoming } from './routing.ts';
-import { Spool } from './spool.ts';
+import { Spool, STAGING } from './spool.ts';
 
 export const WATCH_MS = 5_000; // how often the transport's connection is looked at
 export const DIRECTORY_EVERY = 12; // watches between looks at whether the directory changed (a minute)
@@ -731,10 +731,9 @@ export class ChannelActor {
 
   // --- files to and from the companion's spool folder (spool.ts): the transport only ever sees the service's copies --
 
-  // A folder of the service's own for one send's or read's files: in the spool, which no companion mounts, beside the
-  // companions' own folders (its name can't be one's).
+  // A folder of the service's own for one send's or read's files (spool.ts STAGING).
   private stagingFolder(): string {
-    const parent = join(this.deps.paths.spool, '.staging');
+    const parent = join(this.deps.paths.spool, STAGING);
     mkdirSync(parent, { recursive: true, mode: 0o700 });
     return mkdtempSync(join(parent, `${this.channel.id}-`));
   }
