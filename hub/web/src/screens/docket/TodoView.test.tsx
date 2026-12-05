@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { DocketAct } from '../../api/docket';
 import type { DocketBoard, DocketCard, DocketStatus } from '../../api/types';
+import { FeedbackProvider } from '../../ui/feedback';
 import { DEFAULT_DISPLAY } from './prefs';
 import { TodoView } from './TodoView';
 
@@ -89,6 +91,7 @@ const board = (agents: string[]): DocketBoard =>
     issues: ISSUES,
     jobs: [],
     me: { email: ME, handle: 'me', name: 'Me', agents },
+    members: [],
     assignable: [
       { assignee: { kind: 'person', email: ME }, name: 'Me', handle: 'me', owner: ME },
       ...agents.map((agent) => ({ assignee: { kind: 'agent' as const, agent }, name: 'Mine', handle: agent, owner: ME })),
@@ -98,21 +101,25 @@ const board = (agents: string[]): DocketBoard =>
 function view(agents = ['mine']) {
   const onHandOff = vi.fn<(card: DocketCard) => void>();
   const onOpen = vi.fn<(id: string) => void>();
+  const act = vi.fn<DocketAct>(() => Promise.resolve({ message: 'Started: it plans first.', issue: null }));
   render(
-    <TodoView
-      d={board(agents)}
-      cards={ISSUES}
-      statuses={STATUSES}
-      now={NOW}
-      filtered={false}
-      selected={[]}
-      display={DEFAULT_DISPLAY}
-      hidden={0}
-      onOpen={onOpen}
-      onHandOff={onHandOff}
-    />,
+    <FeedbackProvider>
+      <TodoView
+        d={board(agents)}
+        cards={ISSUES}
+        statuses={STATUSES}
+        now={NOW}
+        filtered={false}
+        selected={[]}
+        display={DEFAULT_DISPLAY}
+        hidden={0}
+        onOpen={onOpen}
+        onHandOff={onHandOff}
+        act={act}
+      />
+    </FeedbackProvider>,
   );
-  return { onHandOff, onOpen };
+  return { onHandOff, onOpen, act };
 }
 
 // a finger's drag along a row, as pointer events
@@ -169,6 +176,21 @@ describe('To do', () => {
     expect(onHandOff.mock.calls[0]?.[0]).toMatchObject({ id: '1' });
     // the release is no tap on the row
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('brings up what a Needs-you row asks on a swipe, and answers only on a tap there', async () => {
+    localStorage.clear();
+    const { onHandOff, onOpen, act } = view();
+    const row = within(screen.getByRole('list', { name: 'Needs you' })).getByRole('listitem');
+    swipe(row.querySelector('[data-open]') ?? row, 160);
+    const sheet = await screen.findByRole('dialog', { name: 'Renew the passport' });
+    expect(within(sheet).getByText('Needs you · The plan waits for your OK')).toBeTruthy();
+    // the swipe itself decided nothing, nor handed it over or opened it
+    expect(act).not.toHaveBeenCalled();
+    expect(onHandOff).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Approve the plan' }));
+    expect(act).toHaveBeenCalledWith('decide', { issue: '3', yes: true, text: '' }, { quiet: false });
   });
 
   it('hands a row over from its Agent button too, and only rows not on an agent yet', async () => {

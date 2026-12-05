@@ -1258,7 +1258,7 @@ function Jobs({ card, d, jobs, act }: { card: DocketCard; d: DocketBoard; jobs: 
 
 /** What the card waits on its agent's owner for, decided right here by them (anyone else sees whom it waits on). A
  * merge's yes can be taken back for 6 seconds. */
-function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; act: DocketAct }) {
+export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; act: DocketAct }) {
   const a = card.ask;
   const now = useNow(1000);
   const { undoable } = useFeedback();

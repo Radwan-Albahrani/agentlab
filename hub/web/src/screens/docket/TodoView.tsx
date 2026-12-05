@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
+import type { DocketAct } from '../../api/docket';
 import type { DocketCard, DocketStatus } from '../../api/types';
 import { myAgent } from '../../lib/docket';
 import { canHandOff, RECENT_DAYS, todoLine, todoSections, type TodoSection } from '../../lib/todo';
@@ -10,6 +11,7 @@ import { Card } from '../../ui/Card';
 import { FoldBody } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
 import { TaskRing } from '../../ui/marks';
+import { Sheet } from '../../ui/Dialog';
 import { ContextMenu, type MenuEntry } from '../../ui/Menu';
 import { EmptyCard } from '../../ui/page';
 import { Badge, Pill } from '../../ui/status';
@@ -17,6 +19,7 @@ import { SwipeAction } from '../../ui/Swipe';
 import { useRevealRow } from '../../ui/VirtualRows';
 import type { BoardProps } from './BoardView';
 import { cardMenu, SpokenOnly } from './CardFace';
+import { Decision } from './IssuePanel';
 import { StatusMark, StatusPicker } from './pickers';
 import { useFolded } from './prefs';
 
@@ -177,6 +180,7 @@ const styles = stylex.create({
     outlineOffset: -2,
   },
   moreLeft: { color: colors.faint, fontWeight: 400 },
+  answer: { display: 'grid', gap: space.lg, paddingBlockEnd: space.lg },
   handTouch: {
     position: { default: null, [media.coarse]: 'absolute' },
     width: { default: null, [media.coarse]: 1 },
@@ -189,8 +193,18 @@ const styles = stylex.create({
 /** The person's work like an iOS list in Linear's sections: Needs you first, then In progress, To do, Backlog
  * (folded until opened) and Done of the last days, each a card of rows. A row's ring says where it stands and its line
  * what is next or how it ended; a tap opens it, a swipe right (or its Agent button, or a long press) hands it to the
- * person's agent. */
-export function TodoView({ onHandOff, ...p }: BoardProps & { onHandOff?: (card: DocketCard) => unknown }) {
+ * person's agent. On a row that waits on them a swipe brings up what it asks; the answer is a tap there, never the
+ * swipe. */
+export function TodoView({ onHandOff, act, ...p }: BoardProps & { onHandOff?: (card: DocketCard) => unknown; act?: DocketAct }) {
+  // the ask a swipe brought up, by when it was asked: answered (or a new one asked since), it goes
+  const [answering, setAnswering] = useState<{ id: string; at: number } | null>(null);
+  const asking = answering && p.cards.find((c) => c.id === answering.id);
+  const onAnswer = useCallback(
+    (card: DocketCard) => {
+      if (card.ask) setAnswering({ id: card.id, at: card.ask.at });
+    },
+    [setAnswering],
+  );
   const failed = useMemo(() => new Set(p.d.jobs.filter((j) => j.job.state === 'failed').map((j) => j.issue)), [p.d.jobs]);
   const sections = useMemo(
     () => todoSections(p.cards, p.d.statuses, p.d.me, failed, p.now),
@@ -259,6 +273,7 @@ export function TodoView({ onHandOff, ...p }: BoardProps & { onHandOff?: (card: 
                     onAssign={p.onAssign}
                     onStatus={p.onStatus}
                     onHandOff={onHandOff}
+                    onAnswer={act && onAnswer}
                   />
                 </li>
               ))}
@@ -267,6 +282,33 @@ export function TodoView({ onHandOff, ...p }: BoardProps & { onHandOff?: (card: 
           </Section>
         );
       })}
+      {act && (
+        <Sheet
+          open={!!asking && asking.ask?.at === answering.at}
+          onOpenChange={(o) => {
+            if (!o) setAnswering(null);
+          }}
+          label={asking?.title ?? ''}
+        >
+          {asking && (
+            <div {...stylex.props(styles.answer)}>
+              <Decision card={asking} d={p.d} act={act} />
+              <div>
+                <Button
+                  label="Open the issue"
+                  icon="chevron"
+                  variant="quiet"
+                  small
+                  onClick={() => {
+                    setAnswering(null);
+                    p.onOpen(asking.id);
+                  }}
+                />
+              </div>
+            </div>
+          )}
+        </Sheet>
+      )}
     </div>
   );
 }
@@ -347,12 +389,14 @@ const TodoRow = memo(function TodoRow({
   onMove,
   onAssign,
   onHandOff,
+  onAnswer,
   onStatus,
 }: Pick<BoardProps, 'd' | 'statuses' | 'onOpen' | 'onMove' | 'onAssign' | 'onStatus'> & {
   card: DocketCard;
   first: boolean;
   failed: boolean;
   onHandOff?: (card: DocketCard) => unknown;
+  onAnswer?: (card: DocketCard) => void;
 }) {
   const status: DocketStatus | undefined = d.statuses.find((s) => s.id === card.status);
   const job = failed ? d.jobs.find((j) => j.issue === card.id)?.job : undefined;
@@ -365,12 +409,19 @@ const TodoRow = memo(function TodoRow({
   const agentId = myAgent(d);
   const agentName = d.assignable.find((a) => a.assignee.kind === 'agent' && a.assignee.agent === agentId)?.name || agentId;
   const hand = onHandOff && agentId && canHandOff(card, status) ? () => onHandOff(card) : undefined;
+  const answer =
+    onAnswer && card.ask?.to === d.me.email
+      ? () => {
+          onAnswer(card);
+        }
+      : undefined;
   const onAgent = card.assignee?.kind === 'agent' ? card.assigneeName || card.assignee.agent : '';
   const closed = line.ring === 'done' || line.ring === 'canceled';
   const open = () => {
     onOpen(card.id);
   };
   const entries: MenuEntry[] = [
+    ...(answer ? [{ label: 'Answer…', icon: 'alert', onSelect: answer }] : []),
     ...(hand ? [{ label: `Hand to ${agentName}`, icon: 'bot', onSelect: hand }] : []),
     ...cardMenu(card, statuses, {
       open,
@@ -385,7 +436,9 @@ const TodoRow = memo(function TodoRow({
   ];
   return (
     <ContextMenu entries={entries}>
-      <SwipeAction label="Agent" icon="bot" onAction={hand}>
+      <SwipeAction
+        {...(answer ? { label: 'Answer', icon: 'alert', onAction: answer } : { label: 'Agent', icon: 'bot', onAction: hand })}
+      >
         <div {...stylex.props(styles.row, !first && styles.divided)}>
           <span {...stylex.props(styles.ring)}>
             {onStatus ? (
