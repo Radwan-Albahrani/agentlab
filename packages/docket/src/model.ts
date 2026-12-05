@@ -69,21 +69,23 @@ export const TOOLS = [
 export const Tool = z.enum(TOOLS);
 export type Tool = z.infer<typeof Tool>;
 
-// A pipeline run's stages and the moves between them. blocked: the agent asked its owner something; stopped: the
-// owner (or a move out of the status) stopped it; failed: it could not go on.
-const SIDE = ['blocked', 'stopped', 'failed'] as const;
+// A pipeline run's stages and the moves between them. blocked: the agent asked its owner something; stopping: the
+// owner (or a move out of the status) asked it to stop, and its chats are being stopped; stopped: T3 was seen to
+// settle them; failed: it could not go on.
+const SIDE = ['blocked', 'stopping', 'failed'] as const;
 export const STAGES = {
-  queued: ['planning', 'stopped', 'failed'],
+  queued: ['planning', 'stopping', 'failed'],
   planning: ['plan_ok', 'working', ...SIDE],
-  plan_ok: ['working', 'planning', 'stopped', 'failed'],
+  plan_ok: ['working', 'planning', 'stopping', 'failed'],
   working: ['pr_open', ...SIDE],
-  pr_open: ['reviewing', 'stopped', 'failed'],
+  pr_open: ['reviewing', 'stopping', 'failed'],
   reviewing: ['fixing', 'merge_ok', ...SIDE],
   fixing: ['reviewing', ...SIDE],
-  merge_ok: ['merging', 'merged', 'fixing', 'stopped', 'failed'],
+  merge_ok: ['merging', 'merged', 'fixing', 'stopping', 'failed'],
   merging: ['merged', 'merge_ok', 'failed'],
   merged: [],
-  blocked: ['planning', 'working', 'reviewing', 'fixing', 'stopped', 'failed'],
+  blocked: ['planning', 'working', 'reviewing', 'fixing', 'stopping', 'failed'],
+  stopping: ['stopped', 'queued'],
   stopped: ['queued'],
   failed: ['queued'],
 } as const satisfies Record<string, readonly string[]>;
@@ -94,9 +96,9 @@ export function canMove(from: Stage, to: Stage): boolean {
   return (STAGES[from] as readonly string[]).includes(to);
 }
 
-// A stopped or failed run is over for Docket, but its T3 chats may still be going. requesting: a stop must be sent to
+// A stopping or failed run is over for Docket, but its T3 chats may still be going. requesting: a stop must be sent to
 // T3; confirming: it was sent, and the agent reads T3 until it sees the chats' runs settled; halted: it saw them
-// settled; stuck: HALT_TRIES stops did not settle them (its owner stops them in T3).
+// settled (a stopping run is stopped then); stuck: HALT_TRIES stops did not settle them (its owner stops them in T3).
 export const HALTS = {
   requesting: ['confirming', 'halted', 'stuck'],
   confirming: ['requesting', 'halted', 'stuck'],
@@ -119,7 +121,7 @@ export function canHalt(from: Halt | null, to: Halt): boolean {
   return from === null || from === to || (HALTS[from] as readonly string[]).includes(to);
 }
 
-// A run in one of these is still going (a stopped, failed or merged one is over).
+// A run in one of these is still going (a stopping, stopped, failed or merged one is over).
 export const RUNNING: readonly Stage[] = [
   'queued',
   'planning',
@@ -133,7 +135,7 @@ export const RUNNING: readonly Stage[] = [
   'blocked',
 ];
 
-// The status role a stage puts its issue in (blocked, stopped and failed leave it where it is).
+// The status role a stage puts its issue in (blocked, stopping, stopped and failed leave it where it is).
 export const ROLE_OF_STAGE: Partial<Record<Stage, StatusRole>> = {
   queued: 'working',
   planning: 'working',

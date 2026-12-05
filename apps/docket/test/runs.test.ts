@@ -259,7 +259,7 @@ describe('stopping a run', () => {
     await editIssue(w.ctx, person(SARA), issue.id, { assignee: OMARS });
     expect(card(w.ctx, get(w.ctx, issue.id), board, OMAR).ask).toBeNull();
     await editIssue(w.ctx, person(SARA), issue.id, { assignee: null });
-    expect(await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, '')).toBe('Stopped.');
+    expect(await decide(w.ctx, person(OMAR), get(w.ctx, issue.id), board, true, '')).toBe('Stopping its T3 chat.');
     expect(w.jobs.calls('stopRun')).toHaveLength(1);
 
     const other = await createIssue(w.ctx, person(OMAR), board, { title: 'S', assignee: OMARS, status: role('ready') });
@@ -273,7 +273,7 @@ describe('stopping a run', () => {
     await refused(stop(w.ctx, person(SARA), get(w.ctx, issue.id)), 'Only omar@');
     await archiveIssue(w.ctx, person(SARA), issue.id);
     expect(w.jobs.calls('stopRun').map((d) => d.agent)).toEqual(['omar']);
-    expect(runOf(w.ctx, get(w.ctx, issue.id))?.stage).toBe('stopped');
+    expect(runOf(w.ctx, get(w.ctx, issue.id))?.stage).toBe('stopping');
     const other = await createIssue(w.ctx, person(OMAR), board, { title: 'S', assignee: OMARS });
     await refused(start(w.ctx, person(SARA), get(w.ctx, other.id), board), 'Only omar@');
     expect(await start(w.ctx, person(OMAR), get(w.ctx, other.id), board)).toBe('Started: it plans first.');
@@ -284,23 +284,46 @@ describe('stopping a run', () => {
     expect(inbox(w.ctx, OMAR).items[0]).toMatchObject({ kind: 'assigned', issue: 'ENG-3', by: 'Sara' });
   });
 
-  test('a stopped run’s chats show requesting at once, then as the agent reports what T3 did; each change is in its history', async () => {
+  test('a stop asked for is stopping at once, then stopped only when the agent saw T3 settle its chats', async () => {
+    const { w, role, board } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
+    await say(w, issue.id, 'planning');
+    await stop(w.ctx, person(OMAR), get(w.ctx, issue.id));
+    const shown = () => card(w.ctx, get(w.ctx, issue.id), board, OMAR);
+    expect([shown().stage, shown().halt?.state]).toEqual(['stopping', 'requesting']);
+    expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'stage', from: 'planning', to: 'stopping' });
+    await say(w, issue.id, 'stopping', { halt: { state: 'confirming', why: 'T3 took the stop for the chat' } });
+    expect(shown().stage).toBe('stopping'); // T3 taking the stop is not the chat seen stopped
+    await refused(say(w, issue.id, 'stopped', { halt: { state: 'confirming', why: '' } }), 'seen settled');
+    const settled = "T3 shows the chat's run settled (status interrupted)";
+    await say(w, issue.id, 'stopped', { halt: { state: 'halted', why: settled } });
+    expect([shown().stage, shown().halt, shown().waitsOn]).toEqual(['stopped', { state: 'halted', why: settled }, '']);
+    expect(historyOf(w.ctx, issue.id).slice(0, 2)).toMatchObject([
+      { kind: 'halt', from: 'confirming', to: 'halted' },
+      { kind: 'stage', from: 'stopping', to: 'stopped' },
+    ]);
+    // a report of the stop still going, come late, changes nothing
+    await say(w, issue.id, 'stopping', { halt: { state: 'confirming', why: '' } });
+    expect([shown().stage, shown().halt?.state]).toEqual(['stopped', 'halted']);
+  });
+
+  test('a stopping run’s chats show requesting at once, then as the agent reports what T3 did; each change is in its history', async () => {
     const { w, role, board } = await setup();
     const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
     await say(w, issue.id, 'planning');
     expect(await stop(w.ctx, person(OMAR), get(w.ctx, issue.id))).toBe('Stopping its T3 chat. Its worktree is kept.');
     const shown = () => card(w.ctx, get(w.ctx, issue.id), board, OMAR);
-    expect([shown().stage, shown().halt, shown().waitsOn]).toEqual(['stopped', { state: 'requesting', why: '' }, '']);
+    expect([shown().stage, shown().halt, shown().waitsOn]).toEqual(['stopping', { state: 'requesting', why: '' }, '']);
     const halt = (state: string, why = '') => ({ detail: 'stopped by x', halt: { state, why } });
-    await say(w, issue.id, 'stopped', halt('requesting'));
-    await say(w, issue.id, 'stopped', halt('confirming', 'T3 took the stop for the chat'));
+    await say(w, issue.id, 'stopping', halt('requesting'));
+    await say(w, issue.id, 'stopping', halt('confirming', 'T3 took the stop for the chat'));
     expect(shown().halt).toEqual({ state: 'confirming', why: 'T3 took the stop for the chat' });
-    await say(w, issue.id, 'stopped', halt('requesting', 'T3 still shows running: the chat (status running)'));
+    await say(w, issue.id, 'stopping', halt('requesting', 'T3 still shows running: the chat (status running)'));
     const late = w.clock.now;
-    await say(w, issue.id, 'stopped', halt('requesting', 'denied'));
-    await say(w, issue.id, 'stopped', halt('stuck', 'denied'));
+    await say(w, issue.id, 'stopping', halt('requesting', 'denied'));
+    await say(w, issue.id, 'stopping', halt('stuck', 'denied'));
     expect([shown().stage, shown().halt, shown().waitsOn, shown().note]).toEqual([
-      'stopped',
+      'stopping',
       { state: 'stuck', why: 'denied' },
       'stuck',
       'stopped by x',
@@ -312,7 +335,7 @@ describe('stopping a run', () => {
       ['requesting', 'confirming', 'T3 took the stop for the chat'],
     ]);
     // a report that comes late leaves the newer halt; a halt that can't follow is refused
-    await report(w.ctx, 'omar', { runId: runId(w, issue.id), stage: 'stopped', at: late, ...halt('requesting') });
+    await report(w.ctx, 'omar', { runId: runId(w, issue.id), stage: 'stopping', at: late, ...halt('requesting') });
     expect(shown().halt?.state).toBe('stuck');
     await refused(say(w, issue.id, 'stopped', halt('halted')), 'can’t go from stuck to halted');
     expect(card(w.ctx, get(w.ctx, issue.id), board, SARA).waitsOn).toBe('stuck');
@@ -470,7 +493,7 @@ describe('a call the agent never took', () => {
     expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'halt', from: 'requesting', to: 'stuck' });
     retrying(w.ctx, call);
     expect(shown().halt).toEqual({ state: 'requesting', why: '' });
-    await say(w, issue.id, 'stopped', { halt: { state: 'confirming', why: '' } }); // the agent took it this time
+    await say(w, issue.id, 'stopping', { halt: { state: 'confirming', why: '' } }); // the agent took it this time
     await unreached(w.ctx, call, 'late'); // a stale give-up changes nothing
     expect(shown().halt?.state).toBe('confirming');
   });

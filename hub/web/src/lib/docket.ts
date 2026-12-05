@@ -79,6 +79,7 @@ const STAGE_LABEL: Record<DocketStage, string> = {
   merging: 'Merging',
   merged: 'Merged',
   blocked: 'Blocked',
+  stopping: 'Stopping…',
   stopped: 'Stopped',
   failed: 'Failed',
 };
@@ -107,10 +108,10 @@ export function stageTone(c: DocketCard): 'info' | 'warn' | 'bad' | 'ok' | 'idle
   return isRunning(c) || isHalting(c) ? 'info' : 'idle';
 }
 
-/** A stopped or failed run whose T3 chats are being stopped: T3 has not been seen to settle them yet. */
+/** A stopping or failed run whose T3 chats are being stopped: T3 has not been seen to settle them yet. */
 export const isHalting = (c: Pick<DocketCard, 'halt'>) => c.halt?.state === 'requesting' || c.halt?.state === 'confirming';
 
-/** A stopped or failed run whose T3 chat would not stop. */
+/** A stopping or failed run whose T3 chat would not stop. */
 export const STILL_RUNNING = 'Still running in T3 — couldn’t stop it';
 
 /** Its run's stage in words, never "Stopped" or "Failed" before T3 was seen to stop its chats. */

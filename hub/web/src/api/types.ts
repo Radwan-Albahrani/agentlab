@@ -1034,12 +1034,14 @@ export type DocketStage =
   | 'merging'
   | 'merged'
   | 'blocked'
+  | 'stopping'
   | 'stopped'
   | 'failed';
 export type DocketWaits = '' | 'you' | 'someone' | 'stuck';
 /**
- * A stopped or failed run's T3 chats: requesting (a stop must be sent), confirming (sent; T3 is read until it shows
- * them settled), halted (T3 showed them settled), stuck (they could not be stopped: stop them in T3).
+ * A stopping, stopped or failed run's T3 chats: requesting (a stop must be sent), confirming (sent; T3 is read until
+ * it shows them settled), halted (T3 showed them settled: a stopping run is stopped then), stuck (they could not be
+ * stopped: stop them in T3).
  */
 export type DocketHalt = 'requesting' | 'confirming' | 'halted' | 'stuck';
 export type DocketEstimates = 'off' | 'linear' | 'fibonacci' | 'exponential' | 'tshirt';

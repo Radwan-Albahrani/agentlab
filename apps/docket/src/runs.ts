@@ -481,11 +481,15 @@ export function boardRow(ctx: Ctx, id: string): BoardRow {
   return board;
 }
 
-// A stopped or failed run's chats after a report: they move only along HALTS, and a report older than the halt kept
-// (reports are jobs, so they may come out of order) leaves it as it is.
+// A stopping, stopped or failed run's chats after a report: they move only along HALTS, and a report older than the
+// halt kept (reports are jobs, so they may come out of order) leaves it as it is.
 function haltAfter(run: RunRow, input: Report): RunHalt | null {
-  if (input.stage !== 'stopped' && input.stage !== 'failed') return null;
-  const kept = run.stage === input.stage ? run.halt : null;
+  if (input.stage !== 'stopping' && input.stage !== 'stopped' && input.stage !== 'failed') return null;
+  const goesOn = run.stage === input.stage || (run.stage === 'stopping' && input.stage === 'stopped');
+  const kept = goesOn ? run.halt : null;
+  if (input.stage === 'stopped' && input.halt?.state !== 'halted' && run.stage !== 'stopped') {
+    throw new DocketError('A run is stopped only once its chats were seen settled.', 409);
+  }
   if (!input.halt) return kept;
   if (kept && kept.at > input.at) return kept;
   if (!canHalt(kept?.state ?? null, input.halt.state)) {
@@ -498,6 +502,8 @@ function haltAfter(run: RunRow, input: Report): RunHalt | null {
 export async function report(ctx: Ctx, agent: string, input: Report): Promise<void> {
   const run = ctx.db.select().from(runs).where(eq(runs.id, input.runId)).get();
   if (!run || run.agent !== agent) throw new DocketError(`No run ${input.runId} of ${agent}.`, 404);
+  // its stop still going, said before the report that saw it settled (reports are jobs: they may come out of order)
+  if (run.stage === 'stopped' && input.stage === 'stopping') return;
   if (input.stage !== run.stage && !canMove(run.stage, input.stage)) {
     throw new DocketError(`A run can’t go from ${run.stage} to ${input.stage}.`, 409);
   }
@@ -552,19 +558,20 @@ export async function start(ctx: Ctx, who: PersonWho, issue: IssueRow, board: Bo
   return 'Started: it plans first.';
 }
 
-// Stops the run here at once and tells the agent (a job, retried while its link is down); its chats show requesting
-// until the agent reports what T3 did with the stop.
+// The run is stopping here at once (it goes no further) and the agent is told (a job, retried while its link is down);
+// its chats show requesting until the agent reports what T3 did with the stop, and it is stopped only once the agent
+// saw T3 settle them.
 export async function stopRun(ctx: Ctx, issue: IssueRow, by: string, why: string): Promise<boolean> {
   const run = runOf(ctx, issue);
-  if (!isRunning(run) || !canMove(run.stage, 'stopped')) return false;
+  if (!isRunning(run) || !canMove(run.stage, 'stopping')) return false;
   const halt: RunHalt = { state: 'requesting', why: '', at: ctx.now() };
   ctx.db
     .update(runs)
-    .set({ stage: 'stopped', ask: null, halt, mergeAt: 0, updated: ctx.now() })
+    .set({ stage: 'stopping', ask: null, halt, mergeAt: 0, updated: ctx.now() })
     .where(eq(runs.id, run.id))
     .run();
   await ctx.jobs.undoMerge(run.id);
-  log(ctx, issue.id, 'stage', by, run.stage, 'stopped', why);
+  log(ctx, issue.id, 'stage', by, run.stage, 'stopping', why);
   await ctx.jobs.dispatch({ call: 'stopRun', agent: run.agent, issue: issue.id, input: { runId: run.id, by } });
   await nextWaiting(ctx, run.agent, boardRow(ctx, issue.board));
   await pickUp(ctx, issue.board);
@@ -637,7 +644,7 @@ export async function decide(
   if (kind === 'stop') {
     ctx.db.update(runs).set({ ask: null }).where(eq(runs.id, run.id)).run();
     if (yes) await stopRun(ctx, issue, by, 'taken off the agent');
-    return yes ? 'Stopped.' : 'It finishes this run.';
+    return yes ? 'Stopping its T3 chat.' : 'It finishes this run.';
   }
   await sendDecide(ctx, run, kind, yes, by, words);
   if (kind === 'plan')

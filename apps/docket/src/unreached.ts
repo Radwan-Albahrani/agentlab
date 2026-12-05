@@ -58,7 +58,7 @@ export async function unreached(ctx: Ctx, d: DispatchData, reason: string): Prom
       // its chats were never asked to stop: they show stuck, as still running
       const run = runById(ctx, d.input.runId);
       const halt = { state: 'stuck' as const, why: `the stop did not reach ${d.agent}: ${why}`, at: ctx.now() };
-      if (run?.stage !== 'stopped' || run.halt?.state !== 'requesting') return; // the agent took it after all
+      if (run?.stage !== 'stopping' || run.halt?.state !== 'requesting') return; // the agent took it after all
       ctx.db.update(runs).set({ halt, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
       log(ctx, d.issue, 'halt', 'pipeline', 'requesting', 'stuck', halt.why);
       return;
@@ -101,7 +101,7 @@ export function retrying(ctx: Ctx, d: DispatchData): void {
     }
     case 'stopRun': {
       const run = runById(ctx, d.input.runId);
-      if (run?.stage === 'stopped' && run.halt?.state === 'stuck') {
+      if (run?.stage === 'stopping' && run.halt?.state === 'stuck') {
         const halt = { state: 'requesting' as const, why: '', at: ctx.now() };
         ctx.db.update(runs).set({ halt, updated: ctx.now() }).where(eq(runs.id, run.id)).run();
       }

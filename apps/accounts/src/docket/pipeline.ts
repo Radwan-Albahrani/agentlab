@@ -50,7 +50,7 @@ type StepInput = z.input<typeof pipelineStep.schema>;
 
 const RISKY = /migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission/i;
 const PR = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
-const STOPPED: readonly Stage[] = ['stopped', 'failed', 'merged'];
+const STOPPED: readonly Stage[] = ['stopping', 'stopped', 'failed', 'merged'];
 export const HALT_RETRY_MS = 15_000; // a stop T3 refused is sent again after this, doubling
 export const CI_WAITS = 60; // minutes a merge waits for a running CI
 
@@ -880,13 +880,13 @@ async function followMerge(d: PipelineDeps, step: Step): Promise<void> {
 
 // --- what the service sends ------------------------------------------------------------------------------------------
 
-// A run to start (or start again after it stopped or failed); the same run while it goes on is a no-op.
+// A run to start (or start again after it was stopping, stopped or failed); the same run while it goes on is a no-op.
 export async function startRun(d: PipelineDeps, dispatch: Dispatch): Promise<void> {
   const settings = dispatch.settings;
   const old = load(d, dispatch.runId);
   if (old) {
     const stage = stageOf(old.snapshot);
-    if (stage !== 'stopped' && stage !== 'failed') return;
+    if (stage !== 'stopping' && stage !== 'stopped' && stage !== 'failed') return;
     old.snapshot = move(old.snapshot, { type: 'requeue' });
     old.dispatch = dispatch;
     old.snapshot = restore({ stage: 'queued', context: { ...old.snapshot.context, settings } });
@@ -912,7 +912,7 @@ export async function startRun(d: PipelineDeps, dispatch: Dispatch): Promise<voi
   await enqueue(d, dispatch.runId, 'plan');
 }
 
-// The run stops and its chats halt in a `stop` step; a run already over (or merging) stays as it is.
+// The run is stopping and its chats halt in a `stop` step; a run already over (or merging) stays as it is.
 export async function stopRun(d: PipelineDeps, runId: string, by: string): Promise<void> {
   const run = load(d, runId);
   if (!run || !run.snapshot.can({ type: 'stop' })) return;
@@ -992,7 +992,8 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
   if (step) await enqueue(d, decision.runId, step, { thread: run.facts.thread });
 }
 
-// The `stop` step of a stopped or failed run, one fact for its machine per step, each read from T3 or its stop call.
+// The `stop` step of a stopping or failed run, one fact for its machine per step, each read from T3 or its stop call
+// (a stopping run is stopped only on chats_settled).
 // requesting: T3's database is read, and the chats it shows running are sent a stop (interrupt_sent, or
 // interrupt_failed with T3's error), or none runs (chats_settled); confirming: it is read again (chats_settled, or
 // still_running). The next step follows from where the machine went: a read after HALT_CHECK_MS, another stop at once

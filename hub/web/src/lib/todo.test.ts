@@ -115,7 +115,7 @@ describe('the To do ring and line', () => {
       rest: 'Tests failed',
       tone: 'bad',
     });
-    const stuck = card({ stage: 'stopped', waitsOn: 'stuck', halt: { state: 'stuck', why: 'denied' } });
+    const stuck = card({ stage: 'stopping', waitsOn: 'stuck', halt: { state: 'stuck', why: 'denied' } });
     expect(todoLine(stuck, S.working, NOW)).toEqual({
       ring: 'stuck',
       lead: 'Stuck',
@@ -123,7 +123,7 @@ describe('the To do ring and line', () => {
       tone: 'bad',
     });
     // never Stopped or Failed before T3 was seen to stop its chat
-    const stopping = card({ stage: 'stopped', halt: { state: 'confirming', why: '' } });
+    const stopping = card({ stage: 'stopping', halt: { state: 'confirming', why: '' } });
     expect(todoLine(stopping, S.working, NOW)).toEqual({
       ring: 'working',
       lead: 'Stopping…',

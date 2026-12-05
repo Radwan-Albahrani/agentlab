@@ -19,6 +19,9 @@ describe('pipeline stages', () => {
     expect(canMove('reviewing', 'merging')).toBe(false);
     expect(canMove('merge_ok', 'merging')).toBe(true);
     expect(canMove('stopped', 'working')).toBe(false);
+    expect(canMove('working', 'stopped')).toBe(false); // a stop asked for is stopping until T3 is seen to settle it
+    expect(canMove('working', 'stopping')).toBe(true);
+    expect(canMove('stopping', 'stopped')).toBe(true);
     expect(canMove('failed', 'queued')).toBe(true);
   });
 

@@ -44,17 +44,18 @@ export type PipelineEvent =
   | { type: 'still_running'; why: string } // T3's database still shows one going
   | { type: 'requeue' };
 
-const STOPPABLE = { stop: { target: 'stopped' }, fail: { target: 'failed' } } as const;
+const STOPPABLE = { stop: { target: 'stopping' }, fail: { target: 'failed' } } as const;
+const REQUEUE = { requeue: { target: 'queued', actions: 'nextAttempt' } } as const;
 
-// stopped and failed: the run is over, and its chats halt. requesting: a stop must be sent; confirming: it was, and
-// T3 is read until its chats' runs show settled (halted); HALT_CHECKS reads that still see one going send another
-// stop, and HALT_TRIES stops (sent or refused) that did not settle them leave it stuck.
-const HALTING = {
-  initial: 'requesting',
-  states: {
+// stopping and failed: the run is over, and its chats halt. requesting: a stop must be sent; confirming: it was, and
+// T3 is read until its chats' runs show settled (`settled`: halted for a failed run, stopped for a stopping one);
+// HALT_CHECKS reads that still see one going send another stop, and HALT_TRIES stops (sent or refused) that did not
+// settle them leave it stuck.
+function halting<T extends string>(settled: T) {
+  return {
     requesting: {
       on: {
-        chats_settled: { target: 'halted', actions: 'rememberHaltWhy' },
+        chats_settled: { target: settled, actions: 'rememberHaltWhy' },
         interrupt_sent: { target: 'confirming', actions: ['countHalt', 'rememberHaltWhy'] },
         interrupt_failed: [
           { guard: 'haltTriesLeft', actions: ['countHalt', 'rememberHaltWhy'] },
@@ -64,7 +65,7 @@ const HALTING = {
     },
     confirming: {
       on: {
-        chats_settled: { target: 'halted', actions: 'rememberHaltWhy' },
+        chats_settled: { target: settled, actions: 'rememberHaltWhy' },
         still_running: [
           { guard: 'haltChecksLeft', actions: ['countCheck', 'rememberHaltWhy'] },
           { guard: 'haltTriesSent', target: 'stuck', actions: ['countCheck', 'rememberHaltWhy'] },
@@ -72,10 +73,17 @@ const HALTING = {
         ],
       },
     },
-    halted: {},
     stuck: {},
-  },
-  on: { requeue: { target: 'queued', actions: 'nextAttempt' } },
+  } as const;
+}
+
+// asked to stop: stopped only once a read of T3 saw its chats settled
+const STOPPING = { initial: 'requesting', states: halting('#pipeline.stopped'), on: REQUEUE } as const;
+// failed (a fact already): its chats halt within it
+const FAILING = {
+  initial: 'requesting',
+  states: { ...halting('halted'), halted: {} },
+  on: REQUEUE,
 } as const;
 
 export const pipeline = setup({
@@ -152,7 +160,7 @@ export const pipeline = setup({
         plan_answer: [
           { guard: 'planChange', target: 'planning' },
           { guard: 'planApproved', target: 'working' },
-          { target: 'stopped' },
+          { target: 'stopping' },
         ],
         ...STOPPABLE,
       },
@@ -205,16 +213,18 @@ export const pipeline = setup({
         ...STOPPABLE,
       },
     },
-    stopped: HALTING,
-    failed: HALTING,
+    stopping: STOPPING,
+    stopped: { on: REQUEUE },
+    failed: FAILING,
   },
 });
 
 export type PipelineSnapshot = SnapshotFrom<typeof pipeline>;
 
-// What a run keeps of its machine (in the agent's runs.db), and the snapshot it comes back as. halt: a stopped or
-// failed run's; one saved before halts existed comes back halted, as its stop or failure had already run its course,
-// and one saved halting (before requesting and confirming) comes back requesting, so a stop is sent and confirmed.
+// What a run keeps of its machine (in the agent's runs.db), and the snapshot it comes back as. halt: a stopping,
+// stopped or failed run's; one saved before halts existed comes back halted (stopped), as its stop or failure had
+// already run its course, and one saved halting (before requesting and confirming) comes back requesting, so a stop is
+// sent and confirmed. One saved stopped before stopping, its chats not halted yet, comes back stopping.
 export interface SavedRun {
   stage: Stage;
   halt?: Halt | 'halting';
@@ -238,9 +248,11 @@ export function save(snapshot: PipelineSnapshot): SavedRun {
 
 export function restore(saved: SavedRun): PipelineSnapshot {
   const context = { halts: 0, checks: 0, haltWhy: '', ...saved.context };
-  const over = saved.stage === 'stopped' || saved.stage === 'failed';
-  const halt = saved.halt === 'halting' ? 'requesting' : (saved.halt ?? 'halted');
-  const value = over ? { [saved.stage]: halt } : saved.stage;
+  const halt = saved.halt === 'halting' ? 'requesting' : saved.halt;
+  let value: string | Record<string, string> = saved.stage;
+  if (saved.stage === 'failed') value = { failed: halt ?? 'halted' };
+  else if (saved.stage === 'stopping') value = halt === 'halted' ? 'stopped' : { stopping: halt ?? 'requesting' };
+  else if (saved.stage === 'stopped') value = halt === undefined || halt === 'halted' ? 'stopped' : { stopping: halt };
   return pipeline.resolveState({ value, context });
 }
 
@@ -249,11 +261,12 @@ export function stageOf(snapshot: PipelineSnapshot): Stage {
   return typeof value === 'string' ? value : (Object.keys(value)[0] as Stage);
 }
 
-// Where a stopped or failed run's chats stand; null for a run in any other stage.
+// Where a stopping, stopped or failed run's chats stand; null for a run in any other stage.
 export function haltOf(snapshot: PipelineSnapshot): Halt | null {
   const value = snapshot.value;
+  if (value === 'stopped') return 'halted';
   if (typeof value === 'string') return null;
-  if ('stopped' in value) return value.stopped;
+  if ('stopping' in value) return value.stopping;
   return value.failed;
 }
 
@@ -266,14 +279,20 @@ export function askOf(snapshot: PipelineSnapshot, mergeAnswered = false): Ask | 
   return null;
 }
 
-// Every move the machine can make, as [from, to]: each must be one STAGES allows (the tests check).
+// Every move the machine can make, as [from, to], also from within a stage's own states (to #pipeline.<stage>): each
+// must be one STAGES allows (the tests check).
 export function moves(): [Stage, Stage][] {
   const out: [Stage, Stage][] = [];
+  const targets = (on: object | undefined) =>
+    Object.values(on ?? {})
+      .flatMap((t: unknown) => (Array.isArray(t) ? t : [t]))
+      .map((one) => (one as { target?: string }).target ?? '')
+      .filter(Boolean);
   for (const [from, node] of Object.entries(pipeline.config.states ?? {})) {
-    for (const t of Object.values(node.on ?? {})) {
-      for (const one of Array.isArray(t) ? t : [t]) {
-        const target = (one as { target?: string }).target;
-        if (target) out.push([from as Stage, target as Stage]);
+    for (const target of targets(node.on)) out.push([from as Stage, target as Stage]);
+    for (const inner of Object.values(node.states ?? {})) {
+      for (const target of targets(inner.on)) {
+        if (target.startsWith('#pipeline.')) out.push([from as Stage, target.slice('#pipeline.'.length) as Stage]);
       }
     }
   }

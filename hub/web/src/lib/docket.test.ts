@@ -221,13 +221,13 @@ describe('docket', () => {
     expect(stageTone(card({ stage: 'working' }))).toBe('info');
     expect(stageTone(card({ stage: 'plan_ok', waitsOn: 'you' }))).toBe('warn');
     expect(stageTone(card({ stage: 'failed', waitsOn: 'stuck' }))).toBe('bad');
-    expect(haltLine(card({ stage: 'stopped', halt: { state: 'requesting', why: '' } }))).toBe('Sending T3 the stop…');
-    expect(haltLine(card({ stage: 'stopped', halt: { state: 'confirming', why: '' } }))).toBe(
+    expect(haltLine(card({ stage: 'stopping', halt: { state: 'requesting', why: '' } }))).toBe('Sending T3 the stop…');
+    expect(haltLine(card({ stage: 'stopping', halt: { state: 'confirming', why: '' } }))).toBe(
       'Stop sent — waiting for T3 to confirm.',
     );
     const again = { state: 'requesting' as const, why: 'T3 still shows running: the chat (status running)' };
-    expect(haltLine(card({ stage: 'stopped', halt: again }))).toBe('T3 still showed it running — sending another stop…');
-    expect(haltLine(card({ stage: 'stopped', halt: { state: 'stuck', why: 'denied' } }))).toBe(
+    expect(haltLine(card({ stage: 'stopping', halt: again }))).toBe('T3 still showed it running — sending another stop…');
+    expect(haltLine(card({ stage: 'stopping', halt: { state: 'stuck', why: 'denied' } }))).toBe(
       'T3 refused to stop it — stop it in T3 yourself.',
     );
     expect(haltWhy('the chat: runtime_mode_escalation_denied')).toBe('T3 refused: the chat runs in auto mode');
@@ -235,14 +235,18 @@ describe('docket', () => {
     expect(haltWhy('the stop did not reach omar: down')).toBe('The stop didn’t reach the agent');
     expect(haltLine(card({ stage: 'failed', halt: { state: 'halted', why: 'settled' } }))).toBe('');
     // never Stopped or Failed before T3 was seen to stop its chats
-    expect(runLabel(card({ stage: 'stopped', halt: { state: 'requesting', why: '' } }))).toBe('Stopping…');
-    expect(runLabel(card({ stage: 'stopped', halt: { state: 'confirming', why: '' } }))).toBe('Stopping…');
+    expect(runLabel(card({ stage: 'stopping', halt: { state: 'requesting', why: '' } }))).toBe('Stopping…');
+    expect(runLabel(card({ stage: 'stopping', halt: { state: 'confirming', why: '' } }))).toBe('Stopping…');
+    expect(runLabel(card({ stage: 'stopping', halt: null }))).toBe('Stopping…');
+    expect(runLabel(card({ stage: 'stopping', halt: { state: 'stuck', why: '' } }))).toBe(
+      'Still running in T3 — couldn’t stop it',
+    );
     expect(runLabel(card({ stage: 'failed', halt: { state: 'confirming', why: '' } }))).toBe('Failing…');
     expect(runLabel(card({ stage: 'failed', halt: { state: 'stuck', why: '' } }))).toBe('Still running in T3 — couldn’t stop it');
     expect(runLabel(card({ stage: 'stopped', halt: { state: 'halted', why: '' } }))).toBe('Stopped');
     expect(runLabel(card({ stage: 'failed', halt: null }))).toBe('Failed');
-    expect(stageTone(card({ stage: 'stopped', halt: { state: 'confirming', why: '' } }))).toBe('info');
-    expect(stageTone(card({ stage: 'stopped', halt: { state: 'stuck', why: '' } }))).toBe('bad');
+    expect(stageTone(card({ stage: 'stopping', halt: { state: 'confirming', why: '' } }))).toBe('info');
+    expect(stageTone(card({ stage: 'stopping', halt: { state: 'stuck', why: '' } }))).toBe('bad');
     expect(stageTone(card({ stage: 'stopped', halt: { state: 'halted', why: '' } }))).toBe('idle');
     // Docket's times are milliseconds, the clock's seconds
     expect(ageIn(card({ entered: 0 }), 3 * 86400 + 7200)).toBe('3 d');

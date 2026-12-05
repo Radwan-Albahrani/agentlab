@@ -305,13 +305,14 @@ describe('the card pipeline', () => {
     expect(w.lastAsk()?.text).toContain('Fix it');
     w.live.add('t1'); // the owner talks in the chat meanwhile
     await pipeline.decide(w.deps, { runId: 'run1', ask: 'plan', yes: false, by: 'owner' });
-    expect(w.stage()).toBe('stopped');
+    expect(w.stage()).toBe('stopping');
     expect(w.reports.at(-1)?.report).toMatchObject({ detail: 'plan declined', halt: { state: 'requesting' } });
     await w.next(); // stop: T3 takes it
     expect(w.stopped).toEqual(['t1']);
     expect(w.reports.at(-1)?.report).toMatchObject({ detail: 'plan declined', halt: { state: 'confirming' } });
+    expect(w.stage()).toBe('stopping');
     await w.next(); // T3 read again: settled
-    expect(w.reports.at(-1)?.report).toMatchObject({ detail: 'plan declined', halt: { state: 'halted' } });
+    expect(w.reports.at(-1)).toMatchObject({ stage: 'stopped', report: { halt: { state: 'halted' } } });
     expect(pipeline.decide(w.deps, { runId: 'run1', ask: 'plan', yes: true, by: 'owner' })).rejects.toThrow(
       'Nothing waits on that answer here.',
     );
@@ -477,10 +478,12 @@ describe('the card pipeline', () => {
     );
     await pipeline.stopRun(w.deps, 'run1', 'owner');
     await step; // the waiting step sees the run moved on and ends
-    expect(w.stage()).toBe('stopped');
+    expect(w.stage()).toBe('stopping');
+    expect(w.reports.at(-1)?.stage).toBe('stopping');
     await w.next(); // stop: T3 takes it
     expect(w.stopped).toEqual(['t1']);
     expect(w.reports.at(-1)?.report.halt).toEqual({ state: 'confirming', why: 'T3 took the stop for the chat' });
+    expect(w.stage()).toBe('stopping'); // taken is not seen stopped
     expect(w.queue.at(-1)?.delayMs).toBe(HALT_CHECK_MS[0]);
     await w.next(); // T3 read again: the chat's run settled
     expect(w.reports.at(-1)).toEqual({
@@ -519,7 +522,7 @@ describe('the card pipeline', () => {
     w.stopRefused = 'runtime_mode_escalation_denied';
     await pipeline.stopRun(w.deps, 'run1', 'owner'); // Docket's call completes: the halting is the agent's
     await step;
-    expect(w.stage()).toBe('stopped');
+    expect(w.stage()).toBe('stopping');
     const halt = () => [w.reports.at(-1)?.report.detail, w.reports.at(-1)?.report.halt];
     expect(halt()).toEqual(['stopped by owner', { state: 'requesting', why: '' }]);
     const refused = { state: 'requesting' as const, why: 'the chat: runtime_mode_escalation_denied' };
@@ -531,7 +534,7 @@ describe('the card pipeline', () => {
     }
     expect(delays).toEqual([pipeline.HALT_RETRY_MS, pipeline.HALT_RETRY_MS * 2]);
     await w.next();
-    expect(w.stage()).toBe('stopped');
+    expect(w.stage()).toBe('stopping'); // never stopped: T3 was not seen to settle it
     expect(halt()).toEqual(['stopped by owner', { ...refused, state: 'stuck' }]);
     expect([w.queue.length, w.live.has('t1')]).toEqual([0, true]);
     await pipeline.stopRun(w.deps, 'run1', 'owner'); // a stuck run stays as it is
