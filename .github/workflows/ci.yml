@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The type-aware lint, over shards: the workspace's members over three, the web app's folders over two, each dealt
+  # The type-aware lint, over shards: the workspace's members over four, the web app's folders over two, each dealt
   # by its files (scripts/ci/deal.sh: every path lands in one shard, new ones too).
   lint:
     name: lint (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.of }})
@@ -32,9 +32,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: workspace, shard: 1, of: 3 }
-          - { part: workspace, shard: 2, of: 3 }
-          - { part: workspace, shard: 3, of: 3 }
+          - { part: workspace, shard: 1, of: 4 }
+          - { part: workspace, shard: 2, of: 4 }
+          - { part: workspace, shard: 3, of: 4 }
+          - { part: workspace, shard: 4, of: 4 }
           - { part: web, shard: 1, of: 2 }
           - { part: web, shard: 2, of: 2 }
     steps:
