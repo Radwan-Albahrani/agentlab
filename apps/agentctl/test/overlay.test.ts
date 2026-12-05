@@ -86,11 +86,67 @@ test('the manifests and lock come along only when packages moved', () => {
   expect(readFileSync(join(release, 'bun.lock'), 'utf8')).toContain('"zod": "4.7.0"');
 });
 
-test('skipped when made against another bun.lock: main moved on, the release stays as it is', () => {
-  accepted({ images: { traefik: 'traefik:v3.8.0' }, bun: '1.4.6' }, overlay.lockHash('an older lock'));
-  expect(overlay.apply(release, over)).toEqual([overlay.STALE]);
-  expect(versions()).toEqual(PINS);
-  expect(readFileSync(join(release, '.bun-version'), 'utf8')).toBe('1.4.5\n');
+test('made against another bun.lock: the pins and Bun still apply, the packages are left out and named', () => {
+  write(over, 'apps/host/package.json', '{"dependencies": {"zod": "4.7.0"}}\n');
+  write(over, 'bun.lock', '{"lockfileVersion": 1, "zod": "4.7.0"}\n');
+  accepted(
+    { npm: { zod: '4.7.0' }, images: { traefik: 'traefik:v3.8.0' }, builds: { git: '2.56.1' }, bun: '1.4.6' },
+    overlay.lockHash('an older lock'),
+  );
+  expect(overlay.apply(release, over)).toEqual([
+    overlay.stale({ zod: '4.7.0' }),
+    'deps: traefik v3.3.4 -> v3.8.0',
+    'deps: git 2.50.1 -> 2.56.1',
+    'deps: bun 1.4.5 -> 1.4.6',
+  ]);
+  expect(overlay.stale({ zod: '4.7.0' })).toContain('(zod 4.7.0) are skipped');
+  expect(versions()).toEqual({
+    images: { ...PINS.images, traefik: 'traefik:v3.8.0' },
+    builds: { ...PINS.builds, git: '2.56.1' },
+  });
+  expect(readFileSync(join(release, '.bun-version'), 'utf8')).toBe('1.4.6\n');
+  expect(readFileSync(join(release, 'apps/host/package.json'), 'utf8')).toContain('4.6.7');
+  expect(readFileSync(join(release, 'bun.lock'), 'utf8')).toBe(LOCK);
+  expect(overlay.skippedIn(release, over)).toEqual({ zod: '4.7.0' });
+});
+
+test('the commit’s own dependency files are kept in the release, before the overlay goes on', () => {
+  accepted({ npm: { zod: '4.7.0' }, images: { traefik: 'traefik:v3.8.0' }, bun: '1.4.6' });
+  write(over, 'apps/host/package.json', '{"dependencies": {"zod": "4.7.0"}}\n');
+  write(over, 'bun.lock', '{"lockfileVersion": 1, "zod": "4.7.0"}\n');
+  overlay.apply(release, over);
+  const kept = join(release, overlay.BASE);
+  expect(JSON.parse(readFileSync(join(kept, 'versions.json'), 'utf8'))).toEqual(PINS);
+  expect(readFileSync(join(kept, '.bun-version'), 'utf8')).toBe('1.4.5\n');
+  expect(readFileSync(join(kept, 'bun.lock'), 'utf8')).toBe(LOCK);
+  expect(readFileSync(join(kept, 'apps/host/package.json'), 'utf8')).toContain('4.6.7');
+  expect(readFileSync(join(release, 'apps/host/package.json'), 'utf8')).toContain('4.7.0');
+  expect(overlay.skippedIn(release, over)).toEqual({}); // made against this lock: nothing left out
+});
+
+test('packages left out of the release: the watcher is asked to run the deps job now, and nothing fails without it', async () => {
+  const cfg: Cluster = resolve(BASE.replace('data = "/srv/agentlab"', `data = "${dir}"`));
+  mkdirSync(join(dir, 'hub'), { recursive: true });
+  const asked: unknown[] = [];
+  const server = Bun.serve({
+    unix: update.hostSocket(cfg),
+    fetch: async (req) => {
+      asked.push([new URL(req.url).pathname, await req.json()]);
+      return Response.json({ queue: 'host', id: '1' });
+    },
+  });
+  try {
+    await update.depsAgain(cfg, release); // no overlay applied: nothing to ask
+    expect(asked).toEqual([]);
+    accepted({ npm: { zod: '4.7.0' }, images: { traefik: 'traefik:v3.8.0' } }, overlay.lockHash('an older lock'));
+    overlay.apply(release, over);
+    await update.depsAgain(cfg, release);
+    expect(asked).toEqual([['/api/host/schedules/run', { name: 'deps-upgrade' }]]);
+  } finally {
+    await server.stop(true);
+  }
+  await update.depsAgain(cfg, release); // the watcher is down: a warning, never a failure
+  expect(asked).toHaveLength(1);
 });
 
 test('no overlay: nothing to take', () => {
@@ -111,6 +167,10 @@ test.skipIf(!IN_GIT)('update --dry-run says what the release for HEAD would take
   ]);
   expect(snapshot()).toEqual(before);
 
-  accepted({ images: { traefik: 'traefik:v9.9.9' } }, overlay.lockHash('an older lock'));
-  expect(update.preview(cfg).deps).toEqual([overlay.STALE]);
+  accepted({ npm: { zod: '9.9.9' }, images: { traefik: 'traefik:v9.9.9' } }, overlay.lockHash('an older lock'));
+  expect(update.preview(cfg).deps).toEqual([
+    overlay.stale({ zod: '9.9.9' }),
+    `deps: traefik ${overlay.short(pins.images.traefik)} -> v9.9.9`,
+  ]);
+  expect(snapshot()).toEqual(before);
 });

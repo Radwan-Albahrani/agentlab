@@ -2,6 +2,8 @@
 // agents ([updates] on_busy).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { client } from '@agentlab/contracts';
+import { host } from '@agentlab/contracts/host';
 import * as apply from './apply.ts';
 import type { AgentCfg, Cluster } from './config.ts';
 import type * as convert from './convert.ts';
@@ -249,10 +251,7 @@ export function preview(cfg: Cluster): { deps: string[]; guard: string[] } {
     const p = Bun.spawnSync(['git', '-C', CHECKOUT, 'show', `HEAD:${rel}`], { stdout: 'pipe', stderr: 'ignore' });
     return p.success ? p.stdout.toString() : undefined;
   };
-  let lines: string[];
-  if (!got) lines = ['deps: no accepted upgrades'];
-  else if (got.baseLock !== overlay.lockHash(show('bun.lock') ?? '')) lines = [overlay.STALE];
-  else lines = overlay.changes(got, show, dir);
+  let lines = got ? overlay.plan(got, show, dir) : ['deps: no accepted upgrades'];
   if (!lines.length) lines = ['deps: the accepted upgrades change nothing'];
   say(`  dry run: the release for ${head()} would take (nothing pulled, built or deployed)`);
   for (const l of lines) say(`  ${l}`);
@@ -260,6 +259,25 @@ export function preview(cfg: Cluster): { deps: string[]; guard: string[] } {
   for (const l of guard) say(`  ${l}`);
   return { deps: lines, guard };
 }
+
+// The release left accepted package upgrades out (main's bun.lock moved on): the watcher runs the deps job now, so
+// they come back on this release soon. Best effort: the update never fails for it.
+export async function depsAgain(cfg: Cluster, release: string = join(safe.releases.dir, 'current')): Promise<void> {
+  const skipped = Object.keys(overlay.skippedIn(release, join(deps.dir(cfg), 'overlay')));
+  if (!skipped.length) return;
+  try {
+    const api = client({ runNow: host.runNow }, { base: 'http://host', unix: hostSocket(cfg), timeoutMs: 10_000 });
+    await api.runNow({ name: 'deps-upgrade' });
+    say(`  deps: ${skipped.join(', ')} left out of this release: the dependency upgrade runs again now`);
+  } catch (error) {
+    warn(
+      `deps: ${skipped.join(', ')} left out of this release, and the dependency upgrade could not be started now ` +
+        `(${(error as Error).message}): it runs at its next schedule`,
+    );
+  }
+}
+
+export const hostSocket = (cfg: Cluster): string => join(cfg.data, 'hub', 'host.sock');
 
 // What the safe-update checks say now: heavy work, and where a failed deploy would go back to.
 export function guardPreview(): string[] {
@@ -378,6 +396,7 @@ export async function runUpdate(cfg: Cluster, configPath: string, opts: UpdateOp
   const stuck = applied.conversions.filter((c) => !c.started);
   const error = stuck.map((c) => `the ${c.disk} disk conversion did not start: ${c.why}`).join('; ');
   if (error) warn(error);
+  await depsAgain(cfg);
   return record(cfg, {
     scheduled,
     result,

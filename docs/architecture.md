@@ -738,7 +738,13 @@ Two layers, both of which never cut off a running T3 turn by default:
   the job can't push and every run fails saying so). `.github/workflows/ci.yml` runs on `deps/**` pushes; its `ci-ok`
   job, which needs every other job, is the one verdict, read from the workflow run on that commit (`gh api`), polled
   every 2 min as a delayed job for at most 2 h (`ci_timeout`: nothing taken, nothing held). Green: the files become the
-  accepted overlay (`<data>/state/deps/overlay`). Red on a base not yet seen green this run: that base alone (the
+  accepted overlay (`<data>/state/deps/overlay`), whose `overlay.json` lists everything they differ from the release
+  commit's own files by (kept in the release's `.deps-base` when it was built with an overlay), so upgrades accepted
+  before stay; its `baseLock` is that commit's `bun.lock`. The launcher applies it to the release it builds for HEAD
+  (`apps/agentctl/src/overlay.ts`). Made against another `bun.lock` (main moved on), the release (`-partial`) still
+  takes the image, build and Bun pins (the health-checked rollout holds a failing one) and leaves the packages out,
+  naming them; `update` then asks the watcher to run `deps-upgrade` at once, which makes them again on the new
+  release. `update --dry-run` says the same. Red on a base not yet seen green this run: that base alone (the
   release's files, or the set that passed) is pushed as a `-control` branch; red too, the failure is the base's, nothing
   is held and the run ends in `base_failed` naming the failed job and its run (all tried again at the next run). Red
   with a green base: each upgrade is tried alone on top of what passed, one CI run

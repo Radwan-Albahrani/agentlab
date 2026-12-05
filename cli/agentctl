@@ -118,12 +118,14 @@ data_dir() {
   printf '%s\n' "${d:-/srv/agentlab}"
 }
 
-# The accepted overlay (the dependency upgrades', apps/host deps), when it was made against HEAD's lock.
+# The accepted overlay (the dependency upgrades', apps/host deps); made against another bun.lock than HEAD's (main moved
+# on), the release takes its pins and Bun but not its packages (overlay.ts), so it is named apart as -partial.
 OVERLAY="$(data_dir)/state/deps/overlay"
 lock_sum=$(git -C "$CHECKOUT" show HEAD:bun.lock 2>/dev/null | sha256sum | cut -c1-64)
 overlay_sum=none
-if [ -f "$OVERLAY/overlay.json" ] && grep -q "\"baseLock\": *\"$lock_sum\"" "$OVERLAY/overlay.json"; then
+if [ -f "$OVERLAY/overlay.json" ]; then
   overlay_sum=$(sha256sum "$OVERLAY/overlay.json" | cut -c1-12)
+  grep -q "\"baseLock\": *\"$lock_sum\"" "$OVERLAY/overlay.json" || overlay_sum="$overlay_sum-partial"
 fi
 commit=$(git -C "$CHECKOUT" rev-parse HEAD 2>/dev/null) || die "$CHECKOUT is not a git checkout"
 name="$commit-$overlay_sum"
@@ -158,8 +160,6 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
       [ -x "$BUN_ROOT/$floor/bun" ] || install_bun "$floor"
       "$BUN_ROOT/$floor/bun" "$RELEASES/$name.tmp/apps/agentctl/src/overlay.ts" "$RELEASES/$name.tmp" "$OVERLAY" ||
         die "the accepted dependency upgrades could not be applied to $RELEASES/$name.tmp"
-    elif [ -f "$OVERLAY/overlay.json" ]; then
-      say "deps: the accepted upgrades were made against another bun.lock (main moved on): skipped, the next deps run makes them again"
     fi
     wanted=$(version_of "$RELEASES/$name.tmp")
     at_least "$wanted" "$floor" || wanted=$floor

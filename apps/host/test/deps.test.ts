@@ -1,6 +1,7 @@
 // The daily dependency upgrade (new in the TypeScript host): the 7-day grace per source, the overlay it accepts, and
 // the run decided by CI (a fake GitHub here) with the bisect that holds back only what fails.
 import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,9 +17,12 @@ import {
   type Sources,
 } from '../src/deps/sources.ts';
 import {
+  accept,
+  BASE,
   candidates,
   capped,
   CHECKS,
+  copyDepFiles,
   CI_POLL_MS,
   depsTitle,
   depsUpgrade,
@@ -309,6 +313,59 @@ test('the scratch copy gets the set applied to every manifest and pin', () => {
   expect(readFileSync(join(scratch, 'versions.json'), 'utf8')).toContain(
     '\n    "valkey": "valkey/valkey:9.2.1-alpine"\n',
   );
+});
+
+test('a second accepted run keeps what the first one took: the overlay is all the release differs from its commit by', () => {
+  // the release the launcher built with the first overlay: the commit's files kept in BASE, the upgrades on top
+  const root = release();
+  const commit = join(root, BASE);
+  for (const rel of ['package.json', 'packages/queue/package.json', 'apps/host/package.json', 'versions.json']) {
+    mkdirSync(join(commit, rel, '..'), { recursive: true });
+    writeFileSync(join(commit, rel), readFileSync(join(root, rel)));
+  }
+  writeFileSync(join(commit, 'bun.lock'), '{"commit": true}\n');
+  writeFileSync(join(commit, '.bun-version'), '1.4.4\n');
+  const first = prepare(
+    { release: root, dir: mkdtempSync(join(tmpdir(), 'deps-')), sources: sources({}), bun: 'bun', ci: '' },
+    [
+      { kind: 'image', name: 'filebrowser', from: 'a', to: 'gtstef/filebrowser:2.1.0-stable' },
+      { kind: 'npm', name: 'bullmq', from: '6.7.10', to: '6.8.0' },
+    ],
+  );
+  for (const rel of ['packages/queue/package.json', 'apps/host/package.json', 'versions.json']) {
+    writeFileSync(join(root, rel), readFileSync(join(first, rel)));
+  }
+  const env: DepsEnv = {
+    release: root,
+    dir: mkdtempSync(join(tmpdir(), 'deps-')),
+    sources: sources({}),
+    bun: 'bun',
+    ci: '',
+  };
+  // the second run moves only zod
+  const passing = join(env.dir, 'passing');
+  copyDepFiles(prepare(env, [{ kind: 'npm', name: 'zod', from: '4.6.7', to: '4.7.0' }]), passing);
+  accept(env, passing);
+  expect(JSON.parse(readFileSync(join(env.dir, 'overlay', 'overlay.json'), 'utf8'))).toMatchObject({
+    baseLock: createHash('sha256').update('{"commit": true}\n').digest('hex'),
+    npm: { bullmq: '6.8.0', zod: '4.7.0' },
+    bun: '1.4.5',
+    images: { filebrowser: 'gtstef/filebrowser:2.1.0-stable' },
+    builds: {},
+  });
+  // a release built without an overlay is its commit's own files
+  const plain = { ...env, release: release(), dir: mkdtempSync(join(tmpdir(), 'deps-')) };
+  copyDepFiles(
+    prepare(plain, [{ kind: 'image', name: 'valkey', from: 'a', to: 'valkey/valkey:9.2.1-alpine' }]),
+    passing,
+  );
+  accept(plain, passing);
+  expect(JSON.parse(readFileSync(join(plain.dir, 'overlay', 'overlay.json'), 'utf8'))).toMatchObject({
+    baseLock: createHash('sha256').update('{}\n').digest('hex'),
+    npm: {},
+    bun: null,
+    images: { valkey: 'valkey/valkey:9.2.1-alpine' },
+  });
 });
 
 test('a release reached through its `current` link is copied, never written to', () => {
