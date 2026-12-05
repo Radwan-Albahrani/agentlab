@@ -1,6 +1,6 @@
 // A companion's cutover onto its person's channels service, against fakes for Docker, GOWA, Slack and the service.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChannelStatus } from '@agentlab/contracts/channels';
 import * as channels from '../src/channels.ts';
@@ -137,6 +137,9 @@ beforeEach(() => {
       present.get(stack)?.delete(service);
       return [0, ''];
     }
+    // a container's name and logs, as the rollback keeps them
+    if (cmd[0] === 'docker' && cmd[1] === 'inspect' && cmd[3] === '{{.Name}}') return [0, `/${cmd[4] ?? ''}`];
+    if (cmd[0] === 'docker' && cmd[1] === 'logs') return [0, `the logs of ${cmd.at(-1) ?? ''}`];
     return realRun(cmd, opts);
   });
   spyOn(deploy, 'containers').mockImplementation((_cfg, stack, service, all) =>
@@ -183,8 +186,13 @@ describe('Channels cutover', () => {
     const before = cfgNow();
     const comp = before.companions[0];
     if (!comp) throw new Error('no leafy');
+    // an earlier, rolled-back attempt's copy of a secret the companion no longer has
+    const leftover = join(channels.secretsOf(before, 'leafy-slack'), 'api-url.txt');
+    mkdirSync(join(leftover, '..'), { recursive: true });
+    writeFileSync(leftover, 'https://old.example/api/');
     const after = await move(before);
 
+    expect(existsSync(leftover)).toBe(false);
     expect(after.moved).toEqual([{ companion: 'leafy', legacy: { slack: 'leafy-slack', whatsapp: 'leafy-whatsapp' } }]);
     expect(after.channels.map((c) => c.id)).toEqual(['leafy-slack', 'leafy-whatsapp']); // its home app first
     expect(after.channels[1]?.attach[0]).toMatchObject({
@@ -205,7 +213,8 @@ describe('Channels cutover', () => {
     );
     // the service took over the WhatsApp rows and the device the companion linked under
     expect(carried['leafy-whatsapp']).toEqual({ channel: 'leafy-whatsapp', store: { ...ROWS, 'wa:device': 'leafy' } });
-    expect(carried['leafy-slack']).toBeUndefined();
+    // Slack keeps no rows: its empty carry still starts the channel afresh
+    expect(carried['leafy-slack']).toEqual({ channel: 'leafy-slack', store: {} });
     // the old bridge is gone, the new stack and the companion are up
     expect(present.get(OLD)?.has('whatsapp')).toBe(false);
     expect([...(running.get(NEW) ?? [])].sort()).toEqual(['channels', 'gowa-leafy-whatsapp', 'queue']);
@@ -307,7 +316,15 @@ describe('Channels cutover', () => {
     const after = await move();
     expect(after.moved.length).toBe(1);
     const said = await cutover.undoThisRun(after, configPath, 'an agent came up unhealthy');
-    expect(said).toEqual(['rolled back: leafy runs its own whatsapp and slack again, on the same session']);
+    const logs = cutover.logsPath(cfgNow(), 'leafy');
+    expect(said).toEqual([
+      `rolled back: leafy runs its own whatsapp and slack again, on the same session; the channels service's logs are in ${logs}`,
+    ]);
+    // its containers' logs, kept before stopping its stack removed them
+    expect(readFileSync(logs, 'utf8')).toContain(
+      `== /agentlab-channels-${SARA}/channels\nthe logs of agentlab-channels-${SARA}/channels`,
+    );
+    expect(statSync(logs).mode & 0o777).toBe(0o600);
     expect(cfgNow().moved).toEqual([]);
     expect(cutover.load(cfgNow())['leafy']?.error).toContain('an agent came up unhealthy');
   });

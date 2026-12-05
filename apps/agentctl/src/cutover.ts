@@ -109,6 +109,24 @@ export function recordPath(cfg: Cluster): string {
   return join(cfg.data, 'state', 'channels-migration.json');
 }
 
+// Where a rollback keeps the channels service's logs (stopping its stack removes its containers and their logs).
+export function logsPath(cfg: Cluster, companion: string): string {
+  return join(cfg.data, 'state', `channels-cutover-${companion}.log`);
+}
+
+// The last lines of each of the stack's containers' logs, kept at `path` (root's alone): '' when it had none.
+function keepLogs(cfg: Cluster, stack: string, path: string): string {
+  let text = '';
+  for (const cid of deploy.containers(cfg, stack, undefined, true)) {
+    const [, name] = run(['docker', 'inspect', '-f', '{{.Name}}', cid], { check: false });
+    const [, out] = run(['docker', 'logs', '--timestamps', '--tail', '400', cid], { check: false });
+    text += `== ${name.trim() || cid}\n${out}\n`;
+  }
+  if (!text) return '';
+  writeAtomic(path, text, 0o600);
+  return path;
+}
+
 export function load(cfg: Cluster): Record<string, Attempt> {
   const raw = loadJson(recordPath(cfg));
   const attempts = isObject(raw) && isObject(raw['attempts']) ? raw['attempts'] : {};
@@ -401,7 +419,11 @@ function copySecrets(cfg: Cluster, comp: CompanionCfg): void {
     chown(to, channels.CHANNELS_UID);
     for (const f of secretFiles(app)) {
       const from = join(oldSecrets(cfg, comp), f);
-      if (!exists(from)) continue;
+      // a copy an earlier attempt left of a file the companion no longer has goes: the channel has what it has
+      if (!exists(from)) {
+        rmSync(join(to, f), { force: true });
+        continue;
+      }
       copyFileSync(from, join(to, f)); // the same bytes; the original stays
       // the bridge reads its keys through the companions' group, the service as their owner
       const bridge = f === registered('whatsapp').secrets.token;
@@ -416,10 +438,10 @@ function writeCarry(cfg: Cluster, comp: CompanionCfg, who: string, rows: Record<
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chown(dir, channels.CHANNELS_UID);
   let sum = '';
+  // one file for every channel, empty for an app that keeps no rows: taking it over starts the channel afresh
   for (const app of comp.apps) {
     const prefix = registered(app).storeKeys;
-    if (!prefix) continue;
-    const mine = Object.fromEntries(Object.entries(rows).filter(([k]) => k.startsWith(prefix)));
+    const mine = prefix ? Object.fromEntries(Object.entries(rows).filter(([k]) => k.startsWith(prefix))) : {};
     const store: Record<string, unknown> = Object.fromEntries(
       Object.entries(mine).map(([k, v]) => [k, JSON.parse(v) as unknown]),
     );
@@ -465,10 +487,11 @@ async function checks(cfg: Cluster, comp: CompanionCfg, a: Attempt, sleep: Sleep
         );
         const off = comp.apps.filter((app) => states.find((s) => s.id === a.channels[app])?.state !== want(app));
         why = off
-          .map(
-            (app) =>
-              `${a.channels[app]} is ${states.find((s) => s.id === a.channels[app])?.state ?? 'missing'}, not ${want(app)}`,
-          )
+          .map((app) => {
+            const s = states.find((x) => x.id === a.channels[app]);
+            const detail = s?.detail ? ` (${s.detail})` : '';
+            return `${a.channels[app]} is ${s?.state ?? 'missing'}${detail}, not ${want(app)}`;
+          })
           .join('; ');
         if (!off.length) break;
       } catch (error) {
@@ -610,7 +633,7 @@ async function one(cfg: Cluster, comp: CompanionCfg, plan: Plan, opts: Options, 
     const facts = storeRows(cfg, comp);
     a.before.facts = facts ? { tasks: facts.tasks, items: facts.items, rows: {} } : null;
     a.before.rows = facts ? rowsSum(facts.rows) : '';
-    const carried = facts ? writeCarry(cfg, comp, who, facts.rows) : '';
+    const carried = writeCarry(cfg, comp, who, facts?.rows ?? {});
     a.after['carried'] = carried;
     step(cfg, a, 'stopped');
 
@@ -696,6 +719,8 @@ async function rollBack(
   }
   const who = a.person;
   try {
+    const logs = keepLogs(cfg, channels.stackName(who), logsPath(cfg, comp.name));
+    if (logs) a.after['logs'] = logs;
     await deploy.stop(cfg, oldStack(comp), plan);
     if (deploy.containers(cfg, channels.stackName(who)).length) await deploy.stop(cfg, channels.stackName(who), plan);
     if (!(await waitGone(cfg, channels.stackName(who), sleep)))
@@ -728,7 +753,8 @@ async function rollBack(
     }
     step(cfg, a, 'rolled_back');
     moved.delete(comp.name);
-    return `rolled back: ${comp.name} runs its own ${comp.apps.join(' and ')} again, on the same session`;
+    const kept = typeof a.after['logs'] === 'string' ? `; the channels service's logs are in ${a.after['logs']}` : '';
+    return `rolled back: ${comp.name} runs its own ${comp.apps.join(' and ')} again, on the same session${kept}`;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     step(cfg, a, 'rollback_failed', reason);
