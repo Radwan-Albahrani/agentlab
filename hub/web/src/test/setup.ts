@@ -1,5 +1,5 @@
 import { cleanup } from '@testing-library/react';
-import { afterEach } from 'vitest';
+import { afterAll, afterEach, vi } from 'vitest';
 
 declare global {
   var __UI_SDK_STRICT__: boolean | undefined;
@@ -36,7 +36,26 @@ globalThis.ResizeObserver = class {
   unobserve = nothing;
   disconnect = nothing;
 };
-document.head.append(Object.assign(document.createElement('style'), { textContent: '[popover] { display: block !important }' }));
+if (!document.getElementById('test-popover'))
+  document.head.append(
+    Object.assign(document.createElement('style'), {
+      id: 'test-popover',
+      textContent: '[popover] { display: block !important }',
+    }),
+  );
+
+// This file runs before every test file, and files share a worker's globals: after each, put back what it changed.
+afterAll(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+  localStorage.clear();
+  sessionStorage.clear();
+  document.body.replaceChildren();
+  document.title = '';
+  window.history.replaceState(null, '', '/');
+});
 
 afterEach(cleanup);
 
