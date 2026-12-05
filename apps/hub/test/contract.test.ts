@@ -43,9 +43,9 @@ describe("the hub's contract", () => {
     }
   });
 
-  test("the web app's tests read the chat apps as /api/chat-apps answers them", async () => {
-    // a changed registry: write the route's answer to hub/web/src/test/chat-apps.json
-    const fixture = join(import.meta.dir, '..', '..', '..', 'hub', 'web', 'src', 'test', 'chat-apps.json');
+  test('the web app builds in the chat apps as /api/chat-apps answers them', async () => {
+    // a changed registry: write the route's answer to hub/web/src/api/chat-apps.json
+    const fixture = join(import.meta.dir, '..', '..', '..', 'hub', 'web', 'src', 'api', 'chat-apps.json');
     const a = await get(t, hub.chatApps.path, ADMIN);
     expect(a.json).toEqual(JSON.parse(readFileSync(fixture, 'utf8')));
   });

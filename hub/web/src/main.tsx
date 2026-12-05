@@ -6,7 +6,6 @@ import { ApiError } from './api/client';
 import { every, startLive } from './api/live';
 import { registerWorker } from './api/push';
 import { App } from './App';
-import { ChatAppsLoaded } from './app/ChatApps';
 import { LogsProvider } from './app/logs';
 import { applyKitTheme } from './theme/glass';
 import { applyScheme } from './theme/mode';
@@ -50,9 +49,7 @@ createRoot(root).render(
       <BrowserRouter>
         <FeedbackProvider>
           <LogsProvider>
-            <ChatAppsLoaded>
-              <App />
-            </ChatAppsLoaded>
+            <App />
           </LogsProvider>
         </FeedbackProvider>
       </BrowserRouter>

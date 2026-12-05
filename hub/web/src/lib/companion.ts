@@ -16,6 +16,7 @@ import type {
   TaskPage,
   Tone,
 } from '../api/types';
+import registry from '../api/chat-apps.json';
 import { clock, duration, plural, timeOfDay } from './format';
 
 /** A label and its tone, as a Pill shows it. */
@@ -304,7 +305,7 @@ export function resumesLabel(at: number | null | undefined, now = Date.now() / 1
   return `resumes ${Math.abs(at - now) > 86400 ? clock(at) : timeOfDay(at)}`;
 }
 
-/** The chat app a companion lives in, as the hub names and draws it (its registry, GET /api/chat-apps). */
+/** The chat app a companion lives in, as the hub names and draws it (its registry, api/chat-apps.json). */
 export interface ChatApp {
   id: ChatAppId;
   name: string;
@@ -332,37 +333,20 @@ export interface ChatApp {
   requestsChannel: boolean;
 }
 
-/** Every chat app a companion can live in, in the order the hub lists them: filled once from the hub (setChatApps). */
-export const CHAT_APPS: Record<ChatAppId, ChatApp> = {};
-
-export function setChatApps(apps: readonly ChatAppInfo[]) {
-  for (const { words, icon, ...a } of apps) CHAT_APPS[a.id] = { ...a, ...words, icon: a.id, path: icon };
-}
+/** Every chat app a companion can live in, in the order the hub lists them (apps/hub's contract test keeps the file
+ * the same as GET /api/chat-apps). */
+export const CHAT_APPS: Readonly<Record<ChatAppId, ChatApp>> = Object.fromEntries(
+  (registry.apps as ChatAppInfo[]).map(({ words, icon, ...a }) => [a.id, { ...a, ...words, icon: a.id, path: icon }]),
+);
 
 /** Is a conversation line written in Slack's own markup? Lines saved before they said: their app's. */
 export const inSlackMarkup = (l: ConversationLine) => (l.markup ?? chatApp(l.app).markup) === 'slack';
 
-/** Its app, else the first (older hubs sent none); before the registry is read, a bare one named by its id. */
-export const chatApp = (app?: string): ChatApp =>
-  (app ? CHAT_APPS[app] : undefined) ?? Object.values(CHAT_APPS)[0] ?? unknownApp(app ?? '');
+const FIRST = Object.values(CHAT_APPS)[0];
+if (!FIRST) throw new Error('api/chat-apps.json lists no chat app');
 
-const unknownApp = (id: string): ChatApp => ({
-  id,
-  name: id,
-  icon: id,
-  path: '',
-  made: 'app',
-  dm: 'your DM',
-  dmShort: 'DM',
-  noPeople: '',
-  about: '',
-  markup: 'markdown',
-  channelMark: '',
-  pairing: 'bot',
-  byNumber: false,
-  workspace: false,
-  requestsChannel: false,
-});
+/** Its app, else the first (older hubs sent none). */
+export const chatApp = (app?: string): ChatApp => (app ? CHAT_APPS[app] : undefined) ?? FIRST;
 
 /** Where a channel stands (the hub derives it), as a pill. */
 export const CHANNEL_STATE: Record<ChannelState, Pill> = {
