@@ -1,7 +1,7 @@
 // The case thread's copy of a colleague's thread (mirror.ts, with chat/slack-mirror.ts on Slack): every message,
 // anyone's, exactly as it is there, with who wrote it, where and when; edits and deletions follow; each copy in an
 // explicit state.
-import { OWNER, bot, fresh, receive, setSettings, slack, t3Quiet, taskAt } from './harness.ts';
+import { OWNER, ROOT, bot, fresh, receive, setSettings, slack, t3Quiet, taskAt } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,7 +25,6 @@ import { knowPeople } from './helpers-routing.ts';
 import { slackError } from '@agentlab/chat-adapters/slack/fake';
 
 const SALAH_DM = 'D_U_SALAH';
-const ROOT_DIR = process.env['COMPANION_TEST_ROOT'] ?? '';
 const route = (m: Parameters<typeof routing.route>[0]) => routing.route(m);
 
 let now = Date.now();
@@ -64,7 +63,7 @@ beforeEach(async () => {
   if (slack) {
     spyOn(slack, 'fetch').mockImplementation((f: Json) => {
       if (f['name'] === 'broken.pdf') return Promise.resolve(['', "couldn't download it: 403"]);
-      const p = join(ROOT_DIR, 'files', String(f['name']));
+      const p = join(ROOT, 'files', String(f['name']));
       writeFileSync(p, 'x');
       return Promise.resolve([p, '']);
     });

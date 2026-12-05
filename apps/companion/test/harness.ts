@@ -4,7 +4,7 @@
 import { COMPANION_DIR, OWNERS } from './env.ts';
 import { writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
-import { spyOn } from 'bun:test';
+import { mock, spyOn } from 'bun:test';
 import { App } from '@slack/bolt';
 import * as config from '../src/config.ts';
 import * as chat from '../src/chat/index.ts';
@@ -38,9 +38,10 @@ export const slack: SlackTransport | null = config.APP_IDS.includes('slack')
 if (slack) chat.use('slack', slack);
 useSlack(slack); // as main.ts does when the companion runs Slack
 
-// A fresh start: every handler registered (once per process, as main.ts does), an empty state, a fake Slack with
+// A fresh start: no spy a test before left, every handler registered (once per process, as main.ts does), an empty state, a fake Slack with
 // nothing sent, jobs run inline, T3 up and answering the fakes, settings cleared.
 export async function fresh(): Promise<FakeSlack> {
+  mock.restore();
   const { wire } = await import('../src/wiring.ts');
   await wire();
   await settled();
