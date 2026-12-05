@@ -86,8 +86,18 @@ async function performChannel(host: Host, job: Job, agent: string, request: Chan
     case 'channel-resume':
     case 'channel-restart':
       return agentctl(host, job, ['channel', request.action.slice('channel-'.length), id]);
+    case 'channel-move': {
+      const made = await botFor(host, job, agent, request.companion, '');
+      if (made) return made;
+      return agentctl(host, job, ['channel', 'move', id, request.companion]);
+    }
+    case 'channel-rename':
+      return agentctl(host, job, ['channel', 'rename', id, request.label]);
     case 'channel-secret':
-      throw new Error('a channel secret is answered at intake, never as a job');
+    case 'channel-list':
+    case 'channel-people':
+    case 'channel-link':
+      throw new Error(`${request.action} is answered at intake, never as a job`);
   }
 }
 

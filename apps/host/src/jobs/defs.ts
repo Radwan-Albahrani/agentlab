@@ -72,6 +72,11 @@ const REQUEST_WORDS: Record<Request['action'], string> = {
   'channel-pause': 'Pause',
   'channel-resume': 'Resume',
   'channel-restart': 'Reconnect',
+  'channel-move': 'Move',
+  'channel-rename': 'Rename',
+  'channel-list': 'List',
+  'channel-people': 'List the people of',
+  'channel-link': 'Link a phone to',
 };
 
 function requestTitle(r: Request, agent: string): string {

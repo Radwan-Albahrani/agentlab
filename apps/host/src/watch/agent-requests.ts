@@ -20,10 +20,12 @@ import {
   type ChannelRequest,
 } from '@agentlab/requests';
 import type { Host } from '../context.ts';
+import * as reads from './channel-reads.ts';
+import { dockerReach, type Reach } from './channel-reads.ts';
 import { companionKeys, readMap } from './secrets.ts';
 import { dumps, normalise, type Field } from './settings-rule.ts';
 
-export type Answer = [ok: boolean, message: string];
+export type Answer = [ok: boolean, message: string, data?: unknown];
 
 // The agent's companions: {name: the apps of the channels it is attached to, its default channels' first}.
 export function companionsOf(cfg: ClusterJson, agent: string): Map<string, string[]> {
@@ -36,11 +38,21 @@ export function companionsOf(cfg: ClusterJson, agent: string): Map<string, strin
 
 // The answer an agent finds in ~/.agentlab/results: the new form, or for a request of the old form, that form.
 export function writeResult(home: string, request: Shown, answer: Answer, legacy?: string): void {
-  const [ok, message] = answer;
+  const [ok, message, data] = answer;
   const { id, action, companion, channel = '' } = request; // one by one: a secret request's value is never copied
   using results = new SafeFolder(home, RESULTS_DIR, { create: true });
   if (legacy) results.writeJson(`${legacy}.json`, { at: Date.now() / 1000, action, companion, ok, message });
-  else results.writeJson(resultFile(id), { id, action, companion, channel, ok, message, at: Date.now() });
+  else
+    results.writeJson(resultFile(id), {
+      id,
+      action,
+      companion,
+      channel,
+      ok,
+      message,
+      ...(data === undefined ? {} : { data }),
+      at: Date.now(),
+    });
 }
 
 // A request as its answer names it.
@@ -78,19 +90,27 @@ export function answerAgent(
 
 // Why an agent may not make this channel request, or '': channel requests follow the companion policy; a channel is
 // its owner's (the agent's owner's), and only the agent's own companions attach to it.
+// Reads follow ownership only. Another person's channel is refused in the same words as one that doesn't exist.
 export function channelRefusal(cfg: ClusterJson, agent: string, request: ChannelRequest): string {
-  if (!cfg.companion_policy.self_service)
+  if (request.action === 'channel-list') return ''; // answers with the owner's channels alone
+  const read = request.action === 'channel-people';
+  if (!read && !cfg.companion_policy.self_service)
     return 'agents may not change channels here ([companion_policy] self_service = false): ask your owner to use the hub';
   const owner = cfg.agents.find((a) => a.id === agent)?.owner ?? '';
   const channel = cfg.channels.find((c) => c.id === request.channel);
-  if (request.action === 'channel-create') return channel ? `the channel ${request.channel} exists already` : '';
-  if (!channel || !owner || channel.owner !== person(owner))
-    return `${request.channel} is not one of your owner's channels`;
+  const ours = channel !== undefined && owner !== '' && channel.owner === person(owner);
+  if (request.action === 'channel-create') {
+    if (!channel) return '';
+    return ours
+      ? `you have a channel ${request.channel} already`
+      : `the channel id ${request.channel} is not available; pick another`;
+  }
+  if (!ours) return `${request.channel} is not one of your owner's channels`;
   if (request.action === 'channel-detach' && !companionsOf(cfg, agent).has(request.companion))
     return `${request.companion} is not one of your companions`;
-  // attaching a companion that has no bot yet gives it one; a bot of another agent's is never theirs
+  // attaching or moving to a companion that has no bot yet gives it one; a bot of another agent's is never theirs
   if (
-    request.action === 'channel-attach' &&
+    (request.action === 'channel-attach' || request.action === 'channel-move') &&
     cfg.companions.some((c) => c.name === request.companion && c.agent !== agent)
   )
     return `${request.companion} is not one of your companions`;
@@ -189,16 +209,24 @@ export async function take(
   request: Request,
   queue: (request: Request) => Promise<unknown>,
   legacy?: string,
+  reach: Reach = dockerReach,
 ): Promise<void> {
   if (isChannelRequest(request)) {
     const cfg = host.cluster();
     const why = channelRefusal(cfg, agent, request);
+    const shown = shownOf(request);
     if (why) {
-      answerAgent(host, agent, home, shownOf(request), [false, why], legacy);
+      answerAgent(host, agent, home, shown, [false, why], legacy);
     } else if (request.action === 'channel-secret') {
       const app = cfg.channels.find((c) => c.id === request.channel)?.app ?? '';
       const answer = saveChannelSecret(host, request.channel, app, request.key, request.value);
-      answerAgent(host, agent, home, shownOf(request), answer, legacy);
+      answerAgent(host, agent, home, shown, answer, legacy);
+    } else if (request.action === 'channel-list') {
+      answerAgent(host, agent, home, shown, await reads.list(host, agent, reach), legacy);
+    } else if (request.action === 'channel-people') {
+      answerAgent(host, agent, home, shown, await reads.people(host, agent, request, reach), legacy);
+    } else if (request.action === 'channel-link') {
+      answerAgent(host, agent, home, shown, await reads.link(host, request, reach), legacy);
     } else {
       await queue(request);
     }
@@ -227,9 +255,10 @@ async function takeFile(
   request: Request,
   queue: (request: Request) => Promise<unknown>,
   legacy?: string,
+  reach: Reach = dockerReach,
 ): Promise<void> {
   try {
-    await take(host, agent, home, request, queue, legacy);
+    await take(host, agent, home, request, queue, legacy, reach);
   } catch (error) {
     const failed: Answer = [false, `${request.action} failed: ${(error as Error).name}`];
     answerAgent(host, agent, home, shownOf(request), failed, legacy);
@@ -318,6 +347,7 @@ const TMP_KEPT_S = 60; // a writer's temporary file this old was left behind, no
 export async function intake(
   host: Host,
   queue: (agent: string, request: Request, legacy?: string) => Promise<unknown>,
+  reach: Reach = dockerReach,
 ): Promise<void> {
   for (const a of host.cluster().agents) {
     const home = join(a.path, 'home');
@@ -357,7 +387,7 @@ export async function intake(
         }
         continue;
       }
-      await takeFile(host, a.id, home, parsed.request, (r) => queue(a.id, r));
+      await takeFile(host, a.id, home, parsed.request, (r) => queue(a.id, r), undefined, reach);
     }
   }
 }

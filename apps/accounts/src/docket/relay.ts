@@ -5,9 +5,10 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { RELAY_PORT, THREAD_HEADER, UNREACHABLE } from '@agentlab/contracts/mcp';
 import { writeSecret } from '@agentlab/files';
+import type { ChannelsMcp } from '../channels-mcp.ts';
 import type { Ctx } from '../ctx.ts';
 import * as companions from '../companions.ts';
 import { isRecord, readText, writeText } from '../files.ts';
@@ -48,17 +49,41 @@ export async function speaker(ctx: Ctx, grants: Grants, thread: string): Promise
   return companions.find(ctx, granted)?.handle ?? null;
 }
 
-export function relayServer(ctx: Ctx, grants: Grants, link: DocketLink): FastifyInstance {
+// This agent's key and one message, or why not (answered already).
+function authed(ctx: Ctx, req: FastifyRequest, reply: FastifyReply): { msg: Message; thread: string } | undefined {
+  const auth = req.headers.authorization ?? '';
+  if (!auth.startsWith('Bearer ') || !keyMatches(ctx.paths.docketMcpKey, auth.slice(7))) {
+    void reply.code(401).send({ error: "not this agent's key" });
+    return undefined;
+  }
+  const msg: unknown = req.body;
+  if (!isRecord(msg)) {
+    void reply.code(400).send({ error: 'one message at a time' });
+    return undefined;
+  }
+  const header = req.headers[THREAD_HEADER];
+  return { msg, thread: (typeof header === 'string' ? header : '').trim() };
+}
+
+export function relayServer(ctx: Ctx, grants: Grants, link: DocketLink, channels?: ChannelsMcp): FastifyInstance {
   const app = Fastify();
+  // the channels tools are the agent's own chats' only: a companion never changes its owner's channels
+  app.post('/mcp/channels', async (req, reply) => {
+    const got = authed(ctx, req, reply);
+    if (!got) return reply;
+    const { msg, thread } = got;
+    const who = await speaker(ctx, grants, thread);
+    let out: Message | null | undefined;
+    if (who !== undefined) out = rpcError(msg, "Channels are set up from your owner's own chats, not a companion's.");
+    else if (!channels) out = rpcError(msg, 'The channels tools are not running here.');
+    else out = await channels.handle(thread, msg);
+    if (out === null || out === undefined) return reply.code(202).send();
+    return reply.code(200).send(out);
+  });
   app.post('/mcp', async (req, reply) => {
-    const auth = req.headers.authorization ?? '';
-    if (!auth.startsWith('Bearer ') || !keyMatches(ctx.paths.docketMcpKey, auth.slice(7))) {
-      return reply.code(401).send({ error: "not this agent's key" });
-    }
-    const msg: unknown = req.body;
-    if (!isRecord(msg)) return reply.code(400).send({ error: 'one message at a time' });
-    const header = req.headers[THREAD_HEADER];
-    const thread = (typeof header === 'string' ? header : '').trim();
+    const got = authed(ctx, req, reply);
+    if (!got) return reply;
+    const { msg, thread } = got;
     const who = await speaker(ctx, grants, thread);
     const client = link.client;
     let out: Message | null | undefined;
@@ -81,28 +106,50 @@ export async function listenRelay(app: FastifyInstance): Promise<void> {
   await app.listen({ host: '127.0.0.1', port: RELAY_PORT });
 }
 
-// The `docket` server in Claude Code (user scope) and Codex, through the relay; '' or what went wrong. The relay ships
-// in the agent image only: without it (the host agent, which has no Docket of its own) the server is removed.
-export async function register(ctx: Ctx, relay = RELAY): Promise<string> {
-  const here = existsSync(relay);
-  writeCodex(ctx, here, relay);
-  await ctx.sh.run(`claude mcp remove ${NAME} -s user`);
-  if (!here) return '';
-  const r = await ctx.sh.run(
-    `claude mcp add-json ${NAME} ${shQuote(JSON.stringify({ type: 'stdio', command: relay }))} -s user`,
-  );
-  return r.code ? `Claude Code did not take the docket tools: ${r.out.slice(0, 200)}` : '';
+export interface Served {
+  name: string;
+  relay: string; // its stdio relay in the image
+  begin: string;
+  end: string;
+  toolTimeoutS?: number; // Codex's default (60 s) is too short for a tool that waits on the host
+}
+
+export const DOCKET: Served = { name: NAME, relay: RELAY, begin: CODEX_BEGIN, end: CODEX_END };
+export const CHANNELS: Served = {
+  name: 'channels', // one of connectors.RESERVED
+  relay: '/usr/local/bin/channels-mcp',
+  begin: '# BEGIN agent-channels (managed by the Accounts app; edits are overwritten)',
+  end: '# END agent-channels',
+  toolTimeoutS: 360,
+};
+
+// The `docket` and `channels` servers in Claude Code (user scope) and Codex, through their relays; '' or what went
+// wrong. The relays ship in the agent image only: without one (the host agent) its server is removed.
+export async function register(ctx: Ctx, served: readonly Served[] = [DOCKET, CHANNELS]): Promise<string> {
+  const why: string[] = [];
+  for (const s of served) {
+    const here = existsSync(s.relay);
+    writeCodex(ctx, here, s);
+    await ctx.sh.run(`claude mcp remove ${s.name} -s user`);
+    if (!here) continue;
+    const r = await ctx.sh.run(
+      `claude mcp add-json ${s.name} ${shQuote(JSON.stringify({ type: 'stdio', command: s.relay }))} -s user`,
+    );
+    if (r.code) why.push(`Claude Code did not take the ${s.name} tools: ${r.out.slice(0, 200)}`);
+  }
+  return why.join('; ');
 }
 
 // Our block in Codex's config (or none); T3 hands a stdio server the chat's T3CODE_THREAD_ID, as the relay needs.
-export function writeCodex(ctx: Ctx, add = true, relay = RELAY): void {
+export function writeCodex(ctx: Ctx, add = true, s: Served = DOCKET): void {
   let text = existsSync(ctx.paths.codexConfig) ? (readText(ctx.paths.codexConfig) ?? '') : '';
-  const start = text.indexOf(CODEX_BEGIN);
-  const end = text.indexOf(CODEX_END);
-  if (start !== -1 && end !== -1) text = text.slice(0, start) + text.slice(end + CODEX_END.length);
+  const start = text.indexOf(s.begin);
+  const end = text.indexOf(s.end);
+  if (start !== -1 && end !== -1) text = text.slice(0, start) + text.slice(end + s.end.length);
   else if (!add) return;
   if (add) {
-    const block = `${CODEX_BEGIN}\n[mcp_servers.${NAME}]\ncommand = ${JSON.stringify(relay)}\nstartup_timeout_sec = 60\n${CODEX_END}`;
+    const timeout = s.toolTimeoutS ? `tool_timeout_sec = ${s.toolTimeoutS}\n` : '';
+    const block = `${s.begin}\n[mcp_servers.${s.name}]\ncommand = ${JSON.stringify(s.relay)}\nstartup_timeout_sec = 60\n${timeout}${s.end}`;
     text = `${text.trim() ? `${text.trim()}\n\n` : ''}${block}\n`;
   } else text = text.trim() ? `${text.trim()}\n` : '';
   Bun.TOML.parse(text); // never write a config Codex can't read

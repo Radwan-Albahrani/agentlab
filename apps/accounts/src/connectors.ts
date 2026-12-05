@@ -23,7 +23,7 @@ export const CATALOG: Record<string, { name: string; url: string; what: string }
   },
 };
 export const NAME = /^[a-z][a-z0-9-]{1,30}$/;
-export const RESERVED = new Set(['playwright', 'github', 'code', 'docket']); // code: code mode's; docket: Docket's
+export const RESERVED = new Set(['playwright', 'github', 'code', 'docket', 'channels']); // code mode's, Docket's, the channels tools
 export const LOCAL_CALLBACK = /^(https?:\/\/)?(localhost|127\.0\.0\.1):\d+\/\S+$/;
 const URL_RE = /https:\/\/\S+/g;
 const CODEX_BLOCK = /\n?# BEGIN agent-connections[\s\S]*?# END agent-connections\n?/g;
@@ -209,7 +209,7 @@ export function servers(ctx: Ctx): Record<string, Server> {
 // '' when it was added (its sign-in starts), else what is wrong.
 export async function addCustom(ctx: Ctx, name: string, url: string): Promise<string> {
   if (!NAME.test(name) || RESERVED.has(name) || Object.hasOwn(CATALOG, name)) {
-    return 'Name: 2-31 lowercase letters, digits or dashes, starting with a letter (not playwright, github, code or docket).';
+    return 'Name: 2-31 lowercase letters, digits or dashes, starting with a letter (not playwright, github, code, docket or channels).';
   }
   if (!/^https:\/\/\S+$/.test(url)) return 'The address must start with https://';
   const added = await addShared(ctx, name, url);

@@ -1,6 +1,6 @@
 // The agent's `channel` command: each change is one request file of the right shape, a secret's value comes from stdin
 // and is followed by a reconnect, and bad input never reaches the host.
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import {
   existsSync,
   mkdirSync,
@@ -17,6 +17,7 @@ import { SECRETS } from '@agentlab/cluster';
 import { REQUESTS_DIR, RESULTS_DIR } from '@agentlab/requests';
 import { ChannelCommand, run, USAGE } from './channel.ts';
 import type { Deps } from './command.ts';
+import type { Apis } from './tokens.ts';
 
 let home = '';
 let err: string[] = [];
@@ -48,7 +49,27 @@ function deps(): Deps {
   };
 }
 
-const channel = (argv: string[]): Promise<number> => run(new ChannelCommand(deps()), argv, (t) => err.push(t));
+let out: string[] = [];
+let slack: ReturnType<typeof Bun.serve>;
+let apis: Apis;
+beforeAll(() => {
+  // Slack's auth.test: one good bot token
+  slack = Bun.serve({
+    port: 0,
+    fetch: (req) =>
+      req.headers.get('authorization') === 'Bearer xoxb-secret'
+        ? Response.json({ ok: true, team: 'Example', user: 'leafy', user_id: 'U0BOT' })
+        : Response.json({ ok: false, error: 'invalid_auth' }),
+  });
+  const base = `http://127.0.0.1:${slack.port}`;
+  apis = { slack: base, telegram: base, discord: base };
+});
+afterAll(async () => {
+  await slack.stop(true);
+});
+
+const channel = (argv: string[]): Promise<number> =>
+  run(new ChannelCommand({ ...deps(), out: (t) => out.push(t) }, apis), argv, (t) => err.push(t));
 
 // What each request asked, without its id and time.
 const asked = (): Record<string, unknown>[] =>
@@ -60,6 +81,7 @@ const asked = (): Record<string, unknown>[] =>
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'channel-'));
   err = [];
+  out = [];
   stdin = '';
   seen = [];
   answer = { ok: true, message: 'done' };
@@ -127,9 +149,11 @@ test('add, attach, detach, pause, resume, restart and remove are one request eac
   ]);
 });
 
-test('a secret is read from stdin, written private, then the channel reconnects', async () => {
+test('a secret is read from stdin, checked with its app, written private, then the channel reconnects', async () => {
   stdin = 'xoxb-secret\n';
   expect(await channel(['secret', 'work-slack', 'bot-token.txt'])).toBe(0);
+  expect(out.join('')).toContain('bot-token.txt: Slack bot leafy (U0BOT) in the Example workspace');
+  expect(out.join('') + err.join('')).not.toContain('xoxb-secret');
   expect(seen.map((s) => s.mode)).toEqual([0o600, 0o600]);
   expect(asked()).toEqual([
     { channel: 'work-slack', action: 'channel-secret', key: 'bot-token.txt', value: 'xoxb-secret' },
@@ -138,6 +162,17 @@ test('a secret is read from stdin, written private, then the channel reconnects'
   stdin = '  ';
   expect(await channel(['secret', 'work-slack', 'bot-token.txt'])).toBe(1);
   expect(err.at(-1)).toContain('empty value');
+});
+
+test('a token its app refuses is never stored', async () => {
+  stdin = 'xoxb-wrong\n';
+  expect(await channel(['secret', 'work-slack', 'bot-token.txt'])).toBe(1);
+  expect(err.at(-1)).toContain('bot-token.txt refused: Slack refused it (invalid_auth)');
+  expect(err.join('')).not.toContain('xoxb-wrong');
+  stdin = 'xapp-in-the-wrong-place\n';
+  expect(await channel(['secret', 'work-slack', 'bot-token.txt'])).toBe(1);
+  expect(err.at(-1)).toContain('wrong kind of token');
+  expect(seen).toEqual([]);
 });
 
 test("the host's refusal is the command's failure", async () => {

@@ -428,7 +428,7 @@ describe("channels: the agent's owner's, changed through agentctl", () => {
       await ask('sara', { action: 'channel-create', channel: 'sara-slack', app: 'slack', label: 'Again' }),
     ).toMatchObject({
       ok: false,
-      message: 'the channel sara-slack exists already',
+      message: 'you have a channel sara-slack already',
     });
     fake.cfg = { ...fake.cfg, companion_policy: { self_service: false, max_per_agent: 0 } };
     expect((await ask('sara', { action: 'channel-pause', channel: 'sara-slack' })).message).toContain(

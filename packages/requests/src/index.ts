@@ -56,6 +56,14 @@ export const ChannelRequest = z.discriminatedUnion('action', [
   }),
   channelBase.extend({ action: z.literal('channel-detach'), companion: z.string().regex(COMPANION_NAME) }),
   channelBase.extend({ action: z.enum(['channel-pause', 'channel-resume', 'channel-restart']) }),
+  // a bot channel's one companion swapped for another of the agent's
+  channelBase.extend({ action: z.literal('channel-move'), companion: z.string().regex(COMPANION_NAME) }),
+  channelBase.extend({ action: z.literal('channel-rename'), label: z.string().trim().min(1).max(40) }),
+  // reads, answered at intake with `data`: every channel of the owner (no channel named), or one channel's directory
+  channelBase.extend({ action: z.literal('channel-list'), channel: z.literal('') }),
+  channelBase.extend({ action: z.literal('channel-people') }),
+  // start linking a WhatsApp channel: a pairing code for `phone`, or a QR code without one
+  channelBase.extend({ action: z.literal('channel-link'), phone: z.string().regex(/^\+?\d{0,20}$/) }),
 ]);
 export type ChannelRequest = z.infer<typeof ChannelRequest>;
 
@@ -79,6 +87,7 @@ export const Result = z.object({
   channel: z.string().default(''),
   ok: z.boolean(),
   message: z.string(),
+  data: z.unknown().optional(), // a read's answer
   at: z.number(),
 });
 export type Result = z.infer<typeof Result>;
