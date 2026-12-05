@@ -22,17 +22,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The type-aware lint, over shards: the web app is one, and the workspace's members are dealt to the others, each to
+  # the one with the fewest files so far (every member lands in one, new ones too).
   lint:
+    name: lint (${{ matrix.shard }}/4)
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
       - uses: ./.github/actions/setup
-        with: { modules: root web }
-      - run: scripts/ci/budget.sh 5 'lint (workspace)' -- ./node_modules/.bin/oxlint --type-aware --deny-warnings packages apps scripts
-      - working-directory: hub/web
+        with: { modules: "${{ matrix.shard == 4 && 'web' || 'root' }}" }
+      - if: matrix.shard == 4
+        working-directory: hub/web
         run: ../../scripts/ci/budget.sh 5 'lint (web)' -- ./node_modules/.bin/oxlint --type-aware --deny-warnings src vite.config.ts
+      - if: matrix.shard != 4
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mapfile -t mine < <(for m in apps/* packages/* scripts; do
+              echo "$(find "$m" -name node_modules -prune -o -name '*.ts' -print | wc -l) $m"
+            done | sort -k1,1nr -k2 | awk -v n=3 -v me="$SHARD" '
+              { b = 1; for (i = 2; i <= n; i++) if (size[i] < size[b]) b = i; size[b] += $1; if (b == me) print $2 }')
+          echo "members: ${mine[*]}"
+          scripts/ci/budget.sh 5 "lint (workspace $SHARD/3)" -- ./node_modules/.bin/oxlint --type-aware --deny-warnings "${mine[@]}"
 
   # types, format, the workspace's import rules and shellcheck: each a few seconds
   types:
@@ -177,6 +194,9 @@ jobs:
         run: echo "build=$(jq -r --arg i "$IMAGE" 'index($i) != null' <<<"$IMAGES")" >> "$GITHUB_OUTPUT"
       - if: steps.pick.outputs.build == 'true'
         uses: docker/setup-buildx-action@v4.4.1
+      # the Actions cache's URL and token for BuildKit's type=gha cache, which run steps don't get
+      - if: steps.pick.outputs.build == 'true'
+        uses: crazy-max/ghaction-github-runtime@v4.0.0
       - if: steps.pick.outputs.build == 'true'
         name: build
         env:
@@ -207,15 +227,16 @@ jobs:
           esac
 
   # The hub's and Docket's images over the example data, clicked through in Playwright, the specs split over shards,
-  # each shard with hubs of its own.
+  # each shard with hubs of its own. The images build with Docker's own builder: a diff that reaches them changes the
+  # layers a cache would keep, and setting up a cache costs more than it saves.
   browser:
-    name: browser (${{ matrix.shard }}/4)
+    name: browser (${{ matrix.shard }}/8)
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
-    timeout-minutes: 6
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
@@ -223,15 +244,12 @@ jobs:
         uses: ./.github/actions/setup
         with: { modules: e2e, when: e2e }
       - if: steps.setup.outputs.needed == 'true'
-        uses: docker/setup-buildx-action@v4.4.1
-      - if: steps.setup.outputs.needed == 'true'
         name: images
         run: |
           playwright=$(sed -n 's/^PLAYWRIGHT=\([^ ]*\).*/\1/p' hub/test.sh)
           docker pull -q "$playwright" >/dev/null & pids=($!)
           for app in hub docket; do
-            docker buildx build --cache-from "type=gha,scope=apps-$app" --load -t "agentlab/$app:ci" \
-              -f "apps/$app/Dockerfile" . & pids+=($!)
+            docker build -q -t "agentlab/$app:ci" -f "apps/$app/Dockerfile" . >/dev/null & pids+=($!)
           done
           for p in "${pids[@]}"; do wait "$p"; done
       - if: steps.setup.outputs.needed == 'true'
@@ -242,7 +260,7 @@ jobs:
           E2E_MODULES: host
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           HUBS: 4
-        run: scripts/ci/budget.sh 90 "browser $SHARD" -- hub/test.sh browser
+        run: scripts/ci/budget.sh 60 "browser $SHARD" -- hub/test.sh browser
 
   # The run's one verdict (the dependency job reads it; the merge queue requires it): every job above passed (a job
   # the diff does not reach passes having run nothing), none failed or was cancelled.
