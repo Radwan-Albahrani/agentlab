@@ -8,7 +8,7 @@ import * as coolify from '../src/coolify.ts';
 import { columnValues, holdLock, makeDatabase } from '../src/db/sqlite.ts';
 import * as deploy from '../src/deploy.ts';
 import * as doctor from '../src/doctor.ts';
-import { Checks } from '../src/health.ts';
+import { type Check, Checks } from '../src/health.ts';
 import * as lock from '../src/lock.ts';
 import { oneAtATime, parseArgs } from '../src/main.ts';
 import * as preflight from '../src/preflight.ts';
@@ -179,7 +179,7 @@ describe('Migration (operations)', () => {
 });
 
 describe('DoctorHost', () => {
-  function host(os: string, kernel: string, isolation = 'sysbox'): Record<string, ReturnType<typeof byId>[string]> {
+  function host(os: string, kernel: string, isolation = 'sysbox'): Record<string, Check> {
     const cfg = resolve(BASE, { cluster__isolation: isolation });
     const c = new Checks();
     const spies = [

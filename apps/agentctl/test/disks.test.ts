@@ -412,7 +412,7 @@ describe('DiskSizes: starting a conversion', () => {
   interface Launched {
     got: convert.Launch;
     p: convert.Progress | null;
-    seen: { atLaunch?: string; ran?: boolean; feed?: [string, string, boolean][] };
+    seen: { atLaunch?: string | undefined; ran?: boolean; feed?: [string, string, boolean][] };
     said: string;
   }
 
