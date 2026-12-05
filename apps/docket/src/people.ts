@@ -69,9 +69,16 @@ export function person(ctx: Ctx, email: string): PersonRow | undefined {
   return shown(ctx.db.select().from(people).where(eq(people.email, email.toLowerCase())).get());
 }
 
-export function byHandle(ctx: Ctx, handle: string): PersonRow | undefined {
+// Whoever holds the handle, also someone who left the cluster (their row keeps it, so nobody else takes it).
+function holder(ctx: Ctx, handle: string): PersonRow | undefined {
   syncPeople(ctx);
-  return shown(ctx.db.select().from(people).where(eq(people.handle, handle.toLowerCase())).get());
+  return ctx.db.select().from(people).where(eq(people.handle, handle.toLowerCase())).get();
+}
+
+// One of the cluster's people now by their handle; someone who left is nobody to mention or assign.
+export function byHandle(ctx: Ctx, handle: string): PersonRow | undefined {
+  const row = holder(ctx, handle);
+  return row && inCluster(ctx, row.email) ? shown(row) : undefined;
 }
 
 // Whether `email` is one of the cluster's people now (an agent owner or an admin).
@@ -91,7 +98,7 @@ export function setHandle(ctx: Ctx, email: string, handle: string, name?: string
   const wanted = handle.trim().replace(/^@/, '').toLowerCase();
   if (!HANDLE.test(wanted))
     throw new DocketError('A handle is 2 to 30 letters, digits, - or _, starting with a letter.');
-  const other = byHandle(ctx, wanted);
+  const other = holder(ctx, wanted);
   if ((other && other.email !== me.email) || ctx.cluster().agents.some((a) => a.id === wanted && a.owner !== email)) {
     throw new DocketError(`@${wanted} is taken.`);
   }
