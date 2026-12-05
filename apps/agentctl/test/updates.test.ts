@@ -498,6 +498,8 @@ describe('Settle', () => {
   type Row = [name: string, state: string, status: string, service: string, rendered: string];
   let views: Row[][];
   let errors: Record<string, string>; // container name -> the error Docker recorded starting it
+  let runs: Record<string, string>; // container name -> the image id it runs, when not the tag's current 'new'
+  let tagged: string | null; // the id the image tag names now; null when the image is gone
   let slept: number;
   let t: number;
   let cfg: config.Cluster;
@@ -509,6 +511,8 @@ describe('Settle', () => {
     cfg = resolve(d);
     views = [];
     errors = {};
+    runs = {};
+    tagged = 'new';
     slept = 0;
     t = 0;
   });
@@ -528,7 +532,10 @@ describe('Settle', () => {
         last = views[at++] ?? last;
         return [0, last.map((r) => r.join('\t')).join('\n')];
       }
-      if (cmd[1] === 'inspect') return [0, errors[cmd.at(-1) ?? ''] ?? ''];
+      const name = cmd.at(-1) ?? '';
+      if (cmd[1] === 'inspect' && cmd[3]?.includes('.Config.Image')) return [0, `img:latest\t${runs[name] ?? 'new'}`];
+      if (cmd[1] === 'inspect') return [0, errors[name] ?? ''];
+      if (cmd[1] === 'image') return tagged === null ? [1, 'No such image'] : [0, tagged];
       return [0, ''];
     });
     await deploy.settle(cfg, 'agentlab-agent-sara', kind, AGENT_TEXT, {
@@ -615,6 +622,40 @@ describe('Settle', () => {
     });
     expect(replaced).toEqual([['agent-x']]);
     expect(t).toBeGreaterThanOrEqual(deploy.STUCK_S);
+  });
+
+  test('a container of this render on an older image does not count, and gets one replacement', async () => {
+    const running: Row[] = [
+      ['agent-x', 'running', 'Up 3 days', 'agent', 'abc123'],
+      ['files-x', 'running', 'Up', 'files', 'abc123'],
+    ];
+    views = [running];
+    runs = { 'agent-x': 'old' };
+    const replaced: string[][] = [];
+    quiet();
+    const message = await failureOf(() =>
+      settle('agent', 20 * 60, (names) => {
+        replaced.push(names);
+        return Promise.resolve();
+      }),
+    );
+    expect(replaced).toEqual([['agent-x']]);
+    expect(message).toContain('did not come up');
+    expect(message).toContain('agent-x running (runs an older img:latest)');
+  });
+
+  test('a stack whose image is gone fails at once', async () => {
+    views = [
+      [
+        ['agent-x', 'running', 'Up 3 days', 'agent', 'abc123'],
+        ['files-x', 'running', 'Up', 'files', 'abc123'],
+      ],
+    ];
+    tagged = null;
+    const message = await failureOf(() => settle());
+    expect(slept).toBe(0);
+    expect(message).toContain('failed to start');
+    expect(message).toContain('img:latest no longer exists');
   });
 
   test('force remove kills the shim of a container that never exits', () => {

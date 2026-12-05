@@ -322,13 +322,20 @@ export async function settle(
   const deadline = start + timeoutS;
   let broken: [string, string][] = [];
   let rows: ContainerRow[] = [];
+  let lags = new Map<string, string>();
   for (;;) {
     rows = stackContainers(cfg, stack);
-    const ours = rows.filter((r) => !LEFTOVER.test(r.name) && (!want || r.rendered === want));
+    lags = new Map(rows.filter((r) => !LEFTOVER.test(r.name)).map((r) => [r.name, imageLag(r.name)]));
+    const current = (r: ContainerRow): boolean =>
+      !LEFTOVER.test(r.name) && (!want || r.rendered === want) && !lags.get(r.name);
+    const ours = rows.filter(current);
     const made = new Set(ours.map((r) => r.service));
-    const old = rows
-      .filter((r) => !LEFTOVER.test(r.name) && want && r.rendered !== want && !made.has(r.service))
-      .map((r) => r.name);
+    const old = rows.filter((r) => !LEFTOVER.test(r.name) && !current(r) && !made.has(r.service)).map((r) => r.name);
+    const gone = [...lags].filter(([, lag]) => lag.endsWith('no longer exists'));
+    if (gone.length) {
+      broken = gone; // nothing can recreate a container from an image that is gone
+      break;
+    }
     if (onStuck && old.length && now() - start >= STUCK_S) {
       warn(`${stack}: ${old.join(', ')} still stand${old.length === 1 ? 's' : ''} after the deploy; replacing it`);
       const go = onStuck;
@@ -353,8 +360,12 @@ export async function settle(
   }
   const errors = new Map(broken);
   const states =
-    rows.map((r) => `${r.name} ${r.state}${errors.has(r.name) ? ` (${errors.get(r.name)})` : ''}`).join(', ') ||
-    'no containers';
+    rows
+      .map((r) => {
+        const note = errors.get(r.name) || lags.get(r.name);
+        return `${r.name} ${r.state}${note ? ` (${note})` : ''}`;
+      })
+      .join(', ') || 'no containers';
   const why = errors.size ? 'failed to start' : `did not come up within ${Math.floor(timeoutS / 60)} min`;
   throw new Failed(`${stack} ${why}: ${states}${await coolifyStatus(cfg, stack)}`);
 }
@@ -382,6 +393,17 @@ export function forceRemove(name: string): void {
     `${name} would not stop (a process stuck in the kernel), so its shim was killed to remove it; that process ` +
       'stays until the host reboots',
   );
+}
+
+// '' when the container is observed running the image its tag names now, else why not: the image is gone, or the tag
+// moved on to a rebuild the deploy never applied.
+export function imageLag(name: string): string {
+  const [rc, out] = run(['docker', 'inspect', '-f', '{{.Config.Image}}\t{{.Image}}', name], { check: false });
+  const [ref = '', has = ''] = out.trim().split('\t');
+  if (rc !== 0 || !ref || !has) return 'its image cannot be read';
+  const [irc, id] = run(['docker', 'image', 'inspect', '-f', '{{.Id}}', ref], { check: false });
+  if (irc !== 0) return `${ref} no longer exists`;
+  return id.trim() === has ? '' : `runs an older ${ref}`;
 }
 
 export function dockerError(name: string): string {
