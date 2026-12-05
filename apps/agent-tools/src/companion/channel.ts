@@ -116,10 +116,12 @@ export class ChannelCommand {
       case 'attach': {
         const [companion = '', ...flags] = rest;
         if (!id || !companion) break;
+        const name = companionName(companion);
         await this.ask(
-          { ...this.base(id), action: 'channel-attach', companion: companionName(companion), ...attachFlags(flags) },
+          { ...this.base(id), action: 'channel-attach', companion: name, ...attachFlags(flags) },
           this.d.createWaitS,
         );
+        await this.asker.botMade(name);
         return 0;
       }
       case 'detach':

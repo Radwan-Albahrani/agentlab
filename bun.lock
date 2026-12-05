@@ -35,6 +35,7 @@
     "apps/agent-tools": {
       "name": "@agentlab/agent-tools",
       "dependencies": {
+        "@agentlab/chat-adapters": "workspace:*",
         "@agentlab/cluster": "workspace:*",
         "@agentlab/contracts": "workspace:*",
         "@agentlab/docket": "workspace:*",

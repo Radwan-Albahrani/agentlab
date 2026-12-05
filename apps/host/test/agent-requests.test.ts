@@ -378,7 +378,42 @@ describe("channels: the agent's owner's, changed through agentctl", () => {
     expect(new Set(named)).toEqual(new Set(['sara-telegram', 'sara-slack'])); // each result names its channel
   });
 
+  test('a companion with no bot yet gets one before its first channel; one already made is only attached', async () => {
+    const attach = { action: 'channel-attach', channel: 'sara-slack', default: true, triggers: [], access: [] };
+    expect(await ask('sara', { ...attach, companion: 'qa-bot', name: '' })).toMatchObject({ ok: true });
+    expect(await ask('sara', { ...attach, companion: 'scout', name: 'Scout Here' })).toMatchObject({ ok: true });
+    expect(await ask('sara', { ...attach, companion: 'helper', name: '' })).toMatchObject({ ok: true });
+    expect(agentctlCalls().map((argv) => argv.slice(1))).toEqual([
+      ['companion', 'create', 'sara', 'qa-bot', '--display-name', 'Qa Bot'],
+      ['channel', 'attach', 'sara-slack', 'qa-bot', '--default'],
+      ['companion', 'create', 'sara', 'scout', '--display-name', 'Scout Here'],
+      ['channel', 'attach', 'sara-slack', 'scout', '--name', 'Scout Here', '--default'],
+      ['channel', 'attach', 'sara-slack', 'helper', '--default'],
+    ]);
+  });
+
+  test("a bot that can't be made is the answer, and nothing is attached", async () => {
+    agentctlReplies(fake, () => ({ ok: false, error: 'the cluster allows 2 companions per agent', messages: [] }));
+    const attach = { action: 'channel-attach', channel: 'sara-slack', default: true, triggers: [], access: [] };
+    expect(await ask('sara', { ...attach, companion: 'qa-bot', name: '' })).toMatchObject({
+      ok: false,
+      message: 'the cluster allows 2 companions per agent',
+    });
+    expect(agentctlCalls().every((argv) => argv.includes('create'))).toBe(true);
+  });
+
   test("another person's channel, another agent's companion, a taken id and a closed policy are refused, and nothing runs", async () => {
+    expect(
+      await ask('sara', {
+        action: 'channel-attach',
+        channel: 'sara-slack',
+        companion: 'boss-bot',
+        name: '',
+        default: true,
+        triggers: [],
+        access: [],
+      }),
+    ).toMatchObject({ ok: false, message: 'boss-bot is not one of your companions' });
     expect(await ask('omar', { action: 'channel-pause', channel: 'sara-slack' })).toMatchObject({
       ok: false,
       message: "sara-slack is not one of your owner's channels",

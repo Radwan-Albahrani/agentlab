@@ -19,6 +19,7 @@ import {
   type Request,
 } from '@agentlab/requests';
 import type { z } from 'zod';
+import SLACK_TEMPLATE from '@agentlab/chat-adapters/slack/manifest.yml' with { type: 'text' };
 import { LIVE, names } from './live.ts';
 
 export const USAGE = `companion: create, change and look after your companions. Each is one record on this agent (its name,
@@ -41,7 +42,7 @@ your owner's channels (\`channel attach\`).
   companion logs <name> [-f]                      its bot's log (-f follows it)
   companion test <name>                           run the checkout's tests here (bun test; before every restart)
   companion restart|stop|start <name>             restart also picks up code and dependency changes
-  companion manifest <name> [--display-name X]    the Slack app for a Slack channel it listens on: the one-click
+  companion manifest <name> [--display-name X]    the Slack app for it (before it is on Slack too): the one-click
                                                   link and the YAML to paste
   companion remove <name>                         remove it: its record, and its bot from the cluster (its checkout
                                                   stays)
@@ -55,6 +56,7 @@ export const CODE = '/workspace/companions';
 export const STATE = '/workspace/.companion';
 export const SLACK_MANIFEST = 'packages/chat-adapters/src/slack/manifest.yml'; // in a companion's checkout
 export const SLACK_NEW_APP = 'https://api.slack.com/apps?new_app=1&manifest_yaml=';
+const TEMPLATE: string = typeof SLACK_TEMPLATE === 'string' ? SLACK_TEMPLATE : ''; // bundled as text
 const BOT_ACTIONS = ['restart', 'stop', 'start'] as const;
 const RECORD_FLAGS: Record<string, RecordKey> = {
   '--role': 'role',
@@ -355,13 +357,14 @@ export class Command {
     if (action !== 'stop') this.say(`check it came up: companion status ${name}; companion logs ${name}`);
   }
 
-  // The checkout's Slack app manifest, renamed to the display name, comments dropped ('' if none).
+  // The Slack app manifest (the checkout's, else the template's: a companion with no bot yet has no checkout), renamed
+  // to the display name, comments dropped.
   slackManifest(name: string, displayName: string): string {
-    let manifest: string;
+    let manifest: string = TEMPLATE;
     try {
       manifest = readFileSync(join(this.d.code, name, SLACK_MANIFEST), 'utf8');
     } catch {
-      return '';
+      // no checkout yet
     }
     manifest = manifest
       .replace(/\r?\n$/, '') // its lines, without an empty one after the last newline
@@ -377,16 +380,16 @@ export class Command {
   }
 
   slackLink(name: string, displayName: string): string {
-    const manifest = this.slackManifest(name, displayName);
-    return manifest ? SLACK_NEW_APP + encodeURIComponent(manifest) : '';
+    return SLACK_NEW_APP + encodeURIComponent(this.slackManifest(name, displayName));
   }
 
   // The Slack app's one-click link, and the same manifest as YAML for "Create New App -> From a manifest" when a chat
-  // mangles the long link.
-  manifest(name: string, displayName: string): void {
-    const shown = displayName || title(name);
+  // mangles the long link. Any companion of this agent's, before it is on Slack or has a bot.
+  async manifest(name: string, displayName: string): Promise<void> {
+    const p = await this.record(name, true);
+    if (!p && !this.names().includes(name)) fail(`no companion "${name}" here (\`companion create\` makes one)`);
+    const shown = displayName || p?.name || title(name);
     const manifest = this.slackManifest(name, shown);
-    if (!manifest) fail(`${this.d.code}/${name}/${SLACK_MANIFEST} is missing`);
     this.say('One click (opens Slack with everything filled in):');
     this.say(this.slackLink(name, shown));
     this.say('\nOr: https://api.slack.com/apps → Create New App → From a manifest → the workspace → YAML → paste:\n');
@@ -431,6 +434,12 @@ export class Command {
     await this.request({ ...this.base(p.handle), action: 'create', displayName: p.name }, this.d.createWaitS);
     await this.save({ id: p.id, container: p.handle });
     this.printBot(p.handle);
+  }
+
+  // After a first channel gave a companion its bot on the host: its record names that bot.
+  async botMade(name: string): Promise<void> {
+    const p = await this.record(name, true);
+    if (p && !p.container) await this.save({ id: p.id, container: name });
   }
 
   async remove(name: string): Promise<void> {
@@ -536,7 +545,7 @@ export class Command {
         return 0;
       case 'manifest':
         if (!name) break;
-        this.manifest(await this.known(name), options(rest, ['--display-name']).displayName);
+        await this.manifest(name, options(rest, ['--display-name']).displayName);
         return 0;
       case 'secret':
         if (argv.length !== 3) break;

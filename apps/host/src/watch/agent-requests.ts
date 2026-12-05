@@ -86,9 +86,12 @@ export function channelRefusal(cfg: ClusterJson, agent: string, request: Channel
   if (request.action === 'channel-create') return channel ? `the channel ${request.channel} exists already` : '';
   if (!channel || !owner || channel.owner !== person(owner))
     return `${request.channel} is not one of your owner's channels`;
+  if (request.action === 'channel-detach' && !companionsOf(cfg, agent).has(request.companion))
+    return `${request.companion} is not one of your companions`;
+  // attaching a companion that has no bot yet gives it one; a bot of another agent's is never theirs
   if (
-    (request.action === 'channel-attach' || request.action === 'channel-detach') &&
-    !companionsOf(cfg, agent).has(request.companion)
+    request.action === 'channel-attach' &&
+    cfg.companions.some((c) => c.name === request.companion && c.agent !== agent)
   )
     return `${request.companion} is not one of your companions`;
   return '';

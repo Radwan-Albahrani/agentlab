@@ -36,6 +36,15 @@ async function agentctl(host: Host, job: Job, argv: string[]): Promise<Answer> {
   return [reply.ok, reply.message];
 }
 
+// A companion with no bot yet gets one (its container and checkout) before it goes on its first channel: agentctl's no,
+// or null once it has one.
+async function botFor(host: Host, job: Job, agent: string, name: string, shown: string): Promise<Answer | null> {
+  if (companionsOf(host.cluster(), agent).has(name)) return null;
+  const displayName = shown || name.replaceAll('-', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  const [ok, message] = await agentctl(host, job, ['companion', 'create', agent, name, '--display-name', displayName]);
+  return ok ? null : [false, message];
+}
+
 // A channel request: agentctl changes the owner's channels (checked at intake, and again here: the cluster may have
 // changed since), or asks their channels service to pause, resume or reconnect one.
 async function performChannel(host: Host, job: Job, agent: string, request: ChannelRequest): Promise<Answer> {
@@ -57,7 +66,9 @@ async function performChannel(host: Host, job: Job, agent: string, request: Chan
       ]);
     case 'channel-remove':
       return agentctl(host, job, ['channel', 'remove', id]);
-    case 'channel-attach':
+    case 'channel-attach': {
+      const made = await botFor(host, job, agent, request.companion, request.name);
+      if (made) return made;
       return agentctl(host, job, [
         'channel',
         'attach',
@@ -68,6 +79,7 @@ async function performChannel(host: Host, job: Job, agent: string, request: Chan
         ...request.triggers.flatMap((t) => ['--trigger', t]),
         ...request.access.flatMap((a) => ['--access', a]),
       ]);
+    }
     case 'channel-detach':
       return agentctl(host, job, ['channel', 'detach', id, request.companion]);
     case 'channel-pause':

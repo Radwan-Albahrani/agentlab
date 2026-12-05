@@ -16,6 +16,7 @@ import type { Companion } from '@agentlab/contracts/accounts';
 import { READ_TOOLS, TOOLS } from '@agentlab/docket';
 import { REQUESTS_DIR, RESULTS_DIR } from '@agentlab/requests';
 import { Command, Exit, options, run, SLACK_MANIFEST, SLACK_NEW_APP, type Deps, type Records } from './command.ts';
+import { ChannelCommand, run as runChannel } from './channel.ts';
 import { accountsRecords } from './records.ts';
 
 let home = '';
@@ -269,6 +270,31 @@ test('the manifest command gives a renamed link and the YAML to paste', async ()
   expect(yaml).not.toContain('# comment');
   expect(yaml).toContain('- chat:write');
   expect(printed().endsWith('      - chat:write\n')).toBe(true); // or paste this
+});
+
+test("a companion with no app and no checkout yet gets the template's Slack app, under its record's name", async () => {
+  expect(await companion(['create', 'qa', '--display-name', 'QA Bot'])).toBe(0);
+  out = [];
+  expect(await companion(['manifest', 'qa'])).toBe(0);
+  const link = printed()
+    .split('\n')
+    .find((line) => line.startsWith(SLACK_NEW_APP));
+  const yaml = decodeURIComponent((link ?? '').slice(SLACK_NEW_APP.length));
+  expect(yaml).toContain('  name: "QA Bot"');
+  expect(yaml).toContain('    display_name: "QA Bot"');
+  expect(yaml).toContain('- app_mentions:read');
+  expect(yaml).not.toContain('# Slack app');
+  expect(await companion(['manifest', 'nobody'])).toBe(1);
+  expect(err.join('')).toContain('no companion "nobody"');
+});
+
+test('a companion with no bot goes on its first channel: the host makes its bot, and its record names it', async () => {
+  expect(await companion(['create', 'qa', '--display-name', 'QA'])).toBe(0);
+  const seen = watcher({ ok: true });
+  const channels = new ChannelCommand(deps());
+  expect(await runChannel(channels, ['attach', 'home-slack', 'qa'], (t) => err.push(t))).toBe(0);
+  expect(asked(seen)).toMatchObject({ channel: 'home-slack', action: 'channel-attach', companion: 'qa' });
+  expect(store.byHandle('qa')?.container).toBe('qa');
 });
 
 test('create refuses bad or taken names, and asks the host nothing', async () => {
