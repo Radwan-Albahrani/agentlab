@@ -859,6 +859,29 @@ test('a phone with nothing for them: To do says so and offers a new issue @phone
   expect(errors).toEqual([]);
 });
 
+for (const width of [390, 320])
+  test(`a phone at ${width}: New issue takes the first tap while the Filter sheet still slides away @phone @one-theme`, async ({
+    page,
+  }) => {
+    const errors = await fresh(page);
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, 'list');
+    await page
+      .getByRole('button', { name: /^Filter/ })
+      .first()
+      .tap();
+    const filter = page.getByRole('dialog', { name: 'Filter and display' });
+    await expect(filter).toBeVisible();
+    await settledIn(filter);
+    // a tap on the page above the sheet closes it; + is tapped at once, as a finger would, without waiting for it
+    const top = (await filter.boundingBox())!.y;
+    await page.touchscreen.tap(width / 2, top / 2);
+    expect(await filter.count()).toBe(1); // still leaving
+    await page.getByRole('button', { name: 'New issue', exact: true }).first().tap({ force: true });
+    await expect(page.getByRole('dialog', { name: 'New issue' })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
 test('To do on a desktop: one readable column, its Agent button hands an issue over, a new issue goes to the agent in a tap', async ({
   page,
 }, info) => {
