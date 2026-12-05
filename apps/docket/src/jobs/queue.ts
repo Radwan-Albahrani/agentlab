@@ -1,5 +1,5 @@
 // The service's jobs on BullMQ (its own Valkey): what the rest of the service calls Jobs, and the worker that runs them.
-import { add, handle, queueOf, titleOf, viewOf, workerOf } from '@agentlab/queue';
+import { add, handle, queueOf, retryFailed, titleOf, viewOf, workerOf } from '@agentlab/queue';
 import { CallError } from '@agentlab/contracts';
 import type { JobState, JobView } from '@agentlab/contracts/jobs';
 import { UnrecoverableError, type ConnectionOptions, type Job, type JobType, type Queue, type Worker } from 'bullmq';
@@ -8,10 +8,14 @@ import {
   DEFS,
   QUEUE,
   dispatch,
+  linearImport,
   linearPush,
+  linearRepair,
+  linearResync,
   linearSync,
   mergeOk,
   notify,
+  RESYNC_PATTERN,
   type DispatchData,
   type NotifyData,
 } from './defs.ts';
@@ -51,10 +55,13 @@ function about(job: Job): { issue?: string; agent?: string; runId?: string } {
 
 const BULL: Record<JobState, JobType[]> = {
   waiting: ['waiting', 'prioritized'],
+  paused: ['waiting', 'prioritized', 'delayed'],
   delayed: ['delayed'],
   retrying: ['delayed'],
   active: ['active'],
+  cancelling: ['active'],
   failed: ['failed'],
+  cancelled: ['failed'],
   completed: ['completed'],
 };
 
@@ -105,11 +112,30 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
     },
     linearSchedule: async (board, on) => {
       const id = `linear-${board}`;
+      const resync = `linear-resync-${board}`;
       if (!on) {
         await queue.removeJobScheduler(id);
+        await queue.removeJobScheduler(resync);
         return;
       }
-      await queue.upsertJobScheduler(id, { every: 30_000 }, { name: linearSync.name, data: { board } });
+      await queue.upsertJobScheduler(
+        id,
+        { every: 30_000 },
+        { name: linearSync.name, data: { board }, opts: linearSync.options },
+      );
+      await queue.upsertJobScheduler(
+        resync,
+        { pattern: RESYNC_PATTERN },
+        { name: linearResync.name, data: { board }, opts: linearResync.options },
+      );
+    },
+    linearImport: async (board, person) => {
+      const job = await add(queue, linearImport, { board, person }, { jobId: `import-${board}` });
+      return job?.id ?? `import-${board}`;
+    },
+    linearRepair: async (board) => {
+      const job = await add(queue, linearRepair, { board }, { deduplication: { id: `repair-${board}` } });
+      return job?.id ?? '';
     },
     ofIssue: async (issue) => {
       const out: JobView[] = [];
@@ -133,7 +159,7 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
     retry: async (id) => {
       const job = await queue.getJob(id);
       if (!job || !(await job.isFailed())) return false;
-      await job.retry('failed');
+      await retryFailed(queue, job);
       return true;
     },
     dismiss: async (id) => {
@@ -156,6 +182,13 @@ export interface Workers {
   notify: (d: NotifyData) => Promise<void>;
   linearSync: (board: string) => Promise<void>;
   linearPush: (board: string, issue: string) => Promise<void>;
+  linearImport: (
+    board: string,
+    last: boolean,
+    progress: (done: number, total: number) => Promise<void>,
+  ) => Promise<void>;
+  linearRepair: (board: string, progress: (done: number, total: number) => Promise<void>) => Promise<void>;
+  linearResync: (board: string) => Promise<void>;
 }
 
 // A call the agent refused for a reason no retry changes (it doesn't know the run, the input broke the contract).
@@ -187,6 +220,15 @@ export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers)
       handle(notify, async (data) => w.notify(data)),
       handle(linearSync, async (data) => w.linearSync(data.board)),
       handle(linearPush, async (data) => w.linearPush(data.board, data.issue)),
+      handle(linearImport, async (data, job) =>
+        w.linearImport(data.board, job.attemptsMade + 1 >= (job.opts.attempts ?? 1), (done, total) =>
+          job.updateProgress({ done, total }),
+        ),
+      ),
+      handle(linearRepair, async (data, job) =>
+        w.linearRepair(data.board, (done, total) => job.updateProgress({ done, total })),
+      ),
+      handle(linearResync, async (data) => w.linearResync(data.board)),
     ],
     connection,
     { concurrency: 8 },

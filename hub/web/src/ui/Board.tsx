@@ -8,8 +8,14 @@ import {
   type TransferLists,
 } from '@ui-sdk/core';
 import { createParts } from '@ui-sdk/react/primitive';
-import type { ReactNode } from 'react';
+import { startTransition, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { colors, motion, radius, space } from '../theme/tokens.stylex';
+import { useRevealRow } from './VirtualRows';
+
+// a long column draws its first cards, and more as the page nears its end: a card's height until it is drawn
+const CARD = 110;
+const FIRST = 40;
+const MORE = 60;
 
 // Cards in columns, moved between and within them by dragging a card, or from the keyboard: Space picks the focused
 // card up, Up and Down place it, Left and Right change column, Space drops it and Escape puts it back. UI SDK's
@@ -107,7 +113,145 @@ const styles = stylex.create({
     transitionProperty: 'opacity',
     transitionDuration: { default: '120ms', [motion.still]: '0s' },
   },
+  // room for the cards not drawn yet, so the column is its whole height from the start
+  rest: (height: number) => ({ height, flexShrink: 0 }),
+  // a card out of view is not laid out or painted, once it was laid out at its own height (see useLaidOnce)
+  laidOnce: {
+    contentVisibility: { default: 'visible', ':is([data-laid])': 'auto' },
+    containIntrinsicSize: `auto ${CARD}px`,
+  },
+  // a card out of view is not laid out or painted, from the start; laid out once while the page is idle
+  // (see useLaidWhenIdle)
+  laidWhenIdle: {
+    contentVisibility: { default: 'auto', ':is([data-laying])': 'visible' },
+    containIntrinsicSize: `auto ${CARD}px`,
+  },
 });
+
+/** The look for a card under `useLaidOnce`. */
+export const laidOnce = styles.laidOnce;
+
+/** The look for a card under `useLaidWhenIdle`. */
+export const laidWhenIdle = styles.laidWhenIdle;
+
+/**
+ * Marks the `[data-card]`s under `root` laid out (data-laid) two frames after they come: a card out of view then
+ * skips its layout and paint and keeps the height it was drawn at. Skipped from the start, it stands at a guess until
+ * it is scrolled to and then grows, resizing the page under the scroll, which has the kit draw every first press
+ * over again. Worth it where all of a list comes at once (a phone's column); the desktop's columns, drawn in batches
+ * of every column at once, use useLaidWhenIdle, as laying a batch out stalls a fast scroll.
+ */
+export function useLaidOnce(root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        for (const card of root.current?.querySelectorAll('[data-card]:not([data-laid])') ?? [])
+          card.setAttribute('data-laid', '');
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  });
+}
+
+// cards laid out a frame
+const LAY = 6;
+// a scroll this recent puts it off: the page then grows only while it is still
+const SCROLLED_MS = 300;
+
+// Safari has no requestIdleCallback
+const idleCallbacks = typeof requestIdleCallback === 'function';
+const whenIdle = (run: () => void): number => (idleCallbacks ? requestIdleCallback(run) : window.setTimeout(run, 100));
+const cancelIdle = (id: number) => {
+  if (idleCallbacks) cancelIdleCallback(id);
+  else window.clearTimeout(id);
+};
+
+// One queue for the whole page: the roots with cards to lay out, the cards waiting, and those drawn whole this frame.
+const roots = new Set<RefObject<HTMLElement | null>>();
+let idle = 0;
+let frame = 0;
+let waiting: Element[] = [];
+let laying: Element[] = [];
+let scrolled = -Infinity;
+const onScroll = () => {
+  scrolled = performance.now();
+};
+const scrolling = () => performance.now() - scrolled < SCROLLED_MS;
+
+// Starts laying out once the page is idle and not scrolling.
+function start() {
+  idle = whenIdle(() => {
+    idle = 0;
+    if (scrolling()) start();
+    else frame = requestAnimationFrame(lay);
+  });
+}
+
+// The cards not laid out yet, row by row across the columns: the ones a scroll down reaches first.
+function queue(): Element[] {
+  const columns = new Map<Element | null, Element[]>();
+  const seen = new Set<Element>(); // a root may hold another
+  for (const root of roots) {
+    for (const card of root.current?.querySelectorAll('[data-card]:not([data-laid])') ?? []) {
+      if (seen.has(card)) continue;
+      seen.add(card);
+      const column = columns.get(card.parentElement) ?? [];
+      column.push(card);
+      columns.set(card.parentElement, column);
+    }
+  }
+  const out: Element[] = [];
+  for (let row = 0; ; row++) {
+    const cards = [...columns.values()].flatMap((column) => column[row] ?? []);
+    if (!cards.length) return out;
+    out.push(...cards);
+  }
+}
+
+// Each frame: the cards drawn whole last frame keep their height and are skipped again, and the next few are drawn.
+function lay() {
+  frame = 0;
+  for (const card of laying) {
+    card.removeAttribute('data-laying');
+    card.setAttribute('data-laid', '');
+  }
+  laying = [];
+  if (!waiting.length) waiting = queue();
+  if (!waiting.length) return;
+  if (scrolling()) {
+    start();
+    return;
+  }
+  laying = waiting.splice(0, LAY).filter((card) => card.isConnected);
+  for (const card of laying) card.setAttribute('data-laying', '');
+  frame = requestAnimationFrame(lay);
+}
+
+/**
+ * Lays the `[data-card]`s under `root` out while the page is idle and still, a few a frame, frame after frame so the
+ * page grows as one change: each card is drawn whole for a frame (data-laying), then skipped out of view again at the
+ * height it was drawn at (data-laid). Left at a guess, a card grows once it is scrolled to, resizing the page under the
+ * scroll a row of cards at a time, and on every resize the kit asks each press on the page what is behind it.
+ */
+export function useLaidWhenIdle(root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!roots.size) addEventListener('scroll', onScroll, { capture: true, passive: true });
+    roots.add(root);
+    if (!idle && !frame) start();
+    return () => {
+      roots.delete(root);
+      if (roots.size) return;
+      removeEventListener('scroll', onScroll, { capture: true });
+      cancelIdle(idle);
+      cancelAnimationFrame(frame);
+      idle = frame = 0;
+      for (const card of laying) card.removeAttribute('data-laying');
+      waiting = laying = [];
+    };
+  });
+}
 
 /** The columns, each `column(id, cards)` drawn by the caller around `BoardColumn`; a drop reports the card, its new
  * column and the card it now sits before (null: last). */
@@ -156,13 +300,44 @@ export function BoardColumn({
   cards: string[];
   children: (key: string) => ReactNode;
 }) {
+  const [shown, setShown] = useState(FIRST);
+  const column = useRef<HTMLDivElement>(null);
+  useLaidWhenIdle(column);
+  const rest = useRef<HTMLDivElement>(null);
+  const more = cards.length - shown;
+  // the room left for the undrawn cards, nearing the view, draws the next of them, a slice at a time between frames
+  useEffect(() => {
+    const el = rest.current;
+    if (!el || more <= 0) return;
+    const near = new IntersectionObserver(
+      (seen) => {
+        if (!seen.some((s) => s.isIntersecting)) return;
+        startTransition(() => {
+          setShown((n) => n + MORE);
+        });
+      },
+      { rootMargin: '1500px 0px' },
+    );
+    near.observe(el);
+    return () => {
+      near.disconnect();
+    };
+  }, [shown, more]);
+  // j, k or a link naming an undrawn card draws it and the ones before it
+  useRevealRow((key) => {
+    const at = cards.indexOf(key);
+    if (at < shown) return false;
+    setShown(at + MORE);
+    return true;
+  });
   return (
-    <parts.Column value={id} aria-label={label} {...stylex.props(styles.column)}>
-      {cards.map((key) => (
-        <parts.Card key={key} value={key} data-card={key} {...stylex.props(styles.card)}>
+    <parts.Column ref={column} value={id} aria-label={label} {...stylex.props(styles.column)}>
+      {(more > 0 ? cards.slice(0, shown) : cards).map((key) => (
+        <parts.Card key={key} value={key} data-card={key} data-flip={key} {...stylex.props(styles.card, styles.laidWhenIdle)}>
           {children(key)}
         </parts.Card>
       ))}
+      {more > 0 && <div ref={rest} aria-hidden {...stylex.props(styles.rest(more * CARD))} />}
     </parts.Column>
   );
 }

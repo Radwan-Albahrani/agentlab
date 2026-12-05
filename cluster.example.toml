@@ -16,8 +16,8 @@ data = "/srv/agentlab"
 deploy = "compose"                 # plain Docker Compose; "coolify" if you'd like Coolify's UI for the stacks
 isolation = "sysbox"               # "sysbox" (multi-person servers) or "unconfined" (WSL, one person)
 publish_address = "127.0.0.1"      # where [agents.publish] / [hub] publish ports listen (one-person setups only)
-wsl_autostart = true               # on WSL: a Windows task starts the distro at boot and again whenever it
-                                   # stops (a crash, Windows killing WSL when RAM runs out)
+wsl_autostart = true               # on WSL: Windows tasks start the distro at boot, again whenever it stops (a
+                                   # crash, Windows killing WSL when RAM runs out), and restart it when it freezes ([wsl])
 
 [auth]
 mode = "cloudflare-access"         # "cloudflare-access", "tailscale", "tinyauth" or "none" (local testing only)
@@ -60,7 +60,7 @@ person_size = "80G"                # per-person: each owner's disk (all their ag
 
 [limits]
 total_memory = "96g"               # all agents together (agentlab.slice); "auto" = RAM minus host_reserve
-# host_reserve = "15%"             # with total_memory "auto": RAM kept for the host (a size or a share)
+# host_reserve = "auto"            # with total_memory "auto": RAM kept for the host (a size, a share; "auto": 15%, 8g+)
 throttle_io_psi_max = 25           # heavy jobs wait while disk pressure is above this (%)
 
 [[agents]]
@@ -109,6 +109,9 @@ enabled = true                     # nightly backups of chats and companion data
 keep_days = 14
 time = "03:30"
 
+[alerts]
+watchdog_log = ""                  # the freeze watchdog's events (JSON lines) whose restarts admins get pushed; on WSL agentlab's own by default
+
 [updates]
 agentlab = "off"                   # "daily": `agentctl update` every night (git pull, images, apply)
 time = "04:30"
@@ -116,6 +119,9 @@ branch = "main"
 agent_tools_hours = 6              # each agent refreshes T3, Claude Code, Codex... this often (0 = never)
 wait_hours = 4                     # a busy agent (a T3 turn running) is waited for this long, checked every 5 min
 on_busy = "defer"                  # still busy then: "defer" (next run) or "resume" (restart it, tell its chats to continue)
+deps_git_home = ""                 # a home whose git config signs commits and whose gh is signed in (repo, workflow):
+                                   # the daily dependency job pushes each upgrade there as a deps/* branch and takes it
+                                   # only when CI passes; "" = it can't push, so it takes no upgrades
 
 [cloudflare]                       # only the API token is needed (agentctl secret set cloudflare-api); its five
                                    # permissions are listed in skills/agentlab/references/access.md
@@ -143,12 +149,23 @@ project = "agentlab"
 self_service = true
 max_per_agent = 0                  # 0 = no cap
 
+# Optional, on WSL with wsl_autostart: what agentlab's Windows tasks do (scripts in C:\ProgramData\agentlab).
+# `agentctl wsl setup --dry-run` shows the scripts, the tasks and what they replace.
+# [wsl]
+# watchdog = true                   # every 2 min: 3 unanswered probes in a row -> wsl --shutdown, the boot task restarts it
+# vhds = ['E:\WSL\data.vhd']        # disks attached (--bare) before the distro starts
+# mounts = ["/srv/data"]            # mount points (in /etc/fstab) mounted and checked once the distro is up
+# retire_tasks = ['\Homelab\Boot']  # your own Windows tasks these replace: removed once agentlab's boot task runs
+# retire_files = ['D:\scripts\x.sh'] # your own scripts kept as <name>.retired (a retired task's -File script goes too)
+
 # Optional: the host agent, T3 Code with Claude Code and Codex running as ROOT on this host (outside the containers)
 # for the admins: it comes back after reboots on its own, and the hub lists it (admins only) with its own Sign-ins
 # page and pairing. Reached on its own port, so it needs auth.mode "tailscale" or "none". Turning it off removes its
 # unit; its files stay in <data>/hostagent.
 # Its projects and context must be outside every folder a container can write (it runs as root): agentctl leaves
 # such a path out and doctor flags it. `agentctl host-agent setup --dry-run` shows what it would change.
+# It runs inside the agents' memory pool (agentlab.slice), and so do the containers it starts with docker run/create
+# (its docker adds --cgroup-parent); image builds run in Docker's BuildKit, outside the pool.
 # [host_agent]
 # enabled = true
 # port = 7181                       # T3's port on the host (not one of the published ports)
@@ -157,6 +174,7 @@ max_per_agent = 0                  # 0 = no cap
 # runtime_mode = "auto"             # auto (default), auto-accept-edits or approval-required; never full-access
 # thread_mode = "local"             # new chats run in the project folder (default), or "worktree" for a worktree of it
 # context = "/opt/homelab/hostagent/CONTEXT.md"   # read by its Claude Code and Codex at every session start (optional)
+# cpu_weight = 50                   # its share of CPU in the pool against the agents' 100 (1 to 10000)
 #
 # T3 projects it starts with; a git repository root doesn't own gets a safe.directory entry. One removed in T3 stays
 # removed, and T3 defaults changed in T3 stay as changed.

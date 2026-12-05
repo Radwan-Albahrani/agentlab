@@ -8,7 +8,7 @@ import { SideNav } from '../ui/chrome';
 import { Icon } from '../ui/Icon';
 import { Blink } from '../ui/motion';
 import { AgentDot, Badge, Count, Dot } from '../ui/status';
-import { isActive, type Menu, type MenuItem } from './menu';
+import { agentsTitle, HOST_GROUP, isActive, type Menu, type MenuItem } from './menu';
 
 const styles = stylex.create({
   logo: {
@@ -94,8 +94,8 @@ export function Sidebar({ menu, onLogo }: { menu: Menu; onLogo: (e: MouseEvent) 
       }
       groups={[
         { items: links(menu.main) },
-        ...(menu.host.length ? [{ title: 'This machine', items: links(menu.host) }] : []),
-        { title: 'Agents', items: links(menu.agents) },
+        ...(menu.host.length ? [{ title: HOST_GROUP, items: links(menu.host) }] : []),
+        { title: agentsTitle(menu), items: links(menu.agents) },
         { title: 'System', items: links(menu.system) },
       ]}
     />

@@ -101,7 +101,8 @@ describe('screens and routes', () => {
     };
     expect(nav.agents.map((a) => a.name)).toEqual(['sara', 'lab']);
     expect(nav.agents[0]?.companions.map((c) => c.name)).toEqual(['helper']);
-    expect(nav.system.map((s) => s.key)).toEqual(['storage', 'notifications', 'activity']); // her own phone
+    // her own jobs and phone
+    expect(nav.system.map((s) => s.key)).toEqual(['jobs', 'storage', 'notifications', 'activity']);
     expect(nav.colors).toEqual({ sara: 'green' });
     const agents = (await get(t, '/api/agents', SARA)).json as { agents: { name: string }[] };
     expect(agents.agents.map((a) => a.name)).toEqual(['sara', 'lab']);
@@ -188,6 +189,8 @@ describe('screens and routes', () => {
       ['POST', '/api/agents/sara/onboarding/finish'],
       ['POST', '/api/agents/sara/nudges/now'],
       ['POST', '/api/agents/sara/nudges/all'],
+      ['POST', '/api/agents/sara/nudges/cancel'],
+      ['POST', '/api/agents/sara/nudges/restore'],
       ['POST', '/api/agents/sara/jobs/retry'],
       ['GET', `/api/companions/${OTHER}/cases`],
       ['GET', `/api/companions/${OTHER}/tasks/t1`],

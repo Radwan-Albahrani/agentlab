@@ -14,7 +14,7 @@ import { Pill } from '../ui/status';
 import { buildMenu } from './menu';
 import { usePageActions, usePageTitle } from './pageTitle';
 import { SiteSearch } from './Palette';
-import { parentOf, SECTION_ROOT, sectionOf, sections, type SectionKey } from './sections';
+import { parentOf, SECTION_ROOT, sectionOf, sections, SYSTEM, type SectionKey } from './sections';
 import { Sidebar } from './Sidebar';
 import { usePresentingSwitch } from './usePresentingSwitch';
 
@@ -48,10 +48,12 @@ function useConnection() {
   const nav = useNav();
   const agents = useNowBoard().data?.agents ?? [];
   const now = useNow(10_000);
-  const lost = nav.isError || (nav.dataUpdatedAt > 0 && now * 1000 - nav.dataUpdatedAt > 60_000);
+  const lost = nav.isError || (nav.dataUpdatedAt > 0 && now * 1000 - nav.dataUpdatedAt > 90_000);
   const running = agents.reduce((n, a) => n + a.running + a.background, 0);
   const needs = nav.data?.attention ?? 0;
-  const line = lost ? 'Reconnecting…' : `Live · ${running} working · ${needs} need${needs === 1 ? 's' : ''} you`;
+  // chats, not Docket issues: a board says itself how many of its issues an agent is running
+  const chats = `${running} chat${running === 1 ? '' : 's'} running`;
+  const line = lost ? 'Reconnecting…' : `Live · ${chats} · ${needs} need${needs === 1 ? 's' : ''} you`;
   return { lost, line };
 }
 
@@ -72,14 +74,24 @@ export function Shell({ children }: { children: ReactNode }) {
   const menu = nav ? buildMenu(nav) : { main: [], host: [], agents: [], system: [] };
 
   // the page's own h1 is the large title the phone's bar collapses as you scroll
+  // a page that loads first draws its h1 later: the page is watched for it
   const large = useRef<HTMLElement | null>(null);
+  const page = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    const h1 = document.querySelector<HTMLElement>('main h1');
-    if (h1 === large.current) return;
-    large.current = h1;
-    // the bar looks at the large title as the page scrolls or resizes: a new page's title has come
-    dispatchEvent(new Event('resize'));
-  });
+    const find = () => {
+      const h1 = page.current?.querySelector<HTMLElement>('h1') ?? null;
+      if (h1 === large.current) return;
+      large.current = h1;
+      // the bar looks at the large title as the page scrolls or resizes: a new page's title has come
+      dispatchEvent(new Event('resize'));
+    };
+    find();
+    const watch = new MutationObserver(find);
+    if (page.current) watch.observe(page.current, { childList: true, subtree: true });
+    return () => {
+      watch.disconnect();
+    };
+  }, []);
 
   const section = sectionOf(pathname);
   const parent = parentOf(pathname);
@@ -99,6 +111,19 @@ export function Shell({ children }: { children: ReactNode }) {
     <MoreCircle
       size={wide ? 'md' : undefined}
       page={pageActions}
+      places={
+        wide
+          ? []
+          : [
+              {
+                label: SYSTEM.label,
+                icon: SYSTEM.icon,
+                onSelect: () => {
+                  void navigate(SYSTEM.to);
+                },
+              },
+            ]
+      }
       look={[
         { label: 'Dark', checked: scheme === 'dark', onChange: toggleScheme },
         { label: 'Solid surfaces', checked: solid, onChange: setSolid },
@@ -109,7 +134,7 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <>
       {wide && <Sidebar menu={menu} onLogo={onLogo} />}
-      <main {...backdropMark} {...stylex.props(styles.main, wide && styles.mainWide)}>
+      <main ref={page} {...backdropMark} {...stylex.props(styles.main, wide && styles.mainWide)}>
         <Appear key={pathname}>
           {/* a page starts before the menu, in its agents' fallback colours; drawn again if the menu's differ */}
           <div key={hues} {...stylex.props(styles.inner)}>

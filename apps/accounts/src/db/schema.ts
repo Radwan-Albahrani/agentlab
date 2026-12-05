@@ -1,5 +1,7 @@
 // runs.db: what the Accounts app keeps between restarts besides its queue's jobs. Small; the agent user's alone.
 import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { HANDOVER_STATES } from '../docket/handover-machine.ts';
+import { MENTION_STATES, type MentionContext } from '../docket/mention-machine.ts';
 
 // Which companion a T3 chat speaks for (its id in companions.json): its Docket tools and role. A chat with no row is
 // one of the agent's own.
@@ -33,7 +35,8 @@ export const mentions = sqliteTable('mentions', {
   root: text('root').notNull(), // the thread's first comment
   companion: text('companion').notNull(), // the handle asked; '' for the agent itself
   thread: text('thread').notNull().default(''),
-  state: text('state', { enum: ['dispatched', 'started', 'answered', 'failed'] }).notNull(),
+  state: text('state', { enum: MENTION_STATES }).notNull(), // its machine's (mention-machine.ts)
+  context: text('context', { mode: 'json' }).$type<MentionContext>(), // ...and its context; null on a row from before
   at: real('at').notNull(),
 });
 
@@ -44,11 +47,12 @@ export const handovers = sqliteTable('handovers', {
   kind: text('kind', { enum: ['review'] }).notNull(), // review only: merges are the owner's, never a GitHub App's
   repo: text('repo').notNull(),
   number: integer('number').notNull(),
-  state: text('state', { enum: ['open', 'done', 'refused'] }).notNull(),
+  state: text('state', { enum: HANDOVER_STATES }).notNull(), // its machine's (handover-machine.ts)
   verdict: text('verdict').notNull().default(''),
   summary: text('summary').notNull().default(''),
   url: text('url').notNull().default(''),
   problem: text('problem').notNull().default(''),
   created: real('created').notNull(),
+  taken: real('taken'),
   answered: real('answered'),
 });

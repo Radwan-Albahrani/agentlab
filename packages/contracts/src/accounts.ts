@@ -124,8 +124,9 @@ export const Summary = z.object({
 export type Summary = z.infer<typeof Summary>;
 
 // A chat a usage limit stopped and its "continue", read from its resume job: scheduled (delayed), sent, dropped (the
-// chat went on some other way first), failed (T3 refused; tried again), gave_up (out of tries).
-export const NUDGE_STATES = ['scheduled', 'sent', 'failed', 'dropped', 'gave_up'] as const;
+// chat went on some other way first, or was settled: note says how), failed (T3 refused; tried again), gave_up (out of
+// tries), cancelled (the owner said not to continue it; its run is never nudged again).
+export const NUDGE_STATES = ['scheduled', 'sent', 'failed', 'dropped', 'gave_up', 'cancelled'] as const;
 export const Nudge = z.object({
   run: z.string(),
   thread: z.string(),
@@ -251,7 +252,8 @@ export const accounts = {
     input: z.object({ run: z.string().min(1) }),
     output: Done,
   }),
-  // every scheduled or failed nudge sent at once: how many chats continued, and why each other one did not
+  // every scheduled or failed nudge sent at once: how many chats continued, why each other one did not, and those
+  // left alone because their chat is settled
   nudgeAll: call({
     method: 'POST',
     path: '/api/nudges/all',
@@ -259,7 +261,22 @@ export const accounts = {
     output: z.object({
       continued: z.number().int(),
       refused: z.array(z.object({ run: z.string(), title: z.string(), why: z.string() })),
+      settled: z.array(z.object({ run: z.string(), title: z.string(), why: z.string() })).default([]),
     }),
+  }),
+  // a scheduled or failed nudge cancelled: its job removed, its run never nudged again; 409 when nothing waits there
+  nudgeCancel: call({
+    method: 'POST',
+    path: '/api/nudges/cancel',
+    input: z.object({ run: z.string().min(1) }),
+    output: Done,
+  }),
+  // a cancelled nudge scheduled again (the hub's Undo); 409 when it isn't cancelled
+  nudgeRestore: call({
+    method: 'POST',
+    path: '/api/nudges/restore',
+    input: z.object({ run: z.string().min(1) }),
+    output: Done,
   }),
   envValue: call({
     method: 'GET',

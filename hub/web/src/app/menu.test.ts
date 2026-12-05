@@ -1,5 +1,5 @@
 import type { Nav } from '../api/types';
-import { buildMenu, HOST_AGENT } from './menu';
+import { agentsTitle, buildMenu, HOST_AGENT } from './menu';
 import { sections } from './sections';
 
 const agent = (name: string, extra: Partial<Nav['agents'][number]> = {}): Nav['agents'][number] => ({
@@ -23,4 +23,9 @@ test('the host agent is its own group above the people’s agents, named for wha
 
 test('without a host agent (or for someone who is not an admin) there is no host group', () => {
   expect(buildMenu(nav([agent('sara')])).host).toEqual([]);
+});
+
+test('with a host agent the people’s agents are headed as the container tier; without one, just Agents', () => {
+  expect(agentsTitle(buildMenu(nav([agent('admin'), agent('host', { host: true })])))).toBe('Container agents');
+  expect(agentsTitle(buildMenu(nav([agent('sara')])))).toBe('Agents');
 });

@@ -6,6 +6,7 @@ import { createECDH } from 'node:crypto';
 import { b64 } from '../src/notify/webpush.ts';
 import { overview } from '../src/screens/home.ts';
 import { buildInternal } from '../src/server.ts';
+import { NEEDS_FRESH } from '../src/upstream/docket.ts';
 import { get, proved, testHub, useMode, viewAs, type TestHub } from './harness.ts';
 
 type Json = Record<string, unknown>;
@@ -94,6 +95,7 @@ describe("Home's Docket rows", () => {
     expect(await rows('admin@example.com')).toEqual([]);
     const sara = proved('sara@example.com');
     const attention = ((await get(t, '/api/nav', sara)).json as { attention: number }).attention;
+    await Bun.sleep(NEEDS_FRESH); // the hub's last look at Docket has gone stale
     t.up.docketNeeds['sara@example.com'] = { waiting: 0, unread: 2, unreadAt: 1, failed: 0 };
     expect(((await get(t, '/api/nav', sara)).json as { attention: number }).attention).toBe(attention - 3);
   });

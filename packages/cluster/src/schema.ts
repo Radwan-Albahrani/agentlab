@@ -85,6 +85,8 @@ export const ClusterJson = z.object({
   }),
   android: z.object({ enabled: z.boolean(), system_image: z.string() }),
   backups: z.object({ enabled: z.boolean(), keep_days: z.number().int(), time: z.string() }),
+  // the out-of-band watchdog's log (a Windows host's freeze watchdog), whose firings the watcher reports; '' none
+  alerts: z.object({ watchdog_log: z.string() }).default({ watchdog_log: '' }),
   companions: z.array(Companion),
   companion_policy: z.object({ self_service: z.boolean(), max_per_agent: z.number().int() }),
   updates: z.object({
@@ -94,6 +96,7 @@ export const ClusterJson = z.object({
     agent_tools_hours: z.number(),
     wait_hours: z.number(),
     on_busy: z.enum(['defer', 'resume']),
+    deps_git_home: z.string().default(''), // the home whose git and gh push and sign the dependency job's CI branches
   }),
 });
 export type ClusterJson = z.infer<typeof ClusterJson>;

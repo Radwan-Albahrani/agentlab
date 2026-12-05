@@ -10,12 +10,20 @@ import {
   MenuTrigger,
 } from 'liquid-glass-ui-sdk';
 import type { ReactNode } from 'react';
+import { colors, text } from '../theme/tokens.stylex';
 import { Hint, look } from './Button';
 import { Icon } from './Icon';
 
 const styles = stylex.create({
   area: { display: 'block', minWidth: 0 },
+  // a long pick gives way to an ellipsis in a narrow row, never pushing the row's other controls out
+  pickLabel: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  // narrow enough that the menu never squeezes its check mark to make room
+  option: { display: 'grid', gap: 1, minWidth: 0, maxWidth: 'min(240px, calc(100vw - 150px))', paddingBlock: 6 },
+  optionHint: { fontSize: text.xs, color: colors.muted, overflowWrap: 'anywhere' },
 });
+
+const SHRINKS = { minWidth: 0, maxWidth: '100%' };
 
 // inline, as the kit's trigger reset and the button's own radius would otherwise decide it by stylesheet order
 const roundLook = (label: string) => {
@@ -41,27 +49,34 @@ export function PickMenu<V extends string>({
   onChange,
 }: {
   label: string;
-  icon: string;
+  icon?: string; // none: the words alone, where a row is short of room
   value: V;
-  options: { value: V; label: string }[];
+  options: { value: V; label: string; hint?: string }[]; // hint: a second, smaller line
   onChange: (v: V) => void;
 }) {
   const current = options.find((o) => o.value === value);
   return (
     <Menu>
       <Hint
-        tip={current ? `${label}: ${current.label}` : label}
+        tip={current && current.label !== label ? `${label}: ${current.label}` : label}
         names={false}
-        render={<MenuTrigger variant="tinted" size="sm" />}
+        render={<MenuTrigger variant="tinted" size="sm" style={SHRINKS} />}
       >
-        <Icon name={icon} size={16} />
-        <span>{label}</span>
+        {icon && <Icon name={icon} size={16} />}
+        <span {...stylex.props(styles.pickLabel)}>{label}</span>
       </Hint>
       <MenuContent align="end">
         <MenuRadioGroup value={value} onValueChange={onChange}>
           {options.map((o) => (
             <MenuRadioItem key={o.value} value={o.value} closeOnSelect>
-              {o.label}
+              {o.hint ? (
+                <span {...stylex.props(styles.option)}>
+                  <span>{o.label}</span>
+                  <span {...stylex.props(styles.optionHint)}>{o.hint}</span>
+                </span>
+              ) : (
+                o.label
+              )}
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>

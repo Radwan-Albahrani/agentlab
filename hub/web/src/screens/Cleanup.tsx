@@ -6,7 +6,7 @@ import { Screen } from '../app/Screen';
 import { ago, clock, duration, gb, plural } from '../lib/format';
 import { useNow } from '../lib/useNow';
 import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
-import { Button } from '../ui/Button';
+import { Button, LinkButton } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Disclosure } from '../ui/controls';
 import { Tiles } from '../ui/layout';
@@ -46,6 +46,7 @@ const styles = stylex.create({
   unit: { fontFamily: font.mono, fontSize: text.lg, color: colors.faint, marginInlineStart: space.xs, letterSpacing: 0 },
   line: { fontSize: text.md, color: colors.muted, overflowWrap: 'anywhere' },
   live: { display: 'flex', alignItems: 'center', gap: space.sm, fontSize: text.md, fontWeight: 500, color: colors.info },
+  liveText: { minWidth: 0 }, // a long step wraps as one text beside the dot
   buttons: {
     display: 'flex',
     gap: space.sm,
@@ -100,6 +101,7 @@ function Page({ d }: { d: Data }) {
       <PageHead
         title="Cleanup"
         sub="What agentlab made and no longer uses: finished test containers, orphaned processes, idle worktrees and caches. Never anything it didn't make."
+        right={<LinkButton label="Its jobs" icon="list" variant="quiet" small to="/jobs?where=host&kind=janitor" />}
       />
       {!d.reported && (
         <Callout tone="warn" icon="alert" title="The host isn't answering">
@@ -133,13 +135,9 @@ function Status({ d }: { d: Data }) {
   const last = d.runs[0];
   const running = d.running;
   const busy = running !== null;
-  const words = !running
-    ? null
-    : running.state === 'queued'
-      ? 'Waiting its turn…'
-      : running.preview
-        ? 'Looking for what it would clean…'
-        : 'Cleaning up…';
+  // the step its job last named ("Checking netzero's processes…") once it has one
+  const started = running?.preview ? 'Looking for what it would clean…' : 'Cleaning up…';
+  const words = !running ? null : running.state === 'queued' ? 'Waiting its turn…' : running.step || started;
   return (
     <section {...stylex.props(styles.hero, busy && styles.heroLive)} aria-label="Cleanup status">
       <div {...stylex.props(styles.facts)}>
@@ -156,8 +154,10 @@ function Status({ d }: { d: Data }) {
         {words ? (
           <output {...stylex.props(styles.live)}>
             <PulseDot tone="info" />
-            {words}
-            {running && ` · ${duration(now - running.since / 1000)}`}
+            <span {...stylex.props(styles.liveText)}>
+              {words}
+              {running && ` · ${duration(now - running.since / 1000)}`}
+            </span>
           </output>
         ) : (
           d.next && (

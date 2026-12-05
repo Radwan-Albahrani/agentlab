@@ -53,12 +53,25 @@ describe('Config', () => {
       });
       expect(cfg.limits.total_memory).toBe('28672m');
       expect(Object.fromEntries(cfg.agents.map((a) => [a.id, a.memory]))).toEqual({ sara: '8g', omar: '28672m' });
-      expect(resolve(BASE, { limits__total_memory: 'auto' }).limits.total_memory).toBe('27852m'); // 15 %
-      expect(problems(BASE, { limits__total_memory: 'auto', limits__host_reserve: '40g' })).toContain('under 1 GiB');
+      // the default keeps 15% of RAM, at least 8 GiB: 8 GiB of 32
+      expect(resolve(BASE, { limits__total_memory: 'auto' }).limits.total_memory).toBe('24576m');
+      expect(resolve(BASE, { limits__total_memory: 'auto' }).limits.host_reserve).toBe('auto');
+      expect(resolve(BASE, { limits__total_memory: 'auto', limits__host_reserve: 'Auto' }).limits.total_memory).toBe(
+        '24576m',
+      );
+      expect(resolve(BASE, { limits__total_memory: 'auto', limits__host_reserve: '15%' }).limits.total_memory).toBe(
+        '27852m',
+      );
+      ram.mockReturnValue(128 * 2 ** 30); // past 8 GiB 15% keeps more: 19.2 GiB of 128
+      expect(resolve(BASE, { limits__total_memory: 'auto' }).limits.total_memory).toBe('111411m');
+      expect(problems(BASE, { limits__total_memory: 'auto', limits__host_reserve: '200g' })).toContain('under 1 GiB');
     } finally {
       ram.mockRestore();
     }
+    expect(config.reserved('auto', 32 * 2 ** 30)).toBe(8 * 2 ** 30);
+    expect(config.reserved('auto', 64 * 2 ** 30)).toBe(Math.floor((64 * 2 ** 30 * 15) / 100));
     expect(problems(BASE, { limits__host_reserve: '120%' })).toContain('0% to 99%');
+    expect(problems(BASE, { limits__host_reserve: 'lots' })).toContain('[limits] host_reserve');
   });
 
   test('machine names and IPs only where people reach it inside their network', () => {

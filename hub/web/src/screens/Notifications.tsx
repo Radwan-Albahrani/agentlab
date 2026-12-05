@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ReactNode } from 'react';
 import { useNotifications } from '../api/queries';
-import type { Notifications as Data } from '../api/types';
+import type { AlertKind, Notifications as Data } from '../api/types';
 import { Screen } from '../app/Screen';
 import { plural } from '../lib/format';
 import { colors, font, media, radius, space, text } from '../theme/tokens.stylex';
@@ -297,8 +297,39 @@ function NotificationsView({ d }: { d: Data }) {
           </Settings>
         </Card>
       </Section>
+      {d.alerts && <HomelabAlerts alerts={d.alerts} />}
       <FeedSection title="Recent pushes" events={d.recent} />
     </>
+  );
+}
+
+const ALERTS: readonly [AlertKind, string, string][] = [
+  ['memory', 'Memory pressure', 'When the host has been short of memory for two minutes, before anything is stopped.'],
+  ['autoheal', 'Auto-restarts', 'When a container stayed unhealthy and was restarted, and when it is healthy again.'],
+  ['services', 'Services down', 'When a service keeps crashing or has been down for five minutes.'],
+  ['watchdog', 'Host restarted', 'When the host froze and its watchdog restarted it.'],
+];
+
+/** An admin's pushes about the host itself, each kind on or off; a note follows when it clears. */
+function HomelabAlerts({ alerts }: { alerts: Record<AlertKind, boolean> }) {
+  const act = useAct();
+  return (
+    <Section title="Homelab alerts" icon="alert">
+      <Card>
+        <Settings>
+          {ALERTS.map(([kind, label, help]) => (
+            <Setting key={kind} label={label} help={help}>
+              <div {...stylex.props(styles.inline)}>
+                <Switch on={alerts[kind]} label={label} onToggle={() => act('/api/notify/alert', { kind })} />
+                <Text tone={alerts[kind] ? 'ok' : 'muted'} weight="semibold">
+                  {alerts[kind] ? 'On' : 'Off'}
+                </Text>
+              </div>
+            </Setting>
+          ))}
+        </Settings>
+      </Card>
+    </Section>
   );
 }
 

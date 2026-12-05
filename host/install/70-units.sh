@@ -17,12 +17,19 @@ for u in "${units[@]}"; do
     -e "s|@MEMORY_MAX@|${AGENTLAB_MEMORY_MAX}|g" -e "s|@TUNNEL_PROTOCOL@|${AGENTLAB_TUNNEL_PROTOCOL:-http2}|g" \
     "${src}/${u}")
   if [ "${new}" != "$(cat "/etc/systemd/system/${u}" 2>/dev/null)" ]; then
+    # AGENTLAB_DRY: only say what differs (apply --dry-run)
+    if [ -n "${AGENTLAB_DRY:-}" ]; then
+      echo "would write /etc/systemd/system/${u} and restart the agentlab services"
+      diff -u "/etc/systemd/system/${u}" <(printf '%s\n' "${new}") | sed -n '3,$s/^/    /p' || true
+      continue
+    fi
     printf '%s\n' "${new}" > "/etc/systemd/system/${u}"
     changed "${u}"
     any=1
     if [ "${u}" = cloudflared.service ]; then tunnel=1; fi
   fi
 done
+[ -n "${AGENTLAB_DRY:-}" ] && exit 0
 # The Python version's timers and their units. A unit still running (the update that is installing this) keeps
 # running to its end: only its timer is stopped, and its file goes.
 for u in agentlab-janitor agentlab-backup agentlab-update; do

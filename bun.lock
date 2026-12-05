@@ -129,6 +129,7 @@
         "@agentlab/requests": "workspace:*",
         "bullmq": "6.7.10",
         "fastify": "5.12.8",
+        "xstate": "5.33.4",
         "zod": "4.6.7",
       },
     },

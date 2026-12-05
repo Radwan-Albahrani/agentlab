@@ -1,12 +1,11 @@
 import * as stylex from '@stylexjs/stylex';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { DocketActor, DocketBoard, DocketBoardSummary, DocketCard, DocketPriority, DocketStatus } from '../../api/types';
 import {
   actorKey,
   addDays,
   assigneeName,
   dueState,
-  isClosedType,
   nextWeek,
   orderStatuses,
   PRIORITIES,
@@ -20,7 +19,7 @@ import { colors, space, text } from '../../theme/tokens.stylex';
 import { Icon } from '../../ui/Icon';
 import { TextInput } from '../../ui/inputs';
 import { LabelDot, PriorityIcon, StatusIcon } from '../../ui/marks';
-import { PickList, type PickOption } from '../../ui/PickList';
+import { digitHint, PickList, type PickOption } from '../../ui/PickList';
 import { Avatar, Badge } from '../../ui/status';
 
 // Docket's property pickers, each controlled (`value` and `onChange`). `look` is the trigger: a chip (a row of
@@ -51,6 +50,8 @@ const openProps = ({ look = 'chip', open, onOpenChange, readOnly }: Opening) => 
   onOpenChange,
   readOnly,
 });
+// an unset property: its name on a chip, what a tap does in the issue's rail ("Set priority")
+const unset = (look: PickLook | undefined, chip: string, row: string) => (look === 'row' ? row : chip);
 
 /** A status's icon in its colour and shape. */
 export function StatusMark({
@@ -83,8 +84,14 @@ export function StatusPicker({
   d,
   value,
   onChange,
+  mark,
   ...o
-}: Opening & { d: Pick<DocketBoard, 'statuses'>; value: string; onChange: (status: string) => unknown }) {
+}: Opening & {
+  d: Pick<DocketBoard, 'statuses'>;
+  value: string;
+  onChange: (status: string) => unknown;
+  mark?: ReactNode; // a bare face's own mark (the agent's ring while it works)
+}) {
   const statuses = useMemo(() => orderStatuses(d.statuses), [d.statuses]);
   const current = statuses.find((s) => s.id === value);
   return (
@@ -95,7 +102,7 @@ export function StatusPicker({
       face={
         o.look === 'none' ? undefined : (
           <>
-            <StatusMark status={current} decorative />
+            {mark ?? <StatusMark status={current} decorative />}
             {o.look !== 'bare' && <span {...stylex.props(styles.name)}>{current?.name ?? 'Status'}</span>}
           </>
         )
@@ -104,11 +111,12 @@ export function StatusPicker({
         value: s.id,
         label: s.name,
         icon: <StatusMark status={s} decorative />,
-        hint: String(i + 1),
+        hint: digitHint(i),
       }))}
       selected={[value]}
       onPick={onChange}
       placeholder="Change status…"
+      keyHint="S"
     />
   );
 }
@@ -137,8 +145,8 @@ export function PriorityPicker({
           <>
             <PriorityIcon priority={value} label={PRIORITY_LABEL[value]} decorative />
             {o.look !== 'bare' && (
-              <span {...stylex.props(styles.name, value === 0 && o.look === 'chip' && styles.faint)}>
-                {value === 0 && o.look === 'chip' ? 'Priority' : PRIORITY_LABEL[value]}
+              <span {...stylex.props(styles.name, value === 0 && styles.faint)}>
+                {value === 0 ? unset(o.look, 'Priority', 'Set priority') : PRIORITY_LABEL[value]}
               </span>
             )}
           </>
@@ -147,10 +155,13 @@ export function PriorityPicker({
       options={priorityOptions()}
       selected={mixed ? [] : [String(value)]}
       onPick={(v) => onChange(Number(v) as DocketPriority)}
-      placeholder="Set priority…"
+      placeholder="Change priority…"
+      keyHint="P"
     />
   );
 }
+
+const HAND_TO = '\u0000hand';
 
 /** Whom an issue can be for, grouped as Linear's: the viewer and their agents first (and each agent's companions'
  * roles), then each other member with theirs. */
@@ -158,11 +169,15 @@ export function AssigneePicker({
   d,
   value,
   onChange,
+  handTo,
+  outside,
   ...o
 }: Opening & {
   d: Pick<DocketBoard, 'assignable' | 'me' | 'members'>;
   value: DocketActor | null;
   onChange: (assignee: DocketActor | null) => unknown;
+  handTo?: { label: string; onPick: () => unknown }; // "Hand to Scout": to the viewer's agent and on into Ready
+  outside?: string; // the name of an assignee from Linear who is not on Docket
 }) {
   const owners = new Map(d.members.map((m) => [m.email, m.name]));
   const groupOf = (owner: string) => (owner === d.me.email ? 'You and your agents' : (owners.get(owner) ?? owner));
@@ -170,6 +185,7 @@ export function AssigneePicker({
   const labelOf = (a: DocketBoard['assignable'][number]) =>
     a.assignee.kind === 'person' && a.assignee.email === d.me.email ? `Me (${a.name})` : a.name;
   const options: PickOption[] = [
+    ...(handTo ? [{ value: HAND_TO, label: handTo.label, icon: <Icon name="bot" size={15} /> }] : []),
     { value: '', label: 'No assignee', icon: <Icon name="user" size={15} /> },
     ...mineFirst.map((a) => ({
       value: actorKey(a.assignee),
@@ -181,7 +197,9 @@ export function AssigneePicker({
     })),
   ];
   const current = value ? d.assignable.find((a) => actorKey(a.assignee) === actorKey(value)) : undefined;
-  const who = value ? assigneeName(value, current?.name ?? '', d.me) : '';
+  // a kind Docket's people and agents don't have: someone in Linear only
+  const known = value?.kind === 'person' || value?.kind === 'agent';
+  const who = value && known ? assigneeName(value, current?.name ?? '', d.me) : outside || '';
   return (
     <PickList
       {...openProps(o)}
@@ -190,15 +208,28 @@ export function AssigneePicker({
       face={
         o.look === 'none' ? undefined : (
           <>
-            {value ? actorFace(value, current?.name ?? who) : <Icon name="user" size={15} />}
-            {o.look !== 'bare' && <span {...stylex.props(styles.name, !who && styles.faint)}>{who || 'Assignee'}</span>}
+            {value && known ? (
+              actorFace(value, current?.name ?? who)
+            ) : who ? (
+              <Avatar name={who} size={18} />
+            ) : (
+              <Icon name="user" size={15} />
+            )}
+            {o.look !== 'bare' && (
+              <span {...stylex.props(styles.name, !who && styles.faint)}>{who || unset(o.look, 'Assignee', 'Assign')}</span>
+            )}
           </>
         )
       }
       options={options}
       selected={[actorKey(value)]}
-      onPick={(v) => onChange(v ? (d.assignable.find((a) => actorKey(a.assignee) === v)?.assignee ?? null) : null)}
+      onPick={(v) =>
+        v === HAND_TO
+          ? handTo?.onPick()
+          : onChange(v ? (d.assignable.find((a) => actorKey(a.assignee) === v)?.assignee ?? null) : null)
+      }
       placeholder="Assign to…"
+      keyHint="A"
     />
   );
 }
@@ -288,7 +319,8 @@ export function LabelPicker({
       selected={all.filter(has)}
       onPick={toggle}
       onCreate={(name) => onChange([...value, name])}
-      placeholder="Add labels…"
+      placeholder="Change labels…"
+      keyHint="L"
     />
   );
 }
@@ -317,7 +349,7 @@ export function EstimatePicker({
             <Icon name="triangle" size={14} />
             {o.look !== 'bare' && (
               <span {...stylex.props(styles.name, value === null && styles.faint)}>
-                {value === null ? 'Estimate' : estimateLabel(d, value)}
+                {value === null ? unset(o.look, 'Estimate', 'Set estimate') : estimateLabel(d, value)}
               </span>
             )}
           </>
@@ -351,7 +383,11 @@ export function ProjectPicker({
         o.look === 'none' ? undefined : (
           <>
             <Icon name="files" size={14} />
-            {o.look !== 'bare' && <span {...stylex.props(styles.name, !name && styles.faint)}>{name || 'Project'}</span>}
+            {o.look !== 'bare' && (
+              <span {...stylex.props(styles.name, !name && styles.faint)}>
+                {name || unset(o.look, 'Project', 'Add to project')}
+              </span>
+            )}
           </>
         )
       }
@@ -392,7 +428,7 @@ export function DuePicker({ value, onChange, ...o }: Opening & { value: string; 
                   state === 'soon' && styles.warn,
                 )}
               >
-                {value ? dayMonth(value) : 'Due date'}
+                {value ? dayMonth(value) : unset(o.look, 'Due date', 'Set due date')}
               </span>
             )}
           </>
@@ -440,11 +476,7 @@ export function IssuePicker({
     ...(none && value ? [{ value: '', label: none, icon: <Icon name="x" size={15} /> }] : []),
     ...d.issues
       .filter((c) => !exclude.includes(c.id))
-      .sort(
-        (a, b) =>
-          Number(isClosedType(status(a)?.type ?? 'backlog')) - Number(isClosedType(status(b)?.type ?? 'backlog')) ||
-          b.updated - a.updated,
-      )
+      .sort((a, b) => Number(a.closed) - Number(b.closed) || b.updated - a.updated)
       .map((c) => ({
         value: c.id,
         label: c.title,
@@ -469,7 +501,7 @@ export function IssuePicker({
                     <span {...stylex.props(styles.mono)}>{current.identifier}</span> {current.title}
                   </>
                 ) : (
-                  label
+                  unset(o.look, label, `Set ${label.toLowerCase()}`)
                 )}
               </span>
             )}

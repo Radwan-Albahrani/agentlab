@@ -97,6 +97,15 @@ describe('Rendering', () => {
     expect(at(render.edgeService(cfg), 'ports')).toEqual(['127.0.0.1:8088:8088']);
   });
 
+  test("the edge's health check pings it on loopback with the flags it runs with", () => {
+    const edge = render.edgeService(cfg);
+    const check = strings(at(edge, 'healthcheck', 'test'));
+    expect(check.slice(0, 3)).toEqual(['CMD', 'traefik', 'healthcheck']);
+    expect(check).toContain('--entrypoints.ping.address=127.0.0.1:8082');
+    for (const flag of check.slice(3)) expect(at(edge, 'command')).toContain(flag);
+    expect(rec(render.core(cfg).services['edge'])).toHaveProperty('healthcheck');
+  });
+
   test('agents publish nothing and have a fixed address', () => {
     const body = agentDoc(cfg, 0);
     const svc = rec(at(body, 'services', 'agent'));
@@ -214,11 +223,28 @@ google_client_secret_file = "/s/secret"
     expect(rules.indexOf('delete table inet agentlab')).toBeLessThan(rules.indexOf('table inet agentlab {'));
   });
 
+  // a clean stop (Docker or WSL restarting) must not leave a service down
+  test('every service of every stack comes back after Docker restarts', () => {
+    const c = resolve(`${BASE}\n[[companions]]\nname = "both"\nagent = "sara"\napps = ["whatsapp", "slack"]\n`);
+    const docs: [string, Rec][] = [
+      ['core', render.core(c)],
+      ['docket', render.docket(c)],
+      ['bark', render.bark(c)],
+      ...c.agents.map((a, i): [string, Rec] => [`agent ${a.id}`, agentDoc(c, i)]),
+      ['companion', companionDoc(c, 0)],
+    ];
+    const policies = docs.flatMap(([stack, doc]) =>
+      Object.entries(rec(doc['services'])).map(([name, svc]) => [`${stack}/${name}`, rec(svc)['restart']]),
+    );
+    expect(policies.map(([name]) => name)).toContain('companion/whatsapp');
+    expect(policies.filter(([, restart]) => restart !== 'unless-stopped')).toEqual([]);
+  });
+
   test("a companion runs the agent's checkout read-only", () => {
     const c = resolve(`${BASE}\n[[companions]]\nname = "helper"\nagent = "sara"\n`);
     const svc = rec(at(companionDoc(c, 0), 'services', 'companion'));
     expect(strings(svc['volumes'])).toContain('/srv/agentlab/agents/sara/workspace/companions/helper:/app:ro');
-    expect(svc['restart']).toBe('on-failure');
+    expect(svc['restart']).toBe('unless-stopped');
     expect(svc['user']).toBe('1000:1000');
     expect(at(svc, 'environment', 'COMPANION_APPS')).toBe('slack');
     const sara = c.agents[0];
@@ -457,6 +483,24 @@ describe('Rendering: queues and Docket', () => {
     expect(strings(at(companionDoc(cfg, 0), 'services', 'queue', 'volumes'))).toContain(
       '/srv/agentlab/queues/companion-leafy:/queue',
     );
+  });
+
+  test("every queue's Valkey keeps an append-only file synced each second, so a crash loses at most a second of jobs", () => {
+    const durable = (text: string): boolean => /--appendonly"?,? ?"?yes.*--appendfsync"?,? ?"?everysec/.test(text);
+    const docs = [
+      render.core(cfg).services['queue'],
+      at(render.docket(cfg), 'services', 'queue'),
+      at(companionDoc(cfg, 0), 'services', 'queue'),
+    ];
+    for (const doc of docs) expect(durable(JSON.stringify(at(doc, 'command')))).toBe(true);
+    const repo = `${import.meta.dir}/../../..`;
+    // the agents' own queue (supervisord in the image) and the host's (its systemd unit)
+    for (const file of ['image/supervisord.conf', 'host/systemd/agentlab-queue.service']) {
+      const line = readFileSync(`${repo}/${file}`, 'utf8')
+        .split('\n')
+        .find((l) => l.includes('valkey-server') || l.includes('@VALKEY@'));
+      expect(durable(line ?? '')).toBe(true);
+    }
   });
 
   test('the Docket stack shares a network with the hub and joins every agent', async () => {

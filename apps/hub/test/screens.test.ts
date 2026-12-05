@@ -232,6 +232,25 @@ describe('cleanup', () => {
       ['admin', 'agentlab/t3code-9f2c'], // their own
       ['sara', 'a worktree'],
     ]);
+    // the schedule's next run is not one waiting its turn
+    t.up.hostJobs = [
+      {
+        queue: 'host-chores',
+        id: 'repeat:janitor:1',
+        name: 'janitor',
+        title: 'Cleanup (scheduled)',
+        state: 'delayed',
+        attempt: 0,
+        attempts: 1,
+        nextTryAt: Date.now() + 3_600_000,
+        failedReason: null,
+        progress: null,
+        createdAt: Date.now(),
+        finishedAt: null,
+      },
+    ];
+    t.hub.host.forget();
+    expect((await cleanup(as('admin@example.com')))['running']).toBeNull();
     t.up.hostJobs = [
       {
         queue: 'host-chores',
@@ -243,7 +262,7 @@ describe('cleanup', () => {
         attempts: 1,
         nextTryAt: null,
         failedReason: null,
-        progress: null,
+        progress: { step: "Checking sara's processes…" },
         createdAt: Date.now(),
         finishedAt: null,
       },
@@ -252,6 +271,7 @@ describe('cleanup', () => {
     expect((await cleanup(as('admin@example.com')))['running']).toMatchObject({
       preview: true,
       state: 'running',
+      step: "Checking sara's processes…",
     });
     const navPaths = (who: string) =>
       nav(as(who)).then((n) => (n as { system: { path: string }[] }).system.map((s) => s.path));
@@ -461,6 +481,28 @@ describe('agents', () => {
 });
 
 describe('needs', () => {
+  test('an update held back says its first error and when it is tried again, and opens with its log', async () => {
+    t.up.hostHeld = [
+      {
+        name: 'npm:oxlint-tsgolint',
+        version: '7.0.2009',
+        check: 'verify',
+        at: Date.now() - 3_600_000,
+        rolledBack: false,
+        error: 'Lint failed: apps/x.test.ts:12 void operator is useless here (no-meaningless-void-operator)',
+        log: 'x typescript(no-meaningless-void-operator): void operator is useless here',
+        retryAt: Date.now() + 14 * 3_600_000,
+      },
+    ];
+    const needs = ((await overview(local())) as { needs: Json[] }).needs;
+    const held = needs.find((n) => n['title'] === 'Update held back: oxlint-tsgolint 7.0.2009');
+    expect(held?.['detail']).toBe(
+      'Not taken. Lint failed: apps/x.test.ts:12 void operator is useless here (no-meaningless-void-operator). ' +
+        'Tried again at the next dependency run (in 14 hours) once agentlab is updated or a newer version is out.',
+    );
+    expect(held?.['to']).toBe('/jobs?held=npm%3Aoxlint-tsgolint');
+  });
+
   test('one needs-you number is the sum of the counted items', async () => {
     const needs = ((await overview(local())) as { needs: Json[] }).needs;
     const asking = needs.find((n) => n['title'] === 'admin: 1 chat asking you');

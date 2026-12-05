@@ -18,7 +18,7 @@ test('the jobs repeat on their own: one failure never retries into the next run'
 });
 
 describe.skipIf(!socket)('on a real queue', () => {
-  test('both schedules run their work, the update first only after its delay, and a failure is kept', async () => {
+  test('both schedules run their work, the update first only after its delay, and a failure leaves the list once a later run goes fine', async () => {
     const queueName = `tools-test-${randomBytes(4).toString('hex')}`;
     const ran: string[] = [];
     let failOnce = true;
@@ -48,9 +48,8 @@ describe.skipIf(!socket)('on a real queue', () => {
       }
       expect(ran.filter((r) => r === 'look').length).toBeGreaterThanOrEqual(3);
       expect(ran.indexOf('check')).toBeGreaterThan(ran.indexOf('look')); // T3 gets its head start
-      const failed = await queue.getFailed();
-      expect(failed.map((j) => [j.name, j.failedReason])).toEqual([['janitor', 'no /proc']]);
-      expect(failed[0]?.attemptsMade).toBe(1);
+      while (Date.now() < deadline && (await queue.getFailed()).length) await Bun.sleep(50);
+      expect(await queue.getFailed()).toEqual([]);
       expect((await queue.getJobSchedulers()).map((s) => s.key).toSorted()).toEqual(['janitor', 'tools-update']);
     } finally {
       await worker.close();

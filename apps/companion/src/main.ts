@@ -2,7 +2,7 @@
 // the queue's workers and schedules, the hub's API, then the sensing pass: every POLL seconds each followed task's
 // outbox and turn, reviews, polls, drafts and requests are looked at; what they decide to do runs as jobs.
 import { mkdirSync } from 'node:fs';
-import { connection } from '@agentlab/queue';
+import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { defineJob, handle } from '@agentlab/queue';
 import type { Worker } from 'bullmq';
 import { z } from 'zod';
@@ -22,6 +22,7 @@ import * as publish from './publish.ts';
 import * as requests from './requests.ts';
 import * as reviews from './reviews.ts';
 import { save, state } from './state.ts';
+import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
 import { wire } from './wiring.ts';
 
@@ -61,11 +62,23 @@ export class Pass {
 export async function pollOnce(): Promise<Pass> {
   const p = new Pass();
   const now = Date.now() / 1000;
-  for (const [k, task] of Object.entries(state.tasks)) {
-    if (!tasks.followed(task, now)) continue;
-    let took = await p.step('tasks', () => outbox.tick(task), `outbox ${task.thread}`);
-    took += await p.step('tasks', () => tasks.tick(task), `tick ${task.thread}`);
-    p.task(k, took);
+  const followed = Object.entries(state.tasks).filter(([, task]) => tasks.followed(task, now));
+  // the running chats' reads, all at once on the T3 reader thread: a slow disk never stalls the event loop
+  const chats = followed
+    .map(([, task]) => task)
+    .filter((task) => task.thread && machine.running(task))
+    .map((task): [string, string] => [task.thread, task.seen]);
+  await p.step('read', () => t3.prefetch(chats));
+  try {
+    for (const [k, task] of followed) {
+      let took = await p.step('tasks', () => outbox.tick(task), `outbox ${task.thread}`);
+      took += await p.step('tasks', () => tasks.tick(task), `tick ${task.thread}`);
+      took += await p.step('tasks', () => tasks.watchLine(task, now), `line ${task.thread}`);
+      p.task(k, took);
+      await new Promise((resolve) => setImmediate(resolve)); // Slack's socket and the chat apps' events get their turn
+    }
+  } finally {
+    t3.forgetBatch();
   }
   await p.step('reviews', () => reviews.tick());
   await p.step('evidence', () => reviews.pruneTick());
@@ -95,9 +108,15 @@ async function poll(): Promise<never> {
 // The periodic work that isn't the pass: each a scheduler on the poll queue, so it runs while the companion is up and
 // a run it missed while down runs once when it is back.
 export const SCHEDULES = {
-  pulls: { every: reviews.PULLS_EVERY, run: () => reviews.refreshPulls() }, // the hub's PR list never waits on GitHub
-  mirrors: { every: mirror.SWEEP_EVERY, run: () => mirror.sweep() }, // any change the chat apps' events missed
-  handovers: { every: 15, run: () => handovers.tick() }, // the agent's Docket cards' PRs to review
+  // the hub's PR list never waits on GitHub
+  pulls: { every: reviews.PULLS_EVERY, run: () => reviews.refreshPulls(), title: 'Refresh the PR list from GitHub' },
+  mirrors: {
+    every: mirror.SWEEP_EVERY,
+    run: () => mirror.sweep(),
+    title: "Catch chat changes the apps' events missed",
+  },
+  // a hand-over is rare and the agent waits minutes for it to be picked up: once a minute is soon enough
+  handovers: { every: 60, run: () => handovers.tick(), title: 'Pick up PRs Docket cards hand over' },
 } as const;
 type Schedule = keyof typeof SCHEDULES;
 
@@ -105,7 +124,7 @@ export const scheduled = defineJob({
   queue: jobs.QUEUES.poll,
   name: 'scheduled',
   schema: z.object({ step: z.enum(Object.keys(SCHEDULES) as [Schedule, ...Schedule[]]) }),
-  title: (d) => `Scheduled: ${d.step}`,
+  title: (d) => SCHEDULES[d.step].title,
   options: { attempts: 1, removeOnComplete: { count: 20 }, removeOnFail: { count: 50 } }, // the next run is the retry
 });
 jobs.register(handle(scheduled, async ({ step }) => SCHEDULES[step].run()));
@@ -113,7 +132,11 @@ jobs.register(handle(scheduled, async ({ step }) => SCHEDULES[step].run()));
 async function schedule(): Promise<void> {
   const q = jobs.queue(jobs.QUEUES.poll);
   for (const [step, s] of Object.entries(SCHEDULES)) {
-    await q.upsertJobScheduler(`every-${step}`, { every: s.every * 1000 }, { name: scheduled.name, data: { step } });
+    await q.upsertJobScheduler(
+      `every-${step}`,
+      { every: s.every * 1000 },
+      { name: scheduled.name, data: { step }, opts: scheduled.options },
+    );
   }
 }
 
@@ -142,6 +165,10 @@ export async function run(): Promise<void> {
   // reviews: enough for the most "Reviews at a time" allows; the queue-wide limit (useSlots) is what holds them
   const workers: Worker[] = jobs.startWorkers({ reviews: 8 });
   await reviews.useSlots();
+  for (const q of jobs.queues()) {
+    const ids = await recoverStalled(q, reviews.resumable);
+    if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
+  }
   await schedule();
   const api = (await import('./api.ts')).build();
   await api.listen({ host: '0.0.0.0', port: API_PORT });
@@ -149,7 +176,7 @@ export async function run(): Promise<void> {
   void poll();
   const stop = async (): Promise<void> => {
     await api.close();
-    for (const w of workers) await w.close(true); // a review holds its job to its end: it resumes after the restart
+    await stopWorkers(workers); // a review's job goes back in line and follows the same chat after the restart
     await jobs.closeQueues();
     await chat.close();
     process.exit(0);

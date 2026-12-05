@@ -223,9 +223,51 @@ export const HoldSchema = z.object({
   check: z.string(), // which check failed (install, test, deploy, health, version, download...)
   log: z.string().default(''), // its last lines
   at: z.number(), // epoch ms
+  url: z.string().optional(), // the CI run that failed it
 });
 export type Hold = z.infer<typeof HoldSchema>;
 
 export const Holds = z.record(z.string(), HoldSchema);
 
 export const tail = (text: string, lines = 30): string => text.trim().split('\n').slice(-lines).join('\n');
+
+const STEP_WORDS: Record<string, string> = {
+  lint: 'Lint',
+  typecheck: 'The type check',
+  'format:check': 'The format check',
+  boundaries: 'The boundaries check',
+  verify: 'Verify',
+  test: 'A test',
+  web: 'A web test',
+  install: 'Install',
+  download: 'The download',
+  ci: 'CI',
+};
+
+// A failed check's log said in one sentence: which step failed and its first error, with where it is when the log
+// says ("Lint failed: apps/x.ts:12 void operator is useless here (no-meaningless-void-operator)").
+export function firstError(check: string, log: string): string {
+  const lines = log.split('\n').map((l) => l.trim());
+  const script = lines.map((l) => /^error: script "([^"]+)" exited/.exec(l)?.[1]).find((s) => s && s !== 'verify');
+  const step = STEP_WORDS[script ?? check] ?? `The ${script ?? check} check`;
+  // oxlint: "x plugin(rule): message", then ",-[path:line:col]"
+  for (const [i, l] of lines.entries()) {
+    const lint = /^[x×] (?:[\w-]+\()?([\w-]+)\)?: (.+)$/.exec(l);
+    if (!lint) continue;
+    const at = lines
+      .slice(i + 1, i + 4)
+      .map((n) => /^,-\[(.+?):(\d+):\d+\]/.exec(n))
+      .find(Boolean);
+    return `${step} failed: ${at ? `${at[1]}:${at[2]} ` : ''}${lint[2]} (${lint[1]})`;
+  }
+  // a type error ("path(line,col): error TS1: ...", "path:line:col - error TS1: ...") or a failed test ("(fail) name")
+  const typed = lines.find((l) => /error TS\d+:/.test(l));
+  if (typed) return `${step} failed: ${typed}`;
+  const failedTest = lines.find((l) => l.startsWith('(fail) '));
+  if (failedTest) return `${step} failed: ${failedTest.slice('(fail) '.length)}`;
+  const said = lines.find((l) => /\berror\b/i.test(l) && !/exited with code|^Finished|^Main process/.test(l));
+  // a CI run's log names its failed job (deps/ci.ts in the host)
+  const job = lines.find((l) => l.startsWith('failed job: '))?.slice('failed job: '.length);
+  const where = job ? ` in ${job}` : '';
+  return said ? `${step} failed${where}: ${said.replace(/^error:\s*/i, '')}` : `${step} failed${where}.`;
+}

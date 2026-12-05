@@ -17,6 +17,7 @@ import { colors, font, media, radius, space, text } from '../theme/tokens.stylex
 import { Pressable } from './Button';
 import { Dialog, Sheet } from './Dialog';
 import { Icon } from './Icon';
+import { Kbd } from './text';
 
 // A searchable list of choices behind a trigger, as Linear's property pickers: a glass popover on a desktop, a sheet
 // with large rows on a phone. Without a trigger (`face`) it opens only through `open`, as a dialog or a sheet, for a
@@ -150,6 +151,8 @@ const styles = stylex.create({
   icon: { display: 'inline-grid', placeItems: 'center', width: 18, flexShrink: 0 },
   label: { flexGrow: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   hint: { flexShrink: 0, fontFamily: font.mono, fontSize: text.xs, color: colors.faint },
+  // a key's hint (S, 1 to 0) where a finger is the pointer has no keyboard to press it on
+  keysOnly: { display: { default: 'inline-flex', [media.coarse]: 'none' } },
   check: { display: 'flex', flexShrink: 0, color: colors.accent },
   box: {
     display: 'inline-grid',
@@ -191,9 +194,20 @@ interface PickListProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   top?: ReactNode; // above the options (a date field)
+  head?: ReactNode; // above the search (what the command bar acts on: "2 issues")
+  keyHint?: string; // the key that opens it, at the search's end ("S")
   roomy?: boolean; // a wide dialog, for long rows (the command bar)
   readOnly?: boolean; // the face alone, with nothing to pick
 }
+
+/** The option a digit picks while nothing is typed: the one whose hint is that digit (Linear's 1–9, 0). */
+function digitPick(options: Pick<PickOption, 'value' | 'hint'>[], query: string, key: string): string | null {
+  if (query !== '' || !/^\d$/.test(key)) return null;
+  return options.find((o) => o.hint === key)?.value ?? null;
+}
+
+/** The shortcut hints of a menu's first ten options: 1 to 9, then 0. */
+export const digitHint = (i: number) => (i < 9 ? String(i + 1) : i === 9 ? '0' : undefined);
 
 /** One pick (or several, `multi`) from a searchable list: arrows move, Enter picks, Escape closes. */
 export function PickList(p: PickListProps) {
@@ -281,6 +295,8 @@ function Choices({
   onCreate,
   placeholder,
   top,
+  head,
+  keyHint,
   onDone,
 }: PickListProps & { onDone: () => void }) {
   const [query, setQuery] = useState('');
@@ -308,7 +324,7 @@ function Choices({
         )}
         <span {...stylex.props(styles.label)}>{o.label}</span>
         {on && <span {...stylex.props(styles.hidden)}>, selected</span>}
-        {o.hint && <span {...stylex.props(styles.hint)}>{o.hint}</span>}
+        {o.hint && <span {...stylex.props(styles.hint, /^\d$/.test(o.hint) && styles.keysOnly)}>{o.hint}</span>}
         {on && !multi && (
           <span {...stylex.props(styles.check)} aria-hidden>
             <Icon name="check" size={15} />
@@ -316,6 +332,10 @@ function Choices({
         )}
       </CommandItem>
     );
+  };
+  const pick = (v: string) => {
+    if (!multi) onDone();
+    return onPick(v);
   };
   return (
     <Command
@@ -328,13 +348,29 @@ function Choices({
           setQuery('');
           return onCreate?.(q);
         }
-        if (!multi) onDone();
-        return onPick(v);
+        return pick(v);
       }}
     >
+      {head}
       <div {...stylex.props(styles.search)}>
         <Icon name="search" size={15} />
-        <CommandInput {...stylex.props(styles.input)} aria-label={label} placeholder={placeholder ?? `${label}…`} />
+        <CommandInput
+          {...stylex.props(styles.input)}
+          aria-label={label}
+          placeholder={placeholder ?? `${label}…`}
+          onKeyDown={(e) => {
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+            const v = digitPick(options, query, e.key);
+            if (v === null) return;
+            e.preventDefault();
+            void pick(v);
+          }}
+        />
+        {keyHint && (
+          <span {...stylex.props(styles.keysOnly)}>
+            <Kbd>{keyHint}</Kbd>
+          </span>
+        )}
       </div>
       {top}
       <CommandEmpty {...stylex.props(styles.empty)}>{onCreate ? 'Type a name to create it' : 'Nothing matches'}</CommandEmpty>

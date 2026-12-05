@@ -94,7 +94,7 @@ export function run(cmd: string[], opts: RunOptions = {}): [number, string] {
   if (p.exitedDueToTimeout) throw new TimeoutExpired(`${cmd.join(' ')} timed out`);
   const out = capture ? `${p.stdout?.toString() ?? ''}${p.stderr?.toString() ?? ''}`.trim() : '';
   const code = p.success ? 0 : p.exitCode || 1; // killed by a signal: no exit code of its own
-  if (check && code) throw new Failed(`${cmd.join(' ')} failed (${code}): ${out.slice(-600)}`);
+  if (check && code) throw new Failed(`${cmd.join(' ')} failed (${code}): ${out.slice(-3000)}`);
   return [code, out];
 }
 

@@ -14,7 +14,8 @@ import {
   SegmentedControlItem,
   Switch as KitSwitch,
 } from 'liquid-glass-ui-sdk';
-import { useState, type ReactNode } from 'react';
+import { springEasing, springs } from 'liquid-glass-ui-sdk/motion';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { colors, font, media, motion, radius, space, text } from '../theme/tokens.stylex';
 import { Hint } from './Button';
 import { Icon } from './Icon';
@@ -25,7 +26,7 @@ const styles = stylex.create({
     minWidth: 0,
     maxWidth: '100%',
     // on a phone the row never widens what holds it: it takes the width it is given and scrolls inside it
-    contain: { default: null, [media.nav]: 'inline-size' },
+    containerType: { default: null, [media.nav]: 'inline-size' },
     width: { default: null, [media.nav]: '100%' },
     overflowX: 'auto',
     scrollbarWidth: 'none',
@@ -34,6 +35,11 @@ const styles = stylex.create({
   },
   // icon, label and count in one centred row, a little apart
   segment: { display: 'flex', alignItems: 'center', gap: space.xs },
+  // in a strip as narrow as a 320 px phone's sheet, three labels like Hands-off fit with tighter sides
+  tight: {
+    minWidth: { default: null, '@container (max-width: 279.98px)': 0 },
+    paddingInline: { default: null, '@container (max-width: 279.98px)': 6 },
+  },
   count: { fontFamily: font.mono, color: colors.muted, fontWeight: 500, fontVariantNumeric: 'tabular-nums' },
   foldTrigger: {
     appearance: 'none',
@@ -106,7 +112,7 @@ export function Segments<V extends string>({
               </span>
             </HintedSegment>
           ) : (
-            <SegmentedControlItem key={o.value} value={o.value}>
+            <SegmentedControlItem key={o.value} value={o.value} {...stylex.props(styles.tight)}>
               <span {...stylex.props(styles.segment)}>
                 {o.label}
                 {count}
@@ -297,3 +303,101 @@ export function FoldTrigger({ children }: { children: ReactNode }) {
 export const FoldPanel = ({ children }: { children: ReactNode }) => (
   <CollapsiblePanel {...stylex.props(styles.foldPanel)}>{children}</CollapsiblePanel>
 );
+
+// the kit's springs for a fold: what slides settles without overshoot, what goes leaves quickly
+const SLIDE = springEasing(springs.cross);
+const FADE_OUT = springEasing(springs.popupOut);
+const stillMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// a folded body keeps what the browser worked out for it (content-visibility: hidden, which also takes it out of the
+// tab order and hit testing; not inert, which would restyle every row), so opening it again is quick
+function shut(el: HTMLElement, on: boolean) {
+  el.hidden = false;
+  el.style.contentVisibility = on ? 'hidden' : '';
+  if (on) el.setAttribute('aria-hidden', 'true');
+  else el.removeAttribute('aria-hidden');
+}
+
+/**
+ * A long section's body that folds away under its head (the head is the caller's, with `aria-controls={id}`). It is
+ * drawn the first time it opens and kept after, so folding again only hides it. Nothing animates its height: the body
+ * fades and what follows the section slides by its height on the compositor, and the page's layout changes once.
+ */
+export function FoldBody({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
+  const body = useRef<HTMLDivElement>(null);
+  const [drawn, setDrawn] = useState(open);
+  if (open && !drawn) setDrawn(true);
+  // folded at first it has nothing drawn yet and is simply hidden; after that the effect below owns how it hides, so a
+  // fold's end decides when
+  const [hiddenAtFirst] = useState(!open);
+  const running = useRef<Animation[]>([]);
+  const was = useRef(open);
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || was.current === open) return;
+    was.current = open;
+    // a tap mid-fold turns it around from where the page is laid out now
+    for (const a of running.current) a.cancel();
+    running.current = [];
+    if (stillMotion() || typeof el.animate !== 'function') {
+      shut(el, !open);
+      return;
+    }
+    // what follows the section (the next sections, and what follows their list) moves by the body's height
+    const after: Element[] = [];
+    for (let at = el.parentElement, up = 0; at && up < 2; at = at.parentElement, up++)
+      for (let next = at.nextElementSibling; next; next = next.nextElementSibling) after.push(next);
+    shut(el, false);
+    const height = el.offsetHeight;
+    const slide = (from: number, to: number) =>
+      after.map((n) =>
+        n.animate([{ transform: `translateY(${from}px)` }, { transform: `translateY(${to}px)` }], {
+          duration: SLIDE.duration,
+          easing: SLIDE.easing,
+          fill: 'forwards',
+        }),
+      );
+    if (open) {
+      running.current = [
+        el.animate(
+          [
+            { opacity: 0, transform: 'translateY(-8px)' },
+            { opacity: 1, transform: 'none' },
+          ],
+          {
+            duration: SLIDE.duration,
+            easing: SLIDE.easing,
+          },
+        ),
+        ...slide(-height, 0),
+      ];
+      for (const a of running.current)
+        a.onfinish = () => {
+          a.cancel();
+        };
+      return;
+    }
+    const fade = el.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(-8px)' }], {
+      duration: FADE_OUT.duration,
+      easing: FADE_OUT.easing,
+      fill: 'forwards',
+    });
+    const going = [fade, ...slide(0, -height)];
+    running.current = going;
+    // the layout changes once, when it has gone: hidden, and the slid sections back in their own places (a canceled
+    // fold rejects, and leaves the page to the one that turned it around)
+    void Promise.all(going.map((a) => a.finished)).then(
+      () => {
+        shut(el, true);
+        for (const a of going) a.cancel();
+        running.current = [];
+      },
+      () => undefined,
+    );
+  }, [open]);
+  return (
+    <div ref={body} id={id} hidden={hiddenAtFirst}>
+      {drawn && children}
+    </div>
+  );
+}

@@ -5,8 +5,16 @@
 import { serve, useContracts } from '@agentlab/contracts/fastify';
 import { accounts, type Flow, type Nudge, type Page, type Summary } from '@agentlab/contracts/accounts';
 import { docket } from '@agentlab/contracts/docket';
-import { host, type CleanupLog, type Container, type Event, type Manage, type Usage } from '@agentlab/contracts/host';
-import { jobs, type JobView } from '@agentlab/contracts/jobs';
+import {
+  host,
+  type CleanupLog,
+  type Container,
+  type Event,
+  type HeldUpdate,
+  type Manage,
+  type Usage,
+} from '@agentlab/contracts/host';
+import { jobs, type JobView, type ScheduleView } from '@agentlab/contracts/jobs';
 import { refuse } from '@agentlab/contracts/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
@@ -79,10 +87,13 @@ export class Upstream {
       r3: { ...nudge('r3', 'Docket phone screens', 'failed', 2400, -60), note: 'usage limit reached' },
     },
   };
+  settled = new Set<string>(); // nudges whose chat is settled, left alone by Nudge all
+  cancelled = new Map<string, Nudge['state']>(); // a cancelled nudge's run -> its state before
   pairBodies: Record<string, unknown>[] = [];
   acts: { agent: string; path: string; body: unknown }[] = []; // every change asked of an agent
   down = new Set<string>(); // agents (or 'host-api', 'docket') that don't answer
   agentJobs: Record<string, JobView[]> = {};
+  companionJobs: Record<string, JobView[]> = {}; // each companion's own (reviews, turns, sends)
   forced: Record<string, { status: number; body: unknown }> = {}; // an agent answering this to everything
   // the Bark server: the device keys it gave out, every push it was sent, and what it answers a push
   barkKeys = new Set<string>();
@@ -130,6 +141,9 @@ export class Upstream {
     { at: NOW - 3600, kind: 'cleanup', title: 'Nightly cleanup', detail: 'freed 2.1 GB', ok: true },
   ];
   hostJobs: JobView[] = [];
+  hostSchedules: ScheduleView[] = [];
+  hostHeld: HeldUpdate[] = [];
+  jobActs: { stack: string; call: string; input: unknown }[] = []; // every Jobs-page control a stack was asked for
   cleanupLog: CleanupLog = {
     preview: null,
     runs: [
@@ -315,6 +329,7 @@ export class Upstream {
   }
 
   private agentApps = new Map<string, FastifyInstance>();
+  private companionApps = new Map<string, FastifyInstance>();
   private hostApp: FastifyInstance | undefined;
   private docketApp: FastifyInstance | undefined;
   private barkApp: FastifyInstance | undefined;
@@ -371,8 +386,30 @@ export class Upstream {
     });
     serve(app, accounts.nudgeAll, () => {
       const open = Object.values(this.nudges[agent] ?? {}).filter((n) => ['scheduled', 'failed'].includes(n.state));
-      for (const n of open) Object.assign(n, { state: 'sent', at: Date.now() / 1000, by: 'hub', tries: n.tries + 1 });
-      return Promise.resolve({ continued: open.length, refused: [] });
+      const settled = open.filter((n) => this.settled.has(n.run));
+      for (const n of settled) Object.assign(n, { state: 'dropped', at: Date.now() / 1000, note: 'settled: archived' });
+      const go = open.filter((n) => !this.settled.has(n.run));
+      for (const n of go) Object.assign(n, { state: 'sent', at: Date.now() / 1000, by: 'hub', tries: n.tries + 1 });
+      return Promise.resolve({
+        continued: go.length,
+        refused: [],
+        settled: settled.map((n) => ({ run: n.run, title: n.title, why: 'archived' })),
+      });
+    });
+    serve(app, accounts.nudgeCancel, (input) => {
+      const n = this.nudges[agent]?.[input.run];
+      if (!n || !['scheduled', 'failed'].includes(n.state)) throw refuse(409, 'nothing is waiting to be nudged there');
+      this.cancelled.set(input.run, n.state);
+      Object.assign(n, { state: 'cancelled', at: Date.now() / 1000 });
+      return Promise.resolve({ ok: true as const });
+    });
+    serve(app, accounts.nudgeRestore, (input) => {
+      const n = this.nudges[agent]?.[input.run];
+      const was = this.cancelled.get(input.run);
+      if (n?.state !== 'cancelled' || !was) throw refuse(409, "that nudge isn't cancelled");
+      this.cancelled.delete(input.run);
+      Object.assign(n, { state: was, at: Date.now() / 1000 });
+      return Promise.resolve({ ok: true as const });
     });
     serve(app, accounts.envValue, () => Promise.resolve({ key: 'EXAMPLE_TOKEN', value: 'example-value' }));
     for (const c of [accounts.envSet, accounts.envDelete, accounts.envImport] as const) {
@@ -414,6 +451,7 @@ export class Upstream {
       return Promise.resolve({ ok: true as const });
     });
     serve(app, jobs.list, () => Promise.resolve({ jobs: this.agentJobs[agent] ?? [] }));
+    this.jobControls(app, agent, () => this.agentJobs[agent] ?? []);
     for (const c of [jobs.retry, jobs.dismiss]) {
       serve(app, c, (input) => {
         did(c.path, input);
@@ -423,6 +461,63 @@ export class Upstream {
     }
     this.agentApps.set(agent, app);
     return app;
+  }
+
+  // A companion's jobs API (only that: its other calls are not faked).
+  private companionApp(name: string): FastifyInstance {
+    const made = this.companionApps.get(name);
+    if (made) return made;
+    const app = Fastify();
+    useContracts(app);
+    serve(app, jobs.list, () => Promise.resolve({ jobs: this.companionJobs[name] ?? [] }));
+    this.jobControls(app, `companion:${name}`, () => this.companionJobs[name] ?? []);
+    this.companionApps.set(name, app);
+    return app;
+  }
+
+  // The Jobs page's calls on a stack's queues: each control recorded with the stack it reached and who asked.
+  private jobControls(app: FastifyInstance, stack: string, list: () => JobView[]): void {
+    const known = (id: string): JobView => {
+      const found = list().find((j) => j.id === id);
+      if (!found) throw refuse(404, 'That job is gone.');
+      return found;
+    };
+    serve(app, jobs.get, (input) => Promise.resolve({ job: known(input.id), log: [`log of ${input.id}`] }));
+    serve(app, jobs.queues, () =>
+      Promise.resolve({
+        queues: [...new Set(list().map((j) => j.queue))].map((name) => ({
+          name,
+          paused: false,
+          counts: {},
+          audit: [],
+        })),
+        schedules: stack === 'host' ? this.hostSchedules : [],
+      }),
+    );
+    serve(app, jobs.act, (input) => {
+      const j = known(input.id);
+      if (input.action === 'retry' && j.state !== 'failed') throw refuse(409, 'Only a failed job can be retried.');
+      if (input.action === 'cancel') j.state = j.state === 'active' ? 'cancelling' : 'cancelled'; // as the queue shows it
+      this.jobActs.push({ stack, call: 'act', input });
+      return Promise.resolve({ ok: true as const });
+    });
+    serve(app, jobs.bulk, (input) => {
+      this.jobActs.push({ stack, call: 'bulk', input });
+      const ids = new Set(list().map((j) => j.id));
+      return Promise.resolve({
+        results: input.jobs.map((r) => ({
+          ...r,
+          ok: ids.has(r.id),
+          ...(ids.has(r.id) ? {} : { error: 'That job is gone.' }),
+        })),
+      });
+    });
+    for (const c of [jobs.queue, jobs.schedule]) {
+      serve(app, c, (input) => {
+        this.jobActs.push({ stack, call: c.path, input });
+        return Promise.resolve({ ok: true as const });
+      });
+    }
   }
 
   private host(): FastifyInstance {
@@ -440,6 +535,7 @@ export class Upstream {
     );
     serve(app, host.usage, () => Promise.resolve(this.usage));
     serve(app, host.events, (input) => Promise.resolve({ events: this.events.slice(0, input.limit ?? 1000) }));
+    serve(app, host.held, () => Promise.resolve({ held: this.hostHeld }));
     serve(app, host.restart, (input) => {
       this.restarted.push(input.container);
       return Promise.resolve({ ok: true, message: 'Restarting.' });
@@ -477,6 +573,7 @@ export class Upstream {
       return Promise.resolve(ref());
     });
     serve(app, jobs.list, () => Promise.resolve({ jobs: this.hostJobs }));
+    this.jobControls(app, 'host', () => this.hostJobs);
     for (const c of [jobs.retry, jobs.dismiss]) {
       serve(app, c, (input) => {
         asked(c.path, input);
@@ -511,7 +608,14 @@ export class Upstream {
     useContracts(app);
     serve(app, docket.needs, (_input, req) => {
       const who = String(req.headers['x-agentlab-user'] ?? '').toLowerCase();
-      return Promise.resolve(this.docketNeeds[who] ?? { waiting: 0, unread: 0, unreadAt: null, failed: 0 });
+      return Promise.resolve({
+        waiting: 0,
+        unread: 0,
+        unreadAt: null,
+        failed: 0,
+        version: '',
+        ...this.docketNeeds[who],
+      });
     });
     // anything else: echoes what reached it, so a test sees what the hub forwarded
     app.all('/api/docket/*', (req, reply) => {
@@ -534,6 +638,15 @@ export class Upstream {
       const [, agent = '', ...rest] = url.pathname.split('/');
       if (this.down.has(agent)) throw new TypeError('fetch failed: connection refused');
       app = this.agentApp(agent);
+      path = `/${rest.join('/')}${url.search}`;
+    } else if (
+      url.host === 'companions' &&
+      url.pathname.split('/')[2] === 'api' &&
+      url.pathname.includes('/api/jobs')
+    ) {
+      const [, name = '', ...rest] = url.pathname.split('/');
+      if (this.down.has(`companion:${name}`)) throw new TypeError('fetch failed: connection refused');
+      app = this.companionApp(name);
       path = `/${rest.join('/')}${url.search}`;
     } else if (url.host === 'host') {
       if (this.down.has('host-api')) throw new TypeError('fetch failed: no such socket');

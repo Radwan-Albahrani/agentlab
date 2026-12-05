@@ -1,9 +1,10 @@
 // Issues: made, edited (each change in their history), moved between statuses, related, archived, in bulk. A change
 // to an issue's assignee, status or archive also tells the pipeline (runs.ts); one to a linked issue goes to Linear.
 import { ESTIMATES, PRIORITIES, actorKey, type Actor, type Assignee } from '@agentlab/docket';
-import { and, eq, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   actorOf,
+  agentsOf,
   agentLevel,
   canRead,
   findBoard,
@@ -13,14 +14,29 @@ import {
   whoKey,
   type BoardRow,
   type IssueRow,
+  type PersonWho,
   type Who,
 } from './access.ts';
 import { newId, projectsOf, roleStatus, statusById, takeNumber } from './boards.ts';
-import { DocketError, type Ctx } from './ctx.ts';
-import { companions, issues, relations, subscribers } from './db/schema.ts';
-import { log } from './history.ts';
+import { DocketError, type Ctx, type Jobs } from './ctx.ts';
+import {
+  boards,
+  comments,
+  companions,
+  history,
+  issues,
+  links,
+  redirects,
+  relations,
+  subscribers,
+  type LinearRef,
+} from './db/schema.ts';
+import { log, nameOf } from './history.ts';
+import { identifier } from './inbox.ts';
+import { prOf } from './linear/api.ts';
+import { syncPeople } from './people.ts';
 import { positionBefore } from './positions.ts';
-import { archived, assigned, isRunning, moved, runOf, textOf } from './runs.ts';
+import { archived, assigned, closed, isRunning, moved, runOf, stopRun, textOf, unblocked } from './runs.ts';
 
 export const IDENT = /^([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,7})$/;
 
@@ -28,14 +44,27 @@ export function findIssue(ctx: Ctx, ref: string): IssueRow | undefined {
   const text = ref.trim();
   const byId = ctx.db.select().from(issues).where(eq(issues.id, text)).get();
   if (byId) return byId;
-  const m = IDENT.exec(text);
-  const board = m ? findBoard(ctx, m[1] ?? '') : undefined;
-  if (!m || !board) return undefined;
-  return ctx.db
+  if (!IDENT.test(text)) return undefined;
+  const synced = ctx.db
     .select()
     .from(issues)
-    .where(and(eq(issues.board, board.id), eq(issues.number, Number(m[2]))))
-    .get();
+    .where(eq(issues.linearKey, text.toUpperCase()))
+    .all()
+    .sort((a, b) => Number(a.archived) - Number(b.archived))[0];
+  if (synced) return synced;
+  const m = IDENT.exec(text);
+  const board = m ? findBoard(ctx, m[1] ?? '') : undefined;
+  const numbered =
+    m && board
+      ? ctx.db
+          .select()
+          .from(issues)
+          .where(and(eq(issues.board, board.id), eq(issues.number, Number(m[2]))))
+          .get()
+      : undefined;
+  if (numbered) return numbered;
+  const moved = ctx.db.select().from(redirects).where(eq(redirects.key, text.toUpperCase())).get();
+  return moved ? ctx.db.select().from(issues).where(eq(issues.id, moved.issue)).get() : undefined;
 }
 
 // An issue `who` may see (read) or change (work); one they may not know of is "No such issue." either way.
@@ -265,6 +294,10 @@ export async function createIssue(
     linearSeen: '',
     linearWanted: input.linear === true,
     linearSync: { state: '', note: '' },
+    linearAssignee: null,
+    linearParent: null,
+    cycle: null,
+    milestone: null,
   };
   // a person's own words; Linear's may be anyone's
   if (creator.kind === 'person' && !opts.linearId) row.approved = { by: creator.email, text: textOf(row) };
@@ -376,10 +409,100 @@ export async function archiveIssue(ctx: Ctx, who: Who, ref: string): Promise<Iss
   return get(ctx, issue.id);
 }
 
+// Who archived it last and when ('linear': it was archived in Linear).
+function lastArchive(ctx: Ctx, issue: string): { by: string; at: number } {
+  const row = ctx.db
+    .select({ by: history.by, at: history.at })
+    .from(history)
+    .where(and(eq(history.issue, issue), eq(history.kind, 'archived')))
+    .orderBy(desc(history.at), desc(history.id))
+    .get();
+  return row ?? { by: '', at: 0 };
+}
+
+// The board's archived issues, last archived first, with who archived them.
+export function archivedOf(ctx: Ctx, board: BoardRow) {
+  return ctx.db
+    .select()
+    .from(issues)
+    .where(and(eq(issues.board, board.id), eq(issues.archived, true)))
+    .all()
+    .map((i) => {
+      const last = lastArchive(ctx, i.id);
+      return {
+        id: i.id,
+        identifier: identifier(board, i),
+        title: i.title,
+        at: last.at || i.updated,
+        by: last.by ? nameOf(ctx, last.by) : '',
+        linear: last.by === 'linear',
+      };
+    })
+    .sort((a, b) => b.at - a.at);
+}
+
+// An archived issue back on its board, as it was; one Linear archived is unarchived there (its sync would archive it
+// again here).
+export async function unarchiveIssue(ctx: Ctx, who: Who, ref: string): Promise<IssueRow> {
+  const issue = findIssue(ctx, ref);
+  if (!issue) throw new DocketError('No such issue.', 404);
+  const board = need(ctx, who, issue, 'work');
+  if (!issue.archived) return issue;
+  if (lastArchive(ctx, issue.id).by === 'linear') {
+    throw new DocketError('Linear archived it: unarchive it in Linear and it comes back here.');
+  }
+  ctx.db.update(issues).set({ archived: false, updated: ctx.now() }).where(eq(issues.id, issue.id)).run();
+  log(ctx, issue.id, 'unarchived', whoKey(who));
+  const after = get(ctx, issue.id);
+  const role = statusById(ctx, board.id, after.status)?.role ?? null;
+  if (role === 'ready') await moved(ctx, after, board, role, who);
+  return get(ctx, issue.id);
+}
+
+// The board's live issues whose description or comments hold `q` (any case); titles and keys the page matches itself.
+export function searchText(ctx: Ctx, board: BoardRow, q: string): string[] {
+  const words = q.trim().toLowerCase();
+  const holds = (column: typeof issues.body | typeof comments.body) => sql`instr(lower(${column}), ${words}) > 0`;
+  const inBodies = ctx.db
+    .select({ id: issues.id })
+    .from(issues)
+    .where(and(eq(issues.board, board.id), eq(issues.archived, false), holds(issues.body)))
+    .all();
+  const inComments = ctx.db
+    .selectDistinct({ id: issues.id })
+    .from(comments)
+    .innerJoin(issues, eq(issues.id, comments.issue))
+    .where(
+      and(eq(issues.board, board.id), eq(issues.archived, false), eq(comments.deleted, false), holds(comments.body)),
+    )
+    .all();
+  return [...new Set([...inBodies, ...inComments].map((r) => r.id))].slice(0, 500);
+}
+
+// Someone left a team board: their agents may no longer work its issues, so those runs stop and the issues go back to
+// no one.
+export async function dropAgentsOf(ctx: Ctx, who: PersonWho, board: BoardRow, email: string): Promise<void> {
+  const theirs = agentsOf(ctx, email);
+  if (!theirs.length) return;
+  const by = whoKey(who);
+  for (const issue of ctx.db.select().from(issues).where(eq(issues.board, board.id)).all()) {
+    if (issue.assignee?.kind !== 'agent' || !theirs.includes(issue.assignee.agent)) continue;
+    await stopRun(ctx, issue, by, `its owner left ${board.name}`);
+    await applyEdit(ctx, who, get(ctx, issue.id), board, { assignee: null }, by);
+  }
+}
+
 const KINDS = ['blocks', 'related', 'duplicate', 'blocked_by'] as const;
 
-// A relation as Linear has them: blocks, blocked by (kept as the other blocks this one), related, duplicate.
-export function relate(ctx: Ctx, who: Who, ref: string, kind: (typeof KINDS)[number], otherRef: string): IssueRow {
+// A relation as Linear has them: blocks, blocked by (kept as the other blocks this one), related, duplicate. Each
+// side's history says so, and Linear gets it on the next push.
+export async function relate(
+  ctx: Ctx,
+  who: Who,
+  ref: string,
+  kind: (typeof KINDS)[number],
+  otherRef: string,
+): Promise<IssueRow> {
   const { issue, board } = issueFor(ctx, who, ref, 'work');
   const other = findIssue(ctx, otherRef);
   if (!other || other.archived || other.id === issue.id || !canRead(ctx, who, other)) {
@@ -392,45 +515,167 @@ export function relate(ctx: Ctx, who: Who, ref: string, kind: (typeof KINDS)[num
     .select()
     .from(relations)
     .where(
-      or(
-        and(eq(relations.issue, src), eq(relations.type, type), eq(relations.to, to)),
-        type === 'related'
-          ? and(eq(relations.issue, to), eq(relations.type, 'related'), eq(relations.to, src))
-          : undefined,
+      and(
+        eq(relations.gone, false),
+        or(
+          and(eq(relations.issue, src), eq(relations.type, type), eq(relations.to, to)),
+          type === 'related'
+            ? and(eq(relations.issue, to), eq(relations.type, 'related'), eq(relations.to, src))
+            : undefined,
+        ),
       ),
     )
     .get();
   if (!known) {
     ctx.db.insert(relations).values({ id: newId(), issue: src, type, to }).run();
-    log(ctx, src, 'related', whoKey(who), type, to);
+    log(ctx, src, 'related', whoKey(who), type, identifier(board, get(ctx, to)));
+    log(ctx, to, 'related', whoKey(who), INVERSE[type], identifier(board, get(ctx, src)));
+    await pushLinear(ctx, board, get(ctx, src));
   }
   return get(ctx, issue.id);
 }
 
-export function unrelate(ctx: Ctx, who: Who, ref: string, relationId: string): IssueRow {
-  const { issue } = issueFor(ctx, who, ref, 'work');
+const INVERSE = { blocks: 'blocked_by', duplicate: 'duplicated_by', related: 'related' } as const;
+
+export async function unrelate(ctx: Ctx, who: Who, ref: string, relationId: string): Promise<IssueRow> {
+  const { issue, board } = issueFor(ctx, who, ref, 'work');
   const gone = ctx.db.select().from(relations).where(eq(relations.id, relationId)).get();
-  if (!gone || (gone.issue !== issue.id && gone.to !== issue.id)) throw new DocketError('No such relation.');
-  ctx.db.delete(relations).where(eq(relations.id, relationId)).run();
-  log(ctx, gone.issue, 'unrelated', whoKey(who), gone.type, gone.to);
+  if (!gone || gone.gone || (gone.issue !== issue.id && gone.to !== issue.id)) {
+    throw new DocketError('No such relation.');
+  }
+  if (!gone.issue || !gone.to) throw new DocketError('Linear keeps that one: change it there.');
+  if (gone.linearId) ctx.db.update(relations).set({ gone: true }).where(eq(relations.id, gone.id)).run();
+  else ctx.db.delete(relations).where(eq(relations.id, relationId)).run();
+  log(ctx, gone.issue, 'unrelated', whoKey(who), gone.type, identifier(board, get(ctx, gone.to)));
+  log(ctx, gone.to, 'unrelated', whoKey(who), INVERSE[gone.type], identifier(board, get(ctx, gone.issue)));
+  if (gone.linearId) await pushLinear(ctx, board, get(ctx, gone.issue));
+  if (gone.type === 'blocks') await unblocked(ctx, gone.to);
   return get(ctx, issue.id);
 }
+
+// The other end of a relation, or a parent, as people see it: an issue on the board, or one only Linear has.
+export function refView(ctx: Ctx, id: string, ref: LinearRef | null) {
+  const other = id ? ctx.db.select().from(issues).where(eq(issues.id, id)).get() : undefined;
+  if (other) {
+    const board = ctx.db.select().from(boards).where(eq(boards.id, other.board)).get();
+    return {
+      issue: other.id,
+      identifier: board ? identifier(board, other) : other.id,
+      title: other.title,
+      state: statusById(ctx, other.board, other.status)?.name ?? '',
+      closed: closed(ctx, other),
+      url: other.linearUrl,
+    };
+  }
+  return {
+    issue: '',
+    identifier: ref?.identifier ?? '',
+    title: ref?.title ?? '',
+    state: ref?.state ?? '',
+    closed: ['completed', 'canceled', 'duplicate'].includes(ref?.type ?? ''),
+    url: ref?.url ?? '',
+  };
+}
+
+const live = (r: typeof relations.$inferSelect) => !r.gone && (r.issue === '' || r.to === '' || r.issue !== r.to);
 
 // Both ways, as Linear shows them.
 export function relationsOf(ctx: Ctx, issue: string) {
-  const out: {
+  const out: (ReturnType<typeof refView> & {
     id: string;
     type: 'blocks' | 'blocked_by' | 'related' | 'duplicate' | 'duplicated_by';
-    issue: string;
-  }[] = [];
-  for (const r of ctx.db.select().from(relations).where(eq(relations.issue, issue)).all()) {
-    out.push({ id: r.id, type: r.type, issue: r.to });
+  })[] = [];
+  for (const r of ctx.db.select().from(relations).where(eq(relations.issue, issue)).all().filter(live)) {
+    out.push({ id: r.id, type: r.type, ...refView(ctx, r.to, r.ref) });
   }
-  for (const r of ctx.db.select().from(relations).where(eq(relations.to, issue)).all()) {
-    const type = r.type === 'blocks' ? 'blocked_by' : r.type === 'duplicate' ? 'duplicated_by' : 'related';
-    out.push({ id: r.id, type, issue: r.issue });
+  for (const r of ctx.db.select().from(relations).where(eq(relations.to, issue)).all().filter(live)) {
+    out.push({ id: r.id, type: INVERSE[r.type], ...refView(ctx, r.issue, r.ref) });
   }
   return out;
+}
+
+// The issue it duplicates, by identifier ('' : none).
+export function duplicateOf(ctx: Ctx, issue: string): string {
+  return duplicatesOf(ctx, [issue]).get(issue) ?? '';
+}
+
+// duplicateOf for many issues at once, by issue id (only those that duplicate one): each one's first live 'duplicate'
+// relation, as relationsOf lists them.
+export function duplicatesOf(ctx: Ctx, issueIds: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const rows = ctx.db
+    .select()
+    .from(relations)
+    .where(and(inArray(relations.issue, issueIds), eq(relations.type, 'duplicate')))
+    .all()
+    .filter(live);
+  for (const r of rows) {
+    if (!out.has(r.issue)) out.set(r.issue, refView(ctx, r.to, r.ref).identifier);
+  }
+  return out;
+}
+
+// --- links: pull requests and other URLs, as Linear's attachments ------------------------------------------------
+
+export type LinkRow = typeof links.$inferSelect;
+
+export function linkRows(ctx: Ctx, issue: string): LinkRow[] {
+  return linkRowsOf(ctx, [issue]).get(issue) ?? [];
+}
+
+// linkRows for many issues at once, by issue id (only those with a link).
+export function linkRowsOf(ctx: Ctx, issueIds: string[]): Map<string, LinkRow[]> {
+  const out = new Map<string, LinkRow[]>();
+  const rows = ctx.db
+    .select()
+    .from(links)
+    .where(and(inArray(links.issue, issueIds), eq(links.gone, false)))
+    .all()
+    .sort((a, b) => b.at - a.at);
+  for (const l of rows) {
+    const list = out.get(l.issue) ?? [];
+    list.push(l);
+    out.set(l.issue, list);
+  }
+  return out;
+}
+
+export async function addLink(ctx: Ctx, who: Who, ref: string, url: string, title: string): Promise<IssueRow> {
+  const { issue, board } = issueFor(ctx, who, ref, 'work');
+  if (!/^https?:\/\//.test(url)) throw new DocketError('A link is an http(s) URL.');
+  if (linkRows(ctx, issue.id).some((l) => l.url === url)) throw new DocketError('It has that link.');
+  const pr = prOf(url);
+  const name = title.trim() || (pr ? `${pr.repo}#${pr.number}` : url);
+  ctx.db
+    .insert(links)
+    .values({ id: newId(), issue: issue.id, url, title: name, pr, by: whoKey(who), at: ctx.now() })
+    .run();
+  log(ctx, issue.id, 'linked', whoKey(who), '', name, url);
+  await pushLinear(ctx, board, issue);
+  return get(ctx, issue.id);
+}
+
+export async function removeLink(ctx: Ctx, who: Who, ref: string, linkId: string): Promise<IssueRow> {
+  const { issue, board } = issueFor(ctx, who, ref, 'work');
+  const link = ctx.db.select().from(links).where(eq(links.id, linkId)).get();
+  if (!link || link.gone || link.issue !== issue.id) throw new DocketError('No such link.');
+  if (link.linearId) ctx.db.update(links).set({ gone: true }).where(eq(links.id, link.id)).run();
+  else ctx.db.delete(links).where(eq(links.id, link.id)).run();
+  log(ctx, issue.id, 'unlinked', whoKey(who), link.title, '', link.url);
+  if (link.linearId) await pushLinear(ctx, board, issue);
+  return get(ctx, issue.id);
+}
+
+export function linksOf(ctx: Ctx, issue: string) {
+  return linkRows(ctx, issue).map((l) => ({
+    id: l.id,
+    url: l.url,
+    title: l.title,
+    pr: l.pr,
+    by: nameOf(ctx, l.by),
+    at: l.at,
+    linear: l.linearId !== '',
+  }));
 }
 
 export interface BulkValues {
@@ -445,7 +690,42 @@ export interface BulkValues {
   archive?: true | undefined;
 }
 
-// One change to many issues: every value is checked on every issue before anything changes.
+// The service's jobs with the ones that change something held until `send` (after a commit; never after a rollback).
+// A held call answers at once, so a change in a transaction never waits on the queue: nothing else runs inside it.
+function heldJobs(jobs: Jobs): { jobs: Jobs; send: () => Promise<void> } {
+  const held: (() => Promise<unknown>)[] = [];
+  const later = (call: () => Promise<unknown>): Promise<void> => {
+    held.push(call);
+    return Promise.resolve();
+  };
+  return {
+    jobs: {
+      dispatch: (d) => later(() => jobs.dispatch(d)),
+      notify: (d) => later(() => jobs.notify(d)),
+      mergeOk: (runId, by, delayMs) => later(() => jobs.mergeOk(runId, by, delayMs)),
+      undoMerge: async (runId) => {
+        await later(() => jobs.undoMerge(runId));
+        return true;
+      },
+      linearPush: (board, issue) => later(() => jobs.linearPush(board, issue)),
+      linearSchedule: (board, on) => later(() => jobs.linearSchedule(board, on)),
+      linearImport: (board, person) => jobs.linearImport(board, person),
+      linearRepair: (board) => jobs.linearRepair(board),
+      ofIssue: (issue) => jobs.ofIssue(issue),
+      list: (state) => jobs.list(state),
+      find: (id) => jobs.find(id),
+      retry: (id) => jobs.retry(id),
+      dismiss: (id) => jobs.dismiss(id),
+      failedFor: (agents) => jobs.failedFor(agents),
+    },
+    send: async () => {
+      for (const call of held) await call();
+    },
+  };
+}
+
+// One change to many issues, all or none: every value is checked on every issue first, then every issue changes in
+// one transaction, and what they queue (runs started or stopped, notices, Linear pushes) goes once it committed.
 export async function bulk(ctx: Ctx, who: Who, refs: string[], values: BulkValues): Promise<IssueRow[]> {
   const picked = refs.map((r) => issueFor(ctx, who, r, 'work'));
   for (const { issue, board } of picked) {
@@ -456,6 +736,28 @@ export async function bulk(ctx: Ctx, who: Who, refs: string[], values: BulkValue
       if (values[f] !== undefined) checked(ctx, board, issue, f, values[f]);
     }
   }
+  syncPeople(ctx); // the cluster's new people in first: a rollback must not take the rows it remembers adding
+  const held = heldJobs(ctx.jobs);
+  const inside = { ...ctx, jobs: held.jobs };
+  ctx.db.$client.run('begin immediate');
+  let out: IssueRow[];
+  try {
+    out = await bulkChange(inside, who, picked, values);
+    ctx.db.$client.run('commit');
+  } catch (error) {
+    ctx.db.$client.run('rollback');
+    throw error;
+  }
+  await held.send();
+  return out;
+}
+
+async function bulkChange(
+  ctx: Ctx,
+  who: Who,
+  picked: { issue: IssueRow; board: BoardRow }[],
+  values: BulkValues,
+): Promise<IssueRow[]> {
   const out: IssueRow[] = [];
   for (const { issue, board } of picked) {
     let now = issue;

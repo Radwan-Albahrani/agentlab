@@ -1,7 +1,7 @@
 // The hub: the web app and its API on :8080 (behind the edge), the Docket service's notices on :8081 (its network
-// only), the phone-ping and web-push loops, and the workers of its own queue.
+// only), the phone-ping, homelab-alert and web-push loops, and the workers of its own queue.
 import { Failing, logger } from '@agentlab/log';
-import { connection } from '@agentlab/queue';
+import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { LOCAL } from '@agentlab/scope';
 import { ids, owner } from './cluster.ts';
 import { as } from './ctx.ts';
@@ -9,6 +9,7 @@ import { loadDisplay } from './display.ts';
 import { readEnv } from './env.ts';
 import { makeHub } from './hub.ts';
 import { migrate } from './migrate.ts';
+import { Alerts, POLL as ALERTS_POLL } from './notify/alerts.ts';
 import { Pusher, POLL as PUSH_POLL } from './notify/pusher.ts';
 import { POLL as PING_POLL, Watcher } from './notify/watcher.ts';
 import { Queues, workers } from './queue.ts';
@@ -25,11 +26,22 @@ const hub = makeHub(env, { background: queues, log });
 const failing = new Failing(log);
 const senders = { webpush: hub.webpush, bark: hub.bark, phones: hub.phones, askBox: hub.companionApi };
 
-for (const w of workers(queueConnection, senders)) {
+const running = workers(queueConnection, senders);
+for (const w of running) {
   w.on('failed', (job, error) => {
     log.warn(`job ${job?.name ?? '?'} ${job?.id ?? ''} failed:`, error.message);
   });
 }
+for (const q of queues.all) {
+  const ids = await recoverStalled(q);
+  if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
+}
+const stop = async (): Promise<void> => {
+  await stopWorkers(running); // a job cut short goes back in line, not left to stall
+  process.exit(0);
+};
+process.on('SIGTERM', () => void stop());
+process.on('SIGINT', () => void stop());
 
 // A sensing loop that keeps going whatever one round throws (what it finds becomes jobs).
 async function loop(label: string, everyMs: number, round: () => Promise<void>): Promise<never> {
@@ -53,6 +65,15 @@ if (env.barkUrl) {
   );
   hub.watcher = watcher;
   void loop('phone pings', PING_POLL * 1000, () => watcher.round(ids(hub.cluster())));
+  const alerts = new Alerts({
+    settings: hub.phones,
+    notices: async () => (await hub.host.api.alerts({})).notices,
+    admins: () => hub.cluster().auth.admins,
+    deliver: (p) => queues.bark(p),
+  });
+  void loop('homelab alerts', ALERTS_POLL * 1000, async () => {
+    await alerts.round();
+  });
 }
 
 const pusher = new Pusher(hub.webpush, queues, (person) => {

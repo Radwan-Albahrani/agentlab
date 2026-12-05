@@ -11,7 +11,7 @@ import {
   type StatusRole,
   type StatusType,
 } from '@agentlab/docket';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { agentsOf, boardFor, findBoard, ownerOf, roleOn, type BoardRow, type PersonWho } from './access.ts';
 import { DocketError, type Ctx } from './ctx.ts';
 import {
@@ -22,6 +22,7 @@ import {
   labels,
   members,
   projects,
+  redirects,
   statuses,
   views,
   type LinearSettings,
@@ -41,6 +42,8 @@ export const DEFAULT_PIPELINE: PipelineSettings = {
   rounds: 3,
   wip: 1,
   repo: '',
+  agent: '',
+  autoPickup: false,
 };
 
 export const LINEAR_OFF: LinearSettings = {
@@ -133,7 +136,22 @@ export function editBoard(
     ...(values.description === undefined ? {} : { description: values.description }),
     ...(values.estimates ? { estimates: values.estimates } : {}),
   };
-  if (Object.keys(set).length) ctx.db.update(boards).set(set).where(eq(boards.id, board.id)).run();
+  ctx.db.transaction((tx) => {
+    if (Object.keys(set).length) tx.update(boards).set(set).where(eq(boards.id, board.id)).run();
+    if (!set.key || set.key === board.key) return;
+    // the old identifiers (ENG-12) keep leading to their issues
+    for (const issue of tx
+      .select({ id: issues.id, number: issues.number })
+      .from(issues)
+      .where(eq(issues.board, board.id))
+      .all()) {
+      const key = `${board.key}-${issue.number}`;
+      tx.insert(redirects)
+        .values({ key, issue: issue.id })
+        .onConflictDoUpdate({ target: redirects.key, set: { issue: issue.id } })
+        .run();
+    }
+  });
   return { ...board, ...set };
 }
 
@@ -198,7 +216,7 @@ function capGrants(ctx: Ctx, board: BoardRow, email: string): void {
 }
 
 // An owner removes anyone; anyone may leave; the last owner can't.
-export function removeMember(ctx: Ctx, who: PersonWho, ref: string, email: string): void {
+export function removeMember(ctx: Ctx, who: PersonWho, ref: string, email: string): BoardRow {
   const them = email.trim().toLowerCase();
   const board = boardFor(ctx, who, ref, them === who.email ? 'viewer' : 'owner');
   teamBoard(board);
@@ -217,6 +235,7 @@ export function removeMember(ctx: Ctx, who: PersonWho, ref: string, email: strin
         .run();
     }
   });
+  return board;
 }
 
 // Someone @mentioned a person not on a team board: its owners decide whether they come in.
@@ -312,6 +331,24 @@ export function statusById(ctx: Ctx, board: string, id: string): StatusRow | und
     .from(statuses)
     .where(and(eq(statuses.board, board), eq(statuses.id, id)))
     .get();
+}
+
+export type StatusOf = (board: string, id: string) => StatusRow | undefined;
+
+// statusById over these boards' statuses, read at once.
+export function statusLookup(ctx: Ctx, boardIds: string[]): StatusOf {
+  const byId = new Map(
+    ctx.db
+      .select()
+      .from(statuses)
+      .where(inArray(statuses.board, boardIds))
+      .all()
+      .map((s) => [s.id, s]),
+  );
+  return (board, id) => {
+    const s = byId.get(id);
+    return s?.board === board ? s : undefined;
+  };
 }
 
 // A status by its id or its name (case aside).
@@ -440,7 +477,8 @@ export function setProjects(
   rows: { id?: string | undefined; name: string; repo: string }[],
 ): void {
   const board = boardFor(ctx, who, ref, 'member');
-  const old = new Set(projectsOf(ctx, board.id).map((p) => p.id));
+  const before = new Map(projectsOf(ctx, board.id).map((p) => [p.id, p]));
+  const old = new Set(before.keys());
   if (new Set(rows.map((r) => r.name.trim().toLowerCase())).size !== rows.length) {
     throw new DocketError('Two projects share a name.');
   }
@@ -449,6 +487,7 @@ export function setProjects(
     board: board.id,
     name: r.name.trim(),
     repo: r.repo.trim(),
+    linear: before.get(r.id ?? '')?.linear ?? '',
   }));
   const ids = new Set(kept.map((p) => p.id));
   ctx.db.transaction((tx) => {
@@ -488,12 +527,19 @@ export interface ViewInput {
 export function saveView(ctx: Ctx, who: PersonWho, ref: string, view: ViewInput): string {
   const board = boardFor(ctx, who, ref, 'viewer');
   const shared = view.shared === true;
-  if (shared && !roleAtLeast(roleOn(ctx, board, who.email), 'member')) {
+  const role = roleOn(ctx, board, who.email);
+  if (shared && !roleAtLeast(role, 'member')) {
     throw new DocketError('Viewers keep their views to themselves.');
   }
   const old = view.id ? ctx.db.select().from(views).where(eq(views.id, view.id)).get() : undefined;
   if (old && (old.board !== board.id || (old.person !== who.email && !old.shared))) {
     throw new DocketError('No such view.', 404);
+  }
+  if (old && old.person !== who.email && !roleAtLeast(role, 'member')) {
+    throw new DocketError('You can read this board, not change its shared views.', 403);
+  }
+  if (old && old.person !== who.email && !shared && role !== 'owner') {
+    throw new DocketError('Only its maker or a board owner stops sharing a view.', 403);
   }
   const row = {
     id: old?.id ?? newId(),
@@ -535,6 +581,9 @@ export function setPipeline(
   const board = boardFor(ctx, who, ref, 'owner');
   const given = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined));
   const pipeline: PipelineSettings = { ...board.pipeline, ...given };
+  if (values.agent && ownerOf(ctx, values.agent) !== who.email) throw new DocketError('Pick one of your own agents.');
+  if (pipeline.autoPickup && !pipeline.agent) pipeline.agent = agentsOf(ctx, who.email)[0] ?? '';
+  if (pipeline.autoPickup && !pipeline.agent) throw new DocketError('You have no agent to pick issues up.');
   ctx.db.update(boards).set({ pipeline }).where(eq(boards.id, board.id)).run();
   return pipeline;
 }
@@ -543,10 +592,17 @@ export function setLinear(ctx: Ctx, board: BoardRow, linear: LinearSettings): vo
   ctx.db.update(boards).set({ linear }).where(eq(boards.id, board.id)).run();
 }
 
-// The next number of a board's issues (ENG-12), taken.
+// The next number of a board's issues (ENG-12), taken; one a synced issue already shows as its Linear key is skipped.
 export function takeNumber(ctx: Ctx, board: string): number {
-  const row = ctx.db.select({ n: boards.nextNumber }).from(boards).where(eq(boards.id, board)).get();
-  const n = row?.n ?? 1;
+  const row = ctx.db.select({ n: boards.nextNumber, key: boards.key }).from(boards).where(eq(boards.id, board)).get();
+  let n = row?.n ?? 1;
+  const shown = (k: number) =>
+    ctx.db
+      .select({ id: issues.id })
+      .from(issues)
+      .where(and(eq(issues.board, board), eq(issues.linearKey, `${row?.key ?? ''}-${k}`)))
+      .get() !== undefined;
+  while (shown(n)) n++;
   ctx.db
     .update(boards)
     .set({ nextNumber: n + 1 })

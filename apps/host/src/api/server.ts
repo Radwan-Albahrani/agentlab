@@ -3,17 +3,18 @@
 import { chmodSync, chownSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Containers, host as calls, Usage, type HeldUpdate } from '@agentlab/contracts/host';
-import { Holds } from '@agentlab/releases';
+import { firstError, Holds } from '@agentlab/releases';
 import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
 import { serveJobs } from '@agentlab/queue/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Host } from '../context.ts';
-import { DEFS } from '../jobs/defs.ts';
+import { CHORES, DEFS } from '../jobs/defs.ts';
 import type { Queues } from '../jobs/enqueue.ts';
 import { cleanupLog } from '../janitor/janitor.ts';
 import { listSchedules, previewCleanup, runNow } from '../jobs/schedules.ts';
 import { logTail } from '../jobs/units.ts';
 import { JOB_LOG_TAIL, LOG_TAIL_LINES } from '../settings.ts';
+import { notices as alertNotices } from '../watch/alerts.ts';
 import { startScan } from '../watch/storage.ts';
 
 const EMPTY_USAGE: Usage = { at: 0, disks: {}, people: {}, units: {}, pool: null, converts: {}, images: [] };
@@ -23,8 +24,9 @@ function containers(host: Host): Containers {
   return parsed.success ? parsed.data : { at: 0, items: [], stacks: [] };
 }
 
-// held.json (the dependency job's) and rolled-back.json (agentctl update's), newest first.
-export function heldUpdates(dir: string): HeldUpdate[] {
+// held.json (the dependency job's: tried again at its next run, `retryAt`) and rolled-back.json (agentctl update's),
+// newest first, each with its first error in a sentence and its log.
+export function heldUpdates(dir: string, retryAt: number | null = null): HeldUpdate[] {
   const out: HeldUpdate[] = [];
   for (const [file, rolledBack] of [
     ['held.json', false],
@@ -39,7 +41,17 @@ export function heldUpdates(dir: string): HeldUpdate[] {
     const parsed = Holds.safeParse(raw);
     if (!parsed.success) continue;
     for (const [name, h] of Object.entries(parsed.data)) {
-      out.push({ name, version: h.version, check: h.check, at: h.at, rolledBack });
+      out.push({
+        name,
+        version: h.version,
+        check: h.check,
+        at: h.at,
+        rolledBack,
+        error: firstError(h.check, h.log),
+        log: h.log,
+        retryAt: rolledBack ? null : retryAt,
+        ...(h.url ? { url: h.url } : {}),
+      });
     }
   }
   return out.sort((a, b) => b.at - a.at);
@@ -70,8 +82,8 @@ export function app(host: Host, queues: Queues): FastifyInstance {
     return parsed.success ? parsed.data : EMPTY_USAGE;
   });
   serve(server, calls.held, async () => {
-    await Promise.resolve();
-    return { held: heldUpdates(join(host.paths.state, 'deps')) };
+    const next = (await queues[CHORES].getJobScheduler('deps-upgrade'))?.next ?? null;
+    return { held: heldUpdates(join(host.paths.state, 'deps'), next) };
   });
   serve(server, calls.events, async (input) => {
     await Promise.resolve();
@@ -80,6 +92,10 @@ export function app(host: Host, queues: Queues): FastifyInstance {
       .map((k) => k.trim())
       .filter(Boolean);
     return { events: host.store.events(kinds, input.limit ?? 200) };
+  });
+  serve(server, calls.alerts, async () => {
+    await Promise.resolve();
+    return { notices: alertNotices(host) };
   });
   serve(server, calls.restart, async (input) => {
     if (!knownContainer(host, input.container, false)) throw refuse(404, 'unknown container');

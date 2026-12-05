@@ -3,7 +3,7 @@
 // and the hub hearing counts and identifiers only.
 import { describe, expect, test } from 'bun:test';
 import { setGrant, setMember } from '../src/boards.ts';
-import { comment, commentsOf, deleteComment, editComment, react } from '../src/comments.ts';
+import { comment, commentsOf, deleteComment, editComment, react, resolveThread } from '../src/comments.ts';
 import { setCompanions } from '../src/companions.ts';
 import { inbox, needs, readInbox } from '../src/inbox.ts';
 import { createIssue } from '../src/issues.ts';
@@ -55,6 +55,21 @@ describe('threads', () => {
     await refused(editComment(w.ctx, person(SARA), lone.comment.id, 'Back'), 'No such comment.');
   });
 
+  test('a thread resolves from any of its comments, names who did, and a reply opens it again', async () => {
+    const { w, issue } = await setup();
+    const first = await comment(w.ctx, person(SARA), issue.id, 'First');
+    const reply = await comment(w.ctx, person(OMAR), issue.id, 'Reply', first.comment.id);
+    const thread = () => commentsOf(w.ctx, issue.id).find((c) => c.id === first.comment.id);
+    expect((await resolveThread(w.ctx, person(OMAR), reply.comment.id, true)).row.id).toBe(first.comment.id);
+    expect(thread()).toMatchObject({ resolved: w.ctx.now(), resolvedBy: 'Omar' });
+    await resolveThread(w.ctx, person(SARA), first.comment.id, false);
+    expect(thread()).toMatchObject({ resolved: 0, resolvedBy: '' });
+    await resolveThread(w.ctx, person(SARA), first.comment.id, true);
+    await comment(w.ctx, person(SARA), issue.id, 'One more thing', reply.comment.id);
+    expect(thread()?.resolved).toBe(0);
+    await refused(resolveThread(w.ctx, person(SARA), 'nope', true), 'No such comment.');
+  });
+
   test('a viewer comments; an agent comments as itself or as its companion, named so', async () => {
     const { w, board, issue } = await setup();
     await setMember(w.ctx, person(SARA), board.id, ADA, 'viewer');
@@ -77,6 +92,19 @@ describe('reactions', () => {
     expect(commentsOf(w.ctx, issue.id)[0]?.reactions).toEqual([{ emoji: '👍', people: ['Omar', 'Sara'], mine: false }]);
     expect(commentsOf(w.ctx, issue.id, `person:${OMAR}`)[0]?.reactions[0]?.mine).toBe(true);
     expect(() => react(w.ctx, agentWho('sara', SARA), said.comment.id, '🦄')).toThrow('An emoji is one of');
+    expect(() => react(w.ctx, person(OMAR), said.comment.id, '🦄')).toThrow('An emoji is one of');
+  });
+});
+
+describe('a comment sent again', () => {
+  test('with its client id is the same comment, and nobody hears of it twice', async () => {
+    const { w, issue } = await setup();
+    const first = await comment(w.ctx, person(SARA), issue.id, 'Hey @omar', '', 'client-0001');
+    const again = await comment(w.ctx, person(SARA), issue.id, 'Hey @omar', '', 'client-0001');
+    expect(again.comment.id).toBe(first.comment.id);
+    expect(commentsOf(w.ctx, issue.id)).toHaveLength(1);
+    expect(w.jobs.notified.filter((n) => n.kind === 'mention')).toHaveLength(1);
+    await refused(comment(w.ctx, person(OMAR), issue.id, 'Mine', '', 'client-0001'), 'That comment exists.');
   });
 });
 

@@ -4,8 +4,9 @@ import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { setMember, statusesOf } from '../src/boards.ts';
 import { issues } from '../src/db/schema.ts';
-import { historyOf } from '../src/history.ts';
+import { historyOf, log } from '../src/history.ts';
 import {
+  archivedOf,
   archiveIssue,
   bulk,
   createIssue,
@@ -16,12 +17,15 @@ import {
   moveIssue,
   relate,
   relationsOf,
+  searchText,
   setSubscribed,
+  unarchiveIssue,
   unrelate,
 } from '../src/issues.ts';
+import { comment, deleteComment } from '../src/comments.ts';
 import { positionBefore } from '../src/positions.ts';
 import { boardView, card } from '../src/shown.ts';
-import { OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
+import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
 
 async function setup() {
   const w = world();
@@ -131,22 +135,22 @@ describe('relations', () => {
     const { w, board, role } = await setup();
     const a = await createIssue(w.ctx, person(SARA), board, { title: 'A' });
     const b = await createIssue(w.ctx, person(SARA), board, { title: 'B' });
-    relate(w.ctx, person(SARA), b.id, 'blocked_by', a.id);
-    relate(w.ctx, person(SARA), a.id, 'blocks', b.id); // the same relation is kept once
-    relate(w.ctx, person(SARA), a.id, 'related', b.id);
-    relate(w.ctx, person(SARA), b.id, 'related', a.id);
+    await relate(w.ctx, person(SARA), b.id, 'blocked_by', a.id);
+    await relate(w.ctx, person(SARA), a.id, 'blocks', b.id); // the same relation is kept once
+    await relate(w.ctx, person(SARA), a.id, 'related', b.id);
+    await relate(w.ctx, person(SARA), b.id, 'related', a.id);
     expect(relationsOf(w.ctx, a.id).map((r) => r.type)).toEqual(['blocks', 'related']);
     expect(relationsOf(w.ctx, b.id).map((r) => r.type)).toEqual(['blocked_by', 'related']);
     expect(card(w.ctx, get(w.ctx, b.id), board, SARA).blocked).toBe(true);
     await moveIssue(w.ctx, person(SARA), a.id, role('done'));
     expect(card(w.ctx, get(w.ctx, b.id), board, SARA).blocked).toBe(false);
-    expect(() => relate(w.ctx, person(SARA), a.id, 'blocks', a.id)).toThrow('Pick another issue.');
+    await refused(relate(w.ctx, person(SARA), a.id, 'blocks', a.id), 'Pick another issue.');
     const other = await teamBoard(w, 'OPS');
     const elsewhere = await createIssue(w.ctx, person(SARA), other, { title: 'Elsewhere' });
-    expect(() => relate(w.ctx, person(SARA), a.id, 'related', elsewhere.id)).toThrow('same board');
+    await refused(relate(w.ctx, person(SARA), a.id, 'related', elsewhere.id), 'same board');
     const rel = relationsOf(w.ctx, a.id)[0];
-    expect(() => unrelate(w.ctx, person(SARA), elsewhere.id, rel?.id ?? '')).toThrow('No such relation.');
-    unrelate(w.ctx, person(SARA), b.id, rel?.id ?? '');
+    await refused(unrelate(w.ctx, person(SARA), elsewhere.id, rel?.id ?? ''), 'No such relation.');
+    await unrelate(w.ctx, person(SARA), b.id, rel?.id ?? '');
     expect(relationsOf(w.ctx, a.id).map((r) => r.type)).toEqual(['related']);
   });
 });
@@ -173,6 +177,27 @@ describe('bulk edits', () => {
     await bulk(w.ctx, person(SARA), [a.id], { archive: true });
     expect(get(w.ctx, a.id).archived).toBe(true);
   });
+
+  test('one transaction: a change that fails on a later issue leaves the earlier ones, their history and jobs as they were', async () => {
+    const { w, board, role } = await setup();
+    const a = await createIssue(w.ctx, person(SARA), board, { title: 'A' });
+    const b = await createIssue(w.ctx, person(SARA), board, { title: 'B' });
+    const notices = w.jobs.notified.length;
+    const entries = historyOf(w.ctx, a.id).length;
+    // the database refuses B's change only once A's is written
+    w.ctx.db.$client.run(
+      "create trigger refuse_b before update of priority on issues when new.title = 'B' begin select raise(abort, 'B refused'); end",
+    );
+    const values = { priority: 1, status: role('ready'), assignee: { kind: 'person' as const, email: OMAR } };
+    await refused(bulk(w.ctx, person(SARA), [a.id, b.id], values), 'Failed query: update "issues"');
+    expect(get(w.ctx, a.id)).toEqual(a);
+    expect(historyOf(w.ctx, a.id)).toHaveLength(entries);
+    expect(w.jobs.notified).toHaveLength(notices); // OMAR is never told of an assignment that did not happen
+    w.ctx.db.$client.run('drop trigger refuse_b');
+    await bulk(w.ctx, person(SARA), [a.id, b.id], values);
+    expect([get(w.ctx, a.id).priority, get(w.ctx, b.id).priority]).toEqual([1, 1]);
+    expect(w.jobs.notified.slice(notices).map((n) => n.person)).toEqual([OMAR, OMAR]);
+  });
 });
 
 describe('archive and followers', () => {
@@ -183,6 +208,40 @@ describe('archive and followers', () => {
     await refused(editIssue(w.ctx, person(SARA), issue.id, { title: 'New' }), 'No such issue.');
     expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'archived', by: 'Omar' });
     expect((await boardView(w.ctx, person(SARA), board.id)).issues).toHaveLength(0);
+  });
+
+  test('an archived issue is listed with who archived it, and comes back as it was; one Linear archived stays', async () => {
+    const { w, board, role } = await setup();
+    const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Old', status: role('working') });
+    await archiveIssue(w.ctx, person(OMAR), issue.id);
+    expect(archivedOf(w.ctx, board)).toEqual([
+      { id: issue.id, identifier: 'ENG-1', title: 'Old', at: w.clock.now, by: 'Omar', linear: false },
+    ]);
+    await refused(unarchiveIssue(w.ctx, person(ADA), issue.id), 'No such issue.'); // not on the board
+    const back = await unarchiveIssue(w.ctx, person(SARA), 'ENG-1');
+    expect([back.archived, back.status]).toEqual([false, role('working')]);
+    expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'unarchived', by: 'Sara' });
+    expect((await boardView(w.ctx, person(SARA), board.id)).issues.map((i) => i.id)).toEqual([issue.id]);
+    expect(archivedOf(w.ctx, board)).toEqual([]);
+    const synced = await createIssue(w.ctx, person(SARA), board, { title: 'From Linear' });
+    w.ctx.db.update(issues).set({ archived: true }).where(eq(issues.id, synced.id)).run();
+    log(w.ctx, synced.id, 'archived', 'linear');
+    expect(archivedOf(w.ctx, board)[0]).toMatchObject({ id: synced.id, by: 'Linear', linear: true });
+    await refused(unarchiveIssue(w.ctx, person(SARA), synced.id), 'unarchive it in Linear');
+  });
+
+  test('search finds words in descriptions and live comments, on the board asked only', async () => {
+    const { w, board } = await setup();
+    const inBody = await createIssue(w.ctx, person(SARA), board, { title: 'One', body: 'The OAuth callback 500s' });
+    const inComment = await createIssue(w.ctx, person(SARA), board, { title: 'Two' });
+    const gone = await createIssue(w.ctx, person(SARA), board, { title: 'Three' });
+    await createIssue(w.ctx, person(SARA), board, { title: 'Four', body: 'nothing here' });
+    await comment(w.ctx, person(OMAR), inComment.id, 'Saw an oauth error too');
+    const deleted = await comment(w.ctx, person(SARA), gone.id, 'oauth again');
+    await deleteComment(w.ctx, person(SARA), deleted.comment.id);
+    expect(searchText(w.ctx, board, 'OAUTH').sort()).toEqual([inBody.id, inComment.id].sort());
+    const other = await teamBoard(w, 'OPS');
+    expect(searchText(w.ctx, other, 'oauth')).toEqual([]);
   });
 
   test('its maker and assignee follow it; someone who stopped following stays so', async () => {

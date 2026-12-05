@@ -100,8 +100,8 @@ class Stack {
   readonly omar: config.AgentCfg;
   readonly stack = 'agentlab-agent-sara';
   readonly text = 'services: {}\n';
-  // the container was created at 16:00 UTC, the image rebuilt at 16:47:59 UTC
-  imageNow = '2026-11-02T19:47:59.480512677+03:00';
+  // the container runs sha256:running; the tag names this image now ('' when it cannot be read)
+  imageNow = 'sha256:rebuilt';
   t3: Record<string, [string, string, string][]> = {}; // agent id -> its T3 runs [run id, thread id, status]
 
   constructor(data: string) {
@@ -134,8 +134,10 @@ class Stack {
       const live = (this.t3[id] ?? []).filter(([, , s]) => !SETTLED.has(s)).map(([r, t]) => [r, t]);
       return [0, JSON.stringify(cmd.at(-1) === 'busy' ? live.length > 0 : live)];
     }
-    if (cmd[0] === 'docker' && cmd[1] === 'inspect') return [0, 'agentlab/agent:latest 2026-11-02T16:00:00.5Z'];
-    if (cmd[0] === 'docker' && cmd[1] === 'image' && cmd[2] === 'inspect') return [0, this.imageNow];
+    if (cmd[0] === 'docker' && cmd[1] === 'inspect') return [0, 'agentlab/agent:latest\tsha256:running'];
+    if (cmd[0] === 'docker' && cmd[1] === 'image' && cmd[2] === 'inspect') {
+      return this.imageNow ? [0, this.imageNow] : [1, 'Error response from daemon: No such image'];
+    }
     return [0, ''];
   }
 
@@ -165,13 +167,13 @@ describe('ImageRedeploy', () => {
   });
 
   test('the same image changes nothing', () => {
-    s.imageNow = '2026-11-02T18:59:00+03:00';
+    s.imageNow = 'sha256:running';
     const why = deploy.whyDeploy(s.cfg, s.stack, s.text);
     expect([why.kind, why.detail, why.deploys(), why.note(), why.skip()]).toEqual(['current', '', false, '', '']);
   });
 
-  test('unreadable times never count as newer', () => {
-    s.imageNow = 'not a time';
+  test('an image that cannot be read never counts as newer', () => {
+    s.imageNow = '';
     expect(s.why()).toEqual(['current', '']);
   });
 
@@ -498,6 +500,8 @@ describe('Settle', () => {
   type Row = [name: string, state: string, status: string, service: string, rendered: string];
   let views: Row[][];
   let errors: Record<string, string>; // container name -> the error Docker recorded starting it
+  let runs: Record<string, string>; // container name -> the image id it runs, when not the tag's current 'new'
+  let tagged: string | null; // the id the image tag names now; null when the image is gone
   let slept: number;
   let t: number;
   let cfg: config.Cluster;
@@ -509,6 +513,8 @@ describe('Settle', () => {
     cfg = resolve(d);
     views = [];
     errors = {};
+    runs = {};
+    tagged = 'new';
     slept = 0;
     t = 0;
   });
@@ -528,7 +534,10 @@ describe('Settle', () => {
         last = views[at++] ?? last;
         return [0, last.map((r) => r.join('\t')).join('\n')];
       }
-      if (cmd[1] === 'inspect') return [0, errors[cmd.at(-1) ?? ''] ?? ''];
+      const name = cmd.at(-1) ?? '';
+      if (cmd[1] === 'inspect' && cmd[3]?.includes('.Config.Image')) return [0, `img:latest\t${runs[name] ?? 'new'}`];
+      if (cmd[1] === 'inspect') return [0, errors[name] ?? ''];
+      if (cmd[1] === 'image') return tagged === null ? [1, 'No such image'] : [0, tagged];
       return [0, ''];
     });
     await deploy.settle(cfg, 'agentlab-agent-sara', kind, AGENT_TEXT, {
@@ -615,6 +624,50 @@ describe('Settle', () => {
     });
     expect(replaced).toEqual([['agent-x']]);
     expect(t).toBeGreaterThanOrEqual(deploy.STUCK_S);
+  });
+
+  test('a container of this render on an older image does not count, and gets one replacement', async () => {
+    const running: Row[] = [
+      ['agent-x', 'running', 'Up 3 days', 'agent', 'abc123'],
+      ['files-x', 'running', 'Up', 'files', 'abc123'],
+    ];
+    views = [running];
+    runs = { 'agent-x': 'old' };
+    const replaced: string[][] = [];
+    quiet();
+    const message = await failureOf(() =>
+      settle('agent', 20 * 60, (names) => {
+        replaced.push(names);
+        return Promise.resolve();
+      }),
+    );
+    expect(replaced).toEqual([['agent-x']]);
+    expect(message).toContain('did not come up');
+    expect(message).toContain('agent-x running (runs an older img:latest)');
+  });
+
+  test('a rebuilt image is newer by id, even when the cached build kept its old creation time', () => {
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      if (cmd[1] === 'ps') return [0, 'c1\nc2'];
+      if (cmd[1] === 'inspect') return [0, cmd.at(-1) === 'c1' ? 'img:latest\tsha256:old' : 'other:1\tsha256:o'];
+      if (cmd[1] === 'image') return [0, cmd.at(-1) === 'img:latest' ? 'sha256:new' : 'sha256:o'];
+      return [0, ''];
+    });
+    expect(deploy.staleImages(cfg, 'agentlab-agent-sara')).toEqual(['img:latest']);
+  });
+
+  test('a stack whose image is gone fails at once', async () => {
+    views = [
+      [
+        ['agent-x', 'running', 'Up 3 days', 'agent', 'abc123'],
+        ['files-x', 'running', 'Up', 'files', 'abc123'],
+      ],
+    ];
+    tagged = null;
+    const message = await failureOf(() => settle());
+    expect(slept).toBe(0);
+    expect(message).toContain('failed to start');
+    expect(message).toContain('img:latest no longer exists');
   });
 
   test('force remove kills the shim of a container that never exits', () => {

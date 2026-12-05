@@ -352,7 +352,7 @@ export async function update(
   channel: string,
   ts: string,
   text: string,
-  opts: { md?: string | null; note?: string | null; buttons?: readonly Button[] | null } = {},
+  opts: { md?: string | null; note?: string | null; buttons?: readonly Button[] | null; aloud?: string | null } = {},
 ): Promise<boolean> {
   if (isPaused(channel)) return false;
   const t = on(channel);
@@ -366,9 +366,10 @@ export async function endLine(
   text: string,
   note: string,
   waiting: boolean,
+  inT3: boolean,
 ): Promise<void> {
   if (isPaused(channel)) return;
-  await on(channel).endLine(channel, ts, text, note, waiting);
+  await on(channel).endLine(channel, ts, text, note, waiting, inT3);
 }
 
 export async function noteOnly(channel: string, thread: string | null, line: string): Promise<string | null> {

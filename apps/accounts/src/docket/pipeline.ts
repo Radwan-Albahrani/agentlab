@@ -13,19 +13,24 @@
 // (<handoff>/<run>/card.json, review.json), or from the PR's state on GitHub. Each step is a `pipeline-step` job; its
 // result goes to the machine, whose new stage is saved in runs.db and reported to the service (a `docket-report` job).
 // Nothing merges without a `decide` yes from the service (after its Undo) unless the board's merge rule is low_risk.
-import { mkdirSync, readdirSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Job } from 'bullmq';
+import { idle, waitOutUsageLimit } from '@agentlab/queue';
 import type { toAgent } from '@agentlab/contracts/docket-link';
 import {
   begin,
+  HALT_CHECK_MS,
+  haltOf,
   move,
+  repoFolder,
   restore,
   save,
   stageOf,
   type Ask,
+  type Halt,
   type PipelineEvent,
   type PipelineSnapshot,
   type SavedRun,
@@ -35,7 +40,9 @@ import type { Ctx } from '../ctx.ts';
 import { handovers, runs, type RunsDb } from '../db/index.ts';
 import { isRecord, readJsonLoose, str } from '../files.ts';
 import type { pipelineStep } from '../queue.ts';
-import type { Chats } from './chats.ts';
+import { seen, type ChatRuns, type Chats } from './chats.ts';
+import { handoverOver, moveHandover } from './handover-machine.ts';
+import { pick, type Workspace } from './repos.ts';
 
 export type Dispatch = z.output<typeof toAgent.startRun.input>;
 export type Step = z.output<typeof pipelineStep.schema>;
@@ -43,10 +50,13 @@ type StepInput = z.input<typeof pipelineStep.schema>;
 
 const RISKY = /migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission/i;
 const PR = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
-const STOPPED: readonly Stage[] = ['stopped', 'failed', 'merged'];
+const STOPPED: readonly Stage[] = ['stopping', 'stopped', 'failed', 'merged'];
+export const HALT_RETRY_MS = 15_000; // a stop T3 refused is sent again after this, doubling
+export const CI_WAITS = 60; // minutes a merge waits for a running CI
 
 export interface Facts {
-  project: string; // the workspace folder of the board's repository
+  project: string; // the workspace folder of the board's repository, or the one the agent picked
+  picked: string; // why the agent picked it ('' : the settings named it, or it is the only one)
   thread: string; // the plan-and-work chat
   reviewThread: string;
   reviewBy: '' | 'agent' | 'companion';
@@ -61,12 +71,14 @@ export interface Facts {
   review: { summary: string; findings: { title: string; path: string; line: string; body: string }[]; url: string };
   ci: '' | 'passing' | 'failing' | 'running';
   note: string;
+  ended: string; // what stopped or failed it, as its card says while its chats halt
   seq: number; // how many steps it has queued, for their job ids
 }
 
 export function freshFacts(): Facts {
   return {
     project: '',
+    picked: '',
     thread: '',
     reviewThread: '',
     reviewBy: '',
@@ -80,6 +92,7 @@ export function freshFacts(): Facts {
     review: { summary: '', findings: [], url: '' },
     ci: '',
     note: '',
+    ended: '',
     seq: 0,
   };
 }
@@ -88,6 +101,8 @@ export interface Report {
   detail?: string;
   pr?: { repo: string; number: number; url: string };
   ask?: { kind: Ask; text: string };
+  picked?: string;
+  halt?: { state: Halt; why: string };
 }
 
 export interface PipelineDeps {
@@ -100,10 +115,14 @@ export interface PipelineDeps {
   report(runId: string, stage: Stage, report: Report): Promise<void>;
   hasBot(): boolean; // the owner has a companion bot that can review a PR as its GitHub App
   pausedUntil(): Promise<number | undefined>; // a usage limit holds the agent until then
-  projects(): string[];
+  workspace: Workspace;
+  ask(prompt: string): Promise<string>; // one quick model call's answer ('' : none)
   pollMs: number;
-  companionWaitS: number; // a review the companion has not handed back by then is done by the agent itself
+  pickupS: number; // a review the companion has not picked up by then (down or stuck) is done by the agent itself
+  companionWaitS: number; // so is one it picked up but has not handed back by then
 }
+
+export const PICKUP_S = 300; // the companion looks for hand-overs every minute: five minutes is it being down
 
 export class StepError extends Error {}
 
@@ -165,7 +184,9 @@ async function advance(
   store(d, runId, run);
   const stage = stageOf(run.snapshot);
   const pr = run.facts.pr ?? undefined;
-  await d.report(runId, stage, { ...(pr ? { pr } : {}), ...report });
+  const state = haltOf(run.snapshot);
+  const halt = state ? { halt: { state, why: run.snapshot.context.haltWhy } } : {};
+  await d.report(runId, stage, { ...(pr ? { pr } : {}), ...halt, ...report });
   return stage;
 }
 
@@ -180,17 +201,24 @@ async function enqueue(
     f.seq += 1;
   });
   const attempt = run.snapshot.context.attempt;
-  await d.enqueue(`${runId}-${run.facts.seq}-${step}`, { runId, step, attempt, ...extra }, delayMs);
+  const card = { card: run.dispatch.issue.identifier, cardUrl: run.dispatch.issue.url };
+  await d.enqueue(`${runId}-${run.facts.seq}-${step}`, { runId, step, attempt, ...card, ...extra }, delayMs);
 }
 
-// The run fails, and a chat of it still going is stopped.
+// The run fails, and its chats halt.
 async function fail(d: PipelineDeps, runId: string, note: string): Promise<void> {
   const run = load(d, runId);
   if (!run || !run.snapshot.can({ type: 'fail' })) return;
-  await advance(d, runId, { type: 'fail' }, { detail: note.slice(0, 2000) }, (f) => {
-    f.note = note.slice(0, 300);
+  await over(d, runId, { type: 'fail' }, note, note.slice(0, 300));
+}
+
+// The run stops or fails (`ended` says why, as its card does), and a `stop` step halts its chats.
+async function over(d: PipelineDeps, runId: string, event: PipelineEvent, ended: string, note?: string) {
+  await advance(d, runId, event, { detail: ended.slice(0, 2000) }, (f) => {
+    f.ended = ended.slice(0, 2000);
+    if (note !== undefined) f.note = note;
   });
-  await stopChats(d, run.facts);
+  await enqueue(d, runId, 'stop');
 }
 
 // --- the hand-over files ---------------------------------------------------------------------------------------------
@@ -355,23 +383,38 @@ export function lowRisk(facts: Facts, verdict: string, pr: PrState | undefined):
   );
 }
 
-// The board's repository as a workspace folder: its name (owner/name or name), or the only repository there is.
-export function projectOf(d: PipelineDeps, repo: string | undefined): string {
-  const names = d.projects();
-  const want = (repo ?? '').split('/').pop() ?? '';
-  if (want) return names.includes(want) ? want : '';
-  return names.length === 1 ? (names[0] ?? '') : '';
-}
-
-// The repositories in the workspace (folders with a .git).
-export function workspaceProjects(root: string): string[] {
-  try {
-    return readdirSync(root)
-      .sort()
-      .filter((n) => !n.startsWith('.') && existsSync(join(root, n, '.git')));
-  } catch {
-    return [];
+// The workspace folder the run works in: the one the board's (or the issue's project's) repository names, else the
+// agent's pick and why (repos.ts); an error, for the run's failure, when there is none.
+export async function projectOf(
+  d: PipelineDeps,
+  runId: string,
+  dispatch: Dispatch,
+): Promise<{ folder: string; why: string } | { error: string }> {
+  const repos = await d.workspace.repos();
+  const where = d.ctx.env.workspace;
+  const listed = repos.map((r) => r.folder).join(', ') || 'none';
+  const set = dispatch.settings.repo ?? '';
+  if (set) {
+    const folder = repoFolder(set, repos);
+    if (folder) return { folder, why: '' };
+    return {
+      error: `The repository set for it, ${set}, is not in ${where} (there: ${listed}). Clone it there or change the setting.`,
+    };
   }
+  const history = d.db
+    .select({ runId: runs.runId, dispatch: runs.dispatch, facts: runs.facts })
+    .from(runs)
+    .orderBy(desc(runs.updated))
+    .all()
+    .filter((r) => r.runId !== runId && (r.dispatch as Dispatch).issue.board.id === dispatch.issue.board.id)
+    .map((r) => str((r.facts as Partial<Facts>).project))
+    .filter(Boolean);
+  const hints = (dispatch as Partial<Dispatch>).hints ?? { comments: [], links: [] }; // none on a run from before them
+  const picked = await pick(d.workspace, (prompt) => d.ask(prompt), { issue: dispatch.issue, hints, history });
+  if (picked) return picked;
+  return {
+    error: `Couldn't tell which repository this is for (in ${where}: ${listed}). Name a file or the repository in the issue, or set the board's repository.`,
+  };
 }
 
 // --- waiting ---------------------------------------------------------------------------------------------------------
@@ -380,13 +423,19 @@ export function workspaceProjects(root: string): string[] {
 async function chatEnded(d: PipelineDeps, runId: string, thread: string, stage: Stage): Promise<boolean> {
   for (;;) {
     if (stageOfRun(d, runId) !== stage) return false;
+    await untilUnpaused(d); // a chat the limit stopped is not over: it goes on after the reset
     if (!(await d.chats.running(thread))) return true;
-    await Bun.sleep(d.pollMs);
+    await idle(d.pollMs);
   }
 }
 
-async function untilUnpaused(d: PipelineDeps): Promise<void> {
-  while ((await d.pausedUntil()) !== undefined) await Bun.sleep(Math.max(d.pollMs, 1000));
+// While a usage limit holds the agent, the step's job waits delayed (its slot free) and runs again from its checkpoint
+// after the reset; outside a worker it waits here.
+export async function untilUnpaused(d: PipelineDeps): Promise<void> {
+  for (let until = await d.pausedUntil(); until !== undefined; until = await d.pausedUntil()) {
+    await waitOutUsageLimit(until * 1000);
+    await idle(Math.max(d.pollMs, 1000));
+  }
 }
 
 type Checkpoint = (patch: Partial<Step>) => Promise<void>;
@@ -455,9 +504,10 @@ export async function runStep(d: PipelineDeps, roles: Roles, step: Step, checkpo
       return merge(d, step);
     case 'follow-merge':
       return followMerge(d, step);
-    case 'answer':
     case 'stop':
-      return undefined; // done by decide and stopRun themselves
+      return halt(d, step);
+    case 'answer':
+      return undefined; // done by decide itself
   }
 }
 
@@ -468,14 +518,14 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
   let thread = step.thread;
   if (stage === 'queued' && !thread) {
     await untilUnpaused(d);
-    const project = projectOf(d, run.dispatch.settings.repo);
-    if (!project) {
-      const where = d.ctx.env.workspace;
-      await fail(d, step.runId, `Which repository is this for? Set the board's repository (a folder in ${where}).`);
+    const found = await projectOf(d, step.runId, run.dispatch);
+    if ('error' in found) {
+      await fail(d, step.runId, found.error);
       return;
     }
+    const project = found.folder;
     run = patch(d, step.runId, (f) => {
-      f.project = project;
+      Object.assign(f, { project, picked: found.why });
     });
     rmSync(folder(d, step.runId), { recursive: true, force: true });
     mkdirSync(folder(d, step.runId), { recursive: true });
@@ -490,7 +540,7 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
     }
     thread = started.thread;
     await checkpoint({ thread });
-    await advance(d, step.runId, { type: 'begin' }, {}, (f) => {
+    await advance(d, step.runId, { type: 'begin' }, { picked: found.why }, (f) => {
       Object.assign(f, { thread, note: '', reviewThread: '', reviewBy: '', plan: [] });
     });
     stage = 'planning';
@@ -569,7 +619,8 @@ async function worked(d: PipelineDeps, step: Step, checkpoint: Checkpoint, threa
 }
 
 // A review handed to the companion (review only: merges are the owner's), made once, and its answer; a refusal when
-// none came in time; undefined when the run moved on meanwhile.
+// the companion did not pick it up within pickupS (it is down or stuck) or did not answer within companionWaitS of
+// picking it up; undefined when the run moved on meanwhile.
 async function handover(
   d: PipelineDeps,
   runId: string,
@@ -577,7 +628,6 @@ async function handover(
   pr: { repo: string; number: number },
 ): Promise<typeof handovers.$inferSelect | undefined> {
   const stage: Stage = 'reviewing';
-  const waitS = d.companionWaitS;
   d.db
     .insert(handovers)
     .values({ id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', created: d.ctx.now() })
@@ -586,18 +636,24 @@ async function handover(
   for (;;) {
     const row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();
     if (!row) return undefined;
-    if (row.state !== 'open') return row;
+    if (handoverOver(row.state)) return row;
     if (stageOfRun(d, runId) !== stage) return undefined;
-    if (d.ctx.now() - row.created >= waitS) {
-      d.db
-        .update(handovers)
-        .set({ state: 'refused', problem: 'no answer from the companion', answered: d.ctx.now() })
-        .where(eq(handovers.id, id))
-        .run();
-      return { ...row, state: 'refused', problem: 'no answer from the companion' };
+    const late =
+      row.state === 'open'
+        ? d.ctx.now() - row.created >= d.pickupS && `the companion did not pick it up within ${minutes(d.pickupS)}`
+        : d.ctx.now() - (row.taken ?? row.created) >= d.companionWaitS && 'no answer from the companion';
+    if (late) {
+      const state = moveHandover(row.state, { type: 'refuse' });
+      d.db.update(handovers).set({ state, problem: late, answered: d.ctx.now() }).where(eq(handovers.id, id)).run();
+      continue;
     }
-    await Bun.sleep(d.pollMs);
+    await idle(d.pollMs);
   }
+}
+
+function minutes(s: number): string {
+  const m = Math.round(s / 60);
+  return m === 1 ? '1 minute' : `${m} minutes`;
 }
 
 async function review(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Promise<void> {
@@ -778,6 +834,26 @@ async function merge(d: PipelineDeps, step: Step): Promise<void> {
   const run = load(d, step.runId);
   if (!run || stageOf(run.snapshot) !== 'merging' || !run.facts.pr) return;
   const pr = run.facts.pr;
+  const link = pr.url || `${pr.repo}#${pr.number}`;
+  // only a green PR merges: a running CI is waited for (an hour at most), a failing one goes back to the owner
+  const now = await prState(d, run.facts);
+  if (now?.state === 'MERGED') {
+    await merged(d, step.runId, 'merged on GitHub');
+    return;
+  }
+  if (now?.ci === 'running' && step.round < CI_WAITS) {
+    await enqueue(d, step.runId, 'merge', { round: step.round + 1 }, 60_000);
+    return;
+  }
+  if (now?.ci === 'failing' || now?.ci === 'running') {
+    const note = `Not merged: CI is ${now.ci === 'failing' ? 'failing' : 'still running after an hour'}. Merge it on GitHub once it is green (${link}).`;
+    await advance(d, step.runId, { type: 'merge_failed' }, { detail: note }, (f) => {
+      f.note = note;
+      f.ci = now.ci;
+    });
+    await enqueue(d, step.runId, 'follow-merge', {}, 60_000);
+    return;
+  }
   const r = await d.gh(['pr', 'merge', String(pr.number), '-R', pr.repo, '--squash']);
   if (r.code) {
     // no right to merge (the GitHub sign-in can't), or GitHub refused: the owner merges, the run follows
@@ -804,18 +880,19 @@ async function followMerge(d: PipelineDeps, step: Step): Promise<void> {
 
 // --- what the service sends ------------------------------------------------------------------------------------------
 
-// A run to start (or start again after it stopped or failed); the same run while it goes on is a no-op.
+// A run to start (or start again after it was stopping, stopped or failed); the same run while it goes on is a no-op.
 export async function startRun(d: PipelineDeps, dispatch: Dispatch): Promise<void> {
   const settings = dispatch.settings;
   const old = load(d, dispatch.runId);
   if (old) {
     const stage = stageOf(old.snapshot);
-    if (stage !== 'stopped' && stage !== 'failed') return;
+    if (stage !== 'stopping' && stage !== 'stopped' && stage !== 'failed') return;
     old.snapshot = move(old.snapshot, { type: 'requeue' });
     old.dispatch = dispatch;
     old.snapshot = restore({ stage: 'queued', context: { ...old.snapshot.context, settings } });
     old.facts = { ...freshFacts(), note: old.facts.note, seq: old.facts.seq };
     store(d, dispatch.runId, old);
+    d.db.update(runs).set({ dispatch }).where(eq(runs.runId, dispatch.runId)).run(); // the issue and settings as now
   } else {
     const snapshot = begin(settings);
     d.db
@@ -835,14 +912,11 @@ export async function startRun(d: PipelineDeps, dispatch: Dispatch): Promise<voi
   await enqueue(d, dispatch.runId, 'plan');
 }
 
-// Its chats stop; a run already over (or merging) stays as it is.
+// The run is stopping and its chats halt in a `stop` step; a run already over (or merging) stays as it is.
 export async function stopRun(d: PipelineDeps, runId: string, by: string): Promise<void> {
   const run = load(d, runId);
-  if (!run || STOPPED.includes(stageOf(run.snapshot)) || !run.snapshot.can({ type: 'stop' })) return;
-  await advance(d, runId, { type: 'stop' }, { detail: `stopped by ${by}` });
-  for (const thread of [run.facts.thread, run.facts.reviewThread]) {
-    if (thread && (await d.chats.running(thread))) await d.chats.stop(thread);
-  }
+  if (!run || !run.snapshot.can({ type: 'stop' })) return;
+  await over(d, runId, { type: 'stop' }, `stopped by ${by}`);
 }
 
 export type Decision = z.output<typeof toAgent.decide.input>;
@@ -878,16 +952,13 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
       await enqueue(d, decision.runId, 'plan', { thread: run.facts.thread });
       return;
     }
-    const next = await advance(
-      d,
-      decision.runId,
-      { type: 'plan_answer', yes: decision.yes, change: false },
-      {
-        detail: decision.yes ? 'plan approved' : 'plan declined',
-      },
-    );
-    if (next === 'working') await enqueue(d, decision.runId, 'work');
-    else await stopChats(d, run.facts);
+    const event: PipelineEvent = { type: 'plan_answer', yes: decision.yes, change: false };
+    if (!decision.yes) {
+      await over(d, decision.runId, event, 'plan declined');
+      return;
+    }
+    if ((await advance(d, decision.runId, event, { detail: 'plan approved' })) === 'working')
+      await enqueue(d, decision.runId, 'work');
     return;
   }
   if (decision.ask === 'merge') {
@@ -921,10 +992,47 @@ export async function decide(d: PipelineDeps, decision: Decision): Promise<void>
   if (step) await enqueue(d, decision.runId, step, { thread: run.facts.thread });
 }
 
-async function stopChats(d: PipelineDeps, facts: Facts): Promise<void> {
-  for (const thread of [facts.thread, facts.reviewThread]) {
-    if (thread && (await d.chats.running(thread))) await d.chats.stop(thread);
+// The `stop` step of a stopping or failed run, one fact for its machine per step, each read from T3 or its stop call
+// (a stopping run is stopped only on chats_settled).
+// requesting: T3's database is read, and the chats it shows running are sent a stop (interrupt_sent, or
+// interrupt_failed with T3's error), or none runs (chats_settled); confirming: it is read again (chats_settled, or
+// still_running). The next step follows from where the machine went: a read after HALT_CHECK_MS, another stop at once
+// when the reads ran out, or after HALT_RETRY_MS, doubling, when T3 refused; none once halted or stuck.
+async function halt(d: PipelineDeps, step: Step): Promise<void> {
+  const run = load(d, step.runId);
+  const state = run ? haltOf(run.snapshot) : null;
+  if (!run || (state !== 'requesting' && state !== 'confirming')) return;
+  const chats = [
+    { name: 'the chat', thread: run.facts.thread },
+    { name: 'the review chat', thread: run.facts.reviewThread },
+  ].filter((c) => c.thread);
+  const read: { name: string; thread: string; runs: ChatRuns }[] = [];
+  for (const c of chats) read.push({ ...c, runs: await d.chats.runs(c.thread) });
+  const going = read.filter((c) => c.runs.going.length);
+  const saw = (list: typeof read) => list.map((c) => seen(c.name, c.thread, c.runs)).join('; ');
+  let event: PipelineEvent;
+  if (!going.length) event = { type: 'chats_settled', why: saw(read) || 'the run started no T3 chat' };
+  else if (state === 'confirming') event = { type: 'still_running', why: saw(going) };
+  else {
+    const refused: string[] = [];
+    for (const c of going) {
+      try {
+        await d.chats.stop(c.thread);
+      } catch (error) {
+        refused.push(`${c.name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    event = refused.length
+      ? { type: 'interrupt_failed', why: refused.join('; ') }
+      : { type: 'interrupt_sent', why: `T3 took the stop for ${going.map((c) => c.name).join(' and ')}` };
   }
+  await advance(d, step.runId, event, { detail: run.facts.ended });
+  const after = load(d, step.runId)?.snapshot;
+  if (!after) return;
+  const { halts, checks } = after.context;
+  if (haltOf(after) === 'confirming') await enqueue(d, step.runId, 'stop', {}, HALT_CHECK_MS[checks]);
+  else if (haltOf(after) === 'requesting')
+    await enqueue(d, step.runId, 'stop', {}, event.type === 'still_running' ? 0 : HALT_RETRY_MS * 2 ** (halts - 1));
 }
 
 // The owner's plain comment on the issue reaches the run's work chat, like a message in it, while a chat of the run

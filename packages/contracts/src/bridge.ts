@@ -16,7 +16,7 @@ export const StartInput = z.object({
   title: z.string().max(120).optional(),
   message: z.string(),
   companion: z.string().optional(), // its name: the chat gets this companion's Docket tools and role
-  tier: z.enum(['default', 'fast']).default('default'),
+  tier: z.enum(['default', 'standard']).default('default'), // standard: Sonnet on a Claude agent, else the default
 });
 
 // T3's delivery of a sent message: 'queued' when the chat reads it only after its current step ends
@@ -70,6 +70,13 @@ export const bridge = {
     path: '/api/handovers',
     input: z.object({}),
     output: z.object({ items: z.array(Handover) }),
+  }),
+  // the companion started on one: the pipeline then waits for its answer instead of reviewing it itself
+  take: call({
+    method: 'POST',
+    path: '/api/handovers/take',
+    input: z.object({ id: z.string().min(1) }),
+    output: Done,
   }),
   handBack: call({ method: 'POST', path: '/api/handovers/done', input: HandBack, output: Done }),
 } as const;

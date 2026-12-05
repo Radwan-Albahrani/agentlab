@@ -1,13 +1,23 @@
 // The agent's own queue (Valkey inside its container, /run/agent/queue.sock): what the Accounts app does in the
 // background, each kind a job with retries that the hub shows and can retry.
+import type { JobLink } from '@agentlab/contracts/jobs';
 import { defineJob } from '@agentlab/queue';
 import { toAgent } from '@agentlab/contracts/docket-link';
-import { Ask, Stage } from '@agentlab/docket';
+import { Ask, Halt, Stage } from '@agentlab/docket';
 import { z } from 'zod';
 
 export const AGENT = 'agent';
 export const DOCKET = 'docket';
 export const MAX_TRIES = 5; // a "continue" T3 refused is tried again each minute, then given up
+
+// A job's T3 chat as its link (the hub makes it a link into this agent's T3); none before the chat started.
+function chat(thread: string): JobLink | undefined {
+  return thread ? { label: 'T3 chat', thread } : undefined;
+}
+
+function short(text: string): string {
+  return text.length > 60 ? `${text.slice(0, 59)}…` : text;
+}
 
 // Say "continue" to a chat a usage limit stopped, once the limit has reset (a delayed job; its id names the stopped run,
 // so each stopped run gets one).
@@ -23,7 +33,8 @@ export const resume = defineJob({
     due: z.number(),
     by: z.enum(['schedule', 'hub']),
   }),
-  title: (d) => `Continue "${d.title || d.thread}" after its usage limit`,
+  title: (d) => (d.title ? `Continue “${d.title}” after its usage limit` : 'Continue a chat after its usage limit'),
+  link: (d) => chat(d.thread),
   options: { attempts: MAX_TRIES, backoff: { type: 'fixed', delay: 60_000 }, removeOnComplete: { age: 3 * 86400 } },
 });
 
@@ -32,7 +43,8 @@ export const release = defineJob({
   queue: AGENT,
   name: 'release',
   schema: z.object({ thread: z.string().min(1) }),
-  title: (d) => `Drop the worktrees of review ${d.thread}`,
+  title: () => 'Drop the worktrees of a finished PR review',
+  link: (d) => chat(d.thread),
   // its id (the chat) dedupes only while it waits or runs: a later review in the same chat is released again
   options: { attempts: 3, removeOnComplete: true },
 });
@@ -52,6 +64,17 @@ export const STEPS = [
   'follow-merge',
   'stop',
 ] as const;
+const STEP_WORDS: Record<(typeof STEPS)[number], string> = {
+  plan: 'Plan the work',
+  work: 'Do the work',
+  review: 'Review the PR',
+  fix: 'Fix what the review found',
+  'offer-merge': 'Offer the PR for merging',
+  merge: 'Merge the PR',
+  answer: 'Pass on your answer',
+  'follow-merge': 'Follow the merge through',
+  stop: "Stop the run's T3 chats",
+};
 export const pipelineStep = defineJob({
   queue: DOCKET,
   name: 'pipeline-step',
@@ -64,8 +87,11 @@ export const pipelineStep = defineJob({
     thread: z.string().default(''),
     handover: z.string().default(''),
     reminded: z.boolean().default(false),
+    card: z.string().default(''), // the run's Docket card (ENG-12) and its page, for people reading the job
+    cardUrl: z.string().default(''),
   }),
-  title: (d) => `${d.step} for run ${d.runId}`,
+  title: (d) => `${STEP_WORDS[d.step]} for ${d.card || `the Docket run ${d.runId}`}`,
+  link: (d) => chat(d.thread) ?? (d.cardUrl ? { label: d.card || 'Docket card', href: d.cardUrl } : undefined),
   // a step that fails after its tries fails its run: the owner sees why and starts it again from Docket
   options: { attempts: 4 },
 });
@@ -74,13 +100,10 @@ export const pipelineStep = defineJob({
 export const mentionRun = defineJob({
   queue: DOCKET,
   name: 'mention-run',
-  schema: toAgent.runMention.input.extend({
-    thread: z.string().default(''), // checkpoints: the chat it started, when, and the reply it handed over
-    started: z.number().default(0),
-    reminded: z.boolean().default(false),
-    reply: z.string().default(''),
-  }),
-  title: (d) => `@${d.companion ?? 'agent'} on ${d.issue.identifier}`,
+  // thread: the chat it started, for its link and for a cancel to stop (the run's state is its machine's, in runs.db)
+  schema: toAgent.runMention.input.extend({ thread: z.string().default('') }),
+  title: (d) => `Answer @${d.companion ?? 'agent'} on ${d.issue.identifier}: “${short(d.issue.title)}”`,
+  link: (d) => chat(d.thread) ?? { label: d.issue.identifier, href: d.issue.url },
 });
 
 // A run's stage or a mention's state for the Docket service, retried while the link is down.
@@ -96,6 +119,7 @@ export const docketReport = defineJob({
       detail: z.string().default(''),
       pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).optional(),
       ask: z.object({ kind: Ask, text: z.string() }).optional(),
+      halt: z.object({ state: Halt, why: z.string() }).optional(),
     }),
     z.object({
       kind: z.literal('mention'),
@@ -106,7 +130,15 @@ export const docketReport = defineJob({
     }),
   ]),
   title: (d) =>
-    d.kind === 'stage' ? `Tell Docket run ${d.runId} is ${d.stage}` : `Tell Docket mention ${d.mentionId} ${d.state}`,
+    d.kind === 'stage'
+      ? `Tell Docket a card's run is now ${d.stage.replaceAll('_', ' ')}`
+      : `Tell Docket an @mention was ${d.state === 'started' ? 'taken up' : d.state}`,
+  link: (d) =>
+    d.kind === 'mention'
+      ? chat(d.thread ?? '')
+      : d.pr
+        ? { label: `${d.pr.repo}#${d.pr.number}`, href: d.pr.url }
+        : undefined,
   options: { attempts: 20, backoff: { type: 'exponential', delay: 5000 } },
 });
 

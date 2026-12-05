@@ -97,10 +97,9 @@ export function issueLevel(ctx: Ctx, who: Who, issue: IssueRow, board: BoardRow)
   if (board.archived) return undefined;
   if (who.kind === 'person') return cap(roleOn(ctx, board, who.email));
   const onBoard = agentLevel(ctx, board, who.agent);
-  if (onBoard) return onBoard;
-  if (!assignedTo(issue, who.agent)) return undefined;
-  // an issue assigned to it, on a board it was not given: it works it as far as its owner's role there goes
-  return cap(roleOn(ctx, board, ownerOf(ctx, who.agent) ?? '')) ?? 'read';
+  if (onBoard === 'work' || !assignedTo(issue, who.agent)) return onBoard;
+  // an issue assigned to it: it works it as far as its owner's role there goes, and loses it when the owner leaves
+  return cap(roleOn(ctx, board, ownerOf(ctx, who.agent) ?? '')) ?? onBoard;
 }
 
 // A board for a person who needs at least `needed` on it; others are told it does not exist.

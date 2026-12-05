@@ -23,6 +23,7 @@ import { now } from '../src/store.ts';
 import { fakeHost, fakeJob, rejection, type Fake } from './helpers.ts';
 
 const argv = (raw: unknown): string[] => command(Manage.parse(raw))[0];
+const live = new AbortController().signal; // a run nobody cancels
 
 describe('commands', () => {
   test('are checked and never options', () => {
@@ -163,6 +164,8 @@ describe('a job runs agentctl in its own unit', () => {
     await Bun.sleep(20);
     const cmd = u.started[0] ?? [];
     expect(cmd.slice(0, 3)).toEqual(['systemd-run', '--unit', unitName('manage-1', 1)]);
+    expect(cmd).toContain('Slice=agentlab.slice');
+    expect(cmd).toContain('MemoryMax=4G');
     expect(cmd.slice(-5)).toEqual(['/repo/cli/agentctl', 'agent', 'add', 'lina', 'lina@example.com']);
     expect((job.data as { run?: UnitRun }).run?.unit).toBe('agentlab-job-manage-1-1'); // kept while it runs
     u.finish(0, '  deploy agentlab-agent-lina\n! Cloudflare was not updated\n');
@@ -231,6 +234,20 @@ describe('units', () => {
     expect(Date.now() - started).toBeLessThan(3000);
   });
 
+  test('a cancelled command says stopped once it exited, killed when it ignored SIGTERM', async () => {
+    const stopped = await run(['sleep', '30'], { signal: AbortSignal.timeout(100) });
+    expect(stopped.out).toBe('Cancelled: sleep 30 was stopped');
+    const ran = await run(['sh', '-c', "trap '' TERM; sleep 30"], { signal: AbortSignal.timeout(300) });
+    expect(ran.out).toEndWith('ignored SIGTERM for 5 s and was killed');
+  }, 15_000);
+
+  test('a command can be followed line by line as it prints, and still gives its whole output', async () => {
+    const seen: string[] = [];
+    const ran = await run(['sh', '-c', 'echo one; sleep 0.1; printf "two\\nthree"'], { onLine: (l) => seen.push(l) });
+    expect(seen).toEqual(['one', 'two', 'three']);
+    expect(ran).toEqual({ code: 0, out: 'one\ntwo\nthree' });
+  });
+
   test("agentctl in a unit gets the watcher's config, which a transient unit would not inherit", () => {
     expect(agentctlEnv({ AGENTLAB_CONFIG: '/etc/agentlab/x.toml', HOME: '/root' })).toEqual([
       '--setenv=AGENTLAB_CONFIG=/etc/agentlab/x.toml',
@@ -238,15 +255,16 @@ describe('units', () => {
     expect(agentctlEnv({})).toEqual([]);
   });
 
-  test('the update and the backup run below the agents, and a stuck backup is stopped', async () => {
+  test('the update and the backup run below the agents, capped in their pool, and a stuck backup is stopped', async () => {
+    const pool = ['Slice=agentlab.slice', 'MemoryHigh=3G', 'MemoryMax=4G', 'MemorySwapMax=0'];
     for (const [name, props] of [
-      ['update', ['Nice=10', 'IOSchedulingClass=idle']],
-      ['backup', ['Nice=10', 'IOSchedulingClass=idle', 'RuntimeMaxSec=3h']],
+      ['update', [...pool, 'Nice=10', 'IOSchedulingClass=idle']],
+      ['backup', [...pool, 'Nice=10', 'IOSchedulingClass=idle', 'RuntimeMaxSec=3h']],
     ] as const) {
       const fake = fakeHost();
       const u = units(fake);
       const handler = handlers(fake.host, { pollMs: 5 }).find((h) => h.def.name === name);
-      const running = handler?.run({}, fakeJob(`${name}-1`));
+      const running = handler?.run({}, fakeJob(`${name}-1`), live);
       await Bun.sleep(20);
       const cmd = u.started[0] ?? [];
       const set = cmd.flatMap((c, i) => (cmd[i - 1] === '-p' && !c.startsWith('Standard') ? [c] : []));
@@ -265,7 +283,7 @@ describe('chores', () => {
     const janitorJob = handlers(fake.host, { main: '/release/apps/host/src/main.ts' }).find(
       (h) => h.def.name === 'janitor',
     );
-    expect(await janitorJob?.run({ why: 'scheduled' }, fakeJob('j-1'))).toEqual(result);
+    expect(await janitorJob?.run({ why: 'scheduled' }, fakeJob('j-1'), live)).toEqual(result);
     const [call] = fake.calls;
     expect(call?.cmd.slice(0, 6)).toEqual(['nice', '-n', '10', 'ionice', '-c', '3']);
     expect(call?.cmd.slice(-4)).toEqual(['/release/apps/host/src/main.ts', 'janitor', '--why', 'scheduled']);
@@ -276,17 +294,34 @@ describe('chores', () => {
     const fake = fakeHost();
     fake.answer = () => ({ code: 0, out: `result: ${JSON.stringify({ report: [], freed: 0, items: [] })}` });
     const preview = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 'janitor-preview');
-    expect(await preview?.run({}, fakeJob('p-1'))).toEqual({ report: [], freed: 0, items: [] });
+    expect(await preview?.run({}, fakeJob('p-1'), live)).toEqual({ report: [], freed: 0, items: [] });
     expect(fake.calls[0]?.cmd.slice(-5)).toEqual(['main.ts', 'janitor', '--dry', '--why', 'preview']);
+  });
+
+  test("each step the cleanup's process prints becomes its job's progress", async () => {
+    const fake = fakeHost();
+    fake.answer = (_cmd, o) => {
+      o.onLine?.("step: Checking sara's processes…");
+      o.onLine?.('sara: no worktrees');
+      o.onLine?.("step: Looking for agentlab's leftovers on the host…");
+      return { code: 0, out: `result: ${JSON.stringify({ report: [], freed: 0 })}` };
+    };
+    const preview = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 'janitor-preview');
+    const job = fakeJob('p-1');
+    await preview?.run({}, job, live);
+    expect((job as unknown as { progress: unknown[] }).progress).toEqual([
+      { step: "Checking sara's processes…" },
+      { step: "Looking for agentlab's leftovers on the host…" },
+    ]);
   });
 
   test('a chore whose process failed fails the try with its last line', async () => {
     const fake = fakeHost();
     fake.answer = () => ({ code: 1, out: 'walking\nError: EACCES: permission denied' });
     const deps = handlers(fake.host, {}).find((h) => h.def.name === 'deps-upgrade');
-    expect((await rejection(deps?.run({}, fakeJob('d-1')))).message).toBe('Error: EACCES: permission denied');
+    expect((await rejection(deps?.run({}, fakeJob('d-1'), live))).message).toBe('Error: EACCES: permission denied');
     fake.answer = () => ({ code: 0, out: 'no result line' });
-    expect((await rejection(deps?.run({}, fakeJob('d-2')))).message).toBe('no result line');
+    expect((await rejection(deps?.run({}, fakeJob('d-2'), live))).message).toBe('no result line');
   });
 });
 
@@ -297,7 +332,7 @@ describe('the manage worker', () => {
     const manage = handlers(fake.host, { pollMs: 5 }).find((h) => h.def.name === 'manage');
     const job = fakeJob('manage-5', {}, 0, 4);
     const data = { job: Manage.parse({ op: 'agent.set', id: 'omar', memory: '4g' }), by: 'admin@example.com' };
-    const running = manage?.run(data, job);
+    const running = manage?.run(data, job, live);
     await Bun.sleep(20);
     u.finish(1, 'error: omar has no such limit\n');
     expect(await rejection(running)).toBeInstanceOf(UnrecoverableError);
@@ -311,7 +346,7 @@ describe('the manage worker', () => {
     const u = units(fake);
     const manage = handlers(fake.host, { pollMs: 5 }).find((h) => h.def.name === 'manage');
     const data = { job: Manage.parse({ op: 'agent.remove', id: 'omar', deleteData: false }), by: 'a' };
-    const running = manage?.run(data, fakeJob('manage-6'));
+    const running = manage?.run(data, fakeJob('manage-6'), live);
     await Bun.sleep(20);
     u.finish(0, 'removed\n');
     expect(await running).toEqual({ ok: true, message: 'Done.' });
@@ -332,7 +367,7 @@ describe('the manage worker', () => {
     mkdirSync(fake.host.paths.state, { recursive: true });
     writeFileSync(state, JSON.stringify({ state: 'paused', why: 'host restarted' }));
     u.active.add('agentlab-convert-sara');
-    const running = convert?.run({ disk: 'sara', by: 'a' }, job);
+    const running = convert?.run({ disk: 'sara', by: 'a' }, job, live);
     await Bun.sleep(20);
     expect(u.started[0]?.slice(-4)).toEqual(['storage', 'convert', 'sara', '--start']);
     writeFileSync(state, JSON.stringify({ state: 'copying', copied: 10, total: 100 }));
@@ -353,7 +388,7 @@ describe('the manage worker', () => {
     (job as unknown as { updateProgress: () => Promise<void> }).updateProgress = () => Promise.resolve();
     mkdirSync(fake.host.paths.state, { recursive: true });
     writeFileSync(join(fake.host.paths.state, 'convert-sara.json'), JSON.stringify({ state: 'starting' }));
-    const running = convert?.run({ disk: 'sara', by: 'a' }, job);
+    const running = convert?.run({ disk: 'sara', by: 'a' }, job, live);
     await Bun.sleep(20);
     u.finish(0, 'started\n');
     expect((await rejection(running)).message).toBe("the conversion's unit stopped while starting");
@@ -369,7 +404,7 @@ describe('the manage worker', () => {
     const state = join(fake.host.paths.state, 'convert-omar.json');
     writeFileSync(state, JSON.stringify({ state: 'waiting' }));
     u.active.add('agentlab-convert-omar');
-    const running = convert?.run({ disk: 'omar', by: 'a' }, job);
+    const running = convert?.run({ disk: 'omar', by: 'a' }, job, live);
     await Bun.sleep(20);
     writeFileSync(state, JSON.stringify({ state: 'blocked', why: 'mkfs.btrfs is missing' }));
     expect(await rejection(running)).toBeInstanceOf(UnrecoverableError);

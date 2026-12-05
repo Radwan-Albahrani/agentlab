@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs';
 import { text } from '../shapes.ts';
 import { dumps } from '../store/pyjson.ts';
 import { short, lastQuestion, plain } from './text.ts';
+import type { LiveAsk } from './t3worker.ts';
 
 export type Json = Record<string, unknown>;
 
@@ -41,6 +42,8 @@ export class T3Files {
   private readonly askIds: AskIds;
   private readonly asked = new Map<string, [number, AppIds]>(); // agent -> (when answered, its ids)
   private readonly asking = new Set<string>();
+  private readonly lives = new Map<string, [number, Live]>(); // agent -> (when read, how busy it was)
+  private readonly reading = new Set<string>();
 
   constructor(template: string, agentDir: (id: string) => string, askIds: AskIds = () => null) {
     this.template = template;
@@ -114,76 +117,141 @@ export class T3Files {
     return tid ? this.threadLink(profile, tid) : '';
   }
 
-  // How busy the agent is, as counts only: chats running (the owner's, and background ones such as a companion's),
-  // waiting on an answer, finished or failed in the last hours, and paused by a usage limit (a limit stop is no
-  // failure: the resumer continues it). Subagents don't count as chats of their own.
-  live(profile: string, at = Date.now() / 1000): Live {
-    const out: Live = { running: 0, background: 0, waiting: 0, done: 0, failed: 0, limited: 0, resumesAt: null };
-    const cutoff = stamp(at - RECENT_S);
+  // How busy the agent is (readLive): read here the first time, then at most LIVE_FRESH ms old, read again on the
+  // reader thread behind the answer, so a request never waits on T3's large database.
+  live(profile: string): Live {
+    const kept = this.lives.get(profile);
+    if (!kept) {
+      const out = this.readLive(profile);
+      this.lives.set(profile, [performance.now(), out]);
+      return out;
+    }
+    if (performance.now() - kept[0] >= LIVE_FRESH && !this.reading.has(profile)) {
+      this.reading.add(profile);
+      void liveOffLoop(this.db(profile))
+        .then(
+          (out) => {
+            this.lives.set(profile, [performance.now(), out]);
+          },
+          () => undefined,
+        )
+        .finally(() => this.reading.delete(profile));
+    }
+    return kept[1];
+  }
+
+  private readLive(profile: string): Live {
     try {
-      this.read(profile, (db) => {
-        const worker = sql<number>`${isWorker()}`;
-        const active = db
-          .select({ worker, n: countDistinct(Thread.threadId) })
-          .from(Run)
-          .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-          .where(and(isActive(), isNull(Thread.deletedAt), not(isSubagent())))
-          .groupBy(worker)
-          .all();
-        for (const { worker: background, n } of active) {
-          if (background) out.background += n;
-          else out.running += n;
-        }
-        const waiting = db
-          .select({ n: countDistinct(Request.threadId) })
-          .from(Request)
-          .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
-          .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt)))
-          .get();
-        out.waiting = waiting?.n ?? 0;
-        const recent = and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()));
-        const done = db
-          .select({ n: countDistinct(Thread.threadId) })
-          .from(Run)
-          .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-          .where(and(recent, eq(Run.status, 'completed')))
-          .get();
-        out.done = done?.n ?? 0;
-        const failed = db
-          .select({ run: Run.runId, thread: Run.threadId, status: Run.status, done: Run.completedAt })
-          .from(Run)
-          .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-          .where(and(recent, eq(Run.status, 'failed')))
-          .all();
-        const stops = limitStops(db, failed);
-        out.failed = new Set(failed.filter((r) => !stops.get(r.run)?.[0]).map((r) => r.thread)).size;
-        const paused = limited(db, at);
-        const subagents = new Set(
-          db
-            .select({ thread: Thread.threadId })
-            .from(Thread)
-            .where(
-              and(
-                inArray(
-                  Thread.threadId,
-                  paused.map((p) => p.thread),
-                ),
-                isSubagent(),
-              ),
-            )
-            .all()
-            .map((r) => r.thread),
-        );
-        const chats = paused.filter((p) => !subagents.has(p.thread));
-        out.limited = chats.length;
-        const resets = chats.flatMap((p) => (p.resets_at === null ? [] : [p.resets_at]));
-        out.resumesAt = resets.length ? Math.min(...resets) : null;
-      });
+      return this.read(profile, (db) => readLive(db));
     } catch {
       // no database yet (an agent that never ran T3), or T3 holds a lock past the timeout
+      return { ...NO_LIVE };
     }
-    return out;
   }
+}
+
+const NO_LIVE: Live = { running: 0, background: 0, waiting: 0, done: 0, failed: 0, limited: 0, resumesAt: null };
+export const LIVE_FRESH = 2_000; // ms
+
+type LiveAnswer = { id: number; ok: true; live: Live } | { id: number; ok: false; error: string };
+
+let reader: Worker | null = null;
+let asks = 0;
+const waiting = new Map<number, (a: LiveAnswer) => void>();
+
+// The T3 reader thread (t3worker.ts), started on first use; one that crashed fails what waited on it and is replaced.
+function readerThread(): Worker {
+  if (reader) return reader;
+  const w = new Worker(new URL('./t3worker.ts', import.meta.url).href);
+  w.unref(); // it never keeps the hub (or a test run) alive
+  w.onmessage = (event: MessageEvent<LiveAnswer>) => {
+    waiting.get(event.data.id)?.(event.data);
+    waiting.delete(event.data.id);
+  };
+  w.onerror = (event: ErrorEvent) => {
+    for (const [id, done] of waiting) done({ id, ok: false, error: event.message || 'the T3 reader stopped' });
+    waiting.clear();
+    if (reader === w) reader = null;
+    w.terminate();
+  };
+  reader = w;
+  return w;
+}
+
+// readLive of the database at `path` on the reader thread.
+async function liveOffLoop(path: string): Promise<Live> {
+  const ask: LiveAsk = { id: ++asks, path };
+  const a = await new Promise<LiveAnswer>((resolve) => {
+    waiting.set(ask.id, resolve);
+    readerThread().postMessage(ask);
+  });
+  if (!a.ok) throw new Error(a.error);
+  return a.live;
+}
+
+// How busy the agent is, as counts only: chats running (the owner's, and background ones such as a companion's),
+// waiting on an answer, finished or failed in the last hours, and paused by a usage limit (a limit stop is no
+// failure: the resumer continues it). Subagents don't count as chats of their own.
+export function readLive(db: T3, at = Date.now() / 1000): Live {
+  const out: Live = { ...NO_LIVE };
+  const cutoff = stamp(at - RECENT_S);
+  const worker = sql<number>`${isWorker()}`;
+  const active = db
+    .select({ worker, n: countDistinct(Thread.threadId) })
+    .from(Run)
+    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+    .where(and(isActive(), isNull(Thread.deletedAt), not(isSubagent())))
+    .groupBy(worker)
+    .all();
+  for (const { worker: background, n } of active) {
+    if (background) out.background += n;
+    else out.running += n;
+  }
+  const waiting = db
+    .select({ n: countDistinct(Request.threadId) })
+    .from(Request)
+    .innerJoin(Thread, eq(Thread.threadId, Request.threadId))
+    .where(and(eq(Request.status, 'pending'), isNull(Thread.deletedAt)))
+    .get();
+  out.waiting = waiting?.n ?? 0;
+  const recent = and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()));
+  const done = db
+    .select({ n: countDistinct(Thread.threadId) })
+    .from(Run)
+    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+    .where(and(recent, eq(Run.status, 'completed')))
+    .get();
+  out.done = done?.n ?? 0;
+  const failed = db
+    .select({ run: Run.runId, thread: Run.threadId, status: Run.status, done: Run.completedAt })
+    .from(Run)
+    .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
+    .where(and(recent, eq(Run.status, 'failed')))
+    .all();
+  const stops = limitStops(db, failed);
+  out.failed = new Set(failed.filter((r) => !stops.get(r.run)?.[0]).map((r) => r.thread)).size;
+  const paused = limited(db, at);
+  const subagents = new Set(
+    db
+      .select({ thread: Thread.threadId })
+      .from(Thread)
+      .where(
+        and(
+          inArray(
+            Thread.threadId,
+            paused.map((p) => p.thread),
+          ),
+          isSubagent(),
+        ),
+      )
+      .all()
+      .map((r) => r.thread),
+  );
+  const chats = paused.filter((p) => !subagents.has(p.thread));
+  out.limited = chats.length;
+  const resets = chats.flatMap((p) => (p.resets_at === null ? [] : [p.resets_at]));
+  out.resumesAt = resets.length ? Math.min(...resets) : null;
+  return out;
 }
 
 export const NEWEST_TTL = 10; // s

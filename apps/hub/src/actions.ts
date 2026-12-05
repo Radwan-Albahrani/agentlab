@@ -1,7 +1,7 @@
 // The page's button actions: each answers the toast text; a Refusal carries a message for the person.
 import { adapter, EMAIL, ID, isChatApp, LABEL, RESERVED } from '@agentlab/cluster';
 import { policy } from '@agentlab/companion-store';
-import type { Manage } from '@agentlab/contracts/host';
+import { AlertKind, type Manage } from '@agentlab/contracts/host';
 import { agents, apps, companions, displayName, fixedOwner } from './cluster.ts';
 import { mineCompanion, person, type Ctx } from './ctx.ts';
 import { containerNames } from './domains.ts';
@@ -419,7 +419,7 @@ export function secret(h: Hub, what: string, b: Json): string {
 // The signed-in person's own iPhone (Bark) settings.
 export async function notification(h: Hub, ctx: Ctx, act: string, b: Json): Promise<string> {
   const who = person(ctx);
-  const known = ['test', 'mute', 'encrypt', 'minutes', 'enckey', 'key', 'unlink'];
+  const known = ['test', 'mute', 'encrypt', 'minutes', 'enckey', 'key', 'unlink', 'alert'];
   if (!known.includes(act)) throw new Refusal('Unknown action.');
   if (!who) throw new Refusal('Sign in to set up notifications: they go to the phone of the person signed in.');
   const phones = h.phones;
@@ -451,6 +451,16 @@ export async function notification(h: Hub, ctx: Ctx, act: string, b: Json): Prom
       const n = Math.trunc(Number(b['minutes']) || 3);
       phones.update(who, { min_minutes: Math.max(0, Math.min(240, n)) });
       return 'Saved.';
+    }
+    case 'alert': {
+      // homelab alerts are ops: an admin's alone
+      if (!ctx.viewer.admin) throw new Refusal('Homelab alerts go to admins only.');
+      const kind = AlertKind.safeParse(b['kind']);
+      if (!kind.success) throw new Refusal('Which alert?');
+      const alerts = phones.load(who).alerts;
+      const on = !alerts[kind.data];
+      phones.update(who, { alerts: { ...alerts, [kind.data]: on } });
+      return on ? 'Alert on.' : 'Alert off.';
     }
     case 'enckey': {
       const key = str(b['key']).trim();

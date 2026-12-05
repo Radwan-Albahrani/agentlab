@@ -25,12 +25,16 @@ PLAYWRIGHT=mcr.microsoft.com/playwright:v1.64.1-noble
 DOCKET_TAG=agentlab/docket
 DOCKET_OFFSET=50   # hub i's own Docket answers on TEST_PORT+DOCKET_OFFSET+i
 SPECS=(app.spec.ts perf.spec.ts docket.spec.ts)
+POOL=()  # on an agentlab host the containers share the agents' memory pool (builds run in BuildKit, outside it),
+# each capped with no swap (scripts/check.sh sets CHECK_MEMORY outside CI): a check never takes the serving host
+[ -d /sys/fs/cgroup/agentlab.slice ] &&
+  POOL=(--cgroup-parent=agentlab.slice --memory "${CHECK_MEMORY:-6g}" --memory-swap "${CHECK_MEMORY:-6g}")
 
 die() { echo "error: $*" >&2; exit 1; }
 
 cmd_check() {
   # Bun installs (always from the frozen bun.lock: FIX fixes code, never moves dependencies) and runs every tool.
-  docker run --label agentlab.check=1 --rm -e FIX="${FIX:-}" -v "${HUB}/web:/web" -v agentlab-hub-web-modules:/web/node_modules -w /web "${BUN}" sh -c '
+  docker run "${POOL[@]}" --label agentlab.check=1 --rm -e FIX="${FIX:-}" -v "${HUB}/web:/web" -v agentlab-hub-web-modules:/web/node_modules -w /web "${BUN}" sh -c '
     set -eo pipefail
     bun install --frozen-lockfile --silent
     if [ -n "$FIX" ]; then ./node_modules/.bin/oxlint --type-aware --fix >/dev/null || true; bun fmt --no-script >/dev/null; fi
@@ -72,9 +76,9 @@ cmd_instance() {
       # the images' own hub, web app and Docket with the test helpers beside their code; each keeps its data inside
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
         local docket_port=$((TEST_PORT + DOCKET_OFFSET + i))
-        docker run --label agentlab.check=1 -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
+        docker run "${POOL[@]}" --label agentlab.check=1 -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
           -v "${REPO}/apps/docket/test:/app/apps/docket/test:ro" "${docket_image}" bun apps/docket/test/instance.ts >/dev/null &
-        docker run --label agentlab.check=1 -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
+        docker run "${POOL[@]}" --label agentlab.check=1 -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
           -e HUB_DOCKET_URL="http://127.0.0.1:${docket_port}" \
           -v "${REPO}/apps/hub/test:/app/apps/hub/test:ro" "${image}" bun apps/hub/test/instance.ts /tmp/hub >/dev/null &
       done
@@ -101,9 +105,9 @@ cmd_e2e() {
   # Playwright needs its own image (browsers and their libraries) and runs on Node; Bun installs its packages
   # once per Bun version, and never over a copy another run is executing
   local bin=agentlab-hub-bun-${BUN##*:}
-  docker run --label agentlab.check=1 --rm -v "${bin}:/out" "${BUN}" \
+  docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "${bin}:/out" "${BUN}" \
     sh -c '[ -x /out/bun ] || { cp /usr/local/bin/bun /out/bun.$$ && mv /out/bun.$$ /out/bun; }'
-  docker run --label agentlab.check=1 --rm --network host --ipc host -e BASE_URL="${base}" -e SHOTS="${SHOTS:+/shots}" \
+  docker run "${POOL[@]}" --label agentlab.check=1 --rm --network host --ipc host -e BASE_URL="${base}" -e SHOTS="${SHOTS:+/shots}" \
     -v "${bin}:/opt/bun:ro" -v "${HUB}/web/e2e:/e2e" -v agentlab-hub-e2e-modules:/e2e/node_modules \
     ${SHOTS:+-v "${SHOTS}:/shots"} -w /e2e "${PLAYWRIGHT}" \
     sh -c '/opt/bun/bun install --frozen-lockfile --silent && /opt/bun/bun x playwright test "$@"' _ "${specs[@]}"
@@ -124,7 +128,7 @@ cmd_browser() {
   for SLOT in $(seq 1 30); do
     # a slot whose ports something else listens on is skipped
     seq $((7189 + 100 * SLOT)) $((7189 + 100 * SLOT + HUBS - 1)) | grep -qxF "${listening}" && continue
-    docker create --label agentlab.check=1 --name "agentlab-hub-test-${SLOT}" "${IMAGE}" true >/dev/null 2>&1 && { claimed=1; break; }
+    docker create "${POOL[@]}" --label agentlab.check=1 --name "agentlab-hub-test-${SLOT}" "${IMAGE}" true >/dev/null 2>&1 && { claimed=1; break; }
   done
   [ -n "${claimed}" ] || die "no free slot: docker ps -a --filter label=agentlab.check=1"
   TEST_PORT=$((7189 + 100 * SLOT)) NAME=agentlab-hub-test-${SLOT}
