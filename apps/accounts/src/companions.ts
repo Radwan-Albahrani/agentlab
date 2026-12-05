@@ -12,7 +12,7 @@ import { settings } from './codemode.ts';
 import { isRecord, readJsonLoose, writeText } from './files.ts';
 import { NAME as CONNECTOR } from './connectors.ts';
 
-const CONTAINER = /^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$/; // a companion container's name
+export const CONTAINER = /^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$/; // a companion container's name
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
 export class CompanionError extends Error {}

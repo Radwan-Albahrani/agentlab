@@ -1,18 +1,20 @@
-// The Accounts app's HTTP side on :8790. No login of its own: every route but the bridge and the Docket link trusts
-// network position (only the edge, behind the gate, and the hub reach the agent's network); the companion's bridge
-// routes need its key, the Docket link the agent's link key.
-import Fastify, { type FastifyInstance } from 'fastify';
-import { accounts } from '@agentlab/contracts/accounts';
-import { health } from '@agentlab/contracts/bridge';
+// The Accounts app's HTTP side on :8790, which the agent's companions reach too (and a companion reads other people's
+// messages): the owner's routes need the key only the hub and the gate have (~/.config/agent/accounts-key), each
+// companion's bridge routes its own key, the jobs API either (the owner's job commands in a companion's chats), the
+// Docket link the agent's link key; health and the two redirects (/ and /browser, which the edge sends behind the
+// gate) need none.
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import { accounts, KEY_HEADER } from '@agentlab/contracts/accounts';
+import { KEY_HEADER as BRIDGE_KEY_HEADER, health } from '@agentlab/contracts/bridge';
 import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
 import { serveJobs } from '@agentlab/queue/fastify';
 import type { Agent } from './agent.ts';
 import { tellCompanions } from './agent.ts';
-import { serveBridge } from './bridge.ts';
+import { companionOf, serveBridge } from './bridge.ts';
 import { browserUp } from './callback.ts';
 import * as companions from './companions.ts';
 import * as connectors from './connectors.ts';
-import { serveLink } from './docket/link.ts';
+import { keyMatches, serveLink } from './docket/link.ts';
 import * as envfile from './envfile.ts';
 import * as onboarding from './onboarding.ts';
 import * as page from './page.ts';
@@ -39,7 +41,7 @@ function bad(error: unknown): never {
 }
 
 export async function server(a: Agent): Promise<FastifyInstance> {
-  const { ctx, signIns } = a;
+  const { ctx } = a;
   const app = Fastify({ bodyLimit: 1_048_576 });
   useContracts(app);
   app.addHook('onRequest', (_req, reply, done) => {
@@ -64,6 +66,36 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     return reply.redirect(`${view}/vnc.html?autoconnect=1&resize=scale&path=${ws}`, 302);
   });
 
+  const header = (req: FastifyRequest, name: string): string => {
+    const given = req.headers[name];
+    return typeof given === 'string' ? given : '';
+  };
+  const owners = (req: FastifyRequest): boolean => keyMatches(ctx.paths.accountsKey, header(req, KEY_HEADER));
+  app.register((owner, _opts, done) => {
+    owner.addHook('onRequest', async (req, reply) => {
+      if (!owners(req)) return reply.code(403).send({ error: 'only the hub and the gate call this' });
+    });
+    ownerRoutes(owner, a);
+    done();
+  });
+  // the agent's jobs: the hub's Jobs page, and the owner's job commands in their companions' chats
+  app.register((jobs, _opts, done) => {
+    jobs.addHook('onRequest', async (req, reply) => {
+      if (!owners(req) && !companionOf(ctx, header(req, BRIDGE_KEY_HEADER)))
+        return reply.code(403).send({ error: 'only the hub, the gate and its companions call this' });
+    });
+    serveJobs(jobs, [a.agentQueue, a.docketQueue], DEFS);
+    done();
+  });
+  serveBridge(app, { ctx, db: a.db, grants: a.grants, agentQueue: a.agentQueue });
+  await serveLink(app, ctx, a.link);
+  return app;
+}
+
+// What the hub (for the agent's owner) and the gate ask: sign-ins, pairing and devices, env vars, nudges and companion
+// records. A companion never has their key.
+function ownerRoutes(app: FastifyInstance, a: Agent): void {
+  const { ctx, signIns } = a;
   serve(app, accounts.page, () => page.page(ctx, signIns));
   serve(app, accounts.act, async (input) => ({ message: await page.act(ctx, signIns, input).catch(bad) }));
   serve(app, accounts.state, async (input) => {
@@ -174,9 +206,4 @@ export async function server(a: Agent): Promise<FastifyInstance> {
       return bad(error);
     }
   });
-
-  serveJobs(app, [a.agentQueue, a.docketQueue], DEFS);
-  serveBridge(app, { ctx, db: a.db, grants: a.grants, agentQueue: a.agentQueue });
-  await serveLink(app, ctx, a.link);
-  return app;
 }

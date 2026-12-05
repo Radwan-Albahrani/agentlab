@@ -1,5 +1,6 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}; pure functions.
 import { hubAddress } from '@agentlab/cluster';
+import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/contracts/accounts';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -39,6 +40,12 @@ export const CLOUDFLARED_UID = 65532; // the image's nonroot user
 export const GATE_SECRETS_DIR = 'secrets/gate';
 export const GATE_SECRETS = '/run/agentlab-gate';
 export const GATE_UID = 10001;
+// The key only the hub and the gate call an agent's Accounts app with (its companions reach :8790 too): <id>.key here,
+// the agent's copy in its home.
+export const ACCOUNTS_KEYS_DIR = `secrets/${ACCOUNTS_KEYS}`;
+export const ACCOUNTS_KEY = '.config/agent/accounts-key';
+export const GATE_ACCOUNTS_KEYS = '/run/agentlab-accounts-keys';
+export const BRIDGE_KEYS = '.config/agent/bridge-keys'; // in the agent's home: each companion's own bridge key
 export const ACME_TOKEN = '/run/secrets/cloudflare-dns-token';
 export const AGENTLAB_NET = '10.207.0.0/16';
 
@@ -320,10 +327,12 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
   const none = cfg.auth.mode === 'none';
   const gateEnv: Record<string, string> = { AGENTLAB_CLUSTER: '/etc/agentlab/cluster.json', TZ: cfg.timezone };
   if (none) gateEnv['GATE_ALLOW_NONE'] = '1'; // local testing only: the edge is loopback-bound either way
-  let gateMounts = mounts;
+  // each agent's Accounts key, for the onboarding check (the hub reads them in /secrets)
+  let gateMounts = [...mounts, `${data}/${ACCOUNTS_KEYS_DIR}:${GATE_ACCOUNTS_KEYS}:ro`];
+  gateEnv['GATE_ACCOUNTS_KEYS'] = GATE_ACCOUNTS_KEYS;
   if (!none) {
     // the session key signs X-Agentlab-Proof, the only sign-in the hub trusts; HTTPS adds its client
-    gateMounts = [...mounts, `${data}/${GATE_SECRETS_DIR}:${GATE_SECRETS}:ro`];
+    gateMounts = [...gateMounts, `${data}/${GATE_SECRETS_DIR}:${GATE_SECRETS}:ro`];
     gateEnv['GATE_SECRETS'] = GATE_SECRETS;
   }
   const hubEnv: Record<string, string> = {

@@ -5,7 +5,7 @@ import { logger, type Logger } from '@agentlab/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accountsUrl, agentDir, isHostAgent, withHostAgent } from './cluster.ts';
+import { accountsKey, accountsUrl, agentDir, isHostAgent, withHostAgent } from './cluster.ts';
 import { displayFile } from './display.ts';
 import type { Env } from './env.ts';
 import { Bark } from './notify/bark.ts';
@@ -77,7 +77,11 @@ export function makeHub(env: Env, parts: Parts): Hub {
     { folder: env.extraSecrets, map: env.extraSecretsMap, label: env.extraSecretsLabel },
     cluster,
   );
-  const agents = new Agents((id) => accountsUrl(cluster(), env.agentUrl, id), parts.fetch);
+  const agents = new Agents(
+    (id) => accountsUrl(cluster(), env.agentUrl, id),
+    (id) => accountsKey(env.secrets, id),
+    parts.fetch,
+  );
   return {
     env,
     log,

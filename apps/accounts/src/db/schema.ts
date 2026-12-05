@@ -54,5 +54,13 @@ export const handovers = sqliteTable('handovers', {
   problem: text('problem').notNull().default(''),
   created: real('created').notNull(),
   taken: real('taken'),
+  taker: text('taker'), // the companion that took it: only it answers it
   answered: real('answered'),
+});
+
+// The companion (its bot's container name) whose bridge start opened a chat: only it sends to, stops or ends it.
+export const bridgedThreads = sqliteTable('bridged_threads', {
+  thread: text('thread').primaryKey(),
+  companion: text('companion').notNull(),
+  at: real('at').notNull(),
 });

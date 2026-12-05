@@ -144,8 +144,7 @@ export class Harness {
         },
         0,
       ),
-      onboarding: new Onboarding(quiet, (upstream) => {
-        const agent = upstream.replace(/^http:\/\/agent-/, '');
+      onboarding: new Onboarding(quiet, (agent) => {
         this.asked.push(agent);
         const answer = this.done[agent];
         if (answer instanceof Error) return Promise.reject(answer);

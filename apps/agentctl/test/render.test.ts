@@ -257,6 +257,7 @@ google_client_secret_file = "/s/secret"
     const core = render.core(c).services;
     expect(Object.keys(rec(at(core, 'gate', 'environment'))).sort()).toEqual([
       'AGENTLAB_CLUSTER',
+      'GATE_ACCOUNTS_KEYS',
       'GATE_SECRETS',
       'TZ',
     ]);

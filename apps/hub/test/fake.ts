@@ -3,7 +3,14 @@
 // the hub is given. URLs: http://agents/<id>/..., http://host/..., http://docket/..., http://bark/... (anything else
 // is unreachable).
 import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
-import { accounts, type Flow, type Nudge, type Page, type Summary } from '@agentlab/contracts/accounts';
+import {
+  accounts,
+  KEY_HEADER as ACCOUNTS_KEY_HEADER,
+  type Flow,
+  type Nudge,
+  type Page,
+  type Summary,
+} from '@agentlab/contracts/accounts';
 import { docket } from '@agentlab/contracts/docket';
 import {
   host,
@@ -235,6 +242,7 @@ export class Upstream {
   // Docket
   docketNeeds: Record<string, { waiting: number; unread: number; unreadAt: number | null; failed: number }> = {};
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
+  accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
   docketListeners: string[] = []; // which of Docket's listeners each call reached
 
   onboarding(agent: string): Page['onboarding'] {
@@ -347,7 +355,8 @@ export class Upstream {
     if (made) return made;
     const app = Fastify();
     useContracts(app);
-    app.addHook('onRequest', async (_req, reply) => {
+    app.addHook('onRequest', async (req, reply) => {
+      this.accountsKeys.push([agent, String(req.headers[ACCOUNTS_KEY_HEADER] ?? '')]);
       const forced = this.forced[agent];
       if (forced) await reply.code(forced.status).send(forced.body);
     });

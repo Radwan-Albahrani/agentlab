@@ -1,7 +1,7 @@
 // The hub's screens (hub/tests/test_hub.py Screens, and the screen tests in Access): the activity feed, agent states,
 // live updates, the build, snoozes, Now, disk images and conversions, storage, secrets, needs and search.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { links, requestHost } from '../src/cluster.ts';
@@ -199,6 +199,19 @@ describe('home', () => {
     expect(await t.hub.agents.summary('lab')).toEqual(first); // fresh: asked once
     t.hub.agents.forget('lab'); // what a POST to the agent does
     expect(await t.hub.agents.summary('lab')).toBeNull();
+  });
+
+  test("every call on an agent's Accounts app carries that agent's key, which its companions don't have", async () => {
+    mkdirSync(join(t.env.secrets, 'accounts'), { recursive: true });
+    writeFileSync(join(t.env.secrets, 'accounts', 'lab.key'), 'lab-key\n');
+    await t.hub.agents.summary('lab');
+    await t.hub.agents.jobs('lab');
+    await t.hub.agents.get('admin', 'devices', {}).catch(() => null);
+    expect(t.up.accountsKeys).toEqual([
+      ['lab', 'lab-key'],
+      ['lab', 'lab-key'],
+      ['admin', ''], // none made for it yet: the agent refuses it
+    ]);
   });
 
   test('a case says where they asked, from the link to their message', () => {

@@ -156,7 +156,7 @@ and the agent's `companion` command say about them. A chat app's secrets are its
 
 | File                                      |                                                                                                                                                                                               |
 | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agent-key.txt`                           | Shared key for the agent's bridge; the same value must be in the agent's `~/.config/agent/bridge-key`.                                                                                        |
+| `agent-key.txt`                           | Written by agentctl: this companion's own key for the agent's bridge, also in the agent's `~/.config/agent/bridge-keys/<name>.key`. It says which companion calls.                            |
 | `hub-key.txt`                             | Written by agentctl: the key the hub's calls to the companion's API carry; anything else on the agent's network is refused.                                                                   |
 | `github-app-id.txt`, `github-app-key.pem` | Optional, for pull request reviews. Read when used, so they can be added later without a restart.                                                                                             |
 | `work-tools.md`                           | Optional. Prompt text describing the owner's work tools for errands (e.g. a read-only mail search CLI, a password vault CLI in the agent). Without it, errands use only the browser's logins. |

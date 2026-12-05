@@ -1,20 +1,26 @@
 // Whether an agent's owner finished onboarding: done is remembered for good, not done for 10 s, and an agent that
 // doesn't answer counts as done, so a sick Accounts app never locks anyone out of T3.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { invoke } from '@agentlab/contracts';
-import { accounts, PORT } from '@agentlab/contracts/accounts';
+import { accounts, KEY_HEADER, PORT } from '@agentlab/contracts/accounts';
 import type { Logger } from '@agentlab/log';
 
 export const TIMEOUT_MS = 2_000;
 
-export type AskDone = (upstream: string) => Promise<boolean>;
+export type AskDone = (agentId: string, upstream: string) => Promise<boolean>;
 
-export async function askDone(upstream: string): Promise<boolean> {
-  const answer = await invoke(
-    accounts.onboarding,
-    {},
-    { base: `${upstream.replace(/\/+$/, '')}:${PORT}`, timeoutMs: TIMEOUT_MS },
-  );
-  return answer.done;
+// Asks with the agent's Accounts key from `keys` (agentctl's <data>/secrets/accounts: <id>.key).
+export function askDone(keys: string): AskDone {
+  return async (agentId, upstream) => {
+    const key = /^[\w-]+$/.test(agentId) ? readFileSync(join(keys, `${agentId}.key`), 'utf8').trim() : '';
+    const answer = await invoke(
+      accounts.onboarding,
+      {},
+      { base: `${upstream.replace(/\/+$/, '')}:${PORT}`, timeoutMs: TIMEOUT_MS, headers: { [KEY_HEADER]: key } },
+    );
+    return answer.done;
+  };
 }
 
 export class Onboarding {
@@ -24,7 +30,7 @@ export class Onboarding {
   private readonly done = new Set<string>();
   private readonly notDone = new Map<string, number>(); // agent id -> when we learned it (monotonic ms)
 
-  constructor(log: Logger, ask: AskDone = askDone) {
+  constructor(log: Logger, ask: AskDone) {
     this.log = log;
     this.ask = ask;
   }
@@ -35,7 +41,7 @@ export class Onboarding {
     if (seen !== undefined && performance.now() - seen < this.notDoneTtlMs) return true;
     let done: boolean;
     try {
-      done = await this.ask(upstream);
+      done = await this.ask(agentId, upstream);
     } catch (error) {
       this.log.warn(`onboarding state of ${agentId} unknown: ${String(error)}`);
       return false;

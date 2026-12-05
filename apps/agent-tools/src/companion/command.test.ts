@@ -415,10 +415,13 @@ test('a wrong command prints the usage and exits 2', async () => {
   expect(err.join('')).toContain('companion list');
 });
 
-test('the records come from the Accounts app; its refusal and its silence are said as such', async () => {
+test('the records come from the Accounts app with the agent key; its refusal and its silence are said as such', async () => {
+  mkdirSync(join(home, '.config', 'agent'), { recursive: true });
+  writeFileSync(join(home, '.config', 'agent', 'accounts-key'), 'the-key\n');
   const server = Bun.serve({
     port: 0,
     fetch: async (req) => {
+      if (req.headers.get('x-accounts-key') !== 'the-key') return Response.json({ error: 'no key' }, { status: 403 });
       const path = new URL(req.url).pathname;
       if (path === '/api/companions') return Response.json({ companions: [], connectors: [], own: [...READ_TOOLS] });
       if (path === '/api/companions/save') {
@@ -430,7 +433,8 @@ test('the records come from the Accounts app; its refusal and its silence are sa
   });
   const url = `http://127.0.0.1:${server.port}`;
   try {
-    const records = accountsRecords(url);
+    expect(await failure(accountsRecords(url, join(home, 'elsewhere')).list())).toBe('companion: no key');
+    const records = accountsRecords(url, home);
     expect((await records.list()).own).toEqual([...READ_TOOLS]);
     expect(await failure(records.save({ handle: 'taken' }))).toBe('companion: @taken is taken.');
   } finally {
