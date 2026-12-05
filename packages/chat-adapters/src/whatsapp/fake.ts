@@ -3,6 +3,8 @@
 // signed webhook events GOWA would post.
 import { createHmac } from 'node:crypto';
 import type { Json } from '../contract.ts';
+import type { MakeFakeChannel } from '../testing.ts';
+import { WhatsappTransport } from './transport.ts';
 
 export const OWNER_NUMBER = '491700000001';
 export const OWNER = `${OWNER_NUMBER}@s.whatsapp.net`; // the linked account: the owner
@@ -40,7 +42,8 @@ function answer(results: unknown = null, status = 200, message = 'Success', code
 export class FakeGOWA {
   calls: Call[] = [];
   fail: Record<string, [number, string][]> = {};
-  devices = new Set(['leafy']);
+  readonly device: string; // the one device it serves, named as its transport's context id
+  devices: Set<string>;
   loggedIn = true;
   connected = true;
   history: Record<string, Json[]> = {}; // chat -> [MessageInfo] for /chat/<jid>/messages
@@ -50,6 +53,11 @@ export class FakeGOWA {
   loginAfter: number | null = null;
   due: [(arg: string) => Promise<void>, string][] = []; // what the transport asked to run later, run by the test
   private n = 0;
+
+  constructor(device = 'leafy') {
+    this.device = device;
+    this.devices = new Set([device]);
+  }
 
   fetch = (input: string, init: RequestInit = {}): Promise<Response> => Promise.resolve(this.respond(input, init));
 
@@ -84,7 +92,8 @@ export class FakeGOWA {
       return answer({ id });
     }
     // as GOWA: every other route names the device, and an unknown one is a 500
-    if (!this.devices.has('leafy')) return answer(null, 500, 'device leafy not found', 'INTERNAL_SERVER_ERROR');
+    if (!this.devices.has(this.device))
+      return answer(null, 500, `device ${this.device} not found`, 'INTERNAL_SERVER_ERROR');
     if (path === '/app/status') {
       if (this.loginAfter !== null) {
         this.loginAfter -= 1;
@@ -140,7 +149,7 @@ export class FakeGOWA {
   reset(): void {
     this.calls = [];
     this.fail = {};
-    this.devices = new Set(['leafy']);
+    this.devices = new Set([this.device]);
     this.loggedIn = true;
     this.connected = true;
     this.history = {};
@@ -177,3 +186,17 @@ export function event(kind: string, p: Json): Json {
 export function signature(body: string | Uint8Array, secret = SECRET): string {
   return `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
 }
+
+// The contract suite's WhatsApp: GOWA faked with the owner's phone linked as this channel's device, their self chat.
+export const fakeChannel: MakeFakeChannel = async (ctx) => {
+  const gowa = new FakeGOWA(ctx.id);
+  const transport = new WhatsappTransport(ctx, { fetcher: gowa.fetch, sleep: async () => {} });
+  transport.schedule = () => {};
+  await transport.connect();
+  return {
+    transport,
+    ownerChat: OWNER,
+    ownerWrites: (text) => transport.handleEvent(event('message', payload(`/${ctx.id} ${text}`))),
+    sent: () => gowa.sends().map(([, body]) => (typeof body['message'] === 'string' ? body['message'] : '')),
+  };
+};

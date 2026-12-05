@@ -1,7 +1,8 @@
 // A fake Telegram Bot API (tests/fake_telegram.py): stands in for TelegramTransport's call(), records every call and
 // answers like the real one; and builders of the updates Telegram sends.
 import { TelegramError, type CallOptions } from './link.ts';
-import type { Store } from './transport.ts';
+import { TelegramTransport, type Store } from './transport.ts';
+import type { MakeFakeChannel } from '../testing.ts';
 import type { Json } from '../contract.ts';
 
 export const BOT_ID = 777;
@@ -259,3 +260,22 @@ export function edited(mid: number, text: string, opts: { chat?: Json; frm?: Jso
     },
   };
 }
+
+// The contract suite's Telegram: the Bot API faked, the owner's private chat with the bot.
+export const fakeChannel: MakeFakeChannel = async (ctx) => {
+  const api = new FakeTelegram();
+  const transport = new TelegramTransport(ctx, {
+    call: api.call,
+    token: '123:TEST',
+    groupWait: 0,
+    sleep: async () => {},
+  });
+  await transport.connect();
+  return {
+    transport,
+    ownerChat: String(OWNER_ID),
+    ownerWrites: (text) => transport.handleUpdate(message(text)),
+    sent: () =>
+      api.calls.filter(([m]) => m === 'sendMessage').map(([, p]) => (typeof p['text'] === 'string' ? p['text'] : '')),
+  };
+};

@@ -91,9 +91,7 @@ export const RESUME_GRACE = 5 * 60; // T3 resumes runs a restart interrupted; th
 export const AGENT_DOWN_LIMIT = 30 * 60; // while the agent is unreachable nothing is concluded, for at most this long
 export const STATUS_EVERY = 8; // minimum between live edits of a thinking line
 export const REQ_SETTLE = 20; // wait for a burst of messages to the owner to finish
-export const RECENT = 15 * 60; // a new message's context in a channel: the messages this long before it
-export const RECENT_DM = 3 * 86400; // ...and in a DM (up to DM_LINES messages)
-export const DM_LINES = 20;
+export { DM_LINES, RECENT, RECENT_DM } from '@agentlab/chat-adapters'; // a new message's context
 export const HISTORY_DAYS = 3;
 
 // Team and dry-run modes, and errands, read the owner's own conversations: only Slack's user token can.

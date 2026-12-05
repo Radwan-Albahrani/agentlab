@@ -1,7 +1,10 @@
 // A fake Slack: the bot's WebClient and the owner's user-token client, recording what the bot sends (tests/fake_slack.py).
+import { App } from '@slack/bolt';
 import type { WebClient } from '@slack/web-api';
 import type { Json } from '../contract.ts';
+import type { MakeFakeChannel } from '../testing.ts';
 import { str } from '../text.ts';
+import { SlackTransport } from './transport.ts';
 
 export const OWNER = 'U_OWNER';
 export const NAMES: Record<string, string> = { [OWNER]: 'Sam', U_SALAH: 'Salah', U_ALI: 'Ali Example' };
@@ -208,3 +211,43 @@ export function slackError(error: string): Error {
 export function blocksOf(m: Json): Json[] {
   return Array.isArray(m['blocks']) ? (m['blocks'] as Json[]) : [];
 }
+
+// The contract suite's Slack: the Web API faked, Bolt's listeners driven directly, the owner's DM with the bot.
+export const fakeChannel: MakeFakeChannel = async (ctx) => {
+  const bot = new FakeSlack();
+  const app = new App({
+    authorize: () => Promise.resolve({ botToken: 'xoxb-test', botUserId: 'BCOMPANION' }),
+    appToken: 'xapp-test',
+    socketMode: true,
+  });
+  const transport = new SlackTransport(ctx, { client: bot.asClient(), user: null, app });
+  await transport.connect();
+  let n = 0;
+  return {
+    transport,
+    ownerChat: 'D_OWNER',
+    ownerWrites: async (text) => {
+      n += 1;
+      const event = {
+        type: 'message',
+        channel: 'D_OWNER',
+        channel_type: 'im',
+        user: OWNER,
+        text,
+        ts: `${1700000000 + n}.000100`,
+      };
+      await app.processEvent({
+        body: {
+          type: 'event_callback',
+          team_id: 'T1',
+          api_app_id: 'A1',
+          event,
+          event_id: `Ev${n}`,
+          event_time: 1700000000 + n,
+        },
+        ack: async () => {},
+      });
+    },
+    sent: () => bot.messages.map((c) => str(c['text'])),
+  };
+};

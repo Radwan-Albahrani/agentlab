@@ -1,6 +1,6 @@
 // The shared companion code running with the Discord transport alone (COMPANION_APPS=discord). Gateway packets go through
 // DiscordTransport.handlePacket (the gateway's code path) into routing and the real shared modules; only Discord
-// (discord/fake.ts in @agentlab/chat-adapters: gateway and REST), T3 and GitHub are faked, and every REST call is recorded. After every test, no
+// (chat-adapters discord/fake.ts: gateway and REST), T3 and GitHub are faked, and every REST call is recorded. After every test, no
 // Slack markup (or a shortcode, or an unconverted Markdown heading deeper than Discord's) may have reached Discord.
 import './env.ts';
 import { fresh as freshCompanion, setSettings } from '../harness.ts';

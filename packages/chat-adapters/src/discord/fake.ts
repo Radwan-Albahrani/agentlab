@@ -2,7 +2,8 @@
 // and messages like Discord, records every REST call, answers with Discord's own JSON and error codes, and builds the
 // gateway packets Discord sends (people write through human(), which stores the message and returns its packet).
 import { DiscordError, type Call, type Link, type Packet } from './link.ts';
-import type { Store } from './transport.ts';
+import { DiscordTransport, type Store } from './transport.ts';
+import type { MakeFakeChannel } from '../testing.ts';
 import type { Json } from '../contract.ts';
 
 export const BOT_ID = '1200000000000000099';
@@ -475,3 +476,17 @@ export class FakeStore implements Store {
 export function apiError(status: number, code: number, message: string): DiscordError {
   return new DiscordError(message, status, code);
 }
+
+// The contract suite's Discord: gateway and REST faked, the owner's DM with the bot.
+export const fakeChannel: MakeFakeChannel = async (ctx) => {
+  const api = new FakeDiscord();
+  const transport = new DiscordTransport(ctx, { link: api, token: 'TEST-TOKEN' });
+  await transport.connect();
+  const dm = api.dm(OWNER_ID);
+  return {
+    transport,
+    ownerChat: `discord:${dm}`,
+    ownerWrites: (text) => transport.handlePacket(api.human(dm, text)),
+    sent: () => api.posted().map(([, body]) => txt(body['content'])),
+  };
+};
