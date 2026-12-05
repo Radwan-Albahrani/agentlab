@@ -9,7 +9,7 @@
 // machine's (mention-machine.ts), kept on its row; each step here does one side effect and sends the machine its fact.
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Companion } from '@agentlab/contracts/accounts';
 import { idle, waitOutUsageLimit } from '@agentlab/queue';
@@ -34,6 +34,20 @@ export type Mention = z.output<typeof mentionRun.schema>;
 type Checkpoint = (patch: Partial<Mention>) => Promise<void>;
 
 export const GIVE_UP_S = 3600; // a chat that has not answered by then has failed
+export const MAX_CHATS = 2; // companions' chats at work at once; another mention waits for a slot
+
+const starting = new WeakMap<RunsDb, number>(); // chats being opened, not yet in the table as started
+
+function chatsAtWork(d: MentionDeps): number {
+  return (
+    (starting.get(d.db) ?? 0) +
+    d.db
+      .select({ id: mentions.mentionId })
+      .from(mentions)
+      .where(inArray(mentions.state, ['started', 'reminded', 'stopping', 'confirming']))
+      .all().length
+  );
+}
 
 export interface MentionDeps {
   ctx: Ctx;
@@ -236,6 +250,21 @@ async function startChat(d: MentionDeps, m: Mention, checkpoint: Checkpoint): Pr
     await waitOutUsageLimit(until * 1000); // its slot is free until the reset
     await idle(Math.max(d.pollMs, 1000));
   }
+  while (chatsAtWork(d) >= MAX_CHATS) await idle(Math.max(d.pollMs, 1000));
+  starting.set(d.db, (starting.get(d.db) ?? 0) + 1);
+  try {
+    return await openChat(d, m, who, checkpoint);
+  } finally {
+    starting.set(d.db, (starting.get(d.db) ?? 1) - 1);
+  }
+}
+
+async function openChat(
+  d: MentionDeps,
+  m: Mention,
+  who: Companion | undefined,
+  checkpoint: Checkpoint,
+): Promise<MentionSnapshot> {
   let thread = await earlier(d, m);
   if (!thread) {
     mkdirSync(join(d.ctx.paths.handoff, 'mentions'), { recursive: true });
