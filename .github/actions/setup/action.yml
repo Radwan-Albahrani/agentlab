@@ -1,0 +1,95 @@
+# A job's setup after its checkout: Bun, what the diff reaches (scripts/ci/affected.ts; everything outside a pull
+# request) and the installed node_modules it asks for. node_modules are cached whole, keyed by their lockfiles; main
+# saves them, so a pull request restores main's and installs only when it changes a lockfile.
+name: setup
+description: Bun, the diff's selection and cached node_modules
+inputs:
+  modules:
+    description: 'the node_modules to restore: any of root, web, e2e (space-separated), or none'
+    default: root
+  when:
+    description: "skip the install unless this selection output is true or non-empty (tests, web, e2e, images), or 'always'"
+    default: always
+outputs:
+  tests:
+    value: ${{ steps.affected.outputs.tests }}
+  web:
+    value: ${{ steps.affected.outputs.web }}
+  e2e:
+    value: ${{ steps.affected.outputs.e2e }}
+  shell:
+    value: ${{ steps.affected.outputs.shell }}
+  images:
+    value: ${{ steps.affected.outputs.images }}
+  needed:
+    value: ${{ steps.needed.outputs.needed }}
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2.2.0
+      with:
+        bun-version-file: .bun-version
+    - id: affected
+      shell: bash
+      run: bun scripts/ci/affected.ts ${{ github.event_name == 'pull_request' && github.base_ref || '' }}
+    - id: needed
+      shell: bash
+      env:
+        WHEN: ${{ inputs.when }}
+        PICKED: ${{ inputs.when != 'always' && steps.affected.outputs[inputs.when] || 'always' }}
+      run: |
+        case "$PICKED" in '' | false | '[]') echo "needed=false" ;; *) echo "needed=true" ;; esac >> "$GITHUB_OUTPUT"
+        [ "$WHEN" = always ] || echo "selection: $WHEN=$PICKED"
+
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'root')
+      id: root
+      uses: actions/cache/restore@v6.1.0
+      with:
+        path: node_modules
+        key: modules-root-${{ runner.os }}-${{ hashFiles('.bun-version', 'bun.lock', 'package.json', 'apps/*/package.json', 'packages/*/package.json') }}
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'root') && steps.root.outputs.cache-hit != 'true'
+      shell: bash
+      run: bun install --frozen-lockfile
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'root') && steps.root.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v6.1.0
+      with:
+        path: node_modules
+        key: ${{ steps.root.outputs.cache-primary-key }}
+
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'web')
+      id: web
+      uses: actions/cache/restore@v6.1.0
+      with:
+        path: hub/web/node_modules
+        key: modules-web-${{ runner.os }}-${{ hashFiles('.bun-version', 'hub/web/bun.lock', 'hub/web/package.json') }}
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'web') && steps.web.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: hub/web
+      run: bun install --frozen-lockfile
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'web') && steps.web.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v6.1.0
+      with:
+        path: hub/web/node_modules
+        key: ${{ steps.web.outputs.cache-primary-key }}
+
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'e2e')
+      id: e2e
+      uses: actions/cache/restore@v6.1.0
+      with:
+        path: hub/web/e2e/node_modules
+        key: modules-e2e-${{ runner.os }}-${{ hashFiles('.bun-version', 'hub/web/e2e/bun.lock', 'hub/web/e2e/package.json') }}
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'e2e') && steps.e2e.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: hub/web/e2e
+      run: bun install --frozen-lockfile
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'e2e') && steps.e2e.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v6.1.0
+      with:
+        path: hub/web/e2e/node_modules
+        key: ${{ steps.e2e.outputs.cache-primary-key }}
+
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        JOB_ID: ${{ job.check_run_id }}
+      run: scripts/ci/budget.sh setup
