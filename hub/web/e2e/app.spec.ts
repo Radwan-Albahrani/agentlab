@@ -33,7 +33,7 @@ const SCREENS = [
   '/manage',
 ];
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|cleanup\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|decide|undo|change|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|whatsapp-allow|whatsapp-deny|notice|rule|rule-delete|rule-move|instructions|feature)$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|cleanup\/|secrets\/(save|create|delete|restore)|companions\/[\w-]+\/(restart|remove|settings|ask|decide|undo|change|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|whatsapp-allow|whatsapp-deny|notice|rule|rule-delete|rule-move|instructions|feature)$|channels(\/[\w-]+\/(secret|pause|resume|restart|whatsapp-link|remove|attach|detach|move|label))?$|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke)|agents\/[\w-]+\/accounts\/(act|env\/))/;
 const shots = process.env.SHOTS;
 
 async function guard(page: Page) {
@@ -453,7 +453,7 @@ test('companion tabs: old links land in their new place @one-theme', async ({ pa
     ['#tasks', /scout#tasks$/, page.getByRole('combobox', { name: 'Outcome' })],
     ['#polls', /scout#polls$/, page.locator('#polls')],
     ['#setup', /scout#setup$/, page.getByRole('tab', { name: /Settings/, selected: true })],
-    ['#channels', /scout\/settings\/channels$/, page.getByRole('heading', { name: 'Channels' })],
+    ['#channels', /scout\/settings\/channels$/, page.getByRole('heading', { name: 'Chat apps' })],
     ['#instructions', /scout\/settings\/instructions$/, page.getByRole('heading', { name: 'Instructions' })],
     ['#secrets', /scout\/settings\/connection$/, page.getByRole('heading', { name: 'Connection', level: 1 })],
     ['#logs', /scout\/settings\/diagnostics$/, page.getByRole('region', { name: 'Health' })],
@@ -624,7 +624,13 @@ test('companion settings: who can use it is one card, a folding section per chat
   page,
 }) => {
   await guard(page);
-  await whatsappScout(page, () => null, []);
+  // Scout on WhatsApp too, not linked yet
+  await page.route('**/api/companions/scout', async (route) => {
+    const body = (await (await route.fetch()).json()) as { apps: object[] };
+    const whatsapp = { id: 'whatsapp', name: 'WhatsApp', connected: true, home: false, paused: false, features: [] };
+    body.apps = [...body.apps, { ...whatsapp, state: 'pairing', detail: 'not linked', since: null, link: '' }];
+    await route.fulfill({ json: body });
+  });
   let added: unknown = null;
   await page.route('**/api/companions/scout/whatsapp-allow', async (route) => {
     added = route.request().postDataJSON();
@@ -673,111 +679,183 @@ test('no tab bar sticks: the only bar over the page is the shell’s', async ({ 
   expect(sticky).toBe(0);
 });
 
-test('channels: add one from a sheet, and a live one sends you a test (intercepted) @one-theme', async ({ page }) => {
+// The Channels page as a person (sign-in off: the hub takes who from this header)
+const SARA = { 'X-Agentlab-User': 'sara@example.com' };
+const CHANNELS_READ = /\/api\/channels(\?.*)?$/;
+
+// What GET /api/channels answers, with `more` of the viewer's own channels after the real ones
+async function withChannels(page: Page, more: () => object[]) {
+  await page.route(CHANNELS_READ, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const body = (await (await route.fetch()).json()) as { mine: object[] };
+    body.mine = [...body.mine, ...more()];
+    await route.fulfill({ json: body });
+  });
+}
+
+// What POST /api/channels and /api/channels/<id>/<what> were asked
+async function channelActs(page: Page, asked: unknown[]) {
+  await page.route(/\/api\/channels(\/[\w-]+\/[\w-]+)?$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    asked.push([new URL(route.request().url()).pathname, route.request().postDataJSON()]);
+    await route.fulfill({ json: { ok: true, message: '(test) not sent' } });
+  });
+}
+
+test('channels: a live one sends you a test; a new one is added from the Channels page (intercepted) @one-theme', async ({
+  page,
+}) => {
   await guard(page);
+  await page.setExtraHTTPHeaders({ 'X-Agentlab-User': 'admin@example.com' });
   const asked: unknown[] = [];
-  for (const what of ['connect', 'test']) {
-    await page.route(`**/api/companions/scout/${what}`, async (route) => {
-      asked.push([what, route.request().postDataJSON()]);
-      await route.fulfill({ json: { message: '(test) not sent' } });
-    });
-  }
+  await page.route('**/api/companions/scout/test', async (route) => {
+    asked.push(['test', route.request().postDataJSON()]);
+    await route.fulfill({ json: { message: '(test) not sent' } });
+  });
+  await channelActs(page, asked);
   await page.goto('/agents/admin/scout#channels');
   await settled(page);
   const slack = page.getByRole('region', { name: 'Slack' });
   await expect(slack).toContainText('Live');
   await slack.getByRole('button', { name: 'Send me a test' }).click();
-  await page.getByRole('button', { name: 'Add a channel' }).click();
+  await page.getByRole('link', { name: 'Manage channels' }).click();
+  await expect(page).toHaveURL(/\/channels$/);
+  await settled(page);
+  await expect(page.getByRole('list', { name: 'Your channels' })).toContainText(/slack/i);
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
   const sheet = page.getByRole('dialog', { name: 'Add a channel' });
   await expect(sheet.getByText('WhatsApp', { exact: true })).toBeVisible();
   await sheet.getByText('Telegram', { exact: true }).click();
   await sheet.getByRole('button', { name: 'Add Telegram' }).click();
-  await expect(page.getByRole('region', { name: 'Telegram' })).toContainText('Adding…');
+  await expect(sheet).toHaveCount(0);
   expect(asked).toEqual([
     ['test', { app: 'slack' }],
-    ['connect', { app: 'telegram' }],
+    ['/api/channels', { app: 'telegram', label: '' }],
   ]);
 });
 
-test('channels: one waiting for setup shows its steps; one waiting for you shows the QR and the bot link', async ({ page }) => {
+test('channels: one waiting for its token says so, and its channel shows where to get it; one waiting for you shows the QR and the bot link', async ({
+  page,
+}) => {
   await guard(page);
+  await page.setExtraHTTPHeaders(SARA);
   await page.goto('/agents/sara/helper#channels');
   await settled(page);
   const waiting = page.getByRole('region', { name: 'Telegram' });
   await expect(waiting).toContainText('To set up');
-  await expect(waiting.getByRole('link', { name: '@BotFather' })).toBeVisible();
+  await expect(waiting).toContainText('missing telegram-bot-token.txt');
+  await waiting.getByRole('link', { name: 'Open Channels' }).click();
+  await settled(page);
+  await page
+    .getByRole('list', { name: 'Your channels' })
+    .getByRole('link', { name: /telegram/i })
+    .click();
+  await settled(page);
+  const tokens = page.getByRole('region', { name: 'Tokens' });
+  await expect(tokens.getByRole('button', { name: /You \(Telegram user ID\)/ })).toContainText('Set');
+  const token = tokens.getByRole('button', { name: /Bot token/ });
+  await expect(token).toContainText('Not set');
+  await token.click();
+  const sheet = page.getByRole('dialog', { name: 'Bot token' });
+  await expect(sheet).toContainText('In Telegram: @BotFather → /mybots → the bot → API Token');
+  await sheet.press('Escape');
   // the same companion once its bot runs and you haven't pressed Start yet
   await page.route('**/api/companions/helper', async (route) => {
     const body = (await (await route.fetch()).json()) as { apps: object[] };
     body.apps = [{ ...body.apps[0], state: 'pairing', detail: '', link: 'https://t.me/helper_example_bot' }];
     await route.fulfill({ json: body });
   });
-  await page.reload();
+  await page.goto('/agents/sara/helper#channels');
   await settled(page);
   await expect(waiting).toContainText('Needs you');
   await expect(waiting.getByRole('img', { name: 'Telegram link to Helper' })).toBeVisible();
   await expect(waiting.getByRole('link', { name: 'Open the bot' })).toHaveAttribute('href', 'https://t.me/helper_example_bot');
 });
 
-test('channels: Discord from a sheet, its setup steps, then live (intercepted)', async ({ page }, info) => {
-  await guard(page);
-  const asked: unknown[] = [];
-  await page.route('**/api/companions/helper/connect', async (route) => {
-    asked.push(route.request().postDataJSON());
-    await route.fulfill({ json: { message: '(test) adding' } });
-  });
-  await page.goto('/agents/sara/helper#channels');
-  await settled(page);
-  await page.getByRole('button', { name: 'Add a channel' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Add a channel' });
-  await sheet.getByText('Discord', { exact: true }).click();
-  if (shots) await sheet.screenshot({ path: `${shots}/${info.project.name}_discord_add.png` });
-  await sheet.getByRole('button', { name: 'Add Discord' }).click();
-  await expect(page.getByRole('region', { name: 'Discord' })).toContainText('Adding…');
-  expect(asked).toEqual([{ app: 'discord' }]);
-  // agentctl has added it: first it waits for its token and owner, then it runs
-  let state = 'needs_setup';
-  await page.route('**/api/companions/helper', async (route) => {
-    const body = (await (await route.fetch()).json()) as { apps: object[] };
-    const discord = { id: 'discord', name: 'Discord', connected: state === 'live', home: false, paused: false, features: [] };
-    const detail = state === 'live' ? '' : 'missing discord-bot-token.txt';
-    body.apps = [...body.apps, { ...discord, state, detail, since: null, link: 'https://discord.com/channels/@me' }];
-    await route.fulfill({ json: body });
-  });
-  await page.reload();
-  await settled(page);
-  const card = page.getByRole('region', { name: 'Discord' });
-  await expect(card).toContainText('To set up');
-  await expect(card.getByRole('link', { name: 'Developer Portal' })).toHaveAttribute(
-    'href',
-    'https://discord.com/developers/applications',
-  );
-  await expect(card).toContainText('Message Content Intent');
-  if (shots) await card.screenshot({ path: `${shots}/${info.project.name}_discord_setup.png` });
-  state = 'live';
-  await page.reload();
-  await settled(page);
-  await expect(card).toContainText('Live');
-  await expect(card.getByRole('button', { name: 'Send me a test' })).toBeVisible();
-  if (shots) await card.screenshot({ path: `${shots}/${info.project.name}_discord_live.png` });
+// Sara's Discord channel as the Channels page shows it: its tokens not set, then live
+const discordChannel = (state: string) => ({
+  id: 'sara-discord',
+  app: 'discord',
+  label: 'Discord',
+  state,
+  reason: null,
+  retries: 0,
+  detail: '',
+  link: null,
+  attach: [],
+  shared: false,
+  takesMore: true,
+  secrets: [
+    {
+      file: 'discord-owner.txt',
+      label: 'You (Discord user ID)',
+      how: 'Discord → Settings → Advanced → Developer Mode on.',
+      required: true,
+      set: state === 'live',
+    },
+    {
+      file: 'discord-bot-token.txt',
+      label: 'Bot token',
+      how: 'discord.com/developers/applications → the app → Bot → Reset Token (shown once; resetting issues a new one).',
+      required: true,
+      set: state === 'live',
+    },
+  ],
 });
 
-// Scout on Slack and on WhatsApp, its phone not linked yet; what the card's link query answers comes from `link()`
-async function whatsappScout(page: Page, link: () => object | null, asked: unknown[]) {
-  await page.route('**/api/companions/scout', async (route) => {
-    const body = (await (await route.fetch()).json()) as { apps: object[] };
-    const pairing = { state: 'pairing', detail: asked.length ? 'linking' : 'not linked', since: null, link: '' };
-    body.apps = [
-      ...body.apps,
-      { id: 'whatsapp', name: 'WhatsApp', connected: true, home: false, paused: false, features: [], ...pairing },
-    ];
-    await route.fulfill({ json: body });
-  });
-  await page.route('**/api/companions/scout/whatsapp', (route) => route.fulfill({ json: { link: link() } }));
-  await page.route('**/api/companions/scout/whatsapp-link', async (route) => {
-    asked.push(route.request().postDataJSON());
-    await route.fulfill({ json: { ok: true, message: '(test) asked' } });
-  });
+test('channels: Discord from a sheet, where its tokens come from, then live (intercepted)', async ({ page }, info) => {
+  await guard(page);
+  await page.setExtraHTTPHeaders(SARA);
+  const asked: unknown[] = [];
+  await channelActs(page, asked);
+  let added: object[] = [];
+  await withChannels(page, () => added);
+  await page.goto('/channels');
+  await settled(page);
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Add a channel' });
+  await sheet.getByText('Discord', { exact: true }).click();
+  await sheet.getByRole('textbox', { name: 'Name' }).fill('Gaming');
+  if (shots) await sheet.screenshot({ path: `${shots}/${info.project.name}_discord_add.png` });
+  await sheet.getByRole('button', { name: 'Add Discord' }).click();
+  expect(asked).toEqual([['/api/channels', { app: 'discord', label: 'Gaming' }]]);
+  // agentctl has added it: first it waits for its tokens, then it runs
+  added = [discordChannel('unconfigured')];
+  await page.goto('/channels/sara-discord');
+  await settled(page);
+  const tokens = page.getByRole('region', { name: 'Tokens' });
+  await expect(tokens.getByRole('button', { name: /Bot token/ })).toContainText('Not set');
+  await tokens.getByRole('button', { name: /Bot token/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Bot token' })).toContainText('discord.com/developers/applications');
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_discord_setup.png` });
+  added = [discordChannel('live')];
+  await page.goto('/channels/sara-discord');
+  await settled(page);
+  await expect(page.getByRole('list', { name: 'State' })).toContainText('Live');
+  await expect(tokens.getByRole('button', { name: /Bot token/ })).toContainText('Set');
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_discord_live.png` });
+});
+
+// Sara's WhatsApp channel, her phone not linked yet; the code it shows comes from `link()`
+async function whatsappChannel(page: Page, link: () => object | null, asked: unknown[]) {
+  await page.setExtraHTTPHeaders(SARA);
+  await withChannels(page, () => [
+    {
+      id: 'sara-whatsapp',
+      app: 'whatsapp',
+      label: 'WhatsApp',
+      state: 'pairing',
+      reason: null,
+      retries: 0,
+      detail: asked.length ? 'linking' : 'not linked',
+      link: link(),
+      attach: [],
+      shared: true,
+      takesMore: true,
+      secrets: [],
+    },
+  ]);
+  await channelActs(page, asked);
 }
 
 // a tiny PNG standing for the QR code WhatsApp gives
@@ -788,17 +866,16 @@ async function linkWhatsappByQr(page: Page) {
   await guard(page);
   const asked: unknown[] = [];
   let link: object | null = null;
-  await whatsappScout(page, () => link, asked);
-  await page.goto('/agents/admin/scout#channels');
+  await whatsappChannel(page, () => link, asked);
+  await page.goto('/channels/sara-whatsapp');
   await settled(page);
-  const wa = page.getByRole('region', { name: 'WhatsApp' });
-  await expect(wa).toContainText('Needs you');
+  const wa = page.getByRole('region', { name: 'Link your phone' });
   await expect(wa.getByRole('img')).toHaveCount(0);
   link = { state: 'qr', qr: QR_PNG, expires: Date.now() / 1000 + 50 };
   await wa.getByRole('button', { name: 'Show a QR code' }).click();
-  await expect(wa.getByRole('img', { name: 'WhatsApp code to link Scout' })).toBeVisible();
+  await expect(wa.getByRole('img', { name: 'WhatsApp code to link WhatsApp' })).toBeVisible();
   await expect(wa).toContainText('Linked devices → Link a device');
-  expect(asked).toEqual([{}]);
+  expect(asked).toEqual([['/api/channels/sara-whatsapp/whatsapp-link', {}]]);
   return wa;
 }
 
@@ -806,24 +883,25 @@ async function linkWhatsappByCode(page: Page) {
   await guard(page);
   const asked: unknown[] = [];
   let link: object | null = null;
-  await whatsappScout(page, () => link, asked);
-  await page.goto('/agents/admin/scout#channels');
+  await whatsappChannel(page, () => link, asked);
+  await page.goto('/channels/sara-whatsapp');
   await settled(page);
-  const wa = page.getByRole('region', { name: 'WhatsApp' });
+  const wa = page.getByRole('region', { name: 'Link your phone' });
   await wa.getByRole('button', { name: 'Link with a code' }).click();
   await wa.getByRole('textbox', { name: /country code/ }).fill('+49 170 1234567');
   link = { state: 'code', code: 'ABCD-EFGH', expires: Date.now() / 1000 + 160 };
   await wa.getByRole('button', { name: 'Get a code' }).click();
   await expect(wa).toContainText('ABCD-EFGH');
   await expect(wa).toContainText('Link with phone number instead');
-  expect(asked).toEqual([{ phone: '+49 170 1234567' }]);
+  expect(asked).toEqual([['/api/channels/sara-whatsapp/whatsapp-link', { phone: '+49 170 1234567' }]]);
   return wa;
 }
 
 test('channels: link WhatsApp by a QR code, or with a code on the phone itself (intercepted) @one-theme', async ({ page }) => {
   await linkWhatsappByQr(page);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
   await linkWhatsappByCode(page);
-  await page.unrouteAll({ behavior: 'ignoreErrors' }); // the companion's polling must not outlive the test
+  await page.unrouteAll({ behavior: 'ignoreErrors' }); // the page's polling must not outlive the test
 });
 
 test('channels: linking WhatsApp fits a phone, by QR code or by code (intercepted) @phone', async ({ page }) => {
@@ -1769,17 +1847,17 @@ test('secrets: search and filters narrow the list and live in the URL @one-theme
   await expect(page).not.toHaveURL(/[?&]q=/);
   await page
     .getByRole('radiogroup', { name: 'On change' })
-    .getByRole('radio', { name: /^Restarts a service/ })
+    .getByRole('radio', { name: /^Read when used/ })
     .click();
-  await expect(page).toHaveURL(/effect=restart/);
+  await expect(page).toHaveURL(/effect=read/);
   // the list re-renders a moment after the URL changes (router transition)
   await expect(rows).not.toHaveCount(total);
-  const restarts = await rows.count();
-  expect(restarts).toBeGreaterThan(0);
-  expect(restarts).toBeLessThan(total);
+  const reads = await rows.count();
+  expect(reads).toBeGreaterThan(0);
+  expect(reads).toBeLessThan(total);
   await page.reload();
   await settled(page);
-  await expect(rows).toHaveCount(restarts);
+  await expect(rows).toHaveCount(reads);
   await page.getByRole('searchbox', { name: 'Search secrets' }).fill('no-such-secret-anywhere');
   await expect(page.getByText('No secrets match')).toBeVisible();
 });
@@ -1935,13 +2013,16 @@ test('companion secrets can be set, never read back; logs show (intercepted) @on
   });
   await page.goto('/agents/admin/scout#secrets');
   await settled(page);
-  const secrets = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Slack' }) }); // its Slack group
+  // its GitHub group (its chat apps' tokens are its channels'), folded while nothing in it is missing
+  const secrets = page.getByRole('region', { name: 'GitHub · pull request reviews' });
+  await expect(secrets).toContainText('All set');
+  await secrets.getByRole('button', { name: /^Show/ }).click();
   await expect(secrets.getByText('Set', { exact: true }).first()).toBeVisible();
   await secrets.getByRole('button', { name: 'Set', exact: true }).first().click();
-  await secrets.locator('input[type="password"]').fill('xapp-example');
+  await secrets.locator('input[type="password"]').fill('123456');
   await secrets.getByRole('button', { name: 'Save' }).click();
   await expect.poll(() => sent.length).toBe(1);
-  expect(sent[0]).toMatchObject({ value: 'xapp-example' });
+  expect(sent[0]).toMatchObject({ file: 'github-app-id.txt', value: '123456' });
   await page.goto('/agents/admin/scout#logs');
   await settled(page);
   await expect(page.locator('pre[data-logs]')).toContainText('connected to Slack');
