@@ -1,6 +1,6 @@
 // Environment, secrets and paths (read once at start) and the hub-editable settings (re-read on every use).
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { secretsIn } from '@agentlab/chat-links/secret';
 import {
   CompanionStore,
   normalise,
@@ -15,18 +15,15 @@ import { logger } from '@agentlab/log';
 const env = process.env;
 
 export const SECRETS = env['COMPANION_SECRETS'] ?? '/secrets';
+export const SECRET = secretsIn(SECRETS);
 
 export function secret(name: string): string {
-  return readFileSync(join(SECRETS, name), 'utf8').trim();
+  return SECRET.required(name);
 }
 
 // The secret, or '' when the file is missing.
 export function optionalSecret(name: string): string {
-  try {
-    return secret(name);
-  } catch {
-    return '';
-  }
+  return SECRET.optional(name);
 }
 
 export const NAME = env['COMPANION_NAME'] || 'Companion';

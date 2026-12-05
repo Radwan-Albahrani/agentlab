@@ -1,4 +1,4 @@
-// The Telegram transport: the raw Bot API over HTTPS, long polling, rich messages.
+// The Telegram transport: the Bot API through its raw link (@agentlab/chat-links), long polling, rich messages.
 // Threads: in the bot's private chat a thread is a topic (createForumTopic; only where Telegram said topics are on for
 // the bot, getMe.has_topics_enabled, or a message came with a message_thread_id); everywhere else it is the root message
 // of a reply chain (in a forum supergroup, the topic id). The bot is in two kinds of chats: private ones (a chat id is
@@ -12,6 +12,13 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSyn
 import { basename, extname, join } from 'node:path';
 import type { Channel } from '@agentlab/companion-store';
 import { z } from 'zod';
+import {
+  POLL_SECONDS,
+  TelegramError,
+  TelegramLink,
+  type CallOptions,
+  type Fetcher,
+} from '@agentlab/chat-links/telegram';
 import * as config from '../config.ts';
 import { AGENT_FILES, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, ownerIn, secret } from '../config.ts';
 import { GUEST, type GuestState } from '../fsm.ts';
@@ -22,7 +29,6 @@ import { say } from '../when.ts';
 import * as fmt from './telegram-format.ts';
 import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
 
-export const API = 'https://api.telegram.org';
 export const RICH_LIMIT = 30000; // the API allows 32768 characters per rich message
 export const RICH_MAX = 32000; // ...counted after escaping
 export const HTML_LIMIT = 3900; // 4096 per sendMessage
@@ -30,7 +36,6 @@ export const PLAIN_LIMIT = 4000;
 export const CAPTION_LIMIT = 1024; // per photo/video/document caption
 export const MAX_DOWNLOAD = 20 * 1024 * 1024; // what getFile serves bots
 export const MAX_UPLOAD = 50 * 1024 * 1024;
-export const POLL_SECONDS = 50;
 export const GROUPS_PER_PERSON = 20;
 export const GROUP_WAIT = 1.0; // seconds to collect the photos of an album into one message
 export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'guest_message'];
@@ -150,29 +155,7 @@ const NO_FALLBACK =
 const DONE = /^[^\p{L}\p{N}]*(done|close|خلاص|اقفل|سكر|انتهينا)[^\p{L}\p{N}]*$/iu; // "@bot done" in a group topic closes it
 const MENTION_LINK = /\]\(tg:\/\/user\?id=/;
 
-export class TelegramError extends Error {
-  readonly method: string;
-  readonly code: number;
-  readonly description: string;
-  readonly retryAfter: number;
-
-  constructor(method: string, code: number, description: string, retryAfter = 0) {
-    super(`${method}: ${description}`);
-    this.name = 'TelegramError';
-    this.method = method;
-    this.code = code;
-    this.description = description;
-    this.retryAfter = retryAfter;
-  }
-}
-
-export interface CallOptions {
-  files?: Record<string, readonly [name: string, data: Uint8Array]>; // sent as multipart/form-data
-  timeout?: number; // seconds
-  wait?: boolean; // false: raise on flood control instead of sleeping (calls made while ingesting updates)
-}
 export type Caller = (method: string, params: Json, opts: CallOptions) => Promise<unknown>;
-export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 export interface Store {
   storeAll(): Record<string, unknown>;
   storePut(values: Readonly<Record<string, unknown>>): void;
@@ -327,29 +310,6 @@ function kindOf(path: string): 'photo' | 'video' | 'document' {
   return 'document';
 }
 
-function multipart(params: Json, files: NonNullable<CallOptions['files']>): [Uint8Array, string] {
-  const boundary = randomUUID().replaceAll('-', '');
-  const enc = new TextEncoder();
-  const parts: Uint8Array[] = [];
-  for (const [k, v] of Object.entries(params)) {
-    const val = typeof v === 'string' ? v : JSON.stringify(v);
-    parts.push(enc.encode(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${val}\r\n`));
-  }
-  for (const [k, [fname, data]] of Object.entries(files)) {
-    const safe = fname.replace(/["\r\n]/g, '_');
-    parts.push(
-      enc.encode(
-        `--${boundary}\r\nContent-Disposition: form-data; name="${k}"; filename="${safe}"\r\n` +
-          'Content-Type: application/octet-stream\r\n\r\n',
-      ),
-      data,
-      enc.encode('\r\n'),
-    );
-  }
-  parts.push(enc.encode(`--${boundary}--\r\n`));
-  return [Buffer.concat(parts), `multipart/form-data; boundary=${boundary}`];
-}
-
 export class TelegramTransport implements Transport {
   readonly APP = 'Telegram' as const;
   readonly ACTS_AS_OWNER = false;
@@ -373,8 +333,7 @@ export class TelegramTransport implements Transport {
   readonly limits = { ...LIMITS }; // a test lowers them
   groupWait: number;
   private readonly caller: Caller | null;
-  private readonly http: Fetcher;
-  private readonly api: string;
+  private readonly bot: TelegramLink;
   private readonly store: Store;
   private readonly files: string;
   private readonly sleeper: (seconds: number) => Promise<void>;
@@ -410,7 +369,6 @@ export class TelegramTransport implements Transport {
   loaded = false; // the store was read (a test sets it back to read it again)
   private stopped = false;
   private wake: (() => void) | null = null;
-  private abort = new AbortController();
   private failedWhy = ''; // why the last send failed, for lastError()
   readonly live = new Map<string, Live>(); // live ts -> the status being shown
   adminsTtl = 300; // seconds a group's admin list is trusted before it is fetched again
@@ -429,8 +387,13 @@ export class TelegramTransport implements Transport {
 
   constructor(opts: TelegramOptions = {}) {
     this.caller = opts.call ?? null;
-    this.http = opts.fetch ?? ((url, init) => fetch(url, init));
-    this.api = opts.api ?? API;
+    this.bot = new TelegramLink({
+      token: () => this.token(),
+      log,
+      ...(opts.api ? { api: opts.api } : {}),
+      ...(opts.fetch ? { fetch: opts.fetch } : {}),
+      sleep: (s) => this.sleep(s),
+    });
     this.tokenValue = opts.token ?? '';
     this.store = opts.store ?? config.COMP;
     this.files = opts.files ?? FILES;
@@ -476,72 +439,23 @@ export class TelegramTransport implements Transport {
 
   // Text for a log line or an error, never holding the bot token.
   scrub(text: unknown): string {
-    let s = text instanceof Error ? text.message : String(text);
-    try {
-      s = s.replaceAll(this.token(), '<token>');
-    } catch {
-      // no token file: nothing to hide
-    }
-    return s.replace(/bot\d+:[\w-]+/g, 'bot<token>');
+    return this.bot.scrub(text);
   }
 
   async sleep(seconds: number): Promise<void> {
     await this.sleeper(seconds);
   }
 
-  // One Bot API request; resolves to its `result`, throws TelegramError. Flood control (429) is waited out and retried
-  // (up to a minute, three times) unless opts.wait is false.
+  // One Bot API request (the link's); resolves to its `result`, throws TelegramError.
   async call(method: string, params: Json = {}, opts: CallOptions = {}): Promise<unknown> {
     const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== null && v !== undefined));
     if (this.caller) return this.caller(method, clean, opts);
-    const url = `${this.api}/bot${this.token()}/${method}`;
-    const wait = opts.wait ?? true;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const [data, ctype] = opts.files ? multipart(clean, opts.files) : [JSON.stringify(clean), 'application/json'];
-      let body: Json;
-      try {
-        const res = await this.http(url, {
-          method: 'POST',
-          body: data,
-          headers: { 'Content-Type': ctype },
-          signal: AbortSignal.any([AbortSignal.timeout((opts.timeout ?? 30) * 1000), this.abort.signal]),
-        });
-        if (res.ok) body = rec(await res.json());
-        else {
-          const text = await res.text();
-          try {
-            body = rec(JSON.parse(text));
-          } catch {
-            body = { ok: false, error_code: res.status, description: `HTTP ${res.status}` };
-          }
-        }
-      } catch (error) {
-        throw new TelegramError(method, 0, this.scrub(error));
-      }
-      if (body['ok']) return body['result'];
-      const retry = Number(rec(body['parameters'])['retry_after'] ?? 0) || 0;
-      if (body['error_code'] === 429 && wait && attempt < 3 && retry <= 60) {
-        log.warn(`telegram ${method}: flood control, waiting ${retry} s`);
-        await this.sleep(retry + 0.5);
-        continue;
-      }
-      throw new TelegramError(
-        method,
-        Number(body['error_code'] ?? 0) || 0,
-        this.scrub(str(body['description'])),
-        retry,
-      );
-    }
-    throw new TelegramError(method, 429, 'too many requests');
+    return this.bot.call(method, clean, opts);
   }
 
-  // The bytes of a getFile path. The URL carries the token: never log it.
+  // The bytes of a getFile path.
   async fetchBytes(filePath: string): Promise<Uint8Array> {
-    const res = await this.http(`${this.api}/file/bot${this.token()}/${filePath}`, {
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!res.ok) throw new Error(`HTTP Error ${res.status}`);
-    return new Uint8Array(await res.arrayBuffer());
+    return this.bot.fetchBytes(filePath);
   }
 
   // --- persisted state ------------------------------------------------------------------------------------------------
@@ -910,7 +824,7 @@ export class TelegramTransport implements Transport {
     this.load();
     await this.ensureMe();
     this.stopped = false;
-    this.abort = new AbortController();
+    this.bot.open();
     let wait = 1;
     while (this.running()) {
       try {
@@ -989,7 +903,7 @@ export class TelegramTransport implements Transport {
   close(): Promise<void> {
     this.stopped = true;
     this.liveIdle();
-    this.abort.abort();
+    this.bot.stop();
     this.wake?.();
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();

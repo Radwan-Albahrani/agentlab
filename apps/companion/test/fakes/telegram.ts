@@ -1,6 +1,7 @@
 // A fake Telegram Bot API (tests/fake_telegram.py): stands in for TelegramTransport's call(), records every call and
 // answers like the real one; and builders of the updates Telegram sends.
-import { TelegramError, type CallOptions, type Store } from '../../src/chat/telegram.ts';
+import { TelegramError, type CallOptions } from '@agentlab/chat-links/telegram';
+import type { Store } from '../../src/chat/telegram.ts';
 import type { Json } from '../../src/shapes.ts';
 
 export const BOT_ID = 777;

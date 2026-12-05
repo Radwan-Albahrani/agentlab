@@ -20,10 +20,10 @@
 // Ids: a chat is its JID; ts are minted here (WhatsApp's message ids are not numbers) and mapped to (chat, message id);
 // a thread is the ts of a reply chain's root. GOWA keeps its own store; what the companion took as a call and what it
 // sent are logged here, capped, under `wa:` in the companion store; nothing else is kept.
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { Server } from 'bun';
+import { GowaLink, WhatsAppError, type Fetcher, type Files } from '@agentlab/chat-links/whatsapp';
 import type { Channel, CompanionStore } from '@agentlab/companion-store';
 import * as config from '../config.ts';
 import { AGENT_FILES, DM_LINES, FILES, ID, NAME, RECENT, RECENT_DM, TOKEN_FILES, log } from '../config.ts';
@@ -35,7 +35,6 @@ import { say } from '../when.ts';
 import * as fmt from './whatsapp-format.ts';
 import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
 
-export const BASE = 'http://whatsapp:3000'; // GOWA, on the companion stack's private network
 export const DEVICE = ID; // GOWA serves several devices: this companion's is named after it
 export const PORT = 8791; // the webhook GOWA posts to (http://companion:8791/whatsapp)
 export const CALL_WINDOW = 24 * 3600; // a call opens its chat for a day; each new call there renews it
@@ -52,7 +51,6 @@ export const LINK_FOR = 300; // a hub ask to link shows its QR or code this long
 export const LINK_POLL = 2; // ...checked this often
 export const PER_CHAT_GAP = 1.5; // pacing: seconds between messages in one chat
 export const PER_MINUTE = 20; // ...messages a minute in all
-export const TIMEOUT = 30;
 export const MAX_BODY = 1 << 20;
 export const MAX_FILE = 50 * 1024 * 1024;
 export const LOG_PER_CHAT = 500;
@@ -75,36 +73,8 @@ const NO_MEDIA = 'does not contain downloadable media'; // GOWA's answer to a do
 export const CHATS = ['@s.whatsapp.net', '@lid', '@g.us'];
 export const UNLINKED = 'unlinked@s.whatsapp.net'; // the owner's chat before they linked: a chat maySend never allows
 export const HUB_LINE = 'Decide on the hub: its Approvals list has this.'; // what buttons become in the self chat
-// Every GOWA route it uses; call() refuses any other (polls, scheduled sends, groups, receipts, presence...).
-export const ENDPOINTS: ReadonlySet<string> = new Set([
-  'GET /app/status',
-  'GET /app/login',
-  'GET /app/login-with-code',
-  'GET /devices',
-  'POST /devices',
-  'GET /user/my/groups',
-  'GET /chat/{chat}/messages',
-  'GET /message/{id}/download',
-  'POST /send/message',
-  'POST /send/image',
-  'POST /send/video',
-  'POST /send/file',
-  'POST /message/{id}/update',
-  'POST /message/{id}/revoke',
-  'POST /message/{id}/reaction',
-]);
 // the owner's, after the trigger word: "/leafy /allow"
 export const COMMAND = /^\/(allow|deny|remove)$/i;
-
-export class WhatsAppError extends Error {
-  readonly status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.name = 'WhatsAppError';
-    this.status = status;
-  }
-}
 
 // What WhatsApp did to the account: logged_out | locked | banned (until), with its code and reason.
 export interface Hold {
@@ -181,8 +151,6 @@ function callOf(e: Entry): CallStatusState | undefined {
 }
 
 type Results = Json;
-type Files = Record<string, [name: string, data: Uint8Array]>;
-export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
 function rec(v: unknown): Json {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {};
@@ -264,8 +232,7 @@ export class WhatsappTransport implements Transport {
   readonly GONE = ['not found', 'too old']; // GOWA's errors meaning the message to change is gone or too old
 
   // What tests replace: GOWA's address and the fetch reaching it, the store, waiting, and the status timer.
-  base: string;
-  fetcher: Fetcher;
+  gowa: GowaLink;
   comp: Pick<CompanionStore, 'storeAll' | 'storePut' | 'storeDelete' | 'whatsappLink' | 'event'>;
   sleep: (seconds: number) => Promise<void>;
   schedule: (seconds: number, fn: (arg: string) => Promise<void>, arg: string) => void;
@@ -288,7 +255,6 @@ export class WhatsappTransport implements Transport {
   dirty = new Set<string>(); // 'meta', 'ids' or a chat whose log changed
   gone = new Set<string>(); // chats whose log was dropped
   loaded = false;
-  private keyCache: Record<string, string> | null = null;
   private watchers: OnChange[] = [];
   private paced = new Map<string, number>();
   private saved = new Map<string, string>(); // '<folder>/<message id>/<kind>' -> where fetch() saved that media
@@ -309,8 +275,12 @@ export class WhatsappTransport implements Transport {
       sleep?: (seconds: number) => Promise<void>;
     } = {},
   ) {
-    this.base = opts.base ?? BASE;
-    this.fetcher = opts.fetcher ?? ((input, init) => fetch(input, init));
+    this.gowa = new GowaLink({
+      device: DEVICE,
+      env: () => config.secret(TOKEN_FILES['whatsapp'] ?? 'whatsapp-gowa.env'),
+      ...(opts.base ? { base: opts.base } : {}),
+      ...(opts.fetcher ? { fetcher: opts.fetcher } : {}),
+    });
     this.comp = opts.comp ?? config.COMP;
     this.sleep = opts.sleep ?? ((s) => Bun.sleep(s * 1000));
     this.schedule = (seconds, fn, arg) => {
@@ -343,104 +313,28 @@ export class WhatsappTransport implements Transport {
     this.minute = [];
     this.flushed = 0;
     this.failedWhy = '';
-    this.keyCache = null;
+    this.gowa.forget();
     this.loaded = true;
   }
 
   // --- GOWA -------------------------------------------------------------------------------------------------------
 
-  // whatsapp-gowa.env, the file GOWA reads as its .env: APP_BASIC_AUTH (user:password), WHATSAPP_WEBHOOK_SECRET.
-  private keys(): Record<string, string> {
-    if (!this.keyCache) {
-      const out: Record<string, string> = {};
-      for (const line of config.secret(TOKEN_FILES['whatsapp'] ?? 'whatsapp-gowa.env').split('\n')) {
-        const at = line.indexOf('=');
-        const [k, v] = at < 0 ? [line, ''] : [line.slice(0, at), line.slice(at + 1)];
-        out[k.trim()] = v.trim();
-      }
-      this.keyCache = out;
-    }
-    return this.keyCache;
-  }
-
-  // One request to GOWA as the companion's device: [status, body]. Throws when GOWA doesn't answer.
-  private async http(method: string, path: string, body?: string | FormData): Promise<[number, Uint8Array]> {
-    const auth = Buffer.from(this.keys()['APP_BASIC_AUTH'] ?? '').toString('base64');
-    const headers: Record<string, string> = { Authorization: `Basic ${auth}` };
-    if (typeof body === 'string') headers['Content-Type'] = 'application/json';
-    // GOWA refuses any request naming a device it doesn't have yet (with a 500)
-    if (!path.startsWith('/devices')) headers['X-Device-Id'] = DEVICE;
-    const res = await this.fetcher(this.base + path, {
-      method,
-      headers,
-      ...(body !== undefined ? { body } : {}),
-      signal: AbortSignal.timeout(TIMEOUT * 1000),
-    });
-    return [res.status, new Uint8Array(await res.arrayBuffer())];
-  }
-
-  // One of the GOWA routes it uses (ENDPOINTS) -> its `results`; ids fill the route's {placeholders}. Throws
-  // WhatsAppError with GOWA's own message (status 0: GOWA didn't answer, or the route is not one it uses).
+  // One of GOWA's routes, through the link (ENDPOINTS) -> its `results`. Throws WhatsAppError.
   async call(
     method: string,
     route: string,
     opts: { query?: Json; body?: Json; files?: Files; ids?: Record<string, string> } = {},
   ): Promise<Results> {
-    if (!ENDPOINTS.has(`${method} ${route}`))
-      throw new WhatsAppError(0, `${method} ${route} is not a route the companion uses`);
-    let path = route.replace(/\{(\w+)\}/g, (_m, k: string) =>
-      encodeURIComponent(opts.ids?.[k] ?? '').replaceAll('%40', '@'),
-    );
-    if (opts.query)
-      path += `?${new URLSearchParams(Object.entries(opts.query).map(([k, v]): [string, string] => [k, str(v)])).toString()}`;
-    let data: string | FormData | undefined;
-    if (opts.files) {
-      const form = new FormData();
-      for (const [k, v] of Object.entries(opts.body ?? {})) form.append(k, str(v));
-      for (const [k, [fname, bytes]] of Object.entries(opts.files))
-        form.append(k, new Blob([bytes], { type: 'application/octet-stream' }), fname.replace(/["\r\n]/g, '_'));
-      data = form;
-    } else if (opts.body !== undefined) data = JSON.stringify(opts.body);
-    let status: number;
-    let raw: Uint8Array;
-    try {
-      [status, raw] = await this.http(method, path, data);
-    } catch (error) {
-      throw new WhatsAppError(0, `its WhatsApp bridge isn't answering (${why(error)})`);
-    }
-    const text = new TextDecoder().decode(raw);
-    let answer: Json;
-    try {
-      answer = rec(JSON.parse(text || '{}'));
-    } catch {
-      answer = { message: text.slice(0, 200) };
-    }
-    if (status < 200 || status >= 300) throw new WhatsAppError(status, str(answer['message']) || `HTTP ${status}`);
-    const results = answer['results'];
-    return results && typeof results === 'object' ? (results as Results) : {};
+    return this.gowa.call(method, route, opts);
   }
 
   // A file GOWA serves from its statics (a QR code, a downloaded attachment).
   private async staticFile(path: string): Promise<Uint8Array> {
-    if (!path.startsWith('/statics/')) throw new WhatsAppError(0, `not a file of the bridge: ${path.slice(0, 80)}`);
-    let status: number;
-    let data: Uint8Array;
-    try {
-      [status, data] = await this.http('GET', path);
-    } catch (error) {
-      throw new WhatsAppError(0, `its WhatsApp bridge isn't answering (${why(error)})`);
-    }
-    if (status !== 200) throw new WhatsAppError(status, `the bridge has no ${basename(path)}`);
-    return data;
+    return this.gowa.staticFile(path);
   }
 
-  // Is X-Hub-Signature-256 GOWA's HMAC-SHA256 of the raw body with the shared webhook secret?
   signed(body: Uint8Array | string, header: string): boolean {
-    const key = this.keys()['WHATSAPP_WEBHOOK_SECRET'] ?? '';
-    if (!key) return false;
-    const want = Buffer.from(`sha256=${createHmac('sha256', key).update(body).digest('hex')}`);
-    const got = Buffer.from(header.trim());
-    return want.length === got.length && timingSafeEqual(want, got);
+    return this.gowa.signed(body, header);
   }
 
   // --- persisted state --------------------------------------------------------------------------------------------
@@ -602,9 +496,7 @@ export class WhatsappTransport implements Transport {
 
   // GOWA serves several devices: create the companion's once.
   private async ensureDevice(): Promise<void> {
-    const devices = (await this.call('GET', '/devices')) as unknown;
-    if (arr(devices).some((d) => d['id'] === DEVICE)) return;
-    await this.call('POST', '/devices', { body: { device_id: DEVICE } });
+    if (await this.gowa.ensureDevice()) log.info('whatsapp: created its device in the bridge');
     log.info('whatsapp: created its device in the bridge');
   }
 

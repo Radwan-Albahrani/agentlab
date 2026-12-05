@@ -1,7 +1,8 @@
 // A fake Discord: stands in for DiscordTransport's Link (discord.js's gateway and REST client), keeps channels, threads
 // and messages like Discord, records every REST call, answers with Discord's own JSON and error codes, and builds the
 // gateway packets Discord sends (people write through human(), which stores the message and returns its packet).
-import { DiscordError, type Call, type Link, type Packet, type Store } from '../../src/chat/discord.ts';
+import { DiscordError, type Call, type Link, type Packet } from '@agentlab/chat-links/discord';
+import type { Store } from '../../src/chat/discord.ts';
 import type { Json } from '../../src/shapes.ts';
 
 export const BOT_ID = '1200000000000000099';

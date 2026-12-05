@@ -22,15 +22,14 @@ import { join } from 'node:path';
 import { beforeEach, expect, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3db';
 import * as chat from '../../src/chat/index.ts';
+import { ENDPOINTS, WhatsAppError } from '@agentlab/chat-links/whatsapp';
 import * as fmt from '../../src/chat/whatsapp-format.ts';
 import {
   CALL_WINDOW,
-  ENDPOINTS,
   HUB_LINE,
   IN_T3,
   RECONNECT,
   STATUS_EDITABLE,
-  WhatsAppError,
   WhatsappTransport,
 } from '../../src/chat/whatsapp.ts';
 import * as config from '../../src/config.ts';
