@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { withAgentFolder } from './agentfolder.ts';
+import * as channels from './channels.ts';
 import * as cloudflare from './cloudflare.ts';
 import {
   persistSeeds,
@@ -15,6 +16,7 @@ import {
   type CompanionCfg,
 } from './config.ts';
 import * as convert from './convert.ts';
+import * as cutover from './cutover.ts';
 import * as deploy from './deploy.ts';
 import * as disks from './disks.ts';
 import * as earlyoom from './earlyoom.ts';
@@ -54,6 +56,7 @@ export interface Applied {
   changed_files: string[];
   companion_templates: Record<string, template.Result>;
   conversions: convert.Launch[]; // the btrfs conversions launched, each with whether it came up
+  cluster: Cluster; // the cluster as it is after (a companion's channels cutover changes it)
 }
 
 // One line of an agent's ~/.agentlab/companions.json.
@@ -146,22 +149,23 @@ export async function agentFiles(cfg: Cluster, a: AgentCfg, plan: Plan): Promise
   }
 }
 
-// A stack's queue folder: its socket and append-only files, owned by the uid its Valkey runs as, private to it.
+// A stack's queue folder: its socket and append-only files, owned by the uid its Valkey runs as, private to it (or to
+// its group, for a queue other stacks use).
 export async function queueFolders(cfg: Cluster, plan: Plan): Promise<void> {
-  for (const [name, uid] of render.queues(cfg)) {
+  for (const { name, uid, gid, mode } of render.queues(cfg)) {
     const path = render.queueDir(cfg, name);
     let ok = false;
     try {
       const st = statSync(path);
-      ok = st.isDirectory() && st.uid === uid && (st.mode & 0o777) === 0o700;
+      ok = st.isDirectory() && st.uid === uid && st.gid === gid && (st.mode & 0o777) === mode;
     } catch {
       ok = false;
     }
     if (ok) continue;
     await plan.do(`create the ${name} queue's folder ${path}`, null, () => {
-      mkdirSync(path, { recursive: true, mode: 0o700 });
-      chown(path, uid);
-      chmodSync(path, 0o700);
+      mkdirSync(path, { recursive: true, mode });
+      chown(path, uid, gid);
+      chmodSync(path, mode);
     });
   }
 }
@@ -329,7 +333,7 @@ export async function companionFiles(cfg: Cluster, comp: CompanionCfg, plan: Pla
       secretFile(hubKey, token(32), AGENT_UID);
     });
   }
-  if (comp.apps.includes('whatsapp')) await whatsappFiles(cfg, comp, plan);
+  if (comp.apps.includes('whatsapp') && !channels.movedOf(cfg, comp)) await whatsappFiles(cfg, comp, plan);
 }
 
 // A WhatsApp companion's bridge: its session folder (the linked account's keys, root-only parent, never in the folder
@@ -415,17 +419,6 @@ export async function adopt(a: AgentCfg, plan: Plan): Promise<boolean> {
     });
   });
   return true;
-}
-
-export async function writeRendered(cfg: Cluster, plan: Plan): Promise<string[]> {
-  const changed: string[] = [];
-  for (const [rel, text] of render.allFiles(cfg)) {
-    const path = join(cfg.data, 'rendered', rel);
-    if (!differs(path, text)) continue;
-    changed.push(rel);
-    await plan.do(`write rendered/${rel}`, null, () => writeIfChanged(path, text));
-  }
-  return changed;
 }
 
 export async function firewall(changed: string[], plan: Plan): Promise<void> {
@@ -537,9 +530,10 @@ export async function apply(
   await queueFolders(cfg, plan);
   await docketFiles(cfg, plan);
   for (const comp of cfg.companions) await companionFiles(cfg, comp, plan);
+  await channels.files(cfg, plan);
   await deploy.ensureNetworks(cfg, plan);
   const files = render.allFiles(cfg);
-  const changed = await writeRendered(cfg, plan);
+  const changed = await render.writeRendered(cfg, plan);
   await firewall(changed, plan);
   install.units(cfg, configPath, plan);
   await hostServices(plan);
@@ -573,8 +567,11 @@ export async function apply(
     await finishHttps(cfg, plan);
     deploy.orphans(cfg);
     templates = await template.updateAll(cfg, plan);
+    // after the merge: a companion moving onto its channels service already runs the code for it
+    cfg = await cutover.moveAll(cfg, plan, { configPath, templates });
+    await deploy.connect(cfg, plan);
   }
   if (!dry && !changed.length) say('  rendered files unchanged');
   if (!dry && only === null) await health.waitReady(cfg);
-  return { changed_files: changed, companion_templates: templates, conversions };
+  return { changed_files: changed, companion_templates: templates, conversions, cluster: cfg };
 }

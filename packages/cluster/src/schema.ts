@@ -30,6 +30,32 @@ export const Companion = z.object({
 });
 export type Companion = z.infer<typeof Companion>;
 
+// A chat-app connection of a person's channels service and the companions attached to it (contracts/channels Channel,
+// which the service checks again): <data>/state/channels.json is its source of truth.
+export const ChannelAttach = z.object({
+  companion: z.string(),
+  name: z.string(),
+  default: z.boolean(),
+  triggers: z.array(z.string()),
+  access: z.array(z.string()),
+  hooks: z.string().nullable(),
+});
+export type ChannelAttach = z.infer<typeof ChannelAttach>;
+
+export const ClusterChannel = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9-]{1,40}$/),
+  app: z.enum(CHAT_APPS),
+  owner: z.string(), // the person (person() of an agent owner)
+  label: z.string(),
+  attach: z.array(ChannelAttach),
+});
+export type ClusterChannel = z.infer<typeof ClusterChannel>;
+
+// A companion that talks to its chat apps through its person's channels service, and its legacy channel of each app
+// it ran itself before (that channel hands it the app's bare ids, as it stored them).
+export const Moved = z.object({ companion: z.string(), legacy: z.record(z.string(), z.string()) });
+export type Moved = z.infer<typeof Moved>;
+
 export const Auth = z.object({
   mode: z.enum(AUTH_MODES),
   ingress: z.enum(INGRESSES),
@@ -88,6 +114,9 @@ export const ClusterJson = z.object({
   // the out-of-band watchdog's log (a Windows host's freeze watchdog), whose firings the watcher reports; '' none
   alerts: z.object({ watchdog_log: z.string() }).default({ watchdog_log: '' }),
   companions: z.array(Companion),
+  // the people's chat-app channels, and the companions that talk through them (moved; the others run their apps)
+  channels: z.array(ClusterChannel).default([]),
+  moved: z.array(Moved).default([]),
   companion_policy: z.object({ self_service: z.boolean(), max_per_agent: z.number().int() }),
   updates: z.object({
     agentlab: z.enum(['off', 'daily']),

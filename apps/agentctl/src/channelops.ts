@@ -1,0 +1,222 @@
+// `agentctl channel add|remove|list|attach|detach`: each one change to <data>/state/channels.json (the source of
+// truth), then an apply of the stacks it touches. The service picks a changed attachment up from its rendered file.
+import { adapter as registered, isChatApp, type ChannelsState } from '@agentlab/cluster';
+import { invoke } from '@agentlab/contracts';
+import {
+  channels as api,
+  ChannelId,
+  collision,
+  Trigger,
+  type Attachment,
+  type Channel,
+} from '@agentlab/contracts/channels';
+import { COMPANION_PORT } from '@agentlab/contracts/hub-companion';
+import { dirname, join } from 'node:path';
+import * as apply from './apply.ts';
+import * as channels from './channels.ts';
+import { archive } from './companions.ts';
+import * as config from './config.ts';
+import type { Cluster } from './config.ts';
+import * as cutover from './cutover.ts';
+import * as deploy from './deploy.ts';
+import { Failed, needRoot, Plan, readText, say, warn } from './util.ts';
+
+// The person a channel is for: an agent owner's email, an agent (its owner), or the person's name itself.
+export function personFor(cfg: Cluster, owner: string): string {
+  const agent = cfg.agents.find((a) => a.id === owner);
+  if (agent) return config.person(agent.owner);
+  const who = config.person(owner);
+  if (cfg.agents.some((a) => config.person(a.owner) === who)) return who;
+  throw new Failed(`${owner} is no agent and owns none: a channel belongs to someone with an agent`);
+}
+
+function stateOf(cfg: Cluster): ChannelsState {
+  return config.loadChannels(cfg.data);
+}
+
+function find(cfg: Cluster, id: string): Channel {
+  const c = cfg.channels.find((x) => x.id === id);
+  if (!c) throw new Failed(`no channel ${id} (agentctl channel list)`);
+  return c;
+}
+
+// Write the state with `id`'s record replaced (null: removed), then apply what it touches.
+async function change(
+  configPath: string,
+  cfg: Cluster,
+  id: string,
+  next: Channel | null,
+  touched: string[],
+): Promise<Cluster> {
+  const state = stateOf(cfg);
+  const at = state.channels.findIndex((c) => c['id'] === id);
+  if (next && at >= 0) state.channels[at] = next;
+  else if (next) state.channels.push(next);
+  else if (at >= 0) state.channels.splice(at, 1);
+  if (!next) {
+    for (const m of state.moved) {
+      const legacy = (m['legacy'] ?? {}) as Record<string, string>;
+      for (const [app, channel] of Object.entries(legacy)) if (channel === id) delete legacy[app];
+    }
+  }
+  config.saveChannels(cfg.data, state);
+  const after = config.load(configPath, false);
+  await apply.apply(after, configPath, false, null, false, new Set(touched));
+  return after;
+}
+
+const stacksOf = (cfg: Cluster, c: Channel): string[] => [
+  channels.stackName(c.owner),
+  ...c.attach
+    .filter((a) => cfg.companions.some((x) => x.name === a.companion))
+    .map((a) => `agentlab-companion-${a.companion}`),
+];
+
+export async function add(
+  configPath: string,
+  id: string,
+  app: string,
+  owner: string,
+  label = '',
+): Promise<{ channel: string; app: string; owner: string }> {
+  needRoot('agentctl channel add');
+  const cfg = config.load(configPath);
+  if (!ChannelId.safeParse(id).success)
+    throw new Failed(`'${id}': a channel id is 2-41 lowercase letters, digits and dashes, starting with a letter`);
+  if (cfg.channels.some((c) => c.id === id)) throw new Failed(`the channel ${id} exists already`);
+  if (!isChatApp(app)) throw new Failed(`'${app}' is no chat app`);
+  const who = personFor(cfg, owner);
+  const channel: Channel = { id, app, owner: who, label: (label || registered(app).name).slice(0, 80), attach: [] };
+  await change(configPath, cfg, id, channel, [channels.stackName(who)]);
+  say(`channel ${id} added for ${who}: set its secrets, then attach a companion`);
+  return { channel: id, app, owner: who };
+}
+
+// The service drops the channel first (a WhatsApp one logs its device out while its bridge still runs), then it is
+// archived: its secrets and its WhatsApp session, kept like a removed companion's data.
+export async function remove(configPath: string, id: string): Promise<{ channel: string }> {
+  needRoot('agentctl channel remove');
+  const cfg = config.load(configPath);
+  const c = find(cfg, id);
+  const plan = new Plan(false);
+  const base = cutover.probe.serviceBase(cfg, c.owner);
+  if (base) {
+    const rest = cfg.channels.filter((x) => x.owner === c.owner && x.id !== id);
+    const control = (readText(join(channels.keysDir(cfg, c.owner), 'control.key')) ?? '').trim();
+    try {
+      await invoke(
+        api.apply,
+        { channels: rest },
+        { base, headers: { authorization: `Bearer ${control}` }, timeoutMs: 30_000 },
+      );
+    } catch (error) {
+      warn(`the channels service did not drop ${id} itself (${(error as Error).message}); it stops with its stack`);
+    }
+  }
+  const touched = stacksOf(cfg, c);
+  const after = await change(configPath, cfg, id, null, touched);
+  await archive(dirname(channels.secretsOf(cfg, id)), id, plan);
+  if (c.app === 'whatsapp') await archive(dirname(channels.sessionOf(cfg, c.owner, id)), id, plan);
+  if (!channels.people(after).includes(c.owner)) {
+    await deploy.remove(after, channels.stackName(c.owner), plan);
+    await deploy.removeNetwork(channels.networkOf(c.owner), plan);
+  }
+  say(`channel ${id} removed; its secrets and session are archived`);
+  return { channel: id };
+}
+
+export interface AttachOptions {
+  name: string;
+  default: boolean;
+  triggers: string[];
+  access: string[];
+}
+
+export async function attach(
+  configPath: string,
+  id: string,
+  companion: string,
+  o: AttachOptions,
+): Promise<{ channel: string; companion: string }> {
+  needRoot('agentctl channel attach');
+  const cfg = config.load(configPath);
+  const c = find(cfg, id);
+  const comp = cfg.companions.find((x) => x.name === companion);
+  if (!comp) throw new Failed(`no companion ${companion}`);
+  if (channels.personOf(cfg, comp) !== c.owner) throw new Failed(`${companion} works for someone else than ${c.owner}`);
+  if (!channels.movedOf(cfg, comp))
+    throw new Failed(`${companion} still runs its own chat apps: agentctl update moves it onto its channels first`);
+  for (const t of o.triggers)
+    if (!Trigger.safeParse(t).success) throw new Failed(`'${t}': a trigger is a / and up to 30 letters or digits`);
+  const mine: Attachment = {
+    companion,
+    name: (o.name || comp.display_name).slice(0, 60),
+    default: o.default,
+    triggers: o.triggers,
+    access: o.access,
+    hooks: `http://companion-${companion}:${COMPANION_PORT}`,
+  };
+  const list = [...c.attach.filter((a) => a.companion !== companion), mine];
+  const why = collision(list);
+  if (why) throw new Failed(`${id}: ${why}`);
+  await change(configPath, cfg, id, { ...c, attach: list }, [
+    channels.stackName(c.owner),
+    `agentlab-companion-${companion}`,
+  ]);
+  say(`${companion} listens on ${id}`);
+  return { channel: id, companion };
+}
+
+export async function detach(
+  configPath: string,
+  id: string,
+  companion: string,
+): Promise<{ channel: string; companion: string }> {
+  needRoot('agentctl channel detach');
+  const cfg = config.load(configPath);
+  const c = find(cfg, id);
+  if (!c.attach.some((a) => a.companion === companion)) throw new Failed(`${companion} is not attached to ${id}`);
+  const next = { ...c, attach: c.attach.filter((a) => a.companion !== companion) };
+  await change(configPath, cfg, id, next, [channels.stackName(c.owner), `agentlab-companion-${companion}`]);
+  say(`${companion} no longer listens on ${id}`);
+  return { channel: id, companion };
+}
+
+const DONE = { PAUSE: 'paused', RESUME: 'connecting again', RESTART: 'reconnecting' } as const;
+
+// Pause, resume or restart a channel: its person's service does it now (nothing in the cluster changes).
+export async function control(
+  configPath: string,
+  id: string,
+  event: keyof typeof DONE,
+): Promise<{ channel: string; state: string }> {
+  needRoot(`agentctl channel ${event.toLowerCase()}`);
+  const cfg = config.load(configPath, false);
+  const c = find(cfg, id);
+  const base = cutover.probe.serviceBase(cfg, c.owner);
+  if (!base) throw new Failed(`${c.owner}'s channels service is not running (agentctl apply starts it)`);
+  const key = (readText(join(channels.keysDir(cfg, c.owner), 'control.key')) ?? '').trim();
+  let state: string;
+  try {
+    const out = await invoke(
+      api.control,
+      { channel: id, event },
+      { base, headers: { authorization: `Bearer ${key}` }, timeoutMs: 30_000 },
+    );
+    state = out.state;
+  } catch (error) {
+    throw new Failed(`the channels service did not ${event.toLowerCase()} ${id}: ${(error as Error).message}`);
+  }
+  say(`${id} is ${DONE[event]}`);
+  return { channel: id, state };
+}
+
+export function list(configPath: string): { channels: Channel[] } {
+  const cfg = config.load(configPath, false);
+  if (!cfg.channels.length) say('no channels');
+  for (const c of cfg.channels) {
+    const who = c.attach.map((a) => `${a.companion}${a.default ? ' (default)' : ''}`).join(', ') || 'no companion';
+    say(`${c.id}  ${registered(c.app).name}  ${c.owner}  ${c.label}  -> ${who}`);
+  }
+  return { channels: cfg.channels };
+}

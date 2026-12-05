@@ -1,0 +1,50 @@
+// What every stack's compose file is built from (render.ts and channels.ts share it): the queue service, external
+// networks, GOWA's user and events, and a companion's agent.
+import { serverArgs } from '@agentlab/queue';
+import type { AgentCfg, Cluster, CompanionCfg } from './config.ts';
+import * as pins from './pins.ts';
+import type { Doc } from './yaml.ts';
+
+export const GOWA_UID = 1000; // its storage volume's owner; the image's entrypoint (chown, then su-exec) is skipped
+export const GOWA_EVENTS =
+  'message,message.edited,message.revoked,device.logged_out,device.temporary_ban,device.reachout_timelock';
+
+// Every stack's queue: Valkey on a unix socket in a folder of the stack's own, mounted at /queue, no network at all.
+export const QUEUE_MOUNT = '/queue';
+export const QUEUE_SOCKET = `${QUEUE_MOUNT}/valkey.sock`;
+
+export function external(...names: string[]): Doc {
+  return Object.fromEntries(names.map((n) => [n, { external: true, name: n }]));
+}
+
+// A stack's queue folder on the host: its socket and append-only files.
+export function queueDir(cfg: Cluster, name: string): string {
+  return `${cfg.data}/queues/${name}`;
+}
+
+// The queue service of a stack: Valkey as `uid`:`gid`, with no network, its folder at /queue; a socket open to the
+// group when other stacks' services (in that group) use it too.
+export function queue(cfg: Cluster, name: string, uid: number, gid = uid, socketMode = '700'): Doc {
+  return {
+    image: pins.image(cfg, 'valkey'),
+    restart: 'unless-stopped',
+    user: `${uid}:${gid}`,
+    network_mode: 'none',
+    command: ['valkey-server', ...serverArgs(QUEUE_SOCKET, QUEUE_MOUNT, socketMode)],
+    volumes: [`${queueDir(cfg, name)}:${QUEUE_MOUNT}`],
+    environment: { TZ: cfg.timezone },
+    mem_limit: '256m',
+    healthcheck: {
+      test: ['CMD', 'valkey-cli', '-s', QUEUE_SOCKET, 'ping'],
+      interval: '30s',
+      timeout: '5s',
+      retries: 3,
+    },
+  };
+}
+
+export function agentOf(cfg: Cluster, comp: CompanionCfg): AgentCfg {
+  const found = cfg.agents.find((a) => a.id === comp.agent);
+  if (!found) throw new Error(`companion ${comp.name}: no agent ${comp.agent}`);
+  return found;
+}

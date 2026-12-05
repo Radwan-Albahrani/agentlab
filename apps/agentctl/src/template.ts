@@ -376,6 +376,33 @@ export async function updateOne(cfg: Cluster, comp: CompanionCfg, dry = false): 
   });
 }
 
+// The files under `paths` the checkout changed itself, since the template it last took (the seed when it never took
+// one); a string when its git can't be read.
+export async function ownChanges(cfg: Cluster, comp: CompanionCfg, paths: string[]): Promise<string[] | string> {
+  const path = render.companionCheckout(cfg, comp);
+  const changed = (co: Checkout): string[] | string => {
+    const why = co.inside ? '' : co.unreadable();
+    if (why) return why;
+    const tip = co.rev(`refs/heads/${BRANCH}`);
+    const base = (tip && co.git(['merge-base', 'HEAD', tip], false)[1].trim()) || co.root();
+    return co
+      .git(['diff', '--name-only', base, 'HEAD', '--', ...paths])[1]
+      .split('\n')
+      .filter(Boolean);
+  };
+  let uid: number;
+  try {
+    uid = new Checkout(path).uid;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'no checkout yet';
+    if (error instanceof NotPlain) return error.message;
+    throw error;
+  }
+  const inside = host.inside(cfg, comp, path);
+  if (inside) return changed(new Checkout(path, inside));
+  return reachable(path, uid, (where) => Promise.resolve(changed(new Checkout(where))));
+}
+
 // Where the agent's running container mounts each host path: the deepest bind holding it wins; null when none does.
 export function mountMap(mounts: unknown): (hostPath: string) => string | null {
   const binds = (Array.isArray(mounts) ? mounts : [])

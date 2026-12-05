@@ -82,7 +82,7 @@ export function day(at: Date = new Date()): string {
 
 // The queues on the host's side of each stack: [label, socket, its folder].
 export function queueSources(cfg: Cluster): [string, string, string][] {
-  return render.queues(cfg).map(([name]) => {
+  return render.queues(cfg).map(({ name }) => {
     const dir = render.queueDir(cfg, name);
     return [name, `${dir}/valkey.sock`, dir];
   });

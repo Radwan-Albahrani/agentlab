@@ -66,6 +66,8 @@ export function exampleCluster(): ClusterJson {
       { name: 'helper', display_name: 'Helper', agent: 'sara', apps: ['slack'] },
       { name: 'leafy', display_name: 'Leafy', agent: 'adam', apps: ['whatsapp', 'telegram'] },
     ],
+    channels: [],
+    moved: [],
     companion_policy: { self_service: true, max_per_agent: 0 },
     updates: {
       agentlab: 'daily',

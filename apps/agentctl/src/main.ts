@@ -5,6 +5,7 @@ import * as apply from './apply.ts';
 import { HelpShown, ParseError, parse, type Args, type Command } from './args.ts';
 import * as backup from './backup.ts';
 import * as cloudflare from './cloudflare.ts';
+import * as channelops from './channelops.ts';
 import * as companions from './companions.ts';
 import * as config from './config.ts';
 import * as convert from './convert.ts';
@@ -262,6 +263,39 @@ export const CLI: Command = {
         },
       },
     },
+    channel: {
+      help: "a person's chat-app connections, run by their channels service, and the companions listening on them",
+      sub: {
+        add: {
+          help: 'add a channel (then set its secrets and attach a companion)',
+          pos: [{ name: 'id' }],
+          opts: [
+            { flag: '--app', kind: 'value', choices: config.COMPANION_APPS, help: 'its chat app' },
+            { flag: '--owner', kind: 'value', help: "the person's email, or one of their agents" },
+            { flag: '--label', kind: 'value', help: 'its name on the hub (default: the app)' },
+          ],
+        },
+        remove: {
+          help: 'remove a channel (a WhatsApp one logs out; secrets and session are archived)',
+          pos: [{ name: 'id' }],
+        },
+        list: { help: 'the channels and who listens on each' },
+        attach: {
+          help: 'a companion listens on a channel',
+          pos: [{ name: 'id' }, { name: 'companion' }],
+          opts: [
+            { flag: '--name', kind: 'value', help: "the name it answers to there (default: the companion's)" },
+            { flag: '--default', kind: 'flag', help: 'it answers what addresses the channel itself' },
+            { flag: '--trigger', kind: 'append', help: 'a word that calls it, such as /leafy (repeatable)' },
+            { flag: '--access', kind: 'append', help: 'a person who may give it work there (repeatable)' },
+          ],
+        },
+        detach: { help: 'a companion stops listening on a channel', pos: [{ name: 'id' }, { name: 'companion' }] },
+        pause: { help: 'pause a channel (its service stops listening there)', pos: [{ name: 'id' }] },
+        resume: { help: 'resume a paused channel', pos: [{ name: 'id' }] },
+        restart: { help: 'reconnect a channel (after its secrets changed)', pos: [{ name: 'id' }] },
+      },
+    },
     update: {
       help: 'pull agentlab, rebuild the images, apply; busy agents are waited for',
       opts: [
@@ -324,6 +358,7 @@ export const CHANGES = new Set([
   'address',
   'disk',
   'companion',
+  'channel',
   'update',
   'install',
   'backup',
@@ -460,6 +495,26 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
     const change = action === 'connect' ? companions.connect : companions.disconnect;
     return change(path, need(args, 'agent'), need(args, 'name'), need(args, 'app'));
   }
+  if (cmd === 'channel' && action === 'add')
+    return channelops.add(path, need(args, 'id'), need(args, 'app'), need(args, 'owner'), args.value('label') ?? '');
+  if (cmd === 'channel' && action === 'remove') return channelops.remove(path, need(args, 'id'));
+  if (cmd === 'channel' && action === 'list') return channelops.list(path);
+  if (cmd === 'channel' && action === 'attach') {
+    return channelops.attach(path, need(args, 'id'), need(args, 'companion'), {
+      name: args.value('name') ?? '',
+      default: args.flag('default'),
+      triggers: args.list('trigger'),
+      access: args.list('access'),
+    });
+  }
+  if (cmd === 'channel' && action === 'detach')
+    return channelops.detach(path, need(args, 'id'), need(args, 'companion'));
+  if (cmd === 'channel' && (action === 'pause' || action === 'resume' || action === 'restart'))
+    return channelops.control(
+      path,
+      need(args, 'id'),
+      action === 'pause' ? 'PAUSE' : action === 'resume' ? 'RESUME' : 'RESTART',
+    );
   if (cmd === 'companion') {
     const name = need(args, 'name');
     const agent = need(args, 'agent');

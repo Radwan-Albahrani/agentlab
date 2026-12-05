@@ -118,6 +118,8 @@
     "time": "03:30"
   },
   "companions": [],
+  "channels": [],
+  "moved": [],
   "companion_policy": {
     "self_service": true,
     "max_per_agent": 0

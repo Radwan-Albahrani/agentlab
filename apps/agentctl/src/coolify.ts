@@ -4,7 +4,7 @@ import type { Cluster } from './config.ts';
 import { clock, Failed, isObject, readText, str, type Sleep } from './util.ts';
 import { writeFileSync } from 'node:fs';
 
-export type StackKind = 'core' | 'bark' | 'docket' | 'agent' | 'companion';
+export type StackKind = 'core' | 'bark' | 'docket' | 'agent' | 'channels' | 'companion';
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export class Api {
@@ -78,7 +78,7 @@ function list(v: unknown): Record<string, unknown>[] {
 }
 
 export function environmentOf(kind: StackKind, key: string | null, cfg: Cluster): string {
-  if (kind === 'core' || kind === 'bark' || kind === 'docket') return 'core';
+  if (kind === 'core' || kind === 'bark' || kind === 'docket' || kind === 'channels') return 'core';
   if (kind === 'agent' && key !== null) return key;
   return cfg.companions.find((c) => c.name === key)?.agent ?? 'core';
 }

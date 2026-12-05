@@ -21,8 +21,16 @@ export interface ChatAdapter {
   readonly rawId: RegExp; // one raw person id (no prefix) of this app: what settings and inputs may hold
   // A message file's field only this app's files carry (Slack's none: the fallback app has fileKey '').
   readonly fileKey: string;
-  // Secret files in the companion's secrets folder; the owner file holds the owner's raw id ('' = learnt by linking).
-  readonly secrets: { readonly owner: string; readonly token: string; readonly required: readonly string[] };
+  // Secret files in the companion's secrets folder; the owner file holds the owner's raw id ('' = learnt by linking);
+  // `optional` ones it uses when there (Slack's owner token and Web API base).
+  readonly secrets: {
+    readonly owner: string;
+    readonly token: string;
+    readonly required: readonly string[];
+    readonly optional: readonly string[];
+  };
+  // The prefix of every store row its transport keeps ('tg:'); '' when it keeps none.
+  readonly storeKeys: string;
   // How the hub and agent-tools talk about it.
   readonly words: {
     readonly made: string; // what the person creates for it: 'app', 'bot', 'bridge'
@@ -50,7 +58,13 @@ const SLACK: ChatAdapter = {
   legacyId: /^-?[A-Za-z0-9_]{1,40}$/, // U.., C.., D.., G.. (and test ids like U_OWNER)
   rawId: /^-?[A-Za-z0-9_]{1,40}$/,
   fileKey: '',
-  secrets: { owner: 'owner.txt', token: 'bot-token.txt', required: ['owner.txt', 'bot-token.txt', 'app-token.txt'] },
+  secrets: {
+    owner: 'owner.txt',
+    token: 'bot-token.txt',
+    required: ['owner.txt', 'bot-token.txt', 'app-token.txt'],
+    optional: ['user-token.txt', 'api-url.txt'],
+  },
+  storeKeys: '',
   words: {
     made: 'app',
     dm: 'your Slack DM',
@@ -80,7 +94,9 @@ const TELEGRAM: ChatAdapter = {
     owner: 'telegram-owner.txt',
     token: 'telegram-bot-token.txt',
     required: ['telegram-owner.txt', 'telegram-bot-token.txt'],
+    optional: [],
   },
+  storeKeys: 'tg:',
   words: {
     made: 'bot',
     dm: 'your Telegram chat with it',
@@ -113,7 +129,8 @@ const WHATSAPP: ChatAdapter = {
   legacyId: /@/,
   rawId: /^\d{5,20}@(?:s\.whatsapp\.net|lid)$/,
   fileKey: 'wa_id',
-  secrets: { owner: '', token: 'whatsapp-gowa.env', required: ['whatsapp-gowa.env'] },
+  secrets: { owner: '', token: 'whatsapp-gowa.env', required: ['whatsapp-gowa.env'], optional: [] },
+  storeKeys: 'wa:',
   words: {
     made: 'bridge',
     dm: 'your "Message yourself" chat',
@@ -149,7 +166,9 @@ const DISCORD: ChatAdapter = {
     owner: 'discord-owner.txt',
     token: 'discord-bot-token.txt',
     required: ['discord-owner.txt', 'discord-bot-token.txt'],
+    optional: [],
   },
+  storeKeys: 'dc:',
   words: {
     made: 'bot',
     dm: 'your Discord DM with it',
@@ -217,10 +236,19 @@ export function rawId(id: string): string {
   return app && adapter(app).qualified ? id.slice(app.length + 1) : id;
 }
 
-// Is this a person's or channel's id in some app (the settings rule's PERSON_ID, per adapter)?
+// A companion's id on a channel of the channels service other than its own from before: `<channel id>/<app id>`.
+const ON_CHANNEL = /^[a-z][a-z0-9-]{1,40}\//;
+
+// The app's own id, without the channel a companion qualified it with.
+export function offChannel(id: string): string {
+  return id.replace(ON_CHANNEL, '');
+}
+
+// Is this a person's or channel's id in some app (the settings rule's PERSON_ID, per adapter), bare or on a channel?
 export function isPersonId(id: string): boolean {
-  const app = appOfId(id);
-  return app !== null && adapter(app).rawId.test(rawId(id));
+  const own = offChannel(id);
+  const app = appOfId(own);
+  return app !== null && adapter(app).rawId.test(rawId(own));
 }
 
 // The app a message's file came from: the adapter whose fileKey the file carries, else the one with none (Slack).

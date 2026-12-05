@@ -8,6 +8,7 @@ import * as apply from './apply.ts';
 import type { AgentCfg, Cluster } from './config.ts';
 import type * as convert from './convert.ts';
 import type { StackKind } from './coolify.ts';
+import * as cutover from './cutover.ts';
 import * as deploy from './deploy.ts';
 import * as deps from './deps.ts';
 import * as health from './health.ts';
@@ -244,7 +245,7 @@ export async function waitForAgents(
 
 // What the next release would take from the accepted dependency upgrades, onto the checkout's HEAD as it is (no
 // fetch): read only, for `agentctl update --dry-run`.
-export function preview(cfg: Cluster): { deps: string[]; guard: string[] } {
+export async function preview(cfg: Cluster): Promise<{ deps: string[]; guard: string[]; channels: string[] }> {
   const dir = join(deps.dir(cfg), 'overlay');
   const got = overlay.read(dir);
   const show = (rel: string): string | undefined => {
@@ -257,7 +258,9 @@ export function preview(cfg: Cluster): { deps: string[]; guard: string[] } {
   for (const l of lines) say(`  ${l}`);
   const guard = guardPreview();
   for (const l of guard) say(`  ${l}`);
-  return { deps: lines, guard };
+  const channels = await cutover.preview(cfg);
+  for (const l of channels) say(`  ${l}`);
+  return { deps: lines, guard, channels };
 }
 
 // The release left accepted package upgrades out (main's bun.lock moved on): the watcher runs the deps job now, so
@@ -381,6 +384,7 @@ export async function runUpdate(cfg: Cluster, configPath: string, opts: UpdateOp
   let waited: Waited;
   try {
     applied = await apply.apply(cfg, configPath);
+    cfg = applied.cluster;
     const [waitHours, onBusy]: [number, OnBusy] = opts.resumeNow ? [0, 'resume'] : [u.wait_hours, u.on_busy];
     waited = await waitForAgents(cfg, plan, waitHours, onBusy, opts.sleep);
     if (waited.updated.length) await health.waitReady(cfg);
@@ -425,6 +429,8 @@ async function rollBack(
   const why = error instanceof Error ? error.message : String(error);
   progress.send({ type: 'unhealthy' }, why);
   const done: string[] = [];
+  // first: the release before doesn't know the channels service, so a companion moved onto it goes back
+  for (const back of await cutover.undoThisRun(cfg, configPath, why)) done.push(`the channels cutover (${back})`);
   if (previous && rollout.agentImageChanged(cfg)) {
     const held = await rollout.rollBackAgentImage(cfg, new Plan(false), previous, why);
     done.push(`the agent image back to the one before${held.length ? `, holding ${held.join(', ')}` : ''}`);
