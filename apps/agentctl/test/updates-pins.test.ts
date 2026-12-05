@@ -1,6 +1,6 @@
 // Third-party pins (versions.json) and what breaks them: a held version runs its previous one, a stack whose pinned
 // image doesn't come up is rolled back with its data put back, and the agent image's build pins are held as a whole.
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '../src/config.ts';
@@ -25,6 +25,7 @@ beforeEach(() => {
   quiet();
 });
 afterEach(() => {
+  mock.restore(); // a spy left on deploy.deploy would carry its calls into the next test
   done();
 });
 
