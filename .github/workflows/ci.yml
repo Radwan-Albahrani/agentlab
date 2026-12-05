@@ -126,7 +126,12 @@ jobs:
           # shellcheck disable=SC2086
           sudo -E env "PATH=$PATH" AGENTLAB_TEST_QUEUE='/tmp/queue/{worker}.sock' scripts/ci/budget.sh 60 "tests $SHARD" -- \
             bun test --parallel="$workers" --no-isolate --randomize --seed="$seed" --shard="$SHARD" \
-              --timeout 30000 --timings=.test-timings.json "${update[@]}" $TESTS
+              --timeout 30000 --timings=.test-timings.json "${update[@]}" $TESTS 2>&1 | tee /tmp/tests.log
+          # a test skipped for what CI lacks (a Valkey, gcc, git) would pass unseen: CI has them all
+          if grep -qE '^ *[1-9][0-9]* skip$' /tmp/tests.log; then
+            echo "::error::tests were skipped; CI has everything they need, so something is missing"
+            exit 1
+          fi
       - if: github.ref == 'refs/heads/main' && steps.setup.outputs.needed == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
