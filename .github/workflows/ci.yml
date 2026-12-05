@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   # The type-aware lint, over shards: the workspace's members over six, the web app's folders (each screen its own) over
-  # three, each dealt by its files (scripts/ci/deal.sh: every path lands in one shard, new ones too). A pull request
+  # four, each dealt by its files (scripts/ci/deal.sh: every path lands in one shard, new ones too). A pull request
   # lints only what its diff reaches (the members it changes and their dependents; the web app when it changes).
   lint:
     name: lint (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.of }})
@@ -39,9 +39,10 @@ jobs:
           - { part: workspace, shard: 4, of: 6 }
           - { part: workspace, shard: 5, of: 6 }
           - { part: workspace, shard: 6, of: 6 }
-          - { part: web, shard: 1, of: 3 }
-          - { part: web, shard: 2, of: 3 }
-          - { part: web, shard: 3, of: 3 }
+          - { part: web, shard: 1, of: 4 }
+          - { part: web, shard: 2, of: 4 }
+          - { part: web, shard: 3, of: 4 }
+          - { part: web, shard: 4, of: 4 }
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
