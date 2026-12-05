@@ -10,6 +10,7 @@ import {
   type CommandData,
   type CommandDataItem,
 } from '@ui-sdk/react/command';
+import { createInputController } from '@ui-sdk/react/input';
 import { ExpandingSearch, Glass, SearchField } from 'liquid-glass-ui-sdk';
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { hueTheme } from '../theme/hues';
@@ -153,6 +154,8 @@ export function Search<E extends SearchEntry>({
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState<string | null>(null);
   const [command] = useState(createCommandController);
+  // the field owns its text: a React value would put old text back when a render lands before the field hears an edit
+  const [input] = useState(createInputController);
   const list = useId();
   const box = useRef<HTMLDivElement>(null);
   const covered = useVisible(phone).keyboard;
@@ -175,7 +178,7 @@ export function Search<E extends SearchEntry>({
     return at < 0 ? 0 : hits.length - at;
   };
   const close = () => {
-    setQuery('');
+    input.clear(); // heard as typing: the query empties with it
     setOpen(false);
   };
   const onKey = (e: KeyboardEvent) => {
@@ -199,7 +202,7 @@ export function Search<E extends SearchEntry>({
     'aria-controls': list,
     'aria-autocomplete': 'list' as const,
     'aria-activedescendant': open && highlight ? `${list}-${highlight}` : undefined,
-    value: query,
+    controller: input,
     onValueChange: (v: string) => {
       setQuery(v);
       onQuery?.(v);

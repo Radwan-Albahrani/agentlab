@@ -1,6 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { MemoryRouter } from 'react-router';
 import { Button, LinkButton } from './Button';
 import { Search, type SearchEntry } from './Search';
@@ -509,6 +510,44 @@ describe('Search', () => {
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Helper']);
     await user.keyboard('{Enter}');
     expect(ran).toEqual(['go-helper']);
+  });
+
+  it('keeps an edit when a render lands before the field hears it, and a run empties the field', async () => {
+    const user = userEvent.setup();
+    const asked: string[] = [];
+    const view = () => (
+      <Search
+        entries={[...entries]}
+        rank={rank}
+        onRun={() => undefined}
+        phone={false}
+        focusOn={0}
+        onQuery={(q) => asked.push(q)}
+      />
+    );
+    const { rerender } = render(view());
+    const input = screen.getByRole<HTMLInputElement>('combobox', { name: 'Search' });
+    // a browser runs microtasks between an event's listeners: a commit can land after the edit, before UI SDK's listener
+    input.addEventListener(
+      'input',
+      () => {
+        flushSync(() => {
+          rerender(view());
+        });
+      },
+      { capture: true },
+    );
+    await user.click(input);
+    await user.keyboard('lp');
+    expect(input.value).toBe('lp');
+    expect(asked.at(-1)).toBe('lp');
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Helper']);
+    await user.clear(input);
+    expect(asked.at(-1)).toBe('');
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+    await user.keyboard('serv{Enter}');
+    expect(input.value).toBe('');
+    expect(asked.at(-1)).toBe('');
   });
 
   it('says what found nothing', async () => {
