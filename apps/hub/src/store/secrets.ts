@@ -1,5 +1,7 @@
-// <data>/secrets (/secrets), each companion's companions/<name>/, the optional extra host folder, and their maps.
+// <data>/secrets (/secrets), each companion's companions/<name>/, each channel's channels/<id>/, the optional extra host
+// folder, and their maps.
 import type { ClusterJson } from '@agentlab/cluster';
+import { CHANNELS_UID } from '@agentlab/contracts/channels';
 import {
   closeSync,
   fchownSync,
@@ -76,10 +78,11 @@ export class Secrets {
     this.cluster = cluster;
   }
 
-  // Secret folders as name prefixes: '', companions/<name>/ and extra/.
+  // Secret folders as name prefixes: '', companions/<name>/, channels/<id>/ and extra/.
   private folders(): string[] {
     const named = [...companions(this.cluster()).keys()].map((n) => `companions/${n}/`);
-    return ['', ...named, ...(this.extra.folder ? [EXTRA_PREFIX] : [])];
+    const channels = this.cluster().channels.map((c) => `channels/${c.id}/`);
+    return ['', ...named, ...channels, ...(this.extra.folder ? [EXTRA_PREFIX] : [])];
   }
 
   private rootOf(folder: string): [string, string] {
@@ -128,6 +131,11 @@ export class Secrets {
       if (k.startsWith(COMPANION_KEY) && typeof v.group === 'string') out[k.slice(COMPANION_KEY.length)] = v.group;
     }
     return out;
+  }
+
+  // What a chat app's secret file is (its companion entry, which a channel's file of that name shares), or undefined.
+  appFile(file: string): MapEntry | undefined {
+    return this.map[COMPANION_KEY + file];
   }
 
   // The files a companion can't run `app` without (the map's required entries of that app) that are unset.
@@ -231,7 +239,7 @@ export class Secrets {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     if (exists)
       writeInPlace(path, text); // same inode, owner and mode: containers bind-mount the file
-    else create0600(path, text, name.startsWith('companions/') ? COMPANION_UID : undefined);
+    else create0600(path, text, ownerOf(name));
     return true;
   }
 
@@ -247,7 +255,13 @@ export class Secrets {
   }
 }
 
-// A new secret, private from the start: 0600, and the companion's own when it is a companion's.
+// Who reads a secret besides root: a companion's own, or the channels service a channel's.
+function ownerOf(name: string): number | undefined {
+  if (name.startsWith('companions/')) return COMPANION_UID;
+  return name.startsWith('channels/') ? CHANNELS_UID : undefined;
+}
+
+// A new secret, private from the start: 0600, and its reader's own.
 function create0600(path: string, text: string, owner: number | undefined): void {
   const fd = openSync(path, 'wx', 0o600);
   try {

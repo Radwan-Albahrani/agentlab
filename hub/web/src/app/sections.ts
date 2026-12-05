@@ -1,7 +1,7 @@
 import type { Section } from '../ui/chrome';
 import { capitalize } from '../lib/format';
 import { isHostAgent } from '../theme/hues';
-import { HOST_AGENT, type Menu } from './menu';
+import { CHANNELS, HOST_AGENT, type Menu } from './menu';
 
 /** The phone's five jobs, each a section with a first page. The tab bar along the foot holds the first four, as iOS
  * holds four tabs beside its search; System, the machine's settings, opens from the bar's ••• menu. */
@@ -49,7 +49,7 @@ export function sectionOf(pathname: string): SectionKey {
   if (pathname === '/' || pathname === '/status') return 'needs';
   const [, top, , child] = pathname.split('/');
   if (top === 'docket') return 'docket';
-  if (top === 'companions' || (top === 'agents' && child && !AGENT_PAGES.has(child))) return 'companions';
+  if (top === 'companions' || top === 'channels' || (top === 'agents' && child && !AGENT_PAGES.has(child))) return 'companions';
   if (top === 'agents') return 'agents';
   return 'system';
 }
@@ -71,6 +71,7 @@ export function parentOf(pathname: string): { to: string; label: string } | null
     return from ? { to: `${page}#${from.hash}`, label: from.label } : { to: page, label: capitalize(parts[2] ?? '') };
   }
   if (parts[0] === 'config' && parts.length > 1) return { to: '/config', label: 'Configs' };
+  if (parts[0] === 'channels' && parts.length > 1) return { to: CHANNELS, label: 'Channels' };
   return { to: SECTION_ROOT[section], label: LABEL[section] };
 }
 

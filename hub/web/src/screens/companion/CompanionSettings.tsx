@@ -21,6 +21,8 @@ import { Avatar, Pill } from '../../ui/status';
 import { CompanionSecrets } from './Upkeep';
 import { WhatsAppPeople } from './WhatsAppPeople';
 import { whoByChannel } from '../../lib/who';
+import { attachLine } from '../../lib/channels';
+import { CHANNELS } from '../../app/menu';
 
 const styles = stylex.create({
   people: { display: 'grid', gap: space.md, minWidth: 0 },
@@ -177,18 +179,39 @@ export function SettingsList({ d, health }: { d: Companion; health?: string }) {
   const missing = secrets?.filter((s) => !s.set && s.required).length ?? 0;
   return (
     <Stack gap="xxl">
-      <Section title="Chat apps" named>
-        <LinkList
-          label="Chat apps"
-          rows={[
-            link(
-              'channels',
-              d.apps.length ? d.apps.map((a) => a.name).join(', ') : 'Where people reach it',
-              d.apps.some((a) => a.state === 'down') ? 'warn' : true,
-            ),
-          ]}
-        />
-      </Section>
+      {d.listensOn && (
+        <Section title="Listens on" named>
+          <LinkList
+            label="Listens on"
+            rows={
+              d.listensOn.length
+                ? d.listensOn.map((c) => ({
+                    to: `${CHANNELS}/${c.id}`,
+                    title: c.label,
+                    detail: attachLine(c) || undefined,
+                    icon: <Icon name={c.app} size={18} />,
+                    tile: true,
+                  }))
+                : [{ to: CHANNELS, title: 'Attach it on a channel', icon: <Icon name="plus" size={18} />, tile: true }]
+            }
+          />
+        </Section>
+      )}
+      {/* a companion on the person's channels has no apps of its own to connect */}
+      {!d.listensOn && (
+        <Section title="Chat apps" named>
+          <LinkList
+            label="Chat apps"
+            rows={[
+              link(
+                'channels',
+                d.apps.length ? d.apps.map((a) => a.name).join(', ') : 'Where people reach it',
+                d.apps.some((a) => a.state === 'down') ? 'warn' : true,
+              ),
+            ]}
+          />
+        </Section>
+      )}
       {d.settings?.length ? (
         who.length > 0 && (
           <Section title={`Who can use ${d.display}`} named>

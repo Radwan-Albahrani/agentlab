@@ -8,6 +8,9 @@ export const HOST_AGENT_ABOUT = 'Runs on this machine as root, outside the conta
 /** The two tiers' headings: the host agent's, and the people's container agents' (just "Agents" when there is no
  *  host agent to tell them from). */
 export const HOST_GROUP = 'Host';
+/** The person's chat-app channels: everyone signed in has the page. */
+export const CHANNELS = '/channels';
+
 export const agentsTitle = (menu: Pick<Menu, 'host'>) => (menu.host.length ? 'Container agents' : 'Agents');
 
 type Mark = { icon: string } | { agent: string } | { companionOf: string };
@@ -87,7 +90,8 @@ export function buildMenu(nav: Nav): Menu {
   if (nav.display) system.push({ to: '/display', label: 'Display', mark: { icon: 'eye' } });
   const home: MenuItem = { to: '/', label: 'Needs you', exact: true, mark: { icon: 'inbox' }, count: nav.attention };
   const docket: MenuItem = { to: '/docket', label: 'Docket', mark: { icon: 'board' } };
-  return { main: [home, docket], host, agents, system };
+  const channels: MenuItem = { to: CHANNELS, label: 'Channels', mark: { icon: 'chat' } };
+  return { main: nav.channels ? [home, docket, channels] : [home, docket], host, agents, system };
 }
 
 export const isActive = (item: MenuItem, pathname: string) =>

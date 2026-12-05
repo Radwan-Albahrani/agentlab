@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, post } from './client';
+import { changing } from '../lib/channels';
 import { every } from './live';
 import type * as T from './types';
 import type { AccountsPage } from './types';
@@ -117,6 +118,16 @@ export const useAgent = (name: string) =>
   useQuery({ queryKey: ['agent', name], queryFn: () => api.agent(name), refetchInterval: every(6000) });
 export const useCompanion = (name: string) =>
   useQuery({ queryKey: ['companion', name], queryFn: () => api.companion(name), refetchInterval: every(5000) });
+/** The viewer's channels: every 2 s while one is on its way somewhere or a WhatsApp code was `asked` for. */
+export function useChannels(asked = false) {
+  const fast = every(2000);
+  const slow = every(6000);
+  return useQuery({
+    queryKey: ['channels'],
+    queryFn: api.channels,
+    refetchInterval: (q) => (asked || changing(q.state.data) ? fast() : slow()),
+  });
+}
 export const useDevices = (name: string) => useQuery({ queryKey: ['devices', name], queryFn: () => api.devices(name) });
 export const useNudges = (name: string) =>
   useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: every(15_000) });

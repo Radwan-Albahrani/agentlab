@@ -61,6 +61,7 @@ export const api = {
   devices: (name: string) => get<{ devices: T.Device[] }>(`/api/agents/${name}/devices`),
   nudges: (name: string) => get<{ nudges: T.Nudge[] }>(`/api/agents/${name}/nudges`),
   pair: (name: string, kind: 'browser' | 'app', label = '') => postFor<T.PairLink>(`/api/agents/${name}/pair`, { kind, label }),
+  channels: () => get<T.ChannelsPage>('/api/channels'),
   companion: (name: string) => get<T.Companion>(`/api/companions/${name}`),
   companionSecrets: (name: string) => get<T.CompanionSecrets>(`/api/companions/${name}/secrets`),
   companionCases: (name: string, show: string, limit: number) =>
