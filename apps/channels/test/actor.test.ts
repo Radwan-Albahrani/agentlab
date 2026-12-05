@@ -3,9 +3,9 @@
 // triggers, each answer signed with its companion's name, the floor and hooks applied to sends, and live attach and
 // detach through the service and its HTTP API.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { ChannelContext, Message, Transport } from '@agentlab/chat-adapters';
 import { settled } from '@agentlab/chat-adapters/later';
 import type { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
@@ -132,7 +132,7 @@ function scripted(): [Opener, Script] {
         return Promise.resolve(`${s.posts.length}.0`);
       },
       upload: (_c: string, _t: string | null, paths: string[]) => {
-        s.uploads.push(...paths);
+        s.uploads.push(...paths.map((p) => `${basename(p)}: ${readFileSync(p, 'utf8')}`)); // what it sends, read now
         return Promise.resolve('9.0');
       },
       ctx,
@@ -348,7 +348,72 @@ test("an upload sends only the companion's own spool files: a link it made to th
   }
   expect((await actor.send('leafy', upload('notes/report.txt'))).refused).toBeNull();
   expect((await actor.send('leafy', upload('also/report.txt'))).refused).toBeNull(); // a link inside it is its own
-  expect(s.uploads).toEqual([join(spool, 'notes', 'report.txt'), join(spool, 'also', 'report.txt')]);
+  expect(s.uploads).toEqual(['report.txt: hi', 'report.txt: hi']);
+  expect(readdirSync(join(w.dir, 'spool', '.staging'))).toEqual([]); // its copies are gone once sent
+  rmSync(w.dir, { recursive: true, force: true });
+});
+
+test("an upload's file swapped for a link while the transport sends it still sends what was checked", async () => {
+  const [scriptedOpen, s] = scripted();
+  const w = world(async (ctx) => {
+    const t = await scriptedOpen(ctx);
+    return {
+      ...t,
+      upload: async (c: string, th: string | null, paths: string[]) => {
+        swap(); // the companion's move, between the service's check and the app reading the file
+        return t.upload(c, th, paths, null, false);
+      },
+    };
+  });
+  secrets(w, 'home-slack', SLACK_SECRETS);
+  const spool = join(w.dir, 'spool', 'leafy');
+  mkdirSync(spool, { recursive: true });
+  writeFileSync(join(spool, 'report.txt'), 'hi');
+  const swap = (): void => {
+    rmSync(join(spool, 'report.txt'));
+    symlinkSync(join(w.dir, 'secrets', 'home-slack', 'bot-token.txt'), join(spool, 'report.txt'));
+  };
+  const actor = run(SLACK, w);
+  await actor.start();
+  const sent = await actor.send('leafy', {
+    op: 'upload',
+    conversation: 'D_OWNER',
+    thread: null,
+    files: ['report.txt'],
+    comment: null,
+  });
+  expect(sent.refused).toBeNull();
+  expect(s.uploads).toEqual(['report.txt: hi']); // never the bot token the link now points at
+  rmSync(w.dir, { recursive: true, force: true });
+});
+
+test("a file a read saves never lands outside the companion's folder, whatever it swaps in meanwhile", async () => {
+  const [scriptedOpen] = scripted();
+  let swap = (): void => undefined;
+  const w = world(async (ctx) => ({
+    ...(await scriptedOpen(ctx)),
+    fetch: async (_f: unknown, folder: string): Promise<[string, string]> => {
+      swap(); // the companion's move, after the service looked at the folder
+      const path = join(ctx.files, folder, 'from-chat.txt');
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'from the chat');
+      return Promise.resolve([path, '']);
+    },
+  }));
+  secrets(w, 'home-slack', SLACK_SECRETS);
+  const spool = join(w.dir, 'spool', 'leafy');
+  mkdirSync(join(spool, 'in'), { recursive: true });
+  const actor = run(SLACK, w);
+  await actor.start();
+  const fetch = { op: 'fetch' as const, file: { id: 'F1' }, folder: 'in' };
+  expect((await actor.query('leafy', fetch)).result).toEqual(['in/from-chat.txt', '']);
+  expect(readFileSync(join(spool, 'in', 'from-chat.txt'), 'utf8')).toBe('from the chat');
+  swap = () => {
+    rmSync(join(spool, 'in'), { recursive: true });
+    symlinkSync(join(w.dir, 'secrets', 'home-slack'), join(spool, 'in'));
+  };
+  expect(await actor.query('leafy', fetch).then(() => '', String)).toContain('its own spool folder');
+  expect(readdirSync(join(w.dir, 'secrets', 'home-slack')).sort()).toEqual(Object.keys(SLACK_SECRETS).sort());
   rmSync(w.dir, { recursive: true, force: true });
 });
 
