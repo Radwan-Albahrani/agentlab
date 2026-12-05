@@ -41,4 +41,5 @@ test("the group-behaviour features are off by default and are the owner's to tur
     expect(feature('telegram', key)).toBe(false);
   }
   expect(feature('telegram', 'team_groups')).toBe('');
+  expect(feature('telegram', 'guest_files_chat')).toBe('');
 });

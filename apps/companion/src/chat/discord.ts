@@ -278,6 +278,7 @@ export class DiscordTransport implements Transport {
   readonly GROUP_DIRECT = false;
   readonly TEAM_GROUPS = false;
   readonly GROUP_ACCESS = false;
+  readonly GUEST_FILES = false;
   readonly AUTO_SETTLE = true;
   readonly ROUTE_BY_NAME = true;
   readonly GONE = GONE_MARKERS;
@@ -1386,9 +1387,14 @@ export class DiscordTransport implements Transport {
     return this.post(channel, thread, line.replace(/:[a-z0-9_+-]+:\s*/g, ''), { note: line });
   }
 
-  // No admin notion here: everyone passes (only Telegram groups tell, for the sales-only guard).
+  // No admin notion here: everyone passes (only Telegram groups tell, for the admins-only guard).
   isAdmin(): Promise<boolean> {
     return Promise.resolve(true);
+  }
+
+  // Access comes from the access list alone here.
+  accessIn(): boolean {
+    return false;
   }
 
   // Guest mode is Telegram's: no chat here is a guest chat, and no turn's end changes a reply.

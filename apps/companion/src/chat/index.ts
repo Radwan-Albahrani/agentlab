@@ -422,6 +422,12 @@ export async function isAdmin(channel: string, user: string): Promise<boolean> {
   return on(channel).isAdmin(channel, user);
 }
 
+// May `user` give work in `channel`: the owner and the access list everywhere, and where the app allows it (Telegram's
+// group_access) anyone writing in a group the owner added it to, for that group's asks only.
+export function hasAccessIn(channel: string, user: string | null | undefined): boolean {
+  return config.hasAccess(user) || (Boolean(user) && on(channel).accessIn(channel, String(user)));
+}
+
 // The turn a message started is over: its 👀 comes off, or the app marks it done.
 export async function reactDone(channel: string, ts: string): Promise<void> {
   if (isPaused(channel)) return;

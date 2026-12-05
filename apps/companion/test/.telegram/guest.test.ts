@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { connection } from '@agentlab/queue';
 import type { Worker } from 'bullmq';
 import * as config from '../../src/config.ts';
+import { GUEST } from '../../src/fsm.ts';
 import * as jobs from '../../src/jobs.ts';
 import * as ledger from '../../src/ledger.ts';
 import * as machine from '../../src/machine.ts';
@@ -299,8 +300,11 @@ function files(...names: string[]): string[] {
   });
 }
 
-test('files are staged silently and ride in the reply', async () => {
+const STORAGE = '-100999';
+
+test('files are staged silently in the storage chat and ride in the reply', async () => {
   agent();
+  setFeatures('telegram', { guest_files_chat: STORAGE });
   const m = await guest('@companion_bot chart it');
   const task = onlyTask();
   await tg.upload(task.channel, task.thread_ts, files('a.png', 'b.png', 'report.pdf'), 'The charts');
@@ -308,9 +312,9 @@ test('files are staged silently and ride in the reply', async () => {
   expect(staged).toHaveLength(3);
   for (const [, p] of staged) {
     expect(p['disable_notification']).toBe(true);
-    expect(String(p['chat_id'])).toBe(OWNER);
+    expect(String(p['chat_id'])).toBe(STORAGE); // never the owner's private chat
   }
-  expect(api.of('deleteMessage')).toHaveLength(3);
+  expect(api.of('deleteMessage').map((p) => String(p['chat_id']))).toEqual([STORAGE, STORAGE, STORAGE]);
   await finish(task, 'completed', 'Here is the chart.');
   const rich = editsOf(m).at(-1)?.['rich_message'] as Json;
   const md = String(rich['markdown']);
@@ -324,8 +328,22 @@ test('files are staged silently and ride in the reply', async () => {
   }
 });
 
+test('without a storage chat the reply names its files and nothing is uploaded anywhere', async () => {
+  agent();
+  await guest('@companion_bot chart it');
+  const task = onlyTask();
+  await tg.upload(task.channel, task.thread_ts, files('a.png', 'report.pdf'), 'The charts');
+  expect(api.calls.filter(([method]) => ['sendPhoto', 'sendDocument', 'deleteMessage'].includes(method))).toEqual([]);
+  const answered = api.of('answerGuestQuery').at(-1);
+  const md = String((contentOf(answered)['rich_message'] as Json)['markdown']);
+  expect(md).toContain('The charts');
+  expect(md).toContain('a.png, report.pdf');
+  expect(md).toContain('continue in private');
+});
+
 test('refused media still sends the answer', async () => {
   agent();
+  setFeatures('telegram', { guest_files_chat: STORAGE });
   await guest('@companion_bot chart it');
   const task = onlyTask();
   api.fail['answerGuestQuery'] = [apiError(400, 'Bad Request: MEDIA_INVALID')];
@@ -339,6 +357,7 @@ test('refused media still sends the answer', async () => {
 
 test('files from an earlier turn are not repeated', async () => {
   agent();
+  setFeatures('telegram', { guest_files_chat: STORAGE });
   const first = await guest('@companion_bot chart it');
   const task = onlyTask();
   await tg.upload(task.channel, task.thread_ts, files('a.png'));
@@ -366,6 +385,43 @@ test('a guest conversation survives a restart: its state rows are in the store',
   expect(keys.some((k) => k.startsWith('tg:guest:conv:'))).toBe(true);
   expect(keys.some((k) => k.startsWith('tg:guest:msg:'))).toBe(true);
   expect(keys.some((k) => k.startsWith('tg:guest:last:'))).toBe(true);
+});
+
+test('a guest reply row from before the state machine is read into its state, and a broken one is logged', () => {
+  const warn = spyOn(config.log, 'warn');
+  tg['store'].storePut({
+    'tg:guest:chat:guest_-1_m1': { qid: 'Q1', where: 'Team', at: 1, ts: '5', posted: false, answered: false },
+    'tg:guest:chat:guest_-1_m2': { where: 'Team', at: 1, ts: '6', posted: true, answered: true },
+    'tg:guest:chat:guest_-1_m3': {
+      inline: 'I3',
+      where: 'Team',
+      at: 1,
+      ts: 7,
+      answered: true,
+      closed: true,
+      next: '-1:m4',
+    },
+    'tg:guest:chat:guest_-1_m5': { where: 42 },
+  });
+  expect(tg['guestState']('guest_-1_m1')).toMatchObject({ state: 'held', qid: 'Q1', ts: '5' });
+  expect(tg['guestState']('guest_-1_m2')).toMatchObject({ state: 'answered' });
+  expect(tg['guestState']('guest_-1_m3')).toMatchObject({ state: 'moved', inline: 'I3', ts: '7', next: '-1:m4' });
+  expect(tg['guestState']('guest_-1_m5')).toBeNull();
+  expect(warn.mock.calls.some((c) => String(c[0]).includes('does not parse'))).toBe(true);
+});
+
+test('a guest reply moves only along its machine: held, shown, answered, then moved', async () => {
+  agent();
+  await guest('@companion_bot hi');
+  const task = onlyTask();
+  expect(tg['guestState'](task.channel)?.state).toBe('held');
+  await tg.guestHoldOver(task.channel, String(tg['guestState'](task.channel)?.qid));
+  expect(tg['guestState'](task.channel)?.state).toBe('shown');
+  await finish(task, 'completed', 'Hello.');
+  expect(tg['guestState'](task.channel)?.state).toBe('answered');
+  tg.guestClosed(task.channel);
+  expect(tg['guestState'](task.channel)?.state).toBe('moved');
+  expect(() => GUEST.to('moved', 'held')).toThrow();
 });
 
 // --- a mention in someone's private chat with another person --------------------------------------------------------

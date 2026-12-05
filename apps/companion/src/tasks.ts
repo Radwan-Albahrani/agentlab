@@ -362,7 +362,6 @@ export async function start(
     history: fresh ? historyWith(guest || owner) : [],
     conversation: channel,
     direct,
-    admin: !direct || (await chat.isAdmin(channel, guest || owner)),
     ownTask,
     native: chat.featureOn(chat.appOf(channel), 'native'),
     autoSettle: chat.featureOn(chat.appOf(channel), 'auto_settle'),
@@ -594,7 +593,6 @@ export async function followUp(
   }
   if (machine.party(task).kind !== 'owner' || other) msg = `${chat.name(who)}: ${msg}`;
   const owner = chat.name(chat.owner(ch));
-  if (other && chat.groupDirect(ch) && !(await chat.isAdmin(ch, who))) msg += prompts.notAdminTurn(chat.name(who));
   if (colleague && task.case?.head === 'card') msg += prompts.followUpReminder(owner); // stay within the approved ask
   if (colleague && machine.caseMode(task) === 'private') msg += prompts.colleagueTurn(chat.name(who), owner);
   if (!other && !decision && place === 'thread' && machine.caseMode(task) === 'private') {

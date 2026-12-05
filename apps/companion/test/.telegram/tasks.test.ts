@@ -191,8 +191,19 @@ test('a status is shown again while its task still shows it, and dropped once it
   await tg.liveTick(Date.now() / 1000 + 25);
   expect(api.of('sendMessageDraft')).toHaveLength(1);
   task.line = null; // the task let it go without closing it
+  expect(tg['liveLoop']).not.toBeNull();
   await tg.liveTick(Date.now() / 1000 + 60);
   expect(tg.live.size).toBe(0);
+  expect(tg['liveLoop']).toBeNull(); // nothing live: the keep-alive loop stops
+});
+
+test('the keep-alive loop runs only while a status is live, and close() stops it', async () => {
+  agent();
+  expect(tg['liveLoop']).toBeNull();
+  await say('check the queue');
+  expect(tg['liveLoop']).not.toBeNull();
+  await tg.close();
+  expect(tg['liveLoop']).toBeNull();
 });
 
 test('a status line after a restart starts again in its own topic', async () => {

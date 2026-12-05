@@ -2,7 +2,7 @@
 // owner and people they gave access give work, anyone else gets one refusal.
 import * as cases from './cases.ts';
 import * as chat from './chat/index.ts';
-import { COMP, dryRun, feature, hasAccess, isOwner, requestsChannel } from './config.ts';
+import { COMP, dryRun, feature, isOwner, requestsChannel } from './config.ts';
 import * as drafts from './drafts.ts';
 import * as inbox from './inbox.ts';
 import * as jobCommands from './jobcommands.ts';
@@ -22,7 +22,7 @@ async function refuse(channel: string, threadTs: string, user: string | null): P
   if (state.refused.includes(k)) return;
   state.refused.push(k);
   save();
-  const can = (await reviewsFrom(user)) ? ', but I can review a pull request: send me its GitHub link' : '';
+  const can = (await reviewsFrom(user, channel)) ? ', but I can review a pull request: send me its GitHub link' : '';
   if (pub) {
     await chat.post(channel, threadTs, `Hi, I'm a private assistant and only take tasks from my owner${can}.`);
   } else {
@@ -34,11 +34,20 @@ async function refuse(channel: string, threadTs: string, user: string | null): P
   }
 }
 
-// Can this colleague ask for pull request reviews (the hub's setting; never in dry run)?
-async function reviewsFrom(user: string | null): Promise<boolean> {
+// Someone who isn't an admin asked for work in a group whose asks stay in it: told so once per thread, and no turn.
+async function refuseNotAdmin(channel: string, threadTs: string, user: string): Promise<void> {
+  const k = `admin:${key(channel, threadTs)}:${user}`;
+  if (state.refused.includes(k)) return;
+  state.refused.push(k);
+  save();
+  await chat.post(channel, threadTs, `Hi ${chat.mention(user)}, only this group's admins can ask me for work here.`);
+}
+
+// Can this colleague ask for pull request reviews here (the hub's setting; never in dry run)?
+async function reviewsFrom(user: string | null, channel: string): Promise<boolean> {
   const who = COMP.setting('review_requests');
   if (isOwner(user) || dryRun() || who === 'off') return false;
-  if (hasAccess(user)) return true;
+  if (chat.hasAccessIn(channel, user)) return true;
   // who is a member: Slack's workspace says
   const team = who === 'team' && user !== null && chat.slackTransport(user) !== undefined;
   return team && (await requests.teamMember(String(user)));
@@ -105,17 +114,22 @@ export async function route(msg: Message): Promise<void> {
   if (
     !isOwner(user) &&
     !taskIn(ch, tts) &&
-    (await reviewsFrom(user)) &&
+    (await reviewsFrom(user, ch)) &&
     (await botReads(msg)) &&
-    (await reviews.fromSlack(ch, tts, ts, text, { by: user, anyWords: !hasAccess(user) }))
+    (await reviews.fromSlack(ch, tts, ts, text, { by: user, anyWords: !chat.hasAccessIn(ch, user) }))
   ) {
     return;
   }
-  if (!hasAccess(user)) {
+  if (!chat.hasAccessIn(ch, user)) {
     if (!inDm || (await ownDm(ch))) await refuse(ch, tts, user);
     return;
   }
   if (!isOwner(user)) {
+    // T3 has no restricted turn, so where a group's asks stay in it only its admins give work
+    if (chat.groupDirect(ch) && !(await chat.isAdmin(ch, String(user)))) {
+      await refuseNotAdmin(ch, tts, String(user));
+      return;
+    }
     const task = taskIn(ch, tts);
     if (!task && mentioned && chat.actsAsOwner(ch) && !(await botReads(msg))) {
       later('a guest tagged it', () => requests.guestTagged(ev));

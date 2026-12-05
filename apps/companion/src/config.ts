@@ -271,6 +271,7 @@ type Capability =
   | 'GROUP_DIRECT'
   | 'TEAM_GROUPS'
   | 'GROUP_ACCESS'
+  | 'GUEST_FILES'
   | 'AUTO_SETTLE'
   | 'ROUTE_BY_NAME';
 export const FEATURES: Readonly<Record<Capability, Field>> = {
@@ -305,23 +306,30 @@ export const FEATURES: Readonly<Record<Capability, Field>> = {
   GROUP_DIRECT: {
     key: 'group_direct',
     label: 'Colleagues are answered in the group',
-    help: `A colleague's ask in a group is answered there: no case in your private chat, and only approvals reach you. People who are not admins of the group get sales help only.`,
+    help: `A colleague's ask in a group is answered there: no case in your private chat, and only approvals reach you. Only the group's admins can give it work there; anyone else gets a polite no.`,
     type: 'bool',
     default: false,
   },
   TEAM_GROUPS: {
     key: 'team_groups',
     label: 'Team groups',
-    help: 'Chat ids of groups (comma-separated) where everyone counts as an admin, so the sales-only limit does not apply.',
+    help: 'Chat ids of groups (comma-separated) where everyone counts as an admin, so the admins-only limit does not apply.',
     type: 'text',
     default: '',
   },
   GROUP_ACCESS: {
     key: 'group_access',
     label: 'Everyone in your groups has access',
-    help: `Anyone who writes in a group you added ${NAME} to can give it work, like the people in your access list.`,
+    help: `Anyone who writes in a group you added ${NAME} to can give it work there while this is on. Nobody is added to your access list.`,
     type: 'bool',
     default: false,
+  },
+  GUEST_FILES: {
+    key: 'guest_files_chat',
+    label: 'Storage chat for guest reply files',
+    help: `A reply to a guest mention can't upload files, so ${NAME} posts each one silently to this chat (an id of a private group or channel it can post in), takes Telegram's file id and deletes it there. Empty: the reply names its files instead.`,
+    type: 'text',
+    default: '',
   },
   AUTO_SETTLE: {
     key: 'auto_settle',

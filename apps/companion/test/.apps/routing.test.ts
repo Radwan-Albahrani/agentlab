@@ -389,6 +389,7 @@ test("each channel offers the features its app can do, and the owner's choice ga
     'group_direct',
     'team_groups',
     'group_access',
+    'guest_files_chat',
     'auto_settle',
     'route_by_name',
   ]);

@@ -149,25 +149,30 @@ test('everyone in a team group counts as an admin', async () => {
 
 // --- group access ----------------------------------------------------------------------------------------------------
 
-test('with group access, everyone who writes in a group the owner added the bot to has access', async () => {
-  agent();
+test('with group access, anyone writing in a group the owner added the bot to gives work there, and only while it is on', async () => {
+  const t3log = agent();
   await joinGroup(GROUP);
-  await say('hello', { chat: GROUP, frm: STRANGER });
-  expect(config.accessList()).toEqual([]); // off by default
+  const g = String(GROUP['id']);
+  expect(chat.hasAccessIn(g, '2002')).toBe(false); // off by default
+  await say(`${BOT} how many orders today?`, { chat: GROUP, frm: STRANGER });
+  expect(t3log.started).toEqual([]);
   setFeatures('telegram', { group_access: true });
-  await say('hello', { chat: GROUP, frm: STRANGER });
+  await say(`${BOT} how many orders today?`, { chat: GROUP, frm: STRANGER });
+  expect(t3log.started).toHaveLength(1);
   await say('hello', { chat: GROUP, frm: user(5005, 'Robo', '', null, true) }); // a bot is no colleague
-  await say('hello', { chat: GROUP, frm: FRIEND });
-  await say('hello', { chat: GROUP, frm: FRIEND });
-  expect(config.accessList()).toEqual(['2002', '3003']);
-  await say('hello'); // the owner needs no grant
-  expect(config.accessList()).toEqual(['2002', '3003']);
+  expect(chat.hasAccessIn(g, '5005')).toBe(false);
+  expect(chat.hasAccessIn(String(STRANGER['id']), '2002')).toBe(false); // their private chat is not the group
+  expect(config.accessList()).toEqual([]); // nobody is written to the access list
+  setFeatures('telegram', { group_access: false });
+  expect(chat.hasAccessIn(g, '2002')).toBe(false); // off: gone at once
 });
 
 test('group access reaches only groups the owner added the bot to', async () => {
   agent();
   setFeatures('telegram', { group_access: true });
   setSettings({});
-  await say('hello', { chat: { id: -100444, type: 'supergroup', title: 'Strangers' }, frm: STRANGER }); // not trusted
+  const strangers = { id: -100444, type: 'supergroup', title: 'Strangers' };
+  await say('hello', { chat: strangers, frm: STRANGER }); // not trusted
+  expect(chat.hasAccessIn(String(strangers.id), '2002')).toBe(false);
   expect(config.accessList()).toEqual([]);
 });

@@ -25,7 +25,7 @@ export function about(
     origin: conversation ? chat.appOf(conversation) : '',
     work,
     by: owner ? 'owner' : 'person',
-    access: owner || hasAccess(user),
+    access: owner || (conversation ? chat.hasAccessIn(conversation, user) : hasAccess(user)),
     project,
     text,
   };

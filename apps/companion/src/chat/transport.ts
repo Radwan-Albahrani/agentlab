@@ -49,6 +49,7 @@ export interface Transport {
   readonly GROUP_DIRECT: boolean; // it can tell whether a group member is an admin, so a group's asks stay in it
   readonly TEAM_GROUPS: boolean; // the owner can name groups where everyone counts as an admin
   readonly GROUP_ACCESS: boolean; // everyone who writes in a group the owner added it to can have access
+  readonly GUEST_FILES: boolean; // a guest reply's files are staged in a storage chat the owner names
   readonly AUTO_SETTLE: boolean; // each task's T3 chat can be told to settle itself (any app)
   readonly ROUTE_BY_NAME: boolean; // a new chat's project can be chosen by name only (any app)
   readonly GONE: readonly string[]; // its errors meaning a message is gone or can't be changed
@@ -77,6 +78,7 @@ export interface Transport {
   openDm(uid: string): Promise<string>;
   isDm(channel: string): boolean;
   isAdmin(channel: string, user: string): Promise<boolean>; // an admin of the group (true where the app can't tell)
+  accessIn(channel: string, user: string): boolean; // may give work in this group without being on the access list
   isGuest(channel: string): boolean; // a chat the app only answers in as a guest (Telegram guest mode; false elsewhere)
   guestPrivate(channel: string): boolean; // a guest chat from a private chat between two people (false elsewhere)
   guestClosed(channel: string): void; // a guest conversation moved elsewhere: its chat's next mention starts a new one

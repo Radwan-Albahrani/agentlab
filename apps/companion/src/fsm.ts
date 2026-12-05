@@ -163,6 +163,18 @@ export const CALL_STATUS = new Machine<CallStatusState>('call-status', {
 // when the answer came or the turn ended (before it showed, it never does).
 export const STATUS_DUE = new Machine<StatusDueState>('status-due', { due: ['sent', 'off'], sent: ['off'], off: [] });
 
+export type GuestState = 'held' | 'shown' | 'answered' | 'moved';
+
+// A Telegram guest conversation's one reply: held (the mention's query waits for its first words), shown (the reply is
+// out and the turn goes on), answered (the turn ended on it), moved (continued in private: its chat starts a new one).
+// A new mention in the conversation holds a new query again.
+export const GUEST = new Machine<GuestState>('guest-reply', {
+  held: ['held', 'shown', 'answered', 'moved'],
+  shown: ['held', 'answered', 'moved'],
+  answered: ['held', 'moved'],
+  moved: [],
+});
+
 // One message of a colleague's thread, copied into the case's copy thread.
 export const COPY = new Machine<CopyState>('copy', {
   copied: ['edited', 'deleted'],

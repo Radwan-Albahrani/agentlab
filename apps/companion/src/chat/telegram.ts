@@ -11,8 +11,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { Channel } from '@agentlab/companion-store';
+import { z } from 'zod';
 import * as config from '../config.ts';
 import { AGENT_FILES, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, ownerIn, secret } from '../config.ts';
+import { GUEST, type GuestState } from '../fsm.ts';
 import { guarded, later } from '../later.ts';
 import type { Action, Button, Json, Message, ThreadMessage } from '../shapes.ts';
 import { cap, emoji, freeName, split } from '../text.ts';
@@ -85,6 +87,49 @@ const GUEST_CH = 'guest_'; // a guest conversation is a chat of its own: guest_<
 
 function guestChannel(conv: string): string {
   return GUEST_CH + conv.replace(/[^0-9A-Za-z-]/g, '_');
+}
+
+// A guest conversation's reply as stored under GUEST_STATE. Rows from before `state` carry flags instead (answered,
+// closed), read into the state they meant.
+const GuestRow = z.object({
+  state: z.enum(['held', 'shown', 'answered', 'moved']).optional(),
+  qid: z.string().optional(), // the mention's query, until it is answered
+  inline: z.string().nullish(), // the reply (an inline message) once it is out; null when Telegram refused it
+  where: z.string().default(''),
+  at: z.number().default(0),
+  ts: z.coerce.string().default('0'), // the mention's id in the log: entries after it are this turn's
+  shown: z.string().default(''), // what the reply shows now
+  private: z.boolean().default(false), // the mention came from a private chat between two people
+  next: z.string().optional(), // once moved: the conversation that goes on in its chat
+  answered: z.boolean().optional(),
+  closed: z.boolean().optional(),
+});
+
+interface GuestReply {
+  state: GuestState;
+  qid: string;
+  inline: string;
+  where: string;
+  at: number;
+  ts: string;
+  shown: string;
+  private: boolean;
+  next: string;
+}
+
+function guestReply(row: z.output<typeof GuestRow>): GuestReply {
+  const legacy: GuestState = row.closed ? 'moved' : row.answered ? 'answered' : row.qid ? 'held' : 'shown';
+  return {
+    state: GUEST.first(row.state ?? legacy),
+    qid: row.qid ?? '',
+    inline: row.inline ?? '',
+    where: row.where,
+    at: row.at,
+    ts: row.ts,
+    shown: row.shown,
+    private: row.private,
+    next: row.next ?? '',
+  };
 }
 const RICH_MEDIA_MAX = 50; // per rich message
 const RICH_LINK: Readonly<Record<string, string>> = {
@@ -320,6 +365,7 @@ export class TelegramTransport implements Transport {
   readonly GROUP_DIRECT = true;
   readonly TEAM_GROUPS = true;
   readonly GROUP_ACCESS = true;
+  readonly GUEST_FILES = true;
   readonly AUTO_SETTLE = true;
   readonly ROUTE_BY_NAME = true;
   readonly GONE = ['message to edit not found']; // Telegram's errors meaning the message to change no longer exists
@@ -376,7 +422,7 @@ export class TelegramTransport implements Transport {
   // Seconds a guest query is held for the answer itself; past it a bare "…" answers it and the answer replaces that.
   // Telegram does not say how long a query stays answerable (config.GUEST_HOLD). A test holds it until the answer.
   guestHold = config.GUEST_HOLD;
-  private readonly guests = new Map<string, Json>(); // guest chat -> {qid | inline, where, at, posted, answered, private}
+  private readonly guests = new Map<string, GuestReply | null>(); // guest chat -> its reply (null: none stored)
   private readonly guestLines = new Map<string, string>(); // a thinking line's ts -> its guest chat
   private guestLastTs = 0;
   private guestChain: Promise<unknown> = Promise.resolve(); // one change to a guest reply at a time
@@ -416,6 +462,7 @@ export class TelegramTransport implements Transport {
     this.stopped = false;
     this.failedWhy = '';
     this.live.clear();
+    this.liveIdle();
     this.admins.clear();
     this.asks.clear();
   }
@@ -719,12 +766,12 @@ export class TelegramTransport implements Transport {
     this.dirty.add('people');
   }
 
-  // Everyone who writes in a group the owner added the bot to gets access (the "access" setting).
-  private grant(uid: string): void {
-    const access = config.accessList();
-    if (uid === ownerIn('telegram') || access.includes(uid)) return;
-    config.COMP.setSettings({ access: [...access, uid] });
-    log.info(`telegram: ${this.people.get(uid)?.name ?? uid} wrote in a team group, so they can give work now`);
+  // While group_access is on, anyone writing in a group the owner added the bot to may give it work there: worked out
+  // per ask, never written to the access list, so turning it off takes it back at once.
+  accessIn(channel: string, user: string): boolean {
+    const cid = String(channel);
+    if (config.dryRun() || this.isDm(cid) || this.isGuest(cid) || this.people.get(String(user))?.bot) return false;
+    return Boolean(this.chats.get(cid)?.trusted) && config.feature('telegram', 'group_access') === true;
   }
 
   private seeChat(chat: Json, member = true, trusted: boolean | null = null): void {
@@ -864,8 +911,6 @@ export class TelegramTransport implements Transport {
     await this.ensureMe();
     this.stopped = false;
     this.abort = new AbortController();
-    this.liveLoop ??= setInterval(() => void this.liveTick(), 1000);
-    this.liveLoop.unref();
     let wait = 1;
     while (this.running()) {
       try {
@@ -943,8 +988,7 @@ export class TelegramTransport implements Transport {
 
   close(): Promise<void> {
     this.stopped = true;
-    if (this.liveLoop) clearInterval(this.liveLoop);
-    this.liveLoop = null;
+    this.liveIdle();
     this.abort.abort();
     this.wake?.();
     for (const t of this.timers) clearTimeout(t);
@@ -1296,7 +1340,7 @@ export class TelegramTransport implements Transport {
     const thread = this.threadOf(m, chat);
     const mentioned = this.tagsMe(raw) || String(rec(r['from'])['id']) === me.id;
     const closes = thread && this.isTopic(cid, thread) && this.tagsMe(raw) && DONE.test(this.clean(raw));
-    if (closes && !priv && this.forumTopics(cid, chat) && config.hasAccess(uid)) {
+    if (closes && !priv && this.forumTopics(cid, chat) && (config.hasAccess(uid) || this.accessIn(cid, uid))) {
       await this.closeTopic(cid, thread, mid); // "@bot done": no turn for it
       return null;
     }
@@ -1304,8 +1348,6 @@ export class TelegramTransport implements Transport {
       this.asks.set(`${cid}:${thread ?? mid}`, mid);
       cap(this.asks, this.limits.indexMax);
     }
-    if (!priv && !frm['is_bot'] && this.chats.get(cid)?.trusted && config.feature('telegram', 'group_access') === true)
-      this.grant(uid);
     this.logAdd(cid, thread, {
       id: mid,
       user: uid,
@@ -1328,8 +1370,8 @@ export class TelegramTransport implements Transport {
   // later ones replying to it or to the bot's reply, or in the same forum topic) is a chat of its own here,
   // `guest_<chat>_<conversation>`, with one task and one T3 chat. Nothing goes to the owner's private chat: the query is
   // held until the task says something (guestHold), which is the reply; what it says later replaces it; no progress is
-  // shown; files ride in it as rich media (uploaded silently to the owner's chat for a file id, then deleted at once),
-  // reactions are skipped. Its ts are milliseconds, so they order with the bot's own posts.
+  // shown; files ride in it as rich media (staged in the owner's storage chat for a file id, see guestUpload), reactions
+  // are skipped. Its reply's lifecycle is fsm.ts GUEST. Its ts are milliseconds, so they order with the bot's own posts.
 
   isGuest(channel: string): boolean {
     return String(channel).startsWith(GUEST_CH);
@@ -1343,15 +1385,15 @@ export class TelegramTransport implements Transport {
   // A guest chat that came from a private chat between two people: it stays between them, and nothing of it is copied
   // into the owner's chat with the bot.
   guestPrivate(channel: string): boolean {
-    return this.isGuest(channel) && Boolean(this.guestState(String(channel))['private']);
+    return this.isGuest(channel) && Boolean(this.guestState(String(channel))?.private);
   }
 
   // The conversation moved to a private thread: replies in its old thread, and mentions in its forum topic, go on in one
   // new conversation (a task and reply of their own, guestConv records it as `next`) instead of reaching the moved task.
   guestClosed(channel: string): void {
     if (!this.isGuest(channel)) return;
-    const st = this.guestState(String(channel));
-    this.guestSave(String(channel), { ...st, closed: true });
+    const st = this.guestState(String(channel)) ?? guestReply(GuestRow.parse({ state: 'answered' }));
+    if (st.state !== 'moved') this.guestSave(String(channel), { ...st, state: GUEST.to(st.state, 'moved') });
   }
 
   private guestTs(): string {
@@ -1359,25 +1401,30 @@ export class TelegramTransport implements Transport {
     return String(this.guestLastTs);
   }
 
-  private guestState(channel: string): Json {
-    let st = this.guests.get(channel);
-    if (!st) {
-      try {
-        st = { ...rec(this.store.storeAll()[`${GUEST_STATE}${channel}`]) };
-      } catch {
-        st = {};
+  // A guest chat's reply as stored, or null when it has none (a row that doesn't parse is logged and read as none).
+  private guestState(channel: string): GuestReply | null {
+    if (this.guests.has(channel)) return this.guests.get(channel) ?? null;
+    let st: GuestReply | null = null;
+    try {
+      const raw = this.store.storeAll()[`${GUEST_STATE}${channel}`];
+      if (raw !== undefined) {
+        const got = GuestRow.safeParse(raw);
+        if (got.success) st = guestReply(got.data);
+        else log.warn('telegram: a guest reply row does not parse, starting it afresh:', channel, got.error.message);
       }
-      this.guests.set(channel, st);
+    } catch (error) {
+      log.warn('telegram: guest reply not read from the store:', channel, this.scrub(error));
     }
+    this.guests.set(channel, st);
     return st;
   }
 
-  private guestSave(channel: string, st: Json): void {
+  private guestSave(channel: string, st: GuestReply): void {
     this.guests.set(channel, st);
     try {
-      this.store.storePut({ [`${GUEST_STATE}${channel}`]: st });
-    } catch {
-      // the state is kept in memory
+      this.store.storePut({ [`${GUEST_STATE}${channel}`]: { ...st } });
+    } catch (error) {
+      log.warn('telegram: guest reply not saved (kept in memory):', channel, this.scrub(error));
     }
   }
 
@@ -1493,14 +1540,11 @@ export class TelegramTransport implements Transport {
   private async guestShow(channel: string, md: string, files: readonly Json[] = []): Promise<void> {
     await this.guestExclusive(async () => {
       const st = this.guestState(channel);
-      const inline = str(st['inline']);
-      if (inline) {
-        await this.guestEdit(inline, md || '·', files);
-      } else if (st['qid']) {
-        const qid = str(st['qid']);
-        delete st['qid'];
-        st['inline'] = await this.guestAnswer(qid, md || '·', files);
-        this.guestSave(channel, st);
+      if (st?.inline) {
+        await this.guestEdit(st.inline, md || '·', files);
+      } else if (st?.state === 'held' && st.qid) {
+        const inline = (await this.guestAnswer(st.qid, md || '·', files)) ?? '';
+        this.guestSave(channel, { ...st, state: GUEST.to(st.state, 'shown'), qid: '', inline });
       }
     });
   }
@@ -1509,10 +1553,9 @@ export class TelegramTransport implements Transport {
   async guestHoldOver(channel: string, qid: string): Promise<void> {
     await this.guestExclusive(async () => {
       const st = this.guestState(channel);
-      if (st['qid'] !== qid) return; // answered already
-      delete st['qid'];
-      st['inline'] = await this.guestAnswer(qid, '…');
-      this.guestSave(channel, st);
+      if (st?.state !== 'held' || st.qid !== qid) return; // answered already
+      const inline = (await this.guestAnswer(qid, '…')) ?? '';
+      this.guestSave(channel, { ...st, state: GUEST.to(st.state, 'shown'), qid: '', inline });
     });
   }
 
@@ -1541,26 +1584,37 @@ export class TelegramTransport implements Transport {
     md: string,
     note: string | null | undefined,
   ): Promise<string> {
-    const st = this.guestState(channel);
     const body = md || (note ? emoji(note) : '');
     const ts = await this.guestLog(channel, thread, body);
     await this.guestShow(channel, body, this.turnFiles(channel));
-    Object.assign(st, { posted: true, shown: body });
-    this.guestSave(channel, st);
+    this.guestShown(channel, body);
     return ts;
   }
 
-  // Files for a guest chat: each is sent silently to the owner's chat for a Telegram file id and deleted at once, then
-  // the reply shows them (with the comment, or what it showed).
+  // What the reply shows now, kept for a later change that carries files alone.
+  private guestShown(channel: string, shown: string): void {
+    const st = this.guestState(channel);
+    if (st) this.guestSave(channel, { ...st, shown });
+  }
+
+  // Files for a guest chat. A guest reply can't upload (answerGuestQuery takes JSON; an inline message's edit takes a
+  // file id or a URL), so each is sent silently to the owner's storage chat (guest_files_chat) for a file id and
+  // deleted there at once; without one, the reply names the files instead.
   private async guestUpload(
     channel: string,
     thread: string | null,
     paths: string[],
     comment: string | null,
   ): Promise<string | null> {
+    const stage = str(config.feature('telegram', 'guest_files_chat')).trim();
+    if (!stage) {
+      const names = paths.map((p) => basename(p)).join(', ');
+      const said = comment || this.guestState(channel)?.shown || '';
+      const note = `(Files can't go in a reply here: ${names}. Ask me to continue in private to get them.)`;
+      return this.guestPost(channel, thread, said ? `${said}\n\n${note}` : note, null);
+    }
     const refs: Json[] = [];
     const method = { photo: 'sendPhoto', video: 'sendVideo', document: 'sendDocument' } as const;
-    const owner = int(ownerIn('telegram'));
     for (const p of paths) {
       let r: Json;
       try {
@@ -1572,7 +1626,7 @@ export class TelegramTransport implements Transport {
         r = rec(
           await this.call(
             method[kind],
-            { chat_id: owner, disable_notification: true },
+            { chat_id: stage, disable_notification: true },
             { files: { [kind]: [basename(p), new Uint8Array(readFileSync(p))] }, timeout: 180 },
           ),
         );
@@ -1582,25 +1636,23 @@ export class TelegramTransport implements Transport {
       }
       const ref = fileRef(r);
       try {
-        await this.call('deleteMessage', { chat_id: owner, message_id: int(idOf(r['message_id'])) });
+        await this.call('deleteMessage', { chat_id: stage, message_id: int(idOf(r['message_id'])) });
       } catch (error) {
-        log.warn('telegram: a file staged for a guest reply stayed in the private chat:', this.scrub(error));
+        log.warn('telegram: a file staged for a guest reply stayed in the storage chat:', this.scrub(error));
       }
       if (ref) refs.push(ref);
     }
     if (!refs.length && !comment) throw new Error("Telegram didn't accept the files");
     const ts = await this.guestLog(channel, thread, comment || '[files]', refs);
-    const st = this.guestState(channel);
-    if (comment) st['shown'] = comment;
-    await this.guestShow(channel, comment || str(st['shown']), this.turnFiles(channel));
-    st['posted'] = true;
-    this.guestSave(channel, st);
+    const shown = comment || this.guestState(channel)?.shown || '';
+    await this.guestShow(channel, shown, this.turnFiles(channel));
+    this.guestShown(channel, shown);
     return ts;
   }
 
   // The files sent to this guest chat since its latest mention (this turn), as {kind, id}.
   private turnFiles(channel: string): Json[] {
-    const since = Number(this.guestState(channel)['ts'] || 0);
+    const since = Number(this.guestState(channel)?.ts || 0);
     const entries: Entry[] = [];
     for (const [k, list] of this.logs) if (unpair(k)[0] === channel) entries.push(...list);
     return entries
@@ -1620,12 +1672,12 @@ export class TelegramTransport implements Transport {
       let at = conv;
       for (let hops = 0; hops < 16; hops++) {
         const st = this.guestState(guestChannel(at));
-        if (!st['closed']) return at;
-        if (!st['next']) {
+        if (st?.state !== 'moved') return at;
+        if (!st.next) {
           this.guestSave(guestChannel(at), { ...st, next: fresh });
           return fresh;
         }
-        at = str(st['next']);
+        at = st.next;
       }
       return fresh;
     };
@@ -1669,10 +1721,10 @@ export class TelegramTransport implements Transport {
       const known = rec(rows[`${GUEST_CONV}${conv}`]);
       const first = known['first'] ? str(known['first']) : null;
       const before = this.guestState(channel);
-      if (first && !before['answered']) {
+      if (first && before && GUEST.is(before.state, 'held', 'shown')) {
         // the turn it waited on now answers the newest mention
-        if (before['inline']) await this.guestEdit(str(before['inline']), 'Continued below.');
-        else if (before['qid']) await this.guestAnswer(str(before['qid']), 'Continued below.');
+        if (before.inline) await this.guestEdit(before.inline, 'Continued below.');
+        else if (before.qid) await this.guestAnswer(before.qid, 'Continued below.');
       }
       const text = this.guestAsk(m, where);
       this.see(frm);
@@ -1691,13 +1743,15 @@ export class TelegramTransport implements Transport {
       });
       this.flush();
       this.guestSave(channel, {
+        state: before && before.state !== 'moved' ? GUEST.to(before.state, 'held') : GUEST.first('held'),
         qid,
+        inline: '',
         where,
         at,
         ts, // the mention's id: ids only grow, so later entries are this turn's
-        posted: false,
-        answered: false,
+        shown: '',
         private: chat['type'] === 'private', // someone's private chat with another person
+        next: '',
       });
       if (this.guestHold >= 0) {
         const t = setTimeout(() => {
@@ -1727,8 +1781,7 @@ export class TelegramTransport implements Transport {
         : (GUEST_ENDS[outcome] ?? 'Done.') + (outcome === 'failed' && said ? `\n\n${md}` : '');
     await this.guestShow(cid, text, this.turnFiles(cid));
     const st = this.guestState(cid);
-    st['answered'] = true;
-    this.guestSave(cid, st);
+    if (st && GUEST.can(st.state, 'answered')) this.guestSave(cid, { ...st, state: GUEST.to(st.state, 'answered') });
     this.guestPrune();
   }
 
@@ -1738,8 +1791,9 @@ export class TelegramTransport implements Transport {
         .filter(([k, v]) => k.startsWith(GUEST_PREFIX) && now() - Number(rec(v)['at'] ?? 0) > GUEST_KEEP)
         .map(([k]) => k);
       if (old.length) this.store.storeDelete(old);
-    } catch {
-      // pruning is housekeeping
+      for (const k of old) if (k.startsWith(GUEST_STATE)) this.guests.delete(k.slice(GUEST_STATE.length));
+    } catch (error) {
+      log.warn('telegram: old guest rows not pruned:', this.scrub(error));
     }
   }
 
@@ -1982,7 +2036,7 @@ export class TelegramTransport implements Transport {
   }
 
   channelName(channel: string): string {
-    if (this.isGuest(channel)) return str(this.guestState(String(channel))['where']);
+    if (this.isGuest(channel)) return this.guestState(String(channel))?.where ?? '';
     if (this.isDm(channel)) return '';
     return this.chatInfo(channel)?.name ?? '';
   }
@@ -2493,8 +2547,18 @@ export class TelegramTransport implements Transport {
       sent: 0,
     };
     this.live.set(id, entry);
+    if (!this.stopped) {
+      this.liveLoop ??= setInterval(() => void this.liveTick(), 1000);
+      this.liveLoop.unref();
+    }
     await this.liveSend(entry);
     return id;
+  }
+
+  // Nothing is live (or the transport stopped): the keep-alive loop stops until a status starts again.
+  private liveIdle(): void {
+    if (this.liveLoop) clearInterval(this.liveLoop);
+    this.liveLoop = null;
   }
 
   private async liveUpdate(channel: string, ts: string, line: string): Promise<boolean> {
@@ -2520,6 +2584,7 @@ export class TelegramTransport implements Transport {
       if (this.lineOf(ts)) await this.liveSend(entry, at);
       else this.live.delete(ts);
     }
+    if (!this.live.size) this.liveIdle();
   }
 
   async noteOnly(channel: string, thread: string | null, line: string): Promise<string | null> {
@@ -2696,10 +2761,8 @@ export class TelegramTransport implements Transport {
   async updateCaption(channel: string, ts: string, md: string): Promise<void> {
     const cid = String(channel);
     if (this.isGuest(cid)) {
-      const st = this.guestState(cid);
-      st['shown'] = md;
       await this.guestShow(cid, md, this.turnFiles(cid));
-      this.guestSave(cid, st);
+      this.guestShown(cid, md);
       return;
     }
     const id = this.headOf(cid, ts);
