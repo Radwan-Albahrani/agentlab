@@ -446,8 +446,9 @@ export interface Report {
   deferred: Candidate[]; // past the cap on tries alone: tried at the next run
 }
 
-// Where a call left the run: waiting (for CI, or to push again) until `until`, or ended with its report.
-export type Advanced = { wait: { until: number; why: string } } | { report: Report };
+// Where a call left the run: waiting (for CI, or to push again) until `until`, or ended with its report (and, when
+// CI failed without any upgrade, why nothing was taken).
+export type Advanced = { wait: { until: number; why: string } } | { report: Report; note?: string };
 
 const RUN = 'run.json';
 // the copy under check, what was pushed, what CI passed last, the base alone pushed as a control
@@ -523,11 +524,13 @@ function finish(host: Host, env: DepsEnv, snapshot: RunSnapshot, at: number): Re
   });
   for (const d of WORK) rmSync(join(env.dir, d), { recursive: true, force: true });
   rmSync(join(env.dir, RUN), { force: true });
+  // agentlab's own CI failing is no failure of the run's: said plainly, never as a failed run
+  if (state === 'base_failed') {
+    host.store.event('deps', 'CI failed without any upgrade: tried again at the next run', c.error, true);
+    return report;
+  }
   if (state !== 'done') {
-    const titles: Partial<Record<typeof state, string>> = {
-      ci_timeout: 'CI did not finish: nothing taken',
-      base_failed: 'CI fails without any upgrade: nothing held',
-    };
+    const titles: Partial<Record<typeof state, string>> = { ci_timeout: 'CI did not finish: nothing taken' };
     host.store.event('deps', titles[state] ?? 'Dependency run failed', c.error, false);
     return report;
   }
@@ -661,9 +664,11 @@ export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Advanced> {
       }
       case 'done':
         return { report: finish(host, env, snapshot, now()) };
+      case 'base_failed':
+        step(c.error);
+        return { report: finish(host, env, snapshot, now()), note: c.error };
       case 'failed':
       case 'ci_timeout':
-      case 'base_failed':
         finish(host, env, snapshot, now());
         throw new Error(c.error);
       case 'bisecting':

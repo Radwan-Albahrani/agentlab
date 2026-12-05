@@ -115,7 +115,7 @@ describe('the run machine', () => {
     expect(s.context.held).toEqual([]);
     expect(s.context.branch).toBe('');
     expect(s.context.error).toBe(
-      'CI fails without any upgrade, in hub browser: nothing held, all tried again at the next run: u2',
+      'CI failed on agentlab itself, without any upgrade (hub browser): no upgrade is at fault, so nothing is held and all are tried again at the next run: u2',
     );
   });
 

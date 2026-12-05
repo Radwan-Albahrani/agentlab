@@ -134,7 +134,7 @@ export const runMachine = setup({
       if (event.type !== 'ci_failed') return {};
       const job = /^failed job: (.+)$/m.exec(event.log)?.[1];
       return {
-        error: `CI fails without any upgrade${job ? `, in ${job}` : ''}: nothing held, all tried again at the next run: ${event.url}`,
+        error: `CI failed on agentlab itself, without any upgrade${job ? ` (${job})` : ''}: no upgrade is at fault, so nothing is held and all are tried again at the next run: ${event.url}`,
       };
     }),
     nextAlone: assign(({ context }) => {

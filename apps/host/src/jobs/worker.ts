@@ -26,6 +26,7 @@ import { agentctlRun, logPath, summary, writeLog } from './units.ts';
 export const MAIN = join(import.meta.dir, '..', 'main.ts');
 export const RESULT = 'result: '; // the line a chore's process ends with: its result as JSON
 export const STEP = 'step: '; // a line a chore's process prints as it moves on: what it is doing, for the job's progress
+export const FAILED = 'failed: '; // the line a chore's process ends with when its work threw: why, in one line
 const JANITOR_MS = 3 * 3600_000;
 const CONVERT_START_MS = 60_000; // agentctl itself waits 10 s for its unit to come up
 const DEPS_MS = 3 * 3600_000; // one call moves the run until it waits for CI: a few capped installs and typechecks
@@ -82,9 +83,21 @@ export async function inChild(
   const lines = out.split('\n').filter((l) => l.trim());
   const result = lines.findLast((l) => l.startsWith(RESULT));
   if (code !== 0 || result === undefined) {
-    throw new Error(lines.at(-1)?.slice(-300) || `${argv.join(' ')} exited ${code}`);
+    throw new Error(failure(lines)?.slice(-300) || `${argv.join(' ')} exited ${code}`);
   }
   return JSON.parse(result.slice(RESULT.length)) as unknown;
+}
+
+// Bun's report of a crash around its error line: the source excerpt, the caret, the stack and its own version banner
+const CRASH_NOISE = [/^\s*at /, /^\s*\d+ \| /, /^\s*\^\s*$/, /^Bun v\d/];
+
+// Why a chore's process failed: its own `failed:` line, else the error line of a crash, else its last line that says
+// something (never Bun's banner or a stack frame).
+export function failure(lines: readonly string[]): string | undefined {
+  const own = lines.findLast((l) => l.startsWith(FAILED));
+  if (own) return own.slice(FAILED.length).trim();
+  const said = lines.filter((l) => !CRASH_NOISE.some((noise) => noise.test(l)));
+  return (said.findLast((l) => /^(\w*Error|error)\b.*:/.test(l)) ?? said.at(-1))?.trim();
 }
 
 // A conversion's state, from agentctl's file: done, still going, or stopped with why.

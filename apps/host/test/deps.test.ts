@@ -433,12 +433,16 @@ function fakeCi(bad: Record<string, string> = {}, pending = 1, refuse?: string, 
 }
 
 // The job's calls: each wait passes on a fake clock, as the delayed job comes back.
-async function untilDone(host: Host, env: DepsEnv, max = 40): Promise<{ report: Report; calls: number }> {
+async function untilDone(
+  host: Host,
+  env: DepsEnv,
+  max = 40,
+): Promise<{ report: Report; calls: number; note?: string }> {
   let at = NOW;
   const timed: DepsEnv = { ...env, now: () => at };
   for (let calls = 1; calls <= max; calls += 1) {
     const got = await depsUpgrade(host, timed);
-    if ('report' in got) return { report: got.report, calls };
+    if ('report' in got) return { ...got, calls };
     at = got.wait.until;
   }
   throw new Error('the run never ended');
@@ -541,7 +545,7 @@ describe('the upgrade, decided by CI', () => {
     expect(await names({ ...env, release: join(env.dir, 'overlay') })).toContain('bullmq');
   });
 
-  test('CI red without any upgrade: the base’s failure holds nothing, the run fails naming the job and its run', async () => {
+  test('CI red without any upgrade: the base’s failure holds nothing, the run ends saying so, naming the job and its run', async () => {
     const fake = fakeHost();
     const ci = fakeCi({}, 0, undefined, true);
     const env = envOf(fake, ci);
@@ -549,8 +553,11 @@ describe('the upgrade, decided by CI', () => {
     const kept = { version: '1.95.1', check: 'ci', log: 'broke', at: 1, checks: CHECKS, release: releaseOf(env) };
     writeFileSync(join(env.dir, 'held.json'), JSON.stringify({ 'npm:oxlint': kept }));
     const why =
-      'CI fails without any upgrade, in hub browser: nothing held, all tried again at the next run: https://ci.test/runs/sha2';
-    expect((await rejection(untilDone(fake.host, env))).message).toBe(why);
+      'CI failed on agentlab itself, without any upgrade (hub browser): no upgrade is at fault, so nothing is held and all are tried again at the next run: https://ci.test/runs/sha2';
+    // no failed job: agentlab's own CI failing is said, as the job's end
+    const ended = await untilDone(fake.host, env);
+    expect(ended.note).toBe(why);
+    expect(ended.report).toEqual({ upgraded: [], held: [], deferred: [] });
     // the set, then the base alone: never each upgrade alone
     expect(ci.pushes.map((p) => p.pins.filter((x) => /bullmq@6.8|zod@4.7|filebrowser@.*2.1/.test(x)))).toEqual([
       ['bullmq@6.8.0', 'zod@4.7.0', 'filebrowser@gtstef/filebrowser:2.1.0-stable'],
@@ -565,9 +572,9 @@ describe('the upgrade, decided by CI', () => {
       expect(existsSync(join(env.dir, left))).toBe(false);
     }
     expect(fake.host.store.events(['deps'])[0]).toMatchObject({
-      title: 'CI fails without any upgrade: nothing held',
+      title: 'CI failed without any upgrade: tried again at the next run',
       detail: why,
-      ok: false,
+      ok: true,
     });
     // the next run tries them all again
     const next = (await candidates(fake.host, env, heldIn(env))).map((c) => c.name);

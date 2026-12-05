@@ -12,7 +12,7 @@ import { depsUpgrade } from './deps/upgrade.ts';
 import { CHORES, CONCURRENCY, HOST, NETWORK, QUEUES, REQUESTS } from './jobs/defs.ts';
 import { enqueueOf, type Queues } from './jobs/enqueue.ts';
 import { syncSchedules } from './jobs/schedules.ts';
-import { handlers, RESULT, STEP } from './jobs/worker.ts';
+import { FAILED, handlers, RESULT, STEP } from './jobs/worker.ts';
 import { janitor } from './janitor/janitor.ts';
 import { migrate } from './migrate.ts';
 import { mountStorage } from './mount-storage.ts';
@@ -202,4 +202,14 @@ async function main(argv: string[]): Promise<number> {
   return 2;
 }
 
-if (import.meta.main) process.exit(await main(process.argv.slice(2)));
+if (import.meta.main) {
+  const code = await main(process.argv.slice(2)).catch((error: unknown) => {
+    // a chore's job reads why from this line (jobs/worker.ts), never from Bun's crash report
+    process.stderr.write(
+      `${FAILED}${(error instanceof Error ? error.message : String(error)).replaceAll('\n', ' ')}\n`,
+    );
+    if (error instanceof Error && error.stack) process.stderr.write(`${error.stack}\n`);
+    return 1;
+  });
+  process.exit(code);
+}

@@ -17,7 +17,7 @@ import {
   unitName,
   type UnitRun,
 } from '../src/jobs/units.ts';
-import { handlers } from '../src/jobs/worker.ts';
+import { failure, handlers } from '../src/jobs/worker.ts';
 import { run } from '../src/run.ts';
 import { now } from '../src/store.ts';
 import { fakeHost, fakeJob, rejection, type Fake } from './helpers.ts';
@@ -322,6 +322,31 @@ describe('chores', () => {
     expect((await rejection(deps?.run({}, fakeJob('d-1'), live))).message).toBe('Error: EACCES: permission denied');
     fake.answer = () => ({ code: 0, out: 'no result line' });
     expect((await rejection(deps?.run({}, fakeJob('d-2'), live))).message).toBe('no result line');
+  });
+
+  test("a chore that threw fails with its own reason, never Bun's crash report around it", async () => {
+    const fake = fakeHost();
+    const why = 'CI on deps/2026-12-05-1a2b3c4d did not finish within 3 h';
+    const stack = `      at depsUpgrade (/release/apps/host/src/deps/upgrade.ts:672:15)\n\nBun v1.4.5 (Linux x64)`;
+    fake.answer = () => ({ code: 1, out: `step: Waiting for CI\nfailed: ${why}\nError: ${why}\n${stack}` });
+    const deps = handlers(fake.host, {}).find((h) => h.def.name === 'deps-upgrade');
+    expect((await rejection(deps?.run({}, fakeJob('d-1'), live))).message).toBe(why);
+    // a crash past main's own catch: its error line, not the banner or the stack
+    const crash = `671 |     throw new Error(c.error);\n          ^\nerror: ${why}\n${stack}`;
+    fake.answer = () => ({ code: 1, out: crash });
+    expect((await rejection(deps?.run({}, fakeJob('d-2'), live))).message).toBe(`error: ${why}`);
+    expect(
+      failure(['RangeError: Maximum call stack size exceeded', '      at f (x.ts:1:1)', 'Bun v1.4.5 (Linux x64)']),
+    ).toBe('RangeError: Maximum call stack size exceeded');
+  });
+
+  test('a dependency run that ended because CI failed without any upgrade completes, saying so', async () => {
+    const fake = fakeHost();
+    const note = 'CI failed on agentlab itself, without any upgrade (hub browser): no upgrade is at fault';
+    const result = { report: { upgraded: [], held: [], deferred: [] }, note };
+    fake.answer = () => ({ code: 0, out: `step: ${note}\nresult: ${JSON.stringify(result)}` });
+    const deps = handlers(fake.host, {}).find((h) => h.def.name === 'deps-upgrade');
+    expect(await deps?.run({}, fakeJob('d-1'), live)).toEqual(result);
   });
 });
 
