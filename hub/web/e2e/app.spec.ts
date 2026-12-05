@@ -911,11 +911,7 @@ test('routing rules: a token saves in place, a drag moves a rule, a right-click 
   for (const y of [handle.y - 10, top.y + 20, top.y + 4]) await page.mouse.move(handle.x + handle.width / 2, y, { steps: 6 });
   await page.mouse.up();
   await expect.poll(() => asked.length).toBe(2);
-  // the dropped rule still settles into place: a right-click before then can miss its menu
-  await expect(async () => {
-    await rules.getByText('Reviews from Slack').click({ button: 'right' });
-    await expect(page.getByRole('menuitem', { name: 'Duplicate' })).toBeVisible({ timeout: 1000 });
-  }).toPass({ timeout: 15_000 });
+  await rules.getByText('Reviews from Slack').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Duplicate' }).click();
   await rules.getByRole('button', { name: 'Add a rule' }).click();
   await rules.getByRole('button', { name: 'What it does: send its notices' }).last().click();
