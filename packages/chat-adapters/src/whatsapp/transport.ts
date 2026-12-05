@@ -533,7 +533,6 @@ export class WhatsappTransport implements WebhookTransport {
   // GOWA serves several devices: create the companion's once.
   private async ensureDevice(): Promise<void> {
     if (await this.gowa.ensureDevice()) this.log.info('whatsapp: created its device in the bridge');
-    this.log.info('whatsapp: created its device in the bridge');
   }
 
   // Read where the link stands from GOWA: reachable, logged in, connected, and as whom.
