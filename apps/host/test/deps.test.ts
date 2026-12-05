@@ -330,13 +330,13 @@ test('a release reached through its `current` link is copied, never written to',
 });
 
 // A fake GitHub: each push records the set it carries (the pins in the pushed files); CI on it stays pending for
-// `pending` looks, then fails while the set pins any of `bad`, else passes.
+// `pending` looks, then fails while the set pins any of `bad` (or always, when the base is `red`), else passes.
 interface FakeCi extends Ci {
   pushes: { branch: string; base: string; message: string; pins: string[] }[];
   removed: string[];
 }
 
-function fakeCi(bad: Record<string, string> = {}, pending = 1, refuse?: string): FakeCi {
+function fakeCi(bad: Record<string, string> = {}, pending = 1, refuse?: string, red = false): FakeCi {
   const runs = new Map<string, { left: number; broken: string | undefined }>();
   const ci: FakeCi = {
     pushes: [],
@@ -358,6 +358,10 @@ function fakeCi(bad: Record<string, string> = {}, pending = 1, refuse?: string):
       if (run.left > 0) {
         run.left -= 1;
         return { state: 'pending', url };
+      }
+      if (red) {
+        const log = `CI run: ${url}\nfailed job: hub browser\nlocator.evaluate: AbortError: The user aborted a request.`;
+        return { state: 'failed', url, log };
       }
       if (!run.broken) return { state: 'passed', url };
       const log = `CI run: ${url}\nfailed job: tests (apps/host)\n(fail) ${run.broken} broke the queue tests`;
@@ -452,16 +456,21 @@ describe('the upgrade, decided by CI', () => {
     const { report } = await untilDone(fake.host, env);
     expect(report.upgraded.map((c) => c.name)).toEqual(['zod', 'filebrowser']);
     expect(report.held.map((c) => [c.name, c.to, c.check])).toEqual([['bullmq', '6.8.0', 'ci']]);
-    // together, then each alone on top of what passed: one CI run each, every branch deleted after
+    // together, the base alone once (its verdict kept for the run), then each alone on top of what passed: one CI run
+    // each, every branch deleted after
     expect(ci.pushes.map((p) => p.pins.filter((x) => /bullmq@6.8|zod@4.7|filebrowser@.*2.1/.test(x)))).toEqual([
       ['bullmq@6.8.0', 'zod@4.7.0', 'filebrowser@gtstef/filebrowser:2.1.0-stable'],
+      [],
       ['bullmq@6.8.0'],
       ['zod@4.7.0'],
       ['zod@4.7.0', 'filebrowser@gtstef/filebrowser:2.1.0-stable'],
     ]);
+    expect(ci.pushes.filter((p) => p.branch.endsWith('-control')).map((p) => [p.base, p.message])).toEqual([
+      [COMMIT, 'build(deps): control, without bullmq 6.8.0, zod 4.7.0, filebrowser gtstef/filebrowser:2.1.0-stable'],
+    ]);
     expect(ci.removed).toEqual(ci.pushes.map((p) => p.branch));
     const held = heldIn(env);
-    expect(held['npm:bullmq']).toMatchObject({ version: '6.8.0', check: 'ci', url: 'https://ci.test/runs/sha2' });
+    expect(held['npm:bullmq']).toMatchObject({ version: '6.8.0', check: 'ci', url: 'https://ci.test/runs/sha3' });
     expect(held['npm:bullmq']?.log).toContain('(fail) bullmq broke the queue tests');
     expect(held['npm:bullmq']?.log).toContain('failed job: tests (apps/host)');
     expect(fake.host.store.events(['deps'])[0]).toMatchObject({ title: '2 upgraded, 1 held back', ok: true });
@@ -473,6 +482,39 @@ describe('the upgrade, decided by CI', () => {
     expect(await names(env)).not.toContain('bullmq');
     // a newer agentlab may carry the fix: tried again
     expect(await names({ ...env, release: join(env.dir, 'overlay') })).toContain('bullmq');
+  });
+
+  test('CI red without any upgrade: the base’s failure holds nothing, the run fails naming the job and its run', async () => {
+    const fake = fakeHost();
+    const ci = fakeCi({}, 0, undefined, true);
+    const env = envOf(fake, ci);
+    mkdirSync(env.dir, { recursive: true });
+    const kept = { version: '1.95.1', check: 'ci', log: 'broke', at: 1, checks: CHECKS, release: releaseOf(env) };
+    writeFileSync(join(env.dir, 'held.json'), JSON.stringify({ 'npm:oxlint': kept }));
+    const why =
+      'CI fails without any upgrade, in hub browser: nothing held, all tried again at the next run: https://ci.test/runs/sha2';
+    expect((await rejection(untilDone(fake.host, env))).message).toBe(why);
+    // the set, then the base alone: never each upgrade alone
+    expect(ci.pushes.map((p) => p.pins.filter((x) => /bullmq@6.8|zod@4.7|filebrowser@.*2.1/.test(x)))).toEqual([
+      ['bullmq@6.8.0', 'zod@4.7.0', 'filebrowser@gtstef/filebrowser:2.1.0-stable'],
+      [],
+    ]);
+    expect(ci.pushes[1]?.branch).toMatch(/^deps\/2026-12-03-[0-9a-f]{8}-control$/);
+    expect(ci.removed).toEqual(ci.pushes.map((p) => p.branch));
+    expect(heldIn(env)).toEqual({ 'npm:oxlint': kept });
+    const status = JSON.parse(readFileSync(join(env.dir, 'status.json'), 'utf8')) as Record<string, unknown>;
+    expect(status).toMatchObject({ state: 'base_failed', upgraded: [], held: [], error: why });
+    for (const left of ['scratch', 'tried', 'passing', 'control', 'run.json']) {
+      expect(existsSync(join(env.dir, left))).toBe(false);
+    }
+    expect(fake.host.store.events(['deps'])[0]).toMatchObject({
+      title: 'CI fails without any upgrade: nothing held',
+      detail: why,
+      ok: false,
+    });
+    // the next run tries them all again
+    const next = (await candidates(fake.host, env, heldIn(env))).map((c) => c.name);
+    for (const name of ['bullmq', 'zod', 'filebrowser']) expect(next).toContain(name);
   });
 
   test('a restart while CI runs carries on waiting for that run: it never pushes again', async () => {

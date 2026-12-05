@@ -5,7 +5,9 @@
 // there, never on the host). What passes is kept as the accepted overlay the next `agentctl update` builds a release
 // from. When the whole set fails, each upgrade is tried alone on top of the ones that passed, so one bad package holds
 // back only itself (held.json, with the check or CI job that failed, its run and its lines; tried again once a newer
-// version appears, or once the checks change). The run is a machine (machine.ts) saved in run.json.
+// version appears, or once the checks change). A CI failure is first checked against the same base without the
+// upgrades (a control branch): when that fails too, the base is red, nothing is held and the run fails saying so. The
+// run is a machine (machine.ts) saved in run.json.
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -15,6 +17,7 @@ import type { Host } from '../context.ts';
 import type { Ran } from '../run.ts';
 import type { Ci } from './ci.ts';
 import {
+  baseOf,
   begin,
   FINAL,
   MAX_ALONE,
@@ -61,8 +64,9 @@ export interface Held {
 }
 
 // Raised when the checks themselves change, so what only the old checks held back is tried again (2: the sandbox could
-// not reach the scratch copy, so every candidate failed `verify` with no output; 3: CI decides).
-export const CHECKS = 3;
+// not reach the scratch copy, so every candidate failed `verify` with no output; 3: CI decides; 4: a red base no longer
+// holds anything, so holds that may have been the base's are tried again).
+export const CHECKS = 4;
 
 type Outcome = { ok: true } | { ok: false; check: string; log: string };
 
@@ -429,7 +433,8 @@ export interface Report {
 export type Advanced = { wait: { until: number; why: string } } | { report: Report };
 
 const RUN = 'run.json';
-const WORK = ['scratch', 'tried', 'passing'] as const; // the copy under check, what was pushed, what CI passed last
+// the copy under check, what was pushed, what CI passed last, the base alone pushed as a control
+const WORK = ['scratch', 'tried', 'passing', 'control'] as const;
 
 // The commit a release folder was built from (<commit>-<overlay>).
 export const commitOf = (release: string): string => /^[0-9a-f]{40}/.exec(release)?.[0] ?? '';
@@ -502,12 +507,11 @@ function finish(host: Host, env: DepsEnv, snapshot: RunSnapshot, at: number): Re
   for (const d of WORK) rmSync(join(env.dir, d), { recursive: true, force: true });
   rmSync(join(env.dir, RUN), { force: true });
   if (state !== 'done') {
-    host.store.event(
-      'deps',
-      state === 'ci_timeout' ? 'CI did not finish: nothing taken' : 'Dependency run failed',
-      c.error,
-      false,
-    );
+    const titles: Partial<Record<typeof state, string>> = {
+      ci_timeout: 'CI did not finish: nothing taken',
+      base_failed: 'CI fails without any upgrade: nothing held',
+    };
+    host.store.event('deps', titles[state] ?? 'Dependency run failed', c.error, false);
     return report;
   }
   const words = report.upgraded.map((u) => `${u.name} ${u.to}`).join(', ');
@@ -563,17 +567,29 @@ export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Advanced> {
         }
         break;
       }
-      case 'pushing': {
+      case 'pushing':
+      case 'controlling': {
         const at = now();
         if (typeof env.ci === 'string' || !c.base) {
           const reason = typeof env.ci === 'string' ? env.ci : `the release ${c.release} names no commit`;
           send({ type: 'push_failed', reason, retryable: false, at });
           break;
         }
-        const branch = branchName(at, c.trying);
+        let files = work('tried');
+        let branch = branchName(at, c.trying);
+        let message = `build(deps): ${named(c.trying)}`;
+        if (state === 'controlling') {
+          // the base the failed set was tried on, as pushed for it: the release's files, or what CI passed last
+          const base = baseOf(c);
+          files = work('control');
+          copyDepFiles(base.length ? work('passing') : realpathSync(env.release), files);
+          const suspects = c.phase === 'alone' && c.alone ? [c.alone] : c.trying;
+          branch = `${branchName(at, base)}-control`;
+          message = `build(deps): control, without ${named(suspects)}`;
+          step(`CI failed: pushing the same base without ${named(suspects)}, to see whether it fails there too`);
+        }
         step(`Pushing ${branch} for CI`);
-        const message = `build(deps): ${named(c.trying)}`.slice(0, 200);
-        const pushed = await env.ci.push(work('tried'), c.base, branch, message);
+        const pushed = await env.ci.push(files, c.base, branch, message.slice(0, 200));
         send(
           pushed.ok
             ? { type: 'pushed', branch, sha: pushed.sha, at }
@@ -581,12 +597,14 @@ export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Advanced> {
         );
         break;
       }
-      case 'push_failed': {
+      case 'push_failed':
+      case 'control_push_failed': {
         if (now() < c.retryAt) return { wait: { until: c.retryAt, why: 'pushing the deps branch again' } };
         send({ type: 'retry_push' });
         break;
       }
-      case 'awaiting_ci': {
+      case 'awaiting_ci':
+      case 'awaiting_control': {
         if (typeof env.ci === 'string') {
           send({ type: 'ci_timeout', reason: env.ci });
           break;
@@ -611,7 +629,7 @@ export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Advanced> {
         step(`CI ${ci.state}: ${ci.url}`);
         await dropBranch(host, env, c.branch);
         if (ci.state === 'passed') {
-          copyDepFiles(work('tried'), work('passing'));
+          if (state === 'awaiting_ci') copyDepFiles(work('tried'), work('passing'));
           send({ type: 'ci_passed', url: ci.url });
         } else {
           send({ type: 'ci_failed', url: ci.url, log: ci.log });
@@ -628,6 +646,7 @@ export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Advanced> {
         return { report: finish(host, env, snapshot, now()) };
       case 'failed':
       case 'ci_timeout':
+      case 'base_failed':
         finish(host, env, snapshot, now());
         throw new Error(c.error);
       case 'bisecting':

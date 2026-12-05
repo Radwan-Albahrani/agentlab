@@ -727,12 +727,16 @@ Two layers, both of which never cut off a running T3 turn by default:
   the job can't push and every run fails saying so). `.github/workflows/ci.yml` runs on `deps/**` pushes; its `ci-ok`
   job, which needs every other job, is the one verdict, read from the workflow run on that commit (`gh api`), polled
   every 2 min as a delayed job for at most 2 h (`ci_timeout`: nothing taken, nothing held). Green: the files become the
-  accepted overlay (`<data>/state/deps/overlay`). Red: each upgrade is tried alone on top of what passed, one CI run
+  accepted overlay (`<data>/state/deps/overlay`). Red on a base not yet seen green this run: that base alone (the
+  release's files, or the set that passed) is pushed as a `-control` branch; red too, the failure is the base's, nothing
+  is held and the run ends in `base_failed` naming the failed job and its run (all tried again at the next run). Red
+  with a green base: each upgrade is tried alone on top of what passed, one CI run
   each and at most 4 a run (the rest wait for the next run); one that fails here or on CI is held in `held.json` with
   its check (`install`, `typecheck`, `download`, `ci`), the CI run's URL and its failed job and tests, so the hub says
   why. Every branch is deleted once CI has said. The run is an XState machine (`apps/host/src/deps/machine.ts`):
   `finding → checking → pushing → awaiting_ci → accepting → done`, with `bisecting` (choosing the next upgrade alone),
-  `push_failed` (a failed push tried again in 15 min, at most 3 pushes, then `failed`) and `ci_timeout`; it is saved
+  `push_failed` (a failed push tried again in 15 min, at most 3 pushes, then `failed`), `ci_timeout`, and the control:
+  `controlling → awaiting_control` (with `control_push_failed`), then `bisecting` or `base_failed`; it is saved
   in `<data>/state/deps/run.json` after every move, so a restart carries on waiting for the same CI run, and a run made
   on an older release (agentlab was updated meanwhile) starts over.
 - Holds show in `agentctl status` / `doctor` (`dependencies`) and on the hub (Overview: "Update held back").

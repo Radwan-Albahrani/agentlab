@@ -52,6 +52,9 @@ describe('the run machine', () => {
     const found = ['a', 'b', 'c', 'd', 'e', 'f'].map(npm);
     let s = run([{ type: 'found', candidates: found }, { type: 'local_ok' }, pushed]);
     s = move(s, { type: 'ci_failed', url: 'u0', log: 'red' });
+    expect(stateOf(s)).toBe('controlling');
+    // the base alone passes: the failure is the set's, so it is bisected
+    s = run([pushed, { type: 'ci_passed', url: 'c0' }], s);
     expect(stateOf(s)).toBe('checking');
     expect(s.context).toMatchObject({ phase: 'alone', tries: 1, alone: npm('a'), trying: [npm('a')], held: [] });
     // a passes: b is tried on top of it
@@ -86,10 +89,68 @@ describe('the run machine', () => {
       { type: 'local_ok' },
       pushed,
       { type: 'ci_failed', url: 'u', log: 'red' },
+      pushed,
+      { type: 'ci_passed', url: 'c' },
     ]);
     expect(stateOf(s)).toBe('done');
-    expect(s.context.held.map((h) => h.candidate.name)).toEqual(['zod']);
+    expect(s.context.held.map((h) => [h.candidate.name, h.check, h.url, h.log])).toEqual([['zod', 'ci', 'u', 'red']]);
     expect(s.context.passed).toEqual([]);
+    expect(s.context.suspect).toBeNull();
+  });
+
+  test('CI red without any upgrade too: the base failed, nothing held, saying which job and its run', () => {
+    const states: string[] = [];
+    let s = run([{ type: 'found', candidates: [npm('zod'), npm('bullmq')] }, { type: 'local_ok' }, pushed]);
+    for (const e of [
+      { type: 'ci_failed', url: 'u1', log: 'CI run: u1\nfailed job: hub browser\nAbortError' },
+      { type: 'push_failed', reason: 'denied', retryable: true, at: 1 },
+      { type: 'retry_push' },
+      { ...pushed, branch: 'deps/x-control' },
+      { type: 'ci_failed', url: 'u2', log: 'CI run: u2\nfailed job: hub browser\nAbortError' },
+    ] as RunEvent[]) {
+      s = move(s, e);
+      states.push(stateOf(s));
+    }
+    expect(states).toEqual(['controlling', 'control_push_failed', 'controlling', 'awaiting_control', 'base_failed']);
+    expect(s.context.held).toEqual([]);
+    expect(s.context.branch).toBe('');
+    expect(s.context.error).toBe(
+      'CI fails without any upgrade, in hub browser: nothing held, all tried again at the next run: u2',
+    );
+  });
+
+  test('the control’s verdict is kept for the run: a base CI passed is never pushed alone again', () => {
+    let s = run([
+      { type: 'found', candidates: [npm('a'), npm('b'), npm('c')] },
+      { type: 'local_ok' },
+      pushed,
+      { type: 'ci_failed', url: 'u0', log: 'red' },
+      pushed,
+      { type: 'ci_passed', url: 'c0' },
+    ]);
+    expect(s.context.green).toEqual(['']);
+    // a fails alone on the bare base: held at once, no second control
+    s = run([{ type: 'local_ok' }, pushed, { type: 'ci_failed', url: 'u1', log: '(fail) a' }], s);
+    expect(stateOf(s)).toBe('checking');
+    expect(s.context.held.map((h) => h.candidate.name)).toEqual(['a']);
+    // b passes alone, c fails on top of it: b's set passed CI, so it is a known base
+    s = run(
+      [
+        { type: 'local_ok' },
+        pushed,
+        { type: 'ci_passed', url: 'u2' },
+        { type: 'local_ok' },
+        pushed,
+        { type: 'ci_failed', url: 'u3', log: '(fail) c' },
+      ],
+      s,
+    );
+    expect(stateOf(s)).toBe('accepting');
+    expect(s.context.held.map((h) => [h.candidate.name, h.url])).toEqual([
+      ['a', 'u1'],
+      ['c', 'u3'],
+    ]);
+    expect(s.context.green).toEqual(['', 'npm:b@2.0.0']);
   });
 
   test('a push that fails waits and is tried again, a capped number of times, then the run fails', () => {
@@ -135,6 +196,12 @@ describe('the run machine', () => {
     expect(back.context.sha).toBe('s1');
     expect(stateOf(move(back, { type: 'ci_passed', url: 'u' }))).toBe('accepting');
     expect(() => restore({ state: 'bisecting', context: waiting.context })).toThrow();
+    // a restart while the control runs carries on waiting for it
+    const control = run([{ type: 'ci_failed', url: 'u', log: 'red' }, pushed], waiting);
+    const resumed = restore(JSON.parse(JSON.stringify(save(control))) as ReturnType<typeof save>);
+    expect(stateOf(resumed)).toBe('awaiting_control');
+    expect(resumed.context.suspect).toEqual({ url: 'u', log: 'red' });
+    expect(stateOf(move(resumed, { type: 'ci_passed', url: 'c' }))).toBe('done');
   });
 });
 

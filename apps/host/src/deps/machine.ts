@@ -1,7 +1,9 @@
 // One dependency run as a machine: what it found is checked here (install and typecheck, capped), pushed as a deps/*
 // branch and decided by CI. When the whole set fails, each upgrade is tried alone on top of what passed (a capped number
-// of CI runs; the rest wait for the next run). Pure: the job does the work and sends it what happened; the run is saved
-// after every move, so a restart carries on waiting for CI instead of starting over.
+// of CI runs; the rest wait for the next run). A CI failure on a base not yet seen green first pushes that base alone (a
+// control, once per base per run): red too, the failure is the base's, nothing is held and the run ends in base_failed.
+// Pure: the job does the work and sends it what happened; the run is saved after every move, so a restart carries on
+// waiting for CI instead of starting over.
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 import type { Candidate } from './upgrade.ts';
 
@@ -33,7 +35,9 @@ export interface RunContext {
   retryAt: number; // epoch ms: the next push
   held: Hold[];
   deferred: Candidate[]; // left for the next run (the cap on tries alone)
-  error: string; // why a run ended as failed or ci_timeout
+  green: string[]; // the sets CI passed this run (setKey): a base among them needs no control
+  suspect: { url: string; log: string } | null; // the CI failure the control run is deciding
+  error: string; // why a run ended as failed, ci_timeout or base_failed
 }
 
 export type RunEvent =
@@ -54,19 +58,35 @@ export const STATES = [
   'pushing',
   'push_failed',
   'awaiting_ci',
+  'controlling',
+  'control_push_failed',
+  'awaiting_control',
   'bisecting',
   'accepting',
   'done',
   'failed',
   'ci_timeout',
+  'base_failed',
 ] as const;
 export type RunState = (typeof STATES)[number];
-export const FINAL: readonly RunState[] = ['done', 'failed', 'ci_timeout'];
+export const FINAL: readonly RunState[] = ['done', 'failed', 'ci_timeout', 'base_failed'];
 
 const failure = (event: RunEvent): Omit<Hold, 'candidate'> => {
   if (event.type === 'local_failed') return { check: event.check, log: event.log, url: '' };
   if (event.type === 'ci_failed') return { check: 'ci', log: event.log, url: event.url };
   throw new Error(`${event.type} is no failure`);
+};
+
+export const setKey = (set: readonly Candidate[]): string => set.map((c) => `${c.kind}:${c.name}@${c.to}`).join(',');
+
+// What the set under check was tried on: the release's commit with no upgrade, or (alone) with what passed.
+export const baseOf = (c: RunContext): Candidate[] => (c.phase === 'alone' ? c.passed : []);
+
+// The upgrade a failure holds back: the one tried alone, or the only one tried together.
+const tried = (c: RunContext): Candidate => {
+  const candidate = c.phase === 'alone' ? c.alone : c.trying[0];
+  if (!candidate) throw new Error('nothing was being tried');
+  return candidate;
 };
 
 export const runMachine = setup({
@@ -83,6 +103,7 @@ export const runMachine = setup({
       event.type === 'push_failed' && event.retryable && context.pushes + 1 < MAX_PUSHES,
     moreToTry: ({ context }) => context.queue.length > 0 && context.tries < MAX_ALONE,
     anyPassed: ({ context }) => context.passed.length > 0,
+    baseUnseen: ({ context }) => !context.green.includes(setKey(baseOf(context))),
   },
   actions: {
     tryAll: assign(({ event }) => {
@@ -96,10 +117,25 @@ export const runMachine = setup({
       trying: [],
       alone: null,
     })),
-    holdTried: assign(({ context, event }) => {
-      const candidate = context.phase === 'alone' ? context.alone : context.trying[0];
-      if (!candidate) throw new Error('nothing was being tried');
-      return { held: [...context.held, { candidate, ...failure(event) }] };
+    holdTried: assign(({ context, event }) => ({
+      held: [...context.held, { candidate: tried(context), ...failure(event) }],
+    })),
+    suspectTried: assign(({ event }) =>
+      event.type === 'ci_failed' ? { suspect: { url: event.url, log: event.log } } : {},
+    ),
+    holdSuspect: assign(({ context }) => {
+      if (!context.suspect) throw new Error('no CI failure to hold');
+      return { held: [...context.held, { candidate: tried(context), check: 'ci', ...context.suspect }] };
+    }),
+    suspectGone: assign({ suspect: null }),
+    greenTried: assign(({ context }) => ({ green: [...context.green, setKey(context.trying)] })),
+    greenBase: assign(({ context }) => ({ green: [...context.green, setKey(baseOf(context))] })),
+    baseRed: assign(({ event }) => {
+      if (event.type !== 'ci_failed') return {};
+      const job = /^failed job: (.+)$/m.exec(event.log)?.[1];
+      return {
+        error: `CI fails without any upgrade${job ? `, in ${job}` : ''}: nothing held, all tried again at the next run: ${event.url}`,
+      };
     }),
     nextAlone: assign(({ context }) => {
       const [next, ...rest] = context.queue;
@@ -142,6 +178,8 @@ export const runMachine = setup({
     retryAt: 0,
     held: [],
     deferred: [],
+    green: [],
+    suspect: null,
     error: '',
   }),
   states: {
@@ -176,13 +214,39 @@ export const runMachine = setup({
     awaiting_ci: {
       on: {
         ci_passed: [
-          { guard: 'together', target: 'accepting', actions: ['passTried', 'branchGone'] },
-          { target: 'bisecting', actions: ['passTried', 'branchGone'] },
+          { guard: 'together', target: 'accepting', actions: ['passTried', 'greenTried', 'branchGone'] },
+          { target: 'bisecting', actions: ['passTried', 'greenTried', 'branchGone'] },
         ],
         ci_failed: [
+          { guard: 'baseUnseen', target: 'controlling', actions: ['suspectTried', 'branchGone'] },
           { guard: 'togetherOfMany', target: 'bisecting', actions: ['startBisect', 'branchGone'] },
           { target: 'bisecting', actions: ['holdTried', 'branchGone'] },
         ],
+        ci_timeout: { target: 'ci_timeout', actions: 'why' },
+      },
+    },
+    // CI failed on a base not seen green this run: that base alone is pushed, to tell whose failure it is
+    controlling: {
+      on: {
+        pushed: { target: 'awaiting_control', actions: 'pushedTo' },
+        push_failed: [
+          { guard: 'mayRetryPush', target: 'control_push_failed', actions: 'pushLater' },
+          { target: 'failed', actions: 'why' },
+        ],
+      },
+    },
+    control_push_failed: { on: { retry_push: { target: 'controlling' } } },
+    awaiting_control: {
+      on: {
+        ci_passed: [
+          {
+            guard: 'togetherOfMany',
+            target: 'bisecting',
+            actions: ['greenBase', 'startBisect', 'suspectGone', 'branchGone'],
+          },
+          { target: 'bisecting', actions: ['greenBase', 'holdSuspect', 'suspectGone', 'branchGone'] },
+        ],
+        ci_failed: { target: 'base_failed', actions: ['baseRed', 'branchGone'] },
         ci_timeout: { target: 'ci_timeout', actions: 'why' },
       },
     },
@@ -198,6 +262,7 @@ export const runMachine = setup({
     done: { type: 'final' },
     failed: { type: 'final' },
     ci_timeout: { type: 'final' },
+    base_failed: { type: 'final' },
   },
 });
 
