@@ -735,7 +735,8 @@ const settledIn = (dialog: Locator) =>
       el
         .getAnimations({ subtree: true })
         .filter((a) => a.timeline === document.timeline)
-        .map((a) => a.finished),
+        // one cancelled for another (its finished rejects) is done moving too
+        .map((a) => a.finished.catch(() => undefined)),
     ),
   );
 const settledSheet = (page: Page) => settledIn(sheet(page));
@@ -999,7 +1000,8 @@ test('Import from Linear wherever boards are made: the boards menu and the new b
     .first()
     .click();
   await expect(page.getByRole('menuitemradio', { name: /Import from Linear/ })).toBeVisible();
-  const settled = (l: Locator) => l.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  const settled = (l: Locator) =>
+    l.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined))));
   await settled(page.getByRole('menu'));
   if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_import-1440_menu.png` });
   await page.getByRole('menuitemradio', { name: /New team board/ }).click();
