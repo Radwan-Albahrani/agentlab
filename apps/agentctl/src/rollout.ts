@@ -210,8 +210,9 @@ export function agentImageChanged(cfg: Cluster): boolean {
   return Boolean(previous) && previous !== imageId(images.ref(cfg, 'agent'));
 }
 
-// Agents not healthy on the new image: the previous image back under the agent tag, the changed build pins held, and
-// each agent that isn't healthy deployed again on it. What was held, as `name version`.
+// A failed update that built a new agent image: the previous image back under the agent tag, and each agent that isn't
+// healthy deployed again on it. Only agents that aren't healthy blame the image: then its changed build pins are held;
+// an update that failed for another reason (a companion's cutover) holds nothing. What was held, as `name version`.
 export async function rollBackAgentImage(
   cfg: Cluster,
   plan: Plan,
@@ -219,13 +220,15 @@ export async function rollBackAgentImage(
   why: string,
 ): Promise<string[]> {
   run(['docker', 'tag', images.PREVIOUS_AGENT, images.ref(cfg, 'agent')]);
-  const held = holdBuilds(cfg, before, 'health', why);
-  for (const a of cfg.agents) {
-    if (a.image || health.state(cfg, a)[0] === 'healthy') continue;
-    await deploy.deploy(cfg, `agentlab-agent-${a.id}`, 'agent', a.id, plan, true);
+  const unhealthy = cfg.agents.filter((a) => !a.image && health.state(cfg, a)[0] !== 'healthy');
+  if (!unhealthy.length) {
+    say('  the update failed: the agent image goes back to the one before with the release (the agents were healthy)');
+    return [];
   }
+  const held = holdBuilds(cfg, before, 'health', why);
+  for (const a of unhealthy) await deploy.deploy(cfg, `agentlab-agent-${a.id}`, 'agent', a.id, plan, true);
   warn(
-    `agents did not come up on the new agent image: back on the one before${held.length ? `; held ${held.join(', ')}` : ''}`,
+    `agents did not come up on the new agent image (${unhealthy.map((a) => a.id).join(', ')}): back on the one before${held.length ? `; held ${held.join(', ')}` : ''}`,
   );
   return held;
 }
