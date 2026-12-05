@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./bridge": "./src/bridge.ts",
+    "./channels": "./src/channels.ts",
     "./docket": "./src/docket.ts",
     "./docket-link": "./src/docket-link.ts",
     "./docket-notify": "./src/docket-notify.ts",
