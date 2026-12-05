@@ -52,6 +52,7 @@ export function nameOf(ctx: Ctx, key: string): string {
       .get();
     return c?.name ?? companion;
   }
+  if (key.startsWith('linear:')) return key.slice('linear:'.length); // someone in Linear, by name (or email)
   return key === 'linear' ? 'Linear' : key;
 }
 

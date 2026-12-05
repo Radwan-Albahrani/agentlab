@@ -227,6 +227,11 @@ describe('CoreChecks', () => {
     expect(items['docket-docket']?.ok).toBe(true);
   });
 
+  test('an unhealthy edge is an error, a healthy one ok', () => {
+    expect(checks({ 'c-edge': stateJson('running', 'unhealthy') })['core-edge']?.severity).toBe('error');
+    expect(checks({ 'c-edge': stateJson('running', 'healthy') })['core-edge']?.ok).toBe(true);
+  });
+
   test("state reads Docker's error for a container that never started", () => {
     const st =
       '{"Status": "created", "Running": false, "Restarting": false, "ExitCode": 0, "Error": "port is already allocated"}';

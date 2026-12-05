@@ -3,7 +3,7 @@
 // gets the companion's Docket tools and the role the owner wrote for it.
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { and, eq, gt, lt } from 'drizzle-orm';
+import { and, eq, gt, inArray, lt } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Queue } from 'bullmq';
 import type { z } from 'zod';
@@ -14,6 +14,7 @@ import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import { handovers, starts, type RunsDb } from './db/index.ts';
 import type { Grants } from './docket/grants.ts';
+import { handoverOver, moveHandover } from './docket/handover-machine.ts';
 import { keyMatches } from './docket/link.ts';
 import { isRecord, readJsonLoose, str } from './files.ts';
 import { release } from './queue.ts';
@@ -55,7 +56,7 @@ export function start(b: BridgeDeps, input: StartInput): Promise<string> {
 
 async function startNew(b: BridgeDeps, input: StartInput): Promise<string> {
   const title = input.title ? ['--title', input.title.slice(0, 120)] : [];
-  const model = input.tier === 'fast' ? t3.fastArgs(b.ctx) : [];
+  const model = input.tier === 'standard' ? t3.standardArgs(b.ctx) : [];
   const args = ['start', '--json', ...title, ...model, input.project, '-'];
   const p = companions.ofContainer(b.ctx, input.companion ?? '');
   const role = p?.prompt ? `You work as ${p.name}. The owner describes your role:\n${p.prompt}\n\n` : '';
@@ -188,20 +189,41 @@ export function serveBridge(app: FastifyInstance, b: BridgeDeps): void {
       if (!r.ok) throw refuse(502, r.text || 'no answer');
       return { text: r.text };
     });
+    // taken ones too: a companion that lost its job for one queues it again
     serve(scope, bridge.handovers, () => {
-      const open = b.db.select().from(handovers).where(eq(handovers.state, 'open')).all();
+      const open = b.db
+        .select()
+        .from(handovers)
+        .where(inArray(handovers.state, ['open', 'taken']))
+        .all();
       return Promise.resolve({ items: open.map((h) => ({ id: h.id, kind: h.kind, repo: h.repo, number: h.number })) });
     });
+    serve(scope, bridge.take, (input) => {
+      const row = b.db.select().from(handovers).where(eq(handovers.id, input.id)).get();
+      if (row && !handoverOver(row.state)) {
+        const state = moveHandover(row.state, { type: 'take' });
+        b.db
+          .update(handovers)
+          .set({ state, taken: row.taken ?? ctx.now() })
+          .where(eq(handovers.id, row.id))
+          .run();
+      }
+      return Promise.resolve({ ok: true as const });
+    });
     serve(scope, bridge.handBack, (input) => {
-      const answer =
-        input.state === 'done'
-          ? { state: 'done' as const, verdict: input.verdict ?? '', summary: input.summary, url: input.url }
-          : { state: 'refused' as const, problem: input.problem };
-      b.db
-        .update(handovers)
-        .set({ ...answer, answered: ctx.now() })
-        .where(and(eq(handovers.id, input.id), eq(handovers.state, 'open')))
-        .run();
+      const row = b.db.select().from(handovers).where(eq(handovers.id, input.id)).get();
+      if (row && !handoverOver(row.state)) {
+        const answer =
+          input.state === 'done'
+            ? { verdict: input.verdict ?? '', summary: input.summary, url: input.url }
+            : { problem: input.problem };
+        const state = moveHandover(row.state, { type: input.state === 'done' ? 'answer' : 'refuse' });
+        b.db
+          .update(handovers)
+          .set({ ...answer, state, answered: ctx.now() })
+          .where(eq(handovers.id, row.id))
+          .run();
+      }
       return Promise.resolve({ ok: true as const });
     });
     done();

@@ -2,7 +2,7 @@
 // upstreams (fake.ts) and an in-memory queue, serving the built web app (HUB_STATIC) on HUB_PORT, sign-in off.
 // Usage: bun apps/hub/test/instance.ts <folder>
 import { logger } from '@agentlab/log';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeHub } from '../src/hub.ts';
 import { buildServer } from '../src/server.ts';
@@ -14,6 +14,13 @@ const root = process.argv[2];
 if (!root) throw new Error('usage: bun apps/hub/test/instance.ts <folder>');
 makeFixtures(root);
 writeFileSync(join(root, 'gate-session.key'), GATE_KEY_TEXT);
+// HUB_HOST_AGENT=1: the admin's host agent beside the container agents, as on a homelab host
+if (process.env['HUB_HOST_AGENT']) {
+  const path = join(root, 'cluster.json');
+  const conf = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  conf['host_agent'] = { id: 'host', owner: 'admin@example.com', upstream: 'http://10.207.0.1', publish: { t3: 7181 } };
+  writeFileSync(path, JSON.stringify(conf));
+}
 const env = testEnv(root, {
   HUB_PORT: process.env['HUB_PORT'] ?? '7189',
   HUB_STATIC: process.env['HUB_STATIC'] ?? join(import.meta.dir, '..', 'static'),

@@ -1,7 +1,7 @@
 // Each companion's API (contracts' `hubCompanion` and `jobs`, on its agent's network): what the hub asks it to do, and
 // its background jobs, which its owner sees and retries from the hub. An ask is one `ask` job in the hub's queue first
 // (queue.ts), so one the companion can't take now is retried, and fails with its reason when out of tries.
-import { client, CallError, type ClientOptions } from '@agentlab/contracts';
+import { client, CallError, type Client, type ClientOptions } from '@agentlab/contracts';
 import { hubCompanion, type HubAsk } from '@agentlab/contracts/hub-companion';
 import { jobs, type JobState, type JobView } from '@agentlab/contracts/jobs';
 import { Refusal } from '../store/files.ts';
@@ -36,6 +36,11 @@ export class CompanionApi implements AskBox {
   // Throws while the companion can't take it (the job then tries again).
   async give(companion: string, id: string, ask: HubAsk): Promise<void> {
     await client(hubCompanion, this.options(companion, 15_000)).ask({ id, ask });
+  }
+
+  // The companion's jobs API (the Jobs page's list and controls); the caller scopes it to the companion's owner first.
+  jobsApi(companion: string): Client<typeof jobs> {
+    return client(jobs, this.options(companion, 15_000));
   }
 
   // The companion's background jobs as it serves them; none when it doesn't answer.

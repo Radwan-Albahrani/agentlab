@@ -1,5 +1,7 @@
 [Unit]
 Description=agentlab: heavy-job throttle
+# never give up restarting: it is always on
+StartLimitIntervalSec=0
 After=docker.service agentlab-disks.service
 
 [Service]
@@ -8,6 +10,7 @@ ExecStart=@BUN@ @RELEASE@/apps/host/src/main.ts throttle
 Restart=always
 RestartSec=3
 Nice=-5
+MemoryMax=256M
 
 [Install]
 WantedBy=multi-user.target

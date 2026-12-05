@@ -24,6 +24,7 @@ const ADDED: Record<string, string> = {
 // Where the TS hub answers differently on purpose, each with why (a path pattern over '<viewer>.<screen>...').
 export const EXPECTED: [RegExp, string][] = [
   [/^\.(local|admin@example\.com)\.nav\.system: /, "the admin's Cleanup page, which the Python hub didn't have"],
+  [/^\.sara@example\.com\.nav\.system: /, "everyone's Jobs page, which the Python hub didn't have"],
 ];
 
 function relative(value: unknown, at = ''): unknown {

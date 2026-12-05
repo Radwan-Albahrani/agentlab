@@ -350,19 +350,29 @@ function shortVersion(version: string): string {
 }
 
 // Updates held back on the cluster: rolled back after breaking a service (warn), or failing the dependency job's
-// checks (info). Each is tried again once a newer version is out, so they wait on no one.
+// checks (info), said with their first error and when they are tried again; each opens with its whole log on Jobs.
+// They wait on no one.
 function* heldUpdates(snapshot: Snapshot): Generator<Need> {
   for (const h of snapshot.held) {
     const name = h.name.includes(':') ? h.name.slice(h.name.indexOf(':') + 1) : h.name;
     const what = `${name} ${shortVersion(h.version)}`;
+    const error = h.error ? ` ${h.error.replace(/\.?$/, '.')}` : '';
     const why = h.rolledBack
-      ? `It broke on ${h.check} after the update, so the version before it runs again.`
-      : `It failed the ${h.check} check, so it was not taken.`;
+      ? `It broke on ${h.check} after the update, so the version before it runs again.${error}`
+      : `Not taken.${error} Tried again at the next dependency run${h.retryAt ? ` (${retryWords(h.retryAt)})` : ''} once agentlab is updated or a newer version is out.`;
     yield item('page.manage', h.rolledBack ? 'warn' : 'info', 'refresh', `Update held back: ${what}`, why, [], {
       since: h.at / 1000,
-      to: '/manage',
+      to: `/jobs?held=${encodeURIComponent(h.name)}`,
     });
   }
+}
+
+// "in 14 hours", "in 40 minutes": the same in every viewer's time zone
+export function retryWords(at: number, now = Date.now()): string {
+  const min = Math.max(1, Math.round((at - now) / 60_000));
+  if (min < 60) return `in ${min} minute${min === 1 ? '' : 's'}`;
+  const h = Math.round(min / 60);
+  return `in ${h} hour${h === 1 ? '' : 's'}`;
 }
 
 // An agent's CLI releases the tools updater rolled back: the version before runs until a newer one is out.
@@ -412,6 +422,11 @@ export interface FailedJobs {
   companions: [string, JobView][]; // the viewer's own companions' own jobs (reviews, turns, sends): [companion, job]
 }
 
+// The job's detail on the Jobs page (web lib/jobs.ts jobKey).
+function jobLink(source: string, j: JobView): string {
+  return `/jobs?state=failed&job=${encodeURIComponent(`${source}|${j.queue}|${j.id}`)}`;
+}
+
 function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
   for (const [agent, list] of f.agents) {
     for (const j of list) {
@@ -426,6 +441,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
         [retry],
         {
           since: (j.finishedAt ?? j.createdAt) / 1000,
+          to: jobLink(`agent:${agent}`, j),
         },
       );
     }
@@ -435,7 +451,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
     retry.body = { queue: j.queue, id: j.id };
     yield item('page.manage', 'bad', 'alert', `${j.title} failed`, j.failedReason ?? 'It ran out of tries.', [retry], {
       since: (j.finishedAt ?? j.createdAt) / 1000,
-      to: '/manage',
+      to: jobLink('host', j),
     });
   }
   for (const [name, j] of f.asks) {

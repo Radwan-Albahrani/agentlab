@@ -61,6 +61,10 @@ export const HUB_QUEUE_UID = 999; // the Valkey image's own user: the hub runs a
 export const INGRESS_PORT = 8088;
 export const HUB_INGRESS_PORT = 8090;
 export const ROUTED = '127.0.0.1:8089';
+// The edge's health check: Traefik's /ping on an entrypoint of its own, loopback only; `traefik healthcheck` needs the
+// same flags to find it.
+export const PING = '127.0.0.1:8082';
+const PING_FLAGS = [`--entrypoints.ping.address=${PING}`, '--ping=true', '--ping.entrypoint=ping'];
 // X-Agentlab-Proof: the gate's signature over the other three, which the hub checks in every signed-in mode
 export const IDENTITY = ['X-Agentlab-User', 'X-Agentlab-Admin', 'X-Agentlab-Agent', 'X-Agentlab-Proof'];
 export const CLIENT_HEADERS = [...IDENTITY, 'X-Agentlab-Site', 'X-Agentlab-Target'];
@@ -125,6 +129,10 @@ export function queue(cfg: Cluster, name: string, uid: number): Doc {
 }
 
 // The queues agentctl renders, with the uid each runs as (the agent's runs inside its own container).
+// A service with workers on its stack's `queue`: it stops before the queue does, with time to put its running jobs
+// back in line (@agentlab/queue's stopWorkers).
+const QUEUED = { depends_on: ['queue'], stop_grace_period: '30s' } as const;
+
 export function queues(cfg: Cluster): [string, number][] {
   return [
     ['hub', HUB_QUEUE_UID],
@@ -171,6 +179,7 @@ export function edgeService(cfg: Cluster): Doc {
   const command = [
     `--entrypoints.ingress.address=:${ingress}`,
     `--entrypoints.routed.address=${ROUTED}`, // pass 2: only the edge itself can reach it
+    ...PING_FLAGS,
     '--providers.file.directory=/etc/traefik/dynamic',
     '--providers.file.watch=true',
     '--api.dashboard=false',
@@ -218,6 +227,13 @@ export function edgeService(cfg: Cluster): Doc {
     extra_hosts: ['host.docker.internal:host-gateway'],
     // Aliases make Docker's DNS answer the private names (cloudflared asks it, not its hosts file).
     networks: { [EDGE_NETWORK]: { aliases: ['edge', ...privateNames(cfg)], ipv4_address: EDGE_IP } },
+    healthcheck: {
+      test: ['CMD', 'traefik', 'healthcheck', ...PING_FLAGS],
+      interval: '30s',
+      timeout: '5s',
+      retries: 3,
+      start_period: '10s',
+    },
     mem_limit: '256m',
   };
   if (Object.keys(environment).length) out['environment'] = environment;
@@ -346,6 +362,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     extra_hosts: ['host.docker.internal:host-gateway'],
     networks: { [EDGE_NETWORK]: { aliases: ['hub'] }, [DOCKET_NETWORK]: { aliases: ['hub'] } },
     mem_limit: '512m',
+    ...QUEUED,
   };
   const services: Record<string, Doc> = {
     edge: edgeService(cfg),
@@ -415,6 +432,7 @@ export function docket(cfg: Cluster): Doc {
         ],
         networks: { [DOCKET_NETWORK]: { aliases: ['docket'] } },
         mem_limit: '512m',
+        ...QUEUED,
       },
       queue: queue(cfg, 'docket', DOCKET_UID),
     },
@@ -478,6 +496,7 @@ export function agent(cfg: Cluster, a: AgentCfg): Doc {
     shm_size: '1gb', // Chrome needs a large /dev/shm
     devices,
     cgroup_parent: 'agentlab.slice',
+    stop_grace_period: '40s', // supervisord's programs stop in turn; the Accounts app puts its jobs back in line
     mem_limit: a.memory,
     cpus: a.cpus,
     // A fixed address: the firewall's rules for this agent are written against it. The veth- name keeps T3 from
@@ -599,7 +618,7 @@ export function whatsappSecret(cfg: Cluster, comp: CompanionCfg): string {
 export function whatsapp(cfg: Cluster, comp: CompanionCfg): Doc {
   return {
     image: pins.image(cfg, 'gowa'),
-    restart: 'on-failure',
+    restart: 'unless-stopped',
     user: `${GOWA_UID}:${GOWA_UID}`,
     entrypoint: ['/app/whatsapp'],
     command: ['rest'],
@@ -643,7 +662,7 @@ export function companion(cfg: Cluster, comp: CompanionCfg): Doc {
   const services: Record<string, Doc> = {
     companion: {
       ...image(cfg, 'companion'),
-      restart: 'on-failure',
+      restart: 'unless-stopped',
       user: '1000:1000',
       environment: {
         COMPANION_NAME: comp.display_name,
@@ -670,6 +689,7 @@ export function companion(cfg: Cluster, comp: CompanionCfg): Doc {
         retries: 3,
         start_period: '120s',
       },
+      ...QUEUED,
     },
     queue: queue(cfg, `companion-${name}`, 1000),
   };

@@ -4,9 +4,10 @@ import { existsSync } from 'node:fs';
 import type { Queue, Worker } from 'bullmq';
 import type { Handlers } from '@agentlab/contracts';
 import { refuse } from '@agentlab/contracts/fastify';
+import { HALT_CHECK_MS } from '@agentlab/docket';
 import { add, handle, queueOf, workerOf } from '@agentlab/queue';
 import type { ConnectionOptions } from 'bullmq';
-import { releaseWorktrees } from './bridge.ts';
+import { releaseWorktrees, triage } from './bridge.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';
 import type { RunsDb } from './db/index.ts';
@@ -15,6 +16,7 @@ import { Grants } from './docket/grants.ts';
 import { DocketLink, type SERVED, type ToDocket } from './docket/link.ts';
 import * as mentions from './docket/mentions.ts';
 import * as pipeline from './docket/pipeline.ts';
+import { realWorkspace, type Workspace } from './docket/repos.ts';
 import { AGENT, DOCKET, docketReport, mentionRun, pipelineStep, release, resume } from './queue.ts';
 import * as resumer from './resumer.ts';
 import { SignIns } from './signin.ts';
@@ -31,10 +33,19 @@ export interface Agent {
   mentions: mentions.MentionDeps;
 }
 
-// What the Docket service knows of this agent's companions and its own chats' tools.
-export async function tellCompanions(ctx: Ctx, client: ToDocket): Promise<void> {
+export function workspaceOf(ctx: Ctx): Workspace {
+  return realWorkspace(ctx.env.workspace, ctx.sh);
+}
+
+// What the Docket service knows of this agent's companions, its own chats' tools and its workspace's repositories.
+export async function tellCompanions(
+  ctx: Ctx,
+  client: ToDocket,
+  workspace: Workspace = workspaceOf(ctx),
+): Promise<void> {
   await client.companions({
     own: companions.ownTools(ctx),
+    repos: await workspace.repos(),
     companions: companions
       .list(ctx)
       .map((c) => ({ handle: c.handle, displayName: c.name, tools: c.tools, bot: c.container })),
@@ -45,7 +56,8 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
   const agentQueue = queueOf(AGENT, connection);
   const docketQueue = queueOf(DOCKET, connection);
   const grants = new Grants(db);
-  const link = new DocketLink(ctx, (client) => tellCompanions(ctx, client));
+  const workspace = workspaceOf(ctx);
+  const link = new DocketLink(ctx, (client) => tellCompanions(ctx, client, workspace));
   const pausedUntil = () => resumer.pausedUntil(agentQueue, ctx.now());
   let reports = 0;
   const report: pipeline.PipelineDeps['report'] = async (runId, stage, r) => {
@@ -76,8 +88,13 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
     report,
     hasBot: () => companions.hasBot(ctx),
     pausedUntil,
-    projects: () => pipeline.workspaceProjects(ctx.env.workspace),
+    workspace,
+    ask: async (prompt) => {
+      const r = await triage(ctx, prompt);
+      return r.ok ? r.text : '';
+    },
     pollMs: 5000,
+    pickupS: pipeline.PICKUP_S,
     companionWaitS: 3 * 3600,
   };
   const ment: mentions.MentionDeps = {
@@ -96,7 +113,12 @@ export function agentOf(ctx: Ctx, db: RunsDb, connection: ConnectionOptions, cha
       if (!client) throw new Error('Docket is not linked to this agent right now');
       return (await client.mcp({ thread, ...(companion ? { companion } : {}), message })).message;
     },
+    stopping: async (m) => {
+      await add(docketQueue, mentionRun, m, { jobId: `mention-${safe(m.mentionId)}-stop` });
+    },
     pollMs: 5000,
+    checkMs: HALT_CHECK_MS,
+    retryMs: pipeline.HALT_RETRY_MS,
   };
   const agent: Agent = {
     ctx,
@@ -128,7 +150,7 @@ export function docketHandlers(a: Agent): Handlers<typeof SERVED> {
     runMention: async (input) => {
       if (!mentions.fromOwner(a.ctx, input.comment.by))
         throw refuse(403, "only this agent's owner starts its companions");
-      mentions.dispatched(a.mentions, { ...input, thread: '', started: 0, reminded: false, reply: '' });
+      mentions.dispatched(a.mentions, input);
       await add(a.docketQueue, mentionRun, input, { jobId: `mention-${safe(input.mentionId)}` });
       return { ok: true as const };
     },
@@ -148,37 +170,63 @@ export function docketHandlers(a: Agent): Handlers<typeof SERVED> {
   };
 }
 
+// When the job is cancelled, the T3 chat it drives (as it stands then) is interrupted.
+export function stopChatOn(cancelled: AbortSignal, ctx: Ctx, chats: Chats, thread: () => string | undefined): void {
+  cancelled.addEventListener('abort', () => {
+    const t = thread();
+    if (t)
+      void chats.stop(t).catch((error: unknown) => {
+        ctx.log.error(`a cancelled job's chat ${t} could not be stopped:`, error);
+      });
+  });
+}
+
 export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
   const { ctx } = a;
   const agentWorker = workerOf(
     AGENT,
     [
-      handle(resume, (data, job) => resumer.runResume(ctx, data, undefined, undefined, () => resumer.postpone(job))),
+      handle(resume, (data, job) => resumer.runResume(ctx, data, { later: () => resumer.postpone(job) })),
       handle(release, (data) => releaseWorktrees(ctx, data.thread)),
     ],
     connection,
     { concurrency: 4 },
   );
-  // long steps mostly wait on a chat; the Docket service paces how many runs and mentions it sends at once
+  // long steps mostly wait on a chat; the Docket service paces runs (WIP), mentions wait for one of MAX_CHATS
   const docketWorker = workerOf(
     DOCKET,
     [
-      handle(pipelineStep, async (data, job) => {
+      handle(pipelineStep, async (data, job, cancelled) => {
+        // cancelled by its owner: the step's chat stops and its run fails, saying who stopped it
+        stopChatOn(cancelled, ctx, a.pipeline.chats, () => (job.data as { thread?: string }).thread);
+        cancelled.addEventListener('abort', () => {
+          void pipeline.stepFailed(a.pipeline, data, `Cancelled by ${String(cancelled.reason)}`).catch(() => undefined);
+        });
         try {
           await pipeline.runStep(a.pipeline, rolesOf(ctx), data, pipeline.checkpointOf(job, data));
         } catch (error) {
-          if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
+          if (!cancelled.aborted && job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
             await pipeline.stepFailed(a.pipeline, data, error instanceof Error ? error.message : String(error));
           }
           throw error;
         }
       }),
-      handle(mentionRun, (data, job) => {
-        let kept = data;
-        return mentions.runMention(a.mentions, data, async (change) => {
-          kept = { ...kept, ...change };
-          await job.updateData(kept);
+      handle(mentionRun, (data, job, cancelled) => {
+        stopChatOn(cancelled, ctx, a.mentions.chats, () => (job.data as { thread?: string }).thread);
+        // cancelled by its owner: its machine stops the chat in a job of its own, which sees T3 settle it
+        cancelled.addEventListener('abort', () => {
+          void mentions.cancel(a.mentions, job.data as typeof data, String(cancelled.reason)).catch(() => undefined);
         });
+        let kept = data;
+        return mentions.runMention(
+          a.mentions,
+          data,
+          async (change) => {
+            kept = { ...kept, ...change };
+            await job.updateData(kept);
+          },
+          cancelled,
+        );
       }),
       handle(docketReport, async (data) => {
         const client = a.link.client;
@@ -212,6 +260,27 @@ export function rolesOf(ctx: Ctx): pipeline.Roles {
       const c = handle ? companions.find(ctx, handle) : undefined;
       return c ? { name: c.name, role: c.role, prompt: c.prompt } : undefined;
     },
+  };
+}
+
+// Each minute: a repository cloned into the workspace or removed from it reaches the Docket service.
+export function reposLoop(a: Agent): () => void {
+  let told = '';
+  const tick = async () => {
+    const client = a.link.client;
+    if (!client) return;
+    try {
+      const now = JSON.stringify(await a.pipeline.workspace.repos());
+      if (now === told) return;
+      await tellCompanions(a.ctx, client, a.pipeline.workspace);
+      told = now;
+    } catch (error) {
+      a.ctx.log.warn('telling Docket our repositories failed:', error);
+    }
+  };
+  const timer = setInterval(() => void tick(), 60_000);
+  return () => {
+    clearInterval(timer);
   };
 }
 

@@ -158,10 +158,19 @@ const styles = stylex.create({
 });
 
 /** "12g" -> ["12", "GB"] */
+const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
+
+// a Docker size ("27285m", "8g") in the largest unit it fills: 27285m reads 26.6 GB
 export function size(v: string): [string, string] {
   const m = /^([\d.]+)\s*([kmgt]?)/i.exec(v);
   if (!m) return [v, ''];
-  return [m[1] ?? v, m[2] ? `${m[2].toUpperCase()}B` : 'B'];
+  let n = Number(m[1]);
+  let unit = UNITS.indexOf(m[2] ? `${m[2].toUpperCase()}B` : 'B');
+  while (n >= 1024 && unit < UNITS.length - 1) {
+    n /= 1024;
+    unit++;
+  }
+  return [String(Number.isInteger(n) ? n : Number(n.toFixed(1))), UNITS[unit] ?? 'B'];
 }
 
 function Stat({ label, value, unit, custom }: { label: string; value: string; unit?: string; custom?: boolean }) {

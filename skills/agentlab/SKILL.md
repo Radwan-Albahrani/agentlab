@@ -67,12 +67,39 @@ Ask the person first; these choices shape everything and aren't yours to guess:
   `cluster.example.toml`). Show the admin `agentctl host-agent setup --dry-run --json`'s changes, then run
   `agentctl apply`. The admin then signs it in and pairs a device on the hub (Agents → host), like any agent.
 
+**On a Windows PC (WSL)** the cluster must come back on its own after a reboot and when WSL freezes, so agentlab
+installs two Windows tasks (`\agentlab\agentlab-boot`: start WSL at boot and keep it up; `\agentlab\agentlab-watchdog`:
+`wsl --shutdown` after about 6 minutes without an answer, so the boot task restarts it). Before setup, ask the person:
+
+- whether WSL needs disks attached first (`[wsl] vhds`, e.g. `'E:\WSL\media.vhd'`) and folders mounted once it is up
+  (`[wsl] mounts`, the fstab mount points on those disks);
+- whether they already have their own Windows tasks or scripts that start or watch WSL (check with
+  `powershell.exe -NoProfile -Command "Get-ScheduledTask | ? TaskName -match 'wsl|boot|watchdog' | fl TaskPath,TaskName,Actions"`):
+  list those in `[wsl] retire_tasks` (and leftover scripts in `retire_files`), which agentlab replaces once its own
+  boot task holds WSL up, keeping their scripts as `.retired`. Their maintenance scripts that stop the old boot task
+  must then disable and stop `\agentlab\agentlab-boot` instead (and enable and start it after).
+
+Registering the tasks to run at boot needs Windows admin: the first `apply` must run from a WSL terminal opened as
+administrator (ask them to open one if `wsl setup --dry-run` warns about admin). Show them `agentctl wsl setup
+--dry-run --json` first; `doctor` then checks the tasks, their last results and the watchdog's last firing
+([operate.md](references/operate.md#after-a-crash-or-reboot)).
+
 Setup writes `/etc/agentlab/cluster.toml`, then installs everything, sets up Cloudflare when chosen, and starts the
 agents. When it stops with exit 2 it's waiting on a person: a Cloudflare API token to save (`agentctl secret set
 cloudflare-api`), a Tailscale login link to open, a Coolify token to create. Pass the ask on word for word, wait for
 them, and run `agentctl setup --json` again; it picks up where it stopped and keeps the config it already wrote.
 Setup fetches the latest agentlab itself each time, so there's nothing to pull first. If an exit-2 message only asks
 for an `agentctl` command, that's an agentlab bug: run it yourself, carry on, and open an issue.
+
+Setup and every `apply` also install the reliability safeguards ("Reliability" in `docs/architecture.md`): earlyoom,
+the autoheal timer, the host services' memory reservation, zram swap for the host, capped jobs and checks,
+self-restarting units, the watchdog (systemd's on Linux and VMs; on a WSL host the Windows boot task and freeze
+watchdog, plus the cache trim that hands file cache back to Windows), nightly backups and safe updates. They replace
+hand-made `homelab-autoheal`, `homelab-zram` and `homelab-cache-trim` units. `agentctl doctor --json` must show
+`earlyoom`, `autoheal`, `services-reserve`, `zram`, `backups`, and `watchdog` (not on WSL) or `cache-trim` (on WSL)
+ok before you call the cluster done; a failing one says what it saw and its fix (usually `agentctl apply`). Ask the admin
+to link their iPhone on the hub's Notifications page: memory pressure, auto-restarts, services down and the watchdog
+firing reach admins there. Heavy checks (full test suites) belong on CI, never on the server people use.
 
 When it's done, check it the way people will use it: the admin opens the address, sees the agents on the menu, the
 dashboard loads, and a new person lands on onboarding. Then tell everyone their address, and that the admin can see

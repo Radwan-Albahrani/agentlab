@@ -111,6 +111,15 @@ export class Agents {
     }
   }
 
+  // The agent's jobs API (the Jobs page's list and controls); the caller scopes it to the agent's owner first.
+  jobsApi(agent: string): Client<typeof jobs> {
+    return client(jobs, {
+      base: this.urlOf(agent),
+      timeoutMs: 15_000,
+      ...(this.fetcher ? { fetch: this.fetcher } : {}),
+    });
+  }
+
   // Retries or dismisses one of the agent's failed jobs.
   async job(agent: string, act: 'retry' | 'dismiss', queue: string, id: string): Promise<void> {
     try {

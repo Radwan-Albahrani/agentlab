@@ -29,6 +29,7 @@ import {
   storage,
 } from './screens/system.ts';
 import type { View } from './screens/common.ts';
+import { jobAct, jobBulk, jobDetail, jobsPage, queueAct, scheduleAct } from './screens/jobs.ts';
 
 const AGENT = '([\\w-]+)';
 const OWN = (extra: string[] = []): string[] => ['profile.{0}', 'own.{0}', ...extra];
@@ -140,6 +141,11 @@ export const GET: readonly Route[] = [
   route('GET', '/api/companions/([\\w-]+)/jobs', COMPANION_OWN(), async (v, m) => ({
     jobs: await v.hub.companionApi.jobs(m[0] ?? ''),
   })),
+  // every background job the viewer may see (theirs to control, others' status for an admin); jobs.ts scopes each
+  route('GET', '/api/jobs', 'page.jobs', (v) => jobsPage(v)),
+  route('GET', '/api/jobs/one', 'page.jobs', (v, _m, q) =>
+    jobDetail(v, str(q['source']), str(q['queue']), str(q['id'])),
+  ),
   route('GET', '/api/manage', 'page.manage', (v) => manage(v)),
   route('GET', '/api/manage/jobs/([A-Za-z0-9-]+)/log', 'page.manage', async (v, m) =>
     v.hub.host.call(() => v.hub.host.api.jobLog({ id: m[0] ?? '' })),
@@ -183,6 +189,10 @@ async function agentPost(make: () => Promise<unknown>, said: string): Promise<st
 }
 
 export const POST: readonly Route[] = [
+  route('POST', '/api/jobs/act', 'page.jobs', (v, _m, b) => jobAct(v, b)),
+  route('POST', '/api/jobs/bulk', 'page.jobs', (v, _m, b) => jobBulk(v, b)),
+  route('POST', '/api/jobs/queue', 'page.jobs', (v, _m, b) => queueAct(v, b)),
+  route('POST', '/api/jobs/schedule', 'page.jobs', (v, _m, b) => scheduleAct(v, b)),
   route('POST', `/api/agents/${AGENT}/accounts/act`, OWN(), async (v, m, b) => {
     const out = await v.hub.agents.post(m[0] ?? '', 'act', { ...b, action: str(b['action']), p: str(b['p']) });
     return out.message || 'Done.';
@@ -219,16 +229,25 @@ export const POST: readonly Route[] = [
     agentPost(() => v.hub.agents.post(m[0] ?? '', 'nudgeNow', { run: str(b['run']) }), 'Said continue.'),
   ),
   route('POST', `/api/agents/${AGENT}/nudges/all`, OWN(), async (v, m) => {
-    const { continued, refused } = await v.hub.agents.post(m[0] ?? '', 'nudgeAll', {});
-    if (!continued && !refused.length) throw new Refusal('Nothing is waiting to be nudged.');
-    const said = `Said continue to ${continued} chat${continued === 1 ? '' : 's'}.`;
-    if (!refused.length) return said;
+    const { continued, refused, settled } = await v.hub.agents.post(m[0] ?? '', 'nudgeAll', {});
+    if (!continued && !refused.length && !settled.length) throw new Refusal('Nothing is waiting to be nudged.');
+    const chats = (n: number) => `${n} chat${n === 1 ? '' : 's'}`;
+    const left = settled.length ? ` Left ${chats(settled.length)} alone: settled.` : '';
+    if (!continued && !refused.length) return left.trim();
+    const said = `Said continue to ${chats(continued)}.`;
+    if (!refused.length) return `${said}${left}`;
     const [first] = refused;
     const more = refused.length > 1 ? `, and ${refused.length - 1} more` : '';
     const why = first ? `"${first.title || 'Untitled chat'}": ${first.why}${more}` : '';
-    if (!continued) throw new Refusal(`None continued (${why}).`);
-    return `${said} ${refused.length} didn't (${why}).`;
+    if (!continued) throw new Refusal(`None continued (${why}).${left}`);
+    return `${said} ${refused.length} didn't (${why}).${left}`;
   }),
+  route('POST', `/api/agents/${AGENT}/nudges/cancel`, OWN(), (v, m, b) =>
+    agentPost(() => v.hub.agents.post(m[0] ?? '', 'nudgeCancel', { run: str(b['run']) }), "It won't be continued."),
+  ),
+  route('POST', `/api/agents/${AGENT}/nudges/restore`, OWN(), (v, m, b) =>
+    agentPost(() => v.hub.agents.post(m[0] ?? '', 'nudgeRestore', { run: str(b['run']) }), 'Scheduled again.'),
+  ),
   route('POST', `/api/agents/${AGENT}/devices/revoke`, OWN(['agent.pairing']), (v, m, b) =>
     agentPost(() => v.hub.agents.post(m[0] ?? '', 'revokeDevice', { id: str(b['id']) }), 'Signed out.'),
   ),
@@ -327,7 +346,7 @@ export const POST: readonly Route[] = [
   route('POST', '/api/secrets/(save|create|delete|restore)', 'page.secrets', (v, m, b) =>
     actions.secret(v.hub, m[0] ?? '', { ...b, name: ownSecret(v, str(b['name'])) }),
   ),
-  route('POST', '/api/notify/(test|mute|encrypt|minutes|enckey|key|unlink)', 'page.notifications', (v, m, b) =>
+  route('POST', '/api/notify/(test|mute|encrypt|minutes|enckey|key|unlink|alert)', 'page.notifications', (v, m, b) =>
     actions.notification(v.hub, v.ctx, m[0] ?? '', b),
   ),
   route('POST', '/api/display/mode', 'display', (v, _m, b) => actions.displayMode(v.hub, v.ctx, b)),

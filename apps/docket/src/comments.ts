@@ -2,7 +2,7 @@
 // on a team board an invitation for its owners to accept; the writer's own companions run on the writer's agent),
 // edits and deletes of one's own, and reactions.
 import { REACTIONS, handlesIn, type Actor, type Stage } from '@agentlab/docket';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
 import {
   actorOf,
   agentsOf,
@@ -71,6 +71,10 @@ export async function comment(
 ): Promise<{ comment: CommentRow; asked: string[] }> {
   const { issue, board } = issueFor(ctx, who, ref, 'read');
   const author: Actor = actorOf(who);
+  // a retried send: the comment it already made, nothing told twice
+  const sent = id ? commentById(ctx, id) : undefined;
+  if (sent && sent.issue === issue.id && authorKey(sent.author) === authorKey(author))
+    return { comment: sent, asked: [] };
   const handles = handlesIn(body);
   const asked: Asked[] = [];
   const people: string[] = [];
@@ -210,12 +214,44 @@ export async function deleteComment(ctx: Ctx, who: Who, id: string): Promise<Iss
   return issue;
 }
 
+// Resolves or opens again the thread `id` is in; it folds to one line on the issue, as in Linear, and a thread Linear
+// has follows there.
+export async function resolveThread(
+  ctx: Ctx,
+  who: Who,
+  id: string,
+  resolved: boolean,
+): Promise<{ row: CommentRow; issue: IssueRow }> {
+  const { row, issue, board } = commentFor(ctx, who, id);
+  const root = row.parent ? commentById(ctx, row.parent) : row;
+  if (!root) throw new DocketError('No such thread.', 404);
+  if (resolved !== root.resolved > 0) {
+    ctx.db
+      .update(comments)
+      .set(resolved ? { resolved: ctx.now(), resolvedBy: whoKey(who) } : { resolved: 0, resolvedBy: '' })
+      .where(eq(comments.id, root.id))
+      .run();
+    if (root.linearId && board.linear.on && board.linear.comments && issue.linearId) {
+      await ctx.jobs.linearPush(board.id, issue.id);
+    }
+  }
+  return { row: root, issue };
+}
+
 // Toggles `who`'s reaction (on: sets it as given).
 export function react(ctx: Ctx, who: Who, id: string, emoji: string, on?: boolean): CommentRow {
-  if (who.kind === 'agent' && !(REACTIONS as readonly string[]).includes(emoji)) {
-    throw new DocketError(`An emoji is one of ${REACTIONS.join(' ')}.`);
-  }
+  const known = (REACTIONS as readonly string[]).includes(emoji);
+  const notOne = new DocketError(`An emoji is one of ${REACTIONS.join(' ')}.`);
+  if (!known && who.kind === 'agent') throw notOne;
   const { row } = commentFor(ctx, who, id);
+  // a person may also join a reaction Linear brought in
+  const onIt = () =>
+    ctx.db
+      .select()
+      .from(reactions)
+      .where(and(eq(reactions.comment, id), eq(reactions.emoji, emoji)))
+      .get() !== undefined;
+  if (!known && !onIt()) throw notOne;
   const key = whoKey(who);
   const where = and(eq(reactions.comment, id), eq(reactions.emoji, emoji), eq(reactions.who, key));
   const has = ctx.db.select().from(reactions).where(where).get() !== undefined;
@@ -238,7 +274,8 @@ export function reactionsOf(
   const out = new Map<string, { people: string[]; mine: boolean }>();
   for (const r of ctx.db.select().from(reactions).where(eq(reactions.comment, comment)).all()) {
     const was = out.get(r.emoji) ?? { people: [], mine: false };
-    out.set(r.emoji, { people: [...was.people, nameOf(ctx, r.who)], mine: was.mine || r.who === viewer });
+    const name = r.who.startsWith('linear:') ? r.name : nameOf(ctx, r.who); // someone only Linear knows
+    out.set(r.emoji, { people: [...was.people, name], mine: was.mine || r.who === viewer });
   }
   return [...out].map(([emoji, r]) => ({ emoji, ...r }));
 }
@@ -266,13 +303,22 @@ export function commentsOf(ctx: Ctx, issue: string, viewer = '') {
       reactions: reactionsOf(ctx, c.id, viewer),
       mentions: c.mentions,
       linear: c.linearId !== '',
+      resolved: c.resolved,
+      resolvedBy: c.resolvedBy ? nameOf(ctx, c.resolvedBy) : '',
     }));
 }
 
 export function commentCount(ctx: Ctx, issue: string): number {
-  return ctx.db
-    .select({ id: comments.id })
+  return commentCounts(ctx, [issue]).get(issue) ?? 0;
+}
+
+// commentCount for many issues at once, by issue id (only those with a comment).
+export function commentCounts(ctx: Ctx, issueIds: string[]): Map<string, number> {
+  const rows = ctx.db
+    .select({ issue: comments.issue, n: count() })
     .from(comments)
-    .where(and(eq(comments.issue, issue), eq(comments.deleted, false)))
-    .all().length;
+    .where(and(inArray(comments.issue, issueIds), eq(comments.deleted, false)))
+    .groupBy(comments.issue)
+    .all();
+  return new Map(rows.map((r) => [r.issue, r.n]));
 }

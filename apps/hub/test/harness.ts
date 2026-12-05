@@ -13,7 +13,7 @@ import { loadDisplay } from '../src/display.ts';
 import { readEnv, type Env } from '../src/env.ts';
 import { makeHub, type Hub } from '../src/hub.ts';
 import type { Ping } from '../src/notify/bark.ts';
-import type { Background, WebPushData } from '../src/queue.ts';
+import type { Background, WebPushData, Whose } from '../src/queue.ts';
 import type { View } from '../src/screens/common.ts';
 import { buildInternal, buildServer } from '../src/server.ts';
 import type { HubAsk } from '../src/upstream/asks.ts';
@@ -68,6 +68,12 @@ export class MemoryBackground implements Background {
     const found = list.some((j) => j.id === id);
     if (found && act === 'dismiss') this.failed[companion] = list.filter((j) => j.id !== id);
     return Promise.resolve(found);
+  }
+
+  readonly jobsApi = null; // the hub's own queues need Valkey: the Jobs page tests use the stacks' fakes
+
+  whose(): Promise<Whose> {
+    return Promise.resolve({});
   }
 }
 

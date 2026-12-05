@@ -2,17 +2,57 @@
 # Check every part of the repo in pinned containers, so only Docker is needed and every machine (and CI) checks with
 # the same tools. Usage: scripts/check.sh [part ...]   parts: types tests shell hub browser
 #   types    the TypeScript workspace (apps/, packages/, scripts/): types, lint, format, boundaries
-#   tests    its tests (TESTS=<folders>: only those), the queue tests on a real Valkey of their own
+#   tests    its tests (TESTS=<folders or files>: only those), each folder in a `bun test` of its own, the queue tests
+#            on a real Valkey of their own
 #   shell    shellcheck over every shell script
 #   hub      the hub's web app: types, lint, format, unit tests, production build (hub/test.sh check)
-#   browser  the hub's image over the example data, clicked through in Playwright (hub/test.sh browser)
-# FIX=1 formats the workspace and lets the web app's linter fix first.
+#   browser  the hub's image over the example data, clicked through in Playwright (hub/test.sh browser; SPEC=<file>:
+#            only that spec)
+# FIX=1 formats the workspace and lets the web app's linter fix first. CHECK_MEMORY=6g caps the checks' containers.
 # Parts run side by side; each prints its output when done, in order.
+# Outside CI (`CI` unset: the homelab, a laptop) the full suites never run: a `bun test` over the workspace once grew to
+# 28 GB and took the homelab down. They run on GitHub Actions; here `tests` takes one app, package or test file
+# (TESTS=apps/host, TESTS=apps/host/test/deps.test.ts) and `browser` one spec (SPEC=docket.spec.ts), each capped
+# (CHECK_MEMORY, default 3g, and LIMIT_S, default 900 s); with no parts it runs types, shell and hub, capped.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SHELLCHECK=koalaman/shellcheck-alpine:v0.10.0
 BUN_IMAGE=oven/bun:$(cat "$REPO/.bun-version")  # the floor every target runs; the dependency job moves it
 VALKEY_IMAGE=$(sed -n 's/^ *"valkey": *"\([^"]*\)",\{0,1\}$/\1/p' "$REPO/versions.json")
+if [ -z "${CI:-}" ]; then  # not on CI: every check is capped and stopped when it runs long
+  export CHECK_MEMORY=${CHECK_MEMORY:-3g}
+  LIMIT_S=${LIMIT_S:-900}
+fi
+POOL=()  # on an agentlab host the checks' containers share the agents' memory pool (builds run in BuildKit, outside it),
+# each capped with no swap: a check never takes the serving host
+[ -d /sys/fs/cgroup/agentlab.slice ] &&
+  POOL=(--cgroup-parent=agentlab.slice --memory "${CHECK_MEMORY:-6g}" --memory-swap "${CHECK_MEMORY:-6g}")
+
+# Where the full suites run instead, and how to follow them.
+on_ci() {
+  local repo
+  repo=$(git -C "$REPO" remote get-url origin 2>/dev/null | sed -E 's#^(git@|https://)github\.com[:/]##; s#\.git$##')
+  echo "refused: $1 never runs outside CI (a full run once took the homelab down); it runs on GitHub Actions:"
+  echo "  gh run watch \$(gh run list -L1 --json databaseId -q '.[0].databaseId')   or   https://github.com/${repo}/actions"
+  echo "  here, one at a time and capped: $2"
+  return 1
+}
+
+# The folders `tests` runs, each in a `bun test` of its own: TESTS's folders and files, with apps and packages each
+# split into their apps and packages that have tests.
+test_targets() {
+  local t d
+  for t in ${TESTS:-packages apps scripts}; do
+    case "${t%/}" in
+      apps | packages)
+        for d in "$REPO/${t%/}"/*/; do
+          d=${d#"$REPO/"}
+          find "$REPO/$d" -name node_modules -prune -o -name '*.test.ts' -print | grep -q . && echo "${d%/}"
+        done ;;
+      *) echo "${t%/}" ;;
+    esac
+  done
+}
 
 shell_scripts() {  # every shell script: a sh or bash shebang, or a `# shellcheck shell=` line (files that are sourced)
   local f
@@ -25,11 +65,19 @@ shell_scripts() {  # every shell script: a sh or bash shebang, or a `# shellchec
 part_shell() {
   local files
   mapfile -t files < <(shell_scripts)
-  docker run --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -w /repo "$SHELLCHECK" sh -c \
+  docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -w /repo "$SHELLCHECK" sh -c \
     'shellcheck -x -P SCRIPTDIR "$@" && echo "shellcheck ok ($# scripts)"' _ "${files[@]}"
 }
 part_hub() { "$REPO/hub/test.sh" check; }
-part_browser() { "$REPO/hub/test.sh" browser; }
+part_browser() {
+  if [ -n "${CI:-}" ]; then
+    "$REPO/hub/test.sh" browser
+  elif [ -n "${SPEC:-}" ] && [ -f "$REPO/hub/web/e2e/${SPEC}" ]; then
+    HUBS=1 "$REPO/hub/test.sh" browser "$SPEC"
+  else
+    on_ci "the browser suite" "SPEC=<one spec in hub/web/e2e> scripts/check.sh browser"
+  fi
+}
 
 ts_image() {  # the Bun image with what the tests run beside Bun: git (template and worktree tests), gcc (the
   # emulator's non-dumpable preload), python3 (agentctl's launcher as the last Python update runs it), gpg and unzip
@@ -48,7 +96,10 @@ in_ts() {  # in_ts [docker args...] -- <commands>: run in a copy of the repo wit
   image=$(ts_image) || return 1
   while [ "$1" != -- ]; do args+=("$1"); shift; done
   shift
-  docker run --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -v agentlab-check-ts-cache:/cache \
+  if [ -n "${CHECK_MEMORY:-}" ]; then  # a cap, no swap and a small CPU share (always outside CI)
+    args+=(--memory "$CHECK_MEMORY" --memory-swap "$CHECK_MEMORY" --cpu-shares 205)
+  fi
+  docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo:ro" -v agentlab-check-ts-cache:/cache \
     -e BUN_INSTALL_CACHE_DIR=/cache "${args[@]}" "$image" bash -c "
       set -eo pipefail
       mkdir /work
@@ -58,7 +109,8 @@ in_ts() {  # in_ts [docker args...] -- <commands>: run in a copy of the repo wit
 }
 part_types() {
   if [ -n "${FIX:-}" ]; then  # Bun's own formatter needs no installed packages
-    docker run --label agentlab.check=1 --rm -v "$REPO:/repo" -w /repo "$BUN_IMAGE" bun run format >/dev/null || return 1
+    docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "$REPO:/repo" -w /repo "$BUN_IMAGE" bun run format \
+      >/dev/null || return 1
   fi
   in_ts -- '
     bun run typecheck
@@ -69,15 +121,29 @@ part_types() {
     bun run boundaries'
 }
 part_tests() {
-  local run="agentlab-check-tests-$$-$RANDOM" rc
+  local run="agentlab-check-tests-$$-$RANDOM" rc targets
+  if [ -z "${CI:-}" ] && { ! [[ "${TESTS:-}" =~ ^((apps|packages)/[^/[:space:]]+/?|scripts/?|[^[:space:]]+\.test\.ts)$ ]] ||
+    [ ! -e "$REPO/$TESTS" ]; }; then
+    on_ci "the full test suite" "TESTS=<one app, package or test file> scripts/check.sh tests"
+    return
+  fi
+  targets=$(test_targets | tr '\n' ' ')
   docker volume create --label agentlab.check=1 "$run" >/dev/null
-  docker run -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
+  docker run "${POOL[@]}" -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
     valkey-server --port 0 --unixsocket /data/valkey.sock --unixsocketperm 777 --save '' --appendonly no >/dev/null
   # shellcheck disable=SC2016  # expanded in the container; a test that builds a whole hub takes seconds under load
-  # (a setDefaultTimeout in a shared helper only reaches the first file that imports it)
-  in_ts -v "$run:/queue" -e AGENTLAB_TEST_QUEUE=/queue/valkey.sock -e TESTS="${TESTS:-packages apps scripts}" -- '
+  # (a setDefaultTimeout in a shared helper only reaches the first file that imports it). Each folder in a process of
+  # its own, so one app's leak never stacks on another's; timeout 0 is none (CI has its job's own)
+  # the test guard (scripts/test-guard.ts) kills a bun test past AGENTLAB_TEST_RSS_MB, well before the container's cap
+  in_ts -v "$run:/queue" -e AGENTLAB_TEST_QUEUE=/queue/valkey.sock -e TARGETS="$targets" -e LIMIT_S="${LIMIT_S:-0}" \
+    -e AGENTLAB_TEST_RSS_MB="${AGENTLAB_TEST_RSS_MB:-1536}" -- '
     for _ in $(seq 50); do [ -S /queue/valkey.sock ] && break; sleep 0.1; done
-    bun test --timeout 30000 $TESTS 2>&1'
+    rc=0
+    for t in $TARGETS; do
+      echo "== bun test $t"
+      timeout "$LIMIT_S" bun test --timeout 30000 "$t" 2>&1 || rc=1
+    done
+    exit $rc'
   rc=$?
   docker rm -f "$run" >/dev/null 2>&1
   docker volume rm "$run" >/dev/null 2>&1
@@ -85,7 +151,10 @@ part_tests() {
 }
 
 parts=("$@")
-[ ${#parts[@]} -eq 0 ] && parts=(types tests shell hub browser)
+if [ ${#parts[@]} -eq 0 ]; then
+  parts=(types tests shell hub browser)
+  [ -z "${CI:-}" ] && parts=(types shell hub) && echo "the tests and the browser suite run on CI (gh run watch)"
+fi
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 failed=()

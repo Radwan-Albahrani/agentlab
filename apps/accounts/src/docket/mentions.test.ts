@@ -3,7 +3,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as companions from '../companions.ts';
-import { openRuns } from '../db/index.ts';
+import { eq } from 'drizzle-orm';
+import { mentions as rows, openRuns } from '../db/index.ts';
+import { HALT_TRIES } from '@agentlab/docket';
+import { freshMention, mentionState } from './mention-machine.ts';
 import { testCtx, until, type TestCtx } from '../testing.ts';
 import type { Chats } from './chats.ts';
 import { Grants } from './grants.ts';
@@ -24,6 +27,9 @@ class World implements Chats {
   reports: { id: string; state: string; extra: { thread?: string; reason?: string } }[] = [];
   mcp: { thread: string; companion: string | undefined; message: Message }[] = [];
   refuseReply = '';
+  stopRefused = ''; // T3 refuses a stop, saying this
+  stopIgnored = false; // T3 takes a stop, but the chat's run goes on
+  stopJobs: string[] = []; // the jobs that drive a cancelled run's stop
   paused: number | undefined;
   readonly ctx: TestCtx;
   readonly grants: Grants;
@@ -51,7 +57,13 @@ class World implements Chats {
         }
         return Promise.resolve(message['id'] === undefined ? null : { jsonrpc: '2.0', id: message['id'], result: {} });
       },
+      stopping: (m) => {
+        this.stopJobs.push(m.mentionId);
+        return Promise.resolve();
+      },
       pollMs: 2,
+      checkMs: [1, 1, 1, 1],
+      retryMs: 1,
     };
   }
 
@@ -72,9 +84,17 @@ class World implements Chats {
     return Promise.resolve(this.live.has(thread));
   }
 
+  // T3's database: a live chat's run is going; a stopped one's was interrupted, an ended one's completed
+  runs(thread: string) {
+    const live = this.live.has(thread);
+    const last = live ? 'running' : this.stopped.includes(thread) ? 'interrupted' : 'completed';
+    return Promise.resolve({ going: live ? [{ thread, status: 'running' }] : [], last });
+  }
+
   stop(thread: string) {
+    if (this.stopRefused) return Promise.reject(new Error(this.stopRefused));
     this.stopped.push(thread);
-    this.live.delete(thread);
+    if (!this.stopIgnored) this.live.delete(thread);
     return Promise.resolve();
   }
 
@@ -119,9 +139,6 @@ function mention(id: string, over: Partial<mentions.Mention> = {}): mentions.Men
       byName: 'Sara',
     },
     thread: '',
-    started: 0,
-    reminded: false,
-    reply: '',
     ...over,
   };
 }
@@ -187,6 +204,35 @@ describe('mention runs', () => {
       },
     });
     expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'answered', extra: { thread: 't1' } });
+  });
+
+  test('two companions’ chats work at once; a third mention waits for a slot', async () => {
+    const w = new World();
+    maya(w.ctx);
+    const first = w.run(mention('m1', { root: 'r1' }));
+    const second = w.run(mention('m2', { root: 'r2' }));
+    const third = w.run(mention('m3', { root: 'r3' }));
+    await until(
+      () => w.started.length,
+      (n) => n === mentions.MAX_CHATS,
+    );
+    await Bun.sleep(20);
+    expect(w.started.length).toBe(2);
+    w.end('t1', 'm1', 'One.');
+    await first;
+    await until(
+      () => w.started.length,
+      (n) => n === 3,
+    );
+    w.end('t2', 'm2', 'Two.');
+    w.end('t3', 'm3', 'Three.');
+    await Promise.all([second, third]);
+    expect(
+      w.reports
+        .filter((r) => r.state === 'answered')
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(['m1', 'm2', 'm3']);
   });
 
   test('a companion without a chat app (made on the hub) is asked the same way', async () => {
@@ -295,14 +341,117 @@ describe('mention runs', () => {
     w.end('t2', 'm3', 'hi');
     await refused;
     expect(w.reports.at(-1)?.extra.reason).toBe('Docket did not take the reply: the issue is archived');
+    w.stopRefused = 'T3 is down';
+    const stuck = w.run(mention('m4'));
+    await until(
+      () => w.started.length,
+      (n) => n === 3,
+    );
+    now += 3601;
+    await stuck;
+    expect(w.reports.at(-1)?.extra.reason).toBe(
+      'it took over an hour, and its T3 chat is still running (T3 is down): stop it in T3',
+    );
   });
 
-  test('a run picked up again after a crash posts the reply it already had, without a new chat', async () => {
+  test('an overdue chat T3 takes the stop for but keeps running is never failed as stopped: it is stuck', async () => {
     const w = new World();
     maya(w.ctx);
-    await w.run(mention('m1', { thread: 't7', started: 1, reply: 'kept' }));
+    let now = 1000;
+    w.ctx.now = () => now;
+    w.stopIgnored = true;
+    const run = w.run(mention('m1'));
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    now += 3601;
+    await run;
+    expect(w.stopped).toEqual(Array.from({ length: HALT_TRIES }, () => 't1'));
+    expect(mentionState(mentions.mentionOf(w.deps, 'm1') ?? freshMention())).toBe('stuck');
+    expect(w.reports.at(-1)?.extra.reason).toBe(
+      'it took over an hour, and its T3 chat is still running (T3 still shows running: the chat (status running)): ' +
+        'stop it in T3',
+    );
+  });
+
+  test('a cancelled run stops its chat in a job of its own and fails once T3 shows it settled', async () => {
+    const w = new World();
+    maya(w.ctx);
+    const m = mention('m1');
+    const cancelled = new AbortController();
+    mentions.dispatched(w.deps, m);
+    const job = mentions.runMention(w.deps, m, () => Promise.resolve(), cancelled.signal);
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    cancelled.abort('owner');
+    await mentions.cancel(w.deps, { ...m, thread: 't1' }, 'owner');
+    await job; // the cancelled job sees its run taken over and ends, sending nothing
+    expect([w.stopJobs, w.sent, mentionState(mentions.mentionOf(w.deps, 'm1') ?? freshMention())]).toEqual([
+      ['m1'],
+      [],
+      'stopping',
+    ]);
+    await w.run({ ...m, thread: 't1' }); // the stop job
+    expect(w.stopped).toEqual(['t1']);
+    expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'failed', extra: { reason: 'cancelled by owner' } });
+    const fresh = mention('m2');
+    mentions.dispatched(w.deps, fresh);
+    await mentions.cancel(w.deps, fresh, 'owner'); // no chat yet: failed at once
+    expect([w.stopJobs, w.reports.at(-1)?.extra.reason]).toEqual([['m1'], 'cancelled by owner']);
+  });
+
+  test('a row saved overdue, before stopping and confirming, comes back stopping and sends its stop', async () => {
+    const w = new World();
+    maya(w.ctx);
+    const m = mention('m1');
+    mentions.dispatched(w.deps, m);
+    const context = { thread: 't5', started: 1, reply: '', why: '' };
+    w.deps.db
+      .update(rows)
+      .set({ state: 'overdue' as 'stopping', context })
+      .where(eq(rows.mentionId, 'm1'))
+      .run();
+    w.live.add('t5');
+    await w.run(m);
+    expect(w.stopped).toEqual(['t5']);
+    expect(w.reports.at(-1)?.extra.reason).toBe('it took over an hour');
+  });
+
+  test('a run picked up again after a crash posts the reply its machine kept, without a new chat', async () => {
+    const w = new World();
+    maya(w.ctx);
+    const m = mention('m1');
+    mentions.dispatched(w.deps, m);
+    const context = { thread: 't7', started: 1, reply: 'kept', why: '' };
+    w.deps.db.update(rows).set({ state: 'replied', context }).where(eq(rows.mentionId, 'm1')).run();
+    await w.run(m);
     expect(w.started).toHaveLength(0);
-    expect(w.mcp.find((m) => m.message['method'] === 'tools/call')?.thread).toBe('t7');
-    expect(w.reports.at(-1)?.state).toBe('answered');
+    expect(w.mcp.find((x) => x.message['method'] === 'tools/call')?.thread).toBe('t7');
+    expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'answered', extra: { thread: 't7' } });
+    expect(mentionState(mentions.mentionOf(w.deps, 'm1') ?? freshMention())).toBe('answered');
+    await w.run(m); // an answered run is over
+    expect(w.reports).toHaveLength(1);
+  });
+
+  test('a row from before machines comes back in its state, its chat from the row', async () => {
+    const w = new World();
+    maya(w.ctx);
+    const m = mention('m1');
+    mentions.dispatched(w.deps, m);
+    w.deps.db
+      .update(rows)
+      .set({ state: 'started', thread: 't9', context: null, at: w.ctx.now() })
+      .where(eq(rows.mentionId, 'm1'))
+      .run();
+    w.live.add('t9');
+    const run = w.run(m);
+    await Bun.sleep(20);
+    w.end('t9', 'm1', 'from before');
+    await run;
+    expect(w.started).toHaveLength(0);
+    expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'answered', extra: { thread: 't9' } });
   });
 });

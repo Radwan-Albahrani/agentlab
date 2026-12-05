@@ -2,11 +2,14 @@ import * as stylex from '@stylexjs/stylex';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useDocketInbox, useDocketIssue, type DocketAct } from '../../api/docket';
 import type {
+  DocketActor,
   DocketAsk,
   DocketBoard,
+  DocketBoardSummary,
   DocketCard,
   DocketComment,
   DocketIssue,
+  DocketLink,
   DocketMentionRun,
   DocketRelation,
   JobView,
@@ -14,8 +17,10 @@ import type {
 import {
   bulkShown,
   findCard,
+  haltLine,
   historyLine,
   isClosedType,
+  isHalting,
   isRunning,
   myAgent,
   RELATION_KINDS,
@@ -28,6 +33,7 @@ import {
 } from '../../lib/docket';
 import { toggleTask } from '../../lib/editing';
 import { useFeedback } from '../../lib/feedback';
+import { plural } from '../../lib/format';
 import { useWide } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
 import { colors, font, media, radius, space, text } from '../../theme/tokens.stylex';
@@ -37,10 +43,13 @@ import { Sheet } from '../../ui/Dialog';
 import { Icon } from '../../ui/Icon';
 import { SubmitField, TextArea, TextInput } from '../../ui/inputs';
 import { Markdown } from '../../ui/Markdown';
+import { LabelPill } from '../../ui/marks';
 import { MoreMenu, PickMenu } from '../../ui/Menu';
 import { LiveLine, PulseDot } from '../../ui/motion';
+import { PickList, ToggleChip } from '../../ui/PickList';
+import { Avatar } from '../../ui/status';
 import { When } from '../../ui/When';
-import { BulkPicker, type PickKind } from './Bulk';
+import { BulkPicker, MoveIssues, moveOptions, moveTargets, type PickKind } from './Bulk';
 import { PrLine, RunLine, Waits } from './CardFace';
 import type { IssuePreset } from './CreateIssue';
 import { Editor, FORMAT_KEYS, type EditorHandle } from './Editor';
@@ -69,19 +78,17 @@ const styles = stylex.create({
     minWidth: 0,
     paddingBlockEnd: space.xxl,
   },
-  main: { display: 'grid', gap: space.xxl, minWidth: 0 },
+  main: { display: 'grid', gap: space.huge, minWidth: 0 },
   rail: {
     position: 'sticky',
     top: 0,
     display: 'grid',
-    gap: space.xxs,
+    gap: space.xl,
     paddingInlineStart: space.lg,
     borderInlineStartWidth: 1,
     borderInlineStartStyle: 'solid',
     borderInlineStartColor: colors.line,
   },
-  railRow: { display: 'grid', gridTemplateColumns: '68px minmax(0, 1fr)', alignItems: 'center', gap: space.xs, minWidth: 0 },
-  railLabel: { fontSize: text.xs, color: colors.faint },
   head: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0, color: colors.muted, fontSize: text.sm },
   parentLink: {
     appearance: 'none',
@@ -130,16 +137,18 @@ const styles = stylex.create({
   },
   row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, minWidth: 0 },
   section: { display: 'grid', gap: space.sm, minWidth: 0 },
+  // a part's head, as the hub's sections name theirs
   label: {
     display: 'flex',
     alignItems: 'center',
     gap: space.sm,
+    minHeight: 30,
     margin: 0,
-    fontSize: text.xs,
+    fontSize: text.body,
     fontWeight: 600,
-    color: colors.faint,
+    color: colors.fg,
   },
-  count: { fontWeight: 500, fontVariantNumeric: 'tabular-nums' },
+  count: { fontSize: text.sm, fontWeight: 400, color: colors.faint, fontVariantNumeric: 'tabular-nums' },
   prose: { minWidth: 0, fontSize: text.body, overflowWrap: 'anywhere', cursor: 'text' },
   proseStill: { cursor: 'auto' },
   addDescription: {
@@ -203,6 +212,16 @@ const styles = stylex.create({
     fontSize: text.sm,
   },
   note: { margin: 0, fontSize: text.sm, color: colors.muted, overflowWrap: 'anywhere' },
+  picked: {
+    display: 'flex',
+    alignItems: 'baseline',
+    gap: space.xs,
+    margin: 0,
+    fontSize: text.xs,
+    color: colors.faint,
+    overflowWrap: 'anywhere',
+    minWidth: 0,
+  },
   bad: { color: colors.bad },
   // a call about the issue that waits on another try or ran out of them
   job: {
@@ -280,6 +299,57 @@ const styles = stylex.create({
     paddingInlineStart: space.xl,
   },
   comment: { display: 'grid', gap: space.xs, padding: space.lg, minWidth: 0 },
+  // a resolved thread, folded: its mark, who started it and their first line, in one row
+  folded: {
+    appearance: 'none',
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.sm,
+    width: '100%',
+    minWidth: 0,
+    minHeight: { default: 40, [media.coarse]: 44 },
+    paddingInline: space.lg,
+    borderWidth: 0,
+    backgroundColor: { default: 'transparent', ':hover': colors.hover },
+    color: colors.muted,
+    fontFamily: 'inherit',
+    fontSize: text.sm,
+    textAlign: 'start',
+    cursor: 'pointer',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: -2,
+  },
+  foldedMark: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    width: 18,
+    height: 18,
+    borderRadius: '50%',
+    backgroundColor: colors.ok,
+    color: colors.panel,
+  },
+  foldedText: { flexGrow: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  foldedChevron: { display: 'inline-flex', flexShrink: 0, color: colors.faint },
+  foldedCount: { flexShrink: 0, whiteSpace: 'nowrap' },
+  // Fold and Unresolve at the bar's end, on a line of their own where it is narrow
+  resolvedActions: { display: 'flex', gap: space.xs, marginInlineStart: 'auto' },
+  // under an opened resolved thread: who resolved it, and folding or opening it again
+  resolvedBar: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: space.sm,
+    minWidth: 0,
+    paddingBlock: space.xs,
+    paddingInline: space.lg,
+    borderTopWidth: 1,
+    borderTopStyle: 'solid',
+    borderTopColor: colors.line,
+    fontSize: text.sm,
+    color: colors.muted,
+  },
   commentHead: {
     display: 'flex',
     flexWrap: 'wrap',
@@ -330,6 +400,66 @@ const styles = stylex.create({
   actions: { display: 'flex', flexWrap: 'wrap', gap: space.sm },
   composer: { display: 'flex', alignItems: 'flex-end', gap: space.sm, minWidth: 0 },
   noHead: { display: 'none' },
+  ident: { fontFamily: font.mono, fontSize: text.xs, color: colors.faint },
+  tools: { display: 'inline-flex', alignItems: 'center', gap: space.xxs },
+  // the rail's parts, Linear's: a small faint head over icon-and-value rows
+  railGroup: { display: 'grid', gap: space.xxs, minWidth: 0 },
+  railHead: { margin: 0, paddingBlockEnd: space.xxs, fontSize: text.xs, fontWeight: 500, color: colors.faint },
+  railNote: { display: 'flex', alignItems: 'center', gap: space.sm, minHeight: 32, fontSize: text.sm, color: colors.muted },
+  prLink: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.sm,
+    minHeight: 32,
+    minWidth: 0,
+    color: { default: colors.fg, ':hover': colors.accent },
+    fontSize: text.sm,
+    textDecoration: 'none',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+  },
+  prRepo: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: colors.faint },
+  dupLine: {
+    appearance: 'none',
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.sm,
+    justifySelf: 'start',
+    minHeight: 32,
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: { default: colors.muted, ':hover': colors.fg },
+    fontFamily: 'inherit',
+    fontSize: text.sm,
+    textAlign: 'start',
+    cursor: 'pointer',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+  },
+  // an outside assignee, shaped as the pickers' row or chip
+  external: {
+    appearance: 'none',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.sm,
+    minHeight: { default: 32, [media.coarse]: 40 },
+    minWidth: 0,
+    paddingInline: space.xs,
+    borderWidth: 0,
+    borderRadius: radius.md,
+    backgroundColor: { default: 'transparent', ':hover': colors.hover },
+    color: colors.fg,
+    fontFamily: 'inherit',
+    fontSize: text.sm,
+    cursor: 'pointer',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+  },
+  externalChip: {
+    paddingInline: space.sm,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    borderRadius: radius.pill,
+  },
 });
 
 const ASK: Record<DocketAsk['kind'], { title: string; yes: string; no: string }> = {
@@ -346,6 +476,7 @@ export interface PanelHandlers {
   onOpen: (id: string) => void;
   onCreate: (preset: IssuePreset) => void;
   onClose: () => void;
+  boards?: DocketBoardSummary[]; // the viewer's boards, for Move to board
 }
 
 /** An issue whole, as Linear lays one out: a panel at the right on a desktop (its properties in a rail), a sheet on a
@@ -365,7 +496,20 @@ export function IssuePanel({ d, issue, side, ...h }: { d: DocketBoard; issue: st
         label={card ? card.identifier : 'Issue'}
         close={{ label: 'Back', icon: 'back' }}
         initialFocus="content"
-        action={card && <IssueMenu card={card} whole={whole.data} act={h.act} />}
+        action={
+          card && (
+            <IssueMenu
+              d={d}
+              boards={h.boards}
+              card={card}
+              whole={whole.data}
+              act={h.act}
+              canEdit={roleAtLeast(d.board.role, 'member')}
+              onClose={h.onClose}
+              phone
+            />
+          )
+        }
       >
         {card && issue !== null && <Body key={card.id} issueRef={issue} card={card} d={d} whole={whole.data} {...h} />}
       </FullSheet>
@@ -378,6 +522,7 @@ export function IssuePanel({ d, issue, side, ...h }: { d: DocketBoard; issue: st
       }}
       label={card ? card.identifier : 'Issue'}
       side="wide"
+      hideLabel
     >
       {card && issue !== null && <Body key={card.id} issueRef={issue} card={card} d={d} whole={whole.data} {...h} />}
     </Sheet>
@@ -410,24 +555,159 @@ const subscribeEntry = (card: DocketCard, whole: DocketIssue | undefined, act: D
       ]
     : [];
 
-/** The phone's ⋯ on an issue: its link, following it, and Linear's copy. */
-function IssueMenu({ card, whole, act }: { card: DocketCard; whole: DocketIssue | undefined; act: DocketAct }) {
+/** Archiving the issue, after a confirm; the panel closes once it is gone, and Undo brings it back for a few seconds
+ * (later, from the board's settings). */
+function useArchive(card: DocketCard, act: DocketAct, onClose: () => void) {
+  const { confirm, undoable } = useFeedback();
+  return async () => {
+    const ok = await confirm(
+      `Archive “${card.title}”? It leaves the board${card.linear.key ? '; in Linear it is canceled, never deleted' : ''}.`,
+      { action: 'Archive', danger: true },
+    );
+    if (!ok || !(await act('archive-issue', { issue: card.id }, { quiet: true }))) return;
+    onClose();
+    undoable(
+      `Archived ${card.identifier}.`,
+      Date.now() + 6000,
+      async () => {
+        await act('unarchive-issue', { issue: card.id }, { quiet: true, rethrow: true });
+        return `${card.identifier} is back.`;
+      },
+      'Undo for',
+    );
+  };
+}
+
+/** The issue's ⋯: Linear's copy, moving it to another board and archiving it; a phone's also has its link and
+ * following it, which a desktop's top bar shows as icons. */
+function IssueMenu({
+  d,
+  boards = [],
+  card,
+  whole,
+  act,
+  canEdit,
+  onClose,
+  phone,
+}: {
+  d: DocketBoard;
+  boards?: DocketBoardSummary[];
+  card: DocketCard;
+  whole: DocketIssue | undefined;
+  act: DocketAct;
+  canEdit: boolean;
+  onClose: () => void;
+  phone?: boolean;
+}) {
   const copy = useCopyLink(card);
+  const archive = useArchive(card, act, onClose);
   const linear = card.linear.url;
+  const elsewhere = moveTargets(boards, d.board.key);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [to, setTo] = useState<DocketBoardSummary | null>(null);
   return (
-    <MoreMenu
-      label={`More for ${card.identifier}`}
-      round
-      entries={[
-        { label: 'Copy link', icon: 'link', onSelect: copy },
-        ...subscribeEntry(card, whole, act),
-        ...(linear ? [{ label: 'Open in Linear', icon: 'ext', onSelect: () => window.open(linear, '_blank', 'noopener') }] : []),
-      ]}
-    />
+    <>
+      <MoreMenu
+        label={`More for ${card.identifier}`}
+        round={phone}
+        entries={[
+          ...(phone ? [{ label: 'Copy link', icon: 'link', onSelect: copy }, ...subscribeEntry(card, whole, act)] : []),
+          ...(linear
+            ? [{ label: 'Open in Linear', icon: 'ext', onSelect: () => window.open(linear, '_blank', 'noopener') }]
+            : []),
+          ...(canEdit && elsewhere.length
+            ? [
+                {
+                  label: 'Move to board…',
+                  icon: 'board',
+                  onSelect: () => {
+                    setMoveOpen(true);
+                  },
+                },
+              ]
+            : []),
+          ...(canEdit ? [{ label: 'Archive', icon: 'trash', danger: true, onSelect: archive }] : []),
+        ]}
+      />
+      <PickList
+        open={moveOpen}
+        onOpenChange={setMoveOpen}
+        label="Move to board"
+        placeholder="Move to board…"
+        options={moveOptions(elsewhere)}
+        selected={[]}
+        onPick={(key) => {
+          setTo(elsewhere.find((b) => b.key === key) ?? null);
+        }}
+      />
+      <MoveIssues
+        d={d}
+        cards={[card]}
+        to={to}
+        onDone={(moved) => {
+          setTo(null);
+          if (moved) onClose();
+        }}
+      />
+    </>
   );
 }
 
 const PANEL_KEYS: Partial<Record<string, PickKind>> = { s: 'status', p: 'priority', a: 'assignee', l: 'labels' };
+
+// a phone's chips always show these; the rest once set, or under More
+const ESSENTIAL = new Set(['Status', 'Priority', 'Assignee']);
+
+/** Linear's cycle as a line: "Cycle 12" or "Cycle 12 · Polish". */
+const cycleLine = ({ cycle }: Pick<DocketCard, 'cycle'>) =>
+  cycle ? `Cycle ${cycle.number}${cycle.name && cycle.name !== String(cycle.number) ? ` · ${cycle.name}` : ''}` : '';
+
+/** Where a new sub-issue starts: its parent's status while that is open. */
+const openStatus = (d: DocketBoard, card: DocketCard) =>
+  isClosedType(d.statuses.find((s) => s.id === card.status)?.type ?? 'backlog') ? undefined : card.status;
+
+/** An outside assignee's name and initials; a tap assigns someone on the board instead. */
+function ExternalAssignee({
+  d,
+  name,
+  look,
+  readOnly,
+  onChange,
+}: {
+  d: DocketBoard;
+  name: string;
+  look: PickLook;
+  readOnly: boolean;
+  onChange: (assignee: DocketActor | null) => unknown;
+}) {
+  const [open, setOpen] = useState(false);
+  const face = (
+    <>
+      <Avatar name={name} size={18} />
+      <span {...stylex.props(styles.issueTitle)}>{name}</span>
+    </>
+  );
+  if (readOnly)
+    return (
+      <span {...stylex.props(styles.external, look === 'chip' && styles.externalChip)} title={`Assignee: ${name}`}>
+        {face}
+      </span>
+    );
+  return (
+    <>
+      <Pressable
+        look={[styles.external, look === 'chip' && styles.externalChip]}
+        label={`Assignee: ${name}`}
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        {face}
+      </Pressable>
+      <AssigneePicker d={d} look="none" value={null} onChange={onChange} open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
 
 const typing = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
@@ -456,7 +736,11 @@ function Body({
     if (unread) void act('read-inbox', { issue: card.id }, { quiet: true });
   }, [unread, card.id, act]);
   const readOnly = !canEdit;
-  const properties = (look: PickLook): [string, ReactNode][] => [
+  const [more, setMore] = useState(false);
+  // someone in Linear who is not on the board, by name only
+  const external = card.assignee ? '' : (card.linearAssignee?.name ?? '');
+  // [name, picker, set]: a phone's chips show Status, Priority and Assignee, and the rest once set or under More
+  const properties = (look: PickLook): [string, ReactNode, boolean][] => [
     [
       'Status',
       <StatusPicker
@@ -467,6 +751,7 @@ function Body({
         value={card.status}
         onChange={(s) => s !== card.status && h.onMove(card.id, s, null)}
       />,
+      true,
     ],
     [
       'Priority',
@@ -477,21 +762,35 @@ function Body({
         value={card.priority}
         onChange={(priority) => edit({ priority })}
       />,
+      true,
     ],
     [
       'Assignee',
-      <AssigneePicker
-        key="a"
-        d={d}
-        look={look}
-        readOnly={readOnly}
-        value={card.assignee}
-        onChange={(assignee) => edit({ assignee })}
-      />,
+      external ? (
+        <ExternalAssignee
+          key="a"
+          d={d}
+          name={external}
+          look={look}
+          readOnly={readOnly}
+          onChange={(assignee) => edit({ assignee })}
+        />
+      ) : (
+        <AssigneePicker
+          key="a"
+          d={d}
+          look={look}
+          readOnly={readOnly}
+          value={card.assignee}
+          onChange={(assignee) => edit({ assignee })}
+        />
+      ),
+      true,
     ],
     [
       'Labels',
       <LabelPicker key="l" d={d} look={look} readOnly={readOnly} value={card.labels} onChange={(labels) => edit({ labels })} />,
+      card.labels.length > 0,
     ],
     ...(d.scale.length
       ? [
@@ -505,10 +804,15 @@ function Body({
               value={card.estimate}
               onChange={(estimate) => edit({ estimate })}
             />,
-          ] as [string, ReactNode],
+            card.estimate !== null,
+          ] as [string, ReactNode, boolean],
         ]
       : []),
-    ['Due', <DuePicker key="due" look={look} readOnly={readOnly} value={card.due} onChange={(due) => edit({ due })} />],
+    [
+      'Due',
+      <DuePicker key="due" look={look} readOnly={readOnly} value={card.due} onChange={(due) => edit({ due })} />,
+      !!card.due,
+    ],
     [
       'Parent',
       <IssuePicker
@@ -522,8 +826,27 @@ function Body({
         exclude={[card.id, ...(whole?.children ?? [])]}
         none="No parent"
       />,
+      !!card.parent,
     ],
+    ...(d.projects.length > 0
+      ? [
+          [
+            'Project',
+            <ProjectPicker
+              key="project"
+              d={d}
+              look={look}
+              readOnly={readOnly}
+              value={card.project}
+              onChange={(project) => edit({ project })}
+            />,
+            !!card.project,
+          ] as [string, ReactNode, boolean],
+        ]
+      : []),
   ];
+  // Linear's cycle and milestone: a line each, only when there
+  const plans = [cycleLine(card), card.milestone?.name ?? ''].filter(Boolean);
   // S, P, A and L change this issue, as on the board
   const [keyed, setKeyed] = useState<PickKind | null>(null);
   const onKeyDown = (e: KeyboardEvent) => {
@@ -544,6 +867,28 @@ function Body({
       { shown: (x) => ({ ...x, issues: bulkShown(x.issues, [card.id], values, Date.now()) }), quiet: true },
     );
   const status = d.statuses.find((s) => s.id === card.status);
+  const chips = properties('chip');
+  const hiddenChips = chips.filter(([name, , set]) => !ESSENTIAL.has(name) && !set).length;
+  // the issue it duplicates: on the board it opens, only in Linear it links there
+  const duplicate = card.duplicateOf
+    ? (whole?.relations.find((r) => r.type === 'duplicate' && r.identifier === card.duplicateOf) ?? null)
+    : null;
+  const dupCard = card.duplicateOf ? d.issues.find((c) => c.identifier === card.duplicateOf) : undefined;
+  const dupOf = card.duplicateOf
+    ? {
+        id: dupCard?.id ?? duplicate?.issue ?? '',
+        identifier: card.duplicateOf,
+        title: dupCard?.title ?? duplicate?.title ?? '',
+        url: duplicate?.url ?? '',
+      }
+    : null;
+  // its parent when that is only in Linear
+  const parentRef = whole?.parentRef ?? null;
+  const parentShown = d.issues.find((c) => c.id === card.parent)?.identifier ?? parentRef?.identifier ?? 'its parent';
+  // no sub-issues, relations or links: one quiet row to add any, not three empty parts
+  const related = (whole?.children.length ?? 0) > 0 || (whole?.relations.length ?? 0) > 0 || (whole?.links.length ?? 0) > 0;
+  const agentBox = card.assignee?.kind === 'agent' || !!card.stage || (d.board.pipeline.on && canEdit && !!myAgent(d));
+  const subscribed = whole?.issue.subscribed ?? false;
   return (
     <>
       {/* e edits the description from anywhere in the panel, as in Linear */}
@@ -553,6 +898,7 @@ function Body({
           {/* a phone's status is its first chip: the line is left to a parent */}
           <div {...stylex.props(styles.head, !wide && !card.parent && styles.noHead)}>
             {wide && <StatusMark status={status} />}
+            {wide && <span {...stylex.props(styles.ident)}>{card.identifier}</span>}
             {wide && <span>{status?.name}</span>}
             {card.parent && (
               <Pressable
@@ -561,28 +907,39 @@ function Body({
                   h.onOpen(card.parent);
                 }}
               >
-                in {d.issues.find((c) => c.id === card.parent)?.identifier ?? 'its parent'}
+                in {parentShown}
               </Pressable>
+            )}
+            {!card.parent && parentRef?.url && (
+              <a href={parentRef.url} target="_blank" rel="noopener" {...stylex.props(styles.parentLink)}>
+                in {parentRef.identifier}
+              </a>
             )}
             <span {...stylex.props(styles.grow)} />
             {wide && (
-              <>
+              <span {...stylex.props(styles.tools)}>
                 {whole && (
                   <Button
-                    label={whole.issue.subscribed ? 'Unsubscribe' : 'Subscribe'}
+                    label={subscribed ? 'Unsubscribe' : 'Subscribe'}
                     icon="bell"
                     iconOnly
-                    variant={whole.issue.subscribed ? 'primary' : 'quiet'}
+                    variant="quiet"
                     small
-                    onClick={() => act('subscribe', { issue: card.id, on: !whole.issue.subscribed })}
+                    onClick={() => act('subscribe', { issue: card.id, on: !subscribed })}
                   />
                 )}
                 <Button label="Copy link" icon="link" iconOnly variant="quiet" small onClick={copy} />
-                {card.linear.url && (
-                  <LinkButton to={card.linear.url} label="Open in Linear" icon="ext" iconOnly variant="quiet" small />
-                )}
+                <Button
+                  label="Open full page"
+                  icon="ext"
+                  iconOnly
+                  variant="quiet"
+                  small
+                  onClick={() => window.open(linkTo(card), '_blank', 'noopener')}
+                />
+                <IssueMenu d={d} boards={h.boards} card={card} whole={whole} act={act} canEdit={canEdit} onClose={h.onClose} />
                 <Button label="Close" icon="x" iconOnly variant="quiet" small onClick={h.onClose} />
-              </>
+              </span>
             )}
           </div>
           {canEdit ? (
@@ -592,9 +949,37 @@ function Body({
           )}
           {!wide && (
             <ChipRow label="Properties" wrap>
-              {properties('chip').map(([, picker]) => picker)}
+              {chips.filter(([name, , set]) => more || ESSENTIAL.has(name) || set).map(([, picker]) => picker)}
+              {hiddenChips > 0 && canEdit && (
+                <ToggleChip on={more} onToggle={setMore}>
+                  <Icon name={more ? 'minus' : 'plus'} size={14} />
+                  More
+                </ToggleChip>
+              )}
             </ChipRow>
           )}
+          {dupOf &&
+            (dupOf.id ? (
+              <Pressable
+                look={styles.dupLine}
+                onClick={() => {
+                  h.onOpen(dupOf.id);
+                }}
+              >
+                <Icon name="copy" size={14} />
+                <span>
+                  Duplicate of <span {...stylex.props(styles.issueKey)}>{dupOf.identifier}</span> {dupOf.title}
+                </span>
+              </Pressable>
+            ) : (
+              <a href={dupOf.url || undefined} target="_blank" rel="noopener" {...stylex.props(styles.dupLine)}>
+                <Icon name="copy" size={14} />
+                <span>
+                  Duplicate of <span {...stylex.props(styles.issueKey)}>{dupOf.identifier}</span> {dupOf.title}
+                </span>
+              </a>
+            ))}
+          {card.ask && <Decision card={card} d={d} act={act} />}
           {whole && (
             <Description
               d={d}
@@ -606,11 +991,40 @@ function Body({
             />
           )}
           <Jobs card={card} d={d} jobs={whole?.jobs} act={act} />
-          {card.ask && <Decision card={card} d={d} act={act} />}
-          {(d.board.pipeline.on || card.stage) && <Pipeline card={card} d={d} canEdit={canEdit} {...h} />}
-          <SubIssues card={card} d={d} canEdit={canEdit} ids={whole?.children ?? []} {...h} />
-          <Relations card={card} d={d} canEdit={canEdit} relations={whole?.relations ?? []} {...h} />
-          <Activity issueRef={issueRef} card={card} d={d} whole={whole} act={act} composer={wide} />
+          {agentBox && <Pipeline card={card} d={d} canEdit={canEdit} {...h} />}
+          {related || !whole ? (
+            <>
+              <SubIssues card={card} d={d} canEdit={canEdit} ids={whole?.children ?? []} {...h} />
+              <Relations card={card} d={d} canEdit={canEdit} relations={whole?.relations ?? []} {...h} />
+              <Links card={card} canEdit={canEdit} links={whole?.links ?? []} act={act} />
+            </>
+          ) : (
+            canEdit && (
+              <div {...stylex.props(styles.row)}>
+                <Button
+                  label="Add sub-issue"
+                  icon="plus"
+                  variant="quiet"
+                  small
+                  onClick={() => {
+                    h.onCreate({ parent: card.id, status: openStatus(d, card) });
+                  }}
+                />
+                <Relations card={card} d={d} canEdit relations={[]} compact {...h} />
+                <Links card={card} canEdit links={[]} act={act} compact />
+              </div>
+            )
+          )}
+          <Activity
+            issueRef={issueRef}
+            card={card}
+            d={d}
+            whole={whole}
+            act={act}
+            composer={wide}
+            onSubscribe={whole ? () => act('subscribe', { issue: card.id, on: !subscribed }) : undefined}
+            subscribed={subscribed}
+          />
           {canEdit && (
             <BulkPicker
               d={d}
@@ -627,23 +1041,62 @@ function Body({
         </div>
         {wide && (
           <aside {...stylex.props(styles.rail)} aria-label="Properties">
-            {properties('row').map(([name, picker]) => (
-              <div key={name} {...stylex.props(styles.railRow)}>
-                <span {...stylex.props(styles.railLabel)}>{name}</span>
-                {picker}
+            {card.pr && (
+              <section {...stylex.props(styles.railGroup)} aria-label="Pull request">
+                <h3 {...stylex.props(styles.railHead)}>Pull request</h3>
+                <a href={card.pr.url} target="_blank" rel="noopener" {...stylex.props(styles.prLink)}>
+                  <Icon name="pr" size={15} />
+                  <span>#{card.pr.number}</span>
+                  <span {...stylex.props(styles.prRepo)}>{card.pr.repo}</span>
+                </a>
+                {card.stage && (
+                  <div {...stylex.props(styles.live)}>
+                    <RunLine card={card} />
+                    {isRunning(card) && card.waitsOn === '' && <LiveLine />}
+                  </div>
+                )}
+              </section>
+            )}
+            <section {...stylex.props(styles.railGroup)} aria-label="Issue properties">
+              <h3 {...stylex.props(styles.railHead)}>Properties</h3>
+              {properties('row')
+                .filter(([name]) => name !== 'Labels' && name !== 'Project')
+                .map(([name, picker]) => (
+                  <div key={name}>{picker}</div>
+                ))}
+              {plans.map((p) => (
+                <span key={p} {...stylex.props(styles.railNote)}>
+                  <Icon name="clock" size={15} />
+                  {p}
+                </span>
+              ))}
+            </section>
+            <section {...stylex.props(styles.railGroup)} aria-label="Labels">
+              <h3 {...stylex.props(styles.railHead)}>Labels</h3>
+              <div {...stylex.props(styles.row)}>
+                {card.labels.map((l) => (
+                  <LabelPill key={l} name={l} color={d.labels.find((x) => x.name === l)?.color || 'currentColor'} />
+                ))}
+                {canEdit && (
+                  <Button
+                    label="Add labels"
+                    icon="plus"
+                    iconOnly={card.labels.length > 0}
+                    variant="quiet"
+                    small
+                    onClick={() => {
+                      setKeyed('labels');
+                    }}
+                  />
+                )}
+                {!canEdit && card.labels.length === 0 && <span {...stylex.props(styles.railNote)}>No labels</span>}
               </div>
-            ))}
+            </section>
             {d.projects.length > 0 && (
-              <div {...stylex.props(styles.railRow)}>
-                <span {...stylex.props(styles.railLabel)}>Project</span>
-                <ProjectPicker
-                  d={d}
-                  look="row"
-                  readOnly={!canEdit}
-                  value={card.project}
-                  onChange={(project) => edit({ project })}
-                />
-              </div>
+              <section {...stylex.props(styles.railGroup)} aria-label="Project">
+                <h3 {...stylex.props(styles.railHead)}>Project</h3>
+                {properties('row').find(([name]) => name === 'Project')?.[1]}
+              </section>
             )}
           </aside>
         )}
@@ -816,7 +1269,7 @@ function Jobs({ card, d, jobs, act }: { card: DocketCard; d: DocketBoard; jobs: 
 
 /** What the card waits on its agent's owner for, decided right here by them (anyone else sees whom it waits on). A
  * merge's yes can be taken back for 6 seconds. */
-function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; act: DocketAct }) {
+export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; act: DocketAct }) {
   const a = card.ask;
   const now = useNow(1000);
   const { undoable } = useFeedback();
@@ -896,29 +1349,21 @@ function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; act: Doc
 /** The agent's work on it: Plan → Work → PR → Review → Merge (the step it is on in its colour: steel running, amber
  * waiting on its owner, coral failed), the pull request, and Start and Stop for the agent's owner. Merges run as the
  * owner, after their OK. */
-function Pipeline({ card, d, canEdit, act, onClose }: { card: DocketCard; d: DocketBoard; canEdit: boolean } & PanelHandlers) {
-  const now = useNow(30_000);
-  const { confirm } = useFeedback();
+function Pipeline({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; canEdit: boolean } & PanelHandlers) {
+  const wide = useWide();
   const running = isRunning(card);
   const step = stepOf(card);
   const closed = isClosedType(d.statuses.find((s) => s.id === card.status)?.type ?? 'backlog');
   const agent = card.assignee?.kind === 'agent' ? card.assignee.agent : '';
   const owns = !!agent && d.me.agents.includes(agent);
   const mine = myAgent(d);
-  const archive = async () => {
-    const ok = await confirm(
-      `Archive “${card.title}”? It leaves the board${card.linear.key ? '; in Linear it is canceled, never deleted' : ''}.`,
-      { action: 'Archive', danger: true },
-    );
-    if (ok && (await act('archive-issue', { issue: card.id }))) onClose();
-  };
   const idle = agent
     ? owns
       ? d.board.pipeline.start === 'ask'
-        ? 'Your agent asks you before it starts.'
-        : 'Your agent picks it up from Ready.'
-      : `${card.assigneeName || agent} picks it up from Ready, once its owner says so.`
-    : 'Not assigned to an agent.';
+        ? 'Waits for your Start.'
+        : 'Starts once it is in Ready.'
+      : `${card.assigneeName || agent} starts once its owner says so.`
+    : 'No agent on it.';
   return (
     <section {...stylex.props(styles.box)} aria-label="The agent's run">
       <h3 {...stylex.props(styles.label)}>
@@ -947,12 +1392,26 @@ function Pipeline({ card, d, canEdit, act, onClose }: { card: DocketCard; d: Doc
         })}
       </ol>
       <div {...stylex.props(styles.live)}>
-        {!card.ask && <Waits card={card} />}
-        {card.stage ? <RunLine card={card} now={now} /> : <span {...stylex.props(styles.note)}>{idle}</span>}
+        {/* a chat being stopped, or that would not stop, says so in its run line, not as a second chip */}
+        {!card.ask && card.halt?.state !== 'stuck' && !isHalting(card) && <Waits card={card} />}
+        {card.stage ? <RunLine card={card} /> : <span {...stylex.props(styles.note)}>{idle}</span>}
         {running && card.waitsOn === '' && <LiveLine />}
       </div>
+      {/* the repository its agent picked, when nothing named one */}
+      {card.picked && card.stage && (
+        <p {...stylex.props(styles.picked)}>
+          <Icon name="files" size={12} />
+          <span>{card.picked}</span>
+        </p>
+      )}
       {card.note && <p {...stylex.props(styles.note)}>{card.note}</p>}
-      {card.pr && (
+      {haltLine(card) && (
+        <p {...stylex.props(styles.note)} title={card.halt?.state === 'stuck' ? card.halt.why : undefined}>
+          {haltLine(card)}
+        </p>
+      )}
+      {/* a desktop's PR sits atop the rail */}
+      {card.pr && !wide && (
         <div {...stylex.props(styles.row)}>
           <PrLine card={card} />
           <span {...stylex.props(styles.note)}>{card.pr.repo}</span>
@@ -960,7 +1419,7 @@ function Pipeline({ card, d, canEdit, act, onClose }: { card: DocketCard; d: Doc
         </div>
       )}
       {card.linear.synced === 'error' && <p {...stylex.props(styles.note, styles.bad)}>Not synced with Linear.</p>}
-      {canEdit && (
+      {canEdit && ((!agent && !!mine) || owns) && (
         <div {...stylex.props(styles.actions)}>
           {!agent && mine && (
             <Button
@@ -976,8 +1435,6 @@ function Pipeline({ card, d, canEdit, act, onClose }: { card: DocketCard; d: Doc
             <Button label="Start now" icon="power" small onClick={() => act('start', { issue: card.id })} />
           )}
           {owns && running && <Button label="Stop" icon="x" small onClick={() => act('stop', { issue: card.id })} />}
-          {card.linear.url && <LinkButton to={card.linear.url} label="Open in Linear" icon="ext" small />}
-          <Button label="Archive" icon="trash" small variant="danger" onClick={archive} />
         </div>
       )}
     </section>
@@ -1006,7 +1463,7 @@ function IssueLine({
       >
         <StatusMark status={status} />
         <span {...stylex.props(styles.issueKey)}>{c.identifier}</span>
-        <span {...stylex.props(styles.issueTitle, isClosedType(status?.type ?? 'backlog') && styles.closed)}>{c.title}</span>
+        <span {...stylex.props(styles.issueTitle, c.closed && styles.closed)}>{c.title}</span>
       </Pressable>
       {children}
     </li>
@@ -1026,8 +1483,8 @@ function SubIssues({
   const wide = useWide();
   const [title, setTitle] = useState('');
   const kids = ids.map((id) => d.issues.find((c) => c.id === id)).filter((c): c is DocketCard => !!c);
-  const done = kids.filter((k) => isClosedType(d.statuses.find((s) => s.id === k.status)?.type ?? 'backlog')).length;
-  const statusFor = isClosedType(d.statuses.find((s) => s.id === card.status)?.type ?? 'backlog') ? undefined : card.status;
+  const done = kids.filter((k) => k.closed).length;
+  const statusFor = openStatus(d, card);
   if (!canEdit && !kids.length) return null;
   const add = async () => {
     if (!title.trim()) return;
@@ -1068,7 +1525,7 @@ function SubIssues({
               label="More…"
               variant="quiet"
               small
-              hint="Write it whole in the new-issue dialog"
+              hint="Open the full form"
               onClick={() => {
                 onCreate({ parent: card.id, title: title.trim(), status: statusFor });
                 setTitle('');
@@ -1099,68 +1556,164 @@ function Relations({
   d,
   canEdit,
   relations,
+  compact,
   act,
   onOpen,
-}: { card: DocketCard; d: DocketBoard; canEdit: boolean; relations: DocketRelation[] } & PanelHandlers) {
+}: { card: DocketCard; d: DocketBoard; canEdit: boolean; relations: DocketRelation[]; compact?: boolean } & PanelHandlers) {
   const [kind, setKind] = useState<(typeof RELATION_KINDS)[number] | null>(null);
-  const shown = relations
-    .map((r) => ({ r, c: d.issues.find((x) => x.id === r.issue) }))
-    .filter((x): x is { r: DocketRelation; c: DocketCard } => !!x.c);
+  // the other end on the board opens; one only in Linear shows as Linear has it
+  const shown = relations.map((r) => ({ r, c: r.issue ? d.issues.find((x) => x.id === r.issue) : undefined }));
   if (!canEdit && !shown.length) return null;
   const relate = async (to: string) => {
     if (kind && to) await act('relate', { issue: card.id, type: kind, to });
     setKind(null);
   };
+  const add = canEdit && (
+    <PickMenu
+      label="Add relation"
+      icon="plus"
+      value=""
+      options={RELATION_KINDS.map((k) => ({ value: k, label: `${RELATION_LABEL[k]}…` }))}
+      onChange={(k) => {
+        if (k) setKind(k);
+      }}
+    />
+  );
+  const picker = canEdit && (
+    <IssuePicker
+      d={d}
+      look="none"
+      label={kind ? `${RELATION_LABEL[kind]}…` : 'Relation'}
+      value=""
+      exclude={[card.id]}
+      onChange={(to) => relate(to)}
+      open={kind !== null}
+      onOpenChange={(o) => {
+        if (!o) setKind(null);
+      }}
+    />
+  );
+  // no relations yet: the add button alone, beside Add sub-issue
+  if (compact)
+    return (
+      <>
+        {add}
+        {picker}
+      </>
+    );
   return (
     <section {...stylex.props(styles.section)} aria-label="Relations">
       <div {...stylex.props(styles.row)}>
         <h3 {...stylex.props(styles.label)}>Relations</h3>
         <span {...stylex.props(styles.grow)} />
-        {canEdit && (
-          <PickMenu
-            label="Add relation"
-            icon="plus"
-            value=""
-            options={RELATION_KINDS.map((k) => ({ value: k, label: `${RELATION_LABEL[k]}…` }))}
-            onChange={(k) => {
-              if (k) setKind(k);
-            }}
-          />
-        )}
+        {add}
       </div>
       {shown.length > 0 && (
         <ul {...stylex.props(styles.issues)}>
-          {shown.map(({ r, c }) => (
-            <IssueLine key={r.id} d={d} c={c} onOpen={onOpen}>
-              <span {...stylex.props(styles.mark)}>{RELATION_LABEL[r.type]}</span>
+          {shown.map(({ r, c }) => {
+            const remove = canEdit && (
+              <Button
+                label={`Remove: ${RELATION_LABEL[r.type].toLowerCase()} ${r.identifier}`}
+                icon="x"
+                iconOnly
+                variant="quiet"
+                small
+                onClick={() => act('unrelate', { issue: card.id, relation: r.id })}
+              />
+            );
+            return c ? (
+              <IssueLine key={r.id} d={d} c={c} onOpen={onOpen}>
+                <span {...stylex.props(styles.mark)}>{RELATION_LABEL[r.type]}</span>
+                {remove}
+              </IssueLine>
+            ) : (
+              <li key={r.id} {...stylex.props(styles.issue)}>
+                <a href={r.url || undefined} target="_blank" rel="noopener" {...stylex.props(styles.issueOpen)}>
+                  <Icon name="linear" size={14} />
+                  <span {...stylex.props(styles.issueKey)}>{r.identifier}</span>
+                  <span {...stylex.props(styles.issueTitle, r.closed && styles.closed)}>{r.title}</span>
+                  <span {...stylex.props(styles.mark)}>{r.state}</span>
+                </a>
+                <span {...stylex.props(styles.mark)}>{RELATION_LABEL[r.type]}</span>
+                {remove}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {picker}
+    </section>
+  );
+}
+
+/** Its pull requests and other links, newest first, each opening in a new tab; Add link takes an address. */
+function Links({
+  card,
+  canEdit,
+  links,
+  act,
+  compact,
+}: {
+  card: DocketCard;
+  canEdit: boolean;
+  links: DocketLink[];
+  act: DocketAct;
+  compact?: boolean;
+}) {
+  const [adding, setAdding] = useState(false);
+  if (!canEdit && !links.length) return null;
+  const addButton = canEdit && !adding && (
+    <Button
+      label="Add link"
+      icon="link"
+      variant="quiet"
+      small
+      onClick={() => {
+        setAdding(true);
+      }}
+    />
+  );
+  const form = adding && (
+    <SubmitField
+      placeholder="https://…"
+      button="Add"
+      onSubmit={async (url) => {
+        if (url.trim() && (await act('add-link', { issue: card.id, url: url.trim() }))) setAdding(false);
+      }}
+    />
+  );
+  if (compact && !adding) return addButton;
+  return (
+    <section {...stylex.props(styles.section)} aria-label="Links">
+      <div {...stylex.props(styles.row)}>
+        <h3 {...stylex.props(styles.label)}>Links</h3>
+        <span {...stylex.props(styles.grow)} />
+        {addButton}
+      </div>
+      {links.length > 0 && (
+        <ul {...stylex.props(styles.issues)}>
+          {links.map((l) => (
+            <li key={l.id} {...stylex.props(styles.issue)}>
+              <a href={l.url} target="_blank" rel="noopener" {...stylex.props(styles.issueOpen)}>
+                <Icon name={l.pr ? 'pr' : 'link'} size={14} />
+                <span {...stylex.props(styles.issueTitle)}>{l.title || (l.pr ? `${l.pr.repo}#${l.pr.number}` : l.url)}</span>
+                {l.pr && <span {...stylex.props(styles.mark)}>{l.pr.state}</span>}
+              </a>
               {canEdit && (
                 <Button
-                  label={`Remove: ${RELATION_LABEL[r.type].toLowerCase()} ${c.identifier}`}
+                  label={`Remove link ${l.title || l.url}`}
                   icon="x"
                   iconOnly
                   variant="quiet"
                   small
-                  onClick={() => act('unrelate', { issue: card.id, relation: r.id })}
+                  onClick={() => act('remove-link', { issue: card.id, link: l.id })}
                 />
               )}
-            </IssueLine>
+            </li>
           ))}
         </ul>
       )}
-      {canEdit && (
-        <IssuePicker
-          d={d}
-          look="none"
-          label={kind ? `${RELATION_LABEL[kind]}…` : 'Relation'}
-          value=""
-          exclude={[card.id]}
-          onChange={(to) => relate(to)}
-          open={kind !== null}
-          onOpenChange={(o) => {
-            if (!o) setKind(null);
-          }}
-        />
-      )}
+      {form}
     </section>
   );
 }
@@ -1207,6 +1760,8 @@ function useComments(act: DocketAct, issueRef: string, card: DocketCard, d: Dock
       reactions: [],
       mentions: [],
       linear: false,
+      resolved: 0,
+      resolvedBy: '',
     };
     const reply = await act(
       'comment',
@@ -1250,7 +1805,7 @@ function CommentBox({ issueRef, card, d, act }: ActivityProps) {
       onChange={setDraft}
       label="Comment"
       placeholder="Leave a comment…"
-      hint="@ to mention a teammate or one of your companions"
+      hint="@ to mention someone"
       onSubmit={send}
       size={wide ? 'short' : 'line'}
       plain={!wide}
@@ -1277,13 +1832,22 @@ function CommentBox({ issueRef, card, d, act }: ActivityProps) {
   );
 }
 
-function Activity({ composer, ...p }: ActivityProps & { composer: boolean }) {
+function Activity({
+  composer,
+  onSubscribe,
+  subscribed,
+  ...p
+}: ActivityProps & { composer: boolean; onSubscribe?: () => unknown; subscribed: boolean }) {
   const { issueRef, card, d, whole, act } = p;
   const comments = useComments(act, issueRef, card, d);
   const entries = useMemo(() => (whole ? timeline(whole, d) : []), [whole, d]);
   return (
     <section {...stylex.props(styles.section)} aria-label="Activity">
-      <h3 {...stylex.props(styles.label)}>Activity</h3>
+      <div {...stylex.props(styles.row)}>
+        <h3 {...stylex.props(styles.label)}>Activity</h3>
+        <span {...stylex.props(styles.grow)} />
+        {onSubscribe && <Button label={subscribed ? 'Unsubscribe' : 'Subscribe'} variant="quiet" small onClick={onSubscribe} />}
+      </div>
       <ol {...stylex.props(styles.timeline)}>
         {entries.map((e) => (
           <li key={e.key}>
@@ -1345,21 +1909,72 @@ function Thread({
 }) {
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState('');
+  // a resolved thread folds to one line, as in Linear; a tap opens it
+  const [opened, setOpened] = useState(false);
+  const { root } = entry;
+  const resolved = root.resolved > 0;
   const send = async () => {
     const body = draft;
     if (!body.trim()) return;
     setDraft('');
-    if (!(await comments.send(body, entry.root.id))) setDraft(body);
+    if (!(await comments.send(body, root.id))) setDraft(body);
+  };
+  const resolve = async (on: boolean) => {
+    setOpened(false);
+    await act(
+      'resolve-thread',
+      { comment: root.id, resolved: on },
+      {
+        quiet: true,
+        issue: comments.patch(root.id, (x) => ({
+          ...x,
+          resolved: on ? Date.now() : 0,
+          resolvedBy: on ? d.me.name : '',
+        })),
+      },
+    );
   };
   const shared = { d, card, act, comments };
+  const name = authorName(d, root);
+  if (resolved && !opened) {
+    const said = root.deleted ? 'This comment was deleted.' : (root.body.split('\n').find((l) => l.trim()) ?? '');
+    const replies = entry.replies.length;
+    return (
+      <article {...stylex.props(styles.thread)} aria-label={`Resolved thread by ${name}`}>
+        <Pressable
+          look={styles.folded}
+          label={`Resolved thread by ${name}: ${said}. Show it`}
+          onClick={() => {
+            setOpened(true);
+          }}
+        >
+          <span {...stylex.props(styles.foldedMark)}>
+            <Icon name="check" size={13} />
+          </span>
+          <Face
+            kind={root.author.kind === 'agent' ? (root.author.companion ? 'companion' : 'agent') : 'person'}
+            name={root.authorName}
+            size={18}
+          />
+          <span {...stylex.props(styles.who)}>{name}</span>
+          <span {...stylex.props(styles.foldedText)}>{said}</span>
+          {replies > 0 && <span {...stylex.props(styles.mark, styles.foldedCount)}>{plural(replies, 'reply', 'replies')}</span>}
+          <span {...stylex.props(styles.foldedChevron)}>
+            <Icon name="chevron" size={14} />
+          </span>
+        </Pressable>
+      </article>
+    );
+  }
   return (
-    <article {...stylex.props(styles.thread)} aria-label={`Comment by ${authorName(d, entry.root)}`}>
+    <article {...stylex.props(styles.thread)} aria-label={`Comment by ${name}`}>
       <Comment
-        c={entry.root}
+        c={root}
         {...shared}
         onReply={() => {
           setReplying(true);
         }}
+        onResolve={resolved ? undefined : () => resolve(true)}
       />
       {(entry.replies.length > 0 || entry.runs.length > 0 || replying) && (
         <div {...stylex.props(styles.replies)}>
@@ -1400,6 +2015,27 @@ function Thread({
           )}
         </div>
       )}
+      {resolved && (
+        <div {...stylex.props(styles.resolvedBar)}>
+          <span {...stylex.props(styles.foldedMark)}>
+            <Icon name="check" size={13} />
+          </span>
+          <span {...stylex.props(styles.foldedText)}>
+            Resolved{root.resolvedBy ? ` by ${root.resolvedBy === d.me.name ? 'you' : root.resolvedBy}` : ''}
+          </span>
+          <span {...stylex.props(styles.resolvedActions)}>
+            <Button
+              label="Fold"
+              variant="quiet"
+              small
+              onClick={() => {
+                setOpened(false);
+              }}
+            />
+            <Button label="Unresolve" variant="quiet" small onClick={() => resolve(false)} />
+          </span>
+        </div>
+      )}
     </article>
   );
 }
@@ -1414,6 +2050,7 @@ function Comment({
   act,
   comments,
   onReply,
+  onResolve,
 }: {
   d: DocketBoard;
   card: DocketCard;
@@ -1421,6 +2058,7 @@ function Comment({
   act: DocketAct;
   comments: Comments;
   onReply?: () => void;
+  onResolve?: () => unknown; // a thread's first comment, while its thread is open
 }) {
   const { confirm } = useFeedback();
   const [editing, setEditing] = useState(false);
@@ -1455,6 +2093,7 @@ function Comment({
   // an answer from one of the viewer's own agents or companions goes to Linear only when its owner shares it
   const shareable = a.kind === 'agent' && d.me.agents.includes(a.agent) && !c.linear && !!card.linear.key;
   const menu = [
+    ...(onResolve ? [{ label: 'Resolve thread', icon: 'check', onSelect: onResolve }] : []),
     ...(mine && !c.deleted
       ? [
           {

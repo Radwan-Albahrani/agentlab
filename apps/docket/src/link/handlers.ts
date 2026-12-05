@@ -39,7 +39,7 @@ export function handlersFor(ctx: Ctx, mcp: Mcp, agent: string): Handlers<typeof 
     companions: (input) =>
       refusing(() => {
         owner();
-        setCompanions(ctx, agent, input.own, input.companions);
+        setCompanions(ctx, agent, input.own, input.companions, input.repos);
         return { ok: true as const };
       }),
     report: (input) =>

@@ -1,12 +1,22 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { genie } from 'genie-react/vite';
 import stylex from '@stylexjs/unplugin';
 import { createHash } from 'node:crypto';
+import { transform as transformCss } from 'lightningcss';
 import type { Plugin, PluginOption } from 'vite';
 
 // Vitest needs the Rollup variant: the Vite one starts a CSS timer that keeps Vitest from exiting.
 const stylexPlugin = (process.env.VITEST ? stylex.rollup() : stylex.vite()) as PluginOption;
 const TARGETS = ['chrome123', 'edge123', 'firefox120', 'safari17.5', 'ios17.5'];
+// the same browsers for Lightning CSS: (major << 16) | (minor << 8)
+const CSS_TARGETS = {
+  chrome: 123 << 16,
+  edge: 123 << 16,
+  firefox: 120 << 16,
+  safari: (17 << 16) | (5 << 8),
+  ios_saf: (17 << 16) | (5 << 8),
+};
 
 // the app's build in index.html, which the hub sends on (hub.py BUILD): a hash of the bundle's content-hashed names
 const buildId: Plugin = {
@@ -23,8 +33,23 @@ const buildId: Plugin = {
   },
 };
 
+// Glisse's stylesheet comes as a string it inserts itself (styles.css?raw): minified, its comments don't ship
+const glisseCss: Plugin = {
+  name: 'glisse-css',
+  apply: 'build',
+  transform: {
+    filter: { id: /liquid-glass-ui-sdk[\\/].*\.css\?raw$/ },
+    handler: (code) => {
+      const css = JSON.parse(code.replace(/^export default /, '').replace(/;\s*$/, '')) as string;
+      const out = transformCss({ filename: 'glisse.css', code: Buffer.from(css), minify: true, targets: CSS_TARGETS });
+      return { code: `export default ${JSON.stringify(out.code.toString())};`, map: null };
+    },
+  },
+};
+
 export default defineConfig({
-  plugins: [stylexPlugin, react(), buildId],
+  // genie: the dev server's React inspector for agents (genie-react.com); it never reaches a build
+  plugins: [genie(), stylexPlugin, react(), buildId, glisseCss],
   // Vite's default target rewrites light-dark() into a fallback that ignores the theme toggle.
   build: {
     outDir: 'dist',
@@ -37,7 +62,7 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler|react-router)[\\/]/ },
-            { name: 'kit', test: /node_modules[\\/](liquid-glass-ui-sdk|@ui-sdk|@stylexjs)[\\/]/ },
+            { name: 'kit', test: /node_modules[\\/](liquid-glass-ui-sdk|@ui-sdk|@stylexjs)[\\/]/, minShareCount: 2 },
             { name: 'query', test: /node_modules[\\/]@tanstack[\\/]/ },
           ],
         },

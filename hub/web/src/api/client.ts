@@ -85,6 +85,9 @@ export const api = {
   config: (id: string) => get<T.ConfigFile>(`/api/config?${q({ id })}`),
   storage: () => get<T.Storage>('/api/storage'),
   cleanup: () => get<T.Cleanup>('/api/cleanup'),
+  jobs: () => get<T.JobsPage>('/api/jobs'),
+  job: (source: string, queue: string, id: string) =>
+    get<{ job: T.HubJob; log: string[] }>(`/api/jobs/one?${q({ source, queue, id })}`),
   manage: () => get<T.Manage>('/api/manage'),
   jobLog: (id: string) => get<{ text: string }>(`/api/manage/jobs/${id}/log`),
   secrets: () => get<T.Secrets>('/api/secrets'),
@@ -95,6 +98,8 @@ export const api = {
   docketBoards: () => get<T.DocketBoards>('/api/docket/boards'),
   docketBoard: (board: string) => get<T.DocketBoard>(`/api/docket/board?${q({ board })}`),
   docketIssue: (ref: string) => get<T.DocketIssue>(`/api/docket/issue?${q({ ref })}`),
+  docketSearch: (board: string, words: string) => get<{ ids: string[] }>(`/api/docket/search?${q({ board, q: words })}`),
+  docketArchived: (board: string) => get<T.DocketArchived>(`/api/docket/archived?${q({ board })}`),
   docketInbox: () => get<T.DocketInbox>('/api/docket/inbox'),
   docketTools: () => get<T.DocketTools>('/api/docket/tools'),
   // one of Docket's changes (contracts' docket.ts names each one's path): its toast and the issue it changed
@@ -104,5 +109,19 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
+  // a Linear key not kept yet goes in a POST body only, never in an address
+  docketLinearTeams: (key: string) =>
+    request<{ teams: T.DocketLinearTeam[] }>('/api/docket/linear-teams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key }),
+    }),
+  docketLinearImport: (body: { key: string; team: string; kind: T.DocketBoardKind; name: string }) =>
+    request<T.DocketImported>('/api/docket/linear-import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  docketImportJob: (job: string) => get<{ job: T.JobView }>(`/api/docket/linear-import?${q({ job })}`),
   agentCompanions: (agent: string) => get<T.AgentCompanions>(`/api/agents/${agent}/companions`),
 };

@@ -2,6 +2,7 @@
 import { accessSync, constants, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { release } from 'node:os';
 import { dirname } from 'node:path';
+import * as backup from './backup.ts';
 import * as cloudflare from './cloudflare.ts';
 import * as config from './config.ts';
 import type { Cluster, CompanionCfg } from './config.ts';
@@ -11,6 +12,7 @@ import * as deploy from './deploy.ts';
 import * as deps from './deps.ts';
 import * as diskimages from './diskimages.ts';
 import * as disks from './disks.ts';
+import * as earlyoom from './earlyoom.ts';
 import * as health from './health.ts';
 import { Checks, type Check } from './health.ts';
 import * as hostagent from './hostagent.ts';
@@ -19,6 +21,7 @@ import * as pins from './pins.ts';
 import * as preflight from './preflight.ts';
 import * as queues from './queues.ts';
 import * as render from './render.ts';
+import * as guards from './safeguards.ts';
 import * as template from './template.ts';
 import * as update from './update.ts';
 import {
@@ -31,6 +34,7 @@ import {
   isRoot,
   LOCK,
   lockHolder,
+  readText,
   run,
   sizeBytes,
   str,
@@ -65,7 +69,19 @@ export const host = {
     }
   },
   memTotal: (): number => config.ramBytes(),
-  active: (unit: string): boolean => run(['systemctl', 'is-active', unit], { check: false })[1] === 'active',
+  active: (unit: string): boolean => run(['systemctl', 'is-active', unit], { check: false })[1].trim() === 'active',
+  // a unit's property ('' unit: the service manager's own), '' when systemctl can't say
+  show: (unit: string, prop: string): string => {
+    const [rc, out] = run(['systemctl', 'show', ...(unit ? [unit] : []), '-p', prop, '--value'], { check: false });
+    return rc ? '' : out.trim();
+  },
+  read: (path: string): string | undefined => {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch {
+      return undefined;
+    }
+  },
   listening: async (port: number, hostname = '127.0.0.1'): Promise<boolean> => {
     try {
       const s = await Promise.race([
@@ -155,7 +171,7 @@ export function hostChecks(cfg: Cluster, c: Checks): void {
       'Sysbox cannot run on WSL: set isolation = "unconfined" (one person only) or use a Linux server',
     );
   }
-  if (wslhost.isWsl() && cfg.wsl_autostart) wslAutostart(c);
+  if (wslhost.isWsl() && cfg.wsl_autostart) wslTasks(cfg, c);
   const owners = new Set(cfg.agents.map((a) => a.owner));
   c.add(
     'isolation',
@@ -167,7 +183,7 @@ export function hostChecks(cfg: Cluster, c: Checks): void {
   );
   const total = host.memTotal();
   const want = sizeBytes(cfg.limits.total_memory);
-  const reserve = cfg.limits.host_reserve || '15%';
+  const reserve = cfg.limits.host_reserve || 'auto';
   c.add(
     'memory',
     total && want <= total - config.reserved(reserve, total),
@@ -178,16 +194,86 @@ export function hostChecks(cfg: Cluster, c: Checks): void {
   storage(cfg, c);
 }
 
-function wslAutostart(c: Checks): void {
+// agentlab's Windows tasks: present, enabled, at boot, their last results, their scripts current, the watchdog's state.
+export function wslTasks(cfg: Cluster, c: Checks): void {
   if (!can(wslhost.POWERSHELL, constants.X_OK)) return;
-  const t = wslhost.task();
+  const boot = `${wslhost.TASK_PATH}${wslhost.BOOT_TASK}`;
+  const watchdog = `${wslhost.TASK_PATH}${wslhost.WATCHDOG_TASK}`;
+  const found = wslhost.tasks([boot, watchdog, ...cfg.wsl.retire_tasks]).tasks;
+  const find = (n: string): wslhost.Task | undefined => found.find((t) => `${t.path}${t.name}` === n);
+  const apply = 'sudo agentctl apply, from a WSL terminal opened as administrator';
+  const b = find(boot);
   c.add(
-    'wsl-autostart',
-    t?.state === 'Running',
-    t ? `WSL autostart task: ${t.state.toLowerCase()}, starts at ${t.trigger}` : 'WSL autostart task: not registered',
-    t
-      ? "Start-ScheduledTask -TaskPath '\\agentlab\\' -TaskName Autostart (in Windows PowerShell)"
-      : 'sudo agentctl apply, from a WSL terminal (as administrator, so it starts at boot)',
+    'wsl-boot',
+    b?.state === 'Running' && b.trigger === 'boot',
+    b ? `WSL boot task: ${b.state.toLowerCase()}, starts at ${b.trigger}` : `WSL boot task: ${boot} not registered`,
+    b?.trigger !== 'boot'
+      ? apply
+      : b.state === 'Disabled'
+        ? `WSL is kept down on purpose? Enable-ScheduledTask -TaskPath '\\agentlab\\' -TaskName ${wslhost.BOOT_TASK}`
+        : `Start-ScheduledTask -TaskPath '\\agentlab\\' -TaskName ${wslhost.BOOT_TASK}; its log: ${wslhost.WINDOWS_DATA}\\boot.log`,
+    'warning',
+  );
+  if (cfg.wsl.watchdog) {
+    const w = find(watchdog);
+    const age = w?.last_run ? clock.now() - Date.parse(w.last_run) / 1000 : Infinity;
+    const runs = w !== undefined && w.state !== 'Disabled' && age < 10 * 60 && w.last_result === 0;
+    c.add(
+      'wsl-watchdog',
+      runs,
+      w
+        ? `WSL watchdog task: ${w.state.toLowerCase()}, last ran ${w.last_run ? `${Math.round(age / 60)} min ago` : 'never'} (result ${String(w.last_result)})`
+        : `WSL watchdog task: ${watchdog} not registered`,
+      w && w.state !== 'Disabled' ? `its log: ${wslhost.WINDOWS_DATA}\\watchdog.log` : apply,
+      'warning',
+    );
+    let state = '';
+    try {
+      const s = wslhost.watchdogState(readText(wslhost.WATCHDOG_STATE));
+      state = s.state === 'missing' ? `missing (${String(s.misses)} of ${String(wslhost.WATCHDOG_LIMIT)})` : s.state;
+    } catch (error) {
+      state = errorText(error);
+    }
+    // what its last run actually saw: only an answer within 10 minutes shows it really probes
+    const saw = (readText(wslhost.WATCHDOG_LAST) ?? '').trim();
+    const sawAt = Date.parse(saw.split(' ')[0] ?? '');
+    const sawWhat = saw.slice(saw.indexOf(' ') + 1);
+    const probes = sawWhat === 'answered' && Date.now() - sawAt < 10 * 60 * 1000;
+    c.add(
+      'wsl-watchdog-probe',
+      probes,
+      saw
+        ? `WSL watchdog's last probe: ${sawWhat} at ${saw.split(' ')[0] ?? ''}`
+        : "WSL watchdog's last probe: none seen",
+      saw ? `its log: ${wslhost.WINDOWS_DATA}\\watchdog.log` : apply,
+      'warning',
+    );
+    const last = wslhost.watchdogEvents(readText(wslhost.WATCHDOG_EVENTS)).at(-1);
+    c.add(
+      'wsl-watchdog-fired',
+      true,
+      `WSL watchdog: ${state}; ${last ? `last fired ${last.at} (${last.action}: ${last.reason})` : 'never fired'}`,
+      '',
+      'info',
+    );
+  }
+  const name = wslhost.distro(cfg, false);
+  const stale = name ? wslhost.scripts(cfg, name).filter((s) => readText(s.path) !== s.text) : [];
+  c.add(
+    'wsl-scripts',
+    !stale.length,
+    stale.length
+      ? `WSL task scripts out of date: ${stale.map((s) => s.windows).join(', ')}`
+      : 'WSL task scripts current',
+    'sudo agentctl apply',
+    'warning',
+  );
+  const left = cfg.wsl.retire_tasks.filter((n) => find(n));
+  c.add(
+    'wsl-retired',
+    !left.length,
+    left.length ? `hand-made tasks still registered: ${left.join(', ')}` : 'no hand-made WSL tasks left',
+    `${apply} (it retires them once agentlab's boot task runs)`,
     'warning',
   );
 }
@@ -675,9 +761,8 @@ export async function cluster(cfg: Cluster, c: Checks): Promise<void> {
     c.add(`agent-dir-${a.id}`, isDir(`${a.path}/home`), `${a.id} files at ${a.path}`, 'agentctl apply');
   }
   for (const unit of UNITS) c.add(`unit-${unit}`, host.active(unit), `${unit} active`, 'agentctl install');
-  if (!cfg.backups.enabled) {
-    c.add('backups', true, 'nightly backups are off ([backups] enabled = false); `agentctl backup run` still works');
-  }
+  backups(cfg, c);
+  safeguards(cfg, c);
   updates(cfg, c);
   dependencies(cfg, c);
   await hostQueue(c);
@@ -768,6 +853,124 @@ export function prerequisites(cfg: Cluster, c: Checks): void {
   );
 }
 
+// Nightly backups are on by default; one that hasn't run for two days is a warning.
+export function backups(cfg: Cluster, c: Checks, today: Date = new Date()): void {
+  if (!cfg.backups.enabled) {
+    c.add('backups', true, 'nightly backups are off ([backups] enabled = false); `agentctl backup run` still works');
+    return;
+  }
+  const folder = backup.root(cfg);
+  const days = isDir(folder)
+    ? readdirSync(folder)
+        .filter((n) => /^\d{4}-\d\d-\d\d$/.test(n))
+        .sort()
+    : [];
+  const newest = days.at(-1);
+  const age = newest ? (today.getTime() - Date.parse(`${newest}T00:00:00Z`)) / 86_400_000 : Infinity;
+  c.add(
+    'backups',
+    age < 2,
+    newest ? `newest backup ${newest} (nightly at ${cfg.backups.time})` : `no backup in ${folder} yet`,
+    "look at the host queue's backup job on the hub (Jobs), or run `agentctl backup run`",
+    'warning',
+  );
+}
+
+// The host's safeguards apply owns (earlyoom, autoheal, the services' memory reservation, zram, on WSL the cache trim,
+// elsewhere the watchdog): each as observed on the host.
+export function safeguards(cfg: Cluster, c: Checks): void {
+  c.add(
+    'earlyoom',
+    host.active('earlyoom') && host.read(earlyoom.files.config) === earlyoom.render(),
+    "earlyoom runs with agentlab's settings (kills a runaway at 6% free memory)",
+    'agentctl apply',
+  );
+  c.add(
+    'autoheal',
+    host.active(`${guards.AUTOHEAL}.timer`) && host.read(guards.files.script) === guards.script(cfg),
+    `${guards.AUTOHEAL}.timer restarts containers unhealthy for ${guards.FAILED_CHECKS} checks`,
+    'agentctl apply',
+  );
+  const reserve = host.show('system.slice', 'MemoryLow');
+  c.add(
+    'services-reserve',
+    reserve !== '' && reserve !== 'infinity' && Number(reserve) >= sizeBytes(guards.SYSTEM_RESERVE),
+    `system.slice keeps ${guards.SYSTEM_RESERVE} of memory for the host's services (MemoryLow=${reserve || '?'})`,
+    'agentctl apply',
+    'warning',
+  );
+  zram(c);
+  if (wslhost.isWsl()) {
+    cacheTrim(c);
+    return; // the Windows freeze watchdog covers a WSL host
+  }
+  const watchdog = host.show('', 'RuntimeWatchdogUSec');
+  c.add(
+    'watchdog',
+    watchdog !== '' && watchdog !== '0' && watchdog !== 'infinity',
+    `systemd pets the watchdog (RuntimeWatchdogUSec=${watchdog || '?'}): a hung host reboots`,
+    'agentctl apply',
+    'warning',
+  );
+}
+
+const size = (bytes: number): string =>
+  bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GiB` : `${Math.round(bytes / 2 ** 20)} MiB`;
+
+// The zram swap the kernel has on (/proc/swaps; some kernels list it as /zram0) and what it holds, from the device.
+export function zram(c: Checks): void {
+  const ours = host.active(`${guards.ZRAM}.service`);
+  const line = (host.read('/proc/swaps') ?? '').split('\n').find((l) => /^\/(dev\/)?zram\d+\s/.test(l));
+  if (!line) {
+    c.add(
+      'zram',
+      false,
+      `no zram swap is on (${guards.ZRAM}.service is ${ours ? 'active' : 'not active'})`,
+      `agentctl apply, or see journalctl -u ${guards.ZRAM}`,
+      'warning',
+    );
+    return;
+  }
+  const [path = '', , kib = '0'] = line.trim().split(/\s+/);
+  const dev = path.replace(/^\/(dev\/)?/, '');
+  const algo = /\[([^\]]+)\]/.exec(host.read(`/sys/block/${dev}/comp_algorithm`) ?? '')?.[1] ?? '?';
+  const [stored = 0, compressed = 0] = (host.read(`/sys/block/${dev}/mm_stat`) ?? '').trim().split(/\s+/).map(Number);
+  c.add(
+    'zram',
+    ours,
+    `${dev}: ${size(Number(kib) * 1024)} compressed swap on (${algo}), holding ${size(stored)} in ${size(compressed)}` +
+      (ours ? '' : `, but not from ${guards.ZRAM}.service`),
+    'agentctl apply',
+    'warning',
+  );
+}
+
+// WSL: when the cache trim last ran (systemd's monotonic clock against the uptime) and the last release in its log.
+export function cacheTrim(c: Checks): void {
+  const unit = `${guards.CACHE_TRIM}.service`;
+  const timer = host.active(`${guards.CACHE_TRIM}.timer`);
+  const ranUs = Number(host.show(unit, 'ExecMainExitTimestampMonotonic') || 0);
+  const status = host.show(unit, 'ExecMainStatus');
+  const uptimeS = Number((host.read('/proc/uptime') ?? '0').split(' ')[0]);
+  const agoMin = Math.round((uptimeS - ranUs / 1e6) / 60);
+  const last = (host.read(guards.files.trimLog) ?? '').trim().split('\n').at(-1) ?? '';
+  const m = /^(\S+ \S+) cache (\d+) MB -> (\d+) MB/.exec(last);
+  const released = m
+    ? `last released ${Number(m[2]) - Number(m[3])} MB at ${m[1]} (cache ${m[2]} -> ${m[3]} MB)`
+    : `no release logged yet in ${guards.files.trimLog}`;
+  const ran = ranUs
+    ? `last ran ${agoMin} min ago (exit ${status || '?'})`
+    : `has not run since boot (up ${Math.round(uptimeS / 60)} min; first run 10 min after boot)`;
+  const ok = timer && (ranUs ? agoMin <= 30 && status === '0' : uptimeS < 15 * 60);
+  c.add(
+    'cache-trim',
+    ok,
+    `${guards.CACHE_TRIM}.timer ${timer ? 'is active' : 'is NOT active'}: ${ran}; ${released}`,
+    `agentctl apply, or see journalctl -u ${unit}`,
+    'warning',
+  );
+}
+
 export function updates(cfg: Cluster, c: Checks): void {
   if (cfg.updates.agentlab !== 'daily') {
     c.add('updates', true, 'nightly self-update is off ([updates] agentlab = "off"); `agentctl update` works by hand');
@@ -781,6 +984,24 @@ export function updates(cfg: Cluster, c: Checks): void {
       `the last update (${last.at ?? '?'}) failed: ${last.error ?? ''}`,
       'fix the cause, then `agentctl update`',
       last.scheduled ? 'warning' : 'info',
+    );
+  } else if (last.result === 'rolled_back' || last.result === 'held') {
+    c.add(
+      'update-last',
+      false,
+      last.result === 'rolled_back'
+        ? `the last update (${last.at ?? '?'}) came up unhealthy and went back to ${last.rolled_back_to ?? 'the last good release'}: ${last.error ?? ''}`
+        : `the last update (${last.at ?? '?'}) found its release held back after a rollback; it waits for a newer commit`,
+      'fix the cause and push it; the next update deploys the new commit',
+      'warning',
+    );
+  } else if (last.result === 'postponed') {
+    c.add(
+      'update-last',
+      false,
+      `the last update (${last.at ?? '?'}) was postponed: ${last.error ?? 'heavy work was running'}`,
+      'it runs again on its next schedule, or `agentctl update` once the heavy work is done',
+      'info',
     );
   } else if (last.agents_deferred?.length) {
     c.add(

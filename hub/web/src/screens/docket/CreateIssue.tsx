@@ -2,14 +2,14 @@ import * as stylex from '@stylexjs/stylex';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { useDocketAct, useDocketBoard } from '../../api/docket';
 import type { DocketActor, DocketBoard, DocketBoards, DocketCard, DocketPriority } from '../../api/types';
-import { isClosedType } from '../../lib/docket';
+import { isClosedType, myAgent } from '../../lib/docket';
 import { useFeedback } from '../../lib/feedback';
 import { useWide } from '../../lib/useMedia';
 import { colors, font, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { ChipRow, Dock, FormatBar, FullSheet } from '../../ui/Composer';
 import { Switch } from '../../ui/controls';
-import { Brand } from '../../ui/Icon';
+import { Brand, Icon } from '../../ui/Icon';
 import { TextArea } from '../../ui/inputs';
 import { ToggleChip } from '../../ui/PickList';
 import { Kbd } from '../../ui/text';
@@ -22,6 +22,7 @@ import {
   IssuePicker,
   LabelPicker,
   PriorityPicker,
+  ProjectPicker,
   StatusPicker,
 } from './pickers';
 
@@ -29,6 +30,8 @@ const styles = stylex.create({
   // the title and description are the page; Cmd+Enter is heard as their keys bubble
   fields: { display: 'contents' },
   title: {
+    // a textarea is a scroll box, so the sheet's column would squeeze it to nothing under a long description
+    flexShrink: 0,
     width: '100%',
     minWidth: 0,
     margin: 0,
@@ -65,6 +68,7 @@ export interface IssuePreset {
   title?: string;
   priority?: DocketPriority;
   labels?: string[];
+  project?: string;
 }
 
 /** A new issue as Linear's app writes one: the whole screen on a phone, a dialog on a desktop (`FullSheet`). Its
@@ -125,8 +129,11 @@ function Form({
   const [estimate, setEstimate] = useState<number | null>(null);
   const [due, setDue] = useState('');
   const [parent, setParent] = useState(preset.parent ?? '');
+  const [project, setProject] = useState(preset.project ?? '');
   const [linear, setLinear] = useState(linearOn(here));
   const [more, setMore] = useState(false);
+  // every property's chip, not just the set ones
+  const [every, setEvery] = useState(false);
   const [busy, setBusy] = useState(false);
   // another board has its own statuses, people and issues: what was picked from this one goes
   const [shownBoard, setShownBoard] = useState(d.board.id);
@@ -136,9 +143,21 @@ function Form({
     setAssignee(null);
     setEstimate(null);
     setParent('');
+    setProject('');
     setLinear(linearOn(d));
   }
   const switching = boardKey !== d.board.key;
+  // one tap hands it to the viewer's agent: theirs, and Ready rather than Backlog so it starts once made
+  const agent = myAgent(d);
+  const agentName = d.assignable.find((a) => a.assignee.kind === 'agent' && a.assignee.agent === agent)?.name || agent;
+  const handed = assignee?.kind === 'agent' && assignee.agent === agent && !assignee.companion;
+  const ready = d.statuses.find((s) => s.role === 'ready')?.id;
+  const backlog = d.statuses.find((s) => s.role === 'backlog')?.id;
+  const handTo = (on: boolean) => {
+    setAssignee(on ? { kind: 'agent', agent } : null);
+    if (on && ready && status === backlog) setStatus(ready);
+    if (!on && backlog && status === ready) setStatus(backlog);
+  };
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<EditorHandle>(null);
   const typed = !!(title.trim() || body.trim());
@@ -162,6 +181,7 @@ function Form({
         estimate,
         due,
         parent,
+        project,
         linear: linearOn(d) && linear,
       },
       { quiet: true },
@@ -246,20 +266,32 @@ function Form({
         />
       </div>
       <Dock label="Properties and formatting">
+        {/* the title and description first: a property shows once it is set, the rest behind More */}
         <ChipRow label="Properties" wrap={wide}>
-          <StatusPicker d={d} value={status} onChange={setStatus} />
-          <AssigneePicker d={d} value={assignee} onChange={setAssignee} />
-          <PriorityPicker value={priority} onChange={setPriority} />
-          <EstimatePicker d={d} value={estimate} onChange={setEstimate} />
-          <LabelPicker d={d} value={labels} onChange={setLabels} />
-          <DuePicker value={due} onChange={setDue} />
-          <IssuePicker d={d} label="Parent issue" value={parent} onChange={setParent} none="No parent" />
-          {linearOn(d) && (
+          {agent && (
+            <ToggleChip on={handed} onToggle={handTo}>
+              <Icon name="bot" size={14} />
+              Hand to {agentName}
+            </ToggleChip>
+          )}
+          {(every || status !== (preset.status ?? firstOpen(d))) && <StatusPicker d={d} value={status} onChange={setStatus} />}
+          {(every || (assignee !== null && !handed)) && <AssigneePicker d={d} value={assignee} onChange={setAssignee} />}
+          {(every || priority !== 0) && <PriorityPicker value={priority} onChange={setPriority} />}
+          {(every || estimate !== null) && <EstimatePicker d={d} value={estimate} onChange={setEstimate} />}
+          {(every || labels.length > 0) && <LabelPicker d={d} value={labels} onChange={setLabels} />}
+          {((every && d.projects.length > 0) || !!project) && <ProjectPicker d={d} value={project} onChange={setProject} />}
+          {(every || !!due) && <DuePicker value={due} onChange={setDue} />}
+          {(every || !!parent) && <IssuePicker d={d} label="Parent issue" value={parent} onChange={setParent} none="No parent" />}
+          {every && linearOn(d) && (
             <ToggleChip on={linear} onToggle={setLinear}>
               <Brand name="linear" />
               Also in Linear
             </ToggleChip>
           )}
+          <ToggleChip on={every} onToggle={setEvery}>
+            <Icon name="more" size={14} />
+            More
+          </ToggleChip>
         </ChipRow>
         <FormatBar
           keys={FORMAT_KEYS}

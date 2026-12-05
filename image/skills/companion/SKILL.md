@@ -19,8 +19,11 @@ A companion is a role the person you work for writes: a name and an @handle, a o
 **Its Docket tools** are what its chats may do on the board, enforced by Docket's MCP server (`docket`): a chat Docket
 started for a companion is offered only that companion's tools, and a call of any other is refused. `companion tools`
 lists them: reads (`search_issues`, `get_issue`, `board_info`) and changes (`create_issue`, `update_issue`,
-`move_issue`, `comment`, `react`, `link_issues`, `create_sub_issue`, `start_work`). Merging, archiving and stopping
-work are never tools. Your own chats get the set the person chose for you, on the hub. **Its connectors** (GitHub,
+`move_issue`, `comment`, `react`, `link_issues`, `create_sub_issue`, `start_work`). Each turns on MCP tools named as
+Linear's are (`search_issues` gives `list_issues` and `list_my_issues`; `get_issue` gives `get_issue`, which returns the
+whole issue, and `list_comments`; `board_info` gives `list_boards`, `list_statuses` and the other lists; `comment` gives
+`create_comment` and `resolve_thread`; `link_issues` gives `add_relation` and `remove_relation`; `move_issue` gives status changes and
+`move_to_board`). Merging, archiving and stopping work are never tools. Your own chats get the set the person chose for you, on the hub. **Its connectors** (GitHub,
 Linear, Sentry, ...) are said in its prompt only: T3 can't hide one of your connectors from one chat.
 
 ## Find out what you have

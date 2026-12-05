@@ -14,3 +14,6 @@ export const WORKER_DEFAULTS = {
   stalledInterval: 30_000, // how often a lost lock is looked for
   maxStalledCount: 2, // picked up again twice, then failed as stalled
 } satisfies Partial<WorkerOptions>;
+
+// How long a stopping worker lets a job run on before it puts the job back in line (stop timeouts allow for it).
+export const RELEASE_AFTER_MS = 5_000;

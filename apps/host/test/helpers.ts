@@ -103,9 +103,14 @@ export function fakeJob(id: string, data: Record<string, unknown> = {}, attempts
     data,
     attemptsMade,
     opts: { attempts },
+    progress: [] as unknown[], // every updateProgress, in order
     updateData: async (next: Record<string, unknown>) => {
       await Promise.resolve();
       job.data = next;
+    },
+    updateProgress: async (p: unknown) => {
+      await Promise.resolve();
+      job.progress.push(p);
     },
   };
   return job as unknown as Job;

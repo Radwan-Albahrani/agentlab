@@ -59,14 +59,26 @@ export function syncPeople(ctx: Ctx): void {
   synced.set(ctx.db, stamp);
 }
 
-export function person(ctx: Ctx, email: string): PersonRow | undefined {
-  syncPeople(ctx);
-  return ctx.db.select().from(people).where(eq(people.email, email.toLowerCase())).get();
+// A person who chose a handle but never a name goes by the handle, not the name made from their email.
+function shown(row: PersonRow | undefined): PersonRow | undefined {
+  return row?.handleSet && row.name === nameOf(row.email) ? { ...row, name: row.handle } : row;
 }
 
-export function byHandle(ctx: Ctx, handle: string): PersonRow | undefined {
+export function person(ctx: Ctx, email: string): PersonRow | undefined {
+  syncPeople(ctx);
+  return shown(ctx.db.select().from(people).where(eq(people.email, email.toLowerCase())).get());
+}
+
+// Whoever holds the handle, also someone who left the cluster (their row keeps it, so nobody else takes it).
+function holder(ctx: Ctx, handle: string): PersonRow | undefined {
   syncPeople(ctx);
   return ctx.db.select().from(people).where(eq(people.handle, handle.toLowerCase())).get();
+}
+
+// One of the cluster's people now by their handle; someone who left is nobody to mention or assign.
+export function byHandle(ctx: Ctx, handle: string): PersonRow | undefined {
+  const row = holder(ctx, handle);
+  return row && inCluster(ctx, row.email) ? shown(row) : undefined;
 }
 
 // Whether `email` is one of the cluster's people now (an agent owner or an admin).
@@ -80,12 +92,13 @@ export function displayName(ctx: Ctx, email: string): string {
 
 // The person's own handle and name; a handle is unique and never an agent's id or one of their companions'.
 export function setHandle(ctx: Ctx, email: string, handle: string, name?: string): PersonRow {
-  const me = person(ctx, email);
+  syncPeople(ctx);
+  const me = ctx.db.select().from(people).where(eq(people.email, email.toLowerCase())).get(); // as stored, not shown
   if (!me) throw new DocketError('You are not one of this cluster’s people.', 403);
   const wanted = handle.trim().replace(/^@/, '').toLowerCase();
   if (!HANDLE.test(wanted))
     throw new DocketError('A handle is 2 to 30 letters, digits, - or _, starting with a letter.');
-  const other = byHandle(ctx, wanted);
+  const other = holder(ctx, wanted);
   if ((other && other.email !== me.email) || ctx.cluster().agents.some((a) => a.id === wanted && a.owner !== email)) {
     throw new DocketError(`@${wanted} is taken.`);
   }

@@ -1,6 +1,6 @@
 // Ported from host/tests/test_host.py: Dedupe, BuildCachesAndTranscripts, Janitor, Trim, CleanupEvent, ScratchBuilds,
 // WorktreeNotice (the agent image's agent-worktree-remove, which the janitor feeds).
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import {
   chmodSync,
   existsSync,
@@ -15,11 +15,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { dedupe } from '../src/janitor/dedupe.ts';
+import * as dedupeModule from '../src/janitor/dedupe.ts';
 import * as janitor from '../src/janitor/janitor.ts';
+import * as walk from '../src/janitor/walk.ts';
 import { fakeHost, write } from './helpers.ts';
 
 const DAY = 86400;
+const { dedupe } = dedupeModule;
 
 function put(root: string, rel: string, data: string | Uint8Array, ageS = 7200): string {
   const p = join(root, rel);
@@ -33,20 +35,20 @@ function put(root: string, rel: string, data: string | Uint8Array, ageS = 7200):
 const ino = (p: string): number => statSync(p).ino;
 
 describe('dedupe', () => {
-  test('identical package files across worktrees become one', () => {
+  test('identical package files across worktrees become one', async () => {
     const ws = mkdtempSync(join(tmpdir(), 'dd-'));
     const big = 'x'.repeat(8192);
     const a = put(ws, 'worktrees/app/t3-1/node_modules/react/index.js', big);
     const b = put(ws, 'worktrees/app/t3-2/node_modules/react/index.js', big);
     const c = put(ws, 'app/packages/ui/node_modules/react/index.js', big);
     const other = put(ws, 'worktrees/app/t3-2/node_modules/vue/index.js', 'y'.repeat(8192));
-    expect(dedupe([ws])).toEqual([2, 2 * 8192]);
+    expect(await dedupe([ws])).toEqual([2, 2 * 8192]);
     expect(new Set([a, b, c].map(ino)).size).toBe(1);
     expect(ino(other)).not.toBe(ino(a));
-    expect(dedupe([ws])).toEqual([0, 0]);
+    expect(await dedupe([ws])).toEqual([0, 0]);
   });
 
-  test('source files, fresh installs and dry runs are left alone', () => {
+  test('source files, fresh installs and dry runs are left alone', async () => {
     const ws = mkdtempSync(join(tmpdir(), 'dd-'));
     const big = 'z'.repeat(8192);
     const src = [put(ws, 'worktrees/app/t3-1/src/data.json', big), put(ws, 'worktrees/app/t3-2/src/data.json', big)];
@@ -55,18 +57,18 @@ describe('dedupe', () => {
       put(ws, 'worktrees/app/t3-2/node_modules/x/a.js', big, 10),
     ];
     const old = [put(ws, 'a/node_modules/y/b.js', `${big}1`), put(ws, 'b/node_modules/y/b.js', `${big}1`)];
-    expect(dedupe([ws], true)).toEqual([1, 8193]);
+    expect(await dedupe([ws], true)).toEqual([1, 8193]);
     for (const pair of [src, fresh, old]) expect(ino(pair[0] ?? '')).not.toBe(ino(pair[1] ?? ''));
   });
 
-  test("copies in home and bun's own cache share with the workspace; transcripts are never walked", () => {
+  test("copies in home and bun's own cache share with the workspace; transcripts are never walked", async () => {
     const ws = mkdtempSync(join(tmpdir(), 'dd-'));
     const big = 'w'.repeat(8192);
     const inWs = put(ws, 'workspace/app/node_modules/next/dist/server.js', big);
     const copy = put(ws, 'home/r3/w1/node_modules/next/dist/server.js', big); // a chat's full copy of the repo
     const cache = put(ws, 'home/.bun/install/cache/next@15.0.0/dist/server.js', big);
     const skipped = put(ws, 'home/.claude/projects/x/node_modules/a.js', big);
-    const [linked] = dedupe([join(ws, 'workspace'), join(ws, 'home')]);
+    const [linked] = await dedupe([join(ws, 'workspace'), join(ws, 'home')]);
     expect(linked).toBe(2);
     expect(new Set([inWs, copy, cache].map(ino)).size).toBe(1);
     expect(ino(skipped)).not.toBe(ino(inWs));
@@ -193,6 +195,77 @@ test("the cleanup reports on the hub's event feed in the same shape", async () =
   expect(Math.abs((line['at'] as number) - Date.now() / 1000)).toBeLessThan(60);
 });
 
+describe('the preview', () => {
+  test("walks no folder to size it nor reads every package file; sizes come from the storage page's last scan", async () => {
+    const fake = fakeHost();
+    const sara = fake.cfg.agents[0];
+    if (!sara) throw new Error('no agent');
+    const old = Date.now() / 1000 - 10 * DAY;
+    const big = put(sara.path, 'home/old-work/app/node_modules/x/big.js', 'x'.repeat(8192), 10 * DAY);
+    put(sara.path, 'workspace/a/node_modules/x/big.js', 'x'.repeat(8192), 10 * DAY); // a duplicate dedupe would find
+    for (const dir of ['home/old-work/app/node_modules/x', 'home/old-work/app/node_modules', 'home/old-work/app'])
+      utimesSync(join(sara.path, dir), old, old);
+    utimesSync(join(sara.path, 'home/old-work'), old, old);
+    const scanned = { agent: 'sara', path: 'home/old-work/app/node_modules', bytes: 5e8 };
+    fake.host.store.dump('usage.json', { scan: { at: 1, took: 1, items: [scanned], units: {}, stored: true } });
+    fake.answer = (cmd) => {
+      const line = cmd.join(' ');
+      if (line.startsWith('docker ps -q')) return { code: 0, out: 'c1' };
+      if (line.endsWith('agent-t3 worktrees')) return { code: 0, out: '{}' };
+      if (line.includes('agent-worktree-remove')) return { code: 0, out: 'would remove 0 worktrees: none' };
+      return { code: 0, out: '' };
+    };
+    const sized = spyOn(walk, 'size');
+    const shared = spyOn(dedupeModule, 'dedupe');
+    const steps: string[] = [];
+    try {
+      const got = await janitor.tidy(fake.host, sara, true, (s) => steps.push(s));
+      expect(sized).not.toHaveBeenCalled();
+      expect(shared).not.toHaveBeenCalled();
+      expect(got.items.filter((i) => i.kind === 'files').map((i) => [i.name, i.outcome, i.bytes])).toEqual([
+        ['1 node_modules and Python environments', 'cleaned', 5e8],
+        ['identical package files', 'skipped', 0],
+      ]);
+      expect(steps).toContain("Checking sara's processes…");
+      expect(steps).toContain("Checking sara's worktrees…");
+      expect(existsSync(big)).toBe(true);
+      janitor.clear([join(sara.path, 'workspace/a')], false); // the spy sees a real run's walk
+      expect(sized).toHaveBeenCalledTimes(1);
+      // nothing real happened: no prune, no cache clearing
+      expect(fake.calls.some((c) => c.cmd.join(' ').includes('prune'))).toBe(false);
+      expect(fake.calls.filter((c) => c.cmd.at(-1) === 'worktrees')).toHaveLength(1);
+    } finally {
+      sized.mockRestore();
+      shared.mockRestore();
+    }
+  });
+
+  test('agents are tidied two at a time, and those sharing a disk one after another on a real run', async () => {
+    const fake = fakeHost();
+    const base = fake.cfg.agents[0];
+    if (!base) throw new Error('no agent');
+    fake.cfg.agents = ['a', 'b', 'c', 'd'].map((id, i) => ({ ...base, id, storage_unit: i < 2 ? '/pool' : '' }));
+    const running = new Set<string>();
+    let most = 0;
+    let together = false; // a and b at once
+    const tidy: janitor.Parts['tidy'] = async (_h, a) => {
+      running.add(a.id);
+      most = Math.max(most, running.size);
+      together ||= running.has('a') && running.has('b');
+      await Bun.sleep(10);
+      running.delete(a.id);
+      return { lines: [`${a.id}: done`], freed: 1, items: [] };
+    };
+    const parts = { tidy, trim: () => Promise.resolve([]), leftovers: () => Promise.resolve([]) };
+    const dry = await janitor.janitor(fake.host, true, parts);
+    expect([most, together]).toEqual([2, true]);
+    expect(dry.report).toEqual(['a: done', 'b: done', 'c: done', 'd: done']); // in the cluster's order
+    [most, together] = [0, false];
+    await janitor.janitor(fake.host, false, parts);
+    expect([most, together]).toEqual([2, false]); // a and b share /pool: one after the other
+  });
+});
+
 test('only scratch projects left alone lose their rebuildable folders', () => {
   const root = mkdtempSync(join(tmpdir(), 'scratch-'));
   const now = Date.now() / 1000;
@@ -220,15 +293,16 @@ test('only scratch projects left alone lose their rebuildable folders', () => {
   }
   mkdirSync(join(root, 'home/.cache/node_modules'), { recursive: true }); // tool folders are not scratch projects
   const built = ['app/node_modules', 'venv', '.venv-kokoro'];
-  const [dry, size] = janitor.clearBuilds(root, janitor.SCRATCH_DAYS, true);
+  const [dry, guessed] = janitor.clearBuilds(root, janitor.SCRATCH_DAYS, true);
   const [full] = janitor.clearBuilds(root, janitor.SCRATCH_FULL_DAYS, true);
   const rel = (ps: string[]): string[] => ps.map((p) => relative(root, p)).sort();
   expect(rel(dry)).toEqual(built.map((b) => `home/old-work/${b}`).sort());
   // storage filling up: the weekly project's go too
   expect(rel(full)).toEqual(['old-work', 'weekly'].flatMap((p) => built.map((b) => `home/${p}/${b}`)).sort());
-  expect(size).toBeGreaterThan(0);
+  expect(guessed).toBe(0); // a dry run doesn't walk the folders to size them
   expect(existsSync(join(root, 'home/old-work/venv'))).toBe(true);
-  janitor.clearBuilds(root);
+  const [, size] = janitor.clearBuilds(root);
+  expect(size).toBeGreaterThan(0);
   expect(existsSync(join(root, 'home/old-work/.venv-kokoro'))).toBe(false);
   expect(existsSync(join(root, 'home/old-work/notes/venv/how-we-set-it-up.md'))).toBe(true);
   expect(existsSync(join(root, 'home/old-work/src/main.py'))).toBe(true);

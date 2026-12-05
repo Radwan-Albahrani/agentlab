@@ -1,11 +1,13 @@
-# Every check on each pull request and on main. scripts/check.sh runs them in pinned containers, so the runner only
-# needs Docker.
+# Every check on each pull request, on main and on the dependency job's deps/* branches (the host pushes each upgrade
+# there and takes it only when this passes). scripts/check.sh runs them in pinned containers, so the runner only needs
+# Docker. `ci-ok` is the one verdict: green only when every other job passed.
 name: CI
 
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'deps/**']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -51,6 +53,8 @@ jobs:
       - run: scripts/check.sh tests
         env:
           TESTS: ${{ matrix.folder }}
+          CHECK_MEMORY: 4g # the folder's container; the test guard stops a bun test at 1.5 GB before that
+          AGENTLAB_TEST_RSS_MB: 1536
 
   # The hub built as its image and clicked through in a browser (Playwright) over the example data, each hub beside a
   # real Docket of its own built from its image and seeded.
@@ -89,3 +93,19 @@ jobs:
             *)
               docker build -t "agentlab/${{ matrix.image }}:ci" -f "${{ matrix.image }}/Dockerfile" . ;;
           esac
+
+  # The run's one verdict (the dependency job reads it; branch protection can require it): every job above passed,
+  # none failed, was cancelled or skipped.
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [check, folders, tests, browser, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          failed=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"')
+          [ -z "$failed" ] || { echo "$failed"; exit 1; }
+          echo "every job passed"

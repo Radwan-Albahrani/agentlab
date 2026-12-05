@@ -5,7 +5,7 @@ import type { Job } from '../../api/types';
 import { duration } from '../../lib/format';
 import { useNow } from '../../lib/useNow';
 import { colors, font, radius, space, text } from '../../theme/tokens.stylex';
-import { Button } from '../../ui/Button';
+import { Button, LinkButton } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
 import { Appear, Blink, LiveLine, PulseDot } from '../../ui/motion';
 import { Section } from '../../ui/page';
@@ -164,7 +164,11 @@ export function JobHistory({ jobs }: { jobs: Job[] }) {
   const done = jobs.filter((j) => !live(j)).slice(0, 8);
   if (!done.length) return null;
   return (
-    <Section title="Recent changes" icon="history">
+    <Section
+      title="Recent changes"
+      icon="history"
+      right={<LinkButton label="All jobs" icon="list" variant="quiet" small to="/jobs?where=host" />}
+    >
       <div {...stylex.props(styles.history)}>
         {done.map((j) => (
           <JobRow key={j.id} job={j} />

@@ -1,0 +1,1 @@
+ALTER TABLE `comments` ADD `linearResolved` integer DEFAULT false NOT NULL;

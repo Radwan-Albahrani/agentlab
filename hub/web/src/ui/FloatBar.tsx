@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { Glass, Toolbar, ToolbarButton, ToolbarSeparator } from 'liquid-glass-ui-sdk';
+import { easing } from 'liquid-glass-ui-sdk/motion.stylex';
 import { useRef, type ReactNode } from 'react';
 import { useWide } from '../lib/useMedia';
 import { colors, media, motion, radius, space, text } from '../theme/tokens.stylex';
@@ -29,8 +30,9 @@ const styles = stylex.create({
     pointerEvents: 'auto',
     maxWidth: '100%',
     animationName: { default: rise, [motion.still]: 'none' },
-    animationDuration: '220ms',
-    animationTimingFunction: motion.settle,
+    // slides up on the kit's pop spring, as its dialogs grow in
+    animationDuration: easing.popMs,
+    animationTimingFunction: easing.pop,
   },
   // the thick glass: the rows under it stay unreadable, so its icons read clearly
   group: {
