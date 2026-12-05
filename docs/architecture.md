@@ -610,9 +610,8 @@ minutes on a first start.
 **Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old.
 
 **Safe updates.**
-- `agentctl update` never deploys during heavy work: check containers (`agentlab.check=1`), agentlab's transient
-  units in `agentlab.slice` (host jobs, the dependency checks' sandboxes, conversions, the storage scan), or a host
-  short of memory. A scheduled run waits up to 2 hours, then postpones to its next run; by hand it refuses unless
+- `agentctl update` never deploys during heavy work: agentlab's transient units in `agentlab.slice` (host jobs, the
+  dependency checks' sandboxes, conversions, the storage scan), or a host short of memory. A scheduled run waits up to 2 hours, then postpones to its next run; by hand it refuses unless
   `--force`. `update --dry-run` says what would hold it.
 - Once a deploy is verified (agents healthy, host units active, core and Docket services up after 30 s), its release
   is linked as `/opt/agentlab/releases/good`. A deploy that fails or comes up unhealthy puts the previous agent image

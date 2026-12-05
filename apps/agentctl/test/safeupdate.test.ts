@@ -25,8 +25,7 @@ afterEach(() => {
 
 const IDLE = { pressure: 'some avg10=0.50 avg60=0.10\n', meminfo: 'MemTotal: 1000 kB\nMemAvailable: 600 kB\n' };
 
-function host(h: { checks?: string[]; units?: string[]; pressure?: string; meminfo?: string; self?: string }): void {
-  spyOn(safe.probe, 'checkContainers').mockImplementation(() => h.checks ?? []);
+function host(h: { units?: string[]; pressure?: string; meminfo?: string; self?: string }): void {
   spyOn(safe.probe, 'poolUnits').mockImplementation(() => h.units ?? []);
   spyOn(safe.probe, 'pressure').mockImplementation(() => h.pressure ?? IDLE.pressure);
   spyOn(safe.probe, 'meminfo').mockImplementation(() => h.meminfo ?? IDLE.meminfo);
@@ -68,18 +67,13 @@ describe('Machine', () => {
 });
 
 describe('HeavyWork', () => {
-  test('check containers, agentlab job units (not its own) and low memory each count', () => {
+  test('agentlab job units (not its own) and low memory each count', () => {
     host({
-      checks: ['agentlab-check-tests-1'],
       units: ['agentlab-host-agent.service', 'docker-abc.scope', 'agentlab-job-9-1.service', 'run-u42.service'],
       self: 'agentlab-job-9-1.service',
       meminfo: 'MemTotal: 1000 kB\nMemAvailable: 50 kB\n',
     });
-    expect(safe.heavyWork()).toEqual([
-      '1 check container (agentlab-check-tests-1)',
-      'agentlab jobs run-u42.service',
-      'only 5% of memory available (under 10%)',
-    ]);
+    expect(safe.heavyWork()).toEqual(['agentlab jobs run-u42.service', 'only 5% of memory available (under 10%)']);
   });
 
   test('a quiet host has none; memory pressure alone is heavy', () => {
@@ -99,7 +93,7 @@ describe('HeavyWork', () => {
 
 describe('Guard', () => {
   test('by hand, heavy work refuses; --force deploys anyway', async () => {
-    host({ checks: ['agentlab-check-x'] });
+    host({ units: ['agentlab-convert-pool.service'] });
     expect(await safe.guard(new safe.Progress(), { scheduled: false, force: false })).toBe('refused');
     expect(await safe.guard(new safe.Progress(), { scheduled: false, force: true })).toBe('deploying');
   });
@@ -107,7 +101,7 @@ describe('Guard', () => {
   test('scheduled, it waits for the heavy work to end', async () => {
     let looks = 0;
     host({});
-    spyOn(safe.probe, 'checkContainers').mockImplementation(() => (looks++ < 2 ? ['agentlab-check-x'] : []));
+    spyOn(safe.probe, 'poolUnits').mockImplementation(() => (looks++ < 2 ? ['agentlab-job-7-1.service'] : []));
     const slept: number[] = [];
     const p = new safe.Progress();
     const state = await safe.guard(p, {

@@ -1,4 +1,4 @@
-// Safe updates: an update never deploys while heavy work runs (checks, builds, the dependency upgrade, a disk
+// Safe updates: an update never deploys while heavy work runs (builds, the dependency upgrade, a disk
 // conversion, a storage scan, or the host short of memory), and a release that comes up unhealthy is rolled back to the
 // last one that came up healthy. Its lifecycle is the machine below; update.json keeps its state and steps.
 import { readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
@@ -121,12 +121,6 @@ export function ownUnit(cgroup: string = text('/proc/self/cgroup')): string {
 }
 
 export const probe = {
-  checkContainers: (): string[] => {
-    const [rc, out] = run(['docker', 'ps', '--filter', 'label=agentlab.check=1', '--format', '{{.Names}}'], {
-      check: false,
-    });
-    return rc === 0 ? out.split(/\s+/).filter(Boolean) : [];
-  },
   poolUnits: (): string[] => {
     try {
       return readdirSync(POOL).filter((n) => n.endsWith('.service') || n.endsWith('.scope'));
@@ -152,8 +146,6 @@ export function memoryShort(pressure: string, meminfo: string): string {
 // What heavy work runs now, one phrase each; none: an update may deploy.
 export function heavyWork(): string[] {
   const out: string[] = [];
-  const checks = probe.checkContainers();
-  if (checks.length) out.push(`${checks.length} check container${checks.length > 1 ? 's' : ''} (${checks.join(', ')})`);
   const self = probe.self();
   const units = probe.poolUnits().filter((u) => u !== self && HEAVY_UNIT.test(u));
   if (units.length) out.push(`agentlab jobs ${units.join(', ')}`);
