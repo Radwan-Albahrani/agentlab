@@ -76,6 +76,6 @@ describe('the Markdown editor', () => {
     const seen = setup(sent);
     await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), 'x{Meta>}b{/Meta}y{Meta>}{Enter}{/Meta}');
     expect(seen.value).toBe('x**y**');
-    expect(sent).toHaveBeenCalledOnce();
+    expect(sent).toHaveBeenCalledTimes(1);
   });
 });

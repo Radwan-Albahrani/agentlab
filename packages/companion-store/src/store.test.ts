@@ -25,10 +25,10 @@ function open(dir = folder(), schema: Field[] = TABLE.fields): CompanionStore {
   return new CompanionStore({ name: 't', agent: 'agent', dir, schema });
 }
 
-function one<T>(dir: string, sql: string): T {
+function one(dir: string, sql: string): Record<string, unknown> {
   const db = new Database(join(dir, 'companion.db'), { readonly: true });
   try {
-    return db.query(sql).get() as T;
+    return db.query(sql).get() as Record<string, unknown>;
   } finally {
     db.close();
   }
@@ -80,8 +80,8 @@ describe('companion.db', () => {
     const comp = open(dir);
     comp.event('sent', 'Message to Salah', { to: 'Salah', detail: 'Here you go' });
     comp.event('failed', 'x'.repeat(300), { ok: false });
-    expect(one<{ n: number }>(dir, 'select count(*) n from events').n).toBe(2);
-    expect(one<{ t: number; ok: number }>(dir, 'select length(title) t, ok from events where id = 2')).toEqual({
+    expect(one(dir, 'select count(*) n from events').n).toBe(2);
+    expect(one(dir, 'select length(title) t, ok from events where id = 2')).toEqual({
       t: 200,
       ok: 0,
     });
@@ -92,12 +92,12 @@ describe('companion.db', () => {
     const dir = folder();
     const comp = open(dir);
     comp.items([item('hi')]);
-    const before = one<{ u: number }>(dir, "select updated u from items where id = 'store-1'").u;
+    const before = Number(one(dir, "select updated u from items where id = 'store-1'").u);
     await Bun.sleep(10);
     comp.items([item('hi')]);
-    expect(one<{ u: number }>(dir, "select updated u from items where id = 'store-1'").u).toBe(before);
+    expect(one(dir, "select updated u from items where id = 'store-1'").u).toBe(before);
     comp.items([item('hello')]);
-    expect(one<{ u: number }>(dir, "select updated u from items where id = 'store-1'").u).toBeGreaterThan(before);
+    expect(one(dir, "select updated u from items where id = 'store-1'").u).toBeGreaterThan(before);
     comp.close();
   });
 
@@ -108,20 +108,20 @@ describe('companion.db', () => {
     comp.items([it]);
     it.data['text'] = 'edited';
     comp.items([it]);
-    expect(JSON.parse(one<{ d: string }>(dir, "select data d from items where id = 'store-1'").d)).toEqual({
+    expect(JSON.parse(String(one(dir, "select data d from items where id = 'store-1'").d))).toEqual({
       text: 'edited',
     });
     const pull = { id: 'o/r#1', repo: 'o/r', number: 1, updated: 'u', review: { counts: { findings: 1 } } };
     comp.pulls([pull as unknown as PullRow]);
     pull.review.counts.findings = 3;
     comp.pulls([pull as unknown as PullRow]);
-    const data = JSON.parse(one<{ d: string }>(dir, "select data d from pulls where id = 'o/r#1'").d) as typeof pull;
+    const data = JSON.parse(String(one(dir, "select data d from pulls where id = 'o/r#1'").d)) as typeof pull;
     expect(data.review.counts.findings).toBe(3);
     const decision = { id: 'x|1', kind: 'approval', state: 'waiting', at: 1, title: 'Merge?' };
     comp.decisions([decision as DecisionRow]);
     decision.state = 'deciding';
     comp.decisions([decision as DecisionRow]);
-    expect(one<{ s: string }>(dir, "select state s from decisions where id = 'x|1'").s).toBe('deciding');
+    expect(one(dir, "select state s from decisions where id = 'x|1'").s).toBe('deciding');
     comp.close();
   });
 
@@ -149,7 +149,7 @@ describe('companion.db', () => {
     });
     comp.lines([line('1'), line('2')]);
     comp.lines([line('1')], 'k');
-    expect(one<{ n: number }>(dir, 'select count(*) n from thread').n).toBe(1);
+    expect(one(dir, 'select count(*) n from thread').n).toBe(1);
     comp.close();
   });
 
@@ -173,10 +173,10 @@ describe('companion.db', () => {
     old.run("insert into channels values ('slack', 'live', '', '', 1.0, 1.0)");
     old.close();
     const comp = open(dir);
-    expect(one<{ title: string }>(dir, "select title from tasks where id = 't1'").title).toBe('Old');
-    expect(one<{ features: null }>(dir, "select features from channels where app = 'slack'").features).toBeNull();
+    expect(one(dir, "select title from tasks where id = 't1'").title).toBe('Old');
+    expect(one(dir, "select features from channels where app = 'slack'").features).toBeNull();
     comp.channels([{ app: 'slack', state: 'live', detail: '', since: 1, link: 'https://example', features: [] }]);
-    expect(one<{ link: string }>(dir, 'select link from channels').link).toBe('https://example');
+    expect(one(dir, 'select link from channels').link).toBe('https://example');
     expect(existsSync(join(dir, '.pre-ts', '0000_baseline', 'companion.db'))).toBe(true);
     comp.close();
     open(dir).close(); // a second start: nothing to migrate, nothing to back up again

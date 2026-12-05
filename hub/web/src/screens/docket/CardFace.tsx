@@ -485,7 +485,7 @@ function StatusFace({
   mark: ReactNode;
   onStatus?: CardHandlers['onStatus'];
 }) {
-  if (!onStatus) return <>{mark}</>;
+  if (!onStatus) return mark;
   return (
     <span {...stylex.props(styles.above)}>
       <StatusPicker d={d} look="bare" value={card.status} mark={mark} onChange={(s) => s !== card.status && onStatus(card, s)} />

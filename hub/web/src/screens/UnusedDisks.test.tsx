@@ -13,14 +13,14 @@ vi.mock('../api/useAct', () => ({
 
 const GB = 2 ** 30;
 const images: DiskImage[] = [
-  { person: 'sara-example-com', real: 20 * GB, size: 60 * GB, changed: 1764600000, used: true },
+  { person: 'sara-example-com', real: 20 * GB, size: 60 * GB, changed: 1_764_600_000, used: true },
   {
     person: 'albaraa-netzero-sa',
     real: 9.3 * GB,
     size: 120 * GB,
-    changed: 1763300000,
+    changed: 1_763_300_000,
     used: false,
-    peek: { at: 1764600000, fs: 'ext4', folders: [{ path: 'albaraa/home', bytes: 7 * GB }] },
+    peek: { at: 1_764_600_000, fs: 'ext4', folders: [{ path: 'albaraa/home', bytes: 7 * GB }] },
   },
 ];
 

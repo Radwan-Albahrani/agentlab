@@ -106,9 +106,9 @@ test('a post is previewed with buttons, then sent to the group when posted', asy
   const post = posts[0]?.[1] ?? {};
   expect(body(post)).toContain('Release 4.2 is out. **Thanks** all!');
   expect('message_thread_id' in post).toBe(false);
-  const edited = api.of('editMessageText').filter((p) => p['message_id'] === cardTs(task));
-  expect(body(edited[0] ?? {})).toContain('Posting');
-  expect(edited[0]?.['reply_markup']).toEqual({ inline_keyboard: [] });
+  const edited = api.of('editMessageText').find((p) => p['message_id'] === cardTs(task));
+  expect(body(edited ?? {})).toContain('Posting');
+  expect(edited?.['reply_markup']).toEqual({ inline_keyboard: [] });
   expect(everything(api)).toContain('Message posted in #Team');
   expect(itemOf(task).state).toBe('sent');
 });
@@ -248,21 +248,13 @@ test('a button poll in a group counts votes and closes', async () => {
   expect(poll.state).toBe('open');
   await feed(callback(`poll_close|${poll.id}`, { mid: closeId }));
   expect(state.polls[poll.id]?.state).toBe('closed');
-  const final =
-    api
-      .of('editMessageText')
-      .filter((q) => q['chat_id'] === GROUP.id)
-      .at(-1) ?? {};
+  const final = api.of('editMessageText').findLast((q) => q['chat_id'] === GROUP.id) ?? {};
   expect(keyboard(final)).toEqual([]);
   expect(body(final)).toContain('closed');
   const result = sent(api, GROUP.id).at(-1)?.[1] ?? {};
   expect(body(result)).toMatch(/wins|tie/);
   expect((result['reply_parameters'] as { message_id: number }).message_id).toBe(Number(poll.ts)); // under the poll
-  const ownerEdit =
-    api
-      .of('editMessageText')
-      .filter((q) => q['chat_id'] === Number(OWNER))
-      .at(-1) ?? {};
+  const ownerEdit = api.of('editMessageText').findLast((q) => q['chat_id'] === Number(OWNER)) ?? {};
   expect(ownerEdit['message_id']).toBe(closeId);
   expect(body(ownerEdit)).toContain('Poll closed');
 });

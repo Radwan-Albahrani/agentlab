@@ -44,11 +44,11 @@ describe('editing', () => {
   it('is a focused text field, not a focused button or checkbox', () => {
     document.body.innerHTML = '<input id="t" /><input id="c" type="checkbox" /><button id="b">Go</button>';
     expect(editing()).toBe(false);
-    document.getElementById('c')?.focus();
+    document.querySelector<HTMLElement>('#c')?.focus();
     expect(editing()).toBe(false);
-    document.getElementById('b')?.focus();
+    document.querySelector<HTMLElement>('#b')?.focus();
     expect(editing()).toBe(false);
-    document.getElementById('t')?.focus();
+    document.querySelector<HTMLElement>('#t')?.focus();
     expect(editing()).toBe(true);
   });
 
@@ -58,13 +58,14 @@ describe('editing', () => {
     const area = document.querySelector('textarea');
     if (area) area.value = 'half a thought';
     expect(editing()).toBe(true);
-    document.querySelector('[role="dialog"]')?.removeAttribute('data-open');
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (dialog) delete dialog.dataset.open;
     expect(editing()).toBe(false);
   });
 
   it('is a field typed in that still holds its text (a Docket draft), until it is cleared or gone', () => {
     document.body.innerHTML = '<textarea id="draft"></textarea>';
-    const area = document.getElementById('draft') as HTMLTextAreaElement;
+    const area = document.querySelector<HTMLTextAreaElement>('#draft')!;
     area.value = 'A new issue';
     expect(editing()).toBe(false); // filled in by the page, not typed
     area.dispatchEvent(new Event('input', { bubbles: true }));

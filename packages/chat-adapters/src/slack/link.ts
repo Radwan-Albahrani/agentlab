@@ -7,7 +7,10 @@ import type { Secret } from '../secret.ts';
 
 export const PING_TIMEOUT = 15_000; // ms Slack's pong may take: a busy moment is not a dead socket
 export const RESEND_FOR = 60_000; // ms a send made while the socket reconnects waits for the new connection
-const NOT_READY = ['slack_socket_mode_send_while_not_ready_error', 'slack_socket_mode_send_while_disconnected_error'];
+const NOT_READY = new Set([
+  'slack_socket_mode_send_while_not_ready_error',
+  'slack_socket_mode_send_while_disconnected_error',
+]);
 
 // The part of Socket Mode's client a send goes through (Bolt's acks of events).
 export interface SocketSender {
@@ -30,7 +33,7 @@ export function resendWhenReady(client: SocketSender, waitMs = RESEND_FOR, log?:
     try {
       await send(id, body, socket);
     } catch (error) {
-      if (!NOT_READY.includes(code(error))) throw error;
+      if (!NOT_READY.has(code(error))) throw error;
       if (!client.websocket?.isActive()) await reconnected(client, waitMs);
       log?.info('Slack socket back: sending what waited for it');
       await send(id, body); // on the new connection

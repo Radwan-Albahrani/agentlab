@@ -116,14 +116,14 @@ export class SlackTransport implements Transport {
   private me = '';
   private scopes: Record<string, string | null> = {};
   private people: { at: number; list: Json[]; byId: Map<string, Json> } = { at: 0, list: [], byId: new Map() };
-  private others = new Map<string, Json>();
+  private readonly others = new Map<string, Json>();
   private chans: { at: number; list: Channel[] } = { at: 0, list: [] };
-  private names = new Map<string, string>();
+  private readonly names = new Map<string, string>();
   private ownerDm = '';
   private failedWhy = '';
   private seen: string[] = [];
-  private watchers: OnChange[] = [];
-  private handlers: OnMessage[] = [];
+  private readonly watchers: OnChange[] = [];
+  private readonly handlers: OnMessage[] = [];
   readonly actions: [Matcher, OnAction][] = []; // every button handler, as registered (a test presses through them)
   private live = false;
   private tags: { from: Json[] | null; ids: Map<string, Set<string>>; pattern: RegExp | null } = {
@@ -844,7 +844,7 @@ export class SlackTransport implements Transport {
         limit: dm ? DM_LINES : 12,
       });
       return arr(r.messages)
-        .reverse()
+        .toReversed()
         .map((m) => this.threadMessage(m));
     } catch (error) {
       this.log.warn('context failed:', errorOf(error));
@@ -1005,7 +1005,7 @@ export class SlackTransport implements Transport {
       if (m['bot_id'] || m['user'] === this.botUser()) break;
       missed.push(m);
     }
-    for (const m of missed.reverse()) {
+    for (const m of missed.toReversed()) {
       for (const handler of this.handlers) {
         await this.incoming(
           handler,

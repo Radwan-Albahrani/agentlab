@@ -162,7 +162,7 @@ const waiting = new Map<number, (a: LiveAnswer) => void>();
 // The T3 reader thread (t3worker.ts), started on first use; one that crashed fails what waited on it and is replaced.
 function readerThread(): Worker {
   if (reader) return reader;
-  const w = new Worker(new URL('./t3worker.ts', import.meta.url).href);
+  const w = new Worker(new URL('t3worker.ts', import.meta.url).href);
   w.unref(); // it never keeps the hub (or a test run) alive
   w.onmessage = (event: MessageEvent<LiveAnswer>) => {
     waiting.get(event.data.id)?.(event.data);

@@ -2,8 +2,7 @@
 // the queue's workers and schedules, the hub's API, then the sensing pass: every POLL seconds each followed task's
 // outbox and turn, reviews, polls, drafts and requests are looked at; what they decide to do runs as jobs.
 import { mkdirSync } from 'node:fs';
-import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
-import { defineJob, handle } from '@agentlab/queue';
+import { connection, defineJob, handle, recoverStalled, stopWorkers } from '@agentlab/queue';
 import type { Worker } from 'bullmq';
 import { z } from 'zod';
 import * as chat from './chat/index.ts';

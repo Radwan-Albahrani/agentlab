@@ -119,7 +119,7 @@ export const useCompanion = (name: string) =>
   useQuery({ queryKey: ['companion', name], queryFn: () => api.companion(name), refetchInterval: every(5000) });
 export const useDevices = (name: string) => useQuery({ queryKey: ['devices', name], queryFn: () => api.devices(name) });
 export const useNudges = (name: string) =>
-  useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: every(15000) });
+  useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: every(15_000) });
 export const useCompanionCases = (name: string, show: string, limit: number) =>
   useQuery({
     queryKey: ['companion-cases', name, show, limit],
@@ -139,7 +139,7 @@ export const useCompanionTask = (name: string, id: string) =>
   useQuery({
     queryKey: ['companion-task', name, id],
     queryFn: () => api.companionTask(name, id),
-    refetchInterval: every(15000),
+    refetchInterval: every(15_000),
   });
 /** A task whole: a brief one's ledger and conversation, fetched only while it is shown (the page's own copy otherwise). */
 export function useWholeTask<K extends T.Task>(name: string, t: K): K {
@@ -147,7 +147,7 @@ export function useWholeTask<K extends T.Task>(name: string, t: K): K {
     queryKey: ['companion-task', name, t.id],
     queryFn: () => api.companionTask(name, t.id),
     enabled: !!t.brief,
-    refetchInterval: every(15000),
+    refetchInterval: every(15_000),
   });
   return t.brief && query.data ? { ...t, items: query.data.items, conversation: query.data.conversation, brief: false } : t;
 }

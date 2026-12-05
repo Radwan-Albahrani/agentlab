@@ -38,7 +38,7 @@ const styles = stylex.create({
 });
 
 export function EnvVars({ agent, env }: { agent: string; env: Env }) {
-  const keys = Object.keys(env).sort();
+  const keys = Object.keys(env).toSorted();
   return (
     <Section
       title="Environment variables"

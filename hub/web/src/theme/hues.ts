@@ -18,7 +18,7 @@ let version = 0;
 
 const pick = (id: string) => {
   let h = 0;
-  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  for (const ch of id) h = (h * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
   return themes[h % themes.length];
 };
 

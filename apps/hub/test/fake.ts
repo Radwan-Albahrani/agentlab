@@ -2,7 +2,7 @@
 // the watcher's files and the agents' Docket): each served from its contract with Fastify, reached through one fetch
 // the hub is given. URLs: http://agents/<id>/..., http://host/..., http://docket/..., http://bark/... (anything else
 // is unreachable).
-import { serve, useContracts } from '@agentlab/contracts/fastify';
+import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
 import { accounts, type Flow, type Nudge, type Page, type Summary } from '@agentlab/contracts/accounts';
 import { docket } from '@agentlab/contracts/docket';
 import {
@@ -15,7 +15,6 @@ import {
   type Usage,
 } from '@agentlab/contracts/host';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/contracts/jobs';
-import { refuse } from '@agentlab/contracts/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 
@@ -275,7 +274,7 @@ export class Upstream {
         problem: '',
         resting: '',
         windows: [
-          { label: '5 hours', used: 42.0, resetsAt: soon },
+          { label: '5 hours', used: 42, resetsAt: soon },
           { label: 'Week', used: 61.5, resetsAt: soon + 3 * 86400 },
         ],
       },
@@ -286,7 +285,7 @@ export class Upstream {
         current: false,
         problem: '',
         resting: 'near its 5-hour limit',
-        windows: [{ label: '5 hours', used: 98.0, resetsAt: soon }],
+        windows: [{ label: '5 hours', used: 98, resetsAt: soon }],
       },
       {
         name: 'me@example.com',
@@ -328,8 +327,8 @@ export class Upstream {
     };
   }
 
-  private agentApps = new Map<string, FastifyInstance>();
-  private companionApps = new Map<string, FastifyInstance>();
+  private readonly agentApps = new Map<string, FastifyInstance>();
+  private readonly companionApps = new Map<string, FastifyInstance>();
   private hostApp: FastifyInstance | undefined;
   private docketApp: FastifyInstance | undefined;
   private barkApp: FastifyInstance | undefined;

@@ -40,7 +40,7 @@ describe('access', () => {
 
   test('anything but the gate proving who it is gets nothing', async () => {
     const sara = proved('sara@example.com', '0', 'sara');
-    const { ['x-agentlab-user']: _user, ...noUser } = sara;
+    const { 'x-agentlab-user': _user, ...noUser } = sara;
     const cases: Record<string, Record<string, string>> = {
       'no headers': {},
       'no user header': noUser,
@@ -193,7 +193,7 @@ describe('the short address', () => {
       hub: 'http://homebox:7190',
       hubFull: 'http://homebox.tail.ts.net:7190',
     });
-    const dotted = await shortHost(t.hub, v.ctx, { shortHost: 'a.b' }).catch((error: unknown) => String(error));
+    const dotted = await shortHost(t.hub, v.ctx, { shortHost: 'a.b' }).catch(String);
     expect(dotted).toContain('one name with no dots');
     const named = await shortHost(t.hub, v.ctx, { shortHost: 'Box' });
     const found = await shortHost(t.hub, v.ctx, { shortHost: '' });

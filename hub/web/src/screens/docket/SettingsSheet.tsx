@@ -763,7 +763,7 @@ const byType = (rows: StatusRow[]) => TYPES.flatMap((t) => rows.filter((r) => r.
 export const rowsOf = (statuses: DocketStatus[]): StatusRow[] =>
   byType(
     [...statuses]
-      .sort((a, b) => a.position - b.position)
+      .toSorted((a, b) => a.position - b.position)
       .map((s) => ({ key: s.id, id: s.id, name: s.name, type: s.type, color: s.color, role: s.role, linear: s.linear })),
   );
 

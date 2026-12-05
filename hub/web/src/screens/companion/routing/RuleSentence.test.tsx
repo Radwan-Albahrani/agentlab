@@ -27,7 +27,13 @@ vi.mock('../../../api/useAct', () => ({
 }));
 vi.mock('../../../lib/useMedia', () => ({ useWide: () => mocks.wide }));
 
-const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
+const settle = () =>
+  act(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      }),
+  );
 
 const d = {
   name: 'scout',

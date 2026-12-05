@@ -1,7 +1,7 @@
 // The companion under test (tests/conftest.py): fake secrets and folders (env.ts, first), the real Slack transport on
 // a recording fake Slack, T3 reached only through spies, and a fresh state before every test. Each test file imports
 // this first and calls fresh() in its beforeEach; what a module of its own keeps between tests it resets there too.
-import './env.ts';
+import { COMPANION_DIR, OWNERS } from './env.ts';
 import { writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { spyOn } from 'bun:test';
@@ -16,7 +16,6 @@ import { settled } from '../src/later.ts';
 import { key, state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import type { Action, Json, Message, Outcome, Task } from '../src/shapes.ts';
-import { COMPANION_DIR, OWNERS } from './env.ts';
 import { FakeSlack, FakeUserClient } from '@agentlab/chat-adapters/slack/fake';
 import { channelContext } from '../src/chat/context.ts';
 

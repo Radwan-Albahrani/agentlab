@@ -134,7 +134,7 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     let lost = false;
     type UpdateData = (this: Job, data: unknown) => Promise<void>;
     const real = Object.getOwnPropertyDescriptor(Job.prototype, 'updateData')?.value as UpdateData;
-    spyOn(Job.prototype, 'updateData').mockImplementation(function (this: Job, data: unknown) {
+    spyOn(Job.prototype, 'updateData').mockImplementation(function updateData(this: Job, data: unknown) {
       if (this.name === 'review' && !lost) {
         lost = true;
         return Promise.reject(new TypeError('the connection dropped')); // the chat opened, its checkpoint never written

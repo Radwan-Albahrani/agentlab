@@ -39,8 +39,7 @@ export function cookie(header: string | undefined, name: string): string {
 }
 
 // The path and query of a forwarded URI.
-export function splitUri(uri: string | undefined): { path: string; query: string } {
-  const raw = uri ?? '/';
+export function splitUri(raw = '/'): { path: string; query: string } {
   const hash = raw.indexOf('#');
   const noHash = hash < 0 ? raw : raw.slice(0, hash);
   const q = noHash.indexOf('?');

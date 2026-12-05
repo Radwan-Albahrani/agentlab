@@ -321,7 +321,9 @@ function DisksForm({ d, onClose }: { d: Manage; onClose: () => void }) {
   const [reserve, setReserve] = useState(s.hostReserve);
   const { busy, send } = useSubmit('/api/manage/disks', onClose);
   const people = Math.max(1, s.people.length);
-  const reserveBytes = reserve.endsWith('%') ? ((s.host?.size ?? 0) * parseFloat(reserve)) / 100 : parseFloat(reserve) * 2 ** 30;
+  const reserveBytes = reserve.endsWith('%')
+    ? ((s.host?.size ?? 0) * Number.parseFloat(reserve)) / 100
+    : Number.parseFloat(reserve) * 2 ** 30;
   const share = s.host ? Math.floor((s.host.size - (Number.isFinite(reserveBytes) ? reserveBytes : 0)) / people) : 0;
   return (
     <form

@@ -173,7 +173,9 @@ describe('Jobs', () => {
     expect(screen.getByRole('region', { name: 'Held back · 1' })).toBeTruthy();
     expect(screen.getByText(/^Lint failed: apps\/x.test.ts:12 .+ Tried again at the next dependency run/)).toBeTruthy();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Log' }));
-    expect(await screen.findByText('x typescript(no-meaningless-void-operator): void operator is useless here')).toBeTruthy();
+    await expect(
+      screen.findByText('x typescript(no-meaningless-void-operator): void operator is useless here'),
+    ).resolves.toBeTruthy();
   });
 
   it('says calmly when nothing runs', () => {

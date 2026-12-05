@@ -11,7 +11,7 @@ const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const closers: (() => Promise<void> | void)[] = [];
 
 afterAll(async () => {
-  for (const close of closers.reverse()) await close();
+  for (const close of closers.toReversed()) await close();
 });
 
 function agent(): Agent {

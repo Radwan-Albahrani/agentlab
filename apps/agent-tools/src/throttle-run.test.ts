@@ -68,7 +68,7 @@ test("a process tree's memory adds up its children at any depth", () => {
   const proc = join(dir, 'proc');
   const fake = (pid: number, parent: number, pages: number): void => {
     mkdirSync(join(proc, String(pid)), { recursive: true });
-    const rest = ['S', parent, ...Array<number>(19).fill(0), pages];
+    const rest = ['S', parent, ...Array.from({ length: 19 }, () => 0), pages];
     writeFileSync(join(proc, String(pid), 'stat'), `${pid} (sh (x)) ${rest.join(' ')}\n`);
   };
   fake(10, 1, 256 * 2); // 2 MB

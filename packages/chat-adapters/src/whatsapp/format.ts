@@ -6,7 +6,7 @@ import { CODE_SPANS, chars, emoji, split } from '../text.ts';
 export const LIMIT = 4000; // characters per message (WhatsApp takes more; long ones read badly on a phone)
 export const MESSAGES = 3; // per answer; a longer one goes as a file
 export const CAPTION = 1000; // a file's caption
-const BOLD = '\x01'; // stands for WhatsApp's * while italics are converted
+const BOLD = '\u0001'; // stands for WhatsApp's * while italics are converted
 
 // What every message it sends starts with: who is writing from the owner's phone.
 export function signature(name: string): string {

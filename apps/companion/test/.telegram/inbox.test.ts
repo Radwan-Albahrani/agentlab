@@ -71,10 +71,7 @@ test('a tagged ask in the group comes to the owner as a card with approve and de
   const cards = sent(api, Number(OWNER)).map(([, p]) => p);
   expect(ask.card).toBe('9000');
   expect(cards.every((p) => p['message_thread_id'] === 9000)).toBe(true);
-  const edited = api
-    .of('editMessageText')
-    .filter((p) => p['chat_id'] === Number(OWNER))
-    .at(-1);
+  const edited = api.of('editMessageText').findLast((p) => p['chat_id'] === Number(OWNER));
   expect(keyboard(edited).map((b) => b['text'])).toEqual(['Approve', 'Decline']);
   expect(edited?.['message_id']).not.toBe(9000); // the head message, never the topic's own id
   expect(body(edited)).toContain('Salah');

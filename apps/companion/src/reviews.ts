@@ -494,7 +494,7 @@ async function stacksTick(): Promise<void> {
   for (const s of stacksNow()) {
     const cur = s.current;
     if (cur) {
-      const e = [...run()].reverse().find((x) => x.id === cur);
+      const e = run().findLast((x) => x.id === cur);
       const v = e ? verdictOf(e) : null;
       if (queuedEntry(cur) || (e && (v === null || v === 'asked'))) continue;
       if (v === 'stopped') s.state = STACK.to(s.state, 'stopped');
@@ -537,7 +537,7 @@ async function askOne(repo: string, number: number, origin: Origin, by: string |
 
 // The batch's entry for this PR while it is queued or running, or null.
 function going(prId: string): ReviewEntry | null {
-  return [...run()].reverse().find((e) => e.id === prId && [null, 'asked'].includes(verdictOf(e))) ?? null;
+  return run().findLast((e) => e.id === prId && [null, 'asked'].includes(verdictOf(e))) ?? null;
 }
 
 // The batch's entry for this PR while its job waits to start it, or null.
@@ -590,7 +590,8 @@ async function follow(e: ReviewEntry, origin: Origin, by: string, isNew = true):
   asker.msg = await chat.post(ch, thr, `Reviewing ${name}`, { md, note: line });
   const t = state.tasks[e.task ?? ''];
   if (t) {
-    const r = (t.review ??= {});
+    t.review ??= {};
+    const r = t.review;
     r.asked_by ??= [];
     if (!r.asked_by.includes(by)) r.asked_by.push(by);
   }
@@ -682,8 +683,10 @@ async function keepPosted(): Promise<void> {
     // who asked, on the task too (reviews started before it was recorded there)
     const t = state.tasks[e.task ?? ''];
     if (!t) continue;
-    const r = (t.review ??= {});
-    const mine = (r.asked_by ??= []);
+    t.review ??= {};
+    const r = t.review;
+    r.asked_by ??= [];
+    const mine = r.asked_by;
     for (const a of askers(e)) if (!mine.includes(a.user)) mine.push(a.user);
   }
   let changed = false;
@@ -831,7 +834,7 @@ export const batchJob = defineJob({
 export const AGENT_WAIT = 15; // seconds a start waits while the agent restarts, without using up a try
 
 // A job id from a review's request: one per asking message (else per `at`: the hub's request time), never ':'.
-function jobIdFor(item: Queued, at: string = String(Date.now())): string {
+function jobIdFor(item: Queued, at = String(Date.now())): string {
   return `review-${item.repo}-${item.number}-${item.origin?.trigger_ts ?? at}`.replace(/[^\w.-]/g, '-');
 }
 
@@ -889,7 +892,7 @@ async function enqueue(e: ReviewEntry): Promise<void> {
 
 // The entry a review job runs, in the current batch.
 function entryOf(jobId: string): ReviewEntry | null {
-  return [...run()].reverse().find((e) => e.job === jobId) ?? null;
+  return run().findLast((e) => e.job === jobId) ?? null;
 }
 
 // A start that failed for a passing reason (T3, GitHub or the network down) is tried again.
@@ -1012,7 +1015,8 @@ export async function useSlots(): Promise<void> {
 // A batch entry still queued whose job is gone (or that never had one: queued by the Python companion) goes back in
 // line: nothing else would ever start it.
 async function requeueLost(): Promise<void> {
-  for (const e of run().slice()) {
+  const entries = [...run()];
+  for (const e of entries) {
     if (!REVIEW.is(e.state, 'queued') || e.task) continue;
     if (e.job && (await jobState(e)).state !== 'gone') continue;
     e.job ??= jobIdFor({ ...dataOf(e, null), origin: null }, `lost-${batch()?.card ?? ''}`);
@@ -1352,7 +1356,8 @@ async function remind(e: ReviewEntry, t: Task): Promise<boolean> {
 function rerunEnded(task: Task, _outcome: Outcome, _completed: boolean): void {
   const r = reviewOf(task);
   const k = keyOf(task);
-  const reruns = (state.review_reruns ??= []);
+  state.review_reruns ??= [];
+  const reruns = state.review_reruns;
   const followed = new Set([...run().filter((e) => !verdictOf(e)), ...reruns].map((e) => e.task));
   if (r.id && !r.published && !followed.has(k))
     reruns.push({ id: r.id, url: r.url ?? '', title: r.title ?? '', task: k });
@@ -1362,7 +1367,8 @@ tasks.onTurnEnd(rerunEnded);
 
 async function followReruns(): Promise<void> {
   const reruns = state.review_reruns ?? [];
-  for (const e of reruns.slice()) {
+  const each = [...reruns];
+  for (const e of each) {
     const t = state.tasks[e.task ?? ''];
     if (t && (publishing.has(e.task ?? '') || machine.running(t) || (await remind(e, t)))) continue;
     reruns.splice(reruns.indexOf(e), 1);
@@ -1639,7 +1645,7 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
   const k = keyOf(task);
   Object.assign(r, { published: head, summary, url: link, counts, detail });
   task.closed = note;
-  const e = [...run()].reverse().find((x) => x.task === k) ?? null;
+  const e = run().findLast((x) => x.task === k) ?? null;
   const asked = new Set(askers(e ?? {}).map((x) => x.user));
   if (e) {
     e.counts = counts;
@@ -1664,7 +1670,8 @@ export async function tellAuthor(
 ): Promise<void> {
   const author = r.author ?? '';
   const who = config.slackForGithub(author);
-  const told = (state.authors_told ??= {});
+  state.authors_told ??= {};
+  const told = state.authors_told;
   const mine = author.toLowerCase() === config.githubUser().trim().toLowerCase();
   if (!who || config.isOwner(who) || asked.has(who) || mine || config.dryRun() || told[r.id ?? ''] === r.head) return;
   told[r.id ?? ''] = r.head ?? '';
@@ -1853,7 +1860,8 @@ export async function migrateQueued(rows: unknown = COMP.storeAll()['review_queu
     await enqueue(e);
     n += 1;
   }
-  for (const e of run().slice()) {
+  const entries = [...run()];
+  for (const e of entries) {
     // a queued entry the Python queue had lost: it gets its job too
     if (!REVIEW.is(e.state, 'queued') || e.task || e.job) continue;
     e.job = jobIdFor({ ...dataOf(e, null), origin: null }, `lost-${batch()?.card ?? ''}`);

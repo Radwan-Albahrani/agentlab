@@ -411,13 +411,13 @@ test('a note line keeps Slack links in its notification text', async () => {
 });
 
 test('a refused post says why Slack refused', async () => {
-  spyOn(bot.chat, 'postMessage').mockImplementation(() => {
-    return Promise.reject(
+  spyOn(bot.chat, 'postMessage').mockImplementation(() =>
+    Promise.reject(
       Object.assign(new Error('An API error occurred: not_in_channel'), {
         data: { ok: false, error: 'not_in_channel' },
       }),
-    );
-  });
+    ),
+  );
   expect(await chat.post('C_TECH', null, 'Hello', { md: 'Hello' })).toBeNull();
   expect(chat.lastError()).toContain('not_in_channel');
 });

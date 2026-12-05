@@ -12,7 +12,7 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 function closesFence(line: string, fence: string): boolean {
   const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-  return m?.[1] !== undefined && m[1][0] === fence[0] && m[1].length >= fence.length;
+  return m?.[1] !== undefined && fence.startsWith(m[1].charAt(0)) && m[1].length >= fence.length;
 }
 
 // One Markdown line with `<`, `&` (and a `>` that is not a quote marker) turned into entities, code spans kept.
@@ -27,7 +27,7 @@ function inlineSafe(line: string): string {
       const next = line[i + 1] ?? '';
       out.push(next === '<' ? '&lt;' : next === '&' ? '&amp;' : c + next); // `\<` shows `<` either way
       i += 2;
-      lead = lead && /\s/.test(next);
+      lead &&= /\s/.test(next);
       continue;
     }
     if (c === '`') {
@@ -78,12 +78,14 @@ export function safeMd(md: string | null | undefined): string {
     const m = FENCE.exec(line);
     const marks = m?.[1];
     const info = m?.[2] ?? '';
-    if (marks && !(marks[0] === '`' && info.includes('`'))) {
-      if (lines.slice(idx + 1).some((x) => closesFence(x, marks))) {
-        fence = marks;
-        out.push(line.slice(0, line.length - info.length) + info.replace(/[^\p{L}\p{N}_+#.-]/gu, ''));
-        return;
-      }
+    if (
+      marks &&
+      !(marks.startsWith('`') && info.includes('`')) &&
+      lines.slice(idx + 1).some((x) => closesFence(x, marks))
+    ) {
+      fence = marks;
+      out.push(line.slice(0, line.length - info.length) + info.replace(/[^\p{L}\p{N}_+#.-]/gu, ''));
+      return;
     }
     out.push(inlineSafe(line));
   });

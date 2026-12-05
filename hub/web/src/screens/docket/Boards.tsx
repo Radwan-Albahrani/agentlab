@@ -38,7 +38,7 @@ export function BoardTitle({
   onNew?: (kind: Kind) => void;
 }) {
   const navigate = useNavigate();
-  const ordered = [...all.boards].sort((a, b) => Number(a.kind === 'private') - Number(b.kind === 'private'));
+  const ordered = [...all.boards].toSorted((a, b) => Number(a.kind === 'private') - Number(b.kind === 'private'));
   const name = current?.board.name ?? 'Docket';
   return (
     <SectionTitle

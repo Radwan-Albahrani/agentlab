@@ -33,7 +33,7 @@ export interface Call {
 
 function answer(results: unknown = null, status = 200, message = 'Success', code = 'SUCCESS'): Response {
   const body = { code, message, ...(results ? { results } : {}) };
-  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  return Response.json(body, { status });
 }
 
 // `fail[route prefix]` is a list of [status, message] answered in turn; `duringSend` runs inside a /send/ call, before

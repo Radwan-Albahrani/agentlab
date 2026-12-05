@@ -44,9 +44,9 @@ export const CAPTION_LIMIT = 1024; // per photo/video/document caption
 export const MAX_DOWNLOAD = 20 * 1024 * 1024; // what getFile serves bots
 export const MAX_UPLOAD = 50 * 1024 * 1024;
 export const GROUPS_PER_PERSON = 20;
-export const GROUP_WAIT = 1.0; // seconds to collect the photos of an album into one message
+export const GROUP_WAIT = 1; // seconds to collect the photos of an album into one message
 export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'guest_message'];
-const MEMBER = ['member', 'administrator', 'creator', 'restricted'];
+const MEMBER = new Set(['member', 'administrator', 'creator', 'restricted']);
 // The caps of what is kept (oldest first out; a topic's kind is never evicted). A mirrored thread is read back whole:
 // keep it long. The message -> thread index is kept apart from the logs so that old replies still find their task.
 export const LIMITS = {
@@ -160,7 +160,7 @@ const GUEST_ENDS: Readonly<Record<string, string>> = {
 const NO_FALLBACK =
   /chat not found|blocked|kicked|thread|rights|deactivated|forbidden|message to edit|can.t be edited/i;
 const DONE = /^[^\p{L}\p{N}]*(done|close|خلاص|اقفل|سكر|انتهينا)[^\p{L}\p{N}]*$/iu; // "@bot done" in a group topic closes it
-const MENTION_LINK = /\]\(tg:\/\/user\?id=/;
+const MENTION_LINK = '](tg://user?id=';
 
 export type Caller = (method: string, params: Json, opts: CallOptions) => Promise<unknown>;
 export interface Store {
@@ -351,8 +351,8 @@ export class TelegramTransport implements Transport {
 
   me: Me | null = null; // who the bot is (getMe); a test changes when it was read
   private workspaceUrl = '';
-  private handlers: OnMessage[] = [];
-  private watchers: OnChange[] = [];
+  private readonly handlers: OnMessage[] = [];
+  private readonly watchers: OnChange[] = [];
   readonly actions: [Matcher, OnAction][] = []; // every button handler, as registered
   offset = 0;
   readonly logs = new Map<string, Entry[]>(); // 'chat thread' (thread '' = the chat's top level) -> its entries
@@ -589,7 +589,7 @@ export class TelegramTransport implements Transport {
     while (list.length > this.limits.logPerThread) {
       // its index entry stays: replies to it still resolve; a pinned root (see keep) stays too
       const i = list.findIndex((e) => !e.keep);
-      list.splice(i < 0 ? 0 : i, 1);
+      list.splice(Math.max(i, 0), 1);
     }
     this.dirty.add(`log ${key}`);
     while (this.logs.size > this.limits.logThreads) {
@@ -1005,7 +1005,7 @@ export class TelegramTransport implements Transport {
     const first = this.groups.get(key);
     if (first) {
       first.files.push(...msg.files);
-      first.mentioned = first.mentioned || msg.mentioned;
+      first.mentioned ||= msg.mentioned;
       if (msg.text && !first.text) {
         first.text = msg.text;
         first.raw_text = msg.raw_text;
@@ -1037,7 +1037,7 @@ export class TelegramTransport implements Transport {
         !['kicked', 'left'].includes(status),
       );
     } else {
-      const member = MEMBER.includes(status);
+      const member = MEMBER.has(status);
       const byOwner = String(rec(ev['from'])['id']) === this.ctx.policy.owner();
       const known = this.chats.get(String(chat['id']));
       if (member && !byOwner && !known?.trusted) {
@@ -1937,7 +1937,7 @@ export class TelegramTransport implements Transport {
         const member = rec(await this.call('getChatMember', { chat_id: int(cid), user_id: int(this.botUser()) }));
         this.seeChat(
           { id: cid, title: c.name, type: c.type, username: c.username, is_forum: c.forum },
-          MEMBER.includes(str(member['status'])),
+          MEMBER.has(str(member['status'])),
         );
       } catch {
         // unknown: keep what was known
@@ -1955,7 +1955,7 @@ export class TelegramTransport implements Transport {
         try {
           const chat = rec(await this.call('getChat', { chat_id: int(cid) }));
           const member = rec(await this.call('getChatMember', { chat_id: int(cid), user_id: int(this.botUser()) }));
-          this.seeChat(chat, MEMBER.includes(str(member['status'])));
+          this.seeChat(chat, MEMBER.has(str(member['status'])));
         } catch (error) {
           this.log.warn('telegram chat unavailable:', this.scrub(error).slice(0, 80));
         } finally {
@@ -2281,7 +2281,7 @@ export class TelegramTransport implements Transport {
   ): Promise<string[]> {
     let md = opts.md;
     let note = opts.note ?? null;
-    if (!(md || note) && MENTION_LINK.test(text)) md = text; // a mention in the fallback text is Markdown
+    if (!(md || note) && text.includes(MENTION_LINK)) md = text; // a mention in the fallback text is Markdown
     if (this.isGuest(channel)) {
       this.failedWhy = '';
       return [await this.guestPost(String(channel), thread, emoji(md || text || ''), note)];
@@ -2403,7 +2403,7 @@ export class TelegramTransport implements Transport {
     if (this.isLive(ts)) return this.liveUpdate(channel, ts, opts.note || text);
     try {
       let md = opts.md;
-      if (!(md || opts.note) && MENTION_LINK.test(text)) md = text;
+      if (!(md || opts.note) && text.includes(MENTION_LINK)) md = text;
       await this.edit(channel, this.headOf(channel, ts), text, {
         md,
         note: opts.note,

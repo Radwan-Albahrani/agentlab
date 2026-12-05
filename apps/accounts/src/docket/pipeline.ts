@@ -50,7 +50,7 @@ type StepInput = z.input<typeof pipelineStep.schema>;
 
 const RISKY = /migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission/i;
 const PR = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
-const STOPPED: readonly Stage[] = ['stopping', 'stopped', 'failed', 'merged'];
+const STOPPED: ReadonlySet<Stage> = new Set(['stopping', 'stopped', 'failed', 'merged']);
 export const HALT_RETRY_MS = 15_000; // a stop T3 refused is sent again after this, doubling
 export const CI_WAITS = 60; // minutes a merge waits for a running CI
 
@@ -546,9 +546,16 @@ async function plan(d: PipelineDeps, roles: Roles, step: Step, checkpoint: Check
     stage = 'planning';
   } else if (stage !== 'planning') return;
   if (!thread) thread = run.facts.thread;
-  const got = await awaitFile(d, step, checkpoint, thread, 'planning', 'card.json', 'plan', (g) => {
-    return Boolean(str(g['question'])) || (Array.isArray(g['plan']) && g['plan'].length > 0);
-  });
+  const got = await awaitFile(
+    d,
+    step,
+    checkpoint,
+    thread,
+    'planning',
+    'card.json',
+    'plan',
+    (g) => Boolean(str(g['question'])) || (Array.isArray(g['plan']) && g['plan'].length > 0),
+  );
   if (!got || (await question(d, step.runId, got))) return;
   const steps = (got['plan'] as unknown[]).slice(0, 30).map((p) => str(p).slice(0, 300));
   const risk = got['risk'] === 'low' || got['risk'] === 'high' ? got['risk'] : 'normal';
@@ -597,9 +604,16 @@ async function work(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Promis
 
 // The work or fix chat ended: its question, or its pull request.
 async function worked(d: PipelineDeps, step: Step, checkpoint: Checkpoint, thread: string, stage: Stage, what: string) {
-  const got = await awaitFile(d, step, checkpoint, thread, stage, 'card.json', what, (g) => {
-    return Boolean(str(g['question'])) || PR.test(str(g['pr']));
-  });
+  const got = await awaitFile(
+    d,
+    step,
+    checkpoint,
+    thread,
+    stage,
+    'card.json',
+    what,
+    (g) => Boolean(str(g['question'])) || PR.test(str(g['pr'])),
+  );
   if (!got || (await question(d, step.runId, got))) return;
   const m = PR.exec(str(got['pr']));
   clear(d, step.runId, 'card.json');
@@ -767,9 +781,16 @@ async function ownReview(d: PipelineDeps, step: Step, checkpoint: Checkpoint) {
     });
     await checkpoint({ thread });
   }
-  return awaitFile(d, step, checkpoint, thread, 'reviewing', 'review.json', 'verdict', (g) => {
-    return g['verdict'] === 'approve' || g['verdict'] === 'changes';
-  });
+  return awaitFile(
+    d,
+    step,
+    checkpoint,
+    thread,
+    'reviewing',
+    'review.json',
+    'verdict',
+    (g) => g['verdict'] === 'approve' || g['verdict'] === 'changes',
+  );
 }
 
 async function fix(d: PipelineDeps, step: Step, checkpoint: Checkpoint): Promise<void> {
@@ -1060,5 +1081,5 @@ export function checkpointOf(job: Job, step: Step): Checkpoint {
 }
 
 export function isOver(stage: Stage | undefined): boolean {
-  return stage === undefined || STOPPED.includes(stage);
+  return stage === undefined || STOPPED.has(stage);
 }

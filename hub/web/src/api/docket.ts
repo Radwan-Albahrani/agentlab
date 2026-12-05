@@ -54,7 +54,7 @@ export const useDocketIssue = (ref: string | null) =>
     retry: false,
   });
 
-const ENDED = ['completed', 'failed', 'cancelled'];
+const ENDED = new Set(['completed', 'failed', 'cancelled']);
 
 /** A board's import from Linear (its job, the importer's own), read each second until it ends; done, Docket's boards
  * and issues are read again. */
@@ -63,7 +63,7 @@ export function useDocketImport(job: string) {
   const query = useQuery({
     queryKey: ['docket', 'import', job],
     queryFn: () => api.docketImportJob(job),
-    refetchInterval: (q) => (ENDED.includes(q.state.data?.job.state ?? '') ? false : 1000),
+    refetchInterval: (q) => (ENDED.has(q.state.data?.job.state ?? '') ? false : 1000),
   });
   const done = query.data?.job.state === 'completed';
   useEffect(() => {

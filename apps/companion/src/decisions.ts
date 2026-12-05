@@ -116,8 +116,8 @@ function itemRow(k: string, task: Task, it: Item): DecisionRow | null {
 
 function draftRow(key: string, st: Draft): DecisionRow {
   const d = join(drafts.DRAFTS, key);
-  let meta: Json = {};
-  let text = '';
+  let meta: Json;
+  let text: string;
   try {
     meta = JSON.parse(readFileSync(join(d, 'ready.json'), 'utf8')) as Json;
     text = drafts.textOf(d);

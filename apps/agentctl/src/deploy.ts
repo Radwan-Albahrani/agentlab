@@ -185,7 +185,7 @@ export function agentOf(cfg: Cluster, stack: string): AgentCfg | undefined {
 //   stopped  it has no containers at all               newer    a newer image than its containers run (detail: tags)
 //   current  nothing to do                             busy     a newer image, but its agent is mid-turn (detail: id)
 export type DeployKind = 'asked' | 'changed' | 'stopped' | 'newer' | 'current' | 'busy';
-const DEPLOYS: readonly DeployKind[] = ['asked', 'changed', 'stopped', 'newer'];
+const DEPLOYS: ReadonlySet<DeployKind> = new Set(['asked', 'changed', 'stopped', 'newer']);
 
 export class Reason {
   readonly kind: DeployKind;
@@ -197,7 +197,7 @@ export class Reason {
   }
 
   deploys(): boolean {
-    return DEPLOYS.includes(this.kind);
+    return DEPLOYS.has(this.kind);
   }
 
   // What a deploy line adds: only a newer image says why.

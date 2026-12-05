@@ -371,7 +371,7 @@ function authorsOf(d: Companion): Author[] {
     a.prs += 1;
     by.set(p.author, a);
   }
-  return [...by.values()].filter((a) => a.login !== d.pulls?.me).sort((a, b) => b.prs - a.prs);
+  return [...by.values()].filter((a) => a.login !== d.pulls?.me).toSorted((a, b) => b.prs - a.prs);
 }
 
 /** A setting's current value in a few words, for its row ('' when there is nothing to say, or only a path). */

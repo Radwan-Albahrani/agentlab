@@ -198,7 +198,7 @@ export function todoSections(
     .map((key) => ({
       key,
       title: TODO_TITLE[key],
-      cards: (by.get(key) ?? []).sort(ORDER[key]),
+      cards: (by.get(key) ?? []).toSorted(ORDER[key]),
       status: statuses.find((s) => s.type === typeOf[key]),
     }))
     .filter((s) => s.cards.length > 0);

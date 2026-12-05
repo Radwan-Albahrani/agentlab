@@ -159,12 +159,22 @@ function State({ it, children }: { it: CaseItem; children: ReactNode }) {
 }
 
 // states that are an answer to what was asked (an approval's yes or no, a send that went out or was refused...)
-const DECIDED: ItemState[] = ['approved', 'rejected', 'sent', 'applied', 'refused', 'replaced', 'withdrawn', 'failed', 'lost'];
+const DECIDED = new Set<ItemState>([
+  'approved',
+  'rejected',
+  'sent',
+  'applied',
+  'refused',
+  'replaced',
+  'withdrawn',
+  'failed',
+  'lost',
+]);
 
 /** When the item was decided, if it was after it was asked: the time of its last state change. */
 function decidedAt(it: CaseItem): number | null {
   const last = it.history.at(-1);
-  return last && DECIDED.includes(it.state) && last[1] > it.at + 1 ? last[1] : null;
+  return last && DECIDED.has(it.state) && last[1] > it.at + 1 ? last[1] : null;
 }
 
 // how a decision reads, by the state it ended in
@@ -388,7 +398,7 @@ export function Cases({ d, views }: { d: Companion; views?: SectionViews }) {
   const look = { faces: d.faces, profile: d.profile };
   const page = query.data;
   // what runs now first (a stable sort keeps the rest newest first)
-  const shown = [...(page?.cases ?? [])].sort((a, b) => Number(!running(a)) - Number(!running(b)));
+  const shown = [...(page?.cases ?? [])].toSorted((a, b) => Number(!running(a)) - Number(!running(b)));
   const n = page?.counts ?? counts;
   const left = (page?.total ?? 0) - shown.length;
   if (!page) return <Loading />;

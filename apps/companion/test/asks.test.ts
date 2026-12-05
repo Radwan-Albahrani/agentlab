@@ -84,13 +84,13 @@ function lastReceipt(box: string): Receipt {
 
 // Every ask the Python hub wrote into the companion's asks folder (hub/store/companions.py).
 const HUB_WRITES: Json[] = [
-  { text: 'Announce the freeze', channel: 'C_TECH', review: true, at: 1.0 },
-  { type: 'decide', decision: 'd1', approve: true, at: 1.0 },
-  { type: 'pulls', at: 1.0 },
-  { type: 'channels', at: 1.0 },
-  { type: 'review', repo: 'example/app', number: 12, at: 1.0 },
-  { type: 'poll', poll: 'p1', multiple: true, closes: 2.0, close: true },
-  { type: 'remirror', task: 'D1:1.0', at: 1.0 },
+  { text: 'Announce the freeze', channel: 'C_TECH', review: true, at: 1 },
+  { type: 'decide', decision: 'd1', approve: true, at: 1 },
+  { type: 'pulls', at: 1 },
+  { type: 'channels', at: 1 },
+  { type: 'review', repo: 'example/app', number: 12, at: 1 },
+  { type: 'poll', poll: 'p1', multiple: true, closes: 2, close: true },
+  { type: 'remirror', task: 'D1:1.0', at: 1 },
 ];
 
 test('every ask the Python hub left is queued once, as the hub asks now', async () => {
@@ -112,7 +112,7 @@ test('every ask the Python hub left is queued once, as the hub asks now', async 
     { type: 'pulls' },
     { type: 'channels' },
     { type: 'review', repo: 'example/app', number: 12 },
-    { type: 'poll', poll: 'p1', multiple: true, closes: 2.0, close: true },
+    { type: 'poll', poll: 'p1', multiple: true, closes: 2, close: true },
     { type: 'remirror', task: 'D1:1.0' },
   ]);
   expect(readdirSync(dir)).toEqual(['1764699.json.tmp']);
@@ -121,7 +121,7 @@ test('every ask the Python hub left is queued once, as the hub asks now', async 
 
 test('an ask it cannot read is removed and logged', async () => {
   const dir = join(COMP.dir, 'asks-unreadable');
-  pythonAsk('1.json', { type: 'shout', at: 1.0 }, dir);
+  pythonAsk('1.json', { type: 'shout', at: 1 }, dir);
   pythonAsk('2.json', 'not json', dir);
   expect(await asks.migrateAsks(dir)).toBe(0);
   expect(readdirSync(dir)).toEqual([]);

@@ -43,14 +43,12 @@ export function items(c: ClusterJson): Item[] {
     item('Overview', 'overview.activity', 'Recent activity', 'show'),
     item('Overview', 'overview.stacks', 'Stacks', INFRA),
     item('Agents', 'page.agents', 'All agents page', 'show'),
-  ];
-  out.push(...ids(c).map((p) => item('Agents', `profile.${p}`, `${p} agent`, 'show')));
-  out.push(
+    ...ids(c).map((p) => item('Agents', `profile.${p}`, `${p} agent`, 'show')),
     item('Agents', 'agent.resources', 'Memory and heavy jobs', INFRA),
     item('Agents', 'agent.containers', 'Containers on agent pages', INFRA),
     item('Agents', 'agent.pairing', 'Pair a device', INFRA),
     item('Agents', 'agent.env', 'Environment variables', INFRA),
-  );
+  ];
   for (const [name, agent] of companions(c)) {
     out.push(item('Companions', `companion.${name}`, `${displayName(c, name)} (${agent})`, 'show'));
   }

@@ -23,7 +23,7 @@ export function Screen<T>({
   useEffect(() => {
     if (!loaded || jumped.current) return;
     jumped.current = true;
-    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth' });
+    if (hash.length > 1) document.querySelector(`#${CSS.escape(hash.slice(1))}`)?.scrollIntoView({ behavior: 'smooth' });
   }, [loaded, hash]);
 
   if (loaded) return <>{children(query.data as T)}</>;

@@ -178,7 +178,7 @@ test('each disk says its filesystem, and when it became btrfs', () => {
     '/dev/loop0 /p/sara-example-com ext4 rw 0 0\n/dev/loop1 /p/omar-example-com ext4 rw 0 0\n' +
       '/dev/loop2 /p/omar-example-com btrfs rw,compress=zstd:1 0 0\n/dev/loop3 /p/lina-example-com btrfs rw 0 0\n',
   );
-  write(join(dir, 'convert-omar-example-com.json'), JSON.stringify({ state: 'done', at: 1764600000.0 }));
+  write(join(dir, 'convert-omar-example-com.json'), JSON.stringify({ state: 'done', at: 1764600000 }));
   write(join(dir, 'convert-sara-example-com.json'), JSON.stringify({ state: 'copying', at: 5 }));
   expect(storage.kind('/p/sara-example-com', 'sara-example-com', dir, mounts)).toEqual({ fs: 'ext4' }); // converting
   // the btrfs mount over the old one is what is in use

@@ -12,7 +12,7 @@ const ITEM = /^(\s*)([-*+]|\d+[.)])(\s+)(\[[ xX]\]\s+)?(.*)$/;
 const lineAt = (value: string, at: number) => {
   const from = value.lastIndexOf('\n', at - 1) + 1;
   const to = value.indexOf('\n', at);
-  return { from, to: to < 0 ? value.length : to };
+  return { from, to: to === -1 ? value.length : to };
 };
 
 /** Enter in a list item: the next item, numbered on and unticked; Enter in an empty item ends the list with a blank

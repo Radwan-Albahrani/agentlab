@@ -30,8 +30,8 @@ import { clusterIn } from './helpers.ts';
 const GB = 1024;
 const POOL: MemoryUse = [2 * GB, 15 * GB];
 const AGENTS = new Map<string, MemoryUse | undefined>([
-  ['sara', [1 * GB, 12 * GB]],
-  ['omar', [1 * GB, 12 * GB]],
+  ['sara', [GB, 12 * GB]],
+  ['omar', [GB, 12 * GB]],
 ]);
 
 function job(
@@ -87,16 +87,16 @@ describe('admission', () => {
     const running = job('omar', 0, 6 * GB, { admitted: true });
     expect(admit([running, job('sara', 1, 7 * GB)])).toEqual([]);
     expect(admit([running, job('sara', 1, 4 * GB)])).toEqual(['sara-1']);
-    expect(admit([running, job('omar', 1, 6 * GB), job('sara', 2, 6 * GB)], { pool: [1 * GB, 30 * GB] })).toEqual([
+    expect(admit([running, job('omar', 1, 6 * GB), job('sara', 2, 6 * GB)], { pool: [GB, 30 * GB] })).toEqual([
       'sara-2',
     ]);
   });
 
   test('fair between agents, and a new signature is measured once before another runs', () => {
-    const running = [job('sara', 0, 1 * GB, { admitted: true }), job('sara', 1, 1 * GB, { admitted: true })];
-    expect(admit([...running, job('sara', 2, 1 * GB), job('omar', 3, 1 * GB)])).toEqual(['omar-3']);
-    const first = job('sara', 0, 1 * GB, { admitted: true, known: false, signature: 'npm build x' });
-    expect(admit([first, job('omar', 1, 1 * GB, { known: false, signature: 'npm build x' })])).toEqual([]);
+    const running = [job('sara', 0, GB, { admitted: true }), job('sara', 1, GB, { admitted: true })];
+    expect(admit([...running, job('sara', 2, GB), job('omar', 3, GB)])).toEqual(['omar-3']);
+    const first = job('sara', 0, GB, { admitted: true, known: false, signature: 'npm build x' });
+    expect(admit([first, job('omar', 1, GB, { known: false, signature: 'npm build x' })])).toEqual([]);
   });
 });
 

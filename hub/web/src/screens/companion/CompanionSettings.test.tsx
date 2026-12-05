@@ -125,7 +125,7 @@ describe('companion settings: a page saves on Save only', () => {
     expect(posted).toEqual([]);
     await userEvent.click(save());
     expect(posted).toEqual([['/api/companions/leafy/settings', { key: 'review_note', value: 'be brief' }, { quiet: true }]]);
-    expect(await screen.findByText('Saved')).toBeTruthy();
+    await expect(screen.findByText('Saved')).resolves.toBeTruthy();
   });
 
   it('shows fields by the draft: switching reviews off hides the note until Cancel', async () => {

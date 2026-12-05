@@ -68,7 +68,7 @@ function sortedJson(v: unknown): string {
 // JSON as Python writes it: non-ASCII escaped as \uXXXX.
 function pyString(v: unknown): string {
   return (v === undefined ? 'null' : JSON.stringify(v)).replace(
-    /[\u007f-￿]/g,
+    /[\u007F-￿]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
   );
 }
@@ -129,7 +129,7 @@ export function places(theirs: Json[], n: number): [number[], [Json, number][]] 
     moves.push([r, to]);
     floor = to + 1;
   }
-  return [slots, moves.reverse()];
+  return [slots, moves.toReversed()];
 }
 
 export function specOf(body: Rule): RuleSpec {

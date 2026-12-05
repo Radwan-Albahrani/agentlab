@@ -423,7 +423,7 @@ test('the dry run and team modes are not available on Telegram', async () => {
 
 test('a photo sent with a task is downloaded for the agent', async () => {
   const t3log = agent();
-  api.files['PH1'] = Buffer.from('\x89PNG-bytes', 'latin1');
+  api.files['PH1'] = Buffer.from('\u0089PNG-bytes', 'latin1');
   const photo = [
     { file_id: 'PH0', file_unique_id: 'u0', width: 90, height: 90, file_size: 10 },
     { file_id: 'PH1', file_unique_id: 'u1', width: 900, height: 900, file_size: 99 },
@@ -438,7 +438,7 @@ test('a photo sent with a task is downloaded for the agent', async () => {
   expect(getFile).toHaveLength(1);
   expect(getFile[0]?.['file_id']).toBe('PH1');
   const [, task] = onlyTask();
-  expect(readFileSync(join(ROOT, 'tg-files', task.outbox, 'photo_u1.jpg'), 'latin1')).toBe('\x89PNG-bytes'); // where told
+  expect(readFileSync(join(ROOT, 'tg-files', task.outbox, 'photo_u1.jpg'), 'latin1')).toBe('\u0089PNG-bytes'); // where told
 });
 
 test('a file in a follow-up is passed on', async () => {

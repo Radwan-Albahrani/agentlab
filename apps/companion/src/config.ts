@@ -417,7 +417,7 @@ export function evidenceRepo(): string {
 
 // How many reviews run at once (hub setting, applies live: the reviews queue's global concurrency).
 export function reviewSlots(): number {
-  const n = Number.parseInt(String(COMP.setting('review_slots')), 10);
+  const n = Math.trunc(Number(COMP.setting('review_slots')));
   return Number.isNaN(n) ? 4 : Math.max(1, n);
 }
 

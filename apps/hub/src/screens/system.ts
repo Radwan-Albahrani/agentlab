@@ -363,7 +363,7 @@ export function displaySettings(ctx: Ctx): Json {
   return { presenting: ctx.display.presenting, groups: [...groups].map(([name, list]) => ({ name, items: list })) };
 }
 
-const JANITOR_JOBS = ['janitor', 'janitor-preview'];
+const JANITOR_JOBS = new Set(['janitor', 'janitor-preview']);
 
 // What the viewer may read of an item: another person's worktree is only "a worktree" (admins see status, not work).
 function cleanupItem(v: View, i: CleanupItem): CleanupItem {
@@ -393,7 +393,7 @@ function stepOf(progress: JobView['progress']): string | null {
 export async function cleanup(v: View): Promise<Json> {
   const snapshot = await v.hub.host.snapshot();
   const [log, schedules] = await Promise.allSettled([v.hub.host.api.cleanup({}), v.hub.host.api.schedules({})]);
-  const jobs = snapshot.jobs.filter((j) => JANITOR_JOBS.includes(j.name)).sort((a, b) => b.createdAt - a.createdAt);
+  const jobs = snapshot.jobs.filter((j) => JANITOR_JOBS.has(j.name)).sort((a, b) => b.createdAt - a.createdAt);
   // a delayed one is the schedule's next run, shown as `next`, not one waiting its turn
   const live = jobs.find((j) => ['waiting', 'active', 'retrying'].includes(j.state));
   const failed = jobs.find((j) => j.state === 'failed');
