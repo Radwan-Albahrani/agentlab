@@ -1,12 +1,14 @@
 // Tasks: a chat thread kept in sync with a T3 chat. A message to T3 for a task (its start, a follow-up, an answer to its
 // open question) is a `turn` job on the turns queue, so one sent while T3 or the agent is down retries instead of being
 // lost; following the turn's progress (tick) is the 1.5 s sensing pass in main.ts.
+import { basename } from 'node:path';
 import { policy } from '@agentlab/companion-store';
 import { handle, defineJob } from '@agentlab/queue';
 import { epoch, stamp } from '@agentlab/t3db';
 import * as limits from '@agentlab/t3db/limits';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
+import * as attachments from './attachments.ts';
 import * as cases from './cases.ts';
 import * as chat from './chat/index.ts';
 import * as config from './config.ts';
@@ -570,7 +572,9 @@ export async function followUp(
     msg += prompts.ownerInThread(owner, cases.who(task));
   }
   const folder = `${ch}-${task.thread_ts.replaceAll('.', '')}`;
-  const paths = await chat.download(files, folder);
+  const got = await attachments.fetched(files ?? [], folder);
+  const paths = got.filter((a) => a.path).map((a) => `${config.AGENT_FILES}/${folder}/${basename(a.path)}`);
+  const missing = got.filter((a) => !a.path).map((a) => `${a.name} (${a.note})`);
   const [between, more] = quiet(task) ? [[], []] : await sinceLast(task, ts, folder); // a batch thread mixes reviews
   if (between.length) {
     const head = chat.ownAccount(ch)
@@ -579,7 +583,8 @@ export async function followUp(
     msg = `${head}:\n${between.join('\n')}\n\nMy message now:\n${msg}`;
     paths.push(...more);
   }
-  if (paths.length) msg += `\n\nFiles (saved for you):\n${paths.map((p) => `- ${p}`).join('\n')}`;
+  if (paths.length) msg += `\n\nFiles (saved for you):\n${paths.map((p) => `- ${p}`).join('\n')}\n${prompts.SEE}`;
+  if (missing.length) msg += `\n\nFiles of this message that could not be saved for you: ${missing.join(', ')}`;
   const sent = posts.sentList(task);
   if (sent) msg += `\n\n---${prompts.editing(owner, sent)}`;
   const openPolls = polls.forPrompt(ch, task.thread_ts);
@@ -640,7 +645,9 @@ export async function sinceLast(task: Task, ts: string, folder: string): Promise
   const seen = task.seen_ts || task.trigger_ts;
   const msgs = await chat.threadMessages(task.channel, task.thread_ts, ts, seen); // from `seen`: a long thread's tail
   return chat.transcript(
-    msgs.filter((x) => x.quoted === true || (Number(seen) < Number(x.ts) && Number(x.ts) < Number(ts))),
+    msgs.filter(
+      (x) => x.quoted === true || x.replied === true || (Number(seen) < Number(x.ts) && Number(x.ts) < Number(ts)),
+    ),
     folder,
   );
 }

@@ -529,4 +529,5 @@ export interface ThreadMessage {
   native: Json | null;
   at?: number;
   quoted?: boolean; // its own message that the call replies to (WhatsApp)
+  replied?: boolean; // someone's message (not its own) that the call replies to (WhatsApp)
 }
