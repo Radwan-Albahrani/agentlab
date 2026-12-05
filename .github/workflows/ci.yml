@@ -141,6 +141,7 @@ jobs:
           TESTS: ${{ steps.setup.outputs.tests }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           AGENTLAB_TEST_RSS_MB: 1536
+        shell: bash # -o pipefail: a failing test fails the step through its tee
         run: |
           workers=$(nproc)
           valkey=$(sed -n 's/^ *"valkey": *"\([^"]*\)",\{0,1\}$/\1/p' versions.json)
