@@ -289,6 +289,7 @@ export function TodoView({ onHandOff, act, ...p }: BoardProps & { onHandOff?: (c
             if (!o) setAnswering(null);
           }}
           label={asking?.title ?? ''}
+          snapPoints={[0.5, 1]}
         >
           {asking && (
             <div {...stylex.props(styles.answer)}>
@@ -296,7 +297,7 @@ export function TodoView({ onHandOff, act, ...p }: BoardProps & { onHandOff?: (c
               <div>
                 <Button
                   label="Open the issue"
-                  icon="chevron"
+                  icon="next"
                   variant="quiet"
                   small
                   onClick={() => {
