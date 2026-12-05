@@ -372,7 +372,7 @@ test('a second accepted run keeps what the first one took: the overlay is all th
 });
 
 // A fake GitHub. main is `head`, checked out as the fixture; each commit records the pins in its files and each push
-// starts a CI run that stays pending for `pending` looks. Its jobs: tests (apps/host) red while the set pins any of
+// starts a CI run that stays pending for `pending` looks. Its jobs: tests red while the set pins any of
 // `bad`; a `mainRed` job red everywhere (on the base too); a `flaky` job red the first time it runs only. A commit
 // whose message names jobs (CI-Job lines) runs only those.
 interface Commit {
@@ -397,7 +397,7 @@ interface Behavior {
   refuse?: string;
 }
 
-const JOBS = ['check (types)', 'tests (apps/host)', 'tests (apps/agentctl)', 'hub browser'];
+const JOBS = ['types', 'tests', 'lint (workspace)', 'browser'];
 
 function fakeCi(b: Behavior = {}, tree = release()): FakeCi {
   const left = new Map<string, number>();
@@ -447,16 +447,14 @@ function fakeCi(b: Behavior = {}, tree = release()): FakeCi {
       const broken = Object.entries(b.bad ?? {}).find(([n, v]) => commit.pins.includes(`${n}@${v}`))?.[0];
       const jobs: JobResult[] = JOBS.map((name) => {
         if (only.length && !only.includes(name)) return { name, ok: null, url: `${url}/job/${name}` };
-        let ok = !(b.mainRed ?? []).includes(name) && !(name === 'tests (apps/host)' && broken);
+        let ok = !(b.mainRed ?? []).includes(name) && !(name === 'tests' && broken);
         if ((b.flaky ?? []).includes(name) && !ran.has(name)) ok = false;
         ran.add(name);
         return { name, ok, url: `${url}/job/${name}` };
       });
       const red = jobs.filter((j) => j.ok === false);
       const lines = red.map((j) =>
-        j.name === 'tests (apps/host)' && broken
-          ? `(fail) ${broken} broke the queue tests`
-          : `(fail) ${j.name} timed out`,
+        j.name === 'tests' && broken ? `(fail) ${broken} broke the queue tests` : `(fail) ${j.name} timed out`,
       );
       const got: Awaited<ReturnType<Ci['status']>> = red.length
         ? {
@@ -584,9 +582,13 @@ describe('the upgrade, decided by CI', () => {
       ['*', ['zod@4.7.0']],
       ['*', ['zod@4.7.0', 'filebrowser@gtstef/filebrowser:2.1.0-stable']],
     ]);
-    expect(ci.commits[1]?.message).toEndWith('\n\nCI-Job: tests (apps/host)');
-    expect(ci.commits[2]?.message).toEndWith('\n\nCI-Job: tests (apps/host)');
-    expect(new Set(ci.commits.map((c) => c.parent))).toEqual(new Set([MAIN]));
+    expect(ci.commits[1]?.message).toEndWith('\n\nCI-Job: tests');
+    expect(ci.commits[2]?.message).toEndWith('\n\nCI-Job: tests');
+    // candidates and reruns on main; each control on its rerun, so its diff is the upgrade undone
+    for (const [i, c] of ci.commits.entries()) {
+      const control = c.message.startsWith('build(deps): the base without');
+      expect(c.parent).toBe(control ? (ci.commits[i - 1]?.sha ?? '') : MAIN);
+    }
     expect(ci.removed.toSorted()).toEqual(ci.pushes.map((p) => p.branch).toSorted());
     const held = heldIn(env);
     expect(held['npm:bullmq']).toMatchObject({
@@ -595,7 +597,7 @@ describe('the upgrade, decided by CI', () => {
       main: MAIN,
       url: 'https://ci.test/runs/c5',
     });
-    expect(held['npm:bullmq']?.log).toContain('tests (apps/host) failed with the upgrade twice and passed without it.');
+    expect(held['npm:bullmq']?.log).toContain('tests failed with the upgrade twice and passed without it.');
     expect(held['npm:bullmq']?.log).toContain('(fail) bullmq broke the queue tests');
     expect(statusIn(env)['held']).toEqual([
       {
@@ -618,13 +620,13 @@ describe('the upgrade, decided by CI', () => {
 
   test('red on the base too is main’s failure, not the upgrade’s: all taken, the job recorded once as a bug to fix', async () => {
     const fake = fakeHost();
-    const ci = fakeCi({ mainRed: ['hub browser'] });
+    const ci = fakeCi({ mainRed: ['browser'] });
     const env = envOf(fake, ci);
     const { report } = await untilDone(fake.host, env);
     expect(report.upgraded).toHaveLength(3);
     expect(report.held).toEqual([]);
     expect(report.flakes.map((f) => [f.job, f.kind, f.url])).toEqual([
-      ['hub browser', 'main', 'https://ci.test/runs/c3/job/hub browser'],
+      ['browser', 'main', 'https://ci.test/runs/c3/job/browser'],
     ]);
     expect(ci.pushes.map((p) => p.branch.replace(/^deps\/2026-12-03-[0-9a-f]{8}/, '*'))).toEqual([
       '*',
@@ -633,41 +635,41 @@ describe('the upgrade, decided by CI', () => {
     ]);
     expect(heldIn(env)).toEqual({});
     expect(statusIn(env)['flakes']).toEqual([
-      { job: 'hub browser', url: 'https://ci.test/runs/c3/job/hub browser', kind: 'main' },
+      { job: 'browser', url: 'https://ci.test/runs/c3/job/browser', kind: 'main' },
     ]);
     // the hub's one card for the run reads it through the host API
     expect(depsRun(env.dir)).toMatchObject({
       state: 'done',
       upgraded: [{ name: 'bullmq' }, { name: 'zod' }, { name: 'filebrowser' }],
-      flakes: [{ job: 'hub browser', kind: 'main' }],
+      flakes: [{ job: 'browser', kind: 'main' }],
     });
     const events = fake.host.store.events(['deps']);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ title: '3 dependencies upgraded, 1 flaky check to fix', ok: true });
-    expect(events[0]?.detail).toContain('hub browser fails on main too: https://ci.test/runs/c3/job/hub browser');
+    expect(events[0]?.detail).toContain('browser fails on main too: https://ci.test/runs/c3/job/browser');
   });
 
   test('green when run again is a flake: the upgrade is taken and the flake recorded with its job', async () => {
     const fake = fakeHost();
-    const ci = fakeCi({ flaky: ['hub browser'] });
+    const ci = fakeCi({ flaky: ['browser'] });
     const env = envOf(fake, ci);
     const { report } = await untilDone(fake.host, env);
     expect(report.upgraded).toHaveLength(3);
     expect(report.flakes.map((f) => [f.job, f.kind, f.url])).toEqual([
-      ['hub browser', 'flaky', 'https://ci.test/runs/c1/job/hub browser'],
+      ['browser', 'flaky', 'https://ci.test/runs/c1/job/browser'],
     ]);
     expect(existsSync(join(env.dir, 'overlay', 'overlay.json'))).toBe(true);
   });
 
   test('a job already red on the base this run is the base’s at once, never rerun again', async () => {
     const fake = fakeHost();
-    const ci = fakeCi({ bad: { bullmq: '6.8.0' }, mainRed: ['hub browser'] });
+    const ci = fakeCi({ bad: { bullmq: '6.8.0' }, mainRed: ['browser'] });
     const env = envOf(fake, ci);
     const { report } = await untilDone(fake.host, env);
     expect(report.upgraded.map((c) => c.name)).toEqual(['zod', 'filebrowser']);
     expect(report.held.map((c) => c.name)).toEqual(['bullmq']);
-    expect(report.flakes.map((f) => f.job)).toEqual(['hub browser']);
-    // zod alone and zod with filebrowser are red only on hub browser, already the base's: no reruns for them
+    expect(report.flakes.map((f) => f.job)).toEqual(['browser']);
+    // zod alone and zod with filebrowser are red only on browser, already the base's: no reruns for them
     expect(ci.pushes.slice(6).map((p) => p.branch.endsWith('-rerun') || p.branch.endsWith('-control'))).toEqual([
       false,
       false,
@@ -891,7 +893,7 @@ describe('the upgrade, decided by CI', () => {
 
   test('the title says what happened: taken, held, left for later and flakes to fix', () => {
     const c = { kind: 'npm' as const, name: 'zod', from: '4.6.0', to: '4.7.0' };
-    const flake = { job: 'hub browser', url: 'u', kind: 'main' as const, log: '' };
+    const flake = { job: 'browser', url: 'u', kind: 'main' as const, log: '' };
     const none = { upgraded: [], held: [], deferred: [], flakes: [] };
     expect(depsTitle({ ...none, held: [{ ...c, check: 'ci' }] })).toBe('1 held back, none upgraded');
     expect(depsTitle({ ...none, upgraded: [c] })).toBe('1 dependency upgraded');

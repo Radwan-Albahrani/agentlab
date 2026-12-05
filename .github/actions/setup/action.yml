@@ -1,5 +1,5 @@
-# A job's setup after its checkout: Bun, what the diff reaches (scripts/ci/affected.ts; everything outside a pull
-# request) and the installed node_modules it asks for. node_modules are cached whole, keyed by their lockfiles; main
+# A job's setup after its checkout: Bun, what the diff reaches (scripts/ci/affected.ts: a pull request's diff, a deps/*
+# commit's against its parent, everything otherwise) and the installed node_modules it asks for. node_modules are cached whole, keyed by their lockfiles; main
 # saves them, so a pull request restores main's and installs only when it changes a lockfile.
 name: setup
 description: Bun, the diff's selection and cached node_modules
@@ -33,7 +33,9 @@ runs:
         bun-version-file: .bun-version
     - id: affected
       shell: bash
-      run: bun scripts/ci/affected.ts ${{ github.event_name == 'pull_request' && github.base_ref || '' }}
+      run: >-
+        bun scripts/ci/affected.ts ${{ github.event_name == 'pull_request' && github.base_ref
+        || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/deps/') && '--deps' || '') }}
     - id: needed
       shell: bash
       env:

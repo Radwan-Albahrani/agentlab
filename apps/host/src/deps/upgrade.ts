@@ -738,6 +738,7 @@ async function advance(host: Host, env: DepsEnv, from: RunSnapshot): Promise<Adv
         await ensureBase();
         copyDepFiles(baseTree(env), work('control'));
         const trailers = jobTrailers(red);
+        // the control sits on the rerun, its diff the upgrade undone: CI selects from that diff what the candidate ran
         const rerun = await pushFiles(
           ci(),
           c.base,
@@ -748,7 +749,7 @@ async function advance(host: Host, env: DepsEnv, from: RunSnapshot): Promise<Adv
         const control = rerun.ok
           ? await pushFiles(
               ci(),
-              c.base,
+              rerun.sha,
               work('control'),
               `${c.branch}-control`,
               `build(deps): the base without ${named(suspects)}\n\n${trailers}`,

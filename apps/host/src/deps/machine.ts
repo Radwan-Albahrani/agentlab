@@ -1,8 +1,9 @@
 // One dependency run as a machine. Every branch sits on the same base: origin/main as the run found it, plus the
 // accepted overlay (one commit). The upgrades are checked here (install and typecheck), pushed together and decided by
 // CI, which runs only the jobs the change can affect. A red run is attributed before anything is held: the failing jobs
-// run again on the candidate (`-rerun`) and on the base alone (`-control`), side by side; only a job red on the
-// candidate both times and green on the base holds the upgrade back. Anything else is the base's or a flake: the set
+// run again, by kind (a job's shards are one), on the candidate (`-rerun`) and on the base's tree alone (`-control`,
+// committed on the rerun), side by side; only a job red on the candidate both times and green on the base holds the
+// upgrade back. Anything else is the base's or a flake: the set
 // counts as passed and the job is recorded as a flake to fix. A held set of many is bisected: each upgrade alone on top
 // of what passed (a capped number; the rest wait for the next run). The run has a deadline: past it, what passed is
 // taken and the rest waits. Pure: the job does the work and sends it what happened; the run is saved after every move,

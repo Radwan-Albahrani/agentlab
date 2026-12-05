@@ -1,7 +1,7 @@
 // CI for the dependency job: origin/main fetched and checked out, a candidate set committed (signed) on main plus the
 // accepted overlay as a deps/* branch, pushed to GitHub, and decided by the CI workflow's run on that commit (its ci-ok
-// job needs every other), job by job. git and gh run with a home of their own (`[updates] deps_git_home`): its git
-// config signs and its gh sign-in pushes and reads the runs.
+// job needs every other), job kind by job kind. git and gh run with a home of their own (`[updates] deps_git_home`):
+// its git config signs and its gh sign-in pushes and reads the runs.
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { Host } from '../context.ts';
@@ -27,7 +27,6 @@ export interface Ci {
 
 export const WORKFLOW = '.github/workflows/ci.yml';
 export const GATE_JOB = 'ci-ok';
-export const PLAN_JOB = 'plan';
 const GIT_MS = 10 * 60_000;
 
 // owner/name from a GitHub remote URL (https or ssh); undefined for anything else.
@@ -90,6 +89,25 @@ const resultOf = (conclusion: string | null): boolean | null => {
   return false;
 };
 
+// A job's kind, as CI-Job lines name it (scripts/ci/affected.ts reads them): its shard counter dropped, so
+// "tests (1/2)" is tests and "lint (workspace 3/6)" is lint (workspace); "image (apps/gate)" is its own.
+export function jobKind(name: string): string {
+  return name.replace(/ \((?:(.*?) )?\d+\/\d+\)$/, (_, part?: string) => (part ? ` (${part})` : ''));
+}
+
+const RANK = (ok: boolean | null): number => (ok === false ? 2 : ok === null ? 1 : 0);
+
+// The jobs by kind: red when any of its shards is, else not run when any did not run; linked to that shard.
+export function byKind(jobs: readonly JobResult[]): JobResult[] {
+  const kinds = new Map<string, JobResult>();
+  for (const job of jobs) {
+    const kind = jobKind(job.name);
+    const was = kinds.get(kind);
+    if (!was || RANK(job.ok) > RANK(was.ok)) kinds.set(kind, { ...job, name: kind });
+  }
+  return [...kinds.values()];
+}
+
 export function githubCi(host: Host, opts: { repo: string; home: string; gitDir: string }): Ci {
   const remote = `https://github.com/${opts.repo}.git`;
   const env = {
@@ -145,7 +163,9 @@ export function githubCi(host: Host, opts: { repo: string; home: string; gitDir:
         jobs?: { id: number; name: string; conclusion: string | null; html_url?: string }[];
       };
       const listed = (raw.jobs ?? []).filter((j) => j.name !== GATE_JOB);
-      const jobs = listed.map((j) => ({ name: j.name, ok: resultOf(j.conclusion), url: j.html_url ?? run.url }));
+      const jobs = byKind(
+        listed.map((j) => ({ name: j.name, ok: resultOf(j.conclusion), url: j.html_url ?? run.url })),
+      );
       if (run.conclusion === 'success') return { state: 'passed', url: run.url, jobs };
       const failed = listed.filter((j) => resultOf(j.conclusion) === false);
       const first = failed[0];

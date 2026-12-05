@@ -33,7 +33,7 @@ const pushed: RunEvent = { type: 'pushed', branch: 'deps/x', sha: 's1', at: 1 };
 const job = (name: string, ok: boolean | null, url = `u/${name}`): JobResult => ({ name, ok, url });
 const red = (...names: string[]): RunEvent => ({
   type: 'ci_failed',
-  failure: { url: 'u', log: 'red', jobs: [job('check (types)', true), ...names.map((n) => job(n, false))] },
+  failure: { url: 'u', log: 'red', jobs: [job('types', true), ...names.map((n) => job(n, false))] },
 });
 const reruns: RunEvent = {
   type: 'reruns_pushed',
@@ -45,14 +45,14 @@ const verdict = (v: Partial<Verdict>): RunEvent => ({
   type: 'judged',
   verdict: { upgrade: [], url: '', log: '', flakes: [], baseRed: [], ...v },
 });
-const upgradeAtFault = verdict({ upgrade: ['tests (apps/host)'], url: 'r', log: 'tests (apps/host) failed twice' });
-const flaky = verdict({ flakes: [{ job: 'hub browser', url: 'u/hub browser', kind: 'flaky', log: 'red' }] });
+const upgradeAtFault = verdict({ upgrade: ['tests'], url: 'r', log: 'tests failed twice' });
+const flaky = verdict({ flakes: [{ job: 'browser', url: 'u/browser', kind: 'flaky', log: 'red' }] });
 const mainRed = verdict({
-  flakes: [{ job: 'hub browser', url: 'k/hub browser', kind: 'main', log: 'red' }],
-  baseRed: ['hub browser'],
+  flakes: [{ job: 'browser', url: 'k/browser', kind: 'main', log: 'red' }],
+  baseRed: ['browser'],
 });
 // one CI try that goes red and has its red jobs rerun
-const redTry: RunEvent[] = [{ type: 'local_ok' }, pushed, red('tests (apps/host)'), reruns];
+const redTry: RunEvent[] = [{ type: 'local_ok' }, pushed, red('tests'), reruns];
 
 describe('the run machine', () => {
   test('together and green: main and its base found, checked here, pushed, CI passed, taken', () => {
@@ -86,16 +86,14 @@ describe('the run machine', () => {
   test('a red run is attributed before anything is held: its red jobs rerun with and without the upgrade', () => {
     const s = run([found([npm('a')]), ...redTry]);
     expect(stateOf(s)).toBe('awaiting_reruns');
-    expect(s.context.failure?.jobs.filter((j) => j.ok === false).map((j) => j.name)).toEqual(['tests (apps/host)']);
+    expect(s.context.failure?.jobs.filter((j) => j.ok === false).map((j) => j.name)).toEqual(['tests']);
     expect([s.context.rerun?.sha, s.context.control?.sha, s.context.pushedAt]).toEqual(['r1', 'k1', 2]);
   });
 
   test('red on the upgrade twice and green without it: one upgrade alone is held, nothing taken', () => {
     const s = run([found([npm('a')]), ...redTry, upgradeAtFault]);
     expect(stateOf(s)).toBe('done');
-    expect(s.context.held).toEqual([
-      { candidate: npm('a'), check: 'ci', log: 'tests (apps/host) failed twice', url: 'r' },
-    ]);
+    expect(s.context.held).toEqual([{ candidate: npm('a'), check: 'ci', log: 'tests failed twice', url: 'r' }]);
     expect([s.context.passed, s.context.failure, s.context.rerun]).toEqual([[], null, null]);
   });
 
@@ -103,10 +101,10 @@ describe('the run machine', () => {
     const taken = run([found([npm('a')]), ...redTry, flaky]);
     expect(stateOf(taken)).toBe('accepting');
     expect(taken.context.passed).toEqual([npm('a')]);
-    expect(taken.context.flakes.map((f) => [f.job, f.kind])).toEqual([['hub browser', 'flaky']]);
+    expect(taken.context.flakes.map((f) => [f.job, f.kind])).toEqual([['browser', 'flaky']]);
     const onMain = run([found([npm('a')]), ...redTry, mainRed]);
     expect(stateOf(onMain)).toBe('accepting');
-    expect(onMain.context.baseRed).toEqual(['hub browser']);
+    expect(onMain.context.baseRed).toEqual(['browser']);
   });
 
   test('a set of many held is bisected: each alone on what passed, attributed the same way, capped, the rest deferred', () => {
@@ -128,24 +126,24 @@ describe('the run machine', () => {
       ['d', 'typecheck'],
     ]);
     expect(s.context.deferred.map((c) => c.name)).toEqual(['e', 'f']);
-    expect(s.context.flakes.map((f) => f.job)).toEqual(['hub browser']);
+    expect(s.context.flakes.map((f) => f.job)).toEqual(['browser']);
   });
 
   test('a job red on the base already this run is the base’s at once: no reruns, the flake not counted twice', () => {
-    // together: tests (apps/host) is the set's, hub browser red on the base too
+    // together: tests is the set's, browser red on the base too
     const both = verdict({
-      upgrade: ['tests (apps/host)'],
-      flakes: [{ job: 'hub browser', url: 'k/hub browser', kind: 'main', log: 'red' }],
-      baseRed: ['hub browser'],
+      upgrade: ['tests'],
+      flakes: [{ job: 'browser', url: 'k/browser', kind: 'main', log: 'red' }],
+      baseRed: ['browser'],
     });
     let s = run([found([npm('a'), npm('b')]), ...redTry, both]);
     expect(stateOf(s)).toBe('checking');
-    s = run([{ type: 'local_ok' }, pushed, red('hub browser')], s);
+    s = run([{ type: 'local_ok' }, pushed, red('browser')], s);
     expect(stateOf(s)).toBe('checking'); // a passed, b is next
     expect(s.context.passed).toEqual([npm('a')]);
-    expect(s.context.flakes.map((f) => f.job)).toEqual(['hub browser']);
+    expect(s.context.flakes.map((f) => f.job)).toEqual(['browser']);
     // a red job of its own still goes to the reruns
-    s = run([{ type: 'local_ok' }, pushed, red('hub browser', 'tests (apps/host)')], s);
+    s = run([{ type: 'local_ok' }, pushed, red('browser', 'tests')], s);
     expect(stateOf(s)).toBe('attributing');
   });
 
@@ -168,7 +166,7 @@ describe('the run machine', () => {
     const never = run([found([npm('a')]), { type: 'local_ok' }, { ...fail, retryable: false }]);
     expect(stateOf(never)).toBe('failed');
     // the reruns' push the same way, back to attributing
-    let r = run([found([npm('a')]), { type: 'local_ok' }, pushed, red('hub browser'), fail]);
+    let r = run([found([npm('a')]), { type: 'local_ok' }, pushed, red('browser'), fail]);
     expect(stateOf(r)).toBe('rerun_push_failed');
     r = run([{ type: 'retry_push' }], r);
     expect(stateOf(r)).toBe('attributing');
@@ -231,20 +229,20 @@ describe('the run machine', () => {
 describe('attribution', () => {
   const first: Failure = {
     url: 'https://ci/1',
-    log: 'CI run: https://ci/1\nfailed job: hub browser',
-    jobs: [job('check (types)', true), job('hub browser', false, 'https://ci/1/browser')],
+    log: 'CI run: https://ci/1\nfailed job: browser',
+    jobs: [job('types', true), job('browser', false, 'https://ci/1/browser')],
   };
   const decided = (url: string, ok: boolean | null) => ({
     url,
-    log: ok === false ? `CI run: ${url}\nfailed job: hub browser` : '',
-    jobs: [job('check (types)', null), job('hub browser', ok, `${url}/browser`)],
+    log: ok === false ? `CI run: ${url}\nfailed job: browser` : '',
+    jobs: [job('types', null), job('browser', ok, `${url}/browser`)],
   });
 
   test('red on the candidate again and green on the base: the upgrade’s, with the rerun as its proof', () => {
     expect(attribute(first, decided('https://ci/2', false), decided('https://ci/3', true))).toEqual({
-      upgrade: ['hub browser'],
+      upgrade: ['browser'],
       url: 'https://ci/2',
-      log: 'hub browser failed with the upgrade twice and passed without it.\nCI run: https://ci/2\nfailed job: hub browser',
+      log: 'browser failed with the upgrade twice and passed without it.\nCI run: https://ci/2\nfailed job: browser',
       flakes: [],
       baseRed: [],
     });
@@ -253,25 +251,23 @@ describe('attribution', () => {
   test('red on the base too: main’s own failure, never the upgrade’s, its control job linked', () => {
     const v = attribute(first, decided('https://ci/2', false), decided('https://ci/3', false));
     expect(v.upgrade).toEqual([]);
-    expect(v.flakes.map((f) => [f.job, f.kind, f.url])).toEqual([['hub browser', 'main', 'https://ci/3/browser']]);
-    expect(v.baseRed).toEqual(['hub browser']);
+    expect(v.flakes.map((f) => [f.job, f.kind, f.url])).toEqual([['browser', 'main', 'https://ci/3/browser']]);
+    expect(v.baseRed).toEqual(['browser']);
   });
 
   test('green when run again: a flake, linked to the job that failed', () => {
     const v = attribute(first, decided('https://ci/2', true), decided('https://ci/3', true));
     expect(v.upgrade).toEqual([]);
-    expect(v.flakes.map((f) => [f.job, f.kind, f.url])).toEqual([['hub browser', 'flaky', 'https://ci/1/browser']]);
+    expect(v.flakes.map((f) => [f.job, f.kind, f.url])).toEqual([['browser', 'flaky', 'https://ci/1/browser']]);
     // green again on the candidate though red on the base: still main's
     expect(attribute(first, decided('u', true), decided('k', false)).flakes[0]?.kind).toBe('main');
   });
 
   test('a rerun or control that never ran the job cannot clear the upgrade', () => {
     expect(attribute(first, decided('https://ci/2', false), decided('https://ci/3', null)).upgrade).toEqual([
-      'hub browser',
+      'browser',
     ]);
-    expect(attribute(first, decided('https://ci/2', null), decided('https://ci/3', true)).upgrade).toEqual([
-      'hub browser',
-    ]);
+    expect(attribute(first, decided('https://ci/2', null), decided('https://ci/3', true)).upgrade).toEqual(['browser']);
   });
 });
 
@@ -358,24 +354,28 @@ describe('CI on GitHub', () => {
     answers[list] = runs('completed', 'success');
     answers[jobsOf] = JSON.stringify({
       jobs: [
-        { id: 69, name: 'plan', conclusion: 'success', html_url: `${url}/job/69` },
-        { id: 70, name: 'hub browser', conclusion: 'skipped', html_url: `${url}/job/70` },
+        { id: 68, name: 'types', conclusion: 'success', html_url: `${url}/job/68` },
+        { id: 69, name: 'browser (1/12)', conclusion: 'success', html_url: `${url}/job/69` },
+        { id: 70, name: 'browser (2/12)', conclusion: 'skipped', html_url: `${url}/job/70` },
         { id: 72, name: 'ci-ok', conclusion: 'success' },
       ],
     });
+    // by kind: a job's shards are one, not run when any of them was not
     expect(await ci.status('c1')).toEqual({
       state: 'passed',
       url,
       jobs: [
-        { name: 'plan', ok: true, url: `${url}/job/69` },
-        { name: 'hub browser', ok: null, url: `${url}/job/70` },
+        { name: 'types', ok: true, url: `${url}/job/68` },
+        { name: 'browser', ok: null, url: `${url}/job/70` },
       ],
     });
     answers[list] = runs('completed', 'failure');
     answers[jobsOf] = JSON.stringify({
       jobs: [
-        { id: 70, name: 'check (types)', conclusion: 'success', html_url: `${url}/job/70` },
-        { id: 71, name: 'tests (apps/host)', conclusion: 'failure', html_url: `${url}/job/71` },
+        { id: 70, name: 'lint (workspace 1/6)', conclusion: 'success', html_url: `${url}/job/70` },
+        { id: 74, name: 'tests (1/2)', conclusion: 'success', html_url: `${url}/job/74` },
+        { id: 71, name: 'tests (2/2)', conclusion: 'failure', html_url: `${url}/job/71` },
+        { id: 73, name: 'image (apps/gate)', conclusion: 'success', html_url: `${url}/job/73` },
         { id: 72, name: 'ci-ok', conclusion: 'failure' },
       ],
     });
@@ -387,10 +387,11 @@ describe('CI on GitHub', () => {
     expect(await ci.status('c1')).toEqual({
       state: 'failed',
       url,
-      log: `CI run: ${url}\nfailed job: tests (apps/host)\n(fail) deps > holds [3ms]`,
+      log: `CI run: ${url}\nfailed job: tests (2/2)\n(fail) deps > holds [3ms]`,
       jobs: [
-        { name: 'check (types)', ok: true, url: `${url}/job/70` },
-        { name: 'tests (apps/host)', ok: false, url: `${url}/job/71` },
+        { name: 'lint (workspace)', ok: true, url: `${url}/job/70` },
+        { name: 'tests', ok: false, url: `${url}/job/71` },
+        { name: 'image (apps/gate)', ok: true, url: `${url}/job/73` },
       ],
     });
   });

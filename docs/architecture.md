@@ -745,16 +745,20 @@ Two layers, both of which never cut off a running T3 turn by default:
     origin with the git and gh of `[updates] deps_git_home` (a home whose git config signs commits and whose gh is
     signed in with `repo`; empty: every run fails saying so). `ci-ok`, read job by job from the workflow run on that
     commit (`gh api`, polled every 2 min as a delayed job, at most 2 h per run), is the verdict.
-  - **Only what the change can affect.** On `deps/**`, `.github/workflows/ci.yml`'s `plan` job (`scripts/affected.ts`)
-    picks the jobs from the commit's own change: a new Bun runs everything; an image pin runs the stacks' render tests
-    (`apps/agentctl`), Valkey's also the agent image and the test folders on a real Valkey; a build pin the agent
-    image and the render tests; a package the type check plus, for each member listing it and every member depending
-    on one (the reverse dependencies), its tests, its image and (hub, Docket) the browser suite; a lint-only tool
-    (`oxlint`, `oxlint-tsgolint`) the type check alone. `CI-Job: <name>` lines in a commit message name the jobs
-    exactly. Pull requests and main run everything; `ci-ok` passes when the plan ran and no planned job failed.
-  - **Attribution, not guessing.** A red run is not yet the upgrade's: its red jobs are pushed again, side by side, on
-    the candidate (`-rerun`) and on the base alone (`-control`, the same commit of main), each naming exactly those
-    jobs. Only a job red on the candidate again while green on the base holds the upgrade back. Red on the base too
+  - **Only what the change can affect.** CI's one selector, `scripts/ci/affected.ts` (run by every job's setup), reads
+    a `deps/**` commit against its parent, as it reads a pull request's diff: the same file rules, with the files that
+    otherwise reach everything read key by key. A new Bun, a lock moved with no manifest, or anything but a version
+    moved there runs everything; an image pin runs the stacks' render tests (`apps/agentctl`), Valkey's also the agent
+    image and the tests on a real Valkey; a build pin the agent image and the render tests; a root tool only the linter
+    runs (`oxlint`, `oxlint-tsgolint`) the workspace lint, any other root package every test too; a member's package
+    what its manifest reaches (its tests and its dependents', their lint, the browser suite through the hub or Docket,
+    every image). `CI-Job: <kind>` lines in a commit message narrow that to the job kinds they name (a kind is a job
+    without its shard: `tests`, `lint (workspace)`, `browser`, `image (apps/gate)`). A job the selection does not
+    reach passes having run nothing; `ci-ok` passes when no job failed.
+  - **Attribution, not guessing.** A red run is not yet the upgrade's: its red job kinds (red when any shard is) are
+    pushed again, side by side, on the candidate (`-rerun`) and on the base's tree alone (`-control`, committed on the
+    rerun so its diff, the upgrade undone, selects the same jobs), each naming exactly those kinds. Only a kind red on
+    the candidate again while green on the base holds the upgrade back. Red on the base too
     is main's own failure; green on the rerun is a flake. Either way the upgrade is taken (when nothing else failed)
     and the job is recorded as a flake with its job's link: shown once, on the run's card, as a bug to fix. A job
     already red on the base this run is the base's at once, without reruns.
