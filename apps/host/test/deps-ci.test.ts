@@ -1,10 +1,12 @@
-// The dependency run's machine (every state and its way out) and the CI it is decided by, against a fake GitHub: the
-// signed commit on the release's commit, the push, and reading a run's verdict and why it failed.
+// The dependency run's machine (every state and its way out), the attribution of a red CI run, and the CI it is
+// decided by against a fake GitHub: main fetched and checked out, the signed commit, the push, and a run's verdict job
+// by job with why it failed.
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { githubCi, githubRepo, whyFailed, WORKFLOW } from '../src/deps/ci.ts';
+import { attribute } from '../src/deps/attribute.ts';
+import { githubCi, githubRepo, problems, whyFailed, WORKFLOW } from '../src/deps/ci.ts';
 import {
   begin,
   MAX_ALONE,
@@ -14,23 +16,50 @@ import {
   restore,
   save,
   stateOf,
+  type Failure,
+  type JobResult,
   type RunEvent,
   type RunSnapshot,
+  type Verdict,
 } from '../src/deps/machine.ts';
 import type { Candidate } from '../src/deps/upgrade.ts';
 import { fakeHost } from './helpers.ts';
 
 const npm = (name: string): Candidate => ({ kind: 'npm', name, from: '1.0.0', to: '2.0.0' });
-const run = (events: RunEvent[], from: RunSnapshot = begin('abc-1', 'abc')): RunSnapshot =>
+const run = (events: RunEvent[], from: RunSnapshot = begin(0)): RunSnapshot =>
   events.reduce((s, e) => move(s, e), from);
+const found = (candidates: Candidate[]): RunEvent => ({ type: 'found', main: 'm1', base: 'b1', candidates });
 const pushed: RunEvent = { type: 'pushed', branch: 'deps/x', sha: 's1', at: 1 };
+const job = (name: string, ok: boolean | null, url = `u/${name}`): JobResult => ({ name, ok, url });
+const red = (...names: string[]): RunEvent => ({
+  type: 'ci_failed',
+  failure: { url: 'u', log: 'red', jobs: [job('types', true), ...names.map((n) => job(n, false))] },
+});
+const reruns: RunEvent = {
+  type: 'reruns_pushed',
+  rerun: { branch: 'deps/x-rerun', sha: 'r1' },
+  control: { branch: 'deps/x-control', sha: 'k1' },
+  at: 2,
+};
+const verdict = (v: Partial<Verdict>): RunEvent => ({
+  type: 'judged',
+  verdict: { upgrade: [], url: '', log: '', flakes: [], baseRed: [], ...v },
+});
+const upgradeAtFault = verdict({ upgrade: ['tests'], url: 'r', log: 'tests failed twice' });
+const flaky = verdict({ flakes: [{ job: 'browser', url: 'u/browser', kind: 'flaky', log: 'red' }] });
+const mainRed = verdict({
+  flakes: [{ job: 'browser', url: 'k/browser', kind: 'main', log: 'red' }],
+  baseRed: ['browser'],
+});
+// one CI try that goes red and has its red jobs rerun
+const redTry: RunEvent[] = [{ type: 'local_ok' }, pushed, red('tests'), reruns];
 
 describe('the run machine', () => {
-  test('together and green: found, checked here, pushed, CI passed, taken', () => {
+  test('together and green: main and its base found, checked here, pushed, CI passed, taken', () => {
     const states: string[] = [];
-    let s = begin('abc-1', 'abc');
+    let s = begin(5);
     for (const e of [
-      { type: 'found', candidates: [npm('zod'), npm('bullmq')] },
+      found([npm('a'), npm('b')]),
       { type: 'local_ok' },
       pushed,
       { type: 'ci_passed', url: 'u' },
@@ -40,168 +69,205 @@ describe('the run machine', () => {
       states.push(stateOf(s));
     }
     expect(states).toEqual(['checking', 'pushing', 'awaiting_ci', 'accepting', 'done']);
-    expect(s.context.passed.map((c) => c.name)).toEqual(['zod', 'bullmq']);
-    expect(s.context.branch).toBe(''); // its branch is gone once CI said
+    expect(s.context).toMatchObject({ startedAt: 5, main: 'm1', base: 'b1', branch: 'deps/x', sha: 's1' });
+    expect(s.context.passed.map((c) => c.name)).toEqual(['a', 'b']);
   });
 
-  test('nothing newer: done at once', () => {
-    expect(stateOf(run([{ type: 'found', candidates: [] }]))).toBe('done');
+  test('nothing newer: done at once, its main kept; main out of reach: failed, saying why', () => {
+    expect(stateOf(run([found([])]))).toBe('done');
+    expect(run([found([])]).context.main).toBe('m1');
+    const failed = run([{ type: 'unreachable', reason: 'git fetch: no route' }]);
+    expect([stateOf(failed), failed.context.error]).toEqual([
+      'failed',
+      'could not start from main: git fetch: no route',
+    ]);
   });
 
-  test('a red set is bisected: each alone on what passed, a capped number of CI runs, the rest for the next run', () => {
-    const found = ['a', 'b', 'c', 'd', 'e', 'f'].map(npm);
-    let s = run([{ type: 'found', candidates: found }, { type: 'local_ok' }, pushed]);
-    s = move(s, { type: 'ci_failed', url: 'u0', log: 'red' });
-    expect(stateOf(s)).toBe('controlling');
-    // the base alone passes: the failure is the set's, so it is bisected
-    s = run([pushed, { type: 'ci_passed', url: 'c0' }], s);
+  test('a red run is attributed before anything is held: its red jobs rerun with and without the upgrade', () => {
+    const s = run([found([npm('a')]), ...redTry]);
+    expect(stateOf(s)).toBe('awaiting_reruns');
+    expect(s.context.failure?.jobs.filter((j) => j.ok === false).map((j) => j.name)).toEqual(['tests']);
+    expect([s.context.rerun?.sha, s.context.control?.sha, s.context.pushedAt]).toEqual(['r1', 'k1', 2]);
+  });
+
+  test('red on the upgrade twice and green without it: one upgrade alone is held, nothing taken', () => {
+    const s = run([found([npm('a')]), ...redTry, upgradeAtFault]);
+    expect(stateOf(s)).toBe('done');
+    expect(s.context.held).toEqual([{ candidate: npm('a'), check: 'ci', log: 'tests failed twice', url: 'r' }]);
+    expect([s.context.passed, s.context.failure, s.context.rerun]).toEqual([[], null, null]);
+  });
+
+  test('a flake or main’s own failure is not the upgrade’s: taken, the flake kept, the base’s red job remembered', () => {
+    const taken = run([found([npm('a')]), ...redTry, flaky]);
+    expect(stateOf(taken)).toBe('accepting');
+    expect(taken.context.passed).toEqual([npm('a')]);
+    expect(taken.context.flakes.map((f) => [f.job, f.kind])).toEqual([['browser', 'flaky']]);
+    const onMain = run([found([npm('a')]), ...redTry, mainRed]);
+    expect(stateOf(onMain)).toBe('accepting');
+    expect(onMain.context.baseRed).toEqual(['browser']);
+  });
+
+  test('a set of many held is bisected: each alone on what passed, attributed the same way, capped, the rest deferred', () => {
+    const six = ['a', 'b', 'c', 'd', 'e', 'f'].map(npm);
+    let s = run([found(six), ...redTry, upgradeAtFault]);
     expect(stateOf(s)).toBe('checking');
-    expect(s.context).toMatchObject({ phase: 'alone', tries: 1, alone: npm('a'), trying: [npm('a')], held: [] });
-    // a passes: b is tried on top of it
-    s = run([{ type: 'local_ok' }, pushed, { type: 'ci_passed', url: 'u1' }], s);
-    expect(s.context.trying.map((c) => c.name)).toEqual(['a', 'b']);
-    // b fails here, c fails on CI, d passes: the cap reached, e and f wait
-    s = run(
-      [
-        { type: 'local_failed', check: 'typecheck', log: 'TS2322' },
-        { type: 'local_ok' },
-        pushed,
-        { type: 'ci_failed', url: 'u3', log: '(fail) c' },
-        { type: 'local_ok' },
-        pushed,
-        { type: 'ci_passed', url: 'u4' },
-      ],
-      s,
-    );
+    expect([s.context.phase, s.context.alone?.name, s.context.tries]).toEqual(['alone', 'a', 1]);
+    s = run([...redTry, upgradeAtFault], s); // a is the upgrade's
+    expect(s.context.held.map((h) => h.candidate.name)).toEqual(['a']);
+    s = run([{ type: 'local_ok' }, pushed, { type: 'ci_passed', url: 'u' }], s); // b passes
+    expect(s.context.trying.map((c) => c.name)).toEqual(['b', 'c']);
+    s = run([...redTry, flaky], s); // c is red, but a flake: taken
+    expect(s.context.passed.map((c) => c.name)).toEqual(['b', 'c']);
+    s = run([{ type: 'local_failed', check: 'typecheck', log: 'TS2322' }], s); // d fails here
     expect(stateOf(s)).toBe('accepting');
     expect(s.context.tries).toBe(MAX_ALONE);
-    expect(s.context.passed.map((c) => c.name)).toEqual(['a', 'd']);
-    expect(s.context.held.map((h) => [h.candidate.name, h.check, h.url])).toEqual([
-      ['b', 'typecheck', ''],
-      ['c', 'ci', 'u3'],
+    expect(s.context.held.map((h) => [h.candidate.name, h.check])).toEqual([
+      ['a', 'ci'],
+      ['d', 'typecheck'],
     ]);
     expect(s.context.deferred.map((c) => c.name)).toEqual(['e', 'f']);
+    expect(s.context.flakes.map((f) => f.job)).toEqual(['browser']);
   });
 
-  test('one upgrade alone that fails is held, never bisected; nothing passed ends the run', () => {
-    const s = run([
-      { type: 'found', candidates: [npm('zod')] },
-      { type: 'local_ok' },
-      pushed,
-      { type: 'ci_failed', url: 'u', log: 'red' },
-      pushed,
-      { type: 'ci_passed', url: 'c' },
-    ]);
-    expect(stateOf(s)).toBe('done');
-    expect(s.context.held.map((h) => [h.candidate.name, h.check, h.url, h.log])).toEqual([['zod', 'ci', 'u', 'red']]);
-    expect(s.context.passed).toEqual([]);
-    expect(s.context.suspect).toBeNull();
-  });
-
-  test('CI red without any upgrade too: the base failed, nothing held, saying which job and its run', () => {
-    const states: string[] = [];
-    let s = run([{ type: 'found', candidates: [npm('zod'), npm('bullmq')] }, { type: 'local_ok' }, pushed]);
-    for (const e of [
-      { type: 'ci_failed', url: 'u1', log: 'CI run: u1\nfailed job: hub browser\nAbortError' },
-      { type: 'push_failed', reason: 'denied', retryable: true, at: 1 },
-      { type: 'retry_push' },
-      { ...pushed, branch: 'deps/x-control' },
-      { type: 'ci_failed', url: 'u2', log: 'CI run: u2\nfailed job: hub browser\nAbortError' },
-    ] as RunEvent[]) {
-      s = move(s, e);
-      states.push(stateOf(s));
-    }
-    expect(states).toEqual(['controlling', 'control_push_failed', 'controlling', 'awaiting_control', 'base_failed']);
-    expect(s.context.held).toEqual([]);
-    expect(s.context.branch).toBe('');
-    expect(s.context.error).toBe(
-      'CI failed on agentlab itself, without any upgrade (hub browser): no upgrade is at fault, so nothing is held and all are tried again at the next run: u2',
-    );
-  });
-
-  test('the control’s verdict is kept for the run: a base CI passed is never pushed alone again', () => {
-    let s = run([
-      { type: 'found', candidates: [npm('a'), npm('b'), npm('c')] },
-      { type: 'local_ok' },
-      pushed,
-      { type: 'ci_failed', url: 'u0', log: 'red' },
-      pushed,
-      { type: 'ci_passed', url: 'c0' },
-    ]);
-    expect(s.context.green).toEqual(['']);
-    // a fails alone on the bare base: held at once, no second control
-    s = run([{ type: 'local_ok' }, pushed, { type: 'ci_failed', url: 'u1', log: '(fail) a' }], s);
+  test('a job red on the base already this run is the base’s at once: no reruns, the flake not counted twice', () => {
+    // together: tests is the set's, browser red on the base too
+    const both = verdict({
+      upgrade: ['tests'],
+      flakes: [{ job: 'browser', url: 'k/browser', kind: 'main', log: 'red' }],
+      baseRed: ['browser'],
+    });
+    let s = run([found([npm('a'), npm('b')]), ...redTry, both]);
     expect(stateOf(s)).toBe('checking');
-    expect(s.context.held.map((h) => h.candidate.name)).toEqual(['a']);
-    // b passes alone, c fails on top of it: b's set passed CI, so it is a known base
-    s = run(
-      [
-        { type: 'local_ok' },
-        pushed,
-        { type: 'ci_passed', url: 'u2' },
-        { type: 'local_ok' },
-        pushed,
-        { type: 'ci_failed', url: 'u3', log: '(fail) c' },
-      ],
-      s,
+    s = run([{ type: 'local_ok' }, pushed, red('browser')], s);
+    expect(stateOf(s)).toBe('checking'); // a passed, b is next
+    expect(s.context.passed).toEqual([npm('a')]);
+    expect(s.context.flakes.map((f) => f.job)).toEqual(['browser']);
+    // a red job of its own still goes to the reruns
+    s = run([{ type: 'local_ok' }, pushed, red('browser', 'tests')], s);
+    expect(stateOf(s)).toBe('attributing');
+  });
+
+  test('a failed check here: a set of many is bisected, one upgrade alone is held', () => {
+    expect(stateOf(run([found([npm('a'), npm('b')]), { type: 'local_failed', check: 'install', log: 'x' }]))).toBe(
+      'checking',
     );
-    expect(stateOf(s)).toBe('accepting');
-    expect(s.context.held.map((h) => [h.candidate.name, h.url])).toEqual([
-      ['a', 'u1'],
-      ['c', 'u3'],
-    ]);
-    expect(s.context.green).toEqual(['', 'npm:b@2.0.0']);
+    const one = run([found([npm('a')]), { type: 'local_failed', check: 'install', log: 'x' }]);
+    expect([stateOf(one), one.context.held[0]?.check]).toEqual(['done', 'install']);
   });
 
   test('a push that fails waits and is tried again, a capped number of times, then the run fails', () => {
-    let s = run([{ type: 'found', candidates: [npm('zod')] }, { type: 'local_ok' }]);
-    for (let i = 1; i < MAX_PUSHES; i += 1) {
-      s = move(s, { type: 'push_failed', reason: 'denied', retryable: true, at: 1000 });
-      expect(stateOf(s)).toBe('push_failed');
-      expect(s.context.retryAt).toBe(1000 + PUSH_RETRY_MS);
-      s = move(s, { type: 'retry_push' });
-    }
-    s = move(s, { type: 'push_failed', reason: 'denied', retryable: true, at: 2000 });
-    expect(stateOf(s)).toBe('failed');
-    expect(s.context.error).toBe('could not push the branch for CI: denied');
-    // one that can't push at all fails at once
-    const none = run([
-      { type: 'found', candidates: [npm('zod')] },
-      { type: 'local_ok' },
-      { type: 'push_failed', reason: 'no home', retryable: false, at: 1 },
-    ]);
-    expect(stateOf(none)).toBe('failed');
+    const fail: RunEvent = { type: 'push_failed', reason: 'denied', retryable: true, at: 100 };
+    let s = run([found([npm('a')]), { type: 'local_ok' }, fail]);
+    expect([stateOf(s), s.context.retryAt]).toEqual(['push_failed', 100 + PUSH_RETRY_MS]);
+    for (let i = 2; i < MAX_PUSHES; i += 1) s = run([{ type: 'retry_push' }, fail], s);
+    s = run([{ type: 'retry_push' }, fail], s);
+    expect([stateOf(s), s.context.error]).toEqual(['failed', 'could not push the branch for CI: denied']);
+    // a push that can never work fails at once
+    const never = run([found([npm('a')]), { type: 'local_ok' }, { ...fail, retryable: false }]);
+    expect(stateOf(never)).toBe('failed');
+    // the reruns' push the same way, back to attributing
+    let r = run([found([npm('a')]), { type: 'local_ok' }, pushed, red('browser'), fail]);
+    expect(stateOf(r)).toBe('rerun_push_failed');
+    r = run([{ type: 'retry_push' }], r);
+    expect(stateOf(r)).toBe('attributing');
+    expect(stateOf(run([reruns], r))).toBe('awaiting_reruns');
   });
 
-  test('CI that never finishes ends the run in ci_timeout, saying why', () => {
-    const s = run([
-      { type: 'found', candidates: [npm('zod')] },
+  test('CI that never finishes defers what it was deciding: the whole set together, one upgrade alone', () => {
+    const timeout: RunEvent = { type: 'ci_timeout', reason: 'CI on deps/x did not finish within 2 h' };
+    const together = run([found([npm('a'), npm('b')]), { type: 'local_ok' }, pushed, timeout]);
+    expect(stateOf(together)).toBe('done');
+    expect(together.context.deferred.map((c) => c.name)).toEqual(['a', 'b']);
+    expect(together.context.notes).toEqual(['CI on deps/x did not finish within 2 h']);
+    let alone = run([found([npm('a'), npm('b')]), ...redTry, upgradeAtFault, { type: 'local_ok' }, pushed, timeout]);
+    expect([stateOf(alone), alone.context.alone?.name]).toEqual(['checking', 'b']);
+    alone = run([{ type: 'local_ok' }, pushed, { type: 'ci_passed', url: 'u' }], alone);
+    expect(stateOf(alone)).toBe('accepting');
+    expect(alone.context.deferred.map((c) => c.name)).toEqual(['a']);
+    // reruns that never finish: the same
+    const stuck = run([found([npm('a')]), ...redTry, timeout]);
+    expect([stateOf(stuck), stuck.context.failure]).toEqual(['done', null]);
+  });
+
+  test('past the run’s deadline, what passed is taken and the rest deferred, from wherever it waits', () => {
+    const deadline: RunEvent = { type: 'deadline', reason: 'the run reached its 8 h' };
+    const passedOne = run([
+      found([npm('a'), npm('b'), npm('c')]),
+      ...redTry,
+      upgradeAtFault,
       { type: 'local_ok' },
       pushed,
-      { type: 'ci_timeout', reason: 'CI on deps/x did not finish within 2 h' },
+      { type: 'ci_passed', url: 'u' }, // a passed alone
+      { type: 'local_ok' },
+      pushed,
     ]);
-    expect(stateOf(s)).toBe('ci_timeout');
-    expect(s.context.error).toBe('CI on deps/x did not finish within 2 h');
+    const late = run([deadline], passedOne);
+    expect(stateOf(late)).toBe('accepting');
+    expect(late.context.passed).toEqual([npm('a')]);
+    expect(late.context.deferred.map((c) => c.name)).toEqual(['b', 'c']);
+    expect(late.context.notes).toEqual(['the run reached its 8 h']);
+    expect(stateOf(run([found([npm('a')]), ...redTry, deadline]))).toBe('done');
+    const pushing = run([
+      found([npm('a')]),
+      { type: 'local_ok' },
+      { type: 'push_failed', reason: 'x', retryable: true, at: 1 },
+    ]);
+    expect(run([deadline], pushing).context.deferred).toEqual([npm('a')]);
   });
 
   test('a move the machine does not list throws; a saved run comes back where it was', () => {
-    const s = run([{ type: 'found', candidates: [npm('zod')] }]);
-    expect(() => move(s, { type: 'ci_passed', url: 'u' })).toThrow(
-      'a dependency run in checking cannot take ci_passed',
-    );
-    expect(() => move(run([{ type: 'found', candidates: [] }]), { type: 'local_ok' })).toThrow();
-    const waiting = run([{ type: 'local_ok' }, pushed], s);
-    const back = restore(JSON.parse(JSON.stringify(save(waiting))) as ReturnType<typeof save>);
-    expect(stateOf(back)).toBe('awaiting_ci');
-    expect(back.context.sha).toBe('s1');
-    expect(stateOf(move(back, { type: 'ci_passed', url: 'u' }))).toBe('accepting');
-    expect(() => restore({ state: 'bisecting', context: waiting.context })).toThrow();
-    // a restart while the control runs carries on waiting for it
-    const control = run([{ type: 'ci_failed', url: 'u', log: 'red' }, pushed], waiting);
-    const resumed = restore(JSON.parse(JSON.stringify(save(control))) as ReturnType<typeof save>);
-    expect(stateOf(resumed)).toBe('awaiting_control');
-    expect(resumed.context.suspect).toEqual({ url: 'u', log: 'red' });
-    expect(stateOf(move(resumed, { type: 'ci_passed', url: 'c' }))).toBe('done');
+    expect(() => move(begin(0), { type: 'accepted' })).toThrow('a dependency run in finding cannot take accepted');
+    const waiting = run([found([npm('a')]), ...redTry]);
+    const resumed = restore(JSON.parse(JSON.stringify(save(waiting))) as ReturnType<typeof save>);
+    expect(stateOf(resumed)).toBe('awaiting_reruns');
+    expect(resumed.context.failure?.url).toBe('u');
+    expect(stateOf(move(resumed, flaky))).toBe('accepting');
+    expect(() => restore({ state: 'bisecting', context: waiting.context })).toThrow('no state it can rest in');
+  });
+});
+
+describe('attribution', () => {
+  const first: Failure = {
+    url: 'https://ci/1',
+    log: 'CI run: https://ci/1\nfailed job: browser',
+    jobs: [job('types', true), job('browser', false, 'https://ci/1/browser')],
+  };
+  const decided = (url: string, ok: boolean | null) => ({
+    url,
+    log: ok === false ? `CI run: ${url}\nfailed job: browser` : '',
+    jobs: [job('types', null), job('browser', ok, `${url}/browser`)],
+  });
+
+  test('red on the candidate again and green on the base: the upgrade’s, with the rerun as its proof', () => {
+    expect(attribute(first, decided('https://ci/2', false), decided('https://ci/3', true))).toEqual({
+      upgrade: ['browser'],
+      url: 'https://ci/2',
+      log: 'browser failed with the upgrade twice and passed without it.\nCI run: https://ci/2\nfailed job: browser',
+      flakes: [],
+      baseRed: [],
+    });
+  });
+
+  test('red on the base too: main’s own failure, never the upgrade’s, its control job linked', () => {
+    const v = attribute(first, decided('https://ci/2', false), decided('https://ci/3', false));
+    expect(v.upgrade).toEqual([]);
+    expect(v.flakes.map((f) => [f.job, f.kind, f.url])).toEqual([['browser', 'main', 'https://ci/3/browser']]);
+    expect(v.baseRed).toEqual(['browser']);
+  });
+
+  test('green when run again: a flake, linked to the job that failed', () => {
+    const v = attribute(first, decided('https://ci/2', true), decided('https://ci/3', true));
+    expect(v.upgrade).toEqual([]);
+    expect(v.flakes.map((f) => [f.job, f.kind, f.url])).toEqual([['browser', 'flaky', 'https://ci/1/browser']]);
+    // green again on the candidate though red on the base: still main's
+    expect(attribute(first, decided('u', true), decided('k', false)).flakes[0]?.kind).toBe('main');
+  });
+
+  test('a rerun or control that never ran the job cannot clear the upgrade', () => {
+    expect(attribute(first, decided('https://ci/2', false), decided('https://ci/3', null)).upgrade).toEqual([
+      'browser',
+    ]);
+    expect(attribute(first, decided('https://ci/2', null), decided('https://ci/3', true)).upgrade).toEqual(['browser']);
   });
 });
 
@@ -212,7 +278,7 @@ describe('CI on GitHub', () => {
     expect(githubRepo('https://gitlab.com/acme/agentlab.git')).toBeUndefined();
   });
 
-  test('a set is committed signed on the release’s commit and pushed as its branch, with the home’s git and gh', async () => {
+  test('main is fetched and checked out, a set committed signed on its parent and pushed, with the home’s git', async () => {
     const fake = fakeHost();
     const files = mkdtempSync(join(tmpdir(), 'tried-'));
     mkdirSync(join(files, 'apps', 'host'), { recursive: true });
@@ -221,20 +287,24 @@ describe('CI on GitHub', () => {
     const stdin: string[] = [];
     fake.answer = (cmd, opts) => {
       if (opts.stdin) stdin.push(opts.stdin);
+      if (cmd[1] === 'rev-parse') return { code: 0, out: 'm1\n' };
       if (cmd[1] === 'hash-object') return { code: 0, out: 'b1\nb2' };
       if (cmd[1] === 'write-tree') return { code: 0, out: 't1' };
       if (cmd[1] === 'commit-tree') return { code: 0, out: 'c1\n' };
       return { code: 0, out: '' };
     };
     const ci = githubCi(fake.host, { repo: 'acme/agentlab', home: '/home/owner', gitDir: '/data/deps/git' });
-    expect(await ci.push(files, 'base1', 'deps/2026-12-03-ab', 'build(deps): zod 4.7.0')).toEqual({
-      ok: true,
-      sha: 'c1',
-    });
+    expect(await ci.main()).toBe('m1');
+    await ci.checkout('m1', '/data/deps/base');
+    expect(await ci.commit(files, 'base1', 'build(deps): zod 4.7.0')).toBe('c1');
+    expect(await ci.push('c1', 'deps/2026-12-03-ab')).toEqual({ ok: true });
     const git = fake.calls.map((c) => c.cmd.slice(1).join(' '));
     expect(git).toEqual([
       'init --bare --quiet /data/deps/git',
-      'fetch --quiet --depth=1 --no-tags https://github.com/acme/agentlab.git base1',
+      'fetch --quiet --depth=1 --no-tags https://github.com/acme/agentlab.git refs/heads/main',
+      'rev-parse FETCH_HEAD',
+      'read-tree m1',
+      '--work-tree=/data/deps/base checkout-index --all --force',
       'read-tree base1',
       `hash-object -w -- ${join(files, 'apps/host/package.json')} ${join(files, 'package.json')}`,
       'update-index --add --index-info',
@@ -246,16 +316,21 @@ describe('CI on GitHub', () => {
     for (const c of fake.calls) {
       expect(c.opts.env).toMatchObject({ HOME: '/home/owner', GIT_DIR: '/data/deps/git', GIT_TERMINAL_PROMPT: '0' });
     }
-    // a home that can't sign never pushes
-    fake.calls.length = 0;
+    // a home that can't sign never commits; a refused push says why
     fake.answer = (cmd) =>
-      cmd[1] === 'commit-tree' ? { code: 128, out: 'error: user.signingkey needs to be set' } : { code: 0, out: '' };
-    const refused = await ci.push(files, 'base1', 'deps/x', 'm');
-    expect(refused).toEqual({ ok: false, reason: 'git commit-tree: error: user.signingkey needs to be set' });
-    expect(fake.calls.some((c) => c.cmd[1] === 'push')).toBe(false);
+      cmd[1] === 'commit-tree' || cmd[1] === 'push'
+        ? { code: 128, out: 'error: user.signingkey needs to be set' }
+        : { code: 0, out: '' };
+    expect((await ci.commit(files, 'base1', 'm').catch((e: unknown) => e as Error)) as Error).toMatchObject({
+      message: 'git commit-tree: error: user.signingkey needs to be set',
+    });
+    expect(await ci.push('c1', 'deps/x')).toEqual({
+      ok: false,
+      reason: 'git push: error: user.signingkey needs to be set',
+    });
   });
 
-  test('CI’s verdict: its CI workflow run on the commit; a red one says which job failed and its failed tests', async () => {
+  test('CI’s verdict: its CI workflow run on the commit, job by job; a red one says which job failed and why', async () => {
     const fake = fakeHost();
     const runs = (status: string, conclusion: string | null) =>
       JSON.stringify({
@@ -271,16 +346,36 @@ describe('CI on GitHub', () => {
     };
     const ci = githubCi(fake.host, { repo: 'acme/agentlab', home: '/home/owner', gitDir: '/g' });
     const list = 'gh api repos/acme/agentlab/actions/runs?head_sha=c1&per_page=30';
+    const url = 'https://github.com/acme/agentlab/actions/runs/7';
+    const jobsOf = 'gh api repos/acme/agentlab/actions/runs/7/jobs?per_page=100';
     expect(await ci.status('c1')).toEqual({ state: 'pending', url: '' });
     answers[list] = runs('in_progress', null);
-    expect(await ci.status('c1')).toEqual({ state: 'pending', url: 'https://github.com/acme/agentlab/actions/runs/7' });
+    expect(await ci.status('c1')).toEqual({ state: 'pending', url });
     answers[list] = runs('completed', 'success');
-    expect(await ci.status('c1')).toEqual({ state: 'passed', url: 'https://github.com/acme/agentlab/actions/runs/7' });
-    answers[list] = runs('completed', 'failure');
-    answers['gh api repos/acme/agentlab/actions/runs/7/jobs?per_page=100'] = JSON.stringify({
+    answers[jobsOf] = JSON.stringify({
       jobs: [
-        { id: 70, name: 'check (types)', conclusion: 'success' },
-        { id: 71, name: 'tests (apps/host)', conclusion: 'failure' },
+        { id: 68, name: 'types', conclusion: 'success', html_url: `${url}/job/68` },
+        { id: 69, name: 'browser (1/12)', conclusion: 'success', html_url: `${url}/job/69` },
+        { id: 70, name: 'browser (2/12)', conclusion: 'skipped', html_url: `${url}/job/70` },
+        { id: 72, name: 'ci-ok', conclusion: 'success' },
+      ],
+    });
+    // by kind: a job's shards are one, not run when any of them was not
+    expect(await ci.status('c1')).toEqual({
+      state: 'passed',
+      url,
+      jobs: [
+        { name: 'types', ok: true, url: `${url}/job/68` },
+        { name: 'browser', ok: null, url: `${url}/job/70` },
+      ],
+    });
+    answers[list] = runs('completed', 'failure');
+    answers[jobsOf] = JSON.stringify({
+      jobs: [
+        { id: 70, name: 'lint (workspace 1/6)', conclusion: 'success', html_url: `${url}/job/70` },
+        { id: 74, name: 'tests (1/2)', conclusion: 'success', html_url: `${url}/job/74` },
+        { id: 71, name: 'tests (2/2)', conclusion: 'failure', html_url: `${url}/job/71` },
+        { id: 73, name: 'image (apps/gate)', conclusion: 'success', html_url: `${url}/job/73` },
         { id: 72, name: 'ci-ok', conclusion: 'failure' },
       ],
     });
@@ -291,12 +386,32 @@ describe('CI on GitHub', () => {
     ].join('\n');
     expect(await ci.status('c1')).toEqual({
       state: 'failed',
-      url: 'https://github.com/acme/agentlab/actions/runs/7',
-      log: 'CI run: https://github.com/acme/agentlab/actions/runs/7\nfailed job: tests (apps/host)\n(fail) deps > holds [3ms]',
+      url,
+      log: `CI run: ${url}\nfailed job: tests (2/2)\n(fail) deps > holds [3ms]`,
+      jobs: [
+        { name: 'lint (workspace)', ok: true, url: `${url}/job/70` },
+        { name: 'tests', ok: false, url: `${url}/job/71` },
+        { name: 'image (apps/gate)', ok: true, url: `${url}/job/73` },
+      ],
     });
   });
 
-  test('a log with no failed test or error gives its last lines', () => {
+  test('a log says why: failed tests, lint findings with where, type errors; else its last lines', () => {
     expect(whyFailed('2026-12-05T10:00:00Z one\n2026-12-05T10:00:01Z two\n')).toBe('one\ntwo');
+    const lint = [
+      '2026-12-05T10:00:00Z $ oxlint --type-aware',
+      '2026-12-05T10:00:01Z   x typescript-eslint(no-meaningless-void-operator): void operator is useless here',
+      '2026-12-05T10:00:01Z    ,-[apps/x.test.ts:12:5]',
+      '2026-12-05T10:00:01Z 11 |   foo();',
+      "2026-12-05T10:00:02Z apps/y.ts(3,7): error TS2322: Type 'a' is not assignable",
+    ].join('\n');
+    const why = whyFailed(lint);
+    expect(why).toContain('x typescript-eslint(no-meaningless-void-operator): void operator is useless here');
+    expect(why).toContain(',-[apps/x.test.ts:12:5]');
+    expect(why).not.toContain('11 |');
+    expect(problems(why)).toEqual([
+      'apps/x.test.ts:12 void operator is useless here (no-meaningless-void-operator)',
+      "apps/y.ts:3 Type 'a' is not assignable (TS2322)",
+    ]);
   });
 });

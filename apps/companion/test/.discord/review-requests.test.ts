@@ -10,7 +10,7 @@ import type { Json, Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import { FakeGitHub, REPO } from '../fakes/github.ts';
-import { BOT_ID, FRIEND, STRANGER, apiError, user } from '../fakes/discord.ts';
+import { BOT_ID, FRIEND, STRANGER, apiError, user } from '@agentlab/chat-adapters/discord/fake';
 import { holdReviews, type ReviewQueue } from '../helpers-reviews.ts';
 
 const BOT = `<@${BOT_ID}>`;

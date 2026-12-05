@@ -1,6 +1,6 @@
 // The shared companion code running with the Telegram transport alone (COMPANION_APPS=telegram; tests_telegram/
 // conftest.py). Updates go through TelegramTransport.handleUpdate (the poll loop's code path) into routing and the real
-// shared modules; only the Bot API (fakes/telegram.ts), T3 and GitHub are faked, and every Bot API call is recorded.
+// shared modules; only the Bot API (telegram/fake.ts), T3 and GitHub are faked, and every Bot API call is recorded.
 // After every test, no Slack markup (or Markdown sent as plain text) may have reached the Bot API.
 import './env.ts';
 import { fresh as freshCompanion, setSettings } from '../harness.ts';
@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stamp } from '@agentlab/t3db';
 import * as chat from '../../src/chat/index.ts';
-import { TelegramTransport } from '../../src/chat/telegram.ts';
+import { TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as machine from '../../src/machine.ts';
@@ -18,12 +18,13 @@ import * as requests from '../../src/requests.ts';
 import type { Json, Outcome, Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
-import { FakeStore, FakeTelegram, group, message } from '../fakes/telegram.ts';
+import { FakeStore, FakeTelegram, group, message } from '@agentlab/chat-adapters/telegram/fake';
 import { ROOT } from '../env.ts';
+import { channelContext } from '../../src/chat/context.ts';
 
-export { COMPANION_DIR, ROOT, ROUTE, setFeatures, setSettings, t3Quiet } from '../harness.ts';
+export { COMPANION_DIR, got, ROOT, ROUTE, setFeatures, setSettings, t3Quiet, taskAt } from '../harness.ts';
 
-if (chat.APP_IDS.join(',') !== 'telegram' || chat.actsAsOwnerAnywhere())
+if (chat.KEYS.join(',') !== 'telegram' || chat.actsAsOwnerAnywhere())
   throw new Error('the Telegram suite needs COMPANION_APPS=telegram');
 
 export const OWNER = '1001';
@@ -33,7 +34,7 @@ if (publishField) publishField.default = '-100555';
 
 export const api = new FakeTelegram();
 export const store = new FakeStore();
-export const tg = new TelegramTransport({
+export const tg = new TelegramTransport(channelContext('telegram'), {
   call: api.call,
   store,
   token: '123:TEST-TOKEN',
@@ -72,13 +73,13 @@ export const SLACK_LEAKS: [string, RegExp][] = [
   ['broadcast', /<![a-z]+/],
   ['shortcode', /(?<![\w/:]):[a-z][a-z0-9_+-]+:(?![\w/])/],
 ];
-const TEXT_KEYS = ['text', 'markdown', 'caption', 'name'];
+const TEXT_KEYS = new Set(['text', 'markdown', 'caption', 'name']);
 
 // [key, string] for every text-bearing field of a Bot API payload.
 function strings(value: unknown, key = ''): [string, string][] {
   if (Array.isArray(value)) return value.flatMap((v) => strings(v, key));
   if (typeof value === 'object' && value !== null) return Object.entries(value).flatMap(([k, v]) => strings(v, k));
-  return typeof value === 'string' && TEXT_KEYS.includes(key) ? [[key, value]] : [];
+  return typeof value === 'string' && TEXT_KEYS.has(key) ? [[key, value]] : [];
 }
 
 // Slack markup, or Markdown that went out as plain text, in any recorded call.
@@ -189,12 +190,12 @@ export function topicOf(fake: FakeTelegram): string {
   return String(9000 + fake.of('createForumTopic').length - 1);
 }
 
-const SENDS = ['sendMessage', 'sendRichMessage', 'sendPhoto', 'sendDocument', 'sendVideo', 'sendMediaGroup'];
+const SENDS = new Set(['sendMessage', 'sendRichMessage', 'sendPhoto', 'sendDocument', 'sendVideo', 'sendMediaGroup']);
 
 // Every message the bot sent: [method, params] of the send methods, optionally to one chat.
 export function sent(fake: FakeTelegram, chatId?: number | string): [string, Json][] {
   return fake.calls
-    .filter(([m, p]) => SENDS.includes(m) && (chatId === undefined || p['chat_id'] === chatId))
+    .filter(([m, p]) => SENDS.has(m) && (chatId === undefined || p['chat_id'] === chatId))
     .map(([m, p]) => [m, p]);
 }
 

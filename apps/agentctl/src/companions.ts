@@ -87,6 +87,8 @@ async function changeApps(
   const cfg = config.load(configPath);
   const comp = cfg.companions.find((c) => c.name === name);
   if (!comp || comp.agent !== agentId) throw new Failed(`${agentId} has no companion ${name}`);
+  if (cfg.moved.some((m) => m.companion === name))
+    throw new Failed(`${name} listens on its person's channels now: agentctl channel attach|detach changes them`);
   const have: string[] = comp.apps;
   if (add && have.includes(app)) throw new Failed(`${name} is already on ${app}`);
   if (!add && !have.includes(app)) throw new Failed(`${name} is not on ${app} (it runs ${have.join(', ')})`);

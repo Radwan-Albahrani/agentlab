@@ -3,6 +3,7 @@
 // job of the host queue (its state from `jobs` in jobs.ts, served on the same socket).
 import { CHAT_APPS, COMPANION_NAME, EMAIL, ID, LABEL } from '@agentlab/cluster';
 import { z } from 'zod';
+import { ChannelId, Trigger } from './channels.ts';
 import { call, Done } from './rpc.ts';
 
 // Values that end up on agentctl's command line: each fully matched, so none can be read as an option.
@@ -26,6 +27,12 @@ const Cpus = z
 const AgentId = z.string().regex(ID, 'agent names are lowercase letters, digits and dashes');
 const Disk = z.string().regex(DISK, 'no such disk');
 const Companion = z.string().regex(COMPANION_NAME, 'no such companion');
+// a channel's label or an attachment's name: words, never starting like an option
+export const Words = z
+  .string()
+  .trim()
+  .regex(/^[\p{L}\p{N}][\p{L}\p{N} '’._&()-]{0,59}$/u, 'a name of letters, digits and spaces');
+export const PERSON_ID = /^[A-Za-z0-9][A-Za-z0-9@._:/+-]{0,120}$/; // a chat app's person id, maybe channel-qualified
 
 // What the admin's Manage screens ask for: each becomes one agentctl command, run by a `manage` job.
 export const Manage = z.discriminatedUnion('op', [
@@ -55,6 +62,25 @@ export const Manage = z.discriminatedUnion('op', [
   z.object({ op: z.literal('stack.deploy'), stack: z.string().regex(STACK, 'no such stack') }),
   z.object({ op: z.literal('companion.remove'), companion: Companion }),
   z.object({ op: z.enum(['companion.connect', 'companion.disconnect']), companion: Companion, app: CHAT_APP }),
+  // a person's channels (the hub sends the person's own email as the owner)
+  z.object({
+    op: z.literal('channel.add'),
+    id: ChannelId,
+    app: CHAT_APP,
+    owner: lower(EMAIL, 'not an email address'),
+    label: Words,
+  }),
+  z.object({ op: z.literal('channel.remove'), id: ChannelId }),
+  z.object({
+    op: z.literal('channel.attach'),
+    id: ChannelId,
+    companion: Companion,
+    name: Words,
+    default: z.boolean(),
+    triggers: z.array(Trigger).max(5),
+    access: z.array(z.string().regex(PERSON_ID, 'not a person on a chat app')).max(200),
+  }),
+  z.object({ op: z.literal('channel.detach'), id: ChannelId, companion: Companion }),
 ]);
 export type Manage = z.output<typeof Manage>;
 
@@ -167,6 +193,17 @@ export const HeldUpdate = z.object({
 });
 export type HeldUpdate = z.infer<typeof HeldUpdate>;
 
+// The dependency job's last run (its status.json), for the one card it gets: what it took, and the CI failures that
+// were not an upgrade's (a flaky job, or one red on main too), each a bug to fix.
+export const DepsRun = z.object({
+  at: z.number(), // epoch ms
+  state: z.string(), // done, failed
+  upgraded: z.array(z.object({ name: z.string(), to: z.string() })),
+  flakes: z.array(z.object({ job: z.string(), url: z.string(), kind: z.enum(['flaky', 'main']) })),
+  error: z.string().optional(),
+});
+export type DepsRun = z.infer<typeof DepsRun>;
+
 export const SCHEDULES = ['janitor', 'backup', 'update', 'deps-upgrade'] as const;
 export const Schedule = z.object({
   name: z.enum(SCHEDULES),
@@ -224,7 +261,7 @@ export const host = {
     method: 'GET',
     path: '/api/host/held',
     input: z.object({}),
-    output: z.object({ held: z.array(HeldUpdate) }),
+    output: z.object({ held: z.array(HeldUpdate), run: DepsRun.nullable().optional() }),
   }),
   // newest first; kinds: comma-separated
   events: call({

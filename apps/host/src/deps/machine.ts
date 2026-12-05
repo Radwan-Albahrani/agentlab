@@ -1,15 +1,27 @@
-// One dependency run as a machine: what it found is checked here (install and typecheck, capped), pushed as a deps/*
-// branch and decided by CI. When the whole set fails, each upgrade is tried alone on top of what passed (a capped number
-// of CI runs; the rest wait for the next run). A CI failure on a base not yet seen green first pushes that base alone (a
-// control, once per base per run): red too, the failure is the base's, nothing is held and the run ends in base_failed.
-// Pure: the job does the work and sends it what happened; the run is saved after every move, so a restart carries on
-// waiting for CI instead of starting over.
+// One dependency run as a machine. Every branch sits on the same base: origin/main as the run found it, plus the
+// accepted overlay (one commit). The upgrades are checked here (install and typecheck), pushed together and decided by
+// CI, which runs only the jobs the change can affect. A red run is attributed before anything is held: the failing jobs
+// run again, by kind (a job's shards are one), on the candidate (`-rerun`) and on the base's tree alone (`-control`,
+// committed on the rerun), side by side; only a job red on the candidate both times and green on the base holds the
+// upgrade back. Anything else is the base's or a flake: the set
+// counts as passed and the job is recorded as a flake to fix. A held set of many is bisected: each upgrade alone on top
+// of what passed (a capped number; the rest wait for the next run). The run has a deadline: past it, what passed is
+// taken and the rest waits. Pure: the job does the work and sends it what happened; the run is saved after every move,
+// so a restart carries on where it was.
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
 import type { Candidate } from './upgrade.ts';
 
-export const MAX_ALONE = 4; // CI runs for upgrades tried alone, per run; the rest are tried at the next run
-export const MAX_PUSHES = 3; // tries to push a branch before the run gives up
+export const MAX_ALONE = 4; // upgrades tried alone per run; the rest are tried at the next run
+export const MAX_PUSHES = 3; // tries to push before the run gives up
 export const PUSH_RETRY_MS = 15 * 60_000;
+export const RUN_MAX_MS = 8 * 3600_000; // a run's whole time: past it, what passed is taken and the rest deferred
+
+// One job of a CI run: green, red, or not run (skipped as unaffected).
+export interface JobResult {
+  name: string;
+  ok: boolean | null;
+  url: string;
+}
 
 export interface Hold {
   candidate: Candidate;
@@ -18,9 +30,40 @@ export interface Hold {
   url: string; // the CI run that failed it, when CI did
 }
 
+// A CI job that failed without the upgrade being its cause: green when run again (flaky), or red on the base too
+// (main's own failure). Recorded with its job's link, as a bug to fix.
+export interface Flake {
+  job: string;
+  url: string;
+  kind: 'flaky' | 'main';
+  log: string;
+}
+
+export interface Failure {
+  url: string;
+  log: string;
+  jobs: JobResult[];
+}
+
+// What the reruns said: the jobs that hold the upgrade back (red on it twice, green on the base), with why, and the
+// failures that were not its.
+export interface Verdict {
+  upgrade: string[];
+  url: string;
+  log: string;
+  flakes: Flake[];
+  baseRed: string[]; // jobs red on the base: any later red of theirs is the base's too
+}
+
+interface Ref {
+  branch: string;
+  sha: string;
+}
+
 export interface RunContext {
-  release: string; // the release folder it started from
-  base: string; // that release's commit: every branch is made on it
+  startedAt: number; // epoch ms
+  main: string; // origin/main when the run started
+  base: string; // main with the accepted overlay, as a commit (main itself when the overlay changes nothing)
   found: Candidate[];
   phase: 'together' | 'alone';
   trying: Candidate[]; // the set under check now (alone: what passed plus `alone`)
@@ -33,23 +76,31 @@ export interface RunContext {
   pushedAt: number; // epoch ms
   pushes: number; // failed pushes in a row
   retryAt: number; // epoch ms: the next push
+  failure: Failure | null; // the set's red CI run, while its reruns decide whose it is
+  rerun: Ref | null;
+  control: Ref | null;
   held: Hold[];
-  deferred: Candidate[]; // left for the next run (the cap on tries alone)
-  green: string[]; // the sets CI passed this run (setKey): a base among them needs no control
-  suspect: { url: string; log: string } | null; // the CI failure the control run is deciding
-  error: string; // why a run ended as failed, ci_timeout or base_failed
+  deferred: Candidate[]; // left for the next run
+  flakes: Flake[];
+  baseRed: string[];
+  notes: string[]; // why something was deferred
+  error: string; // why a run ended as failed
 }
 
 export type RunEvent =
-  | { type: 'found'; candidates: Candidate[] }
+  | { type: 'found'; main: string; base: string; candidates: Candidate[] }
+  | { type: 'unreachable'; reason: string }
   | { type: 'local_ok' }
   | { type: 'local_failed'; check: string; log: string }
   | { type: 'pushed'; branch: string; sha: string; at: number }
+  | { type: 'reruns_pushed'; rerun: Ref; control: Ref; at: number }
   | { type: 'push_failed'; reason: string; retryable: boolean; at: number }
   | { type: 'retry_push' }
   | { type: 'ci_passed'; url: string }
-  | { type: 'ci_failed'; url: string; log: string }
+  | { type: 'ci_failed'; failure: Failure }
+  | { type: 'judged'; verdict: Verdict }
   | { type: 'ci_timeout'; reason: string }
+  | { type: 'deadline'; reason: string }
   | { type: 'accepted' };
 
 export const STATES = [
@@ -58,29 +109,22 @@ export const STATES = [
   'pushing',
   'push_failed',
   'awaiting_ci',
-  'controlling',
-  'control_push_failed',
-  'awaiting_control',
+  'attributing',
+  'rerun_push_failed',
+  'awaiting_reruns',
   'bisecting',
   'accepting',
   'done',
   'failed',
-  'ci_timeout',
-  'base_failed',
 ] as const;
 export type RunState = (typeof STATES)[number];
-export const FINAL: readonly RunState[] = ['done', 'failed', 'ci_timeout', 'base_failed'];
-
-const failure = (event: RunEvent): Omit<Hold, 'candidate'> => {
-  if (event.type === 'local_failed') return { check: event.check, log: event.log, url: '' };
-  if (event.type === 'ci_failed') return { check: 'ci', log: event.log, url: event.url };
-  throw new Error(`${event.type} is no failure`);
-};
+export const FINAL: readonly RunState[] = ['done', 'failed'];
+// where a run waits on GitHub or a clock: the deadline is checked there
+export const WAITING: readonly RunState[] = ['push_failed', 'awaiting_ci', 'rerun_push_failed', 'awaiting_reruns'];
 
 export const setKey = (set: readonly Candidate[]): string => set.map((c) => `${c.kind}:${c.name}@${c.to}`).join(',');
 
-// What the set under check was tried on: the release's commit with no upgrade, or (alone) with what passed.
-export const baseOf = (c: RunContext): Candidate[] => (c.phase === 'alone' ? c.passed : []);
+export const redJobs = (jobs: readonly JobResult[]): string[] => jobs.filter((j) => j.ok === false).map((j) => j.name);
 
 // The upgrade a failure holds back: the one tried alone, or the only one tried together.
 const tried = (c: RunContext): Candidate => {
@@ -89,11 +133,22 @@ const tried = (c: RunContext): Candidate => {
   return candidate;
 };
 
+// The set's candidates CI has not passed: deferred to the next run.
+const undecided = (c: RunContext): Candidate[] => {
+  const passed = new Set(c.passed.map((p) => setKey([p])));
+  return [...c.trying, ...c.queue].filter((t) => !passed.has(setKey([t])));
+};
+
+const addFlakes = (known: readonly Flake[], more: readonly Flake[]): Flake[] => [
+  ...known,
+  ...more.filter((f) => !known.some((k) => k.job === f.job)),
+];
+
 export const runMachine = setup({
   types: {
     context: {} as RunContext,
     events: {} as RunEvent,
-    input: {} as { release: string; base: string },
+    input: {} as { at: number },
   },
   guards: {
     nothingFound: ({ event }) => event.type === 'found' && event.candidates.length === 0,
@@ -103,9 +158,21 @@ export const runMachine = setup({
       event.type === 'push_failed' && event.retryable && context.pushes + 1 < MAX_PUSHES,
     moreToTry: ({ context }) => context.queue.length > 0 && context.tries < MAX_ALONE,
     anyPassed: ({ context }) => context.passed.length > 0,
-    baseUnseen: ({ context }) => !context.green.includes(setKey(baseOf(context))),
+    // every red job was already red on the base this run: the base's, nothing to rerun
+    baseRedOnly: ({ context, event }) => {
+      if (event.type !== 'ci_failed') return false;
+      const red = redJobs(event.failure.jobs);
+      return red.length > 0 && red.every((j) => context.baseRed.includes(j));
+    },
+    upgradeAtFault: ({ event }) => event.type === 'judged' && event.verdict.upgrade.length > 0,
+    upgradeAtFaultOfMany: ({ context, event }) =>
+      event.type === 'judged' &&
+      event.verdict.upgrade.length > 0 &&
+      context.phase === 'together' &&
+      context.trying.length > 1,
   },
   actions: {
+    based: assign(({ event }) => (event.type === 'found' ? { main: event.main, base: event.base } : {})),
     tryAll: assign(({ event }) => {
       const found = event.type === 'found' ? event.candidates : [];
       return { found, trying: found, phase: 'together' as const };
@@ -117,35 +184,64 @@ export const runMachine = setup({
       trying: [],
       alone: null,
     })),
-    holdTried: assign(({ context, event }) => ({
-      held: [...context.held, { candidate: tried(context), ...failure(event) }],
-    })),
-    suspectTried: assign(({ event }) =>
-      event.type === 'ci_failed' ? { suspect: { url: event.url, log: event.log } } : {},
+    holdLocal: assign(({ context, event }) =>
+      event.type === 'local_failed'
+        ? { held: [...context.held, { candidate: tried(context), check: event.check, log: event.log, url: '' }] }
+        : {},
     ),
-    holdSuspect: assign(({ context }) => {
-      if (!context.suspect) throw new Error('no CI failure to hold');
-      return { held: [...context.held, { candidate: tried(context), check: 'ci', ...context.suspect }] };
-    }),
-    suspectGone: assign({ suspect: null }),
-    greenTried: assign(({ context }) => ({ green: [...context.green, setKey(context.trying)] })),
-    greenBase: assign(({ context }) => ({ green: [...context.green, setKey(baseOf(context))] })),
-    baseRed: assign(({ event }) => {
+    holdJudged: assign(({ context, event }) =>
+      event.type === 'judged'
+        ? {
+            held: [
+              ...context.held,
+              { candidate: tried(context), check: 'ci', log: event.verdict.log, url: event.verdict.url },
+            ],
+          }
+        : {},
+    ),
+    keepFailure: assign(({ event }) => (event.type === 'ci_failed' ? { failure: event.failure } : {})),
+    failureGone: assign({ failure: null, rerun: null, control: null }),
+    baseFlakes: assign(({ context, event }) => {
       if (event.type !== 'ci_failed') return {};
-      const job = /^failed job: (.+)$/m.exec(event.log)?.[1];
-      return {
-        error: `CI failed on agentlab itself, without any upgrade${job ? ` (${job})` : ''}: no upgrade is at fault, so nothing is held and all are tried again at the next run: ${event.url}`,
-      };
+      const more = event.failure.jobs
+        .filter((j) => j.ok === false)
+        .map((j) => ({ job: j.name, url: j.url, kind: 'main' as const, log: event.failure.log }));
+      return { flakes: addFlakes(context.flakes, more) };
     }),
+    judgedFlakes: assign(({ context, event }) =>
+      event.type === 'judged'
+        ? {
+            flakes: addFlakes(context.flakes, event.verdict.flakes),
+            baseRed: [...new Set([...context.baseRed, ...event.verdict.baseRed])],
+          }
+        : {},
+    ),
     nextAlone: assign(({ context }) => {
       const [next, ...rest] = context.queue;
       if (!next) throw new Error('nothing left to try');
       return { alone: next, trying: [...context.passed, next], queue: rest, tries: context.tries + 1 };
     }),
-    deferRest: assign(({ context }) => ({ deferred: context.queue, queue: [] })),
+    deferRest: assign(({ context }) => ({ deferred: [...context.deferred, ...context.queue], queue: [] })),
+    // CI never decided the set under check: the upgrade alone (or the whole set, together) waits for the next run
+    deferTried: assign(({ context, event }) => {
+      const notes = event.type === 'ci_timeout' ? [...context.notes, event.reason] : context.notes;
+      if (context.phase === 'alone') return { deferred: [...context.deferred, tried(context)], notes };
+      return { deferred: [...context.deferred, ...context.trying], trying: [], notes };
+    }),
+    deferAll: assign(({ context, event }) => ({
+      deferred: [...context.deferred, ...undecided(context)],
+      queue: [],
+      trying: context.passed,
+      notes: event.type === 'deadline' ? [...context.notes, event.reason] : context.notes,
+    })),
     passTried: assign(({ context }) => ({ passed: context.trying })),
     pushedTo: assign(({ event }) =>
       event.type === 'pushed' ? { branch: event.branch, sha: event.sha, pushedAt: event.at, pushes: 0 } : {},
+    ),
+    rerunsTo: assign(({ event }) =>
+      event.type === 'reruns_pushed'
+        ? { rerun: event.rerun, control: event.control, pushedAt: event.at, pushes: 0 }
+        : {},
     ),
     pushLater: assign(({ context, event }) => ({
       pushes: context.pushes + 1,
@@ -153,17 +249,17 @@ export const runMachine = setup({
     })),
     why: assign(({ event }) => {
       if (event.type === 'push_failed') return { error: `could not push the branch for CI: ${event.reason}` };
-      if (event.type === 'ci_timeout') return { error: event.reason };
+      if (event.type === 'unreachable') return { error: `could not start from main: ${event.reason}` };
       return {};
     }),
-    branchGone: assign({ branch: '', sha: '' }),
   },
 }).createMachine({
   id: 'deps-run',
   initial: 'finding',
   context: ({ input }) => ({
-    release: input.release,
-    base: input.base,
+    startedAt: input.at,
+    main: '',
+    base: '',
     found: [],
     phase: 'together',
     trying: [],
@@ -176,28 +272,33 @@ export const runMachine = setup({
     pushedAt: 0,
     pushes: 0,
     retryAt: 0,
+    failure: null,
+    rerun: null,
+    control: null,
     held: [],
     deferred: [],
-    green: [],
-    suspect: null,
+    flakes: [],
+    baseRed: [],
+    notes: [],
     error: '',
   }),
   states: {
     finding: {
       on: {
         found: [
-          { guard: 'nothingFound', target: 'done' },
-          { target: 'checking', actions: 'tryAll' },
+          { guard: 'nothingFound', target: 'done', actions: 'based' },
+          { target: 'checking', actions: ['based', 'tryAll'] },
         ],
+        unreachable: { target: 'failed', actions: 'why' },
       },
     },
-    // a failed check or CI run: a set of many goes to the bisect, one upgrade alone is held
+    // a failed check here: a set of many goes to the bisect, one upgrade alone is held
     checking: {
       on: {
         local_ok: { target: 'pushing' },
         local_failed: [
           { guard: 'togetherOfMany', target: 'bisecting', actions: 'startBisect' },
-          { target: 'bisecting', actions: 'holdTried' },
+          { target: 'bisecting', actions: 'holdLocal' },
         ],
       },
     },
@@ -210,59 +311,72 @@ export const runMachine = setup({
         ],
       },
     },
-    push_failed: { on: { retry_push: { target: 'pushing' } } },
+    push_failed: {
+      on: {
+        retry_push: { target: 'pushing' },
+        deadline: { target: 'bisecting', actions: 'deferAll' },
+      },
+    },
     awaiting_ci: {
       on: {
         ci_passed: [
-          { guard: 'together', target: 'accepting', actions: ['passTried', 'greenTried', 'branchGone'] },
-          { target: 'bisecting', actions: ['passTried', 'greenTried', 'branchGone'] },
+          { guard: 'together', target: 'accepting', actions: 'passTried' },
+          { target: 'bisecting', actions: 'passTried' },
         ],
         ci_failed: [
-          { guard: 'baseUnseen', target: 'controlling', actions: ['suspectTried', 'branchGone'] },
-          { guard: 'togetherOfMany', target: 'bisecting', actions: ['startBisect', 'branchGone'] },
-          { target: 'bisecting', actions: ['holdTried', 'branchGone'] },
+          { guard: 'baseRedOnly', target: 'bisecting', actions: ['baseFlakes', 'passTried'] },
+          { target: 'attributing', actions: 'keepFailure' },
         ],
-        ci_timeout: { target: 'ci_timeout', actions: 'why' },
+        ci_timeout: { target: 'bisecting', actions: 'deferTried' },
+        deadline: { target: 'bisecting', actions: 'deferAll' },
       },
     },
-    // CI failed on a base not seen green this run: that base alone is pushed, to tell whose failure it is
-    controlling: {
+    // the red jobs pushed again on the candidate and on the base alone, side by side
+    attributing: {
       on: {
-        pushed: { target: 'awaiting_control', actions: 'pushedTo' },
+        reruns_pushed: { target: 'awaiting_reruns', actions: 'rerunsTo' },
         push_failed: [
-          { guard: 'mayRetryPush', target: 'control_push_failed', actions: 'pushLater' },
+          { guard: 'mayRetryPush', target: 'rerun_push_failed', actions: 'pushLater' },
           { target: 'failed', actions: 'why' },
         ],
       },
     },
-    control_push_failed: { on: { retry_push: { target: 'controlling' } } },
-    awaiting_control: {
+    rerun_push_failed: {
       on: {
-        ci_passed: [
-          {
-            guard: 'togetherOfMany',
-            target: 'bisecting',
-            actions: ['greenBase', 'startBisect', 'suspectGone', 'branchGone'],
-          },
-          { target: 'bisecting', actions: ['greenBase', 'holdSuspect', 'suspectGone', 'branchGone'] },
-        ],
-        ci_failed: { target: 'base_failed', actions: ['baseRed', 'branchGone'] },
-        ci_timeout: { target: 'ci_timeout', actions: 'why' },
+        retry_push: { target: 'attributing' },
+        deadline: { target: 'bisecting', actions: 'deferAll' },
       },
     },
-    // where to next, at once: the next upgrade alone, else take what passed
+    awaiting_reruns: {
+      on: {
+        judged: [
+          {
+            guard: 'upgradeAtFaultOfMany',
+            target: 'bisecting',
+            actions: ['judgedFlakes', 'startBisect', 'failureGone'],
+          },
+          { guard: 'upgradeAtFault', target: 'bisecting', actions: ['judgedFlakes', 'holdJudged', 'failureGone'] },
+          { target: 'bisecting', actions: ['judgedFlakes', 'passTried', 'failureGone'] },
+        ],
+        ci_timeout: { target: 'bisecting', actions: ['deferTried', 'failureGone'] },
+        deadline: { target: 'bisecting', actions: ['deferAll', 'failureGone'] },
+      },
+    },
+    // where to next, at once: a set that passed together is taken, else the next upgrade alone, else what passed
     bisecting: {
       always: [
+        { guard: 'together', target: 'accepting', actions: 'deferRest' },
         { guard: 'moreToTry', target: 'checking', actions: 'nextAlone' },
         { guard: 'anyPassed', target: 'accepting', actions: 'deferRest' },
         { target: 'done', actions: 'deferRest' },
       ],
     },
-    accepting: { on: { accepted: { target: 'done' } } },
+    accepting: {
+      always: { guard: ({ context }) => context.passed.length === 0, target: 'done' },
+      on: { accepted: { target: 'done' } },
+    },
     done: { type: 'final' },
     failed: { type: 'final' },
-    ci_timeout: { type: 'final' },
-    base_failed: { type: 'final' },
   },
 });
 
@@ -274,8 +388,8 @@ export interface SavedRun {
   context: RunContext;
 }
 
-export function begin(release: string, base: string): RunSnapshot {
-  return initialTransition(runMachine, { release, base })[0];
+export function begin(at: number): RunSnapshot {
+  return initialTransition(runMachine, { at })[0];
 }
 
 export function stateOf(snapshot: RunSnapshot): RunState {

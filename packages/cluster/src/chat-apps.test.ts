@@ -14,6 +14,8 @@ describe('chat app registry', () => {
     expect(appOfId('-1001234567890')).toBe('telegram');
     expect(appOfId('guest_-1001234567890_m701')).toBe('telegram'); // a guest-mode conversation
     expect(isPersonId('guest_-100_m1')).toBe(false); // ...is a chat, not a person
+    expect(isPersonId('work-slack/U0ABC123')).toBe(true); // a person on a channel a companion qualifies ids with
+    expect(isPersonId('work-slack/not a person')).toBe(false);
     expect(appOfId('491701234567@s.whatsapp.net')).toBe('whatsapp');
     expect(appOfId('12345:7@s.whatsapp.net')).toBe('whatsapp'); // a device JID's colon is no app prefix
   });

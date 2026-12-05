@@ -1,0 +1,812 @@
+// One channel, run: its transport (the adapter from the registry), its lifecycle machine, what it hears routed to one
+// attached companion's inbound queue, and the sends its companions queue, checked by their hooks and then the floor.
+import { mkdirSync } from 'node:fs';
+import { relative, resolve, sep } from 'node:path';
+import {
+  canLink,
+  hasApi,
+  hasWebhook,
+  type Action,
+  type Button,
+  type ChannelContext,
+  type Json,
+  type Message,
+  type PostOptions,
+  type ThreadMessage,
+  type Transport,
+} from '@agentlab/chat-adapters';
+import { loadAdapter } from '@agentlab/chat-adapters/registry';
+import { writingAs } from '@agentlab/chat-adapters/writer';
+import { adapter as registered } from '@agentlab/cluster';
+import {
+  jobKey,
+  WhatsappLink,
+  type Attachment,
+  type Channel,
+  type ChannelStatus,
+  type Directory,
+  type FailReason,
+  type Inbound,
+  type Lookup,
+  type LookupCall,
+  type Policy,
+  type Query,
+  type Send,
+  type Sent,
+} from '@agentlab/contracts/channels';
+import type { Logger } from '@agentlab/log';
+import { eq } from 'drizzle-orm';
+import { channelContext, type Paths } from './context.ts';
+import {
+  channels,
+  contacted,
+  contactedSince,
+  links,
+  now,
+  ownThread,
+  policyOf,
+  setPolicy,
+  threadOwner,
+  type Db,
+} from './db/index.ts';
+import { NotLive, Refused } from './errors.ts';
+import { Floor } from './floor.ts';
+import type { Hooks } from './hooks.ts';
+import {
+  aboutConversation,
+  aboutHeard,
+  aboutMessage,
+  aboutPerson,
+  aboutThread,
+  answers,
+  directoryOf,
+} from './lookups.ts';
+import { backoffMs, Lifecycle, RETRY_CAP, type ChannelEvent } from './machine.ts';
+import { route, type Incoming } from './routing.ts';
+
+export const WATCH_MS = 5_000; // how often the transport's connection is looked at
+export const DIRECTORY_EVERY = 12; // watches between looks at whether the directory changed (a minute)
+export const CONNECT_MS = 90_000; // a transport not up (nor waiting on the person) by then has dropped
+
+// Where inbound events go: the attached companion's queue, deduplicated by job id.
+export interface Sink {
+  deliver(companion: string, inbound: Inbound, jobId: string): Promise<void>;
+}
+
+export type Opener = (ctx: ChannelContext) => Promise<Transport>;
+
+export const openAdapter: Opener = async (ctx) => (await loadAdapter(ctx.app)).transport(ctx);
+
+export interface ActorDeps {
+  db: Db;
+  paths: Paths;
+  log: Logger;
+  hooks: Hooks;
+  sink: Sink;
+  open?: Opener;
+  watchMs?: number;
+  connectMs?: number;
+}
+
+// The reason a connect error means the person has to act, or null when trying again may help.
+export function fatalReason(error: unknown): Exclude<FailReason, 'retries_exhausted'> | null {
+  const text = String(error instanceof Error ? error.message : error).toLowerCase();
+  if (/disallowed intents|intents/.test(text)) return 'intents_missing';
+  if (text.includes('banned')) return 'banned';
+  if (text.includes('locked')) return 'locked';
+  if (/invalid_auth|token_revoked|account_inactive|not_authed|unauthorized|401/.test(text)) return 'token_revoked';
+  return null;
+}
+
+type Look = NonNullable<Extract<Send, { op: 'update' }>['look']>;
+
+// A send's look as the transport's post options, its Markdown signed like its text.
+function lookOf(l: Look | undefined, sign: (md: string) => string): PostOptions {
+  return {
+    ...(l?.md ? { md: sign(l.md) } : {}),
+    ...(l?.note ? { note: l.note } : {}),
+    ...(l?.buttons ? { buttons: l.buttons.map((b): Button => [b[0], b[1], b[2], b[3]]) } : {}),
+    ...(l?.aloud ? { aloud: l.aloud } : {}),
+  };
+}
+
+// Sends that answer with no message (their ts is what they acted on, or none): never "not sent" for that.
+const QUIET = new Set<Send['op']>([
+  'keep',
+  'guestClosed',
+  'lines',
+  'renameThread',
+  'turnEnded',
+  'endLine',
+  'reactDone',
+]);
+// Sends that write into a thread the sender then owns.
+const WRITES_THREAD = new Set<Send['op']>(['post', 'startThread', 'upload', 'noteOnly', 'slackApi']);
+
+function threadOf(send: Send): string | null {
+  if ('thread' in send && typeof send.thread === 'string') return send.thread;
+  if (send.op === 'slackApi' && typeof send.args['thread_ts'] === 'string') return send.args['thread_ts'];
+  return null;
+}
+
+export class ChannelActor {
+  channel: Channel;
+  readonly life: Lifecycle;
+  private readonly deps: ActorDeps;
+  private readonly log: Logger;
+  private readonly floor = new Floor();
+  private transport: Transport | null = null;
+  private serving: Promise<void> | null = null;
+  private watch: ReturnType<typeof setInterval> | null = null;
+  private retry: ReturnType<typeof setTimeout> | null = null;
+  private stopping = false;
+  private connectingSince = 0; // when the open transport started connecting (ms)
+  private told = ''; // the directory last sent to the attached companions, as JSON
+  private readonly shown = new Map<string, Map<string, { thread: string | null }>>(); // companion -> its lines
+  private watches = 0;
+
+  constructor(channel: Channel, deps: ActorDeps) {
+    this.channel = channel;
+    this.deps = deps;
+    this.log = deps.log;
+    const row = deps.db.select().from(channels).where(eq(channels.id, channel.id)).get();
+    this.life = new Lifecycle(row?.snapshot, (snapshot) => {
+      this.save(snapshot);
+    });
+    this.save(null);
+  }
+
+  private save(snapshot: unknown): void {
+    const values = { config: this.channel, updated: now(), ...(snapshot ? { snapshot } : {}) };
+    this.deps.db
+      .insert(channels)
+      .values({ id: this.channel.id, ...values })
+      .onConflictDoUpdate({ target: channels.id, set: values })
+      .run();
+  }
+
+  status(): ChannelStatus {
+    const { retries, reason } = this.life.context;
+    const t = this.transport;
+    const state = this.life.state;
+    let detail = '';
+    if (t && state === 'pairing') detail = t.pairingDetail();
+    else if (t && (state === 'offline' || state === 'connecting')) detail = t.connectionError();
+    const row = this.deps.db.select().from(links).where(eq(links.channel, this.channel.id)).get();
+    const link = WhatsappLink.safeParse(row?.link);
+    return {
+      id: this.channel.id,
+      app: this.channel.app,
+      state,
+      reason: state === 'failed' ? reason : null,
+      retries,
+      attached: this.channel.attach.map((a) => a.companion),
+      detail,
+      link: link.success ? link.data : null,
+    };
+  }
+
+  // A move of its machine, told to every attached companion when the state changed.
+  private move(event: ChannelEvent): void {
+    const before = this.life.state;
+    const after = this.life.send(event);
+    if (after === before) return;
+    this.log.info(`${this.channel.id}: ${before} -> ${after} (${event.type})`);
+    if (after === 'offline') this.scheduleRetry();
+    void this.tellAll().then(() => (after === 'live' ? this.tellDirectory(true) : undefined));
+  }
+
+  private moveIfCan(event: ChannelEvent): void {
+    if (this.life.can(event)) this.move(event);
+  }
+
+  private async tellAll(): Promise<void> {
+    const status = this.status();
+    const key = jobKey(this.channel.id, 'status', status.state, String(Date.now()));
+    for (const a of this.channel.attach) {
+      await this.deps.sink
+        .deliver(a.companion, { kind: 'status', channel: this.channel.id, status }, key)
+        .catch((error: unknown) => {
+          this.log.warn(`telling ${a.companion} the state failed:`, String(error));
+        });
+    }
+  }
+
+  private context(): ChannelContext {
+    return channelContext(
+      this.deps.db,
+      () => this.channel,
+      this.deps.paths,
+      this.log,
+      (companion, user, on) => {
+        void this.grant(companion, user, on);
+      },
+    );
+  }
+
+  private configured(): boolean {
+    const ctx = this.context();
+    return registered(this.channel.app).secrets.required.every((f) => ctx.secret.optional(f) !== '');
+  }
+
+  // Starts (or carries on after a restart): connects when its secrets are there and it isn't paused, failed or removed.
+  async start(): Promise<void> {
+    this.stopping = false;
+    const state = this.life.state;
+    if (state === 'paused' || state === 'failed' || state === 'removing' || state === 'removed') return;
+    if (!this.configured()) {
+      this.moveIfCan({ type: 'SECRETS_CLEARED' });
+      return;
+    }
+    if (state === 'unconfigured') this.move({ type: 'SECRETS_SET' });
+    if (state === 'offline') {
+      this.scheduleRetry();
+      return;
+    }
+    await this.connect();
+  }
+
+  private async connect(): Promise<void> {
+    await this.closeTransport();
+    const ctx = this.context();
+    mkdirSync(ctx.files, { recursive: true });
+    let t: Transport;
+    this.connectingSince = Date.now();
+    try {
+      t = await (this.deps.open ?? openAdapter)(ctx);
+      this.wire(t);
+      this.transport = t;
+      await t.connect();
+    } catch (error) {
+      const reason = fatalReason(error);
+      this.log.warn(`${this.channel.id}: connecting failed:`, String(error));
+      if (reason) this.moveIfCan({ type: 'FATAL', reason });
+      else this.moveIfCan({ type: 'DROPPED' });
+      return;
+    }
+    // serve() resolves once the transport is started (Slack, WhatsApp, Discord) or only when it ends (Telegram's poll
+    // loop): either way its connection is what connected() says, never the promise; only a rejection is a drop
+    const serving = t.serve().then(
+      () => {
+        if (!this.stopping && this.serving === serving) this.look();
+      },
+      (error: unknown) => {
+        if (this.stopping || this.serving !== serving) return;
+        this.log.warn(`${this.channel.id}: the transport stopped:`, String(error));
+        const reason = fatalReason(error);
+        this.moveIfCan(reason ? { type: 'FATAL', reason } : { type: 'DROPPED' });
+      },
+    );
+    this.serving = serving;
+    this.look();
+    this.watch ??= setInterval(() => {
+      this.look();
+    }, this.deps.watchMs ?? WATCH_MS);
+    this.watch.unref();
+  }
+
+  // The transport's own view of its connection, as machine events.
+  look(): void {
+    const t = this.transport;
+    if (!t) return;
+    const up = t.connected();
+    const paired = t.paired();
+    const state = this.life.state;
+    if (state === 'connecting') {
+      if (up && paired) this.move({ type: 'CONNECTED' });
+      else if (up) this.move({ type: 'PAIRING_NEEDED' });
+      else if (Date.now() - this.connectingSince > (this.deps.connectMs ?? CONNECT_MS)) {
+        this.log.warn(
+          `${this.channel.id}: not connected after ${Math.round((Date.now() - this.connectingSince) / 1000)}s: ${t.connectionError() || 'no reason given'}`,
+        );
+        this.move({ type: 'DROPPED' });
+      }
+    } else if (state === 'pairing' && paired) {
+      this.move({ type: 'PAIRED' });
+      if (up) this.move({ type: 'CONNECTED' });
+    } else if (state === 'live') {
+      if (!up) this.move({ type: 'DROPPED' });
+      else if (!paired) this.move({ type: 'LOGGED_OUT' });
+      else if (++this.watches % DIRECTORY_EVERY === 0) void this.tellDirectory(false);
+    }
+  }
+
+  private scheduleRetry(): void {
+    if (this.retry) clearTimeout(this.retry);
+    const next = this.life.context.retries + 1;
+    this.retry = setTimeout(
+      () => {
+        this.retry = null;
+        if (this.life.state !== 'offline') return;
+        if (this.life.context.retries >= RETRY_CAP) {
+          this.move({ type: 'GIVE_UP' });
+          return;
+        }
+        this.move({ type: 'RETRY' });
+        void this.connect();
+      },
+      next > RETRY_CAP ? 0 : backoffMs(next),
+    );
+    this.retry.unref();
+  }
+
+  // A person's Pause, Resume, Restart or Remove.
+  async control(event: 'PAUSE' | 'RESUME' | 'RESTART' | 'REMOVE'): Promise<ChannelStatus> {
+    switch (event) {
+      case 'PAUSE':
+        this.move({ type: 'PAUSE' });
+        await this.closeTransport();
+        break;
+      case 'RESUME':
+        this.move({ type: 'RESUME', configured: this.configured() });
+        if (this.life.state === 'connecting') await this.connect();
+        break;
+      case 'RESTART':
+        if (this.life.state === 'failed') this.move({ type: 'RESTART' });
+        else if (this.life.state !== 'connecting') throw new Refused(`a ${this.life.state} channel has no Restart`);
+        await this.connect();
+        break;
+      case 'REMOVE':
+        this.move({ type: 'REMOVE' });
+        await this.closeTransport();
+        this.move({ type: 'CLEANED' });
+        break;
+    }
+    return this.status();
+  }
+
+  private async closeTransport(): Promise<void> {
+    const t = this.transport;
+    this.transport = null;
+    this.serving = null;
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
+    if (!t) return;
+    await t.close().catch((error: unknown) => {
+      this.log.warn(`${this.channel.id}: close failed:`, String(error));
+    });
+  }
+
+  async stop(): Promise<void> {
+    this.stopping = true;
+    if (this.retry) clearTimeout(this.retry);
+    await this.closeTransport();
+    this.life.stop();
+  }
+
+  // --- what companions are told besides events ---------------------------------------------------------------------
+
+  // The transport's answers to these calls; none while it isn't running.
+  private about(calls: Parameters<typeof answers>[1]): Lookup[] {
+    const t = this.transport;
+    return t ? answers(t, calls, this.log) : [];
+  }
+
+  // A companion's sync calls the transport answers now (the `lookup` query).
+  lookup(companion: string, calls: LookupCall[]): Lookup[] {
+    if (!this.attachment(companion)) throw new Refused(`${companion} is not attached to ${this.channel.id}`);
+    return this.about(calls);
+  }
+
+  // The directory, or null when the transport has none to give (not running, or it can't answer yet).
+  directory(): Directory | null {
+    const t = this.transport;
+    if (!t) return null;
+    try {
+      return directoryOf(t, this.owner(), this.log);
+    } catch (error) {
+      this.log.info(`${this.channel.id}: no directory yet:`, String(error));
+      return null;
+    }
+  }
+
+  // Every attached companion gets the directory: on going live and after an attach (`force`), else when it changed.
+  async tellDirectory(force: boolean): Promise<void> {
+    const directory = this.directory();
+    if (!directory) return;
+    const text = JSON.stringify(directory);
+    if (!force && text === this.told) return;
+    this.told = text;
+    const key = jobKey(this.channel.id, 'directory', String(Date.now()));
+    for (const a of this.channel.attach) {
+      await this.deps.sink
+        .deliver(a.companion, { kind: 'directory', channel: this.channel.id, directory }, key)
+        .catch((error: unknown) => {
+          this.log.warn(`the directory for ${a.companion} was not delivered:`, String(error));
+        });
+    }
+  }
+
+  // The task (by its line's ts) still showing a thinking line, as its companion last said (a `lines` send).
+  private lineShown(ts: string): { thread: string | null } | null {
+    for (const lines of this.shown.values()) {
+      const line = lines.get(ts);
+      if (line) return line;
+    }
+    return null;
+  }
+
+  // The owner gave or took back access in the chat: the companion that decides keeps it in its own settings.
+  private async grant(companion: string, user: string, on: boolean): Promise<void> {
+    const key = jobKey(this.channel.id, 'grant', user, String(on), String(Date.now()));
+    await this.deps.sink
+      .deliver(companion, { kind: 'grant', channel: this.channel.id, user, on }, key)
+      .catch((error: unknown) => {
+        this.log.warn(`the grant for ${companion} was not delivered:`, String(error));
+      });
+  }
+
+  // A companion's policy for this channel (its settings changed, or it just started).
+  policy(companion: string, policy: Policy): void {
+    if (!this.attachment(companion)) throw new Refused(`${companion} is not attached to ${this.channel.id}`);
+    setPolicy(this.deps.db, this.channel.id, companion, policy);
+  }
+
+  // GOWA's webhook call for this channel, from the service's webhook server.
+  async webhook(req: Request): Promise<Response> {
+    const t = this.transport;
+    if (!t || !hasWebhook(t) || this.life.state === 'paused') return new Response(null, { status: 503 });
+    return t.webhook(req);
+  }
+
+  // The person's "Link your phone": a QR code to scan, or a code for `phone`, renewed by the transport until the phone
+  // is linked or it expires; the hub shows it from status().link. Started here, never awaited by the caller.
+  startLink(phone: string): Promise<void> {
+    const t = this.transport;
+    if (!t || !canLink(t)) return Promise.reject(new Refused(`${this.channel.id} is not linked to a phone`));
+    const state = this.life.state;
+    if (state !== 'pairing' && state !== 'connecting' && state !== 'live')
+      return Promise.reject(new Refused(`a ${state} channel can't be linked now`));
+    void t.linkDevice(phone).catch((error: unknown) => {
+      this.log.warn(`${this.channel.id}: linking failed:`, String(error));
+    });
+    return Promise.resolve();
+  }
+
+  // --- inbound ------------------------------------------------------------------------------------------------------
+
+  private wire(t: Transport): void {
+    t.watchLines((ts) => this.lineShown(ts));
+    t.onMessage(async (m) => {
+      await this.heard(m);
+    });
+    t.onAction(/.*/u, async (a) => {
+      await this.pressed(a);
+    });
+    t.onChange((conversation, ts) => {
+      void this.changed(conversation, ts);
+    });
+  }
+
+  private owner(): string {
+    return this.context().policy.owner();
+  }
+
+  // The channel as routing sees it: each attachment's access list with its companion's own (unless in dry run).
+  private withPolicies(): Channel {
+    const attach = this.channel.attach.map((a) => {
+      const p = policyOf(this.deps.db, this.channel.id, a.companion);
+      return { ...a, access: [...new Set([...a.access, ...(p && !p.dryRun ? p.access : [])])] };
+    });
+    return { ...this.channel, attach };
+  }
+
+  async heard(m: Message): Promise<string | null> {
+    if (this.life.state === 'paused' || m.bot) return null;
+    const message: Incoming = {
+      ...m,
+      files: m.files.map((f) => ({ ...f })),
+      native: m.native ? { ...m.native } : null,
+    };
+    const routed = await route(this.deps.hooks, {
+      channel: this.withPolicies(),
+      message,
+      owner: this.owner(),
+      threadOwner: (thread) => threadOwner(this.deps.db, this.channel.id, m.channel, thread),
+    });
+    if (!routed) return null;
+    contacted(this.deps.db, this.channel.id, m.channel);
+    ownThread(this.deps.db, this.channel.id, m.channel, m.thread ?? m.ts, routed.companion);
+    await this.deps.sink.deliver(
+      routed.companion,
+      { kind: 'message', channel: this.channel.id, message: routed.message, lookups: this.about(aboutHeard(m)) },
+      jobKey(this.channel.id, m.channel, m.ts),
+    );
+    return routed.companion;
+  }
+
+  // A button press goes to the companion that owns its message's thread (it posted the buttons).
+  async pressed(a: Action): Promise<string | null> {
+    if (this.life.state === 'paused') return null;
+    const owner =
+      threadOwner(this.deps.db, this.channel.id, a.channel, a.thread ?? a.ts) ??
+      threadOwner(this.deps.db, this.channel.id, a.channel, a.ts);
+    if (!owner || !this.channel.attach.some((x) => x.companion === owner)) return null;
+    await this.deps.sink.deliver(
+      owner,
+      {
+        kind: 'action',
+        channel: this.channel.id,
+        action: { ...a },
+        lookups: this.about([
+          ...aboutPerson(a.user),
+          ...aboutConversation(a.channel),
+          ...aboutMessage(a.channel, a.ts),
+        ]),
+      },
+      jobKey(this.channel.id, a.channel, a.ts, a.action, a.value, String(Date.now())),
+    );
+    return owner;
+  }
+
+  private async changed(conversation: string, ts: string): Promise<void> {
+    const owner = threadOwner(this.deps.db, this.channel.id, conversation, ts);
+    if (!owner) return;
+    const key = jobKey(this.channel.id, conversation, ts, 'change', String(Date.now()));
+    await this.deps.sink
+      .deliver(
+        owner,
+        {
+          kind: 'change',
+          channel: this.channel.id,
+          conversation,
+          ts,
+          lookups: this.about(aboutMessage(conversation, ts)),
+        },
+        key,
+      )
+      .catch((error: unknown) => {
+        this.log.warn('a change was not delivered:', String(error));
+      });
+  }
+
+  // --- outbound -----------------------------------------------------------------------------------------------------
+
+  private attachment(companion: string): Attachment | undefined {
+    return this.channel.attach.find((a) => a.companion === companion);
+  }
+
+  // Its own conversations with the owner: their id (WhatsApp's self chat) and their DM with the bot.
+  private own(): string[] {
+    const t = this.transport;
+    return [this.owner(), t?.dmOwner() ?? ''].filter(Boolean);
+  }
+
+  // One signature per message, its companion's: a transport that signs (SIGNS) signs each send with the writer it runs
+  // under (writingAs); elsewhere the app shows the bot as sender, so on a shared channel the words start with the name.
+  private signed(t: Transport, a: Attachment, text: string): string {
+    return this.channel.attach.length > 1 && !t.SIGNS ? `${a.name}: ${text}` : text;
+  }
+
+  // A companion's send: its hooks may change or refuse it, then the floor decides, then the transport sends.
+  async send(companion: string, original: Send): Promise<Sent> {
+    const refused = (why: string): Sent => ({ ts: null, thread: null, refused: why });
+    const a = this.attachment(companion);
+    if (!a) return refused(`not sent: ${companion} is not attached to ${this.channel.id}`);
+    const state = this.life.state;
+    if (state === 'paused' || state === 'removing' || state === 'removed' || state === 'failed') {
+      return refused(`not sent: this channel is ${state}`);
+    }
+    if (state !== 'live' || !this.transport) throw new NotLive(state);
+    let send = original;
+    const before = await this.deps.hooks.ask(a.hooks, { hook: 'beforeSend', channel: this.channel.id, send });
+    if (before) {
+      if (!before.send) return refused(before.refused ?? `not sent: ${companion}'s beforeSend hook refused it`);
+      send = before.send;
+    }
+    if (send.conversation !== original.conversation)
+      return refused('not sent: a hook may not move a send to another chat');
+    send = await this.rendered(a, send);
+    const why = this.floor.check({
+      app: this.channel.app,
+      state: this.life.state,
+      own: this.own(),
+      send,
+      contacted: (conversation, since) => contactedSince(this.deps.db, this.channel.id, conversation, since),
+    });
+    if (why) return refused(why);
+    const t = this.transport;
+    const sent = await writingAs(a.name, () => this.deliver(t, a, send));
+    if (!sent.ts && !sent.refused && !QUIET.has(send.op)) return refused(t.lastError() || 'not sent');
+    if (sent.ts && WRITES_THREAD.has(send.op)) {
+      const thread = sent.thread ?? threadOf(send) ?? sent.ts;
+      ownThread(this.deps.db, this.channel.id, send.conversation, thread, companion);
+      if (thread !== sent.ts) ownThread(this.deps.db, this.channel.id, send.conversation, sent.ts, companion);
+    }
+    const lookups = sent.ts ? this.about(aboutMessage(send.conversation, sent.ts)) : [];
+    return { ...sent, lookups };
+  }
+
+  // The companion's render hook turns Markdown into the text that goes out.
+  private async rendered(a: Attachment, send: Send): Promise<Send> {
+    const ownMd = send.op === 'turnEnded' || send.op === 'updateCaption';
+    const md = ownMd ? send.md : 'look' in send ? send.look?.md : null;
+    if (!md) return send;
+    const { conversation } = send;
+    const got = await this.deps.hooks.ask(a.hooks, { hook: 'render', channel: this.channel.id, conversation, md });
+    if (!got) return send;
+    if (ownMd) return { ...send, md: got.text };
+    // its rendering is the text that goes out, in place of the Markdown
+    if ('look' in send && send.look) return { ...send, text: got.text, look: { ...send.look, md: null } };
+    return send;
+  }
+
+  private async deliver(t: Transport, a: Attachment, send: Send): Promise<Sent> {
+    const ok = (ts: string | null, thread: string | null = null): Sent => ({ ts, thread, refused: null });
+    const look = (l: Look | undefined): PostOptions => lookOf(l, (md) => this.signed(t, a, md));
+    switch (send.op) {
+      case 'post': {
+        const opts = {
+          ...look(send.look),
+          ...(send.look?.broadcast ? { broadcast: true } : {}),
+          ...(send.look?.noteBelow ? { noteBelow: true } : {}),
+        };
+        return ok(await t.post(send.conversation, send.thread, this.signed(t, a, send.text), opts));
+      }
+      case 'update':
+        return ok(
+          (await t.update(send.conversation, send.ts, this.signed(t, a, send.text), look(send.look))) ? send.ts : null,
+        );
+      case 'noteOnly':
+        return ok(await t.noteOnly(send.conversation, send.thread, send.line));
+      case 'react':
+        await t.react(send.conversation, send.ts, send.emoji, send.remove ?? false);
+        return ok(send.ts);
+      case 'delete':
+        return ok((await t.delete(send.conversation, send.ts)) ? send.ts : null);
+      case 'startThread': {
+        const [ts, thread] = await t.startThread(
+          send.conversation,
+          send.title,
+          this.signed(t, a, send.text),
+          look(send.look),
+        );
+        return ok(ts, thread);
+      }
+      case 'upload': {
+        const files = send.files.map((f) => this.spooled(a.companion, f));
+        if (files.includes(null))
+          return { ts: null, thread: null, refused: 'not sent: a file outside its spool folder' };
+        return ok(await t.upload(send.conversation, send.thread, files as string[], send.comment, send.find ?? false));
+      }
+      case 'updateCaption':
+        await t.updateCaption(send.conversation, send.ts, send.md);
+        return ok(send.ts);
+      case 'renameThread':
+        await t.renameThread(send.conversation, send.thread, send.title);
+        return ok(send.thread);
+      case 'turnEnded':
+        await t.turnEnded(send.conversation, send.ts, send.md, send.outcome);
+        return ok(send.ts);
+      case 'endLine':
+        await t.endLine(send.conversation, send.ts, send.text, send.note, send.waiting, send.inT3);
+        return ok(send.ts);
+      case 'reactDone':
+        await t.reactDone(send.conversation, send.ts);
+        return ok(send.ts);
+      case 'keep':
+        t.keep(send.conversation, send.thread);
+        return ok(send.thread);
+      case 'guestClosed':
+        t.guestClosed(send.conversation);
+        return ok(null);
+      case 'lines':
+        this.shown.set(a.companion, new Map(send.shown.map(([ts, thread]) => [ts, { thread }])));
+        return ok(null);
+      case 'slackApi': {
+        if (!hasApi(t)) return { ts: null, thread: null, refused: `not sent: ${this.channel.app} has no raw API` };
+        const args: Json =
+          send.method === 'files.uploadV2'
+            ? { ...send.args, channel_id: send.conversation, file_uploads: this.spooledUploads(a.companion, send.args) }
+            : { ...send.args, channel: send.conversation };
+        if (args['file_uploads'] === null)
+          return { ts: null, thread: null, refused: 'not sent: a file outside its spool folder' };
+        const answer = await t.api(send.method, args, false);
+        const ts = typeof answer['ts'] === 'string' ? answer['ts'] : null;
+        return { ts, thread: null, refused: null, answer };
+      }
+    }
+  }
+
+  // A path inside the companion's spool folder, or null (a companion hands over only its own files).
+  private spooled(companion: string, path: string): string | null {
+    const root = resolve(this.deps.paths.spool, companion);
+    const full = resolve(root, path);
+    return full.startsWith(root + sep) ? full : null;
+  }
+
+  // A files.uploadV2's file_uploads with each file at its spool path, or null when one is outside the folder.
+  private spooledUploads(companion: string, args: Json): Json[] | null {
+    const uploads = Array.isArray(args['file_uploads']) ? (args['file_uploads'] as Json[]) : [];
+    const out: Json[] = [];
+    for (const u of uploads) {
+      const file = typeof u['file'] === 'string' ? this.spooled(companion, u['file']) : null;
+      if (!file) return null;
+      out.push({ ...u, file });
+    }
+    return out;
+  }
+
+  // A folder a read saves files into, as the transport takes it: relative to the spool (its files folder), inside the
+  // companion's own spool folder.
+  private spoolFolder(companion: string, folder: string): string {
+    const full = this.spooled(companion, folder);
+    if (!full) throw new Refused('files go into its own spool folder only');
+    mkdirSync(full, { recursive: true });
+    return relative(this.deps.paths.spool, full);
+  }
+
+  // A file the transport saved, as the companion names it: relative to its own spool folder.
+  private handedBack(companion: string, path: string): string {
+    const root = resolve(this.deps.paths.spool, companion);
+    const full = resolve(path);
+    if (!full.startsWith(root + sep)) throw new Error(`${path} is outside ${companion}'s spool folder`);
+    return relative(root, full);
+  }
+
+  // --- queries ------------------------------------------------------------------------------------------------------
+
+  // A read, with the sync answers about what it returned.
+  async query(companion: string, q: Query): Promise<{ result: unknown; lookups: Lookup[] }> {
+    if (!this.attachment(companion)) throw new Refused(`${companion} is not attached to ${this.channel.id}`);
+    const t = this.transport;
+    if (q.op === 'directory') return { result: this.directory(), lookups: [] };
+    if (q.op === 'lookup') return { result: null, lookups: this.lookup(companion, q.calls) };
+    if (!t || this.life.state !== 'live') throw new NotLive(this.life.state);
+    const result = await this.read(t, companion, q);
+    let lookups: Lookup[] = [];
+    if (q.op === 'replies' || q.op === 'threadMessages') {
+      const msgs = Array.isArray(result) ? (result as ThreadMessage[]) : [];
+      for (const m of msgs) m.at = t.sentAt(m); // each app knows when its messages were sent: the companion reads `at`
+      lookups = this.about(aboutThread(q.conversation, msgs));
+    } else if (q.op === 'openDm' && typeof result === 'string') lookups = this.about(aboutConversation(result));
+    return { result, lookups };
+  }
+
+  private async read(t: Transport, companion: string, q: Query): Promise<unknown> {
+    switch (q.op) {
+      case 'lookup':
+      case 'directory':
+        return null;
+      case 'replies':
+        return t.replies(q.conversation, q.thread);
+      case 'threadMessages':
+        return t.threadMessages(q.conversation, q.thread, q.triggerTs, q.since);
+      case 'download': {
+        const folder = this.spoolFolder(companion, q.folder);
+        return (await t.download(q.files, folder)).map((p) => this.handedBack(companion, p));
+      }
+      case 'isAdmin':
+        return t.isAdmin(q.conversation, q.user);
+      case 'botIn':
+        return t.botIn(q.conversation);
+      case 'openDm':
+        return t.openDm(q.user);
+      case 'findUpload':
+        return t.findUpload(q.conversation, q.since);
+      case 'transcript': {
+        const folder = q.folder === null ? null : this.spoolFolder(companion, q.folder);
+        const [lines, files] = await t.transcript(q.msgs as unknown as ThreadMessage[], folder);
+        return [lines, files.map((p) => this.handedBack(companion, p))];
+      }
+      case 'fetch': {
+        const [path, why] = await t.fetch(q.file, this.spoolFolder(companion, q.folder));
+        return [path ? this.handedBack(companion, path) : '', why];
+      }
+      case 'checkSetup':
+        return t.checkSetup();
+      case 'replay':
+        await t.replay(q.conversation);
+        return null;
+      case 'forgetChannels':
+        await t.forgetChannels();
+        return null;
+      case 'threadFor':
+        return t.threadFor(q.conversation, q.ts, q.title);
+      case 'slackApi': {
+        if (!hasApi(t)) throw new Refused(`${this.channel.app} has no raw API`);
+        return t.api(q.method, q.args, q.owner);
+      }
+    }
+  }
+}

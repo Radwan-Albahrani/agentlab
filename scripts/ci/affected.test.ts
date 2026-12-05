@@ -1,0 +1,186 @@
+import { expect, test } from 'bun:test';
+import { reached, select, upgrade, type Reader } from './affected.ts';
+
+const ws = [
+  { name: '@agentlab/files', dir: 'packages/files', deps: [] },
+  { name: '@agentlab/contracts', dir: 'packages/contracts', deps: [] },
+  { name: '@agentlab/queue', dir: 'packages/queue', deps: ['@agentlab/contracts'] },
+  { name: '@agentlab/hub', dir: 'apps/hub', deps: ['@agentlab/queue', '@agentlab/files'] },
+  { name: '@agentlab/gate', dir: 'apps/gate', deps: ['@agentlab/contracts'] },
+  { name: '@agentlab/host', dir: 'apps/host', deps: ['@agentlab/files'] },
+];
+
+test('a change reaches its member and every member that depends on it, transitively', () => {
+  expect([...reached(ws, new Set(['packages/contracts']))].sort()).toEqual([
+    'apps/gate',
+    'apps/hub',
+    'packages/contracts',
+    'packages/queue',
+  ]);
+  expect([...reached(ws, new Set(['apps/gate']))]).toEqual(['apps/gate']);
+});
+
+test('a member change runs the tests it reaches, without the web app or the image builds', () => {
+  const s = select(['packages/files/src/index.ts'], ws);
+  expect(s.tests).toBe('apps/host apps/hub packages/files');
+  expect(s.web).toBe(false);
+  expect(s.e2e).toBe(true); // the hub depends on files
+  expect(s.images).toEqual([]);
+  expect(select(['apps/gate/src/main.ts'], ws).e2e).toBe(false);
+});
+
+test('the lint checks the members a change reaches and scripts/, never for the web app, a test fixture or docs', () => {
+  expect(select(['packages/files/src/index.ts'], ws).lint).toBe('apps/host apps/hub packages/files scripts');
+  expect(select(['scripts/boundaries.ts'], ws).lint).toBe('scripts');
+  for (const f of ['hub/web/src/api/types.ts', 'cluster.example.json', 'host/install', 'docs/architecture.md'])
+    expect(select([f], ws).lint).toBe('');
+  expect(select(['bun.lock'], ws).lint).toBe('all');
+});
+
+test('an image builds when how it builds changes: its Dockerfile, its own inputs, or what any member installs', () => {
+  expect(select(['apps/gate/Dockerfile'], ws).images).toEqual(['apps/gate']);
+  expect(select(['apps/channels/Dockerfile'], ws).images).toEqual(['apps/channels']);
+  expect(select(['apps/companion/launcher/launcher.ts'], ws).images).toEqual(['apps/companion']);
+  expect(select(['hub/web/package.json'], ws).images).toEqual(['apps/hub']);
+  expect(select(['host/valkey/Dockerfile'], ws).images).toEqual(['image']);
+  expect(select(['apps/host/package.json'], ws).images).toHaveLength(6);
+});
+
+test('the channels image, run against its far ends, builds for any change that reaches the channels service', () => {
+  const withChannels = [
+    ...ws,
+    { name: '@agentlab/chat-adapters', dir: 'packages/chat-adapters', deps: [] },
+    { name: '@agentlab/channels', dir: 'apps/channels', deps: ['@agentlab/chat-adapters'] },
+  ];
+  expect(select(['packages/chat-adapters/src/slack/transport.ts'], withChannels).images).toEqual(['apps/channels']);
+  expect(select(['apps/channels/src/actor.ts'], withChannels).images).toEqual(['apps/channels']);
+  expect(select(['apps/gate/src/main.ts'], withChannels).images).toEqual([]);
+});
+
+test('a file outside the members that a test may read runs every test', () => {
+  for (const f of ['cluster.example.json', 'host/install', 'skills/agentlab/references/access.md', 'cli/agentctl'])
+    expect(select([f], ws).tests).toBe('all');
+});
+
+test('the CI, the toolchain and the root configs run everything', () => {
+  for (const f of ['.github/workflows/ci.yml', 'bun.lock', 'scripts/test-guard.ts', 'tsconfig.json', '.bun-version']) {
+    const s = select([f], ws);
+    expect([s.tests, s.web, s.e2e, s.shell, s.images.length]).toEqual(['all', true, true, true, 6]);
+  }
+});
+
+test("the web app runs its own checks, the hub's tests (they read its API types) and the browser", () => {
+  const s = select(['hub/web/src/api/types.ts'], ws);
+  expect(s.tests).toBe('apps/hub');
+  expect([s.web, s.e2e]).toEqual([true, true]);
+  expect(s.images).toEqual([]);
+});
+
+test('the browser specs run only the browser suite; docs run nothing', () => {
+  const e2e = select(['hub/web/e2e/app.spec.ts'], ws);
+  expect([e2e.tests, e2e.web, e2e.e2e, e2e.images]).toEqual(['', false, true, []]);
+  const docs = select(['docs/architecture.md', 'README.md'], ws);
+  expect([docs.tests, docs.web, docs.e2e, docs.shell, docs.images]).toEqual(['', false, false, false, []]);
+});
+
+test('a shell script runs shellcheck and, outside the members, every test', () => {
+  const s = select(['image/agent-git'], ws);
+  expect([s.shell, s.tests, s.images]).toEqual([true, 'all', ['image']]);
+});
+
+// --- dependency commits ---
+
+const VERSIONS = {
+  images: { bark: 'finab/bark-server:v2.3.9', valkey: 'valkey/valkey:9.2.0-alpine' },
+  builds: { node: 'node:26.13.1-bookworm' },
+};
+const ROOT_MANIFEST = { name: 'agentlab', devDependencies: { '@types/bun': '1.4.5', 'oxlint-tsgolint': '7.0.2008' } };
+const BEFORE: Record<string, string> = {
+  'versions.json': JSON.stringify(VERSIONS),
+  'package.json': JSON.stringify(ROOT_MANIFEST),
+  'packages/contracts/package.json': JSON.stringify({ name: '@agentlab/contracts', dependencies: { zod: '4.6.7' } }),
+  'bun.lock': '{}',
+  '.bun-version': '1.4.5',
+};
+const VALKEY = ['apps/host', 'packages/queue'];
+
+// The commit: BEFORE with `after` written over it; its diff is the files `after` changes.
+function commit(after: Record<string, string>, message = 'build(deps): something') {
+  const read: Reader = (at, path) => (at === 'after' ? (after[path] ?? BEFORE[path]) : BEFORE[path]);
+  return upgrade(Object.keys(after), read, ws, VALKEY, message);
+}
+const pin = (kind: 'images' | 'builds', name: string, to: string) => ({
+  'versions.json': JSON.stringify({ ...VERSIONS, [kind]: { ...VERSIONS[kind], [name]: to } }),
+});
+const tools = (devDependencies: Record<string, string>) => ({
+  'package.json': JSON.stringify({ ...ROOT_MANIFEST, devDependencies }),
+});
+const none = { tests: '', lint: '', web: false, e2e: false, shell: false, images: [] };
+
+test('a notification server’s image pin runs the stacks’ render tests alone', () => {
+  expect(commit(pin('images', 'bark', 'finab/bark-server:v2.4.0'))).toEqual({ ...none, tests: 'apps/agentctl' });
+});
+
+test('Valkey’s pin also runs the agent image and the tests on a real Valkey; a build pin the agent image', () => {
+  expect(commit(pin('images', 'valkey', 'valkey/valkey:9.2.1-alpine'))).toEqual({
+    ...none,
+    tests: 'apps/agentctl apps/host packages/queue',
+    images: ['image'],
+  });
+  expect(commit(pin('builds', 'node', 'node:26.14.0-bookworm'))).toEqual({
+    ...none,
+    tests: 'apps/agentctl',
+    images: ['image'],
+  });
+});
+
+test('a member’s package runs what select() gives its manifest: the members it reaches, the lint, every image', () => {
+  const zod = commit({
+    'packages/contracts/package.json': JSON.stringify({ name: '@agentlab/contracts', dependencies: { zod: '4.7.0' } }),
+    'bun.lock': '{"zod": "4.7.0"}',
+  });
+  expect(zod).toEqual(select(['packages/contracts/package.json'], ws));
+  expect(zod.tests).toBe('apps/gate apps/hub packages/contracts packages/queue');
+});
+
+test('a root tool only the linter runs runs the workspace lint alone; another root tool every test too', () => {
+  expect(commit(tools({ '@types/bun': '1.4.5', 'oxlint-tsgolint': '7.0.2009' }))).toEqual({ ...none, lint: 'all' });
+  expect(commit(tools({ '@types/bun': '1.4.6', 'oxlint-tsgolint': '7.0.2008' }))).toEqual({
+    ...none,
+    tests: 'all',
+    lint: 'all',
+  });
+});
+
+test('a new Bun, a lock moved with no manifest, or more than versions moved in a keyed file runs everything', () => {
+  const everything = select(['bun.lock'], ws);
+  expect(commit({ '.bun-version': '1.4.6' })).toEqual(everything);
+  expect(commit({ 'bun.lock': '{"moved": true}' })).toEqual(everything);
+  expect(commit({ 'package.json': JSON.stringify({ ...ROOT_MANIFEST, scripts: { x: 'y' } }) })).toEqual(everything);
+  expect(commit({ 'versions.json': JSON.stringify({ ...VERSIONS, other: {} }) })).toEqual(everything);
+  expect(commit({ '.github/workflows/ci.yml': 'x', ...pin('builds', 'node', 'n') })).toEqual(everything);
+});
+
+test('CI-Job lines narrow the commit’s selection to the job kinds they name (a red job’s rerun and control)', () => {
+  const zod = {
+    'packages/contracts/package.json': JSON.stringify({ name: '@agentlab/contracts', dependencies: { zod: '4.7.0' } }),
+  };
+  const message = (...kinds: string[]) =>
+    ['build(deps): zod 4.7.0, its red jobs again', '', ...kinds.map((k) => `CI-Job: ${k}`)].join('\n');
+  expect(commit(zod, message('tests', 'image (apps/gate)'))).toEqual({
+    ...none,
+    tests: 'apps/gate apps/hub packages/contracts packages/queue',
+    images: ['apps/gate'],
+  });
+  expect(commit(zod, message('browser', 'lint (workspace)'))).toEqual({
+    ...none,
+    lint: 'apps/gate apps/hub packages/contracts packages/queue scripts',
+    e2e: true,
+  });
+  // the control: the same diff undone selects the same, so the job runs on the base's tree just as on the candidate's
+  const undone: Reader = (at, path) =>
+    (at === 'before' ? (zod as Record<string, string>)[path] : undefined) ?? BEFORE[path];
+  expect(upgrade(Object.keys(zod), undone, ws, VALKEY, message('tests')).tests).toBe(
+    'apps/gate apps/hub packages/contracts packages/queue',
+  );
+});

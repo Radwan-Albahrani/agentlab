@@ -1,7 +1,7 @@
 // The case thread's copy of a colleague's thread (mirror.ts, with chat/slack-mirror.ts on Slack): every message,
 // anyone's, exactly as it is there, with who wrote it, where and when; edits and deletions follow; each copy in an
 // explicit state.
-import { OWNER, bot, fresh, receive, setSettings, slack, t3Quiet } from './harness.ts';
+import { OWNER, ROOT, bot, fresh, receive, setSettings, slack, t3Quiet, taskAt } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,15 +17,14 @@ import * as mirror from '../src/mirror.ts';
 import * as publish from '../src/publish.ts';
 import * as routing from '../src/routing.ts';
 import type { Json, Task } from '../src/shapes.ts';
-import { key, keyOf, state } from '../src/state.ts';
+import { keyOf } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
 import { agentSends } from './helpers-decisions.ts';
 import { knowPeople } from './helpers-routing.ts';
-import { slackError } from './fakes/slack.ts';
+import { slackError } from '@agentlab/chat-adapters/slack/fake';
 
 const SALAH_DM = 'D_U_SALAH';
-const ROOT_DIR = process.env['COMPANION_TEST_ROOT'] ?? '';
 const route = (m: Parameters<typeof routing.route>[0]) => routing.route(m);
 
 let now = Date.now();
@@ -49,7 +48,7 @@ async function aCase(): Promise<Task> {
   if (slack) spyOn(slack, 'threadMessages').mockResolvedValue([slack.threadMessage(first)]);
   await tasks.start(SALAH_DM, '60.1', '60.1', String(first['text']), null, 'U_SALAH');
   await settled();
-  return state.tasks[key(SALAH_DM, '60.1')];
+  return taskAt(SALAH_DM, '60.1');
 }
 
 beforeEach(async () => {
@@ -64,7 +63,7 @@ beforeEach(async () => {
   if (slack) {
     spyOn(slack, 'fetch').mockImplementation((f: Json) => {
       if (f['name'] === 'broken.pdf') return Promise.resolve(['', "couldn't download it: 403"]);
-      const p = join(ROOT_DIR, 'files', String(f['name']));
+      const p = join(ROOT, 'files', String(f['name']));
       writeFileSync(p, 'x');
       return Promise.resolve([p, '']);
     });
@@ -198,7 +197,7 @@ test('an edit updates the copy and a deletion says so', async () => {
   Object.assign(msg, { text: 'its 2 MW', edited: { user: 'U_SALAH', ts: '61.0' } });
   await receive(route, { channel: SALAH_DM, subtype: 'message_changed', message: { ...msg } });
   await settle(c);
-  const edit = bot.updates.filter((u) => u['ts'] === copyTs).at(-1);
+  const edit = bot.updates.findLast((u) => u['ts'] === copyTs);
   expect(JSON.stringify(edit)).toContain('its 2 MW');
   expect(JSON.stringify(edit)).toContain('_edited_');
   expect(c.mirror?.copies['60.5']?.state).toBe('edited');
@@ -210,7 +209,7 @@ test('an edit updates the copy and a deletion says so', async () => {
     deleted_ts: '60.5',
     previous_message: { ...msg },
   });
-  const gone = bot.updates.filter((u) => u['ts'] === copyTs).at(-1);
+  const gone = bot.updates.findLast((u) => u['ts'] === copyTs);
   expect(JSON.stringify(gone)).toContain('Salah* deleted this message');
   expect(c.mirror?.copies['60.5']?.state).toBe('deleted');
 });
@@ -340,9 +339,7 @@ test('an edit Slack refuses is retried in place, never posted again', async () =
   const copyTs = c.mirror?.copies['60.5']?.copy;
   const posted = bot.messages.length;
   const real = bot.chat.update;
-  const busy = spyOn(bot.chat, 'update').mockImplementation(() => {
-    return Promise.reject(slackError('ratelimited'));
-  });
+  const busy = spyOn(bot.chat, 'update').mockImplementation(() => Promise.reject(slackError('ratelimited')));
   for (let n = 0; n < 5; n++) {
     await stream('60.5', `its ${n + 2} MW`);
     await settle(c);
@@ -350,7 +347,7 @@ test('an edit Slack refuses is retried in place, never posted again', async () =
   expect(bot.messages).toHaveLength(posted); // five refused edits, not five new copies
   busy.mockImplementation(real);
   await mirror.sync(c);
-  expect(JSON.stringify(bot.updates.filter((u) => u['ts'] === copyTs).at(-1))).toContain('its 6 MW');
+  expect(JSON.stringify(bot.updates.findLast((u) => u['ts'] === copyTs))).toContain('its 6 MW');
   expect(bot.messages).toHaveLength(posted);
 });
 
@@ -358,9 +355,7 @@ test('a copy that is gone is posted again once', async () => {
   const c = await aCase();
   await say('60.5', 'U_SALAH', 'its 1 MW');
   const posted = bot.messages.length;
-  spyOn(bot.chat, 'update').mockImplementation(() => {
-    return Promise.reject(slackError('message_not_found'));
-  });
+  spyOn(bot.chat, 'update').mockImplementation(() => Promise.reject(slackError('message_not_found')));
   await stream('60.5', 'its 2 MW');
   await settle(c);
   expect(bot.messages).toHaveLength(posted + 1);
@@ -431,7 +426,7 @@ test('a long case gets a summary on its head and card', async () => {
   expect(asked[0]).toContain('and 24?');
   expect(c.summary?.text.startsWith('- Salah asked')).toBe(true);
   expect(c.summary?.count).toBeGreaterThanOrEqual(25);
-  const head = bot.updates.filter((u) => u['ts'] === c.case?.copy?.ts).at(-1);
+  const head = bot.updates.findLast((u) => u['ts'] === c.case?.copy?.ts);
   expect(JSON.stringify(head)).toContain('So far');
   expect(JSON.stringify(head)).toContain('Nothing waits on you');
   expect(publish.card(keyOf(c), c).summary.startsWith('- Salah asked')).toBe(true);

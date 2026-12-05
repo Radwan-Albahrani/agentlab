@@ -19,7 +19,7 @@ import { and, asc, desc, eq, gt, inArray, not, sql } from 'drizzle-orm';
 import { BRIDGE, ID, T3 as T3_DIR, log, secret } from './config.ts';
 import { batchKey, openChatsIn, runErrorIn, snapshotIn, type Batch, type Snapshot } from './t3reads.ts';
 import type { Ask } from './t3worker.ts';
-import { say } from './when.ts';
+import { say } from '@agentlab/chat-adapters/when';
 
 export { subagentBusy, type Snapshot } from './t3reads.ts';
 
@@ -76,7 +76,7 @@ let up: [number, boolean] = [-UP_FOR, false];
 // The agent answers (it is down while its container restarts): one check a poll, not one per task.
 export async function agentUp(): Promise<boolean> {
   if (performance.now() - up[0] < UP_FOR) return up[1];
-  let ok = false;
+  let ok: boolean;
   try {
     const res = await (fetcher ?? fetch)(BRIDGE + health.path, { signal: AbortSignal.timeout(3000) });
     ok = res.status === 200;
@@ -173,7 +173,7 @@ const waiting = new Map<number, (a: Answer) => void>();
 // The T3 reader thread (t3worker.ts), started on first use; one that crashed fails what waited on it and is replaced.
 function readerThread(): Worker {
   if (reader) return reader;
-  const w = new Worker(new URL('./t3worker.ts', import.meta.url).href);
+  const w = new Worker(new URL('t3worker.ts', import.meta.url).href);
   w.unref(); // it never keeps the companion (or a test run) alive
   w.onmessage = (event: MessageEvent<Answer>) => {
     waiting.get(event.data.id)?.(event.data);
@@ -287,7 +287,7 @@ function said(db: T3, tid: string, role: string, limit: number): [string, string
     .orderBy(desc(Message.createdAt))
     .limit(limit)
     .all();
-  return rows.reverse().map((r) => [local(r.at), (r.text ?? '').split(/\s+/).filter(Boolean).join(' ')]);
+  return rows.toReversed().map((r) => [local(r.at), (r.text ?? '').split(/\s+/).filter(Boolean).join(' ')]);
 }
 
 // A compact record of a chat for a side answer: what was asked, its progress messages, its latest steps, workers, PRs

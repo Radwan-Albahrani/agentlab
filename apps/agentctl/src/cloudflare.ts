@@ -1,5 +1,5 @@
 // Cloudflare tunnel, DNS and Access setup for network = "private" (default, WARP client only) or "public".
-import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { connect as tcpConnect } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { parseToml, privateHttps, privateNetwork, type Cluster } from './config.ts';
@@ -25,7 +25,6 @@ import {
   type Json,
   type Sleep,
 } from './util.ts';
-import { chmodSync } from 'node:fs';
 
 export const API = 'https://api.cloudflare.com/client/v4';
 
@@ -302,8 +301,8 @@ export async function discover(cfg: Cluster, api: Api): Promise<void> {
   if (!cf.zone || !cf.account_id) {
     const zone = await zoneOf(api, cfg.domain);
     if (zone) {
-      cf.zone = cf.zone || s(zone['name']);
-      cf.account_id = cf.account_id || s(obj(zone['account'])['id']);
+      cf.zone ||= s(zone['name']);
+      cf.account_id ||= s(obj(zone['account'])['id']);
     }
   }
   if (!cf.account_id) {
@@ -1559,8 +1558,9 @@ export async function clientOnlyChecks(cfg: Cluster, fetcher?: Fetch): Promise<F
       'client-reauth',
       !gaps.length,
       gaps.length
-        ? `${gaps.map((g) => `the ${g.profile} device profile is in Include mode without ${g.missing.join(', ')}`).join('; ')}` +
-          ': an expired client asks to be connected and cannot be'
+        ? gaps
+            .map((g) => `the ${g.profile} device profile is in Include mode without ${g.missing.join(', ')}`)
+            .join('; ') + ': an expired client asks to be connected and cannot be'
         : 'an expired client session can re-authenticate (Include-mode profiles list the team domain and the ' +
           'sign-in provider)',
       'agentctl cloudflare setup',
@@ -1753,9 +1753,9 @@ function parseIp(text: string): [4 | 6, bigint] | null {
   const a = head ? head.split(':') : [];
   const b = tail === undefined ? [] : tail ? tail.split(':') : [];
   const fill = tail === undefined ? 0 : 8 - a.length - b.length;
-  const groups = [...a, ...Array<string>(fill).fill('0'), ...b];
+  const groups = [...a, ...Array.from({ length: fill }, () => '0'), ...b];
   if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/i.test(g))) return null;
-  return [6, groups.reduce((acc, g) => (acc << 16n) + BigInt(parseInt(g, 16)), 0n)];
+  return [6, groups.reduce((acc, g) => (acc << 16n) + BigInt(Number.parseInt(g, 16)), 0n)];
 }
 
 export function parseNetwork(text: string): Net | null {

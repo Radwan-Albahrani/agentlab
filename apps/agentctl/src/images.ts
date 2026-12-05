@@ -5,7 +5,7 @@ import type { Cluster } from './config.ts';
 import * as pins from './pins.ts';
 import { Failed, isDir, isFile, readText, REPO, run, say, type Plan } from './util.ts';
 
-export const IMAGE_NAMES = ['agent', 'gate', 'hub', 'companion', 'docket'] as const;
+export const IMAGE_NAMES = ['agent', 'gate', 'hub', 'companion', 'docket', 'channels'] as const;
 export type ImageName = (typeof IMAGE_NAMES)[number];
 export const DOCKERFILES: Record<ImageName, string> = {
   agent: 'image/Dockerfile',
@@ -13,6 +13,7 @@ export const DOCKERFILES: Record<ImageName, string> = {
   hub: 'apps/hub/Dockerfile',
   companion: 'apps/companion/Dockerfile',
   docket: 'apps/docket/Dockerfile',
+  channels: 'apps/channels/Dockerfile',
 };
 
 export function ref(cfg: Cluster, name: ImageName): string {
@@ -24,10 +25,13 @@ export function local(cfg: Cluster): boolean {
   return !cfg.images.registry;
 }
 
-// The images the cluster runs; an agent with its own `image` doesn't need ours.
+// The images the cluster runs; an agent with its own `image` doesn't need ours. A companion with chat apps runs them on
+// the channels service, or is about to move onto it in this update, so its image is built with the rest.
 export function needed(cfg: Cluster): ImageName[] {
   const agent: ImageName[] = cfg.agents.some((a) => !a.image) ? ['agent'] : [];
-  return [...agent, 'gate', 'hub', 'docket', ...(cfg.companions.length ? (['companion'] as const) : [])];
+  const chats = cfg.channels.length || cfg.companions.some((c) => c.apps.length);
+  const channels: ImageName[] = chats ? ['channels'] : [];
+  return [...agent, 'gate', 'hub', 'docket', ...(cfg.companions.length ? (['companion'] as const) : []), ...channels];
 }
 
 export function present(image: string): boolean {

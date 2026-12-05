@@ -19,5 +19,16 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["packages/*/src", "apps/*/src", "scripts/*.ts"]
+  "include": [
+    "packages/*/src",
+    "packages/*/test",
+    "apps/*/src",
+    "apps/*/test",
+    "apps/*/launcher",
+    "apps/companion/test/.telegram/*.ts",
+    "apps/companion/test/.whatsapp/*.ts",
+    "apps/companion/test/.apps/*.ts",
+    "scripts/*.ts",
+    "scripts/ci/*.ts"
+  ]
 }

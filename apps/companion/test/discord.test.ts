@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as config from '../src/config.ts';
 import { AGENT_FILES } from '../src/config.ts';
-import * as fmt from '../src/chat/discord-format.ts';
-import { DiscordTransport, MAX_UPLOAD, cmp, seconds, snowflake } from '../src/chat/discord.ts';
-import type { Action, Message } from '../src/shapes.ts';
+import * as fmt from '@agentlab/chat-adapters/discord/format';
+import { DiscordTransport, MAX_UPLOAD, cmp, seconds, snowflake } from '@agentlab/chat-adapters/discord/transport';
+import type { Action, Button, Message } from '../src/shapes.ts';
 import {
   BOT_ID,
   FRIEND,
@@ -19,7 +19,8 @@ import {
   FakeDiscord,
   FakeStore,
   apiError,
-} from './fakes/discord.ts';
+} from '@agentlab/chat-adapters/discord/fake';
+import { channelContext } from '../src/chat/context.ts';
 
 // A promise's failure as text ('' when it didn't fail).
 async function failure(p: Promise<unknown>): Promise<string> {
@@ -41,7 +42,12 @@ let changes: [string, string][];
 let tmp: string;
 
 function transport(fake: FakeDiscord, st: FakeStore): DiscordTransport {
-  const t = new DiscordTransport({ link: fake, store: st, token: 'TEST-TOKEN', files: join(tmp, 'files') });
+  const t = new DiscordTransport(channelContext('discord'), {
+    link: fake,
+    store: st,
+    token: 'TEST-TOKEN',
+    files: join(tmp, 'files'),
+  });
   t.fetchBytes = fake.fetchBytes;
   return t;
 }
@@ -316,7 +322,9 @@ test('a thread that cannot be made falls back to a reply chain', async () => {
   expect(await dc.threadFor(`discord:${GENERAL}`, ts, 'look')).toBe(ts);
   api.calls = [];
   await dc.post(`discord:${GENERAL}`, ts, 'on it');
-  const [channel, body] = api.posted()[0] ?? ['', {}];
+  const posted = api.posted()[0];
+  if (!posted) throw new Error('nothing was posted');
+  const [channel, body] = posted;
   expect(channel).toBe(GENERAL);
   expect(body['message_reference']).toEqual({ message_id: ts, fail_if_not_exists: false });
 });
@@ -330,7 +338,9 @@ test('in a DM a thread is the root of a reply chain: posts reply to it, replies 
   expect(inbox[0]?.thread).toBeNull(); // a top-level message
   expect(await dc.threadFor(dm, root, 'Invoices')).toBe(root);
   const status = (await dc.post(dm, root, 'thinking')) ?? '';
-  const [channel, body] = api.posted()[0] ?? ['', {}];
+  const posted = api.posted()[0];
+  if (!posted) throw new Error('nothing was posted');
+  const [channel, body] = posted;
   expect(channel).toBe(raw);
   expect(body['message_reference']).toEqual({ message_id: root, fail_if_not_exists: false });
   // the owner replies to the bot's line (a chain of two): the thread is the root
@@ -370,12 +380,10 @@ test('replies reads a reply chain from the DM history', async () => {
   const dm = dc.dmOwner();
   const raw = dm.slice(8);
   const a = api.human(raw, 'first task');
-  const other = api.human(raw, 'another thing');
+  api.human(raw, 'another thing');
   const rootId = String((a.d as { id: string }).id);
   const bot = (await dc.post(dm, rootId, 'on it')) ?? '';
-  const follow = api.human(raw, 'and also', { reply: bot });
-  void other;
-  void follow;
+  api.human(raw, 'and also', { reply: bot });
   const msgs = (await dc.replies(dm, rootId)) ?? [];
   expect(msgs.map((m) => m.raw_text)).toEqual(['first task', 'on it', 'and also']);
 });
@@ -385,12 +393,11 @@ test('replies is null when the channel cannot be read', async () => {
 });
 
 test('threadMessages: the thread, a thread since a message, or the minutes before a new message', async () => {
-  const a = api.human(GENERAL, 'earlier');
+  api.human(GENERAL, 'earlier');
   const b = api.human(GENERAL, `${BOT} now`);
   const bid = String((b.d as { id: string }).id);
   const ctx = await dc.threadMessages(`discord:${GENERAL}`, bid, bid);
   expect(ctx.map((m) => m.raw_text)).toEqual(['earlier', `${BOT} now`]);
-  void a;
   await dc.threadFor(`discord:${GENERAL}`, bid, 'now');
   const reply = (await dc.post(`discord:${GENERAL}`, bid, 'on it')) ?? '';
   const c = api.human(bid, 'more');
@@ -454,11 +461,11 @@ test('buttons are components on the last piece of a split text, and the ts is th
 });
 
 test('buttons: styles, rows of five, 100-character custom ids with long values stored', async () => {
-  const many: [string, string, string, 'primary' | 'danger' | ''][] = Array.from({ length: 7 }, (_, i) => [
+  const many: Button[] = Array.from({ length: 7 }, (_, i) => [
     'act',
     `Button ${i}`,
     `v${i}`,
-    i === 0 ? 'primary' : i === 1 ? 'danger' : '',
+    i === 0 ? 'primary' : i === 1 ? 'danger' : null,
   ]);
   const ts = (await dc.post(`discord:${GENERAL}`, null, 'x', { md: 'pick', buttons: many })) ?? '';
   const rows = api.posted()[0]?.[1]['components'] as {
@@ -470,7 +477,7 @@ test('buttons: styles, rows of five, 100-character custom ids with long values s
   expect(rows[0]?.components[0]?.custom_id).toBe('act|v0');
   // a value that doesn't fit is stored under a short id, and survives a restart
   const big = 'x'.repeat(300);
-  await dc.update(`discord:${GENERAL}`, ts, 'x', { md: 'pick', buttons: [['act', 'Long', big, '']] });
+  await dc.update(`discord:${GENERAL}`, ts, 'x', { md: 'pick', buttons: [['act', 'Long', big, null]] });
   const id = api.buttons(GENERAL, ts)[0] ?? '';
   expect(id.length).toBeLessThanOrEqual(100);
   expect(id.startsWith('#')).toBe(true);
@@ -517,13 +524,13 @@ test('a press inside a thread reports the parent channel and the thread', async 
   const ts = String((root.d as { id: string }).id);
   await dc.handlePacket(root);
   await dc.threadFor(`discord:${GENERAL}`, ts, 'x');
-  const card = (await dc.post(`discord:${GENERAL}`, ts, 'card', { buttons: [['go', 'Go', '1', '']] })) ?? '';
+  const card = (await dc.post(`discord:${GENERAL}`, ts, 'card', { buttons: [['go', 'Go', '1', null]] })) ?? '';
   await dc.handlePacket(api.press('go|1', ts, card));
   expect(seen[0]).toMatchObject({ channel: `discord:${GENERAL}`, thread: ts, ts: card });
 });
 
 test('update edits in place, with the buttons gone when none are given', async () => {
-  const ts = (await dc.post(`discord:${GENERAL}`, null, 'x', { md: 'v1', buttons: [['a', 'A', '1', '']] })) ?? '';
+  const ts = (await dc.post(`discord:${GENERAL}`, null, 'x', { md: 'v1', buttons: [['a', 'A', '1', null]] })) ?? '';
   expect(await dc.update(`discord:${GENERAL}`, ts, 'x', { md: 'v2' })).toBe(true);
   expect(api.in(GENERAL)[0]).toMatchObject({ content: 'v2', components: [] });
   expect(changes.at(-1)).toEqual([`discord:${GENERAL}`, ts]);
@@ -656,7 +663,7 @@ test('upload sends files with the comment as the text, ten to a message', async 
   const sent = api.posted();
   expect(sent).toHaveLength(2);
   expect(sent[0]?.[1]['content']).toBe('The **files**');
-  expect(sent[0]?.[2]?.map((f) => f.name)).toEqual(paths.slice(0, 10).map((p) => p.split('/').at(-1)));
+  expect(sent[0]?.[2]?.map((f) => f.name)).toEqual(paths.slice(0, 10).map((p) => p.split('/').at(-1) ?? ''));
   expect(new TextDecoder().decode(sent[0]?.[2]?.[0]?.data)).toBe('data0');
   expect(sent[1]?.[1]['content']).toBe('');
   expect(sent[1]?.[2]).toHaveLength(2);

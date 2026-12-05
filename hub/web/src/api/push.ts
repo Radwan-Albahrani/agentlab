@@ -16,7 +16,7 @@ export function registerWorker() {
   if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
 }
 
-const bytes = (b64: string) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const bytes = (b64: string) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.codePointAt(0) ?? 0);
 
 /** Whether this browser is subscribed now. */
 export async function pushing(): Promise<boolean> {

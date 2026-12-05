@@ -1,15 +1,16 @@
 // The Slack transport behind chat/index.ts, and the rule that shared code only talks to chat.
-import { COMPANION_DIR, OWNER, bot, fresh, receive, slack, t3Quiet, user } from './harness.ts';
+import { COMPANION_DIR, OWNER, bot, fresh, got, receive, slack, t3Quiet, user } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as asks from '../src/asks.ts';
 import * as chat from '../src/chat/index.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';
-import { SlackTransport, resendWhenReady, type SocketSender } from '../src/chat/slack.ts';
-import { TelegramTransport } from '../src/chat/telegram.ts';
-import type { Transport } from '../src/chat/transport.ts';
-import { WhatsappTransport } from '../src/chat/whatsapp.ts';
+import { resendWhenReady, type SocketSender } from '@agentlab/chat-adapters/slack/link';
+import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
+import { TelegramTransport } from '@agentlab/chat-adapters/telegram/transport';
+import type { Transport } from '@agentlab/chat-adapters';
+import { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
 import * as config from '../src/config.ts';
 import * as drafts from '../src/drafts.ts';
 import { settled } from '../src/later.ts';
@@ -29,6 +30,7 @@ const SLACK_ONLY = new Set([
   'chat/slack.ts',
   'chat/slack-mirror.ts',
   'chat/slack-ref.ts',
+  'chat/remote-slack.ts',
   'requests.ts',
   'errands.ts',
   'chat/adapters.ts',
@@ -129,7 +131,7 @@ test('shared modules never touch Slack itself', () => {
 // The transport methods chat/index.ts calls (its flags left out).
 function calledByChat(): Set<string> {
   const src = readFileSync(join(SRC, 'chat', 'index.ts'), 'utf8');
-  const called = new Set([...src.matchAll(/\b(?:t|on\([^()]*\))\.(\w+)/g)].map((m) => m[1]));
+  const called = new Set([...src.matchAll(/\b(?:t|on\([^()]*\))\.(\w+)/g)].flatMap((m) => m[1] ?? []));
   for (const flag of called) if (/^[A-Z_]+$/.test(flag)) called.delete(flag);
   return called;
 }
@@ -142,7 +144,7 @@ test('Slack implements everything chat calls', () => {
   const t = s();
   expect([t.APP, t.HISTORY, t.ACTS_AS_OWNER, t.KNOWS_DELETIONS]).toEqual(['Slack', true, true, true]);
   expect([t.PUBLIC_BOT, t.TOPICS]).toEqual([false, false]);
-  expect(chat.APP_IDS).toEqual(['slack']);
+  expect(chat.KEYS).toEqual(['slack']);
   expect(config.APP_IDS).toEqual(['slack']);
   expect(chat.APP()).toBe('Slack');
   expect(chat.slackTransport()).toBe(s());
@@ -157,7 +159,7 @@ test.each([
   for (const name of called)
     expect(`${name}: ${typeof (other.prototype as unknown as Json)[name]}`).toBe(`${name}: function`);
   expect(s().GONE.length).toBeGreaterThan(0); // each app's own "gone" error texts
-  expect(chat.APP_IDS).toEqual(['slack']); // the other transports are imported here, not run
+  expect(chat.KEYS).toEqual(['slack']); // the other transports are imported here, not run
 });
 
 // --- what comes in ------------------------------------------------------------------------------------------------
@@ -316,7 +318,7 @@ test("thread messages are normalised with Slack's own kept", async () => {
     ['2.0', 'U_SALAH', false, false, false],
     ['1.0', 'BCOMPANION', true, true, false], // FakeSlack numbers its own posts from 1.0
   ]);
-  const first = msgs[0];
+  const first = got(msgs[0], 'reply');
   expect([first.name, first.text, first.raw_text]).toEqual(['Salah', 'look', '<@BCOMPANION> look']);
   expect(first.files).toEqual([{ id: 'F1', name: 'a.png' }]);
   expect(first.native?.['ts']).toBe('1.0');
@@ -410,13 +412,13 @@ test('a note line keeps Slack links in its notification text', async () => {
 });
 
 test('a refused post says why Slack refused', async () => {
-  spyOn(bot.chat, 'postMessage').mockImplementation(() => {
-    return Promise.reject(
+  spyOn(bot.chat, 'postMessage').mockImplementation(() =>
+    Promise.reject(
       Object.assign(new Error('An API error occurred: not_in_channel'), {
         data: { ok: false, error: 'not_in_channel' },
       }),
-    );
-  });
+    ),
+  );
   expect(await chat.post('C_TECH', null, 'Hello', { md: 'Hello' })).toBeNull();
   expect(chat.lastError()).toContain('not_in_channel');
 });
@@ -512,7 +514,9 @@ test('people and places helpers', async () => {
 });
 
 test('connect learns the workspace, and checkSetup names missing scopes', async () => {
-  const granted = (await import('../src/chat/slack.ts')).wantedScopes('bot').filter((x) => x !== 'im:read');
+  const granted = (await import('@agentlab/chat-adapters/slack/transport'))
+    .wantedScopes('bot')
+    .filter((x) => x !== 'im:read');
   spyOn(bot.auth, 'test').mockResolvedValue({
     ok: true,
     user_id: 'BCOMPANION',

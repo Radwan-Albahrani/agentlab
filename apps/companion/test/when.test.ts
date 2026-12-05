@@ -4,7 +4,7 @@ import { beforeEach, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as prompts from '../src/prompts.ts';
-import * as when from '../src/when.ts';
+import * as when from '@agentlab/chat-adapters/when';
 
 const SRC = join(import.meta.dir, '..', 'src');
 
@@ -45,10 +45,10 @@ test('no time for people is written on a 24 hour clock', () => {
     readFileSync(join(SRC, name), 'utf8')
       .split('\n')
       .forEach((line, i) => {
-        const iso = /T\$\{pad\(at\.getHours\(\)\)\}/.test(line); // an ISO stamp
+        const iso = line.includes('T${pad(at.getHours())}'); // an ISO stamp
         if (
           (/getHours\(\)|hour12|hourCycle|toLocaleTimeString|toTimeString/.test(line) && !iso) ||
-          /HH:mm/.test(line)
+          line.includes('HH:mm')
         ) {
           offenders.push(`${name}:${i + 1}: ${line.trim()}`);
         }

@@ -3,13 +3,20 @@ import { appOfId } from '@agentlab/cluster';
 import { policy, type Heartbeat } from '@agentlab/companion-store';
 import { apps, companions } from '../cluster.ts';
 import { mineCompanion, shown, type Ctx } from '../ctx.ts';
-import type { Task } from '../db/companion.ts';
-import { TASK_KINDS, TASK_OUTCOMES, type CaseShow, type TaskKind, type TaskOutcome } from '../db/companion.ts';
+import {
+  TASK_KINDS,
+  TASK_OUTCOMES,
+  type CaseShow,
+  type Task,
+  type TaskKind,
+  type TaskOutcome,
+} from '../db/companion.ts';
 import type { Hub } from '../hub.ts';
 import { waiting } from '../needs.ts';
 import { epoch, now, text } from '../shapes.ts';
 import { Refusal } from '../store/files.ts';
 import type { AppLink, Companion } from '../store/companions.ts';
+import { listensOn } from './channels.ts';
 import type { View } from './common.ts';
 
 type Json = Record<string, unknown>;
@@ -160,7 +167,7 @@ export function faces(people: { name: string; avatar?: string }[], tasks: { conv
   let companion = '';
   let owner = '';
   for (const t of tasks) {
-    for (const line of [...t.conversation].reverse()) {
+    for (const line of t.conversation.toReversed()) {
       const url = text(line['avatar']);
       const kind = line['kind'];
       if (url && kind === 'companion') companion ||= url;
@@ -226,6 +233,8 @@ export function companionPage(v: View, name: string): Json {
     // an admin checking on someone else's companion: its health and counts, not its work
     return { ...out, tasks: [], events: [], sentThisWeek: [], health: health(hb, c.apps) };
   }
+  // a companion on its person's channels service: the channels it listens on (null: it still runs its own apps)
+  out['listensOn'] = v.ctx.cluster.moved.some((m) => m.companion === name) ? listensOn(v, name) : null;
   if (shown(v.ctx, 'companion.delivered')) out['delivered'] = sent.slice(0, 100);
   if (shown(v.ctx, 'companion.polls')) out['polls'] = c.polls;
   if (shown(v.ctx, 'companion.pulls') && hb.github) {

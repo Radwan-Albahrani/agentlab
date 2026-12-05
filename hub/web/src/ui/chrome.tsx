@@ -1,7 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import {
   BackButton,
-  backdrop,
   List,
   Menu,
   MenuCheckboxItem,
@@ -25,7 +24,7 @@ import {
   ToolbarTitle,
   TopBar,
 } from 'liquid-glass-ui-sdk';
-import { type CSSProperties, type ReactNode, type RefObject } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
 import { colors, media, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
@@ -36,7 +35,7 @@ import { SwipeRows } from './Swipe';
 // collapses as you scroll, on a wide screen a floating glass sidebar and toolbar. Content stays solid underneath.
 
 /** Marks the scrolling content the glass floats over, so Safari can bend it too. */
-export const backdropMark = backdrop;
+export { backdrop as backdropMark } from 'liquid-glass-ui-sdk';
 
 const styles = stylex.create({
   // the tab bar's labels don't fit a phone under 380 px: its icons alone show, their names still read out
@@ -63,6 +62,8 @@ const styles = stylex.create({
   },
   deskSide: { display: 'flex', alignItems: 'center', gap: space.md, pointerEvents: 'auto', minWidth: 0 },
   spacer: { flexGrow: 1 },
+  // no width of its own, so the line can't widen the row; it fills what the row gives it
+  oneLine: { display: 'block', width: 0, minWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
 });
 
 // a companion sits under its agent
@@ -302,15 +303,17 @@ export function SectionTabs({
 }
 
 interface LinkRow {
-  to: string; // a hub path, or a link out (http), which opens in a new tab
+  to?: string; // a hub path, or a link out (http), which opens in a new tab; neither it nor onPress: a plain row
   onPress?: () => void; // opens something on this page instead (a sheet): the row is a button
-  id?: string; // when rows share a `to`
+  chevron?: false; // a button that acts at once (Restart) rather than opening something
+  id?: string; // when rows share a `to`, or have none
   title: string;
   detail?: ReactNode;
   icon: ReactNode;
   tile?: boolean | 'warn' | 'bad'; // the icon on a coloured tile, as Settings draws its pages; toned when it is wrong
   end?: ReactNode;
   swipe?: () => void; // a swipe left on the row: a touch shortcut, offered elsewhere too
+  oneLine?: boolean; // the detail stays on one line, cut short with an ellipsis
 }
 
 const TILE = { warn: colors.warn, bad: colors.bad };
@@ -319,26 +322,30 @@ function rowElement(r: LinkRow) {
   // the kit's Row fills it with the icon, title and detail, which name it
   // oxlint-disable-next-line jsx-a11y/control-has-associated-label
   if (r.onPress) return <button type="button" onClick={r.onPress} />;
+  if (r.to === undefined) return undefined;
   // oxlint-disable-next-line jsx-a11y/control-has-associated-label, jsx-a11y/anchor-has-content
   if (/^https?:/.test(r.to)) return <a href={r.to} target="_blank" rel="noreferrer" />;
   return <Link to={r.to} />;
 }
 
-/** The kit's grouped list of whole-row links, each ending in a chevron: a section's way into its pages. */
+/** The kit's grouped list of whole-row links, each ending in a chevron: a section's way into its pages. A row without
+ * a link or press is a plain one (a value at its end). */
 export function LinkList({ label, rows }: { label: string; rows: LinkRow[] }) {
   const list = (
     <List aria-label={label}>
       {rows.map((r, i) => (
         <Row
-          key={r.id ?? r.to}
+          key={r.id ?? r.to ?? r.title}
           icon={r.icon}
           iconColor={r.tile ? (r.tile === true ? colors.accent : TILE[r.tile]) : undefined}
           title={r.title}
-          detail={r.detail}
+          detail={r.oneLine && r.detail ? <span {...stylex.props(styles.oneLine)}>{r.detail}</span> : r.detail}
           trailing={
             <>
               {r.end}
-              <Icon name={/^https?:/.test(r.to) && !r.onPress ? 'ext' : 'next'} size={16} />
+              {(r.to !== undefined || r.onPress) && r.chevron !== false && (
+                <Icon name={r.to && /^https?:/.test(r.to) && !r.onPress ? 'ext' : 'next'} size={16} />
+              )}
             </>
           }
           last={i === rows.length - 1}

@@ -176,6 +176,8 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'deps-upgrade': {
+      const [flag, job, ...extra] = rest;
+      if (extra.length || (flag !== undefined && (flag !== '--job' || !job))) break;
       const log = logger('host-deps');
       const host = hostOf(await clusterOf(log), log, NO_QUEUE);
       const dir = join(host.paths.state, 'deps');
@@ -185,6 +187,7 @@ async function main(argv: string[]): Promise<number> {
         sources: SOURCES,
         bun: process.execPath,
         ci: await ciOf(host, host.cluster().updates.deps_git_home, CHECKOUT, join(dir, 'git')),
+        ...(job ? { job } : {}),
         step: (text: string): void => {
           process.stdout.write(`${STEP}${text}\n`);
         },
@@ -197,7 +200,7 @@ async function main(argv: string[]): Promise<number> {
       break;
   }
   process.stderr.write(
-    'usage: host watch | throttle | mount-storage | scan | janitor [--dry] [--why <reason>] | deps-upgrade\n',
+    'usage: host watch | throttle | mount-storage | scan | janitor [--dry] [--why <reason>] | deps-upgrade [--job <id>]\n',
   );
   return 2;
 }

@@ -11,7 +11,7 @@ const NOW = 1_800_000_000;
 const open: (Queue | Worker)[] = [];
 
 afterAll(async () => {
-  for (const q of open.reverse()) await q.close();
+  for (const q of open.toReversed()) await q.close();
 });
 
 function stopped(run: string, resetsAt: number | null, at = NOW - 7200, thread?: string): resumer.Stopped {

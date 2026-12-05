@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { Dialog as Root, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/react/dialog';
 import { Toolbar, ToolbarButton } from 'liquid-glass-ui-sdk';
-import { createContext, use, type CSSProperties, type ReactNode } from 'react';
+import { createContext, use, useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { useWide } from '../lib/useMedia';
 import { colors, motion, radius, space, text } from '../theme/tokens.stylex';
 import { Button } from './Button';
@@ -164,6 +164,17 @@ export function FullSheet({
   const wide = useWide();
   const seen = useVisible(open && !wide);
   const place: CSSProperties | undefined = wide ? undefined : { top: seen.top, height: seen.height };
+  const body = useRef<HTMLDivElement>(null);
+  // the sheet shrinks above the keyboard: the field being typed in stays in sight, clear of the dock
+  useEffect(() => {
+    const active = document.activeElement;
+    const box = body.current;
+    if (seen.keyboard === 0 || !box || !(active instanceof HTMLElement) || !box.contains(active)) return;
+    // only the body scrolls (scrollIntoView would move the sheet too): the field to its middle
+    const field = active.getBoundingClientRect();
+    const view = box.getBoundingClientRect();
+    box.scrollTop += field.top + field.height / 2 - (view.top + view.height / 2);
+  }, [seen.keyboard, seen.height]);
   return (
     <Root
       open={open}
@@ -189,7 +200,9 @@ export function FullSheet({
           <span {...stylex.props(styles.end)}>{action}</span>
         </div>
         <Keyboard value={wide ? null : seen.keyboard}>
-          <div {...stylex.props(styles.scroll)}>{children}</div>
+          <div ref={body} {...stylex.props(styles.scroll)}>
+            {children}
+          </div>
         </Keyboard>
       </DialogContent>
     </Root>

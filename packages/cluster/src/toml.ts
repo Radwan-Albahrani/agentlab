@@ -2,7 +2,7 @@
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
 import { CHAT_APPS, type ChatApp } from './chat-apps.ts';
 import { COMPANION_NAME, EMAIL, ID, LABEL, RESERVED } from './names.ts';
-import type { Agent, ClusterJson, Companion } from './schema.ts';
+import { ClusterChannel, Moved, type Agent, type ClusterJson, type Companion } from './schema.ts';
 
 type Table = Record<string, unknown>;
 
@@ -84,6 +84,39 @@ export interface HostAgentJson {
 export interface CompanionState {
   companions: Table[];
   seeded: string[];
+}
+
+// <data>/state/channels.json: the people's channels (unchecked until channelsFromState), and the companions moved to
+// their channels service
+export interface ChannelsState {
+  channels: Table[];
+  moved: Table[];
+}
+
+// Valid channels and moved companions from the state file, attachments only to companions that exist; broken entries
+// are skipped with a warning, never an error.
+export function channelsFromState(
+  state: ChannelsState,
+  companions: readonly Companion[],
+  warn: (msg: string) => void,
+): { channels: ClusterChannel[]; moved: Moved[] } {
+  const names = new Set(companions.map((c) => c.name));
+  const channels: ClusterChannel[] = [];
+  for (const entry of state.channels) {
+    const parsed = ClusterChannel.safeParse(entry);
+    if (!parsed.success || channels.some((c) => c.id === parsed.data.id)) {
+      warn(`state/channels.json: skipped a broken or repeated channel ${JSON.stringify(entry['id'] ?? '')}`);
+      continue;
+    }
+    channels.push({ ...parsed.data, attach: parsed.data.attach.filter((a) => names.has(a.companion)) });
+  }
+  const moved: Moved[] = [];
+  for (const entry of state.moved) {
+    const parsed = Moved.safeParse(entry);
+    if (parsed.success && names.has(parsed.data.companion)) moved.push(parsed.data);
+    else warn(`state/channels.json: skipped a broken moved entry ${JSON.stringify(entry['companion'] ?? '')}`);
+  }
+  return { channels, moved };
 }
 
 export class ConfigProblems extends Error {}
@@ -354,7 +387,7 @@ function totalMemory(limits: Table, problems: string[], ramBytes: () => number):
     return size(limits['total_memory'], '[limits] total_memory', problems);
   }
   const ram = ramBytes();
-  let left = 0;
+  let left: number;
   try {
     left = ram - reserved(str(limits['host_reserve']), ram);
   } catch {
@@ -600,7 +633,7 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table] {
   }
   a['mode'] = mode;
   const [def, allowed] = MODES[mode];
-  a['ingress'] = a['ingress'] || def;
+  a['ingress'] ||= def;
   if (!(allowed as string[]).includes(str(a['ingress']))) {
     problems.push(
       `[auth] ingress ${repr(a['ingress'])} does not work with mode ${repr(mode)} (use [${[...allowed]
@@ -659,6 +692,7 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table] {
 export interface ResolveOptions {
   previous?: Record<string, number>; // previousSubnets of the last cluster.json
   state?: CompanionState;
+  channels?: ChannelsState;
   ramBytes?: () => number; // for total_memory = "auto"
   shortHost?: (domain: string) => string; // for short_host = "": the domain's short name if this machine resolves it
   warn?: (msg: string) => void;
@@ -833,7 +867,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     });
   });
   const hubPublish = isInt(hub['publish']) ? hub['publish'] : 0;
-  const published = agents.flatMap((x) => Object.values(x.publish)).concat(hubPublish ? [hubPublish] : []);
+  const published = [...agents.flatMap((x) => Object.values(x.publish)), ...(hubPublish ? [hubPublish] : [])];
   if (published.length) {
     port(hubPublish || 1, '[hub] publish', problems);
     const owners = new Set(agents.map((x) => x.owner));
@@ -849,7 +883,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   for (const o of new Set(agents.map((x) => x.owner).filter((o) => EMAIL.test(o)))) {
     slugs.set(person(o), [...(slugs.get(person(o)) ?? []), o]);
   }
-  const taken = published.concat(isInt(hub['bark_port']) && hub['bark_port'] ? [hub['bark_port']] : []);
+  const taken = [...published, ...(isInt(hub['bark_port']) && hub['bark_port'] ? [hub['bark_port']] : [])];
   const hostAgentCfg = hostAgent(raw['host_agent'] ?? {}, c, mode, taken, problems);
   if (hostAgentCfg.enabled && seen.includes(HOST_AGENT_ID)) {
     problems.push(`an agent is named ${repr(HOST_AGENT_ID)}, which the hub uses for the host agent: rename it`);
@@ -921,6 +955,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const seeded = new Set(state.seeded);
   const seeds = companions.filter((x) => !seeded.has(x.name) && !have.has(x.name));
   companions = [...live, ...seeds];
+  const { channels, moved } = channelsFromState(opts.channels ?? { channels: [], moved: [] }, companions, warn);
 
   if (typeof backups['enabled'] !== 'boolean') problems.push('[backups] enabled must be true or false');
   if (!TIME.test(str(backups['time']))) problems.push('[backups] time must be HH:MM');
@@ -1013,6 +1048,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
         watchdogLog || (c['wsl_autostart'] && wsl.watchdog ? '/mnt/c/ProgramData/agentlab/watchdog.jsonl' : ''),
     },
     companions,
+    channels,
+    moved,
     seed: seeds.map((x) => x.name),
     companion_policy: { self_service: policy['self_service'] as boolean, max_per_agent: cap as number },
     updates: {

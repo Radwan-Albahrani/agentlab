@@ -8,7 +8,7 @@ import type { Job } from 'bullmq';
 import { z } from 'zod';
 import * as cases from './cases.ts';
 import * as chat from './chat/index.ts';
-import type { Transport } from './chat/transport.ts';
+import { canLink } from '@agentlab/chat-adapters';
 import { COMP, log } from './config.ts';
 import * as decisions from './decisions.ts';
 import * as jobs from './jobs.ts';
@@ -22,7 +22,7 @@ import * as reviews from './reviews.ts';
 import { key, newTask, state, taskChat, taskName } from './state.ts';
 import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
-import { firstSentence, quote } from './text.ts';
+import { firstSentence, quote } from '@agentlab/chat-adapters/text';
 
 type TaskAsk = Extract<HubAsk, { type: 'task' }>;
 
@@ -110,8 +110,9 @@ async function run(data: AskData, job: Job): Promise<void> {
       await notices.test(ask.app);
       return;
     case 'whatsapp_link': {
-      const wa = chat.whatsappTransport() as (Transport & { linkDevice(phone: string): Promise<void> }) | undefined;
-      if (wa) await wa.linkDevice(ask.phone);
+      const wa = chat.whatsappTransport();
+      if (wa && canLink(wa)) await wa.linkDevice(ask.phone);
+      else if (wa) COMP.event('failed', 'Not linked', { detail: 'Link WhatsApp from Channels on the hub', ok: false });
       else COMP.event('failed', 'Not linked', { detail: 'It does not run WhatsApp now', ok: false });
       return;
     }
@@ -176,7 +177,7 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<void
   const where = channel ? chat.channelRef(channel) : 'a channel the agent picks';
   const dm = notices.dm(channel || null); // in the app it posts to, else home
   const owner = chat.owner(dm);
-  const whereTo = projects.route('ask', text, '', '', chat.featureOn(chat.appOf(dm), 'route_by_name'));
+  const whereTo = projects.route('ask', text, '', '', chat.featureOn(chat.keyOf(dm), 'route_by_name'));
   // off on the hub, unless a routing rule says this work always waits for the owner
   const work = notices.about(dm, 'post', null, whereTo.project, text);
   const review = ask.review || notices.needsApproval(work);

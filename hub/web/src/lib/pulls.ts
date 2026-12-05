@@ -48,7 +48,7 @@ export function arrange(items: Pull[], query: string, sort: PullSort, filter: Pu
     smallest: (a, b) => size(a) - size(b),
     largest: (a, b) => size(b) - size(a),
   };
-  return [...kept].sort(by[sort]);
+  return [...kept].toSorted(by[sort]);
 }
 
 export function grouped(items: Pull[], me: string): { mine: Pull[]; others: Pull[] } {

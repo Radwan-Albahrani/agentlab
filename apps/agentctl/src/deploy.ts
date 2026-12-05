@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import * as channels from './channels.ts';
 import * as coolify from './coolify.ts';
 import type { StackKind } from './coolify.ts';
 import type { AgentCfg, Cluster } from './config.ts';
@@ -104,6 +105,12 @@ export async function ensureNetworks(cfg: Cluster, plan: Plan): Promise<void> {
       name,
     ]);
   }
+  // each person's channels network: their service, their moved companions and the hub; no agent, so no fixed subnet
+  for (const who of channels.people(cfg)) {
+    const name = channels.networkOf(who);
+    if (run(['docker', 'network', 'inspect', name], { check: false })[0] === 0) continue;
+    await plan.do(`create network ${name}`, ['docker', 'network', 'create', '--label', `${LABEL}=${cfg.name}`, name]);
+  }
 }
 
 export function project(cfg: Cluster, stack: string): string {
@@ -185,7 +192,7 @@ export function agentOf(cfg: Cluster, stack: string): AgentCfg | undefined {
 //   stopped  it has no containers at all               newer    a newer image than its containers run (detail: tags)
 //   current  nothing to do                             busy     a newer image, but its agent is mid-turn (detail: id)
 export type DeployKind = 'asked' | 'changed' | 'stopped' | 'newer' | 'current' | 'busy';
-const DEPLOYS: readonly DeployKind[] = ['asked', 'changed', 'stopped', 'newer'];
+const DEPLOYS: ReadonlySet<DeployKind> = new Set(['asked', 'changed', 'stopped', 'newer']);
 
 export class Reason {
   readonly kind: DeployKind;
@@ -197,7 +204,7 @@ export class Reason {
   }
 
   deploys(): boolean {
-    return DEPLOYS.includes(this.kind);
+    return DEPLOYS.has(this.kind);
   }
 
   // What a deploy line adds: only a newer image says why.
@@ -503,6 +510,14 @@ export async function connect(cfg: Cluster, plan: Plan): Promise<void> {
         const cmd = ['docker', 'network', 'connect', ...(alias ? ['--alias', alias] : []), net, cid];
         await plan.do(`connect ${service} to ${net}`, cmd);
       }
+    }
+  }
+  // the hub manages each person's channels on their channels network
+  for (const [cid, joined] of await serviceNetworks(cfg, 'agentlab-core', 'hub')) {
+    for (const who of channels.people(cfg)) {
+      const net = channels.networkOf(who);
+      if (net in joined) continue;
+      await plan.do(`connect hub to ${net}`, ['docker', 'network', 'connect', '--alias', 'hub', net, cid]);
     }
   }
 }

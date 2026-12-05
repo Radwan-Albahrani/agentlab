@@ -1,6 +1,6 @@
 // Third-party pins (versions.json) and what breaks them: a held version runs its previous one, a stack whose pinned
 // image doesn't come up is rolled back with its data put back, and the agent image's build pins are held as a whole.
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '../src/config.ts';
@@ -25,6 +25,7 @@ beforeEach(() => {
   quiet();
 });
 afterEach(() => {
+  mock.restore(); // a spy left on deploy.deploy would carry its calls into the next test
   done();
 });
 
@@ -53,6 +54,28 @@ describe('pins', () => {
     expect(rollout.holdBuilds(cfg, before, 'build', 'apt failed')).toEqual([`node ${pins.versions().builds.node}`]);
     expect(pins.builds(cfg).node).toBe('node:26.12.0-bookworm');
     expect(pins.builds(cfg).git).toBe(pins.versions().builds.git);
+  });
+
+  test("a failed update takes the agent image back, but holds its build pins only when agents weren't healthy", async () => {
+    const before = { ...pins.builds(cfg), node: 'node:26.12.0-bookworm' };
+    const ran: string[][] = [];
+    spyOn(util, 'run').mockImplementation((cmd) => {
+      ran.push(cmd);
+      return [0, ''];
+    });
+    const deployed = spyOn(deploy, 'deploy').mockResolvedValue(true);
+    const state = spyOn(health, 'state').mockReturnValue(['healthy', '']);
+    // a companion's cutover failed: the agents are fine, nothing is held
+    expect(await rollout.rollBackAgentImage(cfg, new Plan(false), before, 'cutover failed')).toEqual([]);
+    expect(ran.filter((c) => c[1] === 'tag')).toHaveLength(1);
+    expect(deployed).not.toHaveBeenCalled();
+    expect(pins.builds(cfg).node).toBe(pins.versions().builds.node);
+    // an agent that isn't healthy blames the image: held, and the agent deployed again on the one before
+    state.mockReturnValue(['unhealthy', 'exited']);
+    expect(await rollout.rollBackAgentImage(cfg, new Plan(false), before, 'agents down')).toEqual([
+      `node ${pins.versions().builds.node}`,
+    ]);
+    expect(deployed).toHaveBeenCalledTimes(cfg.agents.filter((a) => !a.image).length);
   });
 
   test('which pin an image belongs to, by registry and repository', () => {

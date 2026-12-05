@@ -50,7 +50,7 @@ export class Store {
       return [];
     }
     const out: Event[] = [];
-    for (const line of lines.reverse()) {
+    for (const line of lines.toReversed()) {
       if (!line.trim()) continue;
       try {
         const parsed = Event.safeParse(JSON.parse(line));

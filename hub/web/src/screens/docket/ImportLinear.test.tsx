@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { useEffect, useState } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { ApiError } from '../../api/client';
+import type * as ClientModule from '../../api/client';
 import type { DocketBoardKind, DocketImported, DocketLinearTeam, JobView } from '../../api/types';
 import { FeedbackProvider } from '../../ui/feedback';
 import { ImportLinear, importLine } from './ImportLinear';
@@ -14,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   closed: [] as (string | undefined)[],
 }));
 vi.mock('../../api/client', async (real) => ({
-  ...(await real<typeof import('../../api/client')>()),
+  ...(await real<typeof ClientModule>()),
   api: { docketLinearTeams: mocks.teams, docketLinearImport: mocks.importBoard },
 }));
 // the job as Docket would answer it each time the sheet reads it again
@@ -111,10 +112,10 @@ describe('importing from Linear', () => {
     await user.click(screen.getByRole('button', { name: 'Import 340 issues' }));
     expect(mocks.importBoard).toHaveBeenCalledWith({ key: 'lin_api_abc', team: 't-prod', kind: 'private', name: 'Product' });
 
-    expect(await screen.findByText('Importing 120 of 340 issues')).toBeTruthy();
+    await expect(screen.findByText('Importing 120 of 340 issues')).resolves.toBeTruthy();
     expect(screen.queryByLabelText('Linear API key')).toBeNull();
     mocks.job = job('completed', { done: 340, total: 340 });
-    expect(await screen.findByText('On the board', {}, { timeout: 3000 })).toBeTruthy();
+    await expect(screen.findByText('On the board', {}, { timeout: 3000 })).resolves.toBeTruthy();
   });
 
   it('says what is wrong in plain words and stays on the step', async () => {
@@ -122,7 +123,7 @@ describe('importing from Linear', () => {
     mocks.teams.mockRejectedValue(new ApiError('Linear did not accept that key. Copy a personal API key again.', 400));
     show();
     await user.type(screen.getByLabelText('Linear API key'), 'lin_api_bad{Enter}');
-    expect(await screen.findByText(/Linear did not accept that key\./)).toBeTruthy();
+    await expect(screen.findByText(/Linear did not accept that key\./)).resolves.toBeTruthy();
     expect(screen.getByLabelText<HTMLInputElement>('Linear API key').value).toBe('lin_api_bad');
   });
 
@@ -135,7 +136,7 @@ describe('importing from Linear', () => {
     await user.type(screen.getByLabelText('Linear API key'), 'lin_api_abc{Enter}');
     await user.click(await screen.findByRole('button', { name: 'Continue' }));
     await user.click(screen.getByRole('button', { name: 'Import 340 issues' }));
-    expect(await screen.findByText('Linear is not answering right now.')).toBeTruthy();
+    await expect(screen.findByText('Linear is not answering right now.')).resolves.toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Open PROD' }));
     expect(mocks.closed).toEqual(['PROD']);
   });

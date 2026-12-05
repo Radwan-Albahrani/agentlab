@@ -145,8 +145,8 @@ export function useLaidOnce(root: RefObject<HTMLElement | null>) {
   useEffect(() => {
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        for (const card of root.current?.querySelectorAll('[data-card]:not([data-laid])') ?? [])
-          card.setAttribute('data-laid', '');
+        for (const card of root.current?.querySelectorAll<HTMLElement>('[data-card]:not([data-laid])') ?? [])
+          card.dataset.laid = '';
       });
     });
     return () => {
@@ -172,8 +172,8 @@ const cancelIdle = (id: number) => {
 const roots = new Set<RefObject<HTMLElement | null>>();
 let idle = 0;
 let frame = 0;
-let waiting: Element[] = [];
-let laying: Element[] = [];
+let waiting: HTMLElement[] = [];
+let laying: HTMLElement[] = [];
 let scrolled = -Infinity;
 const onScroll = () => {
   scrolled = performance.now();
@@ -190,11 +190,11 @@ function start() {
 }
 
 // The cards not laid out yet, row by row across the columns: the ones a scroll down reaches first.
-function queue(): Element[] {
-  const columns = new Map<Element | null, Element[]>();
-  const seen = new Set<Element>(); // a root may hold another
+function queue(): HTMLElement[] {
+  const columns = new Map<Element | null, HTMLElement[]>();
+  const seen = new Set<HTMLElement>(); // a root may hold another
   for (const root of roots) {
-    for (const card of root.current?.querySelectorAll('[data-card]:not([data-laid])') ?? []) {
+    for (const card of root.current?.querySelectorAll<HTMLElement>('[data-card]:not([data-laid])') ?? []) {
       if (seen.has(card)) continue;
       seen.add(card);
       const column = columns.get(card.parentElement) ?? [];
@@ -202,7 +202,7 @@ function queue(): Element[] {
       columns.set(card.parentElement, column);
     }
   }
-  const out: Element[] = [];
+  const out: HTMLElement[] = [];
   for (let row = 0; ; row++) {
     const cards = [...columns.values()].flatMap((column) => column[row] ?? []);
     if (!cards.length) return out;
@@ -214,8 +214,8 @@ function queue(): Element[] {
 function lay() {
   frame = 0;
   for (const card of laying) {
-    card.removeAttribute('data-laying');
-    card.setAttribute('data-laid', '');
+    delete card.dataset.laying;
+    card.dataset.laid = '';
   }
   laying = [];
   if (!waiting.length) waiting = queue();
@@ -225,7 +225,7 @@ function lay() {
     return;
   }
   laying = waiting.splice(0, LAY).filter((card) => card.isConnected);
-  for (const card of laying) card.setAttribute('data-laying', '');
+  for (const card of laying) card.dataset.laying = '';
   frame = requestAnimationFrame(lay);
 }
 
@@ -246,9 +246,12 @@ export function useLaidWhenIdle(root: RefObject<HTMLElement | null>) {
       removeEventListener('scroll', onScroll, { capture: true });
       cancelIdle(idle);
       cancelAnimationFrame(frame);
-      idle = frame = 0;
-      for (const card of laying) card.removeAttribute('data-laying');
-      waiting = laying = [];
+      idle = 0;
+      frame = 0;
+      scrolled = -Infinity; // no longer listened for: the next board starts from no scroll
+      for (const card of laying) delete card.dataset.laying;
+      laying = [];
+      waiting = [];
     };
   });
 }

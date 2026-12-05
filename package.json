@@ -10,13 +10,14 @@
     "verify": "bun run typecheck && bun run lint && bun run format:check && bun run boundaries",
     "typecheck": "bun check --no-script",
     "lint": "oxlint --type-aware --deny-warnings packages apps scripts",
-    "format": "bun fmt --no-script packages apps scripts/*.ts",
-    "format:check": "bun fmt --no-script --check packages apps scripts/*.ts",
-    "boundaries": "bun scripts/boundaries.ts"
+    "format": "bun fmt --no-script packages apps scripts/*.ts scripts/ci/*.ts",
+    "format:check": "bun fmt --no-script --check packages apps scripts/*.ts scripts/ci/*.ts",
+    "boundaries": "bun scripts/boundaries.ts",
+    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
     "oxlint": "1.95.0",
-    "oxlint-tsgolint": "7.0.2008"
+    "oxlint-tsgolint": "7.0.2009"
   }
 }

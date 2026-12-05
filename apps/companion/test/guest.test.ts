@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as chat from '../src/chat/index.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';
-import type { Transport } from '../src/chat/transport.ts';
+import type { Transport } from '@agentlab/chat-adapters';
 import { COMP } from '../src/config.ts';
 import * as ledger from '../src/ledger.ts';
 import * as outbox from '../src/outbox.ts';
@@ -129,7 +129,7 @@ function guestTask(channel = GUEST): Task {
   });
 }
 
-function lastItem(task: Task): { state: string; where?: string; note?: string } {
+function lastItem(task: Task): { state: string; where?: string | undefined; note?: string | undefined } {
   const it = ledger.items(task).at(-1);
   if (!it) throw new Error('no item');
   return it;

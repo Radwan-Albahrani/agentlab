@@ -31,7 +31,7 @@ function value(setCookie: string): string {
 }
 
 function layout(setCookie: string): string {
-  return setCookie.replace(/=[^;]*;/, '=<value>;');
+  return setCookie.replace(/[=][^;]*;/, '=<value>;');
 }
 
 const discovery = {

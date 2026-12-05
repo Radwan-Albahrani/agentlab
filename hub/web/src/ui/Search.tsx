@@ -175,7 +175,7 @@ export function Search<E extends SearchEntry>({
   const filter = (item: { value: string }, q: string) => {
     const hits = rank(entries, q);
     const at = hits.findIndex((e) => e.id === item.value);
-    return at < 0 ? 0 : hits.length - at;
+    return at === -1 ? 0 : hits.length - at;
   };
   const close = () => {
     input.clear(); // heard as typing: the query empties with it

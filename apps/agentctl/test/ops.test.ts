@@ -8,7 +8,7 @@ import * as coolify from '../src/coolify.ts';
 import { columnValues, holdLock, makeDatabase } from '../src/db/sqlite.ts';
 import * as deploy from '../src/deploy.ts';
 import * as doctor from '../src/doctor.ts';
-import { Checks } from '../src/health.ts';
+import { type Check, Checks } from '../src/health.ts';
 import * as lock from '../src/lock.ts';
 import { oneAtATime, parseArgs } from '../src/main.ts';
 import * as preflight from '../src/preflight.ts';
@@ -113,7 +113,8 @@ describe('Migration (operations)', () => {
       try {
         for (let i = 0; i < 250 && !existsSync(`${d}/held`); i++) await Bun.sleep(20);
         const args = parseArgs(['apply']);
-        const err = await oneAtATime(args, ['apply'], 0, () => Promise.resolve(), path).catch((e: unknown) => e);
+        const work = (): Promise<void> => Promise.resolve();
+        const err = await oneAtATime(args, ['apply'], 0, work, path).catch((e: unknown) => e);
         expect(err).toBeInstanceOf(Failed);
         expect((err as Failed).message).toContain('pid 4242 (agentctl backup run)');
       } finally {
@@ -179,7 +180,7 @@ describe('Migration (operations)', () => {
 });
 
 describe('DoctorHost', () => {
-  function host(os: string, kernel: string, isolation = 'sysbox'): Record<string, ReturnType<typeof byId>[string]> {
+  function host(os: string, kernel: string, isolation = 'sysbox'): Record<string, Check> {
     const cfg = resolve(BASE, { cluster__isolation: isolation });
     const c = new Checks();
     const spies = [

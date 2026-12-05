@@ -29,7 +29,7 @@ export function clusterOf(
     ['omar', 'omar@example.com'],
   ],
   admins: string[] = ['ada@example.com'],
-  mode = 'tinyauth',
+  mode: ClusterJson['auth']['mode'] = 'tinyauth',
 ): ClusterJson {
   return {
     name: 'test',
@@ -71,6 +71,8 @@ export function clusterOf(
     alerts: { watchdog_log: '' },
     companions: [],
     companion_policy: { self_service: true, max_per_agent: 3 },
+    channels: [],
+    moved: [],
     updates: {
       agentlab: 'off',
       time: '04:00',

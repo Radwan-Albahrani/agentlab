@@ -1,6 +1,6 @@
 // Who a request is for and what it may be shown: the viewer's scope (@agentlab/scope) and the display settings.
 // Screens ask `shown`; only this module, the routes and the display settings decide what is shown.
-import type { ClusterJson } from '@agentlab/cluster';
+import { person as personOf, type ClusterJson } from '@agentlab/cluster';
 import { LOCAL, owns, ownsCompanion, sees, seesAgent, seesCompanion, viewerOf, type Viewer } from '@agentlab/scope';
 import { owners } from './cluster.ts';
 import { COMPANION_PART_KEYS, visible, type Display } from './display.ts';
@@ -35,8 +35,17 @@ export function mineCompanion(ctx: Ctx, name: string): boolean {
   return ownsCompanion(ctx.cluster, ctx.viewer, name);
 }
 
-// A secret on the Secrets page: a companion's (companions/<name>/...) is its owner's alone, even for an admin.
+// A channel of the viewer's own (a person's channels are theirs alone, even for an admin).
+export function mineChannel(ctx: Ctx, id: string): boolean {
+  const c = ctx.cluster.channels.find((x) => x.id === id);
+  const email = person(ctx);
+  return c !== undefined && email !== '' && personOf(email) === c.owner;
+}
+
+// A secret on the Secrets page: a companion's (companions/<name>/...) or a channel's (channels/<id>/...) is its
+// owner's alone, even for an admin.
 export function mineSecret(ctx: Ctx, name: string): boolean {
+  if (name.startsWith('channels/')) return mineChannel(ctx, name.split('/')[1] ?? '');
   if (!name.startsWith('companions/')) return true;
   return mineCompanion(ctx, name.split('/')[1] ?? '');
 }

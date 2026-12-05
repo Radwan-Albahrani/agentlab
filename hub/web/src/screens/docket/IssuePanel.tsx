@@ -1738,10 +1738,10 @@ function timeline(whole: DocketIssue, d: DocketBoard): Entry[] {
       kind: 'thread',
       key: root.id,
       root,
-      replies: whole.comments.filter((c) => c.parent === root.id).sort((a, b) => a.created - b.created),
+      replies: whole.comments.filter((c) => c.parent === root.id).toSorted((a, b) => a.created - b.created),
       runs: whole.mentions.filter((r) => r.state !== 'answered' && rootOf.get(r.comment) === root.id),
     });
-  return out.sort((a, b) => a.at - b.at);
+  return out.toSorted((a, b) => a.at - b.at);
 }
 
 /** Comments go up at once and come back with Docket's copy; a refused one is put back in the composer. */

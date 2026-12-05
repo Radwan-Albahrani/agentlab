@@ -9,6 +9,7 @@ import {
   resolveCluster,
   type Agent,
   type ClusterConfig,
+  type ChannelsState,
   type CompanionState,
 } from '@agentlab/cluster';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -98,18 +99,21 @@ export function loads(text: string, where = 'cluster.toml'): Cluster {
   const section = raw['cluster'];
   const given = isObject(section) && typeof section['data'] === 'string' ? section['data'] : '';
   const data = (given || DEFAULT_DATA).replace(/\/+$/, '');
-  return resolve(raw, previousSubnets(loadJson(join(data, 'rendered', 'cluster.json'))), loadState(data));
+  const previous = previousSubnets(loadJson(join(data, 'rendered', 'cluster.json')));
+  return resolve(raw, previous, loadState(data), loadChannels(data));
 }
 
 export function resolve(
   raw: Record<string, unknown>,
   previous: Record<string, number> = {},
   state?: CompanionState,
+  channels?: ChannelsState,
 ): Cluster {
   try {
     return resolveCluster(raw, {
       previous,
       ...(state ? { state } : {}),
+      ...(channels ? { channels } : {}),
       ramBytes: () => host.ramBytes(),
       shortHost: (domain) => host.tailnetShort(domain),
       warn,
@@ -138,6 +142,24 @@ export function loadState(data: string): CompanionState {
 
 export function saveState(data: string, state: CompanionState): void {
   const path = stateFile(data);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeIfChanged(path, `${JSON.stringify(state, null, 1)}\n`, 0o600);
+}
+
+export function channelsFile(data: string): string {
+  return join(data, 'state', 'channels.json');
+}
+
+// {channels: [...], moved: [{companion, legacy: {app: channel id}}]}
+export function loadChannels(data: string): ChannelsState {
+  const state = loadJson(channelsFile(data));
+  const s = isObject(state) ? state : {};
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? (v as unknown[]) : []);
+  return { channels: list(s['channels']).filter(isObject), moved: list(s['moved']).filter(isObject) };
+}
+
+export function saveChannels(data: string, state: ChannelsState): void {
+  const path = channelsFile(data);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeIfChanged(path, `${JSON.stringify(state, null, 1)}\n`, 0o600);
 }

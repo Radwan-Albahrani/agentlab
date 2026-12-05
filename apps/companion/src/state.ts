@@ -9,10 +9,10 @@ import { stamp } from '@agentlab/t3db';
 // task fields a newer companion no longer keeps: dropped on load, so the next save rewrites the task without them
 export const RETIRED_TASK_FIELDS = ['nudged', 'told_t3'];
 // a review's start retries the Python companion counted itself (the review job's attempts now)
-const RETIRED_ENTRY_FIELDS = ['tries', 'retry_at'];
+const RETIRED_ENTRY_FIELDS = new Set(['tries', 'retry_at']);
 const TRANSPORT_ROWS = ['tg:', 'wa:'];
 // rows the first start's migration reads and removes (migrate.ts), not state
-const MIGRATED_ROWS = ['review_queue'];
+const MIGRATED_ROWS = new Set(['review_queue']);
 const written = new Map<string, string>(); // store key -> JSON last written
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -50,7 +50,7 @@ function filled(raw: unknown): unknown {
 function withoutRetiredEntryFields(batch: unknown): unknown {
   if (!isRecord(batch) || !Array.isArray(batch['prs'])) return batch;
   const prs = batch['prs'].map((e: unknown) =>
-    isRecord(e) ? Object.fromEntries(Object.entries(e).filter(([f]) => !RETIRED_ENTRY_FIELDS.includes(f))) : e,
+    isRecord(e) ? Object.fromEntries(Object.entries(e).filter(([f]) => !RETIRED_ENTRY_FIELDS.has(f))) : e,
   );
   return { ...batch, prs };
 }
@@ -78,7 +78,7 @@ function sorted(value: unknown): string {
 // The stored records, checked against State: one that doesn't fit stops the companion here.
 export function load(): State {
   const mine = Object.entries(COMP.storeAll()).filter(
-    ([k]) => !TRANSPORT_ROWS.some((p) => k.startsWith(p)) && !MIGRATED_ROWS.includes(k),
+    ([k]) => !TRANSPORT_ROWS.some((p) => k.startsWith(p)) && !MIGRATED_ROWS.has(k),
   );
   const raw: Record<string, unknown> = { refused: [], drafts: {}, polls: {} };
   const tasks: Record<string, unknown> = {};

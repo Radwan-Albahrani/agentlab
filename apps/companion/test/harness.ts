@@ -1,23 +1,23 @@
 // The companion under test (tests/conftest.py): fake secrets and folders (env.ts, first), the real Slack transport on
 // a recording fake Slack, T3 reached only through spies, and a fresh state before every test. Each test file imports
 // this first and calls fresh() in its beforeEach; what a module of its own keeps between tests it resets there too.
-import './env.ts';
+import { COMPANION_DIR, OWNERS } from './env.ts';
 import { writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
-import { spyOn } from 'bun:test';
+import { mock, spyOn } from 'bun:test';
 import { App } from '@slack/bolt';
 import * as config from '../src/config.ts';
 import * as chat from '../src/chat/index.ts';
 import { useSlack } from '../src/chat/slack-ref.ts';
-import { SlackTransport } from '../src/chat/slack.ts';
+import { SlackTransport } from '@agentlab/chat-adapters/slack/transport';
 import * as jobs from '../src/jobs.ts';
 import * as machine from '../src/machine.ts';
 import { settled } from '../src/later.ts';
-import { state } from '../src/state.ts';
+import { key, state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import type { Action, Json, Message, Outcome, Task } from '../src/shapes.ts';
-import { COMPANION_DIR, OWNERS } from './env.ts';
-import { FakeSlack, FakeUserClient } from './fakes/slack.ts';
+import { FakeSlack, FakeUserClient } from '@agentlab/chat-adapters/slack/fake';
+import { channelContext } from '../src/chat/context.ts';
 
 export { COMPANION_DIR, ROOT, ROUTE, OWNERS } from './env.ts';
 export const OWNER = OWNERS.slack;
@@ -29,7 +29,7 @@ if (publish) publish.default = 'C_UPDATES';
 export const bot = new FakeSlack();
 export const user = new FakeUserClient();
 export const slack: SlackTransport | null = config.APP_IDS.includes('slack')
-  ? new SlackTransport({
+  ? new SlackTransport(channelContext('slack'), {
       client: bot.asClient(),
       user: user.asClient(),
       app: new App({ token: 'xoxb-test', appToken: 'xapp-test', socketMode: true, tokenVerificationEnabled: false }),
@@ -38,9 +38,10 @@ export const slack: SlackTransport | null = config.APP_IDS.includes('slack')
 if (slack) chat.use('slack', slack);
 useSlack(slack); // as main.ts does when the companion runs Slack
 
-// A fresh start: every handler registered (once per process, as main.ts does), an empty state, a fake Slack with
+// A fresh start: no spy a test before left, every handler registered (once per process, as main.ts does), an empty state, a fake Slack with
 // nothing sent, jobs run inline, T3 up and answering the fakes, settings cleared.
 export async function fresh(): Promise<FakeSlack> {
+  mock.restore();
   const { wire } = await import('../src/wiring.ts');
   await wire();
   await settled();
@@ -146,6 +147,17 @@ export async function click(actionId: string, who: string = OWNER, nth = -1): Pr
     message: { ts },
   });
   return ts;
+}
+
+// A value the test expects to be there, failing the test when it is missing.
+export function got<T>(value: T | null | undefined, what = 'value'): T {
+  if (value === null || value === undefined) throw new Error(`expected a ${what}, got ${String(value)}`);
+  return value;
+}
+
+// The task kept for a chat message, which the test expects to exist.
+export function taskAt(ch: string, ts: string): Task {
+  return got(state.tasks[key(ch, ts)], `task at ${ch}/${ts}`);
 }
 
 // End the turn under way, as a finished chat would.

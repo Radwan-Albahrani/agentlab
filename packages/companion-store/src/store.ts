@@ -239,7 +239,7 @@ export class CompanionStore {
     return out;
   }
 
-  private remember<R extends { id: string }>(prefix: string, rows: [R, string][]): void {
+  private remember(prefix: string, rows: [{ id: string }, string][]): void {
     for (const [r, text] of rows) this.written.set(prefix + r.id, text);
   }
 

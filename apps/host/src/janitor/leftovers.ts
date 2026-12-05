@@ -20,7 +20,7 @@ const PROJECT = 'com.docker.compose.project';
 const SERVICE = 'com.docker.compose.service';
 const CHECK_VOLUME = 'agentlab-check-tests-'; // scripts/check.sh's queue volume
 const TEMP = /^agentlab-(template|objects|merge|peek)-/; // agentctl's mkdtemp prefixes
-const FINISHED = ['exited', 'dead', 'created'];
+const FINISHED = new Set(['exited', 'dead', 'created']);
 
 function rows(out: string): Record<string, string>[] {
   const got: Record<string, string>[] = [];
@@ -64,7 +64,7 @@ export async function containers(host: Host, dry: boolean, now = Date.now() / 10
   const listed = rows((await host.run(['docker', 'ps', '-a', '--no-trunc', '--format', '{{json .}}'])).out)
     .map((r) => ({ id: r['ID'] ?? '', name: r['Names'] ?? '', state: r['State'] ?? '', labels: labels(r['Labels']) }))
     .filter((c) => c.id && (CHECK in c.labels || RENDERED in c.labels));
-  const ended = listed.filter((c) => FINISHED.includes(c.state));
+  const ended = listed.filter((c) => FINISHED.has(c.state));
   if (!ended.length && !listed.some((c) => CHECK in c.labels)) return [];
   // when each stopped (or, never started, was made)
   const times = new Map<string, number>();

@@ -41,14 +41,14 @@ import * as reviews from './reviews.ts';
 import type { Item, ItemData, Json, Task } from './shapes.ts';
 import { keyOf, reviewOf, state, taskChat, taskName } from './state.ts';
 import * as tasks from './tasks.ts';
-import { str } from './text.ts';
+import { str } from '@agentlab/chat-adapters/text';
 
 export const OUTBOX = join(FILES, 'outbox');
 const CHANNEL_ID = /^[CG][A-Z0-9]{6,}$/;
 
 // Kinds whose item, once recorded, is acted on by a deliver job; the others act at once (withdraw, credential and
 // escalate leave no item to key a job on, and a credential's password never goes into job data).
-const DELIVERED: readonly string[] = ['message', 'edit', 'approval', 'poll_change', 'review'];
+const DELIVERED: ReadonlySet<string> = new Set(['message', 'edit', 'approval', 'poll_change', 'review']);
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -147,7 +147,7 @@ export async function take(task: Task, box: string, raw: unknown): Promise<void>
     return;
   }
   const it = record(task, box, kind, raw);
-  if (it && DELIVERED.includes(it.kind) && it.state === 'received') await enqueue(task, it);
+  if (it && DELIVERED.has(it.kind) && it.state === 'received') await enqueue(task, it);
 }
 
 // The item in the ledger, refused at once when it can't go; null for a kind this does not record.
@@ -269,7 +269,7 @@ export async function delivering(task: Task): Promise<boolean> {
   if (!jobs.queues().length) return false; // inline: delivered already
   const k = keyOf(task);
   for (const it of ledger.items(task)) {
-    if (!DELIVERED.includes(it.kind) || it.state !== 'received') continue;
+    if (!DELIVERED.has(it.kind) || it.state !== 'received') continue;
     const st = await jobs.queue(jobs.QUEUES.outbox).getJobState(deliverId(k, it.id));
     if (st !== 'completed' && st !== 'failed' && st !== 'unknown') return true;
   }
@@ -333,7 +333,7 @@ export async function migrateUnsent(): Promise<string[]> {
     if (!task.outbox) continue;
     const box = join(OUTBOX, task.outbox);
     for (const it of ledger.items(task)) {
-      if (DELIVERED.includes(it.kind) && it.state === 'received' && !it.after) {
+      if (DELIVERED.has(it.kind) && it.state === 'received' && !it.after) {
         await enqueue(task, it);
         queued.push(deliverId(keyOf(task), it.id));
       }

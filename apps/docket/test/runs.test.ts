@@ -1,7 +1,7 @@
 // The card pipeline as the service runs it: when a run starts (or waits for its owner's Start or a free slot), how the
 // agent's reports move the issue, what the owner answers (a merge's yes after its Undo window), and when a run stops.
 import { describe, expect, test } from 'bun:test';
-import type { Stage } from '@agentlab/docket';
+import type { Halt, Stage } from '@agentlab/docket';
 import { toDocket } from '@agentlab/contracts/docket-link';
 import { setGrant, setPipeline, setProjects, statusesOf } from '../src/boards.ts';
 import { comment } from '../src/comments.ts';
@@ -314,7 +314,7 @@ describe('stopping a run', () => {
     expect(await stop(w.ctx, person(OMAR), get(w.ctx, issue.id))).toBe('Stopping its T3 chat. Its worktree is kept.');
     const shown = () => card(w.ctx, get(w.ctx, issue.id), board, OMAR);
     expect([shown().stage, shown().halt, shown().waitsOn]).toEqual(['stopping', { state: 'requesting', why: '' }, '']);
-    const halt = (state: string, why = '') => ({ detail: 'stopped by x', halt: { state, why } });
+    const halt = (state: Halt, why = '') => ({ detail: 'stopped by x', halt: { state, why } });
     await say(w, issue.id, 'stopping', halt('requesting'));
     await say(w, issue.id, 'stopping', halt('confirming', 'T3 took the stop for the chat'));
     expect(shown().halt).toEqual({ state: 'confirming', why: 'T3 took the stop for the chat' });

@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import type { Request } from '@agentlab/requests';
+import { subjectOf, type Request } from '@agentlab/requests';
 import type { Queue } from 'bullmq';
 import { migrate, manageOf } from '../src/migrate.ts';
 import { requestOf } from '../src/watch/agent-requests.ts';
@@ -177,7 +177,7 @@ test("the hub's pending buttons are carried out; names the host doesn't know do 
 test("agents' old-form requests are answered in the old form, or become request jobs that will be", async () => {
   await run();
   expect(readdirSync(join(sara(), '.agentlab', 'requests'))).toEqual([]);
-  expect(requests.map((r) => [r.request.action, r.request.companion, r.legacy])).toEqual([
+  expect(requests.map((r) => [r.request.action, subjectOf(r.request).companion, r.legacy])).toEqual([
     ['create', 'reviewer', 'create~companion~reviewer'],
     ['restart', 'helper', 'restart~companion~helper'],
   ]);

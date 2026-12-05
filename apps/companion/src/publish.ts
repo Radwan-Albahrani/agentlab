@@ -157,7 +157,7 @@ async function heartbeat(): Promise<void> {
   COMP.heartbeat({
     connected: chat.connected(),
     app: chat.home(),
-    apps: [...chat.APP_IDS],
+    apps: [...chat.KEYS],
     connections: chat.connections(),
     mode: m,
     workspace: chat.workspace(),
@@ -171,7 +171,7 @@ async function heartbeat(): Promise<void> {
 // Each chat app's connection, moved through CHANNEL from where it stood on the last beat: the apps it runs, then those
 // waiting for their secrets. Exported for tests.
 export function channels(at: number): ChannelData[] {
-  const apps = [...chat.APP_IDS, ...config.NEEDS_SETUP];
+  const apps = [...chat.KEYS, ...config.NEEDS_SETUP];
   for (const app of apps) {
     const start: ChannelState = config.NEEDS_SETUP.includes(app)
       ? 'needs_setup'
@@ -187,7 +187,7 @@ export function channels(at: number): ChannelData[] {
       row.state = CHANNEL.to(row.state, step);
       row.since = at;
     }
-    row.link = (chat.APP_IDS as readonly string[]).includes(app) ? chat.workspace(app) : '';
+    row.link = chat.KEYS.includes(app) ? chat.workspace(app) : '';
     row.features = chat.features(app);
     channelRows.set(app, row);
   }

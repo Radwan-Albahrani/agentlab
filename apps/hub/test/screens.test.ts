@@ -498,9 +498,40 @@ describe('needs', () => {
     const held = needs.find((n) => n['title'] === 'Update held back: oxlint-tsgolint 7.0.2009');
     expect(held?.['detail']).toBe(
       'Not taken. Lint failed: apps/x.test.ts:12 void operator is useless here (no-meaningless-void-operator). ' +
-        'Tried again at the next dependency run (in 14 hours) once agentlab is updated or a newer version is out.',
+        'Tried again at the next dependency run (in 14 hours) once main moves on or a newer version is out.',
     );
     expect(held?.['to']).toBe('/jobs?held=npm%3Aoxlint-tsgolint');
+  });
+
+  test('the dependency job’s holds and its last run’s flakes share one calm card; a rolled-back update keeps its own', async () => {
+    const at = Date.now() - 3_600_000;
+    const hold = { check: 'ci', at, rolledBack: false, retryAt: Date.now() + 14 * 3_600_000 };
+    t.up.hostHeld = [
+      { ...hold, name: 'npm:zod', version: '4.7.0', error: 'CI failed: zod broke the queue tests' },
+      { ...hold, name: 'image:gowa', version: 'ghcr.io/x/gowa:v9.12.0', error: 'CI failed in build (image).' },
+      { ...hold, name: 'image:traefik', version: 'traefik:v3.4.0', check: 'healthy', rolledBack: true, retryAt: null },
+    ];
+    t.up.hostRun = {
+      at,
+      state: 'done',
+      upgraded: [{ name: 'bark', to: 'finab/bark-server:v2.4.0' }],
+      flakes: [{ job: 'hub browser', url: 'https://ci.test/runs/3/job/9', kind: 'main' }],
+    };
+    const needs = ((await overview(local())) as { needs: Json[] }).needs.filter((n) =>
+      /^(Dependencies|Update held back)/.test(String(n['title'])),
+    );
+    expect(needs.map((n) => [n['title'], n['tone']])).toEqual([
+      ['Update held back: traefik v3.4.0', 'warn'],
+      ['Dependencies: 2 updates held back, 1 flaky check to fix', 'info'],
+    ]);
+    expect(needs[1]?.['detail']).toBe(
+      'zod 4.7.0: CI failed: zod broke the queue tests. gowa v9.12.0: CI failed in build (image). ' +
+        'Tried again at the next dependency run (in 14 hours) once main moves on or a newer version is out. ' +
+        "Not the upgrades' fault, so they were taken; fix these: hub browser fails on main too: https://ci.test/runs/3/job/9.",
+    );
+    expect(needs[1]?.['to']).toBe('/jobs');
+    t.up.hostHeld = [];
+    t.up.hostRun = null;
   });
 
   test('one needs-you number is the sum of the counted items', async () => {
@@ -604,7 +635,7 @@ describe('needs', () => {
   });
 
   test('a review paused by a usage limit counts as in review', () => {
-    expect(outcome({ review: { status: 'paused', resumes_at: 1794783000.0, counts: null } })).toBe('reviewing');
+    expect(outcome({ review: { status: 'paused', resumes_at: 1794783000, counts: null } })).toBe('reviewing');
     expect(outcome({ review: { status: 'failed' } })).toBe('failed');
   });
 

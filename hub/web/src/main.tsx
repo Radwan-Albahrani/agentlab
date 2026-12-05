@@ -19,7 +19,7 @@ const queryClient = new QueryClient({
 startLive(queryClient);
 registerWorker();
 
-const root = document.getElementById('root');
+const root = document.querySelector('#root');
 if (!root) throw new Error('index.html has no #root');
 
 // the new hub and the classic one load apart, so each first page downloads only its own code

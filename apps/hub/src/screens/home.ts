@@ -101,6 +101,7 @@ export async function nav(v: View): Promise<Json> {
     agents,
     colors,
     allAgents: shown(v.ctx, 'page.agents'),
+    channels: shown(v.ctx, 'page.channels'),
     system,
     display: !v.ctx.display.presenting,
   };

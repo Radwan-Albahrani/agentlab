@@ -148,7 +148,7 @@ function setStart(ctx: Ctx, issue: IssueRow, start: PendingStart | null): void {
   ctx.db.update(issues).set({ start }).where(eq(issues.id, issue.id)).run();
 }
 
-const LINEAR_CLOSED = ['completed', 'canceled', 'duplicate'];
+const LINEAR_CLOSED = new Set(['completed', 'canceled', 'duplicate']);
 
 // Done, canceled or a duplicate: agents never start it.
 export function closed(
@@ -196,7 +196,7 @@ export function waitingOnAll(ctx: Ctx, issueIds: string[]): Map<string, string[]
     const list = out.get(r.to) ?? [];
     out.set(r.to, list);
     if (!r.issue) {
-      if (r.ref && !LINEAR_CLOSED.includes(r.ref.type)) list.push(r.ref.identifier);
+      if (r.ref && !LINEAR_CLOSED.has(r.ref.type)) list.push(r.ref.identifier);
       continue;
     }
     const other = others.get(r.issue);

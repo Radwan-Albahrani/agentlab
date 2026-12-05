@@ -11,7 +11,6 @@ import {
   dc,
   dmOf,
   everything,
-  feed,
   fresh,
   ownerDm,
   say,
@@ -33,7 +32,7 @@ import type { Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { BOT_ID, FRIEND, GENERAL, OWNER_ID, STRANGER, apiError } from '../fakes/discord.ts';
+import { BOT_ID, FRIEND, GENERAL, OWNER_ID, STRANGER, apiError } from '@agentlab/chat-adapters/discord/fake';
 
 beforeEach(fresh);
 afterEach(() => {
@@ -210,7 +209,7 @@ test('a stranger gets one refusal in total and it does not name the owner', asyn
   api.calls.length = 0;
   for (let i = 0; i < 5; i++) await say(`${BOT} hello ${i}`, { channel: SERVER, by: STRANGER });
   await say('hello?', { channel: dmOf(STRANGER), by: STRANGER });
-  await say(`${BOT} hi`, { channel: `discord:${'1400000000000000002'}`, by: STRANGER });
+  await say(`${BOT} hi`, { channel: `discord:1400000000000000002`, by: STRANGER });
   expect(sent()).toEqual([]);
   expect(t3log.started).toEqual([]);
   // someone else is still refused, once
@@ -411,5 +410,4 @@ test('the hub heartbeat names the Discord app', async () => {
   expect(hb['app']).toBe('discord');
   expect(hb['mode']).toBe('tag');
   expect(hb['workspace'] === '' || String(hb['workspace']).startsWith('https://discord.com/')).toBe(true);
-  void feed;
 });

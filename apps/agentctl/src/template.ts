@@ -74,7 +74,7 @@ export function copyTree(src: string, dst: string): void {
 }
 
 // The @agentlab/* packages a package.json lists, and theirs, in the order found.
-function workspaceDeps(manifest: string, seen: Set<string> = new Set()): string[] {
+function workspaceDeps(manifest: string, seen = new Set<string>()): string[] {
   let pkg: unknown;
   try {
     pkg = JSON.parse(readFileSync(manifest, 'utf8'));
@@ -215,7 +215,7 @@ export class Checkout {
   }
 
   root(): string {
-    return this.git(['rev-list', '--max-parents=0', 'HEAD'])[1].split(/\s+/).filter(Boolean).at(-1) ?? '';
+    return this.git(['rev-list', '--max-parents=0', 'HEAD'])[1].split(/\s+/).findLast(Boolean) ?? '';
   }
 
   ensureBranch(): boolean {
@@ -374,6 +374,33 @@ export async function updateOne(cfg: Cluster, comp: CompanionCfg, dry = false): 
     const why = co.unreadable();
     return why ? Promise.resolve({ ...out, detail: why }) : update(cfg, comp, co, path, out, dry);
   });
+}
+
+// The files under `paths` the checkout changed itself, since the template it last took (the seed when it never took
+// one); a string when its git can't be read.
+export async function ownChanges(cfg: Cluster, comp: CompanionCfg, paths: string[]): Promise<string[] | string> {
+  const path = render.companionCheckout(cfg, comp);
+  const changed = (co: Checkout): string[] | string => {
+    const why = co.inside ? '' : co.unreadable();
+    if (why) return why;
+    const tip = co.rev(`refs/heads/${BRANCH}`);
+    const base = (tip && co.git(['merge-base', 'HEAD', tip], false)[1].trim()) || co.root();
+    return co
+      .git(['diff', '--name-only', base, 'HEAD', '--', ...paths])[1]
+      .split('\n')
+      .filter(Boolean);
+  };
+  let uid: number;
+  try {
+    uid = new Checkout(path).uid;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'no checkout yet';
+    if (error instanceof NotPlain) return error.message;
+    throw error;
+  }
+  const inside = host.inside(cfg, comp, path);
+  if (inside) return changed(new Checkout(path, inside));
+  return reachable(path, uid, (where) => Promise.resolve(changed(new Checkout(where))));
 }
 
 // Where the agent's running container mounts each host path: the deepest bind holding it wins; null when none does.
@@ -677,11 +704,9 @@ export async function updateAll(cfg: Cluster, plan: Plan): Promise<Record<string
         r.detail += `; its agent was asked to merge it (${render.agentOf(cfg, comp).id})`;
       }
     }
-    if (r.result === 'merged' && r.python_changes && r.files) {
-      if (host.askAgent(cfg, comp, r.files, r.python_changes)) {
-        r.asked_agent = r.template_to;
-        r.detail += `; its agent was asked to port them (${render.agentOf(cfg, comp).id})`;
-      }
+    if (r.result === 'merged' && r.python_changes && r.files && host.askAgent(cfg, comp, r.files, r.python_changes)) {
+      r.asked_agent = r.template_to;
+      r.detail += `; its agent was asked to port them (${render.agentOf(cfg, comp).id})`;
     }
     delete r.files;
     r.at = stamp();

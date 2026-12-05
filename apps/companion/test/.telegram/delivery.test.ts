@@ -9,6 +9,7 @@ import {
   everything,
   feed,
   fresh,
+  got,
   joinGroup,
   say,
   sent,
@@ -24,7 +25,7 @@ import * as polls from '../../src/polls.ts';
 import type { Item, Json, Poll, Task } from '../../src/shapes.ts';
 import { keyOf, state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
-import { apiError, callback, group, message, priv, user } from '../fakes/telegram.ts';
+import { apiError, callback, group, message, priv, user } from '@agentlab/chat-adapters/telegram/fake';
 
 beforeEach(fresh);
 afterEach(() => {
@@ -37,7 +38,7 @@ const UPDATES = group(-100555, 'Updates');
 function onlyTask(): [string, Task] {
   const all = Object.entries(state.tasks);
   expect(all).toHaveLength(1);
-  return all[0];
+  return got(all[0], 'task');
 }
 
 interface Button {
@@ -105,9 +106,9 @@ test('a post is previewed with buttons, then sent to the group when posted', asy
   const post = posts[0]?.[1] ?? {};
   expect(body(post)).toContain('Release 4.2 is out. **Thanks** all!');
   expect('message_thread_id' in post).toBe(false);
-  const edited = api.of('editMessageText').filter((p) => p['message_id'] === cardTs(task));
-  expect(body(edited[0] ?? {})).toContain('Posting');
-  expect(edited[0]?.['reply_markup']).toEqual({ inline_keyboard: [] });
+  const edited = api.of('editMessageText').find((p) => p['message_id'] === cardTs(task));
+  expect(body(edited ?? {})).toContain('Posting');
+  expect(edited?.['reply_markup']).toEqual({ inline_keyboard: [] });
   expect(everything(api)).toContain('Message posted in #Team');
   expect(itemOf(task).state).toBe('sent');
 });
@@ -202,7 +203,7 @@ async function startPoll(task: Task, extra: Json = {}): Promise<Poll> {
   await feed(callback(`post_send|${keyOf(task)}`, { mid: cardTs(task), thread: Number(task.thread_ts) }));
   const ids = Object.keys(state.polls);
   expect(ids).toHaveLength(1);
-  return state.polls[ids[0] ?? ''];
+  return got(state.polls[ids[0] ?? ''], 'poll');
 }
 
 async function votes(poll: Poll, who: Json, i: number): Promise<void> {
@@ -247,21 +248,13 @@ test('a button poll in a group counts votes and closes', async () => {
   expect(poll.state).toBe('open');
   await feed(callback(`poll_close|${poll.id}`, { mid: closeId }));
   expect(state.polls[poll.id]?.state).toBe('closed');
-  const final =
-    api
-      .of('editMessageText')
-      .filter((q) => q['chat_id'] === GROUP.id)
-      .at(-1) ?? {};
+  const final = api.of('editMessageText').findLast((q) => q['chat_id'] === GROUP.id) ?? {};
   expect(keyboard(final)).toEqual([]);
   expect(body(final)).toContain('closed');
   const result = sent(api, GROUP.id).at(-1)?.[1] ?? {};
   expect(body(result)).toMatch(/wins|tie/);
   expect((result['reply_parameters'] as { message_id: number }).message_id).toBe(Number(poll.ts)); // under the poll
-  const ownerEdit =
-    api
-      .of('editMessageText')
-      .filter((q) => q['chat_id'] === Number(OWNER))
-      .at(-1) ?? {};
+  const ownerEdit = api.of('editMessageText').findLast((q) => q['chat_id'] === Number(OWNER)) ?? {};
   expect(ownerEdit['message_id']).toBe(closeId);
   expect(body(ownerEdit)).toContain('Poll closed');
 });
@@ -295,8 +288,8 @@ test('a long poll button value survives the 64 byte limit', async () => {
   const before = polls.voters(poll);
   api.calls.length = 0;
   await feed(callback(data[1] ?? '', { mid: Number(poll.ts), chat: GROUP, frm: user(2002, 'Mallory') }));
-  expect(polls.counts(state.polls[poll.id])).toEqual([0, 1]);
-  expect(polls.voters(state.polls[poll.id])).toBe(before + 1);
+  expect(polls.counts(got(state.polls[poll.id]))).toEqual([0, 1]);
+  expect(polls.voters(got(state.polls[poll.id]))).toBe(before + 1);
 });
 
 // --- 7. hub asks (the hub's ask call, contracts' hubCompanion.ask, replaces asks/<name>.json) -------------------
@@ -462,7 +455,7 @@ test('a lost posted message id is looked up with findUpload', async () => {
   await drafts.tick();
   let [, lastId] = buttonsOf();
   await feed(callback(`draft_post|${KEY}`, { mid: lastId, chat: priv() }));
-  const st = state.drafts[KEY];
+  const st = got(state.drafts[KEY], 'draft');
   if (!st.posted) throw new Error('not posted');
   const real = st.posted.ts;
   st.posted.ts = null;

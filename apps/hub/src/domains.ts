@@ -14,8 +14,7 @@ export const STACK_LABELS: Readonly<Record<string, string>> = {
 const LABEL_ORDER = Object.keys(STACK_LABELS);
 
 // (agent id, role): role is 'agent' for the agent's own stack, else the companion's name; [null, null] outside.
-export function domainOf(c: ClusterJson, sid: string | undefined): [string | null, string | null] {
-  const id = sid ?? '';
+export function domainOf(c: ClusterJson, id = ''): [string | null, string | null] {
   if (id.startsWith(AGENT_STACK) && agents(c).has(id.slice(AGENT_STACK.length))) {
     return [id.slice(AGENT_STACK.length), 'agent'];
   }

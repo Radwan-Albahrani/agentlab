@@ -1,6 +1,6 @@
 // Cases: a colleague's conversation with the companion, followed by the owner from a thread in their DM. Every message
 // in and out is a ledger item with an explicit state; party, case, turn and phase are explicit too.
-import { OWNER, ROUTE, bot, click, fresh, receive, setSettings, slack, t3Quiet } from './harness.ts';
+import { OWNER, ROUTE, bot, click, fresh, got, receive, setSettings, slack, t3Quiet, taskAt } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ import * as machine from '../src/machine.ts';
 import * as routing from '../src/routing.ts';
 import type { ItemKind, ItemState } from '@agentlab/companion-store';
 import type { Json, Message, Place, Task, TurnBy } from '../src/shapes.ts';
-import { key, newTask, state } from '../src/state.ts';
+import { newTask } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
 import { agentSends, receipts } from './helpers-decisions.ts';
@@ -73,7 +73,7 @@ async function aCase(): Promise<Task> {
   if (slack) spyOn(slack, 'threadMessages').mockResolvedValue([slack.threadMessage(message)]);
   await tasks.start(SALAH_DM, '60.1', '60.1', 'I fixed them', null, 'U_SALAH');
   await settled();
-  return state.tasks[key(SALAH_DM, '60.1')];
+  return taskAt(SALAH_DM, '60.1');
 }
 
 function posted(ch: string, thread?: string): Json[] {
@@ -259,7 +259,7 @@ test.each(['colleague', 'own'])('a turn the owner starts in T3 stays in T3: %s',
     if (slack) spyOn(slack, 'threadMessages').mockResolvedValue([slack.threadMessage(message)]);
     await tasks.start('C_GEN', '70.1', '70.1', 'which species does STC have?');
     await settled();
-    t = state.tasks[key('C_GEN', '70.1')];
+    t = taskAt('C_GEN', '70.1');
   }
   await finish(t, 'Done.');
   const before = [bot.messages.length, bot.updates.length] as const;
@@ -283,7 +283,8 @@ test('approvals go in the case and a newer one replaces the old', async () => {
   const t = await aCase();
   await agentSends(t, [{ type: 'approval', action: 'Merge the stack', details: 'x' }]);
   await agentSends(t, [{ type: 'approval', action: 'Merge only #6257', details: 'y' }]);
-  const [first, second] = ledger.items(t).filter((i) => i.kind === 'approval');
+  const approvals = ledger.items(t).filter((i) => i.kind === 'approval');
+  const [first, second] = [got(approvals[0], 'approval'), got(approvals[1], 'approval')];
   expect([first.state, second.state]).toEqual(['replaced', 'awaiting_owner']);
   expect(first.card?.ch).toBe('D_OWNER');
   expect(bot.text()).toContain('Replaced by a newer request');
@@ -301,7 +302,7 @@ test('the agent can withdraw its approval request', async () => {
   await agentSends(t, [{ type: 'withdraw', why: 'the engine is not in a repo yet' }]);
   const rest = ledger.items(t).slice(1);
   expect(rest).toHaveLength(1);
-  const a = rest[0];
+  const a = got(rest[0], 'approval');
   expect(a.state).toBe('withdrawn');
   expect(bot.text()).toContain('Withdrawn by');
   expect(t.phase).toBe('working');
@@ -597,7 +598,7 @@ test('a case in a thread syncs the whole thread, and an ask written before the t
   bot.thread('C_TECH', '70.1').push(...thread.map((m) => ({ ...m })));
   await tasks.start('C_TECH', '70.1', '70.4', '<@BCOMPANION>', null, 'U_SALAH');
   await settled();
-  const t = state.tasks[key('C_TECH', '70.1')];
+  const t = taskAt('C_TECH', '70.1');
   const said = () =>
     ledger
       .items(t)

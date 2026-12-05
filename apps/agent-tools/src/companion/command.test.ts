@@ -10,12 +10,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { SECRETS } from '@agentlab/cluster';
 import type { Companion } from '@agentlab/contracts/accounts';
 import { READ_TOOLS, TOOLS } from '@agentlab/docket';
 import { REQUESTS_DIR, RESULTS_DIR } from '@agentlab/requests';
-import { Command, Exit, options, run, SLACK_NEW_APP, type Deps, type Records } from './command.ts';
+import { Command, Exit, options, run, SLACK_MANIFEST, SLACK_NEW_APP, type Deps, type Records } from './command.ts';
 import { accountsRecords } from './records.ts';
 
 let home = '';
@@ -290,8 +290,8 @@ test('settings are sent as the object itself', async () => {
 });
 
 function manifest(name: string, text: string): void {
-  mkdirSync(join(home, 'code', name), { recursive: true });
-  writeFileSync(join(home, 'code', name, 'slack-manifest.yml'), text);
+  mkdirSync(dirname(join(home, 'code', name, SLACK_MANIFEST)), { recursive: true });
+  writeFileSync(join(home, 'code', name, SLACK_MANIFEST), text);
 }
 
 test('create prints the checkout and a renamed Slack manifest link', async () => {

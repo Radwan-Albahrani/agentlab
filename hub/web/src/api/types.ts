@@ -50,6 +50,7 @@ export interface Nav {
   }[];
   colors?: Record<string, string>;
   allAgents: boolean;
+  channels: boolean; // the Channels page: hidden while presenting
   system: { key: string; path: string; label: string; count?: number; note?: string }[];
   display: boolean;
 }
@@ -633,6 +634,7 @@ export interface Companion {
   channels?: Channel[]; // only when the companion takes asks
   polls?: Poll[];
   pulls?: Pulls; // only when the companion has a GitHub App slot
+  listensOn?: ListensOn[] | null; // null: it still runs its own chat apps, not its person's channels
 }
 
 export interface Pulls {
@@ -1528,4 +1530,81 @@ export interface AgentCompanions {
   companions: AgentCompanion[];
   connectors: { name: string; what: string }[];
   own: string[]; // the Docket tools of the agent's own chats
+}
+
+/** Where a channel stands in its person's channels service; null while the service does not answer. */
+export type ChannelLife =
+  'unconfigured' | 'connecting' | 'pairing' | 'live' | 'offline' | 'failed' | 'paused' | 'removing' | 'removed';
+
+/** A file a chat app's channel needs (a token), as the registry describes it; `set` on a channel of the person's. */
+export interface ChannelSecret {
+  file: string;
+  label: string;
+  how: string;
+  required: boolean;
+  set?: boolean;
+}
+
+/** A chat app a channel can be on (GET /api/channels apps[]): the registry's, in its order. */
+export interface ChannelApp {
+  id: string;
+  name: string;
+  icon: string; // SVG path, 24×24, stroked
+  about: string;
+  pairing: 'bot' | 'device';
+  secrets: ChannelSecret[];
+}
+
+/** A companion attached to a channel: its name there, whether it gets what addresses nobody, its words and access. */
+export interface ChannelAttach {
+  companion: string;
+  display: string;
+  name: string;
+  default: boolean;
+  triggers: string[];
+  words: string[]; // everything that addresses it there (its triggers and @name)
+  access: string[];
+}
+
+/** One of the viewer's own channels. */
+export interface MyChannel {
+  id: string;
+  app: string;
+  label: string;
+  state: ChannelLife | null;
+  reason: string | null;
+  retries: number;
+  detail: string;
+  link: WhatsappLink | null; // a WhatsApp channel's linking, while one is asked for
+  attach: ChannelAttach[];
+  secrets: ChannelSecret[];
+}
+
+/** Someone else's channel, as an admin sees it: its app and state only. */
+export interface OtherChannel {
+  id: string;
+  app: string;
+  owner: string;
+  state: ChannelLife | null;
+  reason: string | null;
+}
+
+/** GET /api/channels: the viewer's channels and companions; `others` for an admin. */
+export interface ChannelsPage {
+  person: string;
+  reachable: boolean;
+  apps: ChannelApp[];
+  mine: MyChannel[];
+  companions: { name: string; display: string; moved: boolean }[];
+  others: OtherChannel[];
+}
+
+/** A channel a companion listens on (its page's listensOn). */
+export interface ListensOn {
+  id: string;
+  app: string;
+  label: string;
+  name: string;
+  default: boolean;
+  words: string[];
 }

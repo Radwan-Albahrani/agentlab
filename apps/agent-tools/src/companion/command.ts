@@ -17,7 +17,15 @@ import {
 } from '@agentlab/cluster';
 import type { Companion, Companions, CompanionInput } from '@agentlab/contracts/accounts';
 import { READ_TOOLS, TOOLS } from '@agentlab/docket';
-import { newRequestId, Result, RESULTS_DIR, writeRequest, type Request } from '@agentlab/requests';
+import {
+  isChannelRequest,
+  newRequestId,
+  Result,
+  RESULTS_DIR,
+  subjectOf,
+  writeRequest,
+  type Request,
+} from '@agentlab/requests';
 import type { z } from 'zod';
 import { appsOf, LIVE, names } from './live.ts';
 
@@ -58,6 +66,7 @@ The agent has no network path to the host, so every change to a bot goes through
 
 export const CODE = '/workspace/companions';
 export const STATE = '/workspace/.companion';
+export const SLACK_MANIFEST = 'packages/chat-adapters/src/slack/manifest.yml'; // in a companion's checkout
 export const SLACK_NEW_APP = 'https://api.slack.com/apps?new_app=1&manifest_yaml=';
 const BOT_ACTIONS = ['restart', 'stop', 'start'] as const;
 const RECORD_FLAGS: Record<string, RecordKey> = {
@@ -348,9 +357,11 @@ export class Command {
 
   // Hands one request to the host watcher and waits for its result; exits when none comes or it is not ok.
   async request(request: Request, waitS = this.d.waitS): Promise<Result> {
+    const command = isChannelRequest(request) ? 'channel' : 'companion';
+    const { companion, channel } = subjectOf(request);
     const path = writeRequest(this.d.home, request);
     const result = join(this.d.home, RESULTS_DIR, `${request.id}.json`);
-    this.d.err(`asked the host to ${request.action} ${request.companion}; waiting up to ${waitS} s...\n`);
+    this.d.err(`asked the host to ${request.action} ${channel || companion}; waiting up to ${waitS} s...\n`);
     const deadline = Date.now() + waitS * 1000;
     while (Date.now() < deadline) {
       let out: Result | undefined;
@@ -361,14 +372,14 @@ export class Command {
         continue;
       }
       this.say(JSON.stringify(out, null, 2));
-      if (!out.ok) throw new Exit(`companion: ${out.message || `the host could not ${request.action} it`}`);
+      if (!out.ok) throw new Exit(`${command}: ${out.message || `the host could not ${request.action} it`}`);
       return out;
     }
-    if (request.action === 'secret') {
+    if (request.action === 'secret' || request.action === 'channel-secret') {
       rmSync(path, { force: true }); // don't leave the value on disk
-      fail(`no answer from the host after ${waitS} s; the secret was not set`);
+      throw new Exit(`${command}: no answer from the host after ${waitS} s; the secret was not set`);
     }
-    fail(`no answer from the host after ${waitS} s (the request stays queued: ${path})`);
+    throw new Exit(`${command}: no answer from the host after ${waitS} s (the request stays queued: ${path})`);
   }
 
   private base(name: string): { id: string; companion: string; at: number } {
@@ -384,7 +395,7 @@ export class Command {
   slackManifest(name: string, displayName: string): string {
     let manifest: string;
     try {
-      manifest = readFileSync(join(this.d.code, name, 'slack-manifest.yml'), 'utf8');
+      manifest = readFileSync(join(this.d.code, name, SLACK_MANIFEST), 'utf8');
     } catch {
       return '';
     }
@@ -414,7 +425,7 @@ export class Command {
     }
     const shown = displayName || title(name);
     const manifest = this.slackManifest(name, shown);
-    if (!manifest) fail(`${this.d.code}/${name}/slack-manifest.yml is missing`);
+    if (!manifest) fail(`${this.d.code}/${name}/${SLACK_MANIFEST} is missing`);
     this.say('One click (opens Slack with everything filled in):');
     this.say(this.slackLink(name, shown));
     this.say('\nOr: https://api.slack.com/apps → Create New App → From a manifest → the workspace → YAML → paste:\n');
@@ -473,7 +484,7 @@ export class Command {
   async connect(name: string, app: string, displayName: string): Promise<void> {
     if (!isChatApp(app)) fail(`app must be one of ${CHAT_APPS.join(', ')}`);
     if (this.appsOf(name).includes(app)) fail(`${name} is already on ${app}`);
-    await this.request({ ...this.base(name), action: 'connect', app: app }, this.d.createWaitS);
+    await this.request({ ...this.base(name), action: 'connect', app }, this.d.createWaitS);
     this.say(this.setupSteps(name, displayName || title(name), app));
     const keys = this.secretsOf([app], false)
       .filter((k) => !this.generated(k))

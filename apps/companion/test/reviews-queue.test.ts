@@ -1,7 +1,7 @@
 // The reviews queue on a real Valkey (AGENTLAB_TEST_QUEUE): a start T3 refuses retries and ends failed with its reason,
 // "Reviews at a time" holds across the queue, a batch's job runs after its reviews, and a review run again after its
 // worker died continues the chat it opened, a restart or a usage-limit pause never holds or fails its job.
-import { bot, ended, fresh, setSettings, slack, t3Quiet } from './harness.ts';
+import { bot, ended, fresh, got, setSettings, slack, t3Quiet } from './harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { connection, stopWorkers } from '@agentlab/queue';
 import { Job, type Worker } from 'bullmq';
@@ -106,7 +106,7 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     await Bun.sleep(500);
     expect(told).toHaveLength(2); // the third waits for a slot
     expect(entry(5924)?.state).toBe('queued');
-    await endReview(reviewOf(reviewing()[0]).number ?? 0);
+    await endReview(reviewOf(got(reviewing()[0], 'review task')).number ?? 0);
     await until('the third started', () => told.length === 3);
     expect(reviewing()).toHaveLength(3);
   });
@@ -134,7 +134,7 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     let lost = false;
     type UpdateData = (this: Job, data: unknown) => Promise<void>;
     const real = Object.getOwnPropertyDescriptor(Job.prototype, 'updateData')?.value as UpdateData;
-    spyOn(Job.prototype, 'updateData').mockImplementation(function (this: Job, data: unknown) {
+    spyOn(Job.prototype, 'updateData').mockImplementation(function updateData(this: Job, data: unknown) {
       if (this.name === 'review' && !lost) {
         lost = true;
         return Promise.reject(new TypeError('the connection dropped')); // the chat opened, its checkpoint never written

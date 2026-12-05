@@ -365,7 +365,7 @@ function Timeline({
     ...talk.map((l): Entry => ({ kind: 'you', at: l.at, key: `p${l.ts}`, line: l })),
     ...agent.map((l): Entry => ({ kind: 't3', at: l.at, key: `a${l.ts}`, line: l })),
     ...events.map((e): Entry => ({ kind: 'event', at: e.at, key: `e${e.key}`, node: e.node })),
-  ].sort((a, b) => a.at - b.at);
+  ].toSorted((a, b) => a.at - b.at);
   const shown = all ? entries : entries.slice(-SHOWN);
   const hidden = entries.length - shown.length;
   return (

@@ -52,8 +52,8 @@ import {
 } from './shapes.ts';
 import { key, keyOf, newTask, reviewOf, save, state, taskChat, taskName } from './state.ts';
 import * as t3 from './t3.ts';
-import { firstSentence, mins, noEmoji, str } from './text.ts';
-import { say } from './when.ts';
+import { firstSentence, mins, noEmoji, str } from '@agentlab/chat-adapters/text';
+import { say } from '@agentlab/chat-adapters/when';
 
 export const THINKING = ':seedling: thinking…';
 
@@ -329,7 +329,7 @@ export async function start(
     ask,
     dm && fresh ? '' : lines.join('\n'),
     '',
-    chat.featureOn(chat.appOf(channel), 'route_by_name'),
+    chat.featureOn(chat.keyOf(channel), 'route_by_name'),
   );
   log.info('route', whereTo);
   const title = firstSentence(ask, 70).replace(/\.+$/, '');
@@ -341,7 +341,7 @@ export async function start(
       ? 'a DM with you'
       : `${chat.appName(channel)} channel ${channel}, thread ${threadTs}`;
   // the channels it may post in: this conversation's app only (an answer goes back where it was asked)
-  const member = chat.channels().filter((c) => c.member && chat.appOf(c.id) === chat.appOf(channel));
+  const member = chat.channels().filter((c) => c.member && chat.keyOf(c.id) === chat.keyOf(channel));
   const owner = chat.owner(channel); // the owner as this conversation's app knows them
   const asker = chat.name(guest || owner);
   const direct = Boolean(guest) && chat.groupDirect(channel);
@@ -362,8 +362,8 @@ export async function start(
     conversation: channel,
     direct,
     ownTask,
-    native: chat.featureOn(chat.appOf(channel), 'native'),
-    autoSettle: chat.featureOn(chat.appOf(channel), 'auto_settle'),
+    native: chat.featureOn(chat.keyOf(channel), 'native'),
+    autoSettle: chat.featureOn(chat.keyOf(channel), 'auto_settle'),
   });
   prompt += instructionsFor(channel, notices.about(channel, 'task', guest, whereTo.project, ask));
   const tier = await tierOf(sized);
@@ -866,7 +866,7 @@ async function postByRule(task: Task, md: string): Promise<void> {
   const rule = policy.first(notices.event(task), notices.rules(), 'post');
   if (!rule) return;
   const channel = rule.action.channel ?? '';
-  if (!chat.APP_IDS.includes(chat.appOf(channel))) {
+  if (!chat.KEYS.includes(chat.keyOf(channel))) {
     log.info('post rule left out: no app for', channel); // its app was taken off since
     return;
   }

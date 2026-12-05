@@ -1,5 +1,5 @@
 import { useNav } from '../api/queries';
-import { buildMenu } from '../app/menu';
+import { buildMenu, CHANNELS } from '../app/menu';
 import { Screen } from '../app/Screen';
 import { chooseNext } from '../lib/nextHub';
 import { LinkList } from '../ui/chrome';
@@ -19,6 +19,12 @@ export function Companions() {
         return (
           <>
             <PageHead title="Companions" sub="The bots that work for you in your chat apps." />
+            {nav.channels && (
+              <LinkList
+                label="Channels"
+                rows={[{ to: CHANNELS, title: 'Channels', icon: <Icon name="chat" size={18} />, tile: true }]}
+              />
+            )}
             {agents.length === 0 && (
               <EmptyCard title="No companions yet" text="An agent's companion shows here once it is added." />
             )}

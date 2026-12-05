@@ -24,9 +24,8 @@ const buildId: Plugin = {
   transformIndexHtml: {
     order: 'post',
     handler: (_html, ctx) => {
-      const names = Object.keys(ctx.bundle ?? {})
-        .filter((n) => !n.endsWith('.html'))
-        .sort();
+      const names = Object.keys(ctx.bundle ?? {}).filter((n) => !n.endsWith('.html'));
+      names.sort();
       const id = names.length ? createHash('sha256').update(names.join('\n')).digest('hex').slice(0, 12) : 'dev';
       return [{ tag: 'meta', attrs: { name: 'hub-build', content: id }, injectTo: 'head' }];
     },
@@ -76,6 +75,10 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}'],
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    // files share their worker's modules (no reload per file) and run in random order: src/test/setup.ts resets what
+    // a file changes, and a leak it misses shows as a failure in some order (AGENTS.md has the rules)
+    isolate: false,
+    sequence: { shuffle: true },
     // agent-bridge steps take ~1s idle and pass the 5s default when agents load the machine
     testTimeout: 20_000,
   },

@@ -428,7 +428,7 @@ function PersonaList({
           }}
         />
       </div>
-      {groups.length > 0 && <AgentTools key={own.own.join()} groups={groups} tools={own.own} act={act} />}
+      {groups.length > 0 && <AgentTools key={own.own.join(',')} groups={groups} tools={own.own} act={act} />}
     </div>
   );
 }
@@ -436,7 +436,7 @@ function PersonaList({
 /** The tools of the agent's own chats (not a companion's): its default set. */
 function AgentTools({ groups, tools, act }: { groups: McpGroup[]; tools: string[]; act: CompanionAct }) {
   const [draft, setDraft] = useState(tools);
-  const changed = draft.join() !== tools.join();
+  const changed = draft.join(',') !== tools.join(',');
   return (
     <section {...stylex.props(styles.stack, styles.own)} aria-label="Your agent's own chats">
       <div {...stylex.props(styles.body)}>

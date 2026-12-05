@@ -2,20 +2,21 @@
 // the watcher's files and the agents' Docket): each served from its contract with Fastify, reached through one fetch
 // the hub is given. URLs: http://agents/<id>/..., http://host/..., http://docket/..., http://bark/... (anything else
 // is unreachable).
-import { serve, useContracts } from '@agentlab/contracts/fastify';
+import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
 import { accounts, type Flow, type Nudge, type Page, type Summary } from '@agentlab/contracts/accounts';
 import { docket } from '@agentlab/contracts/docket';
 import {
   host,
   type CleanupLog,
   type Container,
+  type DepsRun,
   type Event,
   type HeldUpdate,
   type Manage,
   type Usage,
 } from '@agentlab/contracts/host';
+import { channels, type ChannelStatus } from '@agentlab/contracts/channels';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/contracts/jobs';
-import { refuse } from '@agentlab/contracts/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 
@@ -143,6 +144,7 @@ export class Upstream {
   hostJobs: JobView[] = [];
   hostSchedules: ScheduleView[] = [];
   hostHeld: HeldUpdate[] = [];
+  hostRun: DepsRun | null = null; // the dependency job's last run
   jobActs: { stack: string; call: string; input: unknown }[] = []; // every Jobs-page control a stack was asked for
   cleanupLog: CleanupLog = {
     preview: null,
@@ -226,6 +228,9 @@ export class Upstream {
   manageAsked: { by: string; job: Manage }[] = [];
   restarted: string[] = [];
   hostAsked: { path: string; body: unknown }[] = [];
+  // each person's channels service (http://channels-<person>:8794): its channels, and each call with the key it came with
+  channelStatuses: Record<string, ChannelStatus[]> = {};
+  channelsAsked: { person: string; path: string; body: unknown; key: string }[] = [];
   // Docket
   docketNeeds: Record<string, { waiting: number; unread: number; unreadAt: number | null; failed: number }> = {};
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
@@ -275,7 +280,7 @@ export class Upstream {
         problem: '',
         resting: '',
         windows: [
-          { label: '5 hours', used: 42.0, resetsAt: soon },
+          { label: '5 hours', used: 42, resetsAt: soon },
           { label: 'Week', used: 61.5, resetsAt: soon + 3 * 86400 },
         ],
       },
@@ -286,7 +291,7 @@ export class Upstream {
         current: false,
         problem: '',
         resting: 'near its 5-hour limit',
-        windows: [{ label: '5 hours', used: 98.0, resetsAt: soon }],
+        windows: [{ label: '5 hours', used: 98, resetsAt: soon }],
       },
       {
         name: 'me@example.com',
@@ -328,8 +333,9 @@ export class Upstream {
     };
   }
 
-  private agentApps = new Map<string, FastifyInstance>();
-  private companionApps = new Map<string, FastifyInstance>();
+  private readonly agentApps = new Map<string, FastifyInstance>();
+  private readonly companionApps = new Map<string, FastifyInstance>();
+  private readonly channelsApps = new Map<string, FastifyInstance>();
   private hostApp: FastifyInstance | undefined;
   private docketApp: FastifyInstance | undefined;
   private barkApp: FastifyInstance | undefined;
@@ -520,6 +526,43 @@ export class Upstream {
     }
   }
 
+  private channelsService(person: string): FastifyInstance {
+    const made = this.channelsApps.get(person);
+    if (made) return made;
+    const app = Fastify();
+    useContracts(app);
+    const asked = (path: string, body: unknown, auth: unknown): void => {
+      this.channelsAsked.push({
+        person,
+        path,
+        body,
+        key: (typeof auth === 'string' ? auth : '').replace(/^Bearer /, ''),
+      });
+    };
+    const statusOf = (channel: string): ChannelStatus => {
+      const found = (this.channelStatuses[person] ?? []).find((s) => s.id === channel);
+      if (!found) throw refuse(404, `no channel ${channel}`);
+      return found;
+    };
+    serve(app, channels.list, (input, req) => {
+      asked(channels.list.path, input, req.headers.authorization);
+      return Promise.resolve(this.channelStatuses[person] ?? []);
+    });
+    serve(app, channels.control, (input, req) => {
+      asked(channels.control.path, input, req.headers.authorization);
+      const s = statusOf(input.channel);
+      s.state = input.event === 'PAUSE' ? 'paused' : 'connecting';
+      return Promise.resolve(s);
+    });
+    serve(app, channels.link, (input, req) => {
+      asked(channels.link.path, input, req.headers.authorization);
+      statusOf(input.channel);
+      return Promise.resolve({ ok: true as const });
+    });
+    this.channelsApps.set(person, app);
+    return app;
+  }
+
   private host(): FastifyInstance {
     if (this.hostApp) return this.hostApp;
     const app = Fastify();
@@ -535,7 +578,7 @@ export class Upstream {
     );
     serve(app, host.usage, () => Promise.resolve(this.usage));
     serve(app, host.events, (input) => Promise.resolve({ events: this.events.slice(0, input.limit ?? 1000) }));
-    serve(app, host.held, () => Promise.resolve({ held: this.hostHeld }));
+    serve(app, host.held, () => Promise.resolve({ held: this.hostHeld, run: this.hostRun }));
     serve(app, host.restart, (input) => {
       this.restarted.push(input.container);
       return Promise.resolve({ ok: true, message: 'Restarting.' });
@@ -651,6 +694,10 @@ export class Upstream {
     } else if (url.host === 'host') {
       if (this.down.has('host-api')) throw new TypeError('fetch failed: no such socket');
       app = this.host();
+    } else if (url.hostname.startsWith('channels-')) {
+      const person = url.hostname.slice('channels-'.length);
+      if (this.down.has(`channels:${person}`)) throw new TypeError('fetch failed: connection refused');
+      app = this.channelsService(person);
     } else if (url.host === 'bark') {
       app = this.barkServer();
     } else if (url.host === 'docket') {

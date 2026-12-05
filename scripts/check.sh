@@ -1,11 +1,12 @@
 #!/bin/bash
 # Check every part of the repo in pinned containers, so only Docker is needed and every machine (and CI) checks with
-# the same tools. Usage: scripts/check.sh [part ...]   parts: types tests shell hub browser
+# the same tools. Usage: scripts/check.sh [part ...]   parts: types tests shell hub channels browser
 #   types    the TypeScript workspace (apps/, packages/, scripts/): types, lint, format, boundaries
 #   tests    its tests (TESTS=<folders or files>: only those), each folder in a `bun test` of its own, the queue tests
 #            on a real Valkey of their own
 #   shell    shellcheck over every shell script
 #   hub      the hub's web app: types, lint, format, unit tests, production build (hub/test.sh check)
+#   channels the channels image with its real transports against fakes of their far ends (apps/channels/test/live)
 #   browser  the hub's image over the example data, clicked through in Playwright (hub/test.sh browser; SPEC=<file>:
 #            only that spec)
 # FIX=1 formats the workspace and lets the web app's linter fix first. CHECK_MEMORY=6g caps the checks' containers.
@@ -69,6 +70,15 @@ part_shell() {
     'shellcheck -x -P SCRIPTDIR "$@" && echo "shellcheck ok ($# scripts)"' _ "${files[@]}"
 }
 part_hub() { "$REPO/hub/test.sh" check; }
+part_channels() {  # the channels image on a container network against its far ends; the test runs on this host's Bun
+  local tag="agentlab/channels:check-$$-$RANDOM" rc  # (it mounts host folders into the containers it starts)
+  command -v bun >/dev/null || { echo "channels: needs Bun on this host"; return 1; }
+  docker build -q --label agentlab.check=1 -t "$tag" -f "$REPO/apps/channels/Dockerfile" "$REPO" >/dev/null || return 1
+  (cd "$REPO" && AGENTLAB_CHANNELS_IMAGE="$tag" bun test --timeout 180000 apps/channels/test/live)
+  rc=$?
+  docker rmi "$tag" >/dev/null 2>&1
+  return $rc
+}
 part_browser() {
   if [ -n "${CI:-}" ]; then
     "$REPO/hub/test.sh" browser

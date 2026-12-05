@@ -7,7 +7,7 @@ import * as prompts from '../src/prompts.ts';
 import * as routing from '../src/routing.ts';
 import type { Draft, Json } from '../src/shapes.ts';
 import { state } from '../src/state.ts';
-import { str } from '../src/text.ts';
+import { str } from '@agentlab/chat-adapters/text';
 import './helpers-decisions.ts'; // the Slack transport for the Slack-only features
 import * as t3 from '../src/t3.ts';
 

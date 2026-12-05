@@ -10,7 +10,7 @@ import * as prompts from './prompts.ts';
 import type { Task } from './shapes.ts';
 import { keyOf, save } from './state.ts';
 import * as t3 from './t3.ts';
-import { say } from './when.ts';
+import { say } from '@agentlab/chat-adapters/when';
 
 export const SUMMARY_AT = 25;
 export const SUMMARY_EVERY = 15;
@@ -41,13 +41,13 @@ export function transcript(lines: readonly LineRow[]): string[] {
   if (first === undefined) return [];
   const kept: string[] = [];
   let room = MAX_CHARS - first.length;
-  for (const line of all.slice(1).reverse()) {
+  for (const line of all.slice(1).toReversed()) {
     if (line.length > room) break;
     kept.push(line);
     room -= line.length;
   }
   const skipped = all.length - 1 - kept.length;
-  return [first, ...(skipped ? [`(${skipped} earlier messages left out)`] : []), ...kept.reverse()];
+  return [first, ...(skipped ? [`(${skipped} earlier messages left out)`] : []), ...kept.toReversed()];
 }
 
 // Write the case's title (once it has none) and its summary (when due) in the background, one per case at a time.

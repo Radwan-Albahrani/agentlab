@@ -20,6 +20,7 @@ import { Secrets, type MapEntry } from './store/secrets.ts';
 import { Stacks } from './store/stacks.ts';
 import { Agents } from './upstream/agents.ts';
 import { CompanionApi } from './upstream/asks.ts';
+import { ChannelsApi } from './upstream/channels.ts';
 import { Docket } from './upstream/docket.ts';
 import { Host } from './upstream/host.ts';
 
@@ -40,6 +41,7 @@ export interface Hub {
   readonly t3: T3Files;
   readonly background: Background;
   readonly companionApi: CompanionApi;
+  readonly channels: ChannelsApi;
   readonly displayFile: string;
   build: string; // the web app's build, sent on every reply
   watcher: Watcher | null; // the phone-ping loop, when Bark is set up
@@ -100,6 +102,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
       (name) => companionKey(env.secrets, name),
       parts.fetch,
     ),
+    channels: new ChannelsApi(env.secrets, parts.fetch),
     displayFile: displayFile(env.data),
     build: buildId(env.static),
     watcher: null,

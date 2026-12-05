@@ -35,8 +35,8 @@ import * as requests from '../../src/requests.ts';
 import type { Action, Json, Task } from '../../src/shapes.ts';
 import { key, keyOf, state } from '../../src/state.ts';
 import * as tasks from '../../src/tasks.ts';
-import { GROUP as WA_GROUP, OWNER as WA_OWNER } from '../fakes/gowa.ts';
-import { group, message, user } from '../fakes/telegram.ts';
+import { GROUP as WA_GROUP, OWNER as WA_OWNER } from '@agentlab/chat-adapters/whatsapp/fake';
+import { group, message, user } from '@agentlab/chat-adapters/telegram/fake';
 
 const history = bot.conversations.history;
 
@@ -73,8 +73,8 @@ function handlerOf(action: string): (a: Action) => Promise<void> | void {
 }
 
 test('it runs every app with the first as home', () => {
-  expect(chat.APP_IDS).toEqual(['slack', 'telegram', 'whatsapp']);
-  expect(chat.MAIN_APP).toBe('slack');
+  expect(chat.KEYS).toEqual(['slack', 'telegram', 'whatsapp']);
+  expect(chat.MAIN_KEY).toBe('slack');
   expect(chat.APP()).toBe('Slack');
   expect(chat.home()).toBe('slack'); // no home set on the hub
   expect([chat.appOf('C123'), chat.appOf('U_OWNER')]).toEqual(['slack', 'slack']);

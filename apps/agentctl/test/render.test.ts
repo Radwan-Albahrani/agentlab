@@ -474,7 +474,7 @@ describe('Rendering: queues and Docket', () => {
   const cfg = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n`);
 
   test('every stack has its own queue: persistent, on no network, reached by its socket', () => {
-    const names = render.queues(cfg).map(([n]) => n);
+    const names = render.queues(cfg).map((q) => q.name);
     for (const n of ['hub', 'docket', 'companion-leafy']) expect(names).toContain(n);
     for (const doc of [render.core(cfg).services['queue'], at(companionDoc(cfg, 0), 'services', 'queue')]) {
       expect(at(doc, 'network_mode')).toBe('none');

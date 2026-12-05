@@ -1,4 +1,4 @@
-import { bot, click, fresh, ROUTE, slack } from './harness.ts';
+import { bot, click, fresh, got, ROUTE, slack } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,7 +17,7 @@ import * as prompts from '../src/prompts.ts';
 import type { Item, Json, Task } from '../src/shapes.ts';
 import { newTask } from '../src/state.ts';
 import * as tasks from '../src/tasks.ts';
-import { str } from '../src/text.ts';
+import { str } from '@agentlab/chat-adapters/text';
 import { agentSends, receipts } from './helpers-tasks.ts';
 
 beforeEach(async () => {
@@ -88,7 +88,7 @@ test('files for someone by DM go with the message once the owner sends it', asyn
   expect(bot.uploads).toEqual([]); // nothing leaves before the owner says so
   await click('post_send');
   expect(bot.uploads).toHaveLength(1);
-  const up = bot.uploads[0] ?? {};
+  const up = got(bot.uploads[0], 'upload');
   expect(up['channel_id']).toBe('D_U_ALI');
   expect((up['file_uploads'] as Json[]).map((f) => f['filename'])).toEqual(['TDF-trees.xlsx', 'claims.zip']);
   expect(last(t)?.note).toBe(
@@ -155,9 +155,9 @@ test('the agent is told how to send files to anyone', () => {
 test('a message to its own channel is a new message there at once', async () => {
   const t = taskIn();
   await agentSends(t, [{ type: 'message', to: '#ask-tech', text: 'Release today!' }]);
-  const sent = bot.messages.filter((m) => str(m['text']).startsWith('Release'));
-  expect(sent[0]?.['channel']).toBe('C_TECH');
-  expect(sent[0]?.['thread_ts'] ?? null).toBeNull();
+  const sent = bot.messages.find((m) => str(m['text']).startsWith('Release'));
+  expect(sent?.['channel']).toBe('C_TECH');
+  expect(sent?.['thread_ts'] ?? null).toBeNull();
   expect(JSON.stringify(bot.actions())).not.toContain('post_send');
 });
 
@@ -376,9 +376,9 @@ test('a new message gets only recent context and is not called a thread', async 
   });
   const msgs = (await slack?.threadMessages('C1', '1000.0', '1000.0')) ?? [];
   expect(msgs).toHaveLength(1);
-  const [m] = msgs;
+  const m = got(msgs[0], 'message');
   expect([m.ts, m.text, m.native]).toEqual(['1000.0', 'hello', { ts: '1000.0', text: 'hello' }]);
-  expect(Number(seen['oldest'])).toBe(1000.0 - 15 * 60);
+  expect(Number(seen['oldest'])).toBe(1000 - 15 * 60);
   const p = taskPrompt('', 'Salah', { ask: 'hello', lines: ['hello'], fresh: true });
   expect(p).toContain('new message');
   expect(p).not.toContain('whole thread');
@@ -391,7 +391,7 @@ test('a sent message can be edited after a preview', async () => {
   await click('post_send');
   const items = ledger.items(t);
   expect(items).toHaveLength(1);
-  const sent = items[0];
+  const sent = got(items[0], 'item');
   expect(sent.state).toBe('sent');
   expect(sent.where).toBe('in #ask-tech');
   const posted = (sent.msgs as unknown[])[0];

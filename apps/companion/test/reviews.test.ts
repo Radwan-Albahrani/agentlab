@@ -1,4 +1,4 @@
-import { OWNER, ROUTE, bot, ended, fresh, receive, setSettings, slack } from './harness.ts';
+import { OWNER, ROUTE, bot, ended, fresh, got, receive, setSettings, slack, taskAt } from './harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,7 +22,7 @@ import type { Json, ReviewEntry, Task } from '../src/shapes.ts';
 import { keyOf, newTask, reload, reviewOf, save, state } from '../src/state.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
-import { say } from '../src/when.ts';
+import { say } from '@agentlab/chat-adapters/when';
 import { FakeGitHub, PATCH, REPO } from './fakes/github.ts';
 import { agentSends } from './helpers-decisions.ts';
 import { holdReviews, type ReviewQueue } from './helpers-reviews.ts';
@@ -110,7 +110,7 @@ function pullsListed(...numbers: number[]): void {
   }));
 }
 
-function messages(): Json[] {
+function messages(): typeof bot.messages {
   return bot.messages;
 }
 
@@ -208,7 +208,7 @@ describe('the PR list', () => {
 
   test('hub asks are not counted as reviews', async () => {
     newTask('D_OWNER', '9.0', 'T9', 'x', 'x', '9.0', null, ROUTE, { preview: true });
-    machine.beginTurn(state.tasks['D_OWNER:9.0'], 'owner', 'thread');
+    machine.beginTurn(taskAt('D_OWNER', '9.0'), 'owner', 'thread');
     await reviews.refresh();
     expect(reviews.rows(noCard).every((r) => r.review === null)).toBe(true);
     for (const n of [5922, 5923]) await reviews.request(REPO, n);
@@ -347,7 +347,7 @@ describe('starting a review', () => {
     await poll();
     const reviewing = Object.values(state.tasks).filter((t) => t.review);
     expect(reviewing).toHaveLength(1);
-    expect(machine.running(reviewing[0])).toBe(true);
+    expect(machine.running(got(reviewing[0], 'review task'))).toBe(true);
     expect(e.task).toBeTruthy();
     expect(told).toHaveLength(1);
     await poll();
@@ -1287,7 +1287,7 @@ describe('batches', () => {
       T1: snap(false, [asking('r1', 'Which base branch?')]),
       T2: snap(true),
     };
-    spyOn(t3, 'snapshot').mockImplementation((tid) => snaps[tid]);
+    spyOn(t3, 'snapshot').mockImplementation((tid) => got(snaps[tid], `snapshot of ${tid}`));
     for (const t of [a, b]) await tasks.tick(t);
     await poll();
     const after = messages().slice(1);
@@ -1328,7 +1328,7 @@ function colleagueDm(ts: string, text: string, who = 'U_SALAH'): Json {
 }
 
 // The grey status line of a colleague's "On it" message, as last posted or edited.
-function statusLine(msg: Json): string {
+function statusLine(msg: (typeof bot.messages)[number]): string {
   const ts = `${bot.messages.indexOf(msg) + 1}.0`;
   const edits = bot.updates.filter((u) => u['ts'] === ts && u['channel'] === msg['channel']);
   return noteText(blocksOf(edits.at(-1) ?? msg).at(-1));

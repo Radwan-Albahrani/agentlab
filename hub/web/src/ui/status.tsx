@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { Meter as MeterRoot, MeterIndicator, MeterTrack } from '@ui-sdk/react/meter';
-import { Avatar as KitAvatar, Pill as KitPill, Tag as KitTag } from 'liquid-glass-ui-sdk';
+import { Avatar as KitAvatar, Pill as KitPill } from 'liquid-glass-ui-sdk';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { AgentOnline, Tone as HubTone } from '../api/types';
@@ -272,7 +272,7 @@ export function Faces({
   );
 }
 
-export const Tag = KitTag;
+export { Tag } from 'liquid-glass-ui-sdk';
 
 export function Chip({
   to,

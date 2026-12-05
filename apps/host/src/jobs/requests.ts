@@ -1,11 +1,11 @@
-// An agent's companion request as a job: agentctl for what changes the cluster (create, remove, connect, disconnect),
+// An agent's companion or channel request as a job: agentctl for what changes the cluster (create, remove, connect, disconnect),
 // Docker for restart, stop and start. agentctl's answer, yes or no, is the agent's answer; a run that never got one is
 // tried again, and the agent hears of the last failure too.
 import { join } from 'node:path';
-import type { Request } from '@agentlab/requests';
+import { isChannelRequest, type ChannelRequest, type Request } from '@agentlab/requests';
 import type { Job } from 'bullmq';
 import type { Host } from '../context.ts';
-import { answerAgent, companionsOf, type Answer } from '../watch/agent-requests.ts';
+import { answerAgent, channelRefusal, companionsOf, shownOf, type Answer } from '../watch/agent-requests.ts';
 import { agentctlRun, jsonReply } from './units.ts';
 
 // The companion's containers: Docker first (the snapshot may miss a new companion), then the inventory (Coolify's
@@ -36,7 +36,51 @@ async function agentctl(host: Host, job: Job, argv: string[]): Promise<Answer> {
   return [reply.ok, reply.message];
 }
 
+// A channel request: agentctl changes the owner's channels (checked at intake, and again here: the cluster may have
+// changed since), or asks their channels service to pause, resume or reconnect one.
+async function performChannel(host: Host, job: Job, agent: string, request: ChannelRequest): Promise<Answer> {
+  const why = channelRefusal(host.cluster(), agent, request);
+  if (why) return [false, why];
+  const id = request.channel;
+  switch (request.action) {
+    case 'channel-create':
+      return agentctl(host, job, [
+        'channel',
+        'add',
+        id,
+        '--app',
+        request.app,
+        '--owner',
+        agent,
+        '--label',
+        request.label,
+      ]);
+    case 'channel-remove':
+      return agentctl(host, job, ['channel', 'remove', id]);
+    case 'channel-attach':
+      return agentctl(host, job, [
+        'channel',
+        'attach',
+        id,
+        request.companion,
+        ...(request.name ? ['--name', request.name] : []),
+        ...(request.default ? ['--default'] : []),
+        ...request.triggers.flatMap((t) => ['--trigger', t]),
+        ...request.access.flatMap((a) => ['--access', a]),
+      ]);
+    case 'channel-detach':
+      return agentctl(host, job, ['channel', 'detach', id, request.companion]);
+    case 'channel-pause':
+    case 'channel-resume':
+    case 'channel-restart':
+      return agentctl(host, job, ['channel', request.action.slice('channel-'.length), id]);
+    case 'channel-secret':
+      throw new Error('a channel secret is answered at intake, never as a job');
+  }
+}
+
 export async function perform(host: Host, job: Job, agent: string, request: Request): Promise<Answer> {
+  if (isChannelRequest(request)) return performChannel(host, job, agent, request);
   const name = request.companion;
   if (request.action !== 'create' && !companionsOf(host.cluster(), agent).has(name)) {
     return [false, `${name} is not one of your companions`];
@@ -80,7 +124,7 @@ export async function requestJobRun(
   legacy?: string,
 ): Promise<Answer> {
   const home = join(host.cluster().agents.find((a) => a.id === agent)?.path ?? '', 'home');
-  const shown = { id: request.id, action: request.action, companion: request.companion };
+  const shown = shownOf(request);
   let answer: Answer;
   try {
     answer = await perform(host, job, agent, request);

@@ -79,7 +79,7 @@ export function normalise(field: Field, value: unknown, app = 'Slack'): [unknown
 // settings.json's text: one-space indent, non-ASCII escaped, as Python's json.dumps(indent=1) writes it.
 export function dumps(settings: Record<string, unknown>): string {
   const text = JSON.stringify(settings, null, 1).replace(
-    /[\u007f-￿]/g,
+    /[\u007F-￿]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
   );
   return `${text}\n`;

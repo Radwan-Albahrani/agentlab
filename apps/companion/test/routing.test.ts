@@ -6,7 +6,7 @@ import * as routing from '../src/routing.ts';
 import type { Json, Task, ThreadMessage } from '../src/shapes.ts';
 import { state } from '../src/state.ts';
 import * as tasks from '../src/tasks.ts';
-import { withoutMention } from '../src/text.ts';
+import { withoutMention } from '@agentlab/chat-adapters/text';
 import { knowPeople } from './helpers-routing.ts';
 
 type Call = (string | null | [string, ThreadMessage[]])[];

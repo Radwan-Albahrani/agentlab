@@ -1,7 +1,6 @@
 import {
   ConfirmDialog as KitConfirm,
   Dialog as Root,
-  DialogActions as KitActions,
   DialogContent,
   DialogDescription,
   DialogTitle,
@@ -50,7 +49,7 @@ export function Dialog({
 /** "Restart Scout? Running tasks …" as the title "Restart Scout?" and the rest as its text. */
 function question(text: string, action: string): [string, string] {
   const end = text.indexOf('? ');
-  if (end >= 0) return [text.slice(0, end + 1), text.slice(end + 2)];
+  if (end !== -1) return [text.slice(0, end + 1), text.slice(end + 2)];
   return text.endsWith('?') ? [text, ''] : [`${action}?`, text];
 }
 
@@ -121,4 +120,4 @@ export function Sheet({
   );
 }
 
-export const DialogActions = KitActions;
+export { DialogActions } from 'liquid-glass-ui-sdk';

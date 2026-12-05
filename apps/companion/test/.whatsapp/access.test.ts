@@ -19,8 +19,8 @@ import {
 } from './harness.ts';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3db';
-import * as fmt from '../../src/chat/whatsapp-format.ts';
-import { CALL_WINDOW, COMMAND_REPLY } from '../../src/chat/whatsapp.ts';
+import * as fmt from '@agentlab/chat-adapters/whatsapp/format';
+import { CALL_WINDOW, COMMAND_REPLY } from '@agentlab/chat-adapters/whatsapp/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as machine from '../../src/machine.ts';
@@ -29,7 +29,7 @@ import type { Json } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { FRIEND, GROUP, OWNER, payload } from '../fakes/gowa.ts';
+import { FRIEND, GROUP, OWNER, payload } from '@agentlab/chat-adapters/whatsapp/fake';
 
 const STRANGER = '491700000003@s.whatsapp.net';
 
@@ -72,7 +72,7 @@ test("their trigger in their chat is their request, the owner sees it, and it's 
   await finish(task, 'On the 15th.');
   expect(inTheirChat(FRIEND)).toEqual([['edit', 'Done.']]); // the turn ends with the owner: nothing of it shows
   await agentSends(task, [{ type: 'message', to: 'colleague', text: 'It is due on the 15th.' }]);
-  const [answer] = messages(FRIEND).filter((m) => String(m['message']).includes('the 15th'));
+  const answer = messages(FRIEND).find((m) => String(m['message']).includes('the 15th'));
   expect(String(answer?.['message']).startsWith(fmt.signature('Leafy'))).toBe(true);
   expect(answer?.['reply_message_id']).toBe(p['id']);
   expect(new Set(gowa.sends().map(([, b]) => b['phone']))).toEqual(new Set([OWNER, FRIEND]));
@@ -242,12 +242,13 @@ test('their status says only how long while it works, and the case ticks and mir
   agent();
   await theirs('/leafy sort my invoices');
   const [, task] = onlyTask();
-  const [status] = (wa.logs.get(FRIEND) ?? []).filter((e) => e.call === 'working');
+  const status = (wa.logs.get(FRIEND) ?? []).find((e) => e.call === 'working');
   if (!status) throw new Error('no status message');
   const step = 'Reading invoices.pdf; waiting for Sam to approve';
   for (const minutes of [2, 5, 9, 20]) {
     // WhatsApp lets it edit for about 15 minutes: then it stops
-    status.at = status.shown = now() - minutes * 60;
+    status.shown = now() - minutes * 60;
+    status.at = status.shown;
     Object.assign(task, { last_status: '', last_status_at: 0 });
     if (task.line) task.line = { ...task.line, since: status.at };
     const running = snapshot('running', null, { running: true, last_done: '', messages: [['m1', stamp(), step]] });

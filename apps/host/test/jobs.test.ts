@@ -340,13 +340,18 @@ describe('chores', () => {
     ).toBe('RangeError: Maximum call stack size exceeded');
   });
 
-  test('a dependency run that ended because CI failed without any upgrade completes, saying so', async () => {
+  test('a dependency job names itself to the run; one started while a run is in flight joins it and ends', async () => {
     const fake = fakeHost();
-    const note = 'CI failed on agentlab itself, without any upgrade (hub browser): no upgrade is at fault';
-    const result = { report: { upgraded: [], held: [], deferred: [] }, note };
-    fake.answer = () => ({ code: 0, out: `step: ${note}\nresult: ${JSON.stringify(result)}` });
-    const deps = handlers(fake.host, {}).find((h) => h.def.name === 'deps-upgrade');
+    const result = { report: { upgraded: [], held: [], deferred: [], flakes: [] } };
+    fake.answer = () => ({ code: 0, out: `result: ${JSON.stringify(result)}` });
+    const deps = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 'deps-upgrade');
     expect(await deps?.run({}, fakeJob('d-1'), live)).toEqual(result);
+    expect(fake.calls[0]?.cmd.slice(-4)).toEqual(['main.ts', 'deps-upgrade', '--job', 'd-1']);
+    fake.answer = () => ({ code: 0, out: `result: ${JSON.stringify({ joined: 'repeat:deps-upgrade:1' })}` });
+    expect(await deps?.run({}, fakeJob('d-2'), live)).toEqual({
+      ok: true,
+      message: 'Joined the dependency run in flight (repeat:deps-upgrade:1)',
+    });
   });
 });
 

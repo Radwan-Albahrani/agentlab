@@ -27,6 +27,8 @@ const Onboarding = page(() => import('./screens/accounts/Onboarding'), 'Onboardi
 const Docket = page(() => import('./screens/docket'), 'Docket');
 const Companion = page(() => import('./screens/companion'), 'Companion');
 const Companions = page(() => import('./screens/Sections'), 'Companions');
+const Channels = page(() => import('./screens/channels'), 'Channels');
+const ChannelPage = page(() => import('./screens/channels'), 'ChannelPage');
 const System = page(() => import('./screens/Sections'), 'System');
 const Manage = page(() => import('./screens/manage'), 'Manage');
 const Services = page(() => import('./screens/Services'), 'Services');
@@ -56,6 +58,8 @@ export function App() {
         </Route>
         <Route path="/docket/*" element={<Docket />} />
         <Route path="/companions" element={<Companions />} />
+        <Route path="/channels" element={<Channels />} />
+        <Route path="/channels/:id" element={<ChannelPage />} />
         <Route path="/system" element={<System />} />
         <Route path="/manage" element={<Manage />} />
         <Route path="/services" element={<Services />} />

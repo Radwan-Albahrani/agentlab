@@ -28,6 +28,7 @@ import {
   services,
   storage,
 } from './screens/system.ts';
+import { channelAct, channelAdd, channelsPage } from './screens/channels.ts';
 import type { View } from './screens/common.ts';
 import { jobAct, jobBulk, jobDetail, jobsPage, queueAct, scheduleAct } from './screens/jobs.ts';
 
@@ -141,6 +142,8 @@ export const GET: readonly Route[] = [
   route('GET', '/api/companions/([\\w-]+)/jobs', COMPANION_OWN(), async (v, m) => ({
     jobs: await v.hub.companionApi.jobs(m[0] ?? ''),
   })),
+  // the viewer's chat-app channels (others' app and state for an admin); channels.ts scopes each
+  route('GET', '/api/channels', 'page.channels', (v) => channelsPage(v)),
   // every background job the viewer may see (theirs to control, others' status for an admin); jobs.ts scopes each
   route('GET', '/api/jobs', 'page.jobs', (v) => jobsPage(v)),
   route('GET', '/api/jobs/one', 'page.jobs', (v, _m, q) =>
@@ -313,6 +316,14 @@ export const POST: readonly Route[] = [
     await v.hub.companionApi.job(m[0] ?? '', act, str(b['queue']), str(b['id']));
     return act === 'retry' ? 'Trying it again.' : 'Dismissed.';
   }),
+  // a channel is its owner's alone: channels.ts refuses anyone else, admins included
+  route('POST', '/api/channels', 'page.channels', (v, _m, b) => channelAdd(v, b)),
+  route(
+    'POST',
+    '/api/channels/([a-z][a-z0-9-]{1,40})/(secret|pause|resume|restart|whatsapp-link|remove|attach|detach)',
+    'page.channels',
+    (v, m, b) => channelAct(v, m[0] ?? '', m[1] ?? '', b),
+  ),
   route('POST', '/api/manage/(add|resize|remove)', 'page.manage', (v, m, b) =>
     actions.manage(v.hub, v.ctx, m[0] ?? '', b),
   ),

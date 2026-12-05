@@ -56,5 +56,29 @@ export function command(
         ['companion', 'disconnect', agentOf(m.companion), m.companion, m.app],
         `${capital(m.app)} taken off ${m.companion}`,
       ];
+    case 'channel.add':
+      return [
+        ['channel', 'add', m.id, '--app', m.app, '--owner', m.owner, '--label', m.label],
+        `Add the ${capital(m.app)} channel ${m.label}`,
+      ];
+    case 'channel.remove':
+      return [['channel', 'remove', m.id], `Remove the channel ${m.id}`];
+    case 'channel.attach':
+      return [
+        [
+          'channel',
+          'attach',
+          m.id,
+          m.companion,
+          '--name',
+          m.name,
+          ...(m.default ? ['--default'] : []),
+          ...m.triggers.flatMap((t) => ['--trigger', t]),
+          ...m.access.flatMap((a) => ['--access', a]),
+        ],
+        `${m.companion} listens on ${m.id}`,
+      ];
+    case 'channel.detach':
+      return [['channel', 'detach', m.id, m.companion], `${m.companion} stops listening on ${m.id}`];
   }
 }

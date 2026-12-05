@@ -184,7 +184,7 @@ use `agentctl secret set companion/<name>/bot-token.txt` (and `app-token.txt`, `
 Secrets screen. The keys the companion shares with its agent and the hub are made by `agentctl apply`, along with the
 companion's code checkout. Then invite it to the channels it should post in (`/invite @Companion`).
 
-The manifest is [`slack-manifest.yml`](slack-manifest.yml) if you'd rather create the app by hand (rename "Companion"
+The manifest is [`slack/manifest.yml`](../../packages/chat-adapters/src/slack/manifest.yml) in `@agentlab/chat-adapters` if you'd rather create the app by hand (rename "Companion"
 first).
 
 ### WhatsApp (the owner's own account)

@@ -7,6 +7,7 @@
     "test/.telegram/*.ts",
     "test/.whatsapp/*.ts",
     "test/.discord/*.ts",
-    "test/.apps/*.ts"
+    "test/.apps/*.ts",
+    "test/.remote/*.ts"
   ]
 }

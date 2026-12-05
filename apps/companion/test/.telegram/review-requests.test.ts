@@ -7,6 +7,7 @@ import {
   everything,
   feed,
   fresh,
+  got,
   joinGroup,
   say,
   sent,
@@ -23,7 +24,7 @@ import type { Json, Task } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import { FakeGitHub, REPO } from '../fakes/github.ts';
-import { apiError, message, priv, user } from '../fakes/telegram.ts';
+import { apiError, message, priv, user } from '@agentlab/chat-adapters/telegram/fake';
 import { holdReviews, type ReviewQueue } from '../helpers-reviews.ts';
 
 const BOT = '@companion_bot';
@@ -59,7 +60,7 @@ afterEach(() => {
 function onlyTask(): Task {
   const all = Object.values(state.tasks);
   expect(all).toHaveLength(1);
-  return all[0];
+  return got(all[0], 'task');
 }
 
 function heldPrs(): number[] {

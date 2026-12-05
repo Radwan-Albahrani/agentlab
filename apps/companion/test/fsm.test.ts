@@ -1,7 +1,8 @@
 // Every lifecycle is an explicit machine: named states, listed moves, anything else refused (src/fsm.ts).
 import { fresh, ROUTE } from './harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
-import { ASK, CALL_STATUS, CHANNEL, DRAFT, IllegalStateError, Machine, POLL, STATUS_DUE } from '../src/fsm.ts';
+import { CALL_STATUS, STATUS_DUE } from '@agentlab/chat-adapters/whatsapp/machines';
+import { ASK, CHANNEL, DRAFT, IllegalStateError, Machine, POLL } from '../src/fsm.ts';
 import * as machine from '../src/machine.ts';
 import { newTask } from '../src/state.ts';
 
@@ -13,7 +14,8 @@ test('a move the machine does not list is refused', () => {
   expect(() => ASK.of('maybe')).toThrow(IllegalStateError);
   expect(() => ASK.of(null)).toThrow(IllegalStateError); // a record with no state at all
   expect(() => POLL.first('paused' as never)).toThrow(IllegalStateError);
-  expect(() => new Machine('broken', { a: ['b'] })).toThrow(IllegalStateError); // a move to a state it never names
+  // @ts-expect-error -- a move to a state the machine never names, which its types refuse too
+  expect(() => new Machine('broken', { a: ['b'] })).toThrow(IllegalStateError);
 });
 
 // The Machine behaviour table, the same in host, cli and companion tests and the hub's: [state, new, what to()
@@ -63,12 +65,12 @@ test('an answered question moves the phase at once', () => {
 test('only a running turn pauses and the pause is the phase', () => {
   const t = newTask('C1', '9.2', 'T9', 'x', 'f9', '9.2', null, ROUTE);
   expect(() => {
-    machine.pause(t, 1.0, null, 'run');
+    machine.pause(t, 1, null, 'run');
   }).toThrow(IllegalStateError);
   machine.beginTurn(t, 'owner', 'thread');
-  machine.pause(t, 1.0, 99.0, 'run');
+  machine.pause(t, 1, 99, 'run');
   expect(t.phase).toBe('paused');
-  expect(machine.paused(t)?.resumes_at).toBe(99.0);
+  expect(machine.paused(t)?.resumes_at).toBe(99);
   expect(machine.unpause(t)).toBe(true);
   expect(t.phase).toBe('working');
   expect(machine.unpause(t)).toBe(false);

@@ -10,6 +10,7 @@ const SUITES: Record<string, string> = {
   '.whatsapp': 'whatsapp',
   '.discord': 'discord',
   '.apps': 'slack,telegram,whatsapp',
+  '.remote': 'slack', // its channels come from COMPANION_CHANNELS (.remote/channels.ts)
 };
 const ROOT = join(import.meta.dir, '..', '..', '..');
 const SUITE_MS = 120_000; // each takes seconds

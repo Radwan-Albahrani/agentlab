@@ -68,7 +68,7 @@ const PLACEHOLDER = 'Announce that staging is frozen on Thursday…\nor paste a 
 /** Postable channels first; the rest stay listed (disabled). */
 const pickItems = (channels: Channel[], name: string): PickItem[] =>
   [...channels]
-    .sort((a, b) => Number(b.member) - Number(a.member) || a.name.localeCompare(b.name))
+    .toSorted((a, b) => Number(b.member) - Number(a.member) || a.name.localeCompare(b.name))
     .map((c) => ({
       value: c.id,
       label: `#${c.name}`,

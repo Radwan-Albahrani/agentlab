@@ -22,17 +22,16 @@ import { join } from 'node:path';
 import { beforeEach, expect, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3db';
 import * as chat from '../../src/chat/index.ts';
-import * as fmt from '../../src/chat/whatsapp-format.ts';
+import { ENDPOINTS, WhatsAppError } from '@agentlab/chat-adapters/whatsapp/link';
+import * as fmt from '@agentlab/chat-adapters/whatsapp/format';
 import {
   CALL_WINDOW,
-  ENDPOINTS,
   HUB_LINE,
   IN_T3,
   RECONNECT,
   STATUS_EDITABLE,
-  WhatsAppError,
   WhatsappTransport,
-} from '../../src/chat/whatsapp.ts';
+} from '@agentlab/chat-adapters/whatsapp/transport';
 import * as config from '../../src/config.ts';
 import { settled } from '../../src/later.ts';
 import * as ledger from '../../src/ledger.ts';
@@ -42,8 +41,8 @@ import * as publish from '../../src/publish.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { say as when } from '../../src/when.ts';
-import { FRIEND, GROUP, OWNER, OWNER_LID, event, payload, signature } from '../fakes/gowa.ts';
+import { say as when } from '@agentlab/chat-adapters/when';
+import { FRIEND, GROUP, OWNER, OWNER_LID, event, payload, signature } from '@agentlab/chat-adapters/whatsapp/fake';
 
 const SIGNED = fmt.signature('Leafy');
 
@@ -79,7 +78,7 @@ test('a self chat message starts a task and is answered there', async () => {
   expect(k.startsWith(OWNER)).toBe(true);
   gowa.calls = [];
   await finish(task, 'Three are open. **Nothing** overdue.');
-  const [answer] = messages().filter((m) => String(m['message']).includes('Three are open'));
+  const answer = messages().find((m) => String(m['message']).includes('Three are open'));
   expect(answer?.['phone']).toBe(OWNER);
   expect(answer?.['reply_message_id']).toBe(p['id']); // quotes the call
   expect(String(answer?.['message']).startsWith(SIGNED)).toBe(true);
@@ -244,7 +243,7 @@ test('a reply to its message quotes that reply, and the turn gets the quoted mes
   const [, task] = onlyTask();
   gowa.calls = [];
   await finish(task, 'Yes.');
-  const [reply] = messages(GROUP).filter((m) => String(m['message']).includes('Yes.'));
+  const reply = messages(GROUP).find((m) => String(m['message']).includes('Yes.'));
   expect(reply?.['reply_message_id']).toBe(p['id']); // the trigger, not the thread's first call
 });
 
@@ -299,7 +298,7 @@ test('a question says to reply to its message', async () => {
   spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'Which month?', { asked: [item] }));
   await tasks.tick(task);
   await settled();
-  const [question] = messages().filter((m) => String(m['message']).includes('Which month?'));
+  const question = messages().find((m) => String(m['message']).includes('Which month?'));
   expect(String(question?.['message'])).toContain('Reply to this message with a number or in your own words.');
 });
 
@@ -503,7 +502,10 @@ test('only the listed endpoints', async () => {
   expect(await refusal(wa.call('POST', '/send/poll', { body: { phone: OWNER } }))).toMatch(/not a route/);
   const refused = await wa.call('POST', '/message/{id}/read', { ids: { id: 'x' } }).catch((e: unknown) => e);
   expect(refused).toBeInstanceOf(WhatsAppError);
-  const src = readFileSync(join(import.meta.dir, '../../src/chat/whatsapp.ts'), 'utf8');
+  const src = readFileSync(
+    join(import.meta.dir, '../../../../packages/chat-adapters/src/whatsapp/transport.ts'),
+    'utf8',
+  );
   const routes = [...src.matchAll(/'(\/send\/\w+)'/g)].map((m) => m[1] ?? '');
   const listed = new Set([...ENDPOINTS].map((e) => e.split(' ')[1]));
   expect(routes.length).toBeGreaterThan(0);
@@ -662,10 +664,11 @@ for (const [where, label] of [
     await say('/leafy sort my invoices', { chat: where });
     const [, task] = onlyTask();
     await runDue(); // STATUS_DELAY passes without an answer
-    const [status] = (wa.logs.get(where) ?? []).filter((e) => e.call === 'working');
+    const status = (wa.logs.get(where) ?? []).find((e) => e.call === 'working');
     if (!status) throw new Error('no status message');
     for (const minutes of [2, 5]) {
-      status.at = status.shown = now() - minutes * 60;
+      status.shown = now() - minutes * 60;
+      status.at = status.shown;
       Object.assign(task, { last_status: '', last_status_at: 0 });
       const running = snapshot('running', null, {
         running: true,
@@ -710,7 +713,7 @@ test('a call held by the usage limit says so, and says it anew once WhatsApp no 
     ['edit', held(reset)],
   ]);
   // hours later the status can't be edited, and the limit moved: the watchdog says it in a new status message
-  const [status] = (wa.logs.get(FRIEND) ?? []).filter((e) => e.call === 'working');
+  const status = (wa.logs.get(FRIEND) ?? []).find((e) => e.call === 'working');
   if (!status || !task.paused || !task.line) throw new Error('not held');
   status.at -= STATUS_EDITABLE + 60;
   task.line.since -= tasks.LINE_STALE + 60;

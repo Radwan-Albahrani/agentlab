@@ -101,16 +101,29 @@ export async function triage(ctx: Ctx, prompt: string): Promise<{ ok: boolean; t
       '--strict-mcp-config',
       '--setting-sources',
       '',
+      '--tools',
+      '',
+      '--no-session-persistence',
     ];
-    argv.push('--tools', '', '--no-session-persistence');
     const r = await ctx.sh.exec(argv, { input: prompt, cwd: '/tmp', env: claudeEnv(ctx), timeoutMs: 120_000 });
     const text = r.stdout.trim();
     return { ok: r.code === 0 && Boolean(text), text: text || r.stderr.slice(-300) };
   }
   const out = join('/tmp', `triage-${process.pid}-${crypto.randomUUID()}.txt`);
   try {
-    const argv = ['codex', 'exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only'];
-    argv.push('-c', 'model_reasoning_effort="low"', '-o', out, '-');
+    const argv = [
+      'codex',
+      'exec',
+      '--skip-git-repo-check',
+      '--ephemeral',
+      '-s',
+      'read-only',
+      '-c',
+      'model_reasoning_effort="low"',
+      '-o',
+      out,
+      '-',
+    ];
     const r = await ctx.sh.exec(argv, { input: prompt, cwd: '/tmp', timeoutMs: 120_000 });
     const text = existsSync(out) ? readFileSync(out, 'utf8') : '';
     return { ok: r.code === 0 && Boolean(text), text: text || r.stderr.slice(-300) };

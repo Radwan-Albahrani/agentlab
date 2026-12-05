@@ -1,7 +1,6 @@
 // Messages to a channel or people (previewed with buttons in the owner's chat, then out), button polls, hub asks and
 // product-update drafts, on Discord.
 import {
-  OWNER,
   SERVER,
   UPDATES,
   agent,
@@ -12,7 +11,6 @@ import {
   dc,
   dmOf,
   everything,
-  feed,
   fresh,
   ownerDm,
   press,
@@ -29,7 +27,7 @@ import * as polls from '../../src/polls.ts';
 import type { Item, Json, Poll, Task } from '../../src/shapes.ts';
 import { keyOf, state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
-import { BOT_ID, FRIEND, GENERAL, OTHER, STRANGER, apiError, user } from '../fakes/discord.ts';
+import { BOT_ID, FRIEND, GENERAL, OTHER, STRANGER, apiError, user } from '@agentlab/chat-adapters/discord/fake';
 
 beforeEach(fresh);
 afterEach(() => {
@@ -96,9 +94,9 @@ test('a post is previewed with buttons, then sent to the channel when posted', a
   const post = posts[0]?.[1] ?? {};
   expect(body(post)).toContain('Release 4.2 is out. **Thanks** all!');
   expect(post['message_reference']).toBeUndefined(); // a new message in the channel, not a reply
-  const edited = api.of('PATCH').filter(([, r]) => r.endsWith(`/${cardTs(task)}`));
-  expect(body(edited[0]?.[2])).toContain('Posting');
-  expect(edited[0]?.[2]?.['components']).toEqual([]);
+  const edited = api.of('PATCH').find(([, r]) => r.endsWith(`/${cardTs(task)}`));
+  expect(body(edited?.[2])).toContain('Posting');
+  expect(edited?.[2]?.['components']).toEqual([]);
   expect(everything()).toContain('Message posted in #random');
   expect(itemOf(task).state).toBe('sent');
 });
@@ -217,19 +215,13 @@ test('a button poll in a channel counts votes and closes', async () => {
   expect(poll.state).toBe('open');
   await press(`poll_close|${poll.id}`, dm, closeId);
   expect(state.polls[poll.id]?.state).toBe('closed');
-  const final = api
-    .of('PATCH')
-    .filter(([, r]) => r.startsWith(`/channels/${OTHER}/`))
-    .at(-1);
+  const final = api.of('PATCH').findLast(([, r]) => r.startsWith(`/channels/${OTHER}/`));
   expect(final?.[2]?.['components']).toEqual([]);
   expect(body(final?.[2])).toContain('closed');
   const result = sent(OTHER).at(-1)?.[1] ?? {};
   expect(body(result)).toMatch(/wins|tie/);
   expect((result['message_reference'] as { message_id: string }).message_id).toBe(poll.ts); // under the poll
-  const own = api
-    .of('PATCH')
-    .filter(([, r]) => r.endsWith(`/${closeId}`))
-    .at(-1);
+  const own = api.of('PATCH').findLast(([, r]) => r.endsWith(`/${closeId}`));
   expect(body(own?.[2])).toContain('Poll closed');
 });
 
@@ -332,11 +324,7 @@ function write(d: string, text: string, revision: number, images: string[] = ['s
 // The message with buttons the bot last sent in the owner's DM.
 function prompt(): [Json, string] {
   const dm = raw(ownerDm());
-  const m =
-    api
-      .in(dm)
-      .filter((x) => x['components'] && (x['components'] as unknown[]).length)
-      .at(-1) ?? {};
+  const m = api.in(dm).findLast((x) => x['components'] && (x['components'] as unknown[]).length) ?? {};
   return [m, String(m['id'])];
 }
 
@@ -456,7 +444,3 @@ test('a refused upload is not reported as posted', async () => {
   expect(everything()).toContain('Posting failed');
   expect(everything()).not.toContain('Posted to');
 });
-
-void feed;
-void dmOf;
-void OWNER;

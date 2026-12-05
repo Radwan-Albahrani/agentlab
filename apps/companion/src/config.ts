@@ -1,6 +1,6 @@
 // Environment, secrets and paths (read once at start) and the hub-editable settings (re-read on every use).
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { secretsIn } from '@agentlab/chat-adapters/secret';
 import {
   CompanionStore,
   normalise,
@@ -11,22 +11,20 @@ import {
 } from '@agentlab/companion-store';
 import { ADAPTERS, adapter, isChatApp, qualify } from '@agentlab/cluster';
 import { logger } from '@agentlab/log';
+import { z } from 'zod';
 
 const env = process.env;
 
 export const SECRETS = env['COMPANION_SECRETS'] ?? '/secrets';
+export const SECRET = secretsIn(SECRETS);
 
 export function secret(name: string): string {
-  return readFileSync(join(SECRETS, name), 'utf8').trim();
+  return SECRET.required(name);
 }
 
 // The secret, or '' when the file is missing.
 export function optionalSecret(name: string): string {
-  try {
-    return secret(name);
-  } catch {
-    return '';
-  }
+  return SECRET.optional(name);
 }
 
 export const NAME = env['COMPANION_NAME'] || 'Companion';
@@ -39,6 +37,31 @@ const listed = (env['COMPANION_APPS'] || 'slack')
 export const APP_IDS: readonly string[] = listed.length ? listed : ['slack'];
 // Its other chat apps, still missing required secrets (the launcher leaves them out of COMPANION_APPS).
 export const NEEDS_SETUP: string[] = (env['COMPANION_NEEDS_SETUP'] ?? '').split(',').filter(Boolean);
+
+// The person's channels service, when the companion talks to its chat apps through it (it then runs none itself), and
+// the channels it is attached to there, its default channel first (agentctl renders both).
+export const CHANNELS_URL = env['COMPANION_CHANNELS_URL'] ?? '';
+export const REMOTE = CHANNELS_URL !== '';
+export const CHANNELS_KEY = env['COMPANION_CHANNELS_KEY'] || '/channels/key';
+export const SPOOL = env['COMPANION_SPOOL'] || '/spool'; // its folder in the service's spool
+const Attached = z.array(z.strictObject({ channel: z.string(), app: z.string(), legacy: z.boolean() }));
+export type Attached = z.infer<typeof Attached>[number];
+export const CHANNELS: readonly Attached[] = REMOTE
+  ? Attached.parse(JSON.parse(env['COMPANION_CHANNELS'] || '[]'))
+  : [];
+
+// A channel's key, by which the companion keeps everything about it (owners, features, notices, ids' routing): its app
+// for the companion's own channel of that app from before (so all it stored keeps its key), else the channel's id.
+export function keyFor(c: Attached): string {
+  return c.legacy ? c.app : c.channel;
+}
+
+// What the companion talks in: its channels' keys, or (running its apps itself) its apps.
+export const KEYS: readonly string[] = REMOTE ? CHANNELS.map(keyFor) : APP_IDS;
+
+export function appOfKey(key: string): string {
+  return CHANNELS.find((c) => keyFor(c) === key)?.app ?? key;
+}
 // Each app's secrets, by file. WhatsApp has no owner file: the account linked to it is the owner's own (learnOwner).
 export const OWNER_FILES: Readonly<Record<string, string>> = Object.fromEntries(
   ADAPTERS.filter((a) => a.secrets.owner).map((a) => [a.id, a.secrets.owner]),
@@ -47,16 +70,17 @@ export const TOKEN_FILES: Readonly<Record<string, string>> = Object.fromEntries(
   ADAPTERS.map((a) => [a.id, a.secrets.token]),
 );
 // The owner's user id in each app it runs, as its transport hands ids out (qualified for a qualified app): the only
-// person it works for, whichever app they write from.
+// person it works for, whichever app they write from. Keyed like KEYS; through the channels service each channel says
+// its owner (learnOwner).
 export const OWNERS = new Map<string, string>();
-for (const app of APP_IDS) {
+for (const app of REMOTE ? [] : APP_IDS) {
   const file = OWNER_FILES[app];
   if (file) OWNERS.set(app, qualify(app, secret(file)));
 }
 
 // The owner in its first app; '' for WhatsApp until they link it.
 export function owner(): string {
-  return OWNERS.get(APP_IDS[0] ?? '') ?? '';
+  return OWNERS.get(KEYS[0] ?? '') ?? '';
 }
 
 // The owner, whichever app they write from (each app's ids are its own, so they never collide).
@@ -94,13 +118,11 @@ export const RESUME_GRACE = 5 * 60; // T3 resumes runs a restart interrupted; th
 export const AGENT_DOWN_LIMIT = 30 * 60; // while the agent is unreachable nothing is concluded, for at most this long
 export const STATUS_EVERY = 8; // minimum between live edits of a thinking line
 export const REQ_SETTLE = 20; // wait for a burst of messages to the owner to finish
-export const RECENT = 15 * 60; // a new message's context in a channel: the messages this long before it
-export const RECENT_DM = 3 * 86400; // ...and in a DM (up to DM_LINES messages)
-export const DM_LINES = 20;
+export { DM_LINES, RECENT, RECENT_DM } from '@agentlab/chat-adapters'; // a new message's context
 export const HISTORY_DAYS = 3;
 
 // Team and dry-run modes, and errands, read the owner's own conversations: only Slack's user token can.
-export const OWNER_MODES = APP_IDS.some((app) => isChatApp(app) && adapter(app).workspace);
+export const OWNER_MODES = KEYS.map(appOfKey).some((app) => isChatApp(app) && adapter(app).workspace);
 export const ALL_MODES: Choice[] = [
   {
     value: 'tag',
@@ -422,7 +444,7 @@ export function evidenceRepo(): string {
 
 // How many reviews run at once (hub setting, applies live: the reviews queue's global concurrency).
 export function reviewSlots(): number {
-  const n = Number.parseInt(String(COMP.setting('review_slots')), 10);
+  const n = Math.trunc(Number(COMP.setting('review_slots')));
   return Number.isNaN(n) ? 4 : Math.max(1, n);
 }
 

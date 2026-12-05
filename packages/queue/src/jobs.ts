@@ -6,6 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   DelayedError,
   Queue,
+  QueueEvents,
   UnrecoverableError,
   WaitingError,
   Worker,
@@ -58,7 +59,7 @@ const made = new Map<Queue | Worker, string>();
 
 function track<T extends Queue | Worker>(it: T): T {
   for (const q of made.keys()) if (q.closing) made.delete(q);
-  made.set(it, process.env['NODE_ENV'] === 'test' ? (new Error().stack ?? '') : '');
+  made.set(it, process.env['NODE_ENV'] === 'test' ? (new Error('made here').stack ?? '') : '');
   return it;
 }
 
@@ -70,6 +71,11 @@ export function openQueues(): { kind: 'queue' | 'worker'; name: string; at: stri
 
 export function queueOf(name: string, connection: ConnectionOptions): Queue {
   return track(new Queue(name, { connection, prefix: PREFIX, defaultJobOptions: JOB_DEFAULTS }));
+}
+
+// A queue's events, for waiting on a job's result (Job.waitUntilFinished).
+export function eventsOf(name: string, connection: ConnectionOptions): QueueEvents {
+  return new QueueEvents(name, { connection, prefix: PREFIX });
 }
 
 // Adds a job after checking its data; `opts.jobId` makes adding the same job twice a no-op (BullMQ refuses ':' in it),

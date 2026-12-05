@@ -464,8 +464,7 @@ function companionDb(path: string): void {
       ],
       qa: {
         verdict: 'partial',
-        text:
-          '4 of 6 claims verified. Revoking a grant could not be checked: the staging seed has no ' + 'revoked grants.',
+        text: '4 of 6 claims verified. Revoking a grant could not be checked: the staging seed has no revoked grants.',
         url: 'https://github.com/example/app/pull/15#issuecomment-1',
       },
       review_url: 'https://github.com/example/app/pull/15#pullrequestreview-1',

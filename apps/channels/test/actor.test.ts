@@ -1,0 +1,610 @@
+// A channel run end to end: the lifecycle driven by what its transport says (a scripted transport), and the real
+// adapters through their fakes: Telegram heard and answered, a shared WhatsApp channel with two companions on their own
+// triggers, each answer signed with its companion's name, the floor and hooks applied to sends, and live attach and
+// detach through the service and its HTTP API.
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ChannelContext, Message, Transport } from '@agentlab/chat-adapters';
+import { settled } from '@agentlab/chat-adapters/later';
+import type { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
+import { OWNER, SECRET, event, payload, fakeChannel as whatsappFake } from '@agentlab/chat-adapters/whatsapp/fake';
+import { fakeChannel as telegramFake } from '@agentlab/chat-adapters/telegram/fake';
+import type { FakeChannel, MakeFakeChannel } from '@agentlab/chat-adapters/testing';
+import type { Attachment, Channel, HookAsk, Inbound } from '@agentlab/contracts/channels';
+import { logger } from '@agentlab/log';
+import { ChannelActor, type Opener, type Sink } from '../src/actor.ts';
+import { buildApp } from '../src/api.ts';
+import { openDb, type Db } from '../src/db/index.ts';
+import { NotLive } from '../src/errors.ts';
+import { NO_HOOKS, type Hooks } from '../src/hooks.ts';
+import { RETRY_CAP } from '../src/machine.ts';
+import { ChannelsService } from '../src/service.ts';
+
+const log = logger('channels-test', () => {});
+
+class MemorySink implements Sink {
+  readonly jobs = new Map<string, [string, Inbound]>(); // job id -> companion, event: a job id queues once
+  deliver(companion: string, inbound: Inbound, jobId: string): Promise<void> {
+    if (!this.jobs.has(`${companion}/${jobId}`)) this.jobs.set(`${companion}/${jobId}`, [companion, inbound]);
+    return Promise.resolve();
+  }
+  messages(companion?: string): { companion: string; text: string }[] {
+    return [...this.jobs.values()].flatMap(([c, i]) =>
+      i.kind === 'message' && (!companion || c === companion) ? [{ companion: c, text: i.message.text }] : [],
+    );
+  }
+  states(companion: string): string[] {
+    return [...this.jobs.values()].flatMap(([c, i]) =>
+      i.kind === 'status' && c === companion ? [i.status.state] : [],
+    );
+  }
+}
+
+function attach(companion: string, more: Partial<Attachment> = {}): Attachment {
+  const name = companion[0]?.toUpperCase() + companion.slice(1);
+  return { companion, name, default: false, triggers: [], access: [], hooks: null, ...more };
+}
+
+interface World {
+  db: Db;
+  sink: MemorySink;
+  dir: string;
+  deps: ConstructorParameters<typeof ChannelActor>[1];
+}
+
+function world(open: Opener, hooks: Hooks = NO_HOOKS): World {
+  const dir = mkdtempSync(join(tmpdir(), 'channels-'));
+  const db = openDb('');
+  const sink = new MemorySink();
+  const paths = { secrets: join(dir, 'secrets'), spool: join(dir, 'spool') };
+  return { db, sink, dir, deps: { db, log, sink, hooks, open, paths, watchMs: 60_000 } };
+}
+
+function secrets(w: World, channel: string, files: Record<string, string>): void {
+  const dir = join(w.dir, 'secrets', channel);
+  mkdirSync(dir, { recursive: true });
+  for (const [f, v] of Object.entries(files)) writeFileSync(join(dir, f), v);
+}
+
+const running: ChannelActor[] = [];
+afterEach(async () => {
+  await settled();
+  for (const a of running.splice(0)) await a.stop();
+});
+
+function run(c: Channel, w: World): ChannelActor {
+  const actor = new ChannelActor(c, w.deps);
+  running.push(actor);
+  return actor;
+}
+
+// --- the lifecycle, from what a scripted transport says -----------------------------------------------------------
+
+interface Script {
+  up: boolean;
+  paired: boolean;
+  connectFails: string;
+  endServe: (error?: Error) => void;
+  heard: (m: Message) => Promise<void>;
+  posts: string[];
+}
+
+function scripted(): [Opener, Script] {
+  const s: Script = {
+    up: true,
+    paired: true,
+    connectFails: '',
+    endServe: () => undefined,
+    heard: () => Promise.resolve(),
+    posts: [],
+  };
+  const open: Opener = (ctx: ChannelContext) =>
+    Promise.resolve({
+      connect: () => (s.connectFails ? Promise.reject(new Error(s.connectFails)) : Promise.resolve('')),
+      serve: () =>
+        new Promise<void>((done, reject) => {
+          s.endServe = (error) => {
+            if (error) reject(error);
+            else done();
+          };
+        }),
+      close: () => Promise.resolve(),
+      connected: () => s.up,
+      paired: () => s.paired,
+      pairingDetail: () => (s.paired ? '' : 'not linked'),
+      connectionError: () => (s.up ? '' : 'reconnecting'),
+      onMessage: (fn: (m: Message) => Promise<void>) => {
+        s.heard = fn;
+      },
+      onAction: () => undefined,
+      onChange: () => undefined,
+      watchLines: () => undefined,
+      SIGNS: false,
+      dmOwner: () => 'D_OWNER',
+      lastError: () => '',
+      post: (_c: string, _t: string | null, text: string) => {
+        s.posts.push(text);
+        return Promise.resolve(`${s.posts.length}.0`);
+      },
+      ctx,
+    } as unknown as Transport);
+  return [open, s];
+}
+
+const SLACK: Channel = {
+  id: 'home-slack',
+  app: 'slack',
+  owner: 'sam',
+  label: 'Home',
+  attach: [attach('leafy', { default: true })],
+};
+const SLACK_SECRETS = { 'owner.txt': 'U_OWNER', 'bot-token.txt': 'xoxb-1', 'app-token.txt': 'xapp-1' };
+
+describe('the lifecycle', () => {
+  test('without its secrets it stays unconfigured; with them it connects and goes live, and each attached companion is told', async () => {
+    const [open] = scripted();
+    const w = world(open);
+    const actor = run(SLACK, w);
+    await actor.start();
+    expect(actor.status().state).toBe('unconfigured');
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    await actor.start();
+    expect(actor.status().state).toBe('live');
+    await settled();
+    expect(w.sink.states('leafy')).toEqual(['connecting', 'live']);
+  });
+
+  test('a link that needs the person waits in pairing, then goes live once paired', async () => {
+    const [open, s] = scripted();
+    s.paired = false;
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    expect(actor.status().state).toBe('pairing');
+    s.paired = true;
+    actor.look();
+    expect(actor.status().state).toBe('live');
+  });
+
+  test('a dropped connection goes offline; a revoked token fails with its reason and is not retried', async () => {
+    const [open, s] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    s.up = false;
+    actor.look();
+    expect(actor.status().state).toBe('offline');
+    await actor.stop();
+    s.connectFails = 'An API error occurred: invalid_auth';
+    const again = run(SLACK, w); // from the persisted snapshot
+    expect(again.status().state).toBe('offline');
+    again.life.send({ type: 'RETRY' });
+    await again.control('RESTART');
+    expect(again.status()).toMatchObject({ state: 'failed', reason: 'token_revoked' });
+  });
+
+  test("a transport whose serve() returns once it is started (Slack's, WhatsApp's) stays live", async () => {
+    const [open, s] = scripted();
+    s.up = false; // Slack is up only once app.start() resolved
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    expect(actor.status().state).toBe('connecting');
+    s.up = true;
+    s.endServe();
+    await Bun.sleep(0);
+    expect(actor.status().state).toBe('live');
+    actor.look();
+    expect(actor.status()).toMatchObject({ state: 'live', retries: 0 });
+  });
+
+  test('a transport not up by the connect deadline has dropped, and is retried', async () => {
+    const [open, s] = scripted();
+    s.up = false;
+    const w = world(open);
+    w.deps.connectMs = 0;
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    await Bun.sleep(1);
+    actor.look();
+    expect(actor.status().state).toBe('offline');
+  });
+
+  test('a transport that stops serving goes offline, and retries until the cap gives up', async () => {
+    const [open, s] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    s.endServe(new Error('socket closed'));
+    await Bun.sleep(0);
+    expect(actor.status().state).toBe('offline');
+    for (let n = 0; n < RETRY_CAP; n++) {
+      actor.life.send({ type: 'RETRY' });
+      actor.life.send({ type: 'DROPPED' });
+    }
+    actor.life.send({ type: 'GIVE_UP' });
+    expect(actor.status()).toMatchObject({ state: 'failed', reason: 'retries_exhausted', retries: RETRY_CAP });
+  });
+
+  test('paused: nothing heard is routed, every send is refused; resumed, it connects again', async () => {
+    const [open, s] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    await actor.control('PAUSE');
+    expect(await actor.heard(slackMessage('hello', { dm: true }))).toBeNull();
+    const sent = await actor.send('leafy', { op: 'post', conversation: 'D_OWNER', thread: null, text: 'hi' });
+    expect(sent.refused).toContain('paused');
+    expect(s.posts).toEqual([]);
+    expect((await actor.control('RESUME')).state).toBe('live');
+  });
+
+  test('a send while it is connecting waits (its job is tried again), never dropped', async () => {
+    const [open, s] = scripted();
+    s.up = false;
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    expect(actor.status().state).toBe('connecting');
+    expect(actor.send('leafy', { op: 'post', conversation: 'D_OWNER', thread: null, text: 'hi' })).rejects.toThrow(
+      NotLive,
+    );
+  });
+});
+
+test('where the app shows the bot as sender, a shared channel signs each send once with its companion; a sole one not', async () => {
+  const [open, s] = scripted();
+  const w = world(open);
+  secrets(w, 'home-slack', SLACK_SECRETS);
+  const actor = run(SLACK, w);
+  await actor.start();
+  const post = (text: string) => ({ op: 'post' as const, conversation: 'D_OWNER', thread: null, text });
+  await actor.send('leafy', post('alone'));
+  actor.channel = { ...SLACK, attach: [...SLACK.attach, attach('sage', { triggers: ['/sage'] })] };
+  await actor.send('sage', post('shared'));
+  await actor.send('leafy', post('shared too'));
+  expect(s.posts).toEqual(['alone', 'Sage: shared', 'Leafy: shared too']);
+});
+
+function slackMessage(text: string, more: Partial<Message> = {}): Message {
+  return {
+    channel: 'D_OWNER',
+    ts: '100.1',
+    thread: null,
+    user: 'U_OWNER',
+    text,
+    raw_text: text,
+    files: [],
+    mentioned: false,
+    dm: false,
+    bot: false,
+    native: null,
+    ...more,
+  };
+}
+
+// --- through the real adapters' fakes -----------------------------------------------------------------------------
+
+// Opens the app's real transport through its contract fake, connected and serving as far as the fake goes.
+function fakeOpener(make: MakeFakeChannel, fakes: FakeChannel[]): Opener {
+  return async (ctx) => {
+    const fake = await make(ctx);
+    fakes.push(fake);
+    const t = fake.transport;
+    return Object.assign(t, {
+      connect: () => Promise.resolve(''),
+      serve: () => new Promise<void>(() => undefined),
+      connected: () => true,
+      paired: () => true,
+    });
+  };
+}
+
+describe('Telegram, through its fake', () => {
+  const TG: Channel = {
+    id: 'home-telegram',
+    app: 'telegram',
+    owner: 'sam',
+    label: 'Home',
+    attach: [attach('leafy', { default: true })],
+  };
+
+  test("the owner's DM reaches the default companion once (a re-delivery is the same job), and its answer goes back", async () => {
+    const fakes: FakeChannel[] = [];
+    const w = world(fakeOpener(telegramFake, fakes));
+    secrets(w, 'home-telegram', { 'telegram-owner.txt': '1001', 'telegram-bot-token.txt': '123:TEST' });
+    const actor = run(TG, w);
+    await actor.start();
+    expect(actor.status().state).toBe('live');
+    const fake = fakes[0] as FakeChannel;
+    await fake.ownerWrites('what is on today');
+    await settled();
+    expect(w.sink.messages()).toEqual([{ companion: 'leafy', text: 'what is on today' }]);
+    const job = [...w.sink.jobs.values()].find(([, i]) => i.kind === 'message');
+    if (job?.[1].kind !== 'message') throw new Error('no message job');
+    await actor.heard({ ...job[1].message, native: null }); // the same update again
+    expect(w.sink.messages()).toHaveLength(1);
+    const sent = await actor.send('leafy', {
+      op: 'post',
+      conversation: fake.ownerChat,
+      thread: null,
+      text: 'Three meetings.',
+    });
+    expect(sent.refused).toBeNull();
+    expect(sent.ts).not.toBeNull();
+    expect(fake.sent().some((s) => s.includes('Three meetings.'))).toBe(true);
+  });
+
+  test('a companion that is not attached can neither send nor read through it', async () => {
+    const fakes: FakeChannel[] = [];
+    const w = world(fakeOpener(telegramFake, fakes));
+    secrets(w, 'home-telegram', { 'telegram-owner.txt': '1001', 'telegram-bot-token.txt': '123:TEST' });
+    const actor = run(TG, w);
+    await actor.start();
+    const sent = await actor.send('mallory', { op: 'post', conversation: '1001', thread: null, text: 'hi' });
+    expect(sent.refused).toContain('not attached');
+    expect(actor.query('mallory', { op: 'botIn', conversation: '1001' })).rejects.toThrow('not attached');
+  });
+});
+
+describe('a shared WhatsApp channel: Leafy and Sage on their own triggers', () => {
+  const WA: Channel = {
+    id: 'home-whatsapp',
+    app: 'whatsapp',
+    owner: 'sam',
+    label: 'Home',
+    attach: [attach('leafy', { default: true, triggers: ['/leafy'] }), attach('sage', { triggers: ['/sage'] })],
+  };
+
+  async function open(hooks: Hooks = NO_HOOKS): Promise<[ChannelActor, World, WhatsappTransport, FakeChannel]> {
+    const fakes: FakeChannel[] = [];
+    const w = world(fakeOpener(whatsappFake, fakes), hooks);
+    secrets(w, 'home-whatsapp', {
+      'whatsapp-gowa.env': `APP_BASIC_AUTH=companion:secret\nWHATSAPP_WEBHOOK_SECRET=${SECRET}\n`,
+    });
+    const actor = run(WA, w);
+    await actor.start();
+    const fake = fakes[0] as FakeChannel;
+    return [actor, w, fake.transport as WhatsappTransport, fake];
+  }
+
+  async function ownerSays(wa: WhatsappTransport, text: string): Promise<void> {
+    await wa.handleEvent(event('message', payload(text)));
+    await settled();
+  }
+
+  test('each trigger reaches its own companion, only once; a message for nobody reaches nobody', async () => {
+    const [actor, w, wa] = await open();
+    expect(actor.status().state).toBe('live');
+    await ownerSays(wa, '/sage review the PR');
+    await ownerSays(wa, '/leafy what is on today');
+    expect(w.sink.messages()).toEqual([
+      { companion: 'sage', text: 'review the PR' },
+      { companion: 'leafy', text: 'what is on today' },
+    ]);
+    await ownerSays(wa, 'a note to self');
+    expect(w.sink.messages()).toHaveLength(2);
+  });
+
+  test("each reply carries exactly one signature, its own companion's", async () => {
+    const [actor, , wa, fake] = await open();
+    await ownerSays(wa, '/sage review the PR');
+    await ownerSays(wa, '/leafy what is on today');
+    const post = (text: string) => ({ op: 'post' as const, conversation: OWNER, thread: null, text });
+    expect((await actor.send('sage', post('Two comments.'))).refused).toBeNull();
+    expect((await actor.send('leafy', post('Three meetings.'))).refused).toBeNull();
+    const sent = fake.sent();
+    expect(sent).toContain('*Sage:* Two comments.');
+    expect(sent).toContain('*Leafy:* Three meetings.');
+    for (const s of sent) expect(s.match(/\*[^*\n]+:\* /g)).toHaveLength(1);
+    expect(sent.some((s) => s.includes('Home'))).toBe(false);
+  });
+
+  test('its own sends coming back from WhatsApp are never heard again, known by their ids', async () => {
+    const [actor, w, wa] = await open();
+    await ownerSays(wa, '/leafy ask Sage');
+    // Leafy's answer names Sage's trigger: were it taken for the owner's message, Sage would get it
+    const sent = await actor.send('leafy', {
+      op: 'post',
+      conversation: OWNER,
+      thread: null,
+      text: '/sage please check',
+    });
+    expect(sent.refused).toBeNull();
+    const id = wa.sent.at(-1) ?? '';
+    expect(id).not.toBe('');
+    const before = w.sink.messages().length;
+    await wa.handleEvent(event('message', payload('*Leafy:* /sage please check', { id })));
+    await wa.handleEvent(event('message', payload('/sage please check', { id })));
+    await settled();
+    expect(w.sink.messages()).toHaveLength(before);
+  });
+
+  test("a person's message that starts like a signature is still theirs, and is delivered", async () => {
+    const [actor, w, wa] = await open();
+    await ownerSays(wa, '/sage review the PR');
+    await actor.send('sage', { op: 'post', conversation: OWNER, thread: null, text: 'Two comments.' });
+    const sageId = wa.sent.at(-1) ?? '';
+    // replies to Sage's message (so calls), written like its signature and like the channel's
+    for (const text of ['*Sage:* you missed one', 'Sage: and this one', '*Home:* thanks']) {
+      await wa.handleEvent(event('message', payload(text, { replied_to_id: sageId })));
+    }
+    await settled();
+    expect(
+      w.sink
+        .messages()
+        .slice(-3)
+        .map((m) => m.companion),
+    ).toEqual(['sage', 'sage', 'sage']);
+    expect(
+      w.sink
+        .messages()
+        .slice(-3)
+        .map((m) => m.text)
+        .join('|'),
+    ).toContain('you missed one');
+  });
+
+  test("a reply in Sage's thread goes back to Sage", async () => {
+    const [actor, w, wa] = await open();
+    await ownerSays(wa, '/sage review the PR');
+    const sent = await actor.send('sage', { op: 'post', conversation: OWNER, thread: null, text: 'Two comments.' });
+    await actor.heard({
+      channel: OWNER,
+      ts: 'NEXT1',
+      thread: sent.ts,
+      user: wa.ctx.policy.owner(),
+      text: 'thanks',
+      raw_text: 'thanks',
+      files: [],
+      mentioned: false,
+      dm: true,
+      bot: false,
+      native: null,
+    });
+    expect(w.sink.messages().at(-1)).toEqual({ companion: 'sage', text: 'thanks' });
+  });
+
+  test('the floor holds whatever a companion asks: no chat that never wrote', async () => {
+    const [actor] = await open();
+    const stranger = await actor.send('leafy', {
+      op: 'post',
+      conversation: '966511111111@s.whatsapp.net',
+      thread: null,
+      text: 'hello there',
+    });
+    expect(stranger.refused).toContain('only in a chat that wrote');
+  });
+
+  test("a companion's beforeSend hook may refuse a send, but none can loosen the floor", async () => {
+    const hooks: Hooks = {
+      ask: (base, asked) => {
+        const ask: HookAsk = asked;
+        if (base !== 'http://leafy' || ask.hook !== 'beforeSend') return Promise.resolve(null);
+        const { send } = ask;
+        const answer =
+          send.op === 'post' && send.text.includes('secret')
+            ? { hook: 'beforeSend' as const, send: null, refused: 'not sent: Leafy keeps that' }
+            : { hook: 'beforeSend' as const, send, refused: null };
+        return Promise.resolve(answer as never);
+      },
+    };
+    const [actor, , , fake] = await open(hooks);
+    actor.channel = {
+      ...actor.channel,
+      attach: actor.channel.attach.map((a) => (a.companion === 'leafy' ? { ...a, hooks: 'http://leafy' } : a)),
+    };
+    const kept = await actor.send('leafy', { op: 'post', conversation: OWNER, thread: null, text: 'the secret' });
+    expect(kept.refused).toBe('not sent: Leafy keeps that');
+    const allowed = await actor.send('leafy', {
+      op: 'post',
+      conversation: '966511111111@s.whatsapp.net',
+      thread: null,
+      text: 'allowed by the hook',
+    });
+    expect(allowed.refused).toContain('only in a chat that wrote');
+    expect(fake.sent().some((s) => s.includes('the secret') || s.includes('allowed by the hook'))).toBe(false);
+  });
+});
+
+describe('the service and its API: attach and detach live', () => {
+  const KEYS = {
+    control: 'c'.repeat(32),
+    companions: new Map([
+      ['leafy', 'l'.repeat(32)],
+      ['sage', 's'.repeat(32)],
+    ]),
+  };
+
+  function service(): [ChannelsService, ReturnType<typeof buildApp>, Script] {
+    const [open, s] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const svc = new ChannelsService(w.deps);
+    return [svc, buildApp(svc, () => KEYS), s];
+  }
+
+  const bearer = (key: string): Record<string, string> => ({ authorization: `Bearer ${key}` });
+
+  test('applying attaches Sage to a running channel at once, without reconnecting; detaching stops its routing', async () => {
+    const [svc, app] = service();
+    const apply = (channels: Channel[]) =>
+      app.inject({ method: 'POST', url: '/api/channels/apply', headers: bearer(KEYS.control), payload: { channels } });
+    expect((await apply([SLACK])).statusCode).toBe(200);
+    const actor = svc.get('home-slack');
+    running.push(actor);
+    expect(actor.status().state).toBe('live');
+    const shared = { ...SLACK, attach: [...SLACK.attach, attach('sage', { triggers: ['/sage'] })] };
+    expect((await apply([shared])).statusCode).toBe(200);
+    expect(svc.get('home-slack')).toBe(actor);
+    expect(await actor.heard(slackMessage('/sage look', { channel: 'C_TEAM', ts: '1.1' }))).toBe('sage');
+    expect((await apply([SLACK])).statusCode).toBe(200);
+    // Sage never gets it again; the channel's only companion hears everything once more
+    expect(await actor.heard(slackMessage('/sage look', { channel: 'C_TEAM', ts: '1.2' }))).toBe('leafy');
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/channels',
+      headers: bearer(KEYS.companions.get('sage') ?? ''),
+    });
+    expect(list.json()).toEqual([]);
+    await svc.stop();
+  });
+
+  test('a trigger collision is refused whole, and nothing changes', async () => {
+    const [svc, app] = service();
+    await svc.apply([SLACK]);
+    running.push(svc.get('home-slack'));
+    const bad = { ...SLACK, attach: [...SLACK.attach, attach('sage', { triggers: ['/leafy'] })] };
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/channels/apply',
+      headers: bearer(KEYS.control),
+      payload: { channels: [bad] },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: 'home-slack: /leafy would address both leafy and sage' });
+    expect(svc.get('home-slack').channel.attach.map((a) => a.companion)).toEqual(['leafy']);
+    await svc.stop();
+  });
+
+  test("keys: none is refused, a companion's key sees only its channels and can't apply or control", async () => {
+    const [svc, app] = service();
+    await svc.apply([SLACK]);
+    running.push(svc.get('home-slack'));
+    expect((await app.inject({ method: 'GET', url: '/api/channels' })).statusCode).toBe(401);
+    const leafy = bearer(KEYS.companions.get('leafy') ?? '');
+    const mine = await app.inject({ method: 'GET', url: '/api/channels', headers: leafy });
+    expect(mine.json()).toMatchObject([{ id: 'home-slack', state: 'live', attached: ['leafy'] }]);
+    const control = await app.inject({
+      method: 'POST',
+      url: '/api/channels/control',
+      headers: leafy,
+      payload: { channel: 'home-slack', event: 'PAUSE' },
+    });
+    expect(control.statusCode).toBe(403);
+    const paused = await app.inject({
+      method: 'POST',
+      url: '/api/channels/control',
+      headers: bearer(KEYS.control),
+      payload: { channel: 'home-slack', event: 'PAUSE' },
+    });
+    expect(paused.json()).toMatchObject({ state: 'paused' });
+    const illegal = await app.inject({
+      method: 'POST',
+      url: '/api/channels/control',
+      headers: bearer(KEYS.control),
+      payload: { channel: 'home-slack', event: 'PAUSE' },
+    });
+    expect(illegal.statusCode).toBe(409);
+    await svc.stop();
+  });
+});

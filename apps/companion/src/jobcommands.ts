@@ -9,7 +9,7 @@ import { jobsApi } from '@agentlab/queue';
 import * as chat from './chat/index.ts';
 import { BRIDGE, secret } from './config.ts';
 import * as jobs from './jobs.ts';
-import { say } from './when.ts';
+import { say } from '@agentlab/chat-adapters/when';
 
 type JobsApi = Client<typeof jobsCalls>;
 
@@ -55,7 +55,7 @@ const SHOWN: readonly JobView['state'][] = [
   'paused',
   'failed',
 ];
-const CANCELLABLE: readonly JobView['state'][] = ['active', 'waiting', 'delayed', 'retrying', 'paused'];
+const CANCELLABLE: ReadonlySet<JobView['state']> = new Set(['active', 'waiting', 'delayed', 'retrying', 'paused']);
 const MAX_LINES = 20;
 const CONFIRM_MS = 5 * 60_000;
 
@@ -250,7 +250,7 @@ export async function handle(ch: string, thread: string, words: string, by: stri
     }
     case 'all': {
       const { listed } = await listAll();
-      const open = listed.filter((l) => CANCELLABLE.includes(l.job.state));
+      const open = listed.filter((l) => CANCELLABLE.has(l.job.state));
       const picked = open.filter((l) => ofKind(l.job, cmd.of));
       if (!cmd.forced && cmd.of && !listed.some((l) => ofKind(l.job, cmd.of))) return false;
       if (!picked.length) {

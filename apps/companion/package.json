@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@agentlab/chat-adapters": "workspace:*",
     "@agentlab/cluster": "workspace:*",
     "@agentlab/companion-store": "workspace:*",
     "@agentlab/contracts": "workspace:*",

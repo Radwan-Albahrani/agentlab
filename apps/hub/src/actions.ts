@@ -38,6 +38,9 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
   const config = h.companions.config(name);
   const ask = (a: HubAsk): Promise<void> => h.background.ask(name, a);
   const db = h.companions.db(name);
+  // a companion on its person's channels service has no apps of its own: those are its channels now
+  if (c.moved.some((m) => m.companion === name) && ['connect', 'disconnect', 'whatsapp-link'].includes(what))
+    throw new Refusal(`${nice} listens on your channels now: attach or link apps on the Channels page.`);
   switch (what) {
     case 'restart':
       if (!(await restartCompanion(h, name))) throw new Refusal(`No ${name} container found.`);

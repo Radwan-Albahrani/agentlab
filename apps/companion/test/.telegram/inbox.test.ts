@@ -9,6 +9,7 @@ import {
   body,
   feed,
   fresh,
+  got as present,
   joinGroup,
   say,
   sent,
@@ -20,7 +21,7 @@ import { beforeEach, expect, test } from 'bun:test';
 import * as inbox from '../../src/inbox.ts';
 import type { Ask, Json, Message } from '../../src/shapes.ts';
 import { state } from '../../src/state.ts';
-import { callback, priv, user } from '../fakes/telegram.ts';
+import { callback, priv, user } from '@agentlab/chat-adapters/telegram/fake';
 
 const SALAH = user(3003, 'Salah');
 const BOT = '@companion_bot';
@@ -46,7 +47,7 @@ function keyboard(params: Json | undefined): Json[] {
 function onlyAsk(): Ask {
   const asks = Object.values(state.inbox ?? {});
   expect(asks.length).toBe(1);
-  return asks[0];
+  return present(asks[0], 'ask');
 }
 
 // The message a send replied to.
@@ -70,17 +71,14 @@ test('a tagged ask in the group comes to the owner as a card with approve and de
   const cards = sent(api, Number(OWNER)).map(([, p]) => p);
   expect(ask.card).toBe('9000');
   expect(cards.every((p) => p['message_thread_id'] === 9000)).toBe(true);
-  const edited = api
-    .of('editMessageText')
-    .filter((p) => p['chat_id'] === Number(OWNER))
-    .at(-1);
+  const edited = api.of('editMessageText').findLast((p) => p['chat_id'] === Number(OWNER));
   expect(keyboard(edited).map((b) => b['text'])).toEqual(['Approve', 'Decline']);
   expect(edited?.['message_id']).not.toBe(9000); // the head message, never the topic's own id
   expect(body(edited)).toContain('Salah');
   expect(body(edited)).toContain('logo bigger');
   expect(body(edited)).toContain('Team');
   // the colleague is told in the group that it waits for the owner, in a reply to their message
-  const ack = sent(api, GROUP['id'] as number).at(-1)?.[1];
+  const ack = sent(api, GROUP.id).at(-1)?.[1];
   expect(replyTo(ack)).toBe(mid);
   expect(body(ack)).toContain('for approval');
   expect(body(ack)).toContain('Sam');
@@ -98,7 +96,7 @@ test('approving runs it as their task in the group and the card shows it', async
   expect([tasks[0]?.channel, tasks[0]?.thread_ts]).toEqual([String(GROUP['id']), String(mid)]);
   expect(tasks[0]?.party).toEqual({ kind: 'colleague', user: '3003' });
   expect(t3.started[0]?.[2]).toContain('logo bigger');
-  expect(sent(api, GROUP['id'] as number).some(([, p]) => body(p).includes('approved this'))).toBe(true);
+  expect(sent(api, GROUP.id).some(([, p]) => body(p).includes('approved this'))).toBe(true);
   expect(body(api.of('editMessageText').find((p) => p['chat_id'] === Number(OWNER)))).toContain('Approved');
 });
 
@@ -108,7 +106,7 @@ test('declining tells them and runs nothing', async () => {
   await inbox.decide(firstKey(), false);
   expect(onlyAsk().status).toBe('declined');
   expect(t3.started).toEqual([]);
-  const out = sent(api, GROUP['id'] as number).map(([, p]) => p);
+  const out = sent(api, GROUP.id).map(([, p]) => p);
   expect(body(out.at(-1))).toContain('declined');
   expect(replyTo(out.at(-1))).toBe(mid);
 });
@@ -118,7 +116,7 @@ test('the owner replying under the card is passed on to the colleague', async ()
   const head = Number(onlyAsk().card);
   api.calls = [];
   await say('which logo, the app or the site?', { message_thread_id: head });
-  const relayed = sent(api, GROUP['id'] as number);
+  const relayed = sent(api, GROUP.id);
   expect(relayed.length).toBe(1);
   expect(body(relayed[0]?.[1])).toContain('which logo');
   expect(replyTo(relayed[0]?.[1])).toBe(mid);
@@ -141,7 +139,7 @@ test('anyone in the group may ask, but a DM stranger is still refused once', asy
   await say('hello again', { chat: priv(2002), frm: user(2002, 'Mallory') });
   const out = sent(api);
   expect(out.length).toBe(1);
-  const refusal = out[0]?.[1];
+  const refusal = present(out[0], 'reply')[1];
   expect(refusal['chat_id']).toBe(2002);
   expect(body(refusal)).toContain('private assistant');
   expect(body(refusal)).not.toContain('Sam');

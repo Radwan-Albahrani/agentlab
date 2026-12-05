@@ -242,14 +242,16 @@ export async function show(cfg: Cluster): Promise<Status> {
     say(`  companion ${c.name.padEnd(10)} ${c.state} ${c.health}${mine}  (agent ${c.agent})`);
   }
   if (cfg.host_agent.enabled) {
-    const h = (s.host_agent = hostagent.collect(cfg));
+    const h = hostagent.collect(cfg);
+    s.host_agent = h;
     const out = Object.entries(h.signed_in)
       .filter(([name, ok]) => !ok && !(name === 'codex' && hostagent.codexOff(cfg.host_agent.home)))
       .map(([name]) => name);
     const signed = out.length ? `not signed in to ${out.join(', ')}` : 'signed in';
     say(`  host agent     ${(h.active ? 'running' : 'stopped').padEnd(18)} ${h.url}  ${signed}  (root on this host)`);
   }
-  const last = (s.update = update.last(cfg));
+  const last = update.last(cfg);
+  s.update = last;
   if (Object.keys(last).length) {
     const later = last.agents_deferred?.length ? `; waiting: ${last.agents_deferred.join(', ')}` : '';
     const err = last.error ? `: ${last.error}` : '';

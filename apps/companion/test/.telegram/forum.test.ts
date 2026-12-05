@@ -6,7 +6,7 @@ import * as config from '../../src/config.ts';
 import { state } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { BOT_ID, apiError, group, message, user } from '../fakes/telegram.ts';
+import { BOT_ID, apiError, group, message, user } from '@agentlab/chat-adapters/telegram/fake';
 
 beforeEach(async () => {
   await fresh();
@@ -73,7 +73,7 @@ test('an ask in General gets a topic of its own, named from the ask, where the t
     message(`${BOT} also check the refunds`, {
       chat: FORUM,
       reply_to_message: {
-        message_id: api.lastId(FORUM['id'] as number),
+        message_id: api.lastId(FORUM['id']),
         from: user(BOT_ID, 'Companion', '', null, true),
       },
     }),

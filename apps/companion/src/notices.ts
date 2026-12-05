@@ -1,7 +1,6 @@
 // Where a message to the owner goes: the one module that picks it for a notice (an approval card, a question, a turn's
 // end, a review batch), by asking the policy with what the owner set on the hub. Answers never come here: they go
 // back where they were asked. Also the owner's DM when no conversation says, and the hub's test message.
-import type { ChatApp } from '@agentlab/cluster';
 import { policy } from '@agentlab/companion-store';
 import * as cases from './cases.ts';
 import * as chat from './chat/index.ts';
@@ -22,7 +21,7 @@ export function about(
 ): policy.WorkEvent {
   const owner = user === null || isOwner(user);
   return {
-    origin: conversation ? chat.appOf(conversation) : '',
+    origin: conversation ? chat.keyOf(conversation) : '',
     work,
     by: owner ? 'owner' : 'person',
     access: owner || (conversation ? chat.hasAccessIn(conversation, user) : hasAccess(user)),
@@ -52,7 +51,7 @@ export function event(task: Task): policy.WorkEvent {
 export function rules(): policy.Rule[] {
   const out: policy.Rule[] = [];
   for (const raw of config.rules()) {
-    const [r, why] = policy.rule(raw, chat.APP_IDS);
+    const [r, why] = policy.rule(raw, chat.KEYS);
     if (r) out.push(r);
     else log.warn('routing rule left out:', raw['id'], why.join('; '));
   }
@@ -70,9 +69,9 @@ function appFor(kind: policy.NoticeKind, ev: policy.WorkEvent): string {
     kind,
     ev,
     rules(),
-    policy.prefs(config.noticePrefs(), chat.APP_IDS),
+    policy.prefs(config.noticePrefs(), chat.KEYS),
     chat.home(),
-    chat.APP_IDS.filter((a) => chat.reachable(a)),
+    chat.KEYS.filter((a) => chat.reachable(a)),
   ).to;
   return to === policy.ORIGIN ? '' : to;
 }
@@ -99,7 +98,7 @@ export async function point(
   what: string,
 ): Promise<void> {
   const app = appFor(kind, event(task));
-  if (!app || app === chat.appOf(at[0])) return;
+  if (!app || app === chat.keyOf(at[0])) return;
   const link = at[1] ? chat.link(at[0], at[1]) : '';
   await chat.post(chat.dmOwner(null, app), null, what, { md: `:bell: ${what}${link ? ` · [open](${link})` : ''}` });
 }
@@ -111,7 +110,7 @@ export function dm(where: string | null = null): string {
 
 // The hub's "Send me a test": one message in the owner's DM on `app`, recorded either way.
 export async function test(app: string): Promise<void> {
-  if (!chat.APP_IDS.includes(app as ChatApp) || chat.PAUSED.has(app)) {
+  if (!chat.KEYS.includes(app) || chat.PAUSED.has(app)) {
     COMP.event('failed', 'Test message not sent', {
       detail: `${NAME} does not run ${app || 'that app'} now`,
       ok: false,

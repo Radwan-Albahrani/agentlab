@@ -2,7 +2,7 @@
 // card's taken off once decided.
 import * as cases from './cases.ts';
 import * as chat from './chat/index.ts';
-import type { OnAction } from './chat/transport.ts';
+import type { OnAction } from '@agentlab/chat-adapters';
 import { isOwner, log } from './config.ts';
 import type { Action, Item, Task } from './shapes.ts';
 import { keyOf, state, taskIn } from './state.ts';
