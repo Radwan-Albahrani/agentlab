@@ -2,7 +2,15 @@
 // events), and the host's work the admin starts (restarts, logs, Manage jobs, conversions, cleanups). Screens read a
 // snapshot kept for a moment, so one page (or one look for changes) asks the host once.
 import { client, CallError, type Client, type ClientOptions } from '@agentlab/contracts';
-import { host, type Containers, type Event, type HeldUpdate, type Manage, type Usage } from '@agentlab/contracts/host';
+import {
+  host,
+  type Containers,
+  type DepsRun,
+  type Event,
+  type HeldUpdate,
+  type Manage,
+  type Usage,
+} from '@agentlab/contracts/host';
 import { jobs, type JobView } from '@agentlab/contracts/jobs';
 import { Refusal } from '../store/files.ts';
 
@@ -19,6 +27,7 @@ export interface Snapshot {
   events: Event[];
   jobs: JobView[];
   held: HeldUpdate[]; // updates held back (dependency checks failed, or rolled back after breaking a service)
+  depsRun: DepsRun | null; // the dependency job's last run: what it took, and the CI failures that were not its
 }
 
 const EMPTY_CONTAINERS: Containers = { at: 0, items: [], stacks: [] };
@@ -64,6 +73,7 @@ export class Host {
       events: events.status === 'fulfilled' ? events.value.events : [],
       jobs: list.status === 'fulfilled' ? list.value.jobs : [],
       held: held.status === 'fulfilled' ? held.value.held : [],
+      depsRun: held.status === 'fulfilled' ? (held.value.run ?? null) : null,
     };
   }
 

@@ -2,7 +2,7 @@
 // group may open. Nothing here takes a command line or a path; every name is checked against what the host knows.
 import { chmodSync, chownSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { Containers, host as calls, Usage, type HeldUpdate } from '@agentlab/contracts/host';
+import { Containers, DepsRun, host as calls, Usage, type HeldUpdate } from '@agentlab/contracts/host';
 import { firstError, Holds } from '@agentlab/releases';
 import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
 import { serveJobs } from '@agentlab/queue/fastify';
@@ -57,6 +57,16 @@ export function heldUpdates(dir: string, retryAt: number | null = null): HeldUpd
   return out.sort((a, b) => b.at - a.at);
 }
 
+// The dependency job's last run from its status.json, or null before the first (or one written before runs said this).
+export function depsRun(dir: string): DepsRun | null {
+  try {
+    const parsed = DepsRun.safeParse(JSON.parse(readFileSync(join(dir, 'status.json'), 'utf8')));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 // A container of one of our stacks (or an extra stack the hub was given); Coolify's own only for its logs.
 export function knownContainer(host: Host, name: string, forLogs: boolean): boolean {
   const row = containers(host).items.find((c) => c.name === name);
@@ -83,7 +93,8 @@ export function app(host: Host, queues: Queues): FastifyInstance {
   });
   serve(server, calls.held, async () => {
     const next = (await queues[CHORES].getJobScheduler('deps-upgrade'))?.next ?? null;
-    return { held: heldUpdates(join(host.paths.state, 'deps'), next) };
+    const dir = join(host.paths.state, 'deps');
+    return { held: heldUpdates(dir, next), run: depsRun(dir) };
   });
   serve(server, calls.events, async (input) => {
     await Promise.resolve();

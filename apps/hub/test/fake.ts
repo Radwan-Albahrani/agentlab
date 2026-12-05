@@ -9,6 +9,7 @@ import {
   host,
   type CleanupLog,
   type Container,
+  type DepsRun,
   type Event,
   type HeldUpdate,
   type Manage,
@@ -142,6 +143,7 @@ export class Upstream {
   hostJobs: JobView[] = [];
   hostSchedules: ScheduleView[] = [];
   hostHeld: HeldUpdate[] = [];
+  hostRun: DepsRun | null = null; // the dependency job's last run
   jobActs: { stack: string; call: string; input: unknown }[] = []; // every Jobs-page control a stack was asked for
   cleanupLog: CleanupLog = {
     preview: null,
@@ -534,7 +536,7 @@ export class Upstream {
     );
     serve(app, host.usage, () => Promise.resolve(this.usage));
     serve(app, host.events, (input) => Promise.resolve({ events: this.events.slice(0, input.limit ?? 1000) }));
-    serve(app, host.held, () => Promise.resolve({ held: this.hostHeld }));
+    serve(app, host.held, () => Promise.resolve({ held: this.hostHeld, run: this.hostRun }));
     serve(app, host.restart, (input) => {
       this.restarted.push(input.container);
       return Promise.resolve({ ok: true, message: 'Restarting.' });

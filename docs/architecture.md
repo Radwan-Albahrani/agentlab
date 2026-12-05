@@ -539,7 +539,7 @@ The host programs run on Bun from the current release (`/opt/agentlab/releases/c
 | `backup` | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled` |
 | `update` | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"` |
 | `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run |
-| `deps-upgrade` | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, checked here quickly and decided by CI on a `deps/*` branch, kept only when CI passes (the next `update` builds a release with them; see Staying up to date) |
+| `deps-upgrade` | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, from main plus the accepted upgrades, checked here quickly and decided by CI on a `deps/*` branch (only the jobs the change affects; a red job is rerun with and without the upgrade before anything is held), kept only when CI passes (the next `update` builds a release with them; see Staying up to date) |
 
 **The janitor touches only what agentlab made**, found by agentlab's own labels and names, never by excluding other
 names: containers labelled `agentlab.check` (checks) once finished 6 h, and `agentlab.rendered` (stacks) stopped for a
@@ -731,33 +731,60 @@ Two layers, both of which never cut off a running T3 turn by default:
   image is put back and those agents are deployed on it again.
 - **agentlab's own dependencies** (the workspace's npm packages, Bun, and the `versions.json` pins above) are decided
   by CI, never by suites on the host (a full `bun test` once grew to 28 GB and took the homelab down). The host's
-  `deps-upgrade` job applies the candidates to a scratch copy of the current release and runs only a quick check there
-  when packages or Bun moved: `bun install` (a capped scope: 3 GB, no swap, 30 min) and `bun run typecheck` (a
-  sandboxed unit without network, the same cap, 15 min). It then commits the dependency files, signed, on the
-  release's commit as a `deps/<date>-<hash>` branch and pushes it to the checkout's GitHub origin with the git and gh
-  of `[updates] deps_git_home` (a home whose git config signs commits and whose gh is signed in with `repo`; empty:
-  the job can't push and every run fails saying so). `.github/workflows/ci.yml` runs on `deps/**` pushes; its `ci-ok`
-  job, which needs every other job, is the one verdict, read from the workflow run on that commit (`gh api`), polled
-  every 2 min as a delayed job for at most 2 h (`ci_timeout`: nothing taken, nothing held). Green: the files become the
-  accepted overlay (`<data>/state/deps/overlay`), whose `overlay.json` lists everything they differ from the release
-  commit's own files by (kept in the release's `.deps-base` when it was built with an overlay), so upgrades accepted
-  before stay; its `baseLock` is that commit's `bun.lock`. The launcher applies it to the release it builds for HEAD
-  (`apps/agentctl/src/overlay.ts`). Made against another `bun.lock` (main moved on), the release (`-partial`) still
-  takes the image, build and Bun pins (the health-checked rollout holds a failing one) and leaves the packages out,
-  naming them; `update` then asks the watcher to run `deps-upgrade` at once, which makes them again on the new
-  release. `update --dry-run` says the same. Red on a base not yet seen green this run: that base alone (the
-  release's files, or the set that passed) is pushed as a `-control` branch; red too, the failure is the base's, nothing
-  is held and the run ends in `base_failed` naming the failed job and its run (all tried again at the next run). Red
-  with a green base: each upgrade is tried alone on top of what passed, one CI run
-  each and at most 4 a run (the rest wait for the next run); one that fails here or on CI is held in `held.json` with
-  its check (`install`, `typecheck`, `download`, `ci`), the CI run's URL and its failed job and tests, so the hub says
-  why. Every branch is deleted once CI has said. The run is an XState machine (`apps/host/src/deps/machine.ts`):
-  `finding → checking → pushing → awaiting_ci → accepting → done`, with `bisecting` (choosing the next upgrade alone),
-  `push_failed` (a failed push tried again in 15 min, at most 3 pushes, then `failed`), `ci_timeout`, and the control:
-  `controlling → awaiting_control` (with `control_push_failed`), then `bisecting` or `base_failed`; it is saved
-  in `<data>/state/deps/run.json` after every move, so a restart carries on waiting for the same CI run, and a run made
-  on an older release (agentlab was updated meanwhile) starts over.
-- Holds show in `agentctl status` / `doctor` (`dependencies`) and on the hub (Overview: "Update held back").
+  daily `deps-upgrade` job (`apps/host/src/deps/`) keeps these promises:
+  - **One base, main's.** Every run starts from origin/main as it is when the run starts, plus the accepted overlay
+    (applied by the release's own `apps/agentctl/src/overlay.ts`, as a release would build it), never from the
+    deployed release, so a fix pushed to main counts at once. When the overlay changes main's dependency files, the
+    base is one signed commit on main holding them; every branch of the run (candidates, reruns, controls) sits on it,
+    so a candidate's own commit holds only its change. A run stays on the main it started from whatever is deployed
+    meanwhile.
+  - **A quick check here, CI decides.** The candidates are applied to a scratch copy of the base, and when packages
+    or Bun moved, checked: `bun install` (a capped scope: 3 GB, no swap, 30 min) and `bun run typecheck` (a sandboxed
+    unit without network, the same cap, 15 min; a failure lists the code it points at, `path:line message`). The
+    dependency files are then committed, signed, as a `deps/<date>-<hash>` branch and pushed to the checkout's GitHub
+    origin with the git and gh of `[updates] deps_git_home` (a home whose git config signs commits and whose gh is
+    signed in with `repo`; empty: every run fails saying so). `ci-ok`, read job by job from the workflow run on that
+    commit (`gh api`, polled every 2 min as a delayed job, at most 2 h per run), is the verdict.
+  - **Only what the change can affect.** On `deps/**`, `.github/workflows/ci.yml`'s `plan` job (`scripts/affected.ts`)
+    picks the jobs from the commit's own change: a new Bun runs everything; an image pin runs the stacks' render tests
+    (`apps/agentctl`), Valkey's also the agent image and the test folders on a real Valkey; a build pin the agent
+    image and the render tests; a package the type check plus, for each member listing it and every member depending
+    on one (the reverse dependencies), its tests, its image and (hub, Docket) the browser suite; a lint-only tool
+    (`oxlint`, `oxlint-tsgolint`) the type check alone. `CI-Job: <name>` lines in a commit message name the jobs
+    exactly. Pull requests and main run everything; `ci-ok` passes when the plan ran and no planned job failed.
+  - **Attribution, not guessing.** A red run is not yet the upgrade's: its red jobs are pushed again, side by side, on
+    the candidate (`-rerun`) and on the base alone (`-control`, the same commit of main), each naming exactly those
+    jobs. Only a job red on the candidate again while green on the base holds the upgrade back. Red on the base too
+    is main's own failure; green on the rerun is a flake. Either way the upgrade is taken (when nothing else failed)
+    and the job is recorded as a flake with its job's link: shown once, on the run's card, as a bug to fix. A job
+    already red on the base this run is the base's at once, without reruns.
+  - **A real failure explains itself.** A held upgrade (`held.json`) keeps its check (`install`, `typecheck`,
+    `download`, `ci`), the CI run's URL and, for CI, which jobs failed twice with it and passed without it and their
+    first errors (`path:line message`); the hub says the first one in a sentence and Jobs has the whole log, as the
+    task for whoever fixes the code. Nothing fixes code by itself. A set of many that is held is bisected: each upgrade
+    alone on top of what passed, at most 4 a run (the rest wait for the next run).
+  - **Retried once per change.** A hold is tried again only when main has moved on (a fix may be in it) or a newer
+    version is out, never silently every day.
+  - **Durable and bounded.** The run is an XState machine (`machine.ts`) saved in `<data>/state/deps/run.json` after
+    every move: `finding → checking → pushing → awaiting_ci → accepting → done`, with `attributing → awaiting_reruns`
+    (and `rerun_push_failed`) for a red run, `bisecting` (where to next), `push_failed` (a failed push tried again in
+    15 min, at most 3 pushes, then `failed`) and `failed`. A restart or deploy mid-run carries on where it was, waiting
+    for the same CI runs. One process moves the run at a time (`run.lock`), and the job waiting on CI owns it
+    (`lease.json`, until its wait ends plus an hour): a job started meanwhile (the schedule, `update` after a deploy,
+    the hub's "run now") joins the run in flight and ends at once. A CI run that doesn't finish in 2 h defers its set
+    to the next run; the whole run is bounded at 8 h, past which what passed is taken and the rest deferred.
+  - **Never losing what was taken.** What passes becomes the accepted overlay (`<data>/state/deps/overlay`, the one
+    before kept as `overlay.prev`), whose `overlay.json` lists everything the passing files differ from main's own by
+    (kept in the base's `.deps-base`), so upgrades accepted before stay; its `baseLock` is main's `bun.lock`. The
+    launcher applies it to the release it builds for HEAD (`overlay.ts`). Made against another `bun.lock` (main moved
+    on), the release (`-partial`) still takes the image, build and Bun pins (the health-checked rollout holds a failing
+    one) and leaves the packages out, naming them; `update` then asks the watcher to run `deps-upgrade`, which makes
+    them again on the new main (or joins the run in flight). `update --dry-run` says the same.
+  - **One calm card.** Each run ends with one event (taken N, held M, flaky K) and `status.json`; the hub's Overview
+    shows one card for the dependency job's holds and the last run's flakes ("Dependencies: 1 update held back, 1 flaky
+    check to fix"), which the next run's replaces; a lone hold keeps its own "Update held back" card. Every branch is
+    deleted once CI has said.
+- Holds show in `agentctl status` / `doctor` (`dependencies`) and on the hub (Overview: one "Dependencies" card, see above).
 - **The cluster**: `agentctl update` (by hand, or the watcher's `update` schedule) fast-forwards the repo (never
   merges or discards local changes), builds the release for the new commit (`cli/agentctl`: `git archive`, the
   accepted dependency upgrades, `bun install --frozen-lockfile --production`, the companion template), rebuilds or

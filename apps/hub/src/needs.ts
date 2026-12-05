@@ -349,22 +349,61 @@ function shortVersion(version: string): string {
   return named.includes(':') ? named.slice(named.lastIndexOf(':') + 1) : named;
 }
 
-// Updates held back on the cluster: rolled back after breaking a service (warn), or failing the dependency job's
-// checks (info), said with their first error and when they are tried again; each opens with its whole log on Jobs.
-// They wait on no one.
+const sentence = (text: string | undefined): string => (text ? ` ${text.replace(/\.?$/, '.')}` : '');
+
+// Updates held back on the cluster. Each rolled back after breaking a service is its own card (warn). The dependency
+// job's holds and the CI failures its last run found were not an upgrade's (flaky, or red on main too: bugs to fix)
+// share one calm card (info), replaced by the next run's; a lone hold says its first error and opens with its log on
+// Jobs. They wait on no one.
 function* heldUpdates(snapshot: Snapshot): Generator<Need> {
-  for (const h of snapshot.held) {
-    const name = h.name.includes(':') ? h.name.slice(h.name.indexOf(':') + 1) : h.name;
-    const what = `${name} ${shortVersion(h.version)}`;
-    const error = h.error ? ` ${h.error.replace(/\.?$/, '.')}` : '';
-    const why = h.rolledBack
-      ? `It broke on ${h.check} after the update, so the version before it runs again.${error}`
-      : `Not taken.${error} Tried again at the next dependency run${h.retryAt ? ` (${retryWords(h.retryAt)})` : ''} once agentlab is updated or a newer version is out.`;
-    yield item('page.manage', h.rolledBack ? 'warn' : 'info', 'refresh', `Update held back: ${what}`, why, [], {
+  const label = (name: string, version: string): string =>
+    `${name.includes(':') ? name.slice(name.indexOf(':') + 1) : name} ${shortVersion(version)}`;
+  for (const h of snapshot.held.filter((x) => x.rolledBack)) {
+    const why = `It broke on ${h.check} after the update, so the version before it runs again.${sentence(h.error)}`;
+    yield item('page.manage', 'warn', 'refresh', `Update held back: ${label(h.name, h.version)}`, why, [], {
       since: h.at / 1000,
       to: `/jobs?held=${encodeURIComponent(h.name)}`,
     });
   }
+  const held = snapshot.held.filter((x) => !x.rolledBack);
+  const flakes = snapshot.depsRun?.flakes ?? [];
+  if (!held.length && !flakes.length) return;
+  const retryAt = held.find((h) => h.retryAt)?.retryAt;
+  const retry = `Tried again at the next dependency run${retryAt ? ` (${retryWords(retryAt)})` : ''} once main moves on or a newer version is out.`;
+  const [lone] = held;
+  if (lone && held.length === 1 && !flakes.length) {
+    yield item(
+      'page.manage',
+      'info',
+      'refresh',
+      `Update held back: ${label(lone.name, lone.version)}`,
+      `Not taken.${sentence(lone.error)} ${retry}`,
+      [],
+      {
+        since: lone.at / 1000,
+        to: `/jobs?held=${encodeURIComponent(lone.name)}`,
+      },
+    );
+    return;
+  }
+  const parts = [
+    held.length && `${held.length} update${held.length === 1 ? '' : 's'} held back`,
+    flakes.length && `${flakes.length} flaky check${flakes.length === 1 ? '' : 's'} to fix`,
+  ].filter(Boolean);
+  const holds = held.map((h) => `${label(h.name, h.version)}:${sentence(h.error) || ' not taken.'}`);
+  const bugs = flakes.map(
+    (f) => `${f.job} ${f.kind === 'main' ? 'fails on main too' : 'failed once and passed when run again'}: ${f.url}`,
+  );
+  const why = [
+    ...holds,
+    held.length ? retry : '',
+    bugs.length ? `Not the upgrades' fault, so they were taken; fix these: ${bugs.join('; ')}.` : '',
+  ];
+  const since = Math.max(snapshot.depsRun?.at ?? 0, ...held.map((h) => h.at)) / 1000;
+  yield item('page.manage', 'info', 'refresh', `Dependencies: ${parts.join(', ')}`, why.filter(Boolean).join(' '), [], {
+    since,
+    to: '/jobs',
+  });
 }
 
 // "in 14 hours", "in 40 minutes": the same in every viewer's time zone

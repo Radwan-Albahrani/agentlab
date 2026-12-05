@@ -167,6 +167,17 @@ export const HeldUpdate = z.object({
 });
 export type HeldUpdate = z.infer<typeof HeldUpdate>;
 
+// The dependency job's last run (its status.json), for the one card it gets: what it took, and the CI failures that
+// were not an upgrade's (a flaky job, or one red on main too), each a bug to fix.
+export const DepsRun = z.object({
+  at: z.number(), // epoch ms
+  state: z.string(), // done, failed
+  upgraded: z.array(z.object({ name: z.string(), to: z.string() })),
+  flakes: z.array(z.object({ job: z.string(), url: z.string(), kind: z.enum(['flaky', 'main']) })),
+  error: z.string().optional(),
+});
+export type DepsRun = z.infer<typeof DepsRun>;
+
 export const SCHEDULES = ['janitor', 'backup', 'update', 'deps-upgrade'] as const;
 export const Schedule = z.object({
   name: z.enum(SCHEDULES),
@@ -224,7 +235,7 @@ export const host = {
     method: 'GET',
     path: '/api/host/held',
     input: z.object({}),
-    output: z.object({ held: z.array(HeldUpdate) }),
+    output: z.object({ held: z.array(HeldUpdate), run: DepsRun.nullable().optional() }),
   }),
   // newest first; kinds: comma-separated
   events: call({
