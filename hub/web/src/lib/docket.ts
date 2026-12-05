@@ -679,11 +679,11 @@ export function historyLine(
     }
     case 'archived':
       return { icon: 'trash', text: `${who} archived it` };
-    case 'stage':
-      return {
-        icon: 'history',
-        text: `${stageLabel(e.to as DocketStage) || 'Idle'}${e.detail ? `: ${e.detail}` : ''}`,
-      };
+    case 'stage': {
+      // a past stop reads as the ask it was, not the run's "Stopping…" of now
+      const stage = e.to === 'stopping' ? 'Stop asked' : stageLabel(e.to as DocketStage) || 'Idle';
+      return { icon: 'history', text: `${stage}${e.detail ? `: ${e.detail}` : ''}` };
+    }
     case 'asked': {
       const [kind = '', ...rest] = e.detail.split(': ');
       return { icon: 'alert', text: `${who} asked ${ASKED[kind] ?? 'something'}${rest.length ? `: ${rest.join(': ')}` : ''}` };
