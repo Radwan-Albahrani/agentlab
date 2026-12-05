@@ -387,21 +387,38 @@ export function copyDepFiles(from: string, to: string): void {
   }
 }
 
-// The dependency files CI passed become the accepted overlay (the one before it kept for a rollback).
-export function accept(env: DepsEnv, passing: string, set: readonly Candidate[]): void {
+// The release's commit's own dependency files: kept in BASE by the launcher when it applied an overlay (agentctl's
+// overlay.ts), else the release's own.
+export const BASE = '.deps-base';
+
+export function commitFiles(env: DepsEnv): string {
+  const kept = join(realpathSync(env.release), BASE);
+  return existsSync(kept) ? kept : env.release;
+}
+
+// The dependency files CI passed become the accepted overlay (the one before it kept for a rollback). It lists all
+// they differ from the commit's own by, so upgrades accepted before (already in the release) stay in it.
+export function accept(env: DepsEnv, passing: string): void {
   const next = join(env.dir, 'overlay.new');
   copyDepFiles(passing, next);
+  const base = commitFiles(env);
   const baseLock = createHash('sha256')
-    .update(readFileSync(join(env.release, 'bun.lock')))
+    .update(readFileSync(join(base, 'bun.lock')))
     .digest('hex');
-  // what agentctl needs to build a release from it: the versions, and the lock they were tried against
+  const was = versionsOf(base);
+  const now = versionsOf(passing);
+  const moved = (from: Record<string, string>, to: Record<string, string>): Record<string, string> =>
+    Object.fromEntries(Object.entries(to).filter(([name, v]) => from[name] !== v));
+  const pinnedBefore = pinned(base);
+  const bun = bunVersionOf(passing);
+  // what agentctl needs to build a release from it: the versions, and the commit's lock they were tried against
   writeJsonAtomic(join(next, 'overlay.json'), {
     at: Date.now(),
     baseLock,
-    npm: Object.fromEntries(set.filter((c) => c.kind === 'npm').map((c) => [c.name, c.to])),
-    bun: set.find((c) => c.kind === 'bun')?.to ?? null,
-    images: Object.fromEntries(set.filter((c) => c.kind === 'image').map((c) => [c.name, c.to])),
-    builds: Object.fromEntries(set.filter((c) => c.kind === 'build').map((c) => [c.name, c.to])),
+    npm: Object.fromEntries([...pinned(passing)].filter(([name, v]) => pinnedBefore.get(name) !== v)),
+    bun: bun === bunVersionOf(base) ? null : bun,
+    images: moved(was.images, now.images),
+    builds: moved(was.builds, now.builds),
   });
   const current = join(env.dir, 'overlay');
   const previous = join(env.dir, 'overlay.prev');
@@ -637,7 +654,7 @@ export async function depsUpgrade(host: Host, env: DepsEnv): Promise<Advanced> {
         break;
       }
       case 'accepting': {
-        accept(env, work('passing'), c.passed);
+        accept(env, work('passing'));
         step(`Taken, for the next update to roll out: ${named(c.passed)}`);
         send({ type: 'accepted' });
         break;
