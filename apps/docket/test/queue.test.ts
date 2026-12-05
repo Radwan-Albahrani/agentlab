@@ -43,6 +43,9 @@ describe.skipIf(!socket)('on a real queue', () => {
   const pushed: string[] = [];
   const gaveUp: [string, string][] = [];
   const imported: boolean[] = [];
+  const resyncs: string[] = [];
+  let release = (): void => undefined;
+  const repairing = new Promise<void>((done) => (release = done)); // a repair runs until the suite ends
 
   beforeAll(async () => {
     conn = { ...connection(socket), db: 9 };
@@ -75,10 +78,16 @@ describe.skipIf(!socket)('on a real queue', () => {
         await progress(0, 2);
         await progress(2, 2);
       },
+      linearRepair: () => repairing,
+      linearResync: (board) => {
+        resyncs.push(board);
+        return Promise.resolve();
+      },
     });
   });
 
   afterAll(async () => {
+    release();
     await worker.close();
     await queue.obliterate({ force: true });
     await queue.close();
@@ -173,10 +182,27 @@ describe.skipIf(!socket)('on a real queue', () => {
     expect(pushed.sort()).toEqual(['i1', 'i2']);
   });
 
-  test('a board with Linear gets a scheduler, removed when it is turned off', async () => {
+  test('a board with Linear gets its schedulers, the sync and the 6-hourly re-sync, removed when it is turned off', async () => {
     await jobs.linearSchedule('b9', true);
-    expect((await queue.getJobSchedulers()).map((s) => s.key)).toContain('linear-b9');
+    await jobs.linearSchedule('b9', true); // again at each start: still one of each
+    const keys = async () => (await queue.getJobSchedulers()).map((s) => s.key).sort();
+    expect(await keys()).toEqual(['linear-b9', 'linear-resync-b9']);
+    const resync = (await queue.getJobSchedulers()).find((s) => s.key === 'linear-resync-b9');
+    expect([resync?.pattern, resync?.name]).toEqual(['0 */6 * * *', 'linear-resync']);
     await jobs.linearSchedule('b9', false);
-    expect((await queue.getJobSchedulers()).map((s) => s.key)).not.toContain('linear-b9');
+    expect(await keys()).toEqual([]);
+  });
+
+  test('a re-sync it queues is the board’s one repair job, never a second beside one waiting', async () => {
+    await queue.add('linear-resync', { board: 'b8' });
+    await until(
+      () => Promise.resolve(resyncs.length),
+      (n) => n === 1,
+    );
+    expect(resyncs).toEqual(['b8']);
+    const first = await jobs.linearRepair('b8');
+    expect(await jobs.linearRepair('b8')).toBe(first); // the one there already
+    const repairs = await queue.getJobs(['waiting', 'active', 'delayed']);
+    expect(repairs.filter((j) => j.name === 'linear-repair')).toHaveLength(1);
   });
 });

@@ -1207,7 +1207,10 @@ function LinearSection({ d, act }: { d: DocketBoard; act: DocketAct }) {
               <Switch on={l.comments} label="Status comments" onToggle={() => set({ comments: !l.comments })} />
             </Setting>
             {l.state === 'ok' && (
-              <Setting label="Re-sync" help={repaired || 'Reads every linked issue from Linear again and corrects what differs.'}>
+              <Setting
+                label="Re-sync"
+                help={`${repaired || 'Reads every linked issue from Linear again and corrects what differs.'} Runs by itself every 6 hours.`}
+              >
                 <Button
                   label={resyncing ? 'Re-syncing…' : 'Re-sync all issues'}
                   icon="refresh"

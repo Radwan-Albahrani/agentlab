@@ -11,9 +11,11 @@ import {
   linearImport,
   linearPush,
   linearRepair,
+  linearResync,
   linearSync,
   mergeOk,
   notify,
+  RESYNC_PATTERN,
   type DispatchData,
   type NotifyData,
 } from './defs.ts';
@@ -110,14 +112,21 @@ export function bullJobs(queue: Queue, now: () => number = Date.now): Jobs {
     },
     linearSchedule: async (board, on) => {
       const id = `linear-${board}`;
+      const resync = `linear-resync-${board}`;
       if (!on) {
         await queue.removeJobScheduler(id);
+        await queue.removeJobScheduler(resync);
         return;
       }
       await queue.upsertJobScheduler(
         id,
         { every: 30_000 },
         { name: linearSync.name, data: { board }, opts: linearSync.options },
+      );
+      await queue.upsertJobScheduler(
+        resync,
+        { pattern: RESYNC_PATTERN },
+        { name: linearResync.name, data: { board }, opts: linearResync.options },
       );
     },
     linearImport: async (board, person) => {
@@ -179,6 +188,7 @@ export interface Workers {
     progress: (done: number, total: number) => Promise<void>,
   ) => Promise<void>;
   linearRepair: (board: string, progress: (done: number, total: number) => Promise<void>) => Promise<void>;
+  linearResync: (board: string) => Promise<void>;
 }
 
 // A call the agent refused for a reason no retry changes (it doesn't know the run, the input broke the contract).
@@ -218,6 +228,7 @@ export function startWorker(connection: ConnectionOptions, ctx: Ctx, w: Workers)
       handle(linearRepair, async (data, job) =>
         w.linearRepair(data.board, (done, total) => job.updateProgress({ done, total })),
       ),
+      handle(linearResync, async (data) => w.linearResync(data.board)),
     ],
     connection,
     { concurrency: 8 },

@@ -117,4 +117,16 @@ export const linearRepair = defineJob({
   options: { attempts: 3, backoff: { type: 'exponential', delay: 30_000 } },
 });
 
-export const DEFS = [dispatch, mergeOk, notify, linearSync, linearPush, linearImport, linearRepair];
+// Every 6 hours (a scheduler per board synced with Linear) the board's re-sync is queued as the owner's Re-sync queues
+// it: one linear-repair job, none while one already waits or runs.
+export const RESYNC_PATTERN = '0 */6 * * *';
+export const LinearResyncData = z.object({ board: z.string() });
+export const linearResync = defineJob({
+  queue: QUEUE,
+  name: 'linear-resync',
+  schema: LinearResyncData,
+  title: () => 'Queue a board’s 6-hourly re-sync with Linear',
+  options: { attempts: 1, removeOnComplete: { count: 20 } },
+});
+
+export const DEFS = [dispatch, mergeOk, notify, linearSync, linearPush, linearImport, linearRepair, linearResync];
