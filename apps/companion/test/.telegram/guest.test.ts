@@ -2,7 +2,7 @@
 // conversation (a mention, the mentions replying to it or to the bot's reply, or in the same forum topic) is one task
 // and one T3 chat, and whatever the task says replaces the reply to the latest mention. Nothing reaches the owner's
 // private chat; "to": "private" moves a conversation into a new thread in the asker's own chat with the bot.
-import { OWNER, agent, agentSends, api, feed, fresh, say, setFeatures, setSettings, snapshot } from './harness.ts';
+import { OWNER, agent, agentSends, api, feed, fresh, say, setFeatures, setSettings, snapshot, tg } from './harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -20,7 +20,6 @@ import type { Json, Task } from '../../src/shapes.ts';
 import { keyOf, state, taskIn } from '../../src/state.ts';
 import * as t3 from '../../src/t3.ts';
 import * as tasks from '../../src/tasks.ts';
-import { tg } from './harness.ts';
 import { BOT_ID, apiError, callback, group, guestMessage, priv, user } from '@agentlab/chat-adapters/telegram/fake';
 
 beforeEach(async () => {
@@ -84,15 +83,15 @@ function lastMd(m: Json): string {
 
 // Every call that would show something in the owner's private chat (staged uploads are deleted at once).
 function toOwner(): [string, Json][] {
-  const shown = [
+  const shown = new Set([
     'sendMessage',
     'sendRichMessage',
     'sendMessageDraft',
     'createForumTopic',
     'sendChatAction',
     'sendMediaGroup',
-  ];
-  return api.calls.filter(([m, p]) => shown.includes(m) && String(p['chat_id']) === OWNER).map(([m, p]) => [m, p]);
+  ]);
+  return api.calls.filter(([m, p]) => shown.has(m) && String(p['chat_id']) === OWNER).map(([m, p]) => [m, p]);
 }
 
 test('guest_message updates are asked for', async () => {

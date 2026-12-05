@@ -1,6 +1,20 @@
 // Group direct (config.FEATURES group_direct): a colleague's ask in a group is answered in the group, nothing is copied
 // into the owner's private chat, only approvals reach the owner, and only the group's admins can give it work there.
-import { GROUP, OWNER, agent, agentSends, api, body, fresh, joinGroup, say, sent, setFeatures, tg } from './harness.ts';
+import {
+  GROUP,
+  OWNER,
+  agent,
+  agentSends,
+  api,
+  body,
+  fresh,
+  got,
+  joinGroup,
+  say,
+  sent,
+  setFeatures,
+  tg,
+} from './harness.ts';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import * as cases from '../../src/cases.ts';
 import * as machine from '../../src/machine.ts';
@@ -50,7 +64,7 @@ test('with group direct a non-admin gets a polite no and no turn, for a new ask 
   await say(`${BOT} show me the orders table schema`, { chat: GROUP, frm: STRANGER });
   expect(Object.values(state.tasks)).toEqual([]);
   expect(t3log.started).toEqual([]);
-  const no = sent(api, GROUP['id'] as number).filter(([, p]) => body(p).includes("only this group's admins"));
+  const no = sent(api, GROUP['id']).filter(([, p]) => body(p).includes("only this group's admins"));
   expect(no).toHaveLength(1);
   // in a thread an admin started, their tag doesn't reach the agent either
   api.admins = [Number(FRIEND['id'])];
@@ -85,7 +99,7 @@ test('only an approval reaches the owner, in their private chat', async () => {
   const cards = sent(api).filter(([, p]) => body(p).includes('Approve?'));
   expect(cards).toHaveLength(1);
   expect(cards[0]?.[1]['chat_id']).toBe(Number(OWNER)); // the owner's chat, not the group
-  expect(sent(api, GROUP['id'] as number).filter(([, p]) => body(p).includes('Approve?'))).toEqual([]);
+  expect(sent(api, GROUP['id']).filter(([, p]) => body(p).includes('Approve?'))).toEqual([]);
 });
 
 test('a case opened before the switch stops copying the group into the owner chat', async () => {
@@ -127,20 +141,20 @@ test("the agent's notes to the owner about a group conversation go to a thread o
   expect(ownerTopics()).toHaveLength(1); // one per conversation, reused
   expect(ownerTopics()[0]).toContain('how many orders today');
   const toOwner = sent(api, Number(OWNER));
-  const thread = task.owner_dm;
+  const thread = got(task.owner_dm, 'owner_dm');
   expect(thread).toBeTruthy();
   expect(toOwner.map(([, p]) => String(p['message_thread_id']))).toEqual([thread, thread, thread]); // head + two notes
   const text = toOwner.map(([, p]) => body(p)).join('\n');
   expect(text).toContain('The details.');
   expect(text).toContain('More details.');
   expect(text).toContain('in Team'); // the head says which group it is about
-  expect(sent(api, GROUP['id'] as number)).toEqual([]); // the group is untouched
+  expect(sent(api, GROUP['id'])).toEqual([]); // the group is untouched
   // another conversation gets a thread of its own
   await say(`${BOT} and the refunds?`, { chat: GROUP, frm: STRANGER });
   const other = Object.values(state.tasks).find((t) => t !== task) as Task;
   await agentSends(other, [{ type: 'message', to: 'owner', text: 'Other.' }]);
   expect(other.owner_dm).toBeTruthy();
-  expect(other.owner_dm).not.toBe(task.owner_dm);
+  expect(other.owner_dm).not.toBe(got(task.owner_dm, 'owner_dm'));
   expect(ownerTopics()).toHaveLength(2);
 });
 
@@ -157,7 +171,7 @@ test("the owner's own ask in a group is told about in its own thread in their pr
       .map(([, p]) => body(p))
       .join('\n'),
   ).toContain('Only for you.');
-  expect(sent(api, GROUP['id'] as number)).toEqual([]);
+  expect(sent(api, GROUP['id'])).toEqual([]);
 });
 
 test("an approval for a group ask is asked in that conversation's thread in the owner chat", async () => {
@@ -173,7 +187,7 @@ test("an approval for a group ask is asked in that conversation's thread in the 
     [string, Record<string, unknown>],
   ];
   expect(task.owner_dm).toBeTruthy();
-  expect(String(card['message_thread_id'])).toBe(task.owner_dm);
+  expect(String(card['message_thread_id'])).toBe(got(task.owner_dm, 'owner_dm'));
 });
 
 test("a poll's close button for the owner's group ask goes to that conversation's thread in their private chat", async () => {
@@ -189,7 +203,7 @@ test("a poll's close button for the owner's group ask goes to that conversation'
   const close = sent(api, Number(OWNER)).find(([, p]) => JSON.stringify(p).includes('poll_close'));
   expect(close).toBeDefined();
   expect(task.owner_dm).toBeTruthy();
-  expect(String(close?.[1]['message_thread_id'])).toBe(task.owner_dm);
+  expect(String(close?.[1]['message_thread_id'])).toBe(got(task.owner_dm, 'owner_dm'));
 });
 
 test('a note about a group conversation that is the first thing the owner hears goes to its thread, not the bare chat', async () => {
@@ -204,5 +218,5 @@ test('a note about a group conversation that is the first thing the owner hears 
   await cases.note(task, 'Heads up.');
   expect(task.owner_dm).toBeTruthy();
   const note = sent(api, Number(OWNER)).find(([, p]) => body(p).includes('Heads up.'));
-  expect(String(note?.[1]['message_thread_id'])).toBe(task.owner_dm);
+  expect(String(note?.[1]['message_thread_id'])).toBe(got(task.owner_dm, 'owner_dm'));
 });

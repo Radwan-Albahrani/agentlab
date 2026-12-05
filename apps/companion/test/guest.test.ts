@@ -129,7 +129,7 @@ function guestTask(channel = GUEST): Task {
   });
 }
 
-function lastItem(task: Task): { state: string; where?: string; note?: string } {
+function lastItem(task: Task): { state: string; where?: string | undefined; note?: string | undefined } {
   const it = ledger.items(task).at(-1);
   if (!it) throw new Error('no item');
   return it;

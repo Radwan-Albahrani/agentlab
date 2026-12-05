@@ -73,7 +73,7 @@ test('an ask in General gets a topic of its own, named from the ask, where the t
     message(`${BOT} also check the refunds`, {
       chat: FORUM,
       reply_to_message: {
-        message_id: api.lastId(FORUM['id'] as number),
+        message_id: api.lastId(FORUM['id']),
         from: user(BOT_ID, 'Companion', '', null, true),
       },
     }),
