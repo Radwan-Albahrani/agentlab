@@ -18,7 +18,7 @@ import {
   type Who,
 } from './access.ts';
 import { newId, projectsOf, roleStatus, statusById, takeNumber } from './boards.ts';
-import { DocketError, type Ctx } from './ctx.ts';
+import { DocketError, type Ctx, type Jobs } from './ctx.ts';
 import {
   boards,
   comments,
@@ -34,6 +34,7 @@ import {
 import { log, nameOf } from './history.ts';
 import { identifier } from './inbox.ts';
 import { prOf } from './linear/api.ts';
+import { syncPeople } from './people.ts';
 import { positionBefore } from './positions.ts';
 import { archived, assigned, closed, isRunning, moved, runOf, stopRun, textOf, unblocked } from './runs.ts';
 
@@ -689,7 +690,42 @@ export interface BulkValues {
   archive?: true | undefined;
 }
 
-// One change to many issues: every value is checked on every issue before anything changes.
+// The service's jobs with the ones that change something held until `send` (after a commit; never after a rollback).
+// A held call answers at once, so a change in a transaction never waits on the queue: nothing else runs inside it.
+function heldJobs(jobs: Jobs): { jobs: Jobs; send: () => Promise<void> } {
+  const held: (() => Promise<unknown>)[] = [];
+  const later = (call: () => Promise<unknown>): Promise<void> => {
+    held.push(call);
+    return Promise.resolve();
+  };
+  return {
+    jobs: {
+      dispatch: (d) => later(() => jobs.dispatch(d)),
+      notify: (d) => later(() => jobs.notify(d)),
+      mergeOk: (runId, by, delayMs) => later(() => jobs.mergeOk(runId, by, delayMs)),
+      undoMerge: async (runId) => {
+        await later(() => jobs.undoMerge(runId));
+        return true;
+      },
+      linearPush: (board, issue) => later(() => jobs.linearPush(board, issue)),
+      linearSchedule: (board, on) => later(() => jobs.linearSchedule(board, on)),
+      linearImport: (board, person) => jobs.linearImport(board, person),
+      linearRepair: (board) => jobs.linearRepair(board),
+      ofIssue: (issue) => jobs.ofIssue(issue),
+      list: (state) => jobs.list(state),
+      find: (id) => jobs.find(id),
+      retry: (id) => jobs.retry(id),
+      dismiss: (id) => jobs.dismiss(id),
+      failedFor: (agents) => jobs.failedFor(agents),
+    },
+    send: async () => {
+      for (const call of held) await call();
+    },
+  };
+}
+
+// One change to many issues, all or none: every value is checked on every issue first, then every issue changes in
+// one transaction, and what they queue (runs started or stopped, notices, Linear pushes) goes once it committed.
 export async function bulk(ctx: Ctx, who: Who, refs: string[], values: BulkValues): Promise<IssueRow[]> {
   const picked = refs.map((r) => issueFor(ctx, who, r, 'work'));
   for (const { issue, board } of picked) {
@@ -700,6 +736,28 @@ export async function bulk(ctx: Ctx, who: Who, refs: string[], values: BulkValue
       if (values[f] !== undefined) checked(ctx, board, issue, f, values[f]);
     }
   }
+  syncPeople(ctx); // the cluster's new people in first: a rollback must not take the rows it remembers adding
+  const held = heldJobs(ctx.jobs);
+  const inside = { ...ctx, jobs: held.jobs };
+  ctx.db.$client.run('begin immediate');
+  let out: IssueRow[];
+  try {
+    out = await bulkChange(inside, who, picked, values);
+    ctx.db.$client.run('commit');
+  } catch (error) {
+    ctx.db.$client.run('rollback');
+    throw error;
+  }
+  await held.send();
+  return out;
+}
+
+async function bulkChange(
+  ctx: Ctx,
+  who: Who,
+  picked: { issue: IssueRow; board: BoardRow }[],
+  values: BulkValues,
+): Promise<IssueRow[]> {
   const out: IssueRow[] = [];
   for (const { issue, board } of picked) {
     let now = issue;

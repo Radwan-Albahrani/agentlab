@@ -177,6 +177,27 @@ describe('bulk edits', () => {
     await bulk(w.ctx, person(SARA), [a.id], { archive: true });
     expect(get(w.ctx, a.id).archived).toBe(true);
   });
+
+  test('one transaction: a change that fails on a later issue leaves the earlier ones, their history and jobs as they were', async () => {
+    const { w, board, role } = await setup();
+    const a = await createIssue(w.ctx, person(SARA), board, { title: 'A' });
+    const b = await createIssue(w.ctx, person(SARA), board, { title: 'B' });
+    const notices = w.jobs.notified.length;
+    const entries = historyOf(w.ctx, a.id).length;
+    // the database refuses B's change only once A's is written
+    w.ctx.db.$client.run(
+      "create trigger refuse_b before update of priority on issues when new.title = 'B' begin select raise(abort, 'B refused'); end",
+    );
+    const values = { priority: 1, status: role('ready'), assignee: { kind: 'person' as const, email: OMAR } };
+    await refused(bulk(w.ctx, person(SARA), [a.id, b.id], values), 'Failed query: update "issues"');
+    expect(get(w.ctx, a.id)).toEqual(a);
+    expect(historyOf(w.ctx, a.id)).toHaveLength(entries);
+    expect(w.jobs.notified).toHaveLength(notices); // OMAR is never told of an assignment that did not happen
+    w.ctx.db.$client.run('drop trigger refuse_b');
+    await bulk(w.ctx, person(SARA), [a.id, b.id], values);
+    expect([get(w.ctx, a.id).priority, get(w.ctx, b.id).priority]).toEqual([1, 1]);
+    expect(w.jobs.notified.slice(notices).map((n) => n.person)).toEqual([OMAR, OMAR]);
+  });
 });
 
 describe('archive and followers', () => {
