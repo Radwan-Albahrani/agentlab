@@ -106,11 +106,10 @@ export const HALTS = {
   stuck: [],
 } as const satisfies Record<string, readonly string[]>;
 export type Halt = keyof typeof HALTS;
+// A halt as Docket answers it: an answer's schema is encoded, which a preprocess cannot be
+export const HaltShown = z.enum(Object.keys(HALTS) as [Halt, ...Halt[]]);
 // halting: the one state before requesting and confirming, saved by agents and Docket before them
-export const Halt = z.preprocess(
-  (s) => (s === 'halting' ? 'requesting' : s),
-  z.enum(Object.keys(HALTS) as [Halt, ...Halt[]]),
-);
+export const Halt = z.preprocess((s) => (s === 'halting' ? 'requesting' : s), HaltShown);
 export const HALT_TRIES = 3; // stops sent to T3 before the run is stuck
 export const HALT_CHECK_MS = [5_000, 10_000, 20_000, 40_000] as const; // after a stop, T3 is read after each in turn
 export const HALT_CHECKS = HALT_CHECK_MS.length; // reads of T3 after a stop before another is sent

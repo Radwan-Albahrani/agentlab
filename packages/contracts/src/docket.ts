@@ -7,7 +7,7 @@ import {
   BoardKind,
   BoardRole,
   EstimateScale,
-  Halt,
+  HaltShown,
   Relation,
   Stage,
   StatusRole,
@@ -208,8 +208,8 @@ export const IssueCard = z.object({
   links: z.number().int(), // its links and PRs
   creator: Actor,
   stage: Stage.nullable(),
-  // a stopped or failed run's chats (null: none, or a run that is not over); stuck: its owner stops them in T3
-  halt: z.object({ state: Halt, why: z.string() }).nullable(),
+  // a stopping or failed run's chats (null: none, or a run that is not over); stuck: its owner stops them in T3
+  halt: z.object({ state: HaltShown, why: z.string() }).nullable(),
   ask: AskView.nullable(),
   pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).nullable(),
   note: z.string(), // where its run stands, in a line
