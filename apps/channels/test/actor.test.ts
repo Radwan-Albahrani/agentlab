@@ -119,6 +119,7 @@ function scripted(): [Opener, Script] {
       },
       onAction: () => undefined,
       onChange: () => undefined,
+      SIGNS: false,
       dmOwner: () => 'D_OWNER',
       lastError: () => '',
       post: (_c: string, _t: string | null, text: string) => {
@@ -227,6 +228,20 @@ describe('the lifecycle', () => {
       NotLive,
     );
   });
+});
+
+test('where the app shows the bot as sender, a shared channel signs each send once with its companion; a sole one not', async () => {
+  const [open, s] = scripted();
+  const w = world(open);
+  secrets(w, 'home-slack', SLACK_SECRETS);
+  const actor = run(SLACK, w);
+  await actor.start();
+  const post = (text: string) => ({ op: 'post' as const, conversation: 'D_OWNER', thread: null, text });
+  await actor.send('leafy', post('alone'));
+  actor.channel = { ...SLACK, attach: [...SLACK.attach, attach('sage', { triggers: ['/sage'] })] };
+  await actor.send('sage', post('shared'));
+  await actor.send('leafy', post('shared too'));
+  expect(s.posts).toEqual(['alone', 'Sage: shared', 'Leafy: shared too']);
 });
 
 function slackMessage(text: string, more: Partial<Message> = {}): Message {
@@ -349,12 +364,69 @@ describe('a shared WhatsApp channel: Leafy and Sage on their own triggers', () =
     expect(w.sink.messages()).toHaveLength(2);
   });
 
-  test("each answer carries its companion's name, and a reply in Sage's thread goes back to Sage", async () => {
-    const [actor, w, wa, fake] = await open();
+  test("each reply carries exactly one signature, its own companion's", async () => {
+    const [actor, , wa, fake] = await open();
+    await ownerSays(wa, '/sage review the PR');
+    await ownerSays(wa, '/leafy what is on today');
+    const post = (text: string) => ({ op: 'post' as const, conversation: OWNER, thread: null, text });
+    expect((await actor.send('sage', post('Two comments.'))).refused).toBeNull();
+    expect((await actor.send('leafy', post('Three meetings.'))).refused).toBeNull();
+    const sent = fake.sent();
+    expect(sent).toContain('*Sage:* Two comments.');
+    expect(sent).toContain('*Leafy:* Three meetings.');
+    for (const s of sent) expect(s.match(/\*[^*\n]+:\* /g)).toHaveLength(1);
+    expect(sent.some((s) => s.includes('Home'))).toBe(false);
+  });
+
+  test('its own sends coming back from WhatsApp are never heard again, known by their ids', async () => {
+    const [actor, w, wa] = await open();
+    await ownerSays(wa, '/leafy ask Sage');
+    // Leafy's answer names Sage's trigger: were it taken for the owner's message, Sage would get it
+    const sent = await actor.send('leafy', {
+      op: 'post',
+      conversation: OWNER,
+      thread: null,
+      text: '/sage please check',
+    });
+    expect(sent.refused).toBeNull();
+    const id = wa.sent.at(-1) ?? '';
+    expect(id).not.toBe('');
+    const before = w.sink.messages().length;
+    await wa.handleEvent(event('message', payload('*Leafy:* /sage please check', { id })));
+    await wa.handleEvent(event('message', payload('/sage please check', { id })));
+    await settled();
+    expect(w.sink.messages()).toHaveLength(before);
+  });
+
+  test("a person's message that starts like a signature is still theirs, and is delivered", async () => {
+    const [actor, w, wa] = await open();
+    await ownerSays(wa, '/sage review the PR');
+    await actor.send('sage', { op: 'post', conversation: OWNER, thread: null, text: 'Two comments.' });
+    const sageId = wa.sent.at(-1) ?? '';
+    // replies to Sage's message (so calls), written like its signature and like the channel's
+    for (const text of ['*Sage:* you missed one', 'Sage: and this one', '*Home:* thanks']) {
+      await wa.handleEvent(event('message', payload(text, { replied_to_id: sageId })));
+    }
+    await settled();
+    expect(
+      w.sink
+        .messages()
+        .slice(-3)
+        .map((m) => m.companion),
+    ).toEqual(['sage', 'sage', 'sage']);
+    expect(
+      w.sink
+        .messages()
+        .slice(-3)
+        .map((m) => m.text)
+        .join('|'),
+    ).toContain('you missed one');
+  });
+
+  test("a reply in Sage's thread goes back to Sage", async () => {
+    const [actor, w, wa] = await open();
     await ownerSays(wa, '/sage review the PR');
     const sent = await actor.send('sage', { op: 'post', conversation: OWNER, thread: null, text: 'Two comments.' });
-    expect(sent.refused).toBeNull();
-    expect(fake.sent().some((s) => s.includes('Sage: Two comments.'))).toBe(true);
     await actor.heard({
       channel: OWNER,
       ts: 'NEXT1',

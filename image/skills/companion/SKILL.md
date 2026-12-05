@@ -272,7 +272,7 @@ connection, its lifecycle and a safety floor are agentlab's, and handling stays 
 
 Never loosened by any hook or setting: a paused channel sends nothing; on WhatsApp it writes only in the owner's self
 chat or a chat that wrote to it in the last day; at most 30 sends a minute and 5 new conversations an hour per channel.
-On a channel shared by several companions each answer starts with its companion's name.
+On a channel shared by several companions each message carries exactly one signature, its companion's.
 
 ## Settings and secrets
 

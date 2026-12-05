@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import type { Action, Button, ChannelContext, Message, PostOptions, Transport } from '@agentlab/chat-adapters';
 import { loadAdapter } from '@agentlab/chat-adapters/registry';
+import { writingAs } from '@agentlab/chat-adapters/writer';
 import { adapter as registered } from '@agentlab/cluster';
 import {
   jobKey,
@@ -368,10 +369,10 @@ export class ChannelActor {
     return [this.owner(), t?.dmOwner() ?? ''].filter(Boolean);
   }
 
-  // On a shared channel each companion's words start with its name, so people can tell who answers (plain text: every
-  // app shows it the same; where the app signs messages itself, its signature is the channel's label).
-  private signed(a: Attachment, text: string): string {
-    return this.channel.attach.length > 1 ? `${a.name}: ${text}` : text;
+  // One signature per message, its companion's: a transport that signs (SIGNS) signs each send with the writer it runs
+  // under (writingAs); elsewhere the app shows the bot as sender, so on a shared channel the words start with the name.
+  private signed(t: Transport, a: Attachment, text: string): string {
+    return this.channel.attach.length > 1 && !t.SIGNS ? `${a.name}: ${text}` : text;
   }
 
   // A companion's send: its hooks may change or refuse it, then the floor decides, then the transport sends.
@@ -402,7 +403,7 @@ export class ChannelActor {
     });
     if (why) return refused(why);
     const t = this.transport;
-    const sent = await this.deliver(t, a, send);
+    const sent = await writingAs(a.name, () => this.deliver(t, a, send));
     if (!sent.ts && !sent.refused) return refused(t.lastError() || 'not sent');
     if (
       sent.ts &&
@@ -431,7 +432,7 @@ export class ChannelActor {
 
   private async deliver(t: Transport, a: Attachment, send: Send): Promise<Sent> {
     const ok = (ts: string | null, thread: string | null = null): Sent => ({ ts, thread, refused: null });
-    const look = (l: Look | undefined): PostOptions => lookOf(l, (md) => this.signed(a, md));
+    const look = (l: Look | undefined): PostOptions => lookOf(l, (md) => this.signed(t, a, md));
     switch (send.op) {
       case 'post': {
         const opts = {
@@ -439,11 +440,11 @@ export class ChannelActor {
           ...(send.look?.broadcast ? { broadcast: true } : {}),
           ...(send.look?.noteBelow ? { noteBelow: true } : {}),
         };
-        return ok(await t.post(send.conversation, send.thread, this.signed(a, send.text), opts));
+        return ok(await t.post(send.conversation, send.thread, this.signed(t, a, send.text), opts));
       }
       case 'update':
         return ok(
-          (await t.update(send.conversation, send.ts, this.signed(a, send.text), look(send.look))) ? send.ts : null,
+          (await t.update(send.conversation, send.ts, this.signed(t, a, send.text), look(send.look))) ? send.ts : null,
         );
       case 'noteOnly':
         return ok(await t.noteOnly(send.conversation, send.thread, send.line));
@@ -456,7 +457,7 @@ export class ChannelActor {
         const [ts, thread] = await t.startThread(
           send.conversation,
           send.title,
-          this.signed(a, send.text),
+          this.signed(t, a, send.text),
           look(send.look),
         );
         return ok(ts, thread);

@@ -146,7 +146,8 @@ export function channelContext(db: Db, current: () => Channel, paths: Paths, log
   return {
     app: channel.app,
     id: channel.id,
-    // how its messages are signed where the app shows no sender: its only companion's name, else the channel's label
+    // the signature of what the transport writes on its own (a companion's sends carry its own): its only companion's
+    // name, else the channel's label
     name: sole?.name ?? (channel.label || channel.id),
     log,
     secret,
