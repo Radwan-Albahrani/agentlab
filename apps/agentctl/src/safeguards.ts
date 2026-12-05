@@ -35,6 +35,7 @@ export const files = {
 };
 
 export const AUTOHEAL = 'agentlab-autoheal';
+export const CHECK_LABEL = 'agentlab.check'; // scripts/check.sh and hub/test.sh label their containers with it
 export const FAILED_CHECKS = 6; // health checks failed in a row before a restart (several minutes)
 export const SYSTEM_RESERVE = '6G'; // system.slice's MemoryLow: the host's services keep this much
 
@@ -49,7 +50,8 @@ export function script(cfg: Pick<Cluster, 'data'>): string {
     `# agentlab: restarts a container whose health check failed ${FAILED_CHECKS} times in a row. Written by agentctl apply;`,
     `# run every minute by ${AUTOHEAL}.timer. Each restart goes to the journal and to ${autohealLog(cfg)}.`,
     `log=${autohealLog(cfg)}`,
-    'for id in $(docker ps -q --filter health=unhealthy); do',
+    `# a check's throwaway containers (label ${CHECK_LABEL}) are no deployment: never restarted, never an alert`,
+    `for id in $(docker ps --filter health=unhealthy --format '{{.ID}} {{.Label "${CHECK_LABEL}"}}' | awk '$2 == "" {print $1}'); do`,
     '  streak=$(docker inspect -f \'{{.State.Health.FailingStreak}}\' "$id" 2>/dev/null || echo 0)',
     '  name=$(docker inspect -f \'{{.Name}}\' "$id" | tr -d /)',
     `  [ "\${streak:-0}" -ge ${FAILED_CHECKS} ] || continue`,

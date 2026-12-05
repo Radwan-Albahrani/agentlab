@@ -55,7 +55,7 @@ function hostWith(state: { timer: boolean; watchdog?: boolean }): string[][] {
 
 test('the script restarts a container unhealthy for 6 checks and records it for the watcher', () => {
   const text = guards.script(cfg);
-  expect(text).toContain('docker ps -q --filter health=unhealthy');
+  expect(text).toContain('docker ps --filter health=unhealthy');
   expect(text).toContain('-ge 6 ]');
   expect(text).toContain('docker restart -t 30');
   expect(text).toContain('log=/srv/agentlab/hub/watch/autoheal.jsonl');
@@ -64,13 +64,13 @@ test('the script restarts a container unhealthy for 6 checks and records it for 
   expect(guards.reserve()).toContain('MemoryLow=6G');
 });
 
-test('the script writes one JSON line per restart', () => {
+test('the script writes one JSON line per restart, and leaves the checks’ own containers alone', () => {
   const bin = join(dir, 'bin');
   mkdirSync(bin);
-  // a docker with one container unhealthy for 7 checks
+  // a docker with two containers unhealthy for 7 checks: jellyfin, and a check's throwaway hub (labelled agentlab.check)
   writeFileSync(
     join(bin, 'docker'),
-    '#!/bin/bash\ncase "$1 $2" in\n"ps -q") echo abc ;;\n"inspect -f") case "$3" in *Failing*) echo 7 ;; *) echo /jellyfin ;; esac ;;\nesac\n',
+    '#!/bin/bash\ncase "$1 $2" in\n"ps --filter") printf "abc \\ndef 1\\n" ;;\n"inspect -f") case "$3" in *Failing*) echo 7 ;; *) [ "$4" = abc ] && echo /jellyfin || echo /agentlab-hub-test-1-0 ;; esac ;;\nesac\n',
   );
   chmodSync(join(bin, 'docker'), 0o755);
   const log = join(dir, 'data', 'hub', 'watch', 'autoheal.jsonl');
@@ -79,6 +79,7 @@ test('the script writes one JSON line per restart', () => {
     env: { ...process.env, PATH: `${bin}:${process.env['PATH']}` },
   });
   expect(p.stdout.toString()).toContain('restarting jellyfin: unhealthy, 7 failed checks in a row');
+  expect(p.stdout.toString()).not.toContain('agentlab-hub-test');
   const line = JSON.parse(readFileSync(log, 'utf8').trim()) as Record<string, unknown>;
   expect(line).toMatchObject({ container: 'jellyfin', streak: 7, ok: true });
   expect(typeof line['at']).toBe('number');

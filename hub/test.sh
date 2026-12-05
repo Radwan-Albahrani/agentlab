@@ -73,12 +73,13 @@ cmd_instance() {
   case "${1:-}" in
     start)
       cmd_instance stop >/dev/null
-      # the images' own hub, web app and Docket with the test helpers beside their code; each keeps its data inside
+      # the images' own hub, web app and Docket with the test helpers beside their code; each keeps its data inside.
+      # No health check: the images' probes ask port 8080, these answer on their own ports (wait_up checks them)
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
         local docket_port=$((TEST_PORT + DOCKET_OFFSET + i))
-        docker run "${POOL[@]}" --label agentlab.check=1 -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
+        docker run "${POOL[@]}" --label agentlab.check=1 --no-healthcheck -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
           -v "${REPO}/apps/docket/test:/app/apps/docket/test:ro" "${docket_image}" bun apps/docket/test/instance.ts >/dev/null &
-        docker run "${POOL[@]}" --label agentlab.check=1 -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
+        docker run "${POOL[@]}" --label agentlab.check=1 --no-healthcheck -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
           -e HUB_DOCKET_URL="http://127.0.0.1:${docket_port}" \
           -v "${REPO}/apps/hub/test:/app/apps/hub/test:ro" "${image}" bun apps/hub/test/instance.ts /tmp/hub >/dev/null &
       done
