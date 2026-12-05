@@ -141,19 +141,30 @@ jobs:
 
   # main's measured test times, merged from its shards and kept for the next runs to balance by
   timings:
-    if: github.ref == 'refs/heads/main'
-    needs: tests
+    if: always() && github.ref == 'refs/heads/main'
+    needs: [tests, browser]
     runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@v7.0.1
+        with: { sparse-checkout: scripts/ci, filter: 'blob:none' }
+      - uses: oven-sh/setup-bun@v2.2.0
+        with: { bun-version-file: .bun-version }
       - uses: actions/download-artifact@v8.0.2
-        with: { pattern: test-timings-*, path: timings }
+        with: { pattern: '*-timings-*', path: timings }
+      - uses: actions/download-artifact@v8.0.2
+        with: { pattern: e2e-report-*, path: reports }
       - run: |
           jq -s '{version: 1, files: (map(.files) | add)}' timings/*/.test-timings.json > .test-timings.json
+          bun scripts/ci/e2e-shard.ts timings reports/*/.report.json > .e2e-timings.json
       - uses: actions/cache/save@v6.1.0
         with:
           path: .test-timings.json
           key: test-timings-${{ github.sha }}
+      - uses: actions/cache/save@v6.1.0
+        with:
+          path: .e2e-timings.json
+          key: e2e-timings-${{ github.sha }}
 
   # the web app's unit tests (Vitest), in random order, files sharing a worker's module graph (src/test/setup.ts
   # resets what a file changes)
@@ -265,14 +276,37 @@ jobs:
           done
           for p in "${pids[@]}"; do wait "$p"; done
       - if: steps.setup.outputs.needed == 'true'
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: .e2e-timings.json
+          key: e2e-timings-${{ github.sha }}
+          restore-keys: e2e-timings-
+      # this shard's tests, dealt by main's measured times (scripts/ci/e2e-shard.ts): every test lands in one shard
+      - if: steps.setup.outputs.needed == 'true'
+        name: deal
+        run: |
+          playwright=$(sed -n 's/^PLAYWRIGHT=\([^ ]*\).*/\1/p' hub/test.sh)
+          docker run --rm -v "$PWD/hub/web/e2e:/e2e" -w /e2e "$playwright" npx playwright test --list > /tmp/e2e-all.txt
+          bun scripts/ci/e2e-shard.ts deal /tmp/e2e-all.txt .e2e-timings.json \
+            ${{ strategy.job-total }} ${{ matrix.shard }} > hub/web/e2e/.shard.txt
+          echo "$(wc -l < hub/web/e2e/.shard.txt) of $(grep -c '^ *\[' /tmp/e2e-all.txt) tests"
+      - if: steps.setup.outputs.needed == 'true'
         name: browser
         env:
           IMAGE: agentlab/hub:ci
           DOCKET_IMAGE: agentlab/docket:ci
           E2E_MODULES: host
-          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          TEST_LIST: .shard.txt
+          REPORT: ${{ github.ref == 'refs/heads/main' && '.report.json' || '' }}
+          SHARD_NAME: ${{ matrix.shard }}/${{ strategy.job-total }}
           HUBS: 4
-        run: scripts/ci/budget.sh 60 "browser $SHARD" -- hub/test.sh browser
+        run: scripts/ci/budget.sh 60 "browser $SHARD_NAME" -- hub/test.sh browser
+      - if: github.ref == 'refs/heads/main' && steps.setup.outputs.needed == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: e2e-report-${{ matrix.shard }}
+          path: hub/web/e2e/.report.json
+          retention-days: 1
 
   # The run's one verdict (the dependency job reads it; the merge queue requires it): every job above passed (a job
   # the diff does not reach passes having run nothing), none failed or was cancelled.

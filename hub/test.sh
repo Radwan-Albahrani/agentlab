@@ -110,10 +110,13 @@ cmd_e2e() {
   # E2E_MODULES=host: the e2e folder's node_modules are installed already (CI restores them), else a volume of their own
   local modules=(-v agentlab-hub-e2e-modules:/e2e/node_modules) install='/opt/bun/bun install --frozen-lockfile --silent &&'
   [ "${E2E_MODULES:-}" = host ] && modules=() install=''
+  # SHARD=i/n: Playwright's own shard; TEST_LIST=<file in e2e/>: only the tests it lists (CI deals them by time);
+  # REPORT=<file in e2e/>: also a JSON report there (CI keeps main's times from it)
+  local only="${SHARD:+--shard=${SHARD}} ${TEST_LIST:+--test-list=/e2e/${TEST_LIST}} ${REPORT:+--reporter=list,json}"
   docker run "${POOL[@]}" --label agentlab.check=1 --rm --network host --ipc host -e BASE_URL="${base}" -e SHOTS="${SHOTS:+/shots}" \
-    -v "${bin}:/opt/bun:ro" -v "${HUB}/web/e2e:/e2e" "${modules[@]}" \
+    -e PLAYWRIGHT_JSON_OUTPUT_NAME="${REPORT:+/e2e/${REPORT}}" -v "${bin}:/opt/bun:ro" -v "${HUB}/web/e2e:/e2e" "${modules[@]}" \
     ${SHOTS:+-v "${SHOTS}:/shots"} -w /e2e "${PLAYWRIGHT}" \
-    sh -c "${install} /opt/bun/bun x playwright test ${SHARD:+--shard=${SHARD}} \"\$@\"" _ "${specs[@]}"
+    sh -c "${install} /opt/bun/bun x playwright test ${only} \"\$@\"" _ "${specs[@]}"
   rc=$?
   rmdir "${HUB}/web/e2e/node_modules" 2>/dev/null || true
   return "${rc}"
