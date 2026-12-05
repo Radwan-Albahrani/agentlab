@@ -21,7 +21,12 @@ export function priv(uid = OWNER_ID): Json {
   return { id: uid, type: 'private', first_name: 'Sam' };
 }
 
-export function group(gid = -100123456, title = 'Team', username: string | null = null, forum = false): Json {
+export function group(
+  gid = -100123456,
+  title = 'Team',
+  username: string | null = null,
+  forum = false,
+): Json & { id: number } {
   return {
     id: gid,
     type: 'supergroup',

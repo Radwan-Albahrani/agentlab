@@ -1,6 +1,6 @@
 // The turns and outbox queues on a real Valkey (AGENTLAB_TEST_QUEUE): a start that fails while T3 is down retries and
 // starts one chat, a re-run continues the checkpointed chat, an item is delivered once and before the turn's last words.
-import { bot, fresh, ROUTE, t3Quiet } from './harness.ts';
+import { bot, fresh, got, ROUTE, t3Quiet } from './harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -81,7 +81,7 @@ describe.skipIf(!SOCKET)('on a real queue', () => {
     const job = await jobs.queue('turns').getJob(id);
     await until('the job to end', () => Boolean(job) && ids.length === 2);
     expect(await jobs.queue('turns').getJobState(id)).toBe('completed');
-    expect(machine.running(state.tasks[keyOf(t)])).toBe(true);
+    expect(machine.running(got(state.tasks[keyOf(t)], 'task'))).toBe(true);
   });
 
   test('a start that never gets through ends failed, says so and leaves no task', async () => {
@@ -145,7 +145,7 @@ describe.skipIf(!SOCKET)('on a real queue', () => {
       private: false,
     };
     await jobs.enqueue(tasks.turnJob, data, { jobId: tasks.turnId(k, '9.5'), ...FAST });
-    await until('the message', () => sent.length === 1 && machine.running(state.tasks[k]));
+    await until('the message', () => sent.length === 1 && machine.running(got(state.tasks[k], 'task')));
     await jobs.enqueue(tasks.turnJob, data, { jobId: tasks.turnId(k, '9.5'), ...FAST }); // the same message again
     await Bun.sleep(200);
     expect(sent).toEqual(['and the dead letters']);
@@ -183,7 +183,7 @@ describe.skipIf(!SOCKET)('on a real queue', () => {
     const inThread = () => bot.messages.filter((m) => m['channel'] === 'C_TECH' && m['thread_ts'] === '300.1');
     await agentSends(t, [{ type: 'message', to: 'thread', text: 'Release today!' }]);
     await until('the post', () => inThread().length === 1 && ledger.items(t)[0]?.state === 'sent');
-    const [it] = ledger.items(t);
+    const it = got(ledger.items(t)[0], 'item');
     await jobs.enqueue(
       outbox.deliverJob,
       { task: keyOf(t), item: it.id },

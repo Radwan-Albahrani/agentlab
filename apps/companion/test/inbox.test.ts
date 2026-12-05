@@ -32,7 +32,7 @@ function channel(): void {
   });
   spyOn(reviews, 'fromSlack').mockImplementation((_ch, _tts, ts, text, opts) => {
     if (!text.includes('github.com')) return Promise.resolve(false);
-    calls.push(['review', ts, opts.by ?? null]);
+    calls.push(['review', ts, opts?.by ?? null]);
     return Promise.resolve(true);
   });
 }

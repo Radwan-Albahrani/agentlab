@@ -1,4 +1,4 @@
-import { bot, fresh, setSettings, slack, t3Quiet } from './harness.ts';
+import { bot, fresh, got, setSettings, slack, t3Quiet } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -366,7 +366,7 @@ function starts(): [string, string][] {
 function onlyTask(): Task {
   const all = Object.values(state.tasks);
   expect(all).toHaveLength(1);
-  return all[0];
+  return got(all[0], 'task');
 }
 
 test('a question starts on the standard model and is answered there', async () => {
