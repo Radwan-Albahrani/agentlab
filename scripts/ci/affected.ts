@@ -2,6 +2,7 @@
 // Usage: bun scripts/ci/affected.ts [base]   (base: the PR's base branch; none means everything). Prints one line per
 // output and appends them to $GITHUB_OUTPUT:
 //   tests   the workspace folders whose tests run ("all", or a space-separated list, or "" for none)
+//   lint    the workspace folders the type-aware lint checks, the same way (a file's lint reads its imports' types)
 //   web     the web app's checks (hub/web)          e2e     the browser suite        shell   shellcheck
 //   images  a JSON list of the images to build
 // Imports between workspace members follow their package.json (scripts/boundaries.ts holds every import to it), so a
@@ -61,13 +62,14 @@ export function reached(all: Member[], changed: Set<string>): Set<string> {
 
 export interface Selection {
   tests: string;
+  lint: string;
   web: boolean;
   e2e: boolean;
   shell: boolean;
   images: string[];
 }
 
-const EVERYTHING: Selection = { tests: 'all', web: true, e2e: true, shell: true, images: [...IMAGES] };
+const EVERYTHING: Selection = { tests: 'all', lint: 'all', web: true, e2e: true, shell: true, images: [...IMAGES] };
 
 // Files whose change can reach anything: the toolchain, the CI itself and the root configs.
 const GLOBAL = [
@@ -88,6 +90,11 @@ export function select(files: string[], all: Member[]): Selection {
   const hit = reached(all, inMembers);
   // anything else outside the members (scripts/, host/, cli/, image/, skills/...) may be read by a test: all of them
   const tests = outside.some((f) => !/^(docs\/|[^/]+\.md$)/.test(f)) ? 'all' : [...hit].sort().join(' ');
+  // the lint reads only imports: the members a member change reaches, and scripts/ (it imports members) with any
+  const changed = new Set(files.map(memberOf).filter((d) => dirs.has(d)));
+  const linted = [...reached(all, changed)];
+  if (linted.length || files.some((f) => f.startsWith('scripts/') && /\.tsx?$/.test(f))) linted.push('scripts');
+  const lint = linted.sort().join(' ');
   const web = files.some(webApp);
   const e2e = files.some((f) => f.startsWith('hub/')) || ['apps/hub', 'apps/docket'].some((d) => hit.has(d));
   const shell = files.some(
@@ -109,7 +116,7 @@ export function select(files: string[], all: Member[]): Selection {
       f === 'apps/agentctl/src/prebuild.ts',
   };
   const images = IMAGES.filter((img) => installs || files.some(own[img]));
-  return { tests, web, e2e, shell, images };
+  return { tests, lint, web, e2e, shell, images };
 }
 
 function changedFiles(base: string): string[] {
@@ -123,6 +130,7 @@ if (import.meta.main) {
   const picked = base ? select(files, members()) : EVERYTHING;
   const lines = [
     `tests=${picked.tests}`,
+    `lint=${picked.lint}`,
     `web=${picked.web}`,
     `e2e=${picked.e2e}`,
     `shell=${picked.shell}`,

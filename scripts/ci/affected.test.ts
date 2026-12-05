@@ -29,6 +29,14 @@ test('a member change runs the tests it reaches, without the web app or the imag
   expect(select(['apps/gate/src/main.ts'], ws).e2e).toBe(false);
 });
 
+test('the lint checks the members a change reaches and scripts/, never for the web app, a test fixture or docs', () => {
+  expect(select(['packages/files/src/index.ts'], ws).lint).toBe('apps/host apps/hub packages/files scripts');
+  expect(select(['scripts/boundaries.ts'], ws).lint).toBe('scripts');
+  for (const f of ['hub/web/src/api/types.ts', 'cluster.example.json', 'host/install', 'docs/architecture.md'])
+    expect(select([f], ws).lint).toBe('');
+  expect(select(['bun.lock'], ws).lint).toBe('all');
+});
+
 test('an image builds when how it builds changes: its Dockerfile, its own inputs, or what any member installs', () => {
   expect(select(['apps/gate/Dockerfile'], ws).images).toEqual(['apps/gate']);
   expect(select(['apps/companion/launcher/launcher.ts'], ws).images).toEqual(['apps/companion']);

@@ -22,8 +22,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The type-aware lint, over shards: the workspace's members over four, the web app's folders over two, each dealt
-  # by its files (scripts/ci/deal.sh: every path lands in one shard, new ones too).
+  # The type-aware lint, over shards: the workspace's members over six, the web app's folders (each screen its own) over
+  # three, each dealt by its files (scripts/ci/deal.sh: every path lands in one shard, new ones too). A pull request
+  # lints only what its diff reaches (the members it changes and their dependents; the web app when it changes).
   lint:
     name: lint (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.of }})
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
@@ -32,30 +33,42 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: workspace, shard: 1, of: 4 }
-          - { part: workspace, shard: 2, of: 4 }
-          - { part: workspace, shard: 3, of: 4 }
-          - { part: workspace, shard: 4, of: 4 }
-          - { part: web, shard: 1, of: 2 }
-          - { part: web, shard: 2, of: 2 }
+          - { part: workspace, shard: 1, of: 6 }
+          - { part: workspace, shard: 2, of: 6 }
+          - { part: workspace, shard: 3, of: 6 }
+          - { part: workspace, shard: 4, of: 6 }
+          - { part: workspace, shard: 5, of: 6 }
+          - { part: workspace, shard: 6, of: 6 }
+          - { part: web, shard: 1, of: 3 }
+          - { part: web, shard: 2, of: 3 }
+          - { part: web, shard: 3, of: 3 }
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
-      - uses: ./.github/actions/setup
-        with: { modules: "${{ matrix.part == 'web' && 'web' || 'root' }}" }
-      - if: matrix.part == 'workspace'
+      - id: setup
+        uses: ./.github/actions/setup
+        with:
+          modules: "${{ matrix.part == 'web' && 'web' || 'root' }}"
+          when: "${{ matrix.part == 'web' && 'web' || 'lint' }}"
+      - if: matrix.part == 'workspace' && steps.setup.outputs.needed == 'true'
         env:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
+          LINT: ${{ steps.setup.outputs.lint }}
         run: |
-          mapfile -t mine < <(scripts/ci/deal.sh ${{ matrix.of }} ${{ matrix.shard }} apps/*/ packages/*/ scripts/)
+          [ "$LINT" = all ] && LINT=$(echo apps/*/ packages/*/ scripts/)
+          # shellcheck disable=SC2086  # a space-separated list of folders
+          mapfile -t mine < <(scripts/ci/deal.sh ${{ matrix.of }} ${{ matrix.shard }} $LINT)
+          [ ${#mine[@]} -gt 0 ] || { echo "nothing the diff reaches falls to this shard"; exit 0; }
           echo "members: ${mine[*]}"
           scripts/ci/budget.sh 5 "lint (workspace $SHARD)" -- ./node_modules/.bin/oxlint --type-aware --deny-warnings "${mine[@]}"
-      - if: matrix.part == 'web'
+      - if: matrix.part == 'web' && steps.setup.outputs.needed == 'true'
         working-directory: hub/web
         env:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
         run: |
-          mapfile -t mine < <(../../scripts/ci/deal.sh ${{ matrix.of }} ${{ matrix.shard }} src/* vite.config.ts)
+          paths=(src/screens/* vite.config.ts)
+          for p in src/*; do [ "$p" = src/screens ] || paths+=("$p"); done
+          mapfile -t mine < <(../../scripts/ci/deal.sh ${{ matrix.of }} ${{ matrix.shard }} "${paths[@]}")
           echo "paths: ${mine[*]}"
           ../../scripts/ci/budget.sh 5 "lint (web $SHARD)" -- ./node_modules/.bin/oxlint --type-aware --deny-warnings "${mine[@]}"
 
