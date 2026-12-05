@@ -11,11 +11,11 @@ import { Button, LinkButton } from '../../ui/Button';
 import { Disclosure, Switch } from '../../ui/controls';
 import { Icon } from '../../ui/Icon';
 import { SubmitField } from '../../ui/inputs';
-import { Inline, Stack } from '../../ui/layout';
+import { Inline } from '../../ui/layout';
 import { Markdown } from '../../ui/Markdown';
 import { Section } from '../../ui/page';
 import { Qr } from '../../ui/Qr';
-import { List, Row } from '../../ui/Row';
+import { Setting, Settings } from '../../ui/Settings';
 import { Pill, Tag } from '../../ui/status';
 import { Text } from '../../ui/text';
 import { AddChannel, appsToAdd } from './AddChannel';
@@ -195,46 +195,30 @@ function ChannelCard({ d, a, secrets }: { d: Companion; a: CompanionApp; secrets
           {a.link && <LinkButton label="Open your own chat" icon="arrow" small to={a.link} />}
         </Inline>
       )}
-      {a.features
-        .filter((f) => f.type === 'text')
-        .map((f) => (
-          <Stack key={f.key} gap="xs">
-            <Text weight="semibold" size="md">
-              {f.label}
-            </Text>
-            <Text tone="muted" size="md">
-              {f.help}
-            </Text>
-            <SubmitField
-              initial={typeof f.value === 'string' ? f.value : ''}
-              keep
-              primary={false}
-              button="Save"
-              onSubmit={(value) => act(url('feature'), { app: a.id, key: f.key, value })}
-            />
-          </Stack>
-        ))}
-      {a.features.some((f) => f.type === 'bool') && (
-        <List>
-          {a.features
-            .filter((f) => f.type === 'bool')
-            .map((f) => (
-              <Row
-                key={f.key}
-                flat
-                wrap
-                title={f.label}
-                detail={f.help}
-                actions={
-                  <Switch
-                    on={f.value === true}
-                    label={f.label}
-                    onToggle={() => act(url('feature'), { app: a.id, key: f.key, value: f.value !== true })}
-                  />
-                }
-              />
-            ))}
-        </List>
+      {a.features.length > 0 && (
+        <Settings>
+          {a.features.map((f) =>
+            f.type === 'bool' ? (
+              <Setting key={f.key} label={f.label} help={f.help} flush="end">
+                <Switch
+                  on={f.value === true}
+                  label={f.label}
+                  onToggle={() => act(url('feature'), { app: a.id, key: f.key, value: f.value !== true })}
+                />
+              </Setting>
+            ) : (
+              <Setting key={f.key} label={f.label} help={f.help} flush="below">
+                <SubmitField
+                  initial={typeof f.value === 'string' ? f.value : ''}
+                  keep
+                  primary={false}
+                  button="Save"
+                  onSubmit={(value) => act(url('feature'), { app: a.id, key: f.key, value })}
+                />
+              </Setting>
+            ),
+          )}
+        </Settings>
       )}
       {a.state === 'live' && (
         <Inline>
