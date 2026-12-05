@@ -1,0 +1,40 @@
+#!/bin/bash
+# Before a push: format, lint and types over what the push changes (against the branch's upstream, else origin/main),
+# in a few seconds. CI runs everything again. Installed by `bun install` (package.json's prepare sets core.hooksPath);
+# `git push --no-verify` skips it.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 1
+start=$(date +%s%N)
+base=$(git merge-base HEAD '@{upstream}' 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null) || exit 0
+mapfile -t files < <(git diff --name-only --diff-filter=d "$base" -- '*.ts' '*.tsx' '*.json')
+[ ${#files[@]} -gt 0 ] || exit 0
+ws=() web=()
+for f in "${files[@]}"; do
+  case "$f" in
+    hub/web/e2e/*) ;;
+    hub/web/*) web+=("${f#hub/web/}") ;;
+    apps/* | packages/* | scripts/*) ws+=("$f") ;;
+  esac
+done
+rc=0
+check() { "$@" || { rc=1; echo "pre-push: failed: $*" >&2; }; }
+lintable() { printf '%s\n' "$@" | grep -E '\.tsx?$' || true; }
+if [ ${#ws[@]} -gt 0 ]; then
+  [ -x node_modules/.bin/oxlint ] || bun install --frozen-lockfile >/dev/null
+  check bun fmt --no-script --check "${ws[@]}"
+  mapfile -t lint < <(lintable "${ws[@]}")
+  [ ${#lint[@]} -eq 0 ] || check ./node_modules/.bin/oxlint --type-aware --deny-warnings --quiet "${lint[@]}"
+  check bun check --no-script
+fi
+if [ ${#web[@]} -gt 0 ]; then
+  (
+    cd hub/web || exit 1
+    [ -x node_modules/.bin/oxlint ] || bun install --frozen-lockfile >/dev/null
+    bun fmt --no-script --check "${web[@]}" || exit 1
+    mapfile -t lint < <(lintable "${web[@]}" | grep -v '^e2e/')
+    [ ${#lint[@]} -eq 0 ] || ./node_modules/.bin/oxlint --type-aware --deny-warnings --quiet "${lint[@]}" || exit 1
+    bun check --no-script
+  ) || { rc=1; echo "pre-push: the web app's checks failed" >&2; }
+fi
+echo "pre-push: format, lint and types in $((($(date +%s%N) - start) / 1000000)) ms"
+exit $rc

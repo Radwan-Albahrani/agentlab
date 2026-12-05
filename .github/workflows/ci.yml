@@ -1,107 +1,255 @@
-# Every check on each pull request, on main and on the dependency job's deps/* branches (the host pushes each upgrade
-# there and takes it only when this passes). scripts/check.sh runs them in pinned containers, so the runner only needs
-# Docker. `ci-ok` is the one verdict: green only when every other job passed.
+# Every check, side by side. A pull request runs what its diff can reach (scripts/ci/affected.ts); the merge queue,
+# main and the dependency job's deps/* branches (the host takes an upgrade only when this passes) run everything. Each
+# check has a time budget (scripts/ci/budget.sh) and fails past it. `ci-ok` is the one verdict: green only when every
+# other job passed or was not reached by the diff.
+# Runners: vars.RUNNER (small jobs) and vars.RUNNER_BIG (tests, browser, images) name them; GitHub's own until set.
 name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main, 'deps/**']
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
+# a new commit cancels its branch's run in progress (a merge group's ref is its own)
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: check (${{ matrix.part }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [types, shell, hub]
+  lint:
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: scripts/check.sh ${{ matrix.part }}
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - uses: ./.github/actions/setup
+        with: { modules: root web }
+      - run: scripts/ci/budget.sh 5 'lint (workspace)' -- ./node_modules/.bin/oxlint --type-aware --deny-warnings packages apps scripts
+      - working-directory: hub/web
+        run: ../../scripts/ci/budget.sh 5 'lint (web)' -- ./node_modules/.bin/oxlint --type-aware --deny-warnings src vite.config.ts
 
-  # every app and package of the workspace, and the scripts, each tested in a job of its own
-  folders:
-    runs-on: ubuntu-24.04
-    outputs:
-      tests: ${{ steps.list.outputs.tests }}
+  # types, format, the workspace's import rules and shellcheck: each a few seconds
+  types:
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
-      - id: list
-        run: echo "tests=$(ls -d apps/*/ packages/*/ scripts/ | sed 's|/$||' | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { modules: root web }
+      - run: scripts/ci/budget.sh 5 'typecheck (workspace)' -- bun check --no-script
+      - working-directory: hub/web
+        run: ../../scripts/ci/budget.sh 5 'typecheck (web)' -- bun check --no-script
+      - run: scripts/ci/budget.sh 2 format -- bun run format:check
+      - working-directory: hub/web
+        run: ../../scripts/ci/budget.sh 2 'format (web)' -- bun fmt --no-script --check
+      - run: scripts/ci/budget.sh 2 boundaries -- bun run boundaries
+      - if: steps.setup.outputs.shell == 'true'
+        run: scripts/ci/budget.sh 15 shellcheck -- scripts/check.sh shell
 
+  # The workspace's tests: files spread over the shards by their measured time (bun's --timings, kept from main's last
+  # run), a worker per core in each, every worker with a Valkey of its own; files run in random order in workers that
+  # keep one global (scripts/test-guard.ts resets what a file changes).
   tests:
-    name: tests (${{ matrix.folder }})
-    needs: folders
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    name: tests (${{ matrix.shard }}/2)
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 4
     strategy:
       fail-fast: false
       matrix:
-        folder: ${{ fromJSON(needs.folders.outputs.tests) }}
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: scripts/check.sh tests
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { modules: root, when: tests }
+      - if: steps.setup.outputs.needed == 'true'
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: .test-timings.json
+          key: test-timings-${{ github.sha }}
+          restore-keys: test-timings-
+      - if: steps.setup.outputs.needed == 'true'
+        name: test
         env:
-          TESTS: ${{ matrix.folder }}
-          CHECK_MEMORY: 4g # the folder's container; the test guard stops a bun test at 1.5 GB before that
+          TESTS: ${{ steps.setup.outputs.tests }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           AGENTLAB_TEST_RSS_MB: 1536
+        run: |
+          workers=$(nproc)
+          valkey=$(sed -n 's/^ *"valkey": *"\([^"]*\)",\{0,1\}$/\1/p' versions.json)
+          mkdir -p /tmp/queue && chmod 777 /tmp/queue
+          for w in $(seq 1 "$workers"); do
+            docker run -d --rm --network none -v /tmp/queue:/q "$valkey" valkey-server --port 0 \
+              --unixsocket "/q/$w.sock" --unixsocketperm 777 --save '' --appendonly no >/dev/null
+          done
+          for w in $(seq 1 "$workers"); do
+            for _ in $(seq 100); do [ -S "/tmp/queue/$w.sock" ] && break; sleep 0.1; done
+          done
+          [ "$TESTS" = all ] && TESTS='packages apps scripts'
+          update=() && [ "$GITHUB_REF" = refs/heads/main ] && update=(--update-timings)
+          seed=$RANDOM$RANDOM
+          echo "seed $seed (bun test --seed=$seed reruns this order)"
+          # shellcheck disable=SC2086  # the folders are words
+          AGENTLAB_TEST_QUEUE='/tmp/queue/{worker}.sock' scripts/ci/budget.sh 60 "tests $SHARD" -- \
+            bun test --parallel="$workers" --no-isolate --randomize --seed="$seed" --shard="$SHARD" \
+              --timeout 30000 --timings=.test-timings.json "${update[@]}" $TESTS
+      - if: github.ref == 'refs/heads/main' && steps.setup.outputs.needed == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-timings-${{ matrix.shard }}
+          path: .test-timings.json
+          retention-days: 1
 
-  # The hub built as its image and clicked through in a browser (Playwright) over the example data, each hub beside a
-  # real Docket of its own built from its image and seeded.
-  browser:
-    name: hub browser
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+  # main's measured test times, merged from its shards and kept for the next runs to balance by
+  timings:
+    if: github.ref == 'refs/heads/main'
+    needs: tests
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 3
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with: { pattern: test-timings-*, path: timings }
+      - run: |
+          jq -s '{version: 1, files: (map(.files) | add)}' timings/*/.test-timings.json > .test-timings.json
+      - uses: actions/cache/save@v6.1.0
+        with:
+          path: .test-timings.json
+          key: test-timings-${{ github.sha }}
+
+  # the web app's unit tests (Vitest), in random order, files sharing a worker's module graph (src/test/setup.ts
+  # resets what a file changes)
+  web:
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: hub/test.sh browser
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { modules: web, when: web }
+      - if: steps.setup.outputs.needed == 'true'
+        working-directory: hub/web
+        run: ../../scripts/ci/budget.sh 60 'tests (web)' -- bun --bun vitest run --reporter=dot
 
-  # Base image bumps only show their breakage when the images are built (from the repo root, as agentctl builds them).
+  build:
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { modules: web, when: web }
+      - if: steps.setup.outputs.needed == 'true'
+        working-directory: hub/web
+        run: ../../scripts/ci/budget.sh 30 'build (web)' -- bun --bun vite build --logLevel warn
+
+  # The images as agentctl builds them (from the repo root), from main's layer cache: base image bumps only show their
+  # breakage here.
   images:
-    name: build (${{ matrix.image }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    name: image (${{ matrix.image }})
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
         image: [image, apps/gate, apps/hub, apps/docket, apps/companion]
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: build
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { modules: root, when: images }
+      - id: pick
+        env:
+          IMAGES: ${{ steps.setup.outputs.images }}
+          IMAGE: ${{ matrix.image }}
+        run: echo "build=$(jq -r --arg i "$IMAGE" 'index($i) != null' <<<"$IMAGES")" >> "$GITHUB_OUTPUT"
+      - if: steps.pick.outputs.build == 'true'
+        uses: docker/setup-buildx-action@v4.4.1
+      - if: steps.pick.outputs.build == 'true'
+        name: build
+        env:
+          IMAGE: ${{ matrix.image }}
+          SCOPE: ${{ github.ref == 'refs/heads/main' && 'write' || 'read' }}
         run: |
-          bun="oven/bun:$(cat .bun-version)"
-          case "${{ matrix.image }}" in
+          cache() {  # main writes the layer cache, everything else reads it
+            local out=(--cache-from "type=gha,scope=$1")
+            [ "$SCOPE" = write ] && out+=(--cache-to "type=gha,scope=$1,mode=max")
+            printf '%s\n' "${out[@]}"
+          }
+          mapfile -t own < <(cache "${IMAGE//\//-}")
+          case "$IMAGE" in
             image)  # the agent image takes the Valkey built from host/valkey, as agentctl builds it
               valkey=$(image/build-args valkey)
-              docker build -q -t "agentlab/valkey:$valkey" --build-arg "VALKEY_VERSION=$valkey" host/valkey
+              mapfile -t vc < <(cache valkey)
+              docker buildx build "${vc[@]}" --output "type=oci,dest=/tmp/valkey.tar" \
+                --build-arg "VALKEY_VERSION=$valkey" host/valkey
+              mkdir /tmp/valkey && tar -C /tmp/valkey -xf /tmp/valkey.tar
               mapfile -t args < <(image/build-args)
-              docker build -t agentlab/agent:ci "${args[@]}" -f image/Dockerfile . ;;
+              docker buildx build "${own[@]}" --build-context "agentlab/valkey:$valkey=oci-layout:///tmp/valkey" \
+                "${args[@]}" -f image/Dockerfile . ;;
             apps/companion)  # from the companion template as a release builds it (dist/companion-template)
-              docker run --rm -v "$PWD:/repo" -w /repo "$bun" sh -c \
-                'bun install --frozen-lockfile --silent && bun apps/agentctl/src/prebuild.ts'
-              docker build -t agentlab/companion:ci -f apps/companion/Dockerfile . ;;
+              bun apps/agentctl/src/prebuild.ts
+              docker buildx build "${own[@]}" -f apps/companion/Dockerfile . ;;
             *)
-              docker build -t "agentlab/${{ matrix.image }}:ci" -f "${{ matrix.image }}/Dockerfile" . ;;
+              docker buildx build "${own[@]}" -f "$IMAGE/Dockerfile" . ;;
           esac
 
-  # The run's one verdict (the dependency job reads it; branch protection can require it): every job above passed,
-  # none failed, was cancelled or skipped.
+  # The hub's and Docket's images over the example data, clicked through in Playwright, the specs split over shards,
+  # each shard with hubs of its own.
+  browser:
+    name: browser (${{ matrix.shard }}/4)
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { modules: e2e, when: e2e }
+      - if: steps.setup.outputs.needed == 'true'
+        uses: docker/setup-buildx-action@v4.4.1
+      - if: steps.setup.outputs.needed == 'true'
+        name: images
+        run: |
+          playwright=$(sed -n 's/^PLAYWRIGHT=\([^ ]*\).*/\1/p' hub/test.sh)
+          docker pull -q "$playwright" >/dev/null & pids=($!)
+          for app in hub docket; do
+            docker buildx build --cache-from "type=gha,scope=apps-$app" --load -t "agentlab/$app:ci" \
+              -f "apps/$app/Dockerfile" . & pids+=($!)
+          done
+          for p in "${pids[@]}"; do wait "$p"; done
+      - if: steps.setup.outputs.needed == 'true'
+        name: browser
+        env:
+          IMAGE: agentlab/hub:ci
+          DOCKET_IMAGE: agentlab/docket:ci
+          E2E_MODULES: host
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          HUBS: 4
+        run: scripts/ci/budget.sh 90 "browser $SHARD" -- hub/test.sh browser
+
+  # The run's one verdict (the dependency job reads it; the merge queue requires it): every job above passed (a job
+  # the diff does not reach passes having run nothing), none failed or was cancelled.
   ci-ok:
-    name: ci-ok
     if: always()
-    needs: [check, folders, tests, browser, images]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    needs: [lint, types, tests, web, build, images, browser]
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 1
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}

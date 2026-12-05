@@ -107,10 +107,13 @@ cmd_e2e() {
   local bin=agentlab-hub-bun-${BUN##*:}
   docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "${bin}:/out" "${BUN}" \
     sh -c '[ -x /out/bun ] || { cp /usr/local/bin/bun /out/bun.$$ && mv /out/bun.$$ /out/bun; }'
+  # E2E_MODULES=host: the e2e folder's node_modules are installed already (CI restores them), else a volume of their own
+  local modules=(-v agentlab-hub-e2e-modules:/e2e/node_modules) install='/opt/bun/bun install --frozen-lockfile --silent &&'
+  [ "${E2E_MODULES:-}" = host ] && modules=() install=''
   docker run "${POOL[@]}" --label agentlab.check=1 --rm --network host --ipc host -e BASE_URL="${base}" -e SHOTS="${SHOTS:+/shots}" \
-    -v "${bin}:/opt/bun:ro" -v "${HUB}/web/e2e:/e2e" -v agentlab-hub-e2e-modules:/e2e/node_modules \
+    -v "${bin}:/opt/bun:ro" -v "${HUB}/web/e2e:/e2e" "${modules[@]}" \
     ${SHOTS:+-v "${SHOTS}:/shots"} -w /e2e "${PLAYWRIGHT}" \
-    sh -c '/opt/bun/bun install --frozen-lockfile --silent && /opt/bun/bun x playwright test "$@"' _ "${specs[@]}"
+    sh -c "${install} /opt/bun/bun x playwright test ${SHARD:+--shard=${SHARD}} \"\$@\"" _ "${specs[@]}"
   rc=$?
   rmdir "${HUB}/web/e2e/node_modules" 2>/dev/null || true
   return "${rc}"
@@ -120,8 +123,10 @@ cmd_browser() {
   local rc
   # the image by its ID and a slot of its own (claimed by a container name, which Docker hands out once), so runs
   # side by side never share a tag, a port or data
-  IMAGE=$(docker build -q -f "${REPO}/apps/hub/Dockerfile" "${REPO}") || die "build failed"
-  DOCKET_IMAGE=$(docker build -q -f "${REPO}/apps/docket/Dockerfile" "${REPO}") || die "Docket's build failed"
+  # IMAGE and DOCKET_IMAGE given: built already (CI builds them from its layer cache)
+  [ -n "${IMAGE:-}" ] || IMAGE=$(docker build -q -f "${REPO}/apps/hub/Dockerfile" "${REPO}") || die "build failed"
+  [ -n "${DOCKET_IMAGE:-}" ] || DOCKET_IMAGE=$(docker build -q -f "${REPO}/apps/docket/Dockerfile" "${REPO}") ||
+    die "Docket's build failed"
   local claimed='' listening
   HUBS=${HUBS:-6}
   listening=$(ss -Hltn | awk '{print $4}' | sed 's/.*://')

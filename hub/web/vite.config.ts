@@ -76,6 +76,10 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}'],
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    // files share their worker's modules (no reload per file) and run in random order: src/test/setup.ts resets what
+    // a file changes, and a leak it misses shows as a failure in some order (AGENTS.md has the rules)
+    isolate: false,
+    sequence: { shuffle: true },
     // agent-bridge steps take ~1s idle and pass the 5s default when agents load the machine
     testTimeout: 20_000,
   },
