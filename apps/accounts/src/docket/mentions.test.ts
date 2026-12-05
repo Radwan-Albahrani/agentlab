@@ -206,6 +206,35 @@ describe('mention runs', () => {
     expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'answered', extra: { thread: 't1' } });
   });
 
+  test('two companions’ chats work at once; a third mention waits for a slot', async () => {
+    const w = new World();
+    maya(w.ctx);
+    const first = w.run(mention('m1', { root: 'r1' }));
+    const second = w.run(mention('m2', { root: 'r2' }));
+    const third = w.run(mention('m3', { root: 'r3' }));
+    await until(
+      () => w.started.length,
+      (n) => n === mentions.MAX_CHATS,
+    );
+    await Bun.sleep(20);
+    expect(w.started.length).toBe(2);
+    w.end('t1', 'm1', 'One.');
+    await first;
+    await until(
+      () => w.started.length,
+      (n) => n === 3,
+    );
+    w.end('t2', 'm2', 'Two.');
+    w.end('t3', 'm3', 'Three.');
+    await Promise.all([second, third]);
+    expect(
+      w.reports
+        .filter((r) => r.state === 'answered')
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(['m1', 'm2', 'm3']);
+  });
+
   test('a companion without a chat app (made on the hub) is asked the same way', async () => {
     const w = new World();
     maya(w.ctx);
