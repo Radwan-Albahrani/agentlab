@@ -66,6 +66,7 @@ import { route, type Incoming } from './routing.ts';
 
 export const WATCH_MS = 5_000; // how often the transport's connection is looked at
 export const DIRECTORY_EVERY = 12; // watches between looks at whether the directory changed (a minute)
+export const CONNECT_MS = 90_000; // a transport not up (nor waiting on the person) by then has dropped
 
 // Where inbound events go: the attached companion's queue, deduplicated by job id.
 export interface Sink {
@@ -84,6 +85,7 @@ export interface ActorDeps {
   sink: Sink;
   open?: Opener;
   watchMs?: number;
+  connectMs?: number;
 }
 
 // The reason a connect error means the person has to act, or null when trying again may help.
@@ -138,6 +140,7 @@ export class ChannelActor {
   private watch: ReturnType<typeof setInterval> | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private stopping = false;
+  private connectingSince = 0; // when the open transport started connecting (ms)
   private told = ''; // the directory last sent to the attached companions, as JSON
   private readonly shown = new Map<string, Map<string, { thread: string | null }>>(); // companion -> its lines
   private watches = 0;
@@ -248,6 +251,7 @@ export class ChannelActor {
     const ctx = this.context();
     mkdirSync(ctx.files, { recursive: true });
     let t: Transport;
+    this.connectingSince = Date.now();
     try {
       t = await (this.deps.open ?? openAdapter)(ctx);
       this.wire(t);
@@ -260,9 +264,11 @@ export class ChannelActor {
       else this.moveIfCan({ type: 'DROPPED' });
       return;
     }
+    // serve() resolves once the transport is started (Slack, WhatsApp, Discord) or only when it ends (Telegram's poll
+    // loop): either way its connection is what connected() says, never the promise; only a rejection is a drop
     const serving = t.serve().then(
       () => {
-        if (!this.stopping && this.serving === serving) this.moveIfCan({ type: 'DROPPED' });
+        if (!this.stopping && this.serving === serving) this.look();
       },
       (error: unknown) => {
         if (this.stopping || this.serving !== serving) return;
@@ -289,6 +295,12 @@ export class ChannelActor {
     if (state === 'connecting') {
       if (up && paired) this.move({ type: 'CONNECTED' });
       else if (up) this.move({ type: 'PAIRING_NEEDED' });
+      else if (Date.now() - this.connectingSince > (this.deps.connectMs ?? CONNECT_MS)) {
+        this.log.warn(
+          `${this.channel.id}: not connected after ${Math.round((Date.now() - this.connectingSince) / 1000)}s: ${t.connectionError() || 'no reason given'}`,
+        );
+        this.move({ type: 'DROPPED' });
+      }
     } else if (state === 'pairing' && paired) {
       this.move({ type: 'PAIRED' });
       if (up) this.move({ type: 'CONNECTED' });

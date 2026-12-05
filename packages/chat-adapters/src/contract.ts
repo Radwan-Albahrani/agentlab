@@ -120,9 +120,9 @@ export interface Transport {
   connect(): Promise<string>;
   workspace(): string;
   checkSetup(): Promise<Problem[]>;
-  serve(): Promise<void>;
+  serve(): Promise<void>; // starts serving: resolves once started (Slack, WhatsApp, Discord) or when it ends (Telegram)
   close(): Promise<void>;
-  connected(): boolean;
+  connected(): boolean; // the connection's state: what tells a running transport from a dropped one
   paired(): boolean;
   pairingDetail(): string;
   connectionError(): string;

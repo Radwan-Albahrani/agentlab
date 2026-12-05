@@ -187,6 +187,35 @@ describe('the lifecycle', () => {
     expect(again.status()).toMatchObject({ state: 'failed', reason: 'token_revoked' });
   });
 
+  test("a transport whose serve() returns once it is started (Slack's, WhatsApp's) stays live", async () => {
+    const [open, s] = scripted();
+    s.up = false; // Slack is up only once app.start() resolved
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    expect(actor.status().state).toBe('connecting');
+    s.up = true;
+    s.endServe();
+    await Bun.sleep(0);
+    expect(actor.status().state).toBe('live');
+    actor.look();
+    expect(actor.status()).toMatchObject({ state: 'live', retries: 0 });
+  });
+
+  test('a transport not up by the connect deadline has dropped, and is retried', async () => {
+    const [open, s] = scripted();
+    s.up = false;
+    const w = world(open);
+    w.deps.connectMs = 0;
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    await Bun.sleep(1);
+    actor.look();
+    expect(actor.status().state).toBe('offline');
+  });
+
   test('a transport that stops serving goes offline, and retries until the cap gives up', async () => {
     const [open, s] = scripted();
     const w = world(open);

@@ -121,10 +121,16 @@ export function now(): number {
 }
 
 // A channel's transport rows carried over from the companion that ran its app before (agentctl's cutover writes
-// <data>/carry/<channel>.json): they replace the channel's whole store, since the companion ran the app last (rows
-// left by a cutover that was rolled back are older than the companion's).
+// <data>/carry/<channel>.json): the channel starts afresh from them, since the companion ran the app last. What a
+// cutover that was rolled back left (its lifecycle with its retries, store, owner, link, threads, contacts) is older;
+// the companions' policies stay, as they push them again whenever they change.
 export function carryIn(db: Db, channel: string, rows: Record<string, unknown>): void {
   db.transaction((tx) => {
+    tx.update(channels).set({ snapshot: null }).where(eq(channels.id, channel)).run();
+    tx.delete(owners).where(eq(owners.channel, channel)).run();
+    tx.delete(links).where(eq(links.channel, channel)).run();
+    tx.delete(threads).where(eq(threads.channel, channel)).run();
+    tx.delete(contacts).where(eq(contacts.channel, channel)).run();
     tx.delete(store).where(eq(store.channel, channel)).run();
     for (const [key, value] of Object.entries(rows)) tx.insert(store).values({ channel, key, value }).run();
   });
