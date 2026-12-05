@@ -13,11 +13,14 @@ import { cluster, COOLIFY, DOMAIN, forged, Harness, HUB, KEY1, KEY2, quiet, toke
 import { AccessKeys } from './tokens.ts';
 
 let g: Harness;
+let open: Harness | undefined; // the harness this test made, if it made one
 const fresh = (o?: ConstructorParameters<typeof Harness>[0]): void => {
   g = new Harness(o);
+  open = g;
 };
 afterEach(async () => {
-  await g.close();
+  await open?.close();
+  open = undefined;
 });
 
 describe('cloudflare-access', () => {

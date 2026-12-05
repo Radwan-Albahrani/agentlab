@@ -2,7 +2,7 @@
 // number here, so other suites' 'docket' queues never meet this one): a call to an agent that is not reachable keeps
 // retrying with that reason and goes the moment its link is live, an agent's refusal fails it at once, a merge's yes
 // waits its Undo window, Linear pushes collapse, and failed jobs are counted, retried and dismissed.
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { CallError } from '@agentlab/contracts';
 import { connection } from '@agentlab/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
@@ -45,13 +45,20 @@ describe.skipIf(!socket)('on a real queue', () => {
   const imported: boolean[] = [];
   const resyncs: string[] = [];
   let release = (): void => undefined;
-  const repairing = new Promise<void>((done) => (release = done)); // a repair runs until the suite ends
+  let repairing = Promise.resolve();
 
-  beforeAll(async () => {
+  beforeAll(() => {
     conn = { ...connection(socket), db: 9 };
     queue = docketQueue(conn);
-    await queue.obliterate({ force: true });
     jobs = bullJobs(queue);
+  });
+
+  // each test starts on an empty queue, a worker of its own and nothing recorded
+  beforeEach(async () => {
+    for (const seen of [reachable, refusing]) seen.clear();
+    for (const list of [called, merged, pushed, gaveUp, imported, resyncs]) list.length = 0;
+    repairing = new Promise<void>((done) => (release = done)); // a repair runs until the test ends
+    await queue.obliterate({ force: true });
     worker = startWorker(conn, world().ctx, {
       call: (d) => {
         if (refusing.has(d.agent)) return Promise.reject(new CallError(404, `No run ${idOf(d)}.`, ''));
@@ -86,10 +93,13 @@ describe.skipIf(!socket)('on a real queue', () => {
     });
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     release();
     await worker.close();
     await queue.obliterate({ force: true });
+  });
+
+  afterAll(async () => {
     await queue.close();
   });
 

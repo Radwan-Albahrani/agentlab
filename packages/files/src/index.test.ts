@@ -1,12 +1,15 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { readJson, writeJsonAtomic, writeSecret } from './index.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'files-'));
-afterAll(() => {
+let dir = '';
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'files-'));
+});
+afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
