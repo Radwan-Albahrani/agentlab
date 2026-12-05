@@ -357,6 +357,13 @@ export const docket = {
   }),
   board: call({ method: 'GET', path: '/api/docket/board', input: z.object({ board: BoardRef }), output: Board }),
   issue: call({ method: 'GET', path: '/api/docket/issue', input: z.object({ ref: Ref }), output: Issue }),
+  // the board's issues whose description or comments hold the words (titles the page matches itself)
+  search: call({
+    method: 'GET',
+    path: '/api/docket/search',
+    input: z.object({ board: BoardRef, q: z.string().trim().min(2).max(200) }),
+    output: z.object({ ids: z.array(z.string()) }),
+  }),
   inbox: call({
     method: 'GET',
     path: '/api/docket/inbox',

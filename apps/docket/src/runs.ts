@@ -382,7 +382,7 @@ export async function readied(ctx: Ctx, issue: IssueRow, board: BoardRow, by: Wh
 }
 
 // The board's auto pickup: Ready issues that are unassigned or its agent's owner's go to the default agent, most
-// urgent then oldest first, while the agent has room (wip). Another person's (Linear's too), a blocked, a waiting or a
+// urgent first, then in Ready's order, while the agent has room (wip). Another person's (Linear's too), a blocked, a waiting or a
 // closed one is never taken; one taken off the agent or moved out of Ready waits until it comes into Ready again.
 export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
   const board = boardRow(ctx, boardId);
@@ -419,7 +419,7 @@ export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
         !waitingOn(ctx, i.id).length &&
         !takenSince(i),
     )
-    .sort((a, b) => (a.priority || 5) - (b.priority || 5) || a.created - b.created);
+    .sort((a, b) => (a.priority || 5) - (b.priority || 5) || a.position - b.position);
   const by: Who = { kind: 'agent', agent, owner };
   for (const issue of free) {
     if (busy >= board.pipeline.wip) return;

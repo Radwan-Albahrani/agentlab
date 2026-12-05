@@ -22,6 +22,7 @@ import {
   labels,
   members,
   projects,
+  redirects,
   statuses,
   views,
   type LinearSettings,
@@ -135,7 +136,22 @@ export function editBoard(
     ...(values.description === undefined ? {} : { description: values.description }),
     ...(values.estimates ? { estimates: values.estimates } : {}),
   };
-  if (Object.keys(set).length) ctx.db.update(boards).set(set).where(eq(boards.id, board.id)).run();
+  ctx.db.transaction((tx) => {
+    if (Object.keys(set).length) tx.update(boards).set(set).where(eq(boards.id, board.id)).run();
+    if (!set.key || set.key === board.key) return;
+    // the old identifiers (ENG-12) keep leading to their issues
+    for (const issue of tx
+      .select({ id: issues.id, number: issues.number })
+      .from(issues)
+      .where(eq(issues.board, board.id))
+      .all()) {
+      const key = `${board.key}-${issue.number}`;
+      tx.insert(redirects)
+        .values({ key, issue: issue.id })
+        .onConflictDoUpdate({ target: redirects.key, set: { issue: issue.id } })
+        .run();
+    }
+  });
   return { ...board, ...set };
 }
 
@@ -200,7 +216,7 @@ function capGrants(ctx: Ctx, board: BoardRow, email: string): void {
 }
 
 // An owner removes anyone; anyone may leave; the last owner can't.
-export function removeMember(ctx: Ctx, who: PersonWho, ref: string, email: string): void {
+export function removeMember(ctx: Ctx, who: PersonWho, ref: string, email: string): BoardRow {
   const them = email.trim().toLowerCase();
   const board = boardFor(ctx, who, ref, them === who.email ? 'viewer' : 'owner');
   teamBoard(board);
@@ -219,6 +235,7 @@ export function removeMember(ctx: Ctx, who: PersonWho, ref: string, email: strin
         .run();
     }
   });
+  return board;
 }
 
 // Someone @mentioned a person not on a team board: its owners decide whether they come in.
@@ -510,12 +527,19 @@ export interface ViewInput {
 export function saveView(ctx: Ctx, who: PersonWho, ref: string, view: ViewInput): string {
   const board = boardFor(ctx, who, ref, 'viewer');
   const shared = view.shared === true;
-  if (shared && !roleAtLeast(roleOn(ctx, board, who.email), 'member')) {
+  const role = roleOn(ctx, board, who.email);
+  if (shared && !roleAtLeast(role, 'member')) {
     throw new DocketError('Viewers keep their views to themselves.');
   }
   const old = view.id ? ctx.db.select().from(views).where(eq(views.id, view.id)).get() : undefined;
   if (old && (old.board !== board.id || (old.person !== who.email && !old.shared))) {
     throw new DocketError('No such view.', 404);
+  }
+  if (old && old.person !== who.email && !roleAtLeast(role, 'member')) {
+    throw new DocketError('You can read this board, not change its shared views.', 403);
+  }
+  if (old && old.person !== who.email && !shared && role !== 'owner') {
+    throw new DocketError('Only its maker or a board owner stops sharing a view.', 403);
   }
   const row = {
     id: old?.id ?? newId(),

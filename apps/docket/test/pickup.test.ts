@@ -73,15 +73,17 @@ describe('auto pickup', () => {
     expect(w.jobs.calls('startRun')).toEqual([]);
   });
 
-  test('picks Ready issues that are unassigned or the agent owner’s, urgent then oldest first', async () => {
-    const { w, board, role } = await setup({ wip: 3 });
+  test('picks Ready issues that are unassigned or the agent owner’s, urgent first, then in Ready’s order', async () => {
+    const { w, board, role } = await setup({ wip: 4 });
     const low = await ready(w, board, role, 'Low, old', { assignee: null, priority: 4 });
     const urgent = await ready(w, board, role, 'Urgent, mine', { priority: 1 }); // made by sara: hers
     const none = await ready(w, board, role, 'No priority', { assignee: null });
+    const first = await ready(w, board, role, 'No priority, put first', { assignee: null });
+    await moveIssue(w.ctx, person(SARA), first.id, role('ready'), none.id);
     setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
     await pickUp(w.ctx, board.id);
-    expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([urgent.id, low.id, none.id]);
-    for (const i of [urgent, low, none]) expect(get(w.ctx, i.id).assignee).toEqual(SARAS);
+    expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([urgent.id, low.id, first.id, none.id]);
+    for (const i of [urgent, low, none, first]) expect(get(w.ctx, i.id).assignee).toEqual(SARAS);
     expect(historyOf(w.ctx, low.id).find((h) => h.kind === 'picked')?.detail).toBe('Picked up by sara from Ready');
   });
 

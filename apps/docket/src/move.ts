@@ -106,9 +106,7 @@ export async function moveIssues(ctx: Ctx, who: Who, refs: string[], targetRef: 
       const sameName = project && targetProjects.find((p) => p.name.toLowerCase() === project.name.toLowerCase());
       const a = issue.assignee;
       const assignee =
-        a && (a.kind === 'agent' ? ownerOf(ctx, a.agent) !== undefined : roleOn(ctx, target, a.email) !== undefined)
-          ? a
-          : null;
+        a && roleOn(ctx, target, a.kind === 'agent' ? (ownerOf(ctx, a.agent) ?? '') : a.email) ? a : null;
       const sameTeam = from.linear.on && target.linear.on && from.linear.team === target.linear.team;
       const keepsLinear = issue.linearId !== '' && target.linear.on;
       const parentGoes = !issue.parent || moving.has(issue.parent);

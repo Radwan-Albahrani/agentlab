@@ -71,6 +71,10 @@ export async function comment(
 ): Promise<{ comment: CommentRow; asked: string[] }> {
   const { issue, board } = issueFor(ctx, who, ref, 'read');
   const author: Actor = actorOf(who);
+  // a retried send: the comment it already made, nothing told twice
+  const sent = id ? commentById(ctx, id) : undefined;
+  if (sent && sent.issue === issue.id && authorKey(sent.author) === authorKey(author))
+    return { comment: sent, asked: [] };
   const handles = handlesIn(body);
   const asked: Asked[] = [];
   const people: string[] = [];
@@ -236,10 +240,18 @@ export async function resolveThread(
 
 // Toggles `who`'s reaction (on: sets it as given).
 export function react(ctx: Ctx, who: Who, id: string, emoji: string, on?: boolean): CommentRow {
-  if (who.kind === 'agent' && !(REACTIONS as readonly string[]).includes(emoji)) {
-    throw new DocketError(`An emoji is one of ${REACTIONS.join(' ')}.`);
-  }
+  const known = (REACTIONS as readonly string[]).includes(emoji);
+  const notOne = new DocketError(`An emoji is one of ${REACTIONS.join(' ')}.`);
+  if (!known && who.kind === 'agent') throw notOne;
   const { row } = commentFor(ctx, who, id);
+  // a person may also join a reaction Linear brought in
+  const onIt = () =>
+    ctx.db
+      .select()
+      .from(reactions)
+      .where(and(eq(reactions.comment, id), eq(reactions.emoji, emoji)))
+      .get() !== undefined;
+  if (!known && !onIt()) throw notOne;
   const key = whoKey(who);
   const where = and(eq(reactions.comment, id), eq(reactions.emoji, emoji), eq(reactions.who, key));
   const has = ctx.db.select().from(reactions).where(where).get() !== undefined;

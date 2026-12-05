@@ -1,9 +1,10 @@
 // Issues: made, edited (each change in their history), moved between statuses, related, archived, in bulk. A change
 // to an issue's assignee, status or archive also tells the pipeline (runs.ts); one to a linked issue goes to Linear.
 import { ESTIMATES, PRIORITIES, actorKey, type Actor, type Assignee } from '@agentlab/docket';
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   actorOf,
+  agentsOf,
   agentLevel,
   canRead,
   findBoard,
@@ -13,16 +14,27 @@ import {
   whoKey,
   type BoardRow,
   type IssueRow,
+  type PersonWho,
   type Who,
 } from './access.ts';
 import { newId, projectsOf, roleStatus, statusById, takeNumber } from './boards.ts';
 import { DocketError, type Ctx } from './ctx.ts';
-import { boards, companions, issues, links, redirects, relations, subscribers, type LinearRef } from './db/schema.ts';
+import {
+  boards,
+  comments,
+  companions,
+  issues,
+  links,
+  redirects,
+  relations,
+  subscribers,
+  type LinearRef,
+} from './db/schema.ts';
 import { log, nameOf } from './history.ts';
 import { identifier } from './inbox.ts';
 import { prOf } from './linear/api.ts';
 import { positionBefore } from './positions.ts';
-import { archived, assigned, closed, isRunning, moved, runOf, textOf, unblocked } from './runs.ts';
+import { archived, assigned, closed, isRunning, moved, runOf, stopRun, textOf, unblocked } from './runs.ts';
 
 export const IDENT = /^([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,7})$/;
 
@@ -393,6 +405,39 @@ export async function archiveIssue(ctx: Ctx, who: Who, ref: string): Promise<Iss
   log(ctx, issue.id, 'archived', whoKey(who));
   await archived(ctx, issue, who);
   return get(ctx, issue.id);
+}
+
+// The board's live issues whose description or comments hold `q` (any case); titles and keys the page matches itself.
+export function searchText(ctx: Ctx, board: BoardRow, q: string): string[] {
+  const words = q.trim().toLowerCase();
+  const holds = (column: typeof issues.body | typeof comments.body) => sql`instr(lower(${column}), ${words}) > 0`;
+  const inBodies = ctx.db
+    .select({ id: issues.id })
+    .from(issues)
+    .where(and(eq(issues.board, board.id), eq(issues.archived, false), holds(issues.body)))
+    .all();
+  const inComments = ctx.db
+    .selectDistinct({ id: issues.id })
+    .from(comments)
+    .innerJoin(issues, eq(issues.id, comments.issue))
+    .where(
+      and(eq(issues.board, board.id), eq(issues.archived, false), eq(comments.deleted, false), holds(comments.body)),
+    )
+    .all();
+  return [...new Set([...inBodies, ...inComments].map((r) => r.id))].slice(0, 500);
+}
+
+// Someone left a team board: their agents may no longer work its issues, so those runs stop and the issues go back to
+// no one.
+export async function dropAgentsOf(ctx: Ctx, who: PersonWho, board: BoardRow, email: string): Promise<void> {
+  const theirs = agentsOf(ctx, email);
+  if (!theirs.length) return;
+  const by = whoKey(who);
+  for (const issue of ctx.db.select().from(issues).where(eq(issues.board, board.id)).all()) {
+    if (issue.assignee?.kind !== 'agent' || !theirs.includes(issue.assignee.agent)) continue;
+    await stopRun(ctx, issue, by, `its owner left ${board.name}`);
+    await applyEdit(ctx, who, get(ctx, issue.id), board, { assignee: null }, by);
+  }
 }
 
 const KINDS = ['blocks', 'related', 'duplicate', 'blocked_by'] as const;

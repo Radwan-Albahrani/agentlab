@@ -16,9 +16,11 @@ import {
   moveIssue,
   relate,
   relationsOf,
+  searchText,
   setSubscribed,
   unrelate,
 } from '../src/issues.ts';
+import { comment, deleteComment } from '../src/comments.ts';
 import { positionBefore } from '../src/positions.ts';
 import { boardView, card } from '../src/shown.ts';
 import { OMAR, SARA, agentWho, person, refused, teamBoard, world } from './helpers.ts';
@@ -183,6 +185,20 @@ describe('archive and followers', () => {
     await refused(editIssue(w.ctx, person(SARA), issue.id, { title: 'New' }), 'No such issue.');
     expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'archived', by: 'Omar' });
     expect((await boardView(w.ctx, person(SARA), board.id)).issues).toHaveLength(0);
+  });
+
+  test('search finds words in descriptions and live comments, on the board asked only', async () => {
+    const { w, board } = await setup();
+    const inBody = await createIssue(w.ctx, person(SARA), board, { title: 'One', body: 'The OAuth callback 500s' });
+    const inComment = await createIssue(w.ctx, person(SARA), board, { title: 'Two' });
+    const gone = await createIssue(w.ctx, person(SARA), board, { title: 'Three' });
+    await createIssue(w.ctx, person(SARA), board, { title: 'Four', body: 'nothing here' });
+    await comment(w.ctx, person(OMAR), inComment.id, 'Saw an oauth error too');
+    const deleted = await comment(w.ctx, person(SARA), gone.id, 'oauth again');
+    await deleteComment(w.ctx, person(SARA), deleted.comment.id);
+    expect(searchText(w.ctx, board, 'OAUTH').sort()).toEqual([inBody.id, inComment.id].sort());
+    const other = await teamBoard(w, 'OPS');
+    expect(searchText(w.ctx, other, 'oauth')).toEqual([]);
   });
 
   test('its maker and assignee follow it; someone who stopped following stays so', async () => {

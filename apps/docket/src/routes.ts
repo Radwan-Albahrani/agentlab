@@ -30,6 +30,7 @@ import {
   archiveIssue,
   bulk,
   createIssue,
+  dropAgentsOf,
   editIssue,
   findIssue,
   get,
@@ -37,6 +38,7 @@ import {
   moveIssue,
   relate,
   removeLink,
+  searchText,
   setSubscribed,
   unrelate,
 } from './issues.ts';
@@ -86,6 +88,9 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   serve(app, docket.boards, async (_i, req) => guarded(() => boardsView(ctx, viewerOf(ctx, deps, req))));
   serve(app, docket.board, async (i, req) => guarded(() => boardView(ctx, viewerOf(ctx, deps, req), i.board)));
   serve(app, docket.issue, async (i, req) => guarded(() => issueView(ctx, viewerOf(ctx, deps, req), i.ref)));
+  serve(app, docket.search, async (i, req) =>
+    guarded(() => ({ ids: searchText(ctx, boardFor(ctx, viewerOf(ctx, deps, req), i.board, 'viewer'), i.q) })),
+  );
   serve(app, docket.inbox, async (_i, req) => guarded(() => inbox(ctx, viewerOf(ctx, deps, req).email)));
   serve(app, docket.needs, async (_i, req) => guarded(() => needs(ctx, viewerOf(ctx, deps, req).email)));
   serve(app, docket.tools, async (_i, req) => guarded(() => toolsView(ctx, viewerOf(ctx, deps, req), catalogue())));
@@ -117,8 +122,9 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     }),
   );
   serve(app, docket.removeMember, async (i, req) =>
-    guarded(() => {
-      removeMember(ctx, viewerOf(ctx, deps, req), i.board, i.email);
+    guarded(async () => {
+      const who = viewerOf(ctx, deps, req);
+      await dropAgentsOf(ctx, who, removeMember(ctx, who, i.board, i.email), i.email.trim().toLowerCase());
       return { message: 'Removed.', issue: null };
     }),
   );
@@ -360,7 +366,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   serve(
     app,
     docket.start,
-    run((who, issue) => start(ctx, who, issue, need(ctx, who, issue, 'read'))),
+    run((who, issue) => start(ctx, who, issue, need(ctx, who, issue, 'work'))),
   );
   serve(
     app,

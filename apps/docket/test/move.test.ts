@@ -85,6 +85,25 @@ describe('moving issues to another board', () => {
     expect(get(s.w.ctx, issue.id).board).toBe(s.team.id);
   });
 
+  test('an agent assignee goes along only when its owner is on the target board', async () => {
+    const s = await boards();
+    const omars = await createIssue(s.w.ctx, person(SARA), s.team, {
+      title: 'Omar’s agent',
+      assignee: { kind: 'agent', agent: 'omar' },
+    });
+    const saras = await createIssue(s.w.ctx, person(SARA), s.team, {
+      title: 'Sara’s agent',
+      assignee: { kind: 'agent', agent: 'sara' },
+    });
+    const results = await moveIssues(s.w.ctx, person(SARA), [omars.id, saras.id], 'SARA');
+    expect(results.map((r) => [r.moved, r.why])).toEqual([
+      [true, 'its assignee is not on the board'],
+      [true, ''],
+    ]);
+    expect(get(s.w.ctx, omars.id).assignee).toBeNull();
+    expect(get(s.w.ctx, saras.id).assignee).toEqual({ kind: 'agent', agent: 'sara' });
+  });
+
   test('Linear: the same team keeps the link; another synced team moves it there; an unsynced board keeps it as a link', async () => {
     const s = await boards();
     const other = await teamBoard(s.w, 'OPS');

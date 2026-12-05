@@ -92,6 +92,19 @@ describe('reactions', () => {
     expect(commentsOf(w.ctx, issue.id)[0]?.reactions).toEqual([{ emoji: '👍', people: ['Omar', 'Sara'], mine: false }]);
     expect(commentsOf(w.ctx, issue.id, `person:${OMAR}`)[0]?.reactions[0]?.mine).toBe(true);
     expect(() => react(w.ctx, agentWho('sara', SARA), said.comment.id, '🦄')).toThrow('An emoji is one of');
+    expect(() => react(w.ctx, person(OMAR), said.comment.id, '🦄')).toThrow('An emoji is one of');
+  });
+});
+
+describe('a comment sent again', () => {
+  test('with its client id is the same comment, and nobody hears of it twice', async () => {
+    const { w, issue } = await setup();
+    const first = await comment(w.ctx, person(SARA), issue.id, 'Hey @omar', '', 'client-0001');
+    const again = await comment(w.ctx, person(SARA), issue.id, 'Hey @omar', '', 'client-0001');
+    expect(again.comment.id).toBe(first.comment.id);
+    expect(commentsOf(w.ctx, issue.id)).toHaveLength(1);
+    expect(w.jobs.notified.filter((n) => n.kind === 'mention')).toHaveLength(1);
+    await refused(comment(w.ctx, person(OMAR), issue.id, 'Mine', '', 'client-0001'), 'That comment exists.');
   });
 });
 
