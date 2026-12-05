@@ -43,7 +43,7 @@ import {
 import { actorName, log } from '../history.ts';
 import { applyEdit, applyMove, createIssue, subscribe } from '../issues.ts';
 import { person } from '../people.ts';
-import { archived, assigned, isRunning, runOf, unblocked } from '../runs.ts';
+import { assigned, isRunning, runOf, unblocked } from '../runs.ts';
 import { authorKey, insertComment, tellFollowers, type CommentRow } from '../thread.ts';
 import {
   linearTrouble,
@@ -56,7 +56,6 @@ import {
 } from './api.ts';
 
 const FIRST_PULL_DAYS = 90;
-const OVERLAP_MS = 2 * 60_000;
 const FRESH_MS = 15 * 60_000; // a Linear comment older than this is history: nobody is told of it
 export const REPAIR_VERSION = 2; // a board whose last full re-sync is older gets one when the service starts
 
@@ -276,8 +275,7 @@ function statusFor(ctx: Ctx, board: BoardRow, state: { id: string; type: string 
 }
 
 function since(settings: LinearSettings, now: number, all: boolean): string {
-  // two minutes back from the last change seen, for Linear's clock and late writes; taking one twice changes nothing
-  if (settings.cursor) return new Date(Date.parse(settings.cursor) - OVERLAP_MS).toISOString();
+  if (settings.cursor) return settings.cursor;
   return new Date(all ? 0 : now - FIRST_PULL_DAYS * 86_400_000).toISOString();
 }
 
@@ -305,12 +303,11 @@ export async function pull(
   }
   let cursor = board.linear.cursor;
   let done = 0;
-  let taken = 0;
   await opts.progress?.(0, changed.length);
   const me = await meOf(ctx, api, board);
   const sorted = changed.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
   for (const remote of sorted) {
-    if (await take(ctx, board, remote, me, !opts.all)) taken++;
+    await take(ctx, board, remote, me);
     if (remote.updatedAt > cursor) cursor = remote.updatedAt;
     await opts.progress?.(++done, changed.length);
   }
@@ -322,7 +319,7 @@ export async function pull(
     state: 'ok',
     note: '',
   });
-  return taken;
+  return changed.length;
 }
 
 function setRepair(ctx: Ctx, boardId: string, repair: LinearRepair): void {
@@ -449,16 +446,8 @@ export function linkedIssue(ctx: Ctx, board: string, linearId: string): IssueRow
     .get();
 }
 
-// Whether it was taken: false for a version the pull's overlap brought back (a re-sync takes it again on purpose).
-async function take(
-  ctx: Ctx,
-  board: BoardRow,
-  remote: LinearIssue,
-  me: LinearPerson,
-  pulled = false,
-): Promise<boolean> {
+async function take(ctx: Ctx, board: BoardRow, remote: LinearIssue, me: LinearPerson): Promise<void> {
   const local = linkedIssue(ctx, board.id, remote.id);
-  if (pulled && local?.linearSeen && Date.parse(remote.updatedAt) <= Date.parse(local.linearSeen)) return false;
   const scale: readonly number[] = ESTIMATES[board.estimates];
   const fields = {
     title: remote.title || '(untitled)',
@@ -473,7 +462,7 @@ async function take(
   const who = { kind: 'person' as const, email: board.owner, admin: false };
   let issue: IssueRow;
   if (!local) {
-    if (remote.archived) return true;
+    if (remote.archived) return;
     issue = await createIssue(
       ctx,
       who,
@@ -512,13 +501,10 @@ async function take(
       issue = await applyEdit(ctx, who, issue, board, fields, 'linear', true);
       if (issue.status !== status && status)
         issue = await applyMove(ctx, who, issue, board, status, undefined, 'linear', true);
-    }
-    // an archive in Linear holds whichever side's fields won
-    if (remote.archived && !issue.archived) {
-      ctx.db.update(issues).set({ archived: true }).where(eq(issues.id, issue.id)).run();
-      log(ctx, issue.id, 'archived', 'linear');
-      await archived(ctx, issue, who);
-      issue = { ...issue, archived: true };
+      if (remote.archived && !issue.archived) {
+        ctx.db.update(issues).set({ archived: true }).where(eq(issues.id, issue.id)).run();
+        log(ctx, issue.id, 'archived', 'linear');
+      }
     }
   }
   const pending = issue.linearSync.state === 'pending';
@@ -549,7 +535,6 @@ async function take(
     if (who) subscribe(ctx, issue.id, who);
   }
   if (board.linear.comments) await takeComments(ctx, board, issue, remote, me);
-  return true;
 }
 
 // The assignee follows Linear's: a member (the key's user is its owner), else Linear's own person, shown read-only.
