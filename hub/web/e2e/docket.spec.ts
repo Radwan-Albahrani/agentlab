@@ -728,9 +728,17 @@ async function swipeRight(row: Locator, dx: number, release = true) {
 }
 
 const shots = process.env.SHOTS;
-// the issue's sheet done rising, for a picture of it
-const settledSheet = (page: Page) =>
-  sheet(page).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+// a sheet done moving, for a picture of it or a click in it (a tall phone sheet's drag follows its scroll, never done)
+const settledIn = (dialog: Locator) =>
+  dialog.evaluate((el) =>
+    Promise.all(
+      el
+        .getAnimations({ subtree: true })
+        .filter((a) => a.timeline === document.timeline)
+        .map((a) => a.finished),
+    ),
+  );
+const settledSheet = (page: Page) => settledIn(sheet(page));
 const todoRow = (page: Page, title: string) =>
   page.locator('li[data-card]').filter({ has: page.getByRole('button', { name: title, exact: true }) });
 const TODO_SECTIONS = /^(Needs you|In progress|To do|Backlog|Done)$/;
@@ -1005,4 +1013,246 @@ test('Import from Linear wherever boards are made: the boards menu and the new b
   await page.keyboard.press('Escape');
   await expect(page).toHaveURL(/\/docket\/ENG$/);
   expect(errors).toEqual([]);
+});
+
+// What agent admin reports of an issue's run (apps/docket/test/instance.ts), as its pipeline would after reading T3.
+async function agentReports(page: Page, issue: string, report: Record<string, unknown>) {
+  const base = test.info().project.use.baseURL ?? '';
+  expect((await page.request.post(`${docketOf(base)}/test/report`, { data: { issue, ...report } })).ok()).toBe(true);
+}
+
+test('relations and links: one added to the issue, then removed @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  await open(page, 'list', '/docket/ENG-7');
+  const relations = sheet(page).getByRole('region', { name: 'Relations' });
+  await relations.getByRole('button', { name: 'Add relation' }).click();
+  await page.getByRole('menuitemradio', { name: 'Blocks…' }).click();
+  await option(page, 'Search issues by their Linear key').click();
+  const blocks = relations.getByRole('listitem').filter({ hasText: 'Search issues by their Linear key' });
+  await expect(blocks).toContainText('Blocks');
+  await expect(page.getByRole('listbox')).toHaveCount(0); // the picker is gone, so the row takes the click
+  await relations.getByRole('button', { name: 'Remove: blocks ENG-8' }).click();
+  await expect(blocks).toHaveCount(0);
+  await expect(relations.getByRole('button', { name: /^Ready ENG-1 / })).toBeVisible(); // the seed's stays
+
+  await sheet(page).getByRole('button', { name: 'Add link' }).click();
+  await sheet(page).getByPlaceholder('https://…').fill('https://example.com/spec/dark-mode');
+  await sheet(page).getByRole('button', { name: 'Add', exact: true }).click();
+  const links = sheet(page).getByRole('region', { name: 'Links' });
+  await expect(links.getByRole('link', { name: /example\.com\/spec\/dark-mode/ })).toHaveAttribute('target', '_blank');
+  await page.reload();
+  await expect(links.getByRole('link', { name: /example\.com\/spec\/dark-mode/ })).toBeVisible(); // Docket kept it
+  await links.getByRole('button', { name: 'Remove link https://example.com/spec/dark-mode' }).click();
+  await expect(links.getByRole('link')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('a resolved thread folds away, opens and is unresolved; following an issue and leaving it @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  await open(page, 'list', '/docket/ENG-1');
+  const panel = sheet(page);
+  const thread = panel.getByRole('article', { name: 'Comment by Sara' });
+  await thread.getByRole('button', { name: 'More for the comment by Sara' }).first().click();
+  await page.getByRole('menuitem', { name: 'Resolve thread' }).click();
+  const folded = panel.getByRole('article', { name: 'Resolved thread by Sara' });
+  await expect(folded).toBeVisible();
+  await expect(thread).toHaveCount(0);
+  await folded.getByRole('button', { name: /^Resolved thread by Sara: Should the password stay as a fallback\?/ }).click();
+  await expect(thread.getByText('Resolved by you')).toBeVisible();
+  await thread.getByRole('button', { name: 'Unresolve' }).click();
+  await expect(thread.getByText('Resolved by you')).toHaveCount(0);
+  await expect(folded).toHaveCount(0);
+
+  // sara's issue, which admin follows since commenting on it: admin stops following it, then follows it again
+  await panel.getByRole('button', { name: 'Unsubscribe' }).first().click();
+  await expect(page.getByText('You no longer follow it.').first()).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Subscribe', exact: true }).first()).toBeVisible();
+  await page.reload();
+  await panel.getByRole('button', { name: 'Subscribe', exact: true }).first().click();
+  await expect(page.getByText('You follow it.').first()).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Unsubscribe' }).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+// The board's settings at its Archived issues page (a phone opens on the list of sections).
+async function archivedPage(page: Page, phone: boolean) {
+  await page.getByRole('button', { name: 'More', exact: true }).first().click();
+  const menu = page.getByRole('menu');
+  const item = menu.getByRole('menuitem', { name: 'Board settings' });
+  await expect(item).toBeVisible();
+  await settledIn(menu); // a tap lands once it is open
+  await item.click();
+  // by its name: a phone's ⋯ menu is a sheet of its own, and it is still leaving
+  const settings = page.getByRole('dialog', { name: 'Engineering settings' });
+  await expect(settings).toBeVisible();
+  // a phone's sheet rises, then pushes a page: a click scrolled into view while it moves would swipe it shut
+  await settledIn(settings);
+  if (phone) {
+    await settings.getByRole('button', { name: /^Board/ }).click();
+    await expect(settings.getByRole('heading', { name: 'Board' })).toBeVisible();
+    await settledIn(settings);
+  }
+  // the row sits at the foot of Board: Playwright's scrolling into view moves the sheet too and swipes it shut (a
+  // finger scrolls only the page inside it), so it is reached as a keyboard would
+  const row = settings.getByRole('button', { name: /^Archived issues/ });
+  await row.evaluate((el) => {
+    (el as HTMLElement).focus({ preventScroll: true });
+  });
+  await page.keyboard.press('Enter');
+  await expect(settings.getByRole('heading', { name: 'Archived issues' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+}
+
+test('archive: Undo brings it back at once, and later the board’s Archived issues page @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  await open(page, 'list', '/docket/ENG-8');
+  await sheet(page).getByRole('button', { name: 'More for ENG-8' }).click();
+  await page.getByRole('menuitem', { name: 'Archive' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archive' }).click();
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(card(page, 'Search issues by their Linear key')).toHaveCount(0);
+  await expect(page.getByText('Archived ENG-8.').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).first().click();
+  await expect(card(page, 'Search issues by their Linear key')).toBeVisible();
+
+  await card(page, 'Search issues by their Linear key').click();
+  await sheet(page).getByRole('button', { name: 'More for ENG-8' }).click();
+  await page.getByRole('menuitem', { name: 'Archive' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archive' }).click();
+  await expect(card(page, 'Search issues by their Linear key')).toHaveCount(0);
+  await expect(sheet(page)).toHaveCount(0); // the board takes clicks once the panel is gone
+  await archivedPage(page, false);
+  const row = sheet(page).getByText('Search issues by their Linear key');
+  await expect(row).toBeVisible();
+  await expect(sheet(page).getByText(/^Archived by Admin ·/)).toBeVisible();
+  await sheet(page).getByRole('button', { name: 'Unarchive' }).click();
+  await expect(page.getByText('Back on the board.').first()).toBeVisible();
+  await expect(sheet(page).getByText('Nothing archived')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(card(page, 'Search issues by their Linear key')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Stop: Stopping… until the agent saw T3 settle its chat, then Stopped; a chat that would not stop says so @one-theme', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  await open(page, 'list', '/docket/ENG-5');
+  const run = sheet(page).getByRole('region', { name: "The agent's run" });
+  await run.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(run.getByText('Stopping…')).toBeVisible();
+  await expect(run.getByText('Sending T3 the stop…')).toBeVisible();
+  await expect(run.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+  await agentReports(page, 'ENG-5', { stage: 'stopping', halt: { state: 'confirming', why: 'T3 took the stop for the chat' } });
+  await expect(run.getByText('Stop sent — waiting for T3 to confirm.')).toBeVisible();
+  await expect(run.getByText('Stopping…')).toBeVisible(); // a stop T3 took is not a chat seen stopped
+  await agentReports(page, 'ENG-5', {
+    stage: 'stopped',
+    halt: { state: 'halted', why: "T3 shows the chat's run settled (status interrupted)" },
+  });
+  await expect(run.getByText('Stopped', { exact: true })).toBeVisible();
+  await expect(run.getByText('Stopping…')).toHaveCount(0);
+  await expect(run.getByText(/T3 the stop|waiting for T3/)).toHaveCount(0);
+
+  await page.goto('/docket/ENG-4');
+  await run.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(run.getByText('Stopping…')).toBeVisible();
+  await agentReports(page, 'ENG-4', {
+    stage: 'stopping',
+    halt: { state: 'stuck', why: 'the chat: runtime_mode_escalation_denied' },
+  });
+  await expect(run.getByText('Still running in T3 — couldn’t stop it')).toBeVisible();
+  await expect(run.getByText('T3 refused: the chat runs in auto mode — stop it in T3 yourself.')).toBeVisible();
+  await expect(run.getByText('Stopped', { exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Members: a role changed, a person removed, and how far the viewer’s own agent may go @one-theme', async ({
+  page,
+  browser,
+}) => {
+  const errors = await fresh(page);
+  await open(page, 'list');
+  await page.getByRole('button', { name: 'More', exact: true }).first().click();
+  await page.getByRole('menuitem', { name: 'Board settings' }).click();
+  await sheet(page)
+    .getByRole('button', { name: /^Members/ })
+    .click();
+  const members = sheet(page);
+  await expect(members.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
+  await expect(members.getByText('Admin (you)')).toBeVisible();
+  await members.getByRole('button', { name: 'Member', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: /^Viewer/ }).click();
+  await expect(members.getByRole('button', { name: 'Viewer', exact: true })).toBeVisible();
+  const agent = members.getByRole('radiogroup', { name: 'What admin may do here' });
+  await expect(agent.getByRole('radio', { name: 'Work' })).toBeChecked();
+  await agent.getByRole('radio', { name: 'Read' }).click();
+  await expect(agent.getByRole('radio', { name: 'Read' })).toBeChecked();
+  await members.getByRole('button', { name: 'More for Sara' }).click();
+  await page.getByRole('menuitem', { name: 'Remove Sara' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(members.getByText('@sara')).toHaveCount(0);
+
+  // sara no longer finds the board
+  const sara = await asSara(browser);
+  await sara.page.goto('/docket/ENG');
+  await expect(sara.page.getByText('No board ENG for you')).toBeVisible();
+  await sara.context.close();
+  expect(errors).toEqual([]);
+});
+
+// The new Stopping… and the Archived issues page as people see them, for the eye (SHOTS saves the pictures).
+async function gapsWalk(page: Page, width: number, phone: boolean) {
+  const name = test.info().project.name;
+  const shot = async (what: string) => {
+    if (shots) await page.screenshot({ path: `${shots}/${name}_gaps-${width}_${what}.png` });
+  };
+  const errors = await fresh(page);
+  await page.setViewportSize({ width, height: phone ? 844 : 1000 });
+  await open(page, 'list', '/docket/ENG-5');
+  const run = sheet(page).getByRole('region', { name: "The agent's run" });
+  await run.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(run.getByText('Stopping…')).toBeVisible();
+  await run.scrollIntoViewIfNeeded();
+  await shot('1-stopping');
+  await agentReports(page, 'ENG-5', { stage: 'stopping', halt: { state: 'stuck', why: 'T3 did not answer in time' } });
+  await expect(run.getByText('Still running in T3 — couldn’t stop it')).toBeVisible();
+  await shot('2-stuck');
+  await page.goto('/docket/ENG-4');
+  await run.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(run.getByText('Stopping…')).toBeVisible();
+  await agentReports(page, 'ENG-4', { stage: 'stopping', halt: { state: 'confirming', why: '' } });
+  await agentReports(page, 'ENG-4', { stage: 'stopped', halt: { state: 'halted', why: 'settled' } });
+  await expect(run.getByText('Stopped', { exact: true })).toBeVisible();
+  await run.scrollIntoViewIfNeeded();
+  await shot('3-stopped');
+  await sheet(page).getByRole('button', { name: 'More for ENG-4' }).click();
+  await page.getByRole('menuitem', { name: 'Archive' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archive' }).click();
+  const toasts = page.getByRole('region', { name: 'Notifications' });
+  await expect(toasts.getByText('Archived ENG-4.')).toBeVisible();
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await settledIn(toasts);
+  await shot('4-archived-undo');
+  await expect(toasts.getByText('Archived ENG-4.')).toHaveCount(0, { timeout: 15_000 }); // its Undo is over
+  await archivedPage(page, phone);
+  await expect(sheet(page).getByRole('button', { name: 'Unarchive' })).toBeVisible();
+  await settledSheet(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await shot('5-archived-page');
+  await sheet(page).getByRole('button', { name: 'Unarchive' }).click();
+  await expect(sheet(page).getByText('Nothing archived')).toBeVisible();
+  await settledSheet(page);
+  await shot('6-archived-empty');
+  expect(errors).toEqual([]);
+}
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: Stopping…, Stopped, and the Archived issues page @phone`, async ({ page }) => {
+    await gapsWalk(page, width, true);
+  });
+
+test('a desktop: Stopping…, Stopped, and the Archived issues page', async ({ page }) => {
+  await gapsWalk(page, 1440, false);
 });

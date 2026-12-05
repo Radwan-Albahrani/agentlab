@@ -2,7 +2,8 @@
 // people (admin, who owns agent admin; sara, who owns sara and lab), sign-in off and admin the one at the host port,
 // seeded with team and private boards, issues with every property, runs and a failed call. Its agents are not there:
 // what it would send them stays in its queue. POST /test/reset puts the seed back ({ empty: true }: no boards).
-// Linear is a fake (lin_api_test… keys), and POST /test/import moves an import's job along.
+// Linear is a fake (lin_api_test… keys), POST /test/import moves an import's job along, and POST /test/report a run
+// as its agent would.
 // Usage: DOCKET_PORT=<port> bun apps/docket/test/instance.ts
 import type { JobView } from '@agentlab/contracts/jobs';
 import { logger } from '@agentlab/log';
@@ -13,6 +14,7 @@ import { setCompanions } from '../src/companions.ts';
 import type { Ctx, JobInfo } from '../src/ctx.ts';
 import { openDb } from '../src/db/index.ts';
 import { issues } from '../src/db/schema.ts';
+import { findIssue } from '../src/issues.ts';
 import type { LinearApi, LinearTeam } from '../src/linear/api.ts';
 import { runImport } from '../src/linear/sync.ts';
 import { report } from '../src/runs.ts';
@@ -426,6 +428,14 @@ app.post('/test/many', async (req) => {
     });
     if (at === 'Done') await act(ADMIN, 'move-issue', { issue: id, status: status['Done'] });
   }
+  return { ok: true };
+});
+
+// What agent admin reports of an issue's run, as its pipeline would: { issue (its key), stage, halt, detail }.
+app.post('/test/report', async (req) => {
+  const b = req.body as Step & { issue: string };
+  const runId = findIssue(ctx, b.issue)?.run ?? '';
+  await report(ctx, 'admin', { ...b, runId, at: Date.now() });
   return { ok: true };
 });
 
