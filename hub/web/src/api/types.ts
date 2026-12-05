@@ -384,6 +384,7 @@ export type Phase =
 /** Each kind moves through its own states; nothing is inferred. */
 export type ItemState =
   | 'received'
+  | 'archived'
   | 'awaiting_owner'
   | 'approved'
   | 'sent'
