@@ -581,6 +581,57 @@ for (const width of [390, 320])
     expect(errors).toEqual([]);
   });
 
+test('"/" searches the board, in descriptions and comments too; "?" lists the keys @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  await open(page, 'list');
+  await page.keyboard.press('/');
+  const search = page.getByRole('searchbox', { name: 'Search issues' });
+  await expect(search).toBeFocused();
+  await search.fill('exponential'); // in a description only
+  await expect(card(page, 'Retry failed webhook deliveries with backoff')).toBeVisible();
+  await expect(card(page, 'Dark mode for the settings page')).toHaveCount(0);
+  await search.fill('safari'); // in a comment only
+  await expect(card(page, 'Sign in with a passkey')).toBeVisible();
+  await search.fill('');
+  await search.blur();
+  await page.keyboard.press('?');
+  const keys = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await expect(keys).toContainText('Search issues');
+  await page.keyboard.press('Escape');
+  await expect(keys).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('a phone’s new issue keeps its title over a long description, scrolled down and back up @phone @keyboard', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  const height = 800;
+  await page.setViewportSize({ width: 390, height });
+  await open(page);
+  await page.getByRole('button', { name: 'New issue', exact: true }).first().click();
+  const form = page.getByRole('dialog', { name: 'New issue' });
+  const title = form.getByRole('textbox', { name: 'Issue title' });
+  await title.fill('Audit the agent-facing text');
+  await keyboardUp(page, height - KEYBOARD);
+  const lines = Array.from({ length: 40 }, (_, i) => `${i + 1}. A line long enough to wrap on a phone, and then some.`);
+  await form.getByLabel('Description', { exact: true }).fill(lines.join('\n'));
+  const scroller = form.locator('[data-dock]').locator('..');
+  await scroller.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(title).not.toBeInViewport();
+  await scroller.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(title).toBeInViewport();
+  expect((await title.boundingBox())?.height ?? 0).toBeGreaterThan(20);
+  await title.focus();
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue('Audit the agent-facing text');
+  expect(errors).toEqual([]);
+});
+
 test('a phone’s issue page: back, its properties as chips under the title, the composer on the keyboard @phone @keyboard', async ({
   page,
 }) => {
@@ -736,6 +787,55 @@ for (const width of [390, 320])
     await shot('detail');
     expect(errors).toEqual([]);
   });
+
+// a real finger's drag right along a row: touches through the browser's own input, so touch-action and the pointer
+// events it makes from them are what a phone's are (Chromium's; Playwright gives WebKit no touch moves)
+async function touchSwipeRight(page: Page, row: Locator, dx: number) {
+  const box = await row.boundingBox();
+  if (!box) throw new Error('the row is not on screen');
+  const cdp = await page.context().newCDPSession(page);
+  const y = box.y + box.height / 2;
+  const at = (x: number) => [{ x, y, id: 1, radiusX: 4, radiusY: 4, force: 1 }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(box.x + 30) });
+  for (let i = 1; i <= 10; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(box.x + 30 + (dx * i) / 10) });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+test('a phone’s swipe on a Needs-you row brings up its ask; the answer is a tap there, never the swipe @phone', async ({
+  page,
+  browserName,
+}, info) => {
+  test.skip(browserName !== 'chromium', 'touch moves need Chromium');
+  const errors = await fresh(page);
+  await withStates(page);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    const needs = page.getByRole('list', { name: 'Needs you' });
+    const row = needs.locator('li[data-card]').filter({ hasText: 'Needs you · say Start' }).first();
+    const title = (await row.locator('[data-open]').textContent()) ?? '';
+    await touchSwipeRight(page, row, 200);
+    const ask = page.getByRole('dialog', { name: title });
+    await expect(ask).toBeVisible();
+    await expect(ask).toContainText('Needs you · Start it?');
+    await expect(ask.getByRole('button', { name: 'Start', exact: true })).toBeVisible();
+    // the swipe decided nothing: the row still waits on them
+    await expect(needs).toContainText(title);
+    await settledSheet(page);
+    if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-${width}_answer.png` });
+    if (width === 320) {
+      await ask.getByRole('button', { name: 'Not now', exact: true }).tap();
+      await expect(page.getByText('Moved to Backlog.').first()).toBeVisible();
+      await expect(ask).toBeHidden();
+      await expect(needs.locator('li[data-card]').filter({ hasText: title })).toHaveCount(0);
+    } else await page.keyboard.press('Escape');
+  }
+  expect(errors).toEqual([]);
+});
 
 test('a phone with nothing for them: To do says so and offers a new issue @phone', async ({ page }, info) => {
   const errors = await fresh(page);

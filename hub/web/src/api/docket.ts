@@ -20,6 +20,16 @@ export const useDocketBoard = (ref: string) =>
     retry: false,
   });
 
+/** The ids of board `board`'s issues whose description or comments hold `words` (two letters at least). */
+export const useDocketSearch = (board: string, words: string) =>
+  useQuery({
+    queryKey: ['docket', 'search', board, words],
+    queryFn: () => api.docketSearch(board, words),
+    enabled: board !== '' && words.length >= 2,
+    staleTime: 30_000,
+    retry: false,
+  });
+
 /** Starts reading board `ref` ahead of its page, without re-rendering the caller as the read goes on. */
 export function usePrefetchBoard(ref: string) {
   const qc = useQueryClient();

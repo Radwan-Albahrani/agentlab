@@ -97,6 +97,7 @@ export const api = {
   docketBoards: () => get<T.DocketBoards>('/api/docket/boards'),
   docketBoard: (board: string) => get<T.DocketBoard>(`/api/docket/board?${q({ board })}`),
   docketIssue: (ref: string) => get<T.DocketIssue>(`/api/docket/issue?${q({ ref })}`),
+  docketSearch: (board: string, words: string) => get<{ ids: string[] }>(`/api/docket/search?${q({ board, q: words })}`),
   docketInbox: () => get<T.DocketInbox>('/api/docket/inbox'),
   docketTools: () => get<T.DocketTools>('/api/docket/tools'),
   // one of Docket's changes (contracts' docket.ts names each one's path): its toast and the issue it changed

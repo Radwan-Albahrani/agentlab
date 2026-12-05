@@ -22,6 +22,7 @@ import {
   IssuePicker,
   LabelPicker,
   PriorityPicker,
+  ProjectPicker,
   StatusPicker,
 } from './pickers';
 
@@ -29,6 +30,8 @@ const styles = stylex.create({
   // the title and description are the page; Cmd+Enter is heard as their keys bubble
   fields: { display: 'contents' },
   title: {
+    // a textarea is a scroll box, so the sheet's column would squeeze it to nothing under a long description
+    flexShrink: 0,
     width: '100%',
     minWidth: 0,
     margin: 0,
@@ -65,6 +68,7 @@ export interface IssuePreset {
   title?: string;
   priority?: DocketPriority;
   labels?: string[];
+  project?: string;
 }
 
 /** A new issue as Linear's app writes one: the whole screen on a phone, a dialog on a desktop (`FullSheet`). Its
@@ -125,6 +129,7 @@ function Form({
   const [estimate, setEstimate] = useState<number | null>(null);
   const [due, setDue] = useState('');
   const [parent, setParent] = useState(preset.parent ?? '');
+  const [project, setProject] = useState(preset.project ?? '');
   const [linear, setLinear] = useState(linearOn(here));
   const [more, setMore] = useState(false);
   // every property's chip, not just the set ones
@@ -138,6 +143,7 @@ function Form({
     setAssignee(null);
     setEstimate(null);
     setParent('');
+    setProject('');
     setLinear(linearOn(d));
   }
   const switching = boardKey !== d.board.key;
@@ -175,6 +181,7 @@ function Form({
         estimate,
         due,
         parent,
+        project,
         linear: linearOn(d) && linear,
       },
       { quiet: true },
@@ -272,6 +279,7 @@ function Form({
           {(every || priority !== 0) && <PriorityPicker value={priority} onChange={setPriority} />}
           {(every || estimate !== null) && <EstimatePicker d={d} value={estimate} onChange={setEstimate} />}
           {(every || labels.length > 0) && <LabelPicker d={d} value={labels} onChange={setLabels} />}
+          {((every && d.projects.length > 0) || !!project) && <ProjectPicker d={d} value={project} onChange={setProject} />}
           {(every || !!due) && <DuePicker value={due} onChange={setDue} />}
           {(every || !!parent) && <IssuePicker d={d} label="Parent issue" value={parent} onChange={setParent} none="No parent" />}
           {every && linearOn(d) && (

@@ -13,7 +13,14 @@ import {
 } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
-import { useDocketAct, useDocketBoard, useDocketBoards, useDocketInbox, usePrefetchBoard } from '../../api/docket';
+import {
+  useDocketAct,
+  useDocketBoard,
+  useDocketBoards,
+  useDocketInbox,
+  useDocketSearch,
+  usePrefetchBoard,
+} from '../../api/docket';
 import type { DocketActor, DocketBoard, DocketBoards, DocketBoardSummary, DocketCard } from '../../api/types';
 import { useActions } from '../../app/pageTitle';
 import { Screen } from '../../app/Screen';
@@ -82,6 +89,7 @@ import { ListView } from './ListView';
 import { TodoView } from './TodoView';
 import { CARD_PROPS, keepBoard, lastBoard, useDisplay, usePref, type CardProp, type Display } from './prefs';
 import { SettingsSheet, type SettingsPage } from './SettingsSheet';
+import { Shortcuts } from './Shortcuts';
 import { SaveView, ViewMenu, viewList } from './Views';
 
 // the issue and create sheets (with the editor and Markdown) load beside the board, so its first paint doesn't wait
@@ -244,9 +252,9 @@ const GROUP_LABEL: Record<GroupBy, string> = { status: 'Status', priority: 'Prio
 const typing = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
 
-// a dialog still fading out after a pick does not hold the keys back
 // when an Undo runs out
 const undoUntil = (ms: number) => Date.now() + ms;
+// a dialog still fading out after a pick does not hold the keys back
 const dialogOpen = () => !!document.querySelector('[role="dialog"][data-open]:not([data-ending-style])');
 
 // Linear's keys for a property of the selected issues, or the focused one (M, v1's move, is S)
@@ -332,6 +340,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     [key, d.issues],
   );
   const [inboxOpen, setInboxOpen] = useState(inbox);
+  const [helping, setHelping] = useState(false);
   const [creating, setCreating] = useState<IssuePreset | null>(null);
   // the settings sheet, open at a page (Members from an invitation or Add people)
   const [settings, setSettings] = useState<SettingsPage | 'open' | null>(null);
@@ -360,17 +369,22 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
   const shownRunning = useDeferredValue(runningOnly);
   const shownDisplay = useDeferredValue(display);
   const shownStatuses = useMemo(() => new Set(statuses.map((s) => s.id)), [statuses]);
+  // the words in descriptions and comments, asked of Docket once typing pauses; the found ones join the title matches
+  const words = shownFilters.q.trim().toLowerCase();
+  const asked = useDebounced(words, 250);
+  const searched = useDocketSearch(d.board.id, asked).data?.ids;
+  const found = useMemo(() => new Set(asked === words ? searched : []), [searched, asked, words]);
   const cards = useMemo(
     () =>
       d.issues.filter(
-        (c) => shownStatuses.has(c.status) && matches(c, shownFilters, d.me) && (!shownRunning || running.has(c.id)),
+        (c) => shownStatuses.has(c.status) && matches(c, shownFilters, d.me, found) && (!shownRunning || running.has(c.id)),
       ),
-    [d.issues, shownStatuses, shownFilters, d.me, shownRunning, running],
+    [d.issues, shownStatuses, shownFilters, d.me, shownRunning, running, found],
   );
   // canceled issues the display hides, for the board's foot
   const hiddenCanceled = useMemo(
-    () => d.issues.filter((c) => !shownStatuses.has(c.status) && matches(c, shownFilters, d.me)).length,
-    [d.issues, shownStatuses, shownFilters, d.me],
+    () => d.issues.filter((c) => !shownStatuses.has(c.status) && matches(c, shownFilters, d.me, found)).length,
+    [d.issues, shownStatuses, shownFilters, d.me, found],
   );
   const filtered = filtersOn(shownFilters) > 0 || !!shownFilters.q.trim() || shownRunning;
   const statusName = (id: string) => d.statuses.find((s) => s.id === id)?.name ?? id;
@@ -511,6 +525,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
     setSelected,
     setAnchor,
     setCreating,
+    setHelping,
     command,
     canEdit,
   };
@@ -569,6 +584,9 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
         k.select(here, e.shiftKey);
       } else if (e.key === 'Escape' && k.picked.length) {
         k.setSelected([]);
+      } else if (e.key === '?') {
+        e.preventDefault();
+        k.setHelping(true);
       } else if (key === 'c' && !e.shiftKey && k.canEdit) {
         e.preventDefault();
         k.setCreating({});
@@ -839,7 +857,7 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
               }
             />
           ) : shownView === 'todo' ? (
-            <Todo {...props} onHandOff={canEdit && mine ? onHandOff : undefined} />
+            <Todo {...props} act={act} onHandOff={canEdit && mine ? onHandOff : undefined} />
           ) : shownView === 'list' ? (
             <List {...props} group={shownGroup} sort={shownSort} />
           ) : wide ? (
@@ -1005,6 +1023,9 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
           onInbox: () => {
             setInboxOpen(true);
           },
+          onShortcuts: () => {
+            setHelping(true);
+          },
           onBoard: (b) => {
             void navigate(`/docket/${b}`);
           },
@@ -1029,6 +1050,12 @@ function DocketView({ d, all, issue, inbox }: { d: DocketBoard; all: DocketBoard
           setSettings(null);
         }}
         act={act}
+      />
+      <Shortcuts
+        open={helping}
+        onClose={() => {
+          setHelping(false);
+        }}
       />
       <InboxSheet
         open={inboxOpen}
@@ -1063,6 +1090,20 @@ function useLatest<T>(value: T) {
     ref.current = value;
   });
   return ref;
+}
+
+/** `value` once it has held still for `ms`. */
+function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSettled(value);
+    }, ms);
+    return () => {
+      clearTimeout(t);
+    };
+  }, [value, ms]);
+  return settled;
 }
 
 const AGENT_OPTIONS = [
@@ -1121,6 +1162,20 @@ function Toolbar({
 }) {
   const wide = useWide();
   const [searching, setSearching] = useState(false);
+  // "/" searches the board's issues, before the hub's own search hears it
+  useEffect(() => {
+    const onSlash = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || dialogOpen()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setSearching(true);
+      document.querySelector<HTMLInputElement>('[data-docket-search] input')?.focus();
+    };
+    window.addEventListener('keydown', onSlash, true);
+    return () => {
+      window.removeEventListener('keydown', onSlash, true);
+    };
+  }, []);
   const search = (
     <SearchInput
       value={f.q}
@@ -1448,7 +1503,11 @@ function AutoFocus({ children }: { children: ReactNode }) {
   const focus = useCallback((el: HTMLDivElement | null) => {
     el?.querySelector('input')?.focus();
   }, []);
-  return <div ref={focus}>{children}</div>;
+  return (
+    <div ref={focus} data-docket-search>
+      {children}
+    </div>
+  );
 }
 
 /** Whose board it is, beside its name: only yours, or a team's (a tap opens its members). */

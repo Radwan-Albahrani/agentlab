@@ -34,6 +34,7 @@ export function commands({
   onSettings,
   onMembers,
   onInbox,
+  onShortcuts,
   onBoard,
   onSelectAll,
   onBulk,
@@ -58,6 +59,7 @@ export function commands({
   onSettings: () => void;
   onMembers: () => void;
   onInbox: () => void;
+  onShortcuts: () => void;
   onBoard: (key: string) => void;
   onSelectAll: () => void;
 }): Command[] {
@@ -135,6 +137,7 @@ export function commands({
       ? [{ value: 'select-all', label: 'Select all shown issues', icon: icon('multiple'), group: 'Docket', run: onSelectAll }]
       : []),
     { value: 'inbox', label: 'Open the inbox', icon: icon('bell'), group: 'Docket', run: onInbox },
+    { value: 'keys', label: 'Keyboard shortcuts', icon: icon('info'), hint: '?', group: 'Docket', run: onShortcuts },
     ...(d.board.kind === 'team'
       ? [{ value: 'members', label: 'Board members', icon: icon('agents'), group: 'Docket', run: onMembers }]
       : []),

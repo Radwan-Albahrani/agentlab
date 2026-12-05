@@ -268,7 +268,14 @@ export const MINE: Filters = { ...NO_FILTERS, assignee: 'mine' };
 export const filtersOn = (f: Filters) =>
   [f.status, f.priority !== null, f.label, f.assignee, f.agent, f.waits].filter(Boolean).length;
 
-export function matches(c: DocketCard, f: Filters, me: Pick<Me, 'email' | 'agents'>): boolean {
+/** Whether card `c` passes the filters; `found` holds the issues Docket found the search's words in (description,
+ * comments). */
+export function matches(
+  c: DocketCard,
+  f: Filters,
+  me: Pick<Me, 'email' | 'agents'>,
+  found: ReadonlySet<string> = new Set(),
+): boolean {
   if (f.status && c.status !== f.status) return false;
   if (f.priority !== null && c.priority !== f.priority) return false;
   if (f.label && !c.labels.some((l) => l.toLowerCase() === f.label.toLowerCase())) return false;
@@ -279,7 +286,7 @@ export function matches(c: DocketCard, f: Filters, me: Pick<Me, 'email' | 'agent
   if (f.waits && c.waitsOn !== f.waits) return false;
   const q = f.q.trim().toLowerCase();
   if (!q) return true;
-  return [c.title, c.identifier, c.linear.key, ...c.labels].some((s) => s.toLowerCase().includes(q));
+  return found.has(c.id) || [c.title, c.identifier, c.linear.key, ...c.labels].some((s) => s.toLowerCase().includes(q));
 }
 
 export const byPosition = (a: DocketCard, b: DocketCard) => a.position - b.position;

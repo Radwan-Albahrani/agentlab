@@ -175,6 +175,9 @@ describe('docket', () => {
     expect(is({ q: 'lin-4' })).toBe(true); // its Linear key too
     expect(is({ q: 'backend' })).toBe(true); // a label matches the search
     expect(is({ q: 'logout' })).toBe(false);
+    // Docket found the words in its description or comments
+    expect(matches(c, { ...NO_FILTERS, q: 'logout' }, ME, new Set([c.id]))).toBe(true);
+    expect(matches(c, { ...NO_FILTERS, q: 'logout', status: 'done' }, ME, new Set([c.id]))).toBe(false);
     expect(filtersOn({ ...NO_FILTERS, label: 'x', waits: 'stuck', q: 'words', priority: 0 })).toBe(3);
   });
 
