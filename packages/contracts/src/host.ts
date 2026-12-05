@@ -80,6 +80,8 @@ export const Manage = z.discriminatedUnion('op', [
     access: z.array(z.string().regex(PERSON_ID, 'not a person on a chat app')).max(200),
   }),
   z.object({ op: z.literal('channel.detach'), id: ChannelId, companion: Companion }),
+  // a bot channel's one companion swapped for another of the person's
+  z.object({ op: z.literal('channel.move'), id: ChannelId, companion: Companion }),
 ]);
 export type Manage = z.output<typeof Manage>;
 

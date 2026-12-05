@@ -1,8 +1,9 @@
-// `agentctl channel add|remove|list|attach|detach`: each one change to <data>/state/channels.json (the source of
+// `agentctl channel add|remove|list|attach|detach|move`: each one change to <data>/state/channels.json (the source of
 // truth), then an apply of the stacks it touches. The service picks a changed attachment up from its rendered file.
 import {
   adapter as registered,
   isChatApp,
+  sharable,
   type ChannelAttach,
   type ChannelsState,
   type ClusterChannel,
@@ -189,6 +190,42 @@ export async function detach(
   await change(configPath, cfg, id, next, [channels.stackName(c.owner), `agentlab-companion-${companion}`]);
   say(`${companion} no longer listens on ${id}`);
   return { channel: id, companion };
+}
+
+// A bot channel's one companion swapped for another of the person's, in one change: the new one keeps the channel's
+// default and access, answers by its own name, and the service hands it the threads' routing and the directory.
+export async function move(
+  configPath: string,
+  id: string,
+  companion: string,
+): Promise<{ channel: string; from: string; companion: string }> {
+  needRoot('agentctl channel move');
+  const cfg = config.load(configPath);
+  const c = find(cfg, id);
+  if (sharable(c.app))
+    throw new Failed(`${id} is shared by its companions: attach and detach them (agentctl channel attach|detach)`);
+  const was = c.attach[0];
+  if (!was) throw new Failed(`no companion is on ${id} yet: attach one (agentctl channel attach)`);
+  if (was.companion === companion) throw new Failed(`${companion} is on ${id} already`);
+  const comp = cfg.companions.find((x) => x.name === companion);
+  if (!comp) throw new Failed(`no companion ${companion}`);
+  if (channels.personOf(cfg, comp) !== c.owner) throw new Failed(`${companion} works for someone else than ${c.owner}`);
+  const next: ChannelAttach = {
+    companion,
+    name: comp.display_name.slice(0, 60),
+    default: was.default,
+    triggers: [],
+    access: was.access,
+    hooks: `http://companion-${companion}:${COMPANION_PORT}`,
+    bare_ids: false,
+  };
+  await change(configPath, cfg, id, { ...c, attach: [next] }, [
+    channels.stackName(c.owner),
+    `agentlab-companion-${was.companion}`,
+    `agentlab-companion-${companion}`,
+  ]);
+  say(`${id} moved from ${was.companion} to ${companion}`);
+  return { channel: id, from: was.companion, companion };
 }
 
 const DONE = { PAUSE: 'paused', RESUME: 'connecting again', RESTART: 'reconnecting' } as const;

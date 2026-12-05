@@ -139,6 +139,13 @@ export function ownThread(db: Db, channel: string, conversation: string, thread:
     .run();
 }
 
+// A companion that left a channel owns none of its threads any more.
+export function dropThreads(db: Db, channel: string, companion: string): void {
+  db.delete(threads)
+    .where(and(eq(threads.channel, channel), eq(threads.companion, companion)))
+    .run();
+}
+
 export function contacted(db: Db, channel: string, conversation: string, at = now()): void {
   db.insert(contacts)
     .values({ channel, conversation, at })

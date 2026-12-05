@@ -1,11 +1,12 @@
 // The person's channels, run: an actor per channel, applied live from what the cluster says (a new channel starts, a
-// removed one stops, an attach or detach changes routing at once without reconnecting). Attachments a channel can't take
-// (a second companion or a trigger word on a bot channel; on a shared one a trigger word for two companions, two
-// defaults) are refused before anything changes.
+// removed one stops, an attach, detach or move changes routing at once without reconnecting; a companion that leaves
+// gives up its threads there). Attachments a channel can't take (a second companion or a trigger word on a bot channel;
+// on a shared one a trigger word for two companions, two defaults) are refused before anything changes.
 import { collision, type Channel, type ChannelStatus } from '@agentlab/contracts/channels';
 import type { Logger } from '@agentlab/log';
 import type { Worker } from 'bullmq';
 import { ChannelActor, type ActorDeps } from './actor.ts';
+import { dropThreads } from './db/index.ts';
 import { Refused } from './errors.ts';
 
 // Why this set of channels can't be applied, or ''.
@@ -51,6 +52,8 @@ export class ChannelsService {
       if (had && had.channel.app !== c.app) throw new Refused(`${c.id} is a ${had.channel.app} channel, not ${c.app}`);
       if (had) {
         const attachedBefore = JSON.stringify(had.channel.attach);
+        for (const a of had.channel.attach)
+          if (!c.attach.some((x) => x.companion === a.companion)) dropThreads(this.deps.db, c.id, a.companion);
         had.channel = c; // routing, policy and identity read it at each event
         if (JSON.stringify(c.attach) !== attachedBefore) void had.tellDirectory(true); // a new companion learns it
         continue;

@@ -234,6 +234,16 @@ export async function channelAct(v: View, id: string, what: string, b: Json): Pr
       await job(v, { op: 'channel.detach', id, companion });
       return `${displayName(v.ctx.cluster, companion)} stops listening on ${c.label}.`;
     }
+    case 'move': {
+      const companion = str(b['companion']);
+      const nice = displayName(v.ctx.cluster, companion);
+      if (sharable(c.app)) throw new Refusal(`${c.label} is shared: attach or detach its companions instead.`);
+      if (!c.attach.length) throw new Refusal(`No companion is on ${c.label} yet: attach one.`);
+      if (!mineCompanion(v.ctx, companion)) throw new Refusal('Move it to one of your own companions.');
+      if (c.attach.some((a) => a.companion === companion)) throw new Refusal(`${nice} is on ${c.label} already.`);
+      await job(v, { op: 'channel.move', id, companion });
+      return `${c.label} moves to ${nice} in a moment.`;
+    }
     default:
       throw new Refusal('Unknown action.');
   }

@@ -67,5 +67,7 @@ export function command(m: Manage): [argv: string[], title: string] {
       ];
     case 'channel.detach':
       return [['channel', 'detach', m.id, m.companion], `${m.companion} stops listening on ${m.id}`];
+    case 'channel.move':
+      return [['channel', 'move', m.id, m.companion], `${m.id} moves to ${m.companion}`];
   }
 }

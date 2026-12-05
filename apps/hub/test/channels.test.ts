@@ -154,7 +154,7 @@ describe('Channel actions', () => {
   });
 
   test("someone else's channel is refused, an admin's view included", async () => {
-    for (const what of ['pause', 'remove', 'secret', 'attach'])
+    for (const what of ['pause', 'remove', 'secret', 'attach', 'move'])
       expect(await refusal(channelAct(admin(), 'sara-telegram', what, {}))).toContain('Only the person');
     expect(t.up.manageAsked).toEqual([]);
     expect(t.up.channelsAsked).toEqual([]);
@@ -260,5 +260,25 @@ describe('Channel actions', () => {
       { op: 'channel.remove', id: 'sara-whatsapp' },
     ]);
     expect(await refusal(channelAct(sara(), 'sara-whatsapp', 'detach', { companion: OTHER }))).toContain('is not on');
+  });
+
+  test("a bot channel moves to another of the person's companions in one host job", async () => {
+    expect(await channelAct(sara(), 'sara-telegram', 'move', { companion: 'quill' })).toContain('moves to');
+    expect(t.up.manageAsked.map((m) => m.job)).toEqual([
+      { op: 'channel.move', id: 'sara-telegram', companion: 'quill' },
+    ]);
+  });
+
+  test('a move to the same, a stranger’s or no companion, of a shared or empty channel, is refused', async () => {
+    const move = (id: string, companion: string) => refusal(channelAct(sara(), id, 'move', { companion }));
+    expect(await move('sara-telegram', OTHER)).toContain('already');
+    expect(await move('sara-telegram', 'scout')).toContain('your own companions');
+    expect(await move('sara-telegram', '')).toContain('your own companions');
+    expect(await move('sara-whatsapp', 'quill')).toContain('is shared');
+    editCluster(t, (conf) => {
+      for (const c of conf['channels'] as Json[]) if (c['id'] === 'sara-telegram') c['attach'] = [];
+    });
+    expect(await move('sara-telegram', 'quill')).toContain('No companion');
+    expect(t.up.manageAsked).toEqual([]);
   });
 });

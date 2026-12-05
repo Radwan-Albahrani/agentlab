@@ -2,7 +2,7 @@
 // adapters through their fakes: Telegram heard and answered, a shared WhatsApp channel with two companions on their own
 // triggers, each answer signed with its companion's name, the floor and hooks applied to sends, and live attach and
 // detach through the service and its HTTP API.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +16,7 @@ import type { Attachment, Channel, HookAsk, Inbound } from '@agentlab/contracts/
 import { logger } from '@agentlab/log';
 import { ChannelActor, type Opener, type Sink } from '../src/actor.ts';
 import { buildApp } from '../src/api.ts';
-import { openDb, type Db } from '../src/db/index.ts';
+import { openDb, ownThread, threadOwner, type Db } from '../src/db/index.ts';
 import { NotLive } from '../src/errors.ts';
 import { NO_HOOKS, type Hooks } from '../src/hooks.ts';
 import { RETRY_CAP } from '../src/machine.ts';
@@ -563,13 +563,13 @@ describe('the service and its API: attach and detach live', () => {
   // a channel on the owner's own account, which companions share through trigger words
   const SELF: Channel = { ...SLACK, id: 'home-self', app: 'whatsapp' };
 
-  function service(): [ChannelsService, ReturnType<typeof buildApp>, Script] {
+  function service(): [ChannelsService, ReturnType<typeof buildApp>, Script, World] {
     const [open, s] = scripted();
     const w = world(open);
     secrets(w, 'home-slack', SLACK_SECRETS);
     secrets(w, 'home-self', { 'whatsapp-gowa.env': 'APP_BASIC_AUTH=channels:x\n' });
     const svc = new ChannelsService(w.deps);
-    return [svc, buildApp(svc, () => KEYS), s];
+    return [svc, buildApp(svc, () => KEYS), s, w];
   }
 
   const bearer = (key: string): Record<string, string> => ({ authorization: `Bearer ${key}` });
@@ -595,6 +595,27 @@ describe('the service and its API: attach and detach live', () => {
       headers: bearer(KEYS.companions.get('sage') ?? ''),
     });
     expect(list.json()).toEqual([]);
+    await svc.stop();
+  });
+
+  test('a bot channel moved to Sage: Leafy gives up its threads there, Sage hears everything and gets the directory', async () => {
+    const [svc, app, , w] = service();
+    expect((await applying(app, [SLACK])).statusCode).toBe(200);
+    const actor = svc.get('home-slack');
+    running.push(actor);
+    ownThread(w.db, 'home-slack', 'C_TEAM', '1.1', 'leafy');
+    ownThread(w.db, 'home-other', 'C_TEAM', '1.1', 'leafy');
+    const told: string[][] = [];
+    spyOn(actor, 'tellDirectory').mockImplementation(() => {
+      told.push(actor.channel.attach.map((a) => a.companion));
+      return Promise.resolve();
+    });
+    expect((await applying(app, [{ ...SLACK, attach: [attach('sage', { default: true })] }])).statusCode).toBe(200);
+    expect(svc.get('home-slack')).toBe(actor);
+    expect(threadOwner(w.db, 'home-slack', 'C_TEAM', '1.1')).toBeNull();
+    expect(threadOwner(w.db, 'home-other', 'C_TEAM', '1.1')).toBe('leafy');
+    expect(await actor.heard(slackMessage('and this?', { channel: 'C_TEAM', ts: '1.2', thread: '1.1' }))).toBe('sage');
+    expect(told).toEqual([['sage']]);
     await svc.stop();
   });
 
