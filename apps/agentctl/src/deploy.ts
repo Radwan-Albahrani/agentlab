@@ -119,27 +119,15 @@ export function containers(cfg: Cluster, stack: string, service?: string, allSta
   return rc === 0 ? out.split(/\s+/).filter(Boolean) : []; // Docker's error (or a missing docker) names no container
 }
 
-// Image tags newer than what running containers use; by creation time, since ids never match under containerd.
+// Image tags that name another image than running containers use; by id, since a cached build keeps its old
+// creation time.
 export function staleImages(cfg: Cluster, stack: string): string[] {
   const out = new Set<string>();
   for (const cid of containers(cfg, stack)) {
-    const [rc, info] = run(['docker', 'inspect', '-f', '{{.Config.Image}} {{.Created}}', cid], { check: false });
-    const parts = info.split(/\s+/).filter(Boolean);
-    if (rc || parts.length !== 2) continue;
-    const [tag = '', started = ''] = parts;
-    const [rc2, built] = run(['docker', 'image', 'inspect', '-f', '{{.Created}}', tag], { check: false });
-    if (rc2 === 0 && built.trim() && when(built) > when(started)) out.add(tag);
+    const lag = imageLag(cid);
+    if (lag.startsWith('runs an older ')) out.add(lag.slice('runs an older '.length));
   }
   return [...out].sort();
-}
-
-// Docker's RFC 3339 time with nanoseconds, as comparable microseconds since the epoch.
-export function when(text: string): number {
-  const m = /^([\d-]+T[\d:]+)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/.exec(text.trim());
-  if (!m) return Number.NEGATIVE_INFINITY;
-  const [, head = '', frac = '0', zone = 'Z'] = m;
-  const ms = Date.parse(`${head}${zone === 'Z' ? 'Z' : zone}`);
-  return ms * 1000 + (Number(frac.slice(0, 6).padEnd(6, '0')) % 1_000_000);
 }
 
 // Why an agent gave no answer about its T3 chats.
