@@ -2,7 +2,7 @@ import type { HubJob, JobAction, JobView } from '../api/types';
 import { ago, clock, plural, timeOfDay } from './format';
 
 /** A time to come (ms): the clock within the next 20 hours, else with its weekday. */
-export const when = (ms: number, now = Date.now()) => (ms - now < 20 * 3600_000 ? timeOfDay(ms / 1000) : clock(ms / 1000));
+export const when = (ms: number, now = Date.now()) => (ms - now < 20 * 3_600_000 ? timeOfDay(ms / 1000) : clock(ms / 1000));
 
 /** The Jobs page's groups, in the order it shows them. */
 export type JobGroup = 'running' | 'waiting' | 'delayed' | 'retrying' | 'failed' | 'done';
@@ -166,7 +166,7 @@ export function grouped(jobs: HubJob[]): [JobGroup, HubJob[]][] {
     const of = jobs.filter((j) => groupOf(j) === g.key);
     if (!of.length) continue;
     const oldestFirst = g.key === 'running' || g.key === 'waiting';
-    const sorted = [...of].sort((a, b) => (oldestFirst ? jobTime(a) - jobTime(b) : jobTime(b) - jobTime(a)));
+    const sorted = [...of].toSorted((a, b) => (oldestFirst ? jobTime(a) - jobTime(b) : jobTime(b) - jobTime(a)));
     out.push([g.key, g.key === 'done' ? sorted.slice(0, DONE_SHOWN) : sorted]);
   }
   return out;

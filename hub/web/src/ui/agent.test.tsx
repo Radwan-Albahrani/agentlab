@@ -196,7 +196,7 @@ test('a browser agent gets the same tools through WebMCP, and still cannot confi
   });
   const unregister = registerTools(agent, { allow: (step) => !step.confirm });
   render(<Settings seen={fresh()} />);
-  expect([...tools.keys()].sort()).toEqual(['act', 'query', 'snapshot']);
-  expect(await tools.get('snapshot')!.execute({})).toBeInstanceOf(Array);
+  expect([...tools.keys()].toSorted()).toEqual(['act', 'query', 'snapshot']);
+  await expect(tools.get('snapshot')!.execute({})).resolves.toBeInstanceOf(Array);
   unregister();
 });

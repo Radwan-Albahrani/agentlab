@@ -27,7 +27,7 @@ const LOOK: Record<NudgeState, [string, Tone, string]> = {
   gave_up: ['alert', 'bad', 'Gave up'],
   cancelled: ['x', 'idle', 'Cancelled'],
 };
-const OPEN: NudgeState[] = ['scheduled', 'failed'];
+const OPEN = new Set<NudgeState>(['scheduled', 'failed']);
 const SETTLED = 'settled: '; // a dropped nudge's note when its chat was settled, before why
 
 function look(n: Nudge): [string, Tone, string] {
@@ -58,7 +58,7 @@ function useCancel(agent: string) {
 
 /** "Continue" to every chat still paused, at once, after a confirm; shown while at least `min` are. */
 export function NudgeAll({ agent, min = 2 }: { agent: string; min?: number }) {
-  const open = (useNudges(agent).data?.nudges ?? []).filter((n) => OPEN.includes(n.state)).length;
+  const open = (useNudges(agent).data?.nudges ?? []).filter((n) => OPEN.has(n.state)).length;
   const act = useAct();
   const { confirm } = useFeedback();
   const [busy, setBusy] = useState(false);
@@ -81,8 +81,8 @@ export function Nudges({ agent }: { agent: string }) {
   const act = useAct();
   const cancel = useCancel(agent);
   const all = data?.nudges ?? [];
-  const open = all.filter((n) => OPEN.includes(n.state));
-  const past = all.filter((n) => !OPEN.includes(n.state));
+  const open = all.filter((n) => OPEN.has(n.state));
+  const past = all.filter((n) => !OPEN.has(n.state));
   const [showPast, setShowPast] = useState(false);
   // what still waits is shown; ones that already restarted fold away, since they need nothing
   const nudges = showPast ? [...open, ...past] : open;
@@ -144,7 +144,7 @@ export function Nudges({ agent }: { agent: string }) {
                     </Pill>
                   }
                   actions={
-                    OPEN.includes(n.state) ? (
+                    OPEN.has(n.state) ? (
                       <>
                         <Button label="Don't continue" icon="x" variant="quiet" small onClick={() => cancel(n, title)} />
                         <Button

@@ -42,12 +42,12 @@ export class Fernet {
     const stamp = Number(raw.readBigUInt64BE(1));
     if (ttl !== undefined && stamp + ttl < now) return undefined;
     if (now + MAX_CLOCK_SKEW < stamp) return undefined;
-    const body = raw.subarray(0, raw.length - 32);
+    const body = raw.subarray(0, -32);
     const want = createHmac('sha256', this.signing).update(body).digest();
-    if (!timingSafeEqual(want, raw.subarray(raw.length - 32))) return undefined;
+    if (!timingSafeEqual(want, raw.subarray(-32))) return undefined;
     try {
       const decipher = createDecipheriv('aes-128-cbc', this.encryption, raw.subarray(9, 25));
-      return Buffer.concat([decipher.update(raw.subarray(25, raw.length - 32)), decipher.final()]);
+      return Buffer.concat([decipher.update(raw.subarray(25, -32)), decipher.final()]);
     } catch {
       return undefined; // bad padding
     }

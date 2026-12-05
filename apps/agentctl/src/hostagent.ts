@@ -547,9 +547,9 @@ async function projects(cfg: Cluster, plan: Plan, last: Applied): Promise<string
 async function safeDirectories(cfg: Cluster, plan: Plan): Promise<void> {
   const gitconfig = `${cfg.host_agent.home}/${GITCONFIG}`;
   const [, out] = run(['git', 'config', '--file', gitconfig, '--get-all', 'safe.directory'], { check: false });
-  const trusted = out.split('\n').map((l) => l.trim());
+  const trusted = new Set(out.split('\n').map((l) => l.trim()));
   for (const p of cfg.host_agent.projects) {
-    if (!exists(`${p.path}/.git`) || ownedByRoot(p.path) || trusted.includes(p.path) || trusted.includes('*')) continue;
+    if (!exists(`${p.path}/.git`) || ownedByRoot(p.path) || trusted.has(p.path) || trusted.has('*')) continue;
     await plan.do(`let the host agent's git work in ${p.path} (safe.directory)`, [
       'git',
       'config',

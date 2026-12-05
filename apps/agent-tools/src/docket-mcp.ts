@@ -16,6 +16,8 @@ export interface Relay {
   fetch?: typeof fetch;
 }
 
+const DOCKET: Relay = { url: RELAY_URL, key: KEY };
+
 function idOf(message: unknown): unknown {
   return typeof message === 'object' && message !== null && !Array.isArray(message) && 'id' in message
     ? message.id
@@ -24,7 +26,7 @@ function idOf(message: unknown): unknown {
 
 // One message (a line) -> the answer as a line ('' for a notification or a line that is not JSON), or a JSON-RPC
 // error of our own when it couldn't be delivered.
-export async function relay(line: string, thread: string, to: Relay = { url: RELAY_URL, key: KEY }): Promise<string> {
+export async function relay(line: string, thread: string, to = DOCKET): Promise<string> {
   let message: unknown;
   try {
     message = JSON.parse(line);

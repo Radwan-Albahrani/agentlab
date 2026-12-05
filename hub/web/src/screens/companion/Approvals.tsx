@@ -152,7 +152,7 @@ export function Approvals({
   const app = useChatApp();
   const faces = useCompanion(name).data?.faces; // the page's own query: who asked, by their picture
   const open = decisions.filter((d) => d.state === 'waiting' || d.state === 'deciding');
-  const settled = decisions.filter((d) => d.state !== 'waiting' && d.state !== 'deciding').reverse();
+  const settled = decisions.filter((d) => d.state !== 'waiting' && d.state !== 'deciding').toReversed();
   return (
     <section {...stylex.props(styles.section)} aria-label="Needs you">
       {count > 0 ? (

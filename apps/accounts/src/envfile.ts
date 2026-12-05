@@ -81,7 +81,8 @@ export function parse(text: string): { env: Env; errors: string[] } {
     }
     const key = m[1] ?? '';
     let value = m[2] ?? '';
-    if (value.length >= 2 && value[0] === value.at(-1) && (value[0] === '"' || value[0] === "'")) {
+    const quoted = (q: string): boolean => value.startsWith(q) && value.endsWith(q);
+    if (value.length >= 2 && (quoted('"') || quoted("'"))) {
       value = value.slice(1, -1);
     }
     const why = check(key);

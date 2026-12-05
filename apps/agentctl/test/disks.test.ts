@@ -564,10 +564,10 @@ describe('DiskSizes: lines of a conversion', () => {
   });
 
   test('a catch-up pass counts, and the wait names who it waits for', async () => {
-    const got = await job({ busy: Array<boolean>(61).fill(true) }); // busy past CATCH_UP_S: a catch-up pass
-    const waits = got.saves.filter((s) => s.state === 'waiting' && s.busy);
-    expect(waits[0]?.busy).toEqual(['sara']);
-    expect(waits[0] && convert.line(waits[0], true)).toBe(
+    const got = await job({ busy: Array.from({ length: 61 }, () => true) }); // busy past CATCH_UP_S: a catch-up pass
+    const wait = got.saves.find((s) => s.state === 'waiting' && s.busy);
+    expect(wait?.busy).toEqual(['sara']);
+    expect(wait && convert.line(wait, true)).toBe(
       'ext4 → btrfs · Copied · switches when its agents are idle (sara mid-turn)',
     );
     const catchUp = got.saves.filter((s) => s.state === 'copying' && s.passes === 2);
@@ -867,7 +867,7 @@ describe('DiskSizes: the conversion job', () => {
   });
 
   test('busy agents are waited for with catch-up passes, and never stopped mid-turn', async () => {
-    const got = await job({ busy: Array<boolean>(61).fill(true) }); // busy past CATCH_UP_S: a catch-up pass, then idle
+    const got = await job({ busy: Array.from({ length: 61 }, () => true) }); // busy past CATCH_UP_S: a catch-up pass, then idle
     expect(got.calls).toEqual(['mkfs', 'modprobe', 'mount', 'chattr', 'chattr', 'rsync', 'rsync', 'rsync', ...SWITCH]);
     expect(got.state).toBe('done');
   });

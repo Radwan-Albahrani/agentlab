@@ -181,7 +181,7 @@ export function AssigneePicker({
 }) {
   const owners = new Map(d.members.map((m) => [m.email, m.name]));
   const groupOf = (owner: string) => (owner === d.me.email ? 'You and your agents' : (owners.get(owner) ?? owner));
-  const mineFirst = [...d.assignable].sort((a, b) => Number(b.owner === d.me.email) - Number(a.owner === d.me.email));
+  const mineFirst = [...d.assignable].toSorted((a, b) => Number(b.owner === d.me.email) - Number(a.owner === d.me.email));
   const labelOf = (a: DocketBoard['assignable'][number]) =>
     a.assignee.kind === 'person' && a.assignee.email === d.me.email ? `Me (${a.name})` : a.name;
   const options: PickOption[] = [
@@ -476,7 +476,7 @@ export function IssuePicker({
     ...(none && value ? [{ value: '', label: none, icon: <Icon name="x" size={15} /> }] : []),
     ...d.issues
       .filter((c) => !exclude.includes(c.id))
-      .sort((a, b) => Number(a.closed) - Number(b.closed) || b.updated - a.updated)
+      .toSorted((a, b) => Number(a.closed) - Number(b.closed) || b.updated - a.updated)
       .map((c) => ({
         value: c.id,
         label: c.title,

@@ -189,12 +189,23 @@ export interface Tools {
 async function withToken<T>(ctx: Ctx, label: string, subject: string, work: (token: string) => Promise<T>): Promise<T> {
   const bin = binary(ctx.paths.t3Home);
   const issued = await ctx.sh.exec(
-    [bin, 'auth', 'session', 'issue', '--json', '--ttl', '5m', '--label', label, '--subject', subject].concat([
+    [
+      bin,
+      'auth',
+      'session',
+      'issue',
+      '--json',
+      '--ttl',
+      '5m',
+      '--label',
+      label,
+      '--subject',
+      subject,
       '--scope',
       'orchestration:read',
       '--scope',
       'orchestration:operate',
-    ]),
+    ],
     { cwd: ctx.env.workspace, timeoutMs: 30_000 },
   );
   let got: unknown;

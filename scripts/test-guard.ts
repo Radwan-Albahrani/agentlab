@@ -10,7 +10,7 @@ import { openQueues } from '@agentlab/queue';
 
 const limitMb = Number(process.env['AGENTLAB_TEST_RSS_MB'] ?? 1536);
 if (limitMb > 0) {
-  new Worker(new URL('./test-watch.ts', import.meta.url), { workerData: { limitMb } }).unref();
+  new Worker(new URL('test-watch.ts', import.meta.url), { workerData: { limitMb } }).unref();
 }
 
 // a Valkey of its own per worker: AGENTLAB_TEST_QUEUE=/queue/{worker}.sock (CI starts one per worker)

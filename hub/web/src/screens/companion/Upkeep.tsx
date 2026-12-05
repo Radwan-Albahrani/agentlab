@@ -115,7 +115,7 @@ export function SecretList({ name, display, items: given }: { name: string; disp
   const [open, setOpen] = useState<string | null>(null);
   // the missing ones first: they are what stops the companion; the optional unset ones after them
   const rank = (s: Secret) => (s.set ? 2 : s.required ? 0 : 1);
-  const items = [...given].sort((a, b) => rank(a) - rank(b));
+  const items = [...given].toSorted((a, b) => rank(a) - rank(b));
   // its group says what it's for: "Leafy · Slack bot token" reads "Slack bot token"
   const short = (label: string) => {
     const prefix = [`${display} · `, 'Companion · '].find((p) => label.startsWith(p));

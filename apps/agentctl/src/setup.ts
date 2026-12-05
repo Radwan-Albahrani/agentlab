@@ -333,9 +333,13 @@ const q = (v: unknown): string => JSON.stringify(v);
 
 // cluster.toml for these answers: only what differs from the defaults.
 export function tomlText(a: Answers): string {
-  const lines = ['# Written by `agentctl setup`. Change anything, then run `agentctl apply`.', '', '[cluster]'];
-  lines.push(`name = ${q(a.name)}`);
-  lines.push(`domain = ${q(a.domain ?? null)}`);
+  const lines = [
+    '# Written by `agentctl setup`. Change anything, then run `agentctl apply`.',
+    '',
+    '[cluster]',
+    `name = ${q(a.name)}`,
+    `domain = ${q(a.domain ?? null)}`,
+  ];
   if (a.hub_domain && a.reach !== 'me') lines.push(`hub_domain = ${q(a.hub_domain)}`);
   if (a.https) lines.push(`pair_domain = ${q(`{id}-t3.${a.zone ?? ''}`)}`);
   if (a.reach === 'me') {
@@ -476,7 +480,7 @@ export interface SetupOptions {
 }
 
 export async function setup(configPath: string, flags: Flags, opts: SetupOptions = {}): Promise<SetupResult> {
-  const interactive = opts.interactive ?? (!OUT.json && process.stdin.isTTY === true);
+  const interactive = opts.interactive ?? (!OUT.json && Boolean(process.stdin.isTTY));
   const asker = new Asker(flags, interactive, opts.ask ?? readLine);
   const steps: Steps = opts.steps ?? {
     init: () => init.init(configPath),

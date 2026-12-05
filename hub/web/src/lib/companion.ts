@@ -123,13 +123,13 @@ export function audienceLabel(a: Audience, who: string, to = ''): string {
 }
 
 // a message that simply went through: shown as a message; any other state (waiting, refused, failed...) is an event
-const PLAIN: ItemState[] = ['received', 'sent'];
+const PLAIN = new Set<ItemState>(['received', 'sent']);
 
 type Shown = Exclude<Audience, 'elsewhere'>;
 
 /** The ledger items shown as messages: those that simply went through to the thread, to you or to T3. */
 const asLine = (it: CaseItem, line: Line | null): line is Line & { audience: Shown } =>
-  !!line && line.audience !== 'elsewhere' && PLAIN.includes(it.state) && !it.side;
+  !!line && line.audience !== 'elsewhere' && PLAIN.has(it.state) && !it.side;
 
 /** A case's ledger as conversation lines by who saw them, for what has no saved thread (a case from before it was, an
  * errand, what went to T3): the thread, yours alone, T3's. Events (approvals, refusals, posts elsewhere) stay items. */
@@ -204,7 +204,7 @@ export interface Delivery {
   note: string;
 }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
 /** A delivery read at a glance: where it went, what it was, and a line about it, without the destination said twice. */
 export function delivery(e: Event): Delivery {
@@ -264,7 +264,7 @@ export function taskWho(t: Task): string {
   return `started by ${by}${via}${approved}${also}`;
 }
 
-const WEEK = 7 * 86400;
+const WEEK = 7 * 86_400;
 
 export function weekStats(tasks: Task[], sent: Event[], now = Date.now() / 1000) {
   const week = tasks.filter((t) => now - t.startedAt < WEEK);
@@ -302,7 +302,7 @@ export const TASK_PILL: Record<string, Pill> = {
 /** "resumes 1:50 AM" (with the day when it's further off) for work paused by a usage limit. */
 export function resumesLabel(at: number | null | undefined, now = Date.now() / 1000): string {
   if (!at) return 'resumes when the limit resets';
-  return `resumes ${Math.abs(at - now) > 86400 ? clock(at) : timeOfDay(at)}`;
+  return `resumes ${Math.abs(at - now) > 86_400 ? clock(at) : timeOfDay(at)}`;
 }
 
 /** The chat app a companion lives in, as the hub names and draws it (its registry, api/chat-apps.json). */

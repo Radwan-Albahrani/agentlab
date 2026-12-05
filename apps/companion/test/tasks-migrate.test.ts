@@ -51,9 +51,9 @@ function pythonTask(extra: Record<string, unknown> = {}): Record<string, unknown
     quiet_since: 0,
     options: {},
     party: { kind: 'owner', user: OWNER },
-    turn: { n: 1, by: 'owner', place: 'thread', state: 'running', outcome: '', at: 1796200000.0, ended: 0 },
+    turn: { n: 1, by: 'owner', place: 'thread', state: 'running', outcome: '', at: 1796200000, ended: 0 },
     phase: 'working',
-    phases: [['working', 1796200000.0]],
+    phases: [['working', 1796200000]],
     ...extra,
   };
 }

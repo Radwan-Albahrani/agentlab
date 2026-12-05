@@ -39,7 +39,9 @@ const errand = {
   ],
 } as unknown as Task;
 
-function show(faces: Faces = { people: { Reem: 'https://x/reem.png' }, companion: '', owner: 'https://x/me.png' }) {
+const FACES: Faces = { people: { Reem: 'https://x/reem.png' }, companion: '', owner: 'https://x/me.png' };
+
+function show(faces = FACES) {
   const l = ledgerLines(errand, 'Reem', 'Leafy', 'slack');
   return render(
     <MemoryRouter>
@@ -81,12 +83,12 @@ describe('a case timeline', () => {
 
   it("draws people and the companion with the chat app's pictures, initials only without one", () => {
     const { container } = show();
-    const faces = (name: string) => [...container.querySelectorAll(`[data-face="${name}"]`)];
-    expect(faces('Reem').map((f) => f.getAttribute('data-src'))).toEqual(['https://x/reem.png']);
-    expect(faces('You').map((f) => f.getAttribute('data-src'))).toEqual(['https://x/me.png']);
+    const faces = (name: string) => [...container.querySelectorAll<HTMLElement>(`[data-face="${name}"]`)];
+    expect(faces('Reem').map((f) => f.dataset.src)).toEqual(['https://x/reem.png']);
+    expect(faces('You').map((f) => f.dataset.src)).toEqual(['https://x/me.png']);
     // no icon saved for the companion: its own mark, never a bare "L"
     expect(faces('Leafy')).toHaveLength(0);
-    expect(faces('companion').map((f) => f.getAttribute('data-profile'))).toEqual(['scout', 'scout', 'scout']);
+    expect(faces('companion').map((f) => f.dataset.profile)).toEqual(['scout', 'scout', 'scout']);
   });
 
   it("keeps an errand's saved thread (in your DM) as yours: only what was sent to her reads as hers", () => {
@@ -136,8 +138,8 @@ describe('a case timeline', () => {
 
   it("uses the companion's own icon once the chat app has one", () => {
     const { container } = show({ people: {}, companion: 'https://x/leafy.png', owner: '' });
-    const leafy = [...container.querySelectorAll('[data-face="Leafy"]')].map((f) => f.getAttribute('data-src'));
+    const leafy = [...container.querySelectorAll<HTMLElement>('[data-face="Leafy"]')].map((f) => f.dataset.src);
     expect(leafy).toEqual(['https://x/leafy.png', 'https://x/leafy.png', 'https://x/leafy.png']);
-    expect(container.querySelector('[data-face="Reem"]')?.getAttribute('data-src')).toBe(''); // her initials
+    expect(container.querySelector<HTMLElement>('[data-face="Reem"]')?.dataset.src).toBe(''); // her initials
   });
 });

@@ -103,8 +103,8 @@ export function step(from: Persisted, event: AlertEvent): { to: Persisted; notic
   const snapshot = alertMachine.resolveState({ value: from.value, context: from.context });
   if (!snapshot.can(event)) throw new IllegalAlertMove(`host alert: ${event.type} in ${from.value}`);
   const [next, actions] = transition(alertMachine, snapshot, event);
-  const names = actions.map((a) => a.type);
-  const notice = names.includes('alert') ? 'alert' : names.includes('recover') ? 'recover' : null;
+  const names = new Set(actions.map((a) => a.type));
+  const notice = names.has('alert') ? 'alert' : names.has('recover') ? 'recover' : null;
   return { to: { value: next.value, context: next.context }, notice };
 }
 

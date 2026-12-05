@@ -45,10 +45,10 @@ test('no time for people is written on a 24 hour clock', () => {
     readFileSync(join(SRC, name), 'utf8')
       .split('\n')
       .forEach((line, i) => {
-        const iso = /T\$\{pad\(at\.getHours\(\)\)\}/.test(line); // an ISO stamp
+        const iso = line.includes('T${pad(at.getHours())}'); // an ISO stamp
         if (
           (/getHours\(\)|hour12|hourCycle|toLocaleTimeString|toTimeString/.test(line) && !iso) ||
-          /HH:mm/.test(line)
+          line.includes('HH:mm')
         ) {
           offenders.push(`${name}:${i + 1}: ${line.trim()}`);
         }

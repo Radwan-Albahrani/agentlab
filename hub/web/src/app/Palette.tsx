@@ -56,7 +56,7 @@ export function score(query: string, label: string): number {
   let total = 0;
   for (const ch of q) {
     const next = l.indexOf(ch, at + 1);
-    if (next < 0) return 0;
+    if (next === -1) return 0;
     total += next === at + 1 ? 3 : next === 0 || l[next - 1] === ' ' ? 2 : 1;
     at = next;
   }
@@ -71,7 +71,7 @@ function rank(commands: Command[], query: string): Command[] {
     .filter((c) => !c.found && c.group !== 'Recent')
     .map((c) => ({ c, s: Math.max(score(query, c.label), score(query, `${c.hint ?? ''} ${c.label}`) - 1) }))
     .filter((x) => x.s >= enough)
-    .sort((a, b) => b.s - a.s)
+    .toSorted((a, b) => b.s - a.s)
     .map((x) => x.c);
   // pages first, then what the server found, by kind
   return [...pages, ...commands.filter((c) => c.found)];

@@ -160,7 +160,7 @@ export function threads(ctx: Ctx, who: AgentWho, issueId: string, limit: number,
 }
 
 const FIELD: Record<string, string> = { body: 'description', due: 'due date' };
-const SKIPPED = ['commented', 'comment_deleted', 'reordered']; // comments are in the threads
+const SKIPPED = new Set(['commented', 'comment_deleted', 'reordered']); // comments are in the threads
 const RELATED: Record<string, string> = {
   blocks: 'as blocking',
   blocked_by: 'as blocked by',
@@ -213,7 +213,7 @@ export function activity(ctx: Ctx, issue: IssueRow, limit: number): Out[] {
         ? (projects.get(value) ?? value)
         : value;
   return historyOf(ctx, issue.id)
-    .filter((h) => !SKIPPED.includes(h.kind))
+    .filter((h) => !SKIPPED.has(h.kind))
     .slice(0, limit)
     .map((h) => ({
       at: when(h.at),

@@ -155,7 +155,7 @@ export function summary(text: string, ok: boolean): string {
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
-  for (const line of [...lines].reverse()) {
+  for (const line of lines.toReversed()) {
     if (line.startsWith('error: ') || line.startsWith('needs action: ')) return line.slice(line.indexOf(': ') + 2);
   }
   if (ok) {

@@ -130,7 +130,7 @@ describe('companion tasks', () => {
     task({ id: 'a', kind: 'errand', status: 'done' }),
     task({ id: 'b', kind: 'task', status: 'failed' }),
     task({ id: 'c', kind: 'errand', status: 'waiting', endedAt: null }),
-    task({ id: 'd', kind: 'task', status: 'done', startedAt: now - 30 * 86400 }),
+    task({ id: 'd', kind: 'task', status: 'done', startedAt: now - 30 * 86_400 }),
   ];
 
   it('counts the last 7 days', () => {
@@ -202,6 +202,7 @@ describe('pollSummary', () => {
       voters: Array.from({ length: n }, (_, k) => ({ name: `P${k}`, avatar: '' })),
     })),
   });
+
   it('leads, ties, wins and no votes read as one line', () => {
     expect(pollSummary(poll([2, 1]))).toMatch(/^Leading: O0 · 2 votes · 2 people voted · closes /);
     expect(pollSummary(poll([2, 2]))).toMatch(/^Leading: O0, O1 · 2 votes each · /);
@@ -271,6 +272,7 @@ describe('slack text and who asked', () => {
 
 describe('deliveries', () => {
   const e = (to: string) => ({ to }) as Event;
+
   it('tells DMs to people from channels and pull requests', () => {
     expect(sentTo(e('Sara Ali'))).toBe('person');
     expect(sentTo(e('#general'))).toBe('channel');
@@ -353,6 +355,7 @@ describe('the chat app a companion lives in', () => {
     expect(chatApp('telegram')).toMatchObject({ name: 'Telegram', icon: 'telegram', made: 'bot', pairing: 'bot' });
     expect(chatApp('whatsapp')).toMatchObject({ name: 'WhatsApp', icon: 'whatsapp', pairing: 'device' });
   });
+
   it('names the app that is down when disconnected', () => {
     expect(statePill('disconnected', 'WhatsApp')).toEqual(['WhatsApp disconnected', 'warn']);
     expect(statePill('disconnected')).toEqual(['Its chat app disconnected', 'warn']);

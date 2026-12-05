@@ -22,7 +22,7 @@ export class ClusterFile {
 
   // The current cluster; throws only when no good version was ever read.
   get(): ClusterJson {
-    let stamp = '';
+    let stamp: string;
     try {
       const st = statSync(this.path);
       stamp = `${st.mtimeMs}:${st.size}:${st.ino}`;

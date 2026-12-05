@@ -155,9 +155,9 @@ test('the agent is told how to send files to anyone', () => {
 test('a message to its own channel is a new message there at once', async () => {
   const t = taskIn();
   await agentSends(t, [{ type: 'message', to: '#ask-tech', text: 'Release today!' }]);
-  const sent = bot.messages.filter((m) => str(m['text']).startsWith('Release'));
-  expect(sent[0]?.['channel']).toBe('C_TECH');
-  expect(sent[0]?.['thread_ts'] ?? null).toBeNull();
+  const sent = bot.messages.find((m) => str(m['text']).startsWith('Release'));
+  expect(sent?.['channel']).toBe('C_TECH');
+  expect(sent?.['thread_ts'] ?? null).toBeNull();
   expect(JSON.stringify(bot.actions())).not.toContain('post_send');
 });
 
@@ -378,7 +378,7 @@ test('a new message gets only recent context and is not called a thread', async 
   expect(msgs).toHaveLength(1);
   const m = got(msgs[0], 'message');
   expect([m.ts, m.text, m.native]).toEqual(['1000.0', 'hello', { ts: '1000.0', text: 'hello' }]);
-  expect(Number(seen['oldest'])).toBe(1000.0 - 15 * 60);
+  expect(Number(seen['oldest'])).toBe(1000 - 15 * 60);
   const p = taskPrompt('', 'Salah', { ask: 'hello', lines: ['hello'], fresh: true });
   expect(p).toContain('new message');
   expect(p).not.toContain('whole thread');

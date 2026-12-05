@@ -45,6 +45,6 @@ describe('files', () => {
     expect(statSync(join(ctx.paths.config, 'new.json')).mode & 0o777).toBe(0o644);
 
     envfile.set(ctx.paths.envFile, '__proto__', 'kept');
-    expect(envfile.load(ctx.paths.envFile)['__proto__']).toBe('kept');
+    expect(Object.getOwnPropertyDescriptor(envfile.load(ctx.paths.envFile), '__proto__')?.value).toBe('kept');
   });
 });

@@ -1,12 +1,11 @@
 // The Accounts app's parts wired together: its database, its queues and workers, the Docket link and what the
 // service may ask of this agent.
 import { existsSync } from 'node:fs';
-import type { Queue, Worker } from 'bullmq';
+import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import type { Handlers } from '@agentlab/contracts';
 import { refuse } from '@agentlab/contracts/fastify';
 import { HALT_CHECK_MS } from '@agentlab/docket';
 import { add, handle, queueOf, workerOf } from '@agentlab/queue';
-import type { ConnectionOptions } from 'bullmq';
 import { releaseWorktrees, triage } from './bridge.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from './ctx.ts';

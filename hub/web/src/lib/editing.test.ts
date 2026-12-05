@@ -3,7 +3,7 @@ import { code, continueList, indent, link, mentionAt, taskIndexAt, toggleList, t
 // a caret written as | in the text
 const at = (s: string) => ({ value: s.replace('|', ''), start: s.indexOf('|'), end: s.indexOf('|') });
 const shown = (e: { value: string; start: number; end: number } | null) =>
-  e && (e.start === e.end ? e.value.slice(0, e.start) + '|' + e.value.slice(e.start) : e.value);
+  e && (e.start === e.end ? `${e.value.slice(0, e.start)}|${e.value.slice(e.start)}` : e.value);
 
 describe('editing', () => {
   it('goes on with a list on Enter: bullets, numbers, tasks; an empty item ends it', () => {
