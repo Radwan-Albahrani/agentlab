@@ -63,11 +63,20 @@ export function markDeployed(cfg: Cluster, stack: string, text: string): void {
   writeFileSync(marker(cfg, stack), digest(text));
 }
 
-// [network, bridge interface, subnet]: the edge's, Docket's and one per agent.
+// [network, bridge interface, subnet]: the edge's, Docket's, the published hub port's and one per agent.
 export function networks(cfg: Cluster): [string, string, string][] {
   return [
     [render.EDGE_NETWORK, render.EDGE_BRIDGE, render.EDGE_SUBNET],
     [render.DOCKET_NETWORK, render.DOCKET_BRIDGE, render.DOCKET_SUBNET],
+    ...(cfg.hub.publish
+      ? [
+          [render.HUB_PUBLISHED_NETWORK, render.HUB_PUBLISHED_BRIDGE, render.HUB_PUBLISHED_SUBNET] as [
+            string,
+            string,
+            string,
+          ],
+        ]
+      : []),
     ...cfg.agents.map((a): [string, string, string] => [render.network(a.id), render.bridge(a.id), a.subnet]),
   ];
 }

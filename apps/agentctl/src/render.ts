@@ -52,6 +52,14 @@ export const DOCKET_SECRETS_DIR = 'secrets/docket';
 export const DOCKET_LINK_KEY = '.config/agent/docket-link-key'; // in the agent's home, the agent's own copy
 export const DOCKET_GATE_KEY = 'gate.key'; // in its secrets: its copy of the gate's session key, to check proofs
 
+// A one-person cluster's published hub port: it arrives on a network of the hub's alone (its default gateway, so Docker
+// maps the port there), at a listener bound to that address, which no other container can reach.
+export const HUB_PUBLISHED_NETWORK = 'agentlab-hub-published';
+export const HUB_PUBLISHED_BRIDGE = 'al-hub-pub';
+export const HUB_PUBLISHED_SUBNET = '10.207.254.0/24'; // inside 10.207/16: agents may never open a connection to it
+export const HUB_PUBLISHED_IP = '10.207.254.2';
+export const HUB_PUBLISHED_PORT = 8082;
+
 export const AGENT_QUEUE_SOCKET = '/run/agent/queue.sock'; // inside the agent container (supervisord's `queue`)
 export const HUB_QUEUE_UID = 999; // the Valkey image's own user: the hub runs as root and reaches it either way
 
@@ -378,13 +386,21 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     }
   }
   if (cfg.hub.publish) {
-    hub['ports'] = [`${cfg.publish_address}:${cfg.hub.publish}:8080`];
-    // Requests on the published port skip the edge and the gate, so the hub treats them as this one person.
+    // Requests on the published port skip the edge and the gate, so the hub treats them as this one person: only
+    // there, never on :8080, which the edge, Docket, companions and the channels services reach.
+    hub['ports'] = [`${cfg.publish_address}:${cfg.hub.publish}:${HUB_PUBLISHED_PORT}`];
+    hub['networks'] = {
+      ...(hub['networks'] as Doc),
+      [HUB_PUBLISHED_NETWORK]: { ipv4_address: HUB_PUBLISHED_IP, gw_priority: 1 },
+    };
     hub.environment['HUB_PUBLISHED_OWNER'] = cfg.agents[0]?.owner ?? '';
+    hub.environment['HUB_PUBLISHED_ADDRESS'] = HUB_PUBLISHED_IP;
+    hub.environment['HUB_PUBLISHED_PORT'] = String(HUB_PUBLISHED_PORT);
   }
   if (cfg.auth.mode === 'tinyauth') services['tinyauth'] = tinyauthService(cfg);
   if (privateNetwork(cfg)) services['cloudflared'] = cloudflaredService(cfg);
-  return { services, networks: external(EDGE_NETWORK, DOCKET_NETWORK) };
+  const networks = [EDGE_NETWORK, DOCKET_NETWORK, ...(cfg.hub.publish ? [HUB_PUBLISHED_NETWORK] : [])];
+  return { services, networks: external(...networks) };
 }
 
 // Docket: the cluster's issue tracker and its queue. It reaches people through the hub (their shared network) and

@@ -1,5 +1,6 @@
 // The hub: the web app and its API on :8080 (behind the edge), the Docket service's notices on :8081 (its network
-// only), the phone-ping, homelab-alert and web-push loops, and the workers of its own queue.
+// only), a one-person cluster's published port on :8082, the phone-ping, homelab-alert and web-push loops, and the
+// workers of its own queue.
 import { Failing, logger } from '@agentlab/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
 import { LOCAL } from '@agentlab/scope';
@@ -92,3 +93,9 @@ void hub.agents.summaries(ids(hub.cluster()));
 await buildServer(hub).listen({ host: '0.0.0.0', port: env.port });
 await buildInternal(hub, new URL(env.docketUrl).hostname).listen({ host: '0.0.0.0', port: env.internalPort });
 log.info(`listening on :${env.port}, Docket's notices on :${env.internalPort}`);
+if (env.publishedOwner && env.publishedAddress) {
+  // bound to its own network's address alone: no other container can reach it, so none is taken for its person
+  await buildServer(hub, { published: true }).listen({ host: env.publishedAddress, port: env.publishedPort });
+  log.info(`the published port's requests on ${env.publishedAddress}:${env.publishedPort}`);
+} else if (env.publishedOwner)
+  log.error('HUB_PUBLISHED_OWNER is set without HUB_PUBLISHED_ADDRESS: not listening for it');

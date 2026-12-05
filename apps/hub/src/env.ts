@@ -23,6 +23,9 @@ export interface Env {
   barkUrl: string; // empty: phone pushes are off
   barkPublic: string; // the Bark server's address for the phone app
   publishedOwner: string; // one-person clusters on a host port: there is no edge, so no identity headers
+  // where the published port arrives: the hub's address on a network of its own, which no other container is on
+  publishedAddress: string;
+  publishedPort: number;
   allowNone: boolean; // auth.mode "none" answers only with this set (local testing)
   port: number;
   internalPort: number; // the Docket service's notices (network agentlab-docket only; the edge never routes there)
@@ -52,6 +55,8 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
     barkUrl: env['BARK_URL'] ?? '',
     barkPublic: env['BARK_PUBLIC'] ?? '',
     publishedOwner: env['HUB_PUBLISHED_OWNER'] ?? '',
+    publishedAddress: env['HUB_PUBLISHED_ADDRESS'] ?? '',
+    publishedPort: Number(env['HUB_PUBLISHED_PORT'] ?? '8082'),
     allowNone: env['HUB_ALLOW_NONE'] === '1',
     port: Number(env['HUB_PORT'] ?? '8080'),
     internalPort: Number(env['HUB_INTERNAL_PORT'] ?? '8081'),

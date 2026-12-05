@@ -48,6 +48,9 @@ const TYPES: Record<string, string> = {
 export interface ServerOptions {
   eventsEvery?: number;
   eventsFor?: number;
+  // the listener behind a one-person cluster's published port, where a request with no sign-in is that person's;
+  // never the one the edge, Docket, companions and the channels services reach
+  published?: boolean;
 }
 
 function header(req: FastifyRequest): (name: string) => string | undefined {
@@ -57,15 +60,20 @@ function header(req: FastifyRequest): (name: string) => string | undefined {
   };
 }
 
-// Who is asking, or why not: the edge's X-Agentlab-User, trusted only with the gate's proof.
-export function viewerOf(h: Hub, req: FastifyRequest): { ok: true; viewer: Viewer } | { ok: false; why: string } {
+// Who is asking, or why not: the edge's X-Agentlab-User, trusted only with the gate's proof; on the published listener,
+// the published port's one person when it has none.
+export function viewerOf(
+  h: Hub,
+  req: FastifyRequest,
+  published = false,
+): { ok: true; viewer: Viewer } | { ok: false; why: string } {
   let key: Uint8Array | undefined;
   try {
     key = keyBytes(readFileSync(h.env.gateKey, 'utf8'));
   } catch {
     key = undefined; // no session key proves nothing: nobody gets in
   }
-  const trust = { key, publishedOwner: h.env.publishedOwner, allowNone: h.env.allowNone };
+  const trust = { key, publishedOwner: published ? h.env.publishedOwner : '', allowNone: h.env.allowNone };
   return identify(h.cluster(), header(req), trust);
 }
 
@@ -158,7 +166,7 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
   app.get('/health', (req, reply) => send(h, req, reply, 200, 'ok', 'text/plain'));
 
   app.get('/api/events', async (req, reply) => {
-    const who = viewerOf(h, req);
+    const who = viewerOf(h, req, opts.published);
     if (!who.ok) return json(h, req, reply, { ok: false, error: `not allowed: ${who.why}` }, 403);
     const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(header(req)) };
     return events(h, v, reply, opts);
@@ -166,7 +174,7 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
 
   // Docket's own API: the service finds the viewer from the same headers and the gate's proof itself
   app.all('/api/docket/*', async (req, reply) => {
-    const who = viewerOf(h, req);
+    const who = viewerOf(h, req, opts.published);
     if (!who.ok) return json(h, req, reply, { ok: false, error: `not allowed: ${who.why}` }, 403);
     if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req))
       return json(h, req, reply, { ok: false, error: 'cross-site request refused' }, 403);
@@ -179,7 +187,7 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
     const method = req.method === 'POST' ? 'POST' : 'GET';
     if (method === 'POST' && !sameOrigin(req))
       return json(h, req, reply, { ok: false, error: 'cross-site request refused' }, 403);
-    const who = viewerOf(h, req);
+    const who = viewerOf(h, req, opts.published);
     if (!who.ok) return json(h, req, reply, { ok: false, error: `not allowed: ${who.why}` }, 403);
     const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(header(req)) };
     const url = new URL(req.url, 'http://hub');
@@ -215,7 +223,7 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
   app.post('/api/*', api);
 
   app.get('/*', (req, reply) => {
-    const who = viewerOf(h, req);
+    const who = viewerOf(h, req, opts.published);
     if (!who.ok) return send(h, req, reply, 403, `Not allowed (${who.why}).`, 'text/plain; charset=utf-8');
     return staticFile(h, req, reply, new URL(req.url, 'http://hub').pathname);
   });

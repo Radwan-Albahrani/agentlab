@@ -9,6 +9,7 @@ import { shortHost } from '../src/actions.ts';
 import { accountsUrl } from '../src/cluster.ts';
 import { agent, nav, overview } from '../src/screens/home.ts';
 import { manage } from '../src/screens/system.ts';
+import { buildServer } from '../src/server.ts';
 import { editCluster, GATE_KEY, get, post, proved, testHub, useMode, viewAs, type TestHub } from './harness.ts';
 
 // the gate's X-Agentlab-Proof for sara (admin '0', agent 'sara') under GATE_KEY, made at 1_700_000_000;
@@ -85,14 +86,24 @@ describe('access', () => {
   });
 
   test("a published port's one owner needs no headers, and takes none", async () => {
-    const one = testHub({ HUB_PUBLISHED_OWNER: 'Sara@example.com' });
-    useMode(one, 'cloudflare-access');
+    const hub = testHub({ HUB_PUBLISHED_OWNER: 'Sara@example.com' });
+    useMode(hub, 'cloudflare-access');
+    const one = { ...hub, app: buildServer(hub.hub, { published: true }) };
     const answer = await get(one, '/api/nav');
     // they run the setup (an admin's view), and their own agents are the ones they own
     const listed = (answer.json as { agents: { name: string; mine: boolean }[] }).agents;
     expect(listed.filter((a) => a.mine).map((a) => a.name)).toEqual(['sara', 'lab']);
     expect((await get(one, '/api/nav', { 'x-agentlab-user': 'sara@example.com' })).status).toBe(403);
     expect(await who({})).toBe(403); // without the setting, nobody
+  });
+
+  test('on the listener the edge, companions and the channels services reach, no headers are nobody', async () => {
+    const hub = testHub({ HUB_PUBLISHED_OWNER: 'sara@example.com' });
+    useMode(hub, 'tailscale');
+    for (const path of ['/api/nav', '/api/events', '/api/docket/issues', '/']) {
+      expect([path, (await get(hub, path)).status]).toEqual([path, 403]);
+    }
+    expect((await post(hub, '/api/nav', {})).status).toBe(403);
   });
 
   test('auth.mode "none" answers only when allowed', async () => {

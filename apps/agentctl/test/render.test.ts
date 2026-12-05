@@ -211,7 +211,7 @@ google_client_secret_file = "/s/secret"
     const services = at(agentDoc(c, 1), 'services');
     expect(at(services, 'agent', 'ports')).toEqual(['0.0.0.0:7101:3773', '0.0.0.0:7104:7681']);
     expect(at(services, 'files', 'ports')).toEqual(['0.0.0.0:7105:80']);
-    expect(at(render.core(c).services, 'hub', 'ports')).toEqual(['0.0.0.0:7190:8080']);
+    expect(at(render.core(c).services, 'hub', 'ports')).toEqual(['0.0.0.0:7190:8082']); // its published listener
   });
 
   test('the firewall names every agent', () => {
