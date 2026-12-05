@@ -242,13 +242,13 @@ jobs:
   # each shard with hubs of its own. The images build with Docker's own builder: a diff that reaches them changes the
   # layers a cache would keep, and setting up a cache costs more than it saves.
   browser:
-    name: browser (${{ matrix.shard }}/10)
+    name: browser (${{ matrix.shard }}/12)
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
