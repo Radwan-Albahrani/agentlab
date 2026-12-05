@@ -1,4 +1,4 @@
-import { fresh } from './harness.ts';
+import { fresh, got } from './harness.ts';
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1126,7 +1126,7 @@ test("replies reads the thread back from the log, with edits and the bot's own w
   const thread = await tg.threadFor(OWNER, '211', 'Look'); // a topic, whose first message is the root
   await feed(message(`@${BOT_NAME} and this`, { mid: 212, message_thread_id: Number(thread) }));
   api.ids.set(OWNER, 249); // Telegram numbers a chat's messages in the order they were sent
-  const botTs = await tg.post(OWNER, thread, 'Working on it', { md: '**Working** on it' });
+  const botTs = got(await tg.post(OWNER, thread, 'Working on it', { md: '**Working** on it' }), 'posted ts');
   await feed(
     message(null, { mid: 251, message_thread_id: Number(thread), document: { file_id: 'D1', file_name: 'a.pdf' } }),
   );

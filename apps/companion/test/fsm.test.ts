@@ -13,7 +13,8 @@ test('a move the machine does not list is refused', () => {
   expect(() => ASK.of('maybe')).toThrow(IllegalStateError);
   expect(() => ASK.of(null)).toThrow(IllegalStateError); // a record with no state at all
   expect(() => POLL.first('paused' as never)).toThrow(IllegalStateError);
-  expect(() => new Machine('broken', { a: ['b'] })).toThrow(IllegalStateError); // a move to a state it never names
+  // @ts-expect-error -- a move to a state the machine never names, which its types refuse too
+  expect(() => new Machine('broken', { a: ['b'] })).toThrow(IllegalStateError);
 });
 
 // The Machine behaviour table, the same in host, cli and companion tests and the hub's: [state, new, what to()

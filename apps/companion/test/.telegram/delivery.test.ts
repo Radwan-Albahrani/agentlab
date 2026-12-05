@@ -9,6 +9,7 @@ import {
   everything,
   feed,
   fresh,
+  got,
   joinGroup,
   say,
   sent,
@@ -37,7 +38,7 @@ const UPDATES = group(-100555, 'Updates');
 function onlyTask(): [string, Task] {
   const all = Object.entries(state.tasks);
   expect(all).toHaveLength(1);
-  return all[0];
+  return got(all[0], 'task');
 }
 
 interface Button {
@@ -202,7 +203,7 @@ async function startPoll(task: Task, extra: Json = {}): Promise<Poll> {
   await feed(callback(`post_send|${keyOf(task)}`, { mid: cardTs(task), thread: Number(task.thread_ts) }));
   const ids = Object.keys(state.polls);
   expect(ids).toHaveLength(1);
-  return state.polls[ids[0] ?? ''];
+  return got(state.polls[ids[0] ?? ''], 'poll');
 }
 
 async function votes(poll: Poll, who: Json, i: number): Promise<void> {
@@ -295,8 +296,8 @@ test('a long poll button value survives the 64 byte limit', async () => {
   const before = polls.voters(poll);
   api.calls.length = 0;
   await feed(callback(data[1] ?? '', { mid: Number(poll.ts), chat: GROUP, frm: user(2002, 'Mallory') }));
-  expect(polls.counts(state.polls[poll.id])).toEqual([0, 1]);
-  expect(polls.voters(state.polls[poll.id])).toBe(before + 1);
+  expect(polls.counts(got(state.polls[poll.id]))).toEqual([0, 1]);
+  expect(polls.voters(got(state.polls[poll.id]))).toBe(before + 1);
 });
 
 // --- 7. hub asks (the hub's ask call, contracts' hubCompanion.ask, replaces asks/<name>.json) -------------------
@@ -462,7 +463,7 @@ test('a lost posted message id is looked up with findUpload', async () => {
   await drafts.tick();
   let [, lastId] = buttonsOf();
   await feed(callback(`draft_post|${KEY}`, { mid: lastId, chat: priv() }));
-  const st = state.drafts[KEY];
+  const st = got(state.drafts[KEY], 'draft');
   if (!st.posted) throw new Error('not posted');
   const real = st.posted.ts;
   st.posted.ts = null;

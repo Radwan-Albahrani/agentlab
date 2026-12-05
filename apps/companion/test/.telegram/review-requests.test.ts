@@ -7,6 +7,7 @@ import {
   everything,
   feed,
   fresh,
+  got,
   joinGroup,
   say,
   sent,
@@ -59,7 +60,7 @@ afterEach(() => {
 function onlyTask(): Task {
   const all = Object.values(state.tasks);
   expect(all).toHaveLength(1);
-  return all[0];
+  return got(all[0], 'task');
 }
 
 function heldPrs(): number[] {

@@ -1,5 +1,5 @@
 // Every task says who started it, how, and who approved it: the hub's audit (publish.card).
-import { fresh, receive, ROUTE, setSettings, slack, t3Quiet } from './harness.ts';
+import { fresh, receive, ROUTE, setSettings, slack, t3Quiet, taskAt } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { useSlack } from '../src/chat/slack-ref.ts';
 import * as errands from '../src/errands.ts';
@@ -24,8 +24,7 @@ afterEach(() => {
 });
 
 function auditOf(ch: string, ts: string): [string, string, string] {
-  const k = key(ch, ts);
-  const c = publish.card(k, state.tasks[k]);
+  const c = publish.card(key(ch, ts), taskAt(ch, ts));
   return [c.started_by, c.via, c.approved_by];
 }
 
@@ -44,8 +43,7 @@ test('a colleague with access is named', async () => {
     true,
   );
   expect(auditOf('C_RANDOM', '12.1')).toEqual(['Salah', 'in #random', '']); // C1: the bot is not in it here
-  const k = key('C_RANDOM', '12.1');
-  expect(publish.card(k, state.tasks[k] as never).requester).toBe('Salah');
+  expect(publish.card(key('C_RANDOM', '12.1'), taskAt('C_RANDOM', '12.1')).requester).toBe('Salah');
 });
 
 test('an approved request names who asked, where, and who approved', async () => {
@@ -65,8 +63,8 @@ test('an errand is for the colleague and started by whoever triggered it', async
   const p = { ch: 'C1', ts: '14.1', thread_ts: null, user: 'U_SALAH', im: false, texts: ['the invoices'] };
   await errands.track({ ...p, tagged: true } as never, 'D_OWNER', '14.2', 'T_E', 'Salah: invoices', 'f', '', ROUTE);
   await errands.track(p as never, 'D_OWNER', '14.3', 'T_E', 'Salah: invoices', 'f', '', ROUTE);
-  const tagged = publish.card('a', state.tasks[key('D_OWNER', '14.2')]);
-  const noticed = publish.card('b', state.tasks[key('D_OWNER', '14.3')]);
+  const tagged = publish.card('a', taskAt('D_OWNER', '14.2'));
+  const noticed = publish.card('b', taskAt('D_OWNER', '14.3'));
   expect([tagged.kind, tagged.requester, tagged.started_by, tagged.via]).toEqual([
     'errand',
     'Salah',

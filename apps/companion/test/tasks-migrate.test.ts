@@ -1,5 +1,5 @@
 // The first start after the Python companion: what its outbox and turns left pending goes on as jobs, once.
-import { bot, fresh, OWNER, t3Quiet } from './harness.ts';
+import { bot, fresh, OWNER, t3Quiet, taskAt } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -86,7 +86,7 @@ test('unsent outbox items of the Python companion are delivered once', async () 
   reload();
   const queued = await outbox.migrateUnsent();
   expect(queued).toEqual(['deliver-C_TECH-300.1-1']);
-  const t = state.tasks['C_TECH:300.1'];
+  const t = taskAt('C_TECH', '300.1');
   expect(ledger.items(t).map((i) => [i.id, i.state, i.text])).toEqual([
     ['1', 'sent', 'First, recorded'],
     ['2', 'awaiting_owner', 'Waits for you'],
