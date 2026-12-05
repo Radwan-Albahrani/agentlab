@@ -163,6 +163,23 @@ function gowaKeys(envFile: string): string {
 }
 
 export const probe = {
+  // The image the stack's `service` container runs and when it was built, so a stale one shows in the update's output
+  imageOf(cfg: Cluster, stack: string, service: string): string {
+    const cid = deploy.containers(cfg, stack, service)[0];
+    if (!cid) return 'no container';
+    const [rc, out] = run(['docker', 'inspect', '-f', '{{.Image}}', cid], { check: false });
+    if (rc) return 'an image docker could not name';
+    const id = out.trim();
+    const [, created] = run(['docker', 'image', 'inspect', '-f', '{{.Created}}', id], { check: false });
+    return `image ${id.replace('sha256:', '').slice(0, 12)} built ${created.trim().slice(0, 19) || 'at an unknown time'}`;
+  },
+  // The last `n` lines the stack's `service` container logged (stdout and stderr), for the update's output on a failure
+  lastLines(cfg: Cluster, stack: string, service: string, n: number): string[] {
+    const cid = deploy.containers(cfg, stack, service, true)[0];
+    if (!cid) return [];
+    const [, out] = run(['docker', 'logs', '--tail', String(n), cid], { check: false });
+    return out.split('\n').filter(Boolean).slice(-n);
+  },
   // GOWA's own view of `device` in `container`: its linked JID ('' when not logged in), or why it can't say
   gowaJid(container: string, envFile: string, device: string): { jid: string } | { error: string } {
     const auth = Buffer.from(gowaKeys(envFile)).toString('base64');
@@ -477,7 +494,12 @@ async function checks(cfg: Cluster, comp: CompanionCfg, a: Attempt, sleep: Sleep
     !before.configured.includes(app) ? 'unconfigured' : before.paused.includes(app) ? 'paused' : 'live';
   let states: ChannelStatus[] = [];
   let why = 'the channels service did not answer';
+  let said = '';
   for (let waited = 0; waited <= LIVE_WAIT_S; waited += POLL_S) {
+    if (waited && why !== said) {
+      say(`  ${comp.name}: after ${waited}s: ${why}`);
+      said = why;
+    }
     const base = probe.serviceBase(cfg, who);
     if (base) {
       try {
@@ -654,6 +676,7 @@ async function one(cfg: Cluster, comp: CompanionCfg, plan: Plan, opts: Options, 
     await rollout.deployStack(after, oldStack(comp), 'companion', comp.name, plan, true);
     await pauseAgain(after, a, sleep);
     step(cfg, a, 'started');
+    say(`  ${comp.name}: ${channels.stackName(who)} runs ${probe.imageOf(after, channels.stackName(who), 'channels')}`);
 
     const bad = await checks(after, comp, a, sleep);
     if (bad) throw new Failed(bad);
@@ -726,6 +749,7 @@ async function rollBack(
   try {
     const logs = keepLogs(cfg, channels.stackName(who), logsPath(cfg, comp.name));
     if (logs) a.after['logs'] = logs;
+    for (const line of probe.lastLines(cfg, channels.stackName(who), 'channels', 20)) say(`    | ${line}`);
     await deploy.stop(cfg, oldStack(comp), plan);
     if (deploy.containers(cfg, channels.stackName(who)).length) await deploy.stop(cfg, channels.stackName(who), plan);
     if (!(await waitGone(cfg, channels.stackName(who), sleep)))
