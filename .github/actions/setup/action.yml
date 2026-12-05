@@ -10,6 +10,9 @@ inputs:
   when:
     description: "skip the install unless this selection output is true or non-empty (tests, lint, web, e2e, images), or 'always'"
     default: always
+  start:
+    description: "a tool the job's checks run, started once (with --version) before setup's time is taken, or ''"
+    default: ''
 outputs:
   tests:
     value: ${{ steps.affected.outputs.tests }}
@@ -91,6 +94,16 @@ runs:
       with:
         path: hub/web/e2e/node_modules
         key: ${{ steps.e2e.outputs.cache-primary-key }}
+
+    # a tool's first start reads it from the just-restored cache (up to 4 s on a cold runner): setup's time, not a check's
+    - if: steps.needed.outputs.needed == 'true' && inputs.start != ''
+      shell: bash
+      env:
+        START: ${{ inputs.start }}
+      run: |
+        s=$(date +%s%N)
+        "$START" --version >/dev/null
+        echo "started $START once: $((($(date +%s%N) - s) / 1000000)) ms"
 
     - shell: bash
       env:

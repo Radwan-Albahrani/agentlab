@@ -22,10 +22,17 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
+# A full run on main, or one started by hand, measures the times later runs deal their shards by (the timings job); a
+# run started by hand keeps them to its own branch (Actions caches are per branch), so a branch can try the measuring.
+env:
+  MEASURE: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+
 jobs:
-  # The type-aware lint, over shards: the workspace's members over six, the web app's folders (each screen its own) over
-  # four, each dealt by its files (scripts/ci/deal.sh: every path lands in one shard, new ones too). A pull request
-  # lints only what its diff reaches (the members it changes and their dependents; the web app when it changes).
+  # The type-aware lint, over shards (scripts/ci/deal.ts: every path lands in one shard, new ones too): the workspace's
+  # members over eight, dealt by main's measured lint times (the timings job), and the web app's folders (each screen
+  # its own) over four, dealt by their files. A pull request lints only what its diff reaches (the members it changes
+  # and their dependents; the web app when it changes). oxlint is started once in setup: its first start reads it from
+  # the restored cache, up to 4 s on a cold runner, and that is setup's time, not the lint's.
   lint:
     name: lint (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.of }})
     runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
@@ -34,12 +41,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: workspace, shard: 1, of: 6 }
-          - { part: workspace, shard: 2, of: 6 }
-          - { part: workspace, shard: 3, of: 6 }
-          - { part: workspace, shard: 4, of: 6 }
-          - { part: workspace, shard: 5, of: 6 }
-          - { part: workspace, shard: 6, of: 6 }
+          - { part: workspace, shard: 1, of: 8 }
+          - { part: workspace, shard: 2, of: 8 }
+          - { part: workspace, shard: 3, of: 8 }
+          - { part: workspace, shard: 4, of: 8 }
+          - { part: workspace, shard: 5, of: 8 }
+          - { part: workspace, shard: 6, of: 8 }
+          - { part: workspace, shard: 7, of: 8 }
+          - { part: workspace, shard: 8, of: 8 }
           - { part: web, shard: 1, of: 4 }
           - { part: web, shard: 2, of: 4 }
           - { part: web, shard: 3, of: 4 }
@@ -52,6 +61,13 @@ jobs:
         with:
           modules: "${{ matrix.part == 'web' && 'web' || 'root' }}"
           when: "${{ matrix.part == 'web' && 'web' || 'lint' }}"
+          start: "${{ matrix.part == 'web' && 'hub/web/node_modules/.bin/oxlint' || 'node_modules/.bin/oxlint' }}"
+      - if: matrix.part == 'workspace' && steps.setup.outputs.needed == 'true'
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: .lint-timings.json
+          key: lint-timings-${{ github.sha }}
+          restore-keys: lint-timings-
       - if: matrix.part == 'workspace' && steps.setup.outputs.needed == 'true'
         env:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
@@ -59,7 +75,7 @@ jobs:
         run: |
           [ "$LINT" = all ] && LINT=$(echo apps/*/ packages/*/ scripts/)
           # shellcheck disable=SC2086  # a space-separated list of folders
-          mapfile -t mine < <(scripts/ci/deal.sh ${{ matrix.of }} ${{ matrix.shard }} $LINT)
+          mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --times .lint-timings.json $LINT)
           [ ${#mine[@]} -gt 0 ] || { echo "nothing the diff reaches falls to this shard"; exit 0; }
           echo "members: ${mine[*]}"
           scripts/ci/budget.sh 5 "lint (workspace $SHARD)" -- ./node_modules/.bin/oxlint --type-aware --deny-warnings "${mine[@]}"
@@ -70,7 +86,7 @@ jobs:
         run: |
           paths=(src/screens/* vite.config.ts)
           for p in src/*; do [ "$p" = src/screens ] || paths+=("$p"); done
-          mapfile -t mine < <(../../scripts/ci/deal.sh ${{ matrix.of }} ${{ matrix.shard }} "${paths[@]}")
+          mapfile -t mine < <(bun ../../scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} "${paths[@]}")
           echo "paths: ${mine[*]}"
           # every rule but StyleX's (a JS plugin, slow to start): those run once, in the build job
           jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.json >.oxlintrc.ci.json
@@ -137,7 +153,7 @@ jobs:
             for _ in $(seq 100); do [ -S "/tmp/queue/$w.sock" ] && break; sleep 0.1; done
           done
           [ "$TESTS" = all ] && TESTS='packages apps scripts'
-          update=() && [ "$GITHUB_REF" = refs/heads/main ] && update=(--update-timings)
+          update=() && [ "$MEASURE" = true ] && update=(--update-timings)
           seed=$RANDOM$RANDOM
           echo "seed $seed (bun test --seed=$seed reruns this order)"
           # as root, as on a host (the tests chown and write root-only files); the folders are words
@@ -150,39 +166,74 @@ jobs:
             echo "::error::tests were skipped; CI has everything they need, so something is missing"
             exit 1
           fi
-      - if: github.ref == 'refs/heads/main' && steps.setup.outputs.needed == 'true'
+      - if: env.MEASURE == 'true' && steps.setup.outputs.needed == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: test-timings-${{ matrix.shard }}
           path: .test-timings.json
+          include-hidden-files: true # a dotfile, which upload-artifact leaves out otherwise
+          if-no-files-found: error
           retention-days: 1
 
-  # main's measured test times, merged from its shards and kept for the next runs to balance by
+  # The measured times the next runs deal their shards by: the test files' (from the test shards), the browser tests'
+  # (from the browser shards' reports) and each workspace member's lint alone (measured here, oxlint's own time). What
+  # this run measured is merged over the last times kept, so a shard that failed, was cancelled or ran nothing leaves
+  # its tests' last times as they were; a part with no times at all keeps none.
   timings:
-    if: always() && github.ref == 'refs/heads/main'
+    if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     needs: [tests, browser]
     runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7.0.1
-        with: { sparse-checkout: scripts/ci, filter: 'blob:none' }
-      - uses: oven-sh/setup-bun@v2.2.0
-        with: { bun-version-file: .bun-version }
-      - uses: actions/download-artifact@v8.0.2
-        with: { pattern: '*-timings-*', path: timings }
-      - uses: actions/download-artifact@v8.0.2
-        with: { pattern: e2e-report-*, path: reports }
-      - run: |
-          jq -s '{version: 1, files: (map(.files) | add)}' timings/*/.test-timings.json > .test-timings.json
-          bun scripts/ci/e2e-shard.ts timings reports/*/.report.json > .e2e-timings.json
-      - uses: actions/cache/save@v6.1.0
+        with: { filter: 'blob:none' }
+      - uses: ./.github/actions/setup
+        with: { modules: root, start: node_modules/.bin/oxlint }
+      - uses: actions/cache/restore@v6.1.0
         with:
           path: .test-timings.json
           key: test-timings-${{ github.sha }}
-      - uses: actions/cache/save@v6.1.0
+          restore-keys: test-timings-
+      - uses: actions/cache/restore@v6.1.0
         with:
           path: .e2e-timings.json
           key: e2e-timings-${{ github.sha }}
+          restore-keys: e2e-timings-
+      - uses: actions/download-artifact@v8.0.2
+        with: { pattern: test-timings-*, path: timings }
+      - uses: actions/download-artifact@v8.0.2
+        with: { pattern: e2e-report-*, path: reports }
+      - name: merge
+        run: |
+          shopt -s nullglob
+          tests=(timings/*/.test-timings.json) reports=(reports/*/.report.json)
+          echo "measured here: ${#tests[@]} test shard(s), ${#reports[@]} browser shard(s)"
+          was=() && [ -f .test-timings.json ] && was=(.test-timings.json)
+          if [ $((${#was[@]} + ${#tests[@]})) -gt 0 ]; then
+            jq -s '{version: 1, files: (map(.files) | add)}' "${was[@]}" "${tests[@]}" > /tmp/tests.json
+            mv /tmp/tests.json .test-timings.json
+          fi
+          if [ ${#reports[@]} -gt 0 ]; then
+            bun scripts/ci/e2e-shard.ts timings "${reports[@]}" > /tmp/e2e-new.json
+            [ -f .e2e-timings.json ] || echo '{}' > .e2e-timings.json
+            jq -s add .e2e-timings.json /tmp/e2e-new.json > /tmp/e2e.json && mv /tmp/e2e.json .e2e-timings.json
+          fi
+          bun scripts/ci/deal.ts measure apps/*/ packages/*/ scripts/ > .lint-timings.json
+          jq -c . .lint-timings.json
+      - if: hashFiles('.test-timings.json') != ''
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .test-timings.json
+          key: test-timings-${{ github.sha }}
+      - if: hashFiles('.e2e-timings.json') != ''
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .e2e-timings.json
+          key: e2e-timings-${{ github.sha }}
+      - uses: actions/cache/save@v6.1.0
+        with:
+          path: .lint-timings.json
+          key: lint-timings-${{ github.sha }}
 
   # the web app's unit tests (Vitest), in random order, files sharing a worker's module graph (src/test/setup.ts
   # resets what a file changes)
@@ -322,15 +373,17 @@ jobs:
           DOCKET_IMAGE: agentlab/docket:ci
           E2E_MODULES: host
           TEST_LIST: .shard.txt
-          REPORT: ${{ github.ref == 'refs/heads/main' && '.report.json' || '' }}
+          REPORT: ${{ env.MEASURE == 'true' && '.report.json' || '' }}
           SHARD_NAME: ${{ matrix.shard }}/${{ strategy.job-total }}
           HUBS: 4
         run: scripts/ci/budget.sh 60 "browser $SHARD_NAME" -- hub/test.sh browser
-      - if: github.ref == 'refs/heads/main' && steps.setup.outputs.needed == 'true'
+      - if: env.MEASURE == 'true' && steps.setup.outputs.needed == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: e2e-report-${{ matrix.shard }}
           path: hub/web/e2e/.report.json
+          include-hidden-files: true # a dotfile, which upload-artifact leaves out otherwise
+          if-no-files-found: error
           retention-days: 1
 
   # The run's one verdict (the dependency job reads it; the merge queue requires it): every job above passed (a job

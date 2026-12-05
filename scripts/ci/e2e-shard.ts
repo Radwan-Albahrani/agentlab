@@ -5,23 +5,14 @@
 //   bun scripts/ci/e2e-shard.ts timings <report.json>...                  prints the reports' times as timings.json
 // list.txt is `playwright test --list`'s output; timings.json maps "[project] › file › title" to milliseconds.
 import { existsSync, readFileSync } from 'node:fs';
+import { byWeight } from './deal.ts';
 
 // A test's key, without its line and column (they move as the spec is edited).
 export const key = (line: string) => line.trim().replace(/^(\[[^\]]+\] › [^:›]+):\d+:\d+ ›/, '$1 ›');
 
-export function deal(tests: string[], times: Record<string, number>, n: number): string[][] {
-  const known = Object.values(times).toSorted((a, b) => a - b);
-  const guess = known[Math.floor(known.length / 2)] ?? 10_000; // a new test: the median
-  const timed = tests.map((t) => ({ t, ms: times[key(t)] ?? guess }));
-  timed.sort((a, b) => b.ms - a.ms || a.t.localeCompare(b.t));
-  const shards = Array.from({ length: n }, () => ({ ms: 0, tests: [] as string[] }));
-  for (const { t, ms } of timed) {
-    const least = shards.reduce((a, b) => (b.ms < a.ms ? b : a));
-    least.ms += ms;
-    least.tests.push(t);
-  }
-  return shards.map((s) => s.tests);
-}
+// a new test weighs the median of the listed ones measured; 10 s when none is
+export const deal = (tests: string[], times: Record<string, number>, n: number): string[][] =>
+  byWeight(tests, (t) => times[key(t)], n, 10_000);
 
 interface Suite {
   title: string;
