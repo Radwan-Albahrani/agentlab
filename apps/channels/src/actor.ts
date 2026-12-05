@@ -1,7 +1,7 @@
 // One channel, run: its transport (the adapter from the registry), its lifecycle machine, what it hears routed to one
 // attached companion's inbound queue, and the sends its companions queue, checked by their hooks and then the floor.
-import { mkdirSync } from 'node:fs';
-import { relative, resolve, sep } from 'node:path';
+import { mkdirSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
   canLink,
   hasApi,
@@ -76,6 +76,17 @@ export interface Sink {
 export type Opener = (ctx: ChannelContext) => Promise<Transport>;
 
 export const openAdapter: Opener = async (ctx) => (await loadAdapter(ctx.app)).transport(ctx);
+
+// `path` with every link in the part of it that exists followed; '' when that can't be read.
+function realOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return '';
+    const up = dirname(path);
+    return up === path ? path : join(realOf(up), basename(path));
+  }
+}
 
 export interface ActorDeps {
   db: Db;
@@ -708,11 +719,14 @@ export class ChannelActor {
     }
   }
 
-  // A path inside the companion's spool folder, or null (a companion hands over only its own files).
+  // A path inside the companion's spool folder, or null (a companion hands over only its own files). Its links are
+  // followed first: the companion owns that folder, and a link it made must not hand over the service's own files.
   private spooled(companion: string, path: string): string | null {
     const root = resolve(this.deps.paths.spool, companion);
     const full = resolve(root, path);
-    return full.startsWith(root + sep) ? full : null;
+    if (!full.startsWith(root + sep)) return null;
+    const realRoot = realOf(root);
+    return realRoot !== '' && realOf(full).startsWith(realRoot + sep) ? full : null;
   }
 
   // A files.uploadV2's file_uploads with each file at its spool path, or null when one is outside the folder.

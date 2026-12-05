@@ -3,7 +3,7 @@
 // triggers, each answer signed with its companion's name, the floor and hooks applied to sends, and live attach and
 // detach through the service and its HTTP API.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChannelContext, Message, Transport } from '@agentlab/chat-adapters';
@@ -89,6 +89,7 @@ interface Script {
   endServe: (error?: Error) => void;
   heard: (m: Message) => Promise<void>;
   posts: string[];
+  uploads: string[];
 }
 
 function scripted(): [Opener, Script] {
@@ -99,6 +100,7 @@ function scripted(): [Opener, Script] {
     endServe: () => undefined,
     heard: () => Promise.resolve(),
     posts: [],
+    uploads: [],
   };
   const open: Opener = (ctx: ChannelContext) =>
     Promise.resolve({
@@ -127,6 +129,10 @@ function scripted(): [Opener, Script] {
       post: (_c: string, _t: string | null, text: string) => {
         s.posts.push(text);
         return Promise.resolve(`${s.posts.length}.0`);
+      },
+      upload: (_c: string, _t: string | null, paths: string[]) => {
+        s.uploads.push(...paths);
+        return Promise.resolve('9.0');
       },
       ctx,
     } as unknown as Transport);
@@ -273,6 +279,34 @@ test('where the app shows the bot as sender, a shared channel signs each send on
   await actor.send('sage', post('shared'));
   await actor.send('leafy', post('shared too'));
   expect(s.posts).toEqual(['alone', 'Sage: shared', 'Leafy: shared too']);
+});
+
+test("an upload sends only the companion's own spool files: a link it made to the service's files is refused", async () => {
+  const [open, s] = scripted();
+  const w = world(open);
+  secrets(w, 'home-slack', SLACK_SECRETS);
+  const actor = run(SLACK, w);
+  await actor.start();
+  const spool = join(w.dir, 'spool', 'leafy');
+  mkdirSync(join(spool, 'notes'), { recursive: true });
+  writeFileSync(join(spool, 'notes', 'report.txt'), 'hi');
+  symlinkSync(join(w.dir, 'secrets', 'home-slack', 'bot-token.txt'), join(spool, 'token.txt'));
+  symlinkSync(join(w.dir, 'secrets'), join(spool, 'keys'));
+  symlinkSync(join(spool, 'notes'), join(spool, 'also'));
+  const upload = (file: string) => ({
+    op: 'upload' as const,
+    conversation: 'D_OWNER',
+    thread: null,
+    files: [file],
+    comment: null,
+  });
+  for (const file of ['token.txt', 'keys/home-slack/bot-token.txt', '../../secrets/home-slack/bot-token.txt']) {
+    expect((await actor.send('leafy', upload(file))).refused).toContain('outside its spool folder');
+  }
+  expect((await actor.send('leafy', upload('notes/report.txt'))).refused).toBeNull();
+  expect((await actor.send('leafy', upload('also/report.txt'))).refused).toBeNull(); // a link inside it is its own
+  expect(s.uploads).toEqual([join(spool, 'notes', 'report.txt'), join(spool, 'also', 'report.txt')]);
+  rmSync(w.dir, { recursive: true, force: true });
 });
 
 function slackMessage(text: string, more: Partial<Message> = {}): Message {
