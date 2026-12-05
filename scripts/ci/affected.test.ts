@@ -39,10 +39,11 @@ test('the lint checks the members a change reaches and scripts/, never for the w
 
 test('an image builds when how it builds changes: its Dockerfile, its own inputs, or what any member installs', () => {
   expect(select(['apps/gate/Dockerfile'], ws).images).toEqual(['apps/gate']);
+  expect(select(['apps/channels/Dockerfile'], ws).images).toEqual(['apps/channels']);
   expect(select(['apps/companion/launcher/launcher.ts'], ws).images).toEqual(['apps/companion']);
   expect(select(['hub/web/package.json'], ws).images).toEqual(['apps/hub']);
   expect(select(['host/valkey/Dockerfile'], ws).images).toEqual(['image']);
-  expect(select(['apps/host/package.json'], ws).images).toHaveLength(5);
+  expect(select(['apps/host/package.json'], ws).images).toHaveLength(6);
 });
 
 test('a file outside the members that a test may read runs every test', () => {
@@ -53,7 +54,7 @@ test('a file outside the members that a test may read runs every test', () => {
 test('the CI, the toolchain and the root configs run everything', () => {
   for (const f of ['.github/workflows/ci.yml', 'bun.lock', 'scripts/test-guard.ts', 'tsconfig.json', '.bun-version']) {
     const s = select([f], ws);
-    expect([s.tests, s.web, s.e2e, s.shell, s.images.length]).toEqual(['all', true, true, true, 5]);
+    expect([s.tests, s.web, s.e2e, s.shell, s.images.length]).toEqual(['all', true, true, true, 6]);
   }
 });
 

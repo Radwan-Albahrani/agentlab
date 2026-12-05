@@ -14,7 +14,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dir, '..', '..');
-const IMAGES = ['image', 'apps/gate', 'apps/hub', 'apps/docket', 'apps/companion'] as const;
+const IMAGES = ['image', 'apps/gate', 'apps/hub', 'apps/docket', 'apps/companion', 'apps/channels'] as const;
 
 interface Member {
   name: string;
@@ -114,6 +114,7 @@ export function select(files: string[], all: Member[]): Selection {
       f === 'apps/companion/Dockerfile' ||
       f.startsWith('apps/companion/launcher/') ||
       f === 'apps/agentctl/src/prebuild.ts',
+    'apps/channels': (f) => f === 'apps/channels/Dockerfile',
   };
   const images = IMAGES.filter((img) => installs || files.some(own[img]));
   return { tests, lint, web, e2e, shell, images };
