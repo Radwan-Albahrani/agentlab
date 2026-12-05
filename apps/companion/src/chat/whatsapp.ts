@@ -60,17 +60,6 @@ export const LOG_CHATS = 200;
 export const LOG_TEXT = 4096;
 export const IDS_MAX = 5000;
 export const REPLY_CONTEXT = 15; // a reply to its message: the chat's messages before it, since its last one there
-export const REPLIED_LOOKUP = 100; // a reply to someone's message: how far back GOWA's store is read for it (its max)
-// GOWA's media types (its webhook's fields and its store's media_type): [extension when unnamed, what people call it]
-export const MEDIA: Readonly<Record<string, readonly [string, string]>> = {
-  image: ['.jpg', 'photo'],
-  video: ['.mp4', 'video'],
-  video_note: ['.mp4', 'video note'],
-  audio: ['.ogg', 'voice note or audio, no transcript'],
-  document: ['', 'document'],
-  sticker: ['.webp', 'sticker'],
-};
-const NO_MEDIA = 'does not contain downloadable media'; // GOWA's answer to a download of a message without media
 // a person (by number or hidden id) or a group: never status, broadcast lists or channels
 export const CHATS = ['@s.whatsapp.net', '@lid', '@g.us'];
 export const UNLINKED = 'unlinked@s.whatsapp.net'; // the owner's chat before they linked: a chat maySend never allows
@@ -144,7 +133,6 @@ export interface Entry {
   files?: Json[];
   mentioned?: boolean;
   quoted?: string; // a call by a WhatsApp reply: the id of its own message replied to
-  replied?: Replied; // a call by a WhatsApp reply to someone else's message: that message
   upload?: string; // its media type ('image', 'video', 'document')
   edited?: boolean;
   call?: CallStatusState; // a call's status message, where it stands (fsm.CALL_STATUS)
@@ -152,13 +140,6 @@ export interface Entry {
   word?: string; // ...what it says now
   shown?: number; // ...when it last changed
   moved?: string; // ...the ts of the status message that took over once this one could no longer be edited
-}
-
-// The message a call replies to, as GOWA's webhook carried it: its id, its sender's JID and its words (or caption).
-export interface Replied {
-  id: string;
-  from: string;
-  text: string;
 }
 
 interface Due {
@@ -283,7 +264,6 @@ export class WhatsappTransport implements Transport {
   private keyCache: Record<string, string> | null = null;
   private readonly watchers: OnChange[] = [];
   private paced = new Map<string, number>();
-  private saved = new Map<string, string>(); // '<folder>/<message id>/<kind>' -> where fetch() saved that media
   private minute: number[] = [];
   private flushed = 0;
   private failedWhy = '';
@@ -331,7 +311,6 @@ export class WhatsappTransport implements Transport {
     this.dirty = new Set();
     this.gone = new Set();
     this.paced = new Map();
-    this.saved = new Map();
     this.minute = [];
     this.flushed = 0;
     this.failedWhy = '';
@@ -870,30 +849,18 @@ export class WhatsappTransport implements Transport {
   // Descriptors of a call's media, for fetch(): GOWA downloads one only when asked.
   private filesOf(p: Json, chat: string, wid: string): Json[] {
     const out: Json[] = [];
-    for (const [kind, [ext]] of Object.entries(MEDIA)) {
+    for (const [kind, ext] of [
+      ['image', '.jpg'],
+      ['video', '.mp4'],
+      ['document', ''],
+      ['audio', '.ogg'],
+    ] as const) {
       if (!p[kind]) continue;
       const m = rec(p[kind]);
       const fname = str(m['filename']) || `${kind}_${wid.slice(0, 12)}${ext}`;
-      out.push({ wa_id: wid, chat, name: fname, kind, mime: str(m['mimetype']) });
+      out.push({ wa_id: wid, chat, name: fname, mime: str(m['mimetype']) });
     }
     return out;
-  }
-
-  // The descriptor of a stored message's media (GOWA's store: media_type, filename, file_length), for fetch().
-  private storedFiles(m: Json, chat: string): Json[] {
-    const kind = str(m['media_type']);
-    const known = MEDIA[kind];
-    if (!known) return [];
-    const wid = str(m['id']);
-    const name = str(m['filename']) || `${kind}_${wid.slice(0, 12)}${known[0]}`;
-    return [{ wa_id: wid, chat, name, kind, size: Number(m['file_length'] || 0) }];
-  }
-
-  // The message a call replies to, when it is not one of its own (quotesIt): as the webhook carried it.
-  private repliedOf(p: Json, chat: string): Replied | null {
-    const id = str(p['replied_to_id']);
-    if (!id || this.quotesIt(chat, id)) return null;
-    return { id, from: str(p['replied_to_sender']), text: str(p['quoted_body']).slice(0, LOG_TEXT) };
   }
 
   private captionOf(p: Json): string {
@@ -928,18 +895,7 @@ export class WhatsappTransport implements Transport {
     }
     if (!(trigger || this.quotesIt(chat, quoted))) return null; // the self chat too: the owner's notes are no call
     if (p['from_name']) this.meta.names[this.meta.owner] = str(p['from_name']);
-    const msg = this.record(
-      chat,
-      wid,
-      quoted,
-      raw,
-      this.filesOf(p, chat, wid),
-      own,
-      true,
-      '',
-      at,
-      this.repliedOf(p, chat),
-    );
+    const msg = this.record(chat, wid, quoted, raw, this.filesOf(p, chat, wid), own, true, '', at);
     return () => this.deliver(msg);
   }
 
@@ -976,18 +932,7 @@ export class WhatsappTransport implements Transport {
     const last = Number(this.meta.guests[chat]?.at ?? 0);
     this.meta.guests[chat] = { who, at: Math.max(last, at ?? now()) };
     this.dirty.add('meta');
-    const msg = this.record(
-      chat,
-      wid,
-      quoted,
-      raw,
-      this.filesOf(p, chat, wid),
-      false,
-      true,
-      who,
-      at,
-      this.repliedOf(p, chat),
-    );
+    const msg = this.record(chat, wid, quoted, raw, this.filesOf(p, chat, wid), false, true, who, at);
     return () => this.deliver(msg);
   }
 
@@ -1069,7 +1014,6 @@ export class WhatsappTransport implements Transport {
     mentioned: boolean,
     user = '',
     at: number | null = null,
-    replied: Replied | null = null,
   ): Message {
     const root = quoted ? this.tsOf(chat, quoted) : undefined;
     const rootEntry = root ? this.entry(chat, root) : undefined;
@@ -1093,7 +1037,6 @@ export class WhatsappTransport implements Transport {
       files,
       mentioned,
       ...(this.quotesIt(chat, quoted) ? { quoted } : {}),
-      ...(replied ? { replied } : {}),
     });
     this.flush(true);
     this.changed(chat, thread ?? ts);
@@ -1769,43 +1712,28 @@ export class WhatsappTransport implements Transport {
     return Promise.resolve(newer.length ? newer.reduce((a, b) => (Number(b.ts) > Number(a.ts) ? b : a)).ts : null);
   }
 
-  // [path here, ''] of one file of a message, saved under FILES/<folder> (once: a message read again keeps its copy),
-  // else ['', why not].
+  // [path here, ''] of one file of an owner's call, saved under FILES/<folder>, else ['', why not].
   async fetch(file: Json, folder: string): Promise<[string, string]> {
-    const key = `${folder}/${str(file['wa_id'])}/${str(file['kind'])}`;
-    const had = this.saved.get(key);
-    if (had && existsSync(had)) return [had, ''];
-    const size = Number(file['size'] || 0);
-    if (size > MAX_FILE) return ['', `it is ${Math.ceil(size / 1024 / 1024)} MB, over the 50 MB it downloads`];
     let data: Uint8Array;
-    let served: string;
     try {
       const got = await this.call('GET', '/message/{id}/download', {
         query: { phone: str(file['chat']) },
         ids: { id: str(file['wa_id']) },
       });
-      served = str(got['file_path']).replace(/^\/+/, '');
-      data = await this.staticFile(`/${served.split('/').map(encodeURIComponent).join('/')}`);
+      data = await this.staticFile(`/${str(got['file_path']).replace(/^\/+/, '')}`);
     } catch (error) {
       if (!(error instanceof WhatsAppError)) throw error;
       return ['', `couldn't download it: ${error.message}`];
     }
     const dest = join(FILES, folder);
     mkdirSync(dest, { recursive: true });
-    let fname = (str(file['name']) || str(file['wa_id'])).replace(/[^\p{L}\p{N}_.-]+/gu, '_').slice(0, 80);
-    // a file named before its kind was known (a replied-to message) takes the extension GOWA saved it with
-    if (!extname(fname))
-      fname += extname(served)
-        .replace(/[^\p{L}\p{N}.]+/gu, '')
-        .slice(0, 10);
+    const fname = (str(file['name']) || str(file['wa_id'])).replace(/[^\p{L}\p{N}_.-]+/gu, '_').slice(0, 80);
     const ext = extname(fname);
     const stem = ext ? fname.slice(0, -ext.length) : fname;
     let path = join(dest, fname);
     for (let n = 2; existsSync(path); n++) path = join(dest, `${stem}_${n}${ext}`);
     writeFileSync(path, data);
     chmodSync(path, 0o644);
-    this.saved.set(key, path);
-    if (this.saved.size > IDS_MAX) this.saved.delete(this.saved.keys().next().value ?? '');
     return [path, ''];
   }
 
@@ -1853,47 +1781,7 @@ export class WhatsappTransport implements Transport {
   private leadUp(channel: string, call: Entry): Promise<ThreadMessage[]> {
     const dm = this.selfChats().has(channel);
     const [span, most] = dm ? [RECENT_DM, DM_LINES] : [RECENT, 12];
-    // the message the call replies to comes once, marked, just before the call (withReplied)
-    const skip = new Set(call.replied ? [call.replied.id] : []);
-    return this.storedBefore(channel, call, call.at - span, most, skip);
-  }
-
-  // The chat's newest `limit` messages in GOWA's store; [] when GOWA doesn't answer (logged with `what`).
-  private async stored(channel: string, limit: number, what: string): Promise<Json[]> {
-    try {
-      return arr(
-        (await this.call('GET', '/chat/{chat}/messages', { query: { limit }, ids: { chat: channel } }))['data'],
-      );
-    } catch (error) {
-      if (!(error instanceof WhatsAppError)) throw error;
-      log.warn(`whatsapp: no ${what}:`, error.message);
-      return [];
-    }
-  }
-
-  // One message of GOWA's store, its media as files for fetch(): read for this turn only, never kept.
-  private fromStore(channel: string, m: Json): ThreadMessage {
-    const mid = str(m['id']);
-    const raw = str(m['content']);
-    const mine = this.sent.includes(mid) || raw.startsWith(fmt.signature(NAME));
-    const user = m['is_from_me'] ? this.meta.owner : this.bare(str(m['sender_jid']));
-    // in the self chat each of the owner's messages is a call of its own, never the start of this one
-    const called = this.seen.includes(mid) || (this.selfChats().has(channel) && Boolean(m['is_from_me']));
-    return {
-      ts: until(m['timestamp']).toFixed(6),
-      user,
-      name: mine ? NAME : str(m['sender_display_name']) || this.name(user),
-      text: mine ? raw : this.ask(raw),
-      raw_text: raw,
-      files: this.storedFiles(m, channel),
-      bot: mine,
-      me: mine,
-      mentioned: called,
-      edited: false,
-      deleted: false,
-      notice: false,
-      native: null,
-    };
+    return this.storedBefore(channel, call, call.at - span, most);
   }
 
   // The chat's last `most` messages from `from` until the call, from GOWA's store, but for those in `skip` (ids):
@@ -1905,19 +1793,47 @@ export class WhatsappTransport implements Transport {
     most: number,
     skip: ReadonlySet<string> = new Set(),
   ): Promise<ThreadMessage[]> {
+    const dm = this.selfChats().has(channel);
+    let got: Results;
+    try {
+      got = await this.call('GET', '/chat/{chat}/messages', { query: { limit: 30 }, ids: { chat: channel } });
+    } catch (error) {
+      if (!(error instanceof WhatsAppError)) throw error;
+      log.warn('whatsapp: no lead-up for a call:', error.message);
+      return [];
+    }
     const out: ThreadMessage[] = [];
-    for (const m of await this.stored(channel, 30, 'lead-up for a call')) {
+    for (const m of arr(got['data'])) {
       const at = until(m['timestamp']);
       const mid = str(m['id']);
       if (mid === call.id || skip.has(mid) || !(from <= at && at < call.at)) continue;
-      out.push(this.fromStore(channel, m));
+      const raw = str(m['content']);
+      const mine = this.sent.includes(mid) || raw.startsWith(fmt.signature(NAME));
+      const user = m['is_from_me'] ? this.meta.owner : this.bare(str(m['sender_jid']));
+      // in the self chat each of the owner's messages is a call of its own, never the start of this one
+      const called = this.seen.includes(mid) || (dm && Boolean(m['is_from_me']));
+      out.push({
+        ts: at.toFixed(6),
+        user,
+        name: mine ? NAME : str(m['sender_display_name']) || this.name(user),
+        text: mine ? raw : this.ask(raw),
+        raw_text: raw,
+        files: [],
+        bot: mine,
+        me: mine,
+        mentioned: called,
+        edited: false,
+        deleted: false,
+        notice: false,
+        native: null,
+      });
     }
     return out.sort((a, b) => Number(a.ts) - Number(b.ts)).slice(-most);
   }
 
   // The thread from its own log; for a new call, the call and the few messages before it (GOWA's store); for a call
-  // by a reply to its own message, that message too (withQuoted); for one by a reply to someone else's message, that
-  // message (withReplied). since: a ts; only messages from it on (and the message replied to).
+  // by a reply to its own message, that message too (withQuoted). since: a ts; only messages from it on (and the
+  // quoted one).
   async threadMessages(
     channel: string,
     thread: string,
@@ -1931,38 +1847,7 @@ export class WhatsappTransport implements Transport {
     if (root && root !== triggerTs) msgs = (await this.replies(chat, root)) ?? [];
     else msgs = call ? [...(await this.leadUp(chat, call)), this.threadMessage(call)] : [];
     if (call?.quoted && !call.me) msgs = await this.withQuoted(chat, call, msgs);
-    if (call?.replied && !call.me) msgs = await this.withReplied(chat, call, call.replied, msgs);
-    return since ? msgs.filter((m) => m.quoted === true || m.replied === true || Number(m.ts) >= Number(since)) : msgs;
-  }
-
-  // A call by a WhatsApp reply to someone else's message: that message, marked, just before the call, with its media.
-  // From GOWA's store; else as the reply carried it (no time, and its media only if a download finds some).
-  private async withReplied(chat: string, call: Entry, r: Replied, msgs: ThreadMessage[]): Promise<ThreadMessage[]> {
-    const page = await this.stored(chat, REPLIED_LOOKUP, 'message a call replies to');
-    const found = page.find((m) => str(m['id']) === r.id);
-    const user = this.bare(r.from) || r.from;
-    // the name WhatsApp shows for them, from another of their messages there
-    const shown = page.find((m) => this.bare(str(m['sender_jid'])) === user && m['sender_display_name']);
-    const replied: ThreadMessage = found
-      ? this.fromStore(chat, found)
-      : {
-          ts: '0',
-          user,
-          name: str(shown?.['sender_display_name']) || this.name(user),
-          text: this.ask(r.text),
-          raw_text: r.text,
-          files: [{ wa_id: r.id, chat, name: `replied_${r.id.slice(0, 12)}`, kind: '', probe: true }],
-          bot: false,
-          me: false,
-          mentioned: false,
-          edited: false,
-          deleted: false,
-          notice: false,
-          native: null,
-        };
-    const rest = msgs.filter((m) => m.ts !== call.ts);
-    const said = msgs.find((m) => m.ts === call.ts) ?? this.threadMessage(call);
-    return [...rest, { ...replied, replied: true }, said];
+    return since ? msgs.filter((m) => m.quoted === true || Number(m.ts) >= Number(since)) : msgs;
   }
 
   // A call by a WhatsApp reply to its own message: the thread, then the chat's messages since its last message there
@@ -1986,35 +1871,18 @@ export class WhatsappTransport implements Transport {
   }
 
   // Messages -> ['[Oct 28 12:30] Name: text' lines, downloaded file paths], skipping its own but the one a call replies
-  // to. Each file is either attached or said plainly not to be, with why.
+  // to.
   async transcript(msgs: readonly ThreadMessage[], folder: string | null = null): Promise<[string[], string[]]> {
     const lines: string[] = [];
     const files: string[] = [];
     for (const m of msgs) {
-      if (m.me && !m.quoted && !m.replied) continue;
-      const who = m.quoted
-        ? `${m.name} (your own earlier message; the new message is a reply to it)`
-        : m.replied
-          ? `${m.name} (the message the new message replies to)`
-          : m.name;
-      const said = (m.quoted || m.me ? m.raw_text.replace(fmt.signature(NAME), '') : m.raw_text).trim();
-      const at = Number(m.ts) ? say(Number(m.ts), 'stamp') : 'earlier';
-      lines.push(`[${at}] ${who}:${said ? ` ${said}` : ''}`);
-      if (!folder) continue;
-      const got: string[] = [];
-      for (const f of m.files) {
-        const word = MEDIA[str(f['kind'])]?.[1] ?? 'attachment';
-        const [path, why] = await this.fetch(f, folder);
-        if (path) {
-          files.push(`${AGENT_FILES}/${folder}/${basename(path)}`);
-          got.push(`${basename(path)} (${word})`);
-        } else if (!(f['probe'] && why.includes(NO_MEDIA))) {
-          const whose = m.replied ? 'replied-to ' : '';
-          const reason = why.replace(/^couldn't download it: /, '');
-          lines.push(`    not attached: the ${whose}${word} could not be downloaded: ${reason}`);
-        }
-      }
-      if (got.length) lines.push(`    attached: ${got.join(', ')}`);
+      if (m.me && !m.quoted) continue;
+      const who = m.quoted ? `${m.name} (your own earlier message; the new message is a reply to it)` : m.name;
+      const said = m.quoted ? m.raw_text.replace(fmt.signature(NAME), '') : m.raw_text;
+      lines.push(`[${say(Number(m.ts), 'stamp')}] ${who}: ${said.trim()}`);
+      const got = folder && m.files.length ? await this.download(m.files, folder) : [];
+      if (got.length) lines.push(`    attached: ${got.map((g) => basename(g)).join(', ')}`);
+      files.push(...got);
     }
     return [lines, files];
   }
