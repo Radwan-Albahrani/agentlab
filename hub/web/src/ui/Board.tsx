@@ -247,6 +247,7 @@ export function useLaidWhenIdle(root: RefObject<HTMLElement | null>) {
       cancelIdle(idle);
       cancelAnimationFrame(frame);
       idle = frame = 0;
+      scrolled = -Infinity; // no longer listened for: the next board starts from no scroll
       for (const card of laying) card.removeAttribute('data-laying');
       waiting = laying = [];
     };

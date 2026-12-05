@@ -98,8 +98,9 @@ jobs:
           update=() && [ "$GITHUB_REF" = refs/heads/main ] && update=(--update-timings)
           seed=$RANDOM$RANDOM
           echo "seed $seed (bun test --seed=$seed reruns this order)"
-          # shellcheck disable=SC2086  # the folders are words
-          AGENTLAB_TEST_QUEUE='/tmp/queue/{worker}.sock' scripts/ci/budget.sh 60 "tests $SHARD" -- \
+          # as root, as on a host (the tests chown and write root-only files); the folders are words
+          # shellcheck disable=SC2086
+          sudo -E env "PATH=$PATH" AGENTLAB_TEST_QUEUE='/tmp/queue/{worker}.sock' scripts/ci/budget.sh 60 "tests $SHARD" -- \
             bun test --parallel="$workers" --no-isolate --randomize --seed="$seed" --shard="$SHARD" \
               --timeout 30000 --timings=.test-timings.json "${update[@]}" $TESTS
       - if: github.ref == 'refs/heads/main' && steps.setup.outputs.needed == 'true'

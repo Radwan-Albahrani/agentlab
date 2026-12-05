@@ -1,5 +1,6 @@
 import { cleanup } from '@testing-library/react';
-import { afterAll, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterAll, afterEach, expect, vi } from 'vitest';
 
 declare global {
   var __UI_SDK_STRICT__: boolean | undefined;
@@ -44,8 +45,14 @@ if (!document.getElementById('test-popover'))
     }),
   );
 
+// A file that mocks modules (vi.mock) gets the app's modules fresh, before and after it: modules an earlier file
+// loaded would keep the real ones, and the mocked ones would reach the files after it. Other files share them.
+const mocks = /\bvi\.mock\(/.test(readFileSync(expect.getState().testPath ?? '', 'utf8'));
+if (mocks) vi.resetModules();
+
 // This file runs before every test file, and files share a worker's globals: after each, put back what it changed.
 afterAll(() => {
+  if (mocks) vi.resetModules();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
