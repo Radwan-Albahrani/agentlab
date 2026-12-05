@@ -283,9 +283,9 @@ export function askOf(snapshot: PipelineSnapshot, mergeAnswered = false): Ask | 
 // must be one STAGES allows (the tests check).
 export function moves(): [Stage, Stage][] {
   const out: [Stage, Stage][] = [];
-  const targets = (on: object | undefined) =>
+  const targets = (on: object | undefined): string[] =>
     Object.values(on ?? {})
-      .flatMap((t: unknown) => (Array.isArray(t) ? t : [t]))
+      .flatMap((t: unknown): unknown[] => (Array.isArray(t) ? (t as unknown[]) : [t]))
       .map((one) => (one as { target?: string }).target ?? '')
       .filter(Boolean);
   for (const [from, node] of Object.entries(pipeline.config.states ?? {})) {
