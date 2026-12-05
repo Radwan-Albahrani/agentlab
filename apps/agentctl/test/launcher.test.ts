@@ -79,7 +79,7 @@ describe('Launcher', () => {
   );
 
   test.skipIf(!IN_GIT || process.getuid?.() !== 0)(
-    'switching back to an old release keeps it and the two used before it, and nothing through the current link',
+    'switching back to an old release keeps it, the two used before it and the last good one, and nothing through the current link',
     () => {
       const d = mkdtempSync(join(tmpdir(), 'agentctl-launcher-'));
       try {
@@ -100,13 +100,47 @@ describe('Launcher', () => {
           writeFileSync(`${d}/rel/${other}/.built`, '');
           utimesSync(`${d}/rel/${other}`, 2000 + i, 2000 + i);
         }
+        symlinkSync('a-none', `${d}/rel/good`); // the last good release stays however old
         rmSync(`${d}/rel/current`);
         symlinkSync('c-none', `${d}/rel/current`);
         const again = run([LAUNCHER, '--help'], env);
         expect(again.out).toStartWith('usage: agentctl');
         expect(readlinkSync(`${d}/rel/current`)).toBe(`${head}-none`);
         expect(existsSync(`${d}/rel/${head}-none/apps/agentctl/src/main.ts`)).toBe(true);
-        expect(readdirSync(`${d}/rel`).sort()).toEqual(['.lock', `${head}-none`, 'b-none', 'c-none', 'current'].sort());
+        expect(readdirSync(`${d}/rel`).sort()).toEqual(
+          ['.lock', `${head}-none`, 'a-none', 'b-none', 'c-none', 'current', 'good'].sort(),
+        );
+      } finally {
+        rmSync(d, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+
+  test.skipIf(!IN_GIT || process.getuid?.() !== 0)(
+    'a release an update rolled back is not built again: the last good one runs, told it is held',
+    () => {
+      const d = mkdtempSync(join(tmpdir(), 'agentctl-launcher-'));
+      try {
+        mkdirSync(`${d}/bun/1.4.5`, { recursive: true });
+        symlinkSync(process.execPath, `${d}/bun/1.4.5/bun`);
+        symlinkSync('1.4.5', `${d}/bun/current`);
+        writeFileSync(`${d}/cluster.toml`, `[cluster]\nname = "t"\ndata = "${d}/data"\n`);
+        const env = {
+          AGENTLAB_RELEASES: `${d}/rel`,
+          AGENTLAB_BUN_ROOT: `${d}/bun`,
+          AGENTLAB_CONFIG: `${d}/cluster.toml`,
+        };
+        const head = run(['git', '-C', REPO, 'rev-parse', 'HEAD']).out.trim();
+        expect(run([LAUNCHER, '--help'], env).code).toBe(0);
+        expect(run(['mv', `${d}/rel/${head}-none`, `${d}/rel/good-none`]).code).toBe(0);
+        rmSync(`${d}/rel/current`);
+        symlinkSync('good-none', `${d}/rel/current`);
+        writeFileSync(`${d}/rel/held`, `${head}-none\n`);
+        const held = run([LAUNCHER, '--help'], env);
+        expect(held.out).toStartWith('usage: agentctl');
+        expect(readlinkSync(`${d}/rel/current`)).toBe('good-none');
+        expect(existsSync(`${d}/rel/${head}-none`)).toBe(false);
       } finally {
         rmSync(d, { recursive: true, force: true });
       }

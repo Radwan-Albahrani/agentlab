@@ -3,7 +3,7 @@
 // of its own by the watcher), `janitor` and `deps-upgrade` (each chore's work, in a process its job starts, ending with
 // its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal or the hub's preview).
 import { ClusterFile, type ClusterJson } from '@agentlab/cluster';
-import { connection, queueOf, workerOf } from '@agentlab/queue';
+import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@agentlab/queue';
 import { logger, type Logger } from '@agentlab/log';
 import type { Worker } from 'bullmq';
 import { app, listen } from './api/server.ts';
@@ -12,14 +12,16 @@ import { depsUpgrade } from './deps/upgrade.ts';
 import { CHORES, CONCURRENCY, HOST, NETWORK, QUEUES, REQUESTS } from './jobs/defs.ts';
 import { enqueueOf, type Queues } from './jobs/enqueue.ts';
 import { syncSchedules } from './jobs/schedules.ts';
-import { handlers, RESULT } from './jobs/worker.ts';
+import { handlers, RESULT, STEP } from './jobs/worker.ts';
 import { janitor } from './janitor/janitor.ts';
 import { migrate } from './migrate.ts';
 import { mountStorage } from './mount-storage.ts';
 import { run } from './run.ts';
 import { SOURCES } from './deps/sources.ts';
+import { ciOf } from './deps/ci.ts';
 import {
   AGENTCTL,
+  CHECKOUT,
   CLUSTER_PATH,
   CURRENT_RELEASE,
   dataFallback,
@@ -100,6 +102,10 @@ async function mainWatch(log: Logger): Promise<void> {
       log.error(`${w.name} ${job?.name ?? '?'} ${job?.id ?? ''} failed: ${error.message}`);
     });
   }
+  for (const q of Object.values(queues)) {
+    const ids = await recoverStalled(q); // each re-attaches to its agentctl run, or runs again
+    if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
+  }
   let scheduled = '';
   const onCheck = async (): Promise<void> => {
     const key = scheduleKey(host.cluster());
@@ -112,8 +118,8 @@ async function mainWatch(log: Logger): Promise<void> {
   const stop = new AbortController();
   const shutdown = (): void => {
     stop.abort();
-    // forced: a job's agentctl runs on in its own unit, and the next start re-attaches to it
-    void Promise.all(workers.map((w) => w.close(true))).finally(() => {
+    // a job's agentctl runs on in its own unit: its job goes back in line and the next start re-attaches to it
+    void stopWorkers(workers).finally(() => {
       void server.close();
       process.exit(0);
     });
@@ -161,7 +167,10 @@ async function main(argv: string[]): Promise<number> {
       const [flag, why, ...extra] = dry ? rest.slice(1) : rest;
       if (extra.length || (flag !== undefined && (flag !== '--why' || !why))) break;
       const log = logger('host-janitor');
-      const done = await janitor(hostOf(await clusterOf(log), log, NO_QUEUE), dry, undefined, why);
+      const step = (text: string): void => {
+        process.stdout.write(`${STEP}${text}\n`);
+      };
+      const done = await janitor(hostOf(await clusterOf(log), log, NO_QUEUE), dry, undefined, why, step);
       process.stdout.write(`${done.report.join('\n')}\n`);
       process.stdout.write(`${RESULT}${JSON.stringify({ report: done.report, freed: done.freed })}\n`);
       return 0;
@@ -169,11 +178,16 @@ async function main(argv: string[]): Promise<number> {
     case 'deps-upgrade': {
       const log = logger('host-deps');
       const host = hostOf(await clusterOf(log), log, NO_QUEUE);
+      const dir = join(host.paths.state, 'deps');
       const env = {
         release: CURRENT_RELEASE,
-        dir: join(host.paths.state, 'deps'),
+        dir,
         sources: SOURCES,
         bun: process.execPath,
+        ci: await ciOf(host, host.cluster().updates.deps_git_home, CHECKOUT, join(dir, 'git')),
+        step: (text: string): void => {
+          process.stdout.write(`${STEP}${text}\n`);
+        },
       };
       process.stdout.write(`${RESULT}${JSON.stringify(await depsUpgrade(host, env))}\n`);
       return 0;

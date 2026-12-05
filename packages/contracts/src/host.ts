@@ -135,6 +135,24 @@ export const Event = z.object({
 });
 export type Event = z.infer<typeof Event>;
 
+// What the watcher alerts admins about: memory pressure, a container autoheal restarted, a service down, the
+// out-of-band watchdog having restarted the host.
+export const ALERT_KINDS = ['memory', 'autoheal', 'services', 'watchdog'] as const;
+export const AlertKind = z.enum(ALERT_KINDS);
+export type AlertKind = z.infer<typeof AlertKind>;
+
+// One push-worthy moment of an incident: it started ('alert') or cleared ('recovered').
+export const AlertNotice = z.object({
+  id: z.string(),
+  at: z.number(), // seconds since the epoch
+  kind: AlertKind,
+  key: z.string(), // the incident's subject: 'memory', 'autoheal:<container>', 'services:<container>', 'watchdog'
+  phase: z.enum(['alert', 'recovered']),
+  title: z.string(),
+  body: z.string(),
+});
+export type AlertNotice = z.infer<typeof AlertNotice>;
+
 // An update held back: one the dependency job's checks failed, or one rolled back after it broke a service.
 export const HeldUpdate = z.object({
   name: z.string(), // kind:name: npm:zod, bun:bun, image:filebrowser, build:node
@@ -142,6 +160,10 @@ export const HeldUpdate = z.object({
   check: z.string(),
   at: z.number(), // epoch ms
   rolledBack: z.boolean(),
+  error: z.string().optional(), // its first error, in a sentence
+  log: z.string().optional(), // the check's last lines
+  retryAt: z.number().nullable().optional(), // epoch ms: the dependency job's next run, which tries it again
+  url: z.string().optional(), // the CI run that failed it
 });
 export type HeldUpdate = z.infer<typeof HeldUpdate>;
 
@@ -210,6 +232,13 @@ export const host = {
     path: '/api/host/events',
     input: z.object({ kinds: z.string().optional(), limit: z.coerce.number().int().min(1).max(1000).optional() }),
     output: z.object({ events: z.array(Event) }),
+  }),
+  // the watcher's recent alert notices, oldest first
+  alerts: call({
+    method: 'GET',
+    path: '/api/host/alerts',
+    input: z.object({}),
+    output: z.object({ notices: z.array(AlertNotice) }),
   }),
   // a container of a known stack, restarted now (not Coolify's own)
   restart: call({

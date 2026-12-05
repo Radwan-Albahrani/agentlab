@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MIGRATIONS, openDb } from '../src/db/index.ts';
-import { boards, comments } from '../src/db/schema.ts';
+import { boards, comments, runs } from '../src/db/schema.ts';
 
 describe('the database', () => {
   test('a new one is made private and migrated; opening it again changes nothing and copies nothing', () => {
@@ -49,5 +49,44 @@ describe('the database', () => {
     ]);
     db.$client.close();
     expect(readdirSync(join(dir, 'backups'))).toEqual(['docket-2.db']);
+  });
+
+  test('a run saved stopped before stopping is stopping while its chats were not seen settled', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docket-db-'));
+    const before = join(dir, 'before');
+    const all = readdirSync(MIGRATIONS).sort();
+    for (const m of all.slice(0, all.indexOf('20261205002412_run_stopping'))) {
+      cpSync(join(MIGRATIONS, m), join(before, m), { recursive: true });
+    }
+    const path = join(dir, 'docket.db');
+    const old = openDb(path, 1, before);
+    const run = { issue: 'i1', agent: 'sara', attempt: 1, stage: 'stopped' as const, by: 'x', started: 1, updated: 1 };
+    for (const state of ['requesting', 'confirming', 'stuck', 'halted'] as const) {
+      old
+        .insert(runs)
+        .values({ ...run, id: state, halt: { state, why: '', at: 1 } })
+        .run();
+    }
+    old
+      .insert(runs)
+      .values({ ...run, id: 'before-halts', halt: null })
+      .run();
+    old.$client.close();
+    const db = openDb(path, 2);
+    const stages = Object.fromEntries(
+      db
+        .select()
+        .from(runs)
+        .all()
+        .map((r) => [r.id, r.stage]),
+    );
+    expect(stages).toEqual({
+      requesting: 'stopping',
+      confirming: 'stopping',
+      stuck: 'stopping',
+      halted: 'stopped',
+      'before-halts': 'stopped',
+    });
+    db.$client.close();
   });
 });

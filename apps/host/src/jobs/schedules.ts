@@ -3,7 +3,7 @@
 // host was down runs once when it is back.
 import type { ClusterJson } from '@agentlab/cluster';
 import { SCHEDULES } from '@agentlab/contracts/host';
-import { add, type JobDef } from '@agentlab/queue';
+import { add, schedulePaused, type JobDef } from '@agentlab/queue';
 import type { Queue } from 'bullmq';
 import type { JobRef } from '../context.ts';
 import { backupJob, CHORES, depsJob, HOST, janitorJob, janitorPreviewJob, updateJob } from './defs.ts';
@@ -49,10 +49,12 @@ export function plans(cfg: ClusterJson): Record<ScheduleName, Plan> {
   };
 }
 
-// Brings the queues' schedulers in line with the cluster (run at start and whenever cluster.json changes).
+// Brings the queues' schedulers in line with the cluster (run at start and whenever cluster.json changes); one a person
+// paused from the hub stays paused.
 export async function syncSchedules(queues: Queues, cfg: ClusterJson): Promise<void> {
   for (const [name, plan] of Object.entries(plans(cfg))) {
     const queue: Queue = queues[plan.queue];
+    if (await schedulePaused(queue, name)) continue;
     if (!plan.pattern) {
       await queue.removeJobScheduler(name);
       continue;
@@ -85,11 +87,11 @@ export async function runNow(queues: Queues, cfg: ClusterJson, name: ScheduleNam
   const job = await add(queues[plan.queue], plan.def, name === 'janitor' ? { why: 'from the hub' } : plan.data, {
     deduplication: { id: name },
   });
-  return { queue: job.queueName, id: job.id ?? '' };
+  return { queue: plan.queue, id: job?.id ?? '' };
 }
 
 // A dry cleanup now (deduplicated while one waits or runs).
 export async function previewCleanup(queues: Queues): Promise<JobRef> {
   const job = await add(queues[CHORES], janitorPreviewJob, {}, { deduplication: { id: janitorPreviewJob.name } });
-  return { queue: job.queueName, id: job.id ?? '' };
+  return { queue: CHORES, id: job?.id ?? '' };
 }

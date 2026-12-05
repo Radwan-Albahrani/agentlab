@@ -165,7 +165,7 @@ export type PairLink =
   { available: true; kind: 'browser' | 'app'; url: string; expires: string; id: string } | { available: false; reason: string };
 
 // A chat a usage limit stopped and the "continue" its agent's resumer sends it (image/accounts/resumer.py)
-export type NudgeState = 'scheduled' | 'sent' | 'failed' | 'dropped' | 'gave_up';
+export type NudgeState = 'scheduled' | 'sent' | 'failed' | 'dropped' | 'gave_up' | 'cancelled';
 export interface Nudge {
   run: string;
   thread: string;
@@ -833,7 +833,8 @@ export interface Cleanup {
   reported: boolean; // the host answered
   next: number | null; // epoch ms of the next scheduled run
   pattern: string | null;
-  running: { preview: boolean; state: 'queued' | 'running'; since: number } | null; // since: epoch ms
+  // since: epoch ms; step: what it is doing now ("Checking netzero's processes…"), once it says
+  running: { preview: boolean; state: 'queued' | 'running'; since: number; step?: string | null } | null;
   failed: { reason: string; at: number | null } | null;
   preview: CleanupRun | null;
   runs: CleanupRun[];
@@ -895,8 +896,12 @@ export interface Notifications {
   agents: number; // their own agents: an agent's pings go to its owner only
   watching: number;
   settings: { deviceKey: string; minMinutes: number; muted: boolean; encrypt: boolean; encKey: string };
+  /** Homelab alerts, each kind on or off; null for someone who isn't an admin. */
+  alerts: Record<AlertKind, boolean> | null;
   recent: Event[];
 }
+
+export type AlertKind = 'memory' | 'autoheal' | 'services' | 'watchdog';
 
 export type DisplayMode = 'show' | 'present' | 'hide';
 
@@ -1048,9 +1053,16 @@ export type DocketStage =
   | 'merging'
   | 'merged'
   | 'blocked'
+  | 'stopping'
   | 'stopped'
   | 'failed';
 export type DocketWaits = '' | 'you' | 'someone' | 'stuck';
+/**
+ * A stopping, stopped or failed run's T3 chats: requesting (a stop must be sent), confirming (sent; T3 is read until
+ * it shows them settled), halted (T3 showed them settled: a stopping run is stopped then), stuck (they could not be
+ * stopped: stop them in T3).
+ */
+export type DocketHalt = 'requesting' | 'confirming' | 'halted' | 'stuck';
 export type DocketEstimates = 'off' | 'linear' | 'fibonacci' | 'exponential' | 'tshirt';
 
 /** Who did something, or whom an issue is for: a person, or a person's agent (optionally in a companion's role). */
@@ -1078,6 +1090,7 @@ export interface DocketBoardSummary {
   role: DocketBoardRole;
   counts: DocketCounts;
   linear: boolean;
+  members: number; // people on it (a private board: its owner)
 }
 
 /** A person's boards; an admin also gets how much is on the boards they are not on, never what. */
@@ -1128,6 +1141,8 @@ export interface DocketPipeline {
   rounds: number;
   wip: number; // runs at once per agent on this board
   repo: string; // the default repository ('' : each issue's project says)
+  agent: string; // the board's default agent, one of its setter's own ('' : none)
+  autoPickup: boolean; // Ready issues unassigned or the owner's go to the default agent by themselves
 }
 
 export interface DocketLinear {
@@ -1138,6 +1153,39 @@ export interface DocketLinear {
   note: string;
   at: number; // the last sync
   teams: { id: string; key: string; name: string }[];
+  me: string; // the key's Linear user, by name ('' : not known yet)
+  // the re-sync of every linked issue: "Re-syncing 340 of 1,214" while running
+  repair: { state: '' | 'running' | 'done' | 'error'; done: number; total: number; changed: number; at: number; note: string };
+}
+
+/** Someone in Linear who is not on the board, as Linear shows them; read-only. */
+export interface DocketLinearPerson {
+  id: string;
+  name: string;
+  email: string;
+  avatar: string;
+}
+
+/** An issue at the other end of a relation, or a parent: on the board (issue is its id), or only in Linear (issue '',
+ * read-only). */
+export interface DocketIssueRef {
+  issue: string;
+  identifier: string;
+  title: string;
+  state: string; // its status's name, or Linear's state's
+  closed: boolean;
+  url: string; // Linear's ('' : on the board only)
+}
+
+/** A pull request or another link on an issue. */
+export interface DocketLink {
+  id: string;
+  url: string;
+  title: string;
+  pr: { repo: string; number: number; state: string } | null;
+  by: string;
+  at: number;
+  linear: boolean; // Linear has it
 }
 
 /** Whom an issue can be assigned to on a board: its members, their agents and those agents' companions' roles. */
@@ -1178,17 +1226,27 @@ export interface DocketCard {
   project: string; // a project id ('' : none)
   assignee: DocketActor | null;
   assigneeName: string;
+  linearAssignee: DocketLinearPerson | null; // Linear's assignee when not on the board (assignee is then null)
+  mine: boolean; // assigned to the viewer or one of their agents
   estimate: number | null;
   due: string; // YYYY-MM-DD or ''
   parent: string; // the issue it is under ('' : none)
   children: [number, number]; // sub-issues [done, all]
   comments: number;
   blocked: boolean; // an open issue blocks it
+  waitingOn: string[]; // the open issues blocking it, by identifier
+  closed: boolean; // in a done or canceled status
+  duplicateOf: string; // the issue it duplicates, by identifier ('' : none)
+  cycle: { id: string; number: number; name: string; starts: string; ends: string } | null; // Linear's
+  milestone: { id: string; name: string } | null; // Linear's
+  links: number; // its links and PRs
   creator: DocketActor;
   stage: DocketStage | null;
+  halt: { state: DocketHalt; why: string } | null; // a stopped or failed run's chats (null: not over, or none)
   ask: DocketAsk | null;
   pr: { repo: string; number: number; url: string } | null;
   note: string; // where its run stands, in a line
+  picked: string; // why its run's agent picked the repository it works in ('' : the board or project named it)
   waitsOn: DocketWaits;
   linear: { key: string; url: string; synced: '' | 'ok' | 'pending' | 'error' };
   archived: boolean;
@@ -1203,13 +1261,103 @@ export interface JobView {
   id: string;
   name: string;
   title: string;
-  state: 'waiting' | 'delayed' | 'active' | 'retrying' | 'failed' | 'completed';
+  link?: { label: string; href: string }; // what it is for: its T3 chat, PR or Docket card (the viewer's own only)
+  schedule?: string; // the schedule that added it
+  state: JobState;
   attempt: number;
   attempts: number;
   nextTryAt: number | null;
   failedReason: string | null;
+  progress?: number | Record<string, unknown> | null;
   createdAt: number;
+  startedAt?: number | null;
   finishedAt: number | null;
+  why?: string | null; // what a delayed or paused job waits on
+  audit?: JobAudit[]; // newest last
+}
+
+export type JobState =
+  | 'waiting'
+  | 'paused'
+  | 'delayed'
+  | 'active'
+  | 'cancelling' // cancelled while it ran: its worker has not stopped it yet
+  | 'retrying'
+  | 'failed'
+  | 'cancelled'
+  | 'completed';
+export type JobAction = 'cancel' | 'pause' | 'resume' | 'run-now' | 'retry' | 'dismiss';
+
+/** What was done to a job, a queue or a schedule, by whom ('agentlab' for itself). */
+export interface JobAudit {
+  at: number; // ms
+  by: string;
+  what: string;
+  why?: string;
+}
+
+export type JobSourceKind = 'host' | 'agent' | 'companion' | 'hub';
+
+/** A job on the Jobs page: where it runs and whether the viewer controls it (else its status only). */
+export interface HubJob extends JobView {
+  source: string;
+  sourceLabel: string;
+  kind: JobSourceKind;
+  agent: string;
+  owned: boolean;
+}
+
+export interface JobSource {
+  key: string;
+  label: string;
+  kind: JobSourceKind;
+  agent: string;
+  owned: boolean;
+  reachable: boolean;
+}
+
+export interface JobQueue {
+  name: string;
+  paused: boolean;
+  counts: Record<string, number>;
+  audit: JobAudit[];
+  source: string;
+  sourceLabel: string;
+}
+
+export interface JobSchedule {
+  queue: string;
+  name: string;
+  title?: string; // what it does, in words
+  job: string;
+  last?: { at: number; ok: boolean; reason: string | null } | null; // its last run that ended (ms)
+  pattern: string | null;
+  every: number | null;
+  tz: string | null;
+  next: number | null; // ms
+  paused: boolean;
+  source: string;
+  sourceLabel: string;
+}
+
+export interface JobsPage {
+  sources: JobSource[];
+  jobs: HubJob[];
+  queues: JobQueue[];
+  schedules: JobSchedule[];
+  held?: HeldUpdate[]; // an admin's: updates the dependency job held back
+}
+
+/** An update held back: the dependency job's checks failed it, or it was rolled back after breaking a service. */
+export interface HeldUpdate {
+  name: string; // kind:name, npm:zod
+  version: string;
+  check: string;
+  at: number; // ms
+  rolledBack: boolean;
+  error?: string; // its first error, in a sentence
+  log?: string;
+  retryAt?: number | null; // ms: the dependency job's next run
 }
 
 export interface DocketBoard {
@@ -1237,6 +1385,8 @@ export interface DocketBoard {
   issues: DocketCard[];
   jobs: { issue: string; job: JobView }[]; // calls about its issues that wait on another try or ran out of them
   me: DocketPerson & { agents: string[] };
+  repos: { agent: string; folder: string; github: string }[]; // in the viewer's agents' workspaces (owners only)
+  repoFolder: string; // the one of them the board's repository names ('' : none set, or none of them)
   scale: number[]; // the estimate scale ([] : estimates are off)
   reactions: string[];
 }
@@ -1255,6 +1405,8 @@ export interface DocketComment {
   reactions: { emoji: string; people: string[]; mine: boolean }[];
   mentions: string[];
   linear: boolean; // Linear has it
+  resolved: number; // when its thread was resolved (0 : open); set on a thread's first comment
+  resolvedBy: string; // their name
 }
 
 export interface DocketLogEntry {
@@ -1279,10 +1431,10 @@ export interface DocketMentionRun {
   ended: number;
 }
 
-export interface DocketRelation {
+/** A relation, each both ways as Linear shows them; `issue` '' when the other end is only in Linear (read-only). */
+export interface DocketRelation extends DocketIssueRef {
   id: string;
   type: 'blocks' | 'blocked_by' | 'related' | 'duplicate' | 'duplicated_by';
-  issue: string;
 }
 
 /** One issue whole. */
@@ -1291,6 +1443,8 @@ export interface DocketIssue {
   comments: DocketComment[];
   history: DocketLogEntry[];
   relations: DocketRelation[];
+  parentRef: DocketIssueRef | null; // its parent, also when only in Linear
+  links: DocketLink[]; // newest first
   children: string[];
   mentions: DocketMentionRun[];
   jobs: JobView[];
@@ -1312,6 +1466,11 @@ export interface DocketInbox {
   items: DocketNotice[];
 }
 
+/** A board's archived issues, last archived first; `linear`: Linear archived it, so it is unarchived there. */
+export interface DocketArchived {
+  issues: { id: string; identifier: string; title: string; at: number; by: string; linear: boolean }[];
+}
+
 /** Docket's MCP tools, and the sets the viewer's agents and companions have. */
 export interface DocketTools {
   tools: { name: string; title: string; description: string; writes: boolean }[];
@@ -1319,10 +1478,34 @@ export interface DocketTools {
   companions: DocketCompanion[];
 }
 
+/** A Linear team a key sees, with its issues (archived ones aside). */
+export interface DocketLinearTeam {
+  id: string;
+  key: string;
+  name: string;
+  issues: number;
+}
+
+/** A board made from a Linear team: its key, and the job of its first pull. */
+export interface DocketImported {
+  message: string;
+  board: string;
+  job: string;
+}
+
 /** What every Docket change answers: a word to toast, and the issue it changed. */
 export interface DocketReply {
   message: string;
   issue: DocketCard | null;
+  results?: DocketMoveResult[]; // move-issues' outcome per issue
+}
+
+/** One issue's outcome of a move to another board: moved, with its new key, or why it stayed. */
+export interface DocketMoveResult {
+  issue: string;
+  moved: boolean;
+  to: string;
+  why: string;
 }
 
 /** A companion as its owner keeps it on the agent (GET /api/agents/<id>/companions): role, prompt, model, tools. */

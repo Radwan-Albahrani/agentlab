@@ -33,7 +33,7 @@ export function readable(path: string): boolean {
 
 function loadOrDenied(path: string): config.Cluster | 'denied' {
   try {
-    return config.load(path);
+    return config.load(path, false);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EACCES') return 'denied';
     throw error;

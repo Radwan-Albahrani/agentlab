@@ -29,7 +29,7 @@ const ONLY_IN: OnlyIn[] = [
     why: 'files are replaced through @agentlab/files (atomic, secrets 0600 from creation)',
   },
   {
-    pattern: /\bnew (Queue|Worker|FlowProducer|QueueEvents)\(/,
+    pattern: /\bnew (Queue|Worker|FlowProducer|QueueEvents)\((?!new URL\()/, // a thread Worker takes its module's URL
     allowed: ['packages/queue/**'],
     why: 'queues and workers come from @agentlab/queue, so every job gets the same retries and stalled-job recovery',
   },

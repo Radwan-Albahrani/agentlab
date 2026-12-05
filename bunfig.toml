@@ -9,3 +9,7 @@ linker = "hoisted"
 printWidth = 120
 singleQuote = true
 trailingComma = "all"
+
+[test]
+# a run that passes its memory limit or leaves a queue open fails loudly, never the machine (scripts/test-guard.ts)
+preload = ["./scripts/test-guard.ts"]

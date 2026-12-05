@@ -7,6 +7,7 @@ import {
   BoardKind,
   BoardRole,
   EstimateScale,
+  HaltShown,
   Relation,
   Stage,
   StatusRole,
@@ -47,6 +48,7 @@ export const BoardSummary = z.object({
   role: BoardRole,
   counts: Counts,
   linear: z.boolean(),
+  members: z.number().int(), // people on it (a private board: its owner)
 });
 
 // A board an admin is not on: how much is on it, never what (a private board is named by its person only).
@@ -85,7 +87,11 @@ export const Pipeline = z.object({
   merge: z.enum(['ask', 'low_risk', 'never']),
   rounds: z.number().int().min(0).max(10),
   wip: z.number().int().min(1).max(10), // runs at once per agent on this board
-  repo: z.string().max(200), // the default repository ('' : each issue's project says)
+  repo: z.string().max(200), // the default repository ('' : each issue's project says, else the agent picks)
+  agent: z.string().max(40), // the board's default agent, one of its setter's own ('' : none)
+  // Ready issues that are unassigned or its agent's owner's go to the default agent by themselves, most urgent and
+  // oldest first, within `wip`; never another person's, a blocked or a closed one
+  autoPickup: z.boolean(),
 });
 export type Pipeline = z.infer<typeof Pipeline>;
 
@@ -97,7 +103,52 @@ export const LinearState = z.object({
   note: z.string(),
   at: z.number(), // the last sync
   teams: z.array(z.object({ id: z.string(), key: z.string(), name: z.string() })),
+  me: z.string(), // the key's Linear user, by name: their issues are the key owner's here ('' : not known yet)
+  // the re-sync of every linked issue: "Re-syncing 340 of 1,214" while running
+  repair: z.object({
+    state: z.enum(['', 'running', 'done', 'error']),
+    done: z.number().int(),
+    total: z.number().int(),
+    changed: z.number().int(), // issues it corrected
+    at: z.number(),
+    note: z.string(),
+  }),
 });
+
+// Someone in Linear who is not on the board, as Linear shows them; read-only.
+export const LinearPerson = z.object({ id: z.string(), name: z.string(), email: z.string(), avatar: z.string() });
+export const Cycle = z.object({
+  id: z.string(),
+  number: z.number().int(),
+  name: z.string(),
+  starts: z.string(),
+  ends: z.string(),
+});
+export const Milestone = z.object({ id: z.string(), name: z.string() });
+
+// An issue at the other end of a relation, or a parent: on the board (issue is its id), or only in Linear (issue '',
+// read-only, with Linear's identifier, title and state).
+export const IssueRefView = z.object({
+  issue: z.string(),
+  identifier: z.string(),
+  title: z.string(),
+  state: z.string(), // its status's name, or Linear's state's
+  closed: z.boolean(), // done, canceled or a duplicate
+  url: z.string(), // Linear's ('' : on the board only)
+});
+
+export const LinkView = z.object({
+  id: Id,
+  url: z.string(),
+  title: z.string(),
+  pr: z.object({ repo: z.string(), number: z.number().int(), state: z.string() }).nullable(), // a GitHub PR
+  by: z.string(), // who linked it, by name
+  at: z.number(),
+  linear: z.boolean(), // Linear has it
+});
+
+const LinearKey = z.string().trim().min(1, 'Paste a Linear API key.').max(200);
+export const LinearTeam = z.object({ id: z.string(), key: z.string(), name: z.string(), issues: z.number().int() });
 
 export const Person = z.object({ email: z.string(), handle: z.string(), name: z.string() });
 export const Member = Person.extend({ role: BoardRole });
@@ -140,17 +191,29 @@ export const IssueCard = z.object({
   project: z.string(), // a project id ('' : none)
   assignee: Assignee.nullable(),
   assigneeName: z.string(),
+  // Linear's assignee when they are not on the board (assignee is then null): shown, never editable here
+  linearAssignee: LinearPerson.nullable(),
+  mine: z.boolean(), // assigned to the viewer or one of their agents
   estimate: z.number().nullable(),
   due: z.string(),
   parent: z.string(),
   children: z.tuple([z.number().int(), z.number().int()]), // [done, all]
   comments: z.number().int(),
   blocked: z.boolean(), // an open issue blocks it
+  waitingOn: z.array(z.string()), // the open issues that block it, by identifier: "Waiting on ENG-12"
+  closed: z.boolean(), // in a done or canceled status: agents never start it
+  duplicateOf: z.string(), // the issue it duplicates, by identifier ('' : none)
+  cycle: Cycle.nullable(), // Linear's, read-only
+  milestone: Milestone.nullable(), // its project's milestone in Linear, read-only
+  links: z.number().int(), // its links and PRs
   creator: Actor,
   stage: Stage.nullable(),
+  // a stopping or failed run's chats (null: none, or a run that is not over); stuck: its owner stops them in T3
+  halt: z.object({ state: HaltShown, why: z.string() }).nullable(),
   ask: AskView.nullable(),
   pr: z.object({ repo: z.string(), number: z.number().int(), url: z.string() }).nullable(),
   note: z.string(), // where its run stands, in a line
+  picked: z.string(), // why its run's agent picked the repository it works in ('' : the board or project named it)
   waitsOn: z.enum(['', 'you', 'someone', 'stuck']),
   linear: z.object({ key: z.string(), url: z.string(), synced: z.enum(['', 'ok', 'pending', 'error']) }),
   archived: z.boolean(),
@@ -186,6 +249,9 @@ export const Board = z.object({
   // the issues' calls to agents that wait on another try or ran out of them, newest first
   jobs: z.array(z.object({ issue: Id, job: JobView })),
   me: Person.extend({ agents: z.array(z.string()) }), // the viewer and their own agents
+  // the repositories in the viewer's own agents' workspaces, as each agent last sent them
+  repos: z.array(z.object({ agent: z.string(), folder: z.string(), github: z.string() })),
+  repoFolder: z.string(), // the one of them the board's repository names ('' : none set, or none of them)
   scale: z.array(z.number()),
   reactions: z.array(z.string()),
 });
@@ -207,6 +273,8 @@ export const CommentView = z.object({
   reactions: z.array(z.object({ emoji: z.string(), people: z.array(z.string()), mine: z.boolean() })),
   mentions: z.array(z.string()),
   linear: z.boolean(), // Linear has it
+  resolved: z.number(), // when its thread was resolved (0 : open); set on a thread's first comment
+  resolvedBy: z.string(), // their name
 });
 
 export const HistoryEntry = z.object({
@@ -234,13 +302,15 @@ export const Issue = z.object({
   issue: IssueCard.extend({ body: z.string(), subscribed: z.boolean() }),
   comments: z.array(CommentView),
   history: z.array(HistoryEntry),
+  // each both ways, as Linear shows them; `issue` is the other end's id ('' : only in Linear, read-only)
   relations: z.array(
-    z.object({
+    IssueRefView.extend({
       id: Id,
       type: z.enum(['blocks', 'blocked_by', 'related', 'duplicate', 'duplicated_by']),
-      issue: z.string(),
     }),
   ),
+  parentRef: IssueRefView.nullable(), // its parent, also when that is only in Linear
+  links: z.array(LinkView), // pull requests and other links, newest first
   children: z.array(Id),
   mentions: z.array(MentionRun),
   jobs: z.array(JobView), // the calls to agents about it, live: waiting, retrying ("not reachable"), failed
@@ -287,6 +357,13 @@ export const docket = {
   }),
   board: call({ method: 'GET', path: '/api/docket/board', input: z.object({ board: BoardRef }), output: Board }),
   issue: call({ method: 'GET', path: '/api/docket/issue', input: z.object({ ref: Ref }), output: Issue }),
+  // the board's issues whose description or comments hold the words (titles the page matches itself)
+  search: call({
+    method: 'GET',
+    path: '/api/docket/search',
+    input: z.object({ board: BoardRef, q: z.string().trim().min(2).max(200) }),
+    output: z.object({ ids: z.array(z.string()) }),
+  }),
   inbox: call({
     method: 'GET',
     path: '/api/docket/inbox',
@@ -303,6 +380,7 @@ export const docket = {
       unread: z.number().int(),
       unreadAt: z.number().nullable(),
       failed: z.number().int(),
+      version: z.string().default(''), // changes whenever anything in Docket does: the hub's live pages refetch on it
     }),
   }),
   // the MCP tools, and the sets the viewer's agents and companions have (each agent sends its own)
@@ -362,6 +440,33 @@ export const docket = {
     }),
   ),
   linearStates: act('linear-states', z.object({ board: BoardRef })), // statuses follow the team's workflow
+  linearResync: act('linear-resync', z.object({ board: BoardRef })), // re-reads every linked issue (a job)
+  // a key not kept yet, checked: the teams it sees (POST, so the key is never in an address or a log)
+  linearTeams: call({
+    method: 'POST',
+    path: '/api/docket/linear-teams',
+    input: z.object({ key: LinearKey }),
+    output: z.object({ teams: z.array(LinearTeam) }),
+  }),
+  // a new board from a Linear team: the key kept, sync on, the team's workflow; its first pull is the job `job`
+  linearImport: call({
+    method: 'POST',
+    path: '/api/docket/linear-import',
+    input: z.object({
+      key: LinearKey,
+      team: z.string().min(1).max(60),
+      kind: BoardKind.default('team'),
+      name: z.string().trim().min(1).max(60),
+    }),
+    output: z.object({ message: z.string(), board: z.string(), job: z.string() }),
+  }),
+  // that job, for its importer: progress { done, total } while it runs
+  linearImportJob: call({
+    method: 'GET',
+    path: '/api/docket/linear-import',
+    input: z.object({ job: Id }),
+    output: z.object({ job: JobView }),
+  }),
 
   createIssue: act(
     'create-issue',
@@ -390,7 +495,39 @@ export const docket = {
   ),
   relate: act('relate', z.object({ issue: Ref, type: z.union([Relation, z.literal('blocked_by')]), to: Ref })),
   unrelate: act('unrelate', z.object({ issue: Ref, relation: Id })),
+  // issues to another board the caller can edit too: one transaction, an outcome per issue (an issue whose agent is
+  // working on it stays, saying so); each gets a new key there, its old one still finds it
+  moveIssues: call({
+    method: 'POST',
+    path: '/api/docket/move-issues',
+    input: z.object({ issues: z.array(Ref).min(1).max(500), board: BoardRef }),
+    output: z.object({
+      message: z.string(),
+      results: z.array(z.object({ issue: z.string(), moved: z.boolean(), to: z.string(), why: z.string() })),
+    }),
+  }),
+  addLink: act('add-link', z.object({ issue: Ref, url: z.url().max(2000), title: z.string().max(200).default('') })),
+  removeLink: act('remove-link', z.object({ issue: Ref, link: Id })),
   archiveIssue: act('archive-issue', z.object({ issue: Ref })),
+  unarchiveIssue: act('unarchive-issue', z.object({ issue: Ref })),
+  // the board's archived issues, last archived first (linear: Linear archived it, so it is unarchived there)
+  archived: call({
+    method: 'GET',
+    path: '/api/docket/archived',
+    input: z.object({ board: BoardRef }),
+    output: z.object({
+      issues: z.array(
+        z.object({
+          id: Id,
+          identifier: z.string(),
+          title: z.string(),
+          at: z.number(),
+          by: z.string(),
+          linear: z.boolean(),
+        }),
+      ),
+    }),
+  }),
   subscribe: act('subscribe', z.object({ issue: Ref, on: z.boolean() })),
 
   comment: act(
@@ -400,6 +537,8 @@ export const docket = {
   editComment: act('edit-comment', z.object({ comment: Id, body: z.string().max(20_000) })),
   deleteComment: act('delete-comment', z.object({ comment: Id })),
   react: act('react', z.object({ comment: Id, emoji: z.string().min(1).max(16) })),
+  // resolves (or opens again) the thread a comment is in
+  resolveThread: act('resolve-thread', z.object({ comment: Id, resolved: z.boolean() })),
   // an agent's (or its companion's) comment its owner sends to Linear
   shareComment: act('share-comment', z.object({ comment: Id })),
 

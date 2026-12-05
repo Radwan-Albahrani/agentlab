@@ -1,7 +1,7 @@
 // The Accounts app (supervisord `accounts`): `main.ts` serves :8790 and the Docket MCP relay on loopback and runs the
 // agent's queue workers; `main.ts code-mode` is code mode's service (supervisord `code-mode`, only while it is on).
-import { connection } from '@agentlab/queue';
-import { agentOf, scanLoop, workers } from './agent.ts';
+import { connection, recoverStalled, stopWorkers } from '@agentlab/queue';
+import { agentOf, reposLoop, scanLoop, workers } from './agent.ts';
 import * as codemode from './codemode.ts';
 import * as connectors from './connectors.ts';
 import { realCtx, type Ctx } from './ctx.ts';
@@ -9,6 +9,7 @@ import { openRuns } from './db/index.ts';
 import { ensureKey, listenRelay, register, relayServer } from './docket/relay.ts';
 import { migrate } from './migrate.ts';
 import * as pool from './pool.ts';
+import * as resumer from './resumer.ts';
 import { PORT } from '@agentlab/contracts/accounts';
 import { server } from './server.ts';
 import { FLOWS } from './signin.ts';
@@ -25,9 +26,21 @@ async function accounts(ctx: Ctx): Promise<void> {
   const queue = connection();
   const agent = agentOf(ctx, db, queue);
   await migrate(ctx, agent.agentQueue, db);
+  await resumer.carryOverCancelled(agent.agentQueue); // nudges cancelled before every job had a cancel stay cancelled
   ensureKey(ctx);
-  workers(agent, queue);
+  const running = workers(agent, queue);
+  for (const q of [agent.agentQueue, agent.docketQueue]) {
+    const ids = await recoverStalled(q); // their steps follow their checkpoints: the same chats go on
+    if (ids.length) ctx.log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
+  }
+  const stop = async (): Promise<void> => {
+    await stopWorkers(running); // a step waiting on its chat goes back in line and follows it after the restart
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void stop());
+  process.on('SIGINT', () => void stop());
   scanLoop(agent); // chats a usage limit stopped go on after the reset
+  reposLoop(agent); // the workspace's repositories, for the board settings' Repository menu
   const background = (label: string, work: Promise<unknown>) => {
     work.catch((error: unknown) => {
       ctx.log.error(`${label} failed:`, error);

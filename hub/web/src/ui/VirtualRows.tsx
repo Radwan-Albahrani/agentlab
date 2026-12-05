@@ -53,6 +53,24 @@ export function revealRow(key: string): boolean {
   return !window.dispatchEvent(ask);
 }
 
+/** Answers revealRow for a list that draws only some of its rows: `draw(key)` draws the row if it is the list's and
+ * says whether it was. */
+export function useRevealRow(draw: (key: string) => boolean) {
+  const latest = useRef(draw);
+  useEffect(() => {
+    latest.current = draw;
+  });
+  useEffect(() => {
+    const onReveal = (e: Event) => {
+      if (latest.current((e as CustomEvent<string>).detail)) e.preventDefault();
+    };
+    window.addEventListener('reveal-row', onReveal);
+    return () => {
+      window.removeEventListener('reveal-row', onReveal);
+    };
+  }, []);
+}
+
 /**
  * A long list that scrolls with the page, drawn only near the view: a <ul> named `label` whose rows are <li>s keyed by
  * `keys` (each also `data-card`), measured as drawn. Where it starts on the page is read once and again only when

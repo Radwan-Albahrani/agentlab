@@ -203,6 +203,7 @@ function manageJob(j: JobView): Json {
     title: j.title,
     state: finished ? (j.state === 'completed' ? 'done' : 'failed') : j.state === 'active' ? 'running' : 'queued',
     queued: j.createdAt / 1000,
+    ...(j.startedAt ? { started: j.startedAt / 1000 } : {}),
     ...(finished && j.finishedAt ? { finished: j.finishedAt / 1000 } : {}),
     ...(finished ? { ok: j.state === 'completed' } : {}),
     ...(j.failedReason ? { message: j.failedReason } : {}),
@@ -346,6 +347,7 @@ export async function notifications(v: View): Promise<Json> {
       encrypt: s.encrypt,
       encKey: s.enc_key,
     },
+    alerts: v.ctx.viewer.admin ? s.alerts : null, // homelab alerts: admins only
     recent,
   };
 }
@@ -380,13 +382,20 @@ function cleanupRun(v: View, r: CleanupRun): Json {
   };
 }
 
+// The step a cleanup's job last reported ({step: "Checking netzero's processes…"}).
+function stepOf(progress: JobView['progress']): string | null {
+  const step = progress && typeof progress === 'object' ? progress['step'] : undefined;
+  return typeof step === 'string' && step ? step : null;
+}
+
 // The Cleanup page: the janitor's schedule, the job under way (its state drives the page), its last failure, the
 // preview and every run kept.
 export async function cleanup(v: View): Promise<Json> {
   const snapshot = await v.hub.host.snapshot();
   const [log, schedules] = await Promise.allSettled([v.hub.host.api.cleanup({}), v.hub.host.api.schedules({})]);
   const jobs = snapshot.jobs.filter((j) => JANITOR_JOBS.includes(j.name)).sort((a, b) => b.createdAt - a.createdAt);
-  const live = jobs.find((j) => ['waiting', 'delayed', 'active', 'retrying'].includes(j.state));
+  // a delayed one is the schedule's next run, shown as `next`, not one waiting its turn
+  const live = jobs.find((j) => ['waiting', 'active', 'retrying'].includes(j.state));
   const failed = jobs.find((j) => j.state === 'failed');
   const janitor =
     schedules.status === 'fulfilled' ? schedules.value.schedules.find((s) => s.name === 'janitor') : undefined;
@@ -401,6 +410,7 @@ export async function cleanup(v: View): Promise<Json> {
           preview: live.name === 'janitor-preview',
           state: live.state === 'active' ? 'running' : 'queued',
           since: live.createdAt,
+          step: live.state === 'active' ? stepOf(live.progress) : null, // what it is doing now, in words
         }
       : null,
     failed:

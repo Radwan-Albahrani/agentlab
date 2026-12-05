@@ -1,0 +1,1 @@
+ALTER TABLE `handovers` ADD `taken` real;

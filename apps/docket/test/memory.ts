@@ -68,9 +68,18 @@ export function clusterOf(
     limits: { total_memory: '', host_reserve: '', throttle: { agent_gb: 0, pool_gb: 0, io_psi_max: 0 } },
     android: { enabled: false, system_image: '' },
     backups: { enabled: false, keep_days: 7, time: '03:00' },
+    alerts: { watchdog_log: '' },
     companions: [],
     companion_policy: { self_service: true, max_per_agent: 3 },
-    updates: { agentlab: 'off', time: '04:00', branch: 'main', agent_tools_hours: 6, wait_hours: 2, on_busy: 'defer' },
+    updates: {
+      agentlab: 'off',
+      time: '04:00',
+      branch: 'main',
+      agent_tools_hours: 6,
+      wait_hours: 2,
+      on_busy: 'defer',
+      deps_git_home: '',
+    },
   };
 }
 
@@ -81,6 +90,8 @@ export class RecordedJobs implements Jobs {
   readonly merges = new Map<string, { by: string; delayMs: number }>();
   readonly pushed: { board: string; issue: string }[] = [];
   readonly scheduled = new Map<string, boolean>();
+  readonly imports: { board: string; person: string }[] = [];
+  readonly repairs: string[] = [];
   readonly failed: JobInfo[] = [];
   readonly retried: string[] = [];
 
@@ -106,6 +117,14 @@ export class RecordedJobs implements Jobs {
   linearSchedule(board: string, on: boolean): Promise<void> {
     this.scheduled.set(board, on);
     return Promise.resolve();
+  }
+  linearImport(board: string, person: string): Promise<string> {
+    this.imports.push({ board, person });
+    return Promise.resolve(`import-${board}`);
+  }
+  linearRepair(board: string): Promise<string> {
+    this.repairs.push(board);
+    return Promise.resolve(`repair-${board}`);
   }
   ofIssue(issue: string): Promise<JobView[]> {
     return Promise.resolve(this.failed.filter((j) => j.issue === issue).map((j) => j.view));

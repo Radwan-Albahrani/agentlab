@@ -36,6 +36,16 @@ export interface ClusterConfig extends ClusterJson {
   tinyauth: { domain: string; google_client_id_file: string; google_client_secret_file: string; image: string };
   person_sizes: Record<string, string>; // owner email -> size
   host_agent: HostAgentCfg;
+  wsl: WslCfg;
+}
+
+// On WSL: what agentlab's Windows boot task and freeze watchdog do (agentctl's wslhost.ts).
+export interface WslCfg {
+  watchdog: boolean; // the freeze watchdog, installed with [cluster] wsl_autostart
+  vhds: string[]; // Windows paths of disks attached (--bare) before the distro starts
+  mounts: string[]; // Linux mount points the boot task mounts and checks once the distro is up
+  retire_tasks: string[]; // hand-made Windows tasks agentlab's replace ('\Folder\Name'), removed once agentlab's run
+  retire_files: string[]; // hand-made scripts kept as <name>.retired (a retired task's -File script goes too)
 }
 
 // T3 Code with Claude Code and Codex as root on the host, for admins (agentctl's hostagent.ts).
@@ -50,6 +60,7 @@ export interface HostAgentCfg {
   thread_mode: 'local' | 'worktree'; // where T3 runs a new chat: in the project folder, or a worktree of it
   projects: HostAgentProject[]; // T3 projects it starts with
   context: string; // a file its Claude Code and Codex read at the start of every session ('' for none)
+  cpu_weight: number; // its systemd CPUWeight in agentlab.slice (the default, an agent's, is 100)
 }
 
 export const HOST_AGENT_RUNTIME_MODES = ['approval-required', 'auto-accept-edits', 'auto'] as const;
@@ -91,6 +102,7 @@ export const PRIVATE = [
   'seed',
   'bark',
   'host_agent',
+  'wsl',
 ] as const;
 export const HOST_AGENT_ID = 'host'; // how the hub knows the host agent
 export const HOST_AGENT_ADDRESS = '10.207.0.1'; // the host on agentlab-edge: its Accounts app listens there
@@ -167,9 +179,10 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     host_reserve: '15%',
     filesystem: 'btrfs',
   },
-  limits: { total_memory: '96g', host_reserve: '15%', throttle_io_psi_max: 25 },
+  limits: { total_memory: '96g', host_reserve: 'auto', throttle_io_psi_max: 25 },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
   backups: { enabled: true, keep_days: 14, time: '03:30' },
+  alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
   cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
   coolify: { url: 'http://127.0.0.1:8000', token_file: '', project: 'agentlab' },
   images: { registry: '', tag: 'latest' },
@@ -180,6 +193,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     agent_tools_hours: 6,
     wait_hours: 4,
     on_busy: 'defer',
+    deps_git_home: '',
   },
   companion_policy: { self_service: true, max_per_agent: 0 }, // 0 = no cap
   host_agent: {
@@ -191,7 +205,9 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     thread_mode: 'local',
     projects: [],
     context: '',
+    cpu_weight: 50,
   },
+  wsl: { watchdog: true, vhds: [], mounts: [], retire_tasks: [], retire_files: [] },
 };
 const SECTIONS = new Set([
   'cluster',
@@ -202,12 +218,14 @@ const SECTIONS = new Set([
   'limits',
   'android',
   'backups',
+  'alerts',
   'cloudflare',
   'coolify',
   'images',
   'updates',
   'companion_policy',
   'host_agent',
+  'wsl',
   'agents',
   'companions',
 ]);
@@ -317,15 +335,21 @@ function reserve(value: unknown, where: string, problems: string[]): string {
   return size(r, where, problems);
 }
 
+// The RAM [limits] host_reserve "auto" keeps for the host at least: room for what else it runs (media, Coolify)
+export const MIN_HOST_RESERVE = 8 * 2 ** 30;
+
 export function reserved(reserveText: string, total: number): number {
+  if (reserveText === 'auto') return Math.max(reserved('15%', total), MIN_HOST_RESERVE);
   return reserveText.endsWith('%')
     ? Math.floor((total * Number(reserveText.slice(0, -1))) / 100)
     : sizeBytes(reserveText);
 }
 
-// [limits] total_memory; "auto" is this host's RAM minus host_reserve
+// [limits] total_memory; "auto" is this host's RAM minus host_reserve ("auto": 15% of it, at least 8 GiB)
 function totalMemory(limits: Table, problems: string[], ramBytes: () => number): string {
-  limits['host_reserve'] = reserve(limits['host_reserve'], '[limits] host_reserve', problems);
+  const given = str(limits['host_reserve']).trim().toLowerCase();
+  limits['host_reserve'] =
+    given === 'auto' ? given : reserve(limits['host_reserve'], '[limits] host_reserve', problems);
   if (str(limits['total_memory']).trim().toLowerCase() !== 'auto') {
     return size(limits['total_memory'], '[limits] total_memory', problems);
   }
@@ -386,7 +410,12 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
     thread_mode: 'local',
     projects: [],
     context: str(s['context']),
+    cpu_weight: 50,
   };
+  const weight = s['cpu_weight'];
+  if (Number.isInteger(weight) && (weight as number) >= 1 && (weight as number) <= 10000)
+    out.cpu_weight = weight as number;
+  else problems.push('[host_agent] cpu_weight must be a whole number from 1 to 10000');
   if (typeof s['enabled'] !== 'boolean') problems.push('[host_agent] enabled must be true or false');
   const runtime = str(s['runtime_mode']);
   if (runtime === 'full-access') {
@@ -665,6 +694,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const limits = section(raw['limits'] ?? {}, 'limits', problems);
   const android = section(raw['android'] ?? {}, 'android', problems);
   const backups = section(raw['backups'] ?? {}, 'backups', problems);
+  const alerts = section(raw['alerts'] ?? {}, 'alerts', problems);
+  const watchdogLog = str(alerts['watchdog_log']);
+  if (watchdogLog && !watchdogLog.startsWith('/')) problems.push('[alerts] watchdog_log must be an absolute path');
   const cloudflare = section(raw['cloudflare'] ?? {}, 'cloudflare', problems);
   if (!['auto', 'http2', 'quic'].includes(str(cloudflare['protocol']))) {
     problems.push('[cloudflare] protocol must be "http2", "quic" or "auto"');
@@ -684,6 +716,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     if (!isNumber(v) || v < 0) problems.push(`[updates] ${key} must be a number of hours (0 or more)`);
   }
   if (!str(updates['branch']).trim()) problems.push('[updates] branch must name a branch');
+  if (str(updates['deps_git_home']) && !str(updates['deps_git_home']).startsWith('/')) {
+    problems.push('[updates] deps_git_home must be an absolute path');
+  }
   const policy = section(raw['companion_policy'] ?? {}, 'companion_policy', problems);
   if (typeof policy['self_service'] !== 'boolean') {
     problems.push('[companion_policy] self_service must be true or false');
@@ -892,6 +927,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (!isInt(backups['keep_days']) || backups['keep_days'] < 1) {
     problems.push('[backups] keep_days must be a whole number of days, at least 1');
   }
+  const wsl = wslSection(raw['wsl'] ?? {}, problems);
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
   const secrets = `${data}/secrets`;
@@ -971,6 +1007,11 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       keep_days: backups['keep_days'] as number,
       time: str(backups['time']),
     },
+    // unset on WSL: the events agentlab's own Windows watchdog writes (agentctl's wslhost.WATCHDOG_EVENTS)
+    alerts: {
+      watchdog_log:
+        watchdogLog || (c['wsl_autostart'] && wsl.watchdog ? '/mnt/c/ProgramData/agentlab/watchdog.jsonl' : ''),
+    },
     companions,
     seed: seeds.map((x) => x.name),
     companion_policy: { self_service: policy['self_service'] as boolean, max_per_agent: cap as number },
@@ -981,6 +1022,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       agent_tools_hours: updates['agent_tools_hours'] as number,
       wait_hours: updates['wait_hours'] as number,
       on_busy: updates['on_busy'] as 'defer' | 'resume',
+      // unset: the host agent's home, whose git signs and whose gh is signed in
+      deps_git_home: str(updates['deps_git_home']) || (hostAgentCfg.enabled ? hostAgentCfg.home : ''),
     },
     // Below: agentctl-only keys (file paths, never secrets), left out of cluster.json.
     cloudflare: {
@@ -1002,6 +1045,30 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     },
     person_sizes: personSizes,
     host_agent: hostAgentCfg,
+    wsl,
+  };
+}
+
+const WINDOWS_PATH = /^[A-Za-z]:\\[^'"`\n\r]+$/;
+const LINUX_MOUNT = /^\/[\w./-]*$/;
+const WINDOWS_TASK = /^\\([^'"`\n\r\\]+\\)*[^'"`\n\r\\]+$/;
+
+// [wsl]: every value lands in a PowerShell script, so each is checked against what it may hold
+function wslSection(given: unknown, problems: string[]): WslCfg {
+  const w = section(given, 'wsl', problems);
+  if (typeof w['watchdog'] !== 'boolean') problems.push('[wsl] watchdog must be true or false');
+  const list = (key: string, shape: RegExp, example: string): string[] => {
+    const v = w[key];
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string' && shape.test(x))) return v as string[];
+    problems.push(`[wsl] ${key} must be a list like [${example}]`);
+    return [];
+  };
+  return {
+    watchdog: w['watchdog'] === true,
+    vhds: list('vhds', WINDOWS_PATH, "'E:\\WSL\\media.vhd'"),
+    mounts: list('mounts', LINUX_MOUNT, '"/srv/media"'),
+    retire_tasks: list('retire_tasks', WINDOWS_TASK, "'\\Homelab\\Homelab Boot'"),
+    retire_files: list('retire_files', WINDOWS_PATH, "'D:\\homelab\\scripts\\boot-check.sh'"),
   };
 }
 

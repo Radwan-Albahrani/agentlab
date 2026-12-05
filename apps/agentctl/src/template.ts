@@ -132,28 +132,77 @@ export function statePath(cfg: Cluster): string {
   return join(cfg.data, 'state', 'companions-template.json');
 }
 
-// git in one companion checkout as its owner; refuses a symlinked checkout or .git.
+// The agent's running container, where git runs for its checkout: the agent's git wrote the checkout and may use a
+// repository extension the host's older git refuses (relativeWorktrees from git 2.48).
+export interface Inside {
+  container: string;
+  map: (hostPath: string) => string | null; // a host path as the container sees it, null when it doesn't mount it
+}
+
+// git in one companion checkout as its owner (in the agent's container when `inside`); refuses a symlinked checkout
+// or .git.
 export class Checkout {
   readonly path: string;
   readonly uid: number;
+  readonly inside: Inside | null;
 
-  constructor(path: string) {
+  constructor(path: string, inside: Inside | null = null) {
     for (const p of [path, join(path, '.git')]) {
       if (!lstatSync(p).isDirectory()) throw new NotPlain(`${p} is not a plain folder`);
     }
     this.path = path;
     this.uid = lstatSync(path).uid;
+    this.inside = inside;
+  }
+
+  // Root runs this for an owner who isn't root: what root makes for git to use is handed to the owner.
+  forOwner(): boolean {
+    return isRoot() && this.uid !== 0;
   }
 
   asOwner(): string[] {
-    return isRoot() && this.uid !== 0
+    return this.forOwner() && !this.inside
       ? ['setpriv', `--reuid=${this.uid}`, `--regid=${this.uid}`, '--clear-groups', '--']
       : [];
   }
 
   git(args: string[], check = true, env: Record<string, string> = {}): [number, string] {
-    const full = { ...process.env, HOME: this.path, GIT_CONFIG_NOSYSTEM: '1', ...env };
-    return run([...this.asOwner(), 'git', '-C', this.path, ...AUTHOR, ...args], { check, env: full });
+    const own = { HOME: this.path, GIT_CONFIG_NOSYSTEM: '1', ...env };
+    if (this.inside) {
+      const { container } = this.inside;
+      const vars = Object.entries(own).flatMap(([k, v]) => ['-e', `${k}=${v.startsWith('/') ? this.seen(v) : v}`]);
+      const cmd = ['docker', 'exec', '-u', `${this.uid}:${this.uid}`, ...vars, container];
+      return run([...cmd, 'git', '-C', this.seen(this.path), ...AUTHOR, ...args], { check });
+    }
+    return run([...this.asOwner(), 'git', '-C', this.path, ...AUTHOR, ...args], {
+      check,
+      env: { ...process.env, ...own },
+    });
+  }
+
+  // A host path as git sees it (the container's path for it when inside).
+  private seen(path: string): string {
+    if (!this.inside) return path;
+    const mapped = this.inside.map(path);
+    if (mapped === null) throw new Error(`${path} is not mounted in the agent's container`);
+    return mapped;
+  }
+
+  // A temp folder git can reach: under the checkout's .git when git runs in the container (it mounts only that).
+  scratch(prefix: string): string {
+    const tmp = mkdtempSync(join(this.inside ? join(this.path, '.git') : tmpdir(), prefix));
+    if (this.forOwner()) chownTree(tmp, this.uid);
+    return tmp;
+  }
+
+  // Why host git can't read the checkout at all (a repository extension newer than it), or ''.
+  unreadable(): string {
+    const [rc, out] = this.git(['rev-parse', '--git-dir'], false);
+    const m = /unknown repository extensions? found:[^\n]*(?:\n[ \t]+\S[^\n]*)*/i.exec(out); // names one per line
+    const what = m?.[0].replace(/\s+/g, ' ').trim();
+    return rc && what
+      ? `this host's git is too old for the checkout (${what}); it is updated while its agent runs`
+      : '';
   }
 
   rev(ref: string): string {
@@ -177,7 +226,7 @@ export class Checkout {
 
   // Tree id of the template as git would store it; with `objects`, new objects go only there (dry run).
   snapshotTree(objects?: string): string {
-    const tmp = mkdtempSync(join(tmpdir(), 'agentlab-template-'));
+    const tmp = this.scratch('agentlab-template-');
     try {
       const work = join(tmp, 'tree');
       host.writeTemplate(work);
@@ -186,7 +235,7 @@ export class Checkout {
         env['GIT_OBJECT_DIRECTORY'] = objects;
         env['GIT_ALTERNATE_OBJECT_DIRECTORIES'] = join(this.path, '.git', 'objects');
       }
-      if (this.asOwner().length) chownTree(tmp, this.uid); // the owner must be able to read the copy and write the index
+      if (this.forOwner()) chownTree(tmp, this.uid); // the owner must be able to read the copy and write the index
       this.git(['add', '-A'], true, env);
       return this.git(['write-tree'], true, env)[1].trim();
     } finally {
@@ -318,7 +367,43 @@ export async function updateOne(cfg: Cluster, comp: CompanionCfg, dry = false): 
     if (error instanceof NotPlain) return { ...out, detail: error.message };
     throw error;
   }
-  return reachable(path, uid, (where) => update(cfg, comp, new Checkout(where), path, out, dry));
+  const inside = host.inside(cfg, comp, path);
+  if (inside) return update(cfg, comp, new Checkout(path, inside), path, out, dry);
+  return reachable(path, uid, (where) => {
+    const co = new Checkout(where);
+    const why = co.unreadable();
+    return why ? Promise.resolve({ ...out, detail: why }) : update(cfg, comp, co, path, out, dry);
+  });
+}
+
+// Where the agent's running container mounts each host path: the deepest bind holding it wins; null when none does.
+export function mountMap(mounts: unknown): (hostPath: string) => string | null {
+  const binds = (Array.isArray(mounts) ? mounts : [])
+    .filter(isObject)
+    .map((m): [string, string] => [str(m['Source']).replace(/\/+$/, ''), str(m['Destination']).replace(/\/+$/, '')])
+    .filter(([s, d]) => s && d)
+    .sort((a, b) => b[0].length - a[0].length);
+  return (p) => {
+    for (const [s, d] of binds) if (p === s || p.startsWith(`${s}/`)) return d + p.slice(s.length);
+    return null;
+  };
+}
+
+// The checkout's agent running, with the checkout mounted: its git runs there; else null (the host's git).
+function inAgent(cfg: Cluster, comp: CompanionCfg, path: string): Inside | null {
+  const agent = render.agentOf(cfg, comp);
+  const container = deploy.containers(cfg, `agentlab-agent-${agent.id}`, 'agent')[0];
+  if (!container) return null;
+  const [rc, out] = run(['docker', 'inspect', '-f', '{{json .Mounts}}', container], { check: false });
+  if (rc) return null;
+  let mounts: unknown;
+  try {
+    mounts = JSON.parse(out);
+  } catch {
+    return null;
+  }
+  const map = mountMap(mounts);
+  return map(path) === null ? null : { container, map };
 }
 
 // updateOne in a checkout its owner can reach (co.path: `path` itself, or a view of it).
@@ -332,10 +417,9 @@ async function update(
 ): Promise<Result> {
   const name = comp.name;
   if (dry) {
-    const objects = mkdtempSync(join(tmpdir(), 'agentlab-objects-'));
+    const objects = co.scratch('agentlab-objects-');
     let tree: string;
     try {
-      if (co.asOwner().length) chownTree(objects, co.uid);
       tree = co.snapshotTree(objects);
     } finally {
       rmSync(objects, { recursive: true, force: true });
@@ -561,7 +645,7 @@ function defaultModel(container: string): [string, string] | null {
 }
 
 // What an update reaches outside the checkout; tests replace these.
-export const host = { views: VIEWS, writeTemplate, version, restart, askAgent };
+export const host = { views: VIEWS, writeTemplate, version, restart, askAgent, inside: inAgent };
 
 export async function updateAll(cfg: Cluster, plan: Plan): Promise<Record<string, Result>> {
   const results: Record<string, Result> = {};

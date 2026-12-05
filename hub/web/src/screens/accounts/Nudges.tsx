@@ -1,10 +1,10 @@
 import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
-import { useNudges } from '../../api/queries';
+import { useNudges, useRestoreNudge } from '../../api/queries';
 import type { Nudge, NudgeState } from '../../api/types';
 import { clock } from '../../lib/format';
 import { colors, font, text } from '../../theme/tokens.stylex';
-import { Button } from '../../ui/Button';
+import { Button, LinkButton } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { useAct } from '../../api/useAct';
 import { useFeedback } from '../../lib/feedback';
@@ -18,23 +18,42 @@ const styles = stylex.create({
   mono: { fontFamily: font.mono, fontSize: text.sm },
 });
 
-// state -> (icon, tone, pill label); the agent's resumer moves them (image/accounts/resumer.py)
+// state -> (icon, tone, pill label); the agent's resumer moves them (apps/accounts/src/resumer.ts)
 const LOOK: Record<NudgeState, [string, Tone, string]> = {
   scheduled: ['clock', 'info', 'Scheduled'],
   failed: ['alert', 'warn', 'Retrying'],
   sent: ['check', 'ok', 'Continued'],
   dropped: ['x', 'idle', 'Started again'],
   gave_up: ['alert', 'bad', 'Gave up'],
+  cancelled: ['x', 'idle', 'Cancelled'],
 };
 const OPEN: NudgeState[] = ['scheduled', 'failed'];
+const SETTLED = 'settled: '; // a dropped nudge's note when its chat was settled, before why
+
+function look(n: Nudge): [string, Tone, string] {
+  return n.state === 'dropped' && n.note.startsWith(SETTLED) ? ['check', 'idle', 'Settled'] : LOOK[n.state];
+}
 
 /** When it says "continue", or said it. */
 function when(n: Nudge): string {
   if (n.state === 'scheduled') return `continue at ${clock(n.due)}`;
   if (n.state === 'failed') return `T3 refused (${n.tries}×), trying again · ${n.note}`;
   if (n.state === 'sent') return `said continue ${clock(n.at)}${n.by === 'hub' ? ' · from the hub' : ''}`;
+  if (n.state === 'dropped' && n.note.startsWith(SETTLED)) return `left alone: ${n.note.slice(SETTLED.length)}`;
   if (n.state === 'dropped') return `started again before ${clock(n.due)}`;
+  if (n.state === 'cancelled') return `You cancelled it ${clock(n.at)}`;
   return `gave up after ${n.tries} tries · ${n.note}`;
+}
+
+/** "Don't continue": the nudge is cancelled at once, with a few seconds to take it back. */
+function useCancel(agent: string) {
+  const act = useAct();
+  const restore = useRestoreNudge(agent);
+  const { undoable } = useFeedback();
+  return async (n: Nudge, title: string) => {
+    if (!(await act(`/api/agents/${agent}/nudges/cancel`, { run: n.run }, { quiet: true }))) return;
+    undoable(`Won't continue "${title}".`, Date.now() + 8000, () => restore(n.run), 'Undo for');
+  };
 }
 
 /** "Continue" to every chat still paused, at once, after a confirm; shown while at least `min` are. */
@@ -47,7 +66,8 @@ export function NudgeAll({ agent, min = 2 }: { agent: string; min?: number }) {
   const label = open > 1 ? `Nudge all ${open}` : 'Nudge now';
   const go = async () => {
     const what = open > 1 ? `all ${open} paused chats` : 'the paused chat';
-    if (!(await confirm(`Say "continue" to ${what} now? Any whose limit hasn't reset stops again.`, { action: label }))) return;
+    const ask = `Say "continue" to ${what} now? Any whose limit hasn't reset stops again; settled chats are left alone.`;
+    if (!(await confirm(ask, { action: label }))) return;
     setBusy(true);
     await act(`/api/agents/${agent}/nudges/all`);
     setBusy(false);
@@ -59,6 +79,7 @@ export function NudgeAll({ agent, min = 2 }: { agent: string; min?: number }) {
 export function Nudges({ agent }: { agent: string }) {
   const { data } = useNudges(agent);
   const act = useAct();
+  const cancel = useCancel(agent);
   const all = data?.nudges ?? [];
   const open = all.filter((n) => OPEN.includes(n.state));
   const past = all.filter((n) => !OPEN.includes(n.state));
@@ -75,28 +96,28 @@ export function Nudges({ agent }: { agent: string }) {
           : 'Nothing paused now. A chat a usage limit stops gets "continue" a minute after it resets.'
       }
       right={
-        (open.length > 1 || past.length > 0) && (
-          <>
-            <NudgeAll agent={agent} />
-            {past.length > 0 && (
-              <Button
-                label={showPast ? 'Hide past' : `Show past ${past.length}`}
-                variant="quiet"
-                small
-                onClick={() => {
-                  setShowPast((s) => !s);
-                }}
-              />
-            )}
-          </>
-        )
+        <>
+          {(open.length > 1 || past.length > 0) && <NudgeAll agent={agent} />}
+          {past.length > 0 && (
+            <Button
+              label={showPast ? 'Hide past' : `Show past ${past.length}`}
+              variant="quiet"
+              small
+              onClick={() => {
+                setShowPast((s) => !s);
+              }}
+            />
+          )}
+          {/* each restart is a job: the Jobs page pauses, cancels or runs it now with every other one */}
+          <LinkButton label="Jobs" icon="list" variant="quiet" small to={`/jobs?where=${encodeURIComponent(`agent:${agent}`)}`} />
+        </>
       }
     >
       {nudges.length > 0 && (
         <Card>
           <List>
             {nudges.map((n) => {
-              const [icon, tone, label] = LOOK[n.state];
+              const [icon, tone, label] = look(n);
               const title = n.title || 'Untitled chat';
               return (
                 <Row
@@ -124,24 +145,27 @@ export function Nudges({ agent }: { agent: string }) {
                   }
                   actions={
                     OPEN.includes(n.state) ? (
-                      <Button
-                        label="Nudge now"
-                        icon="send"
-                        variant="quiet"
-                        small
-                        onClick={() =>
-                          act(
-                            `/api/agents/${agent}/nudges/now`,
-                            { run: n.run },
-                            {
-                              confirm: {
-                                text: `Say "continue" to "${title}" now? If the limit hasn't reset, it stops again.`,
-                                action: 'Nudge now',
+                      <>
+                        <Button label="Don't continue" icon="x" variant="quiet" small onClick={() => cancel(n, title)} />
+                        <Button
+                          label="Nudge now"
+                          icon="send"
+                          variant="quiet"
+                          small
+                          onClick={() =>
+                            act(
+                              `/api/agents/${agent}/nudges/now`,
+                              { run: n.run },
+                              {
+                                confirm: {
+                                  text: `Say "continue" to "${title}" now? If the limit hasn't reset, it stops again.`,
+                                  action: 'Nudge now',
+                                },
                               },
-                            },
-                          )
-                        }
-                      />
+                            )
+                          }
+                        />
+                      </>
                     ) : undefined
                   }
                 />

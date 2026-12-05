@@ -21,28 +21,35 @@ import {
   setProjects,
   setStatuses,
 } from './boards.ts';
-import { comment, deleteComment, editComment, react, shareComment } from './comments.ts';
+import { comment, deleteComment, editComment, react, resolveThread, shareComment } from './comments.ts';
 import { DocketError, type Ctx, type JobInfo } from './ctx.ts';
 import { inbox, needs, readInbox } from './inbox.ts';
 import { DispatchData } from './jobs/defs.ts';
 import {
+  addLink,
+  archivedOf,
   archiveIssue,
   bulk,
   createIssue,
+  dropAgentsOf,
   editIssue,
   findIssue,
   get,
   issueFor,
   moveIssue,
   relate,
+  removeLink,
+  searchText,
   setSubscribed,
+  unarchiveIssue,
   unrelate,
 } from './issues.ts';
 import type { LinearDeps } from './linear/sync.ts';
-import { importStates, setKey, setSettings } from './linear/sync.ts';
+import { importBoard, importStates, setKey, setSettings, teamsFor } from './linear/sync.ts';
 import { catalogue } from './mcp/tools.ts';
+import { moveIssues } from './move.ts';
 import { setHandle } from './people.ts';
-import { decide, start, stop, undo } from './runs.ts';
+import { decide, pickUp, start, stop, undo } from './runs.ts';
 import { boardsView, boardView, card, issueView, toolsView } from './shown.ts';
 import { retrying } from './unreached.ts';
 
@@ -83,6 +90,9 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   serve(app, docket.boards, async (_i, req) => guarded(() => boardsView(ctx, viewerOf(ctx, deps, req))));
   serve(app, docket.board, async (i, req) => guarded(() => boardView(ctx, viewerOf(ctx, deps, req), i.board)));
   serve(app, docket.issue, async (i, req) => guarded(() => issueView(ctx, viewerOf(ctx, deps, req), i.ref)));
+  serve(app, docket.search, async (i, req) =>
+    guarded(() => ({ ids: searchText(ctx, boardFor(ctx, viewerOf(ctx, deps, req), i.board, 'viewer'), i.q) })),
+  );
   serve(app, docket.inbox, async (_i, req) => guarded(() => inbox(ctx, viewerOf(ctx, deps, req).email)));
   serve(app, docket.needs, async (_i, req) => guarded(() => needs(ctx, viewerOf(ctx, deps, req).email)));
   serve(app, docket.tools, async (_i, req) => guarded(() => toolsView(ctx, viewerOf(ctx, deps, req), catalogue())));
@@ -114,8 +124,9 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     }),
   );
   serve(app, docket.removeMember, async (i, req) =>
-    guarded(() => {
-      removeMember(ctx, viewerOf(ctx, deps, req), i.board, i.email);
+    guarded(async () => {
+      const who = viewerOf(ctx, deps, req);
+      await dropAgentsOf(ctx, who, removeMember(ctx, who, i.board, i.email), i.email.trim().toLowerCase());
       return { message: 'Removed.', issue: null };
     }),
   );
@@ -159,8 +170,10 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     }),
   );
   serve(app, docket.setPipeline, async (i, req) =>
-    guarded(() => {
-      setPipeline(ctx, viewerOf(ctx, deps, req), i.board, i.pipeline);
+    guarded(async () => {
+      const who = viewerOf(ctx, deps, req);
+      setPipeline(ctx, who, i.board, i.pipeline);
+      await pickUp(ctx, boardFor(ctx, who, i.board, 'owner').id);
       return { message: 'Saved.', issue: null };
     }),
   );
@@ -185,10 +198,40 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     })),
   );
   serve(app, docket.linearStates, async (i, req) =>
-    guarded(async () => ({
-      message: await importStates(ctx, deps.linear, viewerOf(ctx, deps, req), i.board),
-      issue: null,
-    })),
+    guarded(async () => {
+      const message = await importStates(ctx, deps.linear, viewerOf(ctx, deps, req), i.board);
+      await ctx.jobs.linearRepair(boardFor(ctx, viewerOf(ctx, deps, req), i.board, 'owner').id); // each in its state
+      return { message, issue: null };
+    }),
+  );
+  serve(app, docket.linearResync, async (i, req) =>
+    guarded(async () => {
+      const board = boardFor(ctx, viewerOf(ctx, deps, req), i.board, 'owner');
+      if (!board.linear.on) throw new DocketError('Turn the Linear sync on first.');
+      await ctx.jobs.linearRepair(board.id);
+      return { message: 'Re-syncing every issue with Linear.', issue: null };
+    }),
+  );
+  serve(app, docket.linearTeams, async (i, req) =>
+    guarded(async () => {
+      viewerOf(ctx, deps, req);
+      const teams = await teamsFor(deps.linear, i.key);
+      return { teams: teams.map((t) => ({ id: t.id, key: t.key, name: t.name, issues: t.issues ?? 0 })) };
+    }),
+  );
+  serve(app, docket.linearImport, async (i, req) =>
+    guarded(async () => {
+      const { board, job } = await importBoard(ctx, deps.linear, viewerOf(ctx, deps, req), i);
+      return { message: `Made ${board.key}; its issues are on their way from Linear.`, board: board.key, job };
+    }),
+  );
+  serve(app, docket.linearImportJob, async (i, req) =>
+    guarded(async () => {
+      const who = viewerOf(ctx, deps, req);
+      const job = await ctx.jobs.find(i.job);
+      if (job?.view.name !== 'linear-import' || job.person !== who.email) throw new DocketError('No such import.', 404);
+      return { job: job.view };
+    }),
   );
 
   // issues
@@ -219,15 +262,38 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     }),
   );
   serve(app, docket.relate, async (i, req) =>
-    guarded(() => {
+    guarded(async () => {
       const who = viewerOf(ctx, deps, req);
-      return acted(who, 'Related.', relate(ctx, who, i.issue, i.type, i.to));
+      return acted(who, 'Related.', await relate(ctx, who, i.issue, i.type, i.to));
     }),
   );
   serve(app, docket.unrelate, async (i, req) =>
-    guarded(() => {
+    guarded(async () => {
       const who = viewerOf(ctx, deps, req);
-      return acted(who, 'Removed.', unrelate(ctx, who, i.issue, i.relation));
+      return acted(who, 'Removed.', await unrelate(ctx, who, i.issue, i.relation));
+    }),
+  );
+  serve(app, docket.moveIssues, async (i, req) =>
+    guarded(async () => {
+      const results = await moveIssues(ctx, viewerOf(ctx, deps, req), i.issues, i.board);
+      const n = results.filter((r) => r.moved).length;
+      const left = results.length - n;
+      return {
+        message: `Moved ${n} issue${n === 1 ? '' : 's'}${left ? `; ${left} stayed` : ''}.`,
+        results,
+      };
+    }),
+  );
+  serve(app, docket.addLink, async (i, req) =>
+    guarded(async () => {
+      const who = viewerOf(ctx, deps, req);
+      return acted(who, 'Linked.', await addLink(ctx, who, i.issue, i.url, i.title));
+    }),
+  );
+  serve(app, docket.removeLink, async (i, req) =>
+    guarded(async () => {
+      const who = viewerOf(ctx, deps, req);
+      return acted(who, 'Removed.', await removeLink(ctx, who, i.issue, i.link));
     }),
   );
   serve(app, docket.archiveIssue, async (i, req) =>
@@ -235,6 +301,15 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       await archiveIssue(ctx, viewerOf(ctx, deps, req), i.issue);
       return { message: 'Archived.', issue: null };
     }),
+  );
+  serve(app, docket.unarchiveIssue, async (i, req) =>
+    guarded(async () => {
+      const who = viewerOf(ctx, deps, req);
+      return acted(who, 'Back on the board.', await unarchiveIssue(ctx, who, i.issue));
+    }),
+  );
+  serve(app, docket.archived, async (i, req) =>
+    guarded(() => ({ issues: archivedOf(ctx, boardFor(ctx, viewerOf(ctx, deps, req), i.board, 'viewer')) })),
   );
   serve(app, docket.subscribe, async (i, req) =>
     guarded(() => {
@@ -274,6 +349,13 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       return acted(who, '', get(ctx, row.issue));
     }),
   );
+  serve(app, docket.resolveThread, async (i, req) =>
+    guarded(async () => {
+      const who = viewerOf(ctx, deps, req);
+      const { issue } = await resolveThread(ctx, who, i.comment, i.resolved);
+      return acted(who, i.resolved ? 'Resolved.' : 'Opened again.', issue);
+    }),
+  );
   serve(app, docket.shareComment, async (i, req) =>
     guarded(async () => {
       const who = viewerOf(ctx, deps, req);
@@ -295,7 +377,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   serve(
     app,
     docket.start,
-    run((who, issue) => start(ctx, who, issue, need(ctx, who, issue, 'read'))),
+    run((who, issue) => start(ctx, who, issue, need(ctx, who, issue, 'work'))),
   );
   serve(
     app,

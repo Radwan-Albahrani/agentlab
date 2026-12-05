@@ -1,18 +1,18 @@
 // What the host, the updater, the companion's bridge and the limit resumer ask about this agent's T3 chats, read from
 // its database through @agentlab/t3db. `agent-t3 <question>` prints the answer as JSON (the host asks through docker
 // exec): busy -> boolean; inflight -> [[run id, thread id]]; worktrees, worktrees-of -> {path: finished at | null};
-// limited -> [Limited].
+// limited -> [Limited]; settled <run id>... -> {run id: why its chat is settled}.
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { inArray, notInArray, sql } from 'drizzle-orm';
 import { epoch, inProgress, isOpen, parentOf, readT3, Run, SETTLED, Thread, type T3 } from '@agentlab/t3db';
-import { limited, type Limited } from '@agentlab/t3db/stopped';
+import { limited, settled, SETTLED_BY, type Limited } from '@agentlab/t3db/stopped';
 
-export { limited, type Limited };
+export { limited, settled, type Limited };
 
 export const DB = join(homedir(), '.t3', 'userdata', 'statev2.sqlite');
-export const QUESTIONS = ['busy', 'inflight', 'worktrees', 'worktrees-of', 'limited'] as const;
+export const QUESTIONS = ['busy', 'inflight', 'worktrees', 'worktrees-of', 'limited', 'settled'] as const;
 export type Question = (typeof QUESTIONS)[number];
 
 // Any run in progress: no end time and no finished status.
@@ -106,12 +106,19 @@ export function chatWorktrees(db: T3, thread: string, now: number = Date.now() /
   return Object.fromEntries(Object.entries(all).filter(([wt]) => paths.has(wt)));
 }
 
-export type Answer = boolean | [string, string][] | Worktrees | Limited[] | null;
+export type Answer = boolean | [string, string][] | Worktrees | Limited[] | Record<string, string> | null;
 
-// The answer to one question; no database yet means no chats (worktrees: null, nothing known).
-export function answer(question: Question, path: string = DB, thread = '', now: number = Date.now() / 1000): Answer {
+// The answer to one question (args: worktrees-of's thread id, settled's run ids); no database yet means no chats
+// (worktrees: null, nothing known; settled: every run is gone).
+export function answer(
+  question: Question,
+  path: string = DB,
+  args: readonly string[] = [],
+  now: number = Date.now() / 1000,
+): Answer {
   if (!existsSync(path)) {
     if (question === 'busy') return false;
+    if (question === 'settled') return Object.fromEntries(args.map((run) => [run, SETTLED_BY.deleted]));
     return question === 'inflight' || question === 'limited' ? [] : null;
   }
   return readT3(path, (db): Answer => {
@@ -122,15 +129,28 @@ export function answer(question: Question, path: string = DB, thread = '', now: 
         return inflight(db);
       case 'limited':
         return limited(db, now);
+      case 'settled':
+        return settled(db, args);
       case 'worktrees-of':
-        return chatWorktrees(db, thread, now);
+        return chatWorktrees(db, args[0] ?? '', now);
       case 'worktrees':
         return worktrees(db, pausedChats(db, now));
     }
   });
 }
 
-export const USAGE = 'usage: agent-t3 busy | inflight | worktrees | worktrees-of <thread id> | limited';
+export const USAGE =
+  'usage: agent-t3 busy | inflight | worktrees | worktrees-of <thread id> | limited | settled <run id>...';
+
+// How many arguments each question takes: [fewest, most].
+const ARGS: Record<Question, [number, number]> = {
+  busy: [0, 0],
+  inflight: [0, 0],
+  worktrees: [0, 0],
+  'worktrees-of': [1, 1],
+  limited: [0, 0],
+  settled: [1, Infinity],
+};
 
 export interface Out {
   stdout: (text: string) => void;
@@ -141,13 +161,14 @@ export interface Out {
 export function main(argv: readonly string[], out: Out, path: string = DB): number {
   const [question = '', ...rest] = argv;
   const known = (QUESTIONS as readonly string[]).includes(question);
-  if (!known || rest.length !== (question === 'worktrees-of' ? 1 : 0)) {
+  const [fewest, most] = known ? ARGS[question as Question] : [0, -1];
+  if (rest.length < fewest || rest.length > most) {
     out.stderr(`${USAGE}\n`);
     return 2;
   }
   let got: Answer;
   try {
-    got = answer(question as Question, path, rest[0] ?? '');
+    got = answer(question as Question, path, rest);
   } catch (error) {
     out.stderr(`agent-t3: ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;

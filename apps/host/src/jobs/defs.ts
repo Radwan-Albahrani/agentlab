@@ -56,6 +56,18 @@ export const backupJob = defineJob({
   options: { attempts: 3, backoff: { type: 'exponential', delay: 300_000 } },
 });
 
+const REQUEST_WORDS: Record<Request['action'], string> = {
+  create: 'Create',
+  remove: 'Remove',
+  connect: 'Connect a chat app to',
+  disconnect: 'Disconnect a chat app from',
+  secret: 'Store a secret for',
+  settings: 'Change the settings of',
+  restart: 'Restart',
+  stop: 'Stop',
+  start: 'Start',
+};
+
 // An agent's companion request; a secret never gets here (written at intake), nor does its value.
 const NoSecret = Request.refine((r) => r.action !== 'secret', 'a secret request never enters a job');
 export const requestJob = defineJob({
@@ -67,7 +79,7 @@ export const requestJob = defineJob({
     legacy: z.string().optional(), // the old <action>~companion~<name> file's name: its result is answered in that form
     run,
   }),
-  title: (d) => `${d.agent}: ${d.request.action} ${d.request.companion}`,
+  title: (d) => `${REQUEST_WORDS[d.request.action]} the ${d.request.companion} companion for ${d.agent}`,
   options: { attempts: 5 },
 });
 
@@ -75,7 +87,7 @@ export const janitorJob = defineJob({
   queue: CHORES,
   name: 'janitor',
   schema: z.object({ why: z.string() }),
-  title: (d) => `Cleanup (${d.why})`,
+  title: (d) => `Clean up leftovers and free disk space${d.why === 'scheduled' ? '' : ` (${d.why})`}`,
   options: { attempts: 3 },
 });
 

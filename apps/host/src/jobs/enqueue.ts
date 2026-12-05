@@ -10,7 +10,8 @@ import type { Request } from '@agentlab/requests';
 
 export type Queues = Record<typeof HOST | typeof REQUESTS | typeof CHORES | typeof NETWORK, Queue>;
 
-const ref = (job: Job): JobRef => ({ queue: job.queueName, id: job.id ?? '' });
+// null: a job a person cancelled, not added again
+const ref = (job: Job | null): JobRef => ({ queue: job?.queueName ?? '', id: job?.id ?? '' });
 
 // A new id in order and never reused: epoch ms, then random (BullMQ refuses ':' in an id).
 export function newId(prefix: string, at = Date.now()): string {

@@ -17,8 +17,8 @@ simple bar: small, tested, and easy to read.
 2. Keep the change focused; one pull request, one purpose.
 3. Run the checks. They need only Docker:
    ```sh
-   scripts/check.sh                   # everything: types, tests, shell, hub, browser
-   TESTS=apps/gate scripts/check.sh tests   # just the tests of what you touched
+   scripts/check.sh                   # types, shell and hub (the full tests and browser suite run on CI)
+   TESTS=apps/gate scripts/check.sh tests   # the tests of one app, package or test file, capped
    FIX=1 scripts/check.sh types       # format first, then check types, lint and boundaries
    ```
 4. Add or update tests for what you changed. Security-relevant code (gate, hub access, firewall, anything that reads

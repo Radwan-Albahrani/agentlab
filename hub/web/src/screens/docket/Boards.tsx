@@ -4,15 +4,14 @@ import { useNavigate } from 'react-router';
 import { useDocketAct } from '../../api/docket';
 import type { DocketBoard, DocketBoards, DocketCounts } from '../../api/types';
 import { plural } from '../../lib/format';
-import { colors, font, space, text } from '../../theme/tokens.stylex';
+import { colors, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { SectionTitle } from '../../ui/chrome';
 import { Segments } from '../../ui/controls';
 import { Dialog, DialogActions } from '../../ui/Dialog';
-import { Icon } from '../../ui/Icon';
 import { TextInput } from '../../ui/inputs';
-import { PageHead, Section } from '../../ui/page';
+import { EmptyCard, PageHead, Section } from '../../ui/page';
 import { List, Row } from '../../ui/Row';
 import { BOARD_KEY } from './SettingsSheet';
 
@@ -20,30 +19,12 @@ const styles = stylex.create({
   form: { display: 'grid', gap: space.lg },
   note: { margin: 0, fontSize: text.sm, color: colors.muted },
   bad: { margin: 0, fontSize: text.sm, color: colors.bad },
-  // no board yet, calm as an empty board: a mark, one line, the two ways to start
-  welcome: {
-    display: 'grid',
-    justifyItems: 'center',
-    gap: space.lg,
-    paddingBlock: 'min(14vh,96px)',
-    paddingInline: space.xxl,
-    textAlign: 'center',
-  },
-  welcomeIcon: {
-    display: 'grid',
-    placeItems: 'center',
-    width: 56,
-    height: 56,
-    borderRadius: '50%',
-    backgroundColor: colors.idleSoft,
-    color: colors.muted,
-  },
-  welcomeTitle: { margin: 0, fontFamily: font.display, fontSize: text.lg, fontWeight: 600 },
-  welcomeText: { margin: 0, maxWidth: 360, fontSize: text.sm, color: colors.muted },
-  buttons: { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: space.sm },
 });
 
 type Kind = 'team' | 'private';
+
+// the import's sheet, over whatever page is open (Docket's screen shows it)
+export const IMPORT_LINEAR = { search: '?import=linear' };
 
 /** The page's title: the board's name, and the switch to the viewer's other boards (team ones, then private ones)
  * or to a new board. */
@@ -66,19 +47,21 @@ export function BoardTitle({
         ...ordered.map((b) => ({
           value: b.key,
           label: b.kind === 'private' ? `${b.name} (private)` : b.name,
-          icon: b.kind === 'private' ? 'lock' : 'board',
+          icon: b.kind === 'private' ? 'lock' : 'agents',
           count: b.counts.open,
         })),
         ...(onNew
           ? [
               { value: '+team', label: 'New team board…', icon: 'plus' },
               { value: '+private', label: 'New private board…', icon: 'plus' },
+              { value: '+linear', label: 'Import from Linear…', icon: 'link' },
             ]
           : []),
       ]}
       value={current?.board.key ?? ''}
       onChange={(v) => {
         if (v === '+team' || v === '+private') onNew?.(v === '+team' ? 'team' : 'private');
+        else if (v === '+linear') void navigate(IMPORT_LINEAR);
         else void navigate(`/docket/${v}`);
       }}
     />
@@ -166,6 +149,18 @@ function NewBoardForm({ start, onClose }: { start: Kind; onClose: () => void }) 
             {shownKey ? `Its issues are ${shownKey}-1, ${shownKey}-2…` : 'Its issues are numbered by its key.'}
           </p>
         )}
+        <div>
+          <Button
+            label="Import from Linear instead"
+            icon="link"
+            variant="quiet"
+            small
+            onClick={() => {
+              onClose();
+              void navigate(IMPORT_LINEAR);
+            }}
+          />
+        </div>
         <DialogActions>
           <Button label="Cancel" variant="quiet" onClick={onClose} />
           <Button
@@ -182,7 +177,7 @@ function NewBoardForm({ start, onClose }: { start: Kind; onClose: () => void }) 
 }
 
 const countsLine = (c: DocketCounts) =>
-  [plural(c.open, 'open issue'), c.working ? `${c.working} working` : '', c.waiting ? `${c.waiting} waiting` : '']
+  [plural(c.open, 'open issue'), c.working ? `${c.working} in progress` : '', c.waiting ? `${c.waiting} waiting` : '']
     .filter(Boolean)
     .join(' · ');
 
@@ -193,7 +188,7 @@ export function OtherBoards({ others }: { others: DocketBoards['others'] }) {
       <Card>
         <List>
           {others.map((b) => (
-            <Row key={b.id} icon={b.kind === 'private' ? 'lock' : 'board'} title={b.label} detail={countsLine(b.counts)} flat />
+            <Row key={b.id} icon={b.kind === 'private' ? 'lock' : 'agents'} title={b.label} detail={countsLine(b.counts)} />
           ))}
         </List>
       </Card>
@@ -201,37 +196,48 @@ export function OtherBoards({ others }: { others: DocketBoards['others'] }) {
   );
 }
 
-/** No board yet: what a board is, and the two ways to start one. */
+/** No board yet: what a board is, and the ways to start one: a team's, a private one, or one from Linear. */
 export function NoBoards({ all }: { all: DocketBoards }) {
+  const navigate = useNavigate();
   const [making, setMaking] = useState<Kind | null>(null);
   return (
     <>
-      <PageHead title="Docket" />
-      <section {...stylex.props(styles.welcome)} aria-label="No boards yet">
-        <span {...stylex.props(styles.welcomeIcon)}>
-          <Icon name="board" size={26} />
-        </span>
-        <h2 {...stylex.props(styles.welcomeTitle)}>No boards yet</h2>
-        <p {...stylex.props(styles.welcomeText)}>
-          A team board is shared with the people you add; a private one is only yours. Agents work issues on either.
-        </p>
-        <div {...stylex.props(styles.buttons)}>
-          <Button
-            label="New team board"
-            icon="plus"
-            variant="primary"
-            onClick={() => {
-              setMaking('team');
-            }}
-          />
-          <Button
-            label="New private board"
-            icon="lock"
-            onClick={() => {
-              setMaking('private');
-            }}
-          />
-        </div>
+      <PageHead title="Docket" sub="Issues for you, your people and your agents, on boards." />
+      <section aria-label="No boards yet">
+        <EmptyCard
+          icon="board"
+          title="No boards yet"
+          text="A team board is shared with the people you add; a private one is only yours. Agents work issues on either, and either can bring a team over from Linear."
+          action={
+            <>
+              <Button
+                label="New team board"
+                icon="plus"
+                variant="primary"
+                small
+                onClick={() => {
+                  setMaking('team');
+                }}
+              />
+              <Button
+                label="New private board"
+                icon="lock"
+                small
+                onClick={() => {
+                  setMaking('private');
+                }}
+              />
+              <Button
+                label="Import from Linear"
+                icon="link"
+                small
+                onClick={() => {
+                  void navigate(IMPORT_LINEAR);
+                }}
+              />
+            </>
+          }
+        />
       </section>
       {all.others.length > 0 && <OtherBoards others={all.others} />}
       <NewBoard

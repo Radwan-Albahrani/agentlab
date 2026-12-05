@@ -6,6 +6,7 @@ import * as machine from '../src/machine.ts';
 import * as publish from '../src/publish.ts';
 import * as t3 from '../src/t3.ts';
 import * as tasks from '../src/tasks.ts';
+import { say } from '../src/when.ts';
 import { aTask, snapshot } from './helpers-tasks.ts';
 
 beforeEach(fresh);
@@ -104,7 +105,7 @@ test('a usage limit pauses until T3 resumes, then finishes without a failure', a
   expect(Math.abs((t.paused?.resumes_at ?? 0) - IN_AN_HOUR)).toBeLessThan(1.01); // T3 writes whole seconds
   expect(sent).toEqual([]);
   expect(t.retry?.state ?? 'idle').toBe('idle');
-  expect(bot.text()).toContain('Paused for the usage limit');
+  expect(bot.text()).toContain(`Out of usage until ${say(t.paused?.resumes_at ?? 0, 'near')}; I'll answer then.`);
   expect(bot.text()).not.toContain('failed');
   const card = publish.card('k', t);
   expect([card.status, card.phase, card.resumes_at]).toEqual(['paused', 'paused', t.paused?.resumes_at ?? null]);
@@ -184,4 +185,53 @@ test('a limit notice as the answer pauses too', async () => {
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
   expect(t.paused?.resumes_at).toBeTruthy();
+});
+
+// --- the line watchdog: no line says "thinking…" forever ----------------------------------------------------------
+
+// A running turn whose line was posted long ago and never changed since.
+function stale(o: Parameters<typeof aTask>[0] = {}): ReturnType<typeof aTask> {
+  t3Quiet();
+  const t = aTask(o);
+  if (t.line) t.line.since = Date.now() / 1000 - tasks.LINE_STALE - 60;
+  return t;
+}
+
+function lastLine(): string {
+  return JSON.stringify(bot.updates.at(-1) ?? {});
+}
+
+test('a stale line held by the usage limit says when the agent answers', async () => {
+  const t = stale();
+  machine.pause(t, Date.now() / 1000, IN_AN_HOUR, 'r1');
+  await tasks.watchLine(t, Date.now() / 1000);
+  expect(lastLine()).toContain(`Out of usage until ${say(IN_AN_HOUR, 'near')}; I'll answer then.`);
+  const edits = bot.updates.length;
+  await tasks.watchLine(t, Date.now() / 1000 + tasks.LINE_STALE + 1); // nothing new to say: no edit
+  expect(bot.updates.length).toBe(edits);
+});
+
+test('a stale line of a chat not started yet, or of an agent that is down, says so', async () => {
+  const t = stale({ extra: { thread: '' } });
+  await tasks.watchLine(t, Date.now() / 1000);
+  expect(lastLine()).toContain('to start the chat; I keep trying.');
+  const u = stale();
+  spyOn(t3, 'agentUp').mockResolvedValue(false);
+  await tasks.watchLine(u, Date.now() / 1000);
+  expect(lastLine()).toContain("isn't answering right now; I'll carry on once it is back.");
+});
+
+test('a line left at "thinking…" says the turn is still going; a line the pass keeps current is left alone', async () => {
+  const t = stale();
+  await tasks.watchLine(t, Date.now() / 1000);
+  expect(lastLine()).toContain('Still working on it (');
+  const edits = bot.updates.length;
+  const kept = stale();
+  kept.last_status = ':seedling: Reading the logs';
+  await tasks.watchLine(kept, Date.now() / 1000);
+  expect(bot.updates.length).toBe(edits);
+  const recent = aTask();
+  if (recent.line) recent.line.since = Date.now() / 1000;
+  await tasks.watchLine(recent, Date.now() / 1000);
+  expect(bot.updates.length).toBe(edits);
 });

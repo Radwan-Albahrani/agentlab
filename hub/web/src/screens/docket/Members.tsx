@@ -4,12 +4,10 @@ import type { DocketAct } from '../../api/docket';
 import type { DocketBoard, DocketBoardRole } from '../../api/types';
 import { ROLE_HELP, ROLE_LABEL } from '../../lib/docket';
 import { useFeedback } from '../../lib/feedback';
-import { useWide } from '../../lib/useMedia';
 import { colors, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Segments } from '../../ui/controls';
-import { Sheet } from '../../ui/Dialog';
 import { Icon } from '../../ui/Icon';
 import { MoreMenu, PickMenu } from '../../ui/Menu';
 import { Section } from '../../ui/page';
@@ -27,25 +25,9 @@ const styles = stylex.create({
 
 const ROLES: DocketBoardRole[] = ['owner', 'member', 'viewer'];
 
-/** A team board's people: its members and their roles (its owners change them, add people and answer the ones an
- * @mention asked in), and how far the viewer's own agents may go on it. */
-export function MembersSheet({ d, open, onClose, act }: { d: DocketBoard; open: boolean; onClose: () => void; act: DocketAct }) {
-  const wide = useWide();
-  return (
-    <Sheet
-      open={open}
-      onOpenChange={(o) => {
-        if (!o) onClose();
-      }}
-      label={`${d.board.name} members`}
-      side={wide ? 'wide' : undefined}
-    >
-      {open && <Members d={d} act={act} onClose={onClose} />}
-    </Sheet>
-  );
-}
-
-function Members({ d, act, onClose }: { d: DocketBoard; act: DocketAct; onClose: () => void }) {
+/** A team board's people, a page of its settings: its members and their roles (its owners change them, add people and
+ * answer the ones an @mention asked in), and how far the viewer's own agents may go on it. */
+export function Members({ d, act, onClose }: { d: DocketBoard; act: DocketAct; onClose: () => void }) {
   const navigate = useNavigate();
   const { confirm } = useFeedback();
   const owner = d.board.role === 'owner';
@@ -70,7 +52,7 @@ function Members({ d, act, onClose }: { d: DocketBoard; act: DocketAct; onClose:
   return (
     <div {...stylex.props(styles.body)}>
       {owner && d.invites.length > 0 && (
-        <Section title="Asked in" icon="at" sub="Someone @mentioned them here: let them in, or not.">
+        <Section title="Asked in" icon="at" sub="@mentioned here: let them in?">
           <Card>
             <List>
               {d.invites.map((i) => (
@@ -183,7 +165,7 @@ function Members({ d, act, onClose }: { d: DocketBoard; act: DocketAct; onClose:
         {owner && d.people.length === 0 && <Note>Everyone on the cluster is on this board.</Note>}
       </Section>
       {d.me.agents.length > 0 && (
-        <Section title="Your agents here" icon="bot" sub="How far your agents may go on this board through their Docket tools.">
+        <Section title="Your agents here" icon="bot" sub="What your agents may do here on their own.">
           <Card>
             <List>
               {d.me.agents.map((agent) => (
@@ -207,9 +189,7 @@ function Members({ d, act, onClose }: { d: DocketBoard; act: DocketAct; onClose:
               ))}
             </List>
           </Card>
-          <p {...stylex.props(styles.note)}>
-            An issue assigned to your agent is worked whatever this says; it covers what your agent finds and changes on its own.
-          </p>
+          <p {...stylex.props(styles.note)}>Issues assigned to your agent are worked either way.</p>
         </Section>
       )}
       {!owner && <p {...stylex.props(styles.row)}>{ROLE_HELP[d.board.role]}</p>}

@@ -224,7 +224,7 @@ test('a chat paused on a usage limit keeps its worktree live for the janitor', (
   });
   expect(answer('worktrees', db)).toEqual({ '/w/map': null, '/w/old': epoch(stamp(stop)) });
   expect(read(db, (s) => limited(s, Date.now() / 1000))).toEqual([]); // too old for the resumer to say continue
-  expect(answer('worktrees-of', db, 'paused')).toEqual({ '/w/map': null });
+  expect(answer('worktrees-of', db, ['paused'])).toEqual({ '/w/map': null });
 });
 
 function capture(): { out: { stdout: (t: string) => void; stderr: (t: string) => void }; stdout: string[] } {
@@ -251,6 +251,24 @@ test('the command answers in JSON and no database means no chats', () => {
   c = capture();
   expect(main(['busy'], c.out, db)).toBe(0);
   expect(JSON.parse(c.stdout.join(''))).toBe(true);
+});
+
+test('settled takes the stopped runs and says why each settled one is; no database means every chat is gone', () => {
+  const db = t3Db(at('s.db'), {
+    threads: [thread('open', null), thread('shelved', null, { archivedAt: '2026-12-01T00:00:00Z' })],
+    runs: [
+      { run: 'o1', thread: 'open', status: 'failed', completedAt: stamp(1_800_000_000) },
+      { run: 'a1', thread: 'shelved', status: 'failed', completedAt: stamp(1_800_000_000) },
+    ],
+  });
+  let c = capture();
+  expect(main(['settled', 'o1', 'a1'], c.out, db)).toBe(0);
+  expect(JSON.parse(c.stdout.join(''))).toEqual({ a1: 'archived' });
+  c = capture();
+  expect(main(['settled', 'o1'], c.out, at('missing.sqlite'))).toBe(0);
+  expect(JSON.parse(c.stdout.join(''))).toEqual({ o1: 'deleted' });
+  expect(main(['settled'], capture().out, db)).toBe(2);
+  expect(main(['limited', 'x'], capture().out, db)).toBe(2);
 });
 
 test('an unreadable database or question exits non-zero and prints nothing', () => {

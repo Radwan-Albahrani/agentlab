@@ -2,6 +2,7 @@
 const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const DAY_TIME = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 const MONTH_DAY = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
 const DATE_TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 const at = (t: number) => new Date(t * 1000);
@@ -80,6 +81,12 @@ export const dateLabel = (t: number) =>
 export function dayMonth(day: string): string {
   const [y = 0, m = 1, d = 1] = day.split('-').map(Number);
   return MONTH_DAY.format(new Date(y, m - 1, d));
+}
+
+/** A day without a time (YYYY-MM-DD) as its weekday, "Thu", in the reader's locale. */
+export function weekday(day: string): string {
+  const [y = 0, m = 1, d = 1] = day.split('-').map(Number);
+  return WEEKDAY.format(new Date(y, m - 1, d));
 }
 
 /** Today, Yesterday, or the date, for grouping by day. */

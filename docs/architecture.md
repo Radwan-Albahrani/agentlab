@@ -46,6 +46,23 @@ them runs (see [packages/README.md](../packages/README.md)); each app is its own
 (`agentlab-queue.service`), the hub's, Docket's, each agent's (supervisord's `queue`) and each companion's. A queue
 never crosses an isolation boundary: each one is reached only over a unix socket in its stack's own folder.
 
+Every stack serves the same job controls (contracts' `jobs`, `packages/queue` control.ts): cancel (a waiting or
+delayed job is removed, a running one aborted through its handler's signal: a review, turn, Docket step or mention
+stops its T3 chat, a host chore its process, an agentctl run its unit), pause and resume (a job, a queue, a
+schedule), run now, retry and dismiss, alone or in bulk. A cancel is recorded (`x:cancelled`, 7 days) so nothing adds
+the job again: not the Accounts resumer's scan, not a schedule. Every action is recorded on the job and its queue
+(`x:audit`, the last 50, 30 days) with who and when; that list is the only write beyond BullMQ's own. A job out of
+usage waits on one policy (`waitOutUsageLimit`: delayed until the reset, its why "the usage limit"). The hub's Jobs page
+lists every job a person may see (theirs whole; an admin others' status only, never a title, reason or log) and sends
+each control to the stack that owns the job in their name; a companion's owner does the same from any chat with plain
+words read by code (`jobs`, `cancel 2`, `cancel all reviews` then `yes`), which works when the agent is out of usage.
+
+Recovery is BullMQ's and Valkey's: every queue's Valkey keeps an append-only file synced each second
+(`--appendonly yes --appendfsync everysec`), so a crash loses at most a second of queue changes; a worker that dies
+mid-job leaves it active until stalled-job recovery hands it to the next worker (a planned stop releases its jobs at
+once). After a crash nothing is to be done by hand: start the stack and its jobs carry on. A job stuck anyway is
+cancelled or retried from the Jobs page; a queue's whole state is its `<data>/queues/<stack>/` folder.
+
 ## Access modes
 
 How people reach the cluster and prove who they are is pluggable (`[auth]` in `cluster.toml`). Everything behind
@@ -137,6 +154,13 @@ it runs or loads comes from a path a container can write (its tools, settings an
 `<data>/hostagent`; the Accounts app runs from agentlab's release folder, root's alone). The firewall keeps containers off its ports:
 the Accounts port takes only the edge network, T3's port no container bridge at all (agents are refused any
 connection to the host anyway). Turning it off removes the unit; its folder stays.
+
+It shares the agents' memory pool: the unit runs in `agentlab.slice` with `CPUWeight=[host_agent] cpu_weight` (50
+unless set; an agent's is 100), and `<data>/hostagent/bin/docker`, ahead of `/usr/bin` on its PATH, adds
+`--cgroup-parent=agentlab.slice` to every `docker run` and `docker create` it makes, so the containers its checks
+start count against the pool too (image builds run in Docker's BuildKit, outside it). A running unit moves into the
+slice only on a stop and a start, which `apply` does when it finds it outside (after agentctl exits when run from the
+host agent itself). The hand-made `agentlab-host-agent.service.d/10-agents-pool.conf` that did this first is removed.
 
 Its setup comes from `[host_agent]` alone, so any admin gets the same end state (`agentctl host-agent setup`, also
 part of `apply`; `--dry-run` prints each change with a diff of every file and writes nothing; `--root DIR` writes a
@@ -468,7 +492,7 @@ Agent links are always `https://<domain>/...`; to open a specific agent, `https:
 |---|---|---|---|
 | `agent-<id>` (alias) | `agentlab/agent` | `agentlab-<id>` | runtime `sysbox-runc` or unconfined opts; `cgroup_parent: agentlab.slice`; mem/cpu limits; `/dev/kvm` when Android is on; env `AGENT_ID`, `AGENT_OWNER`, `AGENTLAB_DOMAIN`, `AGENTLAB_HUB_DOMAIN`, `AGENTLAB_PAIR_HOST` (empty when none), `AGENTLAB_AUTH_MODE`, `AGENTLAB_ISOLATION`, `AGENTLAB_PUBLISHED` (`t3=7101,...`) and `AGENTLAB_PUBLISHED_HUB`, `ANDROID_ENABLED`, `ANDROID_SYSTEM_IMAGE`; `/dev/net/tun` in both modes; fixed IP `.2` in its subnet; the image has its own HEALTHCHECK; `[agents.publish]` (one-person setups) maps host ports |
 | `files-<id>` | `gtstef/filebrowser` (pinned in `versions.json`) | `agentlab-<id>` | in the agent's stack; uid 1000; mounts only that agent's `workspace` (and `home` read-only); config in `<data>/files/<id>` (not on the agent's disk); noauth behind the gate; heavy folders excluded from indexing only |
-| `edge` | `traefik` (pinned in `versions.json`) | `agentlab-edge` (fixed `10.207.0.2`) + every `agentlab-<id>` | entrypoints `ingress` :8088 (:80 for private names; published `127.0.0.1:8088`; public ingress adds :80/:443; private HTTPS adds :443, container only), `routed` 127.0.0.1:8089; file provider `<data>/rendered/edge/` |
+| `edge` | `traefik` (pinned in `versions.json`) | `agentlab-edge` (fixed `10.207.0.2`) + every `agentlab-<id>` | entrypoints `ingress` :8088 (:80 for private names; published `127.0.0.1:8088`; public ingress adds :80/:443; private HTTPS adds :443, container only), `routed` 127.0.0.1:8089, `ping` 127.0.0.1:8082 (its health check, `traefik healthcheck`); file provider `<data>/rendered/edge/` |
 | `cloudflared` | `cloudflare/cloudflared` (pinned in `versions.json`) | `agentlab-edge` | private names only: the tunnel, next to the edge; no host ports; `tunnel --protocol` from `[cloudflare] protocol` (default `http2`: QUIC needs outbound UDP 7844, which some networks drop, and cloudflared then retries QUIC without falling back; agentlab's traffic is all TCP to the edge, so nothing needs QUIC) |
 | `gate` | `agentlab/gate` | `agentlab-edge` + every `agentlab-<id>` | `:8080`, reads `cluster.json`; asks agents for onboarding state |
 | `tinyauth` | `ghcr.io/tinyauthapp/tinyauth` (pinned in `versions.json`; `[auth.tinyauth] image` overrides, ≥ 5.1.3: fixes CVE-2026-77560) | `agentlab-edge` | tinyauth mode only |
@@ -486,7 +510,7 @@ Stacks (one Compose project / Coolify service each, so deploying one never resta
 
 | Unit | What |
 |---|---|
-| `agentlab.slice` | memory cap for all agents together (`limits.total_memory`) |
+| `agentlab.slice` | memory cap for all agents together, the host agent included (`limits.total_memory`; `"auto"` is RAM minus `limits.host_reserve`, whose default `"auto"` keeps 15% and at least 8 GiB) |
 | `agentlab-disks.service` | mounts the storage images (pool or per person) before Docker starts |
 | `agentlab-queue.service` | the host's queue: Valkey on `/run/agentlab/queue.sock` (root only), data in `<data>/queues/host` |
 | `agentlab-throttle.service` | admission control for heavy jobs across all agents |
@@ -502,8 +526,8 @@ The host programs run on Bun from the current release (`/opt/agentlab/releases/c
 | `janitor` | twice a day, and at once when an agent's disk passes 90 %: finished worktrees, package caches, agents' Docker leftovers, orphaned processes in agents, and what agentlab itself left on the host (below) |
 | `backup` | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled` |
 | `update` | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"` |
-| `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) |
-| `deps-upgrade` | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, checked, kept only when they pass (the next `update` builds a release with them) |
+| `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run |
+| `deps-upgrade` | daily: the workspace's packages, Bun and the third-party pins in `versions.json` (every stack's images, the agent image's base and tools) moved to versions at least 7 days old, checked here quickly and decided by CI on a `deps/*` branch, kept only when CI passes (the next `update` builds a release with them; see Staying up to date) |
 
 **The janitor touches only what agentlab made**, found by agentlab's own labels and names, never by excluding other
 names: containers labelled `agentlab.check` (checks) once finished 6 h, and `agentlab.rendered` (stacks) stopped for a
@@ -517,14 +541,139 @@ headless browser or node/bun, has lived 2 h, runs as the agent user, and its fol
 chat's worktree (and, outside any worktree, no chat is running); when the agent's T3 or supervisord can't answer,
 nothing is stopped. Zombies are reported (they go when their orphaned parent is stopped). Each run, with every thing
 cleaned, left alone or failed and why, is kept in `<data>/hub/watch/cleanup.json` (the last 30, plus the last dry run)
-and shown on the hub's Cleanup page (admins), where another person's worktree is only "a worktree".
+and shown on the hub's Cleanup page (admins), where another person's worktree is only "a worktree". While a cleanup
+runs, its job's progress names the step it is on ("Checking netzero's processes…") and the page shows it.
+
+## Reliability
+
+Wherever agentlab runs, it stays up except for a power outage, and nothing it runs (an agent's build, a test suite,
+an update) can take the host's other services down with it. Every safeguard below is agentlab's own: `setup` and
+`apply` (so every `update`) install it, idempotently and shown by `apply --dry-run`, and `doctor` checks it.
+
+**Memory budget.**
+- `agentlab.slice` caps the agents together (`limits.total_memory`; `"auto"` keeps `limits.host_reserve`, 15% and at
+  least 8 GiB, for the host).
+- `system.slice` keeps `MemoryLow=6G` (`/etc/systemd/system/system.slice.d/50-agentlab-memory-low.conf`), so Docker
+  and the host's own services (a media server, Coolify) stay in memory while the agents are squeezed. `apply` replaces
+  a `systemctl set-property` drop-in from before, which would outrank it.
+- Every transient unit agentlab starts has `Slice=agentlab.slice`, a `MemoryMax` and `MemorySwapMax=0`: agentctl's
+  jobs (4G), the storage scan (1G), disk conversions, the dependency checks' sandbox (6G), and the host agent's
+  restart hand-off. `scripts/units.test.ts` keeps a new one from going uncapped.
+- Every container agentlab's check scripts start (`scripts/check.sh`, `hub/test.sh`) joins `agentlab.slice` with
+  `--memory 6g --memory-swap 6g` on an agentlab host. The host agent's `docker` (`bin/docker` in its folder, first on its
+  PATH, generated by `apply`) adds `--cgroup-parent=agentlab.slice --memory=6g --memory-swap=6g --oom-score-adj=800` to
+  every container it runs; a later `--memory` of its own still wins.
+- The host gets compressed RAM swap: `agentlab-zram.service` runs `/usr/local/sbin/agentlab-zram` at boot, a zram
+  swap of a quarter of the RAM (at most 8 GiB; zstd, else lz4, lzo-rle or lzo), priority 100 so it fills before any
+  disk swap, with `vm.swappiness=100` and `vm.page-cluster=0`. A zram swap already on is left as it is. It's for the
+  host's own services: agentlab's units and check containers never swap (above), and earlyoom still acts at 6% free
+  memory once half the swap is used. `apply` replaces a hand-made `homelab-zram` service; `doctor` reports the device
+  it finds in `/proc/swaps`, its size, algorithm and what it holds, and fails when the swap is off or not ours.
+- Heavy checks (full test suites, the browser suite) run on CI, not on the serving machine.
+
+**Before the kernel's OOM killer.** earlyoom (`/etc/default/earlyoom`, agentctl's) kills the largest runaway at 6%
+free memory, preferring agentlab's tools (bun, node, vitest, browsers, claude, tsc) and never touching systemd,
+Docker, containerd, the data stores, Coolify, sshd, tailscaled or a media server.
+
+**Everything restarts itself.**
+- Every rendered stack's services are `restart: unless-stopped` (`render.test.ts` checks every service of every
+  stack), so a Docker or host restart brings them back.
+- The always-on host units (`agentlab-queue`, `-throttle`, `-watch`, `cloudflared`, the host agent) are
+  `Restart=always` with `StartLimitIntervalSec=0`: systemd never gives up on them. All are enabled at boot.
+- `agentlab-autoheal.timer` runs `/usr/local/sbin/agentlab-autoheal` every minute: a container whose health check has
+  failed 6 times in a row is restarted (Docker never does that by itself), logged to the journal and recorded in
+  `<data>/hub/watch/autoheal.jsonl` for the alerts. `apply` replaces a hand-made `homelab-autoheal` timer.
+
+**Alerts reach the admins before things die** (Bark, on each admin's iPhone). Every 15 s the watcher reads memory
+pressure (`/proc/pressure/memory` some avg10 ≥ 20% or full ≥ 5%, or under 10% available, for 2 minutes), new autoheal
+restarts, containers of known stacks down for 5 minutes (one stopped on purpose is not), and, with
+`[alerts] watchdog_log` (on WSL agentlab's own watchdog's `watchdog.jsonl` unless set), the freeze watchdog's restarts. Each incident (`memory`, `autoheal:<container>`,
+`services:<container>`, `watchdog`) is an XState machine (ok → pressure → alerted → clearing → recovered → ok) kept in
+`<data>/hub/watch/alerts.json`: entering alerted writes one notice, entering recovered one recovery note, repeats stay
+quiet. The host API serves them (`GET /api/host/alerts`); the hub sends each once as a `bark` job to every admin whose
+phone is linked, not muted and has that kind on (Notifications page, all on by default), keeping its place in
+`<data>/notify/alerts-seen.json` so an alert raised while the hub was down still goes out, but nothing older than 30
+minutes on a first start.
+
+**Backups** run nightly by default (`[backups] enabled = true`); `doctor` warns when the newest is two days old.
+
+**Safe updates.**
+- `agentctl update` never deploys during heavy work: check containers (`agentlab.check=1`), agentlab's transient
+  units in `agentlab.slice` (host jobs, the dependency checks' sandboxes, conversions, the storage scan), or a host
+  short of memory. A scheduled run waits up to 2 hours, then postpones to its next run; by hand it refuses unless
+  `--force`. `update --dry-run` says what would hold it.
+- Once a deploy is verified (agents healthy, host units active, core and Docket services up after 30 s), its release
+  is linked as `/opt/agentlab/releases/good`. A deploy that fails or comes up unhealthy puts the previous agent image
+  back, re-links `current` to the last good release and runs that release's `apply`; the failed release goes into
+  `releases/held`, and the launcher doesn't build it again until the commit or the dependency overlay moves on.
+- The update's lifecycle (checking → waiting → deploying → verifying → done, or rollingBack → rolledBack | failed,
+  plus held, refused and postponed) is an XState machine; its state and steps are in `<data>/state/update.json`.
+
+### Linux and VM hosts
+
+systemd pets the hardware watchdog (`/etc/systemd/system.conf.d/50-agentlab-watchdog.conf`: `RuntimeWatchdogSec=30s`,
+`RebootWatchdogSec=10min`), so a hung kernel reboots instead of hanging; a machine without a watchdog device gets
+`softdog`, loaded now and at every boot (`/etc/modules-load.d/agentlab-softdog.conf`). `doctor` checks it. The host
+units are enabled at boot, so the cluster comes back by itself.
+
+### Windows + WSL hosts
+
+WSL has no watchdog device, so `apply` leaves systemd's watchdog alone there; the Windows side covers it.
+
+Linux's file cache counts as the WSL VM's memory on Windows until it's dropped, so on WSL (only) `apply` installs
+`agentlab-cache-trim.timer`: every 15 minutes (from 10 minutes after boot) `/usr/local/sbin/agentlab-cache-trim`
+drops the cache when it's above 4096 MB and appends `<date> cache <before> MB -> <after> MB: released <n> MB` to
+`/var/log/agentlab-cache-trim.log` (the last 1000 lines are kept). It replaces a hand-made `homelab-cache-trim` timer.
+`doctor` (`cache-trim`) reports when the trim last ran and its exit status, from systemd, and the last release in the
+log; it fails when the timer is off, the last run failed or is over 30 minutes old.
+
+Windows has to start WSL and notice when it freezes, so with `[cluster] wsl_autostart` (the default) `apply` (or
+`agentctl wsl setup` alone) installs two Windows scheduled tasks in `\agentlab\`. Their scripts are generated from
+`host/wsl/*.ps1` with the `[wsl]` settings on top into `C:\ProgramData\agentlab` (the system drive: there the moment
+Windows boots); `--dry-run` prints each script's diff. Registering them to run at boot whether anyone signs in (S4U,
+highest) needs Windows admin, so the first apply runs from a WSL terminal opened as administrator; without it they
+fall back to starting at sign-in, and doctor says so.
+
+| Task | What |
+|---|---|
+| `agentlab-boot` | at startup: attaches `[wsl] vhds` (`wsl --mount --vhd --bare`), starts the distro, mounts and checks `[wsl] mounts`, then holds the distro up (`sleep infinity`). Whenever WSL goes down it does it all again (backing off to 5 min while it keeps failing). `boot.up` holds the time its keepalive started; log `boot.log` |
+| `agentlab-watchdog` | every 2 min (`[wsl] watchdog`): probes `wsl -d <distro> -u root --exec /bin/true` with a 60 s timeout; 3 misses in a row run `wsl --shutdown` (stopping the WSL service if that hangs) and the boot task brings everything back. It restarts a stopped boot task and leaves a disabled one alone (WSL kept down on purpose). Log `watchdog.log` |
+
+The watchdog's states (PowerShell, so not XState; `wslhost.ts`'s `WATCHDOG` machine names the same ones and
+`watchdogState` checks a saved state against it), saved as `<state> <misses>` in `watchdog.state`:
+
+| State | Means | Next |
+|---|---|---|
+| `ok` | the last probe answered | `missing` on a miss |
+| `missing` | `misses` probes in a row went unanswered (1-2) | `ok` on an answer, `restarting` at 3 |
+| `restarting` | it ran `wsl --shutdown`; the boot task restarts WSL | `recovered` on an answer, `missing` if it freezes again first |
+| `recovered` | the first answer after a restart | `ok` on the next answer, `missing` on a miss |
+
+A probe while the distro isn't running counts as nothing (the boot task is bringing it back).
+
+**Watchdog events.** Every firing appends one JSON line to `C:\ProgramData\agentlab\watchdog.jsonl`
+(`wslhost.WATCHDOG_EVENTS`, `/mnt/c/ProgramData/agentlab/watchdog.jsonl` from WSL), which survives the restart:
+`{"at": "2026-12-05T10:00:00Z", "kind": "watchdog", "action": "restart", "reason": "WSL did not answer 3 probes in a
+row (about 6 minutes): no answer within 60 s"}`. `at` is UTC; `action` is `restart` (entering `restarting`),
+`recovered` (entering `recovered`) or `boot-task-started` (the boot task had stopped, so nothing kept WSL up). The
+host reads the file after boot and alerts the owner (Bark) once per line it hasn't alerted yet;
+`wslhost.watchdogEvents` parses it, skipping a half-written last line.
+
+**Replacing hand-made tasks.** `[wsl] retire_tasks` lists a host's own Windows tasks that these replace. `apply`
+registers agentlab's, starts `agentlab-boot`, waits (up to 3 min) for its keepalive so WSL stays up throughout, then
+disables, stops and removes each old task and keeps the script it ran (its `-File`) and each of `[wsl] retire_files`
+as `<name>.retired`; if the keepalive doesn't come up the old tasks stay. `agentctl wsl remove` (and `wsl_autostart =
+false`) unregisters agentlab's tasks and deletes their scripts; logs and events stay. Doctor checks both tasks
+(registered, enabled, at boot, the watchdog's last run and result), the scripts being current, the watchdog's state and
+last firing, and that no retired task is left.
 
 ## agentctl commands
 
 See [`apps/agentctl/README.md`](../apps/agentctl/README.md) for the full list (`agentctl --help`). In short: `setup` (the guided way:
 questions or flags, cluster.toml, then everything below in order), `secret set|list`, `init`, `doctor`, `install`,
 `apply [--dry-run] [--stack S]`, `agent add|remove|list|adopt`, `companion create|connect|disconnect|remove`, `cloudflare setup`,
-`backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `status`, `config [edit]`.
+`backup run|list|restore`, `images build|pull`, `storage convert`, `disk list|peek|remove`, `wsl setup|remove`,
+`status`, `config [edit]`.
 
 Privileges: commands that change the host re-run themselves through sudo (`sudo -n` without a terminal or with
 `--json`; refused → exit 2, `result.needs = "sudo"`). Read-only ones run as the caller: members of the `agentlab`
@@ -568,6 +717,28 @@ Two layers, both of which never cut off a running T3 turn by default:
   fetched afresh once a week (`REFRESH`, the ISO week). The image before is kept as `agentlab/agent:previous`; when the
   build fails, or agents don't come up healthy on the new image, the build pins that changed are held, the previous
   image is put back and those agents are deployed on it again.
+- **agentlab's own dependencies** (the workspace's npm packages, Bun, and the `versions.json` pins above) are decided
+  by CI, never by suites on the host (a full `bun test` once grew to 28 GB and took the homelab down). The host's
+  `deps-upgrade` job applies the candidates to a scratch copy of the current release and runs only a quick check there
+  when packages or Bun moved: `bun install` (a capped scope: 3 GB, no swap, 30 min) and `bun run typecheck` (a
+  sandboxed unit without network, the same cap, 15 min). It then commits the dependency files, signed, on the
+  release's commit as a `deps/<date>-<hash>` branch and pushes it to the checkout's GitHub origin with the git and gh
+  of `[updates] deps_git_home` (a home whose git config signs commits and whose gh is signed in with `repo`; empty:
+  the job can't push and every run fails saying so). `.github/workflows/ci.yml` runs on `deps/**` pushes; its `ci-ok`
+  job, which needs every other job, is the one verdict, read from the workflow run on that commit (`gh api`), polled
+  every 2 min as a delayed job for at most 2 h (`ci_timeout`: nothing taken, nothing held). Green: the files become the
+  accepted overlay (`<data>/state/deps/overlay`). Red on a base not yet seen green this run: that base alone (the
+  release's files, or the set that passed) is pushed as a `-control` branch; red too, the failure is the base's, nothing
+  is held and the run ends in `base_failed` naming the failed job and its run (all tried again at the next run). Red
+  with a green base: each upgrade is tried alone on top of what passed, one CI run
+  each and at most 4 a run (the rest wait for the next run); one that fails here or on CI is held in `held.json` with
+  its check (`install`, `typecheck`, `download`, `ci`), the CI run's URL and its failed job and tests, so the hub says
+  why. Every branch is deleted once CI has said. The run is an XState machine (`apps/host/src/deps/machine.ts`):
+  `finding → checking → pushing → awaiting_ci → accepting → done`, with `bisecting` (choosing the next upgrade alone),
+  `push_failed` (a failed push tried again in 15 min, at most 3 pushes, then `failed`), `ci_timeout`, and the control:
+  `controlling → awaiting_control` (with `control_push_failed`), then `bisecting` or `base_failed`; it is saved
+  in `<data>/state/deps/run.json` after every move, so a restart carries on waiting for the same CI run, and a run made
+  on an older release (agentlab was updated meanwhile) starts over.
 - Holds show in `agentctl status` / `doctor` (`dependencies`) and on the hub (Overview: "Update held back").
 - **The cluster**: `agentctl update` (by hand, or the watcher's `update` schedule) fast-forwards the repo (never
   merges or discards local changes), builds the release for the new commit (`cli/agentctl`: `git archive`, the

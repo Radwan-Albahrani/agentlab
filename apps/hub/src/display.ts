@@ -56,6 +56,7 @@ export function items(c: ClusterJson): Item[] {
   }
   out.push(...COMPANION_PARTS.map(([part, label, mode]) => item('Companions', `companion.${part}`, label, mode)));
   const system: [string, string][] = [
+    ['jobs', 'Jobs'],
     ['manage', 'Manage agents'],
     ['services', 'Services'],
     ['config', 'Configs'],

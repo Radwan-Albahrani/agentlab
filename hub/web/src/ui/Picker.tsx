@@ -9,10 +9,12 @@ import {
   ComboboxList,
   ComboboxTrigger,
 } from '@ui-sdk/react/combobox';
+import { easing } from 'liquid-glass-ui-sdk/motion.stylex';
 import { colors, font, motion, radius, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
 
 const fading = ':is([data-starting-style], [data-ending-style])';
+const leaving = ':is([data-ending-style])';
 const lit = ':is([data-highlighted])';
 const off = ':is([data-disabled])';
 
@@ -70,11 +72,12 @@ const styles = stylex.create({
     boxShadow: colors.popShadow,
     outline: 'none',
     transformOrigin: 'var(--transform-origin)',
+    // the kit's popup spring: in from 0.9 of its size at its anchor, out quicker
     transitionProperty: 'opacity, transform',
-    transitionDuration: '160ms',
-    transitionTimingFunction: motion.settle,
+    transitionDuration: { default: easing.popupMs, [leaving]: easing.popupOutMs, [motion.still]: '0s' },
+    transitionTimingFunction: { default: easing.popup, [leaving]: easing.popupOut },
     opacity: { default: 1, [fading]: 0 },
-    transform: { default: 'none', [fading]: 'scale(.97)' },
+    transform: { default: 'none', [fading]: 'scale(0.9)' },
   },
   item: {
     display: 'flex',

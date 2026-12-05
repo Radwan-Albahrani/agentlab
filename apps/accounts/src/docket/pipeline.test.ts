@@ -4,7 +4,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
+import { HALT_CHECK_MS, HALT_TRIES, type WorkspaceRepo } from '@agentlab/docket';
 import { handovers, openRuns } from '../db/index.ts';
+import { pipelineStep } from '../queue.ts';
 import { testCtx, until, type TestCtx } from '../testing.ts';
 import type { Chats } from './chats.ts';
 import * as pipeline from './pipeline.ts';
@@ -36,8 +38,14 @@ class World implements Chats {
     files: [{ path: 'app/login.py' }],
   };
   mergeOk = true;
+  stopRefused = ''; // T3 refuses a stop, saying this
+  stopIgnored = false; // T3 takes a stop, but the chat's run goes on
   bot = false;
   paused: number | undefined;
+  repos: WorkspaceRepo[] = [{ folder: 'app', github: 'acme/app' }]; // the workspace's
+  files: Record<string, string[]> = {};
+  asked: string[] = []; // what the model was asked
+  answer = ''; // and what it answers
   readonly ctx: TestCtx;
   readonly deps: pipeline.PipelineDeps;
 
@@ -56,7 +64,7 @@ class World implements Chats {
       },
       enqueue: (jobId, data, delayMs = 0) => {
         if (!this.queue.some((q) => q.jobId === jobId)) {
-          this.queue.push({ jobId, data: data as pipeline.Step, delayMs });
+          this.queue.push({ jobId, data: pipelineStep.schema.parse(data), delayMs }); // with its defaults, as queued
         }
         return Promise.resolve();
       },
@@ -66,8 +74,17 @@ class World implements Chats {
       },
       hasBot: () => this.bot,
       pausedUntil: () => Promise.resolve(this.paused),
-      projects: () => ['app'],
+      workspace: {
+        repos: () => Promise.resolve(this.repos),
+        files: (folder) => Promise.resolve(this.files[folder] ?? []),
+        about: (folder) => `  Top level: ${(this.files[folder] ?? []).join(', ')}`,
+      },
+      ask: (prompt) => {
+        this.asked.push(prompt);
+        return Promise.resolve(this.answer);
+      },
       pollMs: 2,
+      pickupS: 3600,
       companionWaitS: 3600,
     };
   }
@@ -89,9 +106,17 @@ class World implements Chats {
     return Promise.resolve(this.live.has(thread));
   }
 
+  // T3's database: a live chat's run is going; a stopped one's was interrupted, an ended one's completed
+  runs(thread: string) {
+    const live = this.live.has(thread);
+    const last = live ? 'running' : this.stopped.includes(thread) ? 'interrupted' : 'completed';
+    return Promise.resolve({ going: live ? [{ thread, status: 'running' }] : [], last });
+  }
+
   stop(thread: string) {
+    if (this.stopRefused) return Promise.reject(new Error(this.stopRefused));
     this.stopped.push(thread);
-    this.live.delete(thread);
+    if (!this.stopIgnored) this.live.delete(thread);
     return Promise.resolve();
   }
 
@@ -156,6 +181,7 @@ function dispatch(over: Partial<pipeline.Dispatch> = {}, settings: Partial<pipel
       labels: [],
       priority: 2,
     },
+    hints: { comments: [] as string[], links: [] as string[] },
     settings: { plans: 'risky' as const, merge: 'ask' as const, rounds: 3, ...settings },
     ...over,
   };
@@ -279,8 +305,14 @@ describe('the card pipeline', () => {
     expect(w.lastAsk()?.text).toContain('Fix it');
     w.live.add('t1'); // the owner talks in the chat meanwhile
     await pipeline.decide(w.deps, { runId: 'run1', ask: 'plan', yes: false, by: 'owner' });
-    expect(w.stage()).toBe('stopped');
+    expect(w.stage()).toBe('stopping');
+    expect(w.reports.at(-1)?.report).toMatchObject({ detail: 'plan declined', halt: { state: 'requesting' } });
+    await w.next(); // stop: T3 takes it
     expect(w.stopped).toEqual(['t1']);
+    expect(w.reports.at(-1)?.report).toMatchObject({ detail: 'plan declined', halt: { state: 'confirming' } });
+    expect(w.stage()).toBe('stopping');
+    await w.next(); // T3 read again: settled
+    expect(w.reports.at(-1)).toMatchObject({ stage: 'stopped', report: { halt: { state: 'halted' } } });
     expect(pipeline.decide(w.deps, { runId: 'run1', ask: 'plan', yes: true, by: 'owner' })).rejects.toThrow(
       'Nothing waits on that answer here.',
     );
@@ -446,10 +478,25 @@ describe('the card pipeline', () => {
     );
     await pipeline.stopRun(w.deps, 'run1', 'owner');
     await step; // the waiting step sees the run moved on and ends
-    expect(w.stage()).toBe('stopped');
+    expect(w.stage()).toBe('stopping');
+    expect(w.reports.at(-1)?.stage).toBe('stopping');
+    await w.next(); // stop: T3 takes it
     expect(w.stopped).toEqual(['t1']);
+    expect(w.reports.at(-1)?.report.halt).toEqual({ state: 'confirming', why: 'T3 took the stop for the chat' });
+    expect(w.stage()).toBe('stopping'); // taken is not seen stopped
+    expect(w.queue.at(-1)?.delayMs).toBe(HALT_CHECK_MS[0]);
+    await w.next(); // T3 read again: the chat's run settled
+    expect(w.reports.at(-1)).toEqual({
+      runId: 'run1',
+      stage: 'stopped',
+      report: {
+        detail: 'stopped by owner',
+        halt: { state: 'halted', why: "T3 shows the chat's run settled (status interrupted)" },
+      },
+    });
+    const reports = w.reports.length;
     await pipeline.stopRun(w.deps, 'run1', 'owner'); // a stopped run stays as it is
-    expect(w.stopped).toEqual(['t1']);
+    expect([w.stopped, w.queue.length, w.reports.length]).toEqual([['t1'], 0, reports]);
     await pipeline.startRun(w.deps, dispatch());
     expect(w.reports.at(-1)?.report.detail).toBe('attempt 2');
     const again = w.next();
@@ -462,6 +509,112 @@ describe('the card pipeline', () => {
     expect(w.started[1]?.message).toContain('attempt 2');
     await pipeline.stopRun(w.deps, 'run1', 'owner');
     await again;
+  });
+
+  test("a chat T3 won't stop is tried again later, doubling, and the run is stuck after the last try", async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.stopRefused = 'runtime_mode_escalation_denied';
+    await pipeline.stopRun(w.deps, 'run1', 'owner'); // Docket's call completes: the halting is the agent's
+    await step;
+    expect(w.stage()).toBe('stopping');
+    const halt = () => [w.reports.at(-1)?.report.detail, w.reports.at(-1)?.report.halt];
+    expect(halt()).toEqual(['stopped by owner', { state: 'requesting', why: '' }]);
+    const refused = { state: 'requesting' as const, why: 'the chat: runtime_mode_escalation_denied' };
+    const delays: number[] = [];
+    for (let n = 1; n < HALT_TRIES; n++) {
+      await w.next();
+      expect(halt()).toEqual(['stopped by owner', refused]);
+      delays.push(w.queue.at(-1)?.delayMs ?? 0);
+    }
+    expect(delays).toEqual([pipeline.HALT_RETRY_MS, pipeline.HALT_RETRY_MS * 2]);
+    await w.next();
+    expect(w.stage()).toBe('stopping'); // never stopped: T3 was not seen to settle it
+    expect(halt()).toEqual(['stopped by owner', { ...refused, state: 'stuck' }]);
+    expect([w.queue.length, w.live.has('t1')]).toEqual([0, true]);
+    await pipeline.stopRun(w.deps, 'run1', 'owner'); // a stuck run stays as it is
+    expect(w.queue).toHaveLength(0);
+  });
+
+  test('a stop T3 takes but whose chat goes on is never halted: read again, stopped again, then stuck', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.stopIgnored = true;
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+    const states: string[] = [];
+    const delays: number[] = [];
+    while (w.queue.length) {
+      await w.next();
+      states.push(w.reports.at(-1)?.report.halt?.state ?? '');
+      delays.push(w.queue.at(0)?.delayMs ?? -1);
+    }
+    const reads = HALT_CHECK_MS.map(() => 'confirming').slice(1); // the last read sends it back to requesting
+    const round = ['confirming', ...reads, 'requesting'];
+    expect(states).toEqual([...round, ...round, 'confirming', ...reads, 'stuck']);
+    const waits = [...HALT_CHECK_MS, 0];
+    expect(delays).toEqual([...waits, ...waits, ...HALT_CHECK_MS, -1]);
+    expect(w.stopped).toEqual(Array.from({ length: HALT_TRIES }, () => 't1'));
+    expect(w.reports.at(-1)?.report.halt).toEqual({
+      state: 'stuck',
+      why: 'T3 still shows running: the chat (status running)',
+    });
+  });
+
+  test('a stopped run whose chat had already ended halts on the read alone, sending no stop', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.end('t1');
+    await pipeline.stopRun(w.deps, 'run1', 'owner');
+    await step;
+    await w.next();
+    expect(w.stopped).toEqual([]);
+    expect(w.reports.at(-1)?.report.halt).toEqual({
+      state: 'halted',
+      why: "T3 shows the chat's run settled (status completed)",
+    });
+    expect(w.queue).toHaveLength(0);
+  });
+
+  test('a chat stopped on a later try halts the run', async () => {
+    const w = world();
+    await pipeline.startRun(w.deps, dispatch());
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 1,
+    );
+    w.stopRefused = 'T3 closed the connection (1006)';
+    await pipeline.stepFailed(w.deps, { runId: 'run1', step: 'plan', attempt: 1 } as pipeline.Step, 'it broke');
+    await step;
+    expect(w.stage()).toBe('failed');
+    await w.next();
+    expect(w.reports.at(-1)?.report).toEqual({
+      detail: 'plan failed: it broke',
+      halt: { state: 'requesting', why: 'the chat: T3 closed the connection (1006)' },
+    });
+    w.stopRefused = '';
+    await w.next();
+    expect(w.stopped).toEqual(['t1']);
+    expect(w.reports.at(-1)?.report.halt?.state).toBe('confirming');
+    await w.next();
+    expect(w.reports.at(-1)?.report.halt?.state).toBe('halted');
+    expect(w.queue).toHaveLength(0);
   });
 
   test('a re-sent dispatch of a run that goes on is a no-op', async () => {
@@ -511,15 +664,6 @@ describe('the card pipeline', () => {
     expect(text).toContain(`${pipeline.folder(w.deps, 'run1')}/card.json`);
   });
 
-  test('no repository to work in fails the run with why', async () => {
-    const w = world();
-    w.deps.projects = () => ['app', 'web'];
-    await pipeline.startRun(w.deps, dispatch());
-    await w.next();
-    expect(w.stage()).toBe('failed');
-    expect(w.reports.at(-1)?.report.detail).toContain('Which repository is this for?');
-  });
-
   test('a run that fails stops a chat of it still going', async () => {
     const w = world();
     await pipeline.startRun(w.deps, dispatch());
@@ -531,6 +675,7 @@ describe('the card pipeline', () => {
     await pipeline.stepFailed(w.deps, { runId: 'run1', step: 'plan', attempt: 1 } as pipeline.Step, 'T3 crashed');
     await step;
     expect(w.stage()).toBe('failed');
+    await w.next(); // stop: its chats halt
     expect(w.stopped).toEqual(['t1']);
   });
 
@@ -627,6 +772,69 @@ describe('with a companion', () => {
     expect(w.stage()).toBe('merge_ok');
   });
 
+  test('one that never picks it up (down or stuck) leaves it to the agent after the pickup window', async () => {
+    const w = world();
+    w.bot = true;
+    w.deps.pickupS = 0.05;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.started.length,
+      (n) => n === 2,
+    );
+    expect(w.started[1]?.title.startsWith('Review ')).toBe(true);
+    expect(w.facts()?.reviewBy).toBe('agent');
+    expect(w.deps.db.select().from(handovers).all()).toMatchObject([
+      { state: 'refused', problem: 'the companion did not pick it up within 0 minutes' },
+    ]);
+    expect(w.reports.some((r) => r.report.detail?.includes('did not pick it up'))).toBe(true);
+    w.end('t2', 'review.json', { verdict: 'approve' });
+    await step;
+    expect(w.stage()).toBe('merge_ok');
+  });
+
+  test('one it picked up is waited for past the pickup window, up to the answer cap', async () => {
+    const w = world();
+    w.bot = true;
+    w.deps.pickupS = 0.05;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.deps.db.select().from(handovers).all(),
+      (rows) => rows.length === 1,
+    );
+    w.deps.db.update(handovers).set({ state: 'taken', taken: w.ctx.now() }).run();
+    await Bun.sleep(150);
+    expect(w.started).toHaveLength(1); // no review chat of its own
+    expect(w.deps.db.select().from(handovers).all()).toMatchObject([{ state: 'taken' }]);
+    w.deps.db.update(handovers).set({ state: 'done', verdict: 'approve', summary: 'good' }).run();
+    await step;
+    expect(w.stage()).toBe('merge_ok');
+  });
+
+  test('one it picked up but never answers is left to the agent after the answer cap', async () => {
+    const w = world();
+    w.bot = true;
+    w.deps.companionWaitS = 0.05;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.deps.db.select().from(handovers).all(),
+      (rows) => rows.length === 1,
+    );
+    w.deps.db.update(handovers).set({ state: 'taken', taken: w.ctx.now() }).run();
+    await until(
+      () => w.started.length,
+      (n) => n === 2,
+    );
+    expect(w.deps.db.select().from(handovers).all()).toMatchObject([
+      { state: 'refused', problem: 'no answer from the companion' },
+    ]);
+    w.end('t2', 'review.json', { verdict: 'approve' });
+    await step;
+    expect(w.stage()).toBe('merge_ok');
+  });
+
   test("the merge is the owner's, through the agent's own sign-in, never the companion's GitHub App", async () => {
     const w = world();
     w.bot = true;
@@ -650,5 +858,170 @@ describe('with a companion', () => {
         .all()
         .map((h) => h.kind),
     ).toEqual(['review']);
+  });
+
+  test('the owner’s yes merges only a green PR: a running CI is waited for, a failing one goes back to them', async () => {
+    const w = world();
+    w.bot = true;
+    await toReview(w);
+    const step = w.next();
+    await until(
+      () => w.deps.db.select().from(handovers).all(),
+      (rows) => rows.length === 1,
+    );
+    w.deps.db.update(handovers).set({ state: 'done', verdict: 'approve' }).run();
+    await step;
+    await w.next(); // offer-merge
+    w.pr.statusCheckRollup = [{ conclusion: '' }]; // still running
+    await pipeline.decide(w.deps, { runId: 'run1', ask: 'merge', yes: true, by: 'owner' });
+    await w.next();
+    expect(w.stage()).toBe('merging');
+    expect(w.queue.at(-1)).toMatchObject({ delayMs: 60_000, data: { step: 'merge', round: 1 } });
+    w.pr.statusCheckRollup = [{ conclusion: 'FAILURE' }];
+    await w.next();
+    expect(w.stage()).toBe('merge_ok');
+    expect(w.facts()?.note).toContain('Not merged: CI is failing');
+    expect(w.ghCalls.filter((c) => c[1] === 'merge')).toHaveLength(0);
+    expect(w.queue.at(-1)?.data.step).toBe('follow-merge');
+  });
+});
+
+// The owner's workspace as the problem showed it: four repositories and a board that names none.
+const FOUR: WorkspaceRepo[] = [
+  { folder: 'companions', github: '' },
+  { folder: 'kaset-app', github: 'acme/kaset' },
+  { folder: 'netzero-platform', github: 'netzerosa/platform' },
+  { folder: 'raqeeb', github: 'acme/raqeeb' },
+];
+
+function four(): World {
+  const w = world();
+  w.repos = FOUR;
+  w.files = {
+    companions: ['README.md', 'leafy/prompt.md'],
+    'kaset-app': ['README.md', 'src/app.tsx', 'src/table.tsx'],
+    'netzero-platform': ['README.md', 'apps/web/src/account-manager/account-managers.tsx', 'apps/web/src/table.tsx'],
+    raqeeb: ['README.md', 'lib/main.dart'],
+  };
+  return w;
+}
+
+// The run's first step: the repository it plans in and why, or why it failed.
+async function picked(w: World, d = dispatch()): Promise<{ project: string; picked: string } | string> {
+  await pipeline.startRun(w.deps, d);
+  const planning = w.queue.findIndex((q) => q.data.runId === d.runId && q.data.step === 'plan');
+  w.queue.unshift(...w.queue.splice(planning, 1)); // before an earlier run's next step
+  const chats = w.started.length;
+  const step = w.next();
+  await until(
+    () => (w.started.length > chats || w.stage(d.runId) === 'failed' ? 1 : 0),
+    (n) => n === 1,
+  );
+  if (w.stage(d.runId) === 'failed') {
+    await step;
+    return w.reports.at(-1)?.report.detail ?? '';
+  }
+  w.end(w.started.at(-1)?.thread ?? '', 'card.json', PLAN, d.runId);
+  await step;
+  const f = w.facts(d.runId);
+  return { project: f?.project ?? '', picked: f?.picked ?? '' };
+}
+
+function issue(body: string, over: Partial<pipeline.Dispatch['issue']> = {}) {
+  const d = dispatch();
+  return { ...d, issue: { ...d.issue, body, ...over } };
+}
+
+describe('the repository a run works in', () => {
+  test('the only one there is, with nothing to say about it', async () => {
+    const w = world();
+    expect(await picked(w)).toEqual({ project: 'app', picked: '' });
+    expect(w.started[0]?.project).toBe(`${w.ctx.env.workspace}/app`);
+    expect(w.reports.find((r) => r.stage === 'planning')?.report.picked).toBe('');
+  });
+
+  test('the setting names it by folder, path or GitHub owner/name; one not in the workspace fails the run', async () => {
+    for (const [repo, folder] of [
+      ['raqeeb', 'raqeeb'],
+      ['/workspace/netzero-platform', 'netzero-platform'],
+      ['netzerosa/platform', 'netzero-platform'],
+      ['https://github.com/acme/kaset', 'kaset-app'],
+    ]) {
+      expect(await picked(four(), dispatch({}, { repo }))).toEqual({ project: folder ?? '', picked: '' });
+    }
+    const w = four();
+    expect(await picked(w, dispatch({}, { repo: 'netzerosa/other' }))).toBe(
+      `The repository set for it, netzerosa/other, is not in ${w.ctx.env.workspace} (there: companions, kaset-app, ` +
+        'netzero-platform, raqeeb). Clone it there or change the setting.',
+    );
+  });
+
+  test('a file the issue names that is in one repository', async () => {
+    const w = four();
+    const d = issue('The table in .../account-manager/account-managers.tsx shows the wrong totals.');
+    const why = 'Picked netzero-platform: the issue names .../account-manager/account-managers.tsx, which is there';
+    expect(await picked(w, d)).toEqual({ project: 'netzero-platform', picked: why });
+    expect(w.reports.find((r) => r.stage === 'planning')?.report.picked).toBe(why);
+    expect(w.asked).toEqual([]);
+  });
+
+  test('a GitHub link on the issue (a PR, a branch), or a repository it names in a comment', async () => {
+    const linked = { ...issue('Fix it'), hints: { comments: [], links: ['https://github.com/acme/raqeeb/pull/3'] } };
+    expect(await picked(four(), linked)).toEqual({
+      project: 'raqeeb',
+      picked: 'Picked raqeeb: the issue links github.com/acme/raqeeb',
+    });
+    const said = { ...issue('Fix it'), hints: { comments: ['This one is for kaset-app.'], links: [] } };
+    expect(await picked(four(), said)).toEqual({
+      project: 'kaset-app',
+      picked: 'Picked kaset-app: the issue names it',
+    });
+  });
+
+  test('clues that point two ways are no answer: the board’s earlier runs say', async () => {
+    const w = four();
+    expect(await picked(w, dispatch({ runId: 'run0' }, { repo: 'raqeeb' }))).toMatchObject({ project: 'raqeeb' });
+    expect(await picked(w, issue('The src/table.tsx and apps/web/src/table.tsx headers'))).toEqual({
+      project: 'raqeeb',
+      picked: "Picked raqeeb: the board's last run worked there",
+    });
+  });
+
+  test('the board’s name, when nothing else says', async () => {
+    const w = four();
+    const d = issue('Make it faster', { board: { id: 'b1', key: 'ENG', name: 'Netzero Tasks' } });
+    expect(await picked(w, d)).toEqual({
+      project: 'netzero-platform',
+      picked: "Picked netzero-platform: its name is closest to the board's, Netzero Tasks",
+    });
+  });
+
+  test('last, the model picks one of them; any other answer fails the run, listing them', async () => {
+    const w = four();
+    w.answer = '`raqeeb`';
+    expect(await picked(w, issue('The prayer times are off by a minute', { labels: ['bug'] }))).toEqual({
+      project: 'raqeeb',
+      picked: "Picked raqeeb: asked the model, which read the issue and each repository's README",
+    });
+    expect(w.asked[0]).toContain('Title: Fix login\nLabels: bug\n> The prayer times are off by a minute');
+    expect(w.asked[0]).toContain('- raqeeb (github.com/acme/raqeeb)\n  Top level: README.md, lib/main.dart');
+
+    const lost = four();
+    lost.answer = 'the-website';
+    expect(await picked(lost, issue('Make it faster'))).toBe(
+      `Couldn't tell which repository this is for (in ${lost.ctx.env.workspace}: companions, kaset-app, ` +
+        "netzero-platform, raqeeb). Name a file or the repository in the issue, or set the board's repository.",
+    );
+    expect(lost.asked).toHaveLength(1);
+  });
+
+  test('a failed run started again picks with what the issue says now', async () => {
+    const w = four();
+    expect(await picked(w, issue('Make it faster'))).toContain("Couldn't tell which repository");
+    const now = { ...issue('Make it faster'), hints: { comments: ['See lib/main.dart'], links: [] } };
+    expect(await picked(w, now)).toEqual({
+      project: 'raqeeb',
+      picked: 'Picked raqeeb: the issue names lib/main.dart, which is there',
+    });
   });
 });

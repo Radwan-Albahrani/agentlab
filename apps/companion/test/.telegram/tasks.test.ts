@@ -402,7 +402,8 @@ test('a usage limit pauses and resumes with plain lines', async () => {
   expect(machine.paused(task)).toBeTruthy();
   expect(task.phase).toBe('paused');
   const edits = api.of('editMessageText');
-  expect(body(edits.at(-1) ?? {})).toContain('Paused for the usage limit');
+  expect(body(edits.at(-1) ?? {})).toContain("; I'll answer then.");
+  expect(body(edits.at(-1) ?? {})).toContain('Out of usage until');
   // T3 resumes: a run is going again, the pause is lifted
   snap('', null, { running: true });
   task.last_status_at = 0;

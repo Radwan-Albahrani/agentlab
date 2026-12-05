@@ -10,6 +10,7 @@ import type { Host } from '../context.ts';
 
 export const ORPHAN_HOURS = 2;
 const TICKS = 100; // the kernel's USER_HZ: /proc/<pid>/stat counts start times in these
+export const STOP_WAIT_MS = 5_000; // how long a SIGTERM'd process gets to leave /proc before it counts as not stopped
 const SUPERVISOR = 'supervisorctl -c /etc/agent-supervisord.conf';
 
 export interface Proc {
@@ -102,6 +103,7 @@ export interface Sweep {
   proc?: string;
   now?: number; // epoch s
   kill?: (pid: number) => void;
+  waitMs?: number;
 }
 
 const term = (pid: number): void => {
@@ -207,13 +209,14 @@ export async function sweepProcesses(
     }
     const tree = [p, ...descendants(all, p.pid)];
     const failed = dry ? [] : stop(tree, proc, kill);
-    for (const t of tree) if (!failed.includes(t.pid)) stopped.add(t.pid);
+    const alive = dry || failed.length ? [] : await stillRunning(tree, proc, opts.waitMs ?? STOP_WAIT_MS);
+    for (const t of tree) if (!failed.includes(t.pid) && !alive.includes(t.pid)) stopped.add(t.pid);
     const started = tree.length > 1 ? `, with ${plural(tree.length - 1, 'process')} it started` : '';
-    items.push(
-      failed.length
-        ? item(name, 'failed', `orphaned ${hours(age)}; it would not stop`)
-        : item(name, 'cleaned', `orphaned, its session gone; running ${hours(age)}${started}`),
-    );
+    if (failed.length) items.push(item(name, 'failed', `orphaned ${hours(age)}; it would not stop`));
+    else if (alive.length) {
+      const wait = (opts.waitMs ?? STOP_WAIT_MS) / 1000;
+      items.push(item(name, 'failed', `orphaned ${hours(age)}; sent SIGTERM, still running after ${wait} s`));
+    } else items.push(item(name, 'cleaned', `orphaned, its session gone; running ${hours(age)}${started}`));
   }
   items.push(...zombieItems(agent, zombies, init, stopped));
   return items;
@@ -237,6 +240,22 @@ function stop(tree: readonly Proc[], proc: string, kill: (pid: number) => void):
     }
   }
   return failed;
+}
+
+// The pids /proc still shows as the same live process once `waitMs` passed (a zombie has stopped).
+async function stillRunning(tree: readonly Proc[], proc: string, waitMs: number): Promise<number[]> {
+  const live = (): number[] =>
+    tree
+      .filter((p) => {
+        const now = readProc(proc, p.pid);
+        return now?.start === p.start && now.state !== 'Z';
+      })
+      .map((p) => p.pid);
+  for (const until = performance.now() + waitMs; ;) {
+    const left = live();
+    if (!left.length || performance.now() >= until) return left;
+    await Bun.sleep(Math.min(200, waitMs));
+  }
 }
 
 // Zombies only need their parent to collect them: the ones whose orphaned parent was stopped go with it.

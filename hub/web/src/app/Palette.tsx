@@ -2,11 +2,12 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useFound, useNowBoard } from '../api/queries';
 import type { Found } from '../api/types';
+import { isHostAgent } from '../theme/hues';
 import { useScheme } from '../theme/mode';
 import { Icon } from '../ui/Icon';
 import { Search, type SearchEntry } from '../ui/Search';
 import { Badge } from '../ui/status';
-import type { Menu } from './menu';
+import { HOST_AGENT, HOST_AGENT_NOTE, type Menu } from './menu';
 
 interface Command extends SearchEntry {
   run: () => void;
@@ -123,6 +124,7 @@ function useCommands(menu: Menu, query: string): Command[] {
         icon: icon('sliders'),
         run: go(`${i.to}/settings/${page}`),
       });
+  const host = new Set(menu.host.map((i) => i.to));
   for (const i of [...menu.main, ...menu.host, ...menu.agents, ...menu.system]) {
     const m = i.mark;
     const agent = 'agent' in m ? m.agent : undefined;
@@ -131,13 +133,21 @@ function useCommands(menu: Menu, query: string): Command[] {
       id: `go-${i.to}`,
       group: 'Go to',
       label: i.short ?? i.label,
+      // the tier, found by "host" or "container" too
+      hint: agent && (host.has(i.to) ? HOST_AGENT_NOTE : menu.host.length ? 'Container agent' : undefined),
       icon: agent && !name ? badge(agent) : icon(name ?? 'arrow'),
       hue: agent,
       run: go(i.to),
     });
   }
   for (const a of now)
-    out.push({ id: `chat-${a.name}`, group: 'Open', label: `${a.name} chat`, icon: icon('chat'), run: external(a.chat) });
+    out.push({
+      id: `chat-${a.name}`,
+      group: 'Open',
+      label: `${isHostAgent(a.name) ? HOST_AGENT : a.name} chat`,
+      icon: icon('chat'),
+      run: external(a.chat),
+    });
   out.push({
     id: 'theme',
     group: 'Actions',

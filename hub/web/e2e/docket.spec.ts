@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIResponse, type Browser, type Locator, type Page } from '@playwright/test';
 
 // Docket over each hub's own real Docket service (apps/docket/test/instance.ts), seeded with: Engineering (ENG), the
 // admin's team board with sara a member and agent admin working two issues (a plan and a merge wait on the admin, a
@@ -14,16 +14,25 @@ function docketOf(base: string): string {
   return url.origin;
 }
 
-async function fresh(page: Page, empty = false) {
+async function fresh(page: Page, empty = false, mine = false) {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const base = test.info().project.use.baseURL ?? '';
   const reset = await page.request.post(`${docketOf(base)}/test/reset`, { data: { empty } });
   expect(reset.ok()).toBe(true);
+  if (!mine) await allIssues(page);
   return errors;
 }
 
-async function open(page: Page, view?: 'board' | 'list', path = '/docket/ENG') {
+// A board opens on the person's own issues (Assigned to me); these tests start from All, until a view is picked.
+async function allIssues(page: Pick<Page, 'addInitScript'>) {
+  await page.addInitScript(() => {
+    for (const board of ['ENG', 'DES', 'NOTES', 'PO', 'MT'])
+      if (!localStorage.getItem(`docket.saved-view.${board}`)) localStorage.setItem(`docket.saved-view.${board}`, 'all');
+  });
+}
+
+async function open(page: Page, view?: 'todo' | 'board' | 'list', path = '/docket/ENG') {
   // the first time only: a reload keeps what the page chose since
   if (view)
     await page.addInitScript((v) => {
@@ -44,6 +53,7 @@ async function asSara(browser: Browser) {
     extraHTTPHeaders: { 'X-Agentlab-User': SARA },
     viewport: { width: 1400, height: 1000 },
   });
+  await allIssues(context);
   return { context, page: await context.newPage() };
 }
 
@@ -89,6 +99,9 @@ test('create an issue with C: a title, a Markdown description with a checklist, 
   await expect(dialog.getByRole('button', { name: /^Board: Engineering/ })).toBeVisible();
   await dialog.getByRole('textbox', { name: 'Issue title' }).fill('Write the upgrade guide');
   await dialog.getByRole('textbox', { name: 'Description' }).fill('Steps:\n- [ ] list the breaking changes');
+  // the unset properties wait behind More
+  await expect(dialog.getByRole('button', { name: /^Priority:/ })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'More', exact: true }).click();
   await dialog.getByRole('button', { name: /^Priority:/ }).click();
   await option(page, 'High').click();
   await dialog.getByRole('button', { name: /^Labels:/ }).click();
@@ -254,17 +267,18 @@ test('the command bar, views (My issues, a shared view) and the list @one-theme'
   await expect(page.getByRole('list', { name: 'Working' }).getByRole('listitem')).toHaveCount(1);
   await expect(page.getByRole('dialog')).toHaveCount(0); // the bar has faded
 
-  await page.getByRole('button', { name: /^View:/ }).click();
-  await page.getByRole('menuitemradio', { name: 'My issues' }).click();
+  await page.getByRole('radio', { name: 'Assigned to me' }).click();
   await expect(card(page, 'Rate-limit the public API')).toBeVisible(); // admin's agent's
   await expect(card(page, 'Sign in with a passkey')).toHaveCount(0); // sara's
 
-  // a view for the whole board: urgent ones
-  await page.getByRole('button', { name: /^View:/ }).click();
-  await page.getByRole('menuitemradio', { name: 'All issues' }).click();
-  await page.getByRole('button', { name: 'Priority', exact: true }).click();
+  // a view for the whole board: urgent ones, from the Filter sheet
+  await page.getByRole('radio', { name: 'All', exact: true }).click();
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  const filter = page.getByRole('dialog', { name: 'Filter' });
+  await filter.getByRole('button', { name: 'Priority', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Urgent' }).click();
-  await page.getByRole('button', { name: 'Save as a view' }).click();
+  await expect(page.getByRole('button', { name: 'Filter, 1 on' })).toBeVisible();
+  await filter.getByRole('button', { name: 'Save as a view' }).click();
   await page.getByRole('textbox', { name: 'View name' }).fill('Fires');
   await page.getByRole('switch', { name: 'Share with the board' }).click();
   await page.getByRole('button', { name: 'Save view' }).click();
@@ -272,8 +286,7 @@ test('the command bar, views (My issues, a shared view) and the list @one-theme'
 
   const sara = await asSara(browser);
   await sara.page.goto('/docket/ENG');
-  await sara.page.getByRole('button', { name: /^View:/ }).click();
-  await expect(sara.page.getByRole('menuitemradio', { name: /Fires/ })).toBeVisible();
+  await expect(sara.page.getByRole('radio', { name: /Fires/ })).toBeVisible();
   await sara.context.close();
 
   await page.keyboard.press('ControlOrMeta+k');
@@ -371,7 +384,7 @@ test('a private board is its owner’s alone: an admin sees how much is on it, n
 test('no board yet: what a board is, and the two ways to start one @one-theme', async ({ page }) => {
   const errors = await fresh(page, true);
   await page.goto('/docket');
-  await expect(page.getByRole('heading', { name: 'No boards yet' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'No boards yet' })).toBeVisible();
   await page.getByRole('button', { name: 'New private board' }).click();
   const made = page.getByRole('dialog', { name: 'New board' });
   await expect(made.getByRole('radio', { name: 'Private' })).toBeChecked();
@@ -382,31 +395,63 @@ test('no board yet: what a board is, and the two ways to start one @one-theme', 
   expect(errors).toEqual([]);
 });
 
-test('board settings: the pipeline and its merge policy, and Linear stays optional @one-theme', async ({ page }) => {
+test('board settings: Board, Agents and Linear; a preset for the pipeline, each setting in Fine-tune @one-theme', async ({
+  page,
+}) => {
   const errors = await fresh(page);
   await open(page, 'list');
-  await page.getByRole('button', { name: 'Board settings' }).click();
+  await page.getByRole('button', { name: 'More', exact: true }).first().click();
+  await page.getByRole('menuitem', { name: 'Board settings' }).click();
   const settings = sheet(page);
-  await settings.getByRole('radio', { name: 'Pipeline' }).click();
+  await expect(settings.getByRole('radio')).toHaveText(['Board', 'Agents', 'Linear']);
+  // Board: the repository among the agent's workspace's, by its folder
+  await expect(settings.getByRole('button', { name: 'app', exact: true })).toBeVisible();
+  await settings.getByRole('button', { name: 'Customize' }).click();
+  await settings.getByRole('button', { name: /^Statuses/ }).click();
+  await expect(settings.getByRole('textbox', { name: 'Name of Ready' })).toBeVisible();
+  await settings.getByRole('button', { name: 'Board', exact: true }).click();
+
+  await settings.getByRole('radio', { name: 'Agents' }).click();
   await expect(settings.getByRole('switch', { name: 'Agents work here' })).toBeChecked();
-  await expect(settings.getByRole('radio', { name: 'Ask' }).last()).toBeChecked(); // merges wait on the owner's OK
-  await expect(settings.getByRole('textbox', { name: 'Repository' })).toHaveValue('example/app');
+  const question = settings.getByRole('radiogroup', { name: 'How much do agents do on their own?' });
+  // the seed's starts wait on a Start, with Balanced's plans and merges: no preset, so Custom
+  await expect(settings.getByText(/^Custom: agents ask before they start/)).toBeVisible();
+  await settings.getByRole('button', { name: 'Fine-tune' }).click();
+  const merging = settings.getByRole('radiogroup', { name: 'Merging' });
+  await expect(merging.getByRole('radio', { name: 'Ask' })).toBeChecked(); // merges wait on the owner's OK
+  await question.getByRole('radio', { name: 'Balanced' }).click();
+  await expect(question.getByRole('radio', { name: 'Balanced' })).toBeChecked();
+  await question.getByRole('radio', { name: 'Careful' }).click();
+  await expect(settings.getByRole('radiogroup', { name: 'Starting' }).getByRole('radio', { name: 'Ask' })).toBeChecked();
+  // a setting of its own makes it Custom
+  await merging.getByRole('radio', { name: 'Never' }).click();
+  await expect(settings.getByText(/^Custom: /)).toBeVisible();
+
   await settings.getByRole('radio', { name: 'Linear' }).click();
   await expect(settings.getByRole('textbox', { name: /Linear API key/ })).toBeVisible();
-  await settings.getByRole('radio', { name: 'Statuses' }).click();
-  await expect(settings.getByRole('textbox', { name: 'Name of Ready' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a board opens on what is assigned to you, and keeps the view you pick', async ({ page }) => {
+  const errors = await fresh(page, false, true);
+  await open(page, 'list');
+  await expect(page.getByRole('radio', { name: 'Assigned to me' })).toBeChecked();
+  await expect(card(page, 'Rate-limit the public API')).toBeVisible(); // admin's agent's
+  await expect(card(page, 'Sign in with a passkey')).toHaveCount(0); // sara's
+  await page.getByRole('radio', { name: 'All', exact: true }).click();
+  await expect(card(page, 'Sign in with a passkey')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('radio', { name: 'All', exact: true })).toBeChecked();
   expect(errors).toEqual([]);
 });
 
 for (const width of [390, 320])
-  test(`a phone at ${width}: the list first, pickers as sheets, select and bulk edit, nothing sideways @phone`, async ({
-    page,
-  }) => {
+  test(`a phone at ${width}: the list, pickers as sheets, select and bulk edit, nothing sideways @phone`, async ({ page }) => {
     const errors = await fresh(page);
     await page.setViewportSize({ width, height: 800 });
-    await open(page);
+    await open(page, 'list');
     const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    await expect(page.getByRole('list', { name: 'Ready' })).toBeVisible(); // the list is a phone's first view
+    await expect(page.getByRole('list', { name: 'Ready' })).toBeVisible();
     expect(await sideways()).toBeLessThanOrEqual(0);
 
     await card(page, 'Search issues by their Linear key').click();
@@ -522,6 +567,7 @@ for (const width of [390, 320])
 
     // the board is the pill atop the sheet, as Linear's team; a chip opens its picker as a sheet with a search
     await expect(form.getByRole('button', { name: /^Board: Engineering/ })).toBeInViewport();
+    await chips.getByRole('button', { name: 'More', exact: true }).click();
     await chips.getByRole('button', { name: /^Priority:/ }).click();
     await page.getByRole('combobox', { name: 'Priority' }).fill('high');
     await page.keyboard.press('Enter');
@@ -534,6 +580,57 @@ for (const width of [390, 320])
     await expect(page.getByText(/Undo for \d s/).first()).toBeVisible();
     expect(errors).toEqual([]);
   });
+
+test('"/" searches the board, in descriptions and comments too; "?" lists the keys @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  await open(page, 'list');
+  await page.keyboard.press('/');
+  const search = page.getByRole('searchbox', { name: 'Search issues' });
+  await expect(search).toBeFocused();
+  await search.fill('exponential'); // in a description only
+  await expect(card(page, 'Retry failed webhook deliveries with backoff')).toBeVisible();
+  await expect(card(page, 'Dark mode for the settings page')).toHaveCount(0);
+  await search.fill('safari'); // in a comment only
+  await expect(card(page, 'Sign in with a passkey')).toBeVisible();
+  await search.fill('');
+  await search.blur();
+  await page.keyboard.press('?');
+  const keys = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await expect(keys).toContainText('Search issues');
+  await page.keyboard.press('Escape');
+  await expect(keys).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('a phone’s new issue keeps its title over a long description, scrolled down and back up @phone @keyboard', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  const height = 800;
+  await page.setViewportSize({ width: 390, height });
+  await open(page);
+  await page.getByRole('button', { name: 'New issue', exact: true }).first().click();
+  const form = page.getByRole('dialog', { name: 'New issue' });
+  const title = form.getByRole('textbox', { name: 'Issue title' });
+  await title.fill('Audit the agent-facing text');
+  await keyboardUp(page, height - KEYBOARD);
+  const lines = Array.from({ length: 40 }, (_, i) => `${i + 1}. A line long enough to wrap on a phone, and then some.`);
+  await form.getByLabel('Description', { exact: true }).fill(lines.join('\n'));
+  const scroller = form.locator('[data-dock]').locator('..');
+  await scroller.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(title).not.toBeInViewport();
+  await scroller.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(title).toBeInViewport();
+  expect((await title.boundingBox())?.height ?? 0).toBeGreaterThan(20);
+  await title.focus();
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue('Audit the agent-facing text');
+  expect(errors).toEqual([]);
+});
 
 test('a phone’s issue page: back, its properties as chips under the title, the composer on the keyboard @phone @keyboard', async ({
   page,
@@ -563,4 +660,601 @@ test('a phone’s issue page: back, its properties as chips under the title, the
   await panel.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(sheet(page)).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+// To do's every state from the seed and a run the seed has no agent for: an agent working an issue with its live step,
+// and one merged with its PR (`only`: keep just these issues, for the empty state)
+async function withStates(page: Page, only?: (title: string) => boolean) {
+  await page.route(/\/api\/docket\/board\?board=ENG$/, async (route) => {
+    let res: APIResponse;
+    let d: { statuses: { id: string; name: string }[]; issues: Record<string, unknown>[] };
+    try {
+      res = await route.fetch();
+      d = (await res.json()) as typeof d;
+    } catch {
+      return; // a refetch the page dropped (closed or moved on) before its answer came: nothing left to answer
+    }
+    const id = (name: string) => d.statuses.find((s) => s.name === name)?.id ?? '';
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const patch: Record<string, Record<string, unknown>> = {
+      'Dark mode for the settings page': {
+        status: id('Working'),
+        assignee: { kind: 'agent', agent: 'admin' },
+        assigneeName: 'admin',
+        stage: 'working',
+        note: 'Checking 4 places · 6 people',
+        waitsOn: '',
+        blocked: false,
+      },
+      'Export issues as CSV': {
+        stage: 'merged',
+        pr: { repo: 'example/app', number: 41, url: 'https://github.com/example/app/pull/41' },
+        entered: Date.now() - 2 * 3_600_000,
+      },
+      'Passkey: recovery codes': { status: id('Ready'), due: day(2), assignee: null, assigneeName: '' },
+      'Passkey: the sign-in sheet': {
+        status: id('Working'),
+        assignee: { kind: 'agent', agent: 'admin' },
+        assigneeName: 'admin',
+        stage: 'failed',
+        note: 'The tests failed on Safari',
+        waitsOn: 'stuck',
+      },
+    };
+    d.issues = d.issues.map((c) => ({ ...c, ...patch[String(c['title'])] })).filter((c) => !only || only(String(c['title'])));
+    await route.fulfill({ response: res, json: d });
+  });
+}
+
+// a finger's drag right along a row, in steps; `release` false holds it there
+async function swipeRight(row: Locator, dx: number, release = true) {
+  await row.evaluate(
+    (li, a) => {
+      // the finger lands on the row's title, inside what listens for the drag
+      const el = li.querySelector('[data-open]') ?? li;
+      const r = li.getBoundingClientRect();
+      const y = r.top + r.height / 2;
+      const fire = (type: string, x: number) => {
+        el.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y }),
+        );
+      };
+      fire('pointerdown', r.left + 30);
+      for (let i = 1; i <= 8; i++) fire('pointermove', r.left + 30 + (a.dx * i) / 8);
+      if (a.release) fire('pointerup', r.left + 30 + a.dx);
+    },
+    { dx, release },
+  );
+}
+
+const shots = process.env.SHOTS;
+// a sheet done moving, for a picture of it or a click in it (a tall phone sheet's drag follows its scroll, never done)
+const settledIn = (dialog: Locator) =>
+  dialog.evaluate((el) =>
+    Promise.all(
+      el
+        .getAnimations({ subtree: true })
+        .filter((a) => a.timeline === document.timeline)
+        // one cancelled for another (its finished rejects) is done moving too
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+const settledSheet = (page: Page) => settledIn(sheet(page));
+const todoRow = (page: Page, title: string) =>
+  page.locator('li[data-card]').filter({ has: page.getByRole('button', { name: title, exact: true }) });
+const TODO_SECTIONS = /^(Needs you|In progress|To do|Backlog|Done)$/;
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: To do first, Needs you pinned, a ring for each state, a swipe hands an issue to the agent @phone`, async ({
+    page,
+  }, info) => {
+    const errors = await fresh(page);
+    await withStates(page);
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    const shot = async (name: string) => {
+      if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-${width}_${name}.png` });
+    };
+    const needs = page.getByRole('list', { name: 'Needs you' });
+    await expect(needs).toBeVisible();
+    const names = await page.getByRole('region').evaluateAll((all) => all.map((s) => s.getAttribute('aria-label') ?? ''));
+    expect(names.filter((n) => TODO_SECTIONS.test(n))).toEqual(['Needs you', 'In progress', 'To do', 'Backlog', 'Done']);
+    await expect(needs).toContainText('Needs you · approve the plan');
+    await expect(needs).toContainText('Needs you · OK the merge · PR #42');
+    await expect(needs).toContainText('Needs you · say Start');
+    await expect(needs).toContainText('Failed · The tests failed on Safari');
+    await expect(page.getByRole('list', { name: 'In progress' })).toContainText('Checking 4 places · 6 people');
+    await expect(page.getByRole('list', { name: 'Done' })).toContainText('Merged · PR #41');
+    await expect(page.getByRole('list', { name: 'To do' })).toContainText(/By \w+ · ENG-\d+/);
+    // Backlog starts folded
+    await expect(page.getByRole('list', { name: 'Backlog' })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    expect((await todoRow(page, 'Passkey: recovery codes').boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await shot('list');
+
+    await page.getByRole('button', { name: /^Backlog/ }).click();
+    await expect(page.getByRole('list', { name: 'Backlog' })).toContainText('Search issues by their Linear key');
+    await page.getByRole('button', { name: /^Done/ }).click();
+    await expect(page.getByRole('list', { name: 'Done' })).toHaveCount(0);
+    await page.getByRole('button', { name: /^Done/ }).scrollIntoViewIfNeeded();
+    await shot('backlog-open-done-folded');
+
+    // held part way the Agent action shows under the row; let go past its reach and the row is the agent's
+    const row = todoRow(page, 'Search issues by their Linear key');
+    await row.scrollIntoViewIfNeeded();
+    await swipeRight(row, 150, false);
+    await shot('swipe');
+    await swipeRight(row, 150);
+    await expect(page.getByText('Changed 1 issue.').first()).toBeVisible();
+    // out of Backlog into Ready on the agent: the seed's pipeline asks its owner to start it
+    await expect(needs).toContainText('Search issues by their Linear key');
+
+    // a tap opens the issue with its thread
+    await page.getByRole('button', { name: 'Rate-limit the public API', exact: true }).click();
+    await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Rate-limit the public API');
+    await settledSheet(page);
+    await shot('detail');
+    expect(errors).toEqual([]);
+  });
+
+// a real finger's drag right along a row: touches through the browser's own input, so touch-action and the pointer
+// events it makes from them are what a phone's are (Chromium's; Playwright gives WebKit no touch moves)
+async function touchSwipeRight(page: Page, row: Locator, dx: number) {
+  const box = await row.boundingBox();
+  if (!box) throw new Error('the row is not on screen');
+  const cdp = await page.context().newCDPSession(page);
+  const y = box.y + box.height / 2;
+  const at = (x: number) => [{ x, y, id: 1, radiusX: 4, radiusY: 4, force: 1 }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(box.x + 30) });
+  for (let i = 1; i <= 10; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(box.x + 30 + (dx * i) / 10) });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+test('a phone’s swipe on a Needs-you row brings up its ask; the answer is a tap there, never the swipe @phone', async ({
+  page,
+  browserName,
+}, info) => {
+  test.skip(browserName !== 'chromium', 'touch moves need Chromium');
+  const errors = await fresh(page);
+  await withStates(page);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    const needs = page.getByRole('list', { name: 'Needs you' });
+    const row = needs.locator('li[data-card]').filter({ hasText: 'Needs you · say Start' }).first();
+    const title = (await row.locator('[data-open]').textContent()) ?? '';
+    await touchSwipeRight(page, row, 200);
+    const ask = page.getByRole('dialog', { name: title });
+    await expect(ask).toBeVisible();
+    await expect(ask).toContainText('Needs you · Start it?');
+    await expect(ask.getByRole('button', { name: 'Start', exact: true })).toBeVisible();
+    // the swipe decided nothing: the row still waits on them
+    await expect(needs).toContainText(title);
+    await settledSheet(page);
+    if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-${width}_answer.png` });
+    if (width === 320) {
+      await ask.getByRole('button', { name: 'Not now', exact: true }).tap();
+      await expect(page.getByText('Moved to Backlog.').first()).toBeVisible();
+      await expect(ask).toBeHidden();
+      // it asks nothing any more (the test's agent is unreachable, so a failed call may still keep it under Needs you)
+      await expect(page.locator('li[data-card]').filter({ hasText: title })).not.toContainText('say Start');
+    } else await page.keyboard.press('Escape');
+  }
+  expect(errors).toEqual([]);
+});
+
+test('a phone with nothing for them: To do says so and offers a new issue @phone', async ({ page }, info) => {
+  const errors = await fresh(page);
+  await withStates(page, (title) => title.startsWith('Sign in'));
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    await expect(page.getByText('Nothing to do', { exact: true })).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-${width}_empty.png` });
+  }
+  expect(errors).toEqual([]);
+});
+
+test('To do on a desktop: one readable column, its Agent button hands an issue over, a new issue goes to the agent in a tap', async ({
+  page,
+}, info) => {
+  const errors = await fresh(page);
+  await withStates(page);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await open(page, 'todo');
+  await expect(page.getByRole('list', { name: 'Needs you' })).toBeVisible();
+  expect((await page.getByRole('region', { name: 'Needs you' }).boundingBox())?.width).toBeLessThanOrEqual(760);
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-1440_list.png` });
+
+  await page.getByRole('button', { name: 'Hand “Passkey: recovery codes” to admin' }).click();
+  await expect(page.getByText('Changed 1 issue.').first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'Rate-limit the public API', exact: true }).click();
+  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Rate-limit the public API');
+  await settledSheet(page);
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-1440_detail.png` });
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'New issue', exact: true }).first().click();
+  const form = page.getByRole('dialog', { name: 'New issue' });
+  await form.getByRole('textbox', { name: 'Issue title' }).fill('Draft the release notes');
+  await form.getByRole('button', { name: 'Hand to admin' }).click();
+  await expect(form.getByRole('button', { name: /^Status: Ready/ })).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_todo-1440_create.png` });
+  await form.getByRole('button', { name: 'Create issue' }).click();
+  await expect(sheet(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Draft the release notes');
+  expect(errors).toEqual([]);
+});
+
+// The throwaway Docket's import job, moved as the real one would go (apps/docket/test/instance.ts).
+async function importGoes(page: Page, state: string, more: Record<string, unknown> = {}) {
+  const base = test.info().project.use.baseURL ?? '';
+  expect((await page.request.post(`${docketOf(base)}/test/import`, { data: { state, ...more } })).ok()).toBe(true);
+}
+
+// A Linear team onto a new board from the empty Docket: the key (refused, then taken), the team, the board, the
+// import's progress, and the board it lands on.
+async function importWalk(page: Page, width: number, phone: boolean) {
+  const name = test.info().project.name;
+  const shot = async (what: string) => {
+    if (shots) await page.screenshot({ path: `${shots}/${name}_import-${width}_${what}.png` });
+  };
+  const errors = await fresh(page, true);
+  await page.setViewportSize({ width, height: phone ? 844 : 1000 });
+  await page.goto('/docket');
+  await expect(page.getByRole('region', { name: 'No boards yet' })).toBeVisible();
+  const start = page.getByRole('button', { name: 'Import from Linear' });
+  await expect(start).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await shot('0-empty');
+
+  if (phone) {
+    // by way of the new board dialog, as when boards already exist
+    await page.getByRole('button', { name: 'New team board' }).click();
+    const made = page.getByRole('dialog', { name: 'New board' });
+    await expect(made.getByRole('button', { name: 'Import from Linear instead' })).toBeInViewport();
+    await settledSheet(page);
+    await shot('0-new-board');
+    await made.getByRole('button', { name: 'Import from Linear instead' }).click();
+  } else await start.click();
+  const form = page.getByRole('dialog', { name: 'Import from Linear' });
+  const key = form.getByRole('textbox', { name: 'Linear API key' });
+  await expect(key).toBeVisible();
+  await expect(form.getByRole('link', { name: /Make a key in Linear’s settings/ })).toHaveAttribute(
+    'href',
+    'https://linear.app/settings/account/security',
+  );
+  await settledSheet(page);
+  await shot('1-key');
+  if (phone) {
+    const height = 844;
+    await key.focus();
+    await keyboardUp(page, height - KEYBOARD);
+    const go = form.getByRole('button', { name: 'Continue' });
+    // the step's button rides the keyboard
+    await expect.poll(async () => bottomOf(go)).toBeLessThanOrEqual(height - KEYBOARD + 0.5);
+    expect(await key.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+    await shot('1-key-keyboard');
+    await keyboardUp(page, height);
+  }
+  await key.fill('lin_api_wrong');
+  await form.getByRole('button', { name: 'Continue' }).click();
+  await expect(form.getByText(/Linear did not accept that key\./)).toBeVisible();
+  await shot('1-key-bad');
+  await key.fill('lin_api_down');
+  await form.getByRole('button', { name: 'Continue' }).click();
+  await expect(form.getByText(/Linear is not answering right now\./)).toBeVisible();
+  await shot('1-key-down');
+
+  await key.fill('lin_api_test_0123456789');
+  await form.getByRole('button', { name: 'Continue' }).click();
+  await expect(form.getByRole('radio', { name: /Product/ })).toBeChecked();
+  await expect(form.getByText('PROD · 340 issues')).toBeVisible();
+  await shot('2-team');
+  await form.getByRole('button', { name: 'Continue' }).click();
+  await expect(form.getByRole('textbox', { name: 'Board name' })).toHaveValue('Product');
+  await shot('3-board');
+
+  await form.getByRole('button', { name: 'Import 340 issues' }).click();
+  await expect(form.getByText('Starting the import…')).toBeVisible();
+  await importGoes(page, 'active', { done: 120, total: 340 });
+  await expect(form.getByText('Importing 120 of 340 issues')).toBeVisible();
+  await shot('4-progress');
+  await importGoes(page, 'retrying', {
+    done: 120,
+    total: 340,
+    reason: 'Linear is not answering right now. Try again in a few minutes.',
+  });
+  await expect(form.getByText('Trying again shortly')).toBeVisible();
+  await shot('4-retrying');
+  await importGoes(page, 'completed', { done: 340, total: 340 });
+  await expect(page).toHaveURL(/\/docket\/PROD$/);
+  await expect(form).toHaveCount(0);
+  await expect(page.getByText('Imported 340 issues.').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Product/ }).first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await shot('5-board');
+  expect(errors).toEqual([]);
+}
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: a Linear team imported onto a new board, from the empty Docket @phone`, async ({ page }) => {
+    await importWalk(page, width, true);
+  });
+
+test('a desktop: a Linear team imported onto a new board, from the empty Docket', async ({ page }) => {
+  await importWalk(page, 1440, false);
+});
+
+test('Import from Linear wherever boards are made: the boards menu and the new board dialog', async ({ page }, info) => {
+  const errors = await fresh(page);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await open(page, 'list');
+  await page
+    .getByRole('button', { name: /^Engineering/ })
+    .first()
+    .click();
+  await expect(page.getByRole('menuitemradio', { name: /Import from Linear/ })).toBeVisible();
+  const settled = (l: Locator) =>
+    l.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined))));
+  await settled(page.getByRole('menu'));
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_import-1440_menu.png` });
+  await page.getByRole('menuitemradio', { name: /New team board/ }).click();
+  const made = page.getByRole('dialog', { name: 'New board' });
+  await expect(made.getByRole('button', { name: 'Import from Linear instead' })).toBeVisible();
+  await settled(made);
+  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}_import-1440_new-board.png` });
+  await made.getByRole('button', { name: 'Import from Linear instead' }).click();
+  await expect(page.getByRole('dialog', { name: 'Import from Linear' })).toBeVisible();
+  await expect(page).toHaveURL(/\/docket\/ENG\?import=linear$/);
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(/\/docket\/ENG$/);
+  expect(errors).toEqual([]);
+});
+
+// What agent admin reports of an issue's run (apps/docket/test/instance.ts), as its pipeline would after reading T3.
+async function agentReports(page: Page, issue: string, report: Record<string, unknown>) {
+  const base = test.info().project.use.baseURL ?? '';
+  expect((await page.request.post(`${docketOf(base)}/test/report`, { data: { issue, ...report } })).ok()).toBe(true);
+}
+
+test('relations and links: one added to the issue, then removed @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  await open(page, 'list', '/docket/ENG-7');
+  const relations = sheet(page).getByRole('region', { name: 'Relations' });
+  await relations.getByRole('button', { name: 'Add relation' }).click();
+  await page.getByRole('menuitemradio', { name: 'Blocks…' }).click();
+  await option(page, 'Search issues by their Linear key').click();
+  const blocks = relations.getByRole('listitem').filter({ hasText: 'Search issues by their Linear key' });
+  await expect(blocks).toContainText('Blocks');
+  await expect(page.getByRole('listbox')).toHaveCount(0); // the picker is gone, so the row takes the click
+  await relations.getByRole('button', { name: 'Remove: blocks ENG-8' }).click();
+  await expect(blocks).toHaveCount(0);
+  await expect(relations.getByRole('button', { name: /^Ready ENG-1 / })).toBeVisible(); // the seed's stays
+
+  await sheet(page).getByRole('button', { name: 'Add link' }).click();
+  await sheet(page).getByPlaceholder('https://…').fill('https://example.com/spec/dark-mode');
+  await sheet(page).getByRole('button', { name: 'Add', exact: true }).click();
+  const links = sheet(page).getByRole('region', { name: 'Links' });
+  await expect(links.getByRole('link', { name: /example\.com\/spec\/dark-mode/ })).toHaveAttribute('target', '_blank');
+  await page.reload();
+  await expect(links.getByRole('link', { name: /example\.com\/spec\/dark-mode/ })).toBeVisible(); // Docket kept it
+  await links.getByRole('button', { name: 'Remove link https://example.com/spec/dark-mode' }).click();
+  await expect(links.getByRole('link')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('a resolved thread folds away, opens and is unresolved; following an issue and leaving it @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  await open(page, 'list', '/docket/ENG-1');
+  const panel = sheet(page);
+  const thread = panel.getByRole('article', { name: 'Comment by Sara' });
+  await thread.getByRole('button', { name: 'More for the comment by Sara' }).first().click();
+  await page.getByRole('menuitem', { name: 'Resolve thread' }).click();
+  const folded = panel.getByRole('article', { name: 'Resolved thread by Sara' });
+  await expect(folded).toBeVisible();
+  await expect(thread).toHaveCount(0);
+  await folded.getByRole('button', { name: /^Resolved thread by Sara: Should the password stay as a fallback\?/ }).click();
+  await expect(thread.getByText('Resolved by you')).toBeVisible();
+  await thread.getByRole('button', { name: 'Unresolve' }).click();
+  await expect(thread.getByText('Resolved by you')).toHaveCount(0);
+  await expect(folded).toHaveCount(0);
+
+  // sara's issue, which admin follows since commenting on it: admin stops following it, then follows it again
+  await panel.getByRole('button', { name: 'Unsubscribe' }).first().click();
+  await expect(page.getByText('You no longer follow it.').first()).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Subscribe', exact: true }).first()).toBeVisible();
+  await page.reload();
+  await panel.getByRole('button', { name: 'Subscribe', exact: true }).first().click();
+  await expect(page.getByText('You follow it.').first()).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Unsubscribe' }).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+// The board's settings at its Archived issues page (a phone opens on the list of sections).
+async function archivedPage(page: Page, phone: boolean) {
+  await page.getByRole('button', { name: 'More', exact: true }).first().click();
+  const menu = page.getByRole('menu');
+  const item = menu.getByRole('menuitem', { name: 'Board settings' });
+  await expect(item).toBeVisible();
+  await settledIn(menu); // a tap lands once it is open
+  await item.click();
+  // by its name: a phone's ⋯ menu is a sheet of its own, and it is still leaving
+  const settings = page.getByRole('dialog', { name: 'Engineering settings' });
+  await expect(settings).toBeVisible();
+  // a phone's sheet rises, then pushes a page: a click scrolled into view while it moves would swipe it shut
+  await settledIn(settings);
+  if (phone) {
+    await settings.getByRole('button', { name: /^Board/ }).click();
+    await expect(settings.getByRole('heading', { name: 'Board' })).toBeVisible();
+    await settledIn(settings);
+  }
+  // the row sits at the foot of Board: Playwright's scrolling into view moves the sheet too and swipes it shut (a
+  // finger scrolls only the page inside it), so it is reached as a keyboard would
+  const row = settings.getByRole('button', { name: /^Archived issues/ });
+  await row.evaluate((el) => {
+    (el as HTMLElement).focus({ preventScroll: true });
+  });
+  await page.keyboard.press('Enter');
+  await expect(settings.getByRole('heading', { name: 'Archived issues' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+}
+
+test('archive: Undo brings it back at once, and later the board’s Archived issues page @one-theme', async ({ page }) => {
+  const errors = await fresh(page);
+  await open(page, 'list', '/docket/ENG-8');
+  await sheet(page).getByRole('button', { name: 'More for ENG-8' }).click();
+  await page.getByRole('menuitem', { name: 'Archive' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archive' }).click();
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(card(page, 'Search issues by their Linear key')).toHaveCount(0);
+  await expect(page.getByText('Archived ENG-8.').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).first().click();
+  await expect(card(page, 'Search issues by their Linear key')).toBeVisible();
+
+  await card(page, 'Search issues by their Linear key').click();
+  await sheet(page).getByRole('button', { name: 'More for ENG-8' }).click();
+  await page.getByRole('menuitem', { name: 'Archive' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archive' }).click();
+  await expect(card(page, 'Search issues by their Linear key')).toHaveCount(0);
+  await expect(sheet(page)).toHaveCount(0); // the board takes clicks once the panel is gone
+  await archivedPage(page, false);
+  const row = sheet(page).getByText('Search issues by their Linear key');
+  await expect(row).toBeVisible();
+  await expect(sheet(page).getByText(/^Archived by Admin ·/)).toBeVisible();
+  await sheet(page).getByRole('button', { name: 'Unarchive' }).click();
+  await expect(page.getByText('Back on the board.').first()).toBeVisible();
+  await expect(sheet(page).getByText('Nothing archived')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(card(page, 'Search issues by their Linear key')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Stop: Stopping… until the agent saw T3 settle its chat, then Stopped; a chat that would not stop says so @one-theme', async ({
+  page,
+}) => {
+  const errors = await fresh(page);
+  await open(page, 'list', '/docket/ENG-5');
+  const run = sheet(page).getByRole('region', { name: "The agent's run" });
+  await run.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(run.getByText('Stopping…')).toBeVisible();
+  await expect(run.getByText('Sending T3 the stop…')).toBeVisible();
+  await expect(run.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+  await agentReports(page, 'ENG-5', { stage: 'stopping', halt: { state: 'confirming', why: 'T3 took the stop for the chat' } });
+  await expect(run.getByText('Stop sent — waiting for T3 to confirm.')).toBeVisible();
+  await expect(run.getByText('Stopping…')).toBeVisible(); // a stop T3 took is not a chat seen stopped
+  await agentReports(page, 'ENG-5', {
+    stage: 'stopped',
+    halt: { state: 'halted', why: "T3 shows the chat's run settled (status interrupted)" },
+  });
+  await expect(run.getByText('Stopped', { exact: true })).toBeVisible();
+  await expect(run.getByText('Stopping…')).toHaveCount(0);
+  await expect(run.getByText(/T3 the stop|waiting for T3/)).toHaveCount(0);
+
+  await page.goto('/docket/ENG-4');
+  await run.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(run.getByText('Stopping…')).toBeVisible();
+  await agentReports(page, 'ENG-4', {
+    stage: 'stopping',
+    halt: { state: 'stuck', why: 'the chat: runtime_mode_escalation_denied' },
+  });
+  await expect(run.getByText('Still running in T3 — couldn’t stop it')).toBeVisible();
+  await expect(run.getByText('T3 refused: the chat runs in auto mode — stop it in T3 yourself.')).toBeVisible();
+  await expect(run.getByText('Stopped', { exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Members: a role changed, a person removed, and how far the viewer’s own agent may go @one-theme', async ({
+  page,
+  browser,
+}) => {
+  const errors = await fresh(page);
+  await open(page, 'list');
+  await page.getByRole('button', { name: 'More', exact: true }).first().click();
+  await page.getByRole('menuitem', { name: 'Board settings' }).click();
+  await sheet(page)
+    .getByRole('button', { name: /^Members/ })
+    .click();
+  const members = sheet(page);
+  await expect(members.getByRole('heading', { name: 'Members' }).first()).toBeVisible();
+  await expect(members.getByText('Admin (you)')).toBeVisible();
+  await members.getByRole('button', { name: 'Member', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: /^Viewer/ }).click();
+  await expect(members.getByRole('button', { name: 'Viewer', exact: true })).toBeVisible();
+  const agent = members.getByRole('radiogroup', { name: 'What admin may do here' });
+  await expect(agent.getByRole('radio', { name: 'Work' })).toBeChecked();
+  await agent.getByRole('radio', { name: 'Read' }).click();
+  await expect(agent.getByRole('radio', { name: 'Read' })).toBeChecked();
+  await members.getByRole('button', { name: 'More for Sara' }).click();
+  await page.getByRole('menuitem', { name: 'Remove Sara' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(members.getByText('@sara')).toHaveCount(0);
+
+  // sara no longer finds the board
+  const sara = await asSara(browser);
+  await sara.page.goto('/docket/ENG');
+  await expect(sara.page.getByText('No board ENG for you')).toBeVisible();
+  await sara.context.close();
+  expect(errors).toEqual([]);
+});
+
+// The new Stopping… and the Archived issues page as people see them, for the eye (SHOTS saves the pictures).
+async function gapsWalk(page: Page, width: number, phone: boolean) {
+  const name = test.info().project.name;
+  const shot = async (what: string) => {
+    if (shots) await page.screenshot({ path: `${shots}/${name}_gaps-${width}_${what}.png` });
+  };
+  const errors = await fresh(page);
+  await page.setViewportSize({ width, height: phone ? 844 : 1000 });
+  await open(page, 'list', '/docket/ENG-5');
+  const run = sheet(page).getByRole('region', { name: "The agent's run" });
+  await run.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(run.getByText('Stopping…')).toBeVisible();
+  await run.scrollIntoViewIfNeeded();
+  await shot('1-stopping');
+  await agentReports(page, 'ENG-5', { stage: 'stopping', halt: { state: 'stuck', why: 'T3 did not answer in time' } });
+  await expect(run.getByText('Still running in T3 — couldn’t stop it')).toBeVisible();
+  await shot('2-stuck');
+  await page.goto('/docket/ENG-4');
+  await run.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(run.getByText('Stopping…')).toBeVisible();
+  await agentReports(page, 'ENG-4', { stage: 'stopping', halt: { state: 'confirming', why: '' } });
+  await agentReports(page, 'ENG-4', { stage: 'stopped', halt: { state: 'halted', why: 'settled' } });
+  await expect(run.getByText('Stopped', { exact: true })).toBeVisible();
+  await run.scrollIntoViewIfNeeded();
+  await shot('3-stopped');
+  await sheet(page).getByRole('button', { name: 'More for ENG-4' }).click();
+  await page.getByRole('menuitem', { name: 'Archive' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archive' }).click();
+  const toasts = page.getByRole('region', { name: 'Notifications' });
+  await expect(toasts.getByText('Archived ENG-4.')).toBeVisible();
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await settledIn(toasts);
+  await shot('4-archived-undo');
+  await expect(toasts.getByText('Archived ENG-4.')).toHaveCount(0, { timeout: 15_000 }); // its Undo is over
+  await archivedPage(page, phone);
+  await expect(sheet(page).getByRole('button', { name: 'Unarchive' })).toBeVisible();
+  await settledSheet(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await shot('5-archived-page');
+  await sheet(page).getByRole('button', { name: 'Unarchive' }).click();
+  await expect(sheet(page).getByText('Nothing archived')).toBeVisible();
+  await settledSheet(page);
+  await shot('6-archived-empty');
+  expect(errors).toEqual([]);
+}
+
+for (const width of [390, 320])
+  test(`a phone at ${width}: Stopping…, Stopped, and the Archived issues page @phone`, async ({ page }) => {
+    await gapsWalk(page, width, true);
+  });
+
+test('a desktop: Stopping…, Stopped, and the Archived issues page', async ({ page }) => {
+  await gapsWalk(page, 1440, false);
 });
