@@ -40,8 +40,8 @@ export class DiscordError extends Error {
 // and the privileged MessageContent; no reaction or member events are read), its REST client with the bot token.
 export class DiscordJs implements Link {
   private client: Client | null = null;
-  private packets: ((p: Packet) => void)[] = [];
-  private states: ((up: boolean, why: string) => void)[] = [];
+  private readonly packets: ((p: Packet) => void)[] = [];
+  private readonly states: ((up: boolean, why: string) => void)[] = [];
 
   private readonly token: () => string;
 

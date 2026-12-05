@@ -57,13 +57,13 @@ export const LIMITS = {
   pressesMax: 500,
 };
 const EPOCH = 1420070400000; // Discord's epoch (2015-01-01), in ms
-const CDN = ['cdn.discordapp.com', 'media.discordapp.net'];
+const CDN = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
 const SEND_TRIES = 3;
 
 // Channel types (the API's numbers), permission bits and application flags.
 const DM = 1;
-const TEXT = [0, 5]; // a server text channel, an announcement channel
-const THREADS = [10, 11, 12];
+const TEXT = new Set([0, 5]); // a server text channel, an announcement channel
+const THREADS = new Set([10, 11, 12]);
 const VIEW = 1n << 10n;
 const SEND = 1n << 11n;
 const REACT = 1n << 6n;
@@ -187,8 +187,8 @@ export class DiscordTransport implements Transport {
   private tokenValue: string;
 
   me: { id: string; name: string } | null = null;
-  private handlers: OnMessage[] = [];
-  private watchers: OnChange[] = [];
+  private readonly handlers: OnMessage[] = [];
+  private readonly watchers: OnChange[] = [];
   readonly actions: [Matcher, OnAction][] = [];
   private readonly chans = new Map<string, Chan>(); // channel id -> what is known of it (threads too)
   private readonly guilds = new Map<string, Guild>();
@@ -422,7 +422,7 @@ export class DiscordTransport implements Transport {
       throw new Error(this.downWhy, { cause: error });
     }
     for (let i = 0; i < 300 && !this.up; i++) await Bun.sleep(100);
-    if (!this.up) this.downWhy = this.downWhy || 'the gateway did not become ready';
+    if (!this.up) this.downWhy ||= 'the gateway did not become ready';
   }
 
   async close(): Promise<void> {
@@ -458,7 +458,7 @@ export class DiscordTransport implements Transport {
       if (this.isMine(rec(m['author']))) break;
       missed.push(m);
     }
-    for (const m of missed.reverse()) {
+    for (const m of missed.toReversed()) {
       const job = await this.ingest('MESSAGE_CREATE', { ...m, channel_id: ch });
       if (job) await job();
     }
@@ -570,7 +570,7 @@ export class DiscordTransport implements Transport {
       id: str(c['id']),
       type: Number(c['type'] ?? 0),
       name: str(c['name']),
-      parent: THREADS.includes(Number(c['type'] ?? 0)) ? str(c['parent_id']) : '',
+      parent: THREADS.has(Number(c['type'] ?? 0)) ? str(c['parent_id']) : '',
       guild: str(c['guild_id']),
       overwrites: arr(c['permission_overwrites']),
     };
@@ -623,7 +623,7 @@ export class DiscordTransport implements Transport {
     if (chan.type === DM)
       return { channel: channelId, thread: ref ? await this.rootOf(channelId, ref, hint) : null, dm: true };
     if (!(await this.ownerHere(chan.guild))) return null;
-    if (THREADS.includes(chan.type)) {
+    if (THREADS.has(chan.type)) {
       this.real.set(`${chan.parent} ${chan.id}`, true);
       return { channel: chan.parent, thread: chan.id, dm: false };
     }
@@ -767,9 +767,7 @@ export class DiscordTransport implements Transport {
     const channelId = str(d['channel_id']);
     const chan = await this.chan(channelId);
     if (!chan) return null;
-    const thread = THREADS.includes(chan.type)
-      ? chan.id
-      : str(rec(d['message_reference'])['message_id']) || str(d['id']);
+    const thread = THREADS.has(chan.type) ? chan.id : str(rec(d['message_reference'])['message_id']) || str(d['id']);
     this.changed(this.cid(chan.parent || channelId), thread);
     if (!this.tags(str(d['content']), d) || this.seen.includes(`${str(d['id'])}:tagged`)) return null;
     this.log.info('tag added by an edit', channelId, str(d['id']));
@@ -780,7 +778,7 @@ export class DiscordTransport implements Transport {
     const channelId = str(d['channel_id']);
     const chan = await this.chan(channelId);
     if (!chan) return;
-    this.changed(this.cid(chan.parent || channelId), THREADS.includes(chan.type) ? chan.id : str(d['id']));
+    this.changed(this.cid(chan.parent || channelId), THREADS.has(chan.type) ? chan.id : str(d['id']));
   }
 
   // --- buttons ------------------------------------------------------------------------------------------------------
@@ -979,7 +977,7 @@ export class DiscordTransport implements Transport {
       await this.readGuild(gid, str(g['name']));
       for (const c of await this.list_(`/guilds/${gid}/channels`)) {
         const chan = this.seeChan({ ...c, guild_id: gid });
-        if (TEXT.includes(chan.type)) {
+        if (TEXT.has(chan.type)) {
           found.push({ id: this.cid(chan.id), name: chan.name, member: this.canPost(chan) });
         }
       }
@@ -1105,7 +1103,7 @@ export class DiscordTransport implements Transport {
     let real = false;
     try {
       const chan = this.seeChan(await this.get(`/channels/${thread}`));
-      real = THREADS.includes(chan.type) && chan.parent === channel;
+      real = THREADS.has(chan.type) && chan.parent === channel;
     } catch {
       real = false;
     }
@@ -1428,7 +1426,7 @@ export class DiscordTransport implements Transport {
 
   // The bytes of an attachment's URL (Discord's CDN only).
   async fetchBytes(url: string): Promise<Uint8Array> {
-    if (!CDN.includes(new URL(url).hostname)) throw new Error('not a Discord attachment link');
+    if (!CDN.has(new URL(url).hostname)) throw new Error('not a Discord attachment link');
     const res = await this.http(url, { signal: AbortSignal.timeout(60_000) });
     if (!res.ok) throw new Error(`HTTP Error ${res.status}`);
     return new Uint8Array(await res.arrayBuffer());
