@@ -251,7 +251,7 @@ export async function channelAct(v: View, id: string, what: string, b: Json): Pr
       await job(v, { op: 'channel.move', id, companion });
       return `${c.label} moves to ${nice} in a moment.`;
     }
-    case 'rename': {
+    case 'label': {
       const label = str(b['label']).trim();
       if (label === c.label) return 'No change.';
       checkLabel(v, owner, label, id);

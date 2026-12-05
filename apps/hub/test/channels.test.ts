@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { channelAct, channelAdd, channelsPage, listensOn, newId } from '../src/screens/channels.ts';
 import { companionPage } from '../src/screens/companion.ts';
-import { editCluster, refusal, testHub, viewAs, type TestHub } from './harness.ts';
+import { editCluster, post, proved, refusal, testHub, useMode, viewAs, type TestHub } from './harness.ts';
 import { OTHER } from './fixtures.ts';
 
 type Json = Record<string, unknown>;
@@ -154,7 +154,7 @@ describe('Channel actions', () => {
   });
 
   test("someone else's channel is refused, an admin's view included", async () => {
-    for (const what of ['pause', 'remove', 'secret', 'attach', 'move', 'rename'])
+    for (const what of ['pause', 'remove', 'secret', 'attach', 'move', 'label'])
       expect(await refusal(channelAct(admin(), 'sara-telegram', what, {}))).toContain('Only the person');
     expect(t.up.manageAsked).toEqual([]);
     expect(t.up.channelsAsked).toEqual([]);
@@ -283,7 +283,7 @@ describe('Channel actions', () => {
   });
 
   test('renaming is a host job with the name trimmed', async () => {
-    expect(await channelAct(sara(), 'sara-whatsapp', 'rename', { label: '  Family WhatsApp ' })).toContain(
+    expect(await channelAct(sara(), 'sara-whatsapp', 'label', { label: '  Family WhatsApp ' })).toContain(
       'Family WhatsApp',
     );
     expect(t.up.manageAsked.map((m) => m.job)).toEqual([
@@ -292,14 +292,14 @@ describe('Channel actions', () => {
   });
 
   test('a name that is empty, too long, odd or already one of theirs is refused; the same name changes nothing', async () => {
-    const rename = (label: string) => refusal(channelAct(sara(), 'sara-whatsapp', 'rename', { label }));
+    const rename = (label: string) => refusal(channelAct(sara(), 'sara-whatsapp', 'label', { label }));
     expect(await rename('')).toContain('40 at most');
     expect(await rename('x'.repeat(41))).toContain('40 at most');
     expect(await rename('-label')).toContain('40 at most');
     expect(await rename('telegram')).toContain('already');
-    expect(await channelAct(sara(), 'sara-whatsapp', 'rename', { label: 'WhatsApp' })).toBe('No change.');
+    expect(await channelAct(sara(), 'sara-whatsapp', 'label', { label: 'WhatsApp' })).toBe('No change.');
     // another person's channel of that name is theirs alone
-    expect(await channelAct(sara(), 'sara-whatsapp', 'rename', { label: 'Work Slack' })).toContain('in a moment');
+    expect(await channelAct(sara(), 'sara-whatsapp', 'label', { label: 'Work Slack' })).toContain('in a moment');
     expect(t.up.manageAsked.map((m) => m.job)).toEqual([
       { op: 'channel.rename', id: 'sara-whatsapp', label: 'Work Slack' },
     ]);
@@ -345,7 +345,7 @@ describe('Two people', () => {
     'attach',
     'detach',
     'move',
-    'rename',
+    'label',
   ];
 
   test("neither can change the other's channels in any way", async () => {
@@ -372,8 +372,31 @@ describe('Two people', () => {
   });
 
   test("a name is unique among one's own channels only", async () => {
-    await channelAct(sara(), 'sara-whatsapp', 'rename', { label: 'Family' });
+    await channelAct(sara(), 'sara-whatsapp', 'label', { label: 'Family' });
     expect(t.up.manageAsked.map((m) => m.job)).toEqual([
+      { op: 'channel.rename', id: 'sara-whatsapp', label: 'Family' },
+    ]);
+  });
+
+  test('POST /api/channels/:id/move and /label: the owner signed in only, an admin included', async () => {
+    useMode(t, 'cloudflare-access');
+    const as = (email: string, admin = '0') => proved(email, admin);
+    expect((await post(t, '/api/channels/sara-telegram/move', { companion: 'quill' }, as(SARA))).status).toBe(200);
+    expect((await post(t, '/api/channels/sara-whatsapp/label', { label: 'Family' }, as(SARA))).status).toBe(200);
+    for (const [email, admin] of [
+      [OMAR, '0'],
+      [ADMIN, '1'],
+    ] as const) {
+      expect(
+        (await post(t, '/api/channels/sara-telegram/move', { companion: 'quill' }, as(email, admin))).status,
+      ).not.toBe(200);
+      expect((await post(t, '/api/channels/sara-whatsapp/label', { label: 'Mine' }, as(email, admin))).status).not.toBe(
+        200,
+      );
+    }
+    expect((await post(t, '/api/channels/sara-telegram/move', { companion: 'quill' })).status).not.toBe(200);
+    expect(t.up.manageAsked.map((m) => m.job)).toEqual([
+      { op: 'channel.move', id: 'sara-telegram', companion: 'quill' },
       { op: 'channel.rename', id: 'sara-whatsapp', label: 'Family' },
     ]);
   });
