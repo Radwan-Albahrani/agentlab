@@ -7,13 +7,14 @@ import type { Hub } from '../hub.ts';
 import { peopleDisks, type Asking, type Disk, type FailedJobs } from '../needs.ts';
 import type { Companion } from '../store/companions.ts';
 import type { Summary } from '../upstream/agents.ts';
-import type { DocketNeeds } from '../upstream/docket.ts';
+import type { Docket, DocketNeeds } from '../upstream/docket.ts';
 import type { Snapshot } from '../upstream/host.ts';
 
 export interface View {
   hub: Hub;
   ctx: Ctx;
   identity: Record<string, string>; // the request's identity headers, which Docket checks itself
+  docket: Docket; // the Docket listener the request's own listener uses (the published one's for the published port)
 }
 
 export function shownProfiles(v: View): string[] {
@@ -91,7 +92,7 @@ export function converts(v: View, usage: Usage | null, agent?: string): Record<s
 
 // Docket's Needs-you numbers for the viewer (counts only); null when Docket doesn't answer.
 export function docketNeeds(v: View): Promise<DocketNeeds | null> {
-  return v.hub.docket.needs(v.identity);
+  return v.docket.needs(v.identity);
 }
 
 // The background work of the viewer's own stacks that ran out of tries.

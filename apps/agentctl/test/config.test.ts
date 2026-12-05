@@ -266,6 +266,15 @@ describe('Migration (config)', () => {
     expect(deploy.networks(cfg)).toContainEqual(['agentlab-hub-published', 'al-hub-pub', '10.207.254.0/24']);
     expect(deploy.networks(resolve(ONE)).some(([n]) => n === 'agentlab-hub-published')).toBe(false);
     expect(at(render.core(resolve(ONE)).services['hub'], 'environment', 'HUB_PUBLISHED_OWNER')).toBeUndefined();
+    // Docket likewise: its person only on its fixed address on its own network, which agents' networks never reach
+    const docket = at(render.docket(cfg), 'services', 'docket');
+    expect(at(docket, 'environment', 'DOCKET_PUBLISHED_OWNER')).toBe('sara@example.com');
+    expect(at(docket, 'environment', 'DOCKET_PUBLISHED_ADDRESS')).toBe('10.207.255.3');
+    expect(at(docket, 'networks', 'agentlab-docket')).toEqual({ aliases: ['docket'], ipv4_address: '10.207.255.3' });
+    expect(at(hub, 'environment', 'HUB_DOCKET_PUBLISHED_URL')).toBe('http://10.207.255.3:8082');
+    const unpublished = at(render.docket(resolve(ONE)), 'services', 'docket');
+    expect(at(unpublished, 'environment', 'DOCKET_PUBLISHED_OWNER')).toBeUndefined();
+    expect(at(unpublished, 'networks', 'agentlab-docket')).toEqual({ aliases: ['docket'] });
     expect(at(json(cfg), 'hub', 'publish')).toBe(7190);
     expect(problems(BASE, { hub__publish: 7190 })).toContain('bypass the gate');
   });

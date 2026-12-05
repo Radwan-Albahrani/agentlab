@@ -48,6 +48,10 @@ export const DOCKET_NETWORK = 'agentlab-docket';
 export const DOCKET_BRIDGE = 'al-docket';
 export const DOCKET_SUBNET = '10.207.255.0/24'; // inside 10.207/16: agents may never open a connection to it
 export const DOCKET_UID = 10002;
+// A one-person cluster's Docket listener for the published port's person: its fixed address on its own network (only
+// the hub and Docket are on it; Docket's addresses on the agents' networks don't take it), below the network's pool.
+export const DOCKET_PUBLISHED_IP = '10.207.255.3';
+export const DOCKET_PUBLISHED_PORT = 8082;
 export const DOCKET_SECRETS_DIR = 'secrets/docket';
 export const DOCKET_LINK_KEY = '.config/agent/docket-link-key'; // in the agent's home, the agent's own copy
 export const DOCKET_GATE_KEY = 'gate.key'; // in its secrets: its copy of the gate's session key, to check proofs
@@ -396,6 +400,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     hub.environment['HUB_PUBLISHED_OWNER'] = cfg.agents[0]?.owner ?? '';
     hub.environment['HUB_PUBLISHED_ADDRESS'] = HUB_PUBLISHED_IP;
     hub.environment['HUB_PUBLISHED_PORT'] = String(HUB_PUBLISHED_PORT);
+    hub.environment['HUB_DOCKET_PUBLISHED_URL'] = `http://${DOCKET_PUBLISHED_IP}:${DOCKET_PUBLISHED_PORT}`;
   }
   if (cfg.auth.mode === 'tinyauth') services['tinyauth'] = tinyauthService(cfg);
   if (privateNetwork(cfg)) services['cloudflared'] = cloudflaredService(cfg);
@@ -422,7 +427,14 @@ export function docket(cfg: Cluster): Doc {
           DOCKET_GATE_KEY: `/secrets/${DOCKET_GATE_KEY}`,
           DOCKET_HUB: 'http://hub:8081', // the hub's notices port, on this network only
           ...(cfg.auth.mode === 'none' ? { DOCKET_ALLOW_NONE: '1' } : {}),
-          ...(cfg.hub.publish ? { DOCKET_PUBLISHED_OWNER: cfg.agents[0]?.owner ?? '' } : {}),
+          // only on its listener at its fixed address on this network, which only the hub's published listener uses
+          ...(cfg.hub.publish
+            ? {
+                DOCKET_PUBLISHED_OWNER: cfg.agents[0]?.owner ?? '',
+                DOCKET_PUBLISHED_ADDRESS: DOCKET_PUBLISHED_IP,
+                DOCKET_PUBLISHED_PORT: String(DOCKET_PUBLISHED_PORT),
+              }
+            : {}),
           TZ: cfg.timezone,
         },
         volumes: [
@@ -431,7 +443,9 @@ export function docket(cfg: Cluster): Doc {
           `${data}/${DOCKET_SECRETS_DIR}:/secrets`,
           `${queueDir(cfg, 'docket')}:${QUEUE_MOUNT}`,
         ],
-        networks: { [DOCKET_NETWORK]: { aliases: ['docket'] } },
+        networks: {
+          [DOCKET_NETWORK]: { aliases: ['docket'], ...(cfg.hub.publish ? { ipv4_address: DOCKET_PUBLISHED_IP } : {}) },
+        },
         mem_limit: '512m',
         ...QUEUED,
       },

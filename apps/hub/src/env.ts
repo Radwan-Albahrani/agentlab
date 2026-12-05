@@ -18,6 +18,7 @@ export interface Env {
   extraSecretsLabel: string;
   agentUrl: string; // tests: a '{id}' URL template instead of each agent's upstream + :8790
   docketUrl: string; // the Docket service, on network agentlab-docket
+  docketPublishedUrl: string; // its listener for the published port's person, which the published listener uses
   companionUrl: string; // each companion's API, '{name}' its name (on its agent's network)
   hostSocket: string; // the host API's unix socket
   barkUrl: string; // empty: phone pushes are off
@@ -50,6 +51,7 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
     extraSecretsLabel: env['HUB_EXTRA_SECRETS_LABEL'] || 'Other secrets',
     agentUrl: env['HUB_AGENT_URL'] ?? '',
     docketUrl: env['HUB_DOCKET_URL'] ?? 'http://docket:8080',
+    docketPublishedUrl: env['HUB_DOCKET_PUBLISHED_URL'] ?? '',
     companionUrl: env['HUB_COMPANION_URL'] ?? `http://companion-{name}:${COMPANION_PORT}`,
     hostSocket: env['HUB_HOST_SOCKET'] ?? '/host/host.sock',
     barkUrl: env['BARK_URL'] ?? '',

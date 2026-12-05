@@ -79,7 +79,8 @@ if (env.barkUrl) {
 
 const pusher = new Pusher(hub.webpush, queues, (person) => {
   const ctx = as({ cluster: hub.cluster(), viewer: LOCAL, host: '', display: loadDisplay(hub.displayFile) }, person);
-  return Promise.resolve(waitingCases({ hub, ctx, identity: {} }, person));
+  // no sign-in to show Docket: only the published port's one person, on Docket's listener for them, gets its rows
+  return Promise.resolve(waitingCases({ hub, ctx, identity: {}, docket: hub.publishedDocket ?? hub.docket }, person));
 });
 void loop('web push', PUSH_POLL * 1000, () =>
   pusher.round((person, error) => {

@@ -31,6 +31,7 @@ export interface Hub {
   readonly host: Host;
   readonly agents: Agents;
   readonly docket: Docket;
+  readonly publishedDocket: Docket | null; // Docket's listener for the published port's person (one-person clusters)
   readonly secrets: Secrets;
   readonly companions: Companions;
   readonly stacks: Stacks;
@@ -84,6 +85,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
     host: new Host({ base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) }),
     agents,
     docket: new Docket(env.docketUrl, parts.fetch),
+    publishedDocket: env.docketPublishedUrl ? new Docket(env.docketPublishedUrl, parts.fetch) : null,
     secrets,
     companions: new Companions(env.companions, cluster, env.agents, secrets),
     stacks: new Stacks(env.rendered),

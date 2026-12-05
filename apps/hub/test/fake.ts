@@ -23,6 +23,7 @@ import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 export const AGENT_URL = 'http://agents/{id}';
 export const HOST_URL = 'http://host';
 export const DOCKET_URL = 'http://docket';
+export const DOCKET_PUBLISHED_HOST = 'docket-published'; // its listener for a published port's person
 
 function flow(key: string, name: string, signedIn = true): Flow {
   return {
@@ -234,6 +235,7 @@ export class Upstream {
   // Docket
   docketNeeds: Record<string, { waiting: number; unread: number; unreadAt: number | null; failed: number }> = {};
   docketAsked: { method: string; url: string; headers: Record<string, string>; body: string }[] = [];
+  docketListeners: string[] = []; // which of Docket's listeners each call reached
 
   onboarding(agent: string): Page['onboarding'] {
     const signed = { claude: true, codex: agent === 'admin' };
@@ -700,8 +702,9 @@ export class Upstream {
       app = this.channelsService(person);
     } else if (url.host === 'bark') {
       app = this.barkServer();
-    } else if (url.host === 'docket') {
+    } else if (url.host === 'docket' || url.host === DOCKET_PUBLISHED_HOST) {
       if (this.down.has('docket')) throw new TypeError('fetch failed: connection refused');
+      this.docketListeners.push(url.host);
       app = this.docketService();
     } else {
       throw new TypeError(`fetch failed: ${url.host} is not one of the fakes`);

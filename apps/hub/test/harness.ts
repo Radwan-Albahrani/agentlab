@@ -137,7 +137,7 @@ export function viewAs(t: TestHub, email = ''): View {
   const cluster = t.hub.cluster();
   const viewer: Viewer = email ? viewerOf(cluster, email) : LOCAL;
   const ctx: Ctx = { cluster, viewer, host: '', display: loadDisplay(t.hub.displayFile) };
-  return { hub: t.hub, ctx, identity: email ? proved(email) : {} };
+  return { hub: t.hub, ctx, identity: email ? proved(email) : {}, docket: t.hub.docket };
 }
 
 export interface Answer {

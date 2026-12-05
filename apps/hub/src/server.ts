@@ -164,11 +164,13 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
   });
 
   app.get('/health', (req, reply) => send(h, req, reply, 200, 'ok', 'text/plain'));
+  // the published listener's requests reach Docket's own published listener: no other one takes them as its person
+  const docket = opts.published ? (h.publishedDocket ?? h.docket) : h.docket;
 
   app.get('/api/events', async (req, reply) => {
     const who = viewerOf(h, req, opts.published);
     if (!who.ok) return json(h, req, reply, { ok: false, error: `not allowed: ${who.why}` }, 403);
-    const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(header(req)) };
+    const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(header(req)), docket };
     return events(h, v, reply, opts);
   });
 
@@ -179,7 +181,7 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
     if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req))
       return json(h, req, reply, { ok: false, error: 'cross-site request refused' }, 403);
     const body = Buffer.isBuffer(req.body) && req.body.length ? new Uint8Array(req.body) : undefined;
-    const out = await h.docket.forward(req.method, req.url, identityOf(header(req)), body);
+    const out = await docket.forward(req.method, req.url, identityOf(header(req)), body);
     return send(h, req, reply, out.status, out.body, out.type);
   });
 
@@ -189,7 +191,7 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
       return json(h, req, reply, { ok: false, error: 'cross-site request refused' }, 403);
     const who = viewerOf(h, req, opts.published);
     if (!who.ok) return json(h, req, reply, { ok: false, error: `not allowed: ${who.why}` }, 403);
-    const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(header(req)) };
+    const v: View = { hub: h, ctx: ctxOf(h, req, who.viewer), identity: identityOf(header(req)), docket };
     const url = new URL(req.url, 'http://hub');
     const path = url.pathname.replace(/\/+$/, '');
     let input: Json;

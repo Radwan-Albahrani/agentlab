@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { createECDH } from 'node:crypto';
 import { b64 } from '../src/notify/webpush.ts';
 import { overview } from '../src/screens/home.ts';
-import { buildInternal } from '../src/server.ts';
+import { buildInternal, buildServer } from '../src/server.ts';
 import { NEEDS_FRESH } from '../src/upstream/docket.ts';
+import { DOCKET_PUBLISHED_HOST } from './fake.ts';
 import { get, proved, testHub, useMode, viewAs, type TestHub } from './harness.ts';
 
 type Json = Record<string, unknown>;
@@ -67,6 +68,19 @@ describe('forwarding', () => {
     });
     expect(crossDelete.statusCode).toBe(403);
     expect(t.up.docketAsked).toHaveLength(1);
+  });
+
+  test("only the published listener reaches Docket's listener for the published port's person", async () => {
+    const hub = testHub({
+      HUB_PUBLISHED_OWNER: 'sara@example.com',
+      HUB_DOCKET_PUBLISHED_URL: `http://${DOCKET_PUBLISHED_HOST}`,
+    });
+    useMode(hub, 'tailscale');
+    const published = { ...hub, app: buildServer(hub.hub, { published: true }) };
+    expect((await get(published, '/api/docket/boards')).status).toBe(200);
+    expect((await get(hub, '/api/docket/boards')).status).toBe(403); // the listener companions and the edge reach
+    expect((await get(hub, '/api/docket/boards', proved('sara@example.com'))).status).toBe(200);
+    expect(hub.up.docketListeners).toEqual([DOCKET_PUBLISHED_HOST, 'docket']);
   });
 
   test('nobody unproven reaches Docket, and Docket down says so', async () => {

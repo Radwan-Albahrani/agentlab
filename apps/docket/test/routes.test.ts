@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '../src/app.ts';
 import { createBoard, setGrant, setPipeline, statusesOf } from '../src/boards.ts';
+import { readEnv, trustOf } from '../src/env.ts';
 import { createIssue } from '../src/issues.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from './helpers.ts';
 
@@ -48,6 +49,23 @@ describe('who is asking', () => {
     const ok = await get(a, '/api/docket/boards', as(SARA));
     expect(ok.status).toBe(200);
     expect(ok.body['me']).toEqual({ email: SARA, handle: 'sara', name: 'Sara' });
+  });
+
+  test("a published port's person, with no sign-in, only on the listener for it: never on the one agents reach", async () => {
+    const w = world();
+    const env = { ...readEnv({ DOCKET_PUBLISHED_OWNER: SARA }), allowNone: false };
+    const listener = (published: boolean): FastifyInstance =>
+      buildApp(w.ctx, {
+        trust: () => trustOf(env, KEY, published),
+        linear: { secrets: '/nonexistent', api: () => ({}) as never },
+      });
+    // a companion on an agent's network, with no headers
+    expect((await get(listener(false), '/api/docket/boards', {})).status).toBe(401);
+    const create = { board: 'ENG', title: 'As the owner' };
+    expect((await post(listener(false), '/api/docket/create-issue', {}, create)).status).toBe(401);
+    const published = await get(listener(true), '/api/docket/boards', {});
+    expect(published.status).toBe(200);
+    expect(published.body['me']).toEqual({ email: SARA, handle: 'sara', name: 'Sara' });
   });
 });
 
