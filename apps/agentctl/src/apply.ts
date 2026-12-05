@@ -25,6 +25,7 @@ import * as hostagent from './hostagent.ts';
 import * as hostsfile from './hostsfile.ts';
 import * as images from './images.ts';
 import * as install from './install.ts';
+import { queueFolders } from './queuefolders.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
 import * as safeguards from './safeguards.ts';
@@ -145,27 +146,6 @@ export async function agentFiles(cfg: Cluster, a: AgentCfg, plan: Plan): Promise
     await plan.do(`write the file manager config for ${a.id}`, null, () => {
       owned(folder);
       secretFile(`${folder}/config.yaml`, text, AGENT_UID);
-    });
-  }
-}
-
-// A stack's queue folder: its socket and append-only files, owned by the uid its Valkey runs as, private to it (or to
-// its group, for a queue other stacks use).
-export async function queueFolders(cfg: Cluster, plan: Plan): Promise<void> {
-  for (const { name, uid, gid, mode } of render.queues(cfg)) {
-    const path = render.queueDir(cfg, name);
-    let ok = false;
-    try {
-      const st = statSync(path);
-      ok = st.isDirectory() && st.uid === uid && st.gid === gid && (st.mode & 0o777) === mode;
-    } catch {
-      ok = false;
-    }
-    if (ok) continue;
-    await plan.do(`create the ${name} queue's folder ${path}`, null, () => {
-      mkdirSync(path, { recursive: true, mode });
-      chown(path, uid, gid);
-      chmodSync(path, mode);
     });
   }
 }

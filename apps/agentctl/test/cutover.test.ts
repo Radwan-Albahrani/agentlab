@@ -219,6 +219,9 @@ describe('Channels cutover', () => {
     expect(carried['leafy-whatsapp']).toEqual({ channel: 'leafy-whatsapp', store: { ...ROWS, 'wa:device': 'leafy' } });
     // Slack keeps no rows: its empty carry still starts the channel afresh
     expect(carried['leafy-slack']).toEqual({ channel: 'leafy-slack', store: {} });
+    // its channels queue's folder was made before the stack, owned by the service: Docker would have made it as root
+    const queue = statSync(render.queueDir(after, channels.queueName(SARA)));
+    expect([queue.uid, queue.gid, queue.mode & 0o777]).toEqual([channels.CHANNELS_UID, channels.COMPANION_GID, 0o750]);
     // the old bridge is gone, the new stack and the companion are up
     expect(present.get(OLD)?.has('whatsapp')).toBe(false);
     expect([...(running.get(NEW) ?? [])].sort()).toEqual(['channels', 'gowa-leafy-whatsapp', 'queue']);

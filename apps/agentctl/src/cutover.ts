@@ -26,6 +26,7 @@ import { chatSettings, companionFacts, type CompanionFacts } from './db/sqlite.t
 import * as deploy from './deploy.ts';
 import * as images from './images.ts';
 import { canMove, machine, moveTo } from './machine.ts';
+import { queueFolders } from './queuefolders.ts';
 import * as render from './render.ts';
 import * as rollout from './rollout.ts';
 import * as safe from './safeupdate.ts';
@@ -621,6 +622,7 @@ async function one(cfg: Cluster, comp: CompanionCfg, plan: Plan, opts: Options, 
     // everything that takes time before the companion stops: its gap is only the stop, the move and the start
     await images.ensure(after, plan);
     await channels.files(after, plan);
+    await queueFolders(after, plan); // the channels queue's, before its stack: Docker would make it as root
     await deploy.ensureNetworks(after, plan);
 
     // stopped by its compose file as it still is (the new one has no bridge to stop), the bridge then removed
