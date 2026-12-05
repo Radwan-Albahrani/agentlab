@@ -142,7 +142,7 @@ describe('the bridge', () => {
       if (argv[0] === 'agent-t3') {
         expect(argv.slice(1)).toEqual(['worktrees-of', 'lead']);
         // the lead still settling; the lane's checkout already gone
-        return { code: 0, stdout: JSON.stringify({ [review]: null, [lane]: 1.0 }), stderr: '' };
+        return { code: 0, stdout: JSON.stringify({ [review]: null, [lane]: 1 }), stderr: '' };
       }
       expect(argv).toEqual(['agent-worktree-remove']);
       expect(opts.env?.['DISCARD']).toBe('1');
@@ -229,7 +229,7 @@ describe('the bridge', () => {
     );
     expect(await grants.grantOf('t9')).toBe(maya.id);
     await post('/api/t3/start', { requestId: 'r2', message: 'hello', companion: 'someone-else' });
-    expect(ctx.sh.execs.filter((e) => e.argv[1] === 'thread').at(-1)?.opts.input).toBe('hello');
+    expect(ctx.sh.execs.findLast((e) => e.argv[1] === 'thread')?.opts.input).toBe('hello');
   });
 
   test("T3 timing out or refusing a start says so, and the chat isn't remembered", async () => {

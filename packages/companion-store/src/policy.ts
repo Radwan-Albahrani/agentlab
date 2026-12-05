@@ -59,7 +59,7 @@ export interface Destination {
   why: string;
 }
 
-const MATCH_KEYS = ['came_in_on', 'work', 'by', 'project', 'words'];
+const MATCH_KEYS = new Set(['came_in_on', 'work', 'by', 'project', 'words']);
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -94,7 +94,7 @@ export function rule(raw: Readonly<Record<string, unknown>>, apps: readonly stri
   if (!isObject(m) || !isObject(a)) return [null, ['a rule needs a match and an action']];
   const match: Match = {};
   for (const key of Object.keys(m)) {
-    if (!MATCH_KEYS.includes(key)) why.push(`unknown match part '${key}'`);
+    if (!MATCH_KEYS.has(key)) why.push(`unknown match part '${key}'`);
   }
   if ('came_in_on' in m) {
     const app = m['came_in_on'];

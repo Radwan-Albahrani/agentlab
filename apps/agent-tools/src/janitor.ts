@@ -59,7 +59,7 @@ interface Seen {
 }
 
 export class Janitor {
-  private seen = new Map<number, Seen>();
+  private readonly seen = new Map<number, Seen>();
   private readonly idleS: number;
   private readonly kill: (pid: number) => void;
 

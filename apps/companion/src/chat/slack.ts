@@ -69,7 +69,10 @@ export function missingScopes(granted: string | null | undefined, kind: string):
 
 export const PING_TIMEOUT = 15_000; // ms Slack's pong may take: a busy moment is not a dead socket
 export const RESEND_FOR = 60_000; // ms a send made while the socket reconnects waits for the new connection
-const NOT_READY = ['slack_socket_mode_send_while_not_ready_error', 'slack_socket_mode_send_while_disconnected_error'];
+const NOT_READY = new Set([
+  'slack_socket_mode_send_while_not_ready_error',
+  'slack_socket_mode_send_while_disconnected_error',
+]);
 
 // The part of Socket Mode's client a send goes through (Bolt's acks of events).
 export interface SocketSender {
@@ -87,7 +90,7 @@ export function resendWhenReady(client: SocketSender, waitMs = RESEND_FOR): void
     try {
       await send(id, body, socket);
     } catch (error) {
-      if (!NOT_READY.includes(str(rec(error)['code']))) throw error;
+      if (!NOT_READY.has(str(rec(error)['code']))) throw error;
       if (!client.websocket?.isActive()) await reconnected(client, waitMs);
       log.info('Slack socket back: sending what waited for it');
       await send(id, body); // on the new connection
@@ -133,14 +136,14 @@ export class SlackTransport implements Transport {
   private me = '';
   private scopes: Record<string, string | null> = {};
   private people: { at: number; list: Json[]; byId: Map<string, Json> } = { at: 0, list: [], byId: new Map() };
-  private others = new Map<string, Json>();
+  private readonly others = new Map<string, Json>();
   private chans: { at: number; list: Channel[] } = { at: 0, list: [] };
-  private names = new Map<string, string>();
+  private readonly names = new Map<string, string>();
   private ownerDm = '';
   private failedWhy = '';
   private seen: string[] = [];
-  private watchers: OnChange[] = [];
-  private handlers: OnMessage[] = [];
+  private readonly watchers: OnChange[] = [];
+  private readonly handlers: OnMessage[] = [];
   readonly actions: [Matcher, OnAction][] = []; // every button handler, as registered (a test presses through them)
   private live = false;
   private tags: { from: Json[] | null; ids: Map<string, Set<string>>; pattern: RegExp | null } = {
@@ -831,7 +834,7 @@ export class SlackTransport implements Transport {
         limit: dm ? DM_LINES : 12,
       });
       return arr(r.messages)
-        .reverse()
+        .toReversed()
         .map((m) => this.threadMessage(m));
     } catch (error) {
       log.warn('context failed:', errorOf(error));
@@ -992,7 +995,7 @@ export class SlackTransport implements Transport {
       if (m['bot_id'] || m['user'] === this.botUser()) break;
       missed.push(m);
     }
-    for (const m of missed.reverse()) {
+    for (const m of missed.toReversed()) {
       for (const handler of this.handlers) {
         await this.incoming(
           handler,

@@ -231,7 +231,7 @@ describe('T3 reads', () => {
   });
 
   test("T3's times read as epoch seconds", () => {
-    expect(epoch('2026-11-15T22:54:00Z')).toBe(1794783240.0);
+    expect(epoch('2026-11-15T22:54:00Z')).toBe(1794783240);
     expect(epoch('2026-11-04T11:48:15.816Z')).toBe(1793792895.816);
     expect(epoch('2026-11-04T11:48:15.816+00:00')).toBe(1793792895.816);
     expect([epoch(''), epoch(null)]).toEqual([0, 0]);

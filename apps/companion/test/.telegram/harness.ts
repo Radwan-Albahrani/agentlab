@@ -72,13 +72,13 @@ export const SLACK_LEAKS: [string, RegExp][] = [
   ['broadcast', /<![a-z]+/],
   ['shortcode', /(?<![\w/:]):[a-z][a-z0-9_+-]+:(?![\w/])/],
 ];
-const TEXT_KEYS = ['text', 'markdown', 'caption', 'name'];
+const TEXT_KEYS = new Set(['text', 'markdown', 'caption', 'name']);
 
 // [key, string] for every text-bearing field of a Bot API payload.
 function strings(value: unknown, key = ''): [string, string][] {
   if (Array.isArray(value)) return value.flatMap((v) => strings(v, key));
   if (typeof value === 'object' && value !== null) return Object.entries(value).flatMap(([k, v]) => strings(v, k));
-  return typeof value === 'string' && TEXT_KEYS.includes(key) ? [[key, value]] : [];
+  return typeof value === 'string' && TEXT_KEYS.has(key) ? [[key, value]] : [];
 }
 
 // Slack markup, or Markdown that went out as plain text, in any recorded call.
@@ -189,12 +189,12 @@ export function topicOf(fake: FakeTelegram): string {
   return String(9000 + fake.of('createForumTopic').length - 1);
 }
 
-const SENDS = ['sendMessage', 'sendRichMessage', 'sendPhoto', 'sendDocument', 'sendVideo', 'sendMediaGroup'];
+const SENDS = new Set(['sendMessage', 'sendRichMessage', 'sendPhoto', 'sendDocument', 'sendVideo', 'sendMediaGroup']);
 
 // Every message the bot sent: [method, params] of the send methods, optionally to one chat.
 export function sent(fake: FakeTelegram, chatId?: number | string): [string, Json][] {
   return fake.calls
-    .filter(([m, p]) => SENDS.includes(m) && (chatId === undefined || p['chat_id'] === chatId))
+    .filter(([m, p]) => SENDS.has(m) && (chatId === undefined || p['chat_id'] === chatId))
     .map(([m, p]) => [m, p]);
 }
 

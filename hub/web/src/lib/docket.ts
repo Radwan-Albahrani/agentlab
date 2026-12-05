@@ -27,7 +27,7 @@ type Ordered = Pick<DocketStatus, 'type' | 'position'>;
 
 /** Statuses as Linear shows them: by type, then their position within it. */
 export const orderStatuses = <S extends Ordered>(list: S[]): S[] =>
-  [...list].sort((a, b) => STATUS_TYPES.indexOf(a.type) - STATUS_TYPES.indexOf(b.type) || a.position - b.position);
+  [...list].toSorted((a, b) => STATUS_TYPES.indexOf(a.type) - STATUS_TYPES.indexOf(b.type) || a.position - b.position);
 
 export const isClosedType = (t: DocketStatusType) => t === 'completed' || t === 'canceled';
 
@@ -293,7 +293,7 @@ export function matches(
 export const byPosition = (a: DocketCard, b: DocketCard) => a.position - b.position;
 
 /** A status's cards in their order. */
-export const columnCards = (cards: DocketCard[], status: string) => cards.filter((c) => c.status === status).sort(byPosition);
+export const columnCards = (cards: DocketCard[], status: string) => cards.filter((c) => c.status === status).toSorted(byPosition);
 
 export type GroupBy = 'status' | 'priority' | 'assignee' | 'label';
 export type SortBy = 'manual' | 'priority' | 'updated' | 'created' | 'due';
@@ -330,7 +330,7 @@ export function groupCards(
   me: Pick<Me, 'email' | 'agents'>,
 ): Group[] {
   const ordered = orderStatuses(statuses);
-  const sorted = [...cards].sort(sorter(sort, ordered));
+  const sorted = [...cards].toSorted(sorter(sort, ordered));
   if (by === 'status')
     return ordered
       .map((s) => ({ key: s.id, label: s.name, status: s, cards: sorted.filter((c) => c.status === s.id) }))
@@ -357,7 +357,7 @@ export function groupCards(
     const first = g.cards[0];
     return by === 'assignee' && first && isMine(first.assignee, me) ? 0 : 1;
   };
-  return [...groups.values()].sort((a, b) => weight(a) - weight(b) || a.label.localeCompare(b.label));
+  return [...groups.values()].toSorted((a, b) => weight(a) - weight(b) || a.label.localeCompare(b.label));
 }
 
 /** Where a card sits: its status and the card after it (null: last), so a move can be put back. */
@@ -412,7 +412,7 @@ export const toggleIn = (selected: string[], id: string) =>
 export function selectRange(order: string[], selected: string[], anchor: string | null, id: string): string[] {
   const a = anchor === null ? -1 : order.indexOf(anchor);
   const b = order.indexOf(id);
-  if (a < 0 || b < 0) return selected.includes(id) ? selected : [...selected, id];
+  if (a === -1 || b === -1) return selected.includes(id) ? selected : [...selected, id];
   const span = order.slice(Math.min(a, b), Math.max(a, b) + 1);
   return [...selected, ...span.filter((x) => !selected.includes(x))];
 }

@@ -353,7 +353,7 @@ function totalMemory(limits: Table, problems: string[], ramBytes: () => number):
     return size(limits['total_memory'], '[limits] total_memory', problems);
   }
   const ram = ramBytes();
-  let left = 0;
+  let left: number;
   try {
     left = ram - reserved(str(limits['host_reserve']), ram);
   } catch {
@@ -599,7 +599,7 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table] {
   }
   a['mode'] = mode;
   const [def, allowed] = MODES[mode];
-  a['ingress'] = a['ingress'] || def;
+  a['ingress'] ||= def;
   if (!(allowed as string[]).includes(str(a['ingress']))) {
     problems.push(
       `[auth] ingress ${repr(a['ingress'])} does not work with mode ${repr(mode)} (use [${[...allowed]
@@ -832,7 +832,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     });
   });
   const hubPublish = isInt(hub['publish']) ? hub['publish'] : 0;
-  const published = agents.flatMap((x) => Object.values(x.publish)).concat(hubPublish ? [hubPublish] : []);
+  const published = [...agents.flatMap((x) => Object.values(x.publish)), ...(hubPublish ? [hubPublish] : [])];
   if (published.length) {
     port(hubPublish || 1, '[hub] publish', problems);
     const owners = new Set(agents.map((x) => x.owner));
@@ -848,7 +848,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   for (const o of new Set(agents.map((x) => x.owner).filter((o) => EMAIL.test(o)))) {
     slugs.set(person(o), [...(slugs.get(person(o)) ?? []), o]);
   }
-  const taken = published.concat(isInt(hub['bark_port']) && hub['bark_port'] ? [hub['bark_port']] : []);
+  const taken = [...published, ...(isInt(hub['bark_port']) && hub['bark_port'] ? [hub['bark_port']] : [])];
   const hostAgentCfg = hostAgent(raw['host_agent'] ?? {}, c, mode, taken, problems);
   if (hostAgentCfg.enabled && seen.includes(HOST_AGENT_ID)) {
     problems.push(`an agent is named ${repr(HOST_AGENT_ID)}, which the hub uses for the host agent: rename it`);

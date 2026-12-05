@@ -498,7 +498,7 @@ test('no fallback when the chat is gone', async () => {
 
 test('long text is split across messages', async () => {
   const para = 'word '.repeat(200).trim(); // 999 chars
-  const md = Array(40).fill(para).join('\n\n'); // ~40k
+  const md = Array.from({ length: 40 }, () => para).join('\n\n'); // ~40k
   await tg.post(OWNER, null, 't', { md, note: 'end', buttons: [['a', 'A', '', null]] });
   const sent = api.of('sendRichMessage');
   const bodies = sent.map((p) => String((p['rich_message'] as Json)['markdown']));
@@ -748,7 +748,7 @@ function http(replies: Reply[], sleeps: number[] = []): { t: TelegramTransport; 
       const r = replies.shift();
       if (!r) throw new Error('no reply');
       if (r instanceof Error) throw r;
-      return Promise.resolve(new Response(JSON.stringify(r[1]), { status: r[0] }));
+      return Promise.resolve(Response.json(r[1], { status: r[0] }));
     },
   });
   return { t, seen };
@@ -1292,8 +1292,8 @@ test('findUpload by an epoch time', async () => {
   const p = file('a.png', '1');
   setSystemTime(new Date(2_000_000_000_000));
   const ts = await tg.upload(OWNER, null, [p]);
-  expect(await tg.findUpload(OWNER, 1_999_999_990.0)).toBe(ts);
-  expect(await tg.findUpload(OWNER, 2_000_000_001.0)).toBeNull();
+  expect(await tg.findUpload(OWNER, 1_999_999_990)).toBe(ts);
+  expect(await tg.findUpload(OWNER, 2_000_000_001)).toBeNull();
 });
 
 test('post ignores noteBelow and shows link previews only when asked', async () => {

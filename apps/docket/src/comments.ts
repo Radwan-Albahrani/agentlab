@@ -29,7 +29,7 @@ import { runOf } from './runs.ts';
 import { authorKey, commentById, insertComment, tellFollowers, type CommentRow } from './thread.ts';
 
 const MAX_ASKED = 3; // companions one comment may start
-const STEERABLE: readonly Stage[] = ['planning', 'working', 'reviewing', 'fixing']; // a chat of the run is at work
+const STEERABLE: ReadonlySet<Stage> = new Set(['planning', 'working', 'reviewing', 'fixing']); // a chat of the run is at work
 
 interface Asked {
   agent: string;
@@ -136,7 +136,7 @@ export async function comment(
 // The agent's owner's plain comment on an issue whose run has a chat at work reaches that chat, like a message in it.
 async function steer(ctx: Ctx, email: string, issue: IssueRow, row: CommentRow): Promise<void> {
   const run = runOf(ctx, issue);
-  if (!run || !STEERABLE.includes(run.stage) || ownerOf(ctx, run.agent) !== email) return;
+  if (!run || !STEERABLE.has(run.stage) || ownerOf(ctx, run.agent) !== email) return;
   await ctx.jobs.dispatch({
     call: 'steer',
     agent: run.agent,

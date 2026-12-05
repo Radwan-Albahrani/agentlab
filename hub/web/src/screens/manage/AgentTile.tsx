@@ -248,7 +248,7 @@ export function AgentTile({
           <div {...stylex.props(styles.disk)}>
             <Meter pct={pct(a.disk.used, a.disk.size)} />
             <div {...stylex.props(styles.diskText)}>
-              <span>{"Owner's disk"}</span>
+              <span>Owner's disk</span>
               <span>
                 {gb(a.disk.used)} of {gb(a.disk.size, 0)}
               </span>

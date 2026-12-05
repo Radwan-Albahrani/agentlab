@@ -55,8 +55,12 @@ export function addAgent(
   publish: Record<string, number> = {},
 ): string {
   const lines = splitLines(text);
-  const block = ['[[agents]]', `id = ${JSON.stringify(agentId)}`, `owner = ${JSON.stringify(owner)}`];
-  block.push(...Object.entries(extra).map(([k, v]) => `${k} = ${JSON.stringify(v)}`));
+  const block = [
+    '[[agents]]',
+    `id = ${JSON.stringify(agentId)}`,
+    `owner = ${JSON.stringify(owner)}`,
+    ...Object.entries(extra).map(([k, v]) => `${k} = ${JSON.stringify(v)}`),
+  ];
   if (Object.keys(publish).length) {
     block.push('', '[agents.publish]', ...Object.entries(publish).map(([k, v]) => `${k} = ${v}`));
   }

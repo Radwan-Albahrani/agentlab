@@ -180,7 +180,7 @@ test('golden: a run with no end time is running whatever its status', () => {
 });
 
 test("golden: T3 times read as epoch seconds and now is written in T3's format", () => {
-  expect(epoch('2026-11-15T22:54:00Z')).toBe(1794783240.0);
+  expect(epoch('2026-11-15T22:54:00Z')).toBe(1794783240);
   expect(epoch(ENDED)).toBe(epoch('2026-11-04T11:48:15.816+00:00'));
   expect(epoch(ENDED)).toBe(1793792895.816);
   expect(epoch('')).toBe(0);

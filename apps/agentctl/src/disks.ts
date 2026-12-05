@@ -638,7 +638,7 @@ export function nocow(folder: string): void {
     missing.push(p);
     p = dirname(p);
   }
-  for (const m of missing.reverse()) {
+  for (const m of missing.toReversed()) {
     mkdirSync(m, 0o755); // owned by the agent, as Docker would otherwise make them root's
     chown(m, AGENT_UID);
   }

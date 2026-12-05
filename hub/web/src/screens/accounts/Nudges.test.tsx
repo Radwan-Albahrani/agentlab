@@ -67,7 +67,7 @@ describe('Nudges', () => {
     if (first) await user.click(first);
     expect(mocks.asked).toEqual([['/api/agents/admin/nudges/cancel', { run: 'r1' }, { quiet: true }]]);
     expect(mocks.undos.map((u) => u.msg)).toEqual(['Won\'t continue "Chat r1".']);
-    expect(await mocks.undos[0]?.undo()).toBe('Scheduled again.');
+    await expect(mocks.undos[0]?.undo()).resolves.toBe('Scheduled again.');
     expect(mocks.asked.at(-1)).toEqual(['restore', 'admin', 'r1']);
   });
 

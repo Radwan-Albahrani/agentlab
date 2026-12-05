@@ -36,17 +36,17 @@ export function startLive(qc: QueryClient) {
   let source: EventSource | null = null;
   const connect = () => {
     source = new EventSource('/api/events');
-    source.onopen = () => {
+    source.addEventListener('open', () => {
       open = true;
-    };
-    source.onerror = () => {
+    });
+    source.addEventListener('error', () => {
       open = false; // the browser retries on its own; the queries poll meanwhile
-    };
-    source.onmessage = (e: MessageEvent<string>) => {
+    });
+    source.addEventListener('message', (e: MessageEvent<string>) => {
       const { changed, build } = JSON.parse(e.data) as { changed: string[]; build?: string };
       seenBuild(build);
       for (const key of changed.flatMap(keysFor)) void qc.invalidateQueries({ queryKey: key });
-    };
+    });
   };
   const visible = () => {
     if (document.visibilityState === 'hidden') {

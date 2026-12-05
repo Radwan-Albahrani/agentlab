@@ -64,7 +64,8 @@ export function SwipeRows({ onSwipe, children }: { onSwipe: (index: number) => v
     if (!d.moved) {
       if (Math.abs(e.clientY - d.y) > Math.abs(dx)) drag.current = null; // a scroll, not a swipe
       if (Math.abs(dx) < 10) return;
-      d.moved = dragged.current = true;
+      d.moved = true;
+      dragged.current = true;
     }
     slide(d.row, Math.min(0, dx));
   };
@@ -153,7 +154,7 @@ export function SwipeAction({
   } | null>(null);
   const dragged = useRef(false);
   const settle = useRef(0);
-  if (!onAction) return <>{children}</>;
+  if (!onAction) return children;
   // the action shows only while a row is off its place: a style, not state, so a drag never re-renders the row; the
   // row and its action are layers of their own for that while, so a drag only composites
   const reveal = (on: boolean) => {
@@ -212,7 +213,8 @@ export function SwipeAction({
         return;
       }
       if (Math.abs(dx) < 10) return;
-      d.moved = dragged.current = true;
+      d.moved = true;
+      dragged.current = true;
       // the finger keeps the row even when it strays off it
       try {
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);

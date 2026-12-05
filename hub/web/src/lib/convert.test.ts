@@ -49,13 +49,14 @@ describe('convertLine', () => {
 
 describe('fsLine', () => {
   const disk = { size: 60 * GB, used: 20 * GB, avail: 40 * GB };
+
   it('says each disk filesystem: ext4, converting, btrfs and when it became btrfs', () => {
     expect(fsLine({ ...disk, fs: 'ext4' })).toBe('ext4');
     expect(fsLine({ ...disk, fs: 'ext4' }, of({ copied: 11.4 * GB, eta: 360, fresh: true }))).toBe(
       'ext4 → btrfs · Copying 42% · 11 of 27 GB · ~6 min left',
     );
     expect(fsLine({ ...disk, fs: 'btrfs' })).toBe('btrfs'); // made btrfs
-    expect(fsLine({ ...disk, fs: 'btrfs', converted: 1764600000 })).toMatch(/^btrfs ✓ converted \w+/);
+    expect(fsLine({ ...disk, fs: 'btrfs', converted: 1_764_600_000 })).toMatch(/^btrfs ✓ converted \w+/);
     expect(fsLine(disk)).toBeNull(); // an older watcher: not known
   });
 

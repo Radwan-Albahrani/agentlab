@@ -19,7 +19,7 @@ import { AGENT_UID } from './util.ts';
 const DIR_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
 export class AgentFolder {
-  private fd: number;
+  private readonly fd: number;
 
   constructor(base: string, rel: string, create = false, uid = AGENT_UID) {
     this.fd = openSync(base, DIR_FLAGS);

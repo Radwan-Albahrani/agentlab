@@ -111,7 +111,7 @@ describe('the companion form', () => {
       connectors: ['sentry'],
     });
     expect(act.mock.calls[0]?.[0]).not.toHaveProperty('id');
-    expect(done).toHaveBeenCalled();
+    expect(done).toHaveBeenCalledWith();
   });
 
   it('fills an empty prompt from a template', async () => {

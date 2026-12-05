@@ -131,7 +131,7 @@ const BULL: Record<JobState, JobType[]> = {
 const ALL: JobType[] = ['waiting', 'prioritized', 'waiting-children', 'delayed', 'active', 'failed', 'completed'];
 
 // A schedule's run that only says it will run, or that it ran fine: its schedule shows that (next, last run).
-const SCHEDULE_SAYS: readonly JobState[] = ['waiting', 'delayed', 'completed'];
+const SCHEDULE_SAYS: ReadonlySet<JobState> = new Set(['waiting', 'delayed', 'completed']);
 
 // A queue's jobs as UIs see them (only those in `state`), cancelled ones that have gone included; a schedule's runs
 // only while they run or once they failed.
@@ -148,7 +148,7 @@ export async function listJobs(
     if (seen.has(id)) continue; // a job that moved between lists while they were read
     seen.add(id);
     const view = await viewOf(queue, job, describe(job), { cancelled: cancelled.get(id), paused: paused.get(id) });
-    if (view.schedule && SCHEDULE_SAYS.includes(view.state)) continue;
+    if (view.schedule && SCHEDULE_SAYS.has(view.state)) continue;
     out.push(view);
   }
   if (!state || state === 'cancelled') {

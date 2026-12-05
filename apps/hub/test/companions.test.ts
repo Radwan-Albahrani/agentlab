@@ -248,7 +248,7 @@ describe('chat apps', () => {
         .map((a) => [a.state, a.detail]);
     const fresh = { at: Date.now() / 1000, connected: true };
     const running = { state: 'running' };
-    const row = { slack: { app: 'slack', state: 'pairing', detail: '', since: 5.0, link: '', features: [] } };
+    const row = { slack: { app: 'slack', state: 'pairing', detail: '', since: 5, link: '', features: [] } };
     const missing = t.hub.secrets.missingRequired.bind(t.hub.secrets);
     t.hub.secrets.missingRequired = () => [];
     expect(states(fresh, running, row)).toEqual([['pairing', '']]);
@@ -413,7 +413,7 @@ describe('chat apps', () => {
 
   test("a channel's features are the ones its bot names, and the owner turns them on or off", async () => {
     const errands = { key: 'errands', label: 'Errands', help: '', type: 'bool' as const, default: true };
-    const row = { app: 'slack', state: 'live' as const, detail: '', since: 1.0, link: '', features: [errands] };
+    const row = { app: 'slack', state: 'live' as const, detail: '', since: 1, link: '', features: [errands] };
     const beat = { at: Date.now() / 1000, connected: true };
     t.hub.secrets.missingRequired = () => [];
     const slack = () =>

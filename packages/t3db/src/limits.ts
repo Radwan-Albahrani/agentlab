@@ -102,7 +102,7 @@ function zoneOf(name: string | undefined): string | undefined {
   if (!name) return undefined;
   const zone = name.toUpperCase() === 'GMT' ? 'UTC' : name;
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    void new Intl.DateTimeFormat('en-US', { timeZone: zone }); // throws on a zone Intl does not know
     return zone;
   } catch {
     return undefined;

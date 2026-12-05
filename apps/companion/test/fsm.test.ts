@@ -64,12 +64,12 @@ test('an answered question moves the phase at once', () => {
 test('only a running turn pauses and the pause is the phase', () => {
   const t = newTask('C1', '9.2', 'T9', 'x', 'f9', '9.2', null, ROUTE);
   expect(() => {
-    machine.pause(t, 1.0, null, 'run');
+    machine.pause(t, 1, null, 'run');
   }).toThrow(IllegalStateError);
   machine.beginTurn(t, 'owner', 'thread');
-  machine.pause(t, 1.0, 99.0, 'run');
+  machine.pause(t, 1, 99, 'run');
   expect(t.phase).toBe('paused');
-  expect(machine.paused(t)?.resumes_at).toBe(99.0);
+  expect(machine.paused(t)?.resumes_at).toBe(99);
   expect(machine.unpause(t)).toBe(true);
   expect(t.phase).toBe('working');
   expect(machine.unpause(t)).toBe(false);

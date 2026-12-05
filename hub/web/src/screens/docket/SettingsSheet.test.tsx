@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import type { DocketAct } from '../../api/docket';
 import type { DocketBoard, DocketPipeline, DocketStatus } from '../../api/types';
 import { FeedbackProvider } from '../../ui/feedback';
+import type * as PersonasModule from './Personas';
 import {
   addStatus,
   moveRole,
@@ -22,7 +23,7 @@ import {
 
 // the companions' editor reads its own data: here it stands in
 vi.mock('./Personas', async (real) => ({
-  ...(await real<typeof import('./Personas')>()),
+  ...(await real<typeof PersonasModule>()),
   Personas: () => <p>Companions editor</p>,
 }));
 

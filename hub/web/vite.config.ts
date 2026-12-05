@@ -24,9 +24,8 @@ const buildId: Plugin = {
   transformIndexHtml: {
     order: 'post',
     handler: (_html, ctx) => {
-      const names = Object.keys(ctx.bundle ?? {})
-        .filter((n) => !n.endsWith('.html'))
-        .sort();
+      const names = Object.keys(ctx.bundle ?? {}).filter((n) => !n.endsWith('.html'));
+      names.sort();
       const id = names.length ? createHash('sha256').update(names.join('\n')).digest('hex').slice(0, 12) : 'dev';
       return [{ tag: 'meta', attrs: { name: 'hub-build', content: id }, injectTo: 'head' }];
     },

@@ -110,15 +110,15 @@ function nearestExisting(path: string): string {
 // Resolves on the first change in any tool folder (or its nearest existing parent).
 export function nextChange(o: Options): { changed: Promise<void>; close: () => void } {
   const watchers: FSWatcher[] = [];
-  let resolve: () => void = () => undefined;
-  const changed = new Promise<void>((r) => {
-    resolve = r;
+  let markChanged: () => void = () => undefined;
+  const changed = new Promise<void>((resolve) => {
+    markChanged = resolve;
   });
   for (const folder of new Set(o.toolDirs.map(nearestExisting))) {
     try {
       watchers.push(
         watch(folder, { persistent: true }, () => {
-          resolve();
+          markChanged();
         }),
       );
     } catch {

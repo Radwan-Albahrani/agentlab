@@ -1,7 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import {
   BackButton,
-  backdrop,
   List,
   Menu,
   MenuCheckboxItem,
@@ -25,7 +24,7 @@ import {
   ToolbarTitle,
   TopBar,
 } from 'liquid-glass-ui-sdk';
-import { type CSSProperties, type ReactNode, type RefObject } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
 import { colors, media, space, text } from '../theme/tokens.stylex';
 import { Icon } from './Icon';
@@ -36,7 +35,7 @@ import { SwipeRows } from './Swipe';
 // collapses as you scroll, on a wide screen a floating glass sidebar and toolbar. Content stays solid underneath.
 
 /** Marks the scrolling content the glass floats over, so Safari can bend it too. */
-export const backdropMark = backdrop;
+export { backdrop as backdropMark } from 'liquid-glass-ui-sdk';
 
 const styles = stylex.create({
   // the tab bar's labels don't fit a phone under 380 px: its icons alone show, their names still read out

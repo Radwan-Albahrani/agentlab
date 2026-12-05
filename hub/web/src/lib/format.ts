@@ -13,8 +13,8 @@ export function ago(t: number | null | undefined, now = Date.now() / 1000): stri
   const d = now - t;
   if (d < 45) return 'just now';
   if (d < 3600) return `${Math.round(d / 60)} min ago`;
-  if (d < 86400) return `${Math.round(d / 3600)} h ago`;
-  if (d < 7 * 86400) return DAY_TIME.format(at(t));
+  if (d < 86_400) return `${Math.round(d / 3600)} h ago`;
+  if (d < 7 * 86_400) return DAY_TIME.format(at(t));
   return MONTH_DAY.format(at(t));
 }
 
@@ -93,7 +93,7 @@ export function weekday(day: string): string {
 export function dayLabel(t: number, now = Date.now() / 1000): string {
   const day = (s: number) => new Date(s * 1000).toDateString();
   if (day(t) === day(now)) return 'Today';
-  if (day(t) === day(now - 86400)) return 'Yesterday';
+  if (day(t) === day(now - 86_400)) return 'Yesterday';
   return dateLabel(t);
 }
 

@@ -2,8 +2,14 @@
 import { policy, type Heartbeat } from '@agentlab/companion-store';
 import { apps, companions } from '../cluster.ts';
 import { mineCompanion, shown, type Ctx } from '../ctx.ts';
-import type { Task } from '../db/companion.ts';
-import { TASK_KINDS, TASK_OUTCOMES, type CaseShow, type TaskKind, type TaskOutcome } from '../db/companion.ts';
+import {
+  TASK_KINDS,
+  TASK_OUTCOMES,
+  type CaseShow,
+  type Task,
+  type TaskKind,
+  type TaskOutcome,
+} from '../db/companion.ts';
 import type { Hub } from '../hub.ts';
 import { waiting } from '../needs.ts';
 import { epoch, now, text } from '../shapes.ts';
@@ -159,7 +165,7 @@ export function faces(people: { name: string; avatar?: string }[], tasks: { conv
   let companion = '';
   let owner = '';
   for (const t of tasks) {
-    for (const line of [...t.conversation].reverse()) {
+    for (const line of t.conversation.toReversed()) {
       const url = text(line['avatar']);
       const kind = line['kind'];
       if (url && kind === 'companion') companion ||= url;

@@ -121,7 +121,7 @@ export function quote(text: unknown): string {
 // Python's str.splitlines(): every line break it knows, and no empty line after a final one.
 export function splitLines(s: string): string[] {
   // oxlint-disable-next-line no-control-regex -- \x1c-\x1e are line breaks to Python
-  const lines = s.split(/\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/);
+  const lines = s.split(/\r\n|[\n\r\v\f\u001C\u001D\u001E\u0085\u2029]/);
   if (lines.at(-1) === '') lines.pop();
   return lines;
 }

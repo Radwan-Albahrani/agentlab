@@ -87,7 +87,7 @@ export async function start(p: Request, what = ''): Promise<void> {
       const res = await s
         .ownerClient()
         .conversations.history({ channel: ch, latest: p.ts, inclusive: true, limit: 15 });
-      msgs = ((res.messages ?? []) as Json[]).reverse();
+      msgs = ((res.messages ?? []) as Json[]).toReversed();
     }
   } catch (error) {
     log.warn('request context failed:', errorText(error));

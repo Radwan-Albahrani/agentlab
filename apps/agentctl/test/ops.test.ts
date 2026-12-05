@@ -113,7 +113,8 @@ describe('Migration (operations)', () => {
       try {
         for (let i = 0; i < 250 && !existsSync(`${d}/held`); i++) await Bun.sleep(20);
         const args = parseArgs(['apply']);
-        const err = await oneAtATime(args, ['apply'], 0, () => Promise.resolve(), path).catch((e: unknown) => e);
+        const work = (): Promise<void> => Promise.resolve();
+        const err = await oneAtATime(args, ['apply'], 0, work, path).catch((e: unknown) => e);
         expect(err).toBeInstanceOf(Failed);
         expect((err as Failed).message).toContain('pid 4242 (agentctl backup run)');
       } finally {

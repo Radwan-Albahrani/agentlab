@@ -20,7 +20,13 @@ import { Badge, Count, Dot, Faces, Meter } from './status';
 import { Tabs } from './Tabs';
 import { Kbd } from './text';
 
-const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
+const settle = () =>
+  act(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      }),
+  );
 
 function ChannelPicker({ onPick, onMiss }: { onPick: (v: string) => void; onMiss?: () => void }) {
   const [v, setV] = useState('');
@@ -155,7 +161,7 @@ describe('ConfirmDialog', () => {
     expect(ask.textContent).toContain('Pages reconnect by themselves.');
     expect(document.activeElement).toBe(within(ask).getByRole('button', { name: 'Cancel' }));
     const confirm = within(ask).getByRole('button', { name: 'Restart' });
-    expect(confirm.getAttribute('data-agent-confirm')).toBe(restart.text);
+    expect(confirm.dataset.agentConfirm).toBe(restart.text);
     await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
     expect(answers).toEqual([false]);
     rerender(<ConfirmDialog ask={null} onAnswer={(ok) => answers.push(ok)} />);
@@ -189,7 +195,7 @@ describe('MoreMenu', () => {
     const menu = screen.getByRole('menu');
     expect(document.activeElement).toBe(within(menu).getByRole('menuitem', { name: 'History' }));
     expect(within(menu).getByRole('menuitem', { name: 'Rename' }).getAttribute('aria-disabled')).toBe('true');
-    expect(within(menu).getByRole('menuitem', { name: 'Delete' }).hasAttribute('data-destructive')).toBe(true);
+    expect(within(menu).getByRole('menuitem', { name: 'Delete' }).dataset).toHaveProperty('destructive');
     await user.keyboard('{ArrowDown}');
     expect(document.activeElement).toBe(within(menu).getByRole('menuitem', { name: 'Rename' }));
     await user.keyboard('{Enter}');
@@ -349,8 +355,8 @@ describe('Switch', () => {
         label="Presenting"
         onToggle={() => {
           saves++;
-          return new Promise<void>((done) => {
-            finish = done;
+          return new Promise<void>((resolve) => {
+            finish = resolve;
           });
         }}
       />,
@@ -491,7 +497,7 @@ describe('Search', () => {
     { id: 'theme', group: 'Actions', label: 'Switch to dark theme', icon: null },
   ];
   const rank = (list: SearchEntry[], q: string) =>
-    q ? list.filter((e) => e.label.toLowerCase().includes(q.toLowerCase())).reverse() : list;
+    q ? list.filter((e) => e.label.toLowerCase().includes(q.toLowerCase())).toReversed() : list;
 
   it('focuses on its shortcut, groups at first, lists the ranked hits as you type, and Enter runs the best', async () => {
     const user = userEvent.setup();
@@ -607,8 +613,8 @@ describe('Button', () => {
         label="Save"
         onClick={() => {
           runs++;
-          return new Promise<void>((done) => {
-            finish = done;
+          return new Promise<void>((resolve) => {
+            finish = resolve;
           });
         }}
       />,

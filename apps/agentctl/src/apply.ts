@@ -101,7 +101,7 @@ export function owned(path: string, mode = 0o755, uid = AGENT_UID): void {
     missing.push(p);
     p = dirname(p);
   }
-  for (const m of missing.reverse()) {
+  for (const m of missing.toReversed()) {
     mkdirSync(m, mode);
     chown(m, uid);
   }

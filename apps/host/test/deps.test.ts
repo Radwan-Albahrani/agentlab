@@ -52,7 +52,7 @@ function sources(
   tags: string[] = [],
 ): Sources {
   const json = (body: unknown, headers: Record<string, string> = {}): Response =>
-    new Response(JSON.stringify(body), { status: 200, headers });
+    Response.json(body, { status: 200, headers });
   return {
     npm: 'https://npm.test',
     github: 'https://gh.test',
@@ -183,9 +183,7 @@ describe('images and build pins', () => {
     const src: Sources = {
       ...base,
       fetch: (url, init) =>
-        url === 'https://node.test/index.json'
-          ? Promise.resolve(new Response(JSON.stringify(index)))
-          : base.fetch(url, init),
+        url === 'https://node.test/index.json' ? Promise.resolve(Response.json(index)) : base.fetch(url, init),
     };
     expect(await buildCandidate(src, 'node', 'node:26.13.1-bookworm', NOW)).toBe('node:26.13.2-bookworm');
   });
