@@ -11,7 +11,7 @@ export interface Confirm {
 
 /** Toasts and confirmations (ui/feedback's FeedbackProvider shows them); here so src/api's useAct can use them. */
 export interface Feedback {
-  toast: (msg: string, bad?: boolean, pending?: boolean) => void;
+  toast: (msg: string, bad?: boolean) => void;
   confirm: (text: string, how: Omit<Confirm, 'text'>) => Promise<boolean>;
   /** `msg` with a countdown to `until` (ms) and an Undo; `undo` resolves to what to say, or rejects with why not.
    * `lead` starts the countdown's line ("Goes out in" 4 s). */
