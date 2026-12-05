@@ -200,7 +200,6 @@ describe('screens and routes', () => {
       ['GET', `/api/companions/${OTHER}/logs`],
       ['GET', `/api/companions/${OTHER}/routing`],
       ['GET', `/api/companions/${OTHER}/instructions`],
-      ['GET', `/api/companions/${OTHER}/whatsapp`],
       ['GET', `/api/companions/${OTHER}/jobs`],
       ['POST', `/api/companions/${OTHER}/settings`],
       ['POST', `/api/companions/${OTHER}/connect`],
@@ -246,10 +245,14 @@ describe('screens and routes', () => {
     expect(() => x.hub.secrets.save('extra/../jellyfin-api-key.txt', 'x')).toThrow();
     const gone = await post(x, '/api/secrets/delete', { name: 'extra/never-there.txt' }, ADMIN);
     expect([gone.status, gone.json]).toEqual([400, { ok: false, error: 'extra/never-there.txt does not exist.' }]);
-    // another person's companion's secrets: not on an admin's Secrets page, nor opened or changed from it
-    expect(items.has(`companions/${COMPANION}/bot-token.txt`)).toBe(true);
-    expect([...items.keys()].filter((n) => n.startsWith(`companions/${OTHER}/`))).toEqual([]);
-    const theirs = `companions/${OTHER}/telegram-owner.txt`;
+    // another person's companion's and channel's secrets: not on an admin's Secrets page, nor opened or changed from it
+    expect(items.has(`companions/${COMPANION}/github-app-key.pem`)).toBe(true);
+    expect(items.has(`channels/${COMPANION}-slack/bot-token.txt`)).toBe(true);
+    const others = [...items.keys()].filter(
+      (n) => n.startsWith(`companions/${OTHER}/`) || n.startsWith(`channels/${OTHER}-`),
+    );
+    expect(others).toEqual([]);
+    const theirs = `channels/${OTHER}-telegram/telegram-owner.txt`;
     expect((await get(x, `/api/secrets/value?name=${encodeURIComponent(theirs)}`, ADMIN)).status).toBe(403);
     expect((await get(x, `/api/secrets/versions?name=${encodeURIComponent(theirs)}`, ADMIN)).status).toBe(403);
     expect((await post(x, '/api/secrets/save', { name: theirs, value: 'x' }, ADMIN)).status).toBe(403);
@@ -282,20 +285,24 @@ describe('screens and routes', () => {
     }
     const listed = companionSecrets(t.hub, 'helper') as { items: Record<string, unknown>[] };
     const items = new Map(listed.items.map((s) => [String(s['file']), s]));
-    expect(items.get('telegram-owner.txt')?.['set']).toBe(true);
-    expect(items.get('telegram-bot-token.txt')?.['set']).toBe(false);
-    // helper runs only on Telegram: none of Slack's secrets, and Telegram's own wording
-    for (const slack of ['owner.txt', 'bot-token.txt', 'app-token.txt', 'user-token.txt']) {
-      expect([slack, items.has(slack)]).toEqual([slack, false]);
-    }
-    expect(items.get('telegram-bot-token.txt')?.['label']).toBe('Helper · Bot token');
-    expect(String(items.get('telegram-bot-token.txt')?.['how'])).toContain('@BotFather');
-    expect(items.get('telegram-owner.txt')?.['label']).toBe('Helper · You (Telegram user ID)');
     // grouped by what they connect it to; the bridge key agentctl makes isn't the owner's to set, so not listed
-    const telegram = [...items.values()].filter((s) => s['group'] === 'telegram').map((s) => s['file']);
-    expect(new Set(telegram)).toEqual(new Set(['telegram-owner.txt', 'telegram-bot-token.txt']));
     expect(items.get('github-app-key.pem')?.['group']).toBe('github');
+    expect(items.get('github-app-key.pem')?.['set']).toBe(false);
     expect(items.has('agent-key.txt')).toBe(false);
+    // a chat app's tokens are its channel's: on the Channels page, in Telegram's own wording
+    for (const chat of ['telegram-owner.txt', 'telegram-bot-token.txt', 'bot-token.txt']) {
+      expect([chat, items.has(chat)]).toEqual([chat, false]);
+    }
+    const mine = (
+      (await get(t, '/api/channels', SARA)).json as { mine: { id: string; secrets: Record<string, unknown>[] }[] }
+    ).mine;
+    const telegram = new Map(
+      (mine.find((c) => c.id === `${OTHER}-telegram`)?.secrets ?? []).map((s) => [String(s['file']), s]),
+    );
+    expect(telegram.get('telegram-owner.txt')?.['set']).toBe(true);
+    expect(telegram.get('telegram-owner.txt')?.['label']).toBe('You (Telegram user ID)');
+    expect(telegram.get('telegram-bot-token.txt')?.['set']).toBe(false);
+    expect(String(telegram.get('telegram-bot-token.txt')?.['how'])).toContain('@BotFather');
     const slackOnly = await post(
       t,
       '/api/companions/helper/secret',
@@ -366,9 +373,10 @@ describe('screens and routes', () => {
   test("a companion's secret and logs", async () => {
     const logs = (await get(t, '/api/companions/scout/logs', ADMIN)).json as { text: string };
     expect(logs.text).toContain('connected to Slack');
-    await post(t, '/api/companions/scout/secret', { file: 'app-token.txt', value: 'xapp-example' }, ADMIN);
-    expect(t.hub.secrets.value('companions/scout/app-token.txt')).toBe('xapp-example');
-    for (const file of ['../../coolify.token', 'random.txt']) {
+    await post(t, '/api/companions/scout/secret', { file: 'github-app-id.txt', value: '123456' }, ADMIN);
+    expect(t.hub.secrets.value('companions/scout/github-app-id.txt')).toBe('123456');
+    // a chat app's tokens are its channel's, set on the Channels page
+    for (const file of ['../../coolify.token', 'random.txt', 'app-token.txt']) {
       const a = await post(t, '/api/companions/scout/secret', { file, value: 'x' }, ADMIN);
       expect([file, a.status]).toEqual([file, 400]);
     }

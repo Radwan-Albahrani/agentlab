@@ -404,21 +404,33 @@ describe('services and secrets', () => {
     expect(t.hub.stacks.list().map((s) => s.id)).not.toContain('media');
   });
 
-  test('the secrets map spells out companions', async () => {
-    const items = new Map(((await secrets(local())) as { items: Json[] }).items.map((s) => [s['name'], s]));
-    const token = items.get('companions/scout/bot-token.txt');
-    expect(token?.['label']).toBe('Scout · Bot token (xoxb-)');
-    expect(token?.['effect']).toBe('On change: restarts companion-scout.');
-    expect(items.get('companions/helper/telegram-owner.txt')?.['label']).toBe('Helper · You (Telegram user ID)');
+  test("the secrets map spells out companions and channels; a channel's are its person's alone", async () => {
+    writeFileSync(join(t.env.secrets, 'companions/scout/work-tools.md'), 'Use the example tracker.\n');
+    const named = async (v: ReturnType<typeof viewAs>) =>
+      new Map(((await secrets(v)) as { items: Json[] }).items.map((s) => [s['name'], s]));
+    const items = await named(local());
+    expect(items.get('companions/scout/github-app-key.pem')?.['label']).toBe('Scout · App private key (.pem)');
+    const notes = items.get('companions/scout/work-tools.md');
+    expect(notes?.['label']).toBe('Scout · Your tools (optional)');
+    expect(notes?.['effect']).toBe('On change: restarts companion-scout.');
     expect(items.get('unmapped-note.txt')?.['kinds']).toEqual(['unmapped']);
+    const admins = await named(viewAs(t, 'admin@example.com'));
+    expect(admins.get('channels/scout-slack/bot-token.txt')?.['label']).toBe('Bot token (xoxb-)');
+    expect(admins.has('channels/helper-telegram/telegram-owner.txt')).toBe(false);
+    const saras = await named(viewAs(t, 'sara@example.com'));
+    expect(saras.get('channels/helper-telegram/telegram-owner.txt')?.['label']).toBe('You (Telegram user ID)');
+    expect(saras.has('channels/scout-slack/bot-token.txt')).toBe(false);
+    expect(items.has('channels/scout-slack/bot-token.txt')).toBe(false); // nobody signed in is nobody's person
   });
 
   test('secret names stay in their folders', () => {
-    expect(t.hub.secrets.value('companions/scout/owner.txt')).toBe('U0EXAMPLE\n');
+    expect(t.hub.secrets.value('channels/scout-slack/owner.txt')).toBe('U0EXAMPLE\n');
     for (const name of [
       '../cluster.json',
       'companions/nobody/owner.txt',
+      'channels/nobody/owner.txt',
       'companions/scout/../../x',
+      'channels/scout-slack/../../x',
       '.versions/x',
       'a/b',
     ]) {
