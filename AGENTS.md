@@ -37,6 +37,8 @@ The rest is each test file's job:
    the code keeps such state, give it a reset and call it in `afterEach`.
 4. Never depend on another file having run first or on the order of tests in a file. Each test sets up what it reads.
 5. Ports: listen on port 0 and read the port back. Queues: use the socket in `AGENTLAB_TEST_QUEUE` (a Valkey of its own
-   per worker) and a key prefix of your own.
-6. A test that only fails in some orders has a leak. Find it with the printed `--seed` (`bun test --seed=<n> ...`) and
+   per worker) and a key prefix of your own, emptied (`obliterate`) before each test.
+6. Read what a shared setup module puts in `process.env` from its exports (the companion's `ROOT`), never from
+   `process.env`: the harness puts the environment back after every file, but a module runs once per process.
+7. A test that only fails in some orders has a leak. Find it with the printed `--seed` (`bun test --seed=<n> ...`) and
    fix the leak. Never pin the order or add a retry.
