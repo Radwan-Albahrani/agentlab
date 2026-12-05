@@ -37,7 +37,7 @@ globalThis.ResizeObserver = class {
   unobserve = nothing;
   disconnect = nothing;
 };
-if (!document.getElementById('test-popover'))
+if (!document.querySelector('#test-popover'))
   document.head.append(
     Object.assign(document.createElement('style'), {
       id: 'test-popover',
@@ -49,6 +49,8 @@ if (!document.getElementById('test-popover'))
 // loaded would keep the real ones, and the mocked ones would reach the files after it. Other files share them.
 const mocks = /\bvi\.mock\(/.test(readFileSync(expect.getState().testPath ?? '', 'utf8'));
 if (mocks) vi.resetModules();
+
+afterEach(cleanup);
 
 // This file runs before every test file, and files share a worker's globals: after each, put back what it changed.
 afterAll(() => {
@@ -63,8 +65,6 @@ afterAll(() => {
   document.title = '';
   window.history.replaceState(null, '', '/');
 });
-
-afterEach(cleanup);
 
 // jsdom has no media queries: every query is false (light, motion allowed, a phone-width layout)
 globalThis.matchMedia = (query: string) =>
