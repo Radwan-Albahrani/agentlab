@@ -316,9 +316,9 @@ test('a thread that cannot be made falls back to a reply chain', async () => {
   expect(await dc.threadFor(`discord:${GENERAL}`, ts, 'look')).toBe(ts);
   api.calls = [];
   await dc.post(`discord:${GENERAL}`, ts, 'on it');
-  const first = api.posted()[0];
-  if (!first) throw new Error('nothing was posted');
-  const [channel, body] = first;
+  const posted = api.posted()[0];
+  if (!posted) throw new Error('nothing was posted');
+  const [channel, body] = posted;
   expect(channel).toBe(GENERAL);
   expect(body['message_reference']).toEqual({ message_id: ts, fail_if_not_exists: false });
 });
@@ -332,9 +332,9 @@ test('in a DM a thread is the root of a reply chain: posts reply to it, replies 
   expect(inbox[0]?.thread).toBeNull(); // a top-level message
   expect(await dc.threadFor(dm, root, 'Invoices')).toBe(root);
   const status = (await dc.post(dm, root, 'thinking')) ?? '';
-  const first = api.posted()[0];
-  if (!first) throw new Error('nothing was posted');
-  const [channel, body] = first;
+  const posted = api.posted()[0];
+  if (!posted) throw new Error('nothing was posted');
+  const [channel, body] = posted;
   expect(channel).toBe(raw);
   expect(body['message_reference']).toEqual({ message_id: root, fail_if_not_exists: false });
   // the owner replies to the bot's line (a chain of two): the thread is the root
