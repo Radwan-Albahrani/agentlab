@@ -70,7 +70,9 @@ jobs:
           for p in src/*; do [ "$p" = src/screens ] || paths+=("$p"); done
           mapfile -t mine < <(../../scripts/ci/deal.sh ${{ matrix.of }} ${{ matrix.shard }} "${paths[@]}")
           echo "paths: ${mine[*]}"
-          ../../scripts/ci/budget.sh 5 "lint (web $SHARD)" -- ./node_modules/.bin/oxlint --type-aware --deny-warnings "${mine[@]}"
+          # every rule but StyleX's (a JS plugin, slow to start): those run once, in the build job
+          jq 'del(.jsPlugins) | .rules |= with_entries(select(.key | startswith("stylex/") | not))' .oxlintrc.json >.oxlintrc.ci.json
+          ../../scripts/ci/budget.sh 5 "lint (web $SHARD)" -- ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --type-aware --deny-warnings "${mine[@]}"
 
   # types, format, the workspace's import rules and shellcheck: each a few seconds
   types:
@@ -204,6 +206,13 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with: { modules: web, when: web }
+      - if: steps.setup.outputs.needed == 'true'
+        working-directory: hub/web
+        # StyleX's rules alone, over the whole app (the lint shards run every other rule)
+        run: |
+          jq '{"$schema", jsPlugins, env, ignorePatterns, plugins: [], categories: {}, rules: (.rules | with_entries(select(.key | startswith("stylex/"))))}' \
+            .oxlintrc.json >.oxlintrc.ci.json
+          ../../scripts/ci/budget.sh 5 'lint (web StyleX)' -- ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --deny-warnings
       - if: steps.setup.outputs.needed == 'true'
         working-directory: hub/web
         run: ../../scripts/ci/budget.sh 30 'build (web)' -- bun --bun vite build --logLevel warn
