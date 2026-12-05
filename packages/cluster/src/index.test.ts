@@ -64,9 +64,9 @@ describe('cluster.json', () => {
   });
 
   test('a chat app the cluster does not know is refused', () => {
-    const bad = exampleCluster() as unknown as { companions: { apps: string[] }[] };
-    bad.companions[0] = { ...bad.companions[0], apps: ['irc'] };
-    expect(() => ClusterJson.parse(bad)).toThrow();
+    const channel = { id: 'adam-irc', app: 'irc', owner: 'adam', label: 'IRC', attach: [] };
+    expect(() => ClusterJson.parse({ ...exampleCluster(), channels: [channel] })).toThrow();
+    expect(() => ClusterJson.parse({ ...exampleCluster(), channels: [{ ...channel, app: 'slack' }] })).not.toThrow();
   });
 
   test('a broken file keeps the last good one; none ever read is an error', () => {

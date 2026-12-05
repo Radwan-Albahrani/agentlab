@@ -1,4 +1,4 @@
-// The suites with other chat apps: the apps (COMPANION_APPS) are fixed when config.ts first loads, so each runs in a
+// The suites with other chat apps: the apps (COMPANION_TEST_APPS) are fixed when config.ts first loads, so each runs in a
 // `bun test --isolate` of its own, from a hidden folder a plain `bun test` passes over. Each runs from the repo root, so
 // the test guard (bunfig.toml) watches it too, and a suite that hangs is killed, never left running on.
 import { existsSync, readdirSync } from 'node:fs';
@@ -21,8 +21,9 @@ for (const [folder, apps] of Object.entries(SUITES)) {
   test.skipIf(!files.length)(
     `the ${apps} suite`,
     async () => {
-      const env: Record<string, string | undefined> = { ...process.env, COMPANION_APPS: apps };
+      const env: Record<string, string | undefined> = { ...process.env, COMPANION_TEST_APPS: apps };
       delete env['COMPANION_TEST_ROOT']; // a fresh root of its own
+      delete env['COMPANION_CHANNELS']; // its channels are its apps' (env.ts), or its own (.remote)
       const proc = Bun.spawn([process.execPath, 'test', '--isolate', `./apps/companion/test/${folder}`], {
         cwd: ROOT,
         env,

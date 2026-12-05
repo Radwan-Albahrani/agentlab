@@ -174,7 +174,7 @@ export const CompanionInput = z.object({
 });
 
 export const Companions = z.object({
-  companions: z.array(Companion.extend({ apps: z.array(z.string()) })), // apps: its bot's chat apps, home app first
+  companions: z.array(Companion),
   connectors: z.array(z.object({ name: z.string(), what: z.string() })), // the agent's, which a companion may be given
   own: z.array(Tool), // the Docket tools of the agent's own chats
 });

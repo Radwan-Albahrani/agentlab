@@ -5,10 +5,8 @@ import { useAct } from '../../api/useAct';
 import { accessOf, MAX_TRIGGERS, triggerProblem, triggersOf } from '../../lib/channels';
 import { colors, space, text } from '../../theme/tokens.stylex';
 import { Button } from '../../ui/Button';
-import { LinkList } from '../../ui/chrome';
 import { Dock, FullSheet } from '../../ui/Composer';
 import { RadioCards, Switch } from '../../ui/controls';
-import { Icon } from '../../ui/Icon';
 import { Field, TextInput } from '../../ui/inputs';
 import { Callout } from '../../ui/page';
 
@@ -128,8 +126,7 @@ export function AttachSheet({
 }) {
   const act = useAct();
   const free = page.companions.filter((p) => !c.attach.some((a) => a.companion === p.name));
-  const ready = free.filter((p) => p.moved);
-  const [companion, setCompanion] = useState(editing?.companion ?? ready[0]?.name ?? '');
+  const [companion, setCompanion] = useState(editing?.companion ?? free[0]?.name ?? '');
   const display = page.companions.find((p) => p.name === companion)?.display ?? editing?.display ?? '';
   const [name, setName] = useState(editing?.name ?? '');
   const [isDefault, setDefault] = useState(editing?.default ?? false);
@@ -158,31 +155,18 @@ export function AttachSheet({
     ).then((ok) => {
       if (ok) onClose();
     });
-  const waiting = free.filter((p) => !p.moved);
   return (
     <FullSheet open onClose={onClose} label={editing ? editing.display : 'Attach a companion'} initialFocus="content">
       <div {...stylex.props(styles.body)}>
-        {!editing && ready.length > 0 && (
+        {!editing && free.length > 0 && (
           <RadioCards
             label="Companion"
             value={companion}
-            options={ready.map((p) => ({ value: p.name, title: p.display }))}
+            options={free.map((p) => ({ value: p.name, title: p.display }))}
             onChange={(v) => {
               setCompanion(v);
               setProblem('');
             }}
-          />
-        )}
-        {!editing && waiting.length > 0 && (
-          <LinkList
-            label="Not on channels yet"
-            rows={waiting.map((p) => ({
-              id: p.name,
-              title: p.display,
-              detail: 'Moves on next update',
-              icon: <Icon name="bot" size={18} />,
-              tile: true,
-            }))}
           />
         )}
         {!editing && free.length === 0 && <p {...stylex.props(styles.note)}>Every companion of yours is on {c.label}.</p>}

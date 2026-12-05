@@ -1,14 +1,14 @@
 // The channels service as it runs on a homelab: its image, a Valkey, a container network, and the real Slack and
-// WhatsApp transports reaching their far ends over that network (fakes.ts), with what a rolled-back cutover left behind
-// (both channels offline, Slack near its retry cap) and the carry files of a new attempt. Both channels go live and stay
+// WhatsApp transports reaching their far ends over that network (fakes.ts), restarted on a channels.db that has both
+// channels offline (Slack near its retry cap) and WhatsApp linked under another device. Both channels go live and stay
 // live. Needs Docker and the image to test: AGENTLAB_CHANNELS_IMAGE=<tag> (scripts/check.sh channels).
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { invoke } from '@agentlab/contracts';
-import { channels as api, CARRY_DIR, gowaHost, type Channel, type ChannelStatus } from '@agentlab/contracts/channels';
-import { channels, openDb } from '../../src/db/index.ts';
+import { channels as api, gowaHost, type Channel, type ChannelStatus } from '@agentlab/contracts/channels';
+import { channels, openDb, store } from '../../src/db/index.ts';
 import { Lifecycle } from '../../src/machine.ts';
 import { SLACK_HOST, SLACK_PORT } from './fakes.ts';
 
@@ -46,7 +46,7 @@ function write(path: string, text: string): void {
   writeFileSync(path, text);
 }
 
-// What the live attempt left in channels.db: each channel offline, Slack after 7 retries (the cap is 8).
+// channels.db with each channel offline, Slack after 7 retries (the cap is 8), and WhatsApp's session and who linked it.
 function staleDb(path: string): void {
   const db = openDb(path);
   for (const [c, retries] of [
@@ -65,6 +65,12 @@ function staleDb(path: string): void {
     }
     db.insert(channels).values({ id: c.id, config: c, snapshot, updated: 1 }).run();
   }
+  db.insert(store)
+    .values([
+      { channel: WHATSAPP.id, key: 'wa:device', value: 'leafy' },
+      { channel: WHATSAPP.id, key: 'wa:meta', value: { owner: OWNER } },
+    ])
+    .run();
   db.$client.close();
 }
 
@@ -94,12 +100,6 @@ beforeAll(() => {
   );
   mkdirSync(join(dir, 'queue'));
   staleDb(join(data, 'channels.db'));
-  // a new attempt's carry: Slack keeps no rows, WhatsApp its device and who linked it
-  write(join(data, CARRY_DIR, `${SLACK.id}.json`), JSON.stringify({ channel: SLACK.id, store: {} }));
-  write(
-    join(data, CARRY_DIR, `${WHATSAPP.id}.json`),
-    JSON.stringify({ channel: WHATSAPP.id, store: { 'wa:device': 'leafy', 'wa:meta': { owner: OWNER } } }),
-  );
 
   docker(['network', 'create', '--label', 'agentlab.check=1', RUN]);
   const common = ['run', '-d', '--label', 'agentlab.check=1', '--user', USER];
@@ -182,7 +182,7 @@ afterAll(() => {
 });
 
 test.skipIf(!IMAGE)(
-  "after a rolled-back attempt, a new one's channels go live on the real transports and stay live",
+  'restarted offline, the channels go live on the real transports and stay live',
   async () => {
     let now: ChannelStatus[] = [];
     for (let waited = 0; waited < 90; waited += 2) {
@@ -192,12 +192,12 @@ test.skipIf(!IMAGE)(
     }
     const seen = (): Record<string, string> => Object.fromEntries(now.map((s) => [s.id, `${s.state} ${s.detail}`]));
     expect(seen(), logs()).toEqual({ [SLACK.id]: 'live ', [WHATSAPP.id]: 'live ' });
-    // the live attempt dropped both within a watch: they stay live through watches and Socket Mode pings
+    // they stay live through watches and Socket Mode pings
     await Bun.sleep((3 * WATCH_S + 2) * 1000);
     now = await states();
     expect(seen(), logs()).toEqual({ [SLACK.id]: 'live ', [WHATSAPP.id]: 'live ' });
     expect(now.map((s) => s.retries)).toEqual([0, 0]);
-    // the cutover's own check, as the companion: its key, and Slack reached through the channel
+    // as the companion: its key, and Slack reached through the channel
     const query = { op: 'slackApi', method: 'auth.test', args: {}, owner: false } as const;
     const answer = await invoke(
       api.query,

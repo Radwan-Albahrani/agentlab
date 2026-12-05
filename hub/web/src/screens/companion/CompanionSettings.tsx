@@ -100,7 +100,7 @@ const styles = stylex.create({
 
 // each settings page: its bar title and its row's icon ("who-<app>" pages are named by their chat app)
 const PAGES: Record<string, { title: string; icon: string }> = {
-  channels: { title: 'Channels', icon: 'chat' },
+  channels: { title: 'Chat apps', icon: 'chat' },
   routing: { title: 'Notifications & routing', icon: 'bell' },
   instructions: { title: 'Instructions', icon: 'edit' },
   reviews: { title: 'Pull request reviews', icon: 'pr' },
@@ -179,39 +179,25 @@ export function SettingsList({ d, health }: { d: Companion; health?: string }) {
   const missing = secrets?.filter((s) => !s.set && s.required).length ?? 0;
   return (
     <Stack gap="xxl">
-      {d.listensOn && (
-        <Section title="Listens on" named>
-          <LinkList
-            label="Listens on"
-            rows={
-              d.listensOn.length
-                ? d.listensOn.map((c) => ({
-                    to: `${CHANNELS}/${c.id}`,
-                    title: c.label,
-                    detail: attachLine(c) || undefined,
-                    icon: <Icon name={c.app} size={18} />,
-                    tile: true,
-                  }))
-                : [{ to: CHANNELS, title: 'Attach it on a channel', icon: <Icon name="plus" size={18} />, tile: true }]
-            }
-          />
-        </Section>
-      )}
-      {/* a companion on the person's channels has no apps of its own to connect */}
-      {!d.listensOn && (
-        <Section title="Chat apps" named>
-          <LinkList
-            label="Chat apps"
-            rows={[
-              link(
-                'channels',
-                d.apps.length ? d.apps.map((a) => a.name).join(', ') : 'Where people reach it',
-                d.apps.some((a) => a.state === 'down') ? 'warn' : true,
-              ),
-            ]}
-          />
-        </Section>
-      )}
+      <Section title="Listens on" named>
+        <LinkList
+          label="Listens on"
+          rows={[
+            ...(d.listensOn?.length
+              ? d.listensOn.map((c) => ({
+                  to: `${CHANNELS}/${c.id}`,
+                  title: c.label,
+                  detail: attachLine(c) || undefined,
+                  icon: <Icon name={c.app} size={18} />,
+                  tile: true as const,
+                }))
+              : [{ to: CHANNELS, title: 'Attach it on a channel', icon: <Icon name="plus" size={18} />, tile: true as const }]),
+            ...(d.apps.length
+              ? [link('channels', d.apps.map((a) => a.name).join(', '), d.apps.some((a) => a.state === 'down') ? 'warn' : true)]
+              : []),
+          ]}
+        />
+      </Section>
       {d.settings?.length ? (
         who.length > 0 && (
           <Section title={`Who can use ${d.display}`} named>

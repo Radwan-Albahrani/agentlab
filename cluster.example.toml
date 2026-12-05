@@ -4,77 +4,77 @@
 
 [cluster]
 name = "example"
-domain = "agents.example.com"      # everyone's own agent, chosen by who signed in (first-level: free certificate)
-hub_domain = "agents-hub.example.com"   # the hub: everyone sees their own agents, admins see everything
-coolify_domain = ""                # optional, e.g. "agents-coolify.example.com" (admins)
-pair_domain = ""                   # e.g. "{id}-t3.example.com": where the T3 apps connect (Cloudflare public, or
-                                   # private with https)
-short_host = ""                    # tailnet only: the short name links use in place of a MagicDNS domain (e.g.
-                                   # "box" for box.tail1234.ts.net); "" finds it when this machine resolves it
+domain = "agents.example.com" # everyone's own agent, chosen by who signed in (first-level: free certificate)
+hub_domain = "agents-hub.example.com" # the hub: everyone sees their own agents, admins see everything
+coolify_domain = "" # optional, e.g. "agents-coolify.example.com" (admins)
+pair_domain = "" # e.g. "{id}-t3.example.com": where the T3 apps connect (Cloudflare public, or
+# private with https)
+short_host = "" # tailnet only: the short name links use in place of a MagicDNS domain (e.g.
+# "box" for box.tail1234.ts.net); "" finds it when this machine resolves it
 timezone = "UTC"
 data = "/srv/agentlab"
-deploy = "compose"                 # plain Docker Compose; "coolify" if you'd like Coolify's UI for the stacks
-isolation = "sysbox"               # "sysbox" (multi-person servers) or "unconfined" (WSL, one person)
-publish_address = "127.0.0.1"      # where [agents.publish] / [hub] publish ports listen (one-person setups only)
-wsl_autostart = true               # on WSL: Windows tasks start the distro at boot, again whenever it stops (a
-                                   # crash, Windows killing WSL when RAM runs out), and restart it when it freezes ([wsl])
+deploy = "compose" # plain Docker Compose; "coolify" if you'd like Coolify's UI for the stacks
+isolation = "sysbox" # "sysbox" (multi-person servers) or "unconfined" (WSL, one person)
+publish_address = "127.0.0.1" # where [agents.publish] / [hub] publish ports listen (one-person setups only)
+wsl_autostart = true # on WSL: Windows tasks start the distro at boot, again whenever it stops (a
+# crash, Windows killing WSL when RAM runs out), and restart it when it freezes ([wsl])
 
 [auth]
-mode = "cloudflare-access"         # "cloudflare-access", "tailscale", "tinyauth" or "none" (local testing only)
-ingress = ""                       # "" = the mode's default: cloudflared / tailscale / public (tinyauth) / loopback
-admins = ["admin@example.com"]     # can open every agent and the hub
-allow_domains = []                 # optional, e.g. ["example.com"]: anyone with an email there may sign in (Cloudflare
-                                   # Access / tinyauth); only agent owners get an agent, admins only from `admins`
-hub_port = 8443                    # tailscale mode: the hub's port on the machine's MagicDNS name
+mode = "cloudflare-access" # "cloudflare-access", "tailscale", "tinyauth" or "none" (local testing only)
+ingress = "" # "" = the mode's default: cloudflared / tailscale / public (tinyauth) / loopback
+admins = ["admin@example.com"] # can open every agent and the hub
+allow_domains = [] # optional, e.g. ["example.com"]: anyone with an email there may sign in (Cloudflare
+# Access / tinyauth); only agent owners get an agent, admins only from `admins`
+hub_port = 8443 # tailscale mode: the hub's port on the machine's MagicDNS name
 
-[auth.cloudflare]                  # mode = "cloudflare-access"
-team = ""                          # your Zero Trust team (<team>.cloudflareaccess.com); setup finds it if the token
-                                   # may read the Access organization, else set it here
-audience = ""                      # the Access application's id for the gate; filled in by setup too
-login_method = ""                  # "" = every Zero Trust login method is offered (the one-time PIN by email needs no
-                                   # setup); or pin one, e.g. "One-time PIN" or "Google Workspace" (one-click)
-network = "private"                # "private": only devices on your Cloudflare One (WARP) client reach the agents,
-                                   # over the tunnel, with no public DNS; "public": a public sign-in page instead
-require_warp = false               # public only: just devices on the client get past the sign-in page
-client_session = "24h"             # client sign-in length, set on your account only if it has none
-https = false                      # private only: a Let's Encrypt certificate and the gate's own sign-in through
-                                   # Access (nothing on devices); `agentctl setup` writes true for new installs
+[auth.cloudflare] # mode = "cloudflare-access"
+team = "" # your Zero Trust team (<team>.cloudflareaccess.com); setup finds it if the token
+# may read the Access organization, else set it here
+audience = "" # the Access application's id for the gate; filled in by setup too
+login_method = "" # "" = every Zero Trust login method is offered (the one-time PIN by email needs no
+# setup); or pin one, e.g. "One-time PIN" or "Google Workspace" (one-click)
+network = "private" # "private": only devices on your Cloudflare One (WARP) client reach the agents,
+# over the tunnel, with no public DNS; "public": a public sign-in page instead
+require_warp = false # public only: just devices on the client get past the sign-in page
+client_session = "24h" # client sign-in length, set on your account only if it has none
+https = false # private only: a Let's Encrypt certificate and the gate's own sign-in through
+# Access (nothing on devices); `agentctl setup` writes true for new installs
 
-[auth.tinyauth]                    # mode = "tinyauth"
-domain = ""                        # its login page, e.g. "login.example.com"
-google_client_id_file = ""         # "" = <data>/secrets/tinyauth-google-id (agentctl secret set tinyauth-google-id)
-google_client_secret_file = ""     # "" = <data>/secrets/tinyauth-google-secret
+[auth.tinyauth] # mode = "tinyauth"
+domain = "" # its login page, e.g. "login.example.com"
+google_client_id_file = "" # "" = <data>/secrets/tinyauth-google-id (agentctl secret set tinyauth-google-id)
+google_client_secret_file = "" # "" = <data>/secrets/tinyauth-google-secret
 # image = ""                       # "" = agentlab's pin (versions.json, kept current); your own: >= v5.1.3
 
-[defaults]                         # per-agent limits unless the agent overrides them
-memory = "12g"                     # or "auto": all of [limits] total_memory (limits cap, they don't reserve)
+[defaults] # per-agent limits unless the agent overrides them
+memory = "12g" # or "auto": all of [limits] total_memory (limits cap, they don't reserve)
 cpus = 4
 
 [storage]
-mode = "shared"                    # "shared": one pool for all agents; "per-person": a capped disk per owner
-pool_size = ""                     # shared: "" = plain directory, or e.g. "100G" for a fixed-size pool image
-pool_image = ""                    # shared with pool_size: the image file ("" = <data>/disks/pool.img)
-person_size = "80G"                # per-person: each owner's disk (all their agents share it); "auto" splits the host disk evenly
+mode = "shared" # "shared": one pool for all agents; "per-person": a capped disk per owner
+pool_size = "" # shared: "" = plain directory, or e.g. "100G" for a fixed-size pool image
+pool_image = "" # shared with pool_size: the image file ("" = <data>/disks/pool.img)
+person_size = "80G" # per-person: each owner's disk (all their agents share it); "auto" splits the host disk evenly
 # host_reserve = "15%"             # per-person with "auto": kept for the host (a size or a share of the disk)
 # person_sizes = { "sara@example.com" = "120G" }   # per-person: bigger (or smaller) disks for some owners
 
 [limits]
-total_memory = "96g"               # all agents together (agentlab.slice); "auto" = RAM minus host_reserve
+total_memory = "96g" # all agents together (agentlab.slice); "auto" = RAM minus host_reserve
 # host_reserve = "auto"            # with total_memory "auto": RAM kept for the host (a size, a share; "auto": 15%, 8g+)
-throttle_io_psi_max = 25           # heavy jobs wait while disk pressure is above this (%)
+throttle_io_psi_max = 25 # heavy jobs wait while disk pressure is above this (%)
 
 [[agents]]
-id = "admin"                       # lowercase letters, digits, dashes; becomes container and network names
+id = "admin" # lowercase letters, digits, dashes; becomes container and network names
 owner = "admin@example.com"
 
 [[agents]]
 id = "sara"
 owner = "sara@example.com"
-memory = "16g"                     # optional overrides: memory, cpus, hostname, image
+memory = "16g" # optional overrides: memory, cpus, hostname, image
 # color = "teal"                   # the hub's colour for this agent: green, pink, violet, amber, sky, red, teal or indigo
 
 [[agents]]
-id = "sara-mobile"                 # one person can own several agents; they pick on the menu
+id = "sara-mobile" # one person can own several agents; they pick on the menu
 owner = "sara@example.com"
 
 # One-person setups (auth.mode "tailscale" or "none", a single owner) may also publish an agent's tools on host
@@ -101,41 +101,41 @@ owner = "sara@example.com"
 # extra_secrets_label = "Homelab"                  # may restart allowed containers or copy into an agent's home
 
 [android]
-enabled = true                     # Android emulator on demand (needs /dev/kvm: bare metal or nested virt)
+enabled = true # Android emulator on demand (needs /dev/kvm: bare metal or nested virt)
 system_image = "system-images;android-35;google_apis;x86_64"
 
 [backups]
-enabled = true                     # nightly backups of chats and companion data; `agentctl backup run` works either way
+enabled = true # nightly backups of chats and companion data; `agentctl backup run` works either way
 keep_days = 14
 time = "03:30"
 
 [alerts]
-watchdog_log = ""                  # the freeze watchdog's events (JSON lines) whose restarts admins get pushed; on WSL agentlab's own by default
+watchdog_log = "" # the freeze watchdog's events (JSON lines) whose restarts admins get pushed; on WSL agentlab's own by default
 
 [updates]
-agentlab = "off"                   # "daily": `agentctl update` every night (git pull, images, apply)
+agentlab = "off" # "daily": `agentctl update` every night (git pull, images, apply)
 time = "04:30"
 branch = "main"
-agent_tools_hours = 6              # each agent refreshes T3, Claude Code, Codex... this often (0 = never)
-wait_hours = 4                     # a busy agent (a T3 turn running) is waited for this long, checked every 5 min
-on_busy = "defer"                  # still busy then: "defer" (next run) or "resume" (restart it, tell its chats to continue)
-deps_git_home = ""                 # a home whose git config signs commits and whose gh is signed in (repo, workflow):
-                                   # the daily dependency job pushes each upgrade there as a deps/* branch and takes it
-                                   # only when CI passes; "" = it can't push, so it takes no upgrades
+agent_tools_hours = 6 # each agent refreshes T3, Claude Code, Codex... this often (0 = never)
+wait_hours = 4 # a busy agent (a T3 turn running) is waited for this long, checked every 5 min
+on_busy = "defer" # still busy then: "defer" (next run) or "resume" (restart it, tell its chats to continue)
+deps_git_home = "" # a home whose git config signs commits and whose gh is signed in (repo, workflow):
+# the daily dependency job pushes each upgrade there as a deps/* branch and takes it
+# only when CI passes; "" = it can't push, so it takes no upgrades
 
-[cloudflare]                       # only the API token is needed (agentctl secret set cloudflare-api); its five
-                                   # permissions are listed in skills/agentlab/references/access.md
-account_id = ""                    # found from the token and the domain when empty
-zone = ""                          # found the same way
-api_token_file = ""                # "" = <data>/secrets/cloudflare-api.token
-acme_token_file = ""               # private https: the edge's certificate token (Zone · DNS → Edit is enough);
-                                   # "" = api_token_file
-protocol = "http2"                 # how the tunnel reaches Cloudflare: "http2" (TCP 7844, works through any
-                                   # firewall), "quic" (needs outbound UDP 7844) or "auto" (cloudflared's pick)
+[cloudflare] # only the API token is needed (agentctl secret set cloudflare-api); its five
+# permissions are listed in skills/agentlab/references/access.md
+account_id = "" # found from the token and the domain when empty
+zone = "" # found the same way
+api_token_file = "" # "" = <data>/secrets/cloudflare-api.token
+acme_token_file = "" # private https: the edge's certificate token (Zone · DNS → Edit is enough);
+# "" = api_token_file
+protocol = "http2" # how the tunnel reaches Cloudflare: "http2" (TCP 7844, works through any
+# firewall), "quic" (needs outbound UDP 7844) or "auto" (cloudflared's pick)
 
-[coolify]                          # only with deploy = "coolify"
+[coolify] # only with deploy = "coolify"
 url = "http://127.0.0.1:8000"
-token_file = ""                    # "" = <data>/secrets/coolify.token (agentctl secret set coolify)
+token_file = "" # "" = <data>/secrets/coolify.token (agentctl secret set coolify)
 project = "agentlab"
 
 # Optional: seed a companion under an agent on the first apply (afterwards it is that agent's to change or remove).
@@ -143,11 +143,10 @@ project = "agentlab"
 # name = "helper"
 # display_name = "Helper"           # what the bot calls itself in its chat app
 # agent = "admin"
-# app = "slack"                     # or "telegram", "whatsapp", "discord": the chat app it lives in (fixed once created; `kind` is the old name)
 
-[companion_policy]                 # each agent creates and controls its own companions
+[companion_policy] # each agent creates and controls its own companions
 self_service = true
-max_per_agent = 0                  # 0 = no cap
+max_per_agent = 0 # 0 = no cap
 
 # Optional, on WSL with wsl_autostart: what agentlab's Windows tasks do (scripts in C:\ProgramData\agentlab).
 # `agentctl wsl setup --dry-run` shows the scripts, the tasks and what they replace.

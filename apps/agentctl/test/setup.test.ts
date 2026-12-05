@@ -266,15 +266,6 @@ agent = "b"
 [[companions]]
 name = "tg"
 agent = "b"
-apps = ["telegram"]
-[[companions]]
-name = "dc"
-agent = "b"
-apps = ["discord"]
-[[companions]]
-name = "both"
-agent = "b"
-apps = ["slack", "telegram"]
 `),
     );
     spyOn(util, 'needRoot').mockImplementation(() => undefined);
@@ -299,29 +290,16 @@ apps = ["slack", "telegram"]
   });
 
   test('companion secrets and unknown names', async () => {
-    expect(put('companion/helper/bot-token.txt', 'xoxb-example').path).toBe(
-      `${tmp}/secrets/companions/helper/bot-token.txt`,
-    );
+    expect(put('companion/helper/work-tools.md', 'notes').path).toBe(`${tmp}/secrets/companions/helper/work-tools.md`);
     expect((await failure(() => put('companion/helper/password.txt', 'x'))).message).toContain(
-      'not a secret of this slack companion',
+      'not a secret of a companion',
     );
-    put('companion/helper/app-token.txt', 'xapp-example');
-    // Telegram's carry its name, and it has no Socket Mode app token and no owner's user token
-    put('companion/tg/telegram-bot-token.txt', '123456:ABC-example');
-    expect((await failure(() => put('companion/tg/app-token.txt', 'x'))).message).toContain(
-      'not a secret of this telegram companion',
+    // a chat app's secrets are its channel's, never the companion's
+    expect((await failure(() => put('companion/tg/telegram-bot-token.txt', 'x'))).message).toContain(
+      "a chat app's are its channel's",
     );
-    expect(new Set(secret.listing(cfg).map((r) => r.name))).not.toContain('companion/tg/user-token.txt');
-    // Discord's: its own two, no Slack tokens
-    put('companion/dc/discord-bot-token.txt', 'MTA.example');
-    put('companion/dc/discord-owner.txt', '123456789012345678');
-    expect((await failure(() => put('companion/dc/bot-token.txt', 'x'))).message).toContain(
-      'not a secret of this discord companion',
-    );
-    // on both apps: both apps' secrets, in its own folder
-    put('companion/both/telegram-owner.txt', '1001');
-    put('companion/both/user-token.txt', 'xoxp-example');
-    expect(new Set(secret.listing(cfg).map((r) => r.name))).toContain('companion/both/work-tools.md');
+    expect(new Set(secret.listing(cfg).map((r) => r.name))).not.toContain('companion/helper/bot-token.txt');
+    expect(new Set(secret.listing(cfg).map((r) => r.name))).toContain('companion/tg/work-tools.md');
     expect((await failure(() => put('companion/other/bot-token.txt', 'x'))).message).toContain("no companion 'other'");
     expect((await failure(() => put('github', 'x'))).message).toContain('unknown secret');
     expect((await failure(() => put('coolify', '\n'))).message).toContain('no value');
@@ -329,7 +307,7 @@ apps = ["slack", "telegram"]
 
   test('a secret is never readable by others', () => {
     // the file is created 0600 by an atomic write, so it never exists with a wider mode, not even while written
-    const saved = put('companion/helper/bot-token.txt', 'xoxb-example').path;
+    const saved = put('companion/helper/work-tools.md', 'notes').path;
     const made = `${tmp}/secrets/tinyauth-session`;
     writeAtomic(made, 'abc', 0o600, { uid: AGENT_UID, gid: AGENT_UID });
     for (const p of [saved, made]) {

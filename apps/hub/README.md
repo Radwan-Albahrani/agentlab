@@ -24,11 +24,10 @@ User/Admin/Agent, good for two minutes (`@agentlab/scope`), checked with the gat
 sent and its routes answer 403. With `auth.mode = "none"` the hub only answers when started with `HUB_ALLOW_NONE=1`
 (local testing).
 
-Linking a WhatsApp companion to a phone is its owner's alone, never an admin's: the account linked is whom it acts
-as. `POST /api/companions/<name>/whatsapp-link` (`{phone}` for a pairing code, none for a QR code) sends a
-`whatsapp_link` ask, and `GET /api/companions/<name>/whatsapp` hands the owner what the companion wrote back
-(`whatsapp-link.json`: the QR code as a PNG data URI, the code, or why WhatsApp refused). The hub never talks to the
-companion's WhatsApp bridge. Asks reach a companion's API with the key in its secrets folder (`hub-key.txt`).
+A companion's chat apps are the channels it is attached to: connecting, pairing and a channel's secrets are on the
+Channels page, each a request to the person's channels service with their control key. Linking a WhatsApp channel to a
+phone is its owner's alone, never an admin's: the account linked is whom its companions act as. The hub never talks to
+a WhatsApp bridge. Asks reach a companion's API with the key in its secrets folder (`hub-key.txt`).
 
 ## Live updates and notifications
 

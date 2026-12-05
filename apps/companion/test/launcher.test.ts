@@ -1,4 +1,4 @@
-// The base image's launcher (tests/test_launcher.py): secrets per app, status.json for the hub, the run copy and its
+// The base image's launcher (tests/test_launcher.py): its agent key, status.json for the hub, the run copy and its
 // install, the version from .git.
 import { spawn, type ChildProcess } from 'node:child_process';
 import {
@@ -32,7 +32,6 @@ beforeEach(() => {
     baseLock: join(root, 'base.sha256'),
     baseModules: join(root, 'modules'),
     bun: process.execPath,
-    apps: ['slack'],
     id: 'helper',
   };
 });
@@ -56,87 +55,45 @@ function templateLock(): void {
 }
 
 class Recording extends Launcher {
-  started: Record<string, string | undefined> = {};
-  override start(dir: string, ready: string[], waiting: string[]): ChildProcess {
-    this.started = { dir, COMPANION_APPS: ready.join(','), COMPANION_NEEDS_SETUP: waiting.join(',') };
+  started = '';
+  override start(dir: string): ChildProcess {
+    this.started = dir;
     return spawn(process.execPath, ['-e', 'console.log("hello")'], { stdio: ['ignore', 'pipe', 'pipe'] });
   }
 }
 
-test('without Slack secrets it says not configured and exits cleanly', async () => {
-  secret('owner.txt', 'U1');
-  secret('bot-token.txt', '  ');
+test('without its agent key it says not configured and exits cleanly', async () => {
+  secret('agent-key.txt', '  ');
   expect(await new Launcher(paths).main()).toBe(0);
   const s = status();
   expect(s.state).toBe('not configured');
-  expect(s.error).toContain('bot-token.txt');
-  expect(s.error).toContain('app-token.txt');
-  expect(s.error).not.toContain('owner.txt');
+  expect(s.error).toBe('not configured: missing agent-key.txt (add them on the hub, then restart)');
   expect(logText()).toContain('not configured');
 });
 
-test('Telegram needs no app token', async () => {
-  paths.apps = ['telegram'];
-  secret('telegram-owner.txt', '123456789');
-  secret('telegram-bot-token.txt', '123456:ABC-example');
-  const l = new Launcher(paths);
-  expect(l.missingSecrets()).toEqual(['agent-key.txt']);
-  expect(await l.main()).toBe(0);
-  const s = status();
-  expect(s.state).toBe('not configured');
-  expect(s.error.endsWith('missing agent-key.txt (add them on the hub, then restart)')).toBe(true);
+test('with its agent key it starts the bot, whatever chat secrets its folder lacks', async () => {
   secret('agent-key.txt', 'k');
-  expect(l.missingSecrets()).toEqual([]);
-  expect(new Launcher({ ...paths, apps: ['telegram', 'slack'] }).missingSecrets()).toEqual([
-    'owner.txt',
-    'bot-token.txt',
-    'app-token.txt',
-  ]);
-});
-
-test('an app missing its secrets waits while the others start', async () => {
-  paths.apps = ['slack', 'telegram'];
-  for (const name of ['owner.txt', 'bot-token.txt', 'app-token.txt', 'agent-key.txt']) secret(name, 'x');
   templateLock();
   const l = new Recording(paths);
-  expect(l.readyApps()).toEqual(['slack']);
   expect(await l.main()).toBe(0);
-  expect(l.started['COMPANION_APPS']).toBe('slack');
-  expect(l.started['COMPANION_NEEDS_SETUP']).toBe('telegram');
-  const s = status();
-  expect(s.state).toBe('stopped');
-  expect(s.waiting).toEqual(['telegram']);
-  expect(logText()).toContain('waiting for setup: telegram (missing telegram-owner.txt, telegram-bot-token.txt)');
+  expect(l.started).toBe(join(root, 'data', 'run', 'unversioned'));
+  expect(status().state).toBe('stopped');
   expect(logText()).toContain('hello');
 });
 
 test('a checkout still on the Python template is waited for, not run, until agentctl moves it', async () => {
-  for (const name of ['owner.txt', 'bot-token.txt', 'app-token.txt', 'agent-key.txt']) secret(name, 'x');
+  secret('agent-key.txt', 'k');
   templateLock();
   rmSync(join(root, 'app', 'package.json'));
   writeFileSync(join(root, 'app', 'requirements.txt'), 'slack_bolt\n');
   const l = new Recording(paths);
   const ran = l.main();
   await new Promise((done) => setTimeout(done, 300));
-  expect(l.started).toEqual({});
+  expect(l.started).toBe('');
   expect(logText()).toContain('waiting for agentctl to move it to the TypeScript template');
   writeFileSync(join(root, 'app', 'package.json'), '{}');
   expect(await ran).toBe(0);
-  expect(l.started['COMPANION_APPS']).toBe('slack');
-});
-
-test('without any ready app it is not configured as before', async () => {
-  paths.apps = ['slack', 'telegram'];
-  secret('owner.txt', 'U1');
-  secret('agent-key.txt', 'k');
-  const l = new Launcher(paths);
-  expect(l.readyApps()).toEqual([]);
-  expect(await l.main()).toBe(0);
-  expect(status().state).toBe('not configured');
-  expect(status().error).toBe(
-    'not configured: missing bot-token.txt, app-token.txt, telegram-owner.txt, telegram-bot-token.txt' +
-      ' (add them on the hub, then restart)',
-  );
+  expect(l.started).not.toBe('');
 });
 
 test("the version is the checkout's commit", () => {
@@ -187,19 +144,9 @@ test('the Python virtualenv is removed after a good start', () => {
 });
 
 test('status.json has the keys the contract names', async () => {
-  secret('owner.txt', 'U1');
   await new Launcher(paths).main();
   const s = status();
-  const keys: (keyof RunnerStatus)[] = [
-    'name',
-    'state',
-    'since',
-    'heartbeat',
-    'version',
-    'error',
-    'updated',
-    'waiting',
-  ];
+  const keys: (keyof RunnerStatus)[] = ['name', 'state', 'since', 'heartbeat', 'version', 'error', 'updated'];
   expect(Object.keys(s).sort()).toEqual([...keys].sort());
   expect(['installing', 'starting', 'not configured', 'running', 'failed', 'stopped']).toContain(s.state);
 });

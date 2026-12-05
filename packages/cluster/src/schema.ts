@@ -26,7 +26,6 @@ export const Companion = z.object({
   name: z.string(),
   display_name: z.string(),
   agent: z.string(),
-  apps: z.array(z.enum(CHAT_APPS)), // its home app first
 });
 export type Companion = z.infer<typeof Companion>;
 
@@ -39,6 +38,8 @@ export const ChannelAttach = z.object({
   triggers: z.array(z.string()),
   access: z.array(z.string()),
   hooks: z.string().nullable(),
+  // the companion keys this channel by its app and sees its ids unqualified, as everything it stored keys them
+  bare_ids: z.boolean(),
 });
 export type ChannelAttach = z.infer<typeof ChannelAttach>;
 
@@ -50,11 +51,6 @@ export const ClusterChannel = z.object({
   attach: z.array(ChannelAttach),
 });
 export type ClusterChannel = z.infer<typeof ClusterChannel>;
-
-// A companion that talks to its chat apps through its person's channels service, and its legacy channel of each app
-// it ran itself before (that channel hands it the app's bare ids, as it stored them).
-export const Moved = z.object({ companion: z.string(), legacy: z.record(z.string(), z.string()) });
-export type Moved = z.infer<typeof Moved>;
 
 export const Auth = z.object({
   mode: z.enum(AUTH_MODES),
@@ -114,9 +110,8 @@ export const ClusterJson = z.object({
   // the out-of-band watchdog's log (a Windows host's freeze watchdog), whose firings the watcher reports; '' none
   alerts: z.object({ watchdog_log: z.string() }).default({ watchdog_log: '' }),
   companions: z.array(Companion),
-  // the people's chat-app channels, and the companions that talk through them (moved; the others run their apps)
+  // the people's chat-app channels: a companion's chat apps are the channels it is attached to
   channels: z.array(ClusterChannel).default([]),
-  moved: z.array(Moved).default([]),
   companion_policy: z.object({ self_service: z.boolean(), max_per_agent: z.number().int() }),
   updates: z.object({
     agentlab: z.enum(['off', 'daily']),

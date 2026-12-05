@@ -63,11 +63,10 @@ export function exampleCluster(): ClusterJson {
     backups: { enabled: true, keep_days: 14, time: '03:30' },
     alerts: { watchdog_log: '' },
     companions: [
-      { name: 'helper', display_name: 'Helper', agent: 'sara', apps: ['slack'] },
-      { name: 'leafy', display_name: 'Leafy', agent: 'adam', apps: ['whatsapp', 'telegram'] },
+      { name: 'helper', display_name: 'Helper', agent: 'sara' },
+      { name: 'leafy', display_name: 'Leafy', agent: 'adam' },
     ],
     channels: [],
-    moved: [],
     companion_policy: { self_service: true, max_per_agent: 0 },
     updates: {
       agentlab: 'daily',

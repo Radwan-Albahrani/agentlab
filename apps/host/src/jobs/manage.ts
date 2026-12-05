@@ -7,11 +7,8 @@ function limits(m: { memory?: string | undefined; cpus?: string | undefined }): 
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-// [agentctl arguments, title] for a job; `agentOf` names a companion's agent ('-' lets agentctl find it).
-export function command(
-  m: Manage,
-  agentOf: (companion: string) => string = () => '-',
-): [argv: string[], title: string] {
+// [agentctl arguments, title] for a job.
+export function command(m: Manage): [argv: string[], title: string] {
   switch (m.op) {
     case 'agent.add':
       return [['agent', 'add', m.id, m.email, ...limits(m)], `Add ${m.id} for ${m.email}`];
@@ -46,16 +43,6 @@ export function command(
       return [['apply', '--stack', m.stack], `Deploy ${m.stack}`];
     case 'companion.remove':
       return [['companion', 'remove', '-', m.companion], `Remove the companion ${m.companion}`];
-    case 'companion.connect':
-      return [
-        ['companion', 'connect', agentOf(m.companion), m.companion, m.app],
-        `${capital(m.app)} added to ${m.companion}`,
-      ];
-    case 'companion.disconnect':
-      return [
-        ['companion', 'disconnect', agentOf(m.companion), m.companion, m.app],
-        `${capital(m.app)} taken off ${m.companion}`,
-      ];
     case 'channel.add':
       return [
         ['channel', 'add', m.id, '--app', m.app, '--owner', m.owner, '--label', m.label],

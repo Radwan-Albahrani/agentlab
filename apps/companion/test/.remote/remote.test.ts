@@ -1,6 +1,6 @@
-// Leafy as it runs after its move to the channels service: each channel a RemoteTransport keyed so everything it
-// stored before keeps its key (its own Slack and WhatsApp keyed "slack" and "whatsapp", their bare ids routed to them)
-// while a channel added since keys by its id with qualified ids. The links here are scripted; the service side of the
+// Leafy on its channels service: each channel a RemoteTransport keyed so everything it stored keeps its key (its
+// Slack and WhatsApp with bare ids keyed "slack" and "whatsapp", their bare ids routed to them)
+// and a channel with qualified ids keys by its id. The links here are scripted; the service side of the
 // same transport is tested end to end in apps/channels/test/remote.test.ts.
 //   bun test --isolate ./apps/companion/test/.remote
 import './channels.ts';
@@ -99,15 +99,14 @@ beforeAll(async () => {
   await channels.connected();
 });
 
-describe('keys: what Leafy stored before keeps its key', () => {
-  test('its own Slack and WhatsApp keep the keys "slack" and "whatsapp"; a channel added since keys by its id', () => {
-    expect(config.REMOTE).toBe(true);
+describe('keys: what Leafy stored keeps its key', () => {
+  test('its Slack and WhatsApp with bare ids keep the keys "slack" and "whatsapp"; a channel added since keys by its id', () => {
     expect(chat.KEYS).toEqual(['slack', 'whatsapp', 'work-slack']);
     expect(chat.MAIN_KEY).toBe('slack');
     expect(config.appOfKey('work-slack')).toBe('slack');
   });
 
-  test('bare ids route to the legacy channel of their app; a qualified id to its own channel', () => {
+  test('bare ids route to the channel of their app with bare ids; a qualified id to its own channel', () => {
     expect(chat.keyOf('C0123ABC')).toBe('slack');
     expect(chat.keyOf('D_OWNER')).toBe('slack');
     expect(chat.keyOf(OWNER_WA)).toBe('whatsapp');

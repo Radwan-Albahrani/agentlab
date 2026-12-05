@@ -127,10 +127,9 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     }
   };
   serve(app, accounts.companions, () => {
-    const apps = companions.liveApps(ctx);
     const added = connectors.load(ctx);
     return Promise.resolve({
-      companions: companions.list(ctx).map((c) => ({ ...c, apps: c.container ? (apps[c.container] ?? []) : [] })),
+      companions: companions.list(ctx),
       connectors: Object.entries(connectors.servers(ctx))
         .filter(([n]) => n in added)
         .map(([name, s]) => ({ name, what: s.what })),

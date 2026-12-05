@@ -1,4 +1,4 @@
-// The shared companion code running with the Telegram transport alone (COMPANION_APPS=telegram; tests_telegram/
+// The shared companion code running with the Telegram transport alone (COMPANION_TEST_APPS=telegram; tests_telegram/
 // conftest.py). Updates go through TelegramTransport.handleUpdate (the poll loop's code path) into routing and the real
 // shared modules; only the Bot API (telegram/fake.ts), T3 and GitHub are faked, and every Bot API call is recorded.
 // After every test, no Slack markup (or Markdown sent as plain text) may have reached the Bot API.
@@ -25,7 +25,7 @@ import { channelContext } from '../../src/chat/context.ts';
 export { COMPANION_DIR, got, ROOT, ROUTE, setFeatures, setSettings, t3Quiet, taskAt } from '../harness.ts';
 
 if (chat.KEYS.join(',') !== 'telegram' || chat.actsAsOwnerAnywhere())
-  throw new Error('the Telegram suite needs COMPANION_APPS=telegram');
+  throw new Error('the Telegram suite needs COMPANION_TEST_APPS=telegram');
 
 export const OWNER = '1001';
 // The product-updates group the tests post to, as if set on the hub: the setting has no channel by default.

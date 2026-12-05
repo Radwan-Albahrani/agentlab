@@ -2,6 +2,7 @@
 // WhatsApp sessions, Docket's database, every stack's queue (a snapshot of each), hub state and the config.
 import { copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import * as channels from './channels.ts';
 import * as config from './config.ts';
 import type { Cluster } from './config.ts';
 import { vacuumInto } from './db/sqlite.ts';
@@ -119,10 +120,10 @@ export async function runBackup(cfg: Cluster, configPath: string, today: Date = 
   const sources: [string, string][] = [
     ...cfg.agents.map((a): [string, string] => [`agents/${a.id}`, t3Root(cfg, a.id)]),
     ...cfg.companions.map((c): [string, string] => [`companions/${c.name}`, `${cfg.data}/companions/${c.name}`]),
-    // a WhatsApp bridge's session: a restore keeps the phone linked
-    ...cfg.companions
-      .filter((c) => c.apps.includes('whatsapp'))
-      .map((c): [string, string] => [`whatsapp/${c.name}`, render.whatsappData(cfg, c)]),
+    // a WhatsApp channel's session: a restore keeps the phone linked
+    ...cfg.channels
+      .filter((c) => c.app === 'whatsapp')
+      .map((c): [string, string] => [`whatsapp/${c.id}`, channels.sessionOf(cfg, c.owner, c.id)]),
     ['docket', `${cfg.data}/docket`],
   ];
   for (const [name, base] of sources) {

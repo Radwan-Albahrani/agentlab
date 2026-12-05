@@ -28,7 +28,7 @@ if (publish) publish.default = 'C_UPDATES';
 
 export const bot = new FakeSlack();
 export const user = new FakeUserClient();
-export const slack: SlackTransport | null = config.APP_IDS.includes('slack')
+export const slack: SlackTransport | null = config.KEYS.includes('slack')
   ? new SlackTransport(channelContext('slack'), {
       client: bot.asClient(),
       user: user.asClient(),

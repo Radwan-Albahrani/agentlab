@@ -318,12 +318,12 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   (`apps/accounts/src/companions.ts`): name, @handle, role and prompt, model (default or fast), its Docket tools, the agent's
   connectors it may use, and `container` (its bot's name on the cluster, or empty). The hub (the owner's Docket
   routes), the image's `companion` command (through the Accounts app on `127.0.0.1:8790`) and the `/companion` skill
-  all edit this one record. A companion's chat apps are never stored there: they are the host's
-  (`<data>/state/companions.json`, the agent's live list `~/.agentlab/companions.json`).
-- **A companion needs no chat app.** With no apps (`companion create <name>` without `--app`) it is only a record: an
+  all edit this one record. A companion's chat apps are never stored there or anywhere of the companion's: they are
+  the channels it is attached to on its person's channels service (`<data>/state/channels.json`).
+- **A companion needs no chat app.** Without `--bot` (`companion create <name>`) it is only a record: an
   @mention on Docket starts a T3 chat on the owner's agent in its role, and it answers in the thread. No container, no
-  secrets. `companion connect <name> <app>` later gives the same record a bot (everything below), and `companion
-  remove` drops the record (and the bot).
+  secrets. `companion bot <name>` later gives the same record a bot (everything below), `channel attach <id> <name>`
+  puts it on a channel, and `companion remove` drops the record (and the bot).
 - **Docket's MCP server decides each chat's tools.** The Docket service serves the board's operations as tools
   (search, read, create, update, move, comment, react, link, sub-issue, start work; never merge, archive, delete or
   stop; `apps/docket/src/mcp`). Claude Code and Codex start the stdio relay `/usr/local/bin/docket-mcp`, which posts
@@ -356,15 +356,16 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   `<data>/companions/<name>/template.json` (the hub's `templateUpdate`), `update.json`, `agentctl status`.
 - **The companion runs that code.** `agentlab/companion` is a base image (Bun + the template's dependencies, installed
   from its `bun.lock`); the container mounts the checkout read-only at `/app`, and its launcher runs a copy of it with the
-  image's dependencies linked in (and the checkout's own `packages/` as `@agentlab/*`). Its `apps` (`slack`, the default, `telegram`,
-  `whatsapp`, `discord`, or several; the first is its home app) are the chat apps it lives in, passed as `COMPANION_APPS`: one bot, a
-  transport per app (Slack Socket Mode, Telegram long polling, Discord's gateway, all outbound only; WhatsApp through GOWA, a bridge
-  agentctl runs beside it in the companion's stack on a network only the two share, which posts its webhook to the
-  companion; the bridge is a linked device of the owner's own number, so the companion writes only in their self chat
-  or a chat they called it in: `apps/companion/README.md`, "WhatsApp"). The launcher's required secrets and the hub's wording, secrets and
-  Slack-only settings (errands, team mode, dry run: they need the owner's Slack user token) follow it; the bot's
-  `heartbeat.json` says `apps` too. One agent can have a Slack and a Telegram companion side by side: each has its own
-  container, secrets folder, queue and state. If the checkout's `bun.lock` differs from the image's, its dependencies
+  image's dependencies linked in (and the checkout's own `packages/` as `@agentlab/*`). Its chat apps are the
+  channels it is attached to on its person's channels service (`apps/channels`), passed as `COMPANION_CHANNELS`
+  (defaults first): one bot, a remote transport per channel. The service holds every connection and chat secret
+  (Slack Socket Mode, Telegram long polling, Discord's gateway, all outbound only; WhatsApp through GOWA, a bridge per
+  channel that agentctl runs beside the service on a network only the two share; the bridge is a linked device of the
+  owner's own number, so a companion writes only in their self chat or a chat they called it in:
+  `apps/companion/README.md`, "WhatsApp"). The hub's wording and Slack-only settings (errands, team mode, dry run:
+  they need the owner's Slack user token) follow its channels' apps; the bot's `heartbeat.json` says `apps` too. One
+  agent can have two companions side by side: each has its own container, secrets folder, queue and state. If the
+  checkout's `bun.lock` differs from the image's, its dependencies
   are installed into the companion's data folder on start. A checkout that fails to start leaves the companion down and
   the error in its logs; it never affects other companions or agents. The hub reaches the companion's API (asks, its
   jobs) on the agent's network with a key of its own (`<data>/secrets/companions/<name>/hub-key.txt`), which nothing
@@ -397,22 +398,23 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   - `settings~companion~<name>`: the payload is the settings object, merged into its settings.json (the same
     settings the hub edits).
   - `restart` / `stop` / `start` / `remove` carry `{at}`. Every action works only on companions of the requesting agent.
-- **Slack app creation needs the person** (Slack has no API for it without an existing app token): `companion create`
+- **Slack app creation needs the person** (Slack has no API for it without an existing app token): `companion manifest`
   prints a prefilled "create app from manifest" link (manifest from the checkout's `packages/chat-adapters/src/slack/manifest.yml` with the display
-  name), and the agent walks the person through installing it and pasting the two tokens to it, then sets them with
-  `companion secret`. A Telegram bot is the person's too: `companion create --app telegram` (or `companion connect <name>
-  telegram` for one it already has) prints the @BotFather
-  steps (create the bot, turn on topics for private chats, find their numeric user id, `/start` the bot), and the
-  agent sets the bot token and that id the same way. So is a Discord bot: `--app discord` prints the developer-portal
-  steps (create the application and its token, turn on Message Content Intent, invite it to their server, copy their
-  User ID with Developer Mode); the agent stores `discord-bot-token.txt` and `discord-owner.txt`.
+  name), and the agent walks the person through installing it and pasting the two tokens to it, then sets them on the
+  Slack channel with `channel secret`. A Telegram bot is the person's too: `channel add <id> telegram` prints the
+  @BotFather steps (create the bot, turn on topics for private chats, find their numeric user id, `/start` the bot),
+  and the agent sets the bot token and that id the same way. So is a Discord bot: `channel add <id> discord` prints the
+  developer-portal steps (create the application and its token, turn on Message Content Intent, invite it to their
+  server, copy their User ID with Developer Mode); the agent stores `discord-bot-token.txt` and `discord-owner.txt`.
 - **Chat-app adapter registry.** What differs by chat app is declared once, in `packages/cluster/src/chat-apps.ts`
   (id, name, icon, secret files, wording, markup, pairing, setup text), and the companion, hub, host, agentctl and
   agent-tools read it instead of naming an app. Adding an app = one entry there plus its adapter folder
   `packages/chat-adapters/src/<id>/` (raw link, transport, format, fake), loaded by id. Ids: a new app is qualified,
   every id it hands out
   is `app:raw` (`discord:123…`; the prefix comes off only where it calls its own API), so ids never pass for another
-  app's; Slack, Telegram and WhatsApp keep their legacy bare ids (recognised by shape), and nothing stored is migrated.
+  app's; Slack, Telegram and WhatsApp keep bare ids (recognised by shape), and nothing stored is migrated. A
+  channel's attachment says whether its companion keys what it stores by those bare ids (`bare_ids`) or by the
+  channel's id.
   Telegram also has guest chats, `guest_<chat>_<conversation>`: a guest mention (the bot is mentioned in a chat it is not
   in) is one conversation per mention chain, a chat id of its own with one task. `<chat>` is the Telegram chat the mention
   came from (admin checks and links use it); `<conversation>` names the mention chain or forum topic.

@@ -1,4 +1,5 @@
 // agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.
+import { CHAT_APPS } from '@agentlab/cluster';
 import * as address from './address.ts';
 import * as agents from './agents.ts';
 import * as apply from './apply.ts';
@@ -97,7 +98,7 @@ export const CLI: Command = {
           pos: [
             {
               name: 'name',
-              help: 'e.g. cloudflare-api, coolify, tailscale-authkey, companion/<name>/bot-token.txt',
+              help: 'e.g. cloudflare-api, coolify, tailscale-authkey, companion/<name>/work-tools.md',
             },
           ],
         },
@@ -236,23 +237,7 @@ export const CLI: Command = {
         create: {
           help: 'create a companion for an agent',
           pos: [{ name: 'agent' }, { name: 'name' }],
-          opts: [
-            { flag: '--display-name', kind: 'value' },
-            {
-              flag: '--app',
-              kind: 'append',
-              choices: config.COMPANION_APPS,
-              help: 'a chat app it lives in, repeatable (the first is its home app; default: slack)',
-            },
-          ],
-        },
-        connect: {
-          help: 'add a chat app to a companion',
-          pos: [{ name: 'agent' }, { name: 'name' }, { name: 'app', choices: config.COMPANION_APPS }],
-        },
-        disconnect: {
-          help: 'take a chat app off a companion',
-          pos: [{ name: 'agent' }, { name: 'name' }, { name: 'app', choices: config.COMPANION_APPS }],
+          opts: [{ flag: '--display-name', kind: 'value' }],
         },
         remove: {
           help: 'remove an agent-created companion (its data is archived)',
@@ -270,7 +255,7 @@ export const CLI: Command = {
           help: 'add a channel (then set its secrets and attach a companion)',
           pos: [{ name: 'id' }],
           opts: [
-            { flag: '--app', kind: 'value', choices: config.COMPANION_APPS, help: 'its chat app' },
+            { flag: '--app', kind: 'value', choices: CHAT_APPS, help: 'its chat app' },
             { flag: '--owner', kind: 'value', help: "the person's email, or one of their agents" },
             { flag: '--label', kind: 'value', help: 'its name on the hub (default: the app)' },
           ],
@@ -482,18 +467,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
     return agents.remove(path, need(args, 'id'), args.flag('keep_data'), args.flag('yes'), dry);
   }
   if (cmd === 'companion' && action === 'create') {
-    const apps = args.list('app');
-    return companions.create(
-      path,
-      need(args, 'agent'),
-      need(args, 'name'),
-      args.value('display_name') ?? '',
-      apps.length ? apps : ['slack'],
-    );
-  }
-  if (cmd === 'companion' && (action === 'connect' || action === 'disconnect')) {
-    const change = action === 'connect' ? companions.connect : companions.disconnect;
-    return change(path, need(args, 'agent'), need(args, 'name'), need(args, 'app'));
+    return companions.create(path, need(args, 'agent'), need(args, 'name'), args.value('display_name') ?? '');
   }
   if (cmd === 'channel' && action === 'add')
     return channelops.add(path, need(args, 'id'), need(args, 'app'), need(args, 'owner'), args.value('label') ?? '');
@@ -546,7 +520,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
     return { ...(await setup.setup(path, flags)) };
   }
   if (cmd === 'config' && action === 'edit') return { ...init.edit(path) };
-  if (cmd === 'update' && dry) return update.preview(config.load(path, false));
+  if (cmd === 'update' && dry) return update.preview(config.load(path));
   if (cmd === 'update' && !args.flag('pulled')) {
     try {
       config.load(path);

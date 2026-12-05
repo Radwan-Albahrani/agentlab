@@ -1,8 +1,6 @@
 // The hub's routes and the jobs they hand the host and the companions (hub/tests/test_hub.py Routes): unknown things
 // are 404, agents' pages come from their Accounts app, and every change goes out as a checked job, never a file.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Nudge } from '@agentlab/contracts/accounts';
 import * as actions from '../src/actions.ts';
 import { accessSetup } from '../src/screens/system.ts';
@@ -110,41 +108,6 @@ describe('routes', () => {
     expect(await act('scout', 'test', { app: 'slack' })).toContain('test message on Slack');
     expect(t.background.asks).toContainEqual(['scout', { type: 'test', app: 'slack' }]);
     await refusal(act('scout', 'test', { app: 'telegram' })); // not on it
-  });
-
-  test("linking WhatsApp is the owner's alone, and the card shows only what's still good", async () => {
-    const card = join(t.hub.companions.folder('scout'), 'whatsapp-link.json');
-    const asAdmin = (b: Json = {}): Promise<string> =>
-      actions.companion(t.hub, viewAs(t, 'admin@example.com').ctx, 'scout', 'whatsapp-link', b);
-    expect(await refusal(asAdmin())).toContain('not on WhatsApp');
-    editCluster(t, (conf) => {
-      for (const c of conf['companions'] as Json[]) if (c['name'] === 'scout') c['apps'] = ['slack', 'whatsapp'];
-    });
-    expect(await asAdmin()).toContain('QR code');
-    expect(await asAdmin({ phone: '+49 (170) 123-4567' })).toContain('code');
-    expect(await refusal(asAdmin({ phone: '12' }))).toContain('country code');
-    const links = t.background.asks
-      .map(([, a]) => a)
-      .filter((a) => a.type === 'whatsapp_link')
-      .map((a) => a.phone);
-    expect(links.sort()).toEqual(['', '491701234567']);
-    const shown = async (): Promise<unknown> =>
-      ((await get(t, '/api/companions/scout/whatsapp', ADMIN)).json as Json)['link'];
-    expect(await shown()).toBeNull();
-    const now = Date.now() / 1000;
-    writeFileSync(card, JSON.stringify({ state: 'qr', qr: 'data:image/png;base64,AA', expires: now + 30 }));
-    expect((await shown()) as Json).toMatchObject({ state: 'qr' });
-    writeFileSync(card, JSON.stringify({ state: 'qr', qr: 'data:image/png;base64,AA', expires: now - 1 }));
-    expect(await shown()).toBeNull(); // expired: the card offers the buttons again
-    writeFileSync(card, JSON.stringify({ state: 'failed', error: 'no websocket', at: now }));
-    expect((await shown()) as Json).toMatchObject({ error: 'no websocket' });
-    // an admin sees the companion, but isn't its owner
-    editCluster(t, (conf) => {
-      (conf['auth'] as Json)['admins'] = ['admin@example.com', 'boss@example.com'];
-    });
-    expect((await get(t, '/api/companions/scout/whatsapp', proved('boss@example.com'))).status).toBe(403);
-    const boss = viewAs(t, 'boss@example.com').ctx;
-    expect(await refusal(actions.companion(t.hub, boss, 'scout', 'whatsapp-link', {}))).toContain('Only the person');
   });
 
   test('restarting a companion finds its container', async () => {

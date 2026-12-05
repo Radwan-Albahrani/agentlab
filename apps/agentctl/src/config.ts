@@ -1,9 +1,7 @@
 // cluster.toml on disk -> the resolved cluster (resolution itself is @agentlab/cluster's toml.ts); the companions'
 // state file; helpers every command reads the cluster through.
 import {
-  CHAT_APPS,
   ConfigProblems,
-  migrateToml,
   previousSubnets,
   publicCluster,
   resolveCluster,
@@ -12,15 +10,14 @@ import {
   type ChannelsState,
   type CompanionState,
 } from '@agentlab/cluster';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Failed, isObject, loadJson, run, stamp, warn, writeIfChanged } from './util.ts';
 
 export type Cluster = ClusterConfig;
 export type AgentCfg = Agent;
-export type { Companion as CompanionCfg, ChatApp as CompanionApp } from '@agentlab/cluster';
+export type { Companion as CompanionCfg } from '@agentlab/cluster';
 export {
-  companionApps,
   HOST_AGENT_ADDRESS,
   HOST_AGENT_ID,
   person,
@@ -31,10 +28,9 @@ export {
 } from '@agentlab/cluster';
 
 export const DEFAULT_PATH = process.env['AGENTLAB_CONFIG'] ?? '/etc/agentlab/cluster.toml';
-export const COMPANION_APPS = CHAT_APPS; // the container gets its list as COMPANION_APPS
 export const DEFAULT_DATA = '/srv/agentlab';
 
-export function load(path: string = DEFAULT_PATH, rewrite = true): Cluster {
+export function load(path: string = DEFAULT_PATH): Cluster {
   let text: string;
   try {
     text = readFileSync(path, 'utf8');
@@ -44,14 +40,7 @@ export function load(path: string = DEFAULT_PATH, rewrite = true): Cluster {
     }
     throw error;
   }
-  const migrated = migrateToml(text);
-  if (migrated !== text && rewrite) {
-    // an unattended update must not stop on a key a newer agentlab renamed: rewrite it, keep the old
-    writeFileSync(`${path}.before-migrate`, text);
-    writeFileSync(path, migrated);
-    warn(`${path}: renamed keys to their current names (the old file is ${path}.before-migrate)`);
-  }
-  return loads(migrated, path);
+  return loads(text, path);
 }
 
 export function ramBytes(): number {
@@ -150,12 +139,11 @@ export function channelsFile(data: string): string {
   return join(data, 'state', 'channels.json');
 }
 
-// {channels: [...], moved: [{companion, legacy: {app: channel id}}]}
+// {channels: [...]}
 export function loadChannels(data: string): ChannelsState {
   const state = loadJson(channelsFile(data));
   const s = isObject(state) ? state : {};
-  const list = (v: unknown): unknown[] => (Array.isArray(v) ? (v as unknown[]) : []);
-  return { channels: list(s['channels']).filter(isObject), moved: list(s['moved']).filter(isObject) };
+  return { channels: (Array.isArray(s['channels']) ? (s['channels'] as unknown[]) : []).filter(isObject) };
 }
 
 export function saveChannels(data: string, state: ChannelsState): void {

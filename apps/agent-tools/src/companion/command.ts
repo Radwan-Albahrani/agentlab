@@ -1,20 +1,12 @@
 // companion: create, change and look after the owner's companions. Each is one record on this agent (kept by the
-// Accounts app, edited the same from the hub); one with chat apps also has a bot in its own container, whose code is
-// /workspace/companions/<name>. The agent has no network path to the host, so every change to a bot is a request file
-// the host's watcher acts on (@agentlab/requests).
+// Accounts app, edited the same from the hub); one with a bot also runs in its own container, whose code is
+// /workspace/companions/<name>, and is reached in chat apps through the owner's channels (`channel`). The agent has
+// no network path to the host, so every change to a bot is a request file the host's watcher acts on
+// (@agentlab/requests).
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import {
-  adapter,
-  CHAT_APPS,
-  COMPANION_NAME,
-  companionEntries,
-  isChatApp,
-  SECRETS,
-  type ChatApp,
-  type SecretsMap,
-} from '@agentlab/cluster';
+import { COMPANION_NAME, companionKeys, SECRETS, type SecretsMap } from '@agentlab/cluster';
 import type { Companion, Companions, CompanionInput } from '@agentlab/contracts/accounts';
 import { READ_TOOLS, TOOLS } from '@agentlab/docket';
 import {
@@ -27,20 +19,20 @@ import {
   type Request,
 } from '@agentlab/requests';
 import type { z } from 'zod';
-import { appsOf, LIVE, names } from './live.ts';
+import { LIVE, names } from './live.ts';
 
 export const USAGE = `companion: create, change and look after your companions. Each is one record on this agent (its name,
 @handle, role and prompt, model, Docket tools and connectors), kept by the Accounts app and edited the same from the
-hub. A companion with no apps is T3 chats here, asked by @mention on Docket; one with apps also has a bot in its own
-container (its code is /workspace/companions/<name>, a git repo you may change).
+hub. A companion without a bot is T3 chats here, asked by @mention on Docket; one with a bot also runs in its own
+container (its code is /workspace/companions/<name>, a git repo you may change) and is reached in chat apps through
+your owner's channels (\`channel attach\`).
   companion list                                  your companions and how each is doing
   companion show <name>                           its record
   companion tools                                 the Docket tools and connectors a companion can be given
-  companion create <name> [--display-name X] [--app ${CHAT_APPS.join('|')}]... [record flags]
-                                                  a new companion. No --app: no bot, only T3 chats here. With --app,
-                                                  its bot too: prints its checkout and how to set it up (Slack: the
-                                                  app link; Telegram: the @BotFather steps; WhatsApp: link the phone
-                                                  on the hub; Discord: the developer portal steps); --app again for each app, the first is its home app
+  companion create <name> [--display-name X] [--bot] [record flags]
+                                                  a new companion. No --bot: only T3 chats here. With --bot, its bot
+                                                  too: prints its checkout; then \`channel attach <id> <name>\`
+  companion bot <name>                            a companion without a bot gets one
   companion edit <name> [--display-name X] [record flags]
                                                   change its record
       record flags: --role "one line"  --prompt "text" | @file  --model default|fast
@@ -49,13 +41,8 @@ container (its code is /workspace/companions/<name>, a git repo you may change).
   companion logs <name> [-f]                      its bot's log (-f follows it)
   companion test <name>                           run the checkout's tests here (bun test; before every restart)
   companion restart|stop|start <name>             restart also picks up code and dependency changes
-  companion connect <name> <${CHAT_APPS.join('|')}>
-                                                  one more app (a companion with none gets its bot): reachable there
-                                                  too, and it answers each message in the app it came from; prints
-                                                  that app's setup
-  companion disconnect <name> <${CHAT_APPS.join('|')}>
-                                                  take an app off it (not its last one)
-  companion manifest <name> [--display-name X]    a Slack companion's app: the one-click link and the YAML to paste
+  companion manifest <name> [--display-name X]    the Slack app for a Slack channel it listens on: the one-click
+                                                  link and the YAML to paste
   companion remove <name>                         remove it: its record, and its bot from the cluster (its checkout
                                                   stays)
   companion secret <name> <key>                   set a secret; the value is read from stdin, never the command line
@@ -159,35 +146,13 @@ export class Command {
     return names(this.d.live);
   }
 
-  private appsOf(name: string): ChatApp[] {
-    return appsOf(name, this.d.live);
-  }
-
-  // The secret files the owner of a companion on these apps sets: each app's own, app by app, then (shared) the ones
-  // every companion has.
-  secretsOf(apps: readonly ChatApp[], shared = true): string[] {
-    const own = companionEntries(this.d.secrets).filter(([, e]) => e.group);
-    const perApp = apps.flatMap((app) => own.filter(([, e]) => e.companion_apps?.includes(app)).map(([f]) => f));
-    return [...perApp, ...(shared ? own.filter(([, e]) => !e.companion_apps).map(([f]) => f) : [])];
-  }
-
-  // A secret agentctl writes itself: nothing for the person to set.
-  private generated(key: string): boolean {
-    return this.d.secrets[`companions/{companion}/${key}`]?.generated === true;
-  }
-
-  private setupSteps(name: string, displayName: string, app: ChatApp): string {
-    const steps = adapter(app).setup(name, displayName, this.slackLink(name, displayName));
-    return steps ? `\n${steps}` : '';
-  }
-
   // A companion with a bot (what the bot commands act on).
   private async known(name: string): Promise<string> {
     if (this.names().includes(name)) return name;
     if (await this.record(name, true)) {
       fail(
-        `${name} has no apps, so no bot: it runs as T3 chats here, asked by @mention on Docket ` +
-          `(\`companion connect ${name} <app>\` gives it one)`,
+        `${name} has no bot: it runs as T3 chats here, asked by @mention on Docket ` +
+          `(\`companion bot ${name}\` gives it one)`,
       );
     }
     const listed = this.names().join(', ') || 'none';
@@ -206,11 +171,10 @@ export class Command {
     return every.find((p) => p.handle === name || p.container === name);
   }
 
-  // Adds or changes a record -> it as kept, with its apps.
+  // Adds or changes a record -> it as kept.
   private async save(values: z.input<typeof CompanionInput>): Promise<Rec> {
     const saved = await this.d.records.save(values);
-    const again = (await this.d.records.list()).companions.find((p) => p.id === saved.id);
-    return again ?? { ...saved, apps: [] };
+    return (await this.d.records.list()).companions.find((p) => p.id === saved.id) ?? saved;
   }
 
   // The record fields the flags set.
@@ -251,12 +215,12 @@ export class Command {
   }
 
   describe(p: Rec): string {
-    const apps = p.apps.length ? p.apps.join(', ') : 'none: T3 chats here, asked by @mention on Docket';
+    const bot = p.container && this.names().includes(p.container);
     return (
       `@${p.handle} (${p.name}${p.role ? `, ${p.role}` : ''}) · model ${p.model}\n` +
       `  tools: ${p.tools.join(', ') || 'none'}\n` +
       `  connectors: ${p.connectors.join(', ') || 'none'}\n` +
-      `  apps: ${apps}`
+      `  bot: ${bot ? `${p.container} (in chat apps through the channels it listens on)` : 'none: T3 chats here, asked by @mention on Docket'}`
     );
   }
 
@@ -309,7 +273,7 @@ export class Command {
     }
     for (const p of every) {
       if (!bots.includes(p.container)) {
-        this.say(`@${p.handle} (${p.name}): no apps, T3 chats here · tools: ${p.tools.join(', ') || 'none'}`);
+        this.say(`@${p.handle} (${p.name}): no bot, T3 chats here · tools: ${p.tools.join(', ') || 'none'}`);
       }
     }
   }
@@ -420,9 +384,6 @@ export class Command {
   // The Slack app's one-click link, and the same manifest as YAML for "Create New App -> From a manifest" when a chat
   // mangles the long link.
   manifest(name: string, displayName: string): void {
-    if (!this.appsOf(name).includes('slack')) {
-      fail(`${name} is not on Slack (\`companion connect ${name} slack\` adds it); only Slack has a manifest`);
-    }
     const shown = displayName || title(name);
     const manifest = this.slackManifest(name, shown);
     if (!manifest) fail(`${this.d.code}/${name}/${SLACK_MANIFEST} is missing`);
@@ -432,73 +393,44 @@ export class Command {
     this.d.out(manifest);
   }
 
-  private printBot(name: string, displayName: string, apps: readonly ChatApp[]): void {
+  private printBot(name: string): void {
     this.say(`\ncheckout: ${this.d.code}/${name} (a git repo; read its README, "Changing your companion")`);
-    for (const app of apps) this.say(this.setupSteps(name, displayName, app));
     this.say(
-      `\nNext: set its secrets with \`companion secret ${name} <key>\` (see the companion skill), then restart it.`,
+      `\nNext: \`channel attach <id> ${name}\` puts it on one of your owner's channels (\`channel add\` makes one).`,
     );
   }
 
-  // A new companion: its record, and with apps its bot (asked of the host first: a name taken on the cluster leaves
+  // A new companion: its record, and with --bot its bot (asked of the host first: a name taken on the cluster leaves
   // no record behind).
   async create(name: string, opts: Options): Promise<void> {
     if (!COMPANION_NAME.test(name)) {
       fail('a name is 2-30 lowercase letters, digits and dashes, not starting or ending with a dash');
     }
     if (this.names().includes(name) || (await this.record(name))) fail(`"${name}" already exists here`);
-    const apps = opts.apps;
-    if (apps.some((a) => !isChatApp(a)) || new Set(apps).size !== apps.length) {
-      fail(`each --app is one of ${CHAT_APPS.join(', ')}, each once`);
-    }
     const displayName = opts.displayName || title(name);
     // reads only, unless told
     const values = { tools: [...READ_TOOLS], ...this.recordValues(opts), name: displayName, handle: name };
-    if (!apps.length) {
+    if (!opts.bot) {
       this.say(this.describe(await this.save(values)));
       this.say(`\nMention it on an issue as @${name}: it answers in the thread, from a T3 chat here.`);
       return;
     }
-    const chatApps = apps as ChatApp[];
-    await this.request({ ...this.base(name), action: 'create', displayName, apps: chatApps }, this.d.createWaitS);
+    await this.request({ ...this.base(name), action: 'create', displayName }, this.d.createWaitS);
     await this.save({ ...values, container: name });
-    this.printBot(name, displayName, chatApps);
+    this.printBot(name);
   }
 
-  // A companion with no apps gets its bot, on `app`: the same record, now with a container.
-  async firstApp(name: string, app: string): Promise<void> {
+  // A companion without a bot gets one: the same record, now with a container.
+  async bot(name: string): Promise<void> {
     const p = await this.record(name);
     if (!p) fail(`no companion "${name}" here (\`companion create\` makes one)`);
-    if (!isChatApp(app)) fail(`app must be one of ${CHAT_APPS.join(', ')}`);
+    if (p.container && this.names().includes(p.container)) fail(`${name} has a bot already`);
     if (!COMPANION_NAME.test(p.handle)) {
       fail(`a bot needs a name of lowercase letters, digits and dashes: @${p.handle} is not one`);
     }
-    await this.request(
-      { ...this.base(p.handle), action: 'create', displayName: p.name, apps: [app] },
-      this.d.createWaitS,
-    );
+    await this.request({ ...this.base(p.handle), action: 'create', displayName: p.name }, this.d.createWaitS);
     await this.save({ id: p.id, container: p.handle });
-    this.printBot(p.handle, p.name, [app]);
-  }
-
-  async connect(name: string, app: string, displayName: string): Promise<void> {
-    if (!isChatApp(app)) fail(`app must be one of ${CHAT_APPS.join(', ')}`);
-    if (this.appsOf(name).includes(app)) fail(`${name} is already on ${app}`);
-    await this.request({ ...this.base(name), action: 'connect', app }, this.d.createWaitS);
-    this.say(this.setupSteps(name, displayName || title(name), app));
-    const keys = this.secretsOf([app], false)
-      .filter((k) => !this.generated(k))
-      .join(', ');
-    if (keys)
-      this.say(`\nNext: set ${keys} with \`companion secret ${name} <key>\`, then \`companion restart ${name}\`.`);
-    this.say('It answers each message in the app it came from, never on the others.');
-  }
-
-  async disconnect(name: string, app: string): Promise<void> {
-    const have = this.appsOf(name);
-    if (!(have as string[]).includes(app)) fail(`${name} is not on ${app} (it runs ${have.join(', ')})`);
-    if (have.length === 1) fail(`${app} is the only app of ${name}; \`companion remove ${name}\` removes it`);
-    await this.request({ ...this.base(name), action: 'disconnect', app: app as ChatApp }, this.d.createWaitS);
+    this.printBot(p.handle);
   }
 
   async remove(name: string): Promise<void> {
@@ -516,10 +448,11 @@ export class Command {
   }
 
   async secret(name: string, key: string): Promise<void> {
-    const apps = this.appsOf(name);
-    const known = this.secretsOf(apps);
+    const known = companionKeys(this.d.secrets);
     if (!known.includes(key))
-      fail(`"${key}" is not a secret of ${name} on ${apps.join('+')} (known: ${known.join(', ')})`);
+      fail(
+        `"${key}" is not a secret of ${name} (known: ${known.join(', ')}; a chat app's secrets are its channel's: \`channel secret\`)`,
+      );
     if (this.d.stdinIsTTY) this.d.err(`paste the value for ${key}, then press Ctrl-D:\n`);
     const read = await this.d.readStdin();
     const value = key.endsWith('.pem') ? read : read.trim();
@@ -597,20 +530,13 @@ export class Command {
         if (argv.length !== 2) break;
         await this.remove(name);
         return 0;
-      case 'connect': {
-        const [app, ...more] = rest;
-        if (!name || !app) break;
-        if (!this.names().includes(name)) await this.firstApp(name, app);
-        else await this.connect(await this.known(name), app, options(more, ['--display-name', '--app']).displayName);
-        return 0;
-      }
-      case 'disconnect':
-        if (argv.length !== 3) break;
-        await this.disconnect(await this.known(name), rest[0] ?? '');
+      case 'bot':
+        if (argv.length !== 2) break;
+        await this.bot(name);
         return 0;
       case 'manifest':
         if (!name) break;
-        this.manifest(await this.known(name), options(rest, ['--display-name', '--app']).displayName);
+        this.manifest(await this.known(name), options(rest, ['--display-name']).displayName);
         return 0;
       case 'secret':
         if (argv.length !== 3) break;
@@ -630,7 +556,7 @@ export class Command {
 
 export interface Options {
   displayName: string;
-  apps: string[];
+  bot: boolean;
   role?: string;
   prompt?: string;
   model?: string;
@@ -638,18 +564,22 @@ export interface Options {
   connectors?: string;
 }
 
-// The flags of `rest`; --app may repeat. An unknown flag or one without its value prints the usage.
+// The flags of `rest` (--bot takes no value). An unknown flag or one without its value prints the usage.
 export function options(
   rest: readonly string[],
-  flags: readonly string[] = ['--display-name', '--app', ...Object.keys(RECORD_FLAGS)],
+  flags: readonly string[] = ['--display-name', '--bot', ...Object.keys(RECORD_FLAGS)],
 ): Options {
-  const out: Options = { displayName: '', apps: [] };
+  const out: Options = { displayName: '', bot: false };
   for (let i = 0; i < rest.length; i += 2) {
     const flag = rest[i] ?? '';
+    if (flag === '--bot' && flags.includes(flag)) {
+      out.bot = true;
+      i -= 1;
+      continue;
+    }
     const value = rest[i + 1];
     if (!flags.includes(flag) || value === undefined) throw new Exit(USAGE);
-    if (flag === '--app') out.apps.push(value);
-    else if (flag === '--display-name') out.displayName = value;
+    if (flag === '--display-name') out.displayName = value;
     else {
       const key = RECORD_FLAGS[flag];
       if (key) out[key] = value;

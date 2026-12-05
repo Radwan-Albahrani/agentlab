@@ -530,7 +530,6 @@ export interface RunnerStatus {
   version?: string;
   error?: string;
   updated?: number;
-  waiting?: string[];
 }
 
 export type WhatsappLinkState = 'qr' | 'code' | 'failed';

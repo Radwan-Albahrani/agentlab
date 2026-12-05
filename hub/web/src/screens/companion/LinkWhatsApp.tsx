@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { useWhatsappLink } from '../../api/queries';
-import type { Companion, CompanionApp, MyChannel, WhatsappLink } from '../../api/types';
+import type { MyChannel, WhatsappLink } from '../../api/types';
 import { useAct } from '../../api/useAct';
 import { Button } from '../../ui/Button';
 import { Countdown } from '../../ui/Countdown';
@@ -78,47 +77,6 @@ function Ask({
         }}
       />
     </Inline>
-  );
-}
-
-/** Link your phone to a WhatsApp companion, the way WhatsApp Web is linked: a QR code to scan from another screen, or
- * on the phone itself a code to type. The companion asks its bridge; the hub shows what came back, to you alone. */
-export function LinkWhatsApp({ d, a }: { d: Companion; a: CompanionApp }) {
-  const act = useAct();
-  const [asked, setAsked] = useState(false);
-  const [byCode, setByCode] = useState(false);
-  const query = useWhatsappLink(d.name, asked || a.detail === 'linking');
-  const link = query.data?.link ?? null;
-  const ask = (body: Record<string, string>) =>
-    act(`/api/companions/${d.name}/whatsapp-link`, body).then((ok) => {
-      if (ok) setAsked(true);
-    });
-  const shown = shownLink(link, `WhatsApp code to link ${d.display}`);
-  if (shown) return shown;
-  return (
-    <Stack>
-      {link?.state === 'failed' && (
-        <Callout tone="bad" icon="alert" title="WhatsApp didn't give a code">
-          {link.error}
-        </Callout>
-      )}
-      {query.isError && (
-        <Text tone="muted" size="md">
-          Only the person {d.display} works for links it: it acts as whoever links their phone.
-        </Text>
-      )}
-      <Text>
-        {a.detail === 'logged out'
-          ? `${d.display} was removed from your phone's Linked devices (or the phone was offline for 14 days). Link it again:`
-          : `Link your own WhatsApp number to ${d.display}. It answers only you, in your "Message yourself" chat or where you start a message with its word, and never writes to anyone else.`}
-      </Text>
-      <Ask ask={ask} byCode={byCode} setByCode={setByCode} />
-      <Text tone="muted" size="md">
-        {byCode
-          ? 'On the phone you use WhatsApp on: you type the code WhatsApp gives in its Linked devices.'
-          : 'The QR code is for scanning from another screen; on the phone itself, link with a code.'}
-      </Text>
-    </Stack>
   );
 }
 

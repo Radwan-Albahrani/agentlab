@@ -91,36 +91,20 @@ test("another agent's companion is refused, and nothing runs", async () => {
 });
 
 test('create goes through agentctl, as this agent, in a unit of its own', async () => {
-  const result = await ask('sara', {
-    action: 'create',
-    companion: 'new-bot',
-    displayName: 'New',
-    apps: ['telegram', 'slack'],
-  });
+  const result = await ask('sara', { action: 'create', companion: 'new-bot', displayName: 'New' });
   expect(result.ok).toBe(true);
   const argv = agentctlCalls().at(-1) ?? [];
-  expect(argv.slice(argv.indexOf('create'), argv.indexOf('create') + 3)).toEqual(['create', 'sara', 'new-bot']);
-  expect(argv.slice(argv.indexOf('--app'))).toEqual(['--app', 'telegram', '--app', 'slack']);
+  expect(argv.slice(argv.indexOf('create'))).toEqual(['create', 'sara', 'new-bot', '--display-name', 'New']);
   expect(argv[0]).toBe('--json');
-  for (const apps of [['irc'], 'slack', ['slack', 'slack'], []]) {
-    expect((await ask('sara', { action: 'create', companion: 'bad-bot', displayName: 'B', apps })).ok).toBe(false);
-  }
-});
-
-test("connect and disconnect go through agentctl for one's own companions only", async () => {
-  expect((await ask('sara', { action: 'connect', companion: 'helper', app: 'telegram' })).ok).toBe(true);
-  expect(agentctlCalls().at(-1)?.slice(-4)).toEqual(['connect', 'sara', 'helper', 'telegram']);
-  expect((await ask('sara', { action: 'disconnect', companion: 'helper', app: 'slack' })).ok).toBe(true);
-  expect(agentctlCalls().at(-1)?.slice(-4)).toEqual(['disconnect', 'sara', 'helper', 'slack']);
   const before = agentctlCalls().length;
-  expect((await ask('sara', { action: 'connect', companion: 'helper', app: 'irc' })).ok).toBe(false);
-  expect((await ask('sara', { action: 'connect', companion: 'boss-bot', app: 'slack' })).ok).toBe(false);
+  expect((await ask('sara', { action: 'create', companion: 'bad-bot', displayName: ' ' })).ok).toBe(false);
+  expect((await ask('sara', { action: 'connect', companion: 'helper', app: 'telegram' })).ok).toBe(false);
   expect(agentctlCalls().length).toBe(before);
 });
 
 test("agentctl's no is the agent's answer; a run with no answer is tried again, and the last failure answered", async () => {
   agentctlReplies(fake, () => ({ ok: false, error: 'the cluster allows 2 companions per agent', messages: [] }));
-  expect(await ask('sara', { action: 'create', companion: 'third', displayName: 'T', apps: ['slack'] })).toMatchObject({
+  expect(await ask('sara', { action: 'create', companion: 'third', displayName: 'T' })).toMatchObject({
     ok: false,
     message: 'the cluster allows 2 companions per agent',
   });
@@ -151,9 +135,9 @@ test('a request that is not JSON is answered, not dropped', async () => {
 describe('secrets', () => {
   test('written 0600 into its own folder, and never echoed', async () => {
     const value = 'xoxb-very-secret-value';
-    const result = await ask('sara', { action: 'secret', companion: 'helper', key: 'bot-token.txt', value });
+    const result = await ask('sara', { action: 'secret', companion: 'helper', key: 'work-tools.md', value });
     expect(result.ok).toBe(true);
-    const path = join(fake.host.paths.secrets, 'companions/helper/bot-token.txt');
+    const path = join(fake.host.paths.secrets, 'companions/helper/work-tools.md');
     expect(readFileSync(path, 'utf8').trim()).toBe(value);
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(JSON.stringify(result)).not.toContain(value);
@@ -166,54 +150,23 @@ describe('secrets', () => {
     const big = await ask('sara', {
       action: 'secret',
       companion: 'helper',
-      key: 'owner.txt',
+      key: 'work-tools.md',
       value: 'x'.repeat(64 * 1024 + 10),
     });
     expect(big).toMatchObject({ ok: false, message: 'the request is too large' });
   });
 
-  test("their names follow the companion's apps", async () => {
+  test("its own are GitHub's and its notes; a chat app's are its channel's", async () => {
     const secret = (key: string) => ask('sara', { action: 'secret', companion: 'helper', key, value: 'v' });
-    expect((await secret('app-token.txt')).ok).toBe(true);
-    expect((await secret('telegram-bot-token.txt')).ok).toBe(false);
-    expect((await secret('agent-key.txt')).ok).toBe(false); // made by apply, never by the agent
-    fake.cfg = { ...fake.cfg, companions: [{ name: 'helper', display_name: 'H', agent: 'sara', apps: ['telegram'] }] };
-    expect((await secret('agent-key.txt')).ok).toBe(false);
-    expect((await secret('telegram-owner.txt')).ok).toBe(true);
     expect((await secret('work-tools.md')).ok).toBe(true);
-    for (const key of ['app-token.txt', 'user-token.txt', 'owner.txt']) {
+    expect((await secret('github-app-id.txt')).ok).toBe(true);
+    expect((await secret('agent-key.txt')).ok).toBe(false); // made by apply, never by the agent
+    for (const key of ['app-token.txt', 'telegram-bot-token.txt', 'owner.txt']) {
       const result = await secret(key);
       expect(result.ok).toBe(false);
-      expect(result.message).toContain('telegram');
+      expect(result.message).toContain('known: github-app-id.txt');
     }
-  });
-
-  test("a companion on both apps takes both apps' secrets, each into its own folder", async () => {
-    fake.cfg = {
-      ...fake.cfg,
-      companions: [
-        { name: 'helper', display_name: 'H', agent: 'sara', apps: ['slack', 'telegram'] },
-        { name: 'gram', display_name: 'G', agent: 'sara', apps: ['telegram'] },
-      ],
-    };
-    const secret = (name: string, key: string) => ask('sara', { action: 'secret', companion: name, key, value: 'v' });
-    for (const key of [
-      'app-token.txt',
-      'user-token.txt',
-      'bot-token.txt',
-      'telegram-bot-token.txt',
-      'telegram-owner.txt',
-    ]) {
-      expect((await secret('helper', key)).ok).toBe(true);
-    }
-    expect((await secret('gram', 'telegram-bot-token.txt')).ok).toBe(true);
-    const refused = await secret('gram', 'app-token.txt');
-    expect(refused.ok).toBe(false);
-    expect(refused.message).toContain('telegram');
-    const dir = join(fake.host.paths.secrets, 'companions');
-    expect(existsSync(join(dir, 'helper/telegram-bot-token.txt'))).toBe(true);
-    expect(existsSync(join(dir, 'gram/telegram-bot-token.txt'))).toBe(true);
-    expect(existsSync(join(dir, 'gram/app-token.txt'))).toBe(false);
+    expect(existsSync(join(fake.host.paths.secrets, 'companions/helper/app-token.txt'))).toBe(false);
   });
 });
 
@@ -251,7 +204,21 @@ describe('settings', () => {
       false,
       'settings of helper updated: org; refused: tone (not one of its settings)',
     ]);
-    fake.cfg = { ...fake.cfg, companions: [{ name: 'helper', display_name: 'H', agent: 'sara', apps: ['telegram'] }] };
+    const attach = {
+      companion: 'helper',
+      name: 'H',
+      default: true,
+      triggers: [],
+      access: [],
+      hooks: null,
+      bare_ids: false,
+    };
+    fake.cfg = {
+      ...fake.cfg,
+      channels: [
+        { id: 'sara-telegram', app: 'telegram', owner: 'sara-example-com', label: 'Telegram', attach: [attach] },
+      ],
+    };
     const telegram = await ask('sara', { action: 'settings', companion: 'helper', settings: { access: ['bad id'] } });
     expect(telegram.message).toContain('Not a Telegram person'); // the reason names the companion's home app
     rmSync(join(folder, 'settings.json'));
@@ -266,7 +233,7 @@ test('a bad companion name is answered, not dropped', async () => {
     mkdirSync(join(home('sara'), '.agentlab/requests'), { recursive: true });
     writeFileSync(
       join(home('sara'), '.agentlab/requests', `${id}.json`),
-      JSON.stringify({ id, at: 1, action: 'create', companion: bad, displayName: 'X', apps: ['slack'] }),
+      JSON.stringify({ id, at: 1, action: 'create', companion: bad, displayName: 'X' }),
     );
     await intake(fake.host, async () => Promise.resolve());
     const result = JSON.parse(readFileSync(join(home('sara'), '.agentlab/results', `${id}.json`), 'utf8')) as {
@@ -283,7 +250,7 @@ test('an agent still on the Python image is answered in the old form, until its 
   const folder = join(home('sara'), '.agentlab/requests');
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, 'restart~companion~helper'), JSON.stringify({ at: 1 }));
-  writeFileSync(join(folder, 'secret~companion~helper'), JSON.stringify({ key: 'bot-token.txt', value: 'xoxb-old' }));
+  writeFileSync(join(folder, 'secret~companion~helper'), JSON.stringify({ key: 'work-tools.md', value: 'xoxb-old' }));
   writeFileSync(join(folder, 'create~companion~later.tmp'), '{"display_name": "La'); // the old command still writing
   const legacies: (string | undefined)[] = [];
   await intake(fake.host, async (a, r, legacy) => {
@@ -300,7 +267,7 @@ test('an agent still on the Python image is answered in the old form, until its 
   expect(old('restart~companion~helper')).toMatchObject({ action: 'restart', companion: 'helper', ok: true });
   expect(old('secret~companion~helper')).toMatchObject({ action: 'secret', ok: true });
   expect(JSON.stringify(old('secret~companion~helper'))).not.toContain('xoxb-old');
-  expect(readFileSync(join(fake.host.paths.secrets, 'companions/helper/bot-token.txt'), 'utf8')).toBe('xoxb-old\n');
+  expect(readFileSync(join(fake.host.paths.secrets, 'companions/helper/work-tools.md'), 'utf8')).toBe('xoxb-old\n');
 });
 
 test("an agent's broken results folder never stops another agent's requests, nor runs a finished job again", async () => {
@@ -356,7 +323,9 @@ describe("channels: the agent's owner's, changed through agentctl", () => {
     app: 'slack' as const,
     owner: 'sara-example-com',
     label: 'Slack',
-    attach: [{ companion: 'helper', name: 'Helper', default: true, triggers: [], access: [], hooks: null }],
+    attach: [
+      { companion: 'helper', name: 'Helper', default: true, triggers: [], access: [], hooks: null, bare_ids: false },
+    ],
   };
   beforeEach(() => {
     fake.cfg = { ...fake.cfg, channels: [SARA_SLACK] };

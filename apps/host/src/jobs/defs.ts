@@ -59,8 +59,6 @@ export const backupJob = defineJob({
 const REQUEST_WORDS: Record<Request['action'], string> = {
   create: 'Create',
   remove: 'Remove',
-  connect: 'Connect a chat app to',
-  disconnect: 'Disconnect a chat app from',
   secret: 'Store a secret for',
   settings: 'Change the settings of',
   restart: 'Restart',

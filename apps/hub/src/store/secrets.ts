@@ -14,7 +14,7 @@ import {
   writeSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { apps, companions, displayName } from '../cluster.ts';
+import { companions, displayName } from '../cluster.ts';
 import { isFile, keepVersion, readObject, readVersion, Refusal, versions, writeInPlace, type Json } from './files.ts';
 
 export const EXTRA_PREFIX = 'extra/';
@@ -22,6 +22,7 @@ export const VERSIONS_KEPT = 5;
 export const COMPANION_UID = 1000; // the companion containers' user, who reads its secrets
 const FILE_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
 const COMPANION_KEY = 'companions/{companion}/';
+const CHANNEL_KEY = 'channels/{channel}/';
 
 // One entry of secrets-map.json: what a secret file is, who uses it, what applying a change does.
 export interface MapEntry extends Json {
@@ -33,7 +34,7 @@ export interface MapEntry extends Json {
   apply?: Record<string, string>[] | undefined;
   group?: string | undefined;
   required?: boolean | undefined;
-  companion_apps?: string[] | undefined;
+  channel_app?: string | undefined;
 }
 
 export interface Extra {
@@ -117,14 +118,7 @@ export class Secrets {
     keepVersion(this.path(name), this.versionsFolder(name), VERSIONS_KEPT);
   }
 
-  // The companions a {companion} entry applies to: all, or those of its "companion_apps" (e.g. Slack's app token).
-  private appliesTo(info: MapEntry): string[] {
-    const c = this.cluster();
-    const only = info.companion_apps;
-    return [...companions(c).keys()].filter((n) => only === undefined || apps(c, n).some((a) => only.includes(a)));
-  }
-
-  // {file: group} of each secret a companion's owner sets, whatever its apps: what it connects the companion to.
+  // {file: group} of each secret a companion's owner sets: what it connects the companion to.
   companionGroups(): Record<string, string> {
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(this.map)) {
@@ -133,36 +127,44 @@ export class Secrets {
     return out;
   }
 
-  // What a chat app's secret file is (its companion entry, which a channel's file of that name shares), or undefined.
+  // What a chat app's secret file on a channel is, or undefined.
   appFile(file: string): MapEntry | undefined {
-    return this.map[COMPANION_KEY + file];
+    return this.map[CHANNEL_KEY + file];
   }
 
-  // The files a companion can't run `app` without (the map's required entries of that app) that are unset.
+  // The files the companion's channels of `app` can't connect without (the map's required entries of that app) that
+  // are unset, on any of them.
   missingRequired(name: string, app: string): string[] {
     const files = Object.entries(this.map)
-      .filter(([k, v]) => k.startsWith(COMPANION_KEY) && v.required && (v.companion_apps ?? []).includes(app))
-      .map(([k]) => k.slice(COMPANION_KEY.length));
-    return files.filter((file) => {
+      .filter(([k, v]) => k.startsWith(CHANNEL_KEY) && v.required && v.channel_app === app)
+      .map(([k]) => k.slice(CHANNEL_KEY.length));
+    const ids = this.cluster()
+      .channels.filter((ch) => ch.app === app && ch.attach.some((a) => a.companion === name))
+      .map((ch) => ch.id);
+    const unset = (id: string, file: string): boolean => {
       try {
-        return !readFileSync(this.path(`companions/${name}/${file}`), 'utf8').trim();
+        return !readFileSync(this.path(`channels/${id}/${file}`), 'utf8').trim();
       } catch {
-        return true; // missing, or a companion the cluster doesn't list
+        return true;
       }
-    });
+    };
+    return files.filter((file) => ids.some((id) => unset(id, file)));
   }
 
-  // {file name: what it is}, with {companion} entries spelled out per companion.
+  // {file name: what it is}, with {companion} entries spelled out per companion and {channel} entries per channel of
+  // their app.
   secretsMap(): Record<string, MapEntry> {
     const c = this.cluster();
     const out: Record<string, MapEntry> = {};
     for (const [key, info] of Object.entries(this.map)) {
       if (key === '_about') continue;
       if (key.includes('{companion}')) {
-        const entry = Object.fromEntries(Object.entries(info).filter(([k]) => k !== 'companion_apps'));
-        for (const n of this.appliesTo(info)) {
-          out[key.replaceAll('{companion}', n)] = expand(entry, n, displayName(c, n)) as MapEntry;
+        for (const n of companions(c).keys()) {
+          out[key.replaceAll('{companion}', n)] = expand(info, n, displayName(c, n)) as MapEntry;
         }
+      } else if (key.includes('{channel}')) {
+        const { channel_app: app, ...entry } = info;
+        for (const ch of c.channels.filter((x) => x.app === app)) out[key.replaceAll('{channel}', ch.id)] = entry;
       } else {
         out[key] = info;
       }

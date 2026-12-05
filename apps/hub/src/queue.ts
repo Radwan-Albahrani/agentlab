@@ -82,7 +82,6 @@ const ASK_WORDS: Record<HubAsk['type'], string> = {
   review: 'A review request',
   remirror: 'A new copy of a case',
   test: 'A test message',
-  whatsapp_link: 'A WhatsApp link request',
 };
 
 export const DEFS: readonly JobDef[] = [webPushJob, barkJob, askJob];

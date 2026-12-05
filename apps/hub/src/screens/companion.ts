@@ -233,8 +233,7 @@ export function companionPage(v: View, name: string): Json {
     // an admin checking on someone else's companion: its health and counts, not its work
     return { ...out, tasks: [], events: [], sentThisWeek: [], health: health(hb, c.apps) };
   }
-  // a companion on its person's channels service: the channels it listens on (null: it still runs its own apps)
-  out['listensOn'] = v.ctx.cluster.moved.some((m) => m.companion === name) ? listensOn(v, name) : null;
+  out['listensOn'] = listensOn(v, name);
   if (shown(v.ctx, 'companion.delivered')) out['delivered'] = sent.slice(0, 100);
   if (shown(v.ctx, 'companion.polls')) out['polls'] = c.polls;
   if (shown(v.ctx, 'companion.pulls') && hb.github) {

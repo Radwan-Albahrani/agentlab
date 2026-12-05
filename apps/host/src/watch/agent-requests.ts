@@ -3,7 +3,7 @@
 // reaches a job, a result, an event or a log; everything else becomes a `request` job, answered in ~/.agentlab/results.
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { adapter, CHAT_APPS, COMPANION_NAME, isChatApp, person, type ClusterJson } from '@agentlab/cluster';
+import { adapter, COMPANION_NAME, isChatApp, person, type ClusterJson } from '@agentlab/cluster';
 import { CHANNELS_UID } from '@agentlab/contracts/channels';
 import { SafeFolder } from '@agentlab/files/safe';
 import {
@@ -25,11 +25,13 @@ import { dumps, normalise, type Field } from './settings-rule.ts';
 
 export type Answer = [ok: boolean, message: string];
 
-// The agent's companions: {name: its chat apps, home app first}.
+// The agent's companions: {name: the apps of the channels it is attached to, its default channels' first}.
 export function companionsOf(cfg: ClusterJson, agent: string): Map<string, string[]> {
-  return new Map(
-    cfg.companions.filter((c) => c.agent === agent).map((c) => [c.name, c.apps.length ? [...c.apps] : ['slack']]),
-  );
+  const appsOf = (name: string): string[] => {
+    const on = cfg.channels.flatMap((c) => c.attach.filter((a) => a.companion === name).map((a) => [c.app, a.default]));
+    return [...new Set([...on.filter(([, d]) => d), ...on.filter(([, d]) => !d)].map(([app]) => String(app)))];
+  };
+  return new Map(cfg.companions.filter((c) => c.agent === agent).map((c) => [c.name, appsOf(c.name)]));
 }
 
 // The answer an agent finds in ~/.agentlab/results: the new form, or for a request of the old form, that form.
@@ -97,7 +99,7 @@ export function channelRefusal(cfg: ClusterJson, agent: string, request: Channel
 export function saveChannelSecret(host: Host, id: string, app: string, key: string, value: string): Answer {
   const files = isChatApp(app) ? [...adapter(app).secrets.required, ...adapter(app).secrets.optional] : [];
   const map = readMap(host.secretsMap);
-  const known = files.filter((f) => map[`companions/{companion}/${f}`]?.['generated'] !== true); // bridge keys: agentctl's
+  const known = files.filter((f) => map[`channels/{channel}/${f}`]?.['generated'] !== true); // bridge keys: agentctl's
   if (!known.includes(key))
     return [false, `unknown secret '${key.slice(0, 60)}' for a ${app} channel; known: ${known.join(', ') || 'none'}`];
   if (!value.trim()) return [false, 'the secret value must be a non-empty string'];
@@ -109,13 +111,10 @@ export function saveChannelSecret(host: Host, id: string, app: string, key: stri
 }
 
 // A secret for one of the agent's companions, into that companion's own secrets folder (0600, the companion's uid).
-export function saveSecret(host: Host, name: string, apps: readonly string[], key: string, value: string): Answer {
-  const known = companionKeys(readMap(host.secretsMap), apps);
+export function saveSecret(host: Host, name: string, key: string, value: string): Answer {
+  const known = companionKeys(readMap(host.secretsMap));
   if (!known.includes(key)) {
-    return [
-      false,
-      `unknown secret '${key.slice(0, 60)}' for a ${apps.join('+')} companion; known: ${known.join(', ')}`,
-    ];
+    return [false, `unknown secret '${key.slice(0, 60)}' for a companion; known: ${known.join(', ')}`];
   }
   if (!value.trim()) return [false, 'the secret value must be a non-empty string'];
   const base = join(host.paths.secrets, 'companions');
@@ -207,8 +206,7 @@ export async function take(
   const shown = shownOf(request);
   let answer: Answer | undefined;
   if (request.action !== 'create' && !apps) answer = [false, `${request.companion} is not one of your companions`];
-  else if (request.action === 'secret')
-    answer = saveSecret(host, request.companion, apps ?? [], request.key, request.value);
+  else if (request.action === 'secret') answer = saveSecret(host, request.companion, request.key, request.value);
   else if (request.action === 'settings') answer = saveSettings(host, request.companion, apps ?? [], request.settings);
   if (!answer) {
     await queue(request);
@@ -238,7 +236,7 @@ async function takeFile(
 // What an agent on the Python image (until its update, which waits for it to be idle) still writes: the old
 // <action>~companion~<name> form. Answered as the new form is, the answer in the old form, where the old `companion`
 // command waits. `text` is the file's first bytes; the caller removes the file.
-export const OLD_REQUEST = /^(create|remove|connect|disconnect|secret|settings|restart|stop|start)~companion~(.+)$/;
+export const OLD_REQUEST = /^(create|remove|secret|settings|restart|stop|start)~companion~(.+)$/;
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
 
 // An old request file's action and JSON body as a request of the new form; [request] or [undefined, why].
@@ -247,26 +245,21 @@ export function requestOf(action: string, name: string, payload: unknown, at: nu
     typeof payload === 'object' && payload !== null && !Array.isArray(payload)
       ? (payload as Record<string, unknown>)
       : undefined;
-  if (['create', 'connect', 'disconnect', 'secret', 'settings'].includes(action) && !body) {
+  if (['create', 'secret', 'settings'].includes(action) && !body) {
     return [undefined, 'this request needs a JSON object in the file'];
   }
   const base = { id: newRequestId(), companion: name, at };
   const b = body ?? {};
   const fields: Record<string, unknown> =
     action === 'create'
-      ? { displayName: (str(b['display_name']) || name).slice(0, 60), apps: b['apps'] ?? ['slack'] }
-      : action === 'connect' || action === 'disconnect'
-        ? { app: b['app'] }
-        : action === 'secret'
-          ? { key: b['key'], value: b['value'] }
-          : action === 'settings'
-            ? { settings: b }
-            : {};
+      ? { displayName: (str(b['display_name']) || name).slice(0, 60) }
+      : action === 'secret'
+        ? { key: b['key'], value: b['value'] }
+        : action === 'settings'
+          ? { settings: b }
+          : {};
   const checked = Request.safeParse({ ...base, action, ...fields });
   if (checked.success) return [checked.data, ''];
-  if (action === 'create')
-    return [undefined, `apps must be a list of ${CHAT_APPS.join(', ')}, each once (the first is its home app)`];
-  if (action === 'connect' || action === 'disconnect') return [undefined, `app must be one of ${CHAT_APPS.join(', ')}`];
   if (action === 'secret') return [undefined, 'the secret value must be a non-empty string'];
   return [undefined, 'the request does not fit'];
 }

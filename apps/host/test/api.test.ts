@@ -113,18 +113,18 @@ describe('the hub asks the host', () => {
     ).toBe(200);
     const stranger = await call(server, 'POST', '/api/host/manage', {
       by: 'a',
-      job: { op: 'companion.connect', companion: 'ghost', app: 'telegram' },
+      job: { op: 'companion.remove', companion: 'ghost' },
     });
     expect(stranger.status).toBe(404);
     const known = await call(server, 'POST', '/api/host/manage', {
       by: 'a',
-      job: { op: 'companion.connect', companion: 'helper', app: 'telegram' },
+      job: { op: 'companion.remove', companion: 'helper' },
     });
     expect(known.status).toBe(200);
     expect(fake.enqueued.map((e) => (e.data as { job: { op: string } }).job.op)).toEqual([
       'agent.set',
       'stack.deploy',
-      'companion.connect',
+      'companion.remove',
     ]);
   });
 

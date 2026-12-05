@@ -1,5 +1,5 @@
 // The companion base image's launcher (bundled to /opt/companion/launcher.js; imports only node:*, so a checkout can't
-// break it): waits while secrets are missing, runs the owner's read-only checkout from a copy of its own with the
+// break it): waits while its agent key is missing, runs the owner's read-only checkout from a copy of its own with the
 // image's prebuilt node_modules when its bun.lock is the template's (else installs), and keeps status.json for the hub.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -18,8 +18,6 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-// The registry's file imports nothing, so the bundle stays self-contained (a checkout still can't break it).
-import { ADAPTERS } from '@agentlab/cluster/chat-apps';
 
 export interface Paths {
   app: string; // the checkout, read-only
@@ -29,7 +27,6 @@ export interface Paths {
   baseLock: string; // sha256 of the template's bun.lock, written at image build
   baseModules: string; // the image's node_modules for that lock
   bun: string;
-  apps: string[];
   id: string;
 }
 
@@ -37,10 +34,6 @@ const env = process.env;
 
 export function pathsFromEnv(): Paths {
   const id = env['COMPANION_ID'] || (env['COMPANION_NAME'] || 'Companion').toLowerCase();
-  const apps = (env['COMPANION_APPS'] || 'slack')
-    .split(',')
-    .map((a) => a.trim().toLowerCase())
-    .filter(Boolean);
   return {
     app: '/app',
     data: env['COMPANION_DATA'] || '/data',
@@ -49,15 +42,12 @@ export function pathsFromEnv(): Paths {
     baseLock: '/etc/companion/bun.lock.sha256',
     baseModules: '/opt/companion/node_modules',
     bun: process.execPath,
-    apps: apps.length ? apps : ['slack'],
     id,
   };
 }
 
-// What the bot can't start without, per chat app; Slack's secrets kept their first names, other apps' carry theirs.
-export const REQUIRED_BY_APP: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
-  ADAPTERS.map((a) => [a.id, a.secrets.required]),
-);
+// What the bot can't start without (its chat apps' secrets are its channels', on the channels service).
+const REQUIRED = ['agent-key.txt'];
 const ERROR_WORDS = ['failed', 'error', 'traceback', 'exception'];
 const LOG_MAX = 5 * 1024 * 1024;
 const LOG_KEEP = 3;
@@ -73,7 +63,6 @@ export interface Status {
   heartbeat: number | null;
   version: string;
   error: string;
-  waiting: string[];
   updated?: number;
 }
 
@@ -90,7 +79,6 @@ export class Launcher {
       heartbeat: null,
       version: '',
       error: '',
-      waiting: [],
     };
   }
 
@@ -156,7 +144,7 @@ export class Launcher {
   }
 
   required(): string[] {
-    return [...this.p.apps.flatMap((app) => REQUIRED_BY_APP[app] ?? []), 'agent-key.txt'];
+    return REQUIRED;
   }
 
   isSet(name: string): boolean {
@@ -169,11 +157,6 @@ export class Launcher {
 
   missingSecrets(): string[] {
     return this.required().filter((n) => !this.isSet(n));
-  }
-
-  // The apps whose required secrets are all set, in COMPANION_APPS' order: the bot starts on these alone.
-  readyApps(): string[] {
-    return this.p.apps.filter((app) => (REQUIRED_BY_APP[app] ?? []).every((n) => this.isSet(n)));
   }
 
   // The folder the bot runs from: a copy of the checkout per commit (the checkout itself stays read-only and
@@ -213,29 +196,18 @@ export class Launcher {
     return dir;
   }
 
-  start(dir: string, ready: string[], waiting: string[]): ChildProcess {
-    return spawn(this.p.bun, ['src/main.ts'], {
-      cwd: dir,
-      env: { ...env, COMPANION_APPS: ready.join(','), COMPANION_NEEDS_SETUP: waiting.join(',') },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+  start(dir: string): ChildProcess {
+    return spawn(this.p.bun, ['src/main.ts'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
   }
 
   async main(): Promise<number> {
     this.writeStatus({ state: 'starting', version: this.version() });
     const missing = this.missingSecrets();
-    const ready = this.readyApps();
-    if (!ready.length || missing.includes('agent-key.txt')) {
+    if (missing.length) {
       const msg = `not configured: missing ${missing.join(', ')} (add them on the hub, then restart)`;
       this.say(msg);
       this.writeStatus({ state: 'not configured', error: msg });
       return 0;
-    }
-    const waiting = this.p.apps.filter((a) => !ready.includes(a));
-    if (waiting.length) {
-      this.say(
-        `waiting for setup: ${waiting.join(', ')} (missing ${missing.join(', ')}); starting on ${ready.join(', ')}`,
-      );
     }
     if (!existsSync(join(this.p.app, 'package.json'))) {
       // still the Python companion's checkout: the update moving it to the TypeScript template comes next
@@ -256,8 +228,8 @@ export class Launcher {
       return 1;
     }
     this.say(`starting ${this.p.id} at ${this.status.version || 'an unversioned checkout'}`);
-    this.writeStatus({ state: 'running', error: '', waiting });
-    const proc = this.start(dir, ready, waiting);
+    this.writeStatus({ state: 'running', error: '' });
+    const proc = this.start(dir);
     // PID 1 of the container: docker's stop reaches the bot only through here (its stop closes the queue's workers)
     for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => proc.kill(sig));
     const timer = setInterval(() => {

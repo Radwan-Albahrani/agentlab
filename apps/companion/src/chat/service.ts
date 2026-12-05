@@ -1,4 +1,4 @@
-// The companion's channels on the person's channels service (config.REMOTE): a RemoteTransport per attached channel,
+// The companion's channels on the person's channels service: a RemoteTransport per attached channel,
 // keyed as config.keyFor says, the one inbound worker that hands each channel its events in order, and the companion's
 // policy (who may give it work, dry run, its features per channel) told to each channel whenever it changes.
 import { inboundQueue, INBOUND_JOB, Inbound, type Policy } from '@agentlab/contracts/channels';
@@ -50,7 +50,7 @@ export function plug(linkFor: (channel: string) => ChannelLink = serviceLink): v
     const t = new RemoteTransport({
       channel: c.channel,
       app: c.app as ChatApp,
-      legacy: c.legacy,
+      bare: c.bare,
       link,
       spool: config.SPOOL,
       files: config.FILES,
@@ -72,7 +72,7 @@ export async function connected(): Promise<void> {
   const remote = [...remotes.values()].find((r) => r.t === slack);
   if (remote) {
     const ctx = channelContext('slack', remote.key);
-    const prefix = remote.t.legacy ? null : `${remote.t.id}${SEPARATOR}`;
+    const prefix = remote.t.bare ? null : `${remote.t.id}${SEPARATOR}`;
     const it: SlackTransport = remoteSlack(
       ctx,
       { prefix, link: remote.link, spool: config.SPOOL },

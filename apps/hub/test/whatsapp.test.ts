@@ -1,8 +1,10 @@
 // The people who may call a WhatsApp companion in their chat with its owner (hub/tests/test_whatsapp_people.py): added
 // by number and removed on the hub, by its owner alone, in the one `access` setting the bot's "/allow" and "/deny" write.
+import { person } from '@agentlab/cluster';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { channelsOf } from './fixtures.ts';
 import { editCluster, post, proved, testHub, type Answer, type TestHub } from './harness.ts';
 
 const FRIEND = '491701234567@s.whatsapp.net';
@@ -19,7 +21,8 @@ beforeEach(() => {
 
 function onApps(list: string[]): void {
   editCluster(t, (conf) => {
-    for (const c of conf['companions'] as Record<string, unknown>[]) if (c['name'] === 'scout') c['apps'] = list;
+    const others = (conf['channels'] as { id: string }[]).filter((c) => !c.id.startsWith('scout-'));
+    conf['channels'] = [...others, ...channelsOf('scout', person('admin@example.com'), list)];
   });
 }
 

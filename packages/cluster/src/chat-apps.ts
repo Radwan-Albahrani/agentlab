@@ -21,7 +21,7 @@ export interface ChatAdapter {
   readonly rawId: RegExp; // one raw person id (no prefix) of this app: what settings and inputs may hold
   // A message file's field only this app's files carry (Slack's none: the fallback app has fileKey '').
   readonly fileKey: string;
-  // Secret files in the companion's secrets folder; the owner file holds the owner's raw id ('' = learnt by linking);
+  // Secret files in the channel's secrets folder; the owner file holds the owner's raw id ('' = learnt by linking);
   // `optional` ones it uses when there (Slack's owner token and Web API base).
   readonly secrets: {
     readonly owner: string;
@@ -45,8 +45,8 @@ export interface ChatAdapter {
   readonly byNumber: boolean; // its people are added by phone number (WhatsApp)
   readonly workspace: boolean; // has a workspace: team mode, errands as the owner, "everyone" review requests (Slack)
   readonly requestsChannel: boolean; // can hold the review-requests channel
-  // The steps agent-tools prints for setting it up (`companion create/connect`); `link` is the checkout's one-click
-  // app link where the app has one (Slack's manifest), else ''. '' = nothing to print.
+  // The steps agent-tools prints for setting up a channel of it (`channel add`); `link` says where its one-click app
+  // link is, where the app has one (Slack's manifest), else ''. '' = nothing to print.
   setup(name: string, displayName: string, link?: string): string;
 }
 
@@ -115,7 +115,7 @@ const TELEGRAM: ChatAdapter = {
      BotFather answers with the bot token (123456:ABC...): telegram-bot-token.txt.
   2. In @BotFather: /mybots -> the bot -> Bot Settings -> turn on topics for private chats (threaded mode),
      so each task gets its own topic in the chat with the bot.
-  3. They open the bot and press Start (/start): before the companion runs, its getUpdates shows their numeric
+  3. They open the bot and press Start (/start): before the channel connects, its getUpdates shows their numeric
      user id (from.id), so you don't ask for it: telegram-owner.txt (the companion skill has the exact steps).
   4. Once it runs, they message it again, and add it to any group it should post in (privacy mode can
      stay on: it sees messages that mention it or reply to it).`,
@@ -145,14 +145,11 @@ const WHATSAPP: ChatAdapter = {
   byNumber: true,
   workspace: false,
   requestsChannel: false,
-  setup: (
-    name,
-    displayName,
-  ) => `WhatsApp: nothing to create and no secret to set (agentctl makes its bridge and the bridge's keys).
+  setup: () => `WhatsApp: nothing to create and no secret to set (agentctl makes its bridge and the bridge's keys).
   It becomes a linked device of the person's own WhatsApp number, so it acts as them: it answers only them, in their
-  "Message yourself" chat or in a chat where they start a message with /${name}, and never writes to anyone else.
-  The person links their phone on the hub: ${displayName}'s page -> Channels -> WhatsApp -> Show a QR code (scan it
-  in WhatsApp -> Settings -> Linked devices) or Link with a code (on the phone itself).`,
+  "Message yourself" chat or in a chat where they start a message with a companion's word (/<companion>), and never
+  writes to anyone else. The person links their phone on the hub's Channels page: the channel -> Link WhatsApp, with a
+  QR code (scanned in WhatsApp -> Settings -> Linked devices) or a code (on the phone itself).`,
 };
 
 const DISCORD: ChatAdapter = {

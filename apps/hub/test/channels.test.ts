@@ -6,8 +6,7 @@ import type { ChannelStatus } from '@agentlab/contracts/channels';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as actions from '../src/actions.ts';
-import { channelAct, channelAdd, channelsPage, newId } from '../src/screens/channels.ts';
+import { channelAct, channelAdd, channelsPage, listensOn, newId } from '../src/screens/channels.ts';
 import { companionPage } from '../src/screens/companion.ts';
 import { editCluster, refusal, testHub, viewAs, type TestHub } from './harness.ts';
 import { OTHER } from './fixtures.ts';
@@ -26,6 +25,7 @@ const attach = (companion: string, name: string, extra: Json = {}): Json => ({
   triggers: [],
   access: [],
   hooks: `http://companion-${companion}:8792`,
+  bare_ids: false,
   ...extra,
 });
 
@@ -45,18 +45,11 @@ beforeEach(() => {
   t = testHub();
   t.up.usage.at = Date.now() / 1000;
   editCluster(t, (conf) => {
-    conf['companions'] = [
-      ...(conf['companions'] as Json[]),
-      { name: 'quill', display_name: 'Quill', agent: 'lab', apps: ['telegram'] },
-    ];
+    conf['companions'] = [...(conf['companions'] as Json[]), { name: 'quill', display_name: 'Quill', agent: 'lab' }];
     conf['channels'] = [
       { id: 'sara-telegram', app: 'telegram', owner: SARA_P, label: 'Telegram', attach: [attach(OTHER, 'Helper')] },
       { id: 'sara-whatsapp', app: 'whatsapp', owner: SARA_P, label: 'WhatsApp', attach: [] },
       { id: 'admin-slack', app: 'slack', owner: ADMIN_P, label: 'Work Slack', attach: [attach('scout', 'Scout')] },
-    ];
-    conf['moved'] = [
-      { companion: OTHER, legacy: { telegram: 'sara-telegram' } },
-      { companion: 'quill', legacy: {} },
     ];
   });
   const keys = join(t.env.secrets, 'channels-keys', SARA_P);
@@ -90,8 +83,8 @@ describe('The Channels page', () => {
     ]);
     expect(mine[1]?.['secrets']).toEqual([]); // the bridge keys are agentctl's
     expect(page['companions']).toEqual([
-      { name: OTHER, display: 'Helper', moved: true },
-      { name: 'quill', display: 'Quill', moved: true },
+      { name: OTHER, display: 'Helper' },
+      { name: 'quill', display: 'Quill' },
     ]);
     expect(page['others']).toEqual([]);
     expect(t.up.channelsAsked.every((a) => a.person === SARA_P && a.key === KEY)).toBe(true);
@@ -106,7 +99,7 @@ describe('The Channels page', () => {
     expect((page['mine'] as Json[]).map((c) => [c['id'], c['state'], c['reason']])).toEqual([
       ['admin-slack', 'failed', 'token_revoked'],
     ]);
-    expect(page['companions']).toEqual([{ name: 'scout', display: 'Scout', moved: false }]);
+    expect(page['companions']).toEqual([{ name: 'scout', display: 'Scout' }]);
   });
 
   test('a service that does not answer shows no state, and says so', async () => {
@@ -129,12 +122,12 @@ describe('The Channels page', () => {
     expect(slack[1]?.['label']).toBe('Bot token (xoxb-)');
   });
 
-  test('a moved companion lists the channels it listens on; others list none', () => {
+  test("a companion lists the channels it listens on; another person's lists none", () => {
     const page = companionPage(sara(), OTHER);
     expect(page['listensOn']).toEqual([
       { id: 'sara-telegram', app: 'telegram', label: 'Telegram', name: 'Helper', default: true, words: [`/${OTHER}`] },
     ]);
-    expect(companionPage(admin(), 'scout')['listensOn']).toBeNull();
+    expect(listensOn(sara(), 'scout')).toEqual([]);
   });
 });
 
@@ -224,24 +217,20 @@ describe('Channel actions', () => {
     expect(t.up.manageAsked).toEqual([]);
   });
 
-  test("only the person's own companion attaches, once it talks through its channels", async () => {
+  test("only the person's own companion attaches", async () => {
     expect(await refusal(channelAct(sara(), 'sara-telegram', 'attach', { companion: 'scout' }))).toContain(
       'your own companions',
     );
-    editCluster(t, (conf) => {
-      conf['moved'] = [{ companion: OTHER, legacy: { telegram: 'sara-telegram' } }];
-    });
-    expect(await refusal(channelAct(sara(), 'sara-whatsapp', 'attach', { companion: 'quill' }))).toContain(
-      'next update',
-    );
+    expect(t.up.manageAsked).toEqual([]);
   });
 
-  test("a moved companion's own apps are its channels: adding, taking off or linking one there is refused", async () => {
-    for (const what of ['connect', 'disconnect', 'whatsapp-link'])
-      expect(await refusal(actions.companion(t.hub, sara().ctx, OTHER, what, { app: 'slack' }))).toContain(
-        'Channels page',
-      );
-    expect(t.up.manageAsked).toEqual([]);
+  test("an owner that isn't one of the app's user ids is refused before it is saved", async () => {
+    expect(
+      await refusal(channelAct(sara(), 'sara-telegram', 'secret', { file: 'telegram-owner.txt', value: '@sara' })),
+    ).toBe("That isn't a Telegram user ID.");
+    expect(
+      await channelAct(sara(), 'sara-telegram', 'secret', { file: 'telegram-owner.txt', value: '12345' }),
+    ).toContain('reconnects');
   });
 
   test('detaching and removing are host jobs', async () => {

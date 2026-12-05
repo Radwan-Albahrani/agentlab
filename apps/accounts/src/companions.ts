@@ -138,22 +138,16 @@ export function setOwnTools(ctx: Ctx, tools: string[]): void {
   writeText(ctx.paths.settings, JSON.stringify({ ...settings(ctx), docket_tools: kept }, null, 1));
 }
 
-// {container: its chat apps, home app first}, from the host's list of this agent's companion bots.
-export function liveApps(ctx: Ctx): Record<string, string[]> {
-  const read = readJsonLoose(ctx.paths.liveCompanions);
-  const live: unknown = isRecord(read) ? read['companions'] : read;
-  const out: Record<string, string[]> = {};
-  for (const x of Array.isArray(live) ? (live as unknown[]) : []) {
-    const name = isRecord(x) ? x['name'] : x;
-    if (typeof name !== 'string' || !CONTAINER.test(name)) continue;
-    const listed = isRecord(x) && Array.isArray(x['apps']) ? (x['apps'] as unknown[]) : [];
-    const apps = listed.filter((a) => typeof a === 'string');
-    out[name] = apps.length ? apps : ['slack'];
-  }
-  return out;
+// The containers of this agent's companion bots, from the host's list of them (~/.agentlab/companions.json).
+export function liveBots(ctx: Ctx): string[] {
+  const live = readJsonLoose(ctx.paths.liveCompanions);
+  return (Array.isArray(live) ? (live as unknown[]) : []).flatMap((x) => {
+    const name = isRecord(x) ? x['name'] : undefined;
+    return typeof name === 'string' && CONTAINER.test(name) ? [name] : [];
+  });
 }
 
 // Whether the owner has a companion bot on this agent, which can take a pull request as its GitHub App.
 export function hasBot(ctx: Ctx): boolean {
-  return Object.keys(liveApps(ctx)).length > 0;
+  return liveBots(ctx).length > 0;
 }

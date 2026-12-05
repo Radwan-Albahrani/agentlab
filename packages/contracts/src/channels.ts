@@ -91,12 +91,6 @@ export function collision(attach: readonly Attachment[]): string {
   return defaults > 1 ? 'a channel has at most one default companion' : '';
 }
 
-// What a channel takes over from the companion that ran its app before: its transport's store rows (agentctl's cutover
-// writes <data>/carry/<channel>.json once; they replace the channel's store before the channel first starts).
-export const CARRY_DIR = 'carry';
-export const Carry = z.strictObject({ channel: ChannelId, store: z.record(z.string(), z.unknown()) });
-export type Carry = z.infer<typeof Carry>;
-
 export const WhatsappLink = z.strictObject({
   state: z.enum(['qr', 'code', 'failed']),
   qr: z.string().optional(),

@@ -40,8 +40,8 @@ export function clusterIn(data: string, extra: Partial<ClusterJson> = {}): Clust
       { ...third, id: 'omar', owner: 'omar@example.com', path: join(data, 'agents', 'omar'), storage_unit: '' },
     ],
     companions: [
-      { name: 'helper', display_name: 'Helper', agent: 'sara', apps: ['slack'] },
-      { name: 'boss-bot', display_name: 'Boss', agent: 'omar', apps: ['slack'] },
+      { name: 'helper', display_name: 'Helper', agent: 'sara' },
+      { name: 'boss-bot', display_name: 'Boss', agent: 'omar' },
     ],
     ...extra,
   };

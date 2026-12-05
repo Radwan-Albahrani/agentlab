@@ -7,7 +7,7 @@ import { SettingsList, SettingsPage, settingsTitle } from './CompanionSettings';
 
 const posted = vi.hoisted((): [string, Record<string, unknown>, unknown][] => []);
 vi.mock('../../api/queries', () => ({
-  useCompanionSecrets: () => ({ data: { items: [{ file: 'bot', set: false, required: true, group: 'slack' }] } }),
+  useCompanionSecrets: () => ({ data: { items: [{ file: 'github-app-id.txt', set: false, required: true, group: 'github' }] } }),
   useChannelsRefresh: () => [false, () => undefined],
 }));
 vi.mock('../../api/useAct', () => ({
@@ -69,8 +69,8 @@ const link = (name: string | RegExp) => screen.getByRole('link', { name });
 describe('companion settings: the list', () => {
   it('lists its pages, each row a link with its current value', () => {
     inRouter(<SettingsList d={leafy()} health="All good" />);
-    expect(link(/Channels/).getAttribute('href')).toBe('/agents/admin/leafy/settings/channels');
-    expect(link(/Channels/).textContent).toContain('Slack, WhatsApp');
+    expect(link(/Chat apps/).getAttribute('href')).toBe('/agents/admin/leafy/settings/channels');
+    expect(link(/Chat apps/).textContent).toContain('Slack, WhatsApp');
     const who = screen.getByRole('list', { name: 'Who can use Leafy' });
     const slack = within(who).getByRole('link', { name: /Slack/ });
     expect(slack.getAttribute('href')).toBe('/agents/admin/leafy/settings/who-slack');

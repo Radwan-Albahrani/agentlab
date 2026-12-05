@@ -12,11 +12,9 @@ import {
   privateNetwork,
   type AgentCfg,
   type Cluster,
-  type CompanionApp,
   type CompanionCfg,
 } from './config.ts';
 import * as convert from './convert.ts';
-import * as cutover from './cutover.ts';
 import * as deploy from './deploy.ts';
 import * as disks from './disks.ts';
 import * as earlyoom from './earlyoom.ts';
@@ -57,14 +55,12 @@ export interface Applied {
   changed_files: string[];
   companion_templates: Record<string, template.Result>;
   conversions: convert.Launch[]; // the btrfs conversions launched, each with whether it came up
-  cluster: Cluster; // the cluster as it is after (a companion's channels cutover changes it)
 }
 
 // One line of an agent's ~/.agentlab/companions.json.
 export interface CompanionEntry {
   name: string;
   display_name: string;
-  apps: CompanionApp[];
 }
 
 export async function folders(cfg: Cluster, plan: Plan): Promise<void> {
@@ -313,33 +309,10 @@ export async function companionFiles(cfg: Cluster, comp: CompanionCfg, plan: Pla
       secretFile(hubKey, token(32), AGENT_UID);
     });
   }
-  if (comp.apps.includes('whatsapp') && !channels.movedOf(cfg, comp)) await whatsappFiles(cfg, comp, plan);
-}
-
-// A WhatsApp companion's bridge: its session folder (the linked account's keys, root-only parent, never in the folder
-// the hub mounts) and its keys file, written once.
-export async function whatsappFiles(cfg: Cluster, comp: CompanionCfg, plan: Plan): Promise<void> {
-  const session = render.whatsappData(cfg, comp);
-  if (!isDir(session)) {
-    await plan.do(`create ${session}`, null, () => {
-      mkdirSync(dirname(session), { recursive: true, mode: 0o700 });
-      mkdirSync(session, 0o700);
-      chown(session, render.GOWA_UID);
-    });
-  }
-  const keys = render.whatsappSecret(cfg, comp);
-  if (!exists(keys)) {
-    const text = `APP_BASIC_AUTH=companion:${token(16)}\nWHATSAPP_WEBHOOK_SECRET=${token(32)}\n`;
-    await plan.do(`create ${comp.name}'s WhatsApp bridge keys`, null, () => {
-      secretFile(keys, text, AGENT_UID);
-    });
-  }
 }
 
 export function companionList(cfg: Cluster, a: AgentCfg): CompanionEntry[] {
-  return cfg.companions
-    .filter((c) => c.agent === a.id)
-    .map((c) => ({ name: c.name, display_name: c.display_name, apps: c.apps }));
+  return cfg.companions.filter((c) => c.agent === a.id).map((c) => ({ name: c.name, display_name: c.display_name }));
 }
 
 // ~/.agentlab/companions.json in each agent, read by the in-container `companion` command.
@@ -547,11 +520,8 @@ export async function apply(
     await finishHttps(cfg, plan);
     deploy.orphans(cfg);
     templates = await template.updateAll(cfg, plan);
-    // after the merge: a companion moving onto its channels service already runs the code for it
-    cfg = await cutover.moveAll(cfg, plan, { configPath, templates });
-    await deploy.connect(cfg, plan);
   }
   if (!dry && !changed.length) say('  rendered files unchanged');
   if (!dry && only === null) await health.waitReady(cfg);
-  return { changed_files: changed, companion_templates: templates, conversions, cluster: cfg };
+  return { changed_files: changed, companion_templates: templates, conversions };
 }

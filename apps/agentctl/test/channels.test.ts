@@ -1,4 +1,4 @@
-// A person's channels stack and a companion moved onto it, as agentctl renders them.
+// A person's channels stack and the companions on it, as agentctl renders them.
 import { beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import * as channels from '../src/channels.ts';
 import * as config from '../src/config.ts';
@@ -25,15 +25,18 @@ const attach = (companion: string, name: string, isDefault = true): Rec => ({
   hooks: `http://companion-${companion}:8792`,
 });
 
-function moved(extra: Rec[] = []): config.Cluster {
-  const text = `${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\napps = ["slack", "whatsapp"]\n[[companions]]\nname = "old"\nagent = "sara"\napps = ["whatsapp"]\n`;
+// As channels.json keeps it: the cluster's own bare_ids besides what the service reads.
+const stored = (a: Rec, bare: boolean): Rec => ({ ...a, bare_ids: bare });
+
+function cluster(extra: Rec[] = []): config.Cluster {
+  const text = `${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n[[companions]]\nname = "idle"\nagent = "sara"\n`;
+  const leafy = stored(attach('leafy', 'Leafy'), true);
   return config.resolve(raw(text), {}, undefined, {
     channels: [
-      { id: 'leafy-slack', app: 'slack', owner: SARA, label: 'Slack', attach: [attach('leafy', 'Leafy')] },
-      { id: 'leafy-whatsapp', app: 'whatsapp', owner: SARA, label: 'WhatsApp', attach: [attach('leafy', 'Leafy')] },
+      { id: 'leafy-slack', app: 'slack', owner: SARA, label: 'Slack', attach: [leafy] },
+      { id: 'leafy-whatsapp', app: 'whatsapp', owner: SARA, label: 'WhatsApp', attach: [leafy] },
       ...extra,
     ],
-    moved: [{ companion: 'leafy', legacy: { slack: 'leafy-slack', whatsapp: 'leafy-whatsapp' } }],
   });
 }
 
@@ -44,7 +47,7 @@ function companionDoc(cfg: config.Cluster, name: string): Rec {
 }
 
 describe('Channels stack', () => {
-  const cfg = moved();
+  const cfg = cluster();
   const doc = channels.stack(cfg, SARA);
   const services = rec(doc['services']);
 
@@ -111,14 +114,14 @@ describe('Channels stack', () => {
   });
 });
 
-describe('A moved companion', () => {
-  const cfg = moved([
+describe('A companion', () => {
+  const cfg = cluster([
     {
       id: 'work-slack',
       app: 'slack',
       owner: SARA,
       label: 'Work',
-      attach: [attach('leafy', 'Leafy at work', false)],
+      attach: [stored(attach('leafy', 'Leafy at work', false), false)],
     },
   ]);
   const doc = companionDoc(cfg, 'leafy');
@@ -135,14 +138,13 @@ describe('A moved companion', () => {
     });
   });
 
-  test('is told its channels, its legacy ones marked, the defaults first', () => {
+  test('is told its channels, those with bare ids marked, the defaults first', () => {
     expect(env['COMPANION_CHANNELS_URL']).toBe('http://channels:8794');
     expect(JSON.parse(String(env['COMPANION_CHANNELS']))).toEqual([
-      { channel: 'leafy-slack', app: 'slack', legacy: true },
-      { channel: 'leafy-whatsapp', app: 'whatsapp', legacy: true },
-      { channel: 'work-slack', app: 'slack', legacy: false },
+      { channel: 'leafy-slack', app: 'slack', bare: true },
+      { channel: 'leafy-whatsapp', app: 'whatsapp', bare: true },
+      { channel: 'work-slack', app: 'slack', bare: false },
     ]);
-    expect(env['COMPANION_APPS']).toBe('slack,whatsapp');
     expect(env['COMPANION_CHANNELS_KEY']).toBe('/channels/key');
     expect(env['COMPANION_CHANNELS_QUEUE']).toBe('/channels-queue/valkey.sock');
   });
@@ -155,18 +157,19 @@ describe('A moved companion', () => {
     expect(volumes).toContain('/srv/agentlab/queues/companion-leafy:/queue'); // its own queue stays
   });
 
-  test('a companion not moved runs its own apps as before', () => {
-    const old = companionDoc(cfg, 'old');
-    expect(Object.keys(rec(old['services'])).sort()).toEqual(['companion', 'queue', 'whatsapp']);
-    expect(at(old, 'services', 'companion', 'environment', 'COMPANION_CHANNELS_URL')).toBeUndefined();
+  test('one on no channel yet still reaches the channels service, with none to listen on', () => {
+    const idle = companionDoc(cfg, 'idle');
+    expect(Object.keys(rec(idle['services'])).sort()).toEqual(['companion', 'queue']);
+    expect(at(idle, 'services', 'companion', 'environment', 'COMPANION_CHANNELS_URL')).toBe('http://channels:8794');
+    expect(at(idle, 'services', 'companion', 'environment', 'COMPANION_CHANNELS')).toBe('[]');
   });
 
-  test('channels of a companion that is gone lose that attachment; a moved entry for it is dropped', () => {
+  test('channels of a companion that is gone lose that attachment', () => {
     const c = config.resolve(raw(BASE), {}, undefined, {
-      channels: [{ id: 'x-slack', app: 'slack', owner: SARA, label: 'X', attach: [attach('gone', 'Gone')] }],
-      moved: [{ companion: 'gone', legacy: { slack: 'x-slack' } }],
+      channels: [
+        { id: 'x-slack', app: 'slack', owner: SARA, label: 'X', attach: [stored(attach('gone', 'Gone'), false)] },
+      ],
     });
     expect(c.channels.map((x) => x.attach)).toEqual([[]]);
-    expect(c.moved).toEqual([]);
   });
 });

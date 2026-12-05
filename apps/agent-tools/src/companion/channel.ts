@@ -1,6 +1,6 @@
 // channel: change the owner's channels (their chat-app connections, run by their channels service) and which of this
 // agent's companions listen on each. Like `companion`, every change is a request file the host's watcher acts on.
-import { CHAT_APPS, COMPANION_NAME, isChatApp } from '@agentlab/cluster';
+import { adapter, CHAT_APPS, COMPANION_NAME, isChatApp } from '@agentlab/cluster';
 import { ChannelId, Trigger } from '@agentlab/contracts/channels';
 import { newRequestId, type ChannelRequest } from '@agentlab/requests';
 import { Command, Exit, type Deps } from './command.ts';
@@ -84,6 +84,9 @@ export class ChannelCommand {
   async add(id: string, app: string, label: string): Promise<void> {
     if (!isChatApp(app)) fail(`app must be one of ${CHAT_APPS.join(', ')}`);
     await this.ask({ ...this.base(id), action: 'channel-create', app, label: label || app }, this.d.createWaitS);
+    const link = app === 'slack' ? '(`companion manifest <companion>` prints the one-click link)' : '';
+    const steps = adapter(app).setup(id, label || adapter(app).name, link);
+    if (steps) this.d.out(`${steps}\n\n`);
     this.d.out(
       `Next: \`channel secret ${id} <key>\` for each of its secrets, then \`channel attach ${id} <companion>\`.\n`,
     );

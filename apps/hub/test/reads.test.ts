@@ -112,7 +112,7 @@ describe('what the hub derives', () => {
 
   test('a case beyond the newest cards can be copied again', async () => {
     editCluster(t, (conf) => {
-      (conf['companions'] as Json[]).push({ name: 'window', display_name: 'Window', agent: 'admin', apps: ['slack'] });
+      (conf['companions'] as Json[]).push({ name: 'window', display_name: 'Window', agent: 'admin' });
     });
     const newer = Array.from({ length: TASKS_SHOWN }, (_, i) => card(`n${i}`, NOW - i));
     companionDb('window', {
@@ -184,7 +184,7 @@ describe('how screens read', () => {
 
   test('a companion named like a part of the page breaks nothing', async () => {
     editCluster(t, (conf) => {
-      (conf['companions'] as Json[]).push({ name: 'ask', display_name: 'Ask', agent: 'admin', apps: ['slack'] });
+      (conf['companions'] as Json[]).push({ name: 'ask', display_name: 'Ask', agent: 'admin' });
     });
     expect((await post(t, `/api/companions/${OTHER}/ask`, { text: 'hi' }, SARA)).status).toBe(200); // her ask box
     expect((await get(t, '/api/companions/ask', SARA)).status).toBe(403); // and admin's companion "ask" stays admin's

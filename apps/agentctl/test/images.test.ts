@@ -3,14 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import { needed } from '../src/images.ts';
 import { BASE, resolve } from './helpers.ts';
 
-function withCompanion(apps: string[]): string {
-  const listed = apps.map((a) => `"${a}"`).join(', ');
-  return `${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\napps = [${listed}]\n`;
-}
-
 describe('needed', () => {
-  test('a companion still running its own chat apps gets the channels image built, ready for its move', () => {
-    const cfg = resolve(withCompanion(['whatsapp', 'slack']));
+  test("a companion gets the channels image built: it talks through its person's channels service", () => {
+    const cfg = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n`);
     expect(cfg.channels).toEqual([]);
     expect(needed(cfg)).toContain('channels');
   });

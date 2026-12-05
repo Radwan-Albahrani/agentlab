@@ -25,12 +25,11 @@ export function local(cfg: Cluster): boolean {
   return !cfg.images.registry;
 }
 
-// The images the cluster runs; an agent with its own `image` doesn't need ours. A companion with chat apps runs them on
-// the channels service, or is about to move onto it in this update, so its image is built with the rest.
+// The images the cluster runs; an agent with its own `image` doesn't need ours. A companion talks through its person's
+// channels service, so that runs wherever there is a channel or a companion.
 export function needed(cfg: Cluster): ImageName[] {
   const agent: ImageName[] = cfg.agents.some((a) => !a.image) ? ['agent'] : [];
-  const chats = cfg.channels.length || cfg.companions.some((c) => c.apps.length);
-  const channels: ImageName[] = chats ? ['channels'] : [];
+  const channels: ImageName[] = cfg.channels.length || cfg.companions.length ? ['channels'] : [];
   return [...agent, 'gate', 'hub', 'docket', ...(cfg.companions.length ? (['companion'] as const) : []), ...channels];
 }
 

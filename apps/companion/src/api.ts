@@ -12,7 +12,7 @@ import { refuse, serve, useContracts } from '@agentlab/contracts/fastify';
 import { serveJobs } from '@agentlab/queue/fastify';
 import * as asks from './asks.ts';
 import * as channelHooks from './channel-hooks.ts';
-import { CHANNELS_KEY, REMOTE, optionalSecret } from './config.ts';
+import { CHANNELS_KEY, optionalSecret } from './config.ts';
 import * as jobs from './jobs.ts';
 
 // Whether `authorization` carries the hub's key; never without a key to compare with.
@@ -26,7 +26,7 @@ export function fromHub(authorization: string, key = optionalSecret(HUB_KEY_FILE
 export function fromChannels(authorization: string): boolean {
   let key = '';
   try {
-    key = REMOTE ? readFileSync(CHANNELS_KEY, 'utf8').trim() : '';
+    key = readFileSync(CHANNELS_KEY, 'utf8').trim();
   } catch {
     key = '';
   }

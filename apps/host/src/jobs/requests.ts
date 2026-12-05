@@ -1,4 +1,4 @@
-// An agent's companion or channel request as a job: agentctl for what changes the cluster (create, remove, connect, disconnect),
+// An agent's companion or channel request as a job: agentctl for what changes the cluster (create, remove, channels),
 // Docker for restart, stop and start. agentctl's answer, yes or no, is the agent's answer; a run that never got one is
 // tried again, and the agent hears of the last failure too.
 import { join } from 'node:path';
@@ -87,20 +87,9 @@ export async function perform(host: Host, job: Job, agent: string, request: Requ
   }
   switch (request.action) {
     case 'create':
-      return agentctl(host, job, [
-        'companion',
-        'create',
-        agent,
-        name,
-        '--display-name',
-        request.displayName,
-        ...request.apps.flatMap((app) => ['--app', app]),
-      ]);
+      return agentctl(host, job, ['companion', 'create', agent, name, '--display-name', request.displayName]);
     case 'remove':
       return agentctl(host, job, ['companion', 'remove', agent, name]);
-    case 'connect':
-    case 'disconnect':
-      return agentctl(host, job, ['companion', request.action, agent, name, request.app]);
     case 'restart':
     case 'stop':
     case 'start': {

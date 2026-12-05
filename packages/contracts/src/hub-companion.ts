@@ -29,8 +29,6 @@ export const HubAsk = z.discriminatedUnion('type', [
   z.object({ type: z.literal('review'), repo: z.string().min(1), number: z.number().int().positive() }),
   z.object({ type: z.literal('remirror'), task: z.string().min(1) }),
   z.object({ type: z.literal('test'), app: z.string().min(1) }),
-  // '' : a QR code to scan; a phone number: a pairing code for it
-  z.object({ type: z.literal('whatsapp_link'), phone: z.string() }),
 ]);
 export type HubAsk = z.infer<typeof HubAsk>;
 

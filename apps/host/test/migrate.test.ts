@@ -160,10 +160,7 @@ test("the hub's pending buttons are carried out; names the host doesn't know do 
   await run();
   expect(fake.calls.some((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-scan'))).toBe(true);
   const manage = fake.enqueued.filter((e) => e.kind === 'manage').map((e) => (e.data as { job: unknown }).job);
-  expect(manage).toEqual([
-    { op: 'companion.connect', companion: 'helper', app: 'telegram' },
-    { op: 'stack.deploy', stack: 'agentlab-hub' },
-  ]);
+  expect(manage).toEqual([{ op: 'stack.deploy', stack: 'agentlab-hub' }]);
   expect(fake.enqueued.filter((e) => e.kind === 'janitor')).toEqual([
     { kind: 'janitor', data: { why: 'from the hub' } },
   ]);
@@ -181,13 +178,9 @@ test("agents' old-form requests are answered in the old form, or become request 
     ['create', 'reviewer', 'create~companion~reviewer'],
     ['restart', 'helper', 'restart~companion~helper'],
   ]);
-  expect(requests[0]?.request).toMatchObject({ displayName: 'Reviewer', apps: ['slack', 'telegram'] });
+  expect(requests[0]?.request).toMatchObject({ displayName: 'Reviewer' });
   // answered at once, each in <old name>.json
   expect(result('secret~companion~helper')).toMatchObject({ action: 'secret', companion: 'helper', ok: true });
-  expect(result('connect~companion~helper')).toMatchObject({
-    ok: false,
-    message: 'app must be one of slack, telegram, whatsapp, discord',
-  });
   expect(result('stop~companion~Bad_Name')['ok']).toBe(false);
   expect(result('restart~companion~boss-bot')).toMatchObject({
     ok: false,
@@ -198,7 +191,7 @@ test("agents' old-form requests are answered in the old form, or become request 
     message: 'this request needs a JSON object in the file',
   });
   // the secret is in the companion's own folder, 0600, and its value in no backup or answer
-  const secret = join(fake.host.paths.secrets, 'companions', 'helper', 'bot-token.txt');
+  const secret = join(fake.host.paths.secrets, 'companions', 'helper', 'work-tools.md');
   expect(readFileSync(secret, 'utf8')).toBe('xoxb-not-a-real-token\n');
   expect(statSync(secret).mode & 0o777).toBe(0o600);
   const backup = join(fake.host.paths.watch, '.pre-ts', 'agent-requests', 'sara');
@@ -215,14 +208,8 @@ test("agents' old-form requests are answered in the old form, or become request 
 });
 
 test('a request job carries the old name, so its answer lands where the old companion command waits', () => {
-  const [request] = requestOf('create', 'reviewer', { display_name: 'Reviewer', apps: ['telegram'] }, 1);
-  expect(request).toMatchObject({
-    action: 'create',
-    companion: 'reviewer',
-    displayName: 'Reviewer',
-    apps: ['telegram'],
-  });
-  expect(requestOf('create', 'x1', { display_name: 'X', apps: ['irc'] }, 1)[1]).toContain('apps must be a list');
+  const [request] = requestOf('create', 'reviewer', { display_name: 'Reviewer' }, 1);
+  expect(request).toMatchObject({ action: 'create', companion: 'reviewer', displayName: 'Reviewer' });
   expect(requestOf('restart', 'helper', { at: 1 }, 1)[0]?.action).toBe('restart');
   expect(requestOf('secret', 'helper', { key: 'a', value: ' ' }, 1)[1]).toBe(
     'the secret value must be a non-empty string',

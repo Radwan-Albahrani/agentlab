@@ -44,8 +44,7 @@ function appSecrets(v: View, app: string): { file: string; label: string; how: s
     ([file, needed]) => {
       const info = v.hub.secrets.appFile(file);
       if (!info || info['generated']) return [];
-      const label = (info.label ?? file).replace(/^Companion · /, '');
-      return [{ file, label, how: info.how ?? '', required: needed }];
+      return [{ file, label: info.label ?? file, how: info.how ?? '', required: needed }];
     },
   );
 }
@@ -58,15 +57,11 @@ function isSet(v: View, id: string, file: string): boolean {
   }
 }
 
-function moved(v: View, companion: string): boolean {
-  return v.ctx.cluster.moved.some((m) => m.companion === companion);
-}
-
-// The viewer's companions, which they may attach once each talks through its channels.
-function ownCompanions(v: View): { name: string; display: string; moved: boolean }[] {
+// The viewer's companions, which they may attach.
+function ownCompanions(v: View): { name: string; display: string }[] {
   return [...companions(v.ctx.cluster).keys()]
     .filter((name) => mineCompanion(v.ctx, name))
-    .map((name) => ({ name, display: displayName(v.ctx.cluster, name), moved: moved(v, name) }));
+    .map((name) => ({ name, display: displayName(v.ctx.cluster, name) }));
 }
 
 function attachView(v: View, a: Attachment): Json {
@@ -191,6 +186,8 @@ export async function channelAct(v: View, id: string, what: string, b: Json): Pr
         throw new Refusal(`${c.label} has no ${file || 'such file'}.`);
       const value = str(b['value']).trim();
       if (!value) throw new Refusal('Paste the value first.');
+      const app = adapter(c.app);
+      if (file === app.secrets.owner && !app.rawId.test(value)) throw new Refusal(`That isn't a ${app.name} user ID.`);
       const name = `channels/${id}/${file}`;
       if (!v.hub.secrets.save(name, `${value}\n`, !isFile(v.hub.secrets.path(name)))) return 'No change.';
       if ((await v.hub.channels.list(owner)) === null) return 'Saved; it takes effect when the channels service runs.';
@@ -236,7 +233,6 @@ async function attach(v: View, c: ClusterChannel, b: Json): Promise<string> {
   const companion = str(b['companion']);
   const nice = displayName(v.ctx.cluster, companion);
   if (!mineCompanion(v.ctx, companion)) throw new Refusal('Attach one of your own companions.');
-  if (!moved(v, companion)) throw new Refusal(`${nice} moves onto its channels with the next update; attach it then.`);
   const name = str(b['name']).trim() || nice;
   if (!named(name)) throw new Refusal('Its name there: letters, digits and spaces (60 at most).');
   const triggers = strings(b['triggers']);

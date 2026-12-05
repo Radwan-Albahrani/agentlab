@@ -73,10 +73,8 @@ export function problems(text: string = BASE, sections: Sections = {}): string {
 }
 
 // One companion as the config resolves it, on BASE's agent `agent`.
-export function companion(name: string, apps: string[] = ['slack'], agent = 'sara'): config.CompanionCfg {
-  const listed = apps.map((a) => `"${a}"`).join(', ');
-  const found = resolve(`${BASE}\n[[companions]]\nname = "${name}"\nagent = "${agent}"\napps = [${listed}]\n`)
-    .companions[0];
+export function companion(name: string, agent = 'sara'): config.CompanionCfg {
+  const found = resolve(`${BASE}\n[[companions]]\nname = "${name}"\nagent = "${agent}"\n`).companions[0];
   if (!found) throw new Error(`companion ${name} did not resolve`);
   return found;
 }

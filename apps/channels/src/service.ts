@@ -22,8 +22,6 @@ export function invalid(list: readonly Channel[]): string {
 export interface ServiceDeps extends ActorDeps {
   // a channel's send worker, started with its actor (none in tests that drive sends directly)
   worker?: (actor: ChannelActor) => Worker;
-  // rows a channel takes over from the companion that ran its app before, read before its transport first starts
-  carry?: (channel: Channel) => void;
 }
 
 export class ChannelsService {
@@ -56,7 +54,6 @@ export class ChannelsService {
         if (JSON.stringify(c.attach) !== attachedBefore) void had.tellDirectory(true); // a new companion learns it
         continue;
       }
-      this.deps.carry?.(c);
       const actor = new ChannelActor(c, { ...this.deps, log: this.log });
       this.actors.set(c.id, actor);
       if (this.deps.worker) this.workers.set(c.id, this.deps.worker(actor));

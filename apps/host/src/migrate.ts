@@ -5,7 +5,7 @@
 // removes an input only once its job is in the queue.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { COMPANION_NAME, CHAT_APPS } from '@agentlab/cluster';
+import { COMPANION_NAME } from '@agentlab/cluster';
 import { DISK, Manage } from '@agentlab/contracts/host';
 import { writeJsonAtomic } from '@agentlab/files';
 import { SafeFolder } from '@agentlab/files/safe';
@@ -166,10 +166,6 @@ async function hubRequests(m: Migrator): Promise<void> {
       await host.enqueue.manage({ op: 'stack.deploy', stack: target }, 'hub');
     else if (action === 'remove' && known && parts.length === 2)
       await host.enqueue.manage({ op: 'companion.remove', companion }, 'hub');
-    else if ((action === 'connect' || action === 'disconnect') && known && parts.length === 3) {
-      const app = CHAT_APPS.find((a) => a === parts[2]);
-      if (app) await host.enqueue.manage({ op: `companion.${action}`, companion, app }, 'hub');
-    }
     rmSync(join(dir, name), { force: true }); // logs~: the hub asks again, now through the API
   }
 }

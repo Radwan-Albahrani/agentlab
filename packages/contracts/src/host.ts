@@ -61,7 +61,6 @@ export const Manage = z.discriminatedUnion('op', [
   z.object({ op: z.enum(['disk.peek', 'disk.remove', 'disk.archive']), disk: Disk }),
   z.object({ op: z.literal('stack.deploy'), stack: z.string().regex(STACK, 'no such stack') }),
   z.object({ op: z.literal('companion.remove'), companion: Companion }),
-  z.object({ op: z.enum(['companion.connect', 'companion.disconnect']), companion: Companion, app: CHAT_APP }),
   // a person's channels (the hub sends the person's own email as the owner)
   z.object({
     op: z.literal('channel.add'),

@@ -1,11 +1,11 @@
 // Each person's channels service (cluster.json `channels`, from <data>/state/channels.json): its stack (the service,
 // its queue, a WhatsApp bridge per WhatsApp channel), its folders, secrets and keys, and the shape of a companion that
-// talks to its chat apps through it (cluster.json `moved`). Pure render functions, and the files apply makes.
-import { CHANNELS_PORT, CHANNELS_UID, GOWA_PORT, WEBHOOK_PORT } from '@agentlab/contracts/channels';
+// talks to its chat apps through it. Pure render functions, and the files apply makes.
+import { CHANNELS_PORT, CHANNELS_UID, GOWA_PORT, WEBHOOK_PORT, type Channel } from '@agentlab/contracts/channels';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { person, type Cluster, type CompanionCfg } from './config.ts';
-import type { ClusterChannel, Moved } from '@agentlab/cluster';
+import type { ClusterChannel } from '@agentlab/cluster';
 import * as images from './images.ts';
 import * as pins from './pins.ts';
 import * as compose from './compose.ts';
@@ -23,7 +23,7 @@ export function stackName(who: string): string {
   return `${STACK_PREFIX}${who}`;
 }
 
-// The network a person's channels service shares with their moved companions and the hub.
+// The network a person's channels service shares with their companions and the hub.
 export function networkOf(who: string): string {
   return `agentlab-channels-${who}`;
 }
@@ -32,9 +32,17 @@ export function hubAlias(who: string): string {
   return `channels-${who}`;
 }
 
-// The people with channels, sorted.
+// The people with channels or companions (a companion always talks through its person's service), sorted.
 export function people(cfg: Cluster): string[] {
-  return [...new Set(cfg.channels.map((c) => c.owner))].sort();
+  return [...new Set([...cfg.channels.map((c) => c.owner), ...cfg.companions.map((c) => personOf(cfg, c))])].sort();
+}
+
+// The person's companions, sorted.
+export function companionsOf(cfg: Cluster, who: string): string[] {
+  return cfg.companions
+    .filter((c) => personOf(cfg, c) === who)
+    .map((c) => c.name)
+    .sort();
 }
 
 export function channelsOf(cfg: Cluster, who: string): ClusterChannel[] {
@@ -74,34 +82,32 @@ export function personOf(cfg: Cluster, comp: CompanionCfg): string {
   return person(compose.agentOf(cfg, comp).owner);
 }
 
-export function movedOf(cfg: Cluster, comp: CompanionCfg): Moved | undefined {
-  return cfg.moved.find((m) => m.companion === comp.name);
-}
-
-// The channels a moved companion is attached to, its default first, each marked legacy when it is the companion's own
-// channel of that app from before.
+// The channels a companion is attached to, its default first.
 export function attachedOf(
   cfg: Cluster,
   comp: CompanionCfg,
-): { channel: string; app: string; legacy: boolean; default: boolean }[] {
-  const moved = movedOf(cfg, comp);
+): { channel: string; app: string; bare: boolean; default: boolean }[] {
   const mine = channelsOf(cfg, personOf(cfg, comp)).flatMap((c) => {
     const a = c.attach.find((x) => x.companion === comp.name);
-    return a ? [{ channel: c.id, app: c.app, legacy: moved?.legacy[c.app] === c.id, default: a.default }] : [];
+    return a ? [{ channel: c.id, app: c.app, bare: a.bare_ids, default: a.default }] : [];
   });
   return [...mine.filter((m) => m.default), ...mine.filter((m) => !m.default)];
 }
 
-// The service's own view of its channels (contracts/channels Channel), as it applies them at start and on change.
-export function channelsFile(cfg: Cluster, who: string): string {
-  const channels = channelsOf(cfg, who).map((c) => ({
+// A channel as the service sees it (contracts/channels Channel): bare_ids is only the companion's business.
+export function serviceChannel(c: ClusterChannel): Channel {
+  return {
     id: c.id,
     app: c.app,
     owner: c.owner,
     label: c.label,
-    attach: c.attach,
-  }));
-  return `${JSON.stringify({ channels }, null, 2)}\n`;
+    attach: c.attach.map(({ bare_ids: _bare, ...a }) => a),
+  };
+}
+
+// The service's own view of its channels, as it applies them at start and on change.
+export function channelsFile(cfg: Cluster, who: string): string {
+  return `${JSON.stringify({ channels: channelsOf(cfg, who).map(serviceChannel) }, null, 2)}\n`;
 }
 
 // A WhatsApp channel's bridge: on that channel's own network with the service, nothing else reaches it.
@@ -189,14 +195,14 @@ export function stack(cfg: Cluster, who: string): Doc {
   return { services, networks: stackNetworks };
 }
 
-// What a moved companion's container gets on top of its own: where its channels are, its key, their queue and its
-// spool folder, and the person's channels network (where the service also asks its hooks).
+// What a companion's container gets on top of its own: where its channels are, its key, their queue and its spool
+// folder, and the person's channels network (where the service also asks its hooks).
 export function companionShape(
   cfg: Cluster,
   comp: CompanionCfg,
 ): { environment: Record<string, string>; volumes: string[]; network: string } {
   const who = personOf(cfg, comp);
-  const attached = attachedOf(cfg, comp).map(({ channel, app, legacy }) => ({ channel, app, legacy }));
+  const attached = attachedOf(cfg, comp).map(({ channel, app, bare }) => ({ channel, app, bare }));
   return {
     environment: {
       COMPANION_CHANNELS_URL: `http://channels:${CHANNELS_PORT}`,
@@ -237,7 +243,7 @@ export async function files(cfg: Cluster, plan: Plan): Promise<void> {
     const data = dataDir(cfg, who);
     const keys = keysDir(cfg, who);
     const mine = channelsOf(cfg, who);
-    const companions = [...new Set(mine.flatMap((c) => c.attach.map((a) => a.companion)))].sort();
+    const companions = companionsOf(cfg, who);
     const want: [string, number, number, number][] = [
       [data, CHANNELS_UID, CHANNELS_UID, 0o700],
       [spoolDir(cfg, who), CHANNELS_UID, COMPANION_GID, 0o2770],

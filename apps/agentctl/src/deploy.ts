@@ -105,7 +105,7 @@ export async function ensureNetworks(cfg: Cluster, plan: Plan): Promise<void> {
       name,
     ]);
   }
-  // each person's channels network: their service, their moved companions and the hub; no agent, so no fixed subnet
+  // each person's channels network: their service, their companions and the hub; no agent, so no fixed subnet
   for (const who of channels.people(cfg)) {
     const name = channels.networkOf(who);
     if (run(['docker', 'network', 'inspect', name], { check: false })[0] === 0) continue;

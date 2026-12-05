@@ -1,8 +1,7 @@
 // cluster.toml -> the resolved cluster (cluster.json plus agentctl's own keys); validation is strict and names the
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
-import { CHAT_APPS, type ChatApp } from './chat-apps.ts';
 import { COMPANION_NAME, EMAIL, ID, LABEL, RESERVED } from './names.ts';
-import { ClusterChannel, Moved, type Agent, type ClusterJson, type Companion } from './schema.ts';
+import { ClusterChannel, type Agent, type ClusterJson, type Companion } from './schema.ts';
 
 type Table = Record<string, unknown>;
 
@@ -86,20 +85,18 @@ export interface CompanionState {
   seeded: string[];
 }
 
-// <data>/state/channels.json: the people's channels (unchecked until channelsFromState), and the companions moved to
-// their channels service
+// <data>/state/channels.json: the people's channels (unchecked until channelsFromState)
 export interface ChannelsState {
   channels: Table[];
-  moved: Table[];
 }
 
-// Valid channels and moved companions from the state file, attachments only to companions that exist; broken entries
-// are skipped with a warning, never an error.
+// Valid channels from the state file, attachments only to companions that exist; broken entries are skipped with a
+// warning, never an error.
 export function channelsFromState(
   state: ChannelsState,
   companions: readonly Companion[],
   warn: (msg: string) => void,
-): { channels: ClusterChannel[]; moved: Moved[] } {
+): ClusterChannel[] {
   const names = new Set(companions.map((c) => c.name));
   const channels: ClusterChannel[] = [];
   for (const entry of state.channels) {
@@ -110,13 +107,7 @@ export function channelsFromState(
     }
     channels.push({ ...parsed.data, attach: parsed.data.attach.filter((a) => names.has(a.companion)) });
   }
-  const moved: Moved[] = [];
-  for (const entry of state.moved) {
-    const parsed = Moved.safeParse(entry);
-    if (parsed.success && names.has(parsed.data.companion)) moved.push(parsed.data);
-    else warn(`state/channels.json: skipped a broken moved entry ${JSON.stringify(entry['companion'] ?? '')}`);
-  }
-  return { channels, moved };
+  return channels;
 }
 
 export class ConfigProblems extends Error {}
@@ -142,7 +133,7 @@ export const HOST_AGENT_ADDRESS = '10.207.0.1'; // the host on agentlab-edge: it
 const SUBNET = (n: number): string => `10.207.${n}.0/24`; // agent n's network; 10.207.0.0/24 is the edge's
 const PROJECT = /^[a-z0-9][a-z0-9_-]*$/; // what Docker Compose accepts as a project name
 const AGENT_KEYS = new Set(['id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', 'color']);
-const COMPANION_KEYS = new Set(['name', 'agent', 'apps', 'display_name']);
+const COMPANION_KEYS = new Set(['name', 'agent', 'display_name']);
 
 const MODES: Record<AuthMode, [Ingress, Ingress[]]> = {
   'cloudflare-access': ['cloudflared', ['cloudflared']],
@@ -301,21 +292,6 @@ function isNumber(v: unknown): v is number {
 function str(v: unknown): string {
   if (v === undefined || v === null) return '';
   return typeof v === 'string' ? v : JSON.stringify(v);
-}
-
-// A companion's single chat app (`app`, earlier `kind`) became its list `apps`.
-const ONE_APP = /^(\s*)(?:app|kind)(\s*)=(\s*)"([a-z]+)"/;
-
-// cluster.toml with keys from older agentlab versions renamed (comments and layout kept)
-export function migrateToml(text: string): string {
-  const out: string[] = [];
-  let table = '';
-  for (const line of text.split(/(?<=\n)/)) {
-    if (line.trimStart().startsWith('[')) table = line.trim();
-    const m = table === '[[companions]]' ? ONE_APP.exec(line) : null;
-    out.push(m ? `${m[1]}apps${m[2]}=${m[3]}["${m[4]}"]${line.slice(m[0].length)}` : line);
-  }
-  return out.join('');
 }
 
 // {agent id: n} from the last cluster.json, so an agent keeps its subnet
@@ -558,47 +534,24 @@ function publish(value: unknown, where: string, problems: string[]): Record<stri
   );
 }
 
-// A companion's chat apps (home app first); throws unless a non-empty list of distinct known apps
-export function companionApps(value: unknown): ChatApp[] {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error(`apps must be a non-empty list of ${CHAT_APPS.join(', ')}`);
-  }
-  const known: readonly unknown[] = CHAT_APPS;
-  const bad = value.filter((a) => !known.includes(a));
-  if (bad.length) throw new Error(`apps: ${bad.map(repr).join(', ')} not one of ${CHAT_APPS.join(', ')}`);
-  if (new Set(value).size !== value.length) throw new Error('apps lists an app twice');
-  return value as ChatApp[];
-}
-
-// The entry's apps; a state file written before apps existed has one `app` (or `kind`): read as [app]
-function stateApps(e: Table): ChatApp[] | null {
-  const raw = 'apps' in e ? e['apps'] : [e['app'] || e['kind'] || 'slack'];
-  try {
-    return companionApps(raw);
-  } catch {
-    return null;
-  }
-}
-
 // Valid companions from the state file; broken ones are skipped with a warning, never an error
 export function fromState(entries: unknown[], agentIds: string[], warn: (msg: string) => void): Companion[] {
   const out: Companion[] = [];
   const taken = new Set<string>();
   for (const e of entries) {
     const name = isTable(e) ? str(e['name']) : '';
-    const apps = isTable(e) ? stateApps(e) : null;
     const ok =
       isTable(e) &&
       COMPANION_NAME.test(name) &&
       !RESERVED.has(name) &&
       !taken.has(name) &&
       agentIds.includes(str(e['agent']));
-    if (!ok || !isTable(e) || !apps) {
+    if (!ok || !isTable(e)) {
       warn(`companion ${name || repr(e)} in the state file skipped (invalid, a duplicate, or its agent is gone)`);
       continue;
     }
     taken.add(name);
-    out.push({ name, display_name: str(e['display_name'] || name).slice(0, 60), agent: str(e['agent']), apps });
+    out.push({ name, display_name: str(e['display_name'] || name).slice(0, 60), agent: str(e['agent']) });
   }
   return out;
 }
@@ -937,13 +890,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     if (!seen.includes(str(comp['agent']))) {
       problems.push(`${where} (${name}): agent ${repr(comp['agent'])} is not an agent id`);
     }
-    let apps: ChatApp[] = ['slack']; // a wrong one is a problem, so never used
-    try {
-      apps = companionApps(comp['apps'] ?? ['slack']);
-    } catch (error) {
-      problems.push(`${where} (${name}): ${(error as Error).message}`);
-    }
-    companions.push({ name, display_name: str(comp['display_name']) || name, agent: str(comp['agent']), apps });
+    companions.push({ name, display_name: str(comp['display_name']) || name, agent: str(comp['agent']) });
   });
   const names = companions.map((x) => x.name);
   for (const x of [...new Set(names.filter((n) => names.indexOf(n) !== names.lastIndexOf(n)))].sort()) {
@@ -955,7 +902,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   const seeded = new Set(state.seeded);
   const seeds = companions.filter((x) => !seeded.has(x.name) && !have.has(x.name));
   companions = [...live, ...seeds];
-  const { channels, moved } = channelsFromState(opts.channels ?? { channels: [], moved: [] }, companions, warn);
+  const channels = channelsFromState(opts.channels ?? { channels: [] }, companions, warn);
 
   if (typeof backups['enabled'] !== 'boolean') problems.push('[backups] enabled must be true or false');
   if (!TIME.test(str(backups['time']))) problems.push('[backups] time must be HH:MM');
@@ -1049,7 +996,6 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     },
     companions,
     channels,
-    moved,
     seed: seeds.map((x) => x.name),
     companion_policy: { self_service: policy['self_service'] as boolean, max_per_agent: cap as number },
     updates: {

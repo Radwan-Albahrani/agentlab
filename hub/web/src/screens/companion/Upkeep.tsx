@@ -15,7 +15,6 @@ import { Pill } from '../../ui/status';
 import { Mono, Note } from '../../ui/text';
 import { VirtualRows } from '../../ui/VirtualRows';
 import { When } from '../../ui/When';
-import { CHAT_APPS } from '../../lib/companion';
 import { thousands } from '../../lib/format';
 
 const styles = stylex.create({
@@ -67,13 +66,12 @@ const styles = stylex.create({
 
 export type Secret = Data['items'][number];
 
-/** What the companion connects with, one card per connection (its chat app, GitHub, notes); each says whether it's
- * all set. Values are never shown: Replace sets a new one, and the companion restarts with it. */
+/** What the companion connects with, one card per connection (GitHub, notes; its chat apps are its channels'); each
+ * says whether it's all set. Values are never shown: Replace sets a new one, and the companion restarts with it. */
 export function CompanionSecrets({ name, display }: { name: string; display: string }) {
   const query = useCompanionSecrets(name);
   if (!query.data) return <Empty title="Loading…" icon="clock" />;
   const titled: [Secret['group'], string][] = [
-    ...Object.values(CHAT_APPS).map((app): [Secret['group'], string] => [app.id, app.name]),
     ['github', 'GitHub · pull request reviews'],
     ['notes', 'Notes for the agent'],
   ];

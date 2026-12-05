@@ -2,7 +2,7 @@
 // ported): cluster.json, rendered compose files, secrets, two companions (one with a companion.db), T3 databases.
 // What the host watcher saw comes from the fake host API (fake.ts), over the same NOW.
 // Usage: bun apps/hub/test/fixtures.ts <folder> (wipes it first).
-import type { ClusterJson } from '@agentlab/cluster';
+import { isChatApp, person, type ClusterJson } from '@agentlab/cluster';
 import {
   channels,
   decisions as decisionsTable,
@@ -66,10 +66,25 @@ export function cluster(): ClusterJson {
     storage: { ...example.storage, mode: 'per-person', person_size: '60G' },
     hub: { ...example.hub, extra_stacks: ['media'] },
     companions: [
-      { name: COMPANION, display_name: 'Scout', agent: 'admin', apps: ['slack'] },
-      { name: OTHER, display_name: 'Helper', agent: 'sara', apps: ['telegram'] },
+      { name: COMPANION, display_name: 'Scout', agent: 'admin' },
+      { name: OTHER, display_name: 'Helper', agent: 'sara' },
+    ],
+    channels: [
+      ...channelsOf(COMPANION, person(OWNER['admin'] ?? ''), ['slack']),
+      ...channelsOf(OTHER, person(OWNER['sara'] ?? ''), ['telegram']),
     ],
   };
+}
+
+// A companion's chat apps: a channel of each app, owned by the person `owner`, with it attached by bare ids.
+export function channelsOf(name: string, owner: string, apps: readonly string[]): ClusterJson['channels'] {
+  return apps.filter(isChatApp).map((app) => ({
+    id: `${name}-${app}`,
+    app,
+    owner,
+    label: app,
+    attach: [{ companion: name, name, default: true, triggers: [], access: [], hooks: null, bare_ids: true }],
+  }));
 }
 
 function dump(path: string, data: unknown): void {
@@ -105,9 +120,9 @@ function secrets(root: string): void {
   const files: Record<string, string> = {
     'coolify.token': 'example-token\n',
     'cloudflare-api.token': 'example-token\n',
-    [`companions/${COMPANION}/bot-token.txt`]: 'xoxb-example\n',
-    [`companions/${COMPANION}/owner.txt`]: 'U0EXAMPLE\n',
-    [`companions/${OTHER}/telegram-owner.txt`]: '123456789\n',
+    [`channels/${COMPANION}-slack/bot-token.txt`]: 'xoxb-example\n',
+    [`channels/${COMPANION}-slack/owner.txt`]: 'U0EXAMPLE\n',
+    [`channels/${OTHER}-telegram/telegram-owner.txt`]: '123456789\n',
     [`companions/${COMPANION}/github-app-key.pem`]: '-----BEGIN RSA PRIVATE KEY-----\nexample\n',
     'unmapped-note.txt': 'something\n',
   };

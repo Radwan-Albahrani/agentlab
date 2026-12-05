@@ -1,7 +1,7 @@
 // The page's button actions: each answers the toast text; a Refusal carries a message for the person.
-import { adapter, EMAIL, ID, isChatApp, LABEL, RESERVED } from '@agentlab/cluster';
+import { EMAIL, ID, LABEL, RESERVED } from '@agentlab/cluster';
 import { policy } from '@agentlab/companion-store';
-import { AlertKind, type Manage } from '@agentlab/contracts/host';
+import { AlertKind } from '@agentlab/contracts/host';
 import { agents, apps, companions, displayName, fixedOwner } from './cluster.ts';
 import { mineCompanion, person, type Ctx } from './ctx.ts';
 import { containerNames } from './domains.ts';
@@ -9,7 +9,7 @@ import { loadDisplay, setMode, setPresenting } from './display.ts';
 import type { Hub } from './hub.ts';
 import { ping } from './notify/bark.ts';
 import { Refusal } from './store/files.ts';
-import { APPS, checked, DMS, linkPhone, whatsappPerson } from './store/companions.ts';
+import { APPS, checked, DMS, whatsappPerson } from './store/companions.ts';
 import type { HubAsk } from './upstream/asks.ts';
 import { NO_WATCHER } from './upstream/host.ts';
 import { HOLD_MS } from './queue.ts';
@@ -38,9 +38,6 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
   const config = h.companions.config(name);
   const ask = (a: HubAsk): Promise<void> => h.background.ask(name, a);
   const db = h.companions.db(name);
-  // a companion on its person's channels service has no apps of its own: those are its channels now
-  if (c.moved.some((m) => m.companion === name) && ['connect', 'disconnect', 'whatsapp-link'].includes(what))
-    throw new Refusal(`${nice} listens on your channels now: attach or link apps on the Channels page.`);
   switch (what) {
     case 'restart':
       if (!(await restartCompanion(h, name))) throw new Refusal(`No ${name} container found.`);
@@ -63,35 +60,6 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       if (Object.keys(change).length === 2) throw new Refusal('Nothing to change.');
       await ask(change);
       return b['close'] ? 'Poll closing.' : `Saved. ${nice} updates the poll within seconds.`;
-    }
-    case 'connect':
-    case 'disconnect': {
-      const app = str(b['app']);
-      if (!isChatApp(app)) throw new Refusal(`Pick ${Object.values(APPS).join(' or ')}.`);
-      if (what === 'connect' && list.includes(app)) throw new Refusal(`${nice} is on ${APPS[app] ?? app} already.`);
-      if (what === 'disconnect' && (!list.includes(app) || list.length === 1))
-        throw new Refusal(`${nice} needs at least one app.`);
-      const job: Manage = {
-        op: what === 'connect' ? 'companion.connect' : 'companion.disconnect',
-        companion: name,
-        app,
-      };
-      await h.host.manage(ctx.viewer.email, job);
-      const label = APPS[app] ?? app;
-      return what === 'connect'
-        ? `Adding ${label} to ${nice}; it restarts with it in about a minute.`
-        : `Taking ${label} off ${nice}; it restarts without it in about a minute.`;
-    }
-    case 'whatsapp-link': {
-      // the account linked becomes the owner's: only the person it works for links it
-      if (!mineCompanion(ctx, name))
-        throw new Refusal('Only the person this companion works for links their WhatsApp.');
-      if (!list.some((a) => adapter(a).pairing === 'device')) throw new Refusal(`${nice} is not on WhatsApp.`);
-      const phone = linkPhone(str(b['phone']));
-      await ask({ type: 'whatsapp_link', phone });
-      return phone
-        ? 'Asking WhatsApp for a code; it shows here in a few seconds.'
-        : 'The QR code shows here in a few seconds.';
     }
     case 'whatsapp-allow':
     case 'whatsapp-deny': {

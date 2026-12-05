@@ -2,8 +2,8 @@
 // hears arrives as inbound events (deliver), sends go out on its outbound queue and wait for their result (a send
 // never throws: null and lastError()), reads are queries. The calls the Transport contract answers at once come from
 // what the service already answered (the directory and every event's lookups); one it never answered is asked for
-// there and then (ChannelLink.lookupNow). Ids: the companion's legacy channel of an app (the one it ran itself before)
-// hands up the app's own ids, so everything it stored keeps resolving; any other channel hands them up as
+// there and then (ChannelLink.lookupNow). Ids: a channel with bare ids hands up the app's own ids, so everything the
+// companion stored under them keeps resolving; any other channel hands them up as
 // `<channel id>/<app id>`, so two channels of one app never mix.
 import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
@@ -53,7 +53,7 @@ export interface ChannelLink {
 export interface RemoteOptions {
   channel: string; // its id
   app: ChatApp;
-  legacy: boolean; // the companion's own channel of this app from before: bare ids
+  bare: boolean; // hands up the app's own ids, unqualified
   link: ChannelLink;
   spool: string; // the companion's folder in the service's spool, as mounted here
   files: string; // where the companion saves files (config.FILES), as mounted here
@@ -98,7 +98,7 @@ function matches(matcher: Matcher, action: string): boolean {
 export class RemoteTransport implements Transport {
   readonly id: string;
   readonly app: ChatApp;
-  readonly legacy: boolean;
+  readonly bare: boolean;
   private readonly o: RemoteOptions;
   private readonly log: Logger;
   private dir: Directory | null = null;
@@ -118,7 +118,7 @@ export class RemoteTransport implements Transport {
     this.o = o;
     this.id = o.channel;
     this.app = o.app;
-    this.legacy = o.legacy;
+    this.bare = o.bare;
     this.log = o.log;
   }
 
@@ -126,7 +126,7 @@ export class RemoteTransport implements Transport {
 
   // An app id as the companion stores it.
   up(id: string): string {
-    return this.legacy || !id ? id : `${this.id}${SEPARATOR}${id}`;
+    return this.bare || !id ? id : `${this.id}${SEPARATOR}${id}`;
   }
 
   // ...and as the app has it.
@@ -149,7 +149,7 @@ export class RemoteTransport implements Transport {
 
   // A file of a qualified channel names its channel, so a download goes back the way it came (chat.channelOfFile).
   private tagged(files: Json[]): Json[] {
-    return this.legacy ? files : files.map((f) => ({ ...f, [FILE_CHANNEL]: this.id }));
+    return this.bare ? files : files.map((f) => ({ ...f, [FILE_CHANNEL]: this.id }));
   }
 
   private untagged(f: Json): Json {

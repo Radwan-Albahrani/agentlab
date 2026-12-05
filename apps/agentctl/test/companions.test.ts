@@ -1,6 +1,6 @@
 // Ported from cli/tests/test_cli.py: AgentCompanions, AgentNative, Revive and StatusOfCompanions.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as apply from '../src/apply.ts';
 import * as companions from '../src/companions.ts';
 import * as config from '../src/config.ts';
@@ -46,9 +46,9 @@ describe('AgentCompanions', () => {
     );
     applied = [];
     spyOn(util, 'needRoot').mockImplementation(() => undefined);
-    spyOn(apply, 'apply').mockImplementation((cfg, _path, _dry, _stack, _build, only) => {
+    spyOn(apply, 'apply').mockImplementation((_cfg, _path, _dry, _stack, _build, only) => {
       applied.push(only ?? null);
-      return Promise.resolve({ changed_files: [], companion_templates: {}, conversions: [], cluster: cfg });
+      return Promise.resolve({ changed_files: [], companion_templates: {}, conversions: [] });
     });
     spyOn(deploy, 'remove').mockResolvedValue(undefined);
   });
@@ -58,7 +58,6 @@ describe('AgentCompanions', () => {
       .load(path)
       .companions.map((c) => c.name)
       .sort();
-  const apps = (name: string): string[] => config.load(path).companions.find((c) => c.name === name)?.apps ?? [];
 
   test('create records it and deploys only that stack', async () => {
     await companions.create(path, 'sara', 'helper', 'Helper');
@@ -68,70 +67,6 @@ describe('AgentCompanions', () => {
     expect(applied.at(-1)).toEqual(new Set(['agentlab-companion-helper']));
     const shown = JSON.parse(config.toJson(cfg)) as { companions: Record<string, unknown>[] };
     expect(shown.companions[0]).not.toHaveProperty('created_by');
-  });
-
-  test('create on several apps, then connect and disconnect', async () => {
-    await companions.create(path, 'sara', 'tg', 'Tg', ['telegram']);
-    expect(apps('tg')).toEqual(['telegram']);
-    expect(companions.create(path, 'sara', 'irc', 'Irc', ['irc'])).rejects.toThrow(
-      /not one of slack, telegram, whatsapp, discord/,
-    );
-    expect(companions.create(path, 'sara', 'irc', 'Irc', ['slack', 'slack'])).rejects.toThrow(/twice/);
-    await companions.connect(path, 'sara', 'tg', 'slack');
-    expect(apps('tg')).toEqual(['telegram', 'slack']);
-    expect(applied.at(-1)).toEqual(new Set(['agentlab-companion-tg']));
-    expect(companions.connect(path, 'sara', 'tg', 'slack')).rejects.toThrow(/already on slack/);
-    expect(companions.connect(path, 'omar', 'tg', 'slack')).rejects.toThrow(/has no companion/);
-    await companions.disconnect(path, 'sara', 'tg', 'telegram');
-    expect(apps('tg')).toEqual(['slack']);
-    expect(companions.disconnect(path, 'sara', 'tg', 'slack')).rejects.toThrow(/only app/);
-    expect(companions.disconnect(path, 'sara', 'tg', 'telegram')).rejects.toThrow(/not on telegram/);
-  });
-
-  test('Discord is an app like Telegram: no bridge, no archive to make', async () => {
-    await companions.create(path, 'sara', 'dc', 'Dc', ['discord']);
-    expect(apps('dc')).toEqual(['discord']);
-    await companions.connect(path, 'sara', 'dc', 'slack');
-    expect(apps('dc')).toEqual(['discord', 'slack']);
-    const run = spyOn(util, 'run');
-    await companions.disconnect(path, 'sara', 'dc', 'discord');
-    expect(apps('dc')).toEqual(['slack']);
-    expect(run).not.toHaveBeenCalled();
-    expect(existsSync(`${tmp}/discord`)).toBe(false);
-  });
-
-  test('taking WhatsApp off logs its device out and archives the session', async () => {
-    await companions.create(path, 'sara', 'wa', 'Wa', ['slack', 'whatsapp']);
-    const session = `${tmp}/whatsapp/wa`;
-    mkdirSync(session, { recursive: true });
-    const ran: string[][] = [];
-    spyOn(deploy, 'containers').mockReturnValue(['c1']);
-    const realRun = util.run;
-    spyOn(util, 'run').mockImplementation((cmd, opts) => {
-      if (cmd[0] === 'mv') return realRun(cmd, opts);
-      ran.push(cmd);
-      return [0, ''];
-    });
-    await companions.disconnect(path, 'sara', 'wa', 'whatsapp');
-    expect(apps('wa')).toEqual(['slack']);
-    expect(ran.length).toBe(1);
-    const cmd = ran[0] ?? [];
-    expect([cmd.slice(0, 4), cmd.at(-1)]).toEqual([['docker', 'exec', 'c1', 'sh'], 'wa']);
-    expect(cmd[5]).toContain('http://127.0.0.1:3000/app/logout');
-    expect(existsSync(session)).toBe(false);
-    expect(readdirSync(`${tmp}/whatsapp/.removed`).length).toBe(1);
-  });
-
-  test('connecting a companion from before apps rewrites its entry', async () => {
-    mkdirSync(`${tmp}/state`, { recursive: true });
-    writeFileSync(
-      config.stateFile(tmp),
-      JSON.stringify({ companions: [{ name: 'leafy', agent: 'sara', app: 'slack', kind: 'slack' }] }),
-    );
-    await companions.connect(path, 'sara', 'leafy', 'telegram');
-    const state = JSON.parse(readFileSync(config.stateFile(tmp), 'utf8')) as { companions: Record<string, unknown>[] };
-    const entry = state.companions.find((e) => e['name'] === 'leafy') ?? {};
-    expect([entry['apps'], 'app' in entry, 'kind' in entry]).toEqual([['slack', 'telegram'], false, false]);
   });
 
   test('names, the cap and the policy', async () => {

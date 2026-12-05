@@ -5,6 +5,7 @@
 // again on the previous image. The agent image the same way, as a whole: one that doesn't build, or whose agents don't
 // come up healthy, is replaced by the one before it, and the build pins that changed are held.
 import { existsSync, readFileSync } from 'node:fs';
+import * as channels from './channels.ts';
 import type { Cluster } from './config.ts';
 import type { StackKind } from './coolify.ts';
 import * as deploy from './deploy.ts';
@@ -53,8 +54,8 @@ export function runningImage(cfg: Cluster, stack: string, service: string): stri
 export function dataOf(cfg: Cluster, stack: string, service: string): string | null {
   const agent = deploy.agentOf(cfg, stack);
   if (agent && service === 'files') return render.filesData(cfg, agent); // File Browser's database
-  const comp = cfg.companions.find((c) => stack === `agentlab-companion-${c.name}`);
-  if (comp && service === 'whatsapp') return render.whatsappData(cfg, comp); // GOWA's linked-device store
+  const gowa = cfg.channels.find((c) => stack === channels.stackName(c.owner) && service === `gowa-${c.id}`);
+  if (gowa) return channels.sessionOf(cfg, gowa.owner, gowa.id); // GOWA's linked-device store
   if (service === 'bark') return `${cfg.data}/bark`;
   return null;
 }
@@ -212,7 +213,7 @@ export function agentImageChanged(cfg: Cluster): boolean {
 
 // A failed update that built a new agent image: the previous image back under the agent tag, and each agent that isn't
 // healthy deployed again on it. Only agents that aren't healthy blame the image: then its changed build pins are held;
-// an update that failed for another reason (a companion's cutover) holds nothing. What was held, as `name version`.
+// an update that failed for another reason holds nothing. What was held, as `name version`.
 export async function rollBackAgentImage(
   cfg: Cluster,
   plan: Plan,

@@ -78,13 +78,16 @@ add any, and say before each one what it's for and roughly how long it takes.
    their own DMs and threads (their read-only user token)). If what they want is clear from their message, don't ask
    it again.
 2. **Create it**: `companion create <name> --display-name "<Name>" --role "<one line>" --prompt @<file>
-   --tools <read|all|none|tool,tool,...> [--model fast]`, plus `--app slack [--app telegram|whatsapp|discord]` when it has apps (the
-   first is its home app: where what belongs to no conversation, like hub asks, reaches them). Write the prompt to a
+   --tools <read|all|none|tool,tool,...> [--model fast]`, plus `--bot` when it has apps. Write the prompt to a
    file first (in `~/.cache/companion-setup/`), from their words: who it is, what it does, how it answers. Add
    `--connectors <name,...>` only if they asked for some (`companion tools` lists yours). If the host refuses (the
    name is taken elsewhere on the cluster), pick another yourself and tell them. **No app:** tell them in one line it
    is ready, then go to step 6.
-3. **Each app's steps** (below): the bot itself, its tokens, and who the owner is.
+3. **Each app's channel** (below): a companion's chat apps are the channels it is attached to on the person's
+   channels service. Use a channel of theirs it should listen on (`channel list`), or make one with
+   `channel add <id> <app>` (it prints the app's steps) and do the app's steps: the bot itself, its tokens, and who the
+   owner is, each stored with `channel secret <id> <key>`. Then `channel attach <id> <name> --default` (the first
+   channel it is the default on is its home app: where what belongs to no conversation, like hub asks, reaches them).
 4. **Shape it to their spec** while they're busy in Slack, Telegram or Discord: settings (`companion settings <name> '<json>'`;
    the README lists them, choose from what they said), `work-tools.md` written from what they told you, and, only if
    their spec needs behaviour the template doesn't have, a change as in "Changing it" (tests, commit). Tell them in one
@@ -105,18 +108,18 @@ again with a new card.
 # setup calls, because the card's file is only readable in this one command
 B=~/.cache/companion-setup/<name>.slack; mkdir -p -m 700 "${B%/*}"
 curl -s -H "Authorization: Bearer $(cat "$f")" https://slack.com/api/auth.test | tee /dev/stderr | grep -q '"ok":true' \
-  && companion secret <name> bot-token.txt < "$f" && install -m 600 "$f" "$B"
+  && channel secret <id> bot-token.txt < "$f" && install -m 600 "$f" "$B"
 # Slack app-level token (xapp-)
 curl -s -X POST -H "Authorization: Bearer $(cat "$f")" https://slack.com/api/apps.connections.open | grep -q '"ok":true' \
-  && companion secret <name> app-token.txt < "$f"
+  && channel secret <id> app-token.txt < "$f"
 # Telegram bot token: its @username goes back to them; the same private copy (B) for the later setup calls
 B=~/.cache/companion-setup/<name>.telegram; mkdir -p -m 700 "${B%/*}"
 curl -s "https://api.telegram.org/bot$(cat "$f")/getMe" | tee /dev/stderr | grep -q '"ok":true' \
-  && companion secret <name> telegram-bot-token.txt < "$f" && install -m 600 "$f" "$B"
+  && channel secret <id> telegram-bot-token.txt < "$f" && install -m 600 "$f" "$B"
 # Discord bot token: the bot's name and id go back to them; the same private copy (B)
 B=~/.cache/companion-setup/<name>.discord; mkdir -p -m 700 "${B%/*}"
 curl -s -H "Authorization: Bot $(cat "$f")" https://discord.com/api/v10/users/@me | tee /dev/stderr | grep -q '"id"' \
-  && companion secret <name> discord-bot-token.txt < "$f" && install -m 600 "$f" "$B"
+  && channel secret <id> discord-bot-token.txt < "$f" && install -m 600 "$f" "$B"
 ```
 The later calls read the copy, `$(cat ~/.cache/companion-setup/<name>.<app>)`, never print it, and the flow's last step
 removes it: `rm -rf ~/.cache/companion-setup` (also when setup is abandoned).
@@ -128,10 +131,10 @@ for it as a `.pem` file attachment in the chat instead, store it with
 ### Slack's steps
 
 1. **The app**, three clicks, because the link holds the whole app (name, scopes, events, Socket Mode). Give it as a
-   Markdown link, `[Create the Slack app](<link from create>)`, and say what they'll see: pick the workspace → Next →
-   a summary of what the bot can read and do → Create. Some chat views break a link this long: if it doesn't open the
-   form filled in, run `companion manifest <name> --display-name "<Name>"` and give them its YAML in a code block with
-   the steps it prints. Ask them to confirm it's created (a yes/no card).
+   Markdown link, `[Create the Slack app](<link from companion manifest <name> --display-name "<Name>">)`, and say what
+   they'll see: pick the workspace → Next → a summary of what the bot can read and do → Create. Some chat views break a
+   link this long: if it doesn't open the form filled in, give them the YAML it printed in a code block with its steps.
+   Ask them to confirm it's created (a yes/no card).
 2. **Install it and the bot token.** In the app's settings: Install App → Install to <workspace> → Allow, then OAuth &
    Permissions → copy the Bot User OAuth Token → into your secret card. Check and store it (above).
 3. **The app-level token.** Basic Information → App-Level Tokens → Generate Token and Scopes, any name, scope
@@ -139,7 +142,7 @@ for it as a `.pem` file attachment in the chat instead, store it with
 4. **The owner.** Their member ID (their profile → ⋯ → Copy member ID, like `U01ABCDEF`) in a question card (it isn't a
    secret). Look it up with the bot token, `curl -s -H "Authorization: Bearer $(cat ~/.cache/companion-setup/<name>.slack)"
    "https://slack.com/api/users.info?user=<id>"`, confirm the name with them, and store it:
-   `printf '%s' '<id>' | companion secret <name> owner.txt`.
+   `printf '%s' '<user id>' | channel secret <id> owner.txt`.
 5. **Their read-only user token**, only if they picked it: OAuth & Permissions → User OAuth Token (`xoxp-`) → into a
    secret card; check with `auth.test`, store as `user-token.txt`.
 
@@ -154,12 +157,12 @@ for it as a `.pem` file attachment in the chat instead, store it with
 2. **What people see**, set by you with the token, not in BotFather: a description shown before Start
    (`setMyDescription`) and a one-line about (`setMyShortDescription`), from their spec: whose companion it is and
    what to send it. Show the wording in your next card.
-3. **The owner, without asking.** Ask them to open `https://t.me/<username>` and press Start. The companion isn't
-   running yet, so read it yourself with the setup copy of the token:
+3. **The owner, without asking.** Ask them to open `https://t.me/<username>` and press Start. The channel waits for
+   its owner before it connects, so read it yourself with the setup copy of the token:
    `curl -s "https://api.telegram.org/bot$(cat ~/.cache/companion-setup/<name>.telegram)/getUpdates"` shows `from.id`
    and their name; confirm the name in a card and store the id as `telegram-owner.txt`. Don't call `getUpdates` once
-   the companion runs: only one reader can poll a bot. Their /start was read by you, so in the flow's last step they
-   send it a new message.
+   the owner is stored: the channel then polls, and only one reader can poll a bot. Their /start was read by you, so
+   in the flow's last step they send it a new message.
 
 Telegram has no app-level or user token, so errands and team mode need Slack among its apps; on a Telegram-only
 companion the `mode` setting's team and dry-run choices do nothing.
@@ -189,11 +192,11 @@ Discord has no workspace token or user token, so errands and team mode need Slac
 
 On WhatsApp the companion is not a bot: it becomes a linked device of the person's own number (like WhatsApp Web), so
 it acts as them. It answers only them, in their "Message yourself" chat or in a chat where they start a message with
-`/<name>`, and never writes to anyone else. There is nothing to create and no secret to set: agentctl runs its bridge
-and writes the bridge's keys (`whatsapp-gowa.env`; never ask for it). After `companion connect <name> whatsapp` (or
-`--app whatsapp`), the person links their phone themselves on the hub: the companion's page → Channels → WhatsApp →
-**Show a QR code** (scan it from another screen) or **Link with a code** (on the phone itself). Say so in a card; you
-can't do it for them, and only they see the code.
+`/<name>`, and never writes to anyone else. There is nothing to create and no secret to set: agentctl runs the
+channel's bridge and writes its keys (`whatsapp-gowa.env`; never ask for it). After `channel add <id> whatsapp`, the
+person links their phone themselves on the hub: Channels → the WhatsApp channel → **Show a QR code** (scan it from
+another screen) or **Link with a code** (on the phone itself). Say so in a card; you can't do it for them, and only
+they see the code.
 
 ## Change what it is or may do
 
@@ -208,18 +211,19 @@ in `companion list` with "no record yet") gets its record from its first `compan
 When the person wants their companion reachable in another app too (e.g. "put Leafy on Telegram", or "QA on Slack"),
 it stays one companion with one record and one memory: `companion list`, pick it (ask in a card only if there are
 several), then
-1. `companion connect <name> <slack|telegram|whatsapp|discord>`: the host adds the app and prints its setup. A companion with
-   no apps gets its bot here (its container and its checkout), with the same record: from then on it is also as in
-   the flow's steps 3 to 6 (the app's steps, shape it, start it, a real message).
-2. That app's steps above, with that app's secrets only (Slack: `bot-token.txt`, `app-token.txt`, `owner.txt`;
-   Telegram: `telegram-bot-token.txt`, `telegram-owner.txt`; Discord: `discord-bot-token.txt`,
-   `discord-owner.txt`), each through a `request_secret` card and checked as you
-   store it. Nothing of the other app is asked again.
-3. `companion restart <name>`, then a real message in the new app, watched in `companion logs <name>` as in the flow.
+1. A companion with no bot gets one first: `companion bot <name>` (its container and its checkout), with the same
+   record: from then on it is also as in the flow's steps 3 to 6 (the app's channel, shape it, start it, a real
+   message).
+2. The app's channel: one of theirs (`channel list`), or `channel add <id> <slack|telegram|whatsapp|discord>` and that
+   app's steps above, with that app's secrets only (Slack: `bot-token.txt`, `app-token.txt`, `owner.txt`; Telegram:
+   `telegram-bot-token.txt`, `telegram-owner.txt`; Discord: `discord-bot-token.txt`, `discord-owner.txt`), each through
+   a `request_secret` card into `channel secret <id> <key>`, checked as you store it. Nothing of the other app is asked
+   again.
+3. `channel attach <id> <name>`, then a real message in the new app, watched in `companion logs <name>` as in the flow.
    Tell them: it answers each message in the app it came from and never echoes it to the other one; what concerns
    a conversation reaches them in that conversation's app.
 
-`companion disconnect <name> <app>` takes an app off again (never its last; `companion remove` removes the companion).
+`channel detach <id> <name>` takes it off a channel again (`companion remove` removes the companion).
 
 ## Changing it
 
@@ -257,8 +261,8 @@ transport, formatting and test fake), built from a `ChannelContext` whose `polic
 who may give it work, its trigger words, features. Edit the policy (`src/chat/context.ts`) or the companion's own code
 to change handling; edit an adapter only to fix it, and tell the person (it belongs in agentlab).
 
-Once `agentctl update` has moved a companion onto its person's **channels service** (`apps/channels`; the hub's
-companion page then shows "Listens on"), the connection, its lifecycle and a safety floor are agentlab's, and handling
+A companion talks to its chat apps only through its person's **channels service** (`apps/channels`; the hub's
+companion page shows them under "Listens on"): the connection, its lifecycle and a safety floor are agentlab's, and handling
 stays yours in two ways:
 
 - **Defaults with hooks.** The service routes each message to one companion (the thread's owner, then a trigger word
@@ -283,7 +287,7 @@ words, access list and name there; a person may have several channels of one app
 with their state; you change them with `channel` (each a request the host acts on, as with `companion`):
 
 - `channel add <id> <slack|telegram|whatsapp|discord> [--label "Name"]`, then each secret through a `request_secret`
-  card into `channel secret <id> <key>` (the same files as a companion's: e.g. `bot-token.txt`, `app-token.txt`,
+  card into `channel secret <id> <key>` (its app's files: e.g. `bot-token.txt`, `app-token.txt`,
   `owner.txt`), which reconnects it. A WhatsApp channel needs no secret: the person links their phone on the hub's
   Channels page.
 - `channel attach <id> <companion> [--name "Name"] [--default] [--trigger /word]... [--access <person id>]...`: run it
@@ -292,8 +296,7 @@ with their state; you change them with `channel` (each a request the host acts o
 - `channel detach <id> <companion>`, `channel pause|resume|restart <id>`, and (ask first, in a yes/no card)
   `channel remove <id>`, which logs a WhatsApp phone out and archives the channel's secrets.
 
-Only the person's own channels, and only your own companions. A companion still running its own apps (no "Listens on"
-yet) moves at the next `agentctl update`; until then `companion connect` adds apps as before.
+Only the person's own channels, and only your own companions.
 
 ## Settings and secrets
 

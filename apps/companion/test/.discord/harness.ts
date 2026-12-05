@@ -1,4 +1,4 @@
-// The shared companion code running with the Discord transport alone (COMPANION_APPS=discord). Gateway packets go through
+// The shared companion code running with the Discord transport alone (COMPANION_TEST_APPS=discord). Gateway packets go through
 // DiscordTransport.handlePacket (the gateway's code path) into routing and the real shared modules; only Discord
 // (chat-adapters discord/fake.ts: gateway and REST), T3 and GitHub are faked, and every REST call is recorded. After every test, no
 // Slack markup (or a shortcode, or an unconverted Markdown heading deeper than Discord's) may have reached Discord.
@@ -34,7 +34,7 @@ import { channelContext } from '../../src/chat/context.ts';
 export { COMPANION_DIR, ROOT, ROUTE, setSettings, t3Quiet } from '../harness.ts';
 
 if (chat.KEYS.join(',') !== 'discord' || chat.actsAsOwnerAnywhere())
-  throw new Error('the Discord suite needs COMPANION_APPS=discord');
+  throw new Error('the Discord suite needs COMPANION_TEST_APPS=discord');
 
 export const OWNER = `discord:${OWNER_ID}`; // as the core knows the owner
 export const SERVER = `discord:${GENERAL}`; // a text channel of the owner's server

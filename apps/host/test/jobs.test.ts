@@ -67,9 +67,6 @@ describe('commands', () => {
     expect(argv({ op: 'disk.peek', disk: 'a-b' })).toEqual(['disk', 'peek', 'a-b']);
     expect(argv({ op: 'stack.deploy', stack: 'agentlab-hub' })).toEqual(['apply', '--stack', 'agentlab-hub']);
     expect(argv({ op: 'companion.remove', companion: 'helper' })).toEqual(['companion', 'remove', '-', 'helper']);
-    expect(
-      command(Manage.parse({ op: 'companion.connect', companion: 'helper', app: 'telegram' }), () => 'sara'),
-    ).toEqual([['companion', 'connect', 'sara', 'helper', 'telegram'], 'Telegram added to helper']);
     for (const bad of [
       { op: 'disk.remove', disk: '../etc' },
       { op: 'disk.peek', disk: '--config=/x' },
@@ -83,7 +80,7 @@ describe('commands', () => {
       { op: 'address.set', shortHost: '--config=/x' },
       { op: 'address.set', shortHost: 'box.tail1.ts.net' },
       { op: 'stack.deploy', stack: 'coolify' },
-      { op: 'companion.connect', companion: 'helper', app: 'irc' },
+      { op: 'channel.add', id: 'work-irc', app: 'irc', owner: 'a@b.co', label: 'IRC' },
       { op: 'companion.remove', companion: '-rf' },
       { op: 'shell' },
     ]) {

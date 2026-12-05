@@ -2,7 +2,6 @@
 // (failed at once with agentctl's reason), a run that never started or was lost is tried again.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { companionAgent } from '@agentlab/cluster';
 import { delayUntil, handle, idle, jobCancelled, type Handler } from '@agentlab/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type { Host } from '../context.ts';
@@ -115,10 +114,9 @@ function conversion(host: Host, disk: string): { state: string; why: string; pro
 }
 
 export function handlers(host: Host, env: WorkerEnv): Handler[] {
-  const agentOf = (name: string): string => companionAgent(host.cluster(), name) ?? '-';
   return [
     handle(manageJob, async (data, job) => {
-      const [argv, title] = command(data.job, agentOf);
+      const [argv, title] = command(data.job);
       try {
         const message = await agentctlJob(host, job, argv, env.pollMs);
         host.store.event('agents', `${title} done`, message.slice(0, 300), true);

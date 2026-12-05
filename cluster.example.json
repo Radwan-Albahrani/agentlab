@@ -9,9 +9,7 @@
   "auth": {
     "mode": "cloudflare-access",
     "ingress": "cloudflared",
-    "admins": [
-      "admin@example.com"
-    ],
+    "admins": ["admin@example.com"],
     "allow_domains": [],
     "cloudflare": {
       "team": "",
@@ -119,7 +117,6 @@
   },
   "companions": [],
   "channels": [],
-  "moved": [],
   "companion_policy": {
     "self_service": true,
     "max_per_agent": 0

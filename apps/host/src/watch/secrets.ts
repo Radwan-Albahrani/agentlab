@@ -17,7 +17,6 @@ type Step = (name: string, target: string) => Promise<Result>;
 
 const MapEntry = z.looseObject({
   apply: z.array(z.record(z.string(), z.unknown())).optional(),
-  companion_apps: z.array(z.string()).optional(), // a companion's secret only for these chat apps
   group: z.string().optional(), // what it connects a companion to; without one it is no secret the owner sets
 });
 type MapEntry = z.infer<typeof MapEntry>;
@@ -36,22 +35,11 @@ export function readMap(path: string): SecretsMap {
   return out;
 }
 
-// The secret files the owner of a companion running these apps sets: each app's own, app by app, then the shared
-// ones, in the map's order.
-export function companionKeys(map: SecretsMap, apps: readonly string[]): string[] {
-  const own = Object.entries(map)
+// The secret files the owner of a companion sets, in the map's order.
+export function companionKeys(map: SecretsMap): string[] {
+  return Object.entries(map)
     .filter(([k, e]) => k.startsWith(COMPANION_KEY) && e.group)
-    .map(([k, e]) => [k.slice(COMPANION_KEY.length), e] as const);
-  const perApp = apps.flatMap((app) => own.filter(([, e]) => e.companion_apps?.includes(app)).map(([f]) => f));
-  return [...perApp, ...own.filter(([, e]) => !e.companion_apps).map(([f]) => f)];
-}
-
-// Every chat app a companion can run, in the map's order.
-export function chatApps(map: SecretsMap): string[] {
-  const found = Object.entries(map)
-    .filter(([k]) => k.startsWith(COMPANION_KEY))
-    .flatMap(([, e]) => e.companion_apps ?? []);
-  return [...new Set(found)];
+    .map(([k]) => k.slice(COMPANION_KEY.length));
 }
 
 // {relative path: sha256} of every file under root, hidden entries and .tmp files left out.

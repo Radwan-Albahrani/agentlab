@@ -182,7 +182,7 @@ function botNames(ctx: Ctx): Record<string, string> {
 export function botRecords(ctx: Ctx, did: Record<string, string>): string[] {
   const names = botNames(ctx);
   const made: string[] = [];
-  for (const name of Object.keys(companions.liveApps(ctx))) {
+  for (const name of companions.liveBots(ctx)) {
     const step = `bot-record:${name}`;
     if (did[step]) continue;
     if (!companions.ofContainer(ctx, name) && !companions.find(ctx, name)) {

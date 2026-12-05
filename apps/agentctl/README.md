@@ -14,8 +14,8 @@ agentctl doctor                         every check, each with its fix (root-onl
 agentctl install [--only STEP ...]      host setup: host/install/NN-*.sh, then the images
 agentctl apply [--dry-run] [--stack S] [--build]
 agentctl agent add <id> <email> | remove <id> [--keep-data] [--yes] | list
-agentctl companion create <agent> <name> [--display-name X] [--app slack|telegram|whatsapp|discord]... | remove <agent|-> <name>
-agentctl companion connect|disconnect <agent> <name> <slack|telegram|whatsapp|discord>
+agentctl companion create <agent> <name> [--display-name X] | remove <agent|-> <name>
+agentctl channel add <id> --app A --owner P | remove | list | attach <id> <companion> | detach | pause | resume | restart
 agentctl cloudflare setup [--dry-run]
 agentctl backup run | list | restore <date> <agent> [--yes]
 agentctl images build [NAME ...] | pull [NAME ...]
@@ -58,7 +58,7 @@ Bun on `PATH`.
 | Module                                    | What                                                                                                                                                                                                                                                                                                              |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `config.ts`                               | validation and the resolved config (`cluster.json` is its public part; the schema is `@agentlab/cluster`'s)                                                                                                                                                                                                       |
-| `render.ts`                               | compose files (every stack's queue; a WhatsApp companion's with its GOWA bridge beside it, the other apps' with nothing extra; the Docket stack), the edge's two-pass routing, the firewall rules                                                                                                                 |
+| `render.ts`                               | compose files (every stack's queue; a companion's with nothing chat-specific, its chat runs in its person's channels service; the Docket stack), the edge's two-pass routing, the firewall rules                                                                                                                  |
 | `apply.ts`                                | folders, storage, networks, secrets (each agent's Docket link key, the gate key's copy for Docket, the hub's key for each companion), rendering, images, deploys, companion seeding                                                                                                                               |
 | `deploy.ts` / `coolify.ts`                | Compose or Coolify deploys, network joins                                                                                                                                                                                                                                                                         |
 | `disks.ts`, `diskimages.ts`, `convert.ts` | shared pool / per-person ext4 images (grow-only, never formats a filesystem), unused images, btrfs conversion                                                                                                                                                                                                     |

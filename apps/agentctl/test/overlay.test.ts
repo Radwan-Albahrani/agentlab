@@ -154,21 +154,21 @@ test('no overlay: nothing to take', () => {
   expect(versions()).toEqual(PINS);
 });
 
-test.skipIf(!IN_GIT)('update --dry-run says what the release for HEAD would take and writes nothing', async () => {
+test.skipIf(!IN_GIT)('update --dry-run says what the release for HEAD would take and writes nothing', () => {
   const cfg: Cluster = resolve(BASE.replace('data = "/srv/agentlab"', `data = "${dir}"`));
   const head = (rel: string): string => Bun.spawnSync(['git', '-C', REPO, 'show', `HEAD:${rel}`]).stdout.toString();
   const pins = JSON.parse(head('versions.json')) as typeof PINS;
   const snapshot = (): string[] => readdirSync(dir, { recursive: true, encoding: 'utf8' }).sort();
   accepted({ images: { traefik: 'traefik:v9.9.9' }, builds: { git: '9.9.9' } }, overlay.lockHash(head('bun.lock')));
   const before = snapshot();
-  expect((await update.preview(cfg)).deps).toEqual([
+  expect(update.preview(cfg).deps).toEqual([
     `deps: traefik ${overlay.short(pins.images.traefik)} -> v9.9.9`,
     `deps: git ${pins.builds.git} -> 9.9.9`,
   ]);
   expect(snapshot()).toEqual(before);
 
   accepted({ npm: { zod: '9.9.9' }, images: { traefik: 'traefik:v9.9.9' } }, overlay.lockHash('an older lock'));
-  expect((await update.preview(cfg)).deps).toEqual([
+  expect(update.preview(cfg).deps).toEqual([
     overlay.stale({ zod: '9.9.9' }),
     `deps: traefik ${overlay.short(pins.images.traefik)} -> v9.9.9`,
   ]);

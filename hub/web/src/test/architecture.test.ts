@@ -94,10 +94,9 @@ describe('architecture', () => {
     expect(offenders(/'(?:Slack|Telegram|WhatsApp)'|\[\s*'(?:slack|telegram|whatsapp)'\s*,/, allowed)).toEqual([]);
   });
 
-  it('links a WhatsApp phone in one place: LinkWhatsApp, through useWhatsappLink', () => {
-    // whoever links their phone is whom the companion acts as: one card asks for the link and shows it
+  it('links a WhatsApp phone in one place: LinkWhatsApp', () => {
+    // whoever links their phone is whom its companions act as: one card asks for the link and shows it
     const card = (path: string) => path === 'screens/companion/LinkWhatsApp.tsx';
-    expect(offenders(/\buseWhatsappLink\(/, (path) => card(path) || path === 'api/queries.ts')).toEqual([]);
     expect(offenders(/\/whatsapp-link\b/, card)).toEqual([]);
   });
 

@@ -8,7 +8,6 @@ import { logger } from '@agentlab/log';
 import { connection, stopWorkers } from '@agentlab/queue';
 import type { Worker } from 'bullmq';
 import { buildApp } from './api.ts';
-import { carried } from './carry.ts';
 import { ConfigFile } from './config.ts';
 import { channels, openDb } from './db/index.ts';
 import { readEnv, readKeys } from './env.ts';
@@ -38,7 +37,6 @@ async function main(): Promise<void> {
     sink,
     hooks: new HttpHooks(log, { headers: hookHeaders }),
     paths: { secrets: env.secrets, spool: join(env.data, 'spool') },
-    carry: carried(db, env.data, log),
     worker: (actor) => {
       const w = sendWorker(actor.channel.id, conn, async (job) => actor.send(job.companion, job.send));
       workers.push(w);

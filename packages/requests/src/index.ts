@@ -24,16 +24,8 @@ const base = z.object({
 });
 
 export const CompanionRequest = z.discriminatedUnion('action', [
-  base.extend({
-    action: z.literal('create'),
-    displayName: z.string().trim().min(1).max(60),
-    apps: z
-      .array(App)
-      .min(1)
-      .refine((apps) => new Set(apps).size === apps.length, 'each app once'), // the first is its home app
-  }),
+  base.extend({ action: z.literal('create'), displayName: z.string().trim().min(1).max(60) }),
   base.extend({ action: z.literal('remove') }),
-  base.extend({ action: z.enum(['connect', 'disconnect']), app: App }),
   // the value is written by the watcher at once and never reaches a job, a result or a log
   base.extend({ action: z.literal('secret'), key: z.string().min(1), value: z.string().trim().min(1) }),
   base.extend({ action: z.literal('settings'), settings: z.record(z.string(), z.unknown()) }),
