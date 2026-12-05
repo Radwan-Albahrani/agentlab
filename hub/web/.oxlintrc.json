@@ -468,6 +468,73 @@
       }
     },
     {
+      "files": ["src/next/ds/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@ui-sdk/react", "@ui-sdk/react/*", "@ui-sdk/core", "@ui-sdk/core/*"],
+                "message": "next/ds builds on the liquid-glass-ui kit; a part the kit lacks goes into the kit (DESIGN.md)."
+              },
+              {
+                "group": ["**/screens", "**/screens/**", "**/shell", "**/shell/**", "**/ui", "**/ui/*", "**/app", "**/app/*"],
+                "message": "next/ds is the design system: it imports no screen, shell or classic UI."
+              },
+              {
+                "group": ["@tanstack/react-query", "**/api/client", "**/api/queries", "**/api/next", "**/api/docket"],
+                "allowTypeImports": true,
+                "message": "next/ds shows things and does no IO: screens pass it data."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/next/screens/**", "src/next/shell/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@ui-sdk/react",
+                  "@ui-sdk/react/*",
+                  "@ui-sdk/core",
+                  "@ui-sdk/core/*",
+                  "liquid-glass-ui-sdk",
+                  "liquid-glass-ui-sdk/*"
+                ],
+                "message": "Screens compose next/ds parts only (hub/web/DESIGN.md)."
+              },
+              {
+                "group": ["@stylexjs/stylex"],
+                "message": "No one-off styles in screens: add or extend a part in next/ds (hub/web/DESIGN.md)."
+              },
+              {
+                "group": ["**/ui", "**/ui/*", "**/app", "**/app/*", "../../screens", "../../screens/**"],
+                "message": "The new hub never imports the classic UI."
+              },
+              {
+                "group": ["@tanstack/react-query"],
+                "allowTypeImports": true,
+                "message": "Queries and mutations are hooks in src/api/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/classic.tsx", "src/next/boot.tsx"],
+      "rules": {
+        "eslint/no-restricted-imports": "off"
+      }
+    },
+    {
       "files": ["src/main.tsx"],
       "rules": {
         "eslint/no-restricted-imports": [

@@ -1,0 +1,72 @@
+# The hub's design system
+
+The new hub (`/next`) is built only from this system. Read this before you touch `src/next/`. The living gallery is
+`/next/design` (source: `src/next/screens/Design.tsx`); the kit's own rules are `DESIGN.md` in liquid-glass-ui
+(`node_modules/liquid-glass-ui-sdk/DESIGN.md`). The classic hub (`src/screens`, `src/ui`) keeps its own rules in
+`AGENTS.md` until it is retired.
+
+## Where each piece lives
+
+| Layer              | Where                                  | What                                                                                                                                                                                                                                            |
+| ------------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Foundations        | kit `src/tokens/tokens.stylex.ts`      | colour roles, glass, space, radius, type, motion, layers, media, sizes                                                                                                                                                                          |
+| Hub palette        | `src/next/ds/theme.ts`                 | the kit's colour roles filled with the hub's values (light, dark, Increase Contrast); agent hues, chat app colours                                                                                                                              |
+| Generic components | kit `src/components/`                  | Group, GroupHeader, Footnote, Row, SwitchRow, SwipeRow, Tile, Avatar, Status, Count, ChipGroup, SegmentedControl, Button, Sheet, Toaster, EmptyState, Skeleton, CommandPalette, TabBar, TopBar, KeyboardToolbar, SplitView, Menu, ConfirmDialog |
+| Hub patterns       | `src/next/ds/`                         | Screen and chrome (bars, tabs, sidebar), DecisionCard, LiveCard, QuickActions, ChipMenu, FormSheet, fields, marks (agent, person, app), layout (Stack, Inline, Text, Mono, Kbd), feedback (`say`), targets (`page`, `link`, `press`)            |
+| Screens            | `src/next/screens/`, `src/next/shell/` | compose `../ds` only: no StyleX, no kit imports, no classic `ui/`                                                                                                                                                                               |
+
+**Kit or hub?** A part goes in the kit when any app could use it unchanged and it names nothing of the hub (a row, a
+sheet, a palette, a swipe). It stays in `next/ds` when it knows hub words or data: decisions, runs, agents,
+companions, chat apps. `next/ds/index.ts` is the one door: screens import from `../ds`, nothing else.
+
+## Foundations
+
+- **Colour = meaning.** `accent` is the one thing you can do next; `ok` / `warn` / `bad` / `info` are states;
+  everything else is grey (`fg`, `muted`, `faint`, `line`). Never colour for decoration. Each role has a soft fill
+  for tinted backgrounds and a `…Fill` for solid ones with `onAccent` text. Agents keep their hue (`AGENT_HUES`),
+  chat apps their brand colour, only on their own mark.
+- **Type**: `largeTitle`, `title`, `section`, `headline`, `body`, `subhead`, `groupHeader`, `footnote`, through `Text
+variant`. Phone sizes are iOS's; desktop is denser. Mono (`<Mono>`) is for identifiers only (ENG-42, a SHA).
+- **Space**: a 4-pt grid in eight steps: `xs` 4, `md` 8, `lg` 12, `xl` 16, `xxl` 20, `xxxl` 24, `huge` 32, `giant` 44. `xxs` 2 and `sm` 6 are half-steps inside controls only. Screens never set space: `Stack gap` / `Inline gap` do.
+- **Radii**: `tile` 7, `xs` 6, `sm` 10, `md` 14 (groups, cards), `lg` 20, `menu` 24, `sheet` 34, `pill`.
+- **Glass**: at most three glass surfaces on screen (tab bar, the bar's back control, one actions capsule), never one
+  glass layer over another. Sheets, the palette, toasts and menus are solid. Reduce Transparency makes all glass solid.
+- **Motion**: `quick` 120 ms (presses), `base` 200 ms (rows, switches), `slow` 320 ms (sheets, pages); springs for
+  sheets and the tab bar. Every duration is 0 under Reduce Motion; nothing loops but a running status.
+- **Layers**: `edge` 15 < `bar` 20 < `float` 30 < `sheet` 40. Nothing invents its own z-index.
+- **Breakpoint**: one, 900 px. Below it a phone (tab bar, sheets, cards); above it a desktop (sidebar, split views,
+  keys).
+- **Touch**: every target is at least 44 pt on a phone (`size.touch`), 32 px on a desktop.
+
+## Patterns
+
+- **Card or row.** A row is a thing you open (an agent, an issue). A card is a thing you act on where it is (a decision
+  with Send, a live run). If it has no action of its own, it is a row.
+- **One primary action per screen.** At most one filled button; the rest are gray or plain. A list of decisions
+  is the exception: each card's Send is that card's one primary.
+- **Text budget.** A title is one line (≤ 40 characters), a detail one line (≤ 60), a footnote two sentences. If it
+  needs more, it is a page.
+- **Controls sit at the end of their row.** A switch is a `SwitchRow`, a choice a `ChipMenu` in `trailing`, a short
+  value a `TextField` in `trailing`. A label above a control is a form, and forms live in sheets (`FormSheet`).
+- **Advanced goes last.** Destructive and rarely used actions are the last group, titled "Advanced", each behind a
+  `ConfirmDialog` that says what will happen.
+- **Every list has four states.** Loading: `SkeletonRows` in the list's shape, never a spinner page. Empty:
+  `EmptyState` with an icon, what will show here, and the one thing to do. Error: `sayError` toast plus the last data
+  kept on screen. Keyboard open: the tab bar leaves, the field's sheet rides above the keyboard with a
+  `KeyboardToolbar`.
+- **Optimistic, with undo.** A change shows at once and says so in a toast with Undo (`say(text, { undo })`); a failure
+  puts it back and says why.
+- **Copy.** Plain words, sentence case, no jargon or internal names. Say what happened ("Moved to Done"), not that
+  something succeeded. Buttons are verbs ("Send", "Decline", "Change…"); an ellipsis means more input follows.
+
+## What enforces it
+
+- `bun run lint` (`.oxlintrc.json` overrides): screens and the shell import neither the kit, `@ui-sdk/*`, StyleX,
+  React Query nor the classic `ui/`; `next/ds` imports no screens, no shell and no API hooks.
+- `src/test/architecture.test.ts` ("the new hub's design system"): no inline styles, class names, px, font sizes or
+  families in screens; no raw colour outside `theme.ts`; no `<label>` or bare `<Switch>` and no control right after a
+  label; at most one filled button per screen; `<Mono>` only around identifiers; motion only in `next/ds`.
+- `src/next/ds/theme.test.ts`: every text role reaches 4.5:1 on every surface in light, dark and Increase Contrast;
+  Increase Contrast is always stronger.
+- `e2e/next-design.spec.ts`: screenshots of `/next/design` at 390 and 1440, light and dark, compared on every run.
+- `e2e/next-perf/`: frame times, long tasks, tap latency, glass count and first-route size, before and after.

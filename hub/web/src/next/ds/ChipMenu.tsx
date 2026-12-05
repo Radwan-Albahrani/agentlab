@@ -1,0 +1,70 @@
+import { Button, Icon, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from 'liquid-glass-ui-sdk';
+
+// A property of something being made, as a chip that opens its choices: Status, Priority, Board. The chip names the
+// pick, so the form reads as a sentence of chips.
+
+export function ChipMenu<V extends string>({
+  label,
+  icon,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  icon?: string;
+  value: V;
+  options: { value: V; label: string }[];
+  onChange: (value: V) => void;
+}) {
+  const current = options.find((o) => o.value === value);
+  return (
+    <Menu>
+      <MenuTrigger variant="gray" size="sm" aria-label={`${label}: ${current?.label ?? 'none'}`}>
+        {icon && <Icon name={icon} />}
+        {current?.label ?? label}
+      </MenuTrigger>
+      <MenuContent align="start">
+        <MenuRadioGroup
+          value={value}
+          onValueChange={(v) => {
+            const pick = options.find((o) => o.value === v);
+            if (pick) onChange(pick.value);
+          }}
+        >
+          {options.map((o) => (
+            <MenuRadioItem key={o.value} value={o.value}>
+              {o.label}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
+  );
+}
+
+/** A chip that turns one thing on or off: "Hand to Sara's agent". */
+export function ToggleChip({
+  on,
+  icon,
+  children,
+  onChange,
+}: {
+  on: boolean;
+  icon?: string;
+  children: string;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <Button
+      variant={on ? 'tinted' : 'gray'}
+      size="sm"
+      aria-pressed={on}
+      onClick={() => {
+        onChange(!on);
+      }}
+    >
+      {icon && <Icon name={on ? 'check' : icon} />}
+      {children}
+    </Button>
+  );
+}

@@ -1,9 +1,12 @@
 import { useNav } from '../api/queries';
 import { buildMenu } from '../app/menu';
 import { Screen } from '../app/Screen';
+import { chooseNext } from '../lib/nextHub';
 import { LinkList } from '../ui/chrome';
+import { Switch } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { EmptyCard, PageHead, Section } from '../ui/page';
+import { Setting, Settings } from '../ui/Settings';
 import { CompanionAvatar, Count, Pill } from '../ui/status';
 
 /** The Companions section's first page: every companion, under its agent, with what waits on you. */
@@ -55,6 +58,19 @@ export function System() {
         return (
           <>
             <PageHead title="System" sub="The machine the agents run on: services, disks, secrets and settings." />
+            <Section title="Try the new hub">
+              <Settings>
+                <Setting label="Use the new hub" help="A redesigned hub, in this browser only. Turn it off any time." flush="end">
+                  <Switch
+                    on={false}
+                    label="Use the new hub"
+                    onToggle={() => {
+                      chooseNext(true);
+                    }}
+                  />
+                </Setting>
+              </Settings>
+            </Section>
             {pages.length === 0 ? (
               <EmptyCard title="Nothing to manage here" text="The cluster's own pages are for its admin." />
             ) : (

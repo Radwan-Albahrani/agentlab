@@ -1,5 +1,8 @@
 # Hub web app
 
+The new hub (`src/next/`, served at `/next`) follows `DESIGN.md` next to this file: read it before changing anything
+there. Screens compose `src/next/ds` only; the rules below are the classic hub's (`src/screens`, `src/ui`).
+
 Before using ui-sdk, follow the ui-sdk skill (`.claude/skills/ui-sdk/` at the repo root) and read
 `node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also search
 `node_modules/@ui-sdk/react/docs/core.md` by heading, and read `rendering.md` next to it.

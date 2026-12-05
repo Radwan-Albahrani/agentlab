@@ -56,13 +56,13 @@ export default defineConfig({
     sourcemap: false,
     target: TARGETS,
     cssTarget: TARGETS,
-    // the libraries in chunks of their own: they change less often than the app, so a release re-downloads only the app
+    // React and Query in chunks of their own: they change less often than the app, so a release re-downloads only the
+    // app. The kit splits by use, so the new hub's first page loads only the parts it shows.
     rolldownOptions: {
       output: {
         codeSplitting: {
           groups: [
             { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler|react-router)[\\/]/ },
-            { name: 'kit', test: /node_modules[\\/](liquid-glass-ui-sdk|@ui-sdk|@stylexjs)[\\/]/, minShareCount: 2 },
             { name: 'query', test: /node_modules[\\/]@tanstack[\\/]/ },
           ],
         },

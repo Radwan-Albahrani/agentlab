@@ -19,6 +19,10 @@ function offenders(pattern: RegExp, allowed: (path: string) => boolean = () => f
 
 const inUi = (path: string) => path.startsWith('ui/');
 const inTheme = (path: string) => path.startsWith('theme/');
+const inDs = (path: string) => path.startsWith('next/ds/');
+// the new hub's screens and shell compose next/ds only (next/DESIGN.md); the gallery shows every primary on purpose
+const composed = (path: string) => path.startsWith('next/screens/') || path.startsWith('next/shell/');
+const notComposed = (path: string) => !composed(path);
 
 describe('architecture', () => {
   it('sees the whole app', () => {
@@ -31,13 +35,19 @@ describe('architecture', () => {
   });
 
   it('keeps colours in the theme', () => {
-    // brand logos keep their brand colours; the tab strip's fade is an alpha mask, not a colour anyone sees
-    const exempt = (path: string) => inTheme(path) || path === 'ui/Icon.tsx' || path === 'ui/Tabs.tsx';
+    // brand logos keep their brand colours; the tab strip's fade is an alpha mask, not a colour anyone sees; the new
+    // hub's palette is next/ds/theme.ts, and its boot paints the phone's status bar before any style loads
+    const exempt = (path: string) =>
+      inTheme(path) ||
+      path === 'ui/Icon.tsx' ||
+      path === 'ui/Tabs.tsx' ||
+      path === 'next/ds/theme.ts' ||
+      path === 'next/boot.tsx';
     expect(offenders(/['"`\s(]#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/, exempt)).toEqual([]);
   });
 
-  it('draws motion, gradients and colour mixes only in ui/ and theme/', () => {
-    const shared = (path: string) => inUi(path) || inTheme(path);
+  it('draws motion, gradients and colour mixes only in ui/ and theme/ (the new hub: in next/ds)', () => {
+    const shared = (path: string) => inUi(path) || inTheme(path) || inDs(path);
     expect(offenders(/stylex\.keyframes|repeating-linear-gradient|color-mix\(/, shared)).toEqual([]);
   });
 
@@ -73,14 +83,21 @@ describe('architecture', () => {
     expect(offenders(/from\s+'\.\.\/api\/useAct'/, (path) => !inUi(path) || path === 'ui/actions.tsx')).toEqual([]);
   });
 
-  it('has one primitive per visual concept, in ui/', () => {
-    const outside = (path: string) => inUi(path);
+  it('has one primitive per visual concept, in ui/ (the new hub: in next/ds)', () => {
+    const outside = (path: string) => inUi(path) || inDs(path);
     const shadows =
       /\b(?:function|const)\s+(?:Callout|Notice|LiveLine|LiveEdge|Blink|PulseDot|Kbd|Avatar|Faces|Tiles|Tile|StatGrid|Disclosure|FoldRow)\b/;
     expect(offenders(shadows, outside)).toEqual([]);
     // a hand-built hairline grid: cells on a 1px gap over the line colour, or ringing themselves
     expect(offenders(/gap: 1,\s*(?:padding: 1|backgroundColor: colors\.line)\b|boxShadow: `0 0 0 1px/, outside)).toEqual([]);
     expect(offenders(/<kbd\b/, outside)).toEqual([]);
+  });
+
+  it('asks for idle time only where Safari, which has none, gets a fallback', () => {
+    const unguarded = files.filter(
+      ({ text }) => text.includes('requestIdleCallback(') && !text.includes('typeof requestIdleCallback'),
+    );
+    expect(unguarded.map(({ path }) => path)).toEqual([]);
   });
 
   it('formats times, dates and sizes in lib/format only', () => {
@@ -113,6 +130,45 @@ describe('architecture', () => {
   it('lets no screen pick a chat app by its id: what an app does differently is CHAT_APPS', () => {
     const screen = (path: string) => path.startsWith('screens/');
     expect(offenders(/'(?:slack|telegram|whatsapp)'/, (path) => !screen(path))).toEqual([]);
+  });
+
+  describe('the new hub’s design system (hub/web/DESIGN.md)', () => {
+    it('sees the new hub', () => {
+      expect(files.filter(({ path }) => composed(path)).length).toBeGreaterThan(10);
+    });
+
+    it('styles nothing in a screen: no inline styles, px, font sizes or families', () => {
+      // a page's entry animation moves it in px (WAAPI keyframes, not a style)
+      const entry = (path: string) => notComposed(path) || path === 'next/shell/Shell.tsx';
+      expect(offenders(/\bstyle=\{|\bclassName=|\bfont(?:Size|Family|Weight)\b/, notComposed)).toEqual([]);
+      expect(offenders(/\b\d+(?:\.\d+)?px\b/, entry)).toEqual([]);
+    });
+
+    it('puts a control at the end of its row, never stacked under a label', () => {
+      // a switch is a SwitchRow; a field or menu is a Row's trailing; a bare <label> or <Switch> is a one-off form
+      expect(offenders(/<label\b|<Switch\b(?!Row)/, notComposed)).toEqual([]);
+      expect(
+        offenders(
+          /<\/(?:Text|SectionHeader|Footnote)>\s*<(?:TextField|SegmentedControl|ChipMenu|ToggleChip|Select)\b/,
+          notComposed,
+        ),
+      ).toEqual([]);
+    });
+
+    it('has at most one primary button on a screen', () => {
+      const screens = files.filter(({ path }) => composed(path) && path !== 'next/screens/Design.tsx');
+      const many = screens.filter(({ text }) => (text.match(/variant="filled"/g) ?? []).length > 1).map(({ path }) => path);
+      expect(many).toEqual([]);
+    });
+
+    it('sets mono only on identifiers', () => {
+      const mono = files
+        .filter(({ path }) => path.startsWith('next/'))
+        .flatMap(({ path, text }) => [...text.matchAll(/<Mono>([\s\S]*?)<\/Mono>/g)].map((m) => ({ path, inside: m[1] ?? '' })));
+      const words = mono.filter(({ inside }) => !/^\{[\w.]*\b(?:identifier|id|ref|sha|key)\}$|^[A-Z]+-\d+$/.test(inside.trim()));
+      expect(words.map(({ path, inside }) => `${path}: ${inside}`)).toEqual([]);
+      expect(offenders(/font\.mono\b/, (path) => path === 'next/ds/layout.tsx' || !path.startsWith('next/'))).toEqual([]);
+    });
   });
 
   it('uses every ui export somewhere else', () => {

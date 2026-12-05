@@ -1,0 +1,7 @@
+/* the gallery's pictures show its parts, not the shell's bars floating over them */
+header,
+header *,
+nav[aria-label='Places'],
+#root > div[aria-hidden] {
+  visibility: hidden !important;
+}

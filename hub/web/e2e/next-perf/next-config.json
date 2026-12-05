@@ -1,0 +1,74 @@
+{
+  "name": "hub next",
+  "ready": { "waitFor": "[data-perf=tab]" },
+  "settleMs": 2500,
+  "routes": [
+    {
+      "path": "/next",
+      "gestures": [
+        {
+          "type": "sheet",
+          "name": "sheet open/close",
+          "trigger": "[data-perf=open-sheet]",
+          "sheet": "[data-perf=sheet]",
+          "close": { "selector": "[data-perf=close-sheet]" }
+        },
+        { "type": "tabs", "name": "tab bar switch", "tabs": "[data-perf=tab]", "dwellMs": 1000 },
+        { "type": "scroll", "name": "scroll list", "scroller": "window", "distance": 1500 },
+        {
+          "type": "tap",
+          "name": "tap target 80 ms into sheet closing",
+          "trigger": "[data-perf=open-sheet]",
+          "sheet": "[data-perf=sheet]",
+          "close": { "selector": "[data-perf=close-sheet]" },
+          "during": "close",
+          "delayMs": 80,
+          "target": "[data-perf=tap-target]",
+          "effect": [{ "selected": true }, { "url": "/next/agents" }]
+        }
+      ]
+    },
+    {
+      "path": "/next/agents",
+      "gestures": [
+        {
+          "type": "sheet",
+          "name": "sheet open/close",
+          "trigger": "[data-perf=open-sheet]",
+          "sheet": "[data-perf=sheet]",
+          "close": { "selector": "[data-perf=close-sheet]" }
+        },
+        { "type": "scroll", "name": "scroll list", "scroller": "window", "distance": 1500 }
+      ]
+    },
+    {
+      "path": "/next/agents/admin",
+      "gestures": [{ "type": "scroll", "name": "scroll list", "scroller": "window", "distance": 1500 }]
+    },
+    {
+      "path": "/next/docket",
+      "gestures": [
+        {
+          "type": "sheet",
+          "name": "sheet open/close",
+          "trigger": "[data-perf=open-sheet]",
+          "sheet": "[data-perf=sheet]",
+          "close": { "selector": "[data-perf=close-sheet]" }
+        },
+        { "type": "scroll", "name": "scroll list", "scroller": "window", "distance": 1500 },
+        {
+          "type": "tap",
+          "name": "tap target 80 ms into sheet closing",
+          "trigger": "[data-perf=open-sheet]",
+          "sheet": "[data-perf=sheet]",
+          "close": { "selector": "[data-perf=close-sheet]" },
+          "during": "close",
+          "delayMs": 80,
+          "target": "[data-perf=tap-target]",
+          "effect": [{ "selected": true }, { "url": "/next/agents" }]
+        }
+      ]
+    },
+    { "path": "/next/system", "gestures": [] }
+  ]
+}

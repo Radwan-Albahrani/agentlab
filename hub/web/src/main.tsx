@@ -1,21 +1,8 @@
-import { lazy, StrictMode, Suspense } from 'react';
-import { createRoot } from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter } from 'react-router';
+import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from './api/client';
 import { every, startLive } from './api/live';
 import { registerWorker } from './api/push';
-import { App } from './App';
-import { LogsProvider } from './app/logs';
-import { applyKitTheme } from './theme/glass';
-import { applyScheme } from './theme/mode';
-import { startAgent } from './ui/agent';
-import { FeedbackProvider } from './ui/feedback';
-import './theme/global.css';
-
-applyKitTheme();
-applyScheme();
-startAgent();
+import { inNext, nextChosen } from './lib/nextHub';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -29,30 +16,19 @@ const queryClient = new QueryClient({
   },
 });
 
-// genie-react's Query, memory and timeline tools for agents, on the dev server only: a build drops the import
-const Genie = import.meta.env.DEV ? lazy(() => import('genie-react').then((m) => ({ default: m.Genie }))) : null;
-
 startLive(queryClient);
 registerWorker();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');
 
-createRoot(root).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      {Genie && (
-        <Suspense>
-          <Genie queryClient={queryClient} />
-        </Suspense>
-      )}
-      <BrowserRouter>
-        <FeedbackProvider>
-          <LogsProvider>
-            <App />
-          </LogsProvider>
-        </FeedbackProvider>
-      </BrowserRouter>
-    </QueryClientProvider>
-  </StrictMode>,
-);
+// the new hub and the classic one load apart, so each first page downloads only its own code
+if (!inNext() && nextChosen() && location.pathname === '/') history.replaceState(null, '', '/next');
+if (inNext())
+  void import('./next/boot').then((m) => {
+    m.boot(root, queryClient);
+  });
+else
+  void import('./classic').then((m) => {
+    m.boot(root, queryClient);
+  });
