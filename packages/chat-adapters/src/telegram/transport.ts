@@ -15,11 +15,15 @@ import { z } from 'zod';
 import { POLL_SECONDS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
 import { GUEST, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
-import type { Action, Button, Json, Message, ThreadMessage } from '../contract.ts';
 import { cap, emoji, freeName, split } from '../text.ts';
 import { say } from '../when.ts';
 import * as fmt from './format.ts';
 import {
+  type Action,
+  type Button,
+  type Json,
+  type Message,
+  type ThreadMessage,
   DM_LINES,
   RECENT,
   RECENT_DM,

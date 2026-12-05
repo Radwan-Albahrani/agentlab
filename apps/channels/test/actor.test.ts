@@ -9,9 +9,8 @@ import { join } from 'node:path';
 import type { ChannelContext, Message, Transport } from '@agentlab/chat-adapters';
 import { settled } from '@agentlab/chat-adapters/later';
 import type { WhatsappTransport } from '@agentlab/chat-adapters/whatsapp/transport';
-import { OWNER, SECRET, event, payload } from '@agentlab/chat-adapters/whatsapp/fake';
+import { OWNER, SECRET, event, payload, fakeChannel as whatsappFake } from '@agentlab/chat-adapters/whatsapp/fake';
 import { fakeChannel as telegramFake } from '@agentlab/chat-adapters/telegram/fake';
-import { fakeChannel as whatsappFake } from '@agentlab/chat-adapters/whatsapp/fake';
 import type { FakeChannel, MakeFakeChannel } from '@agentlab/chat-adapters/testing';
 import type { Attachment, Channel, HookAsk, Inbound } from '@agentlab/contracts/channels';
 import { logger } from '@agentlab/log';
@@ -105,9 +104,9 @@ function scripted(): [Opener, Script] {
     Promise.resolve({
       connect: () => (s.connectFails ? Promise.reject(new Error(s.connectFails)) : Promise.resolve('')),
       serve: () =>
-        new Promise<void>((done, fail) => {
+        new Promise<void>((done, reject) => {
           s.endServe = (error) => {
-            if (error) fail(error);
+            if (error) reject(error);
             else done();
           };
         }),
@@ -298,7 +297,7 @@ describe('Telegram, through its fake', () => {
     await fake.ownerWrites('what is on today');
     await settled();
     expect(w.sink.messages()).toEqual([{ companion: 'leafy', text: 'what is on today' }]);
-    const [job] = [...w.sink.jobs.values()].filter(([, i]) => i.kind === 'message');
+    const job = [...w.sink.jobs.values()].find(([, i]) => i.kind === 'message');
     if (job?.[1].kind !== 'message') throw new Error('no message job');
     await actor.heard({ ...job[1].message, native: null }); // the same update again
     expect(w.sink.messages()).toHaveLength(1);

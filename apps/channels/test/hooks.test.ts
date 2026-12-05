@@ -9,7 +9,7 @@ const BASE = 'http://leafy:8790';
 const ASK = { hook: 'render', channel: 'home-slack', conversation: 'D1', md: '**hi**' } as const;
 
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  return Response.json(body, { status });
 }
 
 // A companion serving `served` hooks at `version`, answering asks with `answer` (after `delayMs`).
@@ -23,11 +23,11 @@ function companion(opts: { version?: number; served?: string[]; answer?: () => R
     if (opts.delayMs) {
       // as fetch does: the request's signal ends the wait
       const { signal } = init ?? {};
-      await new Promise((done, fail) => {
+      await new Promise((done, reject) => {
         const timer = setTimeout(done, opts.delayMs);
         signal?.addEventListener('abort', () => {
           clearTimeout(timer);
-          fail(new Error('aborted'));
+          reject(new Error('aborted'));
         });
       });
     }

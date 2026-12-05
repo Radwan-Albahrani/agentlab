@@ -52,8 +52,8 @@ export interface ActorDeps {
 export function fatalReason(error: unknown): Exclude<FailReason, 'retries_exhausted'> | null {
   const text = String(error instanceof Error ? error.message : error).toLowerCase();
   if (/disallowed intents|intents/.test(text)) return 'intents_missing';
-  if (/banned/.test(text)) return 'banned';
-  if (/locked/.test(text)) return 'locked';
+  if (text.includes('banned')) return 'banned';
+  if (text.includes('locked')) return 'locked';
   if (/invalid_auth|token_revoked|account_inactive|not_authed|unauthorized|401/.test(text)) return 'token_revoked';
   return null;
 }

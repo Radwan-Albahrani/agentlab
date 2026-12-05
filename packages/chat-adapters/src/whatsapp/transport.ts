@@ -29,12 +29,14 @@ import { GowaLink, WhatsAppError, type Fetcher, type Files } from './link.ts';
 import type { Channel } from '@agentlab/companion-store';
 import { CALL_STATUS, STATUS_DUE, type CallStatusState, type StatusDueState } from './machines.ts';
 import * as background from '../later.ts';
-import type { Json, Message, ThreadMessage } from '../contract.ts';
 import { EMOJI } from '../text.ts';
 import { say } from '../when.ts';
 import { writer } from '../writer.ts';
 import * as fmt from './format.ts';
 import {
+  type Json,
+  type Message,
+  type ThreadMessage,
   DM_LINES,
   RECENT,
   RECENT_DM,

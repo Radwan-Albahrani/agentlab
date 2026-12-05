@@ -3,9 +3,8 @@
 // that addresses the channel itself (a DM, the self chat, a bare mention), else nobody. One message reaches at most one
 // companion. Hooks may decide whether a message triggers a companion (isTriggered), who takes it (route) and whether
 // its sender may give that companion work (canGiveWork); the defaults hold when they don't answer.
-import type { Attachment, Channel } from '@agentlab/contracts/channels';
+import type { Attachment, Channel, InMessage } from '@agentlab/contracts/channels';
 import type { z } from 'zod';
-import type { InMessage } from '@agentlab/contracts/channels';
 import type { Hooks } from './hooks.ts';
 
 export type Incoming = z.infer<typeof InMessage>;

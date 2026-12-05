@@ -101,7 +101,7 @@ for (const app of CHAT_APPS) {
     expect(a.app).toBe(app);
     const [fake] = await open(app, 'leafy');
     opened.push(fake);
-    expect(fake.transport.APP).toBe(registered(app).name);
+    expect<string>(fake.transport.APP).toBe(registered(app).name);
   });
 
   test(`${app}: the owner's message reaches the handler as theirs, and an answer goes back to them`, async () => {
@@ -126,7 +126,7 @@ for (const app of CHAT_APPS) {
     opened.push(one, two);
     await one.ownerWrites('only for the first');
     await settled();
-    expect(heardOne.map((m) => m.text).join()).toContain('only for the first');
+    expect(heardOne.map((m) => m.text).join(',')).toContain('only for the first');
     expect(heardTwo).toHaveLength(0);
     await two.transport.post(two.ownerChat, null, 'from the second');
     expect(two.sent().some((s) => s.includes('from the second'))).toBe(true);

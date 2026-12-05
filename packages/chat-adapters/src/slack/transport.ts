@@ -7,10 +7,14 @@ import type { Channel } from '@agentlab/companion-store';
 import type { ChatPostMessageArguments, WebClient } from '@slack/web-api';
 import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
-import type { Action, Button, Json, Message, ThreadMessage } from '../contract.ts';
 import { toSlack, withoutMention } from '../text.ts';
 import { say } from '../when.ts';
 import {
+  type Action,
+  type Button,
+  type Json,
+  type Message,
+  type ThreadMessage,
   DM_LINES,
   RECENT,
   RECENT_DM,
