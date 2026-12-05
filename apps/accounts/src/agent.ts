@@ -191,7 +191,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
     connection,
     { concurrency: 4 },
   );
-  // long steps mostly wait on a chat; the Docket service paces runs (WIP), mentions wait for one of MAX_CHATS
+  // long steps mostly wait on a chat; the Docket service paces how many runs and mentions it sends at once
   const docketWorker = workerOf(
     DOCKET,
     [
