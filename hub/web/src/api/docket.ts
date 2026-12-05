@@ -157,7 +157,7 @@ export function useDocketAct(board: string): DocketAct {
       }
       try {
         const reply = await api.docketAct(path, body);
-        if (!opts.quiet && reply.message) toast(reply.message, false, reply.issue?.stage === 'stopping');
+        if (!opts.quiet && reply.message) toast(reply.message);
         const card = reply.issue;
         if (card) {
           // the card is in already: the board itself is read again when the live stream says Docket changed
