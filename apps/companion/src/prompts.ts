@@ -24,6 +24,8 @@ export function instructions(
   return shown.length ? `\n\n## Standing instructions from the owner\n${shown.join('\n\n')}` : '';
 }
 
+export const SEE = 'Open images and PDFs with your Read tool to see them.';
+
 export function outbox(folder: string): string {
   return `${AGENT_FILES}/outbox/${folder}`;
 }
@@ -70,7 +72,7 @@ export function task(t: TaskPrompt): string {
       `\n\nYour recent work with ${who}, newest last. A short message like "done" or "I fixed them" probably` +
       ` refers to one of these: check its T3 chat before asking what they mean.\n${t.history.join('\n')}`;
   }
-  if (t.files.length) p += `\n\nAttachments, downloaded for you:\n${t.files.map((f) => `- ${f}`).join('\n')}`;
+  if (t.files.length) p += `\n\nAttachments, downloaded for you:\n${t.files.map((f) => `- ${f}`).join('\n')}\n${SEE}`;
   p += '\n\nGather what you need first (issue tracker, GitHub, error monitoring, the code).';
   if (t.conversation && chat.ownAccount(t.conversation)) {
     const app = chat.appName(t.conversation);
